@@ -3,12 +3,19 @@
 import tempfile
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+
+from fastapi.testclient import TestClient
 
 from core.config import get_settings
 from core.errors import NotFoundError
+from db.session import get_db
+from main import create_app
 from models.immunology import SerumAntigenCheck, SerumImmAntigen
 from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.workbench import antigen_check
 from support import DbTestCase
 
@@ -87,3 +94,70 @@ class AntigenCheckTests(DbTestCase):
         detail = antigen_check.remove_image(self.db, self.first.id, "SDS-PAGE", images[0]["file"], "李婉绮")
         self.assertEqual(detail["items"][1]["images"], [])
         self.assertFalse(Path(path).exists())
+
+
+class AntigenCheckHttpPermissionTests(DbTestCase):
+    tables = (SerumImmAntigen, SerumAntigenCheck, SysFeatureFlag)
+
+    def setUp(self):
+        super().setUp()
+        self.row = SerumImmAntigen(experiment_id="E-HTTP", antigen_id="1", antigen_name="PD1-His")
+        self.db.add(self.row)
+        self.db.commit()
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(permissions),
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        return client
+
+    def test_view_requires_workbench_or_detail_page(self):
+        client = self._make_client(set())
+        self.assertEqual(
+            client.get("/api/serum/workbench/antigen_check/summaries", params={"experiment_id": "E-HTTP"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.get("/api/serum/workbench/antigen_check/detail", params={"antigen_row_id": self.row.id}).status_code,
+            403,
+        )
+
+        viewer = self._make_client({"serum.page.detail"})
+        self.assertEqual(
+            viewer.get("/api/serum/workbench/antigen_check/summaries", params={"experiment_id": "E-HTTP"}).status_code,
+            200,
+        )
+        self.assertEqual(
+            viewer.get("/api/serum/workbench/antigen_check/detail", params={"antigen_row_id": self.row.id}).status_code,
+            200,
+        )
+
+    def test_save_requires_edit_or_support_permission(self):
+        viewer = self._make_client({"serum.page.workbench"})
+        payload = {"antigen_row_id": self.row.id, "assay": "ELISA", "qualified": "是"}
+        self.assertEqual(viewer.post("/api/serum/workbench/antigen_check/save", json=payload).status_code, 403)
+
+        editor = self._make_client({"serum.workbench.support_edit"})
+        resp = editor.post("/api/serum/workbench/antigen_check/save", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["data"]["items"][2]["qualified"], "是")

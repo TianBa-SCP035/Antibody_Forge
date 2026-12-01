@@ -222,3 +222,34 @@ class ExternalCallerTests(unittest.TestCase):
             with self.subTest(token=token), self.assertRaises(HTTPException) as raised:
                 check_external_caller(request, "s3cret", "10.0.0.5")
             self.assertEqual(raised.exception.status_code, 403)
+
+
+class PermissionRegistryIntegrityTests(unittest.TestCase):
+    def test_every_route_permission_code_is_registered(self):
+        from pathlib import Path
+        import re
+
+        from modules.registry import PERMISSION_INDEX
+
+        registered = set(PERMISSION_INDEX)
+        prefixes = {code.split(".")[0] for code in registered}
+        pat = re.compile(r'["\']([a-z][a-z0-9_]*(?:\.[a-z0-9_]+){1,4})["\']')
+        modules_dir = Path(__file__).resolve().parents[2] / "modules"
+
+        unregistered: list[tuple[str, str]] = []
+        for path in modules_dir.rglob("routes.py"):
+            text = path.read_text(encoding="utf-8")
+            for match in pat.finditer(text):
+                code = match.group(1)
+                if code.split(".")[0] not in prefixes:
+                    continue
+                if code.endswith((".py", ".md", ".json", ".xlsx", ".png", ".csv", ".txt")):
+                    continue
+                if code not in registered and (
+                    ".page." in code
+                    or code.endswith((".edit", ".view", ".delete", ".manage", ".review", ".export", ".all", ".edit_all"))
+                ):
+                    unregistered.append((str(path.relative_to(modules_dir)), code))
+
+        self.assertEqual(unregistered, [])
+

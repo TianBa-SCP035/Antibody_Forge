@@ -1,16 +1,22 @@
 """NGS：测序单状态、文库交接、送合成。"""
 
 import re
+from types import SimpleNamespace
 import unittest
 
+from fastapi.testclient import TestClient
+
 from core.errors import NotFoundError
+from db.session import get_db
 from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder
 from models.molecular_cell import MolecularLibraryOrder
 from models.target import Target
-from modules.auth.permissions import PERMISSIONS
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import PERMISSIONS, UserContext, get_user_context
 from modules.discovery.permissions import ACCESS
 from modules.discovery.ngs import service
 from modules.molecular_cell.library_orders import service as library_service
+from server import app
 from support import DbTestCase
 
 RUN_ID_RE = re.compile(r"^NGS-\d{6}-[A-Z0-9]{6}$")
@@ -136,6 +142,70 @@ class NgsTests(DbTestCase):
         self.assertEqual(listed["total"], 1)
         self.assertEqual(listed["stats"][service.STATUS_WAIT], 1)
         self.assertEqual(listed["stats"][service.STATUS_RUN], 1)
+
+    def test_http_permissions_and_library_scope(self):
+        library = self._library(library_code="LIB-HTTP")
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        self.assertEqual(client.post("/api/discovery/ngs/list", json={}).status_code, 403)
+        self.assertEqual(
+            client.post("/api/discovery/ngs/save", json={"sample_library": service.SAMPLE_NANO_LIB}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
+            403,
+        )
+
+        # 仅有页面权限：可查列表，不可写
+        perms["codes"] = frozenset({"discovery.page.ngs"})
+        self.assertEqual(client.post("/api/discovery/ngs/list", json={}).status_code, 200)
+        self.assertEqual(
+            client.post("/api/discovery/ngs/save", json={"sample_library": service.SAMPLE_NANO_LIB}).status_code,
+            403,
+        )
+
+        # 文库编辑人员受建库类型范围限制：范围外返回 404，范围内允许交接
+        perms["codes"] = frozenset({"molecular.library.edit", "molecular.library.type.phage_ngs"})
+        self.assertEqual(
+            client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
+            404,
+        )
+
+        perms["codes"] = frozenset({"molecular.library.edit", "molecular.library.type.plasma_ngs"})
+        res = client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["library_code"], "LIB-HTTP")
+
+        # NGS 编辑权限可保存测序单
+        perms["codes"] = frozenset({"discovery.ngs.edit"})
+        res = client.post("/api/discovery/ngs/save", json={"sample_library": service.SAMPLE_LITE_LIB})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["sample_library"], service.SAMPLE_LITE_LIB)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ export { skipGlobalErrorHandler };
 
 export const SERUM_PAGE_DETAIL = 'serum.page.detail';
 export const SERUM_PAGE_EDIT = 'serum.page.edit';
+export const SERUM_PAGE_TITER = 'serum.page.titer';
 export const SERUM_PROJECT_CREATE = 'serum.project.create';
 export const SERUM_PROJECT_EDIT = 'serum.project.edit';
 export const SERUM_PROJECT_EDIT_ALL = 'serum.project.edit_all';

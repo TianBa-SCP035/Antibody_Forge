@@ -3,7 +3,9 @@
 from types import SimpleNamespace
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
+from db.session import get_db
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
@@ -11,9 +13,11 @@ from models.immunology import (
     SerumTiterOrder,
 )
 from models.mega_automation import MegaFlowWorkOrder
-from modules.auth.permissions import UserContext
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.titer import service as titer
 from modules.immunology.titer import routes as titer_routes
+from server import app
 from support import DbTestCase
 
 
@@ -141,3 +145,54 @@ class TiterStatsTests(DbTestCase):
         }
         self.assertEqual(titer.get_titer_order_list(self.db, tested)["total"], 0)
         self.assertEqual(titer.get_titer_order_stats(self.db, tested)["pending"], 2)
+
+    def test_titer_order_http_permissions(self):
+        self.db.add(SerumImmProject(project_code="P-HTTP", experiment_id="E-HTTP", project_status="已采血"))
+        order = SerumTiterOrder(experiment_id="E-HTTP", titer_order_id="T-HTTP", serum_status="已采血")
+        self.db.add(order)
+        self.db.commit()
+
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        # 无权限拒绝列表、空载荷保存与删除
+        self.assertEqual(client.post("/api/serum/titer/order/list", json={}).status_code, 403)
+        self.assertEqual(client.post("/api/serum/titer/order/save", json={"id": order.id}).status_code, 403)
+        self.assertEqual(client.post("/api/serum/titer/order/delete", json={"id": order.id}).status_code, 403)
+
+        # 仅有页面查看权限：可查列表，仍不可保存或删除
+        perms["codes"] = frozenset({"serum.page.titer_order"})
+        self.assertEqual(client.post("/api/serum/titer/order/list", json={}).status_code, 200)
+        self.assertEqual(client.post("/api/serum/titer/order/save", json={"id": order.id}).status_code, 403)
+        self.assertEqual(client.post("/api/serum/titer/order/delete", json={"id": order.id}).status_code, 403)
+
+        # 拥有工单编辑权限可保存，删除仍需独立删除权限
+        perms["codes"] = frozenset({"serum.titer_order.edit"})
+        self.assertEqual(client.post("/api/serum/titer/order/save", json={"id": order.id}).status_code, 200)
+        self.assertEqual(client.post("/api/serum/titer/order/delete", json={"id": order.id}).status_code, 403)
+
+        perms["codes"] = frozenset({"serum.titer_order.delete"})
+        self.assertEqual(client.post("/api/serum/titer/order/delete", json={"id": order.id}).status_code, 200)

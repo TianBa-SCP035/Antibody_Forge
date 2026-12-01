@@ -1,5 +1,6 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
+export const FLOW_WORK_ORDER_PAGE = 'mega.page.flow_work_order';
 export const FLOW_WORK_ORDER_EDIT = 'mega.flow_work_order.edit';
 export const FLOW_WORK_ORDER_DISPATCH = 'mega.flow_work_order.dispatch';
 

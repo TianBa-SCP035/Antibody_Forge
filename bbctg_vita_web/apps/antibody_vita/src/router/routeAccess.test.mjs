@@ -28,6 +28,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/serum/list', 'serum.page.list'],
     ['/serum/titer-orders', 'serum.page.titer_order'],
     ['/discovery/workbench', 'discovery.page.workbench'],
+    ['/discovery/ngs', 'discovery.page.ngs'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
     ['/molecular-cell/library-construction/result', 'molecular.page.library_detail'],

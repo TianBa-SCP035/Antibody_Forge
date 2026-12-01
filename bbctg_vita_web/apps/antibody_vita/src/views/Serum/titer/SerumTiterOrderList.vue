@@ -837,11 +837,16 @@ import {
   exportTiterOrderList,
   saveTiterOrder,
   fetchTiterOrderRecordedTargets,
+  SERUM_PAGE_TITER,
   TITER_ORDER_DELETE,
   TITER_ORDER_EDIT,
   TITER_ORDER_OWNER_EDIT,
   TITER_ORDER_RECORD_EDIT,
 } from '#/api/serum';
+import {
+  FLOW_WORK_ORDER_EDIT,
+  FLOW_WORK_ORDER_PAGE,
+} from '#/api/megaAutomation';
 import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue';
 import ListFilterSelect from '#/components/ListFilterSelect.vue';
 import {
@@ -869,6 +874,7 @@ import {
   DISCOVERY_WORKBENCH_CREATED_KEY,
   DISCOVERY_WORKBENCH_EDIT,
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
+  DISCOVERY_WORKBENCH_PAGE,
 } from '#/api/discoveryWorkbench';
 import { handoffTiterToDiscovery } from '#/utils/titerDiscoveryHandoff';
 import TiterInstrumentOrderDialogs from './TiterInstrumentOrderDialogs.vue';
@@ -2498,13 +2504,25 @@ export default {
       this.createDialogVisible = true;
     },
     goInstrumentOrder(row) {
+      if (!hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_PAGE)) {
+        ElMessage.warning('您没有权限查看流式工单');
+        return;
+      }
       this.$refs.instrumentOrderDialogsRef?.handleLeftClick(row, {
-        canEdit: this.canEditTiterOrderRecord(row),
+        canEdit:
+          this.canEditTiterOrderRecord(row)
+          && hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_EDIT),
       });
     },
     openInstrumentFlowList(row) {
+      if (!hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_PAGE)) {
+        ElMessage.warning('您没有权限查看流式工单');
+        return;
+      }
       this.$refs.instrumentOrderDialogsRef?.handleRightClick(row, {
-        canEdit: this.canEditTiterOrderRecord(row),
+        canEdit:
+          this.canEditTiterOrderRecord(row)
+          && hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_EDIT),
       });
     },
     goSequencing(row) {
@@ -2527,12 +2545,16 @@ export default {
         if (!saved?.id) {
           throw new Error('下发失败');
         }
+        this.discoveryWizardVisible = false;
+        if (!hasAccessCode(this.currentUserInfo, DISCOVERY_WORKBENCH_PAGE)) {
+          ElMessage.success('已下发至抗体发现工作台');
+          return;
+        }
         try {
           sessionStorage.setItem(DISCOVERY_WORKBENCH_CREATED_KEY, JSON.stringify(saved));
         } catch {
           /* 暂存失败时仍可按 id 打开发现工作台。 */
         }
-        this.discoveryWizardVisible = false;
         await this.$router.push({
           path: '/discovery/workbench',
           query: { created: String(saved.id) },
@@ -2544,6 +2566,10 @@ export default {
       }
     },
     goTiterAudit(row) {
+      if (!hasAccessCode(this.currentUserInfo, SERUM_PAGE_TITER)) {
+        ElMessage.warning('您没有权限访问效价数据页');
+        return;
+      }
       if (!this.canEditTiter(row)) {
         ElMessage.warning('您没有权限编辑此项目');
         return;

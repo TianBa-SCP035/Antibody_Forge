@@ -107,8 +107,16 @@ def _candidate_rows(
     return orders, items, len(pending)
 
 
-def candidates(db: Session, data: dict[str, Any], scope: service.TypeScope = None) -> dict[str, Any]:
+def candidates(
+    db: Session,
+    data: dict[str, Any],
+    scope: service.TypeScope = None,
+    *,
+    include_location: bool = True,
+) -> dict[str, Any]:
     orders, items, pending_count = _candidate_rows(db, data, scope)
+    if not include_location:
+        items = [{**item, "box_location": None} for item in items]
     return {
         "order_count": len(orders),
         "linked_count": sum(1 for row in orders if row.source_discovery_id),
@@ -146,7 +154,12 @@ def _request_payload(
 
 
 def submit(
-    db: Session, data: dict[str, Any], applicant: str | None, scope: service.TypeScope = None
+    db: Session,
+    data: dict[str, Any],
+    applicant: str | None,
+    scope: service.TypeScope = None,
+    *,
+    include_location: bool = True,
 ) -> dict[str, Any]:
     wanted = [int(value) for value in data.get("cell_bank_ids") or []]
     if not wanted:
@@ -185,7 +198,7 @@ def submit(
         ))
     db.add_all(rows)
     db.commit()
-    return _request_payload(request, rows)
+    return _request_payload(request, rows, include_location=include_location)
 
 
 def _scope_filters(scope: service.TypeScope) -> list:

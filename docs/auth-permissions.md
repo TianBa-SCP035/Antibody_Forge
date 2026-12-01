@@ -88,7 +88,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.file.manage` | action | 效价附件增删改 |
 | `serum.cell.view` | action | 细胞库存数据（进页面还需 `serum.page.cell`） |
 | `serum.cell.prep_status.update` | action | 更新任意项目制备状态（细胞库存页） |
-| `serum.titer_order.edit` | action | 新建/编辑效价工单（含批次信息：笼位、采血、只数、检测方法等） |
+| `serum.titer_order.edit` | action | 新建/编辑效价工单（含批次信息：笼位、采血、只数、检测方法等）；对已有工单提交空载荷或未知字段也要求此权限，避免借保存接口读取工单 |
 | `serum.titer_order.delete` | action | 删除效价工单 |
 | `serum.titer_order.owner.edit` | action | 编辑效价负责人列 |
 | `serum.titer_order.record.edit` | action | 编辑检测日期、备注、效价小结、实验记录本（需为效价或免疫负责人，或 `record.edit_all`）；血清状态、检测优先级仅需本权限 |

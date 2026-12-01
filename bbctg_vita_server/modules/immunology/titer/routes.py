@@ -437,6 +437,15 @@ def _validate_titer_order_save(db: Session, user: SysUser, context: UserContext,
     else:
         context.require("serum.titer_order.edit")
 
+    has_editable_field = (
+        _has_payload_keys(data, _TITER_ORDER_BATCH_FIELD_KEYS)
+        or "titer_owners" in data
+        or _has_payload_keys(data, _TITER_ORDER_RECORD_FIELD_KEYS)
+        or _has_payload_keys(data, _TITER_ORDER_RECORD_OPEN_FIELD_KEYS)
+    )
+    if order is not None and not has_editable_field:
+        context.require("serum.titer_order.edit")
+
     if order is not None and _has_payload_keys(data, _TITER_ORDER_BATCH_FIELD_KEYS):
         context.require("serum.titer_order.edit")
 

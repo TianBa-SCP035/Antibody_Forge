@@ -31,7 +31,7 @@
       <el-table-column prop="cell_kind" label="细胞类型" width="90" />
       <el-table-column prop="cell_count" label="细胞数量" width="90" show-overflow-tooltip />
       <el-table-column prop="tube_count" label="管数" width="60" align="center" />
-      <el-table-column prop="box_location" label="冻存位置" min-width="100" show-overflow-tooltip />
+      <el-table-column v-if="canReview" prop="box_location" label="冻存位置" min-width="100" show-overflow-tooltip />
       <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
     </el-table>
     <template #footer>
@@ -44,10 +44,16 @@
 </template>
 
 <script>
+import { useUserStore } from '@vben/stores'
 import { ElButton, ElDialog, ElMessage, ElTable, ElTableColumn } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
-import { fetchCellCheckoutCandidates, submitCellCheckout } from '#/api/molecularLibrary'
+import {
+  fetchCellCheckoutCandidates,
+  LIBRARY_CHECKOUT_REVIEW,
+  submitCellCheckout,
+} from '#/api/molecularLibrary'
+import { hasAccessCode } from '#/utils/accessCode'
 
 export default {
   name: 'LibraryCellCheckoutDialog',
@@ -69,6 +75,9 @@ export default {
     }
   },
   computed: {
+    canReview() {
+      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
+    },
     summary() {
       const stats = this.stats
       if (!stats) return ''

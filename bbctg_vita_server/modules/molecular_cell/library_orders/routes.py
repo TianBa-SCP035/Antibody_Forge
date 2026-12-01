@@ -293,9 +293,17 @@ def delete_order(
 def cell_checkout_candidates(
     data: CellCheckoutSelection,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.candidates(db, data.model_dump(), scope))
+    return success(
+        cell_checkout.candidates(
+            db,
+            data.model_dump(),
+            scope,
+            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        )
+    )
 
 
 @router.post("/cell_checkout/submit", dependencies=[require(EDIT_PERMISSION, audit="提交冻存细胞出库申请")])
@@ -303,9 +311,18 @@ def cell_checkout_submit(
     data: CellCheckoutSubmitRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.submit(db, data.model_dump(), actor_name(current_user), scope))
+    return success(
+        cell_checkout.submit(
+            db,
+            data.model_dump(),
+            actor_name(current_user),
+            scope,
+            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        )
+    )
 
 
 @router.get("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])

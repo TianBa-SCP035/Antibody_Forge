@@ -15,7 +15,7 @@
 |---|---|---|
 | `molecular.page.library` | `page` | 访问文库构建列表；查询列表（`/list`）、表头筛选值（`/column_values`）、已录入靶点（`/recorded_targets`）、下拉枚举（`/options`）、启用引物选项（`/catalog/options`）及导出列表（`/export_list`） |
 | `molecular.page.library_detail` | `page` | 访问文库质控详情页；查询工单质检文件与测序包（`/files/list`）、下载或在线预览文件（`/files/download`）、查询下拉枚举（`/options`）及启用引物选项（`/catalog/options`） |
-| `molecular.library.edit` | `action` | 新建、编辑、取消、删除工单（`/save`、`/batch_save`、`/delete`），发现交接查询与创建（`/by-discovery`、`/handoff`），以及冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`） |
+| `molecular.library.edit` | `action` | 新建、编辑、取消、删除工单（`/save`、`/batch_save`、`/delete`），发现交接查询与创建（`/by-discovery`、`/handoff`），以及冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`）；申请人可以提交申请，但候选与提交返回不下发冻存位置 |
 | `molecular.page.cell_checkout` | `page` | 访问独立「出库审核」页（`/molecular-cell/cell-checkout`），查看出库申请与库管质控信息及图片 |
 | `molecular.library.cell_checkout.review` | `action` | 库管出库审核与质控：审核冻存细胞出库申请（`/cell_checkout/review`）、保存明细质控结论/说明与上传/删除质控图片，以及发现工作台留存细胞直接出库；查看申请单及质控图片接受 `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` |
 | `molecular.library.file.manage` | `action` | 质检文件预检与上传（`/files/preflight`、`/files/upload_batch`）、文件改名/标最终/框选区域（`/files/update`）、删除文件或测序包（`/files/delete`）；更新已有工单且仅修改质检结论四字段（`qc_result`、`qc_owner`、`qc_on`、`qc_note`）时，`/save` 与 `/batch_save` 亦接受本权限 |
@@ -276,8 +276,8 @@
 | `POST` | `/api/molecular-cell/library-orders/export_list` | `molecular.page.library` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/library-orders/handoff` | `discovery.workbench.edit` 或 `molecular.library.edit` | 从发现工作台交接批量创建建库工单并更新发现状态 |
 | `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.edit` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |
-| `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录 |
-| `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单 |
+| `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |
+| `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单；申请人返回的明细不包含冻存位置，库管审核页仍可查看 |
 | `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/review` | `molecular.library.cell_checkout.review` | `id`、`approve`、`note`：通过（写出库）或驳回 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc` | `molecular.library.cell_checkout.review` | 保存单条出库明细的库管质控结论（`合格`/`不合格`/清空）与说明 |

@@ -205,6 +205,9 @@ class CellCheckoutTests(DbTestCase):
             self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
         )
         item_id = request["items"][0]["id"]
+        candidate_order, candidate_banks = self._order_with_cells(
+            "C403", {"cell_kind": "淋巴结", "box_location": "B2-02"}
+        )
 
         perms = {"codes": frozenset()}
 
@@ -212,7 +215,7 @@ class CellCheckoutTests(DbTestCase):
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=1, username="tester", full_name="库管")
+            return SimpleNamespace(id=1, username="tester", display_name="库管", full_name="库管")
 
         def _override_ctx():
             return UserContext(
@@ -236,11 +239,34 @@ class CellCheckoutTests(DbTestCase):
         res = client.get("/api/molecular-cell/library-orders/cell_checkout/list")
         self.assertEqual(res.status_code, 403)
 
+        # 文库编辑人员可以申请出库，但候选与提交结果都不得返回冻存位置
+        perms["codes"] = frozenset({"molecular.library.edit"})
+        res = client.post(
+            "/api/molecular-cell/library-orders/cell_checkout/candidates",
+            json={"order_ids": [candidate_order["id"]]},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.json()["data"]["items"][0]["box_location"])
+
+        res = client.post(
+            "/api/molecular-cell/library-orders/cell_checkout/submit",
+            json={"order_ids": [candidate_order["id"]], "cell_bank_ids": [candidate_banks[0]["id"]]},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.json()["data"]["items"][0]["box_location"])
+        self.assertEqual(
+            self.db.get(DiscoveryCellBank, candidate_banks[0]["id"]).box_location,
+            "B2-02",
+        )
+
         # 仅有出库审核页查看权限：可查列表，不可写质控/传图
         perms["codes"] = frozenset({"molecular.page.cell_checkout"})
         res = client.get("/api/molecular-cell/library-orders/cell_checkout/list")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(len(res.json()["data"]["items"]), 1)
+        listed = res.json()["data"]["items"]
+        self.assertEqual(len(listed), 2)
+        original_request = next(row for row in listed if row["id"] == request["id"])
+        self.assertIsNone(original_request["items"][0]["box_location"])
 
         res = client.post(
             f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc",
@@ -273,7 +299,9 @@ class CellCheckoutTests(DbTestCase):
         perms["codes"] = frozenset({"molecular.page.cell_checkout"})
         res = client.post("/api/molecular-cell/library-orders/cell_checkout/list", json={})
         self.assertEqual(res.status_code, 200)
-        self.assertIsNone(res.json()["data"]["items"][0]["items"][0]["box_location"])
+        listed = res.json()["data"]["items"]
+        original_request = next(row for row in listed if row["id"] == request["id"])
+        self.assertIsNone(original_request["items"][0]["box_location"])
 
         res = client.get(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
         self.assertEqual(res.status_code, 200)
@@ -286,7 +314,9 @@ class CellCheckoutTests(DbTestCase):
         perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
         res = client.post("/api/molecular-cell/library-orders/cell_checkout/list", json={})
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.json()["data"]["items"][0]["items"][0]["box_location"], "A1-01")
+        listed = res.json()["data"]["items"]
+        original_request = next(row for row in listed if row["id"] == request["id"])
+        self.assertEqual(original_request["items"][0]["box_location"], "A1-01")
         res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])

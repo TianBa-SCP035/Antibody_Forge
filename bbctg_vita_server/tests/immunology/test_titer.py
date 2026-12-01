@@ -1,5 +1,9 @@
 """免疫效价工单统计与列表筛选规则。"""
 
+from types import SimpleNamespace
+
+from fastapi import HTTPException
+
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
@@ -7,7 +11,9 @@ from models.immunology import (
     SerumTiterOrder,
 )
 from models.mega_automation import MegaFlowWorkOrder
+from modules.auth.permissions import UserContext
 from modules.immunology.titer import service as titer
+from modules.immunology.titer import routes as titer_routes
 from support import DbTestCase
 
 
@@ -59,6 +65,27 @@ class TiterStatsTests(DbTestCase):
                 self.db,
                 {"blood_collection_start": "2026/10/15"},
             )
+
+    def test_empty_existing_order_save_requires_order_edit_permission(self):
+        order = SerumTiterOrder(experiment_id="E-empty", titer_order_id="T-empty")
+        self.db.add(order)
+        self.db.commit()
+
+        context = UserContext(
+            id=1,
+            username="tester",
+            display_name="测试员",
+            roles=[],
+            permissions=[],
+        )
+        with self.assertRaises(HTTPException) as raised:
+            titer_routes._validate_titer_order_save(
+                self.db,
+                SimpleNamespace(id=1, username="tester", full_name="测试员"),
+                context,
+                {"id": order.id},
+            )
+        self.assertEqual(raised.exception.status_code, 403)
 
     def test_header_filters_follow_displayed_mouse_count(self):
         for code in ("E1", "E2"):

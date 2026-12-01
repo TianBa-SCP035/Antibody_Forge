@@ -151,11 +151,37 @@ class AntigenCheckHttpPermissionTests(DbTestCase):
             viewer.get("/api/serum/workbench/antigen_check/detail", params={"antigen_row_id": self.row.id}).status_code,
             200,
         )
+        self.assertEqual(
+            viewer.get(
+                "/api/serum/workbench/antigen_check/image",
+                params={"antigen_row_id": self.row.id, "file": "missing.png"},
+            ).status_code,
+            404,
+        )
 
     def test_save_requires_edit_or_support_permission(self):
         viewer = self._make_client({"serum.page.workbench"})
         payload = {"antigen_row_id": self.row.id, "assay": "ELISA", "qualified": "是"}
         self.assertEqual(viewer.post("/api/serum/workbench/antigen_check/save", json=payload).status_code, 403)
+        self.assertEqual(
+            viewer.post(
+                "/api/serum/workbench/antigen_check/image/upload",
+                data={"antigen_row_id": str(self.row.id), "assay": "ELISA"},
+                files={"file": ("result.png", PNG, "image/png")},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            viewer.post(
+                "/api/serum/workbench/antigen_check/image/remove",
+                json={
+                    "antigen_row_id": self.row.id,
+                    "assay": "ELISA",
+                    "file": "missing.png",
+                },
+            ).status_code,
+            403,
+        )
 
         editor = self._make_client({"serum.workbench.support_edit"})
         resp = editor.post("/api/serum/workbench/antigen_check/save", json=payload)

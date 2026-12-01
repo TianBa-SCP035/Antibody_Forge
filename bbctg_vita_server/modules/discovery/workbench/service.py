@@ -205,12 +205,15 @@ def _apply_fields(row: DiscoveryWorkbench, data: dict[str, Any]) -> bool:
             incoming = str(value or "").strip()[:10]
             if stored and stored < _today_text() and incoming != stored:
                 raise ValueError("剖鼠日期已过，不能再改")
-            harvest_changed = bool(incoming) and incoming != stored
+            harvest_changed = incoming != stored
         else:
             value = clean_field(spec, value, keep_breaks=field in BREAK_FIELDS)
         setattr(row, field, value)
     if harvest_changed:
-        row.boost_date = _shift_date(row.harvest_date, -5)
+        if row.harvest_date:
+            row.boost_date = _shift_date(row.harvest_date, -5)
+        elif "boost_date" not in data:
+            row.boost_date = None
     return harvest_changed
 
 

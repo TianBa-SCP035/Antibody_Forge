@@ -130,8 +130,19 @@ def _next_request_no(db: Session) -> str:
     raise ValueError("无法分配出库申请单号")
 
 
-def _request_payload(request: MolecularCellCheckoutRequest, items: list[MolecularCellCheckoutItem]) -> dict[str, Any]:
-    return {**request.to_dict(), "items": [item.to_dict() for item in items]}
+def _request_payload(
+    request: MolecularCellCheckoutRequest,
+    items: list[MolecularCellCheckoutItem],
+    *,
+    include_location: bool = True,
+) -> dict[str, Any]:
+    rows = []
+    for item in items:
+        row = item.to_dict()
+        if not include_location:
+            row["box_location"] = None
+        rows.append(row)
+    return {**request.to_dict(), "items": rows}
 
 
 def submit(
@@ -189,7 +200,13 @@ def _scope_filters(scope: service.TypeScope) -> list:
     return [MolecularCellCheckoutRequest.id.not_in(outside)]
 
 
-def list_requests(db: Session, data: dict[str, Any], scope: service.TypeScope = None) -> dict[str, Any]:
+def list_requests(
+    db: Session,
+    data: dict[str, Any],
+    scope: service.TypeScope = None,
+    *,
+    include_location: bool = True,
+) -> dict[str, Any]:
     stmt = select(MolecularCellCheckoutRequest).where(*_scope_filters(scope))
     status = str(data.get("status") or "").strip()
     if status:
@@ -204,7 +221,12 @@ def list_requests(db: Session, data: dict[str, Any], scope: service.TypeScope = 
         ).all()
         for item in items:
             by_request.setdefault(item.request_id, []).append(item)
-    return {"items": [_request_payload(row, by_request.get(row.id, [])) for row in requests]}
+    return {
+        "items": [
+            _request_payload(row, by_request.get(row.id, []), include_location=include_location)
+            for row in requests
+        ]
+    }
 
 
 def review(

@@ -154,6 +154,11 @@ class DiscoveryWorkbenchScheduleAndCleanTests(DbTestCase):
             self.assertEqual(shifted["harvest_date"], moved)
             self.assertEqual(shifted["boost_date"], (harvest + timedelta(days=2) - timedelta(days=5)).isoformat())
 
+            cleared = service.save(self.db, {"id": saved["id"], "harvest_date": ""})
+            self.assertIsNone(cleared["harvest_date"])
+            self.assertIsNone(cleared["boost_date"])
+            self.assertEqual(cleared["status"], "规划中")
+
             today_row = service.save(self.db, {"id": saved["id"], "harvest_date": FIXED_TODAY.isoformat()})
             self.assertEqual(today_row["harvest_date"], FIXED_TODAY.isoformat())
 

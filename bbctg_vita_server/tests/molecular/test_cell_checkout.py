@@ -200,7 +200,7 @@ class CellCheckoutTests(DbTestCase):
             cell_checkout.get_item_qc_image(self.db, item_id, stored_name)
 
     def test_qc_and_list_http_permissions(self):
-        order, banks = self._order_with_cells("C402", {"cell_kind": "脾细胞"})
+        order, banks = self._order_with_cells("C402", {"cell_kind": "脾细胞", "box_location": "A1-01"})
         request = cell_checkout.submit(
             self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
         )
@@ -269,17 +269,24 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(res.status_code, 200)
         file_name = res.json()["data"]["qc_images"][0]["file"]
 
-        # 页面查看权限也可读取质控图片
+        # 页面查看权限也可读取质控图片，但列表不返回冻存位置
         perms["codes"] = frozenset({"molecular.page.cell_checkout"})
+        res = client.post("/api/molecular-cell/library-orders/cell_checkout/list", json={})
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.json()["data"]["items"][0]["items"][0]["box_location"])
+
         res = client.get(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.content[:8], PNG[:8])
 
-        # 页面查看权限不可删除图片，库管权限可删除
+        # 页面查看权限不可删除图片，库管权限可查看冻存位置并删除图片
         res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
         self.assertEqual(res.status_code, 403)
 
         perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        res = client.post("/api/molecular-cell/library-orders/cell_checkout/list", json={})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["items"][0]["items"][0]["box_location"], "A1-01")
         res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])

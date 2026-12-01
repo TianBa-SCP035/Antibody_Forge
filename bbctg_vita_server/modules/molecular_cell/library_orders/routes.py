@@ -312,18 +312,34 @@ def cell_checkout_submit(
 def cell_checkout_list_get(
     status: str | None = Query(default=None, max_length=16),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.list_requests(db, {"status": status}, scope))
+    return success(
+        cell_checkout.list_requests(
+            db,
+            {"status": status},
+            scope,
+            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        )
+    )
 
 
 @router.post("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])
 def cell_checkout_list(
     data: CellCheckoutListRequest | None = None,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.list_requests(db, data.model_dump() if data else {}, scope))
+    return success(
+        cell_checkout.list_requests(
+            db,
+            data.model_dump() if data else {},
+            scope,
+            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        )
+    )
 
 
 @router.post("/cell_checkout/review", dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="审核冻存细胞出库")])

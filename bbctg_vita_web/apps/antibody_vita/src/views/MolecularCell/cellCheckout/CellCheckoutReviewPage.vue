@@ -78,7 +78,7 @@
                 <el-table-column prop="cell_kind" label="细胞类型" width="88" />
                 <el-table-column prop="cell_count" label="细胞数" width="88" show-overflow-tooltip />
                 <el-table-column prop="tube_count" label="管数" width="58" align="center" />
-                <el-table-column prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
+                <el-table-column v-if="canReview" prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
                 <el-table-column prop="remark" label="备注" min-width="110" show-overflow-tooltip />
                 <el-table-column label="库管质控" min-width="330">
                   <template #default="{ row: item }">

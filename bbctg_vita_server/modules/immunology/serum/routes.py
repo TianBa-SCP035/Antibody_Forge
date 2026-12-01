@@ -2,6 +2,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -92,8 +93,12 @@ def mouse_groups(
 def mouse_registry_save(
     data: dict,
     db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save_mouse_registry(db, data or {}))
+    payload = data or {}
+    _require_mouse_registry_edit(db, current_user, context, payload.get("experiment_id"))
+    return success(service.save_mouse_registry(db, payload))
 
 
 @router.post(
@@ -287,6 +292,9 @@ def _require_project_save_permission(db: Session, user: SysUser, context: UserCo
         data["owner"] = project.owner
         target_owner = current_owner
 
+    if context.allows("serum.project.edit_all"):
+        return
+
     keeps_owner = target_owner == current_owner or (
         is_owner_name(user, current_owner) and is_owner_name(user, target_owner)
     )
@@ -295,6 +303,25 @@ def _require_project_save_permission(db: Session, user: SysUser, context: UserCo
         return
 
     context.require("serum.project.edit_all")
+
+
+def _require_mouse_registry_edit(
+    db: Session,
+    user: SysUser,
+    context: UserContext,
+    experiment_id: object,
+) -> None:
+    if context.allows("serum.project.edit_all", "serum.titer.edit_all"):
+        return
+    exp_id = str(experiment_id or "").strip()
+    if not exp_id:
+        return
+    project = db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == exp_id))
+    if not project:
+        return
+    if is_project_member(user, project) and context.allows("serum.project.edit", "serum.titer.edit"):
+        return
+    raise permission_denied("serum.project.edit")
 
 
 def _require_project_scheme_edit(db: Session, user: SysUser, context: UserContext, project_id: int) -> None:

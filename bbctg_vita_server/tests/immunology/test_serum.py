@@ -1,10 +1,14 @@
 """免疫血清项目统计、并发保存、改号级联与成员匹配规则。"""
 
 import unittest
+from types import SimpleNamespace
 
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from core.errors import ConflictError
+from db.session import get_db
+from main import create_app
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
@@ -13,6 +17,8 @@ from models.immunology import (
 )
 from models.system import SysUser
 from models.target import Target
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.project_access import is_project_member, owner_aliases
 from modules.immunology.serum import service as serum
 from modules.immunology.serum.service import EXPERIMENT_RELATED_MODELS
@@ -172,3 +178,81 @@ class ProjectAccessTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 project = SerumImmProject(**{field: value})
                 self.assertTrue(is_project_member(user, project))
+
+
+class SerumRoutePermissionTests(DbTestCase):
+    tables = (
+        SerumImmProject,
+        SerumImmWorkbench,
+        *EXPERIMENT_RELATED_MODELS,
+    )
+
+    def _add_project_and_mouse(self, owner: str = "other_owner") -> tuple[SerumImmProject, SerumImmMouse]:
+        project = SerumImmProject(
+            project_code="P1",
+            experiment_id="P101",
+            owner=owner,
+            project_status="待二免",
+        )
+        mouse = SerumImmMouse(experiment_id="P101", group_id="G1")
+        self.db.add_all([project, mouse])
+        self.db.commit()
+        return project, mouse
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(permissions),
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        return client
+
+    def test_mouse_registry_save_requires_membership_without_edit_all(self):
+        _, mouse = self._add_project_and_mouse(owner="other_owner")
+        payload = {"experiment_id": "P101", "id": mouse.id, "mouse_no_list": "1,2"}
+
+        client = self._make_client({"serum.project.edit"})
+        self.assertEqual(client.post("/api/serum/mouse-registry/save", json=payload).status_code, 403)
+
+        client = self._make_client({"serum.project.edit_all"})
+        resp = client.post("/api/serum/mouse-registry/save", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["data"]["mouse_no_list"], "1,2")
+
+    def test_mouse_registry_save_allows_project_member_with_edit(self):
+        _, mouse = self._add_project_and_mouse(owner="tester")
+        payload = {"experiment_id": "P101", "id": mouse.id, "mouse_no_list": "3,4"}
+
+        client = self._make_client({"serum.project.edit"})
+        resp = client.post("/api/serum/mouse-registry/save", json=payload)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["data"]["mouse_no_list"], "3,4")
+
+    def test_project_save_allows_edit_all_even_when_user_is_member(self):
+        project, _ = self._add_project_and_mouse(owner="tester")
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["remark"] = "edit_all更新"
+
+        client = self._make_client({"serum.project.edit_all"})
+        resp = client.post("/api/serum/save", json=detail)
+        self.assertEqual(resp.status_code, 200)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(SerumImmProject, project.id).remark, "edit_all更新")

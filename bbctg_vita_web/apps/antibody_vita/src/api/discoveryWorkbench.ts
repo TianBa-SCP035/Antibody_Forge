@@ -109,6 +109,17 @@ export function deleteDiscoveryCellBank(id: number | string) {
   return requestClient.post('/discovery/workbench/cell_bank/delete', { id }, skipGlobalErrorHandler);
 }
 
+export function importDiscoveryCellBank(workbenchId: number | string, file: File) {
+  const form = new FormData();
+  form.append('workbench_id', String(workbenchId));
+  form.append('file', file);
+  return requestClient.post('/discovery/workbench/cell_bank/import', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: DOWNLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function reorderDiscoveryWorkbench(movedId: number | string, targetId: number | string) {
   return requestClient.post(
     '/discovery/workbench/reorder',

@@ -233,7 +233,7 @@ export const FIELDS = defineFields({
   positive_cell_count: {
     label: '阳性细胞数',
     type: 'textarea',
-    max: 64,
+    max: 1000,
     header: { type: 'text', values: 'recent' },
     list: { minWidth: 110 },
     sheet: { minWidth: 110 },

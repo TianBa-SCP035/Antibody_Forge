@@ -33,7 +33,7 @@ class DiscoveryWorkbench(Base):
     screening_antigen: Mapped[str | None] = mapped_column(String(1000), comment="筛选抗原")
     prior_screening: Mapped[str | None] = mapped_column(String(2000), comment="既往筛选")
     prior_screening_images: Mapped[list | None] = mapped_column(JSON, comment="既往筛选图片")
-    positive_cell_count: Mapped[str | None] = mapped_column(String(255), comment="阳性细胞数")
+    positive_cell_count: Mapped[str | None] = mapped_column(String(1000), comment="阳性细胞数")
     plate_nos: Mapped[str | None] = mapped_column(String(1000), comment="板号")
     harvest_date: Mapped[str | None] = mapped_column(DateString, comment="剖鼠取细胞日")
     boost_date: Mapped[str | None] = mapped_column(DateString, comment="冲击免日期")

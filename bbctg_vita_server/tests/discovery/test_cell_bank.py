@@ -128,3 +128,41 @@ class CellBankTests(DbTestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["checked_out_by"], "张三")
+
+    def test_import_excel_label_format_and_header_format(self):
+        from datetime import datetime
+        from io import BytesIO
+        from openpyxl import Workbook
+
+        saved = service.save(self.db, {"target_name": "DSG3"})
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["DSG3", "RNKO", datetime(2026, 11, 30), "全细胞5E8"])
+        ws.append(["CACNG1", "RN", datetime(2026, 11, 30), "流穿液"])
+        ws.append([None, None, None, None])
+        ws.append(["DSG3", "RNKO-1", datetime(2026, 11, 30), "浆细胞4E6"])
+        buf = BytesIO()
+        wb.save(buf)
+
+        res = cell_bank.import_excel(self.db, saved["id"], buf.getvalue(), "标签.xlsx", created_by="苏正凤")
+        self.assertEqual(res["imported"], 3)
+        self.assertEqual(res["items"][0]["cell_kind"], "全细胞")
+        self.assertEqual(res["items"][0]["cell_count"], "5E8")
+        self.assertEqual(res["items"][0]["remark"], "DSG3 / RNKO")
+        self.assertEqual(res["items"][0]["frozen_on"], "2026-11-30")
+        self.assertEqual(res["items"][1]["cell_kind"], "流穿液")
+        self.assertIsNone(res["items"][1]["cell_count"])
+        self.assertEqual(res["items"][2]["cell_kind"], "浆细胞")
+        self.assertEqual(res["items"][2]["cell_count"], "4E6")
+
+        wb2 = Workbook()
+        ws2 = wb2.active
+        ws2.append(["细胞类型", "冻存日期", "管数", "细胞量", "备注"])
+        ws2.append(["PBMC", "2026-12-01", 2, "1e7", "批次A"])
+        buf2 = BytesIO()
+        wb2.save(buf2)
+        res2 = cell_bank.import_excel(self.db, saved["id"], buf2.getvalue(), "标准.xlsx", created_by="苏正凤")
+        self.assertEqual(res2["imported"], 1)
+        self.assertEqual(res2["items"][0]["cell_kind"], "PBMC")
+        self.assertEqual(res2["items"][0]["tube_count"], 2)
+        self.assertEqual(res2["items"][0]["remark"], "批次A")

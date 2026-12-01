@@ -60,6 +60,8 @@
         </el-col>
       </el-row>
       <div v-if="canEdit" class="bank-actions">
+        <input ref="importInput" type="file" accept=".xlsx" class="bank-file-input" @change="onImportFile" />
+        <el-button :loading="importing" @click="triggerImport">批量导入 Excel</el-button>
         <el-button type="primary" :loading="saving" @click="save">{{ form.id ? '保存修改' : '入库' }}</el-button>
         <el-button @click="resetForm">{{ form.id ? '取消修改' : '清空' }}</el-button>
       </div>
@@ -122,6 +124,7 @@ import {
   checkoutDiscoveryCellBank,
   deleteDiscoveryCellBank,
   fetchDiscoveryCellBank,
+  importDiscoveryCellBank,
   saveDiscoveryCellBank,
 } from '#/api/discoveryWorkbench'
 
@@ -163,6 +166,7 @@ export default {
       items: [],
       loading: false,
       saving: false,
+      importing: false,
       form: {
         id: null,
         cell_kind: '脾细胞',
@@ -279,6 +283,26 @@ export default {
         notifyApiError(error, { messages: { default: '出库失败' } })
       }
     },
+    triggerImport() {
+      if (!this.canEdit || this.importing) return
+      this.$refs.importInput?.click()
+    },
+    async onImportFile(event) {
+      const input = event?.target
+      const file = input?.files?.[0]
+      if (input) input.value = ''
+      if (!file || !this.row?.id || this.importing) return
+      this.importing = true
+      try {
+        const res = await importDiscoveryCellBank(this.row.id, file)
+        ElMessage.success(`已导入 ${res?.imported ?? 0} 条冻存记录`)
+        await this.load()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '批量导入失败' } })
+      } finally {
+        this.importing = false
+      }
+    },
     async remove(record) {
       if (!this.canEdit || !record?.id) return
       try {
@@ -314,6 +338,10 @@ export default {
 .bank-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-bottom: 12px;
+}
+.bank-file-input {
+  display: none;
 }
 </style>

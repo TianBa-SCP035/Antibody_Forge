@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from io import BytesIO
+import re
 from typing import Any
 
+from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -132,3 +136,128 @@ def delete_record(db: Session, record_id: int) -> None:
     _ensure_not_pending(db, row.id)
     db.delete(row)
     db.commit()
+
+
+_HEADER_ALIASES = {
+    "细胞类型": "cell_kind",
+    "类型": "cell_kind",
+    "冻存日期": "frozen_on",
+    "日期": "frozen_on",
+    "管数": "tube_count",
+    "细胞量": "cell_count",
+    "体积": "volume",
+    "冻存位置": "box_location",
+    "位置": "box_location",
+    "盒位": "box_location",
+    "鼠号": "mouse_nos",
+    "操作人": "operator",
+    "备注": "remark",
+}
+_CELL_KIND_COUNT_RE = re.compile(r"^([^\d]+?)\s*([0-9]+(?:\.[0-9]+)?\s*[eE][+-]?\d+.*|[0-9]+.*)$")
+
+
+def _cell_date(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return normalize_date(value)
+
+
+def _split_kind_and_count(raw: Any) -> tuple[str, str | None]:
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return "脾细胞", None
+    match = _CELL_KIND_COUNT_RE.match(text)
+    if match:
+        kind = match.group(1).strip() or "脾细胞"
+        count = match.group(2).strip() or None
+        return kind[: _TEXT_LIMITS["cell_kind"]], (count[: _TEXT_LIMITS["cell_count"]] if count else None)
+    return text[: _TEXT_LIMITS["cell_kind"]], None
+
+
+def import_excel(
+    db: Session,
+    workbench_id: int,
+    content: bytes,
+    filename: str = "",
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    workbench = _workbench(db, workbench_id)
+    if not content:
+        raise ValueError("请上传非空的 Excel 文件")
+    if filename and not filename.lower().endswith(".xlsx"):
+        raise ValueError("仅支持 .xlsx 格式的 Excel 文件")
+    try:
+        wb = load_workbook(BytesIO(content), data_only=True, read_only=True)
+    except Exception as exc:
+        raise ValueError(f"Excel 读取失败：{exc}") from None
+
+    try:
+        ws = wb.active
+        raw_rows = [list(row) for row in ws.iter_rows(values_only=True)]
+    finally:
+        wb.close()
+
+    non_empty = [r for r in raw_rows if any(v is not None and str(v).strip() != "" for v in r)]
+    if not non_empty:
+        raise ValueError("Excel 中没有可导入的数据行")
+
+    first = [str(v).strip() if v is not None else "" for v in non_empty[0]]
+    header_map = {idx: _HEADER_ALIASES[col] for idx, col in enumerate(first) if col in _HEADER_ALIASES}
+    actor = (created_by or "").strip() or None
+    created: list[DiscoveryCellBank] = []
+
+    if header_map:
+        for values in non_empty[1:]:
+            record: dict[str, Any] = {}
+            for idx, field in header_map.items():
+                if idx < len(values):
+                    record[field] = values[idx]
+            kind = _text(record.get("cell_kind"), "cell_kind") or "脾细胞"
+            row = DiscoveryCellBank(
+                workbench_id=workbench.id,
+                discovery_id=workbench.discovery_id,
+                cell_kind=kind,
+                mouse_nos=_text(record.get("mouse_nos"), "mouse_nos") or workbench.mouse_nos,
+                tube_count=_tube_count(record.get("tube_count")),
+                cell_count=_text(record.get("cell_count"), "cell_count"),
+                volume=_text(record.get("volume"), "volume"),
+                box_location=_text(record.get("box_location"), "box_location"),
+                frozen_on=_cell_date(record.get("frozen_on")),
+                operator=_text(record.get("operator"), "operator") or actor,
+                remark=_text(record.get("remark"), "remark"),
+                created_by=actor,
+            )
+            db.add(row)
+            created.append(row)
+    else:
+        for values in non_empty:
+            col0 = str(values[0]).strip() if len(values) > 0 and values[0] is not None else ""
+            col1 = str(values[1]).strip() if len(values) > 1 and values[1] is not None else ""
+            col2 = values[2] if len(values) > 2 else None
+            col3 = values[3] if len(values) > 3 else None
+            kind, count = _split_kind_and_count(col3)
+            remark_parts = [p for p in (col0, col1) if p]
+            remark = " / ".join(remark_parts) if remark_parts else None
+            row = DiscoveryCellBank(
+                workbench_id=workbench.id,
+                discovery_id=workbench.discovery_id,
+                cell_kind=kind,
+                mouse_nos=workbench.mouse_nos,
+                tube_count=1,
+                cell_count=count,
+                frozen_on=_cell_date(col2),
+                operator=actor,
+                remark=_text(remark, "remark"),
+                created_by=actor,
+            )
+            db.add(row)
+            created.append(row)
+
+    if not created:
+        raise ValueError("Excel 中没有可导入的数据行")
+    db.commit()
+    for row in created:
+        db.refresh(row)
+    return {"imported": len(created), "items": [row.to_dict() for row in created]}

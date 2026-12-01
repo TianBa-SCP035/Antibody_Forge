@@ -232,3 +232,22 @@ def delete_cell_bank(
 ) -> dict:
     cell_bank.delete_record(db, data.id)
     return success({"message": "删除成功"})
+
+
+@router.post("/cell_bank/import", dependencies=[require(*WORKBENCH_WRITE_PERMISSIONS, audit="批量导入发现留存细胞冻存")])
+async def import_cell_bank(
+    workbench_id: int = Form(..., gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    content = await file.read()
+    return success(
+        cell_bank.import_excel(
+            db,
+            workbench_id,
+            content,
+            filename=file.filename or "",
+            created_by=actor_name(current_user),
+        )
+    )

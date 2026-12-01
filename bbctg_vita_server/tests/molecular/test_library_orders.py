@@ -954,8 +954,8 @@ class LibraryOrderTests(DbTestCase):
             service.save(self.db, {"id": saved["id"], "fragment_size_bp": "1" * 65})
         long_count = "\n".join(f"达普打管-{i}：8.6E3" for i in range(1, 16))
         self.assertEqual(service.save(self.db, {"id": saved["id"], "positive_cell_count": long_count})["positive_cell_count"], long_count)
-        with self.assertRaisesRegex(ValueError, "不能超过 255"):
-            service.save(self.db, {"id": saved["id"], "positive_cell_count": "1" * 256})
+        with self.assertRaisesRegex(ValueError, "不能超过 1000"):
+            service.save(self.db, {"id": saved["id"], "positive_cell_count": "1" * 1001})
 
     def test_target_forms_stay_a_single_choice(self):
         saved = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "target_forms": "分泌"})
@@ -1176,7 +1176,7 @@ class LibraryOrderTests(DbTestCase):
                 (service.BUILD_PLATE, "1组: 500\n2组: 800\n3组: 1200"),
             ],
         )
-        with self.assertRaisesRegex(ValueError, "不能超过 255"):
+        with self.assertRaisesRegex(ValueError, "不能超过 1000"):
             service.handoff(
                 self.db,
                 {
@@ -1185,7 +1185,7 @@ class LibraryOrderTests(DbTestCase):
                         {
                             "build_type": service.BUILD_POOLED_BCR,
                             "sample_source": service.SOURCE_DAPU_TUBE,
-                            "positive_cell_count": "1" * 256,
+                            "positive_cell_count": "1" * 1001,
                         }
                     ],
                 },

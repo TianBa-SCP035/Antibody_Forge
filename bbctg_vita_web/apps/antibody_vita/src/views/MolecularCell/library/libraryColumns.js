@@ -369,7 +369,7 @@ export const FIELDS = defineFields({
   received_on: dateField('交接日期', allValues('date'), { className: 'date-column-cell', tooltip: false }),
   instrument_on: dateField('上机日期', allValues('date', { range: 'instrumentRange' })),
   blood_collected_on: dateField('采血日期', allValues('date'), { className: 'date-column-cell' }),
-  positive_cell_count: { ...shortText('阳性细胞数'), type: 'textarea', drawer: { sync: true } },
+  positive_cell_count: { ...shortText('阳性细胞数'), max: 1000, type: 'textarea', drawer: { sync: true } },
   plate_nos: {
     label: '板号',
     header: allValues('csv'),

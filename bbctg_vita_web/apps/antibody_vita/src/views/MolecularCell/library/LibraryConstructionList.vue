@@ -89,7 +89,13 @@
         >
           一键出库
         </el-button>
-        <el-button :icon="Stamp" @click="checkoutReviewVisible = true">出库审核</el-button>
+        <el-button
+          v-if="canOpenCheckoutReview"
+          :icon="Stamp"
+          @click="openCheckoutReview"
+        >
+          出库审核
+        </el-button>
         <el-button
           type="primary"
           :icon="Plus"
@@ -503,9 +509,8 @@
       v-model="checkoutVisible"
       :selection="checkoutSelection"
       :headline="checkoutHeadline"
-      @submitted="checkoutReviewVisible = true"
+      @submitted="onCheckoutSubmitted"
     />
-    <LibraryCellCheckoutReviewDialog v-model="checkoutReviewVisible" :can-review="canReviewCheckout" />
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
@@ -538,6 +543,7 @@ import {
   fetchLibraryOrderOptions,
   saveLibraryOrder,
   fetchLibraryRecordedTargets,
+  LIBRARY_CHECKOUT_PAGE,
   LIBRARY_CHECKOUT_REVIEW,
   LIBRARY_CREATED_KEY,
   LIBRARY_EDIT,
@@ -577,7 +583,6 @@ import {
 } from '#/components/workbench'
 import UserSelect from '#/components/UserSelect.vue'
 import LibraryCellCheckoutDialog from './LibraryCellCheckoutDialog.vue'
-import LibraryCellCheckoutReviewDialog from './LibraryCellCheckoutReviewDialog.vue'
 import LibraryResultUploadDialog from './LibraryResultUploadDialog.vue'
 import LibraryRowActions from './LibraryRowActions.vue'
 import { listPageMixin } from '#/utils/listPage'
@@ -735,7 +740,6 @@ export default {
     ElPagination,
     ElSelect,
     LibraryCellCheckoutDialog,
-    LibraryCellCheckoutReviewDialog,
     LibraryResultUploadDialog,
     LibraryRowActions,
     UserSelect,
@@ -778,7 +782,6 @@ export default {
       checkoutVisible: false,
       checkoutSelection: null,
       checkoutHeadline: '',
-      checkoutReviewVisible: false,
       createPick: '',
       listLoaded: false,
       libraryCodeFill: null,
@@ -816,8 +819,8 @@ export default {
     canManageFiles() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
     },
-    canReviewCheckout() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
+    canOpenCheckoutReview() {
+      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_PAGE, LIBRARY_CHECKOUT_REVIEW)
     },
     activeType() {
       return this.listQuery.build_type || ''
@@ -1282,6 +1285,14 @@ export default {
         return
       }
       this.$router.push({ name: 'DiscoveryNgs', query: { run: code } })
+    },
+    openCheckoutReview() {
+      this.$router.push('/molecular-cell/cell-checkout')
+    },
+    onCheckoutSubmitted() {
+      if (this.canOpenCheckoutReview) {
+        this.openCheckoutReview()
+      }
     },
     openRowCheckout(row) {
       this.checkoutSelection = { order_ids: [row.id] }

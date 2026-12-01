@@ -87,13 +87,13 @@
 
 ### 留存细胞冻存
 
-剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。登记错了点该行「修改」，内容回到上方表单，改完保存，不用整行删除。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能修改、出库或删除这条记录。查看用 `discovery.page.workbench`，入库、修改、出库和删除用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`。
+剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。登记错了点该行「修改」，内容回到上方表单，改完保存，不用整行删除。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能修改、出库或删除这条记录。查看用 `discovery.page.workbench`，入库、修改和删除用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`；直接出库仅限拥有 `molecular.library.cell_checkout.review` 的库管操作。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/discovery/workbench/cell_bank?workbench_id=` | 该安排的冻存记录，新的在前 |
 | POST | `/api/discovery/workbench/cell_bank/save` | 新增一条；带 `id` 时修改这一条 |
-| POST | `/api/discovery/workbench/cell_bank/checkout` | 按 `id` 写出库人和出库日期 |
+| POST | `/api/discovery/workbench/cell_bank/checkout` | 按 `id` 写出库人和出库日期（仅需 `molecular.library.cell_checkout.review`） |
 | POST | `/api/discovery/workbench/cell_bank/delete` | 按 `id` 删除 |
 
 ## 5. 跨模块联动

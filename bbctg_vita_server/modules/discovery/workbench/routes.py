@@ -19,6 +19,7 @@ WORKBENCH_VIEW_PERMISSION = "discovery.page.workbench"
 WORKBENCH_EDIT_PERMISSION = "discovery.workbench.edit"
 WORKBENCH_IMMUNE_EDIT_PERMISSION = "discovery.workbench.immune_edit"
 WORKBENCH_WRITE_PERMISSIONS = (WORKBENCH_EDIT_PERMISSION, WORKBENCH_IMMUNE_EDIT_PERMISSION)
+CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 
 
 WorkbenchFields = fields_request_model("DiscoveryWorkbenchFields", service.FIELDS)
@@ -216,7 +217,7 @@ def save_cell_bank(
     return success(cell_bank.save_record(db, data.model_dump(), created_by=actor_name(current_user)))
 
 
-@router.post("/cell_bank/checkout", dependencies=[require(*WORKBENCH_WRITE_PERMISSIONS, audit="发现留存细胞出库")])
+@router.post("/cell_bank/checkout", dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="发现留存细胞出库")])
 def checkout_cell_bank(
     data: CellBankCheckoutRequest,
     db: Session = Depends(get_db),

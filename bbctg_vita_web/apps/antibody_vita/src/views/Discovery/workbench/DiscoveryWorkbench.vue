@@ -510,6 +510,7 @@
       v-model="cellBankVisible"
       :row="cellBankRow"
       :can-edit="canEdit"
+      :can-checkout="canCheckoutCellBank"
     />
   </div>
 </template>
@@ -580,7 +581,7 @@ import {
   fetchDiscoveryWorkbenchRecordedTargets,
 } from '#/api/discoveryWorkbench'
 import { SERUM_PAGE_DETAIL } from '#/api/serum'
-import { LIBRARY_HANDOFF } from '#/api/molecularLibrary'
+import { LIBRARY_CHECKOUT_REVIEW, LIBRARY_HANDOFF } from '#/api/molecularLibrary'
 import { hasAccessCode } from '#/utils/accessCode'
 import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
@@ -777,6 +778,9 @@ export default {
     },
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, ...LIBRARY_HANDOFF)
+    },
+    canCheckoutCellBank() {
+      return hasAccessCode(this.userStore.userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
     canViewSerumProject() {
       return hasAccessCode(this.userStore.userInfo, SERUM_PAGE_DETAIL)

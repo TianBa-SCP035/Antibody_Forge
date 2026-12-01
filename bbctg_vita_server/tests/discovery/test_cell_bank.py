@@ -1,9 +1,17 @@
 """发现工作台留存细胞冻存入库。"""
 
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
 from core.errors import NotFoundError
+from db.session import get_db
 from models.discovery import DiscoveryCellBank, DiscoveryWorkbench
 from models.molecular_cell import MolecularCellCheckoutItem, MolecularCellCheckoutRequest
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.workbench import cell_bank, service
+from server import app
 from support import DbTestCase
 
 
@@ -74,3 +82,49 @@ class CellBankTests(DbTestCase):
             cell_bank.save_record(self.db, {"workbench_id": saved["id"], "cell_kind": "淋巴结", "tube_count": "两管"})
         with self.assertRaisesRegex(ValueError, "请填写细胞类型"):
             cell_bank.save_record(self.db, {"workbench_id": saved["id"], "cell_kind": "  "})
+
+    def test_checkout_endpoint_requires_keeper_permission(self):
+        saved = service.save(self.db, {"project_code": "P4"})
+        record = cell_bank.save_record(self.db, {"workbench_id": saved["id"], "cell_kind": "脾细胞"})
+
+        perms = {"codes": frozenset({"discovery.workbench.edit"})}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", full_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        # 仅有发现工作台编辑权限不能直接出库
+        res = client.post(
+            "/api/discovery/workbench/cell_bank/checkout",
+            json={"id": record["id"], "checked_out_by": "张三"},
+        )
+        self.assertEqual(res.status_code, 403)
+
+        # 拥有库管出库权限可以出库
+        perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        res = client.post(
+            "/api/discovery/workbench/cell_bank/checkout",
+            json={"id": record["id"], "checked_out_by": "张三"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["checked_out_by"], "张三")

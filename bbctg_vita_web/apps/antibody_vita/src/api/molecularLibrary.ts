@@ -6,6 +6,7 @@ export const LIBRARY_PAGE = 'molecular.page.library';
 export const LIBRARY_PAGE_DETAIL = 'molecular.page.library_detail';
 export const LIBRARY_EDIT = 'molecular.library.edit';
 export const LIBRARY_FILE_MANAGE = 'molecular.library.file.manage';
+export const LIBRARY_CHECKOUT_PAGE = 'molecular.page.cell_checkout';
 export const LIBRARY_CHECKOUT_REVIEW = 'molecular.library.cell_checkout.review';
 /** 从发现工作台交接建库：有任一权限即可 */
 export const LIBRARY_HANDOFF = [DISCOVERY_WORKBENCH_EDIT, LIBRARY_EDIT];
@@ -126,11 +127,10 @@ export function submitCellCheckout(data: CellCheckoutSelection & { cell_bank_ids
 }
 
 export function fetchCellCheckoutRequests(status = '') {
-  return requestClient.post(
-    '/molecular-cell/library-orders/cell_checkout/list',
-    { status },
-    skipGlobalErrorHandler,
-  );
+  return requestClient.get('/molecular-cell/library-orders/cell_checkout/list', {
+    params: status ? { status } : undefined,
+    ...skipGlobalErrorHandler,
+  });
 }
 
 export function reviewCellCheckout(data: { id: number; approve: boolean; note?: string }) {
@@ -138,6 +138,41 @@ export function reviewCellCheckout(data: { id: number; approve: boolean; note?: 
     timeout: SAVE_TIMEOUT,
     ...skipGlobalErrorHandler,
   });
+}
+
+export function saveCellCheckoutItemQc(
+  itemId: number,
+  data: { qc_result?: string | null; qc_note?: string | null },
+) {
+  return requestClient.post(`/molecular-cell/library-orders/cell_checkout/items/${itemId}/qc`, data, {
+    timeout: SAVE_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function uploadCellCheckoutItemQcImage(itemId: number, file: File) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return requestClient.post(
+    `/molecular-cell/library-orders/cell_checkout/items/${itemId}/qc_images`,
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: UPLOAD_TIMEOUT,
+      ...skipGlobalErrorHandler,
+    },
+  );
+}
+
+export function deleteCellCheckoutItemQcImage(itemId: number, fileName: string) {
+  return requestClient.delete(
+    `/molecular-cell/library-orders/cell_checkout/items/${itemId}/qc_images/${encodeURIComponent(fileName)}`,
+    skipGlobalErrorHandler,
+  );
+}
+
+export function cellCheckoutItemQcImageUrl(itemId: number, fileName: string) {
+  return `/api/molecular-cell/library-orders/cell_checkout/items/${itemId}/qc_images/${encodeURIComponent(fileName)}`;
 }
 
 export function fetchLibraryFiles(orderId: number | string) {

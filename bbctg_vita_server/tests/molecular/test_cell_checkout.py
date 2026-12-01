@@ -1,12 +1,37 @@
-"""文库构建冻存细胞出库申请与审核。"""
+"""文库构建冻存细胞出库申请、审核与库管质控。"""
 
+import tempfile
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from core.config import get_settings
 from core.errors import NotFoundError
+from db.session import get_db
 from models.discovery import DiscoveryCellBank, DiscoveryWorkbench
 from models.molecular_cell import MolecularCellCheckoutItem, MolecularCellCheckoutRequest, MolecularLibraryOrder
+from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.workbench import cell_bank
 from modules.discovery.workbench import service as discovery_service
 from modules.molecular_cell.library_orders import cell_checkout, service
+from server import app
 from support import DbTestCase
+
+PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
+    "0000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082"
+)
+
+
+class _FakeUpload:
+    def __init__(self, name, content):
+        self.filename = name
+        self.file = BytesIO(content)
 
 
 class CellCheckoutTests(DbTestCase):
@@ -16,7 +41,16 @@ class CellCheckoutTests(DbTestCase):
         MolecularLibraryOrder,
         MolecularCellCheckoutRequest,
         MolecularCellCheckoutItem,
+        SysFeatureFlag,
     )
+
+    def setUp(self):
+        super().setUp()
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        root_patch = patch.object(get_settings(), "repository_root", temp_dir.name)
+        root_patch.start()
+        self.addCleanup(root_patch.stop)
 
     def _order_with_cells(self, code, *cells, build_type=service.BUILD_POOLED_BCR):
         arrangement = discovery_service.save(self.db, {"project_code": f"P-{code}", "mouse_strain": "RN"})
@@ -116,3 +150,119 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual([row["id"] for row in listed["items"]], [request["id"]])
         reviewed = cell_checkout.review(self.db, request["id"], True, "管理员", scope=blocked)
         self.assertEqual(reviewed["status"], "已通过")
+
+    def test_item_qc_save_and_images_service(self):
+        order, banks = self._order_with_cells("C401", {"cell_kind": "脾细胞"})
+        request = cell_checkout.submit(
+            self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
+        )
+        item_id = request["items"][0]["id"]
+        self.assertEqual(request["items"][0]["qc_images"], [])
+
+        saved = cell_checkout.save_item_qc(self.db, item_id, "合格", "活率 95%")
+        self.assertEqual((saved["qc_result"], saved["qc_note"]), ("合格", "活率 95%"))
+        cleared = cell_checkout.save_item_qc(self.db, item_id, "", "")
+        self.assertEqual((cleared["qc_result"], cleared["qc_note"]), (None, None))
+        with self.assertRaisesRegex(ValueError, "质控结论只能选"):
+            cell_checkout.save_item_qc(self.db, item_id, "待定", "")
+
+        uploaded = cell_checkout.add_item_qc_image(self.db, item_id, _FakeUpload("qc1.png", PNG))
+        self.assertEqual(len(uploaded["qc_images"]), 1)
+        stored_name = uploaded["qc_images"][0]["file"]
+        path, orig_name = cell_checkout.get_item_qc_image(self.db, item_id, stored_name)
+        self.assertEqual(orig_name, "qc1.png")
+        self.assertEqual(Path(path).read_bytes()[:8], PNG[:8])
+
+        with self.assertRaisesRegex(ValueError, "请上传图片文件"):
+            cell_checkout.add_item_qc_image(self.db, item_id, _FakeUpload("bad.txt", b"hello"))
+
+        removed = cell_checkout.remove_item_qc_image(self.db, item_id, stored_name)
+        self.assertEqual(removed["qc_images"], [])
+        self.assertFalse(Path(path).exists())
+        with self.assertRaises(NotFoundError):
+            cell_checkout.get_item_qc_image(self.db, item_id, stored_name)
+
+    def test_qc_and_list_http_permissions(self):
+        order, banks = self._order_with_cells("C402", {"cell_kind": "脾细胞"})
+        request = cell_checkout.submit(
+            self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
+        )
+        item_id = request["items"][0]["id"]
+
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", full_name="库管")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="库管",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        # 无权限不可查列表
+        res = client.get("/api/molecular-cell/library-orders/cell_checkout/list")
+        self.assertEqual(res.status_code, 403)
+
+        # 仅有出库审核页查看权限：可查列表，不可写质控/传图
+        perms["codes"] = frozenset({"molecular.page.cell_checkout"})
+        res = client.get("/api/molecular-cell/library-orders/cell_checkout/list")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(len(res.json()["data"]["items"]), 1)
+
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc",
+            json={"qc_result": "合格", "qc_note": "ok"},
+        )
+        self.assertEqual(res.status_code, 403)
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images",
+            files={"file": ("qc.png", PNG, "image/png")},
+        )
+        self.assertEqual(res.status_code, 403)
+
+        # 拥有库管权限：可保存质控、上传图片、读取图片、删除图片
+        perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc",
+            json={"qc_result": "合格", "qc_note": "活率达标"},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["qc_result"], "合格")
+
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images",
+            files={"file": ("qc.png", PNG, "image/png")},
+        )
+        self.assertEqual(res.status_code, 200)
+        file_name = res.json()["data"]["qc_images"][0]["file"]
+
+        # 页面查看权限也可读取质控图片
+        perms["codes"] = frozenset({"molecular.page.cell_checkout"})
+        res = client.get(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.content[:8], PNG[:8])
+
+        # 页面查看权限不可删除图片，库管权限可删除
+        res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
+        self.assertEqual(res.status_code, 403)
+
+        perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["qc_images"], [])

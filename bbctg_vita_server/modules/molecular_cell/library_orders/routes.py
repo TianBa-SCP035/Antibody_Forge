@@ -44,7 +44,9 @@ DETAIL_PERMISSION = "molecular.page.library_detail"
 FILE_PERMISSION = "molecular.library.file.manage"
 QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
 HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
+CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
+CHECKOUT_VIEW_PERMISSIONS = (CHECKOUT_PAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION, PAGE_PERMISSION)
 
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -113,6 +115,11 @@ class CellCheckoutReviewRequest(BaseModel):
     id: int = Field(gt=0)
     approve: bool
     note: str | None = Field(default=None, max_length=500)
+
+
+class CellCheckoutItemQcRequest(BaseModel):
+    qc_result: str | None = Field(default=None, max_length=16)
+    qc_note: str | None = Field(default=None, max_length=500)
 
 
 class FileListRequest(BaseModel):
@@ -301,7 +308,16 @@ def cell_checkout_submit(
     return success(cell_checkout.submit(db, data.model_dump(), actor_name(current_user), scope))
 
 
-@router.post("/cell_checkout/list", dependencies=[require(PAGE_PERMISSION)])
+@router.get("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])
+def cell_checkout_list_get(
+    status: str | None = Query(default=None, max_length=16),
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.list_requests(db, {"status": status}, scope))
+
+
+@router.post("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])
 def cell_checkout_list(
     data: CellCheckoutListRequest | None = None,
     db: Session = Depends(get_db),
@@ -318,6 +334,59 @@ def cell_checkout_review(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(cell_checkout.review(db, data.id, data.approve, actor_name(current_user), data.note, scope))
+
+
+@router.post(
+    "/cell_checkout/items/{item_id}/qc",
+    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="保存出库细胞质控")],
+)
+def cell_checkout_item_qc(
+    item_id: int,
+    data: CellCheckoutItemQcRequest,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.save_item_qc(db, item_id, data.qc_result, data.qc_note, scope))
+
+
+@router.post(
+    "/cell_checkout/items/{item_id}/qc_images",
+    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="上传出库细胞质控图片")],
+)
+def cell_checkout_item_qc_image_upload(
+    item_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope))
+
+
+@router.delete(
+    "/cell_checkout/items/{item_id}/qc_images/{file_name}",
+    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="删除出库细胞质控图片")],
+)
+def cell_checkout_item_qc_image_delete(
+    item_id: int,
+    file_name: str,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope))
+
+
+@router.get(
+    "/cell_checkout/items/{item_id}/qc_images/{file_name}",
+    dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)],
+)
+def cell_checkout_item_qc_image_get(
+    item_id: int,
+    file_name: str,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> FileResponse:
+    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope)
+    return FileResponse(path, filename=name)
 
 
 @router.post("/files/list", dependencies=[require(DETAIL_PERMISSION), audit_quiet("刷新质检核对", "library_file")])

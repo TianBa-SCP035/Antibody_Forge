@@ -78,12 +78,20 @@
           <span v-else>{{ record.checked_out_by }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canEdit" label="操作" width="150" align="center">
+      <el-table-column v-if="canEdit || canCheckout" label="操作" width="150" align="center">
         <template #default="{ row: record }">
           <template v-if="!record.checkout_request_no">
-            <el-button link type="primary" @click="edit(record)">修改</el-button>
-            <el-button link type="primary" @click="checkout(record)">出库</el-button>
-            <el-button link type="danger" @click="remove(record)">删除</el-button>
+            <el-button v-if="canEdit" link type="primary" @click="edit(record)">修改</el-button>
+            <el-button
+              link
+              type="primary"
+              :disabled="!canCheckout"
+              :title="canCheckout ? '' : '仅库管可出库'"
+              @click="checkout(record)"
+            >
+              出库
+            </el-button>
+            <el-button v-if="canEdit" link type="danger" @click="remove(record)">删除</el-button>
           </template>
         </template>
       </el-table-column>
@@ -146,6 +154,7 @@ export default {
     modelValue: { type: Boolean, default: false },
     row: { type: Object, default: null },
     canEdit: { type: Boolean, default: false },
+    canCheckout: { type: Boolean, default: false },
   },
   emits: ['update:modelValue'],
   data() {
@@ -246,7 +255,7 @@ export default {
       }
     },
     async checkout(record) {
-      if (!this.canEdit || !record?.id) return
+      if (!this.canCheckout || !record?.id) return
       let name = ''
       try {
         const result = await ElMessageBox.prompt('填写出库人', '出库', {

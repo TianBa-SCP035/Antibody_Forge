@@ -30,6 +30,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/discovery/workbench', 'discovery.page.workbench'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
+    ['/molecular-cell/cell-checkout', 'molecular.page.cell_checkout'],
     ['/molecular-cell/primer-library', 'molecular.page.primer'],
     ['/molecular-cell/transfection', 'molecular.page.transfection'],
     ['/molecular-cell/transfection/proteins', 'molecular.page.transfection'],

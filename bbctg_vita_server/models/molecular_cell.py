@@ -309,8 +309,14 @@ class MolecularTransfectionOrder(Base):
     study_type: Mapped[str | None] = mapped_column(String(64), comment="课题类型")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")
+    target_type: Mapped[str | None] = mapped_column(String(64), comment="靶点类型")
     pm: Mapped[str | None] = mapped_column(String(64), comment="PM")
     mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="小鼠品系")
+    synthesis_code: Mapped[str | None] = mapped_column(String(64), comment="送测转码")
+    batch_label: Mapped[str | None] = mapped_column(String(255), comment="工单批次")
+    order_sender: Mapped[str | None] = mapped_column(String(128), comment="下单人")
+    synthetic_count: Mapped[int | None] = mapped_column(Integer, comment="合成个数")
+    supply_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="内部转染", comment="供应方式")
     plate_nos: Mapped[list[str] | None] = mapped_column(JSON, comment="孔板编号列表")
     pcr_rows: Mapped[list[dict] | None] = mapped_column(JSON, comment="PCR转染板号与重轻链")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="待转染", comment="状态")
@@ -466,9 +472,14 @@ class MolecularCellCheckoutItem(Base):
     tube_count: Mapped[int | None] = mapped_column(Integer, comment="管数")
     box_location: Mapped[str | None] = mapped_column(String(128), comment="冻存位置")
     remark: Mapped[str | None] = mapped_column(String(500), comment="冻存备注")
+    qc_result: Mapped[str | None] = mapped_column(String(16), comment="库管质控结论：合格/不合格")
+    qc_note: Mapped[str | None] = mapped_column(String(500), comment="库管质控说明")
+    qc_images: Mapped[list[dict] | None] = mapped_column(JSON, comment="库管质控图片列表 [{file,name}]")
 
     def to_dict(self) -> dict:
-        return {
-            column.name: _format_value(getattr(self, column.name))
+        data = {
+            column.name: getattr(self, column.name)
             for column in self.__table__.columns
         }
+        data["qc_images"] = self.qc_images if isinstance(self.qc_images, list) else []
+        return {key: _format_value(value) for key, value in data.items()}

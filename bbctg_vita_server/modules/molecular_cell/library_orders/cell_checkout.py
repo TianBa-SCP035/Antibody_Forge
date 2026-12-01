@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import re
 import secrets
+from pathlib import Path
 from typing import Any
 
+from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from core.errors import NotFoundError
+from integrations.drm_service import decrypt_upload_file_if_available
 from models.discovery import DiscoveryCellBank, DiscoveryWorkbench
 from models.molecular_cell import MolecularCellCheckoutItem, MolecularCellCheckoutRequest, MolecularLibraryOrder
 from modules.molecular_cell.library_orders import service
 from utils.clock import now_local, today_local
 from utils.normalize import parse_date
+from utils.uploads import contained_path, read_limited, upload_filename
 
 STATUS_PENDING = "待审核"
 STATUS_APPROVED = "已通过"
 STATUS_REJECTED = "已驳回"
 STATUS_OPTIONS = (STATUS_PENDING, STATUS_APPROVED, STATUS_REJECTED)
+QC_RESULT_OPTIONS = ("合格", "不合格")
+MAX_QC_IMAGES = 12
+_QC_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+_QC_STORED_NAME = re.compile(r"^[a-f0-9]{16}\.(?:png|jpg|jpeg|gif|webp|bmp)$")
 MAX_ORDERS = 500
 MAX_REQUESTS = 200
 REQUEST_PREFIX = "CKO"
@@ -240,3 +250,119 @@ def review(
     request.review_note = note_text or None
     db.commit()
     return _request_payload(request, list(items))
+
+
+def _qc_image_items(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        return []
+    items = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        stored = str(item.get("file") or "")
+        if not _QC_STORED_NAME.fullmatch(stored):
+            continue
+        name = str(item.get("name") or stored).strip() or stored
+        items.append({"file": stored, "name": name[:255]})
+    return items
+
+
+def _qc_folder(item_id: int) -> Path:
+    return Path(get_settings().repository_root) / "uploads" / "cell_checkout_qc" / str(item_id)
+
+
+def _get_item(db: Session, item_id: int, scope: service.TypeScope = None) -> MolecularCellCheckoutItem:
+    item = db.scalar(
+        select(MolecularCellCheckoutItem)
+        .join(MolecularCellCheckoutRequest, MolecularCellCheckoutRequest.id == MolecularCellCheckoutItem.request_id)
+        .where(MolecularCellCheckoutItem.id == item_id, *_scope_filters(scope))
+    )
+    if not item:
+        raise NotFoundError("出库明细不存在")
+    return item
+
+
+def save_item_qc(
+    db: Session,
+    item_id: int,
+    qc_result: Any = None,
+    qc_note: Any = None,
+    scope: service.TypeScope = None,
+) -> dict[str, Any]:
+    item = _get_item(db, item_id, scope)
+    result = str(qc_result or "").strip() or None
+    if result is not None and result not in QC_RESULT_OPTIONS:
+        raise ValueError("质控结论只能选「合格」或「不合格」")
+    note_text = str(qc_note or "").strip()
+    if len(note_text) > 500:
+        raise ValueError("质控说明不能超过 500 个字")
+    item.qc_result = result
+    item.qc_note = note_text or None
+    db.commit()
+    return item.to_dict()
+
+
+def add_item_qc_image(
+    db: Session,
+    item_id: int,
+    upload: UploadFile,
+    scope: service.TypeScope = None,
+) -> dict[str, Any]:
+    item = _get_item(db, item_id, scope)
+    images = _qc_image_items(item.qc_images)
+    if len(images) >= MAX_QC_IMAGES:
+        raise ValueError(f"每条明细最多上传 {MAX_QC_IMAGES} 张质控图片")
+    filename = upload_filename(upload.filename)
+    suffix = Path(filename).suffix.lower()
+    if suffix not in _QC_IMAGE_SUFFIXES:
+        raise ValueError("请上传图片文件（png/jpg/jpeg/webp/gif/bmp）")
+    content = read_limited(upload, label="图片")
+    if not content:
+        raise ValueError("图片是空的")
+    stored = f"{secrets.token_hex(8)}{suffix}"
+    folder = _qc_folder(item.id)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / stored
+    target.write_bytes(content)
+    decrypt_upload_file_if_available(db, target)
+    item.qc_images = [*images, {"file": stored, "name": filename}]
+    db.commit()
+    return {"item_id": item.id, "qc_images": _qc_image_items(item.qc_images)}
+
+
+def remove_item_qc_image(
+    db: Session,
+    item_id: int,
+    stored_name: str,
+    scope: service.TypeScope = None,
+) -> dict[str, Any]:
+    item = _get_item(db, item_id, scope)
+    stored = str(stored_name or "")
+    images = _qc_image_items(item.qc_images)
+    if not _QC_STORED_NAME.fullmatch(stored) or not any(one["file"] == stored for one in images):
+        raise NotFoundError("图片不存在")
+    path = contained_path(_qc_folder(item.id), stored)
+    if path.is_file():
+        path.unlink()
+    item.qc_images = [one for one in images if one["file"] != stored]
+    db.commit()
+    return {"item_id": item.id, "qc_images": _qc_image_items(item.qc_images)}
+
+
+def get_item_qc_image(
+    db: Session,
+    item_id: int,
+    stored_name: str,
+    scope: service.TypeScope = None,
+) -> tuple[Path, str]:
+    item = _get_item(db, item_id, scope)
+    stored = str(stored_name or "")
+    if not _QC_STORED_NAME.fullmatch(stored):
+        raise NotFoundError("图片不存在")
+    matched = next((one for one in _qc_image_items(item.qc_images) if one["file"] == stored), None)
+    if matched is None:
+        raise NotFoundError("图片不存在")
+    path = contained_path(_qc_folder(item.id), stored)
+    if not path.is_file():
+        raise NotFoundError("图片不存在")
+    return path, matched["name"]

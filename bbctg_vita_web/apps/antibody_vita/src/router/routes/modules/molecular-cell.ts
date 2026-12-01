@@ -6,7 +6,12 @@ const TRANSFECTION_TAB_GROUP = '/molecular-cell/transfection';
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      authority: ['molecular.page.library', 'molecular.page.primer', 'molecular.page.transfection'],
+      authority: [
+        'molecular.page.library',
+        'molecular.page.cell_checkout',
+        'molecular.page.primer',
+        'molecular.page.transfection',
+      ],
       featureCode: 'menu.molecular_cell',
       icon: 'lucide:dna',
       order: 30,
@@ -56,6 +61,19 @@ const routes: RouteRecordRaw[] = [
           activePath: LIBRARY_TAB_GROUP,
           tabGroup: LIBRARY_TAB_GROUP,
           title: '文库质控',
+        },
+      },
+      {
+        name: 'CellCheckoutReview',
+        path: '/molecular-cell/cell-checkout',
+        component: () => import('#/views/MolecularCell/cellCheckout/CellCheckoutReviewPage.vue'),
+        meta: {
+          authority: ['molecular.page.cell_checkout'],
+          featureCode: 'menu.molecular_cell.cell_checkout',
+          icon: 'lucide:stamp',
+          keepAlive: true,
+          order: 15,
+          title: '出库审核',
         },
       },
       {

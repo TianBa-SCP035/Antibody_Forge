@@ -1,8 +1,16 @@
 """引物库：保存规范化、序列核对检索、批量编辑删除、建库引用保护、批量导入导出与表头筛选。"""
 
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from db.session import get_db
+from main import create_app
 from models.molecular_cell import MolecularLibraryOrder, MolecularPrimerIndexCatalog
+from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.primer_catalog import service
 from support import DbTestCase
 
@@ -302,3 +310,60 @@ class PrimerCatalogServiceTests(DbTestCase):
         self.assertEqual(directions, [{"value": "F", "count": 1, "label": "正向"}, {"value": "R", "count": 1, "label": "反向"}])
         statuses = service.get_column_values(self.db, {"field": "active", **only_udp})["items"]
         self.assertEqual([(item["value"], item["count"], item["label"]) for item in statuses], [("active", 1, "启用"), ("inactive", 1, "停用")])
+
+
+class PrimerCatalogHttpPermissionTests(DbTestCase):
+    tables = (MolecularPrimerIndexCatalog, MolecularLibraryOrder, SysFeatureFlag)
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_primer_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("GET", "/api/molecular-cell/library-orders/catalog/options", None),
+            ("POST", "/api/molecular-cell/library-orders/catalog/list", {}),
+            ("POST", "/api/molecular-cell/library-orders/catalog/save", {"name": "P1", "family": "UDP", "direction": "F", "short_sequence": "ACGT"}),
+            ("POST", "/api/molecular-cell/library-orders/catalog/delete", {"id": 1}),
+            ("POST", "/api/molecular-cell/library-orders/catalog/export", {}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        page_only = self._make_client({"molecular.page.primer"})
+        self.assertEqual(page_only.post("/api/molecular-cell/library-orders/catalog/list", json={}).status_code, 200)
+        self.assertEqual(
+            page_only.post(
+                "/api/molecular-cell/library-orders/catalog/save",
+                json={"name": "P1", "family": "UDP", "direction": "F", "short_sequence": "ACGT"},
+            ).status_code,
+            403,
+        )
+
+        editor = self._make_client({"molecular.primer.edit"})
+        self.assertEqual(
+            editor.post(
+                "/api/molecular-cell/library-orders/catalog/save",
+                json={"name": "P1", "family": "UDP", "direction": "F", "short_sequence": "ACGT"},
+            ).status_code,
+            200,
+        )

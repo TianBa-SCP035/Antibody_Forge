@@ -2,10 +2,18 @@
 
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from core.errors import ConflictError
+from db.session import get_db
+from main import create_app
 from models.mega_automation import MegaFlowWorkOrder, MegaFlowWorkOrderDispatch
+from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.mega_automation import service
 from modules.mega_automation.content import (
     build_content_body,
@@ -411,3 +419,51 @@ class FlowWorkOrderContentHashTests(DbTestCase):
         self.assertEqual(resumed["dispatches"][0]["dispatchId"], dispatch_id)
         self.assertEqual(resumed["dispatches"][0]["status"], "pending")
         self.assertEqual(resumed["dispatches"][0]["pause_state"], "")
+
+
+class FlowWorkOrderHttpPermissionTests(DbTestCase):
+    tables = (MegaFlowWorkOrder, MegaFlowWorkOrderDispatch, SysFeatureFlag)
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_flow_work_order_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("GET", "/api/mega-automation/flow-work-orders/meta", None),
+            ("POST", "/api/mega-automation/flow-work-orders/list", {}),
+            ("POST", "/api/mega-automation/flow-work-orders/save", {}),
+            ("POST", "/api/mega-automation/flow-work-orders/1/dispatch", {}),
+            ("POST", "/api/mega-automation/flow-work-orders/1/cancel", {}),
+            ("POST", "/api/mega-automation/flow-work-orders/1/delete", {}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        page_only = self._make_client({"mega.page.flow_work_order"})
+        self.assertEqual(page_only.get("/api/mega-automation/flow-work-orders/meta").status_code, 200)
+        self.assertEqual(page_only.post("/api/mega-automation/flow-work-orders/list", json={}).status_code, 200)
+        self.assertEqual(page_only.post("/api/mega-automation/flow-work-orders/save", json={}).status_code, 403)
+        self.assertEqual(page_only.post("/api/mega-automation/flow-work-orders/1/dispatch", json={}).status_code, 403)
+
+        edit_only = self._make_client({"mega.flow_work_order.edit"})
+        self.assertEqual(edit_only.post("/api/mega-automation/flow-work-orders/1/dispatch", json={}).status_code, 403)

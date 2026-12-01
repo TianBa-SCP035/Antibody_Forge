@@ -237,11 +237,16 @@ def review(
                 select(DiscoveryCellBank).where(DiscoveryCellBank.id.in_([item.cell_bank_id for item in items]))
             ).all()
         }
+        invalid = [
+            str(item.cell_bank_id)
+            for item in items
+            if (bank := banks.get(item.cell_bank_id)) is None or bank.checked_out_on
+        ]
+        if invalid:
+            raise ValueError(f"出库申请包含已不存在或已出库的冻存记录：{', '.join(invalid)}")
         today = today_local().isoformat()
         for item in items:
-            bank = banks.get(item.cell_bank_id)
-            if bank is None or bank.checked_out_on:
-                continue
+            bank = banks[item.cell_bank_id]
             bank.checked_out_by = request.applicant or reviewer
             bank.checked_out_on = today
     request.status = STATUS_APPROVED if approve else STATUS_REJECTED

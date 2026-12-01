@@ -18,9 +18,11 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations import drm_service
-from models.discovery import DiscoveryWorkbench
+from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
+    MolecularCellCheckoutItem,
+    MolecularCellCheckoutRequest,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -1361,6 +1363,26 @@ def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str,
     )
     if transfection_id:
         raise ValueError(f"已交接为转染工单 {transfection_id}，不能删除")
+    ngs_run_id = db.scalar(
+        select(DiscoveryNgsRun.ngs_run_id).where(
+            DiscoveryNgsRun.source_library_order_id == row.library_order_id
+        )
+    )
+    if ngs_run_id:
+        raise ValueError(f"已交接为 NGS 测序单 {ngs_run_id}，不能删除")
+    checkout_request_no = db.scalar(
+        select(MolecularCellCheckoutRequest.request_no)
+        .join(
+            MolecularCellCheckoutItem,
+            MolecularCellCheckoutItem.request_id == MolecularCellCheckoutRequest.id,
+        )
+        .where(
+            MolecularCellCheckoutItem.library_order_id == row.id,
+            MolecularCellCheckoutRequest.status == "待审核",
+        )
+    )
+    if checkout_request_no:
+        raise ValueError(f"已提交冻存细胞出库申请 {checkout_request_no}，审核前不能删除")
     links = list(
         db.scalars(
             select(MolecularLibraryResultLink).where(

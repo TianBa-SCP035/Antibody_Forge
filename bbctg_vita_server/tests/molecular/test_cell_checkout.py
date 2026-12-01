@@ -128,6 +128,23 @@ class CellCheckoutTests(DbTestCase):
         with self.assertRaises(NotFoundError):
             cell_checkout.review(self.db, 999, True, "管理员")
 
+    def test_approve_rejects_missing_or_already_checked_out_cell(self):
+        order, banks = self._order_with_cells("C202", {"cell_kind": "脾细胞"})
+        request = cell_checkout.submit(
+            self.db,
+            {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]},
+            "李四",
+        )
+        self.db.get(DiscoveryCellBank, banks[0]["id"]).checked_out_on = "2026-12-01"
+        self.db.commit()
+
+        with self.assertRaisesRegex(ValueError, "已不存在或已出库"):
+            cell_checkout.review(self.db, request["id"], True, "管理员")
+        self.assertEqual(
+            self.db.get(MolecularCellCheckoutRequest, request["id"]).status,
+            "待审核",
+        )
+
     def test_scope_hides_orders_of_other_build_types(self):
         order, banks = self._order_with_cells("C301", {"cell_kind": "脾细胞"})
         plate_only = frozenset({service.BUILD_PLATE})

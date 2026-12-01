@@ -11,8 +11,10 @@ from starlette.routing import compile_path
 from api import api_routes
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 
-from models.discovery import DiscoveryWorkbench
+from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
+    MolecularCellCheckoutItem,
+    MolecularCellCheckoutRequest,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -21,6 +23,7 @@ from models.molecular_cell import (
     MolecularTransfectionOrder,
 )
 from modules.discovery.workbench import service as discovery_service
+from modules.discovery.ngs import service as ngs_service
 from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
 import modules.system.audit_middleware as audit_middleware
@@ -44,6 +47,9 @@ def _read(primer, direction="F"):
 LIBRARY_ID_RE = re.compile(r"^LIB-\d{6}-[A-Z0-9]{6}$")
 TABLES = (
     DiscoveryWorkbench,
+    DiscoveryNgsRun,
+    MolecularCellCheckoutRequest,
+    MolecularCellCheckoutItem,
     MolecularLibraryOrder,
     MolecularPrimerIndexCatalog,
     MolecularLibraryResultPackage,
@@ -1336,6 +1342,21 @@ class LibraryOrderTests(DbTestCase):
         service.delete_order(self.db, created["items"][0]["id"])
         discovery_service.delete(self.db, row["id"])
         self.assertIsNone(self.db.get(DiscoveryWorkbench, row["id"]))
+
+    def test_delete_protection_after_ngs_handoff(self):
+        library = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "sample_source": service.SOURCE_DAPU_TUBE,
+                "library_code": "NGS-DELETE",
+                "instrument_on": "2026-11-20",
+            },
+        )
+        handed_off = ngs_service.handoff_from_library(self.db, library["id"], created_by="张三")
+        with self.assertRaisesRegex(ValueError, "已交接为 NGS 测序单"):
+            service.delete_order(self.db, library["id"])
+        self.assertIsNotNone(self.db.get(DiscoveryNgsRun, handed_off["id"]))
 
 
 

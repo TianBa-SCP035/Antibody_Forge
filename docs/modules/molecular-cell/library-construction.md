@@ -164,7 +164,7 @@
 |---|---|---|
 | **质检** | `molecular.page.library_detail` | 跳转 `/molecular-cell/library-construction/result?id=<id>` |
 | **交接** | 单细胞孔板：`molecular.library.edit` 或 `molecular.transfection.edit`；其余测序类：`molecular.library.edit` 或 `discovery.ngs.edit` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后调用 `POST /api/discovery/ngs/handoff_library` 新建一条测序单，同一文库可多次交接，见 [NGS测序](../discovery/ngs.md) |
-| **删除** | `molecular.library.edit` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包；已交接为转染工单的不能删除 |
+| **删除** | `molecular.library.edit` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包；已交接为转染或 NGS 测序工单的不能删除，存在待审核冻存细胞出库申请的不能删除 |
 
 ### 4.2 新建、Excel 批量编辑与导出
 
@@ -198,7 +198,7 @@
 
 - **申请**（`LibraryCellCheckoutDialog.vue`）：抽屉顶部「冻存出库」只取本工单（需 `molecular.library.edit`，且只在有来源发现 ID 的工单上显示）；页头「一键出库」要求已填「建库编号」筛选，按当前全部筛选条件（不分页，最多 500 张工单）取工单。弹窗列出可出库记录并默认全选，可取消勾选；提交后整批生成一张申请单（`CKO-yyMMdd-XXXXXX`），申请人取当前用户、申请日期取当天、数量为冻存记录条数。提交时任一记录已出库或已在审核中，整批拒绝并刷新。
 - **审核与库管质控**（独立页面 `/molecular-cell/cell-checkout`，`CellCheckoutReviewPage.vue`）：文库构建页头「出库审核」按钮在有 `molecular.page.cell_checkout` 或 `molecular.library.cell_checkout.review` 权限时显示并直接跳转至独立页。独立页按 `全部`、`待审核`（默认）、`已通过`、`已驳回` 列出申请单（最近 200 张），展示申请单号、状态、申请人、申请日期、明细条数、审核人、审核时间、审核备注；点击或展开行查看明细（建库编号、靶点、上机日期、鼠型、样品来源、细胞类型、细胞数、管数、冻存位置、备注及库管质控）。持有 `molecular.library.cell_checkout.review` 的库管可在明细行内填写质控结论（合格/不合格）、质控说明（≤500 字）并上传/粘贴/删除质控图片（落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/{item_id}/`），无审核权限者只读展示质控信息与图片预览。
-- **通过**：冻存记录写出库人 = 申请人、出库日期 = 审核当天（审核前已出库或已删除的跳过）；**驳回**可填原因（最长 500 字），记录回到可出库。只能审核 `待审核` 的申请单。
+- **通过**：审核前会校验申请明细对应的冻存记录仍存在且未出库；任一记录已出库或已删除，整张申请单保持待审核并拒绝通过。校验通过后写出库人 = 申请人、出库日期 = 审核当天；**驳回**可填原因（最长 500 字），记录回到可出库。只能审核 `待审核` 的申请单。
 - 冻存记录在待审核申请单里时，发现工作台冻存弹窗的出库人显示「审核中」，不能直接出库或删除；且发现工作台的直接出库同样仅限拥有 `molecular.library.cell_checkout.review` 的库管操作。
 
 | 表 | 说明 |
@@ -275,7 +275,7 @@
 | `POST` | `/api/molecular-cell/library-orders/batch_save` | `molecular.library.edit`（每条均仅改上述 4 个质检字段时也接受 `molecular.library.file.manage`） | 批量事务更新已有工单（单次最多 500 条，任一条失败整批回滚） |
 | `POST` | `/api/molecular-cell/library-orders/export_list` | `molecular.page.library` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/library-orders/handoff` | `discovery.workbench.edit` 或 `molecular.library.edit` | 从发现工作台交接批量创建建库工单并更新发现状态 |
-| `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.edit` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染工单的不能删除） |
+| `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.edit` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单 |
 | `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |

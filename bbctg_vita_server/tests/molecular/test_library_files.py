@@ -10,8 +10,10 @@ from fastapi import BackgroundTasks, UploadFile
 from sqlalchemy import select
 
 from core.errors import ForbiddenError, NotFoundError
-from models.discovery import DiscoveryWorkbench
+from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
+    MolecularCellCheckoutItem,
+    MolecularCellCheckoutRequest,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -47,6 +49,9 @@ class _UnreadableStream(io.BytesIO):
 
 TABLES = (
     DiscoveryWorkbench,
+    DiscoveryNgsRun,
+    MolecularCellCheckoutRequest,
+    MolecularCellCheckoutItem,
     MolecularLibraryOrder,
     MolecularPrimerIndexCatalog,
     MolecularLibraryResultPackage,

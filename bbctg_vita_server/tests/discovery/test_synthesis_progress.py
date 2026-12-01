@@ -1,14 +1,21 @@
 """发现合成与验证进度：状态机、权限认领、列表筛选与排队并发。"""
 
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlalchemy import event, select, update
 
 from core.errors import ConflictError, ForbiddenError
+from db.session import get_db
+from main import create_app
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
+from models.system import SysFeatureFlag
 from models.target import Target
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.synthesis_progress import one_sync, service
 from support import DbTestCase
 
@@ -1097,3 +1104,92 @@ class CancelledVisibilityTests(DbTestCase):
         self.assertFalse(service.sees_cancelled(frozenset({"flow", "pm"})))
         self.assertFalse(service.sees_cancelled(frozenset()))
         self.assertEqual(open_row["target_name"], "OPEN")
+
+
+class SynthesisProgressHttpPermissionTests(DbTestCase):
+    tables = (*TABLES, SysFeatureFlag)
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_synthesis_routes_enforce_403_and_scoped_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("POST", "/api/discovery/synthesis-progress/list", {}),
+            ("GET", "/api/discovery/synthesis-progress/options", None),
+            ("GET", "/api/discovery/synthesis-progress/recorded_targets", None),
+            ("POST", "/api/discovery/synthesis-progress/save", {"target_name": "CD3"}),
+            ("POST", "/api/discovery/synthesis-progress/claim", {"id": 1}),
+            ("POST", "/api/discovery/synthesis-progress/reorder", {"moved_id": 1, "target_id": 2}),
+            ("POST", "/api/discovery/synthesis-progress/delete", {"id": 1}),
+            ("POST", "/api/discovery/synthesis-progress/adopt_source", {"id": 1}),
+            ("POST", "/api/discovery/synthesis-progress/sync_now", {}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        # 仅页面查看权限：可查列表与选项，但看 synthetic_corp 筛选值报 403，且选项里隐藏合成公司，写接口全部 403
+        viewer = self._make_client({"discovery.page.synthesis_progress"})
+        self.assertEqual(viewer.post("/api/discovery/synthesis-progress/list", json={}).status_code, 200)
+        opts_resp = viewer.get("/api/discovery/synthesis-progress/options")
+        self.assertEqual(opts_resp.status_code, 200)
+        self.assertEqual(opts_resp.json()["data"]["synthetic_corps"], [])
+        self.assertEqual(
+            viewer.post(
+                "/api/discovery/synthesis-progress/column_values",
+                json={"field": "synthetic_corp"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(viewer.post("/api/discovery/synthesis-progress/save", json={"target_name": "CD3"}).status_code, 403)
+        self.assertEqual(viewer.post("/api/discovery/synthesis-progress/claim", json={"id": 1}).status_code, 403)
+
+        # 亲和力/流式局部编辑权限：无权认领、排序、删除、外部同步
+        affinity_only = self._make_client({"discovery.synthesis_progress.affinity_edit"})
+        self.assertEqual(affinity_only.post("/api/discovery/synthesis-progress/claim", json={"id": 1}).status_code, 403)
+        self.assertEqual(
+            affinity_only.post("/api/discovery/synthesis-progress/reorder", json={"moved_id": 1, "target_id": 2}).status_code,
+            403,
+        )
+        self.assertEqual(affinity_only.post("/api/discovery/synthesis-progress/delete", json={"id": 1}).status_code, 403)
+        self.assertEqual(affinity_only.post("/api/discovery/synthesis-progress/sync_now", json={}).status_code, 403)
+
+        # PM 编辑权限：无权 adopt_source / sync_now（仅 full edit 可调）
+        pm_only = self._make_client({"discovery.synthesis_progress.pm_edit"})
+        self.assertEqual(pm_only.post("/api/discovery/synthesis-progress/adopt_source", json={"id": 1}).status_code, 403)
+        self.assertEqual(pm_only.post("/api/discovery/synthesis-progress/sync_now", json={}).status_code, 403)
+
+        # 完整编辑权限：可查 synthetic_corp 筛选值并新建记录
+        full_editor = self._make_client({"discovery.page.synthesis_progress", "discovery.synthesis_progress.edit"})
+        self.assertEqual(
+            full_editor.post(
+                "/api/discovery/synthesis-progress/column_values",
+                json={"field": "synthetic_corp"},
+            ).status_code,
+            200,
+        )
+        created = full_editor.post(
+            "/api/discovery/synthesis-progress/save",
+            json={"target_name": "PD-1"},
+        )
+        self.assertNotEqual(created.status_code, 403)
+

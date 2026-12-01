@@ -3,12 +3,16 @@
 import re
 import unittest
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
 from core.errors import NotFoundError
+from db.session import get_db
+from main import create_app
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularLibraryOrder,
@@ -21,8 +25,10 @@ from models.molecular_cell import (
     MolecularTransfectionProtein,
 )
 from models.supernatant import SynthesisSupernatantWell
+from models.system import SysFeatureFlag
 from models.target import Target
-from modules.auth.permissions import PermissionRequirement, UserContext
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.molecular_cell.library_orders import service as library_service
 from modules.molecular_cell.transfection import proteins, service
@@ -536,3 +542,94 @@ class TransfectionRouteTests(unittest.TestCase):
             requirement = self._requirement(path)
             with self.assertRaises(HTTPException):
                 requirement(_user(["molecular.page.transfection", "molecular.library.edit"]))
+
+
+class TransfectionHttpPermissionTests(DbTestCase):
+    tables = (
+        Target,
+        MolecularLibraryOrder,
+        MolecularTransfectionOrder,
+        MolecularTransfectionProtein,
+        MolecularTransfectionItem,
+        DiscoverySynthesisOrder,
+        SysFeatureFlag,
+    )
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_transfection_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("GET", "/api/molecular-cell/transfection/options", None),
+            ("GET", "/api/molecular-cell/transfection/recorded_targets", None),
+            ("POST", "/api/molecular-cell/transfection/list", {}),
+            ("POST", "/api/molecular-cell/transfection/save", {"transfection_type": service.TYPE_PLASMID}),
+            ("POST", "/api/molecular-cell/transfection/delete", {"id": 1}),
+            ("POST", "/api/molecular-cell/transfection/handoff_library", {"library_order_id": 1}),
+            ("POST", "/api/molecular-cell/transfection/handoff_synthesis", {"id": 1}),
+            ("POST", "/api/molecular-cell/transfection/proteins/list", {}),
+            ("POST", "/api/molecular-cell/transfection/proteins/clear", {"id": 1}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        page_only = self._make_client({"molecular.page.transfection"})
+        self.assertEqual(page_only.get("/api/molecular-cell/transfection/options").status_code, 200)
+        self.assertEqual(page_only.get("/api/molecular-cell/transfection/recorded_targets").status_code, 200)
+        self.assertEqual(page_only.post("/api/molecular-cell/transfection/list", json={}).status_code, 200)
+        self.assertEqual(page_only.post("/api/molecular-cell/transfection/proteins/list", json={}).status_code, 200)
+        self.assertEqual(
+            page_only.post(
+                "/api/molecular-cell/transfection/save",
+                json={"transfection_type": service.TYPE_PLASMID},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            page_only.post("/api/molecular-cell/transfection/handoff_library", json={"library_order_id": 1}).status_code,
+            403,
+        )
+        self.assertEqual(
+            page_only.post("/api/molecular-cell/transfection/proteins/clear", json={"id": 1}).status_code,
+            403,
+        )
+
+        # 文库编辑权限仅能触发 handoff_library，不能保存或清空转染蛋白
+        lib_edit = self._make_client({"molecular.library.edit"})
+        self.assertEqual(
+            lib_edit.post("/api/molecular-cell/transfection/proteins/clear", json={"id": 1}).status_code,
+            403,
+        )
+        self.assertNotEqual(
+            lib_edit.post("/api/molecular-cell/transfection/handoff_library", json={"library_order_id": 9999}).status_code,
+            403,
+        )
+
+        # 转染编辑权限可新建工单
+        editor = self._make_client({"molecular.transfection.edit"})
+        saved = editor.post(
+            "/api/molecular-cell/transfection/save",
+            json={"transfection_type": service.TYPE_PLASMID, "target_name": "CD3"},
+        )
+        self.assertEqual(saved.status_code, 200)
+

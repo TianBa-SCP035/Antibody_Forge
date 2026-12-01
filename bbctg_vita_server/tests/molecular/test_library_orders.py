@@ -1142,6 +1142,55 @@ class LibraryOrderTests(DbTestCase):
         )
         self.assertEqual(result["items"][0]["positive_cell_count"], "约120")
 
+    def test_handoff_splits_positive_cell_count_by_item_group(self):
+        row = self._discovery(positive_cell_count="1组: 500\n2组: 800\n3组: 1200")
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": " 1组: 500 ",
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": "3组: 1200",
+                    },
+                    {
+                        "build_type": service.BUILD_PLATE,
+                        "sample_source": service.SOURCE_DAPU_PLATE,
+                    },
+                ],
+            },
+        )
+        items = result["items"]
+        self.assertEqual(len(items), 3)
+        self.assertEqual(
+            [(item["build_type"], item["positive_cell_count"]) for item in items],
+            [
+                (service.BUILD_POOLED_BCR, "1组: 500"),
+                (service.BUILD_POOLED_BCR, "3组: 1200"),
+                (service.BUILD_PLATE, "1组: 500\n2组: 800\n3组: 1200"),
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, "不能超过 255"):
+            service.handoff(
+                self.db,
+                {
+                    "discovery_workbench_id": row["id"],
+                    "items": [
+                        {
+                            "build_type": service.BUILD_POOLED_BCR,
+                            "sample_source": service.SOURCE_DAPU_TUBE,
+                            "positive_cell_count": "1" * 256,
+                        }
+                    ],
+                },
+            )
+
     def test_handoff_does_not_change_wait_seq(self):
         row = self._discovery(status=service.DISCOVERY_WAIT_SEQ)
         result = service.handoff(

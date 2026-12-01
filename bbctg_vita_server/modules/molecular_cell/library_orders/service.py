@@ -1530,7 +1530,9 @@ def list_by_discovery(
     }
 
 
-def _validate_handoff_item(row: DiscoveryWorkbench, item: dict[str, Any]) -> tuple[str, str, str | None]:
+def _validate_handoff_item(
+    row: DiscoveryWorkbench, item: dict[str, Any]
+) -> tuple[str, str, str | None, str | None]:
     build_type = _normalize_build_type(item.get("build_type"))
     sample_source = str(
         normalize_choice(
@@ -1551,7 +1553,17 @@ def _validate_handoff_item(row: DiscoveryWorkbench, item: dict[str, Any]) -> tup
     if build_type in INSTRUMENT_DATE_BUILDS:
         if not str(row.harvest_date or "").strip():
             raise ValueError("请先在发现台填写剖鼠日期（将作为上机日期）")
-    return build_type, sample_source, sample_type
+    raw_cell_count = item.get("positive_cell_count")
+    positive_cell_count = (
+        clean_text(
+            FIELDS["positive_cell_count"],
+            row.positive_cell_count if raw_cell_count is None else raw_cell_count,
+            keep_breaks=True,
+        )
+        if build_type in POSITIVE_CELL_COUNT_BUILDS
+        else None
+    )
+    return build_type, sample_source, sample_type, positive_cell_count
 
 
 def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -> None:
@@ -1589,11 +1601,11 @@ def handoff(
     if row.status in DISCOVERY_TERMINAL_STATUSES:
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(row, item) for item in raw_items]
-    for build_type, _sample_source, _sample_type in normalized:
+    for build_type, _sample_source, _sample_type, _positive_cell_count in normalized:
         _require_in_scope(build_type, scope)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
-    for build_type, sample_source, sample_type in normalized:
+    for build_type, sample_source, sample_type, positive_cell_count in normalized:
         mouse_strain = _normalize_mouse_strain(row.mouse_strain)
         resolved_sample_type = sample_type or _auto_sample_type(mouse_strain)
         if build_type == BUILD_PLASMA_NGS and resolved_sample_type not in (None, *PLASMA_SAMPLE_TYPES):
@@ -1616,11 +1628,7 @@ def handoff(
                 else None
             ),
             cell_type=DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None,
-            positive_cell_count=(
-                clean_text(FIELDS["positive_cell_count"], row.positive_cell_count, keep_breaks=True)
-                if build_type in POSITIVE_CELL_COUNT_BUILDS
-                else None
-            ),
+            positive_cell_count=positive_cell_count,
             status=STATUS_PENDING,
             priority=row.priority,
             target_forms=None,

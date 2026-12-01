@@ -248,6 +248,8 @@ function setSelectEditor(el) {
               :min-width="minWidth(column)"
               :align="column.align"
               :header-align="column.align"
+              :show-overflow="column.wrap ? false : undefined"
+              :class-name="column.wrap ? 'sheet-wrap-cell' : undefined"
               :edit-render="host.sheetEditRender(column)"
               :formatter="host.sheetFormatter(column)"
             >

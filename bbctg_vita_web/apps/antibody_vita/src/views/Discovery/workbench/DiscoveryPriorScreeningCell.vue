@@ -18,7 +18,7 @@
         type="textarea"
         :rows="4"
         maxlength="2000"
-        placeholder="文字"
+        placeholder="一个平台写一行"
         :disabled="!canEdit"
         @change="commitText"
       />
@@ -193,7 +193,7 @@ export default {
 }
 .prior-open {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   width: 100%;
   min-height: 24px;
@@ -206,9 +206,9 @@ export default {
   cursor: pointer;
 }
 .prior-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-line;
+  line-height: 1.4;
+  word-break: break-word;
 }
 .prior-count,
 .prior-empty {

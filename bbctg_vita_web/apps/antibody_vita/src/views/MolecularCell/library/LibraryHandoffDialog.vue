@@ -63,6 +63,31 @@
         </section>
       </div>
 
+      <div v-if="showCellGroups" class="cell-groups">
+        <div class="cell-groups-head">
+          <span class="cell-groups-title">
+            按组分行下单
+            <em>已选 {{ checkedCellGroups.length }} / {{ cellGroups.length }} 组</em>
+          </span>
+          <div class="cell-groups-actions">
+            <button type="button" class="link-btn" @click="setAllCellGroups(true)">全选</button>
+            <button type="button" class="link-btn" @click="setAllCellGroups(false)">全不选</button>
+          </div>
+        </div>
+        <div class="cell-groups-list">
+          <div v-for="group in cellGroups" :key="group.key" class="cell-group-row">
+            <el-checkbox v-model="group.checked" />
+            <el-input
+              v-model="group.text"
+              size="small"
+              maxlength="255"
+              placeholder="该组阳性细胞数"
+              :disabled="!group.checked"
+            />
+          </div>
+        </div>
+      </div>
+
       <p v-if="needsInstrumentDate && !preview.instrument_on" class="gate-hint">
         孔板、打管、浆细胞直测和噬菌体展示需要先在发现台填写剖鼠日期，交接后写入上机日期。
       </p>
@@ -77,7 +102,7 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElMessage } from 'element-plus'
+import { ElButton, ElCheckbox, ElDialog, ElInput, ElMessage } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -101,12 +126,15 @@ const HANDOFF_LABELS = {
   'dapu-tube': '打管加 Barcode',
   'dapu-tube-barcode': '打管',
 }
+const DAPU_TUBE_PICK_IDS = ['dapu-tube', 'dapu-tube-barcode']
 
 export default {
   name: 'LibraryHandoffDialog',
   components: {
     ElButton,
+    ElCheckbox,
     ElDialog,
+    ElInput,
   },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -121,6 +149,7 @@ export default {
       existing: [],
       buildTypeScope: null,
       selectedIds: [],
+      cellGroups: [],
       loadRequestId: 0,
     }
   },
@@ -155,8 +184,22 @@ export default {
     needsInstrumentDate() {
       return this.selectedPicks.some((item) => INSTRUMENT_DATE_BUILDS.includes(item.buildType))
     },
+    hasDapuTubeSelected() {
+      return this.selectedIds.some((id) => DAPU_TUBE_PICK_IDS.includes(id))
+    },
+    showCellGroups() {
+      return this.cellGroups.length > 1 && this.hasDapuTubeSelected
+    },
+    checkedCellGroups() {
+      return this.cellGroups.filter((item) => item.checked)
+    },
     canSubmit() {
-      return !this.saving && this.selectedPicks.length > 0 && !(this.needsInstrumentDate && !this.preview.instrument_on)
+      return (
+        !this.saving
+        && this.selectedPicks.length > 0
+        && !(this.needsInstrumentDate && !this.preview.instrument_on)
+        && (!this.showCellGroups || this.checkedCellGroups.length > 0)
+      )
     },
   },
   watch: {
@@ -231,6 +274,15 @@ export default {
           if (pick && !ids.includes(pick.id)) ids.push(pick.id)
         })
         this.selectedIds = ids
+        const lines = String(this.preview.positive_cell_count || '')
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .filter(Boolean)
+        this.cellGroups = lines.map((text, index) => ({
+          key: index + 1,
+          checked: true,
+          text,
+        }))
       } catch (error) {
         if (requestId !== this.loadRequestId || !this.modelValue) return
         notifyApiError(error, { messages: { default: '加载交接信息失败' } })
@@ -249,17 +301,36 @@ export default {
         query: { created: row.id },
       })
     },
+    setAllCellGroups(checked) {
+      this.cellGroups.forEach((item) => {
+        item.checked = checked
+      })
+    },
     async confirm() {
       if (!this.canSubmit) return
       this.saving = true
       try {
-        const result = await handoffLibraryOrders({
-          discovery_workbench_id: this.discoveryRow.id,
-          items: this.selectedPicks.map((pick) => ({
+        const items = []
+        this.selectedPicks.forEach((pick) => {
+          const base = {
             build_type: pick.buildType,
             sample_source: pick.source,
             ...(pick.sampleType ? { sample_type: pick.sampleType } : {}),
-          })),
+          }
+          if (this.showCellGroups && DAPU_TUBE_PICK_IDS.includes(pick.id)) {
+            this.checkedCellGroups.forEach((group) => {
+              items.push({
+                ...base,
+                positive_cell_count: group.text.trim(),
+              })
+            })
+          } else {
+            items.push(base)
+          }
+        })
+        const result = await handoffLibraryOrders({
+          discovery_workbench_id: this.discoveryRow.id,
+          items,
         })
         const created = result?.items || []
         ElMessage.success(`已创建 ${created.length} 条建库工单`)
@@ -444,6 +515,66 @@ export default {
 .handoff-chip em {
   margin-left: 6px;
   font-size: 12px;
+}
+
+.cell-groups {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-light);
+}
+
+.cell-groups-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.cell-groups-title {
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cell-groups-title em {
+  margin-left: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.cell-groups-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  opacity: 0.8;
+}
+
+.cell-groups-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cell-group-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .gate-hint {

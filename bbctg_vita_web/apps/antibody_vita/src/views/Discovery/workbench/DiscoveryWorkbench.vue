@@ -1257,4 +1257,10 @@ export default {
 .line-suggest-item:hover {
   background: var(--el-fill-color-light);
 }
+td.prior-screening-cell .cell {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: normal;
+  line-height: 1.4;
+}
 </style>

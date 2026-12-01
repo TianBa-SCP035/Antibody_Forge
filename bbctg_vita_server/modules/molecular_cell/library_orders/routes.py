@@ -81,10 +81,19 @@ class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class HandoffItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    build_type: str | None = None
+    sample_source: str | None = None
+    sample_type: str | None = None
+    positive_cell_count: str | None = None
+
+
 class HandoffRequest(BaseModel):
     discovery_workbench_id: int | None = Field(default=None, gt=0)
     discovery_id: str | None = None
-    items: list[dict] = Field(min_length=1)
+    items: list[HandoffItem] = Field(min_length=1)
 
 
 class CellCheckoutSelection(BaseModel):

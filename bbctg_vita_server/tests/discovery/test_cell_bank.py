@@ -35,8 +35,36 @@ class CellBankTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "请填写出库人"):
             cell_bank.checkout_record(self.db, record["id"], " ")
 
+        updated = cell_bank.save_record(
+            self.db,
+            {
+                "id": record["id"],
+                "workbench_id": saved["id"],
+                "cell_kind": "淋巴结",
+                "tube_count": "3",
+                "box_location": "B-2",
+            },
+        )
+        self.assertEqual(updated["id"], record["id"])
+        self.assertEqual((updated["cell_kind"], updated["tube_count"], updated["box_location"]), ("淋巴结", 3, "B-2"))
+        self.assertEqual(len(cell_bank.list_records(self.db, saved["id"])["items"]), 1)
+
         cell_bank.delete_record(self.db, record["id"])
         self.assertEqual(cell_bank.list_records(self.db, saved["id"])["items"], [])
+
+    def test_pending_checkout_cannot_be_edited(self):
+        saved = service.save(self.db, {"project_code": "P3"})
+        record = cell_bank.save_record(self.db, {"workbench_id": saved["id"], "cell_kind": "脾细胞"})
+        request = MolecularCellCheckoutRequest(request_no="CKO-TEST-EDIT", status="待审核", item_count=1)
+        self.db.add(request)
+        self.db.flush()
+        self.db.add(MolecularCellCheckoutItem(request_id=request.id, cell_bank_id=record["id"]))
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "出库审核中"):
+            cell_bank.save_record(
+                self.db,
+                {"id": record["id"], "workbench_id": saved["id"], "cell_kind": "淋巴结"},
+            )
 
     def test_rejects_unknown_arrangement_and_bad_count(self):
         with self.assertRaises(NotFoundError):

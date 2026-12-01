@@ -22,6 +22,11 @@
 .sheet-wrap :deep(.vxe-body--column) {
   cursor: cell;
 }
+.sheet-wrap :deep(.sheet-wrap-cell > .vxe-cell),
+.sheet-wrap :deep(.sheet-wrap-cell > .vxe-cell > .vxe-cell--wrapper) {
+  white-space: pre-line;
+  line-height: 1.35;
+}
 .sheet-wrap :deep(.vxe-body--column.col--active),
 .sheet-wrap :deep(.sheet-grid-editor),
 .sheet-wrap :deep(.sheet-grid-editor input),

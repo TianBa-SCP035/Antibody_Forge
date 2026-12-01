@@ -94,8 +94,8 @@ export const FIELDS = defineFields({
     type: 'textarea',
     max: 2000,
     header: { type: 'text', values: 'search', top: { query: 'prior_screening', kind: 'contains' } },
-    list: { show: true, minWidth: 160, tooltip: false },
-    sheet: { minWidth: 160, readonly: true },
+    list: { show: true, minWidth: 220, tooltip: false, className: 'prior-screening-cell' },
+    sheet: { minWidth: 220, readonly: true, wrap: true },
     drawer: { wide: true },
   },
   boost_antigen: {

@@ -28,7 +28,7 @@
 | `mouse_count` | 小鼠只数 | 可空非负整数，`0` 合法 |
 | `mouse_nos` / `serum_titer` | 鼠号 / 血清效价 | 保留换行 |
 | `screening_methods` | 筛选方式 | `达普`、`噬菌体`、`Beacon`、`NGS` 多选，英文逗号存储 |
-| `prior_screening` | 既往筛选 | 文字最长 2000 字，可另传最多 12 张图片（png、jpg、gif、webp、bmp）。弹窗打开后直接 Ctrl+V 粘贴截图或复制的图片，一次可粘多张；点图片看原图，可缩放、前后翻。文字粘贴仍进文字框。图片不进文本保存，走 `/prior_screening/upload`、`/remove`、`/file` |
+| `prior_screening` | 既往筛选 | 文字最长 2000 字，可另传最多 12 张图片（png、jpg、gif、webp、bmp）。一个平台写一行。工作台列表按原文换行显示全部文字，多个平台的历史不用点开就能看完。弹窗打开后直接 Ctrl+V 粘贴截图或复制的图片，一次可粘多张；点图片看原图，可缩放、前后翻。文字粘贴仍进文字框。图片不进文本保存，走 `/prior_screening/upload`、`/remove`、`/file` |
 | `harvest_date` | 剖鼠日期 | `YYYY-MM-DD`；文库交接时作为上机日期。早于今天的日期不能再改；今天和之后的日期可以改，方便换项目后重调 |
 | `boost_date` | 冲击日期 | 修改剖鼠日期时自动设为剖鼠日期前 5 天；之后可单独修改 |
 | `positive_cell_count` | 阳性细胞数 | 保留换行，最长 255 字符 |
@@ -87,12 +87,12 @@
 
 ### 留存细胞冻存
 
-剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能出库或删除这条记录。查看用 `discovery.page.workbench`，入库、出库和删除用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`。
+剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。登记错了点该行「修改」，内容回到上方表单，改完保存，不用整行删除。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能修改、出库或删除这条记录。查看用 `discovery.page.workbench`，入库、修改、出库和删除用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/discovery/workbench/cell_bank?workbench_id=` | 该安排的冻存记录，新的在前 |
-| POST | `/api/discovery/workbench/cell_bank/save` | 新增一条 |
+| POST | `/api/discovery/workbench/cell_bank/save` | 新增一条；带 `id` 时修改这一条 |
 | POST | `/api/discovery/workbench/cell_bank/checkout` | 按 `id` 写出库人和出库日期 |
 | POST | `/api/discovery/workbench/cell_bank/delete` | 按 `id` 删除 |
 

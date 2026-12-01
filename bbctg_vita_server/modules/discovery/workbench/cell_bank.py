@@ -90,6 +90,7 @@ def save_record(db: Session, data: dict[str, Any], created_by: str | None = None
         row = db.get(DiscoveryCellBank, int(record_id))
         if not row or row.workbench_id != workbench.id:
             raise NotFoundError("冻存记录不存在")
+        _ensure_not_pending(db, row.id)
     else:
         row = DiscoveryCellBank(workbench_id=workbench.id, cell_kind="脾细胞")
         row.created_by = (created_by or "").strip() or None

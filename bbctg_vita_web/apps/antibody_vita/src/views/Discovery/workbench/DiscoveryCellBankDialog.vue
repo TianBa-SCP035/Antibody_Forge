@@ -60,8 +60,8 @@
         </el-col>
       </el-row>
       <div v-if="canEdit" class="bank-actions">
-        <el-button type="primary" :loading="saving" @click="save">入库</el-button>
-        <el-button @click="resetForm">清空</el-button>
+        <el-button type="primary" :loading="saving" @click="save">{{ form.id ? '保存修改' : '入库' }}</el-button>
+        <el-button @click="resetForm">{{ form.id ? '取消修改' : '清空' }}</el-button>
       </div>
     </el-form>
     <el-table v-loading="loading" :data="items" size="small" max-height="280" empty-text="还没有冻存记录">
@@ -78,9 +78,10 @@
           <span v-else>{{ record.checked_out_by }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canEdit" label="操作" width="110" align="center">
+      <el-table-column v-if="canEdit" label="操作" width="150" align="center">
         <template #default="{ row: record }">
           <template v-if="!record.checkout_request_no">
+            <el-button link type="primary" @click="edit(record)">修改</el-button>
             <el-button link type="primary" @click="checkout(record)">出库</el-button>
             <el-button link type="danger" @click="remove(record)">删除</el-button>
           </template>
@@ -154,6 +155,7 @@ export default {
       loading: false,
       saving: false,
       form: {
+        id: null,
         cell_kind: '脾细胞',
         mouse_nos: '',
         tube_count: '',
@@ -175,6 +177,7 @@ export default {
   methods: {
     emptyForm() {
       return {
+        id: null,
         cell_kind: '脾细胞',
         mouse_nos: this.row?.mouse_nos || '',
         tube_count: '',
@@ -184,6 +187,20 @@ export default {
         frozen_on: today(),
         operator: '',
         remark: '',
+      }
+    },
+    edit(record) {
+      this.form = {
+        id: record.id,
+        cell_kind: record.cell_kind || '脾细胞',
+        mouse_nos: record.mouse_nos || '',
+        tube_count: record.tube_count ?? '',
+        cell_count: record.cell_count || '',
+        volume: record.volume || '',
+        box_location: record.box_location || '',
+        frozen_on: record.frozen_on || '',
+        operator: record.operator || '',
+        remark: record.remark || '',
       }
     },
     resetForm() {
@@ -212,17 +229,18 @@ export default {
     async save() {
       if (!this.canEdit || !this.row?.id || this.saving) return
       this.saving = true
+      const editing = Boolean(this.form.id)
       try {
         await saveDiscoveryCellBank({
           workbench_id: this.row.id,
           ...this.form,
           tube_count: this.form.tube_count === '' ? null : this.form.tube_count,
         })
-        ElMessage.success('已入库')
+        ElMessage.success(editing ? '已保存' : '已入库')
         this.resetForm()
         await this.load()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '冻存入库失败' } })
+        notifyApiError(error, { messages: { default: editing ? '保存冻存记录失败' : '冻存入库失败' } })
       } finally {
         this.saving = false
       }

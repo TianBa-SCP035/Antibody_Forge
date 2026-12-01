@@ -65,6 +65,39 @@
         <template #default="{ row }">{{ row.registered_here ? '本单登记' : '已有' }}</template>
       </ElTableColumn>
     </ElTable>
+
+    <section v-if="plates.length" class="plate-layout">
+      <div class="plate-layout-head">
+        <h3 class="protein-title">版布局</h3>
+        <span class="plate-hint">按清单顺序竖向排：A1→H1，再 A2→H2</span>
+      </div>
+      <div v-for="plate in plates" :key="plate.no" class="plate">
+        <p v-if="plates.length > 1" class="plate-no">第 {{ plate.no }} 板</p>
+        <div class="plate-scroll">
+          <table class="plate-grid">
+            <thead>
+              <tr>
+                <th></th>
+                <th v-for="column in 12" :key="column">{{ column }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in plate.rows" :key="row.letter">
+                <th>{{ row.letter }}</th>
+                <td
+                  v-for="well in row.wells"
+                  :key="well.label"
+                  :title="well.title"
+                  :class="{ filled: Boolean(well.name) }"
+                >
+                  <span class="well-name">{{ well.name }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -96,6 +129,7 @@ import {
 } from '#/api/molecularTransfection';
 import { downloadBlob } from '#/utils/file-resource';
 
+import { platesFromItems } from './plateLayout.js';
 import { proteinRowsFromWorkbook } from './proteinSheet';
 
 type OrderProtein = {
@@ -121,6 +155,7 @@ const importing = ref(false);
 const clearing = ref(false);
 const problems = ref('');
 const importable = computed(() => props.canEdit && !props.lockReason);
+const plates = computed(() => platesFromItems(items.value));
 let loadSeq = 0;
 
 async function load() {
@@ -335,5 +370,68 @@ function openLibrary() {
 
 .protein-table :deep(.el-table__cell) {
   padding: 6px 0;
+}
+
+.plate-layout {
+  margin-top: 12px;
+}
+
+.plate-layout-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.plate-hint,
+.plate-no {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.plate + .plate {
+  margin-top: 10px;
+}
+
+.plate-scroll {
+  overflow-x: auto;
+}
+
+.plate-grid {
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.plate-grid th,
+.plate-grid td {
+  box-sizing: border-box;
+  width: 72px;
+  max-width: 72px;
+  height: 26px;
+  padding: 2px 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  color: var(--el-text-color-secondary);
+  font-weight: 500;
+  text-align: center;
+}
+
+.plate-grid th:first-child {
+  width: 22px;
+  max-width: 22px;
+}
+
+.plate-grid td.filled {
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  text-align: left;
+}
+
+.well-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

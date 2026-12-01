@@ -253,3 +253,22 @@ class PermissionRegistryIntegrityTests(unittest.TestCase):
 
         self.assertEqual(unregistered, [])
 
+    def test_every_orm_table_is_defined_in_vita_database_sql(self):
+        from pathlib import Path
+        import re
+
+        from db.session import Base
+
+        models_dir = Path(__file__).resolve().parents[2] / "models"
+        for py in models_dir.glob("*.py"):
+            if py.stem != "__init__":
+                __import__(f"models.{py.stem}")
+
+        sql_path = Path(__file__).resolve().parents[3] / "docs" / "vita-database.sql"
+        sql_text = sql_path.read_text(encoding="utf-8")
+        sql_tables = set(
+            re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([a-zA-Z0-9_]+)`?", sql_text, re.I)
+        )
+        missing_in_sql = sorted(set(Base.metadata.tables) - sql_tables)
+        self.assertEqual(missing_in_sql, [])
+

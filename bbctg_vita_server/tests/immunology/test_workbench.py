@@ -1,13 +1,21 @@
 """免疫工作台队列、筛选、权限范围与方案保存规则。"""
 
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
 from core.errors import ConflictError, ForbiddenError
+from db.session import get_db
+from main import create_app
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
     SerumImmWorkbench,
 )
+from models.system import SysFeatureFlag
 from models.target import Target
-from modules.auth.permissions import UserContext
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.serum import service as serum_service
 from modules.immunology.serum.service import EXPERIMENT_RELATED_MODELS
 from modules.immunology.workbench import routes as workbench_routes
@@ -334,3 +342,70 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         with self.assertRaisesRegex(ValueError, "免疫方式包含不允许的选项"):
             workbench_service.save(self.db, {"id": row["id"], "immuno_method": ["自由文本"]})
         self.db.rollback()
+
+
+class ImmunologyWorkbenchHttpPermissionTests(DbTestCase):
+    tables = (
+        SerumImmProject,
+        SerumImmWorkbench,
+        *EXPERIMENT_RELATED_MODELS,
+        Target,
+        SysFeatureFlag,
+    )
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_immunology_workbench_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("POST", "/api/serum/workbench/list", {}),
+            ("GET", "/api/serum/workbench/options", None),
+            ("GET", "/api/serum/workbench/recorded_targets", None),
+            ("POST", "/api/serum/workbench/save", {"target_name": "CD3"}),
+            ("POST", "/api/serum/workbench/delete", {"id": 1}),
+            ("POST", "/api/serum/workbench/start", {"id": 1}),
+            ("POST", "/api/serum/workbench/unlist", {"id": 1}),
+            ("POST", "/api/serum/workbench/copy", {"id": 1}),
+            ("POST", "/api/serum/workbench/reorder", {"moved_id": 1, "target_id": 2}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        viewer = self._make_client({"serum.page.workbench"})
+        self.assertEqual(viewer.post("/api/serum/workbench/list", json={}).status_code, 200)
+        self.assertEqual(viewer.get("/api/serum/workbench/options").status_code, 200)
+        self.assertEqual(viewer.post("/api/serum/workbench/save", json={"target_name": "CD3"}).status_code, 403)
+        self.assertEqual(viewer.post("/api/serum/workbench/start", json={"id": 1}).status_code, 403)
+
+        # 实验保障角色不能删除、复制、下架、排序或开展
+        support = self._make_client({"serum.workbench.support_edit"})
+        self.assertEqual(support.post("/api/serum/workbench/delete", json={"id": 1}).status_code, 403)
+        self.assertEqual(support.post("/api/serum/workbench/copy", json={"id": 1}).status_code, 403)
+        self.assertEqual(support.post("/api/serum/workbench/unlist", json={"id": 1}).status_code, 403)
+        self.assertEqual(support.post("/api/serum/workbench/reorder", json={"moved_id": 1, "target_id": 2}).status_code, 403)
+
+        # 仅有 serum.workbench.edit 但缺 serum.project.edit 时，launch 仍报 403
+        wb_edit_only = self._make_client({"serum.workbench.edit"})
+        self.assertEqual(wb_edit_only.post("/api/serum/workbench/start", json={"id": 1}).status_code, 403)
+        self.assertEqual(wb_edit_only.post("/api/serum/workbench/save", json={"target_name": "PD-L1"}).status_code, 200)
+

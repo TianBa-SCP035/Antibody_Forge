@@ -2,12 +2,20 @@
 
 from datetime import date, datetime, timedelta
 import re
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from core.errors import ConflictError, ForbiddenError
+from db.session import get_db
+from main import create_app
 from models.discovery import DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
+from models.system import SysFeatureFlag
 from models.target import Target
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.workbench import service
 from support import DbTestCase
 
@@ -355,3 +363,60 @@ class DiscoveryWorkbenchQueueTests(DbTestCase):
             {"items": [{"id": item["id"], "remark": "批量", "_expected": dict(item)} for item in items]},
         )
         self.assertEqual([row["remark"] for row in saved["items"]], ["批量", "批量"])
+
+
+class DiscoveryWorkbenchHttpPermissionTests(DbTestCase):
+    tables = (*TABLES, SysFeatureFlag)
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_discovery_workbench_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("POST", "/api/discovery/workbench/list", {}),
+            ("GET", "/api/discovery/workbench/options", None),
+            ("GET", "/api/discovery/workbench/recorded_targets", None),
+            ("POST", "/api/discovery/workbench/save", {"project_code": "P1"}),
+            ("POST", "/api/discovery/workbench/delete", {"id": 1}),
+            ("POST", "/api/discovery/workbench/reorder", {"moved_id": 1, "target_id": 2}),
+            ("POST", "/api/discovery/workbench/cell_bank/checkout", {"id": 1}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        viewer = self._make_client({"discovery.page.workbench"})
+        self.assertEqual(viewer.post("/api/discovery/workbench/list", json={}).status_code, 200)
+        self.assertEqual(viewer.get("/api/discovery/workbench/options").status_code, 200)
+        self.assertEqual(viewer.post("/api/discovery/workbench/save", json={"project_code": "P1"}).status_code, 403)
+        self.assertEqual(viewer.post("/api/discovery/workbench/reorder", json={"moved_id": 1, "target_id": 2}).status_code, 403)
+
+        # 免疫协作者无权排序和直接出库留存细胞
+        immune_only = self._make_client({"discovery.workbench.immune_edit"})
+        self.assertEqual(immune_only.post("/api/discovery/workbench/reorder", json={"moved_id": 1, "target_id": 2}).status_code, 403)
+        self.assertEqual(immune_only.post("/api/discovery/workbench/cell_bank/checkout", json={"id": 1}).status_code, 403)
+
+        # 发现完整编辑可新建安排，但直接出库仍需库管审核权限
+        editor = self._make_client({"discovery.workbench.edit"})
+        self.assertEqual(editor.post("/api/discovery/workbench/save", json={"project_code": "P1"}).status_code, 200)
+        self.assertEqual(editor.post("/api/discovery/workbench/cell_bank/checkout", json={"id": 1}).status_code, 403)
+

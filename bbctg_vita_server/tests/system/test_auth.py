@@ -269,6 +269,12 @@ class PermissionRegistryIntegrityTests(unittest.TestCase):
         sql_tables = set(
             re.findall(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([a-zA-Z0-9_]+)`?", sql_text, re.I)
         )
-        missing_in_sql = sorted(set(Base.metadata.tables) - sql_tables)
+        # 测试文件可以注册临时 ORM 表（例如审计测试表），这里只核对 models/ 下的生产模型。
+        model_tables = {
+            mapper.local_table.name
+            for mapper in Base.registry.mappers
+            if mapper.class_.__module__.startswith("models.")
+        }
+        missing_in_sql = sorted(model_tables - sql_tables)
         self.assertEqual(missing_in_sql, [])
 

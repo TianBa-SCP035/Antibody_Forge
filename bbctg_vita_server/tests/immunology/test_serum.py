@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -22,6 +23,7 @@ from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.project_access import is_project_member, owner_aliases
 from modules.immunology.serum import service as serum
 from modules.immunology.serum.service import EXPERIMENT_RELATED_MODELS
+from modules.immunology.titer import routes as titer_routes
 from support import DbTestCase
 
 
@@ -245,6 +247,41 @@ class SerumRoutePermissionTests(DbTestCase):
         resp = client.post("/api/serum/mouse-registry/save", json=payload)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["data"]["mouse_no_list"], "3,4")
+
+    def test_titer_edit_all_allows_non_member_to_edit_titer_data(self):
+        project, _ = self._add_project_and_mouse(owner="other_owner")
+        user = SimpleNamespace(id=1, username="tester", display_name="测试员")
+        ordinary_context = UserContext(
+            id=1,
+            username="tester",
+            display_name="测试员",
+            roles=[],
+            permissions=[],
+            is_superuser=False,
+        )
+        with self.assertRaises(HTTPException) as raised:
+            titer_routes._require_project_owner_or_edit_all(
+                self.db,
+                user,
+                ordinary_context,
+                experiment_id=project.experiment_id,
+            )
+        self.assertEqual(raised.exception.status_code, 403)
+
+        edit_all_context = UserContext(
+            id=1,
+            username="tester",
+            display_name="测试员",
+            roles=[],
+            permissions=["serum.titer.edit_all"],
+            is_superuser=False,
+        )
+        titer_routes._require_project_owner_or_edit_all(
+            self.db,
+            user,
+            edit_all_context,
+            experiment_id=project.experiment_id,
+        )
 
     def test_project_save_allows_edit_all_even_when_user_is_member(self):
         project, _ = self._add_project_and_mouse(owner="tester")

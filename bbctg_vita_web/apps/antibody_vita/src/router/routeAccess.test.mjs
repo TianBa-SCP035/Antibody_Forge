@@ -30,6 +30,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/discovery/workbench', 'discovery.page.workbench'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
+    ['/molecular-cell/library-construction/result', 'molecular.page.library_detail'],
     ['/molecular-cell/cell-checkout', 'molecular.page.cell_checkout'],
     ['/molecular-cell/primer-library', 'molecular.page.primer'],
     ['/molecular-cell/transfection', 'molecular.page.transfection'],
@@ -45,6 +46,29 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     assert.equal(canAccessRoutePath(path, allRoutes, checker([requiredCode])), true, `${path} should allow ${requiredCode}`)
     assert.equal(canAccessRoutePath(`${path}?tab=1`, allRoutes, checker([requiredCode])), true, `${path} with query should allow ${requiredCode}`)
   }
+})
+
+test('跨模块入口允许对应的动作权限进入目标页', () => {
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/cell-checkout',
+      allRoutes,
+      checker(['molecular.library.cell_checkout.review']),
+    ),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath('/serum/detail', allRoutes, checker(['serum.page.detail'])),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath('/serum/titer', allRoutes, checker(['serum.page.titer'])),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath('/serum/cell', allRoutes, checker(['serum.page.cell'])),
+    true,
+  )
 })
 
 test('/system 路由权限来自 system.ts 的路由记录', () => {

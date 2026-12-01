@@ -8,7 +8,9 @@ const routes: RouteRecordRaw[] = [
     meta: {
       authority: [
         'molecular.page.library',
+        'molecular.page.library_detail',
         'molecular.page.cell_checkout',
+        'molecular.library.cell_checkout.review',
         'molecular.page.primer',
         'molecular.page.transfection',
       ],
@@ -68,7 +70,7 @@ const routes: RouteRecordRaw[] = [
         path: '/molecular-cell/cell-checkout',
         component: () => import('#/views/MolecularCell/cellCheckout/CellCheckoutReviewPage.vue'),
         meta: {
-          authority: ['molecular.page.cell_checkout'],
+          authority: ['molecular.page.cell_checkout', 'molecular.library.cell_checkout.review'],
           featureCode: 'menu.molecular_cell.cell_checkout',
           icon: 'lucide:stamp',
           keepAlive: true,

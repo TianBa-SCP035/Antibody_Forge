@@ -671,7 +671,7 @@ CREATE TABLE IF NOT EXISTS discovery_ngs_run (
   mouse_strain VARCHAR(128) NULL COMMENT '小鼠品系',
   antigen_tag VARCHAR(64) NULL COMMENT '标签形式',
   immunogen VARCHAR(1000) NULL COMMENT '具体免疫原',
-  cell_count VARCHAR(64) NULL COMMENT '细胞数量',
+  cell_count VARCHAR(1000) NULL COMMENT '细胞数量',
   library_checked VARCHAR(128) NULL COMMENT '建库测序核对',
   load_note VARCHAR(255) NULL COMMENT '上库备注',
   library_instrument_on DATE NULL COMMENT '建库上机日期',

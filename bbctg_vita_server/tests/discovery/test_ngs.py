@@ -65,7 +65,8 @@ class NgsTests(DbTestCase):
             service.save(self.db, {})
 
     def test_library_handoff_copies_fields_and_allows_repeat(self):
-        library = self._library()
+        cell_count = "\n".join(f"达普打管-{index}：8.6E3" for index in range(1, 8))
+        library = self._library(positive_cell_count=cell_count)
         first = service.handoff_from_library(self.db, library["id"], created_by="张三")
         second = service.handoff_from_library(self.db, library["id"], created_by="张三")
         self.assertNotEqual(first["ngs_run_id"], second["ngs_run_id"])
@@ -75,7 +76,7 @@ class NgsTests(DbTestCase):
         self.assertEqual(first["target_name"], "PD1")
         self.assertEqual(first["pm"], "李四")
         self.assertEqual(first["mouse_strain"], "RL")
-        self.assertEqual(first["cell_count"], "120")
+        self.assertEqual(first["cell_count"], cell_count)
         self.assertEqual(first["status"], service.STATUS_WAIT)
 
     def test_plate_and_cancelled_library_cannot_handoff(self):

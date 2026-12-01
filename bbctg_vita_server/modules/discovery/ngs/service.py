@@ -433,7 +433,7 @@ def handoff_from_library(
         raise ValueError("已取消的文库工单不能交接")
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
-    cell_count = str(library.positive_cell_count or "").strip()[:64] or None
+    cell_count = str(library.positive_cell_count or "").strip()[:1000] or None
     row = _O(
         ngs_run_id=_next_run_id(db),
         sample_library=_sample_library_of(library),

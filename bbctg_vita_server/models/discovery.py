@@ -306,7 +306,7 @@ class DiscoveryNgsRun(Base):
     mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="小鼠品系")
     antigen_tag: Mapped[str | None] = mapped_column(String(64), comment="标签形式")
     immunogen: Mapped[str | None] = mapped_column(String(1000), comment="具体免疫原")
-    cell_count: Mapped[str | None] = mapped_column(String(64), comment="细胞数量")
+    cell_count: Mapped[str | None] = mapped_column(String(1000), comment="细胞数量")
     library_checked: Mapped[str | None] = mapped_column(String(128), comment="建库测序核对")
     load_note: Mapped[str | None] = mapped_column(String(255), comment="上库备注")
     library_instrument_on: Mapped[str | None] = mapped_column(DateString, comment="建库上机日期")

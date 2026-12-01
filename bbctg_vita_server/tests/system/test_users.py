@@ -1,12 +1,17 @@
 """用户管理：超级管理员保护、权限包校验、权限列表来源与角色保存审计。"""
 
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 import modules.system.routes as system_routes
 import modules.system.service as system_service
 from core.errors import ForbiddenError
-from db.session import AuditedSession
+from db.session import AuditedSession, get_db
+from main import create_app
 from models.system import (
+    SysFeatureFlag,
     SysOperationLog,
     SysOperationLogItem,
     SysPermissionBundle,
@@ -17,6 +22,8 @@ from models.system import (
     SysUserPermissionOverride,
     SysUserRole,
 )
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.registry import PERMISSIONS
 from modules.system.audit_context import audit_scope
 from modules.system.audit_session import setup_session_audit
@@ -104,3 +111,56 @@ class UserRoleAuditTests(DbTestCase):
         rows = self.db.scalars(select(SysUserRole).where(SysUserRole.user_id == 10)).all()
         self.assertEqual([(row.user_id, row.role_id) for row in rows], [(10, 20)])
         self.assertIsNone(self.db.scalar(select(SysOperationLog).where(SysOperationLog.action == "test.roles.same")))
+
+
+class SystemRoutesHttpPermissionTests(DbTestCase):
+    tables = (*USER_TABLES, SysFeatureFlag, SysOperationLog, SysOperationLogItem)
+
+    def _make_client(self, permissions: set[str], *, is_superuser: bool = False) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=is_superuser)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=is_superuser,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_system_admin_routes_enforce_403_without_permission(self):
+        client = self._make_client(set())
+        cases = (
+            ("GET", "/api/system/users", None),
+            ("POST", "/api/system/users/save", {"username": "x"}),
+            ("POST", "/api/system/users/delete", {"id": 99}),
+            ("GET", "/api/system/roles", None),
+            ("POST", "/api/system/roles/save", {"code": "r1", "name": "R1"}),
+            ("GET", "/api/system/permissions", None),
+            ("GET", "/api/system/permission_bundles", None),
+            ("GET", "/api/system/features", None),
+            ("POST", "/api/system/features/save", {"code": "home.weather", "enabled": True}),
+            ("GET", "/api/system/operation_logs", None),
+        )
+        for method, path, body in cases:
+            resp = client.request(method, path, json=body)
+            self.assertEqual(resp.status_code, 403, f"{method} {path} 应拦截无权限访问")
+
+    def test_system_admin_routes_allow_matching_permissions(self):
+        self.assertEqual(self._make_client({"system.user.manage"}).get("/api/system/users").status_code, 200)
+        self.assertEqual(self._make_client({"system.role.manage"}).get("/api/system/roles").status_code, 200)
+        self.assertEqual(self._make_client({"system.permission.manage"}).get("/api/system/permissions").status_code, 200)
+        self.assertEqual(self._make_client({"system.page.feature"}).get("/api/system/features").status_code, 200)
+        self.assertEqual(self._make_client({"system.operation_log.view"}).get("/api/system/operation_logs").status_code, 200)
+

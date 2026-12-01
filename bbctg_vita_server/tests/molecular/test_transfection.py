@@ -460,6 +460,54 @@ class TransfectionTests(DbTestCase):
         self.db.rollback()
         self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 0)
 
+    def test_plasmid_autofill_fields_override_and_handoff(self):
+        self.db.add(Target(external_id=10, snum="T10", name="PD-L1", structural_properties="单次跨膜"))
+        self.db.commit()
+
+        order = self._order(
+            target_name="PD-L1",
+            target_codes=["T10"],
+            mouse_strain="RN",
+            synthesis_code="SC-2026-01",
+            batch_label="批次A",
+            order_sender="杨静",
+            pm="李四",
+            transfected_on="2026-11-10",
+            finished_on="2026-11-14",
+        )
+        self.assertEqual(order["supply_mode"], "内部转染")
+        self.assertEqual(order["target_type"], "单次跨膜")
+        self.assertIsNone(order["synthetic_count"])
+
+        # 导入转染表自动回填合成个数
+        imported = proteins.import_proteins(self.db, order["id"], _rows(("P1", "H1", "L1"), ("P2", "H2", None)))
+        self.assertEqual(imported["order"]["protein_count"], 2)
+        self.assertEqual(imported["order"]["synthetic_count"], 2)
+
+        # 支持手动覆盖靶点类型、合成个数、供应方式
+        edited = service.save(
+            self.db,
+            {"id": order["id"], "target_type": "分泌型", "synthetic_count": 5, "supply_mode": "改亚型"},
+        )
+        self.assertEqual((edited["target_type"], edited["synthetic_count"], edited["supply_mode"]), ("分泌型", 5, "改亚型"))
+
+        # 交接到合成与验证时一并带过去
+        service.handoff_to_synthesis(self.db, order["id"], created_by="王五")
+        synthesis = self.db.query(DiscoverySynthesisOrder).one()
+        self.assertEqual(synthesis.synthesis_code, "SC-2026-01")
+        self.assertEqual(synthesis.batch_label, "批次A")
+        self.assertEqual(synthesis.order_sender, "杨静")
+        self.assertEqual(synthesis.target_type, "分泌型")
+        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
+        self.assertEqual(synthesis.supply_mode, "改亚型")
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
+
+        # 清空蛋白清单时清空合成个数
+        other = self._order(target_name="PD-L1", target_codes=["T10"])
+        proteins.import_proteins(self.db, other["id"], _rows(("P3", "H3", None)))
+        cleared = proteins.clear_proteins(self.db, other["id"])
+        self.assertIsNone(cleared["order"]["synthetic_count"])
+
 
 def _user(permissions, superuser=False) -> UserContext:
     return UserContext(id=1, username="u", display_name="u", roles=[], permissions=permissions, is_superuser=superuser)

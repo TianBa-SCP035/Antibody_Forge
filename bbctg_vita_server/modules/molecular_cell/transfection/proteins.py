@@ -18,9 +18,11 @@ from models.molecular_cell import (
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
+from modules.discovery.synthesis_progress.constants import SUPPLY_MODE_INTERNAL
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
 from modules.molecular_cell.transfection.service import (
     handed_off_to,
+    infer_target_type,
     load_order,
     release_proteins,
     serialize_rows,
@@ -247,6 +249,11 @@ def import_proteins(
     db.flush()
 
     removed = release_proteins(db, order.id, previous_ids | {protein.id for protein in proteins})
+    order.synthetic_count = len(proteins)
+    if not order.target_type and order.target_codes:
+        order.target_type = infer_target_type(db, order.target_codes)
+    if not order.supply_mode:
+        order.supply_mode = SUPPLY_MODE_INTERNAL
     db.commit()
     db.refresh(order)
     return {
@@ -270,6 +277,7 @@ def clear_proteins(db: Session, order_id: int) -> dict[str, Any]:
         db.delete(item)
     db.flush()
     removed = release_proteins(db, order.id, {item.protein_id for item in items})
+    order.synthetic_count = None
     db.commit()
     db.refresh(order)
     return {"total": len(items), "removed": removed, "order": serialize_rows(db, [order])[0]}

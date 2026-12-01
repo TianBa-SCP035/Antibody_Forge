@@ -16,10 +16,13 @@ from models.molecular_cell import (
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
+from models.target import Target
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_NORMAL,
     SUPPLY_MODE_INTERNAL,
+    SUPPLY_MODE_OPTIONS,
+    TARGET_TYPE_OPTIONS,
     TRANSFECTION_ORDER_PREFIX,
 )
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
@@ -61,6 +64,7 @@ from utils.normalize import (
     parse_row_id,
 )
 from utils.pagination import paginate_select
+from utils.target_structure import parse_target_structure
 from utils.workbench_queue import DEFAULT_PRIORITY, PRIORITY_OPTIONS, lock_queue
 
 _O = MolecularTransfectionOrder
@@ -91,6 +95,7 @@ CUSTOM_FIELDS = frozenset({
     "transfection_type",
     "status",
     "priority",
+    "supply_mode",
     "target_codes",
     "plate_nos",
     "pcr_rows",
@@ -185,12 +190,27 @@ def _normalize_pcr_rows(value: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def infer_target_type(db: Session, target_codes: Any) -> str | None:
+    codes = normalize_target_codes(target_codes)
+    if not codes:
+        return None
+    row = db.execute(
+        select(Target.structural_properties, Target.structure_feature).where(Target.snum == codes[0])
+    ).first()
+    return parse_target_structure(row[0], row[1])["label"] if row else None
+
+
 def _apply_fields(row: _O, data: dict[str, Any], *, handed_off: bool) -> None:
     before = {field: getattr(row, field) for field in HANDOFF_LOCKED_FIELDS}
     if "transfection_type" in data:
         row.transfection_type = str(normalize_choice(data.get("transfection_type"), TYPE_OPTIONS, "转染类型"))
     if "priority" in data:
         row.priority = normalize_priority(data.get("priority"))
+    if "supply_mode" in data:
+        raw_mode = data.get("supply_mode")
+        row.supply_mode = str(
+            normalize_choice(raw_mode or SUPPLY_MODE_INTERNAL, SUPPLY_MODE_OPTIONS, "供应方式")
+        )
     if "target_codes" in data:
         row.target_codes = normalize_target_codes(data.get("target_codes"))
     if "plate_nos" in data:
@@ -322,6 +342,8 @@ HEADER_COLUMNS = header_columns(
     source_library_order_id=HeaderColumn(_O.source_library_order_id),
     transfection_type=HeaderColumn(_O.transfection_type, order=TYPE_OPTIONS),
     target_name=target_column(_O.target_name, _O.target_codes),
+    target_type=HeaderColumn(_O.target_type, order=tuple(TARGET_TYPE_OPTIONS)),
+    supply_mode=HeaderColumn(_O.supply_mode, order=tuple(SUPPLY_MODE_OPTIONS)),
     status=HeaderColumn(_O.status, order=STATUS_OPTIONS),
     priority=HeaderColumn(_O.priority, order=tuple(PRIORITY_OPTIONS)),
     mouse_strain=csv_column(_O.mouse_strain, tuple(MOUSE_STRAIN_OPTIONS)),
@@ -404,7 +426,7 @@ def _stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
 
 def get_options(db: Session) -> dict[str, list[str]]:
     people: set[str] = set()
-    for column in (_O.owner, _O.pm):
+    for column in (_O.owner, _O.pm, _O.order_sender):
         for value in db.scalars(select(column).where(column.is_not(None)).distinct()).all():
             text = str(value or "").strip()
             if text:
@@ -414,6 +436,8 @@ def get_options(db: Session) -> dict[str, list[str]]:
         "statuses": list(STATUS_OPTIONS),
         "priorities": list(PRIORITY_OPTIONS),
         "mouse_strains": list(MOUSE_STRAIN_OPTIONS),
+        "target_types": list(TARGET_TYPE_OPTIONS),
+        "supply_modes": list(SUPPLY_MODE_OPTIONS),
         # 人员下拉未输入关键字时先列出转染工单里的人员，输入后再查询全部在职人员。
         "people": sorted(people),
     }
@@ -456,6 +480,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             transfection_type=str(normalize_choice(payload.get("transfection_type"), TYPE_OPTIONS, "转染类型")),
             status=STATUS_PENDING,
             priority=DEFAULT_PRIORITY,
+            supply_mode=SUPPLY_MODE_INTERNAL,
             target_codes=[],
             plate_nos=[],
             pcr_rows=[],
@@ -468,6 +493,8 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         check_expected(row.to_dict(), expected, fields=FIELDS)
         handed_off = handed_off_to(db, row) is not None
     _apply_fields(row, payload, handed_off=handed_off)
+    if "target_codes" in payload and "target_type" not in payload:
+        row.target_type = infer_target_type(db, row.target_codes)
     if row_id is not None and any(field in payload for field in PROTEIN_SYNC_FIELDS):
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, [row.id]))
@@ -501,6 +528,8 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
             _apply_fields(row, payload, handed_off=row.transfection_order_id in handoffs)
         except ValueError as exc:
             raise ValueError(f"{row.transfection_order_id}：{exc}") from exc
+        if "target_codes" in payload and "target_type" not in payload:
+            row.target_type = infer_target_type(db, row.target_codes)
     synced = [row.id for row, payload in payloads if any(field in payload for field in PROTEIN_SYNC_FIELDS)]
     if synced:
         db.flush()
@@ -559,8 +588,10 @@ def handoff_from_library(
         study_type=library.study_type,
         target_name=library.target_name,
         target_codes=list(library.target_codes or []),
+        target_type=infer_target_type(db, library.target_codes),
         pm=library.pm,
         mouse_strain=library.mouse_strain,
+        supply_mode=SUPPLY_MODE_INTERNAL,
         plate_nos=list(library.plate_nos or []),
         status=STATUS_PENDING,
         priority=library.priority or DEFAULT_PRIORITY,
@@ -591,31 +622,40 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
     protein_count = _protein_counts(db, [row.id]).get(row.id, 0)
     if not protein_count:
         raise ValueError("请先导入转染蛋白")
+    count = row.synthetic_count if row.synthetic_count is not None else protein_count
+    synthesis_payload: dict[str, Any] = {
+        "order_kind": ORDER_KIND_NORMAL,
+        "supply_mode": row.supply_mode or SUPPLY_MODE_INTERNAL,
+        "project_code": row.project_code,
+        "study_type": row.study_type,
+        "pm": row.pm,
+        "target_name": row.target_name,
+        "target_codes": list(row.target_codes or []),
+        "mouse_strain": row.mouse_strain,
+        "synthesis_code": row.synthesis_code,
+        "batch_label": row.batch_label,
+        "priority": row.priority,
+        "synthetic_count": count,
+        "arrival_count": count,
+        "synthetic_date": row.transfected_on.isoformat(),
+        "arrival_date": row.finished_on.isoformat(),
+    }
+    target_type = row.target_type or infer_target_type(db, row.target_codes)
+    if target_type:
+        synthesis_payload["target_type"] = target_type
     saved = synthesis_service.save(
         db,
-        {
-            "order_kind": ORDER_KIND_NORMAL,
-            "supply_mode": SUPPLY_MODE_INTERNAL,
-            "project_code": row.project_code,
-            "study_type": row.study_type,
-            "pm": row.pm,
-            "target_name": row.target_name,
-            "target_codes": list(row.target_codes or []),
-            "mouse_strain": row.mouse_strain,
-            "priority": row.priority,
-            "synthetic_count": protein_count,
-            "arrival_count": protein_count,
-            "synthetic_date": row.transfected_on.isoformat(),
-            "arrival_date": row.finished_on.isoformat(),
-        },
+        synthesis_payload,
         created_by,
         commit=False,
         lock_queue=False,
         require_fields=True,
     )
-    # 合成与验证保存时不接受手填转染工单号作订单号，只能在这里直接写入
+    # 合成与验证保存时不接受手填转染工单号作订单号、也不接受直接写下单人，只能在这里直接写入
     synthesis = db.get(_Synthesis, saved["id"])
     synthesis.order_no = row.transfection_order_id
+    if row.order_sender:
+        synthesis.order_sender = row.order_sender
     db.commit()
     return {"synthesis_order_id": synthesis.synthesis_order_id, "order": serialize_rows(db, [row])[0]}
 
@@ -626,12 +666,18 @@ EXPORT_COLUMNS = (
     ("项目编号", "project_code"),
     ("靶点", "target_name"),
     ("靶点编号", "target_codes"),
+    ("靶点类型", "target_type"),
     ("课题类型", "study_type"),
     ("PM", "pm"),
     ("小鼠品系", "mouse_strain"),
+    ("送测转码", "synthesis_code"),
+    ("工单批次", "batch_label"),
+    ("下单人", "order_sender"),
     ("转染类型", "transfection_type"),
+    ("供应方式", "supply_mode"),
     ("板号", "plate_nos"),
     ("蛋白数", "protein_count"),
+    ("合成个数", "synthetic_count"),
     ("负责人", "owner"),
     ("状态", "status"),
     ("转染日期", "transfected_on"),

@@ -444,12 +444,14 @@ const STATUS_TILES = [
 ]
 const READONLY_KEYS = new Set(['transfection_order_id', 'source_library_order_id', 'protein_count', 'synthesis_order_id'])
 const DERIVED_FIELDS = ['status', 'transfected_on', 'finished_on']
-const PEOPLE_FIELDS = ['pm', 'owner']
+const PEOPLE_FIELDS = ['pm', 'owner', 'order_sender']
 const OPTION_SOURCES = {
   types: 'transfection_type',
   statuses: 'status',
   priorities: 'priority',
   mouse_strains: 'mouse_strain',
+  target_types: 'target_type',
+  supply_modes: 'supply_mode',
 }
 const ADVANCED_FILTER_KEYS = ['mouse_strain', 'pm', 'study_type', 'source_library_order_id', 'transfection_order_id', 'remark']
 
@@ -514,7 +516,7 @@ export default {
   data() {
     return {
       viewPrefsStorageKey: TRANSFECTION_VIEW_PREFS_KEY,
-      optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [] },
+      optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [], order_sender: [] },
       excelRowSelectKey: 'id',
       showAdvancedOps: false,
       loading: false,
@@ -674,7 +676,9 @@ export default {
       return this.submitRowFields(row, fields)
     },
     savedFieldKeys(fields) {
-      const targets = fields.some((key) => key === 'target_codes' || key === 'target_name') ? ['target_codes', 'target_name'] : []
+      const targets = fields.some((key) => key === 'target_codes' || key === 'target_name')
+        ? ['target_codes', 'target_name', 'target_type']
+        : []
       return new Set([...fields, ...targets, ...DERIVED_FIELDS])
     },
     deleteBlockReason(row) {
@@ -725,8 +729,10 @@ export default {
         return
       }
       try {
+        const count = row.synthetic_count ?? row.protein_count
+        const supplyMode = row.supply_mode || '内部转染'
         await ElMessageBox.confirm(
-          `把 ${row.transfection_order_id} 交接到合成与验证？会新建一条内部转染的合成单（${row.protein_count} 个蛋白），直接进入待检测；交接后不能再改转染类型、状态、日期和蛋白清单。`,
+          `把 ${row.transfection_order_id} 交接到合成与验证？会新建一条${supplyMode}的合成单（${count} 个蛋白），直接进入待检测；交接后不能再改转染类型、状态、日期和蛋白清单。`,
           '交接确认',
           { type: 'warning', confirmButtonText: '交接' },
         )
@@ -744,7 +750,7 @@ export default {
       }
     },
     onProteinsChanged(order) {
-      this.applySavedFields(order, ['protein_count'])
+      this.applySavedFields(order, ['protein_count', 'synthetic_count', 'target_type', 'supply_mode'])
     },
     openProteinLibrary() {
       this.$router.push({ name: 'TransfectionProteins' })

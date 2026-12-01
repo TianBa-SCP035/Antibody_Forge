@@ -1427,3 +1427,110 @@ class LibraryOrderRouteTests(unittest.TestCase):
                 with self.subTest(superuser=superuser, qc_only=qc_only):
                     self.assertEqual([action.code for action in context.actions], [code])
 
+
+class LibraryOrdersHttpPermissionTests(unittest.TestCase):
+    def setUp(self):
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from db.session import Base
+
+        self.engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+
+    def tearDown(self):
+        self.engine.dispose()
+
+    def _make_client(self, permissions: set[str]):
+        from fastapi.testclient import TestClient
+
+        from db.session import get_db
+        from main import create_app
+        from models.system import SysUser
+        from modules.auth.dependencies import get_current_user
+        from modules.auth.permissions import get_user_context
+
+        app = create_app()
+
+        def _override_db():
+            db = self.Session()
+            try:
+                yield db
+            finally:
+                db.close()
+
+        def _override_user():
+            return SysUser(id=1, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_library_order_routes_enforce_403_and_allow_matching_permissions(self):
+        no_perm = self._make_client(set())
+        for method, path, body in (
+            ("GET", "/api/molecular-cell/library-orders/options", None),
+            ("GET", "/api/molecular-cell/library-orders/recorded_targets", None),
+            ("POST", "/api/molecular-cell/library-orders/list", {}),
+            ("GET", "/api/molecular-cell/library-orders/by-discovery", None),
+            ("POST", "/api/molecular-cell/library-orders/save", {"target_name": "CD3"}),
+            ("POST", "/api/molecular-cell/library-orders/handoff", {"items": [{"build_type": "phage_display"}]}),
+            ("POST", "/api/molecular-cell/library-orders/delete", {"id": 1}),
+            ("POST", "/api/molecular-cell/library-orders/cell_checkout/submit", {"order_ids": [1], "cell_bank_ids": [1]}),
+            ("GET", "/api/molecular-cell/library-orders/cell_checkout/list", None),
+            ("POST", "/api/molecular-cell/library-orders/cell_checkout/list", {}),
+            ("POST", "/api/molecular-cell/library-orders/cell_checkout/review", {"id": 1, "approve": True}),
+            ("POST", "/api/molecular-cell/library-orders/files/list", {"order_id": 1}),
+            ("POST", "/api/molecular-cell/library-orders/files/delete", {"id": 1}),
+            ("POST", "/api/molecular-cell/library-orders/files/update", {"id": 1}),
+        ):
+            self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
+
+        viewer = self._make_client({"molecular.page.library"})
+        self.assertEqual(viewer.get("/api/molecular-cell/library-orders/options").status_code, 200)
+        self.assertEqual(viewer.post("/api/molecular-cell/library-orders/list", json={}).status_code, 200)
+        self.assertEqual(viewer.get("/api/molecular-cell/library-orders/cell_checkout/list").status_code, 200)
+        self.assertEqual(viewer.post("/api/molecular-cell/library-orders/save", json={"target_name": "CD3"}).status_code, 403)
+        self.assertEqual(viewer.post("/api/molecular-cell/library-orders/delete", json={"id": 1}).status_code, 403)
+        self.assertEqual(
+            viewer.post("/api/molecular-cell/library-orders/cell_checkout/review", json={"id": 1, "approve": True}).status_code,
+            403,
+        )
+        self.assertEqual(viewer.post("/api/molecular-cell/library-orders/files/list", json={"order_id": 1}).status_code, 403)
+
+        detail_viewer = self._make_client({"molecular.page.library_detail"})
+        self.assertEqual(detail_viewer.get("/api/molecular-cell/library-orders/options").status_code, 200)
+        self.assertEqual(detail_viewer.post("/api/molecular-cell/library-orders/list", json={}).status_code, 403)
+        self.assertEqual(detail_viewer.post("/api/molecular-cell/library-orders/files/delete", json={"id": 1}).status_code, 403)
+
+        editor = self._make_client({"molecular.library.edit"})
+        self.assertNotEqual(editor.post("/api/molecular-cell/library-orders/save", json={"target_name": "CD3"}).status_code, 403)
+        self.assertEqual(
+            editor.post("/api/molecular-cell/library-orders/cell_checkout/review", json={"id": 1, "approve": True}).status_code,
+            403,
+        )
+        self.assertEqual(editor.post("/api/molecular-cell/library-orders/files/delete", json={"id": 1}).status_code, 403)
+
+        reviewer = self._make_client({"molecular.library.cell_checkout.review"})
+        self.assertEqual(reviewer.get("/api/molecular-cell/library-orders/cell_checkout/list").status_code, 200)
+        self.assertEqual(reviewer.post("/api/molecular-cell/library-orders/list", json={}).status_code, 403)
+        self.assertEqual(reviewer.post("/api/molecular-cell/library-orders/save", json={"target_name": "CD3"}).status_code, 403)
+
+

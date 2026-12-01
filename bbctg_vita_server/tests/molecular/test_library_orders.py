@@ -11,7 +11,7 @@ from starlette.routing import compile_path
 from api import api_routes
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 
-from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
@@ -47,6 +47,7 @@ def _read(primer, direction="F"):
 LIBRARY_ID_RE = re.compile(r"^LIB-\d{6}-[A-Z0-9]{6}$")
 TABLES = (
     DiscoveryWorkbench,
+    DiscoveryCellBank,
     DiscoveryNgsRun,
     MolecularCellCheckoutRequest,
     MolecularCellCheckoutItem,
@@ -807,6 +808,82 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(item["instrument_on"], "2026-09-21")
         self.assertEqual(item["positive_cell_count"], "120")
         self.assertEqual(item["cell_type"], "浆细胞")
+
+    def test_plasma_handoff_splits_nano_and_lite_by_cell_bank_group(self):
+        row = self._discovery()
+        self.db.add_all(
+            [
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M01,M02",
+                    tube_count=2,
+                    cell_count="3.2E6",
+                    box_location="A01",
+                    remark="RNKO-VLP",
+                ),
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M03,M04",
+                    tube_count=2,
+                    cell_count="2.8E6",
+                    box_location="A02",
+                    remark="RNKO-HIS",
+                ),
+            ]
+        )
+        self.db.commit()
+
+        preview = service.list_by_discovery(self.db, discovery_workbench_id=row["id"])
+        self.assertEqual(
+            [(item["label"], item["cell_count"]) for item in preview["plasma_cell_groups"]],
+            [("RNKO-VLP", "3.2E6"), ("RNKO-HIS", "2.8E6")],
+        )
+
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_NANO,
+                        "plasma_cell_group_id": preview["plasma_cell_groups"][0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_NANO,
+                        "plasma_cell_group_id": preview["plasma_cell_groups"][1]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_LITE,
+                        "plasma_cell_group_id": preview["plasma_cell_groups"][0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_LITE,
+                        "plasma_cell_group_id": preview["plasma_cell_groups"][1]["id"],
+                    },
+                ],
+            },
+        )
+        self.assertEqual(
+            [(item["sample_type"], item["remark"], item["positive_cell_count"]) for item in result["items"]],
+            [
+                (service.SAMPLE_NANO, "RNKO-VLP", "3.2E6"),
+                (service.SAMPLE_NANO, "RNKO-HIS", "2.8E6"),
+                (service.SAMPLE_LITE, "RNKO-VLP", "3.2E6"),
+                (service.SAMPLE_LITE, "RNKO-HIS", "2.8E6"),
+            ],
+        )
 
     def test_catalog_reference_copies_snapshot(self):
         catalog = MolecularPrimerIndexCatalog(

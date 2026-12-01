@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations import drm_service
-from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
     MolecularCellCheckoutItem,
@@ -1496,6 +1496,32 @@ def _handoff_preview(row: DiscoveryWorkbench) -> dict[str, Any]:
     }
 
 
+def _plasma_cell_groups(db: Session, row: DiscoveryWorkbench) -> list[dict[str, Any]]:
+    groups = db.scalars(
+        select(DiscoveryCellBank)
+        .where(
+            DiscoveryCellBank.workbench_id == row.id,
+            DiscoveryCellBank.cell_kind == "浆细胞",
+        )
+        .order_by(DiscoveryCellBank.id.asc())
+    ).all()
+    return [
+        {
+            "id": group.id,
+            "label": group.remark or group.mouse_nos or f"浆细胞组 {index + 1}",
+            "cell_kind": group.cell_kind,
+            "mouse_nos": group.mouse_nos,
+            "tube_count": group.tube_count,
+            "cell_count": group.cell_count,
+            "volume": group.volume,
+            "box_location": group.box_location,
+            "frozen_on": group.frozen_on,
+            "remark": group.remark,
+        }
+        for index, group in enumerate(groups)
+    ]
+
+
 def _suggested_handoff(
     row: DiscoveryWorkbench,
     existing: list[MolecularLibraryOrder],
@@ -1544,6 +1570,7 @@ def list_by_discovery(
     return {
         "discovery": _handoff_preview(row),
         "items": [item.to_dict() for item in items if _in_scope(item.build_type, scope)],
+        "plasma_cell_groups": _plasma_cell_groups(db, row),
         # 建议按全部已有工单算，范围外已建过的类型不会被重复建议
         "suggested_items": [
             item for item in _suggested_handoff(row, items) if _in_scope(item["build_type"], scope)
@@ -1553,8 +1580,8 @@ def list_by_discovery(
 
 
 def _validate_handoff_item(
-    row: DiscoveryWorkbench, item: dict[str, Any]
-) -> tuple[str, str, str | None, str | None]:
+    db: Session, row: DiscoveryWorkbench, item: dict[str, Any]
+) -> tuple[str, str, str | None, str | None, str | None]:
     build_type = _normalize_build_type(item.get("build_type"))
     sample_source = str(
         normalize_choice(
@@ -1585,7 +1612,21 @@ def _validate_handoff_item(
         if build_type in POSITIVE_CELL_COUNT_BUILDS
         else None
     )
-    return build_type, sample_source, sample_type, positive_cell_count
+    group_label = None
+    if build_type == BUILD_PLASMA_NGS and item.get("plasma_cell_group_id") not in (None, ""):
+        group_id = parse_row_id(item.get("plasma_cell_group_id"))
+        group = db.scalar(
+            select(DiscoveryCellBank).where(
+                DiscoveryCellBank.id == group_id,
+                DiscoveryCellBank.workbench_id == row.id,
+                DiscoveryCellBank.cell_kind == "浆细胞",
+            )
+        )
+        if not group:
+            raise ValueError("浆细胞交接组别不存在或不属于当前发现安排")
+        group_label = group.remark or group.mouse_nos or f"浆细胞组 {group.id}"
+        positive_cell_count = group.cell_count
+    return build_type, sample_source, sample_type, positive_cell_count, group_label
 
 
 def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -> None:
@@ -1622,12 +1663,12 @@ def handoff(
     )
     if row.status in DISCOVERY_TERMINAL_STATUSES:
         raise ValueError("已完成或已取消的发现安排不能交接")
-    normalized = [_validate_handoff_item(row, item) for item in raw_items]
-    for build_type, _sample_source, _sample_type, _positive_cell_count in normalized:
+    normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
+    for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label in normalized:
         _require_in_scope(build_type, scope)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
-    for build_type, sample_source, sample_type, positive_cell_count in normalized:
+    for build_type, sample_source, sample_type, positive_cell_count, group_label in normalized:
         mouse_strain = _normalize_mouse_strain(row.mouse_strain)
         resolved_sample_type = sample_type or _auto_sample_type(mouse_strain)
         if build_type == BUILD_PLASMA_NGS and resolved_sample_type not in (None, *PLASMA_SAMPLE_TYPES):
@@ -1651,6 +1692,7 @@ def handoff(
             ),
             cell_type=DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None,
             positive_cell_count=positive_cell_count,
+            remark=group_label,
             status=STATUS_PENDING,
             priority=row.priority,
             target_forms=None,

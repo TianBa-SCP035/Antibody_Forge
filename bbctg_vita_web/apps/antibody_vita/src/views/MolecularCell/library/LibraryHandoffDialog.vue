@@ -88,6 +88,30 @@
         </div>
       </div>
 
+      <div v-if="showPlasmaGroups" class="cell-groups plasma-groups">
+        <div class="cell-groups-head">
+          <span class="cell-groups-title">
+            按冻存组别交接浆细胞
+            <em>已选 {{ checkedPlasmaGroups.length }} / {{ plasmaGroups.length }} 组</em>
+          </span>
+          <div class="cell-groups-actions">
+            <button type="button" class="link-btn" @click="setAllPlasmaGroups(true)">全选</button>
+            <button type="button" class="link-btn" @click="setAllPlasmaGroups(false)">全不选</button>
+          </div>
+        </div>
+        <div class="cell-groups-list">
+          <div v-for="group in plasmaGroups" :key="group.id" class="cell-group-row">
+            <el-checkbox v-model="group.checked" />
+            <span class="plasma-group-label">{{ group.label }}</span>
+            <span class="muted">
+              {{ group.cell_count || '未填细胞量' }}
+              <template v-if="group.tube_count">，{{ group.tube_count }} 管</template>
+              <template v-if="group.box_location">，{{ group.box_location }}</template>
+            </span>
+          </div>
+        </div>
+      </div>
+
       <p v-if="needsInstrumentDate && !preview.instrument_on" class="gate-hint">
         孔板、打管、浆细胞直测和噬菌体展示需要先在发现台填写剖鼠日期，交接后写入上机日期。
       </p>
@@ -150,6 +174,7 @@ export default {
       buildTypeScope: null,
       selectedIds: [],
       cellGroups: [],
+      plasmaGroups: [],
       loadRequestId: 0,
     }
   },
@@ -187,11 +212,20 @@ export default {
     hasDapuTubeSelected() {
       return this.selectedIds.some((id) => DAPU_TUBE_PICK_IDS.includes(id))
     },
+    hasPlasmaSelected() {
+      return this.selectedIds.some((id) => id === 'plasma-nano' || id === 'plasma-lite')
+    },
     showCellGroups() {
       return this.cellGroups.length > 1 && this.hasDapuTubeSelected
     },
+    showPlasmaGroups() {
+      return this.plasmaGroups.length > 1 && this.hasPlasmaSelected
+    },
     checkedCellGroups() {
       return this.cellGroups.filter((item) => item.checked)
+    },
+    checkedPlasmaGroups() {
+      return this.plasmaGroups.filter((item) => item.checked)
     },
     canSubmit() {
       return (
@@ -199,6 +233,7 @@ export default {
         && this.selectedPicks.length > 0
         && !(this.needsInstrumentDate && !this.preview.instrument_on)
         && (!this.showCellGroups || this.checkedCellGroups.length > 0)
+        && (!this.showPlasmaGroups || this.checkedPlasmaGroups.length > 0)
       )
     },
   },
@@ -267,6 +302,10 @@ export default {
         this.preview = data?.discovery || {}
         this.existing = data?.items || []
         this.buildTypeScope = data?.build_type_scope ?? null
+        this.plasmaGroups = (data?.plasma_cell_groups || []).map((item) => ({
+          ...item,
+          checked: true,
+        }))
         const suggestions = data?.suggested_items || []
         const ids = []
         suggestions.forEach((item) => {
@@ -306,6 +345,11 @@ export default {
         item.checked = checked
       })
     },
+    setAllPlasmaGroups(checked) {
+      this.plasmaGroups.forEach((item) => {
+        item.checked = checked
+      })
+    },
     async confirm() {
       if (!this.canSubmit) return
       this.saving = true
@@ -322,6 +366,15 @@ export default {
               items.push({
                 ...base,
                 positive_cell_count: group.text.trim(),
+              })
+            })
+          } else if (this.plasmaGroups.length > 0 && ['plasma-nano', 'plasma-lite'].includes(pick.id)) {
+            const groups = this.showPlasmaGroups ? this.checkedPlasmaGroups : this.plasmaGroups
+            groups.forEach((group) => {
+              items.push({
+                ...base,
+                plasma_cell_group_id: group.id,
+                positive_cell_count: group.cell_count || undefined,
               })
             })
           } else {

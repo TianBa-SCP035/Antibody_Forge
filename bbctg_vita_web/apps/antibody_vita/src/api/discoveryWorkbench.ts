@@ -110,10 +110,24 @@ export function deleteDiscoveryCellBank(id: number | string) {
   return requestClient.post('/discovery/workbench/cell_bank/delete', { id }, skipGlobalErrorHandler);
 }
 
-export function importDiscoveryCellBank(workbenchId: number | string, file: File) {
+export function previewDiscoveryCellBank(workbenchId: number | string, file: File) {
   const form = new FormData();
   form.append('workbench_id', String(workbenchId));
   form.append('file', file);
+  return requestClient.post('/discovery/workbench/cell_bank/import/preview', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: DOWNLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function importDiscoveryCellBank(workbenchId: number | string, file: File, rowIndexes?: number[]) {
+  const form = new FormData();
+  form.append('workbench_id', String(workbenchId));
+  form.append('file', file);
+  if (rowIndexes && rowIndexes.length) {
+    form.append('row_indexes', rowIndexes.join(','));
+  }
   return requestClient.post('/discovery/workbench/cell_bank/import', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: DOWNLOAD_TIMEOUT,

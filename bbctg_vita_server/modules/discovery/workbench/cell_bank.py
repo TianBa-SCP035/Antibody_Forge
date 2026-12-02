@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from io import BytesIO
+from pathlib import Path
 import re
+import shutil
+import tempfile
 from typing import Any
 
 from openpyxl import load_workbook
@@ -12,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
+from integrations.drm_service import decrypt_upload_file_if_available
 from models.discovery import DiscoveryCellBank, DiscoveryWorkbench
 from models.molecular_cell import MolecularCellCheckoutItem, MolecularCellCheckoutRequest
 from utils.clock import today_local
@@ -156,6 +160,16 @@ _HEADER_ALIASES = {
 _CELL_KIND_COUNT_RE = re.compile(r"^([^\d]+?)\s*([0-9]+(?:\.[0-9]+)?\s*[eE][+-]?\d+.*|[0-9]+.*)$")
 
 
+def _target_key(value: Any) -> str:
+    return re.sub(r"\s+", "", "" if value is None else str(value)).casefold()
+
+
+def _cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
 def _cell_date(value: Any) -> str | None:
     if isinstance(value, datetime):
         return value.date().isoformat()
@@ -176,14 +190,46 @@ def _split_kind_and_count(raw: Any) -> tuple[str, str | None]:
     return text[: _TEXT_LIMITS["cell_kind"]], None
 
 
-def import_excel(
-    db: Session,
-    workbench_id: int,
-    content: bytes,
-    filename: str = "",
-    created_by: str | None = None,
-) -> dict[str, Any]:
-    workbench = _workbench(db, workbench_id)
+def read_decrypted_upload(db: Session, content: bytes) -> bytes:
+    """上传内容先落临时文件再解密，然后读回字节。
+
+    DRM 未开启、文件已是明文、或解密失败时，仍返回盘上的字节。临时目录用完即删。
+    """
+    if not content:
+        raise ValueError("请上传非空的 Excel 文件")
+    temp_dir = Path(tempfile.mkdtemp(prefix="discovery-cell-bank-"))
+    path = temp_dir / "upload.xlsx"
+    try:
+        path.write_bytes(content)
+        decrypt_upload_file_if_available(db, path)
+        return path.read_bytes()
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def parse_row_indexes(raw: str | None) -> list[int] | None:
+    """表单里的勾选序号。空字符串表示没传，导入全部行。"""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    indexes: list[int] = []
+    for part in text.split(","):
+        piece = part.strip()
+        if not piece:
+            continue
+        try:
+            number = int(piece)
+        except ValueError:
+            raise ValueError("行序号必须是整数") from None
+        if number <= 0:
+            raise ValueError("行序号必须是正整数")
+        indexes.append(number)
+    return indexes or None
+
+
+def _load_sheet_rows(content: bytes, filename: str) -> list[list[Any]]:
     if not content:
         raise ValueError("请上传非空的 Excel 文件")
     if filename and not filename.lower().endswith(".xlsx"):
@@ -191,72 +237,161 @@ def import_excel(
     try:
         wb = load_workbook(BytesIO(content), data_only=True, read_only=True)
     except Exception as exc:
-        raise ValueError(f"Excel 读取失败：{exc}") from None
-
+        raise ValueError(f"Excel 读取失败：{exc}。若是加密文件，解密未成功") from None
     try:
         ws = wb.active
         raw_rows = [list(row) for row in ws.iter_rows(values_only=True)]
     finally:
         wb.close()
-
-    non_empty = [r for r in raw_rows if any(v is not None and str(v).strip() != "" for v in r)]
+    non_empty = [row for row in raw_rows if any(value is not None and str(value).strip() != "" for value in row)]
     if not non_empty:
         raise ValueError("Excel 中没有可导入的数据行")
+    return non_empty
 
-    first = [str(v).strip() if v is not None else "" for v in non_empty[0]]
-    header_map = {idx: _HEADER_ALIASES[col] for idx, col in enumerate(first) if col in _HEADER_ALIASES}
+
+def _header_map(first: list[Any]) -> dict[int, str]:
+    labels = [str(value).strip() if value is not None else "" for value in first]
+    return {idx: _HEADER_ALIASES[label] for idx, label in enumerate(labels) if label in _HEADER_ALIASES}
+
+
+def _parsed_rows(
+    workbench: DiscoveryWorkbench,
+    content: bytes,
+    filename: str,
+    created_by: str | None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """解析导入行。layout 为 header（标准表头）或 label（无表头标签表）。"""
+    non_empty = _load_sheet_rows(content, filename)
     actor = (created_by or "").strip() or None
-    created: list[DiscoveryCellBank] = []
+    header_map = _header_map(non_empty[0])
+    current_key = _target_key(workbench.target_name)
+    rows: list[dict[str, Any]] = []
 
     if header_map:
+        layout = "header"
         for values in non_empty[1:]:
             record: dict[str, Any] = {}
             for idx, field in header_map.items():
                 if idx < len(values):
                     record[field] = values[idx]
-            kind = _text(record.get("cell_kind"), "cell_kind") or "脾细胞"
-            row = DiscoveryCellBank(
-                workbench_id=workbench.id,
-                discovery_id=workbench.discovery_id,
-                cell_kind=kind,
-                mouse_nos=_text(record.get("mouse_nos"), "mouse_nos") or workbench.mouse_nos,
-                tube_count=_tube_count(record.get("tube_count")),
-                cell_count=_text(record.get("cell_count"), "cell_count"),
-                volume=_text(record.get("volume"), "volume"),
-                box_location=_text(record.get("box_location"), "box_location"),
-                frozen_on=_cell_date(record.get("frozen_on")),
-                operator=_text(record.get("operator"), "operator") or actor,
-                remark=_text(record.get("remark"), "remark"),
-                created_by=actor,
+            rows.append(
+                {
+                    "target": "",
+                    "strain": "",
+                    "cell_kind": _text(record.get("cell_kind"), "cell_kind") or "脾细胞",
+                    "mouse_nos": _text(record.get("mouse_nos"), "mouse_nos") or workbench.mouse_nos,
+                    "tube_count": _tube_count(record.get("tube_count")),
+                    "cell_count": _text(record.get("cell_count"), "cell_count"),
+                    "volume": _text(record.get("volume"), "volume"),
+                    "box_location": _text(record.get("box_location"), "box_location"),
+                    "frozen_on": _cell_date(record.get("frozen_on")),
+                    "operator": _text(record.get("operator"), "operator") or actor,
+                    "remark": _text(record.get("remark"), "remark"),
+                    # 表头模板没有靶点列，预览默认全勾。
+                    "matches_target": True,
+                }
             )
-            db.add(row)
-            created.append(row)
     else:
+        # 无表头按标签表：靶点、鼠型、日期、细胞类型加数量、冻存位置。
+        # 没有第 5 列时位置为空，管数仍是 1。鼠型只进备注，鼠号用当前安排。
+        layout = "label"
         for values in non_empty:
-            col0 = str(values[0]).strip() if len(values) > 0 and values[0] is not None else ""
-            col1 = str(values[1]).strip() if len(values) > 1 and values[1] is not None else ""
-            col2 = values[2] if len(values) > 2 else None
-            col3 = values[3] if len(values) > 3 else None
-            kind, count = _split_kind_and_count(col3)
-            remark_parts = [p for p in (col0, col1) if p]
+            target = _cell_text(values[0]) if values else ""
+            strain = _cell_text(values[1]) if len(values) > 1 else ""
+            kind, count = _split_kind_and_count(values[3] if len(values) > 3 else None)
+            remark_parts = [part for part in (target, strain) if part]
             remark = " / ".join(remark_parts) if remark_parts else None
-            row = DiscoveryCellBank(
-                workbench_id=workbench.id,
-                discovery_id=workbench.discovery_id,
-                cell_kind=kind,
-                mouse_nos=workbench.mouse_nos,
-                tube_count=1,
-                cell_count=count,
-                frozen_on=_cell_date(col2),
-                operator=actor,
-                remark=_text(remark, "remark"),
-                created_by=actor,
+            target_key = _target_key(target)
+            rows.append(
+                {
+                    "target": target,
+                    "strain": strain,
+                    "cell_kind": kind,
+                    "mouse_nos": workbench.mouse_nos,
+                    "tube_count": 1,
+                    "cell_count": count,
+                    "volume": None,
+                    "box_location": _text(values[4], "box_location") if len(values) > 4 else None,
+                    "frozen_on": _cell_date(values[2] if len(values) > 2 else None),
+                    "operator": actor,
+                    "remark": _text(remark, "remark"),
+                    "matches_target": bool(current_key) and target_key == current_key,
+                }
             )
-            db.add(row)
-            created.append(row)
 
-    if not created:
+    if not rows:
         raise ValueError("Excel 中没有可导入的数据行")
+    for index, row in enumerate(rows, start=1):
+        row["index"] = index
+    return layout, rows
+
+
+def _public_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "index": row["index"],
+        "target": row["target"],
+        "strain": row["strain"],
+        "frozen_on": row["frozen_on"],
+        "cell_kind": row["cell_kind"],
+        "cell_count": row["cell_count"],
+        "tube_count": row["tube_count"],
+        "box_location": row["box_location"],
+        "remark": row["remark"],
+        "matches_target": row["matches_target"],
+    }
+
+
+def preview_excel(
+    db: Session,
+    workbench_id: int,
+    content: bytes,
+    filename: str = "",
+) -> dict[str, Any]:
+    """只解析，不入库。"""
+    workbench = _workbench(db, workbench_id)
+    layout, rows = _parsed_rows(workbench, content, filename, None)
+    return {
+        "layout": layout,
+        "target_name": workbench.target_name or "",
+        "rows": [_public_row(row) for row in rows],
+    }
+
+
+def import_excel(
+    db: Session,
+    workbench_id: int,
+    content: bytes,
+    filename: str = "",
+    created_by: str | None = None,
+    row_indexes: list[int] | None = None,
+) -> dict[str, Any]:
+    """写入当前发现安排。不传 row_indexes 时导入全部行；传入则只写这些序号，字段以重新解析为准。"""
+    workbench = _workbench(db, workbench_id)
+    _layout, rows = _parsed_rows(workbench, content, filename, created_by)
+    if row_indexes is not None:
+        wanted = {int(index) for index in row_indexes}
+        rows = [row for row in rows if row["index"] in wanted]
+        if not rows:
+            raise ValueError("请勾选要导入的行")
+    actor = (created_by or "").strip() or None
+    created: list[DiscoveryCellBank] = []
+    for item in rows:
+        row = DiscoveryCellBank(
+            workbench_id=workbench.id,
+            discovery_id=workbench.discovery_id,
+            cell_kind=item["cell_kind"],
+            mouse_nos=item["mouse_nos"],
+            tube_count=item["tube_count"],
+            cell_count=item["cell_count"],
+            volume=item["volume"],
+            box_location=item["box_location"],
+            frozen_on=item["frozen_on"],
+            operator=item["operator"],
+            remark=item["remark"],
+            created_by=actor,
+        )
+        db.add(row)
+        created.append(row)
     db.commit()
     for row in created:
         db.refresh(row)

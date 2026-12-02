@@ -234,14 +234,25 @@ def delete_cell_bank(
     return success({"message": "删除成功"})
 
 
+@router.post("/cell_bank/import/preview", dependencies=[require(*WORKBENCH_WRITE_PERMISSIONS, audit="预览批量导入发现留存细胞冻存")])
+async def preview_cell_bank(
+    workbench_id: int = Form(..., gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = cell_bank.read_decrypted_upload(db, await file.read())
+    return success(cell_bank.preview_excel(db, workbench_id, content, filename=file.filename or ""))
+
+
 @router.post("/cell_bank/import", dependencies=[require(*WORKBENCH_WRITE_PERMISSIONS, audit="批量导入发现留存细胞冻存")])
 async def import_cell_bank(
     workbench_id: int = Form(..., gt=0),
     file: UploadFile = File(...),
+    row_indexes: str = Form(""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    content = await file.read()
+    content = cell_bank.read_decrypted_upload(db, await file.read())
     return success(
         cell_bank.import_excel(
             db,
@@ -249,5 +260,6 @@ async def import_cell_bank(
             content,
             filename=file.filename or "",
             created_by=actor_name(current_user),
+            row_indexes=cell_bank.parse_row_indexes(row_indexes),
         )
     )

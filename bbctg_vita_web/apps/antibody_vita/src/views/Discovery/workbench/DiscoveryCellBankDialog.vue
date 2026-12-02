@@ -7,6 +7,7 @@
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
     @open="onOpen"
+    @closed="closePreview"
   >
     <p class="bank-meta">{{ headline }}</p>
     <el-form label-width="88px" class="bank-form" :disabled="!canEdit">
@@ -98,6 +99,48 @@
         </template>
       </el-table-column>
     </el-table>
+    <el-dialog
+      :model-value="previewVisible"
+      title="确认导入冻存记录"
+      width="1080px"
+      append-to-body
+      destroy-on-close
+      @update:model-value="onPreviewVisible"
+      @opened="applyDefaultSelection"
+    >
+      <p class="bank-meta">{{ previewHint }}</p>
+      <el-table
+        ref="previewTable"
+        :data="previewRows"
+        size="small"
+        max-height="420"
+        row-key="index"
+        empty-text="没有可导入的行"
+        @selection-change="previewSelected = $event"
+      >
+        <el-table-column type="selection" width="42" />
+        <el-table-column prop="index" label="序号" width="60" align="center" />
+        <el-table-column prop="target" label="靶点" min-width="90" show-overflow-tooltip />
+        <el-table-column prop="strain" label="鼠型" min-width="80" show-overflow-tooltip />
+        <el-table-column prop="frozen_on" label="冻存日期" width="110" />
+        <el-table-column prop="cell_kind" label="细胞类型" width="90" />
+        <el-table-column prop="cell_count" label="细胞量" width="80" />
+        <el-table-column prop="tube_count" label="管数" width="64" align="center" />
+        <el-table-column prop="box_location" label="冻存位置" min-width="110" show-overflow-tooltip />
+        <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
+        <el-table-column label="说明" min-width="150" show-overflow-tooltip>
+          <template #default="{ row: previewRow }">
+            <span v-if="previewNote(previewRow)" class="bank-pending">{{ previewNote(previewRow) }}</span>
+          </template>
+        </el-table-column>
+      </el-table>
+      <template #footer>
+        <el-button @click="closePreview">取消</el-button>
+        <el-button type="primary" :disabled="!previewSelected.length" :loading="confirming" @click="confirmImport">
+          确认导入{{ previewSelected.length ? `（${previewSelected.length} 条）` : '' }}
+        </el-button>
+      </template>
+    </el-dialog>
   </el-dialog>
 </template>
 
@@ -125,6 +168,7 @@ import {
   deleteDiscoveryCellBank,
   fetchDiscoveryCellBank,
   importDiscoveryCellBank,
+  previewDiscoveryCellBank,
   saveDiscoveryCellBank,
 } from '#/api/discoveryWorkbench'
 
@@ -167,6 +211,13 @@ export default {
       loading: false,
       saving: false,
       importing: false,
+      confirming: false,
+      previewVisible: false,
+      pendingFile: null,
+      previewRows: [],
+      previewLayout: '',
+      previewTarget: '',
+      previewSelected: [],
       form: {
         id: null,
         cell_kind: '脾细胞',
@@ -185,6 +236,12 @@ export default {
     headline() {
       const row = this.row || {}
       return [row.project_code, row.target_name, row.discovery_id].filter(Boolean).join(' · ') || '未选择安排'
+    },
+    previewHint() {
+      if (this.previewLayout === 'header') return '确认后写入当前这条安排。'
+      const target = String(this.previewTarget || '').replace(/\s+/g, '')
+      if (!target) return '当前安排没有靶点名，请自己勾选要导入的行。'
+      return '对不上当前靶点的不会写入这条安排，请到对应那一行再点冻存导入。'
     },
   },
   methods: {
@@ -294,13 +351,66 @@ export default {
       if (!file || !this.row?.id || this.importing) return
       this.importing = true
       try {
-        const res = await importDiscoveryCellBank(this.row.id, file)
-        ElMessage.success(`已导入 ${res?.imported ?? 0} 条冻存记录`)
-        await this.load()
+        const res = await previewDiscoveryCellBank(this.row.id, file)
+        const rows = res?.rows || []
+        if (!rows.length) {
+          ElMessage.warning('Excel 中没有可导入的行')
+          return
+        }
+        this.pendingFile = file
+        this.previewRows = rows
+        this.previewLayout = res?.layout || ''
+        this.previewTarget = res?.target_name || ''
+        this.previewSelected = []
+        this.previewVisible = true
       } catch (error) {
         notifyApiError(error, { messages: { default: '批量导入失败' } })
       } finally {
         this.importing = false
+      }
+    },
+    onPreviewVisible(open) {
+      this.previewVisible = open
+      if (!open) {
+        this.pendingFile = null
+        this.previewSelected = []
+      }
+    },
+    closePreview() {
+      this.onPreviewVisible(false)
+    },
+    rowCheckedByDefault(row) {
+      if (this.previewLayout === 'header') return true
+      const target = String(this.previewTarget || '').replace(/\s+/g, '')
+      if (!target) return false
+      return !!row?.matches_target
+    },
+    previewNote(row) {
+      if (this.previewLayout !== 'label' || row?.matches_target) return ''
+      const selected = this.previewSelected.some((item) => item.index === row.index)
+      return selected ? '' : '不会写入当前这条'
+    },
+    async applyDefaultSelection() {
+      await this.$nextTick()
+      const table = this.$refs.previewTable
+      if (!table) return
+      this.previewRows.forEach((row) => {
+        if (this.rowCheckedByDefault(row)) table.toggleRowSelection(row, true)
+      })
+    },
+    async confirmImport() {
+      if (!this.canEdit || !this.row?.id || !this.pendingFile || !this.previewSelected.length || this.confirming) return
+      this.confirming = true
+      const indexes = this.previewSelected.map((row) => row.index)
+      try {
+        const res = await importDiscoveryCellBank(this.row.id, this.pendingFile, indexes)
+        ElMessage.success(`已导入 ${res?.imported ?? 0} 条冻存记录`)
+        this.closePreview()
+        await this.load()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '批量导入失败' } })
+      } finally {
+        this.confirming = false
       }
     },
     async remove(record) {

@@ -1081,12 +1081,15 @@ const TiterTableFloatingLayer = defineComponent({
       const cellRect = targetEl.getBoundingClientRect();
       const wrapRect = wrapEl.getBoundingClientRect();
       this.tipVisible = false;
+      const initialValue = row[field] ?? '';
       this.editor = {
         targetEl,
         wrapEl,
         row,
         field,
-        initialValue: row[field] ?? '',
+        initialValue,
+        draft: initialValue,
+        composing: false,
         saved: false,
         style: {
           top: `${cellRect.top - wrapRect.top}px`,
@@ -1128,15 +1131,32 @@ const TiterTableFloatingLayer = defineComponent({
     closeEditor() {
       const ed = this.editor;
       if (!ed) return;
-      if (
-        TEXT_EDITOR_FIELDS[ed.field]
-        && !ed.saved
-        && String(ed.row?.[ed.field] ?? '') !== String(ed.initialValue ?? '')
-      ) {
-        ed.saved = true;
-        this.$emit(TEXT_EDITOR_FIELDS[ed.field].event, ed.row);
+      if (TEXT_EDITOR_FIELDS[ed.field] && !ed.saved) {
+        this.commitTextEditor();
       }
       this.editor = null;
+    },
+    // 打字只改草稿，不把 value 绑回 input，避免整表重绘和输入法被打断。
+    syncTextEditorDom(el, ed) {
+      if (!el || ed?.composing) return;
+      const next = ed?.draft ?? '';
+      if (el.value !== next) el.value = next;
+    },
+    commitTextEditor() {
+      const ed = this.editor;
+      if (!ed || ed.saved || !TEXT_EDITOR_FIELDS[ed.field]) return;
+      const live = this.$refs.controlRef;
+      if (live && typeof live.value === 'string') {
+        ed.draft = live.value;
+      }
+      const next = ed.draft ?? '';
+      if (String(next) === String(ed.initialValue ?? '')) {
+        ed.saved = true;
+        return;
+      }
+      ed.row[ed.field] = next;
+      ed.saved = true;
+      this.$emit(TEXT_EDITOR_FIELDS[ed.field].event, ed.row);
     },
     onVisibleChange(visible) {
       if (!visible) {
@@ -1288,16 +1308,28 @@ const TiterTableFloatingLayer = defineComponent({
             h('div', { class: 'el-input__wrapper is-focus' }, [
               h('input', {
                 ref: 'controlRef',
-                value: row[field] ?? '',
                 class: 'el-input__inner',
                 maxlength: spec.maxlength,
                 placeholder: spec.placeholder,
+                onVnodeMounted: (vnode) => {
+                  if (vnode?.el) vnode.el.value = ed.draft ?? '';
+                },
+                onVnodeUpdated: (vnode) => {
+                  this.syncTextEditorDom(vnode?.el, ed);
+                },
+                onCompositionstart: () => {
+                  ed.composing = true;
+                },
+                onCompositionend: (e) => {
+                  ed.composing = false;
+                  if (!ed.saved) ed.draft = e.target.value ?? '';
+                  this.syncTextEditorDom(e.target, ed);
+                },
                 onInput: (e) => {
-                  row[field] = e.target.value;
+                  if (!ed.saved) ed.draft = e.target.value ?? '';
                 },
                 onChange: () => {
-                  ed.saved = true;
-                  this.$emit(spec.event, row);
+                  this.commitTextEditor();
                 },
                 onBlur: () => {
                   this.closeEditor();
@@ -1308,8 +1340,10 @@ const TiterTableFloatingLayer = defineComponent({
                     e.target.blur();
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
-                    row[field] = ed.initialValue;
+                    ed.draft = ed.initialValue ?? '';
+                    ed.composing = false;
                     ed.saved = true;
+                    e.target.value = ed.initialValue ?? '';
                     e.target.blur();
                   }
                 },

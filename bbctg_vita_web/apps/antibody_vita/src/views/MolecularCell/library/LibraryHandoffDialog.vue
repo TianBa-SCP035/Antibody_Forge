@@ -216,10 +216,10 @@ export default {
       return this.selectedIds.some((id) => id === 'plasma-nano' || id === 'plasma-lite')
     },
     showCellGroups() {
-      return this.cellGroups.length > 1 && this.hasDapuTubeSelected
+      return this.cellGroups.length >= 1 && this.hasDapuTubeSelected
     },
     showPlasmaGroups() {
-      return this.plasmaGroups.length > 1 && this.hasPlasmaSelected
+      return this.plasmaGroups.length >= 1 && this.hasPlasmaSelected
     },
     checkedCellGroups() {
       return this.cellGroups.filter((item) => item.checked)

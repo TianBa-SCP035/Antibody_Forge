@@ -168,7 +168,7 @@
 
 ### 4.2 新建、Excel 批量编辑与导出
 
-- **新建工单**：点击「新建」弹窗按达普、Beacon、噬菌体、NGS 四行选择工艺（自动写入 `build_type`、`sample_source` 及浆细胞 `sample_type`）。工作台视图创建后打开该行抽屉；Excel 视图创建后刷新到第 1 页，不打开抽屉。发现安排交接浆细胞 NGS 时，弹窗会读取该安排下 `cell_kind = 浆细胞` 的冻存记录；存在多个冻存组时按备注（无备注则按鼠号）逐组勾选，Nano 和 Lite 均按所选组分别建工单，组别写入工单备注并带出细胞量。
+- **新建工单**：点击「新建」弹窗按达普、Beacon、噬菌体、NGS 四行选择工艺（自动写入 `build_type`、`sample_source` 及浆细胞 `sample_type`）。工作台视图创建后打开该行抽屉；Excel 视图创建后刷新到第 1 页，不打开抽屉。发现安排交接浆细胞 NGS 时，弹窗会读取该安排下 `cell_kind = 浆细胞` 的冻存记录；存在一个及以上冻存组且选中浆细胞 Nano 或 Lite 时，按备注（无备注则按鼠号）显示「按冻存组别交接浆细胞」，默认全勾，可取消部分组后再提交（一组取消后不能提交）。Nano 和 Lite 均按所选组分别建工单，组别写入工单备注并带出细胞量。没有冻存组时不显示该块。
 - **Excel 视图与批量粘贴**：
   - 未限定 `build_type` 时展示全部 56 个业务列，每行不适用于自身 `build_type` 或 `index_mode` 的单元格锁定只读；选中单一建库类型后仅展示公共列与该类型适用列。
   - 列表导出的表头与 Excel 视图列名完全一致。粘贴内容带「系统工单号」表头时按单号匹配当前页工单（含不存在或重复单号则整批拒绝）；不带该表头时从当前选中单元格起粘贴。只读或不适用单元格若粘贴值与现值相同则忽略，不同则整批拒绝。校验通过后调用 `POST /batch_save` 单事务保存（单次最多 500 条）。
@@ -253,7 +253,7 @@
     - `RL`、`RLB/C`、`RLSJL`、`RLKO`、`RLCKO`、`RLDF` → `lite`（`Lite`）；
     - `RN`、`RNKO`、`RNVR`、`RNVM`、`RNVMKO`、`RNDF` → `nano`（`Nano`）；
     - 其余品系（如 `RM`、`RMB/C`、`RMSJL`、`RMKO`、`RMCKO` 及自填项）不自动推导或覆盖已有 `sample_type`。手动修改 `sample_type` 不会反向改动 `mouse_strain`。
-  - **上机日期与细胞数**：`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`phage_display` 四类交接时必须先在发现台填写 `harvest_date`（剖鼠日期），交接后写入 `instrument_on`；`plasma_ngs` 有 `harvest_date` 时亦写入 `instrument_on`，无日期不阻断交接。`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`plasma_ngs`、`peripheral_blood_bcr` 自动复制 `positive_cell_count`；`items` 单项可传 `positive_cell_count` 覆盖来源值，支持同一 `build_type + sample_source` 按组分行一次建多单（交接弹窗选中达普「打管」或「打管加 Barcode」且来源 `positive_cell_count` 有多行时，自动拆行供勾选和编辑）。`plate_single_cell` 按行复制发现台 `plate_nos`（一行一个板号，行内原样），其余类型不带板号。
+  - **上机日期与细胞数**：`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`phage_display` 四类交接时必须先在发现台填写 `harvest_date`（剖鼠日期），交接后写入 `instrument_on`；`plasma_ngs` 有 `harvest_date` 时亦写入 `instrument_on`，无日期不阻断交接。`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`plasma_ngs`、`peripheral_blood_bcr` 自动复制 `positive_cell_count`；`items` 单项可传 `positive_cell_count` 覆盖来源值，支持同一 `build_type + sample_source` 按组分行一次建多单（交接弹窗选中达普「打管」或「打管加 Barcode」且来源 `positive_cell_count` 有一行及以上时，显示「按组分行下单」供勾选和编辑，提交按勾选组各带该组阳性细胞数（一行也走勾选组，不掉进不按组拆的提交）；没有行时不显示、不按组拆）。`plate_single_cell` 按行复制发现台 `plate_nos`（一行一个板号，行内原样），其余类型不带板号。
 - **发现状态推进与删除保护**：
   - 交接创建包含 `phage_display` 且发现安排处于 `规划中`、`待冲击`、`待剖鼠`、`待建库` 时，发现状态推进为 `待噬菌体`；否则若处于 `规划中`、`待冲击`、`待剖鼠`，推进为 `待建库`。文库构建完成不会自动将发现安排推进为 `待测序`。
   - 只要 `molecular_library_order` 中存在 `source_discovery_id = discovery_id` 的工单（含 `已取消`），发现工作台即禁止删除该发现安排，需先删除关联的建库工单。

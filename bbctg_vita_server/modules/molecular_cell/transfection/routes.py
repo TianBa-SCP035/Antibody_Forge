@@ -12,6 +12,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.transfection import proteins, service
+from modules.system.audit_routes import audit_quiet
 from utils.excel import xlsx_response
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
@@ -108,7 +109,7 @@ def export_orders(data: ListRequest | None = None, db: Session = Depends(get_db)
     return xlsx_response(output, filename)
 
 
-@router.post("/synthesis_matches", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/synthesis_matches", dependencies=[require(PAGE_PERMISSION), audit_quiet("按送测转码查询合成单", "transfection")])
 def synthesis_match_list(data: SynthesisMatchRequest, db: Session = Depends(get_db)) -> dict:
     return success({"items": service.synthesis_matches(db, data.synthesis_code)})
 

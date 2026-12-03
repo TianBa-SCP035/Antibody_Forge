@@ -57,6 +57,10 @@ class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class SynthesisMatchRequest(BaseModel):
+    synthesis_code: str = Field(default="", max_length=64)
+
+
 class LibraryHandoffRequest(BaseModel):
     library_order_id: int = Field(gt=0)
 
@@ -102,6 +106,11 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
 def export_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> Response:
     output, filename = service.export_list_workbook(db, data.model_dump() if data else {})
     return xlsx_response(output, filename)
+
+
+@router.post("/synthesis_matches", dependencies=[require(PAGE_PERMISSION)])
+def synthesis_match_list(data: SynthesisMatchRequest, db: Session = Depends(get_db)) -> dict:
+    return success({"items": service.synthesis_matches(db, data.synthesis_code)})
 
 
 @router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存转染工单")])

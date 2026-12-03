@@ -2,6 +2,7 @@
 
 import secrets
 import string
+from datetime import date
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -104,8 +105,10 @@ CUSTOM_FIELDS = frozenset({
 PCR_ROW_LIMITS = {"plate_no": ("板号", 64), "heavy_chain": ("重链", 128), "light_chain": ("轻链", 128)}
 MAX_PCR_ROWS = 500
 BREAK_FIELDS = frozenset({"remark"})
-# 交接到合成与验证后，合成单的合成、到货日期取自这里，这几项不能再改。
+# 交接到合成与验证后，转染类型、状态和转染、完成日期不能再改。合成日期、发货日期单独记，交接时原样带过去。
 HANDOFF_LOCKED_FIELDS = ("transfection_type", "status", "transfected_on", "finished_on")
+# 送测转码对上唯一一条合成单时，只补这几项里还空着的；不改供应方式。
+AUTOFILL_FIELDS = ("target_codes", "target_type", "synthetic_count", "synthetic_date", "arrival_date")
 # 转染表上跟着工单走的字段，见 sync_protein_targets。
 PROTEIN_SYNC_FIELDS = ("target_name", "target_codes", "mouse_strain")
 MAX_BATCH_SAVE_ITEMS = 500
@@ -198,6 +201,73 @@ def infer_target_type(db: Session, target_codes: Any) -> str | None:
         select(Target.structural_properties, Target.structure_feature).where(Target.snum == codes[0])
     ).first()
     return parse_target_structure(row[0], row[1])["label"] if row else None
+
+
+def _code_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _iso_date(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value).strip()
+    return text or None
+
+
+def synthesis_matches(db: Session, synthesis_code: Any) -> list[dict[str, Any]]:
+    """按送测转码精确匹配合成单。去首尾空白，空串不查，不返回供应方式。"""
+    code = _code_text(synthesis_code)
+    if not code:
+        return []
+    rows = db.scalars(
+        select(_Synthesis)
+        .where(func.trim(_Synthesis.synthesis_code) == code)
+        .order_by(_Synthesis.id)
+    ).all()
+    items = []
+    for row in rows:
+        codes = row.target_codes if isinstance(row.target_codes, list) else []
+        items.append({
+            "id": row.id,
+            "synthesis_order_id": row.synthesis_order_id,
+            "order_no": row.order_no,
+            "target_name": row.target_name,
+            "target_codes": codes,
+            "target_type": row.target_type,
+            "synthetic_count": row.synthetic_count,
+            "synthetic_date": _iso_date(row.synthetic_date),
+            "arrival_date": _iso_date(row.arrival_date),
+        })
+    return items
+
+
+def _apply_synthesis_autofill(db: Session, row: _O, payload: dict[str, Any], previous_code: str) -> None:
+    """送测转码变了且只对上一条合成单时，补空着的靶点编号、类型、个数和两个日期。手填的不覆盖。"""
+    if "synthesis_code" not in payload:
+        return
+    code = _code_text(row.synthesis_code)
+    if code == previous_code:
+        return
+    matches = synthesis_matches(db, code)
+    if len(matches) != 1:
+        return
+    match = matches[0]
+    skip = {key for key in AUTOFILL_FIELDS if key in payload}
+    if "target_codes" in payload:
+        skip.add("target_type")
+    if "target_codes" not in skip and not normalize_target_codes(row.target_codes):
+        row.target_codes = normalize_target_codes(match["target_codes"])
+    if "synthetic_count" not in skip and row.synthetic_count is None and match["synthetic_count"] is not None:
+        row.synthetic_count = int(match["synthetic_count"])
+    if "synthetic_date" not in skip and row.synthetic_date is None:
+        row.synthetic_date = parse_date(match["synthetic_date"])
+    if "arrival_date" not in skip and row.arrival_date is None:
+        row.arrival_date = parse_date(match["arrival_date"])
+    if "target_type" not in skip and not str(row.target_type or "").strip():
+        typed = str(match.get("target_type") or "").strip()
+        row.target_type = typed or infer_target_type(db, row.target_codes)
 
 
 def _apply_fields(row: _O, data: dict[str, Any], *, handed_off: bool) -> None:
@@ -488,13 +558,16 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         )
         db.add(row)
         handed_off = False
+        previous_code = ""
     else:
         row = load_order(db, row_id, lock=True)
         check_expected(row.to_dict(), expected, fields=FIELDS)
         handed_off = handed_off_to(db, row) is not None
+        previous_code = _code_text(row.synthesis_code)
     _apply_fields(row, payload, handed_off=handed_off)
     if "target_codes" in payload and "target_type" not in payload:
         row.target_type = infer_target_type(db, row.target_codes)
+    _apply_synthesis_autofill(db, row, payload, previous_code)
     if row_id is not None and any(field in payload for field in PROTEIN_SYNC_FIELDS):
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, [row.id]))
@@ -523,13 +596,15 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
         check_expected(row.to_dict(), expected, fields=FIELDS)
         payloads.append((row, payload))
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows_by_id.values()])
+    previous_codes = {row.id: _code_text(row.synthesis_code) for row, _payload in payloads}
     for row, payload in payloads:
         try:
             _apply_fields(row, payload, handed_off=row.transfection_order_id in handoffs)
+            if "target_codes" in payload and "target_type" not in payload:
+                row.target_type = infer_target_type(db, row.target_codes)
+            _apply_synthesis_autofill(db, row, payload, previous_codes[row.id])
         except ValueError as exc:
             raise ValueError(f"{row.transfection_order_id}：{exc}") from exc
-        if "target_codes" in payload and "target_type" not in payload:
-            row.target_type = infer_target_type(db, row.target_codes)
     synced = [row.id for row, payload in payloads if any(field in payload for field in PROTEIN_SYNC_FIELDS)]
     if synced:
         db.flush()
@@ -610,7 +685,7 @@ def handoff_from_library(
 
 
 def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """已完成的转染工单交接为一条内部转染的合成与验证单，合成、到货日期取转染、完成日期，进合成与验证即为待检测。"""
+    """已完成的转染工单交接为合成与验证单。合成、发货日期取本单这两列，空着就传空，不用转染、完成日期顶上。"""
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
     row = load_order(db, row_id, lock=True)
@@ -637,8 +712,8 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
         "priority": row.priority,
         "synthetic_count": count,
         "arrival_count": count,
-        "synthetic_date": row.transfected_on.isoformat(),
-        "arrival_date": row.finished_on.isoformat(),
+        "synthetic_date": row.synthetic_date.isoformat() if row.synthetic_date else None,
+        "arrival_date": row.arrival_date.isoformat() if row.arrival_date else None,
     }
     target_type = row.target_type or infer_target_type(db, row.target_codes)
     if target_type:
@@ -678,6 +753,8 @@ EXPORT_COLUMNS = (
     ("板号", "plate_nos"),
     ("蛋白数", "protein_count"),
     ("合成个数", "synthetic_count"),
+    ("合成日期", "synthetic_date"),
+    ("发货日期", "arrival_date"),
     ("负责人", "owner"),
     ("状态", "status"),
     ("转染日期", "transfected_on"),

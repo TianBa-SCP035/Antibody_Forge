@@ -197,13 +197,13 @@
 冻存细胞是发现工作台「冻存」登记的留存细胞（`discovery_cell_bank`，见 [发现工作台](../discovery/workbench.md)），文库工单按 `source_discovery_id` 找到对应发现安排的冻存记录。可出库 = 未出库、且不在待审核申请单里；同一发现安排对应多张工单时，一条冻存记录只出现一次，明细取第一张工单。
 
 - **申请**（`LibraryCellCheckoutDialog.vue`）：抽屉顶部「冻存出库」只取本工单（需 `molecular.library.edit`，且只在有来源发现 ID 的工单上显示）；页头「一键出库」要求已填「建库编号」筛选，按当前全部筛选条件（不分页，最多 500 张工单）取工单。弹窗列出可出库记录并默认全选，可取消勾选；提交后整批生成一张申请单（`CKO-yyMMdd-XXXXXX`），申请人取当前用户、申请日期取当天、数量为冻存记录条数。提交时任一记录已出库或已在审核中，整批拒绝并刷新。
-- **审核与库管质控**（独立页面 `/molecular-cell/cell-checkout`，`CellCheckoutReviewPage.vue`）：文库构建页头「出库审核」按钮在有 `molecular.page.cell_checkout` 或 `molecular.library.cell_checkout.review` 权限时显示并直接跳转至独立页。独立页按 `全部`、`待审核`（默认）、`已通过`、`已驳回` 列出申请单（最近 200 张），展示申请单号、状态、申请人、申请日期、明细条数、审核人、审核时间、审核备注；点击或展开行查看明细（建库编号、靶点、上机日期、鼠型、样品来源、细胞类型、细胞数、管数、冻存位置、备注及库管质控；其中**冻存位置仅对拥有 `molecular.library.cell_checkout.review` 的库管展示与下发**）。持有 `molecular.library.cell_checkout.review` 的库管可在明细行内填写质控结论（合格/不合格）、质控说明（≤500 字）并上传/粘贴/删除质控图片（落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/{item_id}/`），无审核权限者只读展示质控信息与图片预览。
+- **审核与库管质控**（独立页面 `/molecular-cell/cell-checkout`，`CellCheckoutReviewPage.vue`）：文库构建页头「出库审核」按钮在有 `molecular.page.cell_checkout` 或 `molecular.library.cell_checkout.review` 权限时显示并直接跳转至独立页。独立页按 `全部`、`待审核`（默认）、`已通过`、`已驳回` 列出申请单（最近 200 张），展示申请单号、状态、申请人、申请日期、明细条数、审核人、审核时间、审核备注；点击或展开行查看明细（建库编号、靶点、上机日期、鼠型、样品来源、细胞类型、细胞数、管数、冻存位置、备注及库管质控；其中**冻存位置仅对拥有 `molecular.library.cell_checkout.review` 的库管展示与下发**）。展开后、明细表上方是「整批质控图」：申请单 `qc_images` 最多 1 张，可上传、粘贴、替换、删除（再上传换掉旧图），落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/batch/{request_id}/`，权限与明细质控图相同。合格/不合格仍只按每条明细勾，申请单没有结论字段。明细上的图不删、仍最多 12 张，上传入口文案是「本条另附图」，不是必填；已经传过的还能看。明细图落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/{item_id}/`。无审核权限者只读展示整批图和明细质控。
 - **通过**：审核前会校验申请明细对应的冻存记录仍存在且未出库；任一记录已出库或已删除，整张申请单保持待审核并拒绝通过。校验通过后写出库人 = 申请人、出库日期 = 审核当天；**驳回**可填原因（最长 500 字），记录回到可出库。只能审核 `待审核` 的申请单。
 - 冻存记录在待审核申请单里时，发现工作台冻存弹窗的出库人显示「审核中」，不能直接出库或删除；且发现工作台的直接出库同样仅限拥有 `molecular.library.cell_checkout.review` 的库管操作。
 
 | 表 | 说明 |
 |---|---|
-| `molecular_cell_checkout_request` | 申请单：`request_no`（唯一）、`status`（`待审核`/`已通过`/`已驳回`）、`applicant`、`applied_on`、`item_count`、`reviewer`、`reviewed_at`、`review_note` |
+| `molecular_cell_checkout_request` | 申请单：`request_no`（唯一）、`status`（`待审核`/`已通过`/`已驳回`）、`applicant`、`applied_on`、`item_count`、`reviewer`、`reviewed_at`、`review_note`、`qc_images`（整批质控图，`[{file,name}]`，最多 1 张） |
 | `molecular_cell_checkout_item` | 明细：`request_id`、`cell_bank_id`、`library_order_id`，以及建库编号、发现安排号、靶点、上机日期、小鼠品系、样品来源（显示名）、细胞类型、细胞量、管数、冻存位置、备注快照，及库管质控 `qc_result`、`qc_note`、`qc_images` |
 
 ## 5. 文件与存储
@@ -281,9 +281,12 @@
 | `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/review` | `molecular.library.cell_checkout.review` | `id`、`approve`、`note`：通过（写出库）或驳回 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc` | `molecular.library.cell_checkout.review` | 保存单条出库明细的库管质控结论（`合格`/`不合格`/清空）与说明 |
-| `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images` | `molecular.library.cell_checkout.review` | 上传单条出库明细的质控图片 |
+| `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images` | `molecular.library.cell_checkout.review` | 上传单条出库明细的另附图（最多 12 张，不是必填） |
 | `DELETE` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}` | `molecular.library.cell_checkout.review` | 删除单条出库明细的指定质控图片 |
 | `GET` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 读取出库明细的质控图片供预览 |
+| `POST` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images` | `molecular.library.cell_checkout.review` | 上传申请单整批质控图（只留 1 张，再上传替换旧图） |
+| `DELETE` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images/{file_name}` | `molecular.library.cell_checkout.review` | 删除申请单整批质控图 |
+| `GET` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images/{file_name}` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 读取申请单整批质控图供预览 |
 | `POST` | `/api/molecular-cell/library-orders/files/list` | `molecular.page.library_detail` | 查询指定 `order_id` 的工单信息、已配置引物序列、质检文件及测序包（打开时自动按最新规则重核序列） |
 | `POST` | `/api/molecular-cell/library-orders/files/upload_batch` | `molecular.library.file.manage` | 批量上传文件或测序包（`order_id` 可选：传则挂当前工单，不传则按预检跨工单关联） |
 | `POST` | `/api/molecular-cell/library-orders/files/preflight` | `molecular.library.file.manage` | 列表批量上传前的无状态路径与建库编号预检 |

@@ -199,6 +199,45 @@ class CellCheckoutTests(DbTestCase):
         with self.assertRaises(NotFoundError):
             cell_checkout.get_item_qc_image(self.db, item_id, stored_name)
 
+    def test_request_qc_image_replaces_and_item_images_stay_separate(self):
+        order, banks = self._order_with_cells("C404", {"cell_kind": "脾细胞"})
+        request = cell_checkout.submit(
+            self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
+        )
+        self.assertEqual(request["qc_images"], [])
+        request_id = request["id"]
+        item_id = request["items"][0]["id"]
+
+        first = cell_checkout.add_request_qc_image(self.db, request_id, _FakeUpload("batch.png", PNG))
+        self.assertEqual(len(first["qc_images"]), 1)
+        first_name = first["qc_images"][0]["file"]
+        first_path, first_label = cell_checkout.get_request_qc_image(self.db, request_id, first_name)
+        self.assertEqual(first_label, "batch.png")
+        self.assertTrue(Path(first_path).is_file())
+
+        second = cell_checkout.add_request_qc_image(self.db, request_id, _FakeUpload("batch2.png", PNG))
+        self.assertEqual(len(second["qc_images"]), 1)
+        self.assertNotEqual(second["qc_images"][0]["file"], first_name)
+        self.assertEqual(second["qc_images"][0]["name"], "batch2.png")
+        self.assertFalse(Path(first_path).exists())
+        listed = cell_checkout.list_requests(self.db, {})["items"]
+        stored = next(row for row in listed if row["id"] == request_id)
+        self.assertEqual(stored["qc_images"], second["qc_images"])
+
+        with self.assertRaisesRegex(ValueError, "请上传图片文件"):
+            cell_checkout.add_request_qc_image(self.db, request_id, _FakeUpload("bad.txt", b"hello"))
+        kept = next(row for row in cell_checkout.list_requests(self.db, {})["items"] if row["id"] == request_id)
+        self.assertEqual(kept["qc_images"], second["qc_images"])
+
+        removed = cell_checkout.remove_request_qc_image(self.db, request_id, second["qc_images"][0]["file"])
+        self.assertEqual(removed["qc_images"], [])
+
+        one = cell_checkout.add_item_qc_image(self.db, item_id, _FakeUpload("a.png", PNG))
+        two = cell_checkout.add_item_qc_image(self.db, item_id, _FakeUpload("b.png", PNG))
+        self.assertEqual(len(two["qc_images"]), 2)
+        self.assertEqual(two["qc_images"][0]["file"], one["qc_images"][0]["file"])
+        self.assertEqual(self.db.get(MolecularCellCheckoutRequest, request_id).qc_images or [], [])
+
     def test_qc_and_list_http_permissions(self):
         order, banks = self._order_with_cells("C402", {"cell_kind": "脾细胞", "box_location": "A1-01"})
         request = cell_checkout.submit(
@@ -278,6 +317,11 @@ class CellCheckoutTests(DbTestCase):
             files={"file": ("qc.png", PNG, "image/png")},
         )
         self.assertEqual(res.status_code, 403)
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images",
+            files={"file": ("batch.png", PNG, "image/png")},
+        )
+        self.assertEqual(res.status_code, 403)
 
         # 拥有库管权限：可保存质控、上传图片、读取图片、删除图片
         perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
@@ -318,5 +362,23 @@ class CellCheckoutTests(DbTestCase):
         original_request = next(row for row in listed if row["id"] == request["id"])
         self.assertEqual(original_request["items"][0]["box_location"], "A1-01")
         res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["data"]["qc_images"], [])
+
+        res = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images",
+            files={"file": ("batch.png", PNG, "image/png")},
+        )
+        self.assertEqual(res.status_code, 200)
+        batch_name = res.json()["data"]["qc_images"][0]["file"]
+        self.assertEqual(len(res.json()["data"]["qc_images"]), 1)
+        res = client.get(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.content[:8], PNG[:8])
+        res = client.delete(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
+        )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])

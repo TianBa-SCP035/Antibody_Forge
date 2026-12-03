@@ -175,6 +175,31 @@ export function cellCheckoutItemQcImageUrl(itemId: number, fileName: string) {
   return `/api/molecular-cell/library-orders/cell_checkout/items/${itemId}/qc_images/${encodeURIComponent(fileName)}`;
 }
 
+export function uploadCellCheckoutRequestQcImage(requestId: number, file: File) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return requestClient.post(
+    `/molecular-cell/library-orders/cell_checkout/requests/${requestId}/qc_images`,
+    formData,
+    {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: UPLOAD_TIMEOUT,
+      ...skipGlobalErrorHandler,
+    },
+  );
+}
+
+export function deleteCellCheckoutRequestQcImage(requestId: number, fileName: string) {
+  return requestClient.delete(
+    `/molecular-cell/library-orders/cell_checkout/requests/${requestId}/qc_images/${encodeURIComponent(fileName)}`,
+    skipGlobalErrorHandler,
+  );
+}
+
+export function cellCheckoutRequestQcImageUrl(requestId: number, fileName: string) {
+  return `/api/molecular-cell/library-orders/cell_checkout/requests/${requestId}/qc_images/${encodeURIComponent(fileName)}`;
+}
+
 export function fetchLibraryFiles(orderId: number | string) {
   return requestClient.post(
     '/molecular-cell/library-orders/files/list',

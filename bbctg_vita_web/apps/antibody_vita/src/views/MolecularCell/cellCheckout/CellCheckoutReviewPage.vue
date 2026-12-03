@@ -20,7 +20,7 @@
     <el-card shadow="never" class="checkout-card">
       <div class="table-meta">
         <span class="meta-hint">
-          点击申请单行或左侧箭头展开明细{{ canReview ? '；点中某条明细的质控区后可直接 Ctrl+V 粘贴质控图片' : '' }}
+          点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
         </span>
         <span class="meta-count">共 {{ requests.length }} 条申请</span>
       </div>
@@ -61,6 +61,51 @@
                 >
                   驳回
                 </el-button>
+              </div>
+
+              <div
+                class="batch-qc"
+                :class="{ 'is-paste-target': canReview && pasteRequestId === row.id }"
+                @mousedown="setRequestPasteTarget(row.id)"
+              >
+                <span class="batch-qc-label">整批质控图</span>
+                <div class="qc-images">
+                  <div
+                    v-for="img in row.qc_images || []"
+                    :key="img.file"
+                    class="qc-thumb"
+                  >
+                    <el-image
+                      v-if="thumbs[batchThumbKey(row.id, img.file)]"
+                      :src="thumbs[batchThumbKey(row.id, img.file)]"
+                      :preview-src-list="batchPreviewList(row)"
+                      :title="img.name"
+                      fit="cover"
+                      preview-teleported
+                      :z-index="5000"
+                    />
+                    <button
+                      v-if="canReview"
+                      type="button"
+                      class="qc-remove"
+                      title="删除图片"
+                      @click="removeBatchQcImage(row, img)"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <label v-if="canReview" class="qc-upload-btn" title="上传、粘贴或更换这一张整批质控图">
+                    <span>{{ uploadingBatch[row.id] ? '上传中...' : ((row.qc_images || []).length ? '更换图片' : '上传图片') }}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                      hidden
+                      :disabled="Boolean(uploadingBatch[row.id])"
+                      @change="onPickBatchQcImage($event, row)"
+                    />
+                  </label>
+                  <span v-else-if="!(row.qc_images || []).length" class="qc-empty">未上传</span>
+                </div>
               </div>
 
               <el-table
@@ -151,8 +196,8 @@
                               ×
                             </button>
                           </div>
-                          <label class="qc-upload-btn" title="点击上传图片，或选中本行质控区后 Ctrl+V 粘贴">
-                            <span>{{ uploading[item.id] ? '上传中...' : '+ 上传图片' }}</span>
+                          <label class="qc-upload-btn" title="本条另附图，选中本行质控区后也可 Ctrl+V 粘贴">
+                            <span>{{ uploading[item.id] ? '上传中...' : '本条另附图' }}</span>
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
@@ -257,12 +302,15 @@ import {
 import { notifyApiError } from '#/api/errors'
 import {
   cellCheckoutItemQcImageUrl,
+  cellCheckoutRequestQcImageUrl,
   deleteCellCheckoutItemQcImage,
+  deleteCellCheckoutRequestQcImage,
   fetchCellCheckoutRequests,
   LIBRARY_CHECKOUT_REVIEW,
   reviewCellCheckout,
   saveCellCheckoutItemQc,
   uploadCellCheckoutItemQcImage,
+  uploadCellCheckoutRequestQcImage,
 } from '#/api/molecularLibrary'
 import { hasAccessCode } from '#/utils/accessCode'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
@@ -304,8 +352,10 @@ export default {
       qcNoteDrafts: {},
       qcSaving: {},
       uploading: {},
+      uploadingBatch: {},
       thumbs: {},
       pasteItemId: null,
+      pasteRequestId: null,
       uploadChain: Promise.resolve(),
     }
   },
@@ -336,9 +386,18 @@ export default {
     thumbKey(itemId, fileName) {
       return `${itemId}:${fileName}`
     },
+    batchThumbKey(requestId, fileName) {
+      return `batch:${requestId}:${fileName}`
+    },
     setPasteTarget(itemId) {
       if (!this.canReview) return
       this.pasteItemId = itemId
+      this.pasteRequestId = null
+    },
+    setRequestPasteTarget(requestId) {
+      if (!this.canReview) return
+      this.pasteRequestId = requestId
+      this.pasteItemId = null
     },
     findItemById(itemId) {
       for (const req of this.requests) {
@@ -406,6 +465,9 @@ export default {
     pruneThumbs() {
       const validKeys = new Set()
       for (const req of this.requests) {
+        for (const img of req.qc_images || []) {
+          validKeys.add(this.batchThumbKey(req.id, img.file))
+        }
         for (const item of req.items || []) {
           for (const img of item.qc_images || []) {
             validKeys.add(this.thumbKey(item.id, img.file))
@@ -429,6 +491,10 @@ export default {
     },
     async loadThumbsForRequest(req) {
       const tasks = []
+      for (const img of req.qc_images || []) {
+        const key = this.batchThumbKey(req.id, img.file)
+        if (!this.thumbs[key]) tasks.push(this.loadBatchThumb(req.id, img.file))
+      }
       for (const item of req.items || []) {
         for (const img of item.qc_images || []) {
           const key = this.thumbKey(item.id, img.file)
@@ -439,6 +505,21 @@ export default {
       if (tasks.length) {
         await Promise.all(tasks)
       }
+    },
+    async loadBatchThumb(requestId, fileName) {
+      const key = this.batchThumbKey(requestId, fileName)
+      if (this.thumbs[key]) return
+      try {
+        const blob = await fetchFileBlob(cellCheckoutRequestQcImageUrl(requestId, fileName))
+        this.thumbs = { ...this.thumbs, [key]: URL.createObjectURL(blob) }
+      } catch {
+        /* 单张预览失败不影响其他图片 */
+      }
+    },
+    batchPreviewList(row) {
+      return (row.qc_images || [])
+        .map((img) => this.thumbs[this.batchThumbKey(row.id, img.file)])
+        .filter(Boolean)
     },
     async loadSingleThumb(itemId, fileName) {
       const key = this.thumbKey(itemId, fileName)
@@ -495,13 +576,30 @@ export default {
     onPickQcImages(event, item) {
       const files = [...(event.target.files || [])]
       event.target.value = ''
-      this.pasteItemId = item.id
+      this.setPasteTarget(item.id)
       if (files.length) {
         this.enqueueUpload(item, files)
       }
     },
     onWindowPaste(event) {
-      if (!this.canReview || !this.pasteItemId) return
+      if (!this.canReview) return
+      if (this.pasteRequestId) {
+        const request = this.requests.find((row) => row.id === this.pasteRequestId)
+        if (!request) return
+        const files = clipboardImageFiles(event.clipboardData, `出库整批质控-${request.id}`)
+        if (!files.length) {
+          if (clipboardHasImage(event.clipboardData)) {
+            event.preventDefault()
+            ElMessage.warning('不支持的图片格式，请使用 PNG / JPG / WEBP / GIF')
+          }
+          return
+        }
+        event.preventDefault()
+        event.stopPropagation()
+        this.uploadBatchImage(request, files[0])
+        return
+      }
+      if (!this.pasteItemId) return
       const item = this.findItemById(this.pasteItemId)
       if (!item) return
       const files = clipboardImageFiles(event.clipboardData, `出库质控-${item.id}`)
@@ -536,6 +634,53 @@ export default {
         notifyApiError(error, { messages: { default: '上传质控图片失败' } })
       } finally {
         this.uploading = { ...this.uploading, [item.id]: false }
+      }
+    },
+    onPickBatchQcImage(event, row) {
+      const file = (event.target.files || [])[0]
+      event.target.value = ''
+      this.setRequestPasteTarget(row.id)
+      if (file) this.uploadBatchImage(row, file)
+    },
+    async uploadBatchImage(row, file) {
+      if (!this.canReview) return
+      this.uploadingBatch = { ...this.uploadingBatch, [row.id]: true }
+      try {
+        const res = await uploadCellCheckoutRequestQcImage(row.id, file)
+        const previous = row.qc_images || []
+        row.qc_images = Array.isArray(res?.qc_images) ? res.qc_images : []
+        for (const img of previous) {
+          if (row.qc_images.some((one) => one.file === img.file)) continue
+          const key = this.batchThumbKey(row.id, img.file)
+          if (!this.thumbs[key]) continue
+          URL.revokeObjectURL(this.thumbs[key])
+          const next = { ...this.thumbs }
+          delete next[key]
+          this.thumbs = next
+        }
+        for (const img of row.qc_images) {
+          await this.loadBatchThumb(row.id, img.file)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '上传整批质控图失败' } })
+      } finally {
+        this.uploadingBatch = { ...this.uploadingBatch, [row.id]: false }
+      }
+    },
+    async removeBatchQcImage(row, img) {
+      if (!this.canReview) return
+      try {
+        const res = await deleteCellCheckoutRequestQcImage(row.id, img.file)
+        const key = this.batchThumbKey(row.id, img.file)
+        if (this.thumbs[key]) {
+          URL.revokeObjectURL(this.thumbs[key])
+          const next = { ...this.thumbs }
+          delete next[key]
+          this.thumbs = next
+        }
+        row.qc_images = Array.isArray(res?.qc_images) ? res.qc_images : []
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除整批质控图失败' } })
       }
     },
     async removeQcImage(item, img) {
@@ -667,6 +812,27 @@ export default {
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.batch-qc {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+
+.batch-qc.is-paste-target {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+}
+
+.batch-qc-label {
+  flex: none;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
 }
 
 .review-note-input {

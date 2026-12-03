@@ -293,7 +293,24 @@
           @update:model-value="onPlateDraftInput"
           @blur="persistRow(editingRow, 'plate_nos')"
         />
-        <WorkbenchDrawerField v-else v-bind="drawerFieldBind(field)" />
+        <div v-else class="drawer-field-stack">
+          <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
+          <div
+            v-if="field.key === 'synthesis_code' && (synthesisMatchHint || synthesisMatches.length)"
+            class="synthesis-match-box"
+          >
+            <p v-if="synthesisMatchHint" class="synthesis-match-hint">{{ synthesisMatchHint }}</p>
+            <button
+              v-for="item in synthesisMatches"
+              :key="item.id"
+              type="button"
+              class="synthesis-match-item"
+              @click="applySynthesisMatch(item)"
+            >
+              {{ synthesisMatchLabel(item) }}
+            </button>
+          </div>
+        </div>
       </template>
       <template #after-fields>
         <TransfectionPcrRows
@@ -355,6 +372,7 @@ import {
   fetchTransfectionList,
   fetchTransfectionOptions,
   fetchTransfectionRecordedTargets,
+  fetchTransfectionSynthesisMatches,
   handoffTransfectionToSynthesis,
   saveTransfectionOrder,
   TRANSFECTION_EDIT,
@@ -443,6 +461,7 @@ const STATUS_TILES = [
   { status: '已取消', hint: '不再进行', tone: 'stat-gray' },
 ]
 const READONLY_KEYS = new Set(['transfection_order_id', 'source_library_order_id', 'protein_count', 'synthesis_order_id'])
+const SYNTHESIS_AUTOFILL_KEYS = ['target_codes', 'target_type', 'synthetic_count', 'synthetic_date', 'arrival_date']
 const DERIVED_FIELDS = ['status', 'transfected_on', 'finished_on']
 const PEOPLE_FIELDS = ['pm', 'owner', 'order_sender']
 const OPTION_SOURCES = {
@@ -528,6 +547,9 @@ export default {
       transfectedRange: [],
       finishedRange: [],
       plateDraft: '',
+      synthesisMatches: [],
+      synthesisMatchHint: '',
+      synthesisMatchRowId: null,
       createVisible: false,
       createType: TYPE_PLASMID,
       creating: false,
@@ -657,6 +679,11 @@ export default {
     },
     onDrawerRowSynced(row) {
       this.plateDraft = plateNumbersText(row?.plate_nos)
+      if (this.synthesisMatchRowId !== row?.id) {
+        this.synthesisMatchRowId = row?.id || null
+        this.synthesisMatches = []
+        this.synthesisMatchHint = ''
+      }
     },
     onPcrRowsChange(rows) {
       if (!this.editingRow) return
@@ -673,13 +700,66 @@ export default {
       if (!this.normalizeDrawerValue(row, field)) return
       const fields = this.drawerValueKeys(field)
       if (!force && this.rowFieldsUnchanged(row, fields)) return
-      return this.submitRowFields(row, fields)
+      const saved = await this.submitRowFields(row, fields)
+      if (saved && field === 'synthesis_code' && this.editingId === row.id) {
+        await this.refreshSynthesisMatches(row)
+      }
+      return saved
     },
     savedFieldKeys(fields) {
       const targets = fields.some((key) => key === 'target_codes' || key === 'target_name')
         ? ['target_codes', 'target_name', 'target_type']
         : []
-      return new Set([...fields, ...targets, ...DERIVED_FIELDS])
+      const autofill = fields.includes('synthesis_code') ? SYNTHESIS_AUTOFILL_KEYS : []
+      return new Set([...fields, ...targets, ...autofill, ...DERIVED_FIELDS])
+    },
+    synthesisMatchLabel(item) {
+      return [
+        item.synthesis_order_id || '无单号',
+        item.order_no || '无订单号',
+        item.target_name || '无靶点',
+        item.synthetic_date || '无合成日期',
+        item.arrival_date || '无发货日期',
+      ].join(' · ')
+    },
+    async refreshSynthesisMatches(row) {
+      const code = String(row?.synthesis_code || '').trim()
+      if (!code) {
+        this.synthesisMatches = []
+        this.synthesisMatchHint = ''
+        return
+      }
+      try {
+        const data = await fetchTransfectionSynthesisMatches(code)
+        const items = Array.isArray(data?.items) ? data.items : []
+        if (items.length === 1) {
+          this.synthesisMatches = []
+          this.synthesisMatchHint = ''
+          return
+        }
+        this.synthesisMatches = items.length > 1 ? items : []
+        this.synthesisMatchHint = items.length ? '' : '这个送测转码没有对上合成单'
+      } catch (error) {
+        this.synthesisMatches = []
+        this.synthesisMatchHint = ''
+        notifyApiError(error, { messages: { default: '查询合成单失败' } })
+      }
+    },
+    async applySynthesisMatch(item) {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id || !item) return
+      row.target_codes = Array.isArray(item.target_codes) ? [...item.target_codes] : []
+      row.synthetic_count = item.synthetic_count ?? null
+      row.synthetic_date = item.synthetic_date || null
+      row.arrival_date = item.arrival_date || null
+      const fields = ['target_codes', 'synthetic_count', 'synthetic_date', 'arrival_date']
+      if (item.target_type) {
+        row.target_type = item.target_type
+        fields.push('target_type')
+      }
+      this.synthesisMatches = []
+      this.synthesisMatchHint = ''
+      await this.submitRowFields(row, fields)
     },
     deleteBlockReason(row) {
       if (!this.canEdit) return '您没有删除权限'
@@ -732,7 +812,7 @@ export default {
         const count = row.synthetic_count ?? row.protein_count
         const supplyMode = row.supply_mode || '内部转染'
         await ElMessageBox.confirm(
-          `把 ${row.transfection_order_id} 交接到合成与验证？会新建一条${supplyMode}的合成单（${count} 个蛋白），直接进入待检测；交接后不能再改转染类型、状态、日期和蛋白清单。`,
+          `把 ${row.transfection_order_id} 交接到合成与验证？会新建一条${supplyMode}的合成单（${count} 个蛋白），合成日期和发货日期按本单已填的带过去；交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`,
           '交接确认',
           { type: 'warning', confirmButtonText: '交接' },
         )
@@ -908,6 +988,41 @@ export default {
   font-size: 12px;
   font-weight: 400;
   white-space: normal;
+}
+
+.drawer-field-stack {
+  width: 100%;
+}
+
+.synthesis-match-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.synthesis-match-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
+}
+
+.synthesis-match-item {
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.synthesis-match-item:hover {
+  border-color: var(--el-border-color);
+  background: var(--el-fill-color-light);
 }
 
 html.dark .drawer-header-facts .is-type {

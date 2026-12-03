@@ -49,6 +49,14 @@ export function exportTransfectionList(data: any) {
   });
 }
 
+export function fetchTransfectionSynthesisMatches(synthesisCode: string) {
+  return requestClient.post(
+    `${BASE}/synthesis_matches`,
+    { synthesis_code: synthesisCode },
+    skipGlobalErrorHandler,
+  );
+}
+
 export function saveTransfectionOrder(data: any) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }

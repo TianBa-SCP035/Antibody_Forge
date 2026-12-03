@@ -316,6 +316,8 @@ class MolecularTransfectionOrder(Base):
     batch_label: Mapped[str | None] = mapped_column(String(255), comment="工单批次")
     order_sender: Mapped[str | None] = mapped_column(String(128), comment="下单人")
     synthetic_count: Mapped[int | None] = mapped_column(Integer, comment="合成个数")
+    synthetic_date: Mapped[date | None] = mapped_column(Date, comment="合成日期")
+    arrival_date: Mapped[date | None] = mapped_column(Date, comment="发货日期")
     supply_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="内部转染", comment="供应方式")
     plate_nos: Mapped[list[str] | None] = mapped_column(JSON, comment="孔板编号列表")
     pcr_rows: Mapped[list[dict] | None] = mapped_column(JSON, comment="PCR转染板号与重轻链")
@@ -432,15 +434,18 @@ class MolecularCellCheckoutRequest(Base):
     reviewer: Mapped[str | None] = mapped_column(String(64), comment="审核人")
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="审核时间")
     review_note: Mapped[str | None] = mapped_column(String(500), comment="审核意见")
+    qc_images: Mapped[list[dict] | None] = mapped_column(JSON, comment="整批质控图 [{file,name}]")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
     )
 
     def to_dict(self) -> dict:
-        return {
-            column.name: _format_value(getattr(self, column.name))
+        data = {
+            column.name: getattr(self, column.name)
             for column in self.__table__.columns
         }
+        data["qc_images"] = self.qc_images if isinstance(self.qc_images, list) else []
+        return {key: _format_value(value) for key, value in data.items()}
 
 
 class MolecularCellCheckoutItem(Base):

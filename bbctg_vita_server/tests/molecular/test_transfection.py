@@ -394,7 +394,12 @@ class TransfectionTests(DbTestCase):
             service.handoff_from_library(self.db, pooled["id"], scope=frozenset({library_service.BUILD_PLATE}))
 
     def test_synthesis_handoff_creates_internal_row_waiting_for_assay(self):
-        order = self._done_order(study_type="抗体发现", priority="加急")
+        order = self._done_order(
+            study_type="抗体发现",
+            priority="加急",
+            synthetic_date="2026-11-01",
+            arrival_date="2026-11-02",
+        )
         result = service.handoff_to_synthesis(self.db, order["id"], created_by="王五")
         synthesis = self.db.query(DiscoverySynthesisOrder).one()
         self.assertEqual(result["synthesis_order_id"], synthesis.synthesis_order_id)
@@ -405,7 +410,7 @@ class TransfectionTests(DbTestCase):
             ("常规合成", "内部转染", "待检测", "内部"),
         )
         self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (2, 2))
-        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-01", "2026-11-02"))
         self.assertEqual(
             (synthesis.project_code, synthesis.study_type, synthesis.pm, synthesis.mouse_strain, synthesis.priority),
             ("P9", "抗体发现", "李四", "RN", "加急"),
@@ -506,13 +511,146 @@ class TransfectionTests(DbTestCase):
         self.assertEqual(synthesis.target_type, "分泌型")
         self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
         self.assertEqual(synthesis.supply_mode, "改亚型")
-        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
+        self.assertIsNone(synthesis.synthetic_date)
+        self.assertIsNone(synthesis.arrival_date)
 
         # 清空蛋白清单时清空合成个数
         other = self._order(target_name="PD-L1", target_codes=["T10"])
         proteins.import_proteins(self.db, other["id"], _rows(("P3", "H3", None)))
         cleared = proteins.clear_proteins(self.db, other["id"])
         self.assertIsNone(cleared["order"]["synthetic_count"])
+
+    def _synthesis(self, **fields):
+        row = DiscoverySynthesisOrder(
+            synthesis_order_id=fields.pop("synthesis_order_id"),
+            status=fields.pop("status", "待检测"),
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode=fields.pop("supply_mode", "合成到货"),
+            **fields,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def test_synthesis_code_autofill_unique_blank_only_and_handoff_dates(self):
+        self.db.add(Target(external_id=11, snum="T11", name="HER2", structural_properties="单次跨膜"))
+        self.db.commit()
+        self._synthesis(
+            synthesis_order_id="SYN-A",
+            synthesis_code="CODE-1",
+            order_no="CN-1",
+            target_name="不应覆盖",
+            target_codes=["T11"],
+            target_type="分泌型",
+            synthetic_count=7,
+            synthetic_date="2026-10-01",
+            arrival_date="2026-10-02",
+        )
+        self._synthesis(
+            synthesis_order_id="SYN-B",
+            synthesis_code="CODE-2",
+            order_no="CN-2",
+            target_name="另一条",
+            target_codes=["T11"],
+            target_type=None,
+            synthetic_count=9,
+            synthetic_date="2026-09-01",
+            arrival_date="2026-09-02",
+        )
+
+        order = self._order(target_name="保留名称", mouse_strain="RN", pm="李四")
+        saved = service.save(self.db, {"id": order["id"], "synthesis_code": " CODE-1 "})
+        self.assertEqual(saved["synthesis_code"], "CODE-1")
+        self.assertEqual(saved["target_codes"], ["T11"])
+        self.assertEqual(saved["target_type"], "分泌型")
+        self.assertEqual(saved["synthetic_count"], 7)
+        self.assertEqual((saved["synthetic_date"], saved["arrival_date"]), ("2026-10-01", "2026-10-02"))
+        self.assertEqual(saved["target_name"], "保留名称")
+        self.assertEqual(saved["mouse_strain"], "RN")
+        self.assertEqual(saved["supply_mode"], "内部转染")
+
+        # 已有值不覆盖；手填优先
+        kept = service.save(self.db, {"id": order["id"], "synthesis_code": "CODE-2", "synthetic_count": 3})
+        self.assertEqual(kept["synthetic_count"], 3)
+        self.assertEqual(kept["target_type"], "分泌型")
+        self.assertEqual(kept["target_codes"], ["T11"])
+        self.assertEqual(kept["arrival_date"], "2026-10-02")
+        self.assertEqual(kept["synthetic_date"], "2026-10-01")
+        self.assertEqual(kept["supply_mode"], "内部转染")
+
+        # 类型两边都空时按靶点库推断，并且只补空字段
+        blank_type = self._order()
+        inferred = service.save(self.db, {"id": blank_type["id"], "synthesis_code": "CODE-2"})
+        self.assertEqual(inferred["target_codes"], ["T11"])
+        self.assertEqual(inferred["target_type"], "单次跨膜")
+        self.assertEqual(inferred["synthetic_count"], 9)
+
+        # 同一批里手填的编号不被带出覆盖
+        pasted = self._order()
+        batched = service.batch_save(self.db, [{
+            "id": pasted["id"],
+            "synthesis_code": "CODE-1",
+            "target_codes": ["ZZ"],
+            "synthetic_count": 4,
+        }])
+        item = batched["items"][0]
+        self.assertEqual(item["target_codes"], ["ZZ"])
+        self.assertIsNone(item["target_type"])
+        self.assertEqual(item["synthetic_count"], 4)
+        self.assertEqual(item["synthetic_date"], "2026-10-01")
+        self.assertEqual(item["supply_mode"], "内部转染")
+
+        # 多条、零条不写入、不拦下整批
+        self._synthesis(synthesis_order_id="SYN-C1", synthesis_code="CODE-3", order_no="CN-3", target_codes=["T11"], synthetic_count=1)
+        self._synthesis(synthesis_order_id="SYN-C2", synthesis_code="CODE-3", order_no="CN-4", target_codes=["T11"], synthetic_count=2)
+        multi = service.batch_save(self.db, [
+            {"id": order["id"], "synthesis_code": "CODE-3"},
+            {"id": inferred["id"], "synthesis_code": "NO-SUCH"},
+        ])
+        by_id = {row["id"]: row for row in multi["items"]}
+        self.assertEqual(by_id[order["id"]]["synthetic_count"], 3)
+        self.assertEqual(by_id[order["id"]]["target_type"], "分泌型")
+        self.assertEqual(by_id[order["id"]]["synthesis_code"], "CODE-3")
+        self.assertEqual(by_id[inferred["id"]]["target_codes"], ["T11"])
+        self.assertEqual(by_id[inferred["id"]]["synthetic_count"], 9)
+        self.assertEqual(by_id[inferred["id"]]["synthesis_code"], "NO-SUCH")
+
+        matches = service.synthesis_matches(self.db, " CODE-3 ")
+        self.assertEqual(len(matches), 2)
+        self.assertEqual(
+            set(matches[0]),
+            {
+                "id", "synthesis_order_id", "order_no", "target_name", "target_codes",
+                "target_type", "synthetic_count", "synthetic_date", "arrival_date",
+            },
+        )
+        self.assertEqual(service.synthesis_matches(self.db, "  "), [])
+
+        # 点选多条中的一条允许覆盖这五项；交接日期用合成日期，不用转染日期
+        chosen = service.save(self.db, {
+            "id": order["id"],
+            "target_codes": ["T11"],
+            "target_type": "单次跨膜",
+            "synthetic_count": 2,
+            "synthetic_date": "2026-08-01",
+            "arrival_date": "2026-08-02",
+        })
+        self.assertEqual((chosen["synthetic_date"], chosen["arrival_date"], chosen["target_name"]), ("2026-08-01", "2026-08-02", "保留名称"))
+        proteins.import_proteins(self.db, order["id"], _rows(("P9", "H9", "L9")))
+        service.save(self.db, {
+            "id": order["id"],
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-14",
+            "mouse_strain": "RN",
+            "pm": "李四",
+            "target_name": "保留名称",
+        })
+        service.handoff_to_synthesis(self.db, order["id"])
+        synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-08-01", "2026-08-02"))
+        self.assertEqual(synthesis.supply_mode, "内部转染")
 
 
 def _user(permissions, superuser=False) -> UserContext:
@@ -584,6 +722,7 @@ class TransfectionHttpPermissionTests(DbTestCase):
             ("GET", "/api/molecular-cell/transfection/options", None),
             ("GET", "/api/molecular-cell/transfection/recorded_targets", None),
             ("POST", "/api/molecular-cell/transfection/list", {}),
+            ("POST", "/api/molecular-cell/transfection/synthesis_matches", {"synthesis_code": "CODE-1"}),
             ("POST", "/api/molecular-cell/transfection/save", {"transfection_type": service.TYPE_PLASMID}),
             ("POST", "/api/molecular-cell/transfection/delete", {"id": 1}),
             ("POST", "/api/molecular-cell/transfection/handoff_library", {"library_order_id": 1}),
@@ -597,6 +736,10 @@ class TransfectionHttpPermissionTests(DbTestCase):
         self.assertEqual(page_only.get("/api/molecular-cell/transfection/options").status_code, 200)
         self.assertEqual(page_only.get("/api/molecular-cell/transfection/recorded_targets").status_code, 200)
         self.assertEqual(page_only.post("/api/molecular-cell/transfection/list", json={}).status_code, 200)
+        self.assertEqual(
+            page_only.post("/api/molecular-cell/transfection/synthesis_matches", json={"synthesis_code": ""}).status_code,
+            200,
+        )
         self.assertEqual(page_only.post("/api/molecular-cell/transfection/proteins/list", json={}).status_code, 200)
         self.assertEqual(
             page_only.post(

@@ -422,6 +422,46 @@ def cell_checkout_item_qc_image_get(
     return FileResponse(path, filename=name)
 
 
+@router.post(
+    "/cell_checkout/requests/{request_id}/qc_images",
+    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="上传出库整批质控图片")],
+)
+def cell_checkout_request_qc_image_upload(
+    request_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope))
+
+
+@router.delete(
+    "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
+    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="删除出库整批质控图片")],
+)
+def cell_checkout_request_qc_image_delete(
+    request_id: int,
+    file_name: str,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope))
+
+
+@router.get(
+    "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
+    dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)],
+)
+def cell_checkout_request_qc_image_get(
+    request_id: int,
+    file_name: str,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> FileResponse:
+    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope)
+    return FileResponse(path, filename=name)
+
+
 @router.post("/files/list", dependencies=[require(DETAIL_PERMISSION), audit_quiet("刷新质检核对", "library_file")])
 def file_list(
     data: FileListRequest,

@@ -4,6 +4,8 @@
     title="交接至文库构建"
     width="720px"
     append-to-body
+    draggable
+    overflow
     @close="close"
   >
     <div v-loading="loading" class="handoff-body">

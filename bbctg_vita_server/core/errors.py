@@ -80,8 +80,16 @@ def setup_exception_handlers(app: FastAPI) -> None:
         inner = _validation_error(exc)
         if inner is not None:
             return JSONResponse(status_code=422, content=error(str(inner)))
-        logger.error("unhandled error %s %s", request.method, request.url.path, exc_info=exc)
-        return JSONResponse(status_code=500, content=error(UNEXPECTED_MESSAGE))
+        request_id = getattr(request.state, "request_id", None)
+        logger.error(
+            "unhandled error request_id=%s %s %s",
+            request_id or "-",
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
+        headers = {"X-Request-ID": request_id} if request_id else None
+        return JSONResponse(status_code=500, content=error(UNEXPECTED_MESSAGE), headers=headers)
 
     @app.exception_handler(HTTPException)
     async def handle_http_exception(_request: Request, exc: HTTPException) -> JSONResponse:
@@ -92,5 +100,13 @@ def setup_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("unhandled error %s %s", request.method, request.url.path, exc_info=exc)
-        return JSONResponse(status_code=500, content=error(UNEXPECTED_MESSAGE))
+        request_id = getattr(request.state, "request_id", None)
+        logger.error(
+            "unhandled error request_id=%s %s %s",
+            request_id or "-",
+            request.method,
+            request.url.path,
+            exc_info=exc,
+        )
+        headers = {"X-Request-ID": request_id} if request_id else None
+        return JSONResponse(status_code=500, content=error(UNEXPECTED_MESSAGE), headers=headers)

@@ -20,7 +20,13 @@ from core.errors import (
     NotFoundError,
     setup_exception_handlers,
 )
-from core.logging import REDACTED, _redact_sensitive_values, _sanitize_body_for_log, is_sensitive_key
+from core.logging import (
+    REDACTED,
+    _redact_sensitive_values,
+    _sanitize_body_for_log,
+    is_sensitive_key,
+    register_request_logging_middleware,
+)
 from core.module_spec import ModuleAccess, feature, page
 from db.session import get_db
 from jobs.registry import SCHEDULED_JOBS
@@ -128,6 +134,7 @@ class ExceptionHandlerTests(unittest.TestCase):
     def setUp(self):
         self.db = MagicMock()
         app = FastAPI()
+        register_request_logging_middleware(app)
         setup_exception_handlers(app)
 
         @app.post("/raise/{kind}")
@@ -169,11 +176,20 @@ class ExceptionHandlerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/raise/business").json()["code"], 7)
 
     def test_internal_errors_are_hidden(self):
-        with patch("core.errors.logger") as logger:
+        with patch("core.errors.logger") as logger, patch("core.logging.logging.info") as req_log:
             response = self.client.post("/raise/internal")
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json()["message"], UNEXPECTED_MESSAGE)
+        rid = response.headers["X-Request-ID"]
+        self.assertTrue(rid)
         logger.error.assert_called_once()
+        args = logger.error.call_args[0]
+        self.assertIn("request_id=%s", args[0])
+        self.assertEqual(args[1], rid)
+        resp_logs = [c.args for c in req_log.call_args_list if c.args and str(c.args[0]).startswith("RESP")]
+        self.assertEqual(len(resp_logs), 1)
+        self.assertEqual(json.loads(resp_logs[0][1])["status_code"], 500)
+        self.assertEqual(json.loads(resp_logs[0][1])["request_id"], rid)
         self.db.rollback.assert_called_once()
 
     def test_success_does_not_roll_back(self):

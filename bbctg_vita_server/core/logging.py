@@ -67,24 +67,7 @@ def _sanitize_body_for_log(raw: bytes, content_type: str):
     return summary
 
 
-def setup_logging(app: FastAPI) -> None:
-    settings = get_settings()
-    log_dir = Path(settings.repository_root) / "logs"
-    log_dir.mkdir(parents=True, exist_ok=True)
-
-    handler = RotatingFileHandler(
-        log_dir / "app.log",
-        maxBytes=10 * 1024 * 1024,
-        backupCount=5,
-        encoding="utf-8",
-    )
-    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-
-    root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
-    if not any(isinstance(item, RotatingFileHandler) for item in root_logger.handlers):
-        root_logger.addHandler(handler)
-
+def register_request_logging_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def request_logging_middleware(request: Request, call_next):
         request_id = getattr(request.state, "request_id", None) or uuid.uuid4().hex
@@ -128,7 +111,23 @@ def setup_logging(app: FastAPI) -> None:
             ),
         )
 
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception:
+            cost_ms = int((time.time() - start_time) * 1000)
+            logging.info(
+                "RESP %s",
+                json.dumps(
+                    {
+                        "request_id": request_id,
+                        "status_code": 500,
+                        "cost_ms": cost_ms,
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+            raise
+
         cost_ms = int((time.time() - start_time) * 1000)
         response.headers["X-Request-ID"] = request_id
         logging.info(
@@ -143,3 +142,24 @@ def setup_logging(app: FastAPI) -> None:
             ),
         )
         return response
+
+
+def setup_logging(app: FastAPI) -> None:
+    settings = get_settings()
+    log_dir = Path(settings.repository_root) / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    handler = RotatingFileHandler(
+        log_dir / "app.log",
+        maxBytes=10 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+    )
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+
+    root_logger = logging.getLogger()
+    root_logger.setLevel(logging.INFO)
+    if not any(isinstance(item, RotatingFileHandler) for item in root_logger.handlers):
+        root_logger.addHandler(handler)
+
+    register_request_logging_middleware(app)

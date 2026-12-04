@@ -572,21 +572,21 @@
           <button
             type="button"
             :class="{ 'is-active': activeInspector === 'summary' }"
-            @click="activeInspector = 'summary'"
+            @click="showInspector('summary')"
           >
             质检判读
           </button>
           <button
             type="button"
             :class="{ 'is-active': activeInspector === 'sample' }"
-            @click="activeInspector = 'sample'"
+            @click="showInspector('sample')"
           >
             样品信息
           </button>
           <button
             type="button"
             :class="{ 'is-active': activeInspector === 'record' }"
-            @click="activeInspector = 'record'"
+            @click="showInspector('record')"
           >
             建库记录
           </button>
@@ -634,14 +634,16 @@
                   />
                 </el-form-item>
                 <el-form-item label="质检说明" class="is-wide">
-                  <el-input
-                    v-model="order.qc_note"
-                    type="textarea"
-                    :autosize="{ minRows: 4, maxRows: 8 }"
-                    :disabled="!canEditQc"
-                    placeholder="记录条带判读、引物核对或重做建议"
-                    @blur="persist('qc_note')"
-                  />
+                  <span class="blur-field" data-field-key="qc_note">
+                    <el-input
+                      v-model="order.qc_note"
+                      type="textarea"
+                      :autosize="{ minRows: 4, maxRows: 8 }"
+                      :disabled="!canEditQc"
+                      placeholder="记录条带判读、引物核对或重做建议"
+                      @blur="persist('qc_note')"
+                    />
+                  </span>
                 </el-form-item>
               </div>
             </el-form>
@@ -740,11 +742,13 @@
                       >
                         <el-option v-for="item in catalogOptions" :key="item.id" :label="item.name" :value="item.name" />
                       </el-select>
-                      <el-input
-                        v-model="order[primer.concentrationKey]"
-                        :disabled="!canEdit"
-                        @blur="persist(primer.concentrationKey)"
-                      />
+                      <span class="blur-field" :data-field-key="primer.concentrationKey">
+                        <el-input
+                          v-model="order[primer.concentrationKey]"
+                          :disabled="!canEdit"
+                          @blur="persist(primer.concentrationKey)"
+                        />
+                      </span>
                     </template>
                   </div>
                   <el-select
@@ -792,25 +796,27 @@
                       :value="item.value || item"
                     />
                   </el-select>
-                  <WorkbenchLineInput
-                    v-else-if="field.type === 'plate-list'"
-                    :model-value="plateDraft"
-                    placeholder="一行一个板号"
-                    :disabled="!canEdit"
-                    @update:model-value="onPlateDraftInput"
-                    @blur="persist('plate_nos')"
-                  />
-                  <el-input
-                    v-else
-                    v-model="order[field.key]"
-                    :disabled="!canEdit"
-                    :type="field.sync || field.type === 'textarea' ? 'textarea' : 'text'"
-                    :rows="field.sync ? 1 : undefined"
-                    :autosize="field.sync ? false : (field.type === 'textarea' ? { minRows: 2, maxRows: 5 } : undefined)"
-                    :placeholder="field.placeholder || ''"
-                    @input="field.sync && syncSyncedTextareas()"
-                    @blur="persist(field.key)"
-                  />
+                  <span v-else-if="field.type === 'plate-list'" class="blur-field" data-field-key="plate_nos">
+                    <WorkbenchLineInput
+                      :model-value="plateDraft"
+                      placeholder="一行一个板号"
+                      :disabled="!canEdit"
+                      @update:model-value="onPlateDraftInput"
+                      @blur="persist('plate_nos')"
+                    />
+                  </span>
+                  <span v-else class="blur-field" :data-field-key="field.key">
+                    <el-input
+                      v-model="order[field.key]"
+                      :disabled="!canEdit"
+                      :type="field.sync || field.type === 'textarea' ? 'textarea' : 'text'"
+                      :rows="field.sync ? 1 : undefined"
+                      :autosize="field.sync ? false : (field.type === 'textarea' ? { minRows: 2, maxRows: 5 } : undefined)"
+                      :placeholder="field.placeholder || ''"
+                      @input="field.sync && syncSyncedTextareas()"
+                      @blur="persist(field.key)"
+                    />
+                  </span>
                 </el-form-item>
                 <div v-if="field.rowBreak" class="field-row-break" aria-hidden="true" />
                 </template>
@@ -937,6 +943,18 @@ const ZOOM_MAX = 8
 const MAX_QC_REGIONS = 20
 
 const PRIMER_RESULT_FIELDS = ['index_mode', 'i5_sequence', 'i7_sequence']
+const QC_CONCLUSION_FIELDS = ['qc_result', 'qc_owner', 'qc_on', 'qc_note']
+const BLUR_SKIP_TYPES = new Set([
+  'date',
+  'target',
+  'target_codes',
+  'user',
+  'source-link',
+  'catalog-select',
+  'tags',
+  'select',
+  'primer-matrix',
+])
 
 function qcUploadNotice(summary) {
   const outcomes = summary.map((item) => item.outcome)
@@ -1304,30 +1322,42 @@ export default {
     },
   },
   created() {
+    this.textSaveChain = Promise.resolve()
     this.load()
     this.loadOptions()
   },
   mounted() {
     this.bindViewerListeners()
+    this.bindTextFlush()
   },
   activated() {
     this.bindViewerListeners()
+    this.bindTextFlush()
     if (shouldRefreshTabData(this.tabDataFetchedAt)) this.load()
   },
   deactivated() {
+    this.flushTextEdits()
     this.unbindViewerListeners()
+    this.unbindTextFlush()
     this.endPan()
     this.endRegionDrawing()
   },
   beforeUnmount() {
     this.loadRequest += 1
+    this.flushTextEdits()
     this.endPan()
     this.endRegionDrawing()
     this.unbindViewerListeners()
+    this.unbindTextFlush()
     this.revokeObjectUrls()
   },
+  beforeRouteLeave(to, from, next) {
+    this.flushTextEdits().then(() => next(), () => next())
+  },
   watch: {
-    '$route.query.id'() {
+    async '$route.query.id'() {
+      if (this.$route.name !== 'LibraryConstructionResult') return
+      await this.flushTextEdits()
       if (this.$route.name !== 'LibraryConstructionResult') return
       this.currentFileId = null
       this.load()
@@ -1391,7 +1421,13 @@ export default {
         notifyApiError(error, { messages: { default: '保存引物或Index失败' } })
       }
     },
-    goBack() {
+    async showInspector(name) {
+      if (this.activeInspector === name) return
+      await this.flushTextEdits()
+      this.activeInspector = name
+    },
+    async goBack() {
+      await this.flushTextEdits()
       this.$router.push('/molecular-cell/library-construction')
     },
     async loadOptions() {
@@ -2376,37 +2412,275 @@ export default {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
-    async persist(field) {
-      const qcConclusion = ['qc_result', 'qc_owner', 'qc_on', 'qc_note'].includes(field)
-      if (!(qcConclusion ? this.canEditQc : this.canEdit) || !this.order?.id) return
+    canPersistField(field) {
+      const qcConclusion = QC_CONCLUSION_FIELDS.includes(field)
+      return (qcConclusion ? this.canEditQc : this.canEdit) && Boolean(this.order?.id)
+    },
+    /** 只在失焦才保存的文本：备注、质检说明、板号、引物浓度，以及同页其余文本框。 */
+    blurPersistKeys() {
+      const keys = new Set(['qc_note'])
+      ;[...this.sampleSections, ...this.recordSections].forEach((section) => {
+        ;(section.fields || []).forEach((field) => {
+          if (field.type === 'primer-matrix') {
+            ;(field.rows || []).forEach((primer) => keys.add(primer.concentrationKey))
+            return
+          }
+          if (!field.key || BLUR_SKIP_TYPES.has(field.type)) return
+          keys.add(field.key)
+        })
+      })
+      return [...keys]
+    },
+    fieldKeyOf(element) {
+      if (!(element instanceof Element)) return ''
+      const host = element.closest('[data-field-key]')
+      if (!host || !host.closest('.library-detail')) return ''
+      return host.getAttribute('data-field-key') || ''
+    },
+    isBlurFieldElement(element) {
+      const key = this.fieldKeyOf(element)
+      return Boolean(key) && this.blurPersistKeys().includes(key)
+    },
+    insideActiveField(active, target) {
+      const key = this.fieldKeyOf(active)
+      if (!key || !(target instanceof Element)) return false
+      if (active.closest('[data-field-key]')?.contains(target)) return true
+      const shell = active.closest('.el-input, .el-textarea, .workbench-line-input')
+      return Boolean(shell?.contains(target))
+    },
+    bindTextFlush() {
+      if (this.textFlushBound) return
+      this.textFlushBound = true
+      document.addEventListener('mousedown', this.onDetailPointerDown, true)
+      document.addEventListener('compositionstart', this.onTextCompositionStart, true)
+      document.addEventListener('compositionend', this.onTextCompositionEnd, true)
+    },
+    unbindTextFlush() {
+      if (!this.textFlushBound) return
+      this.textFlushBound = false
+      document.removeEventListener('mousedown', this.onDetailPointerDown, true)
+      document.removeEventListener('compositionstart', this.onTextCompositionStart, true)
+      document.removeEventListener('compositionend', this.onTextCompositionEnd, true)
+    },
+    onTextCompositionStart(event) {
+      const field = this.fieldKeyOf(event.target)
+      if (!field || !this.blurPersistKeys().includes(field)) return
+      this.textComposing = true
+      this.composingField = field
+      this.discardComposition = false
+      this.composingSnapshot = field === 'plate_nos'
+        ? { kind: 'plate', draft: this.plateDraft, plates: [...(this.order.plate_nos || [])] }
+        : { kind: 'text', value: this.order[field] }
+    },
+    onTextCompositionEnd(event) {
+      const field = this.fieldKeyOf(event.target)
+      if (!field || field !== this.composingField) return
+      const discard = this.discardComposition
+      this.textComposing = false
+      this.composingField = ''
+      this.discardComposition = false
+      if (discard) {
+        this.suppressBlurField = field
+        this.applyFieldSnapshot(field)
+        this.$nextTick(() => {
+          this.applyFieldSnapshot(field)
+          this.suppressBlurField = ''
+          this.persist(field)
+          this.persistDirtyBlurFields()
+          this.finishCompositionFlush()
+        })
+        return
+      }
+      const active = document.activeElement
+      if (!(active instanceof Element) || this.fieldKeyOf(active) !== field) this.persist(field)
+      this.finishCompositionFlush()
+    },
+    finishCompositionFlush() {
+      const resolve = this.compositionFlushResolve
+      this.compositionFlushResolve = null
+      resolve?.()
+    },
+    applyFieldSnapshot(field) {
+      const snap = this.composingSnapshot
+      if (!snap || !field) return
+      if (snap.kind === 'plate') {
+        this.plateDraft = snap.draft
+        this.order.plate_nos = [...(snap.plates || [])]
+        this.writeFieldDom(field, snap.draft)
+        return
+      }
+      this.order[field] = snap.value
+      this.writeFieldDom(field, snap.value)
+    },
+    writeFieldDom(field, value) {
+      const active = document.activeElement
+      if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) return
+      if (this.fieldKeyOf(active) !== field) return
+      const text = value == null ? '' : String(value)
+      if (active.value !== text) active.value = text
+    },
+    pointerTargetTakesFocus(target) {
+      if (!(target instanceof Element)) return false
+      return Boolean(target.closest('button, a, input, textarea, select, [contenteditable="true"]'))
+    },
+    onDetailPointerDown(event) {
+      const active = document.activeElement
+      if (!this.isBlurFieldElement(active)) return
+      if (this.insideActiveField(active, event.target)) return
+      const field = this.fieldKeyOf(active)
+      const takesFocus = this.pointerTargetTakesFocus(event.target)
+      if (this.textComposing && this.composingField === field) {
+        this.discardComposition = true
+        this.applyFieldSnapshot(field)
+        if (takesFocus) this.persistDirtyBlurFields()
+        else active.blur()
+        return
+      }
+      if (!takesFocus) active.blur()
+      this.persistDirtyBlurFields()
+    },
+    /**
+     * 离开输入框、点空白、切页签、返回或换工单：先失焦走原来的 persist，再补存和基线不同的文本。
+     * 输入法还在组字时不存半截字，只留下组字前已经敲定的内容。
+     */
+    flushTextEdits() {
+      if (this.textFlushing) return this.textFlushing
+      const run = this.runFlushTextEdits()
+      this.textFlushing = run
+      return run.finally(() => {
+        if (this.textFlushing === run) this.textFlushing = null
+      })
+    },
+    async runFlushTextEdits() {
+      if (!this.textSaveChain) this.textSaveChain = Promise.resolve()
+      const active = document.activeElement
+      if (this.textComposing && this.composingField && this.isBlurFieldElement(active)) {
+        const pending = new Promise((resolve) => {
+          this.compositionFlushResolve = resolve
+        })
+        const field = this.composingField
+        this.discardComposition = true
+        this.applyFieldSnapshot(field)
+        active.blur()
+        await Promise.race([
+          pending,
+          new Promise((resolve) => {
+            setTimeout(resolve, 300)
+          }),
+        ])
+        if (this.textComposing && this.composingField === field) {
+          this.applyFieldSnapshot(field)
+          this.textComposing = false
+          this.composingField = ''
+          this.discardComposition = false
+          this.suppressBlurField = ''
+          this.persist(field)
+        }
+      } else if (this.isBlurFieldElement(active)) {
+        active.blur()
+      }
+      await this.$nextTick()
+      if (!this.textComposing) this.persistDirtyBlurFields()
+      await this.textSaveChain
+    },
+    persistDirtyBlurFields() {
+      const keys = this.blurPersistKeys().filter((key) => !this.sameValue(this.baseline[key], this.order[key]))
+      const tail = keys.filter((key) => PRIMER_RESULT_FIELDS.includes(key))
+      const head = keys.filter((key) => !PRIMER_RESULT_FIELDS.includes(key))
+      ;[...head, ...tail].forEach((key) => this.persist(key))
+    },
+    dirtyBlurSnapshots(savedField, qcFields) {
+      const skip = new Set([savedField, ...qcFields])
+      return this.blurPersistKeys()
+        .filter((key) => !skip.has(key) && !this.sameValue(this.baseline[key], this.order[key]))
+        .map((key) => ({
+          key,
+          value: key === 'plate_nos' ? [...(this.order.plate_nos || [])] : this.order[key],
+          draft: key === 'plate_nos' ? this.plateDraft : undefined,
+        }))
+    },
+    persist(field) {
+      if (!this.canPersistField(field)) return Promise.resolve()
+      if (this.suppressBlurField === field) return Promise.resolve()
+      if (this.textComposing && this.composingField === field) return Promise.resolve()
+      if (!this.textSaveChain) this.textSaveChain = Promise.resolve()
+      this.order[field] = cleanFieldValue(FIELDS[field], this.order[field])
+      const qcFields = field === 'qc_result'
+        ? stampQcFields(this.order, getSerumUserName(useUserStore().userInfo))
+        : []
+      if (this.sameValue(this.baseline[field], this.order[field]) && !qcFields.length) return Promise.resolve()
+      const task = this.textSaveChain.then(() => this.commitField(field))
+      this.textSaveChain = task.then(() => {}, () => {})
+      return task
+    },
+    async commitField(field) {
+      if (!this.canPersistField(field)) return
+      if (this.suppressBlurField === field) return
+      if (this.textComposing && this.composingField === field) return
       this.order[field] = cleanFieldValue(FIELDS[field], this.order[field])
       const qcFields = field === 'qc_result'
         ? stampQcFields(this.order, getSerumUserName(useUserStore().userInfo))
         : []
       if (this.sameValue(this.baseline[field], this.order[field]) && !qcFields.length) return
-      const payload = { id: this.order.id, [field]: this.order[field] }
+      const orderId = this.order.id
+      const submitted = field === 'plate_nos' ? [...(this.order.plate_nos || [])] : this.order[field]
+      const payload = { id: orderId, [field]: submitted }
       qcFields.forEach((key) => {
         payload[key] = this.order[key]
       })
       if (field === 'target_codes') payload.target_name = this.order.target_name
+      let saved
       try {
-        const saved = await saveLibraryOrder(payload)
-        this.order = { ...this.order, ...saved }
-        if (!Array.isArray(this.order.target_codes)) this.order.target_codes = []
-        if (!Array.isArray(this.order.plate_nos)) this.order.plate_nos = []
-        this.plateDraft = plateNumbersText(this.order.plate_nos)
-        this.baseline = JSON.parse(JSON.stringify(this.order))
+        saved = await saveLibraryOrder(payload)
       } catch (error) {
-        this.order[field] = this.baseline[field]
-        qcFields.forEach((key) => {
-          this.order[key] = this.baseline[key]
-        })
-        if (field === 'target_codes') this.order.target_name = this.baseline.target_name
-        if (field === 'plate_nos') this.plateDraft = plateNumbersText(this.order.plate_nos)
+        if (this.order?.id !== orderId) return
+        if (this.sameValue(submitted, this.order[field])) {
+          this.order[field] = this.baseline[field]
+          qcFields.forEach((key) => {
+            this.order[key] = this.baseline[key]
+          })
+          if (field === 'target_codes') this.order.target_name = this.baseline.target_name
+          if (field === 'plate_nos') this.plateDraft = plateNumbersText(this.order.plate_nos)
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
         return
       }
-      if (PRIMER_RESULT_FIELDS.includes(field)) await this.load(this.currentFileId)
+      if (this.order?.id !== orderId) return
+      const dirtyLeft = this.dirtyBlurSnapshots(field, qcFields)
+      const fieldMoved = !this.sameValue(submitted, this.order[field])
+      const currentValue = field === 'plate_nos' ? [...(this.order.plate_nos || [])] : this.order[field]
+      const currentDraft = this.plateDraft
+      this.order = { ...this.order, ...saved }
+      if (!Array.isArray(this.order.target_codes)) this.order.target_codes = []
+      if (!Array.isArray(this.order.plate_nos)) this.order.plate_nos = []
+      dirtyLeft.forEach((item) => {
+        this.order[item.key] = item.value
+        if (item.key === 'plate_nos') this.plateDraft = item.draft
+      })
+      if (fieldMoved) {
+        this.order[field] = currentValue
+        if (field === 'plate_nos') this.plateDraft = currentDraft
+      } else if (!dirtyLeft.some((item) => item.key === 'plate_nos')) {
+        this.plateDraft = plateNumbersText(this.order.plate_nos)
+      }
+      this.baseline = JSON.parse(JSON.stringify(this.order))
+      dirtyLeft.forEach((item) => {
+        if (!Object.prototype.hasOwnProperty.call(saved, item.key)) return
+        const serverValue = saved[item.key]
+        this.baseline[item.key] = serverValue == null ? serverValue : JSON.parse(JSON.stringify(serverValue))
+      })
+      if (fieldMoved && Object.prototype.hasOwnProperty.call(saved, field)) {
+        const serverValue = saved[field]
+        this.baseline[field] = serverValue == null ? serverValue : JSON.parse(JSON.stringify(serverValue))
+      }
+      if (
+        PRIMER_RESULT_FIELDS.includes(field)
+        && this.order?.id === orderId
+        && !dirtyLeft.length
+        && !fieldMoved
+      ) {
+        await this.load(this.currentFileId)
+      }
     },
     updateStatus(value) {
       this.order.status = value
@@ -3720,6 +3994,12 @@ export default {
 .record-inspector .inspector-form :deep(.el-form-item__content) {
   min-width: 0;
   line-height: normal;
+}
+
+.blur-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
 }
 
 .primer-matrix {

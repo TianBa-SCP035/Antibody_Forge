@@ -115,6 +115,10 @@ class LoginTests(DbTestCase):
     def test_yunzhijia_login_matches_bound_openid(self):
         with self._yunzhijia({"openid": "oid-1"}):
             self.assertTrue(auth_service.login_with_yunzhijia_ticket(self.db, "ticket")["accessToken"])
+        with self._yunzhijia(None), self.assertRaises(HTTPException) as raised:
+            auth_service.login_with_yunzhijia_ticket(self.db, "expired-ticket")
+        self.assertEqual(raised.exception.status_code, 401)
+        self.assertEqual(self._login_logs()[-1], ("auth.yunzhijia_login", "failed", "云之家未返回用户 openid"))
 
     def test_unbound_yunzhijia_account_needs_auto_provision_feature(self):
         with self._yunzhijia({"openid": "oid-new", "jobNo": "alice", "displayName": "李四"}):

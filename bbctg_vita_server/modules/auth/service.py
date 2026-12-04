@@ -96,7 +96,8 @@ def login_with_yunzhijia_ticket(db: Session, ticket: str) -> dict:
     settings = get_settings()
     client = YunzhijiaClient(settings.yunzhijia_appid, settings.yunzhijia_appsecret)
     result = client.acquire_user_context(ticket)
-    user_context = result["data"]
+    raw_data = result.get("data") if isinstance(result, dict) else None
+    user_context = raw_data if isinstance(raw_data, dict) else {}
     openid = user_context.get("openid")
     if not openid:
         write_operation_log(

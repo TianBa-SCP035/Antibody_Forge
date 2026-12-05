@@ -691,6 +691,7 @@ CREATE TABLE IF NOT EXISTS discovery_ngs_run (
   barcode VARCHAR(64) NULL COMMENT 'barcode',
   sequenced VARCHAR(16) NULL COMMENT '是否已测序',
   owner VARCHAR(64) NULL COMMENT '负责人',
+  group_name VARCHAR(1000) NULL COMMENT '分组名',
   remark VARCHAR(1000) NULL COMMENT '备注',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

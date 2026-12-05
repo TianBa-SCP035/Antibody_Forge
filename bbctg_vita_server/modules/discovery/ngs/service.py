@@ -97,7 +97,10 @@ STATUS_CANCELLED = "已取消"
 STATUS_OPTIONS = (STATUS_WAIT, STATUS_RUN, STATUS_SENT, STATUS_DONE, STATUS_CANCELLED)
 TERMINAL_STATUSES = (STATUS_DONE, STATUS_CANCELLED)
 
-FIELDS = model_fields(_O, readonly=("ngs_run_id", "source_library_order_id", "synthesis_order_id"))
+FIELDS = model_fields(
+    _O,
+    readonly=("ngs_run_id", "source_library_order_id", "synthesis_order_id", "group_name"),
+)
 CUSTOM_FIELDS = frozenset({"sample_library", "project_level", "status", "target_codes", "mouse_strain"})
 BREAK_FIELDS = frozenset({"immunogen", "screening_antigen", "screening_goal", "remark", "load_note"})
 HANDOFF_LOCKED_FIELDS = (
@@ -120,6 +123,7 @@ EXPORT_COLUMNS = (
     ("状态", "status"),
     ("来源文库工单", "source_library_order_id"),
     ("建库编号", "library_code"),
+    ("分组名", "group_name"),
     ("靶点", "target_name"),
     ("靶点编号", "target_codes"),
     ("项目编号", "project_code"),
@@ -164,6 +168,14 @@ def _next_run_id(db: Session) -> str:
         if not db.scalar(select(_O.id).where(_O.ngs_run_id == candidate)):
             return candidate
     raise ValueError("无法分配测序单号")
+
+
+def _handoff_group_name(library: MolecularLibraryOrder) -> str | None:
+    """浆细胞分组名目前写在文库工单备注里，交接时整段抄到测序单分组名。"""
+    if library.build_type != BUILD_PLASMA_NGS:
+        return None
+    text = str(library.remark or "").strip()
+    return text[:1000] or None
 
 
 def _sample_library_of(library: MolecularLibraryOrder) -> str:
@@ -243,6 +255,7 @@ HEADER_COLUMNS = header_columns(
     ngs_run_id=HeaderColumn(_O.ngs_run_id),
     source_library_order_id=HeaderColumn(_O.source_library_order_id),
     synthesis_order_id=HeaderColumn(_O.synthesis_order_id),
+    group_name=HeaderColumn(_O.group_name),
     sample_library=HeaderColumn(_O.sample_library, order=SAMPLE_LIBRARIES),
     project_level=HeaderColumn(_O.project_level, order=PROJECT_LEVELS),
     status=HeaderColumn(_O.status, order=STATUS_OPTIONS),
@@ -450,6 +463,7 @@ def handoff_from_library(
         library_instrument_on=instrument_on,
         sample_source=(str(source).strip()[:32] or None) if source else None,
         screening_goal=library.project_goal,
+        group_name=_handoff_group_name(library),
         created_by=(created_by or "").strip() or None,
     )
     db.add(row)

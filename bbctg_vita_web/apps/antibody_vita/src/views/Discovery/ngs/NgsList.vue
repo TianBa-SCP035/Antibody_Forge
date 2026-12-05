@@ -361,7 +361,7 @@ const STATUS_TILES = [
   { status: '已完成', hint: '本轮结束', tone: 'stat-green' },
   { status: '已取消', hint: '不再进行', tone: 'stat-gray' },
 ]
-const READONLY_KEYS = new Set(['ngs_run_id', 'source_library_order_id', 'synthesis_order_id'])
+const READONLY_KEYS = new Set(['ngs_run_id', 'source_library_order_id', 'synthesis_order_id', 'group_name'])
 const PEOPLE_FIELDS = ['pm', 'owner']
 const OPTION_SOURCES = {
   sample_libraries: 'sample_library',

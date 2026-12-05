@@ -84,6 +84,30 @@ class NgsTests(DbTestCase):
         self.assertEqual(first["mouse_strain"], "RL")
         self.assertEqual(first["cell_count"], cell_count)
         self.assertEqual(first["status"], service.STATUS_WAIT)
+        self.assertIsNone(first["group_name"])
+        self.assertIsNone(first["remark"])
+
+    def test_plasma_handoff_writes_group_name_not_remark(self):
+        library = self._library(remark="RNKO-1", library_code="LIB-GROUP")
+        saved = service.handoff_from_library(self.db, library["id"], created_by="张三")
+        self.assertEqual(saved["group_name"], "RNKO-1")
+        self.assertIsNone(saved["remark"])
+        self.assertEqual(self.db.get(MolecularLibraryOrder, library["id"]).remark, "RNKO-1")
+        edited = service.save(self.db, {"id": saved["id"], "group_name": "OTHER", "remark": "实验备注"})
+        self.assertEqual(edited["group_name"], "RNKO-1")
+        self.assertEqual(edited["remark"], "实验备注")
+
+    def test_other_build_remark_is_not_group_name(self):
+        library = self._library(
+            build_type=library_service.BUILD_PHAGE_NGS,
+            sample_type=library_service.SAMPLE_PHAGE,
+            library_code="LIB-PHAGE-NOTE",
+            remark="这是备注不是分组",
+            project_goal="富集 PD1",
+        )
+        saved = service.handoff_from_library(self.db, library["id"])
+        self.assertIsNone(saved["group_name"])
+        self.assertIsNone(saved["remark"])
 
     def test_plate_and_cancelled_library_cannot_handoff(self):
         plate = self._library(build_type=library_service.BUILD_PLATE, sample_type=None, library_code="LIB-PLATE")

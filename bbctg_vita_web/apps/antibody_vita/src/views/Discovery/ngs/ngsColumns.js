@@ -89,6 +89,13 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 140 },
     sheet: { minWidth: 140 },
   },
+  group_name: {
+    label: '分组名',
+    max: 1000,
+    header: recent({ query: 'group_name' }),
+    list: { show: true, minWidth: 120 },
+    sheet: { readonly: true, minWidth: 120, lockHint: '交接时从文库分组带出' },
+  },
   project_code: {
     label: '项目编号',
     max: 64,
@@ -236,6 +243,7 @@ export const EDITOR_SECTIONS = editorSections(FIELDS, [
     fields: [
       'sample_library',
       'source_library_order_id',
+      'group_name',
       'library_code',
       'project_code',
       'project_level',
@@ -271,6 +279,7 @@ const SHEET_KEYS = [
   'ngs_run_id',
   'sample_library',
   'library_code',
+  'group_name',
   'target_name',
   'target_codes',
   'project_code',
@@ -292,6 +301,7 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('ngsSheetColumnOrder.v1', SH
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'library_code',
+  'group_name',
   'target_name',
   'sample_library',
   'sequencing_date',

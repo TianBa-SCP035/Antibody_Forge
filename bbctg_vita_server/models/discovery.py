@@ -326,6 +326,7 @@ class DiscoveryNgsRun(Base):
     barcode: Mapped[str | None] = mapped_column(String(64), comment="barcode")
     sequenced: Mapped[str | None] = mapped_column(String(16), comment="是否已测序")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
+    group_name: Mapped[str | None] = mapped_column(String(1000), comment="分组名")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[object | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
@@ -379,6 +380,7 @@ class DiscoveryNgsRun(Base):
             "barcode": self.barcode,
             "sequenced": self.sequenced,
             "owner": self.owner,
+            "group_name": self.group_name,
             "remark": self.remark,
             "created_by": self.created_by,
             "created_at": format_time(self.created_at),

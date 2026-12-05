@@ -104,6 +104,11 @@ import { isTransfectionOrderNo } from './synthesisColumns'
 
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const COLUMNS = Array.from({ length: 12 }, (_, index) => index + 1)
+const BLANK_SAMPLE = '\\'
+
+function isListedProtein(well) {
+  return Boolean(well) && well.sample_name !== BLANK_SAMPLE
+}
 
 export default {
   name: 'SynthesisPlateLayoutDialog',
@@ -139,10 +144,15 @@ export default {
       return this.plates.map((plate) => {
         const cells = {}
         plate.wells.forEach((well) => {
+          if (!isListedProtein(well)) return
           const text = String(well.well_no || '')
           cells[text.slice(0, 1) + Number(text.slice(1))] = well
         })
-        return { plate_no: plate.plate_no, count: plate.wells.length, cells }
+        return {
+          plate_no: plate.plate_no,
+          count: plate.wells.filter((well) => isListedProtein(well)).length,
+          cells,
+        }
       })
     },
     details() {
@@ -151,7 +161,10 @@ export default {
     },
     headline() {
       const data = this.preview || {}
-      const wells = this.plates.reduce((sum, plate) => sum + plate.wells.length, 0)
+      const wells = this.plates.reduce(
+        (sum, plate) => sum + plate.wells.filter((well) => isListedProtein(well)).length,
+        0,
+      )
       const parts = [data.order_no || this.row?.order_no || '', data.target_name || '']
       if (wells) parts.push(`已收到 ${wells} 孔`)
       if (this.missing.length) parts.push(`未合成 ${this.missing.length} 个`)

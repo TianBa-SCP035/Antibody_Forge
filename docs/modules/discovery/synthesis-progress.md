@@ -223,18 +223,18 @@
 | `POST` | `/api/discovery/synthesis-progress/export_list` | `discovery.page.synthesis_progress` | 按当前筛选与排序导出 Excel（`.xlsx`） |
 | `GET` | `/api/discovery/synthesis-progress/transfection_pairs?id=` | `discovery.page.synthesis_progress` | 订单号为 `TRF-` 转染工单号时，返回该单蛋白的重链、轻链配对；否则 `items` 为空 |
 | `GET` | `/api/discovery/synthesis-progress/plate_layout?id=` | `discovery.page.synthesis_progress` | 按订单号下载合成公司上清板布局 Excel；还没收到返回 404「还没收到合成公司的上清板布局」，全部未合成返回 404「合成公司回复这单的样品都没合成出来，没有上板」 |
-| `GET` | `/api/discovery/synthesis-progress/plate_layout/preview?id=` | `discovery.page.synthesis_progress` | 版布局预览：`plates`（每块板的 `plate_no` 与孔位明细 `wells`）、`missing`（未合成样品名）、`supernatant_checked_at`；没收到或全部未合成时 `plates` 为空，`message` 说明原因，不报错 |
+| `GET` | `/api/discovery/synthesis-progress/plate_layout/preview?id=` | `discovery.page.synthesis_progress` | 版布局预览：`plates`（每块板的 `plate_no` 与孔位明细 `wells`，按 A1→H1→A2…H12 补全 96 孔，无抗体名称的孔 `sample_name` 为一个反斜杠）、`missing`（未合成样品名）、`supernatant_checked_at`；没收到或全部未合成时 `plates` 为空，`message` 说明原因，不报错 |
 | `POST` | `/api/discovery/synthesis-progress/plate_layout/query?id=` | `discovery.page.synthesis_progress` | 订单号不是 `TRF-` 转染工单号时，按订单号向合成公司查询上清板布局（改造、内部转染只要是外部送合的订单号也查），查到按 [上清板布局接收](./supernatant-receive-api.md) 入库；返回 `status`（`found` / `missing` 未发货 / `failed` / `unsupported` 没有查询接口或是转染交接单）、`message`、`wells`、`not_synthesized` 与刷新后的 `row` |
 
 行操作在「删除 / 取消」前提供「配对」（仅转染交接单）。配对弹窗列出蛋白、重链、轻链，并可跳到转染表。
 
 抽屉里的「版布局」按钮在有合成公司订单号（不是 `TRF-` 转染工单号）、或已收到孔位时显示。改造单、内部转染单只要订单号是外部送合的，和合成到货一样能预览、刷新和下载。点击打开预览弹窗：
 - 顶部一行写订单号、靶点、已收孔数、未合成个数和上次向合成公司查询的时间。
-- 「布局」页每块板一个 8×12 网格，格子写蛋白名称，悬停显示孔号、浓度、体积和接收时间，未合成的样品列在网格下方；「孔位明细」页列出全部孔位。
+- 「布局」页每块板一个 8×12 网格，格子只写已有蛋白名称，悬停显示孔号、浓度、体积和接收时间，未合成的样品列在网格下方；「孔位明细」页按 A1→H1→A2…H12 列出全部 96 孔，没有抗体名称或没有上清记录的孔蛋白名称写一个反斜杠（\\），浓度、规格、体积、质粒量留空。
 - 底部「刷新」（订单号不是 `TRF-`）当场向合成公司查询（最长约 90 秒），有更新就入库并刷新弹窗与抽屉；「下载 Excel」在有孔位时可用。发货日期和发货个数仍只写到 `合成到货` 工单，内部转染、改亚型不因这次查询改阶段。
 - 打开时一个孔位都没收到，会自动向合成公司查一次。没查到按结果分别提示「应是还没发货」「这家合成公司还没有查询接口」「查询接口超时 / 连不上」等，不统一报下载失败。
 
-下载的 Excel 参照合成公司孔板上清 COA：第一页「订单号布局表」首行为订单号与靶点，每块板一个「板号」行加 8×12 网格（表头黄色底），未合成的样品列在最后；第二页「孔位明细」列出板号、孔号、蛋白名称、浓度、规格、体积、质粒量。质控信息和图片不生成；不写合成公司名。
+下载的 Excel 参照合成公司孔板上清 COA：第一页「订单号布局表」首行为订单号与靶点，每块板一个「板号」行加 8×12 网格（表头黄色底），未合成的样品列在最后；第二页「孔位明细」按板、按 A1→H1→A2…H12 列出全部 96 孔。已有蛋白名称的孔保留浓度、规格、体积、质粒量；没有抗体名称或没有上清记录的孔，蛋白名称写一个反斜杠（\\），这几列留空。未合成的样品仍排在各板孔位之后，孔号列显示「未合成」，不填进空白孔。质控信息和图片不生成；不写合成公司名。
 
 ## 7. 定时任务
 

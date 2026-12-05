@@ -96,8 +96,14 @@ class OrderFileTests(DbTestCase):
         self.assertEqual((grid["A25"].value, grid["B25"].value), ("未合成", "Ab0"))
 
         self.assertEqual([cell.value for cell in detail[1]][:3], ["板号", "孔号", "蛋白名称"])
-        self.assertEqual([detail.cell(row, 3).value for row in range(2, 7)], ["Ab1", "Ab2", "Ab3", "Ab4", "Ab0"])
-        self.assertEqual((detail["D2"].value, detail["D3"].value, detail["B6"].value), (100.5, None, "未合成"))
+        self.assertEqual(detail.max_row, 194)
+        self.assertEqual((detail["B2"].value, detail["C2"].value, detail["D2"].value), ("A01", "Ab1", 100.5))
+        self.assertEqual((detail["B3"].value, detail["C3"].value, detail["D3"].value), ("B01", "Ab2", None))
+        self.assertEqual((detail["E3"].value, detail["F3"].value, detail["G3"].value), (None, 20, 1.25))
+        self.assertEqual((detail["B4"].value, detail["C4"].value, detail["D4"].value), ("C01", "\\", None))
+        self.assertEqual((detail["B97"].value, detail["C97"].value), ("H12", "Ab3"))
+        self.assertEqual((detail["A98"].value, detail["B98"].value, detail["C98"].value), ("P2", "A01", "Ab4"))
+        self.assertEqual((detail["B194"].value, detail["C194"].value), ("未合成", "Ab0"))
 
     def test_plate_layout_missing_messages_tell_why(self):
         empty = self._synthesis(synthesis_order_id="SYN-261123-EMPTY01", order_no="NONE")
@@ -120,7 +126,10 @@ class OrderFileTests(DbTestCase):
         preview = order_files.plate_layout_preview(self.db, synthesis.id)
         self.assertEqual((preview["order_no"], preview["target_name"], preview["message"]), ("bao9", "CLEC12A", ""))
         self.assertEqual([plate["plate_no"] for plate in preview["plates"]], ["P1", "P2"])
-        self.assertEqual([well["sample_name"] for well in preview["plates"][0]["wells"]], ["Ab1", "Ab2"])
+        self.assertEqual(len(preview["plates"][0]["wells"]), 96)
+        self.assertEqual([well["sample_name"] for well in preview["plates"][0]["wells"][:3]], ["Ab1", "Ab2", "\\"])
+        self.assertEqual(len(preview["plates"][1]["wells"]), 96)
+        self.assertEqual(preview["plates"][1]["wells"][0]["sample_name"], "Ab4")
         self.assertIsNone(preview["plates"][0]["wells"][1]["potency"])
         self.assertEqual(preview["missing"], ["Ab0"])
         self.assertNotIn("corp_name", preview["plates"][0]["wells"][0])
@@ -148,3 +157,49 @@ class OrderFileTests(DbTestCase):
         self.assertEqual(result["state"], query.MISSING)
         blocked = order_files.query_plate_layout(self.db, transfection.id)
         self.assertEqual(blocked["state"], query.UNSUPPORTED)
+
+    def test_plate_layout_detail_lists_blank_wells_and_keeps_unsynthesized_apart(self):
+        synthesis = self._synthesis(order_no="bao9")
+        self._well("P1", "A01", "Ab1")
+        self._well("P1", "H12", "Ab3")
+        self.db.add(SynthesisSupernatantWell(
+            order_no="BAO9", corp_name="擎科", plate_no="P1", well_no="C01", sample_name="  ",
+            potency=Decimal("9"), specs=Decimal("1"), volume=Decimal("3"), sample_enter_vol=Decimal("4"),
+        ))
+        self.db.add(SynthesisSupernatantWell(
+            order_no="BAO9", corp_name="擎科", sample_name="Ab0", not_synthesized=True,
+        ))
+        self.db.commit()
+
+        output, _filename = order_files.export_plate_layout(self.db, synthesis.id)
+        book = load_workbook(BytesIO(output.getvalue()))
+        grid, detail = book.worksheets
+        names = [detail.cell(row, 3).value for row in range(2, 98)]
+        self.assertEqual(len(names), 96)
+        self.assertEqual(names.count("\\"), 94)
+        self.assertEqual((detail["B2"].value, detail["C2"].value, detail["D2"].value, detail["G2"].value),
+                         ("A01", "Ab1", 100.5, 1.25))
+        self.assertEqual((detail["B4"].value, detail["C4"].value, detail["D4"].value, detail["G4"].value),
+                         ("C01", "\\", None, None))
+        self.assertEqual((detail["B97"].value, detail["C97"].value, detail["D97"].value), ("H12", "Ab3", 100.5))
+        self.assertEqual((detail["B98"].value, detail["C98"].value), ("未合成", "Ab0"))
+        self.assertNotIn("Ab0", names)
+        self.assertEqual((grid["B5"].value, grid["B6"].value, grid["B7"].value, grid["M12"].value),
+                         ("Ab1", None, None, "Ab3"))
+
+        preview = order_files.plate_layout_preview(self.db, synthesis.id)
+        wells = preview["plates"][0]["wells"]
+        self.assertEqual(len(wells), 96)
+        self.assertEqual(wells[0]["sample_name"], "Ab1")
+        self.assertEqual(wells[0]["volume"], 20)
+        self.assertEqual(wells[2], {
+            "well_no": "C01",
+            "sample_name": "\\",
+            "potency": None,
+            "specs": None,
+            "volume": None,
+            "sample_enter_vol": None,
+            "received_at": None,
+        })
+        self.assertEqual(wells[-1]["sample_name"], "Ab3")
+        self.assertEqual(preview["missing"], ["Ab0"])

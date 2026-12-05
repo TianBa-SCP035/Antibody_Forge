@@ -59,6 +59,25 @@ function codes(value: unknown): string[] {
   return unique(raw.map((item) => item.trim()).filter(Boolean));
 }
 
+function groupMouseStrain(project: Record<string, any> | null, groupId: string): string {
+  if (!groupId) return '';
+  const groups = Array.isArray(project?.mouse_groups) ? project.mouse_groups : [];
+  const hit = groups.find((group) => text(group?.group_id) === groupId);
+  return text(hit?.mouse_strain);
+}
+
+/** 发现工作台鼠号行：有该组小鼠品系时「品系-抗原类型：鼠号」，品系空则仍是「抗原类型：鼠号」。 */
+export function discoveryMouseNosLine(
+  groupId: string,
+  nos: string[],
+  project: Record<string, any> | null,
+): string {
+  const antigen = buildGroupAntigenLabel(groupId, project?.steps, project?.antigens);
+  const strain = groupMouseStrain(project, groupId);
+  const prefix = strain ? `${strain}-${antigen}` : antigen;
+  return `${prefix}：${nos.join('、')}`;
+}
+
 function selectedGroups(selection: TiterMouseSelection, project: Record<string, any> | null) {
   const mouseNos: string[] = [];
   const mouseLines: string[] = [];
@@ -71,7 +90,7 @@ function selectedGroups(selection: TiterMouseSelection, project: Record<string, 
     if (!nos.length) continue;
     if (groupId) groupIds.push(groupId);
     mouseNos.push(...nos);
-    mouseLines.push(`${buildGroupAntigenLabel(groupId, project?.steps, project?.antigens)}：${nos.join('、')}`);
+    mouseLines.push(discoveryMouseNosLine(groupId, nos, project));
   }
   return { groupIds: unique(groupIds), mouseLines, mouseNos: unique(mouseNos) };
 }

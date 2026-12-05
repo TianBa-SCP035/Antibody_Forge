@@ -43,6 +43,13 @@ const STUBS = {
   '#/router/routes': 'export const accessRoutes = globalThis.__TEST_ACCESS_ROUTES__ || []',
   '#/utils/auth-session': 'export const isUnauthorizedError = (error) => error?.status === 401',
   '#/api/options': 'export const fetchCatalogTargetOptions = async () => []',
+  '#/api/serum': `
+    export const skipGlobalErrorHandler = {}
+    export const fetchElisaPlates = async () => ({ items: [] })
+    export const fetchFacsPlates = async () => ({ items: [] })
+    export const fetchSerumDetailByExperimentId = async () => null
+  `,
+  '#/api/discoveryWorkbench': 'export const saveDiscoveryWorkbench = async (payload) => payload',
   '#/api/errors': 'export const notifyApiError = (error, { messages }) => globalThis.crudCalls?.push(["error", messages.default])',
   '#/utils/downloadExcel': `
     export const downloadListExcel = (load, name) => { (globalThis.crudCalls ??= []).push(["download", name]); load() }

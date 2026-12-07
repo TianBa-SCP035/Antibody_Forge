@@ -87,9 +87,30 @@ TYPE_OPTIONS = (TYPE_PCR, TYPE_PLASMID)
 
 STATUS_PENDING = "待转染"
 STATUS_RUNNING = "转染中"
+STATUS_AWAIT_TEST = "待检测"
+STATUS_TESTING = "检测中"
+STATUS_TEST_DONE = "检测完成"
+STATUS_SENT = "已送测"
 STATUS_DONE = "已完成"
 STATUS_CANCELLED = "已取消"
-STATUS_OPTIONS = (STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_CANCELLED)
+# 质粒转染仍是这四项。PCR 在中间加上检测流程；表头筛选和统计用这份完整顺序。
+PLASMID_STATUS_OPTIONS = (STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_CANCELLED)
+PCR_STATUS_OPTIONS = (
+    STATUS_PENDING,
+    STATUS_RUNNING,
+    STATUS_AWAIT_TEST,
+    STATUS_TESTING,
+    STATUS_TEST_DONE,
+    STATUS_SENT,
+    STATUS_DONE,
+    STATUS_CANCELLED,
+)
+STATUS_OPTIONS = PCR_STATUS_OPTIONS
+# 手选后要有完成日期；检测中、检测完成、已送测改别的字段（含改完成日期）也不回到待检测。
+PCR_DATE_REQUIRED = frozenset({
+    STATUS_AWAIT_TEST, STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT, STATUS_DONE,
+})
+PCR_ASSAY_STATUSES = frozenset({STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT})
 
 FIELDS = model_fields(_O, readonly=("transfection_order_id", "source_library_order_id"))
 # 选项、多值、状态联动由 _apply_fields 单独处理；其余列按模型列类型清洗。
@@ -142,7 +163,7 @@ def _next_order_id(db: Session) -> str:
     raise ValueError("无法分配转染工单号")
 
 
-def _derived_status(row: _O) -> str:
+def _derived_plasmid_status(row: _O) -> str:
     if row.finished_on:
         return STATUS_DONE
     if row.transfected_on:
@@ -150,8 +171,31 @@ def _derived_status(row: _O) -> str:
     return STATUS_PENDING
 
 
-def _apply_status(row: _O, chosen: str | None) -> None:
-    """状态跟着转染、完成日期走，只有已取消单独记。手动选状态等于补齐或清掉对应日期。"""
+def _derived_pcr_status(row: _O) -> str:
+    """PCR 有完成日期停在待检测，不自动已完成。已完成要手选。"""
+    if row.finished_on:
+        return STATUS_AWAIT_TEST
+    if row.transfected_on:
+        return STATUS_RUNNING
+    return STATUS_PENDING
+
+
+def _check_status_dates(row: _O) -> None:
+    if row.finished_on and not row.transfected_on:
+        raise ValueError("请先填写转染日期")
+    if row.finished_on and row.finished_on < row.transfected_on:
+        raise ValueError("完成日期不能早于转染日期")
+
+
+def _fill_finished_dates(row: _O) -> None:
+    """和原来手选已完成一样：空的完成日期补今天，转染日期也空就先补今天。"""
+    today = today_local()
+    row.transfected_on = row.transfected_on or today
+    row.finished_on = row.finished_on or today
+
+
+def _apply_plasmid_status(row: _O, chosen: str | None) -> None:
+    """质粒转染：状态跟着转染、完成日期走，只有已取消单独记。手动选状态等于补齐或清掉对应日期。"""
     today = today_local()
     if chosen == STATUS_PENDING:
         row.transfected_on = None
@@ -160,16 +204,71 @@ def _apply_status(row: _O, chosen: str | None) -> None:
         row.transfected_on = row.transfected_on or today
         row.finished_on = None
     elif chosen == STATUS_DONE:
-        row.transfected_on = row.transfected_on or today
-        row.finished_on = row.finished_on or today
-    if row.finished_on and not row.transfected_on:
-        raise ValueError("请先填写转染日期")
-    if row.finished_on and row.finished_on < row.transfected_on:
-        raise ValueError("完成日期不能早于转染日期")
+        _fill_finished_dates(row)
+    _check_status_dates(row)
     if chosen == STATUS_CANCELLED or (chosen is None and row.status == STATUS_CANCELLED):
         row.status = STATUS_CANCELLED
     else:
-        row.status = _derived_status(row)
+        row.status = _derived_plasmid_status(row)
+
+
+def _apply_pcr_status(
+    row: _O,
+    chosen: str | None,
+    *,
+    finished_on_changed: bool,
+    was_pcr: bool,
+    previous_status: str | None,
+) -> None:
+    """PCR：完成日期推出待检测。检测中、检测完成、已送测手选后粘住；已完成只在没改完成日期时粘住。"""
+    today = today_local()
+    if chosen == STATUS_PENDING:
+        row.transfected_on = None
+        row.finished_on = None
+    elif chosen == STATUS_RUNNING:
+        row.transfected_on = row.transfected_on or today
+        row.finished_on = None
+    elif chosen in PCR_DATE_REQUIRED:
+        _fill_finished_dates(row)
+    _check_status_dates(row)
+    if chosen == STATUS_CANCELLED or (chosen is None and previous_status == STATUS_CANCELLED):
+        row.status = STATUS_CANCELLED
+        return
+    if chosen in PCR_DATE_REQUIRED:
+        row.status = chosen
+        return
+    if chosen in (STATUS_PENDING, STATUS_RUNNING):
+        row.status = _derived_pcr_status(row)
+        return
+    # 没改状态：检测三态只要完成日期还在就保持，避免保存备注时被完成日期推回待检测。
+    if was_pcr and previous_status in PCR_ASSAY_STATUSES and row.finished_on:
+        row.status = previous_status
+        return
+    # 旧的已完成单，以及手选已完成后没再改完成日期的，继续留在已完成。改了完成日期就按新规则到待检测。
+    if was_pcr and previous_status == STATUS_DONE and not finished_on_changed:
+        row.status = STATUS_DONE
+        return
+    row.status = _derived_pcr_status(row)
+
+
+def _apply_status(
+    row: _O,
+    chosen: str | None,
+    *,
+    finished_on_changed: bool,
+    was_pcr: bool,
+    previous_status: str | None,
+) -> None:
+    if row.transfection_type == TYPE_PCR:
+        _apply_pcr_status(
+            row,
+            chosen,
+            finished_on_changed=finished_on_changed,
+            was_pcr=was_pcr,
+            previous_status=previous_status,
+        )
+        return
+    _apply_plasmid_status(row, chosen)
 
 
 def _normalize_pcr_rows(value: Any) -> list[dict[str, Any]]:
@@ -387,8 +486,15 @@ def _apply_fields(row: _O, data: dict[str, Any], *, handed_off: bool) -> None:
     for field, spec in FIELDS.items():
         if field in data and field not in CUSTOM_FIELDS:
             setattr(row, field, clean_field(spec, data[field], keep_breaks=field in BREAK_FIELDS))
-    chosen = normalize_choice(data.get("status"), STATUS_OPTIONS, "状态") if "status" in data else None
-    _apply_status(row, chosen)
+    status_options = PCR_STATUS_OPTIONS if row.transfection_type == TYPE_PCR else PLASMID_STATUS_OPTIONS
+    chosen = normalize_choice(data.get("status"), status_options, "状态") if "status" in data else None
+    _apply_status(
+        row,
+        chosen,
+        finished_on_changed=row.finished_on != before["finished_on"],
+        was_pcr=before["transfection_type"] == TYPE_PCR,
+        previous_status=before["status"],
+    )
     if handed_off:
         changed = [FIELDS[field].label for field in HANDOFF_LOCKED_FIELDS if getattr(row, field) != before[field]]
         if changed:

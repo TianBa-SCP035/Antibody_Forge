@@ -205,7 +205,7 @@
         <template #status="{ row }">
           <WorkbenchStatusEditor
             :value="row.status"
-            :options="optionLists.status"
+            :options="statusOptionsFor(row)"
             :type="statusTone(row.status)"
             :editable="canEditField(row, 'status')"
             @change="(value) => persistRowValue(row, 'status', value)"
@@ -424,6 +424,7 @@ import {
   SHEET_COLUMNS,
   STATUS_DONE,
   STATUS_OPTIONS,
+  statusOptionsFor as statusOptionsForType,
   statusTone,
   TRANSFECTION_VIEW_PREFS_KEY,
   TYPE_HINTS,
@@ -620,6 +621,13 @@ export default {
   },
   methods: {
     statusTone,
+    statusOptionsFor(row) {
+      return statusOptionsForType(row?.transfection_type)
+    },
+    fieldOptions(field, row) {
+      if (field?.key === 'status') return this.statusOptionsFor(row)
+      return this.optionLists?.[field.key] ?? field.options ?? []
+    },
     async initialLoad() {
       if (!await this.consumeFocusQuery()) await this.getList({ flushEditor: false })
       this.listLoaded = true

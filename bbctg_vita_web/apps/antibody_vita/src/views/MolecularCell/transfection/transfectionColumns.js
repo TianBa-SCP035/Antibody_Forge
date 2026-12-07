@@ -23,7 +23,13 @@ export const TYPE_HINTS = {
   [TYPE_PLASMID]: '不经上游，直接转染已有质粒验证结果',
 }
 export const STATUS_OPTIONS = ['待转染', '转染中', '已完成', '已取消']
+/** PCR 在质粒四项之间加上检测流程；已完成仍可手选，交接只认这一项。 */
+export const PCR_STATUS_OPTIONS = ['待转染', '转染中', '待检测', '检测中', '检测完成', '已送测', '已完成', '已取消']
 export const STATUS_DONE = '已完成'
+
+export function statusOptionsFor(type) {
+  return type === TYPE_PCR ? PCR_STATUS_OPTIONS : STATUS_OPTIONS
+}
 export const SUPPLY_MODE_OPTIONS = ['合成到货', '内部转染', '改亚型']
 export const TARGET_TYPE_OPTIONS = [
   '分泌型',
@@ -44,9 +50,10 @@ export const TARGET_TYPE_OPTIONS = [
 export const HANDOFF_LOCKED_KEYS = ['transfection_type', 'status', 'transfected_on', 'finished_on']
 
 export function statusTone(status) {
-  if (status === '已完成') return 'success'
+  if (status === '已完成' || status === '检测完成') return 'success'
   if (status === '已取消') return 'danger'
-  if (status === '转染中') return 'primary'
+  if (status === '转染中' || status === '检测中') return 'primary'
+  if (status === '待检测' || status === '已送测') return 'warning'
   return 'info'
 }
 
@@ -217,7 +224,7 @@ export const FIELDS = defineFields({
   status: {
     label: '状态',
     type: 'select',
-    options: STATUS_OPTIONS,
+    options: PCR_STATUS_OPTIONS,
     required: true,
     header: allValues('enum', { query: 'status' }),
     list: { show: true, minWidth: 110, className: 'status-column-cell', tooltip: false },

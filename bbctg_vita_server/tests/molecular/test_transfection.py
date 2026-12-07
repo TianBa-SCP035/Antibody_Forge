@@ -410,7 +410,7 @@ class TransfectionTests(DbTestCase):
             ("常规合成", "内部转染", "待检测", "内部"),
         )
         self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (2, 2))
-        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-01", "2026-11-02"))
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
         self.assertEqual(
             (synthesis.project_code, synthesis.study_type, synthesis.pm, synthesis.mouse_strain, synthesis.priority),
             ("P9", "抗体发现", "李四", "RN", "加急"),
@@ -502,23 +502,195 @@ class TransfectionTests(DbTestCase):
         )
         self.assertEqual((edited["target_type"], edited["synthetic_count"], edited["supply_mode"]), ("分泌型", 5, "改亚型"))
 
-        # 交接到合成与验证时一并带过去
+        # 质粒交接：订单号仍是转染工单号；个数用蛋白数；日期用转染、完成；供应方式固定内部转染
         service.handoff_to_synthesis(self.db, order["id"], created_by="王五")
         synthesis = self.db.query(DiscoverySynthesisOrder).one()
+        self.assertEqual(synthesis.order_no, order["transfection_order_id"])
         self.assertEqual(synthesis.synthesis_code, "SC-2026-01")
         self.assertEqual(synthesis.batch_label, "批次A")
         self.assertEqual(synthesis.order_sender, "杨静")
         self.assertEqual(synthesis.target_type, "分泌型")
-        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
-        self.assertEqual(synthesis.supply_mode, "改亚型")
-        self.assertIsNone(synthesis.synthetic_date)
-        self.assertIsNone(synthesis.arrival_date)
+        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (2, 2))
+        self.assertEqual(synthesis.supply_mode, "内部转染")
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
 
         # 清空蛋白清单时清空合成个数
         other = self._order(target_name="PD-L1", target_codes=["T10"])
         proteins.import_proteins(self.db, other["id"], _rows(("P3", "H3", None)))
         cleared = proteins.clear_proteins(self.db, other["id"])
         self.assertIsNone(cleared["order"]["synthetic_count"])
+
+    def _well(self, sample_name, order_no, plate_no="P1", well_no="A01"):
+        self.db.add(SynthesisSupernatantWell(
+            order_no=order_no,
+            corp_name="擎科",
+            plate_no=plate_no,
+            well_no=well_no,
+            sample_name=sample_name,
+        ))
+        self.db.commit()
+
+    def test_plasmid_import_fills_blank_source_fields_and_keeps_manual_values(self):
+        self.db.add(Target(external_id=19, snum="T9", name="CD19", structural_properties="单次跨膜"))
+        self.db.commit()
+        self._synthesis(
+            synthesis_order_id="SYN-SRC",
+            order_no=" CN-9 ",
+            target_name="CD19",
+            target_codes=["T9"],
+            target_type="分泌型",
+            mouse_strain="RL",
+            synthesis_code="SC-9",
+            batch_label="批次九",
+            order_sender="杨静",
+            pm="王五",
+            synthetic_count=99,
+            synthetic_date="2026-01-01",
+            arrival_date="2026-01-02",
+        )
+        self._well(" Ab1 ", " CN-9 ", well_no="A01")
+        self._well("Ab2", "CN-9", well_no="B01")
+        order = self._order(target_name="手填靶点", pm="手填PM", mouse_strain="RN")
+        imported = proteins.import_proteins(
+            self.db, order["id"], _rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None), ("Nope", "H3", "L3"))
+        )
+        row = imported["order"]
+        self.assertEqual(row["source_order_no"], "CN-9")
+        self.assertEqual(row["target_name"], "手填靶点")
+        self.assertEqual(row["pm"], "手填PM")
+        self.assertEqual(row["mouse_strain"], "RN")
+        self.assertEqual(row["synthesis_code"], "SC-9")
+        self.assertEqual(row["batch_label"], "批次九")
+        self.assertEqual(row["order_sender"], "杨静")
+        self.assertEqual(row["target_codes"], ["T9"])
+        self.assertEqual(row["target_type"], "单次跨膜")
+        self.assertEqual(row["synthetic_count"], 3)
+        self.assertIsNone(row["synthetic_date"])
+        self.assertIsNone(row["arrival_date"])
+        self.assertEqual(row["supply_mode"], "内部转染")
+
+        edited = service.save(self.db, {"id": order["id"], "source_order_no": " CN-MANUAL "})
+        self.assertEqual(edited["source_order_no"], "CN-MANUAL")
+        service.save(self.db, {
+            "id": order["id"],
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-14",
+            "synthetic_count": 8,
+            "supply_mode": "改亚型",
+            "synthetic_date": "2026-08-01",
+            "arrival_date": "2026-08-02",
+        })
+        service.handoff_to_synthesis(self.db, order["id"])
+        synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
+        self.assertEqual(synthesis.order_no, order["transfection_order_id"])
+        self.assertNotEqual(synthesis.order_no, "CN-MANUAL")
+        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (3, 3))
+        self.assertEqual(synthesis.supply_mode, "内部转染")
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
+        self.assertEqual(synthesis.target_name, "手填靶点")
+        self.assertEqual(synthesis.target_codes, ["T9"])
+        self.assertEqual(synthesis.synthesis_code, "SC-9")
+
+    def test_plasmid_import_skips_fill_when_proteins_match_different_orders(self):
+        self._synthesis(
+            synthesis_order_id="SYN-1", order_no="CN-1", target_name="靶点一",
+            target_codes=["T1"], mouse_strain="RN", synthesis_code="S1",
+            batch_label="批次一", order_sender="甲", pm="乙",
+        )
+        self._synthesis(
+            synthesis_order_id="SYN-2", order_no="CN-2", target_name="靶点二",
+            target_codes=["T2"], mouse_strain="RL", synthesis_code="S2",
+            batch_label="批次二", order_sender="丙", pm="丁",
+        )
+        self._well("Ab1", "CN-1", well_no="A01")
+        self._well("Ab2", "CN-2", plate_no="P2", well_no="A01")
+        order = self._order(target_name="保留")
+        imported = proteins.import_proteins(self.db, order["id"], _rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        row = imported["order"]
+        self.assertIsNone(row["source_order_no"])
+        self.assertEqual(row["target_name"], "保留")
+        self.assertEqual(row["target_codes"], [])
+        self.assertIsNone(row["mouse_strain"])
+        self.assertIsNone(row["synthesis_code"])
+        self.assertIsNone(row["batch_label"])
+        self.assertIsNone(row["order_sender"])
+        self.assertIsNone(row["pm"])
+
+        same = self._order()
+        self._well("Ab1", "CN-2", plate_no="P3", well_no="A02")
+        split = proteins.import_proteins(self.db, same["id"], _rows(("Ab1", "H1", "L1")))
+        self.assertIsNone(split["order"]["source_order_no"])
+        self.assertIsNone(split["order"]["target_name"])
+
+        self._synthesis(
+            synthesis_order_id="SYN-CASE", order_no="CN-CASE", target_name="大小写",
+            target_codes=["T1"], mouse_strain="RN", synthesis_code="S-CASE", pm="戊",
+        )
+        self._well("cd19-ab", "CN-CASE", plate_no="P9", well_no="A01")
+        cased = self._order()
+        missed = proteins.import_proteins(self.db, cased["id"], _rows(("Cd19-Ab", "Hx", "Lx")))
+        self.assertIsNone(missed["order"]["source_order_no"])
+        self.assertIsNone(missed["order"]["target_name"])
+        self.assertEqual(missed["total"], 1)
+
+    def test_pcr_import_does_not_fill_source_order_and_handoff_keeps_synthetic_dates(self):
+        self._synthesis(
+            synthesis_order_id="SYN-PCR",
+            order_no="CN-PCR",
+            target_name="不该带出",
+            target_codes=["T1"],
+            mouse_strain="RL",
+            synthesis_code="SC-PCR",
+            batch_label="批次PCR",
+            order_sender="杨静",
+            pm="王五",
+        )
+        self._well("Ab1", "CN-PCR")
+        order = self._order(
+            transfection_type=service.TYPE_PCR,
+            project_code="P9",
+            pm="李四",
+            mouse_strain="RN",
+            target_name="PD1",
+            target_codes=["T1"],
+            transfected_on="2026-11-10",
+            finished_on="2026-11-14",
+        )
+        imported = proteins.import_proteins(self.db, order["id"], _rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        self.assertIsNone(imported["order"]["source_order_no"])
+        self.assertIsNone(imported["order"]["synthesis_code"])
+        self.assertEqual(imported["order"]["target_name"], "PD1")
+        self.assertEqual(imported["order"]["pm"], "李四")
+        dated = service.save(self.db, {
+            "id": order["id"],
+            "synthetic_count": 5,
+            "synthetic_date": "2026-11-01",
+            "arrival_date": "2026-11-02",
+            "supply_mode": "改亚型",
+        })
+        self.assertEqual(dated["status"], service.STATUS_DONE)
+        service.handoff_to_synthesis(self.db, order["id"])
+        synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
+        self.assertEqual(synthesis.order_no, order["transfection_order_id"])
+        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
+        self.assertEqual(synthesis.supply_mode, "改亚型")
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-01", "2026-11-02"))
+
+        empty_dates = self._order(
+            transfection_type=service.TYPE_PCR,
+            pm="李四",
+            mouse_strain="RN",
+            target_name="PD1",
+            target_codes=["T1"],
+            transfected_on="2026-11-10",
+            finished_on="2026-11-14",
+        )
+        proteins.import_proteins(self.db, empty_dates["id"], _rows(("Ab3", "H3", None)))
+        service.handoff_to_synthesis(self.db, empty_dates["id"])
+        bare = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=empty_dates["transfection_order_id"]).one()
+        self.assertIsNone(bare.synthetic_date)
+        self.assertIsNone(bare.arrival_date)
+        self.assertEqual((bare.synthetic_count, bare.arrival_count), (1, 1))
 
     def _synthesis(self, **fields):
         row = DiscoverySynthesisOrder(
@@ -628,7 +800,7 @@ class TransfectionTests(DbTestCase):
         )
         self.assertEqual(service.synthesis_matches(self.db, "  "), [])
 
-        # 点选多条中的一条允许覆盖这五项；交接日期用合成日期，不用转染日期
+        # 点选多条中的一条允许覆盖这五项；质粒交接日期用转染日期和完成日期
         chosen = service.save(self.db, {
             "id": order["id"],
             "target_codes": ["T11"],
@@ -649,7 +821,8 @@ class TransfectionTests(DbTestCase):
         })
         service.handoff_to_synthesis(self.db, order["id"])
         synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
-        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-08-01", "2026-08-02"))
+        self.assertEqual(synthesis.order_no, order["transfection_order_id"])
+        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
         self.assertEqual(synthesis.supply_mode, "内部转染")
 
 

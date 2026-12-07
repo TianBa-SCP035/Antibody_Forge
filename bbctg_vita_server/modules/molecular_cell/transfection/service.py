@@ -17,6 +17,7 @@ from models.molecular_cell import (
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
+from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import (
@@ -105,12 +106,24 @@ CUSTOM_FIELDS = frozenset({
 PCR_ROW_LIMITS = {"plate_no": ("板号", 64), "heavy_chain": ("重链", 128), "light_chain": ("轻链", 128)}
 MAX_PCR_ROWS = 500
 BREAK_FIELDS = frozenset({"remark"})
-# 交接到合成与验证后，转染类型、状态和转染、完成日期不能再改。合成日期、发货日期单独记，交接时原样带过去。
+# 交接到合成与验证后，转染类型、状态和转染、完成日期不能再改。
+# PCR 交接把合成、发货日期原样带过去；质粒交接改用转染日期、完成日期。
 HANDOFF_LOCKED_FIELDS = ("transfection_type", "status", "transfected_on", "finished_on")
 # 送测转码对上唯一一条合成单时，只补这几项里还空着的；不改供应方式。
 AUTOFILL_FIELDS = ("target_codes", "target_type", "synthetic_count", "synthetic_date", "arrival_date")
 # 转染表上跟着工单走的字段，见 sync_protein_targets。
 PROTEIN_SYNC_FIELDS = ("target_name", "target_codes", "mouse_strain")
+# 质粒转染导入后，蛋白名只对上同一张原合成单时，补这些还空着的列。不抄合成个数和两个日期。
+SOURCE_ORDER_FIELDS = (
+    "source_order_no",
+    "target_name",
+    "mouse_strain",
+    "synthesis_code",
+    "batch_label",
+    "order_sender",
+    "pm",
+    "target_codes",
+)
 MAX_BATCH_SAVE_ITEMS = 500
 
 TypeScope = frozenset[str] | None
@@ -241,6 +254,88 @@ def synthesis_matches(db: Session, synthesis_code: Any) -> list[dict[str, Any]]:
             "arrival_date": _iso_date(row.arrival_date),
         })
     return items
+
+
+def _is_blank(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, list):
+        return not normalize_target_codes(value)
+    return False
+
+
+def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrder | None:
+    """蛋白名对上清 sample_name：去首尾空白后原文相等。对上的蛋白只指向一张原单才返回那张。"""
+    wanted = {name.strip() for name in names if name and name.strip()}
+    if not wanted:
+        return None
+    wells = db.execute(
+        select(SynthesisSupernatantWell.sample_name, SynthesisSupernatantWell.order_no).where(
+            func.lower(func.trim(SynthesisSupernatantWell.sample_name)).in_({name.lower() for name in wanted})
+        )
+    ).all()
+    order_nos: set[str] = set()
+    for sample_name, order_no in wells:
+        sample = str(sample_name or "").strip()
+        number = str(order_no or "").strip()
+        if sample in wanted and number:
+            order_nos.add(number)
+    if len(order_nos) != 1:
+        return None
+    number = next(iter(order_nos))
+    rows = db.scalars(
+        select(_Synthesis)
+        .where(func.lower(func.trim(_Synthesis.order_no)) == number.lower())
+        .order_by(_Synthesis.id)
+    ).all()
+    exact = [row for row in rows if str(row.order_no or "").strip() == number]
+    if len(exact) != 1:
+        return None
+    return exact[0]
+
+
+def fill_plasmid_source_order(db: Session, order: _O) -> None:
+    """质粒转染导入成功后，蛋白名只对上同一张原合成单时，补空着的原订单字段。手填的不覆盖，对不上不报错。"""
+    if order.transfection_type != TYPE_PLASMID:
+        return
+    names = [
+        str(name)
+        for name in db.scalars(
+            select(_Protein.protein_name)
+            .join(_Item, _Item.protein_id == _Protein.id)
+            .where(_Item.order_id == order.id)
+        ).all()
+    ]
+    source = _unique_source_order(db, names)
+    if source is None:
+        return
+    copied = {
+        "source_order_no": source.order_no,
+        "target_name": source.target_name,
+        "mouse_strain": source.mouse_strain,
+        "synthesis_code": source.synthesis_code,
+        "batch_label": source.batch_label,
+        "order_sender": source.order_sender,
+        "pm": source.pm,
+        "target_codes": source.target_codes,
+    }
+    for key in SOURCE_ORDER_FIELDS:
+        if not _is_blank(getattr(order, key)):
+            continue
+        raw = copied[key]
+        if key == "target_codes":
+            codes = normalize_target_codes(raw)
+            if codes:
+                order.target_codes = codes
+            continue
+        if key == "mouse_strain":
+            text = clean_text(FIELDS["mouse_strain"], join_tokens(raw, MOUSE_STRAIN_OPTIONS))
+        else:
+            text = clean_text(FIELDS[key], raw)
+        if text:
+            setattr(order, key, text)
 
 
 def _apply_synthesis_autofill(db: Session, row: _O, payload: dict[str, Any], previous_code: str) -> None:
@@ -685,7 +780,11 @@ def handoff_from_library(
 
 
 def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """已完成的转染工单交接为合成与验证单。合成、发货日期取本单这两列，空着就传空，不用转染、完成日期顶上。"""
+    """已完成的转染工单交接为合成与验证单。
+
+    订单号一律写转染工单号，不抄原订单编号。PCR 的合成、发货日期取本单这两列，空着就传空。
+    质粒转染的合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
+    """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
     row = load_order(db, row_id, lock=True)
@@ -697,10 +796,20 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
     protein_count = _protein_counts(db, [row.id]).get(row.id, 0)
     if not protein_count:
         raise ValueError("请先导入转染蛋白")
-    count = row.synthetic_count if row.synthetic_count is not None else protein_count
+    plasmid = row.transfection_type == TYPE_PLASMID
+    if plasmid:
+        count = protein_count
+        supply_mode = SUPPLY_MODE_INTERNAL
+        synthetic_date = row.transfected_on
+        arrival_date = row.finished_on
+    else:
+        count = row.synthetic_count if row.synthetic_count is not None else protein_count
+        supply_mode = row.supply_mode or SUPPLY_MODE_INTERNAL
+        synthetic_date = row.synthetic_date
+        arrival_date = row.arrival_date
     synthesis_payload: dict[str, Any] = {
         "order_kind": ORDER_KIND_NORMAL,
-        "supply_mode": row.supply_mode or SUPPLY_MODE_INTERNAL,
+        "supply_mode": supply_mode,
         "project_code": row.project_code,
         "study_type": row.study_type,
         "pm": row.pm,
@@ -712,8 +821,8 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
         "priority": row.priority,
         "synthetic_count": count,
         "arrival_count": count,
-        "synthetic_date": row.synthetic_date.isoformat() if row.synthetic_date else None,
-        "arrival_date": row.arrival_date.isoformat() if row.arrival_date else None,
+        "synthetic_date": synthetic_date.isoformat() if synthetic_date else None,
+        "arrival_date": arrival_date.isoformat() if arrival_date else None,
     }
     target_type = row.target_type or infer_target_type(db, row.target_codes)
     if target_type:
@@ -726,7 +835,8 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
         lock_queue=False,
         require_fields=True,
     )
-    # 合成与验证保存时不接受手填转染工单号作订单号、也不接受直接写下单人，只能在这里直接写入
+    # 合成与验证保存时不接受手填转染工单号作订单号、也不接受直接写下单人，只能在这里直接写入。
+    # 原订单编号 source_order_no 不写进合成单的订单号。
     synthesis = db.get(_Synthesis, saved["id"])
     synthesis.order_no = row.transfection_order_id
     if row.order_sender:
@@ -746,6 +856,7 @@ EXPORT_COLUMNS = (
     ("PM", "pm"),
     ("小鼠品系", "mouse_strain"),
     ("送测转码", "synthesis_code"),
+    ("原订单编号", "source_order_no"),
     ("工单批次", "batch_label"),
     ("下单人", "order_sender"),
     ("转染类型", "transfection_type"),

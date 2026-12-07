@@ -21,6 +21,7 @@ from models.molecular_cell import (
 from modules.discovery.synthesis_progress.constants import SUPPLY_MODE_INTERNAL
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
 from modules.molecular_cell.transfection.service import (
+    fill_plasmid_source_order,
     handed_off_to,
     infer_target_type,
     load_order,
@@ -246,6 +247,9 @@ def import_proteins(
         raise
     for protein in proteins:
         db.add(_Item(order_id=order.id, protein_id=protein.id))
+    db.flush()
+    # 清单已经落上再按蛋白名补原单。对不上或对上多张都不拦这次导入。
+    fill_plasmid_source_order(db, order)
     db.flush()
 
     removed = release_proteins(db, order.id, previous_ids | {protein.id for protein in proteins})

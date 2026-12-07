@@ -140,6 +140,13 @@ export const FIELDS = defineFields({
     list: { minWidth: 110 },
     sheet: { minWidth: 120 },
   },
+  source_order_no: {
+    label: '原订单编号',
+    max: 64,
+    header: recent(),
+    list: { minWidth: 150 },
+    sheet: { minWidth: 150 },
+  },
   synthesis_code: {
     label: '送测转码',
     max: 64,
@@ -269,6 +276,7 @@ export const ORDER_EDITOR_SECTIONS = editorSections(FIELDS, [
   {
     title: '合成与交接信息',
     fields: [
+      'source_order_no',
       'synthesis_code',
       'order_sender',
       'synthetic_count',
@@ -290,6 +298,7 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'study_type',
   'pm',
   'mouse_strain',
+  'source_order_no',
   'synthesis_code',
   'batch_label',
   'order_sender',
@@ -314,6 +323,7 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'project_code',
   'target_name',
   'synthesis_code',
+  'source_order_no',
   'transfection_type',
   'protein_count',
   'owner',

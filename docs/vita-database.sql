@@ -925,6 +925,7 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_order (
   synthesis_code VARCHAR(64) NULL COMMENT '送测转码',
   batch_label VARCHAR(255) NULL COMMENT '工单批次',
   order_sender VARCHAR(128) NULL COMMENT '下单人',
+  source_order_no VARCHAR(64) NULL COMMENT '原订单编号',
   synthetic_count INT NULL COMMENT '合成个数',
   synthetic_date DATE NULL COMMENT '合成日期',
   arrival_date DATE NULL COMMENT '发货日期',

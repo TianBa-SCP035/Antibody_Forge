@@ -317,6 +317,7 @@ class MolecularTransfectionOrder(Base):
     synthesis_code: Mapped[str | None] = mapped_column(String(64), comment="送测转码")
     batch_label: Mapped[str | None] = mapped_column(String(255), comment="工单批次")
     order_sender: Mapped[str | None] = mapped_column(String(128), comment="下单人")
+    source_order_no: Mapped[str | None] = mapped_column(String(64), comment="原订单编号")
     synthetic_count: Mapped[int | None] = mapped_column(Integer, comment="合成个数")
     synthetic_date: Mapped[date | None] = mapped_column(Date, comment="合成日期")
     arrival_date: Mapped[date | None] = mapped_column(Date, comment="发货日期")

@@ -487,6 +487,15 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 160 },
     drawer: { wide: true },
   },
+  mouse_nos: {
+    label: '鼠号',
+    type: 'textarea',
+    max: 1000,
+    header: searchText({ query: 'mouse_nos', kind: 'contains' }),
+    list: { show: true, minWidth: 160 },
+    sheet: { minWidth: 160 },
+    drawer: { wide: true },
+  },
   remark: {
     label: '备注',
     type: 'textarea',
@@ -513,7 +522,7 @@ const TUBE_MATERIAL_FIELDS = [
 ]
 const PROFILE_SECTIONS = {
   [BUILD_PLATE]: [
-    { title: '孔板样品', fields: [{ key: 'instrument_on', rowBreak: true }, 'positive_cell_count', 'cdna_location', 'plate_nos'] },
+    { title: '孔板样品', fields: [{ key: 'instrument_on', rowBreak: true }, 'positive_cell_count', 'cdna_location', 'plate_nos', 'mouse_nos'] },
   ],
   [BUILD_POOLED_BCR]: [
     { title: '混管与材料', fields: ['group_name', ...TUBE_MATERIAL_FIELDS] },
@@ -656,7 +665,7 @@ const MATERIAL_SHEET_KEYS = [
   'library_location',
 ]
 const PROFILE_SHEET_KEYS = {
-  [BUILD_PLATE]: ['instrument_on', 'positive_cell_count', 'cdna_location', 'plate_nos'],
+  [BUILD_PLATE]: ['instrument_on', 'positive_cell_count', 'cdna_location', 'plate_nos', 'mouse_nos'],
   [BUILD_POOLED_BCR]: [
     'group_name',
     'instrument_on',
@@ -763,11 +772,13 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'qc_on',
   'qc_note',
   'group_name',
+  'mouse_nos',
   'remark',
 ])
 export const SHEET_COLUMN_ORDER = createColumnOrder('libraryConstructionSheetColumnOrder.v5', SHEET_COLUMNS)
 
 export function isSheetFieldApplicable(buildType, key) {
+  if (key === 'mouse_nos') return !buildType || buildType === BUILD_PLATE
   if (key === 'group_name') return !buildType || GROUP_NAME_BUILD_TYPES.has(buildType)
   if (!PROFILE_SHEET_KEYS[buildType]) return true
   return COMMON_SHEET_KEYS.includes(key) || PROFILE_SHEET_KEYS[buildType].includes(key)
@@ -853,5 +864,6 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'qc_owner',
   'qc_note',
   'group_name',
+  'mouse_nos',
   'remark',
 ])

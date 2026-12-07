@@ -1122,6 +1122,89 @@ class LibraryOrderTests(DbTestCase):
         self.assertIsNone(switched["group_name"])
         self.assertEqual(switched["remark"], "备注不动")
 
+    def test_mouse_nos_saved_on_plate_and_cleared_elsewhere(self):
+        text = "RN-FC：1、2\n抗原类型：3、4"
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PLATE,
+                "mouse_nos": text,
+                "remark": "板备注",
+                "group_name": "不应留下",
+            },
+        )
+        self.assertEqual(saved["mouse_nos"], text)
+        self.assertEqual(saved["remark"], "板备注")
+        self.assertIsNone(saved["group_name"])
+        for build_type, sample_type in (
+            (service.BUILD_POOLED_BCR, None),
+            (service.BUILD_POOLED_BARCODE, None),
+            (service.BUILD_PLASMA_NGS, service.SAMPLE_NANO),
+            (service.BUILD_PLASMA_NGS, service.SAMPLE_LITE),
+            (service.BUILD_PHAGE_DISPLAY, None),
+            (service.BUILD_PHAGE_NGS, None),
+            (service.BUILD_PERIPHERAL_BLOOD, None),
+        ):
+            cleared = service.save(
+                self.db,
+                {"build_type": build_type, "sample_type": sample_type, "mouse_nos": text, "remark": "备注留着"},
+            )
+            self.assertIsNone(cleared["mouse_nos"])
+            self.assertEqual(cleared["remark"], "备注留着")
+        switched = service.save(self.db, {"id": saved["id"], "build_type": service.BUILD_POOLED_BCR})
+        self.assertIsNone(switched["mouse_nos"])
+        self.assertEqual(switched["remark"], "板备注")
+
+    def test_plate_handoff_copies_mouse_nos_verbatim_and_keeps_breaks(self):
+        text = "RN-FC：1、2\nFC：3、4"
+        row = self._discovery(mouse_nos=text)
+        created = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {"build_type": service.BUILD_PLATE, "sample_source": service.SOURCE_BEACON_DAPU},
+                    {"build_type": service.BUILD_POOLED_BCR, "sample_source": service.SOURCE_DAPU_TUBE},
+                    {"build_type": service.BUILD_POOLED_BARCODE, "sample_source": service.SOURCE_DAPU_TUBE},
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_NANO,
+                    },
+                    {"build_type": service.BUILD_PHAGE_DISPLAY, "sample_source": service.SOURCE_DIRECT},
+                    {"build_type": service.BUILD_PHAGE_NGS, "sample_source": service.SOURCE_PHAGE_PANNING},
+                    {
+                        "build_type": service.BUILD_PERIPHERAL_BLOOD,
+                        "sample_source": service.SOURCE_RETRO_BLOOD,
+                    },
+                ],
+            },
+        )["items"]
+        by_type = {item["build_type"]: item for item in created}
+        plate = by_type[service.BUILD_PLATE]
+        self.assertEqual(plate["mouse_nos"], text)
+        self.assertNotIn(text, plate["remark"] or "")
+        self.assertIsNone(plate["group_name"])
+        for build_type, item in by_type.items():
+            if build_type != service.BUILD_PLATE:
+                self.assertIsNone(item["mouse_nos"])
+        stored = self.db.get(DiscoveryWorkbench, row["id"])
+        stored.mouse_nos = "鼠\n" + ("号" * 1005)
+        self.db.commit()
+        truncated = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {"build_type": service.BUILD_PLATE, "sample_source": service.SOURCE_BEACON},
+                ],
+            },
+        )["items"][0]
+        self.assertEqual(truncated["mouse_nos"], ("鼠\n" + ("号" * 1005))[:1000])
+        self.assertIn("\n", truncated["mouse_nos"])
+        self.assertIsNone(truncated["remark"])
+        self.assertIsNone(truncated["group_name"])
+
     def test_pooled_bcr_drops_cell_type_and_keeps_fragment_size(self):
         saved = service.save(
             self.db,

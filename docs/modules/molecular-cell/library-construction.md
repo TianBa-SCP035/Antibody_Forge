@@ -71,6 +71,7 @@
 | `index_mode`、`i7_catalog_id`、`i7_name`、`i7_sequence`、`i5_catalog_id`、`i5_name`、`i5_sequence` | Barcode 方式与 i7/i5 | 仅 `pooled_barcode`、`phage_ngs`、`peripheral_blood_bcr` 使用。`index_mode` 可选 `none`（`不加 Barcode`）、`single_i7`（`i7`）、`single_i5`（`i5`）、`dual`（`双端 i7 + i5`），切换时自动清空未启用端字段；序列最长 64 字符，仅允许 IUPAC 碱基字符（`ACGTRYSWKMBDHVN`） |
 | `qc_result`、`qc_owner`、`qc_on`、`qc_note` | 质控结果 | `qc_result` 可选 `待判定`、`通过`、`不通过`；前端选择非空 `qc_result` 时，若 `qc_owner`、`qc_on` 为空则自动补当前用户姓名与当天日期；`qc_note` 最长 1000 字符（保留换行） |
 | `group_name` | 分组名 | 最长 1000 字符，保留换行。仅混管 H/K/L、混管 Barcode、浆细胞 NGS（Nano 与 Lite 同一列）、噬菌体展示、噬菌体 NGS 可填；单细胞孔板和外周血 BCR 保存时清空。改这一列不改 `remark` |
+| `mouse_nos` | 鼠号 | 最长 1000 字符，保留换行。仅单细胞孔板可填；其余建库类型保存时清空。发现台交接孔板时原样写入（发现台已是「品系-抗原类型：鼠号」，品系空则是「抗原类型：鼠号」），不另拼前缀，不改顿号和冒号，不写入 `remark` 或 `group_name`。旧单不回填 |
 | `remark` | 备注 | 最长 1000 字符，保留换行 |
 | `created_by`、`created_at`、`updated_at` | 审计字段 | 创建人（保存时只读保护）、创建与更新时间 |
 
@@ -78,7 +79,7 @@
 
 | `build_type` | 显示名 | 允许的 `sample_source` | 专属字段 |
 |---|---|---|---|
-| `plate_single_cell` | 单细胞孔板 | `beacon`（Beacon）、`dapu_plate`（达普打板）、`beacon_dapu`（Beacon+达普打板） | `instrument_on`、`positive_cell_count`、`plate_nos`、`cdna_location` |
+| `plate_single_cell` | 单细胞孔板 | `beacon`（Beacon）、`dapu_plate`（达普打板）、`beacon_dapu`（Beacon+达普打板） | `instrument_on`、`positive_cell_count`、`plate_nos`、`cdna_location`、`mouse_nos` |
 | `pooled_bcr` | 混管 H/K/L | `dapu_tube`（达普打管） | `group_name`、`instrument_on`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、H/K/L 正反向引物及浓度 |
 | `pooled_barcode` | 混管 Barcode | `dapu_tube`（达普打管）、`plasma_direct`（浆细胞直测，不经试剂盒挑选） | `group_name`、`instrument_on`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
 | `peripheral_blood_bcr` | 外周血 BCR | `retro_orbital_blood`（眼眶血）、`other_blood`（其他外周血） | `blood_collected_on`、`immunization_stage`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
@@ -154,11 +155,11 @@
 - **统计块**：顶部展示 8 个统计块（单细胞孔板、混管 H/K/L、混管 Barcode、外周血 BCR、浆细胞 Nano、浆细胞 Lite、噬菌体展示、噬菌体 NGS）。点击统计块切换 `build_type`（浆细胞 Nano/Lite 同时带入 `sample_type`）；统计计数不受顶部和表头的 `build_type`、`sample_type` 条件影响。
 - **筛选条件**：
   - 常驻筛选：建库编号、状态、优先级、负责人、样品来源、靶点（调用 `GET /recorded_targets`）、上机日起止。
-  - 高级筛选（齿轮）：项目编号、建库批号、建库类型、PM、课题类型、样品类型、小鼠品系、细胞类型、来源发现 ID、实验记录本号、备注、开始日起止、完成日起止。
+  - 高级筛选（齿轮）：项目编号、建库批号、建库类型、PM、课题类型、样品类型、小鼠品系、细胞类型、来源发现 ID、实验记录本号、分组名、鼠号、备注、开始日起止、完成日起止。
   - 建库编号、项目编号、建库批号、来源发现 ID 填单个值时按包含匹配，用逗号、顿号、空格、制表符或换行分隔多个值时按精确值匹配（单次最多 500 个）。
   - 表头筛选覆盖除 `target_codes`（靶点编号）和 `actions`（操作）外的全部列；`plate_nos` 按 JSON 数组包含匹配。
   - 右键「查询」清空全部筛选与表头条件。筛选条件、排序与页码保存在浏览器存储中，从质控详情页返回时恢复。
-- **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、负责人、状态、优先级、操作；混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。
+- **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。
 - **操作列（`LibraryRowActions.vue`）**：行操作列与抽屉顶部工具栏固定三个按钮（抽屉里另有「冻存出库」，见 §4.5）：
 
 | 按钮 | 权限 | 行为 |
@@ -171,7 +172,7 @@
 
 - **新建工单**：点击「新建」弹窗按达普、Beacon、噬菌体、NGS 四行选择工艺（自动写入 `build_type`、`sample_source` 及浆细胞 `sample_type`）。工作台视图创建后打开该行抽屉；Excel 视图创建后刷新到第 1 页，不打开抽屉。发现安排交接浆细胞 NGS 时，弹窗会读取该安排下 `cell_kind = 浆细胞` 的冻存记录；存在一个及以上冻存组且选中浆细胞 Nano 或 Lite 时，按备注（无备注则按鼠号）显示「按冻存组别交接浆细胞」，默认全勾，可取消部分组后再提交（一组取消后不能提交）。Nano 和 Lite 均按所选组分别建工单，组别写入工单备注并带出细胞量。分组名另填在工单 `group_name`，不从备注拆出来。交接到 NGS 时，有分组名就整段写入测序单 `group_name`；分组名为空时，浆细胞仍把备注整段写入测序单分组名，不写入测序单备注。没有冻存组时不显示该块。
 - **Excel 视图与批量粘贴**：
-  - 未限定 `build_type` 时展示全部 57 个业务列，每行不适用于自身 `build_type` 或 `index_mode` 的单元格锁定只读；选中单一建库类型后仅展示公共列与该类型适用列。分组名只出现在混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS。
+  - 未限定 `build_type` 时展示全部 58 个业务列，每行不适用于自身 `build_type` 或 `index_mode` 的单元格锁定只读；选中单一建库类型后仅展示公共列与该类型适用列。鼠号只出现在单细胞孔板。分组名只出现在混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS。
   - 列表导出的表头与 Excel 视图列名完全一致。粘贴内容带「系统工单号」表头时按单号匹配当前页工单（含不存在或重复单号则整批拒绝）；不带该表头时从当前选中单元格起粘贴。只读或不适用单元格若粘贴值与现值相同则忽略，不同则整批拒绝。校验通过后调用 `POST /batch_save` 单事务保存（单次最多 500 条）。
 - **建库编号拖拽填充**：Excel 视图下选中单个 `library_code` 单元格，上下拖动右下角填充柄，按种子编号末尾数字等宽递增填充（如 `C098` → `C099`、`C100`）；若目标行已有编号则先弹窗确认覆盖，确认后调用 `POST /batch_save` 整批保存。
 
@@ -254,7 +255,7 @@
     - `RL`、`RLB/C`、`RLSJL`、`RLKO`、`RLCKO`、`RLDF` → `lite`（`Lite`）；
     - `RN`、`RNKO`、`RNVR`、`RNVM`、`RNVMKO`、`RNDF` → `nano`（`Nano`）；
     - 其余品系（如 `RM`、`RMB/C`、`RMSJL`、`RMKO`、`RMCKO` 及自填项）不自动推导或覆盖已有 `sample_type`。手动修改 `sample_type` 不会反向改动 `mouse_strain`。
-  - **上机日期与细胞数**：`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`phage_display` 四类交接时必须先在发现台填写 `harvest_date`（剖鼠日期），交接后写入 `instrument_on`；`plasma_ngs` 有 `harvest_date` 时亦写入 `instrument_on`，无日期不阻断交接。`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`plasma_ngs`、`peripheral_blood_bcr` 自动复制 `positive_cell_count`；`items` 单项可传 `positive_cell_count` 覆盖来源值，支持同一 `build_type + sample_source` 按组分行一次建多单（交接弹窗选中达普「打管」或「打管加 Barcode」且来源 `positive_cell_count` 有一行及以上时，显示「按组分行下单」供勾选和编辑，提交按勾选组各带该组阳性细胞数（一行也走勾选组，不掉进不按组拆的提交）；没有行时不显示、不按组拆）。`plate_single_cell` 按行复制发现台 `plate_nos`（一行一个板号，行内原样），其余类型不带板号。
+  - **上机日期与细胞数**：`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`phage_display` 四类交接时必须先在发现台填写 `harvest_date`（剖鼠日期），交接后写入 `instrument_on`；`plasma_ngs` 有 `harvest_date` 时亦写入 `instrument_on`，无日期不阻断交接。`plate_single_cell`、`pooled_bcr`、`pooled_barcode`、`plasma_ngs`、`peripheral_blood_bcr` 自动复制 `positive_cell_count`；`items` 单项可传 `positive_cell_count` 覆盖来源值，支持同一 `build_type + sample_source` 按组分行一次建多单（交接弹窗选中达普「打管」或「打管加 Barcode」且来源 `positive_cell_count` 有一行及以上时，显示「按组分行下单」供勾选和编辑，提交按勾选组各带该组阳性细胞数（一行也走勾选组，不掉进不按组拆的提交）；没有行时不显示、不按组拆）。`plate_single_cell` 按行复制发现台 `plate_nos`（一行一个板号，行内原样），其余类型不带板号。`plate_single_cell` 把发现台 `mouse_nos` 原样写入工单鼠号（保留换行，超过 1000 字截断），不写入备注和分组名；其余建库类型不写 `mouse_nos`。已有孔板工单不回填。
 - **发现状态推进与删除保护**：
   - 交接创建包含 `phage_display` 且发现安排处于 `规划中`、`待冲击`、`待剖鼠`、`待建库` 时，发现状态推进为 `待噬菌体`；否则若处于 `规划中`、`待冲击`、`待剖鼠`，推进为 `待建库`。文库构建完成不会自动将发现安排推进为 `待测序`。
   - 只要 `molecular_library_order` 中存在 `source_discovery_id = discovery_id` 的工单（含 `已取消`），发现工作台即禁止删除该发现安排，需先删除关联的建库工单。

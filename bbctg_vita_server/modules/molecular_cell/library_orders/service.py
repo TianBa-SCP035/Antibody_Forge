@@ -94,6 +94,7 @@ from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import (
     DEFAULT_RECORDED_TARGET_LIMIT,
+    clean_field_text,
     code_search_clause,
     filter_terms,
     like_contains,
@@ -299,6 +300,7 @@ PLATE_FIELDS = {
     "positive_cell_count",
     "plate_nos",
     "cdna_location",
+    "mouse_nos",
 }
 POOLED_FIELDS = {
     "group_name",
@@ -487,6 +489,7 @@ BREAK_FIELDS = frozenset({
     "fragment_size_bp",
     "remark",
     "group_name",
+    "mouse_nos",
     "qc_note",
     "project_goal",
     "library_location",
@@ -1084,6 +1087,7 @@ def _apply_list_filters(
         ("notebook_no", MolecularLibraryOrder.notebook_no),
         ("remark", MolecularLibraryOrder.remark),
         ("group_name", MolecularLibraryOrder.group_name),
+        ("mouse_nos", MolecularLibraryOrder.mouse_nos),
     ):
         _append_contains(filters, column, data.get(key))
     for key, column in (
@@ -1651,6 +1655,15 @@ def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -
         row.status = DISCOVERY_WAIT_LIBRARY
 
 
+def _handoff_mouse_nos(source: DiscoveryWorkbench, build_type: str) -> str | None:
+    """只有单细胞孔板原样带上发现台鼠号，换行保留，超长截到列宽。"""
+    if build_type != BUILD_PLATE:
+        return None
+    text = clean_field_text(source.mouse_nos, keep_breaks=True)
+    limit = FIELDS["mouse_nos"].max_length or 1000
+    return text[:limit] or None
+
+
 def handoff(
     db: Session,
     data: dict[str, Any],
@@ -1699,6 +1712,7 @@ def handoff(
             ),
             cell_type=DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None,
             positive_cell_count=positive_cell_count,
+            mouse_nos=_handoff_mouse_nos(row, build_type),
             remark=group_label,
             status=STATUS_PENDING,
             priority=row.priority,
@@ -1784,6 +1798,7 @@ EXPORT_COLUMNS = (
     ("质检人", "qc_owner"),
     ("质检日期", "qc_on"),
     ("质检说明", "qc_note"),
+    ("鼠号", "mouse_nos"),
     ("分组名", "group_name"),
     ("备注", "remark"),
 )

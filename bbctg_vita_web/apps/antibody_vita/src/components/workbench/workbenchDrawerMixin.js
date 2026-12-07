@@ -335,10 +335,13 @@ export default {
      * 同步部分在返回前做完，调用方可以立即换掉 editingRow。
      */
     flushDrawer() {
-      const row = this.editingRow
-      if (!row?.id) return Promise.resolve(true)
-      this.takeTypedDrawerDate()
       const active = document.activeElement
+      const expandFocused = active instanceof HTMLElement && Boolean(active.closest('.wb-row-expand'))
+      // 抽屉没开时展开区仍可能在输入；先失焦让页面把值存上，再决定要不要等这一笔。
+      if (expandFocused) active.blur()
+      const row = this.editingRow
+      if (!row?.id) return expandFocused ? this.awaitRowSaves() : Promise.resolve(true)
+      this.takeTypedDrawerDate()
       if (active instanceof HTMLElement && active.closest('.el-drawer, .wb-row-expand')) active.blur()
       const dirty = this.drawerDirtyFields(row)
       const targetDirty = dirty.some((key) => TARGET_KEYS.includes(key))
@@ -423,8 +426,11 @@ export default {
     workbenchRowClassName({ row }) {
       return row.id === this.editingId ? 'is-editing' : ''
     },
+    workbenchRowClickIgnored(event) {
+      return Boolean(event?.target?.closest?.(ROW_CLICK_IGNORE_SELECTOR))
+    },
     onWorkbenchRowClick(row, _column, event) {
-      if (event?.target?.closest?.(ROW_CLICK_IGNORE_SELECTOR)) return
+      if (this.workbenchRowClickIgnored(event)) return
       this.openDrawer(row)
     },
     onWorkbenchRowContextMenu(_row, _column, event) {

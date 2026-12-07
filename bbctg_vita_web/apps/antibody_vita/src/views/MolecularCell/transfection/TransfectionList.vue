@@ -559,6 +559,7 @@ export default {
       creating: false,
       listLoaded: false,
       consumingFocus: false,
+      pcrExpandedId: null,
     }
   },
   computed: {
@@ -596,9 +597,12 @@ export default {
       return id ? `已交接到合成与验证 ${id}，蛋白清单不能再改` : ''
     },
     pcrExpandKeys() {
-      const row = this.drawerVisible ? this.editingRow : null
+      if (this.pcrExpandedId == null) return []
+      const row = this.editingRow?.id === this.pcrExpandedId
+        ? this.editingRow
+        : this.list.find((item) => item.id === this.pcrExpandedId)
       if (!row || row.transfection_type !== TYPE_PCR) return []
-      return [row.id]
+      return [this.pcrExpandedId]
     },
   },
   watch: {
@@ -698,10 +702,39 @@ export default {
       if (this.editingRow?.id === row?.id) return this.editingRow.pcr_rows
       return row?.pcr_rows
     },
+    onDrawerOpened(row) {
+      this.pcrExpandedId = row?.transfection_type === TYPE_PCR ? row.id : null
+    },
+    blurPcrExpand() {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active.closest('.wb-row-expand')) active.blur()
+    },
+    onWorkbenchRowClick(row, _column, event) {
+      if (this.workbenchRowClickIgnored(event)) return
+      if (row?.transfection_type !== TYPE_PCR) {
+        this.blurPcrExpand()
+        this.pcrExpandedId = null
+        this.openDrawer(row)
+        return
+      }
+      this.onPcrRowClick(row)
+    },
+    onPcrRowClick(row) {
+      this.blurPcrExpand()
+      if (this.pcrExpandedId !== row.id) {
+        if (this.drawerVisible) this.closeDrawer()
+        this.pcrExpandedId = row.id
+        return
+      }
+      this.openDrawer(row)
+    },
     onPcrRowsChange(rows) {
-      if (!this.editingRow || this.editingRow.transfection_type !== TYPE_PCR) return
-      this.editingRow.pcr_rows = rows
-      this.persistRow(this.editingRow, 'pcr_rows')
+      const source = this.editingRow?.id === this.pcrExpandedId
+        ? this.editingRow
+        : this.list.find((item) => item.id === this.pcrExpandedId)
+      if (!source || source.transfection_type !== TYPE_PCR) return
+      source.pcr_rows = rows
+      this.persistRow(source, 'pcr_rows')
     },
     onPlateDraftInput(value) {
       if (!this.editingRow) return

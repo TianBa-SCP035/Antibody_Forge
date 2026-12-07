@@ -19,6 +19,9 @@ const DRAWER_KEEP_OPEN_SELECTOR = [
   // 重新登录等 vben 弹窗及其遮罩
   '[role="dialog"]',
   '[data-dismissable-modal]',
+  // 工作台表格可选展开区（转染 PCR 板号）。点这里不关抽屉。
+  '.wb-row-expand',
+  '.el-table__expanded-cell',
 ].join(', ')
 const DRAWER_ROW_SELECTOR = '.el-table__row, .vxe-body--row, .action-cell, .sort-column-cell, .sort-cell'
 const ROW_CLICK_IGNORE_SELECTOR = [
@@ -31,6 +34,8 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   '.sort-cell',
   '.workbench-status-tag',
   '.wb-color-mark-btn',
+  '.wb-row-expand',
+  '.el-table__expanded-cell',
 ].join(', ')
 const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/
 const TARGET_KEYS = ['target_codes', 'target_name']
@@ -326,7 +331,7 @@ export default {
       if (!value || DATE_TEXT_RE.test(value)) this.editingRow[key] = value || null
     },
     /**
-     * 兜底补存：失焦让正在输入的字段走自己的保存，再补存副本里其余没存的字段，最后等这一行保存完。
+     * 兜底补存：失焦让正在输入的字段走自己的保存（抽屉和行下展开区），再补存副本里其余没存的字段，最后等这一行保存完。
      * 同步部分在返回前做完，调用方可以立即换掉 editingRow。
      */
     flushDrawer() {
@@ -334,7 +339,7 @@ export default {
       if (!row?.id) return Promise.resolve(true)
       this.takeTypedDrawerDate()
       const active = document.activeElement
-      if (active instanceof HTMLElement && active.closest('.el-drawer')) active.blur()
+      if (active instanceof HTMLElement && active.closest('.el-drawer, .wb-row-expand')) active.blur()
       const dirty = this.drawerDirtyFields(row)
       const targetDirty = dirty.some((key) => TARGET_KEYS.includes(key))
       dirty

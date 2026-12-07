@@ -177,12 +177,23 @@
         class="list-data-table"
         style="width: 100%"
         row-key="id"
+        :expand-row-keys="pcrExpandKeys"
         :header-menu-states="headerMenuStates"
         :row-class-name="workbenchRowClassName"
         @header-menu="openHeaderMenu"
         @row-click="onWorkbenchRowClick"
         @row-contextmenu="onWorkbenchRowContextMenu"
       >
+        <template #expand="{ row }">
+          <TransfectionPcrRows
+            v-if="pcrExpandKeys.includes(row.id)"
+            :key="row.id"
+            :order-id="row.id"
+            :rows="pcrRowsFor(row)"
+            :can-edit="canEdit"
+            @change="onPcrRowsChange"
+          />
+        </template>
         <template #priority="{ row }">
           <WorkbenchPriorityCell
             :value="row.priority"
@@ -313,13 +324,6 @@
         </div>
       </template>
       <template #after-fields>
-        <TransfectionPcrRows
-          v-if="editingRow.transfection_type === TYPE_PCR"
-          :order-id="editingRow.id"
-          :rows="editingRow.pcr_rows"
-          :can-edit="canEdit"
-          @change="onPcrRowsChange"
-        />
         <TransfectionProteinPanel
           :order-id="editingRow.id"
           :order-code="editingRow.transfection_order_id"
@@ -591,6 +595,11 @@ export default {
       const id = this.editingRow?.synthesis_order_id
       return id ? `已交接到合成与验证 ${id}，蛋白清单不能再改` : ''
     },
+    pcrExpandKeys() {
+      const row = this.drawerVisible ? this.editingRow : null
+      if (!row || row.transfection_type !== TYPE_PCR) return []
+      return [row.id]
+    },
   },
   watch: {
     '$route.query.order'() {
@@ -685,8 +694,12 @@ export default {
         this.synthesisMatchHint = ''
       }
     },
+    pcrRowsFor(row) {
+      if (this.editingRow?.id === row?.id) return this.editingRow.pcr_rows
+      return row?.pcr_rows
+    },
     onPcrRowsChange(rows) {
-      if (!this.editingRow) return
+      if (!this.editingRow || this.editingRow.transfection_type !== TYPE_PCR) return
       this.editingRow.pcr_rows = rows
       this.persistRow(this.editingRow, 'pcr_rows')
     },

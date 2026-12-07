@@ -2,7 +2,7 @@
   <div
     ref="wrap"
     class="workbench-data-table"
-    :class="{ 'is-column-moving': Boolean(drag) }"
+    :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': Boolean($slots.expand) }"
   >
     <el-table
       v-bind="$attrs"
@@ -10,6 +10,19 @@
       @header-click="onHeaderClick"
       @header-dragend="onHeaderDragEnd"
     >
+      <el-table-column
+        v-if="$slots.expand"
+        type="expand"
+        width="1"
+        class-name="wb-row-expand-col"
+        :resizable="false"
+      >
+        <template #default="scope">
+          <div class="wb-row-expand" @click.stop @mousedown.stop>
+            <slot name="expand" v-bind="scope" />
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column
         v-for="col in displayColumns"
         :key="col.key"
@@ -373,6 +386,12 @@ export default {
   created() {
     this.reloadColumns()
   },
+  mounted() {
+    this.$nextTick(() => this.layoutExpandPanel())
+  },
+  updated() {
+    this.layoutExpandPanel()
+  },
   watch: {
     storageKey() {
       this.reloadColumns()
@@ -383,6 +402,8 @@ export default {
   },
   beforeUnmount() {
     this.unbindDrag()
+    this.expandObserver?.disconnect()
+    if (this.expandFrame) cancelAnimationFrame(this.expandFrame)
   },
   methods: {
     columnOrder() {
@@ -475,6 +496,57 @@ export default {
     },
     isPinned(key) {
       return key === this.pinFirst || key === this.pinLast
+    },
+    // 展开区只在主表里排版。右侧固定列会再画一份，藏掉并撑到同样高，避免挡住内容、也避免下面的操作列错位。
+    layoutExpandPanel() {
+      if (!this.$slots.expand || this.expandLayoutLock) return
+      const wrap = this.$refs.wrap
+      if (!wrap) return
+      this.expandLayoutLock = true
+      try {
+        const body = wrap.querySelector('.el-table__body-wrapper')
+        const fixedRight = wrap.querySelector('.el-table__fixed-right')
+        const fixedLeft = wrap.querySelector('.el-table__fixed:not(.el-table__fixed-right)')
+        const bodyWidth = body?.clientWidth || 0
+        let right = fixedRight?.getBoundingClientRect().width || 0
+        let left = fixedLeft && fixedLeft !== fixedRight ? fixedLeft.getBoundingClientRect().width || 0 : 0
+        if (left + right >= bodyWidth) {
+          left = 0
+          if (right >= bodyWidth) right = 0
+        }
+        const visible = Math.max(0, bodyWidth - right - left)
+        const nextWidth = `${Math.floor(visible)}px`
+        if (visible > 0 && wrap.style.getPropertyValue('--wb-expand-width').trim() !== nextWidth) {
+          wrap.style.setProperty('--wb-expand-width', nextWidth)
+        }
+        const mainCell = wrap.querySelector('.el-table__body-wrapper .el-table__expanded-cell')
+        const fixedCells = [...wrap.querySelectorAll('.el-table__fixed-right .el-table__expanded-cell, .el-table__fixed:not(.el-table__fixed-right) .el-table__expanded-cell')]
+        const height = Math.round(mainCell?.getBoundingClientRect().height || 0)
+        fixedCells.forEach((fixedCell) => {
+          if (!height || Math.abs((parseFloat(fixedCell.style.height) || 0) - height) <= 1) return
+          fixedCell.style.height = `${height}px`
+          if (fixedCell.parentElement) fixedCell.parentElement.style.height = `${height}px`
+        })
+        if (typeof ResizeObserver === 'undefined') return
+        if (!this.expandObserver) {
+          this.expandObserver = new ResizeObserver(() => this.scheduleExpandLayout())
+        }
+        const watch = [body, fixedRight, fixedLeft, mainCell].filter(Boolean)
+        const prev = this.expandWatching || []
+        if (watch.length === prev.length && watch.every((el, index) => el === prev[index])) return
+        this.expandObserver.disconnect()
+        this.expandWatching = watch
+        watch.forEach((el) => this.expandObserver.observe(el))
+      } finally {
+        this.expandLayoutLock = false
+      }
+    },
+    scheduleExpandLayout() {
+      if (this.expandFrame) return
+      this.expandFrame = requestAnimationFrame(() => {
+        this.expandFrame = 0
+        this.layoutExpandPanel()
+      })
     },
     headerCellClassName({ column }) {
       return this.headerMenuStates?.[column.columnKey] ? 'wb-hf-cell' : ''
@@ -601,6 +673,48 @@ export default {
 
 .workbench-data-table.is-column-moving {
   user-select: none;
+}
+
+.workbench-data-table.has-row-expand :deep(.el-table__expand-column) {
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+}
+
+.workbench-data-table.has-row-expand :deep(.el-table__expand-column .cell),
+.workbench-data-table.has-row-expand :deep(.el-table__expand-icon) {
+  display: none;
+  width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.workbench-data-table.has-row-expand :deep(.el-table__expanded-cell) {
+  padding: 0;
+  background: var(--el-fill-color-lighter);
+}
+
+.wb-row-expand {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  width: var(--wb-expand-width, 100%);
+  max-width: 100%;
+  padding: 8px 12px 10px;
+}
+
+.workbench-data-table.has-row-expand :deep(.el-table__fixed-right .wb-row-expand),
+.workbench-data-table.has-row-expand :deep(.el-table__fixed .wb-row-expand) {
+  display: none !important;
+}
+
+.workbench-data-table.has-row-expand :deep(.el-table__fixed-right .el-table__expanded-cell),
+.workbench-data-table.has-row-expand :deep(.el-table__fixed .el-table__expanded-cell) {
+  padding: 0 !important;
+  pointer-events: none;
+  background: var(--el-fill-color-lighter) !important;
 }
 
 .wb-cell-clip {

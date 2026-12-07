@@ -36,7 +36,7 @@
 
 | 组件 | 职责 | 使用页面 |
 |---|---|---|
-| `WorkbenchDataTable.vue` | 工作台表格、显示字段、固定首末列、`Shift` 拖列表头 | 免疫、发现、合成与验证、文库构建、转染与表达 |
+| `WorkbenchDataTable.vue` | 工作台表格、显示字段、固定首末列、`Shift` 拖列表头；可选 `#expand` 展开行（默认关，不传就没有这一列） | 免疫、发现、合成与验证、文库构建、转染与表达 |
 | `WorkbenchViewToggle.vue`、`viewMode.js` | 切换 `workbench` / `excel`；右键恢复当前视图列设置 | 同上 |
 | `columnOrder.js` | `createColumnOrder` 持久化 `{ order, hidden, widths, colors }`，合并新增列并保持固定列 | 双视图页面、引物库、转染表 |
 | `WorkbenchSheet.vue`、`workbenchExcel.css` | Excel 表格外壳：外层划选容器、vxe-table 和全部配置事件、三种标准列（靶点 / 选择 / 普通）、选区遮罩和拖列指示；样式只在这里引入 | 双视图页面、引物库、转染表 |
@@ -60,6 +60,8 @@
 ## 抽屉保存约定
 
 全站只有一种保存方式：**字段改完就保存这一个字段**（选择类 `@change`、输入类 `@blur`；`WorkbenchDrawerField` 的单行文本回车、多行文本 Ctrl+回车即失焦），不在关闭时攒一批再提交。关闭、切行、做行操作、刷新列表、切换视图前，`flushDrawer` 兜底：先让正在输入的框失焦走自己的保存，再把副本里和基线不同的字段补存，最后等这一行的保存全部完成。
+
+`WorkbenchDataTable` 只有页面传入 `#expand` 才多一列展开（默认没有，其它页面不出现、点行行为不变）。展开内容包在 `.wb-row-expand`：点这块不算点行、不关抽屉；`flushDrawer` 也会先让这块里正在输入的框失焦。转染与表达用它在 PCR 转染行下放板号与重轻链。
 
 选逐字段保存是因为：改完即入库，别人刷新就能看到；保存失败能定位到具体字段并当场退回；和 Excel 单格编辑、行内下拉走同一个入口，不会出现两条保存路径各管一部分。
 

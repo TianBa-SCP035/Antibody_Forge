@@ -113,7 +113,7 @@ function removeRow(index: number) {
 
 <style scoped>
 .pcr-panel {
-  margin-bottom: 16px;
+  margin: 0;
 }
 
 .pcr-head {

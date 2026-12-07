@@ -382,18 +382,19 @@ function pastedGrid(grid: string[][]) {
   return rows;
 }
 
-// 末尾数字按步长增减，位数补零；前缀原样保留，不转成大写。没有末尾数字就原样返回。负数填不了时返回 null。
+// 最后一组连续数字按步长增减，位数补零；这组数字后面可以还有文字。前后文字原样保留，不转大写。没有数字就原样返回。结果小于 0 返回 null，不是安全整数返回 undefined。
+// 前缀必须停在非数字上。(.*)(\d+) 会在第一处能接上结尾时停住，D-09 只会拿到个位 9，加 1 变成 D-010。
 function stepTrailing(value: unknown, delta: number) {
   const text = String(value ?? '').trim();
   if (!delta) return text;
-  const matched = /^(.*?)(\d+)$/.exec(text);
+  const matched = /^(.*\D)?(\d+)(\D*)$/.exec(text);
   const digits = matched?.[2];
   if (!matched || digits == null) return text;
   const start = Number(digits);
   const next = start + delta;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(next)) return undefined;
   if (next < 0) return null;
-  return (matched[1] ?? '') + String(next).padStart(digits.length, '0');
+  return (matched[1] ?? '') + String(next).padStart(digits.length, '0') + (matched[3] ?? '');
 }
 
 function writeCell(row: PcrRow, key: ColKey, value: null | number | string) {
@@ -477,8 +478,8 @@ function applyFill(target: number | null) {
       if (stepped == null) {
         ElMessage.warning(
           stepped === undefined
-            ? `第 ${rowIndex + 1} 行${LABELS[key]}末尾数字太大，填不了`
-            : `第 ${rowIndex + 1} 行${LABELS[key]}末尾数字不能小于 0`,
+            ? `第 ${rowIndex + 1} 行${LABELS[key]}数字太大，填不了`
+            : `第 ${rowIndex + 1} 行${LABELS[key]}数字不能小于 0`,
         );
         return;
       }

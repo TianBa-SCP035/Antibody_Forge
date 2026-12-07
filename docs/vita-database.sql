@@ -826,6 +826,7 @@ CREATE TABLE IF NOT EXISTS molecular_library_order (
   qc_owner VARCHAR(64) NULL COMMENT '质检人',
   qc_on DATE NULL COMMENT '质检日期',
   qc_note VARCHAR(1000) NULL COMMENT '质检说明',
+  group_name VARCHAR(1000) NULL COMMENT '分组名',
   remark VARCHAR(1000) NULL COMMENT '备注',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

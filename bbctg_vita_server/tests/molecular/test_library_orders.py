@@ -1080,6 +1080,48 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(saved["h_reverse_primer_name"], "UDP0205-R")
         self.assertEqual(saved["h_primer_concentration"], "2.5")
 
+    def test_group_name_saved_on_six_builds_and_cleared_elsewhere(self):
+        kept_types = (
+            (service.BUILD_POOLED_BCR, None, "BCR-GN"),
+            (service.BUILD_POOLED_BARCODE, None, "BC-GN"),
+            (service.BUILD_PLASMA_NGS, service.SAMPLE_NANO, "NANO-GN"),
+            (service.BUILD_PLASMA_NGS, service.SAMPLE_LITE, "LITE-GN"),
+            (service.BUILD_PHAGE_DISPLAY, None, "DISP-GN"),
+            (service.BUILD_PHAGE_NGS, service.SAMPLE_PHAGE, "PNGS-GN"),
+        )
+        first_id = None
+        for build_type, sample_type, code in kept_types:
+            saved = service.save(
+                self.db,
+                {
+                    "build_type": build_type,
+                    "sample_type": sample_type,
+                    "library_code": code,
+                    "group_name": "RNKO-1",
+                    "remark": "备注不动",
+                },
+            )
+            self.assertEqual(saved["group_name"], "RNKO-1")
+            self.assertEqual(saved["remark"], "备注不动")
+            if first_id is None:
+                first_id = saved["id"]
+        renamed = service.save(self.db, {"id": first_id, "group_name": "RNKO-2"})
+        self.assertEqual(renamed["group_name"], "RNKO-2")
+        self.assertEqual(renamed["remark"], "备注不动")
+        for build_type, remark in (
+            (service.BUILD_PLATE, "板备注"),
+            (service.BUILD_PERIPHERAL_BLOOD, "血备注"),
+        ):
+            cleared = service.save(
+                self.db,
+                {"build_type": build_type, "group_name": "不应留下", "remark": remark},
+            )
+            self.assertIsNone(cleared["group_name"])
+            self.assertEqual(cleared["remark"], remark)
+        switched = service.save(self.db, {"id": first_id, "build_type": service.BUILD_PLATE})
+        self.assertIsNone(switched["group_name"])
+        self.assertEqual(switched["remark"], "备注不动")
+
     def test_pooled_bcr_drops_cell_type_and_keeps_fragment_size(self):
         saved = service.save(
             self.db,

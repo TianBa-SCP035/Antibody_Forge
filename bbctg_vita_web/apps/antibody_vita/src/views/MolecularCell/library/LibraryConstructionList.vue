@@ -49,6 +49,7 @@
         </ListFilterSelect>
         <el-input v-model="listQuery.source_discovery_id" clearable v-bind="headerTop('source_discovery_id', '来源发现 ID')" @keyup.enter="handleFilter" @clear="handleFilter" />
         <el-input v-model="listQuery.notebook_no" clearable v-bind="headerTop('notebook_no', '实验记录本号')" @keyup.enter="handleFilter" @clear="handleFilter" />
+        <el-input v-model="listQuery.group_name" clearable v-bind="headerTop('group_name', '分组名')" @keyup.enter="handleFilter" @clear="handleFilter" />
         <el-input v-model="listQuery.remark" clearable v-bind="headerTop('remark', '备注')" @keyup.enter="handleFilter" @clear="handleFilter" />
         <el-date-picker
           v-model="startedRange"
@@ -643,6 +644,7 @@ function emptyQuery() {
     mouse_strain: '',
     source_discovery_id: '',
     notebook_no: '',
+    group_name: '',
     remark: '',
     instrument_on_start: '',
     instrument_on_end: '',
@@ -847,6 +849,7 @@ export default {
         'library_batch_no',
         'source_discovery_id',
         'notebook_no',
+        'group_name',
         'remark',
       ]
       return keys.some((key) => String(this.listQuery[key] || '').trim())

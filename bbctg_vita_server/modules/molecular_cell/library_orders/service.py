@@ -301,6 +301,7 @@ PLATE_FIELDS = {
     "cdna_location",
 }
 POOLED_FIELDS = {
+    "group_name",
     "instrument_on",
     "positive_cell_count",
     "rna_location",
@@ -326,6 +327,7 @@ POOLED_FIELDS = {
     "l_primer_concentration",
 }
 POOLED_BARCODE_FIELDS = {
+    "group_name",
     "instrument_on",
     "positive_cell_count",
     "rna_location",
@@ -336,6 +338,7 @@ POOLED_BARCODE_FIELDS = {
     "fragment_size_bp",
 } | INDEX_FIELDS
 PLASMA_FIELDS = {
+    "group_name",
     "instrument_on",
     "positive_cell_count",
     "cell_type",
@@ -346,6 +349,7 @@ PLASMA_FIELDS = {
     "fragment_size_bp",
 }
 PHAGE_DISPLAY_FIELDS = {
+    "group_name",
     "source_experiment_type",
     "project_goal",
     "instrument_on",
@@ -359,6 +363,7 @@ PHAGE_DISPLAY_FIELDS = {
     "effective_library_size",
 }
 PHAGE_NGS_FIELDS = {
+    "group_name",
     "source_experiment_type",
     "project_goal",
     "library_batch_no",
@@ -481,6 +486,7 @@ BREAK_FIELDS = frozenset({
     "positive_cell_count",
     "fragment_size_bp",
     "remark",
+    "group_name",
     "qc_note",
     "project_goal",
     "library_location",
@@ -1077,6 +1083,7 @@ def _apply_list_filters(
         ("cell_type", MolecularLibraryOrder.cell_type),
         ("notebook_no", MolecularLibraryOrder.notebook_no),
         ("remark", MolecularLibraryOrder.remark),
+        ("group_name", MolecularLibraryOrder.group_name),
     ):
         _append_contains(filters, column, data.get(key))
     for key, column in (
@@ -1777,6 +1784,7 @@ EXPORT_COLUMNS = (
     ("质检人", "qc_owner"),
     ("质检日期", "qc_on"),
     ("质检说明", "qc_note"),
+    ("分组名", "group_name"),
     ("备注", "remark"),
 )
 

@@ -109,6 +109,7 @@ class MolecularLibraryOrder(Base):
     qc_on: Mapped[date | None] = mapped_column(Date, comment="质检日期")
     qc_note: Mapped[str | None] = mapped_column(String(1000), comment="质检说明")
 
+    group_name: Mapped[str | None] = mapped_column(String(1000), comment="分组名")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(

@@ -86,6 +86,13 @@ NGS_BUILD_TYPES = (
     BUILD_PHAGE_NGS,
 )
 PHAGE_BUILDS = (BUILD_PHAGE_DISPLAY, BUILD_PHAGE_NGS)
+GROUP_NAME_BUILDS = frozenset({
+    BUILD_POOLED_BCR,
+    BUILD_POOLED_BARCODE,
+    BUILD_PLASMA_NGS,
+    BUILD_PHAGE_DISPLAY,
+    BUILD_PHAGE_NGS,
+})
 
 PROJECT_LEVELS = ("公司内部研发", "客户关注", "客户付钱", "PCC过会", "数据包", "公司重点")
 
@@ -171,10 +178,12 @@ def _next_run_id(db: Session) -> str:
 
 
 def _handoff_group_name(library: MolecularLibraryOrder) -> str | None:
-    """浆细胞分组名目前写在文库工单备注里，交接时整段抄到测序单分组名。"""
-    if library.build_type != BUILD_PLASMA_NGS:
+    """六种建库有分组名就整段写入测序单；只有浆细胞在分组名为空时仍用备注。"""
+    if library.build_type not in GROUP_NAME_BUILDS:
         return None
-    text = str(library.remark or "").strip()
+    text = str(library.group_name or "").strip()
+    if not text and library.build_type == BUILD_PLASMA_NGS:
+        text = str(library.remark or "").strip()
     return text[:1000] or None
 
 

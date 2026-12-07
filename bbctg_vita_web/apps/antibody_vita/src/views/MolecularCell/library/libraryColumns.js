@@ -26,6 +26,13 @@ export const BUILD_PHAGE_NGS = 'phage_ngs'
 export const BUILD_PERIPHERAL_BLOOD = 'peripheral_blood_bcr'
 export const INSTRUMENT_DATE_BUILDS = [BUILD_PLATE, BUILD_POOLED_BCR, BUILD_POOLED_BARCODE, BUILD_PHAGE_DISPLAY]
 const BARCODE_BUILD_TYPES = new Set([BUILD_POOLED_BARCODE, BUILD_PHAGE_NGS, BUILD_PERIPHERAL_BLOOD])
+const GROUP_NAME_BUILD_TYPES = new Set([
+  BUILD_POOLED_BCR,
+  BUILD_POOLED_BARCODE,
+  BUILD_PLASMA_NGS,
+  BUILD_PHAGE_DISPLAY,
+  BUILD_PHAGE_NGS,
+])
 
 const BUILD_TYPE_OPTIONS = [
   { value: BUILD_PLATE, label: '单细胞孔板', hint: 'Beacon、达普打板的细胞恢复' },
@@ -471,6 +478,15 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 180 },
     drawer: { wide: true },
   },
+  group_name: {
+    label: '分组名',
+    type: 'textarea',
+    max: 1000,
+    header: searchText({ query: 'group_name', kind: 'contains' }),
+    list: { show: true, minWidth: 160 },
+    sheet: { minWidth: 160 },
+    drawer: { wide: true },
+  },
   remark: {
     label: '备注',
     type: 'textarea',
@@ -500,16 +516,17 @@ const PROFILE_SECTIONS = {
     { title: '孔板样品', fields: [{ key: 'instrument_on', rowBreak: true }, 'positive_cell_count', 'cdna_location', 'plate_nos'] },
   ],
   [BUILD_POOLED_BCR]: [
-    { title: '混管与材料', fields: TUBE_MATERIAL_FIELDS },
+    { title: '混管与材料', fields: ['group_name', ...TUBE_MATERIAL_FIELDS] },
     { title: 'H / K / L 引物', fields: [PRIMER_MATRIX] },
   ],
   [BUILD_POOLED_BARCODE]: [
-    { title: '混管与材料', fields: TUBE_MATERIAL_FIELDS },
+    { title: '混管与材料', fields: ['group_name', ...TUBE_MATERIAL_FIELDS] },
   ],
   [BUILD_PLASMA_NGS]: [
     {
       title: '浆细胞材料',
       fields: [
+        'group_name',
         { key: 'instrument_on', rowBreak: true },
         'positive_cell_count',
         'fragment_size_bp',
@@ -525,6 +542,7 @@ const PROFILE_SECTIONS = {
     {
       title: '展示文库',
       fields: [
+        'group_name',
         'source_experiment_type',
         'project_goal',
         { key: 'instrument_on', rowBreak: true },
@@ -543,6 +561,7 @@ const PROFILE_SECTIONS = {
     {
       title: '噬菌体样品',
       fields: [
+        'group_name',
         'source_experiment_type',
         'project_goal',
         'library_batch_no',
@@ -639,13 +658,15 @@ const MATERIAL_SHEET_KEYS = [
 const PROFILE_SHEET_KEYS = {
   [BUILD_PLATE]: ['instrument_on', 'positive_cell_count', 'cdna_location', 'plate_nos'],
   [BUILD_POOLED_BCR]: [
+    'group_name',
     'instrument_on',
     'positive_cell_count',
     ...MATERIAL_SHEET_KEYS,
     ...PRIMER_ROWS.flatMap((primer) => [primer.forward.key, primer.reverse.key, primer.concentrationKey]),
   ],
-  [BUILD_POOLED_BARCODE]: ['instrument_on', 'positive_cell_count', ...MATERIAL_SHEET_KEYS, ...INDEX_SHEET_KEYS],
+  [BUILD_POOLED_BARCODE]: ['group_name', 'instrument_on', 'positive_cell_count', ...MATERIAL_SHEET_KEYS, ...INDEX_SHEET_KEYS],
   [BUILD_PLASMA_NGS]: [
+    'group_name',
     'instrument_on',
     'positive_cell_count',
     'cell_type',
@@ -656,6 +677,7 @@ const PROFILE_SHEET_KEYS = {
     'fragment_size_bp',
   ],
   [BUILD_PHAGE_DISPLAY]: [
+    'group_name',
     'source_experiment_type',
     'project_goal',
     'instrument_on',
@@ -669,6 +691,7 @@ const PROFILE_SHEET_KEYS = {
     'library_location',
   ],
   [BUILD_PHAGE_NGS]: [
+    'group_name',
     'source_experiment_type',
     'project_goal',
     'library_batch_no',
@@ -739,11 +762,13 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'qc_owner',
   'qc_on',
   'qc_note',
+  'group_name',
   'remark',
 ])
 export const SHEET_COLUMN_ORDER = createColumnOrder('libraryConstructionSheetColumnOrder.v5', SHEET_COLUMNS)
 
 export function isSheetFieldApplicable(buildType, key) {
+  if (key === 'group_name') return !buildType || GROUP_NAME_BUILD_TYPES.has(buildType)
   if (!PROFILE_SHEET_KEYS[buildType]) return true
   return COMMON_SHEET_KEYS.includes(key) || PROFILE_SHEET_KEYS[buildType].includes(key)
 }
@@ -827,5 +852,6 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'i5_sequence',
   'qc_owner',
   'qc_note',
+  'group_name',
   'remark',
 ])

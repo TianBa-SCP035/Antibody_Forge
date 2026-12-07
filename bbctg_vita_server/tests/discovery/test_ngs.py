@@ -97,17 +97,64 @@ class NgsTests(DbTestCase):
         self.assertEqual(edited["group_name"], "RNKO-1")
         self.assertEqual(edited["remark"], "实验备注")
 
-    def test_other_build_remark_is_not_group_name(self):
+    def test_plasma_handoff_prefers_group_name_over_remark(self):
         library = self._library(
-            build_type=library_service.BUILD_PHAGE_NGS,
-            sample_type=library_service.SAMPLE_PHAGE,
-            library_code="LIB-PHAGE-NOTE",
-            remark="这是备注不是分组",
-            project_goal="富集 PD1",
+            group_name="RNKO-1",
+            remark="来源说明",
+            library_code="LIB-GROUP-COL",
         )
-        saved = service.handoff_from_library(self.db, library["id"])
-        self.assertIsNone(saved["group_name"])
+        row = self.db.get(MolecularLibraryOrder, library["id"])
+        row.group_name = "浆" * 1005
+        self.db.commit()
+        saved = service.handoff_from_library(self.db, library["id"], created_by="张三")
+        self.assertEqual(saved["group_name"], "浆" * 1000)
         self.assertIsNone(saved["remark"])
+        kept = self.db.get(MolecularLibraryOrder, library["id"])
+        self.assertEqual(kept.remark, "来源说明")
+        self.assertEqual(kept.group_name, "浆" * 1005)
+
+    def test_other_build_remark_is_not_group_name(self):
+        for build_type, sample_type, code in (
+            (library_service.BUILD_POOLED_BCR, None, "LIB-BCR-NOTE"),
+            (library_service.BUILD_POOLED_BARCODE, None, "LIB-BC-NOTE"),
+            (library_service.BUILD_PHAGE_DISPLAY, None, "LIB-DISP-NOTE"),
+            (library_service.BUILD_PHAGE_NGS, library_service.SAMPLE_PHAGE, "LIB-PHAGE-NOTE"),
+            (library_service.BUILD_PERIPHERAL_BLOOD, None, "LIB-BLOOD-NOTE"),
+        ):
+            library = self._library(
+                build_type=build_type,
+                sample_type=sample_type,
+                library_code=code,
+                remark="这是备注不是分组",
+                project_goal="富集 PD1",
+            )
+            saved = service.handoff_from_library(self.db, library["id"])
+            self.assertIsNone(saved["group_name"])
+            self.assertIsNone(saved["remark"])
+            self.assertEqual(self.db.get(MolecularLibraryOrder, library["id"]).remark, "这是备注不是分组")
+
+    def test_filled_group_name_is_copied_without_touching_remarks(self):
+        for build_type, sample_type, code in (
+            (library_service.BUILD_POOLED_BCR, None, "LIB-BCR-GN"),
+            (library_service.BUILD_POOLED_BARCODE, None, "LIB-BC-GN"),
+            (library_service.BUILD_PLASMA_NGS, library_service.SAMPLE_LITE, "LIB-LITE-GN"),
+            (library_service.BUILD_PHAGE_DISPLAY, None, "LIB-DISP-GN"),
+            (library_service.BUILD_PHAGE_NGS, library_service.SAMPLE_PHAGE, "LIB-PHAGE-GN"),
+        ):
+            library = self._library(
+                build_type=build_type,
+                sample_type=sample_type,
+                library_code=code,
+                group_name="RNKO-1",
+                remark="来源说明",
+                project_goal="富集 PD1",
+            )
+            saved = service.handoff_from_library(self.db, library["id"])
+            self.assertEqual(saved["group_name"], "RNKO-1")
+            self.assertIsNone(saved["remark"])
+            kept = self.db.get(MolecularLibraryOrder, library["id"])
+            self.assertEqual(kept.group_name, "RNKO-1")
+            self.assertEqual(kept.remark, "来源说明")
 
     def test_plate_and_cancelled_library_cannot_handoff(self):
         plate = self._library(build_type=library_service.BUILD_PLATE, sample_type=None, library_code="LIB-PLATE")

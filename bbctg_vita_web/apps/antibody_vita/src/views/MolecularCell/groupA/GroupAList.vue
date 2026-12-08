@@ -3,12 +3,11 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">A组构建</h1>
-        <p class="page-subtitle">从改造单交接，或自己新建。可以直接结题，或交到质粒转染。</p>
+        <p class="page-subtitle">自己新建。可以直接结题，或交到质粒转染。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
         <ElButton size="small" type="primary" @click="createOrder">新建</ElButton>
-        <ElButton size="small" :disabled="!canHandoff" @click="openHandoff">从改造单交接</ElButton>
       </div>
     </div>
 
@@ -162,30 +161,6 @@
         </div>
       </template>
     </WorkbenchDrawer>
-
-    <ElDialog v-model="handoffVisible" title="从改造单交接" width="720px" append-to-body>
-      <div class="filter-strip dialog-filter">
-        <ElInput
-          v-model="handoffKeyword"
-          clearable
-          placeholder="单号、项目、靶点、PM"
-          @keyup.enter="loadCandidates"
-        />
-        <ElButton type="primary" @click="loadCandidates">查询</ElButton>
-      </div>
-      <ElTable v-loading="handoffLoading" :data="candidates" size="small" empty-text="没有可交接的改造单" max-height="360">
-        <ElTableColumn prop="synthesis_order_id" label="系统单号" min-width="140" />
-        <ElTableColumn prop="order_no" label="订单号" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
-        <ElTableColumn label="" width="72">
-          <template #default="{ row }">
-            <ElButton link type="primary" :disabled="handing" @click="confirmHandoff(row)">交接</ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </ElDialog>
   </div>
 </template>
 
@@ -193,7 +168,6 @@
 import {
   ElButton,
   ElCard,
-  ElDialog,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -209,10 +183,8 @@ import {
   concludeGroupAOrder,
   deleteGroupAFile,
   downloadGroupAFile,
-  fetchGroupAEngineeringOrders,
   fetchGroupAList,
   GROUP_A_HANDOFF,
-  handoffGroupAFromSynthesis,
   handoffGroupAToTransfection,
   saveGroupAOrder,
   uploadGroupAFile,
@@ -250,7 +222,6 @@ export default {
   components: {
     ElButton,
     ElCard,
-    ElDialog,
     ElInput,
     ElPagination,
     ElTable,
@@ -262,7 +233,6 @@ export default {
     return {
       loading: false,
       uploading: false,
-      handing: false,
       list: [],
       total: 0,
       stats: {},
@@ -273,10 +243,6 @@ export default {
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
       longKeys: LONG_KEYS,
-      handoffVisible: false,
-      handoffKeyword: '',
-      handoffLoading: false,
-      candidates: [],
     }
   },
   computed: {
@@ -436,47 +402,6 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
-    openHandoff() {
-      if (!this.canHandoff) return
-      this.handoffVisible = true
-      this.loadCandidates()
-    },
-    async loadCandidates() {
-      this.handoffLoading = true
-      try {
-        const data = await fetchGroupAEngineeringOrders(this.handoffKeyword || '')
-        this.candidates = data?.items || []
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载改造单失败' } })
-      } finally {
-        this.handoffLoading = false
-      }
-    },
-    async confirmHandoff(row) {
-      if (!this.canHandoff || this.handing) return
-      try {
-        await ElMessageBox.confirm(
-          `把 ${row.synthesis_order_id} 交成一张 A组单？交完不再跟着原单改。`,
-          '从改造单交接',
-          { type: 'warning' },
-        )
-      } catch {
-        return
-      }
-      this.handing = true
-      try {
-        const saved = await handoffGroupAFromSynthesis(row.id)
-        this.handoffVisible = false
-        this.applyOrder(saved)
-        this.drawerVisible = true
-        ElMessage.success('已交接，系统订单号请手填')
-        this.getList()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '交接失败' } })
-      } finally {
-        this.handing = false
-      }
-    },
     async confirmConclude() {
       if (!this.canHandoff || !this.editingRow || !this.isOpen) return
       try {
@@ -570,14 +495,6 @@ export default {
 
 .filter-keyword {
   width: 320px;
-}
-
-.dialog-filter {
-  margin-bottom: 8px;
-}
-
-.dialog-filter .el-input {
-  width: 280px;
 }
 
 .list-pagination {

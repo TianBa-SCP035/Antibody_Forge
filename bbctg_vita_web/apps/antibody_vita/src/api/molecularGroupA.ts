@@ -2,6 +2,7 @@ import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const GROUP_A_PAGE = 'molecular.page.group_a';
 export const GROUP_A_HANDOFF = 'molecular.group_a.handoff';
+export const GROUP_A_PLACE = 'molecular.group_a.place_from_synthesis';
 
 const BASE = '/molecular-cell/group-a';
 const SAVE_TIMEOUT = 5000;
@@ -11,13 +12,6 @@ type PostConfig = Parameters<typeof requestClient.post>[2];
 
 export function fetchGroupAList(data: Record<string, unknown>, config?: PostConfig) {
   return requestClient.post(`${BASE}/list`, data, { ...skipGlobalErrorHandler, ...config });
-}
-
-export function fetchGroupAEngineeringOrders(keyword: string) {
-  return requestClient.get(`${BASE}/engineering_orders`, {
-    params: { keyword },
-    ...skipGlobalErrorHandler,
-  });
 }
 
 export function saveGroupAOrder(data: Record<string, unknown>) {

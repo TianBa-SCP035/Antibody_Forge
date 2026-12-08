@@ -25,6 +25,18 @@
         认领
       </el-button>
       <el-button
+        v-if="showPlace"
+        class="list-table-action-btn"
+        type="primary"
+        plain
+        :icon="Promotion"
+        :disabled="disabled"
+        :title="disabled ? disabledTitle : '把这张改造单下到 A组'"
+        @click="$emit('place', row)"
+      >
+        下单
+      </el-button>
+      <el-button
         v-if="showPairing"
         class="list-table-action-btn"
         type="primary"
@@ -53,8 +65,10 @@
 </template>
 
 <script>
-import { CircleClose, Connection, Delete, Document, User } from '@element-plus/icons-vue'
+import { CircleClose, Connection, Delete, Document, Promotion, User } from '@element-plus/icons-vue'
 import { ElButton, ElButtonGroup } from 'element-plus'
+
+import { showGroupAPlaceButton } from './groupAPlace'
 
 export default {
   name: 'SynthesisRowActions',
@@ -65,17 +79,21 @@ export default {
     claimTitle: { type: String, default: '' },
     canDelete: { type: Boolean, default: false },
     deleteTitle: { type: String, default: '' },
+    canPlace: { type: Boolean, default: false },
     cancelMode: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     disabledTitle: { type: String, default: '' },
   },
-  emits: ['detail', 'claim', 'delete', 'pairing'],
+  emits: ['detail', 'claim', 'delete', 'pairing', 'place'],
   setup() {
-    return { CircleClose, Connection, Delete, Document, User }
+    return { CircleClose, Connection, Delete, Document, Promotion, User }
   },
   computed: {
     showPairing() {
       return String(this.row?.order_no || '').trim().toUpperCase().startsWith('TRF-')
+    },
+    showPlace() {
+      return showGroupAPlaceButton(this.row, this.canPlace)
     },
   },
 }

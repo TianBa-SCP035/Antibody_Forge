@@ -1,4 +1,4 @@
-"""A组构建：只收改造单，不抄改造结果，系统订单号不自动填，交接权单独拦。"""
+"""A组构建：只收改造单，不抄改造结果，系统订单号不自动填。下单和结题用两套权限。"""
 
 import re
 import tempfile
@@ -192,7 +192,21 @@ class GroupAHttpPermissionTests(DbTestCase):
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
 
-    def test_page_can_create_but_the_three_buttons_need_handoff(self):
+    def _synthesis(self, **fields):
+        row = DiscoverySynthesisOrder(
+            synthesis_order_id=fields.pop("synthesis_order_id", "SYN-HTTP"),
+            status=fields.pop("status", "待下单"),
+            priority="正常",
+            order_kind=fields.pop("order_kind", "改造"),
+            supply_mode=fields.pop("supply_mode", "合成到货"),
+            **fields,
+        )
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def test_page_can_create_but_conclude_and_plasmid_need_handoff(self):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/group-a/list", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/group-a/save", json={}).status_code, 403)
@@ -204,8 +218,9 @@ class GroupAHttpPermissionTests(DbTestCase):
         body = saved.json()["data"]
         self.assertIsNone(body["system_order_no"])
         self.assertRegex(body["group_a_order_id"], AGR_RE)
+        blocked = page.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
+        self.assertEqual(blocked.status_code, 403)
         for path, payload in (
-            ("/handoff_synthesis", {"synthesis_id": 1}),
             ("/conclude", {"id": body["id"]}),
             ("/handoff_transfection", {"id": body["id"]}),
         ):
@@ -213,13 +228,50 @@ class GroupAHttpPermissionTests(DbTestCase):
             self.assertEqual(response.status_code, 403, path)
 
         handoff = self._make_client({"molecular.group_a.handoff"})
+        still_blocked = handoff.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
+        self.assertEqual(still_blocked.status_code, 403)
         for path, payload in (
-            ("/handoff_synthesis", {"synthesis_id": 99999}),
             ("/conclude", {"id": 99999}),
             ("/handoff_transfection", {"id": 99999}),
         ):
             response = handoff.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertNotEqual(response.status_code, 403, path)
+
+    def test_place_from_synthesis_rejects_other_kinds_and_a_second_time(self):
+        place = self._make_client({"molecular.group_a.place_from_synthesis"})
+        normal = self._synthesis(
+            synthesis_order_id="SYN-N",
+            order_kind="常规合成",
+            order_no="CN-N",
+            supply_mode="内部转染",
+        )
+        rejected = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": normal.id})
+        self.assertEqual(rejected.status_code, 422)
+        self.assertIn("只有改造单", rejected.json()["message"])
+
+        source = self._synthesis(
+            synthesis_order_id="SYN-E",
+            order_no="CN-E",
+            project_code="P9",
+            eng_type="序列",
+            eng_method="点突变",
+            eng_requirement="改CDR",
+            eng_parent_seq="QVQL",
+            eng_result="不要抄",
+        )
+        created = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": source.id})
+        self.assertEqual(created.status_code, 200, created.text)
+        body = created.json()["data"]
+        self.assertIsNone(body["system_order_no"])
+        self.assertNotIn("eng_result", body)
+        self.assertEqual(body["eng_type"], "序列")
+        self.assertEqual(body["eng_parent_seq"], "QVQL")
+        self.assertEqual(body["source_synthesis_order_id"], source.id)
+        again = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": source.id})
+        self.assertEqual(again.status_code, 422)
+        self.assertIn("已经交过", again.json()["message"])
+        conclude = place.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
+        self.assertEqual(conclude.status_code, 403)
 
 
 if __name__ == "__main__":

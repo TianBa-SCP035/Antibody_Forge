@@ -1,4 +1,4 @@
-"""A组构建：自建或从改造单交接，直接结题，或交到质粒转染。"""
+"""A组构建：自己新建，或由合成与验证把改造单下过来；直接结题，或交到质粒转染。"""
 
 import secrets
 import string
@@ -70,7 +70,6 @@ ORDER_ID_RANDOM_LEN = 6
 ORDER_ID_MAX_ATTEMPTS = 20
 ORDER_ID_ALPHABET = string.ascii_uppercase + string.digits
 ORDER_PREFIX = "AGR-"
-CANDIDATE_LIMIT = 50
 
 
 def _next_order_id(db: Session) -> str:
@@ -209,38 +208,6 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         clamp_page=True,
         stats=_stats(db, payload),
     )
-
-
-def engineering_candidates(db: Session, keyword: str) -> list[dict[str, Any]]:
-    """还没交过的改造单。不返回改造结果。"""
-    handed = select(_O.source_synthesis_order_id).where(_O.source_synthesis_order_id.is_not(None))
-    stmt = select(_Synthesis).where(
-        _Synthesis.order_kind == ORDER_KIND_ENGINEERING,
-        _Synthesis.id.not_in(handed),
-    )
-    text = str(keyword or "").strip()
-    if text:
-        stmt = stmt.where(or_(
-            like_contains(_Synthesis.synthesis_order_id, text),
-            like_contains(_Synthesis.order_no, text),
-            like_contains(_Synthesis.project_code, text),
-            like_contains(_Synthesis.target_name, text),
-            like_contains(_Synthesis.pm, text),
-        ))
-    rows = db.scalars(stmt.order_by(_Synthesis.id.desc()).limit(CANDIDATE_LIMIT)).all()
-    return [
-        {
-            "id": row.id,
-            "synthesis_order_id": row.synthesis_order_id,
-            "order_no": row.order_no,
-            "project_code": row.project_code,
-            "target_name": row.target_name,
-            "mouse_strain": row.mouse_strain,
-            "pm": row.pm,
-            "target_codes": list(row.target_codes or []),
-        }
-        for row in rows
-    ]
 
 
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:

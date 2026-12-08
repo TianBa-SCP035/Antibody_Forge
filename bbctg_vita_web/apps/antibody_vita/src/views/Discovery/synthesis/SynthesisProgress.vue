@@ -548,11 +548,13 @@
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
               :delete-title="deleteButtonTitle(row)"
+              :can-place="canPlaceGroupA"
               :cancel-mode="Boolean(row.source_one_id)"
               @detail="openSerumProject"
               @claim="handleClaim"
               @delete="handleDelete"
               @pairing="openPairing"
+              @place="placeGroupA"
             />
           </template>
         </WorkbenchDataTable>
@@ -573,11 +575,13 @@
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
               :delete-title="deleteButtonTitle(row)"
+              :can-place="canPlaceGroupA"
               :cancel-mode="Boolean(row.source_one_id)"
               @detail="openSerumProject"
               @claim="handleClaim"
               @delete="handleDelete"
               @pairing="openPairing"
+              @place="placeGroupA"
             />
           </template>
         </WorkbenchSheet>
@@ -642,11 +646,13 @@
           :claim-title="claimButtonTitle(editingRow)"
           :can-delete="canDeleteRow(editingRow)"
           :delete-title="deleteButtonTitle(editingRow)"
+          :can-place="canPlaceGroupA"
           :cancel-mode="Boolean(editingRow.source_one_id)"
           @detail="openSerumProject"
           @claim="handleClaim"
           @delete="handleDelete"
           @pairing="openPairing"
+          @place="placeGroupA"
         />
         <el-button
           v-if="showPlateLayout(editingRow)"
@@ -830,6 +836,7 @@ import {
   SYNTHESIS_PM_EDIT,
 } from '#/api/discoverySynthesis'
 import { notifyApiError } from '#/api/errors'
+import { GROUP_A_PLACE, handoffGroupAFromSynthesis } from '#/api/molecularGroupA'
 import { skipGlobalErrorHandler } from '#/api/request'
 import { SERUM_PAGE_DETAIL } from '#/api/serum'
 import { hasAccessCode } from '#/utils/accessCode'
@@ -1040,6 +1047,7 @@ export default {
     return {
       viewPrefsStorageKey: SYNTHESIS_VIEW_PREFS_KEY,
       loading: false,
+      placingGroupA: false,
       syncingNow: false,
       list: [],
       total: 0,
@@ -1126,6 +1134,9 @@ export default {
     },
     canClaim() {
       return this.canFullEdit || this.canPmEdit
+    },
+    canPlaceGroupA() {
+      return hasAccessCode(this.userStore.userInfo, GROUP_A_PLACE)
     },
     currentPersonName() {
       const info = this.userStore.userInfo || {}
@@ -1492,6 +1503,27 @@ export default {
       if (!this.showPlateLayout(row)) return
       this.plateLayoutRow = row
       this.plateLayoutVisible = true
+    },
+    async placeGroupA(row) {
+      if (this.placingGroupA || !this.canPlaceGroupA || String(row?.order_kind || '').trim() !== '改造' || !row?.id) return
+      try {
+        await ElMessageBox.confirm(
+          '把这张改造单交成一张 A组单？交完不再跟着原单改。',
+          '下单',
+          { type: 'warning', confirmButtonText: '下单', cancelButtonText: '再想想' },
+        )
+      } catch {
+        return
+      }
+      this.placingGroupA = true
+      try {
+        await handoffGroupAFromSynthesis(row.id)
+        ElMessage.success('已下到 A组，系统订单号请手填')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下单失败' } })
+      } finally {
+        this.placingGroupA = false
+      }
     },
     async handleClaim(row) {
       if (!row?.id) return

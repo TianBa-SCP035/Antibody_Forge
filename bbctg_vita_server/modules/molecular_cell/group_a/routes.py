@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -14,6 +14,7 @@ from modules.system.audit_routes import audit_quiet
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_a"
 HANDOFF_PERMISSION = "molecular.group_a.handoff"
+PLACE_PERMISSION = "molecular.group_a.place_from_synthesis"
 
 
 class ListRequest(BaseModel):
@@ -42,14 +43,6 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.get("/engineering_orders", dependencies=[require(HANDOFF_PERMISSION)])
-def engineering_orders(
-    keyword: str = Query(default="", max_length=128),
-    db: Session = Depends(get_db),
-) -> dict:
-    return success({"items": service.engineering_candidates(db, keyword)})
-
-
 @router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存A组构建", "group_a")])
 def save_order(
     data: SaveRequest,
@@ -59,7 +52,7 @@ def save_order(
     return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
 
 
-@router.post("/handoff_synthesis", dependencies=[require(HANDOFF_PERMISSION, audit="A组从改造单交接")])
+@router.post("/handoff_synthesis", dependencies=[require(PLACE_PERMISSION, audit="改造单下到A组")])
 def handoff_synthesis(
     data: SynthesisHandoffRequest,
     db: Session = Depends(get_db),

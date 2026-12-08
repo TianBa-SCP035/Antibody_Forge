@@ -415,6 +415,7 @@ import { plateNumbersFromText, plateNumbersText } from '../library/libraryColumn
 import TransfectionPcrRows from './TransfectionPcrRows.vue'
 import TransfectionProteinPanel from './TransfectionProteinPanel.vue'
 import TransfectionRowActions from './TransfectionRowActions.vue'
+import { applyProteinOrderChange, dirtyFieldsKeepingTargetName } from './transfectionOrderSync'
 import {
   FIELDS,
   HANDOFF_LOCKED_KEYS,
@@ -883,8 +884,15 @@ export default {
         await this.getList({ flushEditor: false, silent: true })
       }
     },
+    drawerDirtyFields(row) {
+      return dirtyFieldsKeepingTargetName(
+        this,
+        row,
+        workbenchDrawerMixin.methods.drawerDirtyFields.call(this, row),
+      )
+    },
     onProteinsChanged(order) {
-      this.applySavedFields(order, ['protein_count', 'synthetic_count', 'target_type', 'supply_mode'])
+      applyProteinOrderChange(this, order)
     },
     openProteinLibrary() {
       this.$router.push({ name: 'TransfectionProteins' })

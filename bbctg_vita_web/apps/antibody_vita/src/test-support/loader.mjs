@@ -42,7 +42,10 @@ const STUBS = {
   `,
   '#/router/routes': 'export const accessRoutes = globalThis.__TEST_ACCESS_ROUTES__ || []',
   '#/utils/auth-session': 'export const isUnauthorizedError = (error) => error?.status === 401',
-  '#/api/options': 'export const fetchCatalogTargetOptions = async () => []',
+  '#/api/options': `
+    export const fetchCatalogTargetOptions = async () => []
+    export const fetchUserOptions = async () => ({ items: [] })
+  `,
   '#/api/serum': `
     export const skipGlobalErrorHandler = {}
     export const fetchElisaPlates = async () => ({ items: [] })

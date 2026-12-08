@@ -466,7 +466,13 @@ const STATUS_TILES = [
   { status: '已完成', hint: '可交接到合成与验证', tone: 'stat-green' },
   { status: '已取消', hint: '不再进行', tone: 'stat-gray' },
 ]
-const READONLY_KEYS = new Set(['transfection_order_id', 'source_library_order_id', 'protein_count', 'synthesis_order_id'])
+const READONLY_KEYS = new Set([
+  'transfection_order_id',
+  'source_library_order_id',
+  'protein_count',
+  'synthesis_order_id',
+  'instrument_on',
+])
 const SYNTHESIS_AUTOFILL_KEYS = ['target_codes', 'target_type', 'synthetic_count', 'synthetic_date', 'arrival_date']
 const DERIVED_FIELDS = ['status', 'transfected_on', 'finished_on']
 const PEOPLE_FIELDS = ['pm', 'owner', 'order_sender']

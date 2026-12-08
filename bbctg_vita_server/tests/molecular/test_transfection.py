@@ -570,6 +570,40 @@ class TransfectionTests(DbTestCase):
         with self.assertRaises(NotFoundError):
             service.handoff_from_library(self.db, pooled["id"], scope=frozenset({library_service.BUILD_PLATE}))
 
+    def test_pcr_handoff_copies_instrument_on_and_save_cannot_change_it(self):
+        dated = self._library(instrument_on="2026-12-08")
+        created = service.handoff_from_library(self.db, dated["id"], created_by="王五")
+        self.assertEqual(created["transfection_type"], service.TYPE_PCR)
+        self.assertEqual(created["instrument_on"], "2026-12-08")
+
+        library_row = self.db.get(MolecularLibraryOrder, dated["id"])
+        library_row.instrument_on = date(2026, 12, 1)
+        self.db.commit()
+        listed = service.get_list(self.db, {"transfection_order_id": created["transfection_order_id"]})
+        self.assertEqual(listed["items"][0]["instrument_on"], "2026-12-08")
+
+        saved = service.save(self.db, {"id": created["id"], "instrument_on": "2026-01-01", "remark": "只改备注"})
+        self.assertEqual(saved["instrument_on"], "2026-12-08")
+        self.assertEqual(saved["remark"], "只改备注")
+        batched = service.batch_save(self.db, [{"id": created["id"], "instrument_on": "2026-02-02"}])
+        self.assertEqual(batched["items"][0]["instrument_on"], "2026-12-08")
+
+        empty = service.handoff_from_library(self.db, self._library()["id"])
+        self.assertIsNone(empty["instrument_on"])
+
+        plasmid = self._order(instrument_on="2026-03-03")
+        self.assertIsNone(plasmid["instrument_on"])
+        ignored = service.save(self.db, {"id": plasmid["id"], "instrument_on": "2026-03-04"})
+        self.assertIsNone(ignored["instrument_on"])
+
+        output, _filename = service.export_list_workbook(
+            self.db, {"transfection_order_id": created["transfection_order_id"]}
+        )
+        rows = list(load_workbook(output, read_only=True).active.iter_rows(values_only=True))
+        headers = list(rows[0])
+        self.assertIn("上机日期", headers)
+        self.assertEqual(rows[1][headers.index("上机日期")], "2026-12-08")
+
     def test_synthesis_handoff_creates_internal_row_waiting_for_assay(self):
         order = self._done_order(
             study_type="抗体发现",

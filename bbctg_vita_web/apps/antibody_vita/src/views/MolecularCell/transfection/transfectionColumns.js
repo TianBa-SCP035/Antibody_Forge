@@ -255,6 +255,12 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 100 },
     sheet: { minWidth: 110 },
   },
+  instrument_on: {
+    label: '上机日期',
+    type: 'date',
+    list: { show: true, minWidth: 130, className: 'date-column-cell' },
+    sheet: { readonly: true, minWidth: 130, lockHint: '上机日期从文库构建带入，不能修改' },
+  },
   transfected_on: dateField('转染日期', 'transfectedRange'),
   finished_on: dateField('完成日期', 'finishedRange'),
   synthesis_order_id: {
@@ -279,7 +285,7 @@ export const ORDER_EDITOR_SECTIONS = editorSections(FIELDS, [
   {
     title: '工单安排',
     queue: true,
-    fields: ['status', 'priority', 'owner', 'transfected_on', 'finished_on', 'remark'],
+    fields: ['status', 'priority', 'owner', 'instrument_on', 'transfected_on', 'finished_on', 'remark'],
   },
   {
     title: '基本信息',
@@ -334,6 +340,7 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'arrival_date',
   'owner',
   'status',
+  'instrument_on',
   'transfected_on',
   'finished_on',
   'priority',
@@ -351,6 +358,7 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'protein_count',
   'owner',
   'status',
+  'instrument_on',
   'transfected_on',
   'finished_on',
   'priority',

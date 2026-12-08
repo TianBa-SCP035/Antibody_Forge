@@ -935,6 +935,7 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_order (
   status VARCHAR(24) NOT NULL DEFAULT '待转染' COMMENT '状态',
   priority VARCHAR(24) NOT NULL DEFAULT '正常' COMMENT '优先级',
   owner VARCHAR(64) NULL COMMENT '负责人',
+  instrument_on DATE NULL COMMENT '上机日期',
   transfected_on DATE NULL COMMENT '转染日期',
   finished_on DATE NULL COMMENT '完成日期',
   remark VARCHAR(1000) NULL COMMENT '备注',

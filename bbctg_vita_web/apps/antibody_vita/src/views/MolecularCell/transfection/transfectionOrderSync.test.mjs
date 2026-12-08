@@ -13,13 +13,15 @@ globalThis.document = { activeElement: null }
 
 // 与 transfectionColumns.js 的 ORDER_EDITOR_SECTIONS 一致：靶点控件键是 target，不是 target_name。
 const DRAWER_FIELDS = [
-  'status', 'priority', 'owner', 'transfected_on', 'finished_on', 'remark',
+  'status', 'priority', 'owner', 'instrument_on', 'transfected_on', 'finished_on', 'remark',
   'transfection_type', 'source_library_order_id', 'project_code', 'study_type', 'pm', 'mouse_strain',
   TARGET_DRAWER_FIELD,
   'target_codes', 'target_type', 'plate_nos',
   'source_order_no', 'synthesis_code', 'order_sender', 'synthetic_count', 'synthetic_date', 'arrival_date', 'supply_mode', 'batch_label',
 ].map((entry) => (typeof entry === 'string' ? { key: entry } : entry))
-const READONLY_KEYS = new Set(['transfection_order_id', 'source_library_order_id', 'protein_count', 'synthesis_order_id'])
+const READONLY_KEYS = new Set([
+  'transfection_order_id', 'source_library_order_id', 'protein_count', 'synthesis_order_id', 'instrument_on',
+])
 
 function blankOrder(id = 7) {
   return {

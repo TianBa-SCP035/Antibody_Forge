@@ -327,6 +327,7 @@ class MolecularTransfectionOrder(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="待转染", comment="状态")
     priority: Mapped[str] = mapped_column(String(24), nullable=False, default="正常", comment="优先级")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
+    instrument_on: Mapped[date | None] = mapped_column(Date, comment="上机日期")
     transfected_on: Mapped[date | None] = mapped_column(Date, comment="转染日期")
     finished_on: Mapped[date | None] = mapped_column(Date, comment="完成日期")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")

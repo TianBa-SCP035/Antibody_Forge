@@ -135,7 +135,10 @@ PCR_ASSAY_STATUSES = frozenset({STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT})
 # 只能手选，不跟日期走，也不补日期。改别的字段（含完成日期）保持原状态。
 PLASMID_CHECKOUT_STATUSES = frozenset({STATUS_AWAIT_CHECKOUT, STATUS_CHECKED_OUT})
 
-FIELDS = model_fields(_O, readonly=("transfection_order_id", "source_library_order_id"))
+FIELDS = model_fields(
+    _O,
+    readonly=("transfection_order_id", "source_library_order_id", "instrument_on"),
+)
 # 选项、多值、状态联动由 _apply_fields 单独处理；其余列按模型列类型清洗。
 CUSTOM_FIELDS = frozenset({
     "transfection_type",
@@ -873,7 +876,10 @@ def handoff_from_library(
     created_by: str | None = None,
     scope: TypeScope = None,
 ) -> dict[str, Any]:
-    """文库构建的单细胞孔板工单交接为一条 PCR 转染工单；一条文库工单只能交接一次。"""
+    """文库构建的单细胞孔板工单交接为一条 PCR 转染工单；一条文库工单只能交接一次。
+
+    上机日期原样抄文库单 instrument_on，空就空着。之后文库再改不回写，保存接口也不接受改这一列。
+    """
     library = db.get(MolecularLibraryOrder, library_row_id)
     if library is None or (scope is not None and library.build_type not in scope):
         raise NotFoundError(MISSING_LIBRARY)
@@ -899,6 +905,7 @@ def handoff_from_library(
         mouse_strain=library.mouse_strain,
         supply_mode=SUPPLY_MODE_INTERNAL,
         plate_nos=list(library.plate_nos or []),
+        instrument_on=library.instrument_on,
         status=STATUS_PENDING,
         priority=library.priority or DEFAULT_PRIORITY,
         created_by=(created_by or "").strip() or None,
@@ -1004,6 +1011,7 @@ EXPORT_COLUMNS = (
     ("发货日期", "arrival_date"),
     ("负责人", "owner"),
     ("状态", "status"),
+    ("上机日期", "instrument_on"),
     ("转染日期", "transfected_on"),
     ("完成日期", "finished_on"),
     ("优先级", "priority"),

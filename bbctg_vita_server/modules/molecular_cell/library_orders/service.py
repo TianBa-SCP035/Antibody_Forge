@@ -1659,6 +1659,8 @@ def _validate_handoff_item(
             raise ValueError("浆细胞交接组别不存在或不属于当前发现安排")
         group_label = group.remark or group.mouse_nos or f"浆细胞组 {group.id}"
         positive_cell_count = group.cell_count
+        # 冻存备注整段进分组名，去首尾空格，不按斜杠拆。没有备注不拿鼠号占位。
+        group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
     if build_type == BUILD_PHAGE_DISPLAY:
         # 不复制发现台阳性细胞数。没有全细胞组就留空，不阻断交接。
         positive_cell_count = None

@@ -900,14 +900,81 @@ class LibraryOrderTests(DbTestCase):
             },
         )
         self.assertEqual(
-            [(item["sample_type"], item["remark"], item["positive_cell_count"]) for item in result["items"]],
             [
-                (service.SAMPLE_NANO, "RNKO-VLP", "3.2E6"),
-                (service.SAMPLE_NANO, "RNKO-HIS", "2.8E6"),
-                (service.SAMPLE_LITE, "RNKO-VLP", "3.2E6"),
-                (service.SAMPLE_LITE, "RNKO-HIS", "2.8E6"),
+                (item["sample_type"], item["remark"], item["group_name"], item["positive_cell_count"])
+                for item in result["items"]
+            ],
+            [
+                (service.SAMPLE_NANO, "RNKO-VLP", "RNKO-VLP", "3.2E6"),
+                (service.SAMPLE_NANO, "RNKO-HIS", "RNKO-HIS", "2.8E6"),
+                (service.SAMPLE_LITE, "RNKO-VLP", "RNKO-VLP", "3.2E6"),
+                (service.SAMPLE_LITE, "RNKO-HIS", "RNKO-HIS", "2.8E6"),
             ],
         )
+
+    def test_plasma_handoff_group_name_keeps_slash_and_skips_blank_remark(self):
+        row = self._discovery()
+        self.db.add_all(
+            [
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M01",
+                    tube_count=1,
+                    cell_count="1E4",
+                    remark="KLK5 / RL-2",
+                ),
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M03",
+                    tube_count=1,
+                    cell_count="3E4",
+                    remark=None,
+                ),
+            ]
+        )
+        self.db.commit()
+        preview = service.list_by_discovery(self.db, discovery_workbench_id=row["id"])
+        groups = preview["plasma_cell_groups"]
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_NANO,
+                        "plasma_cell_group_id": groups[0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_LITE,
+                        "plasma_cell_group_id": groups[1]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PLATE,
+                        "sample_source": service.SOURCE_BEACON,
+                    },
+                    {
+                        "build_type": service.BUILD_PERIPHERAL_BLOOD,
+                        "sample_source": service.SOURCE_RETRO_BLOOD,
+                    },
+                ],
+            },
+        )
+        items = result["items"]
+        self.assertEqual(items[0]["group_name"], "KLK5 / RL-2")
+        self.assertEqual(items[0]["remark"], "KLK5 / RL-2")
+        self.assertNotEqual(items[0]["group_name"], "RL-2")
+        self.assertIsNone(items[1]["group_name"])
+        self.assertEqual(items[1]["remark"], "M03")
+        self.assertIsNone(items[2]["group_name"])
+        self.assertIsNone(items[3]["group_name"])
 
     def test_catalog_reference_copies_snapshot(self):
         catalog = MolecularPrimerIndexCatalog(
@@ -1422,7 +1489,7 @@ class LibraryOrderTests(DbTestCase):
             ],
             [
                 (service.BUILD_POOLED_BCR, "120", None, None),
-                (service.BUILD_PLASMA_NGS, "4.2E8", None, "KLK5 / RL-1"),
+                (service.BUILD_PLASMA_NGS, "4.2E8", "KLK5 / RL-1", "KLK5 / RL-1"),
                 (service.BUILD_PHAGE_DISPLAY, "1E9", "KLK5 / RMB/C", "KLK5 / RMB/C"),
                 (service.BUILD_PHAGE_DISPLAY, "2E8", None, None),
                 (service.BUILD_PHAGE_DISPLAY, None, None, None),

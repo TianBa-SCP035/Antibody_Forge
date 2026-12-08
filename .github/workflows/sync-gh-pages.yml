@@ -1,0 +1,21 @@
+name: Sync gh-pages to shift-f
+
+on:
+  push:
+    branches: [shift-f]
+
+permissions:
+  contents: write
+
+concurrency: sync-gh-pages
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: shift-f
+          fetch-depth: 0
+      - name: Fast-forward gh-pages to the original commits
+        run: git push origin HEAD:refs/heads/gh-pages

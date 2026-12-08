@@ -2,6 +2,8 @@
 
 > 索引 [README.md](./README.md) · 仓库地图 [overview.md](./overview.md) · 权限 [auth-permissions.md](./auth-permissions.md)
 
+GitHub 默认分支是 `main`，展示官网仍由 `main` 的 `website/` 发布。每次推送 `shift-f`，GitHub Actions 会把 `gh-pages` 快进到同一提交，保留原始提交历史供贡献统计；这个同步不发布网站。若 `gh-pages` 有独立提交导致无法快进，同步会报错，不会强推覆盖。
+
 ## 环境与端口
 
 Linux 上会根据**仓库根的上一级目录名**自动判定环境（`core/config.py`）：上一级叫 `prod` → 生产，否则 → 测试。Windows 固定为本地。`APP_ENV` 可覆盖后端的环境识别，`VITA_SERVER_ENV_FILE` 只换 env 文件路径；`start_dev.sh`、看门狗和 `backup.sh` 仍按上一级目录名选端口和备份目录，手动覆盖时要一并核对。

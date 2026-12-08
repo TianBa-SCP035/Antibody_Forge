@@ -189,10 +189,10 @@ class CellCheckoutTests(DbTestCase):
         for order in (plasma, phage, tube):
             self.db.get(MolecularLibraryOrder, order["id"]).source_discovery_id = arrangement["discovery_id"]
         self.db.commit()
-        plasma_bank = cell_bank.save_record(self.db, {
+        cell_bank.save_record(self.db, {
             "workbench_id": arrangement["id"], "cell_kind": "浆细胞", "cell_count": "4.2E8", "remark": "KLK5 / RL-1",
         })
-        whole_bank = cell_bank.save_record(self.db, {
+        cell_bank.save_record(self.db, {
             "workbench_id": arrangement["id"], "cell_kind": "全细胞", "cell_count": "1E9", "remark": "KLK5 / RMB/C",
         })
         flow_bank = cell_bank.save_record(self.db, {

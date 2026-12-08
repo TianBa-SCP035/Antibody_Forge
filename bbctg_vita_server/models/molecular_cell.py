@@ -307,6 +307,7 @@ class MolecularTransfectionOrder(Base):
     transfection_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="系统工单号")
     transfection_type: Mapped[str] = mapped_column(String(16), nullable=False, comment="转染类型")
     source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
+    source_discovery_id: Mapped[str | None] = mapped_column(String(32), comment="来源发现ID")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     study_type: Mapped[str | None] = mapped_column(String(64), comment="课题类型")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")

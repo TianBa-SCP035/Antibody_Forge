@@ -915,6 +915,7 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_order (
   transfection_order_id VARCHAR(32) NOT NULL COMMENT '系统工单号',
   transfection_type VARCHAR(16) NOT NULL COMMENT '转染类型',
   source_library_order_id VARCHAR(32) NULL COMMENT '来源文库工单号',
+  source_discovery_id VARCHAR(32) NULL COMMENT '来源发现ID',
   project_code VARCHAR(64) NULL COMMENT '项目编号',
   study_type VARCHAR(64) NULL COMMENT '课题类型',
   target_name VARCHAR(128) NULL COMMENT '靶点名称',

@@ -22,7 +22,7 @@
       <div class="detail" :class="{ dim: !items[method].on }">
         <div class="species-wrap">
           <span
-            v-for="species in speciesList"
+            v-for="species in speciesListFor(method)"
             :key="species"
             class="species"
             :class="{ on: items[method].species.includes(species) }"
@@ -47,94 +47,14 @@
 import { ArrowDown } from '@element-plus/icons-vue'
 import { ElIcon, ElPopover } from 'element-plus'
 
-const METHOD_LIST = ['FACS', 'ELISA']
-const SPECIES_LIST = ['人', '猴', '鼠', '狗', '猫', 'CHOS', '293']
-const DEFAULT_SPECIES = ['人', '猴']
-
-function emptyItems() {
-  return {
-    FACS: { on: false, species: [...DEFAULT_SPECIES], plate: '' },
-    ELISA: { on: false, species: [...DEFAULT_SPECIES], plate: '' },
-  }
-}
-
-function speciesFromSuffix(suffix) {
-  const text = String(suffix || '')
-  const chosen = []
-  const byLength = [...SPECIES_LIST].sort((a, b) => b.length - a.length)
-  let index = 0
-  while (index < text.length) {
-    const matched = byLength.find((s) => text.slice(index).startsWith(s))
-    if (!matched) {
-      index += 1
-      continue
-    }
-    chosen.push(matched)
-    index += matched.length
-  }
-  return SPECIES_LIST.filter((s) => chosen.includes(s))
-}
-
-function parseAssayMethodText(display) {
-  const result = {}
-  for (const part of String(display || '').split(' + ')) {
-    const token = part.trim()
-    if (!token) continue
-    const upper = token.toUpperCase()
-    for (const method of METHOD_LIST) {
-      if (upper.startsWith(method)) {
-        result[method] = speciesFromSuffix(token.slice(method.length))
-        break
-      }
-    }
-  }
-  return result
-}
-
-function formatAssayMethodText(items) {
-  return METHOD_LIST
-    .filter((m) => items[m].on)
-    .map((m) => {
-      const species = SPECIES_LIST.filter((s) => items[m].species.includes(s))
-      return `${m}${species.join('')}`
-    })
-    .join(' + ')
-}
-
-function parsePlate(value) {
-  const trimmed = String(value || '').trim()
-  if (!trimmed) return null
-  const n = Number(trimmed)
-  return Number.isNaN(n) ? null : n
-}
-
-function fromModel(assayMethod, facsPlateCount, elisaPlateCount) {
-  const speciesByMethod = parseAssayMethodText(assayMethod)
-  const plates = { FACS: facsPlateCount, ELISA: elisaPlateCount }
-  const items = emptyItems()
-  for (const method of METHOD_LIST) {
-    const selected = method in speciesByMethod || plates[method] != null
-    if (!selected) continue
-    items[method] = {
-      on: true,
-      species: [...(speciesByMethod[method] ?? [])],
-      plate: plates[method] != null ? String(plates[method]) : '',
-    }
-  }
-  return items
-}
-
-function toModel(items) {
-  const active = METHOD_LIST.filter((m) => items[m].on)
-  if (!active.length) {
-    return { assayMethod: '', facsPlateCount: null, elisaPlateCount: null }
-  }
-  return {
-    assayMethod: formatAssayMethodText(items),
-    facsPlateCount: items.FACS.on ? parsePlate(items.FACS.plate) : null,
-    elisaPlateCount: items.ELISA.on ? parsePlate(items.ELISA.plate) : null,
-  }
-}
+import {
+  DEFAULT_SPECIES,
+  METHOD_LIST,
+  emptyItems,
+  speciesListFor,
+  fromModel,
+  toModel,
+} from './assayMethodText'
 
 export default {
   name: 'AssayMethodEditor',
@@ -149,7 +69,6 @@ export default {
   data() {
     return {
       methodList: METHOD_LIST,
-      speciesList: SPECIES_LIST,
       open: false,
       triggerWidth: 300,
       items: emptyItems(),
@@ -168,6 +87,7 @@ export default {
     })
   },
   methods: {
+    speciesListFor,
     syncIfClosed() {
       if (!this.open) {
         this.syncFromProps()
@@ -197,7 +117,7 @@ export default {
       } else {
         selected.add(species)
       }
-      item.species = SPECIES_LIST.filter((name) => selected.has(name))
+      item.species = speciesListFor(method).filter((name) => selected.has(name))
       this.commit()
     },
     setPlate(method, value) {

@@ -92,9 +92,18 @@ STATUS_TESTING = "检测中"
 STATUS_TEST_DONE = "检测完成"
 STATUS_SENT = "已送测"
 STATUS_DONE = "已完成"
+STATUS_AWAIT_CHECKOUT = "待出库"
+STATUS_CHECKED_OUT = "已出库"
 STATUS_CANCELLED = "已取消"
-# 质粒转染仍是这四项。PCR 在中间加上检测流程；表头筛选和统计用这份完整顺序。
-PLASMID_STATUS_OPTIONS = (STATUS_PENDING, STATUS_RUNNING, STATUS_DONE, STATUS_CANCELLED)
+# 质粒在已完成和已取消之间多两项手选状态。PCR 不加这两项。
+PLASMID_STATUS_OPTIONS = (
+    STATUS_PENDING,
+    STATUS_RUNNING,
+    STATUS_DONE,
+    STATUS_AWAIT_CHECKOUT,
+    STATUS_CHECKED_OUT,
+    STATUS_CANCELLED,
+)
 PCR_STATUS_OPTIONS = (
     STATUS_PENDING,
     STATUS_RUNNING,
@@ -105,12 +114,26 @@ PCR_STATUS_OPTIONS = (
     STATUS_DONE,
     STATUS_CANCELLED,
 )
-STATUS_OPTIONS = PCR_STATUS_OPTIONS
+# 表头筛选和统计用这份完整顺序。统计块页面只展示待转染、转染中、已完成、已取消。
+STATUS_OPTIONS = (
+    STATUS_PENDING,
+    STATUS_RUNNING,
+    STATUS_AWAIT_TEST,
+    STATUS_TESTING,
+    STATUS_TEST_DONE,
+    STATUS_SENT,
+    STATUS_DONE,
+    STATUS_AWAIT_CHECKOUT,
+    STATUS_CHECKED_OUT,
+    STATUS_CANCELLED,
+)
 # 手选后要有完成日期；检测中、检测完成、已送测改别的字段（含改完成日期）也不回到待检测。
 PCR_DATE_REQUIRED = frozenset({
     STATUS_AWAIT_TEST, STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT, STATUS_DONE,
 })
 PCR_ASSAY_STATUSES = frozenset({STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT})
+# 只能手选，不跟日期走，也不补日期。改别的字段（含完成日期）保持原状态。
+PLASMID_CHECKOUT_STATUSES = frozenset({STATUS_AWAIT_CHECKOUT, STATUS_CHECKED_OUT})
 
 FIELDS = model_fields(_O, readonly=("transfection_order_id", "source_library_order_id"))
 # 选项、多值、状态联动由 _apply_fields 单独处理；其余列按模型列类型清洗。
@@ -195,8 +218,13 @@ def _fill_finished_dates(row: _O) -> None:
 
 
 def _apply_plasmid_status(row: _O, chosen: str | None) -> None:
-    """质粒转染：状态跟着转染、完成日期走，只有已取消单独记。手动选状态等于补齐或清掉对应日期。"""
+    """质粒转染：状态跟着转染、完成日期走。已取消单独记。
+
+    待出库、已出库只能手选，不补日期，也不要求先有完成日期。
+    手选之后再改别的字段（含完成日期）保持这两项，不会被日期推回已完成。
+    """
     today = today_local()
+    previous = row.status
     if chosen == STATUS_PENDING:
         row.transfected_on = None
         row.finished_on = None
@@ -206,8 +234,10 @@ def _apply_plasmid_status(row: _O, chosen: str | None) -> None:
     elif chosen == STATUS_DONE:
         _fill_finished_dates(row)
     _check_status_dates(row)
-    if chosen == STATUS_CANCELLED or (chosen is None and row.status == STATUS_CANCELLED):
+    if chosen == STATUS_CANCELLED or (chosen is None and previous == STATUS_CANCELLED):
         row.status = STATUS_CANCELLED
+    elif chosen in PLASMID_CHECKOUT_STATUSES or (chosen is None and previous in PLASMID_CHECKOUT_STATUSES):
+        row.status = chosen or previous
     else:
         row.status = _derived_plasmid_status(row)
 

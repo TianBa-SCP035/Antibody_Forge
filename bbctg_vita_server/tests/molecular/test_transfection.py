@@ -16,6 +16,7 @@ from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
+    MolecularDetectionOrder,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -60,6 +61,7 @@ class TransfectionTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularDetectionOrder,
         SynthesisSupernatantWell,
     )
 

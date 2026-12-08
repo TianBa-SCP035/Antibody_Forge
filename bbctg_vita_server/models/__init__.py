@@ -5,6 +5,8 @@ from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoverySynthe
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
+    MolecularDetectionFile,
+    MolecularDetectionOrder,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -54,6 +56,8 @@ __all__ = [
     "DiscoverySynthesisOrder",
     "MolecularCellCheckoutItem",
     "MolecularCellCheckoutRequest",
+    "MolecularDetectionFile",
+    "MolecularDetectionOrder",
     "MolecularLibraryOrder",
     "MolecularLibraryResultFile",
     "MolecularLibraryResultLink",

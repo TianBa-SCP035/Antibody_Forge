@@ -493,3 +493,83 @@ class MolecularCellCheckoutItem(Base):
         }
         data["qc_images"] = self.qc_images if isinstance(self.qc_images, list) else []
         return {key: _format_value(value) for key, value in data.items()}
+
+
+class MolecularDetectionOrder(Base):
+    __tablename__ = "molecular_detection_order"
+    __log_label__ = "检测与合成"
+    __audit_label__ = ("detection_order_id",)
+    __table_args__ = (
+        UniqueConstraint("detection_order_id", name="uk_molecular_detection_order_id"),
+        UniqueConstraint("source_transfection_id", name="uk_molecular_detection_order_source"),
+        {"comment": "检测与合成单"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    detection_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="系统单号")
+    source_transfection_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="来源PCR转染工单ID")
+    source_transfection_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="来源PCR转染工单号")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
+    target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")
+    transfection_type: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="PCR转染", comment="转染类型"
+    )
+    instrument_on: Mapped[date | None] = mapped_column(Date, comment="上机日期")
+    source_status: Mapped[str | None] = mapped_column(String(24), comment="来源状态")
+    pm: Mapped[str | None] = mapped_column(String(64), comment="PM")
+    mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="鼠型")
+    plate_nos: Mapped[list[str] | None] = mapped_column(JSON, comment="板号")
+    source_discovery_id: Mapped[str | None] = mapped_column(String(32), comment="来源发现ID")
+    species: Mapped[str | None] = mapped_column(String(64), comment="种属")
+    synthesis_subtype: Mapped[str | None] = mapped_column(String(64), comment="合成亚型")
+    project_abbr: Mapped[str | None] = mapped_column(String(64), comment="项目缩写")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="结题状态")
+    conclusion: Mapped[str | None] = mapped_column(String(16), comment="结题方式")
+    synthesis_order_id: Mapped[str | None] = mapped_column(String(32), comment="交接到的合成与验证单号")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        data["target_codes"] = self.target_codes if isinstance(self.target_codes, list) else []
+        data["plate_nos"] = self.plate_nos if isinstance(self.plate_nos, list) else []
+        return {key: _format_value(value) for key, value in data.items()}
+
+
+class MolecularDetectionFile(Base):
+    __tablename__ = "molecular_detection_file"
+    __log_label__ = "检测测序文件"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_molecular_detection_file_order_id", "order_id"),
+        {"comment": "检测与合成测序文件"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_detection_order.id"),
+        nullable=False,
+        comment="检测单ID",
+    )
+    file_kind: Mapped[str] = mapped_column(String(16), nullable=False, comment="文件类型")
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}

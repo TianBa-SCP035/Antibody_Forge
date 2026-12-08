@@ -777,6 +777,18 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _ensure_detection_orders(db: Session, rows: list[_O], created_by: str | None = None) -> None:
+    """PCR 收完后幂等建检测与合成单。和这次保存同一事务，失败就一起回滚。
+
+    新建工单这时还没刷出主键，先 flush 再抄来源 ID。
+    """
+    from modules.molecular_cell.detection_synthesis.service import ensure_for_transfection
+
+    db.flush()
+    for row in rows:
+        ensure_for_transfection(db, row, created_by=created_by)
+
+
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     payload = dict(data or {})
     expected = payload.pop("_expected", None)
@@ -810,6 +822,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     if row_id is not None and any(field in payload for field in PROTEIN_SYNC_FIELDS):
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, [row.id]))
+    _ensure_detection_orders(db, [row], created_by)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -848,6 +861,7 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
     if synced:
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, synced))
+    _ensure_detection_orders(db, [row for row, _payload in payloads])
     db.commit()
     rows = [row for row, _payload in payloads]
     for row in rows:

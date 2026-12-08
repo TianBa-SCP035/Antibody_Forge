@@ -980,6 +980,51 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_item (
     FOREIGN KEY (protein_id) REFERENCES molecular_transfection_protein (id)
 ) COMMENT='转染工单蛋白';
 
+CREATE TABLE IF NOT EXISTS molecular_detection_order (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  detection_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',
+  source_transfection_id BIGINT NOT NULL COMMENT '来源PCR转染工单ID',
+  source_transfection_order_id VARCHAR(32) NOT NULL COMMENT '来源PCR转染工单号',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
+  target_name VARCHAR(128) NULL COMMENT '靶点名称',
+  target_codes JSON NULL COMMENT '靶点编号列表',
+  transfection_type VARCHAR(16) NOT NULL DEFAULT 'PCR转染' COMMENT '转染类型',
+  instrument_on DATE NULL COMMENT '上机日期',
+  source_status VARCHAR(24) NULL COMMENT '来源状态',
+  pm VARCHAR(64) NULL COMMENT 'PM',
+  mouse_strain VARCHAR(128) NULL COMMENT '鼠型',
+  plate_nos JSON NULL COMMENT '板号',
+  source_discovery_id VARCHAR(32) NULL COMMENT '来源发现ID',
+  species VARCHAR(64) NULL COMMENT '种属',
+  synthesis_subtype VARCHAR(64) NULL COMMENT '合成亚型',
+  project_abbr VARCHAR(64) NULL COMMENT '项目缩写',
+  status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '结题状态',
+  conclusion VARCHAR(16) NULL COMMENT '结题方式',
+  synthesis_order_id VARCHAR(32) NULL COMMENT '交接到的合成与验证单号',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_detection_order_id (detection_order_id),
+  UNIQUE KEY uk_molecular_detection_order_source (source_transfection_id)
+) COMMENT='检测与合成单';
+
+CREATE TABLE IF NOT EXISTS molecular_detection_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '检测单ID',
+  file_kind VARCHAR(16) NOT NULL COMMENT '文件类型',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_detection_file_order_id (order_id),
+  CONSTRAINT fk_molecular_detection_file_order
+    FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
+) COMMENT='检测与合成测序文件';
+
 CREATE TABLE IF NOT EXISTS molecular_cell_checkout_request (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   request_no VARCHAR(32) NOT NULL COMMENT '申请单号',

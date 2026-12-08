@@ -44,6 +44,8 @@ MOUNTS: tuple[Mount, ...] = (
           "分子与细胞-引物库"),
     Mount("modules.molecular_cell.transfection.routes:router", "/molecular-cell/transfection",
           "分子与细胞-转染与表达"),
+    Mount("modules.molecular_cell.detection_synthesis.routes:router", "/molecular-cell/detection-synthesis",
+          "分子与细胞-检测与合成"),
     Mount("modules.order_sync.routes:router", "/order-experiment", "工单数据回传"),
     Mount("modules.order_sync.record_routes:router", "/mega-automation/order-sync", "镁伽自动化-回传记录"),
     Mount("modules.supernatant_receive.routes:router", "/protein-supernatant", "上清板布局接收"),

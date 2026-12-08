@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="交接至文库构建"
-    width="720px"
+    :width="showPlasmaGroups ? '960px' : '720px'"
     append-to-body
     draggable
     overflow
@@ -93,7 +93,7 @@
       <div v-if="showPlasmaGroups" class="cell-groups plasma-groups">
         <div class="cell-groups-head">
           <span class="cell-groups-title">
-            按冻存组别交接浆细胞
+            冻存信息
             <em>已选 {{ checkedPlasmaGroups.length }} / {{ plasmaGroups.length }} 组</em>
           </span>
           <div class="cell-groups-actions">
@@ -101,17 +101,19 @@
             <button type="button" class="link-btn" @click="setAllPlasmaGroups(false)">全不选</button>
           </div>
         </div>
-        <div class="cell-groups-list">
-          <div v-for="group in plasmaGroups" :key="group.id" class="cell-group-row">
-            <el-checkbox v-model="group.checked" />
-            <span class="plasma-group-label">{{ group.label }}</span>
-            <span class="muted">
-              {{ group.cell_count || '未填细胞量' }}
-              <template v-if="group.tube_count">，{{ group.tube_count }} 管</template>
-              <template v-if="group.box_location">，{{ group.box_location }}</template>
-            </span>
-          </div>
-        </div>
+        <el-table :data="plasmaGroups" size="small" max-height="240" empty-text="没有浆细胞冻存记录" class="plasma-table">
+          <el-table-column width="42" align="center">
+            <template #default="{ row }">
+              <el-checkbox v-model="row.checked" />
+            </template>
+          </el-table-column>
+          <el-table-column prop="frozen_on" label="冻存日期" width="108" />
+          <el-table-column prop="cell_kind" label="细胞类型" width="88" />
+          <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
+          <el-table-column prop="tube_count" label="管数" width="64" align="center" />
+          <el-table-column prop="cell_count" label="细胞量" width="90" />
+          <el-table-column prop="box_location" label="位置" min-width="100" show-overflow-tooltip />
+        </el-table>
       </div>
 
       <div v-if="showWholeCellGroups" class="cell-groups plasma-groups">
@@ -152,7 +154,7 @@
 </template>
 
 <script>
-import { ElButton, ElCheckbox, ElDialog, ElInput, ElMessage } from 'element-plus'
+import { ElButton, ElCheckbox, ElDialog, ElInput, ElMessage, ElTable, ElTableColumn } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -178,6 +180,7 @@ const HANDOFF_LABELS = {
   'dapu-tube-barcode': '打管',
 }
 const DAPU_TUBE_PICK_IDS = ['dapu-tube', 'dapu-tube-barcode']
+const PLASMA_TABLE_PICK_IDS = ['plasma-nano', 'plasma-lite', 'plasma-direct']
 
 export default {
   name: 'LibraryHandoffDialog',
@@ -186,6 +189,8 @@ export default {
     ElCheckbox,
     ElDialog,
     ElInput,
+    ElTable,
+    ElTableColumn,
   },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -241,7 +246,7 @@ export default {
       return this.selectedIds.some((id) => DAPU_TUBE_PICK_IDS.includes(id))
     },
     hasPlasmaSelected() {
-      return this.selectedIds.some((id) => id === 'plasma-nano' || id === 'plasma-lite')
+      return this.selectedIds.some((id) => PLASMA_TABLE_PICK_IDS.includes(id))
     },
     hasPhageDisplaySelected() {
       return this.selectedIds.includes('phage-display')
@@ -416,14 +421,18 @@ export default {
                 positive_cell_count: group.text.trim(),
               })
             })
-          } else if (this.plasmaGroups.length > 0 && ['plasma-nano', 'plasma-lite'].includes(pick.id)) {
+          } else if (this.plasmaGroups.length > 0 && PLASMA_TABLE_PICK_IDS.includes(pick.id)) {
             const groups = this.showPlasmaGroups ? this.checkedPlasmaGroups : this.plasmaGroups
             groups.forEach((group) => {
-              items.push({
+              const payload = {
                 ...base,
                 plasma_cell_group_id: group.id,
-                positive_cell_count: group.cell_count || undefined,
-              })
+              }
+              // 浆细胞量只进浆细胞 NGS。直测仍用发现台阳性细胞数，不拿冻存细胞量覆盖。
+              if (pick.id !== 'plasma-direct') {
+                payload.positive_cell_count = group.cell_count || undefined
+              }
+              items.push(payload)
             })
           } else if (this.wholeCellGroups.length > 0 && pick.id === 'phage-display') {
             const groups = this.showWholeCellGroups ? this.checkedWholeCellGroups : this.wholeCellGroups
@@ -695,6 +704,11 @@ export default {
 
 .link-btn:hover {
   opacity: 0.8;
+}
+
+.plasma-table {
+  width: 100%;
+  background: var(--el-bg-color);
 }
 
 .cell-groups-list {

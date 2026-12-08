@@ -1646,7 +1646,12 @@ def _validate_handoff_item(
     )
     group_label = None
     group_name = None
-    if build_type == BUILD_PLASMA_NGS and item.get("plasma_cell_group_id") not in (None, ""):
+    # 浆细胞 Nano/Lite，以及浆细胞直测（混管 Barcode + plasma_direct）。达普打管不走这里。
+    uses_plasma_bank = item.get("plasma_cell_group_id") not in (None, "") and (
+        build_type == BUILD_PLASMA_NGS
+        or (build_type == BUILD_POOLED_BARCODE and sample_source == SOURCE_PLASMA_DIRECT)
+    )
+    if uses_plasma_bank:
         group_id = parse_row_id(item.get("plasma_cell_group_id"))
         group = db.scalar(
             select(DiscoveryCellBank).where(
@@ -1658,7 +1663,9 @@ def _validate_handoff_item(
         if not group:
             raise ValueError("浆细胞交接组别不存在或不属于当前发现安排")
         group_label = group.remark or group.mouse_nos or f"浆细胞组 {group.id}"
-        positive_cell_count = group.cell_count
+        # 浆细胞量只写入浆细胞 NGS。直测的阳性细胞数仍用发现台原文。
+        if build_type == BUILD_PLASMA_NGS:
+            positive_cell_count = group.cell_count
         # 冻存备注整段进分组名，去首尾空格，不按斜杠拆。没有备注不拿鼠号占位。
         group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
     if build_type == BUILD_PHAGE_DISPLAY:

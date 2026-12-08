@@ -845,6 +845,7 @@ class LibraryOrderTests(DbTestCase):
                     tube_count=2,
                     cell_count="3.2E6",
                     box_location="A01",
+                    frozen_on="2026-12-01",
                     remark="RNKO-VLP",
                 ),
                 DiscoveryCellBank(
@@ -866,6 +867,12 @@ class LibraryOrderTests(DbTestCase):
             [(item["label"], item["cell_count"]) for item in preview["plasma_cell_groups"]],
             [("RNKO-VLP", "3.2E6"), ("RNKO-HIS", "2.8E6")],
         )
+        first = preview["plasma_cell_groups"][0]
+        self.assertEqual(first["frozen_on"], "2026-12-01")
+        self.assertEqual(first["cell_kind"], "浆细胞")
+        self.assertEqual(first["remark"], "RNKO-VLP")
+        self.assertEqual(first["tube_count"], 2)
+        self.assertEqual(first["box_location"], "A01")
 
         result = service.handoff(
             self.db,
@@ -1509,6 +1516,77 @@ class LibraryOrderTests(DbTestCase):
                     }],
                 },
             )
+
+    def test_plasma_direct_handoff_writes_full_remark_to_group_name(self):
+        row = self._discovery()
+        self.db.add_all(
+            [
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M01",
+                    tube_count=1,
+                    cell_count="4.2E8",
+                    remark="KLK5 / RL-2",
+                ),
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="浆细胞",
+                    mouse_nos="M03",
+                    tube_count=1,
+                    cell_count="1E4",
+                    remark=None,
+                ),
+            ]
+        )
+        self.db.commit()
+        groups = service.list_by_discovery(
+            self.db, discovery_workbench_id=row["id"]
+        )["plasma_cell_groups"]
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_PLASMA_DIRECT,
+                        "plasma_cell_group_id": groups[0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_PLASMA_DIRECT,
+                        "plasma_cell_group_id": groups[1]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "plasma_cell_group_id": groups[0]["id"],
+                    },
+                ],
+            },
+        )
+        items = result["items"]
+        self.assertEqual(items[0]["build_type"], service.BUILD_POOLED_BARCODE)
+        self.assertEqual(items[0]["sample_source"], service.SOURCE_PLASMA_DIRECT)
+        self.assertEqual(items[0]["group_name"], "KLK5 / RL-2")
+        self.assertEqual(items[0]["remark"], "KLK5 / RL-2")
+        self.assertNotEqual(items[0]["group_name"], "RL-2")
+        self.assertEqual(items[0]["positive_cell_count"], "120")
+        self.assertIsNone(items[1]["group_name"])
+        self.assertEqual(items[1]["remark"], "M03")
+        self.assertEqual(items[1]["positive_cell_count"], "120")
+        self.assertIsNone(items[2]["group_name"])
+        self.assertIsNone(items[2]["remark"])
+        self.assertIsNone(items[3]["group_name"])
+        self.assertIsNone(items[3]["remark"])
+        self.assertEqual(items[3]["sample_source"], service.SOURCE_DAPU_TUBE)
 
     def test_plasma_direct_handoff_sets_sample_source_and_type(self):
         row = self._discovery()

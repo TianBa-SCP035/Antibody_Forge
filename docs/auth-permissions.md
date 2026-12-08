@@ -388,7 +388,7 @@ flowchart LR
 | `menu` | `menu.atlas`、`menu.atlas.target_library` | 千鼠万抗侧栏 |
 | `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 免疫实验侧栏 |
 | `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.ngs`、`menu.discovery.synthesis_progress` | 抗体发现侧栏 |
-| `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏 |
+| `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。后三个挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |
 | `feature` | `feature.drm_file_security` | DRM 上传解密 / 下载加密（请求时读库，立即生效；另需 env 与 SDK） |

@@ -1,4 +1,4 @@
-# 分子与细胞 · 抗原 LNP-mRNA 下单、mRNA 库、每周需求
+# 分子与细胞 · LNP-mRNA抗原制备
 
 > 第一版只把页面和字段做出来。浓度怎么算、项目负责人是谁，两列先空着，不写公式，也不填成某个角色。相关：[免疫方案](../immunology/workbench.md)
 
@@ -8,9 +8,9 @@
 |---|---|---|---|
 | 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 无。查询、手建、从免疫方案带出都用页面权限 |
 | mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | `molecular.mrna.checkout.review` 审核出库 |
-| 每周 LNP 需求 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后不可改 |
+| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后不可改 |
 
-菜单在 A组构建后面。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
+三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
 页面码应补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。审核码、确认码不进角色包，也不在这次写进生产库。
 

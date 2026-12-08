@@ -2,7 +2,7 @@
   <div class="lnp-page">
     <div class="page-header-band">
       <div class="title-group">
-        <h1 class="page-title">每周 LNP 需求</h1>
+        <h1 class="page-title">每周需求推送</h1>
         <p class="page-subtitle">当周 {{ weekStart || '—' }} 起。只带抗原是 LNP、而且这周有实际日期的。确认后不可改。浓度、项目负责人和质控先空着。</p>
       </div>
       <div class="header-actions">
@@ -65,7 +65,7 @@
       size="640px"
       label-width="108px"
       title-mark
-      :title="editingRow?.project_code || '每周 LNP 需求'"
+      :title="editingRow?.project_code || '每周需求推送'"
       :row="editingRow"
       :sections="editorSections"
     >

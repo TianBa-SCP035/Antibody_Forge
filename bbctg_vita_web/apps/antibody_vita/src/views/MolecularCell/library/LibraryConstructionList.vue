@@ -492,7 +492,7 @@
               :key="pick.id"
               type="button"
               class="create-chip"
-              :class="{ on: createPick === pick.id }"
+              :class="[`tone-${row.tone}`, { on: createPick === pick.id }]"
               :title="pick.hint || ''"
               @click="createPick = pick.id"
             >
@@ -1644,10 +1644,28 @@ export default {
   cursor: pointer;
 }
 
-.create-chip.on {
+.create-chip.on.tone-primary {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
+}
+
+.create-chip.on.tone-success {
+  border-color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+
+.create-chip.on.tone-warning {
+  border-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+}
+
+.create-chip.on.tone-purple {
+  border-color: #7c5cf0;
+  background: color-mix(in srgb, var(--el-bg-color) 90%, #7c5cf0);
+  color: #7c5cf0;
 }
 
 html.dark .drawer-header-facts .is-type {

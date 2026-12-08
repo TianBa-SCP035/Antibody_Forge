@@ -53,7 +53,7 @@
               :key="pick.id"
               type="button"
               class="handoff-chip"
-              :class="{ on: selectedIds.includes(pick.id) }"
+              :class="[`tone-${row.tone}`, { on: selectedIds.includes(pick.id) && pickOpen(row, pick) }]"
               :disabled="!pickOpen(row, pick)"
               :title="pickTitle(row, pick)"
               @click="toggle(row, pick)"
@@ -140,6 +140,7 @@ import {
 } from '#/api/molecularLibrary'
 import { hasAccessCode } from '#/utils/accessCode'
 
+import { handoffPickOpen } from './handoffPick'
 import {
   buildTypeLabel,
   handoffRowsInScope,
@@ -206,7 +207,7 @@ export default {
       return this.rows.flatMap((row) => row.picks)
     },
     selectedPicks() {
-      return this.picks.filter((item) => this.selectedIds.includes(item.id))
+      return this.picks.filter((item) => this.selectedIds.includes(item.id) && this.pickOpen(this.rowOf(item), item))
     },
     needsInstrumentDate() {
       return this.selectedPicks.some((item) => INSTRUMENT_DATE_BUILDS.includes(item.buildType))
@@ -261,12 +262,11 @@ export default {
         return !pick.sampleType || item.sample_type === pick.sampleType
       })
     },
+    rowOf(pick) {
+      return this.rows.find((entry) => entry.picks.includes(pick)) || null
+    },
     pickOpen(row, pick) {
-      if (!this.methodNames.length) return true
-      if (pick.id === 'dapu-tube-barcode' && this.methodNames.includes('NGS')) return true
-      if (!this.methodNames.includes(row.method)) return false
-      if (pick.id !== 'both-plate') return true
-      return this.methodNames.includes('达普') && this.methodNames.includes('Beacon')
+      return handoffPickOpen(this.methodNames, row?.method, pick?.id)
     },
     pickTitle(row, pick) {
       if (this.pickOpen(row, pick)) return pick.hint || ''
@@ -312,7 +312,8 @@ export default {
         const ids = []
         suggestions.forEach((item) => {
           const pick = this.pickFor(item.build_type, item.sample_source)
-          if (pick && !ids.includes(pick.id)) ids.push(pick.id)
+          if (!pick || ids.includes(pick.id) || !this.pickOpen(this.rowOf(pick), pick)) return
+          ids.push(pick.id)
         })
         this.selectedIds = ids
         const lines = String(this.preview.positive_cell_count || '')
@@ -358,6 +359,7 @@ export default {
       try {
         const items = []
         this.selectedPicks.forEach((pick) => {
+          if (!this.pickOpen(this.rowOf(pick), pick)) return
           const base = {
             build_type: pick.buildType,
             sample_source: pick.source,
@@ -383,6 +385,7 @@ export default {
             items.push(base)
           }
         })
+        if (!items.length) return
         const result = await handoffLibraryOrders({
           discovery_workbench_id: this.discoveryRow.id,
           items,
@@ -554,13 +557,35 @@ export default {
   cursor: pointer;
 }
 
-.handoff-chip.on {
+.handoff-chip.on.tone-primary {
   border-color: var(--el-color-primary);
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
 }
 
-.handoff-chip:disabled {
+.handoff-chip.on.tone-success {
+  border-color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+
+.handoff-chip.on.tone-warning {
+  border-color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
+}
+
+.handoff-chip.on.tone-purple {
+  border-color: #7c5cf0;
+  background: color-mix(in srgb, var(--el-bg-color) 90%, #7c5cf0);
+  color: #7c5cf0;
+}
+
+.handoff-chip:disabled,
+.handoff-chip.on.tone-primary:disabled,
+.handoff-chip.on.tone-success:disabled,
+.handoff-chip.on.tone-warning:disabled,
+.handoff-chip.on.tone-purple:disabled {
   border-color: var(--el-border-color-lighter);
   background: var(--el-fill-color-light);
   color: var(--el-text-color-placeholder);

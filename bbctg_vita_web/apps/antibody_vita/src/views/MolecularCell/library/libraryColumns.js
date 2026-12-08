@@ -155,7 +155,7 @@ export const HANDOFF_METHOD_ROWS = [
         buildType: BUILD_PLATE,
         source: 'beacon_dapu',
         label: 'Beacon+达普打板',
-        hint: 'Beacon 与达普打在同一块板上',
+        hint: 'Beacon与达普同时打板',
       },
     ],
   },

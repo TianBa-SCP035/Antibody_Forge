@@ -462,6 +462,181 @@ class TransfectionTests(DbTestCase):
             [[cell or "" for cell in row] for row in sheet.iter_rows(values_only=True)],
             [["抗体名称", "重链名称", "轻链名称"], ["B2", "H2", ""], ["A1", "H1", "L1"]],
         )
+        pcr = self._order(transfection_type=service.TYPE_PCR)
+        proteins.import_proteins(self.db, pcr["id"], _rows(("B2", "H2", None), ("A1", "H1", "L1")))
+        pcr_output, _ = proteins.export_order_proteins(self.db, pcr["id"])
+        pcr_sheet = load_workbook(pcr_output).active
+        self.assertEqual(
+            [[cell or "" for cell in row] for row in pcr_sheet.iter_rows(values_only=True)],
+            [["抗体名称", "重链名称", "轻链名称"], ["B2", "H2", ""], ["A1", "H1", "L1"]],
+        )
+
+    def test_plasmid_export_follows_layout_and_reimport_refreshes_brought_fields(self):
+        self.db.add(Target(external_id=91, snum="T9", name="CD19", structural_properties="单次跨膜"))
+        self.db.add(Target(external_id=92, snum="T8", name="VISTA", structural_properties="分泌型"))
+        self.db.commit()
+        self._synthesis(
+            synthesis_order_id="SYN-A",
+            order_no="CN-9",
+            target_name="CD19",
+            target_codes=["T9"],
+            mouse_strain="RL",
+            synthesis_code="SC-9",
+            batch_label="批次九",
+            order_sender="杨静",
+            pm="王五",
+        )
+        self._synthesis(
+            synthesis_order_id="SYN-B",
+            order_no="CN-8",
+            target_name="VISTA",
+            target_codes=["T8"],
+            mouse_strain="RN",
+            synthesis_code="SC-8",
+            batch_label="批次八",
+            order_sender="苏正凤",
+            pm="李四",
+        )
+        self._well("Ab1", "CN-9", plate_no="板A", well_no="H12")
+        self._well("Ab2", "CN-9", plate_no="板A", well_no="C03")
+        self._well("Ab3", "CN-9", plate_no="板B", well_no="A02")
+        self._well("Bb1", "CN-8", plate_no="P1", well_no="B02")
+        self._well("Bb2", "CN-8", plate_no="P1", well_no="A01")
+
+        order = self._order()
+        kept = service.save(self.db, {
+            "id": order["id"],
+            "remark": "保留备注",
+            "owner": "张三",
+            "transfected_on": "2026-11-10",
+            "synthetic_date": "2026-08-01",
+            "arrival_date": "2026-08-02",
+        })
+        imported = proteins.import_proteins(
+            self.db, order["id"], _rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None), ("Ab3", "H3", "L3"))
+        )
+        row = imported["order"]
+        self.assertEqual(row["source_order_no"], "CN-9")
+        self.assertEqual(row["target_name"], "CD19")
+        self.assertEqual(row["target_codes"], ["T9"])
+        self.assertEqual(row["target_type"], "单次跨膜")
+        self.assertEqual(row["pm"], "王五")
+        self.assertEqual(row["synthetic_count"], 3)
+        self.assertEqual(row["remark"], "保留备注")
+        self.assertEqual(row["owner"], "张三")
+        self.assertEqual(row["transfected_on"], kept["transfected_on"])
+        self.assertEqual(row["synthetic_date"], "2026-08-01")
+        self.assertEqual(row["arrival_date"], "2026-08-02")
+        self.assertEqual(row["status"], kept["status"])
+        self.assertEqual(row["transfection_type"], service.TYPE_PLASMID)
+
+        output, _filename = proteins.export_order_proteins(self.db, order["id"])
+        exported = [[cell or "" for cell in line] for line in load_workbook(output).active.iter_rows(values_only=True)]
+        self.assertEqual(exported, [
+            ["抗体名称", "重链名称", "轻链名称"],
+            ["Ab2", "H2", ""],
+            ["Ab1", "H1", "L1"],
+            ["Ab3", "H3", "L3"],
+        ])
+        layout, _layout_name = plate_layout.export_workbook(self.db, order["id"])
+        self.assertEqual([line[0] for line in exported[1:]], [name for _plate, _well, name in _occupied(layout)])
+
+        duplicate = self._order()
+        self._synthesis(synthesis_order_id="SYN-DUP", order_no="CN-DUP", target_name="CD19")
+        self._well("Dp1", "CN-DUP", plate_no="板A", well_no="H12")
+        self._well("Dp1", "CN-DUP", plate_no="板A", well_no="C03")
+        self._well("Dp2", "CN-DUP", plate_no="板A", well_no="A01")
+        proteins.import_proteins(self.db, duplicate["id"], _rows(("Dp1", "H1", "L1"), ("Dp2", "H2", None)))
+        dup_output, _dup_name = proteins.export_order_proteins(self.db, duplicate["id"])
+        dup_rows = [
+            [cell or "" for cell in line]
+            for line in load_workbook(dup_output).active.iter_rows(values_only=True)
+        ]
+        self.assertEqual(dup_rows, [
+            ["抗体名称", "重链名称", "轻链名称"],
+            ["Dp2", "H2", ""],
+            ["Dp1", "H1", "L1"],
+        ])
+
+        again = proteins.import_proteins(
+            self.db, order["id"], _rows(("Bb1", "HB1", "LB1"), ("Bb2", "HB2", None))
+        )
+        row = again["order"]
+        self.assertEqual(row["source_order_no"], "CN-8")
+        self.assertEqual(row["target_name"], "VISTA")
+        self.assertEqual(row["target_codes"], ["T8"])
+        self.assertEqual(row["target_type"], "分泌型")
+        self.assertEqual(row["mouse_strain"], "RN")
+        self.assertEqual(row["synthesis_code"], "SC-8")
+        self.assertEqual(row["batch_label"], "批次八")
+        self.assertEqual(row["order_sender"], "苏正凤")
+        self.assertEqual(row["pm"], "李四")
+        self.assertEqual(row["synthetic_count"], 2)
+        self.assertEqual(row["remark"], "保留备注")
+        self.assertEqual(row["synthetic_date"], "2026-08-01")
+        self.assertEqual(row["arrival_date"], "2026-08-02")
+        self.assertEqual(row["transfected_on"], kept["transfected_on"])
+
+        self._well("Both", "CN-9", plate_no="板C", well_no="A01")
+        self._well("Both", "CN-8", plate_no="P2", well_no="A01")
+        missed = proteins.import_proteins(self.db, order["id"], _rows(("Both", "HB", "LB")))
+        row = missed["order"]
+        self.assertIsNone(row["source_order_no"])
+        self.assertIsNone(row["target_name"])
+        self.assertEqual(row["target_codes"], [])
+        self.assertIsNone(row["target_type"])
+        self.assertIsNone(row["mouse_strain"])
+        self.assertIsNone(row["synthesis_code"])
+        self.assertIsNone(row["batch_label"])
+        self.assertIsNone(row["order_sender"])
+        self.assertIsNone(row["pm"])
+        self.assertEqual(row["synthetic_count"], 1)
+        self.assertEqual(row["remark"], "保留备注")
+        self.assertEqual(row["owner"], "张三")
+        self.assertEqual(row["synthetic_date"], "2026-08-01")
+        self.assertEqual(row["arrival_date"], "2026-08-02")
+        self.assertEqual(row["supply_mode"], "内部转染")
+        self.assertEqual(row["status"], kept["status"])
+
+        brought = proteins.import_proteins(
+            self.db, order["id"], _rows(("Bb2", "HB2", None), ("Bb1", "HB1", "LB1"))
+        )
+        self.assertEqual(brought["order"]["target_type"], "分泌型")
+        self.assertEqual(brought["order"]["source_order_no"], "CN-8")
+        wiped = proteins.clear_proteins(self.db, order["id"])
+        self.assertEqual(wiped["total"], 2)
+        self.assertIsNone(wiped["order"]["target_type"])
+        self.assertIsNone(wiped["order"]["source_order_no"])
+        self.assertIsNone(wiped["order"]["target_name"])
+        self.assertEqual(wiped["order"]["target_codes"], [])
+        self.assertIsNone(wiped["order"]["synthetic_count"])
+        self.assertEqual(wiped["order"]["remark"], "保留备注")
+        self.assertEqual(wiped["order"]["synthetic_date"], "2026-08-01")
+        self.assertEqual(wiped["order"]["supply_mode"], "内部转染")
+
+        proteins.import_proteins(self.db, order["id"], _rows(("Bb2", "HB2", None), ("Bb1", "HB1", "LB1")))
+        service.save(self.db, {"id": order["id"], "target_type": "胞内蛋白", "supply_mode": "改亚型"})
+        cleared = proteins.clear_proteins(self.db, order["id"])
+        row = cleared["order"]
+        self.assertEqual((row["total"] if "total" in row else cleared["total"], row["protein_count"]), (2, 0))
+        self.assertIsNone(row["source_order_no"])
+        self.assertIsNone(row["target_name"])
+        self.assertEqual(row["target_codes"], [])
+        self.assertIsNone(row["pm"])
+        self.assertIsNone(row["mouse_strain"])
+        self.assertIsNone(row["synthesis_code"])
+        self.assertIsNone(row["batch_label"])
+        self.assertIsNone(row["order_sender"])
+        self.assertIsNone(row["synthetic_count"])
+        self.assertEqual(row["target_type"], "胞内蛋白")
+        self.assertEqual(row["supply_mode"], "改亚型")
+        self.assertEqual(row["remark"], "保留备注")
+        self.assertEqual(row["owner"], "张三")
+        self.assertEqual(row["transfection_type"], service.TYPE_PLASMID)
+        self.assertEqual(row["synthetic_date"], "2026-08-01")
+        self.assertEqual(row["arrival_date"], "2026-08-02")
+        self.assertEqual(row["transfected_on"], kept["transfected_on"])
+        self.assertEqual(row["status"], kept["status"])
 
     def test_delete_keeps_proteins_other_orders_still_use(self):
         first = self._order()

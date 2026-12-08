@@ -206,10 +206,38 @@ def resolve(db: Session, order: MolecularTransfectionOrder, *, fill_reserved: bo
     }
 
 
-def _plates(wells: list[Any], chains: dict[str, tuple[str, str]]) -> list[dict[str, Any]]:
+def _sort_wells(wells: list[Any]) -> list[Any]:
+    """和导出版布局相同：板号、列、行。"""
     from modules.discovery.synthesis_progress.order_files import _well_position
 
-    ordered = sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+    return sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+
+
+def protein_rows_in_layout_order(db: Session, order: MolecularTransfectionOrder) -> list[list[Any]]:
+    """本单蛋白清单导出行：当前版布局的孔序，只留有蛋白名的孔。
+
+    完全一致时同一个蛋白名可能占多个孔。按孔序只留第一次，大小写视为同一个，
+    这样导出的仍是能导回的导入表。
+    """
+    payload = resolve(db, order, fill_reserved=False)
+    chains = payload["chains"]
+    rows: list[list[Any]] = []
+    seen: set[str] = set()
+    for well in _sort_wells(payload["wells"]):
+        name = _name(getattr(well, "sample_name", ""))
+        if not name:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        heavy, light = chains.get(name, ("", ""))
+        rows.append([name, heavy or None, light or None])
+    return rows
+
+
+def _plates(wells: list[Any], chains: dict[str, tuple[str, str]]) -> list[dict[str, Any]]:
+    ordered = _sort_wells(wells)
     grouped: dict[str, dict[tuple[str, int], Any]] = {}
     for well in ordered:
         position = _position(well.well_no)
@@ -258,12 +286,11 @@ def _workbook(order_no: str, target: str, wells: list[Any]):
 
     from modules.discovery.synthesis_progress.order_files import (
         _layout_file_name,
-        _well_position,
         _write_plate_grid,
         _write_well_detail,
     )
 
-    ordered = sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+    ordered = _sort_wells(wells)
     plates: dict[str, list] = {}
     for well in ordered:
         plates.setdefault(str(well.plate_no or ""), []).append(well)

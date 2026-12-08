@@ -160,7 +160,8 @@ HANDOFF_LOCKED_FIELDS = ("transfection_type", "status", "transfected_on", "finis
 AUTOFILL_FIELDS = ("target_codes", "target_type", "synthetic_count", "synthetic_date", "arrival_date")
 # 转染表上跟着工单走的字段，见 sync_protein_targets。
 PROTEIN_SYNC_FIELDS = ("target_name", "target_codes", "mouse_strain")
-# 质粒转染导入后，蛋白名只对上同一张原合成单时，补这些还空着的列。不抄合成个数和两个日期。
+# 质粒转染按蛋白名对上唯一原合成单时写入这些列。第一次导入只补空着的；
+# 再整份导入则覆盖，对不上唯一原单就清空。不抄合成个数和两个日期。
 SOURCE_ORDER_FIELDS = (
     "source_order_no",
     "target_name",
@@ -433,10 +434,85 @@ def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrd
     return exact[0]
 
 
-def fill_plasmid_source_order(db: Session, order: _O) -> None:
-    """质粒转染导入成功后，蛋白名只对上同一张原合成单时，补空着的原订单字段。手填的不覆盖，对不上不报错。"""
+def _source_field_values(source: DiscoverySynthesisOrder) -> dict[str, Any]:
+    return {
+        "source_order_no": source.order_no,
+        "target_name": source.target_name,
+        "mouse_strain": source.mouse_strain,
+        "synthesis_code": source.synthesis_code,
+        "batch_label": source.batch_label,
+        "order_sender": source.order_sender,
+        "pm": source.pm,
+        "target_codes": source.target_codes,
+    }
+
+
+def _write_source_field(order: _O, key: str, raw: Any, *, only_blank: bool) -> None:
+    if only_blank and not _is_blank(getattr(order, key)):
+        return
+    if key == "target_codes":
+        codes = normalize_target_codes(raw)
+        if only_blank:
+            if codes:
+                order.target_codes = codes
+            return
+        order.target_codes = codes
+        return
+    if key == "mouse_strain":
+        text = clean_text(FIELDS["mouse_strain"], join_tokens(raw, MOUSE_STRAIN_OPTIONS))
+    else:
+        text = clean_text(FIELDS[key], raw)
+    if only_blank:
+        if text:
+            setattr(order, key, text)
+        return
+    setattr(order, key, text)
+
+
+def _clear_source_order_fields(order: _O) -> None:
+    for key in SOURCE_ORDER_FIELDS:
+        if key == "target_codes":
+            order.target_codes = []
+        else:
+            setattr(order, key, None)
+
+
+def _target_type_was_inferred(db: Session, target_type: Any, target_codes: Any) -> bool:
+    """空着，或正好等于按这些靶点编号推出来的值，才当成导入带出的靶点类型。"""
+    if _is_blank(target_type):
+        return True
+    inferred = infer_target_type(db, target_codes)
+    return bool(inferred) and target_type == inferred
+
+
+def clear_plasmid_brought_fields(db: Session, order: _O) -> None:
+    """整批删除质粒蛋白后，清掉导入带出的原订单字段。合成个数由调用方置空。
+
+    靶点类型只在它等于按当时靶点编号推出来的值时清空。供应方式列不能空，
+    新建时已经是内部转染，导入也只在本来为空时才写成内部转染，这里不动。
+    不改转染类型、状态、日期、备注、负责人。
+    """
     if order.transfection_type != TYPE_PLASMID:
         return
+    previous_codes = list(order.target_codes or [])
+    previous_type = order.target_type
+    _clear_source_order_fields(order)
+    if not _is_blank(previous_type) and _target_type_was_inferred(db, previous_type, previous_codes):
+        order.target_type = None
+
+
+def fill_plasmid_source_order(db: Session, order: _O, *, replacing: bool = False) -> None:
+    """质粒转染导入成功后，按蛋白名对齐原合成单。对不上不报错。
+
+    第一次导入只补还空着的列，手填不覆盖。
+    本单已经有蛋白、再整份导入时：对上唯一原单就写成新单的值，不因格子里还有旧值就跳过；
+    对不上唯一原单就清空这些列，不留上一张表的靶点和原订单号。
+    不改日期、备注、转染类型、状态、负责人、供应方式。
+    """
+    if order.transfection_type != TYPE_PLASMID:
+        return
+    previous_codes = list(order.target_codes or [])
+    previous_type = order.target_type
     names = [
         str(name)
         for name in db.scalars(
@@ -447,32 +523,15 @@ def fill_plasmid_source_order(db: Session, order: _O) -> None:
     ]
     source = _unique_source_order(db, names)
     if source is None:
+        if replacing:
+            _clear_source_order_fields(order)
+            if not _is_blank(previous_type) and _target_type_was_inferred(db, previous_type, previous_codes):
+                order.target_type = None
         return
-    copied = {
-        "source_order_no": source.order_no,
-        "target_name": source.target_name,
-        "mouse_strain": source.mouse_strain,
-        "synthesis_code": source.synthesis_code,
-        "batch_label": source.batch_label,
-        "order_sender": source.order_sender,
-        "pm": source.pm,
-        "target_codes": source.target_codes,
-    }
     for key in SOURCE_ORDER_FIELDS:
-        if not _is_blank(getattr(order, key)):
-            continue
-        raw = copied[key]
-        if key == "target_codes":
-            codes = normalize_target_codes(raw)
-            if codes:
-                order.target_codes = codes
-            continue
-        if key == "mouse_strain":
-            text = clean_text(FIELDS["mouse_strain"], join_tokens(raw, MOUSE_STRAIN_OPTIONS))
-        else:
-            text = clean_text(FIELDS[key], raw)
-        if text:
-            setattr(order, key, text)
+        _write_source_field(order, key, _source_field_values(source)[key], only_blank=not replacing)
+    if replacing and _target_type_was_inferred(db, previous_type, previous_codes):
+        order.target_type = infer_target_type(db, order.target_codes)
 
 
 def _apply_synthesis_autofill(db: Session, row: _O, payload: dict[str, Any], previous_code: str) -> None:

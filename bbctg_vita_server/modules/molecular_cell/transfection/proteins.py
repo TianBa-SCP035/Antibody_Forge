@@ -21,6 +21,8 @@ from models.molecular_cell import (
 from modules.discovery.synthesis_progress.constants import SUPPLY_MODE_INTERNAL
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
 from modules.molecular_cell.transfection.service import (
+    TYPE_PLASMID,
+    clear_plasmid_brought_fields,
     fill_plasmid_source_order,
     handed_off_to,
     infer_target_type,
@@ -220,6 +222,7 @@ def import_proteins(
         raise ValueError(_problem_message(problems))
 
     old_items = db.scalars(select(_Item).where(_Item.order_id == order.id)).all()
+    replacing = bool(old_items)
     previous_ids = {item.protein_id for item in old_items}
     for item in old_items:
         db.delete(item)
@@ -248,8 +251,8 @@ def import_proteins(
     for protein in proteins:
         db.add(_Item(order_id=order.id, protein_id=protein.id))
     db.flush()
-    # 清单已经落上再按蛋白名补原单。对不上或对上多张都不拦这次导入。
-    fill_plasmid_source_order(db, order)
+    # 清单已经落上再按蛋白名对齐原单。第一次只补空格；再导入则覆盖或清空。对不上不拦导入。
+    fill_plasmid_source_order(db, order, replacing=replacing)
     db.flush()
 
     removed = release_proteins(db, order.id, previous_ids | {protein.id for protein in proteins})
@@ -272,7 +275,10 @@ def import_proteins(
 
 
 def clear_proteins(db: Session, order_id: int) -> dict[str, Any]:
-    """整批删除本单蛋白清单；其中本单登记、别的工单没在用的一并从转染表删除。"""
+    """整批删除本单蛋白清单；其中本单登记、别的工单没在用的一并从转染表删除。
+
+    质粒转染同时清掉导入带出的原订单、靶点等字段。
+    """
     order = _editable_order(db, order_id)
     items = db.scalars(select(_Item).where(_Item.order_id == order.id)).all()
     if not items:
@@ -282,6 +288,7 @@ def clear_proteins(db: Session, order_id: int) -> dict[str, Any]:
     db.flush()
     removed = release_proteins(db, order.id, {item.protein_id for item in items})
     order.synthetic_count = None
+    clear_plasmid_brought_fields(db, order)
     db.commit()
     db.refresh(order)
     return {"total": len(items), "removed": removed, "order": serialize_rows(db, [order])[0]}
@@ -438,13 +445,22 @@ def export_workbook(db: Session, data: dict[str, Any] | None = None):
 
 
 def export_order_proteins(db: Session, order_id: int):
-    """本单蛋白清单按导入格式导出，改完可直接导回；清单为空时就是导入模板。"""
+    """本单蛋白清单按导入格式导出，改完可直接导回；清单为空时就是导入模板。
+
+    质粒转染的行序跟当前版布局一样（板号、列、行，只出有蛋白名的孔）。
+    PCR 没有这套版布局，仍按导入顺序。
+    """
+    from modules.molecular_cell.transfection.plate_layout import protein_rows_in_layout_order
     from utils.excel import build_list_workbook
 
     order = load_order(db, order_id)
+    if order.transfection_type == TYPE_PLASMID:
+        rows = protein_rows_in_layout_order(db, order)
+    else:
+        rows = [[p.protein_name, p.heavy_chain, p.light_chain] for p in _proteins_of(db, order.id)]
     return build_list_workbook(
         sheet_title="转染蛋白",
         filename_prefix=f"转染蛋白_{order.transfection_order_id}",
         headers=list(IMPORT_HEADERS),
-        rows=[[p.protein_name, p.heavy_chain, p.light_chain] for p in _proteins_of(db, order.id)],
+        rows=rows,
     )

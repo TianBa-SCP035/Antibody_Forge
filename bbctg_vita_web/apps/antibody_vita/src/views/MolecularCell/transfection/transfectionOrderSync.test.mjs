@@ -173,6 +173,37 @@ test('把已有值改成空白仍算空草稿，采用服务端，不把空白�
   assert.deepEqual(vm.saved, [])
 })
 
+test('整批删除带回空的带出字段后，关抽屉不会把旧值再存回去', async () => {
+  const vm = page(filledOrder())
+  const cleared = {
+    ...filledOrder(),
+    source_order_no: null,
+    target_name: null,
+    target_codes: [],
+    mouse_strain: null,
+    synthesis_code: null,
+    batch_label: null,
+    order_sender: null,
+    pm: null,
+    target_type: null,
+    synthetic_count: null,
+    protein_count: 0,
+  }
+  applyProteinOrderChange(vm, cleared)
+  for (const key of [
+    'source_order_no', 'target_name', 'target_codes', 'mouse_strain', 'synthesis_code',
+    'batch_label', 'order_sender', 'pm', 'target_type', 'synthetic_count',
+  ]) {
+    assert.deepEqual(vm.editingRow[key], cleared[key], key)
+    assert.deepEqual(vm.list[0][key], cleared[key], `list ${key}`)
+    assert.equal(vm.drawerComparable(key, vm.editingRow), vm.drawerComparable(key, vm.rowBaselines.get(7)))
+  }
+  assert.equal(vm.editingRow.remark, '原备注')
+  assert.equal(vm.editingRow.supply_mode, '内部转染')
+  await vm.flushDrawer()
+  assert.deepEqual(vm.saved, [])
+})
+
 test('返回工单缺的列留在基线上，不会被整份替换丢掉', async () => {
   const vm = page(blankOrder())
   const returned = filledOrder()

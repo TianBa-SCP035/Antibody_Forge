@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Back up the main database and uploaded files: ./backup.sh
+# Back up the main database, runtime config, and uploaded files: ./backup.sh
 # Database: daily mysqldump kept 14 days, Sunday copies kept 8 weeks.
-# Files: repository/uploads and repository/order_sync mirrored without deleting removed files.
+# Config:   config/ mirrored + dated tar.gz (0600) kept 14 days (never overwrites repo).
+# Files:    repository/uploads and repository/order_sync mirrored without deleting removed files.
 # BACKUP_DIR defaults to ~/backups/antibody_forge/<test|prod> (outside the repo), so both environments on one host never share files.
 
 set -euo pipefail
@@ -22,8 +23,8 @@ command -v mysqldump >/dev/null 2>&1 || { log "mysqldump not found; install: sud
 command -v python3 >/dev/null 2>&1 || { log "python3 not found"; exit 1; }
 [ -f "$ENV_FILE" ] || { log "env file not found: $ENV_FILE"; exit 1; }
 
-mkdir -p "$BACKUP_DIR/db/daily" "$BACKUP_DIR/db/weekly" "$BACKUP_DIR/files"
-chmod 700 "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR/db/daily" "$BACKUP_DIR/db/weekly" "$BACKUP_DIR/files" "$BACKUP_DIR/config/daily"
+chmod 700 "$BACKUP_DIR" "$BACKUP_DIR/config" "$BACKUP_DIR/config/daily"
 
 CNF="$(mktemp)"
 trap 'rm -f "$CNF" "$BACKUP_DIR/db/daily/.partial.sql.gz"' EXIT
@@ -72,6 +73,22 @@ if [ "$(date +%u)" = "7" ]; then
 fi
 find "$BACKUP_DIR/db/daily" -name "${DB_NAME}_*.sql.gz" -mtime +"$((KEEP_DAILY_DAYS - 1))" -delete
 find "$BACKUP_DIR/db/weekly" -name "${DB_NAME}_*.sql.gz" -mtime +"$((KEEP_WEEKLY_DAYS - 1))" -delete
+
+if [ -d "$ROOT/config" ]; then
+  umask 077
+  CFG_PARTIAL="$BACKUP_DIR/config/daily/.config.partial.tar.gz"
+  CFG_TARGET="$BACKUP_DIR/config/daily/config_${STAMP}.tar.gz"
+  tar -C "$ROOT" -czf "$CFG_PARTIAL" config
+  gzip -t "$CFG_PARTIAL"
+  chmod 600 "$CFG_PARTIAL"
+  mv "$CFG_PARTIAL" "$CFG_TARGET"
+  find "$BACKUP_DIR/config/daily" -name 'config_*.tar.gz' -mtime +"$((KEEP_DAILY_DAYS - 1))" -delete
+  mkdir -p "$BACKUP_DIR/config/latest"
+  chmod 700 "$BACKUP_DIR/config/latest"
+  cp -a "$ROOT/config/." "$BACKUP_DIR/config/latest/"
+  find "$BACKUP_DIR/config/latest" -type f -exec chmod 600 {} + 2>/dev/null || true
+  log "config saved: $CFG_TARGET"
+fi
 
 for dir in uploads order_sync; do
   SRC="$ROOT/repository/$dir"

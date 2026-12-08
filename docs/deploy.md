@@ -92,12 +92,13 @@ Windows： 无需路径约定，固定环境为 local。
 
 ## 备份与恢复
 
-`backup.sh`（仓库根）读取当前环境 env 中的 `DATABASE_URL`，用 `mysqldump` 导出主库，并同步 `repository/uploads`、`repository/order_sync`。由 crontab 每天 03:30 执行，也可随时手动 `./backup.sh`。日志：`repository/logs/backup.log`。
+`backup.sh`（仓库根）读取当前环境 env 中的 `DATABASE_URL`，用 `mysqldump` 导出主库，备份 `config/` 运行配置，并同步 `repository/uploads`、`repository/order_sync`。由 crontab 每天 03:30 执行，也可随时手动 `./backup.sh`。日志：`repository/logs/backup.log`。
 
 | 项 | 规则 |
 |----|------|
 | 位置 | `~/backups/antibody_forge/<环境>/`，环境为 `test` 或 `prod`（仓库外，同机两套环境互不干扰；可用 `BACKUP_DIR` 覆盖） |
 | 数据库 | `db/daily/<库名>_<YYYYMMDD_HHMM>.sql.gz` 保留 14 天；周日另存 `db/weekly/` 保留 8 周 |
+| 配置 | `config/latest/` 最新快照 + `config/daily/config_<YYYYMMDD_HHMM>.tar.gz`（`0600`）保留 14 天，仅单向备份不回写仓库 |
 | 附件 | `files/uploads/`、`files/order_sync/` 增量同步，系统里删掉的文件在备份中保留 |
 | 依赖 | `mysqldump`（缺少时 `sudo apt install -y default-mysql-client`）、`python3` |
 

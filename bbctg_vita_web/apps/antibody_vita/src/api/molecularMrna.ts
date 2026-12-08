@@ -1,0 +1,62 @@
+import { requestClient, skipGlobalErrorHandler } from '#/api/request';
+
+export const MRNA_PAGE = 'molecular.page.mrna_library';
+export const MRNA_REVIEW = 'molecular.mrna.checkout.review';
+
+const BASE = '/molecular-cell/mrna-library';
+const SAVE_TIMEOUT = 5000;
+const UPLOAD_TIMEOUT = 120_000;
+
+const downloadConfig = {
+  responseReturn: 'body',
+} as Parameters<typeof requestClient.download>[1];
+
+type PostConfig = Parameters<typeof requestClient.post>[2];
+
+export function fetchMrnaStocks(data: Record<string, unknown>, config?: PostConfig) {
+  return requestClient.post(`${BASE}/list`, data, { ...skipGlobalErrorHandler, ...config });
+}
+
+export function saveMrnaStock(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function fetchMrnaCheckouts(data: Record<string, unknown>, config?: PostConfig) {
+  return requestClient.post(`${BASE}/checkout/list`, data, { ...skipGlobalErrorHandler, ...config });
+}
+
+export function submitMrnaCheckout(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/checkout/submit`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function reviewMrnaCheckout(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/checkout/review`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function exportMrnaCheckouts(data: Record<string, unknown>) {
+  return requestClient.download(`${BASE}/export`, {
+    data,
+    method: 'POST',
+    timeout: UPLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
+export function fetchMrnaQc(data: Record<string, unknown>, config?: PostConfig) {
+  return requestClient.post(`${BASE}/qc/list`, data, { ...skipGlobalErrorHandler, ...config });
+}
+
+export function uploadMrnaQc(file: File, rowText: string) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('row_text', rowText);
+  return requestClient.post(`${BASE}/qc/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function assignMrnaQc(id: number, stockId: number) {
+  return requestClient.post(`${BASE}/qc/assign`, { id, stock_id: stockId }, skipGlobalErrorHandler);
+}

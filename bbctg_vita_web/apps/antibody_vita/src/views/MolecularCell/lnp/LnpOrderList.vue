@@ -1,0 +1,330 @@
+<template>
+  <div class="lnp-page">
+    <div class="page-header-band">
+      <div class="title-group">
+        <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
+        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人先空着。</p>
+      </div>
+      <div class="header-actions">
+        <span class="total-count">共 {{ total }} 条</span>
+        <ElButton size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
+        <ElButton size="small" type="primary" @click="createOrder">手建</ElButton>
+      </div>
+    </div>
+
+    <div class="filter-strip">
+      <ElInput
+        v-model="listQuery.keyword"
+        class="filter-keyword"
+        clearable
+        placeholder="下单号、项目、靶点、种属、笼位"
+        @keyup.enter="handleFilter"
+        @clear="handleFilter"
+      />
+      <ElButton type="primary" @click="handleFilter">查询</ElButton>
+      <ElButton @click="reset">重置</ElButton>
+    </div>
+
+    <ElCard shadow="never" class="list-table-card">
+      <ElTable
+        v-loading="loading"
+        :data="list"
+        size="small"
+        stripe
+        highlight-current-row
+        empty-text="还没有 LNP 下单"
+        @row-click="openDrawer"
+      >
+        <ElTableColumn prop="lnp_order_id" label="下单号" min-width="148" />
+        <ElTableColumn prop="order_kind" label="类型" width="72" />
+        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
+        <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
+        <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
+        <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
+        <ElTableColumn label="项目负责人" width="110">
+          <template #default>—</template>
+        </ElTableColumn>
+        <ElTableColumn label="浓度" width="72">
+          <template #default>—</template>
+        </ElTableColumn>
+        <ElTableColumn prop="status" label="状态" min-width="140" />
+      </ElTable>
+      <ElPagination
+        v-show="total > 0"
+        v-model:current-page="listQuery.page"
+        v-model:page-size="listQuery.limit"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        class="list-pagination"
+        @size-change="handleFilter"
+        @current-change="getList"
+      />
+    </ElCard>
+
+    <WorkbenchDrawer
+      v-model="drawerVisible"
+      size="640px"
+      label-width="120px"
+      title-mark
+      :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
+    >
+      <template #meta>
+        <p v-if="editingRow" class="drawer-header-meta">
+          {{ editingRow.order_kind }} · {{ editingRow.status }}
+          <template v-if="editingRow.gap_note"> · {{ editingRow.gap_note }}</template>
+        </p>
+      </template>
+      <template #field="{ field }">
+        <span v-if="blankKeys.has(field.key)" class="blank-value">先空着</span>
+        <ElSelect
+          v-else-if="field.key === 'status' && editingRow"
+          v-model="editingRow.status"
+          @change="saveManual('status')"
+        >
+          <ElOption v-for="item in statuses" :key="item" :label="item" :value="item" />
+        </ElSelect>
+        <ElSelect
+          v-else-if="field.key === 'order_kind' && editingRow"
+          v-model="editingRow.order_kind"
+          @change="saveManual('order_kind')"
+        >
+          <ElOption label="常规" value="常规" />
+          <ElOption label="冲击" value="冲击" />
+        </ElSelect>
+        <ElInput
+          v-else-if="editingRow && editableKeys.has(field.key)"
+          v-model="editingRow[field.key]"
+          clearable
+          @blur="saveManual(field.key)"
+        />
+        <span v-else>{{ display(field.key) }}</span>
+      </template>
+    </WorkbenchDrawer>
+  </div>
+</template>
+
+<script>
+import {
+  ElButton,
+  ElCard,
+  ElInput,
+  ElMessage,
+  ElOption,
+  ElPagination,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus'
+
+import { notifyApiError } from '#/api/errors'
+import { fetchLnpOrders, pullLnpOrders, saveLnpOrder } from '#/api/molecularLnpOrder'
+import { WorkbenchDrawer } from '#/components/workbench'
+
+const EDITABLE = [
+  'order_kind',
+  'project_code',
+  'target_name',
+  'species',
+  'single_amount',
+  'immune_times',
+  'cage_position',
+  'status',
+  'antigen_name',
+  'gap_note',
+]
+const STATUSES = [
+  '未开始',
+  '策略构建中',
+  '策略构建完成',
+  '线性中',
+  '线性完成',
+  'mRNA部分制备完成',
+  'mRNA制备完成',
+]
+
+export default {
+  name: 'LnpOrderList',
+  components: {
+    ElButton,
+    ElCard,
+    ElInput,
+    ElOption,
+    ElPagination,
+    ElSelect,
+    ElTable,
+    ElTableColumn,
+    WorkbenchDrawer,
+  },
+  data() {
+    return {
+      loading: false,
+      pulling: false,
+      list: [],
+      total: 0,
+      listQuery: { page: 1, limit: 20, keyword: '' },
+      drawerVisible: false,
+      editingRow: null,
+      manualSnapshot: {},
+      editableKeys: new Set(EDITABLE),
+      blankKeys: new Set(['owner_name', 'concentration']),
+      statuses: STATUSES,
+    }
+  },
+  computed: {
+    editorSections() {
+      return [
+        {
+          title: '下单',
+          fields: [
+            { key: 'lnp_order_id', label: '下单号' },
+            { key: 'order_kind', label: '类型' },
+            { key: 'status', label: '状态' },
+            { key: 'project_code', label: '项目编号' },
+            { key: 'target_name', label: '靶点' },
+            { key: 'species', label: '种属' },
+            { key: 'antigen_name', label: '抗原', wide: true },
+          ],
+        },
+        {
+          title: '数量',
+          fields: [
+            { key: 'single_amount', label: '单次LNP需求量' },
+            { key: 'immune_times', label: '免疫次数' },
+            { key: 'cage_position', label: '笼位', wide: true },
+            { key: 'owner_name', label: '项目负责人' },
+            { key: 'concentration', label: '浓度' },
+            { key: 'gap_note', label: '说明', wide: true },
+          ],
+        },
+      ]
+    },
+    editorIndex() {
+      if (!this.editingRow) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
+  },
+  created() {
+    this.getList()
+  },
+  methods: {
+    display(key) {
+      const value = this.editingRow?.[key]
+      return value == null || value === '' ? '—' : value
+    },
+    async getList() {
+      this.loading = true
+      try {
+        const data = await fetchLnpOrders({ ...this.listQuery })
+        this.list = data?.items || []
+        this.total = data?.total || 0
+        if (this.editingRow) {
+          const fresh = this.list.find((item) => item.id === this.editingRow.id)
+          if (fresh) this.applyOrder(fresh, false)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载 LNP 下单失败' } })
+      } finally {
+        this.loading = false
+      }
+    },
+    handleFilter() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    reset() {
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
+      this.getList()
+    },
+    openDrawer(row) {
+      this.applyOrder(row, false)
+      this.drawerVisible = true
+    },
+    applyOrder(order, snapshot = true) {
+      this.editingRow = { ...order }
+      if (snapshot || !this.manualSnapshot) {
+        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, order[key] ?? '']))
+      }
+      const index = this.list.findIndex((item) => item.id === order.id)
+      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+    },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.applyOrder(next, false)
+    },
+    async pullOrders() {
+      this.pulling = true
+      try {
+        const result = await pullLnpOrders()
+        ElMessage.success(`带出 ${result?.created || 0} 张，更新 ${result?.updated || 0} 张`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '带出失败' } })
+      } finally {
+        this.pulling = false
+      }
+    },
+    async createOrder() {
+      try {
+        const saved = await saveLnpOrder({})
+        this.applyOrder(saved)
+        this.drawerVisible = true
+        ElMessage.success('已手建')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '手建失败' } })
+      }
+    },
+    async saveManual(key) {
+      const row = this.editingRow
+      if (!row?.id || !this.editableKeys.has(key)) return
+      const value = row[key] ?? ''
+      if (String(value) === String(this.manualSnapshot[key] ?? '')) return
+      try {
+        const saved = await saveLnpOrder({ id: row.id, [key]: value })
+        this.manualSnapshot[key] = saved[key] ?? ''
+        this.applyOrder(saved, false)
+      } catch (error) {
+        row[key] = this.manualSnapshot[key] ?? ''
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
+    },
+  },
+}
+</script>
+
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.header-actions,
+.filter-strip {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.filter-keyword {
+  width: 320px;
+}
+
+.list-pagination {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.blank-value {
+  color: var(--el-text-color-secondary);
+}
+</style>

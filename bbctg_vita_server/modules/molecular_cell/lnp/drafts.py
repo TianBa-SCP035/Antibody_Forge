@@ -1,0 +1,192 @@
+"""从免疫方案和发现工作台整理下单草稿、当周清单。不写浓度，不写项目负责人。"""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from typing import Any
+
+from modules.molecular_cell.lnp.amount import (
+    administration_amount,
+    boost_amount,
+    date_text,
+    format_quantity,
+    is_lnp_text,
+    join_unique,
+    lipid_in_name,
+    lnp_cage,
+    lnp_pairs,
+    summarize_lnp,
+)
+
+
+def _experiment_ids(projects: list[dict[str, Any]]) -> set[str]:
+    return {str(item.get("experiment_id") or "").strip() for item in projects if str(item.get("experiment_id") or "").strip()}
+
+
+def _filter_exp(rows: list[dict[str, Any]], experiment_ids: set[str]) -> list[dict[str, Any]]:
+    return [row for row in rows if str(row.get("experiment_id") or "").strip() in experiment_ids]
+
+
+def regular_drafts(
+    projects: list[dict[str, Any]],
+    mice: list[dict[str, Any]],
+    antigens: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    grouped: dict[str, dict[str, Any]] = {}
+    for project in projects:
+        code = str(project.get("project_code") or "").strip()
+        experiment_id = str(project.get("experiment_id") or "").strip()
+        if code:
+            key = f"regular:{code}"
+        elif experiment_id:
+            key = f"regular-exp:{experiment_id}"
+        else:
+            continue
+        bucket = grouped.setdefault(key, {"code": code, "projects": []})
+        bucket["projects"].append(project)
+    drafts = []
+    for key, bucket in grouped.items():
+        experiment_ids = _experiment_ids(bucket["projects"])
+        summary = summarize_lnp(
+            _filter_exp(mice, experiment_ids),
+            _filter_exp(antigens, experiment_ids),
+            _filter_exp(steps, experiment_ids),
+        )
+        if summary is None:
+            continue
+        drafts.append({
+            "source_key": key,
+            "order_kind": "常规",
+            "project_code": bucket["code"] or None,
+            "experiment_id": next(iter(experiment_ids)) if len(experiment_ids) == 1 else None,
+            "target_name": join_unique([item.get("target_name") for item in bucket["projects"]], "&"),
+            **summary,
+        })
+    return drafts
+
+
+def _scheme_for(discovery: dict[str, Any], projects, mice, antigens, steps) -> tuple[list, list, list, str | None] | None:
+    experiment_id = str(discovery.get("experiment_id") or "").strip()
+    project_code = str(discovery.get("project_code") or "").strip()
+    matched = []
+    for project in projects:
+        same_experiment = experiment_id and str(project.get("experiment_id") or "").strip() == experiment_id
+        same_project = project_code and str(project.get("project_code") or "").strip() == project_code
+        if same_experiment or same_project:
+            matched.append(project)
+    if not matched:
+        return None
+    experiment_ids = _experiment_ids(matched)
+    target = join_unique([item.get("target_name") for item in matched], "&")
+    return (
+        _filter_exp(mice, experiment_ids),
+        _filter_exp(antigens, experiment_ids),
+        _filter_exp(steps, experiment_ids),
+        target,
+    )
+
+
+def boost_drafts(
+    discoveries: list[dict[str, Any]],
+    projects: list[dict[str, Any]],
+    mice: list[dict[str, Any]],
+    antigens: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    drafts = []
+    for discovery in discoveries:
+        if not is_lnp_text(discovery.get("boost_antigen")):
+            continue
+        discovery_id = str(discovery.get("discovery_id") or "").strip()
+        if not discovery_id:
+            continue
+        project_code = str(discovery.get("project_code") or "").strip() or None
+        experiment_id = str(discovery.get("experiment_id") or "").strip() or None
+        scheme = _scheme_for(discovery, projects, mice, antigens, steps)
+        if scheme is None:
+            amount, gap, species, cage = None, "对不上免疫方案里的 LNP 给药剂量", None, None
+            if not project_code and not experiment_id:
+                gap = "发现工作台没有项目编号，对不上免疫方案"
+            target = str(discovery.get("target_name") or "").strip() or None
+        else:
+            scheme_mice, scheme_antigens, scheme_steps, target = scheme
+            amount, gap, species, cage = boost_amount(
+                discovery.get("mouse_count"), scheme_mice, scheme_antigens, scheme_steps,
+            )
+            target = target or (str(discovery.get("target_name") or "").strip() or None)
+        drafts.append({
+            "source_key": f"boost:{discovery_id}",
+            "order_kind": "冲击",
+            "project_code": project_code,
+            "experiment_id": experiment_id,
+            "target_name": target,
+            "species": species,
+            "single_amount": amount,
+            "immune_times": None,
+            "cage_position": cage,
+            "antigen_name": str(discovery.get("boost_antigen") or "").strip() or None,
+            "gap_note": gap,
+            "source_discovery_id": discovery_id,
+        })
+    return drafts
+
+
+def weekly_drafts(
+    projects: list[dict[str, Any]],
+    mice: list[dict[str, Any]],
+    antigens: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+    week_start: date,
+) -> list[dict[str, Any]]:
+    week_end = week_start + timedelta(days=6)
+    start_text = week_start.isoformat()
+    end_text = week_end.isoformat()
+    grouped: dict[str, dict[str, Any]] = {}
+    for project in projects:
+        code = str(project.get("project_code") or "").strip()
+        experiment_id = str(project.get("experiment_id") or "").strip()
+        if code:
+            key = code
+        elif experiment_id:
+            key = f"exp:{experiment_id}"
+        else:
+            continue
+        bucket = grouped.setdefault(key, {"code": code, "projects": []})
+        bucket["projects"].append(project)
+    drafts = []
+    for key, bucket in grouped.items():
+        experiment_ids = _experiment_ids(bucket["projects"])
+        scheme_mice = _filter_exp(mice, experiment_ids)
+        scheme_antigens = _filter_exp(antigens, experiment_ids)
+        scheme_steps = _filter_exp(steps, experiment_ids)
+        pairs = lnp_pairs(scheme_steps, scheme_antigens)
+        if not pairs:
+            continue
+        summary = summarize_lnp(scheme_mice, scheme_antigens, scheme_steps) or {}
+        target = join_unique([item.get("target_name") for item in bucket["projects"]], "&")
+        by_event: dict[tuple[str, str], list] = {}
+        for step, antigen in pairs:
+            day = date_text(step.get("date_actual"))
+            if not day or day < start_text or day > end_text:
+                continue
+            name = str(antigen.get("antigen_name") or "").strip()
+            by_event.setdefault((day, name), []).append((step, antigen))
+        for (day, name), event_pairs in sorted(by_event.items()):
+            amount, note = administration_amount(scheme_mice, event_pairs)
+            antigen = event_pairs[0][1]
+            drafts.append({
+                "source_key": f"{start_text}|{key}|{day}|{name}",
+                "week_start": week_start,
+                "project_code": bucket["code"] or None,
+                "dose_date": date.fromisoformat(day),
+                "target_name": target,
+                "species": str(antigen.get("species") or "").strip() or summary.get("species"),
+                "single_amount": format_quantity(amount) if amount is not None else None,
+                "immune_times": summary.get("immune_times"),
+                "lipid": lipid_in_name(name),
+                "cage_position": lnp_cage(scheme_mice, event_pairs),
+                "antigen_name": name or None,
+                "gap_note": note if amount is None else None,
+            })
+    return drafts

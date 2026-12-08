@@ -620,6 +620,193 @@ class MolecularGroupAOrder(Base):
         return {key: _format_value(value) for key, value in data.items()}
 
 
+class MolecularLnpOrder(Base):
+    __tablename__ = "molecular_lnp_order"
+    __log_label__ = "抗原LNP下单"
+    __audit_label__ = ("lnp_order_id",)
+    __table_args__ = (
+        UniqueConstraint("lnp_order_id", name="uk_molecular_lnp_order_id"),
+        UniqueConstraint("source_key", name="uk_molecular_lnp_order_source_key"),
+        Index("idx_molecular_lnp_order_status", "status"),
+        {"comment": "抗原LNP-mRNA下单"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    lnp_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="下单号")
+    source_key: Mapped[str | None] = mapped_column(String(80), comment="来源键，手建为空")
+    order_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="常规", comment="常规或冲击")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
+    experiment_id: Mapped[str | None] = mapped_column(String(64), comment="实验号")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
+    species: Mapped[str | None] = mapped_column(String(64), comment="种属")
+    single_amount: Mapped[str | None] = mapped_column(String(64), comment="单次LNP需求量")
+    immune_times: Mapped[int | None] = mapped_column(Integer, comment="免疫次数")
+    cage_position: Mapped[str | None] = mapped_column(String(255), comment="笼位")
+    owner_name: Mapped[str | None] = mapped_column(String(64), comment="项目负责人，第一版不自动填")
+    concentration: Mapped[str | None] = mapped_column(String(64), comment="浓度，第一版不计算")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="未开始", comment="制备状态")
+    source_discovery_id: Mapped[str | None] = mapped_column(String(32), comment="冲击来源发现安排号")
+    antigen_name: Mapped[str | None] = mapped_column(String(255), comment="来源抗原名称")
+    gap_note: Mapped[str | None] = mapped_column(String(255), comment="对不上字段时的说明")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularMrnaStock(Base):
+    __tablename__ = "molecular_mrna_stock"
+    __log_label__ = "mRNA库"
+    __audit_label__ = ("target_name", "batch_no")
+    __table_args__ = (
+        Index("idx_molecular_mrna_stock_target", "target_name"),
+        {"comment": "mRNA库库存"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
+    species: Mapped[str | None] = mapped_column(String(64), comment="种属")
+    batch_no: Mapped[str | None] = mapped_column(String(64), comment="批号")
+    locations: Mapped[list | None] = mapped_column(JSON, comment="库存位置")
+    order_qty: Mapped[str | None] = mapped_column(String(64), comment="下单量")
+    conc: Mapped[str | None] = mapped_column(String(64), comment="入库浓度，手填")
+    tube_volume: Mapped[str | None] = mapped_column(String(64), comment="单管体积")
+    tube_count: Mapped[str | None] = mapped_column(String(64), comment="管数")
+    inbound_total: Mapped[str | None] = mapped_column(String(64), comment="入库总量")
+    outbound_total: Mapped[str | None] = mapped_column(String(64), comment="出库总量")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+        data["locations"] = list(self.locations or [])
+        return data
+
+
+class MolecularMrnaCheckout(Base):
+    __tablename__ = "molecular_mrna_checkout"
+    __log_label__ = "mRNA出库"
+    __audit_label__ = ("request_no",)
+    __table_args__ = (
+        UniqueConstraint("request_no", name="uk_molecular_mrna_checkout_no"),
+        Index("idx_molecular_mrna_checkout_stock", "stock_id"),
+        Index("idx_molecular_mrna_checkout_status", "status"),
+        {"comment": "mRNA库出库申请"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    request_no: Mapped[str] = mapped_column(String(32), nullable=False, comment="出库单号")
+    stock_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("molecular_mrna_stock.id"), nullable=False, comment="库存ID"
+    )
+    quantity: Mapped[str] = mapped_column(String(64), nullable=False, comment="出库量")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待审核", comment="审核状态")
+    applicant: Mapped[str | None] = mapped_column(String(64), comment="申请人")
+    reviewer: Mapped[str | None] = mapped_column(String(64), comment="审核人")
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="审核时间")
+    review_note: Mapped[str | None] = mapped_column(String(255), comment="审核意见")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="申请时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularMrnaQcImage(Base):
+    __tablename__ = "molecular_mrna_qc_image"
+    __log_label__ = "mRNA流式图"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_molecular_mrna_qc_image_stock", "stock_id"),
+        {"comment": "mRNA库流式图"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    stock_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("molecular_mrna_stock.id"), comment="匹配到的库存ID"
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    row_text: Mapped[str | None] = mapped_column(String(1000), comment="图右侧文字")
+    parsed_target: Mapped[str | None] = mapped_column(String(128), comment="拆出的靶点名称")
+    parsed_batch: Mapped[str | None] = mapped_column(String(64), comment="拆出的批号")
+    match_status: Mapped[str] = mapped_column(String(16), nullable=False, default="待选择", comment="已匹配或待选择")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularLnpWeekly(Base):
+    __tablename__ = "molecular_lnp_weekly"
+    __log_label__ = "每周LNP需求"
+    __audit_label__ = ("project_code", "dose_date")
+    __table_args__ = (
+        UniqueConstraint("source_key", name="uk_molecular_lnp_weekly_source_key"),
+        Index("idx_molecular_lnp_weekly_week", "week_start"),
+        Index("idx_molecular_lnp_weekly_status", "status"),
+        {"comment": "每周LNP需求"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    source_key: Mapped[str] = mapped_column(String(512), nullable=False, comment="当周来源键")
+    week_start: Mapped[date] = mapped_column(Date, nullable=False, comment="当周周一")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
+    dose_date: Mapped[date | None] = mapped_column(Date, comment="当周要打的日期")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
+    species: Mapped[str | None] = mapped_column(String(64), comment="种属")
+    single_amount: Mapped[str | None] = mapped_column(String(64), comment="单次免疫量")
+    immune_times: Mapped[int | None] = mapped_column(Integer, comment="免疫次数")
+    lipid: Mapped[str | None] = mapped_column(String(128), comment="脂质")
+    cage_position: Mapped[str | None] = mapped_column(String(255), comment="笼位")
+    stock_location: Mapped[str | None] = mapped_column(String(2000), comment="mRNA库库存位置")
+    owner_name: Mapped[str | None] = mapped_column(String(64), comment="项目负责人，第一版不填")
+    concentration: Mapped[str | None] = mapped_column(String(64), comment="浓度，第一版不填")
+    qc_encapsulation: Mapped[str | None] = mapped_column(String(64), comment="包封率，第一版空着")
+    qc_concentration: Mapped[str | None] = mapped_column(String(64), comment="质控浓度，第一版空着")
+    qc_particle_size: Mapped[str | None] = mapped_column(String(64), comment="粒径，第一版空着")
+    antigen_name: Mapped[str | None] = mapped_column(String(255), comment="抗原名称")
+    gap_note: Mapped[str | None] = mapped_column(String(255), comment="单次量对不上时的说明")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待确认", comment="确认状态")
+    confirmed_by: Mapped[str | None] = mapped_column(String(64), comment="确认人")
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="确认时间")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
 class MolecularGroupAFile(Base):
     __tablename__ = "molecular_group_a_file"
     __log_label__ = "A组策略表格"

@@ -1,0 +1,457 @@
+"""LNP 下单、mRNA 库位置和预警、每周需求。"""
+
+import io
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from sqlalchemy import select, update
+
+from fastapi.testclient import TestClient
+
+from db.session import get_db
+from main import create_app
+from models.discovery import DiscoveryWorkbench
+from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
+from models.molecular_cell import (
+    MolecularLnpOrder,
+    MolecularLnpWeekly,
+    MolecularMrnaCheckout,
+    MolecularMrnaQcImage,
+    MolecularMrnaStock,
+)
+from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
+from modules.molecular_cell.lnp import amount, caption, drafts, library_service, location, order_service, weekly_service
+from modules.molecular_cell.lnp.location import allocate_locations
+from modules.registry import FEATURE_INDEX
+from support import DbTestCase
+
+SCHEME_TABLES = (
+    SerumImmProject,
+    SerumImmMouse,
+    SerumImmAntigen,
+    SerumImmStep,
+    DiscoveryWorkbench,
+    MolecularLnpOrder,
+    MolecularLnpWeekly,
+    MolecularMrnaStock,
+    MolecularMrnaCheckout,
+    MolecularMrnaQcImage,
+    SysFeatureFlag,
+)
+
+
+def _user(permissions) -> UserContext:
+    return UserContext(
+        id=2, username="tester", display_name="测试员", roles=[], permissions=list(permissions), is_superuser=False,
+    )
+
+
+class QuantityTests(unittest.TestCase):
+    def test_single_amount_sums_mouse_types_and_skips_protein(self):
+        mice = [
+            {"group_id": "G1", "mouse_count": "10", "cage_position": "笼A"},
+            {"group_id": "G2", "mouse_count": "4", "cage_position": "笼B"},
+            {"group_id": "G3", "mouse_count": "8", "cage_position": "笼蛋白"},
+        ]
+        antigens = [
+            {"antigen_id": "A1", "antigen_name": "hMLCmRNA-LNP(SM102+AA)", "antigen_type": "LNP", "species": "人", "stock_conc": "9.9"},
+            {"antigen_id": "A2", "antigen_name": "蛋白X", "antigen_type": "蛋白", "species": "鼠", "stock_conc": "1"},
+        ]
+        steps = [
+            {"group_id": "G1", "antigen_id": "A1", "antigen_dose": "2.5ug", "date_actual": "2026-12-08"},
+            {"group_id": "G2", "antigen_id": "A1", "antigen_dose": "3", "date_actual": "2026-12-08"},
+            {"group_id": "G3", "antigen_id": "A2", "antigen_dose": "9", "date_actual": "2026-12-08"},
+            {"group_id": "G1", "antigen_id": "A1", "antigen_dose": "2.5", "date_actual": "2026-12-15"},
+            {"group_id": "G2", "antigen_id": "A1", "antigen_dose": "3", "date_actual": "2026-12-15"},
+        ]
+        summary = amount.summarize_lnp(mice, antigens, steps)
+        self.assertEqual(summary["single_amount"], "37")
+        self.assertEqual(summary["immune_times"], 2)
+        self.assertEqual(summary["cage_position"], "笼A、笼B")
+        self.assertNotIn("笼蛋白", summary["cage_position"])
+        self.assertEqual(summary["species"], "人")
+        self.assertIsNone(summary["gap_note"])
+        self.assertEqual(amount.lipid_in_name(antigens[0]["antigen_name"]), "SM102+AA")
+
+    def test_stock_alert_is_below_600(self):
+        self.assertTrue(amount.stock_alert("599.9", None))
+        self.assertTrue(amount.stock_alert("500", "0"))
+        self.assertFalse(amount.stock_alert("600", None))
+        self.assertFalse(amount.stock_alert("800", "200"))
+        self.assertTrue(amount.stock_alert("800", "201"))
+        self.assertFalse(amount.stock_alert(None, "10"))
+        self.assertEqual(amount.inbound_from_parts("100", "5", "1"), "500")
+        self.assertIsNone(amount.inbound_from_parts("100", None, "1"))
+
+    def test_boost_uses_one_dose_and_leaves_mixed_doses_empty(self):
+        mice = [{"group_id": "G1", "mouse_count": "10", "cage_position": "笼A"}]
+        antigens = [{"antigen_id": "A1", "antigen_name": "hMLCmRNA-LNP(SM102+AA)", "species": "人"}]
+        one = [{"group_id": "G1", "antigen_id": "A1", "antigen_dose": "2.5", "date_actual": "2026-12-08"}]
+        amount_text, gap, _species, cage = amount.boost_amount(6, mice, antigens, one)
+        self.assertEqual(amount_text, "15")
+        self.assertIsNone(gap)
+        self.assertEqual(cage, "笼A")
+        mixed = one + [{"group_id": "G1", "antigen_id": "A1", "antigen_dose": "5", "date_actual": "2026-12-15"}]
+        empty, note, _species, _cage = amount.boost_amount(6, mice, antigens, mixed)
+        self.assertIsNone(empty)
+        self.assertIn("不止一个", note)
+
+    def test_drafts_do_not_carry_concentration_or_owner(self):
+        projects = [{
+            "project_code": "P1", "experiment_id": "P101", "target_name": "VISTA", "owner": "李婉绮",
+        }]
+        mice = [
+            {"experiment_id": "P101", "group_id": "G1", "mouse_count": "10", "cage_position": "笼A"},
+            {"experiment_id": "P101", "group_id": "G2", "mouse_count": "4", "cage_position": "笼B"},
+        ]
+        antigens = [{
+            "experiment_id": "P101", "antigen_id": "A1", "antigen_name": "hMLCmRNA-LNP(SM102+AA)",
+            "antigen_type": "LNP", "species": "人", "stock_conc": "9.9",
+        }]
+        steps = [
+            {"experiment_id": "P101", "group_id": "G1", "antigen_id": "A1", "antigen_dose": "2.5", "date_actual": "2026-12-08"},
+            {"experiment_id": "P101", "group_id": "G2", "antigen_id": "A1", "antigen_dose": "3", "date_actual": "2026-12-08"},
+        ]
+        regular = drafts.regular_drafts(projects, mice, antigens, steps)
+        self.assertEqual(len(regular), 1)
+        self.assertEqual(regular[0]["single_amount"], "37")
+        self.assertNotIn("concentration", regular[0])
+        self.assertNotIn("owner_name", regular[0])
+        self.assertNotEqual(regular[0].get("single_amount"), "9.9")
+        boost = drafts.boost_drafts(
+            [{
+                "discovery_id": "DSC-1", "project_code": "P1", "experiment_id": "P101",
+                "target_name": "VISTA", "mouse_count": 6, "boost_antigen": "冲击LNP",
+                "owner": "李婉绮", "immune_owner": "实验员",
+            }],
+            projects, mice, antigens, steps,
+        )
+        self.assertIsNone(boost[0]["single_amount"])
+        self.assertIn("不止一个", boost[0]["gap_note"])
+        self.assertNotIn("concentration", boost[0])
+        self.assertNotIn("owner_name", boost[0])
+        weekly = drafts.weekly_drafts(projects, mice, antigens, steps, date(2026, 12, 7))
+        self.assertEqual(len(weekly), 1)
+        self.assertEqual(weekly[0]["single_amount"], "37")
+        self.assertEqual(weekly[0]["lipid"], "SM102+AA")
+        self.assertNotIn("concentration", weekly[0])
+        self.assertNotIn("owner_name", weekly[0])
+
+    def test_antigen_ids_split_inside_one_experiment(self):
+        mice = [
+            {"experiment_id": "E1", "group_id": "G1", "mouse_count": "10", "cage_position": "笼1"},
+            {"experiment_id": "E2", "group_id": "G1", "mouse_count": "100", "cage_position": "笼串"},
+        ]
+        antigens = [
+            {"experiment_id": "E1", "antigen_id": "1", "antigen_name": "hMLC-LNP(SM102)", "antigen_type": "LNP", "species": "人"},
+            {"experiment_id": "E1", "antigen_id": "2", "antigen_name": "蛋白", "antigen_type": "蛋白", "species": "鼠"},
+            {"experiment_id": "E2", "antigen_id": "1", "antigen_name": "别的蛋白", "antigen_type": "蛋白", "species": "鼠"},
+        ]
+        steps = [
+            {"experiment_id": "E1", "group_id": "G1", "antigen_id": "1，2", "antigen_dose": "2.5", "date_actual": "2026-12-08"},
+            {"experiment_id": "E2", "group_id": "G1", "antigen_id": "1", "antigen_dose": "9", "date_actual": "2026-12-08"},
+        ]
+        summary = amount.summarize_lnp(mice, antigens, steps)
+        self.assertEqual(summary["single_amount"], "25")
+        self.assertEqual(summary["cage_position"], "笼1")
+        both = [
+            {"experiment_id": "E1", "antigen_id": "1", "antigen_name": "A-LNP(SM102)", "antigen_type": "LNP"},
+            {"experiment_id": "E1", "antigen_id": "2", "antigen_name": "B-LNP(AA)", "antigen_type": "LNP"},
+        ]
+        weekly = drafts.weekly_drafts(
+            [{"project_code": "P", "experiment_id": "E1", "target_name": "T"}],
+            [{"experiment_id": "E1", "group_id": "G1", "mouse_count": "4", "cage_position": "笼A"}],
+            both,
+            [{"experiment_id": "E1", "group_id": "G1", "antigen_id": "1,2", "antigen_dose": "2", "date_actual": "2026-12-08"}],
+            date(2026, 12, 7),
+        )
+        self.assertEqual(sorted(item["antigen_name"] for item in weekly), ["A-LNP(SM102)", "B-LNP(AA)"])
+        self.assertEqual({item["single_amount"] for item in weekly}, {"8"})
+
+    def test_same_group_adds_every_strain_and_skips_placeholder(self):
+        mice = [
+            {"group_id": "G1", "mouse_strain": "RN", "mouse_count": "5", "cage_position": "笼A"},
+            {"group_id": "G1", "mouse_strain": "RL", "mouse_count": "5", "cage_position": "笼B"},
+            {"group_id": "G1", "mouse_strain": "", "mouse_count": "/", "cage_position": "忽略"},
+        ]
+        antigens = [{"antigen_id": "A1", "antigen_name": "hMLC-LNP(SM102)", "antigen_type": "LNP"}]
+        steps = [{"group_id": "G1", "antigen_id": "A1", "antigen_dose": "2", "date_actual": "2026-12-08"}]
+        summary = amount.summarize_lnp(mice, antigens, steps)
+        self.assertEqual(summary["single_amount"], "20")
+        self.assertEqual(summary["cage_position"], "笼A、笼B")
+        broken = mice + [{"group_id": "G1", "mouse_strain": "RNKO", "mouse_count": "不明", "cage_position": "笼C"}]
+        gap = amount.summarize_lnp(broken, antigens, steps)
+        self.assertIsNone(gap["single_amount"])
+        self.assertIn("只数", gap["gap_note"])
+        self.assertEqual(gap["cage_position"], "笼A、笼B、笼C")
+
+
+class LocationTests(unittest.TestCase):
+    def test_new_batch_is_consecutive_from_the_first_well(self):
+        codes = allocate_locations(set(), 10)
+        self.assertEqual(codes[0], "1-1-1-A1")
+        self.assertEqual(codes[8], "1-1-1-A9")
+        self.assertEqual(codes[9], "1-1-1-B1")
+        indexes = [location.code_to_index(code) for code in codes]
+        self.assertEqual(indexes, list(range(10)))
+
+    def test_gap_is_used_only_when_it_is_larger_than_the_batch(self):
+        exact = {"1-1-1-A1", "1-1-1-A4"}
+        self.assertEqual(allocate_locations(exact, 2), ["1-1-1-A5", "1-1-1-A6"])
+        larger = {"1-1-1-A1", "1-1-1-A5"}
+        self.assertEqual(allocate_locations(larger, 2), ["1-1-1-A2", "1-1-1-A3"])
+        scattered = {"1-1-1-A1", "1-1-1-A3", "1-1-1-A5", "1-1-1-A7"}
+        self.assertEqual(allocate_locations(scattered, 2), ["1-1-1-A8", "1-1-1-A9"])
+
+    def test_caption_does_not_guess(self):
+        stocks = [
+            SimpleNamespace(id=1, target_name="VISTA", batch_no="B1"),
+            SimpleNamespace(id=2, target_name="VISTA", batch_no="B2"),
+            SimpleNamespace(id=3, target_name="PD1", batch_no="B1"),
+        ]
+        self.assertIsNone(caption.match_stock(stocks, "VISTA", None))
+        self.assertEqual(caption.match_stock(stocks, "PD1", None).id, 3)
+        self.assertEqual(caption.match_stock(stocks, "VISTA", "B1").id, 1)
+        self.assertIsNone(caption.match_stock(stocks, "没有这个靶点", None))
+        rows = caption.parse_caption_lines("VISTA B1\nPD1")
+        self.assertEqual(rows[0]["batch_no"], "B1")
+        self.assertIsNone(rows[1]["batch_no"])
+
+
+class LnpServiceTests(DbTestCase):
+    tables = SCHEME_TABLES
+
+    def _scheme(self):
+        self.db.add(SerumImmProject(
+            experiment_id="P101", project_code="P1", target_name="VISTA", owner="李婉绮",
+        ))
+        self.db.add(SerumImmMouse(experiment_id="P101", group_id="G1", mouse_count="10", cage_position="笼A"))
+        self.db.add(SerumImmMouse(experiment_id="P101", group_id="G2", mouse_count="4", cage_position="笼B"))
+        self.db.add(SerumImmMouse(experiment_id="P101", group_id="G3", mouse_count="8", cage_position="笼蛋白"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="P101", antigen_id="A1", antigen_name="hMLCmRNA-LNP(SM102+AA)",
+            antigen_type="LNP", species="人", stock_conc="9.9",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="P101", antigen_id="A2", antigen_name="蛋白X", antigen_type="蛋白", species="鼠",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="P101", group_id="G1", antigen_id="A1", antigen_dose="2.5", date_actual="2026-12-08",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="P101", group_id="G2", antigen_id="A1", antigen_dose="3", date_actual="2026-12-08",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="P101", group_id="G3", antigen_id="A2", antigen_dose="9", date_actual="2026-12-08",
+        ))
+        self.db.add(DiscoveryWorkbench(
+            discovery_id="DSC-1", project_code="P1", experiment_id="P101", target_name="VISTA",
+            mouse_count=6, boost_antigen="冲击用LNP", status="待冲击", priority="正常",
+            owner="李婉绮", immune_owner="实验员",
+        ))
+        self.db.add(DiscoveryWorkbench(
+            discovery_id="DSC-2", project_code="P1", experiment_id="P101", target_name="VISTA",
+            mouse_count=6, boost_antigen="蛋白冲击", status="待冲击", priority="正常",
+        ))
+        self.db.commit()
+
+    def test_pull_sums_mouse_types_and_leaves_concentration_empty(self):
+        self._scheme()
+        result = order_service.pull_from_scheme(self.db, created_by="杨静")
+        self.assertEqual(result["created"], 2)
+        regular = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.order_kind == "常规"))
+        self.assertEqual(regular.single_amount, "37")
+        self.assertEqual(regular.immune_times, 1)
+        self.assertEqual(regular.cage_position, "笼A、笼B")
+        self.assertIsNone(regular.concentration)
+        self.assertIsNone(regular.owner_name)
+        self.assertNotEqual(regular.single_amount, "9.9")
+        boost = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.order_kind == "冲击"))
+        self.assertIsNone(boost.single_amount)
+        self.assertIn("不止一个", boost.gap_note or "")
+        self.assertIsNone(boost.concentration)
+        self.assertIsNone(boost.owner_name)
+        self.assertIsNone(boost.immune_times)
+        saved = order_service.save(self.db, {
+            "id": regular.id,
+            "concentration": "99",
+            "owner_name": "不该写上",
+            "single_amount": "40",
+        })
+        self.assertIsNone(saved["concentration"])
+        self.assertIsNone(saved["owner_name"])
+        self.assertEqual(saved["single_amount"], "40")
+
+    def test_location_inserts_only_a_larger_gap_and_warns_under_600(self):
+        first = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "locations": ["1-1-1-A1"],
+            "conc": "100", "tube_volume": "6", "tube_count": "1",
+        })
+        self.assertEqual(first["locations"], ["1-1-1-A1"])
+        self.assertEqual(first["inbound_total"], "600")
+        self.assertFalse(first["stock_alert"])
+        library_service.save(self.db, {
+            "target_name": "PD1", "batch_no": "B1", "locations": ["1-1-1-A5"],
+        })
+        placed = library_service.save(self.db, {
+            "target_name": "KLK5", "batch_no": "B9", "tube_count": "2",
+            "conc": "100", "tube_volume": "2.5",
+        })
+        self.assertEqual(placed["locations"], ["1-1-1-A2", "1-1-1-A3"])
+        self.assertEqual(placed["stock_total"], "500")
+        self.assertTrue(placed["stock_alert"])
+        with self.assertRaisesRegex(ValueError, "同一条库存"):
+            library_service.save(self.db, {"target_name": "VISTA", "batch_no": "B1", "tube_count": "1"})
+        low = self.db.get(MolecularMrnaStock, placed["id"])
+        request = library_service.submit_checkout(self.db, {"stock_id": low.id, "quantity": "1"})
+        reviewed = library_service.review_checkout(self.db, {"id": request["id"], "decision": "已通过"})
+        self.assertEqual(reviewed["status"], "已通过")
+        refreshed = library_service.serialize_stock(self.db.get(MolecularMrnaStock, low.id))
+        self.assertEqual(refreshed["stock_total"], "499")
+        self.assertTrue(refreshed["stock_alert"])
+        held = library_service.save(self.db, {
+            "id": first["id"],
+            "species": "人",
+        })
+        self.assertEqual(held["locations"], ["1-1-1-A1"])
+        self.assertEqual(held["species"], "人")
+        cleared = library_service.save(self.db, {"id": first["id"], "conc": ""})
+        self.assertIsNone(cleared["inbound_total"])
+        self.assertFalse(cleared["stock_alert"])
+        self.assertEqual(cleared["locations"], ["1-1-1-A1"])
+
+    def test_weekly_confirm_locks_and_keeps_blanks(self):
+        self._scheme()
+        library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "locations": ["1-1-1-A1", "1-1-1-A2"],
+        })
+        created = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertEqual(created["created"], 1)
+        row = self.db.scalar(select(MolecularLnpWeekly))
+        self.assertEqual(row.single_amount, "37")
+        self.assertEqual(row.lipid, "SM102+AA")
+        self.assertEqual(row.cage_position, "笼A、笼B")
+        self.assertEqual(row.stock_location, "1-1-1-A1、1-1-1-A2")
+        self.assertIsNone(row.concentration)
+        self.assertIsNone(row.owner_name)
+        self.assertIsNone(row.qc_encapsulation)
+        self.assertIsNone(row.qc_concentration)
+        self.assertIsNone(row.qc_particle_size)
+        weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="实验员")
+        self.db.execute(update(SerumImmStep).where(SerumImmStep.group_id == "G1").values(antigen_dose="100"))
+        self.db.commit()
+        again = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertEqual(again["unchanged"], 1)
+        self.db.refresh(row)
+        self.assertEqual(row.single_amount, "37")
+        self.assertEqual(row.status, "已确认")
+        with self.assertRaisesRegex(ValueError, "不能再改"):
+            weekly_service.confirm(self.db, {"id": row.id})
+
+    def test_qc_text_matches_unique_target_and_leaves_the_rest(self):
+        library_service.save(self.db, {"target_name": "VISTA", "batch_no": "B1", "tube_count": "1"})
+        library_service.save(self.db, {"target_name": "VISTA", "batch_no": "B2", "tube_count": "1"})
+        library_service.save(self.db, {"target_name": "PD1", "batch_no": "B1", "tube_count": "1"})
+        with tempfile.TemporaryDirectory() as folder:
+            upload = SimpleNamespace(filename="flow.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                saved = library_service.upload_qc(self.db, upload, "VISTA\nPD1\n没有的靶点")
+        statuses = {item["parsed_target"]: item["match_status"] for item in saved["items"]}
+        self.assertEqual(statuses["VISTA"], "待选择")
+        self.assertEqual(statuses["PD1"], "已匹配")
+        self.assertEqual(statuses["没有的靶点"], "待选择")
+        pending = next(item for item in saved["items"] if item["parsed_target"] == "VISTA")
+        vista = self.db.scalar(
+            select(MolecularMrnaStock).where(
+                MolecularMrnaStock.target_name == "VISTA",
+                MolecularMrnaStock.batch_no == "B1",
+            )
+        )
+        assigned = library_service.assign_qc(self.db, {"id": pending["id"], "stock_id": vista.id})
+        self.assertEqual(assigned["match_status"], "已匹配")
+        self.assertEqual(assigned["stock_id"], vista.id)
+
+    def test_weekly_job_runs_monday_morning(self):
+        config = FEATURE_INDEX["job.lnp_weekly_push"]["config"]
+        self.assertEqual(config["schedule"], "weekly")
+        self.assertEqual(config["weekday"], 0)
+        self.assertEqual(config["hour"], 9)
+        self.assertEqual(config["minute"], 0)
+
+
+class LnpPermissionTests(DbTestCase):
+    tables = SCHEME_TABLES
+
+    def _make_client(self, permissions: set[str]) -> TestClient:
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+
+        def _override_ctx():
+            return _user(permissions)
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_page_can_save_but_review_and_confirm_are_separate(self):
+        denied = self._make_client(set())
+        self.assertEqual(denied.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 403)
+        self.assertEqual(denied.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 403)
+        self.assertEqual(denied.post("/api/molecular-cell/lnp-weekly/list", json={}).status_code, 403)
+
+        page = self._make_client({
+            "molecular.page.lnp_order",
+            "molecular.page.mrna_library",
+            "molecular.page.lnp_weekly",
+        })
+        self.assertEqual(page.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 200)
+        saved = page.post("/api/molecular-cell/mrna-library/save", json={"target_name": "VISTA", "tube_count": "1"})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        stock_id = saved.json()["data"]["id"]
+        checkout = page.post("/api/molecular-cell/mrna-library/checkout/submit", json={
+            "stock_id": stock_id, "quantity": "1",
+        })
+        self.assertEqual(checkout.status_code, 200, checkout.text)
+        blocked = page.post("/api/molecular-cell/mrna-library/checkout/review", json={
+            "id": checkout.json()["data"]["id"], "decision": "已通过",
+        })
+        self.assertEqual(blocked.status_code, 403)
+        exported = page.post("/api/molecular-cell/mrna-library/export", json={})
+        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertIn("spreadsheet", exported.headers["content-type"])
+
+        weekly = MolecularLnpWeekly(
+            source_key="2026-12-07|P1|2026-12-08|LNP",
+            week_start=date(2026, 12, 7),
+            project_code="P1",
+            dose_date=date(2026, 12, 8),
+            status="待确认",
+        )
+        self.db.add(weekly)
+        self.db.commit()
+        self.db.refresh(weekly)
+        cannot = page.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
+        self.assertEqual(cannot.status_code, 403)
+
+        reviewer = self._make_client({"molecular.mrna.checkout.review"})
+        approved = reviewer.post("/api/molecular-cell/mrna-library/checkout/review", json={
+            "id": checkout.json()["data"]["id"], "decision": "已通过",
+        })
+        self.assertEqual(approved.status_code, 200, approved.text)
+        confirmer = self._make_client({"molecular.lnp_weekly.confirm"})
+        confirmed = confirmer.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(confirmed.json()["data"]["status"], "已确认")
+        self.assertIsNone(confirmed.json()["data"]["concentration"])
+        self.assertIsNone(confirmed.json()["data"]["owner_name"])

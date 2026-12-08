@@ -1,0 +1,20 @@
+import { requestClient, skipGlobalErrorHandler } from '#/api/request';
+
+export const LNP_ORDER_PAGE = 'molecular.page.lnp_order';
+
+const BASE = '/molecular-cell/lnp-order';
+const SAVE_TIMEOUT = 5000;
+
+type PostConfig = Parameters<typeof requestClient.post>[2];
+
+export function fetchLnpOrders(data: Record<string, unknown>, config?: PostConfig) {
+  return requestClient.post(`${BASE}/list`, data, { ...skipGlobalErrorHandler, ...config });
+}
+
+export function saveLnpOrder(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function pullLnpOrders() {
+  return requestClient.post(`${BASE}/pull`, {}, { timeout: 20000, ...skipGlobalErrorHandler });
+}

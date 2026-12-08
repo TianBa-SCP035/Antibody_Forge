@@ -1,6 +1,6 @@
 from collections.abc import Collection
 
-from core.module_spec import ModuleAccess, action, data, menu, page
+from core.module_spec import ModuleAccess, action, data, job, menu, page
 
 # 可单独授权的建库类型：配了其中几种的人在文库构建里只能看、改这些类型的工单（改仍要编辑或质检权限）；
 # 一个都没配的不限；七种都配上则一张工单都看不到（空集），页面仍可进，出库审核不按这个空范围收窄。
@@ -69,6 +69,18 @@ ACCESS = ModuleAccess(
         action("molecular.group_a.place_from_synthesis", "改造单下到A组", resource="group_a", action="place",
                ui_key="molecular.group_a.place_from_synthesis_button", parent_code="molecular.page.group_a",
                sort_order=446, message="没有权限把改造单下到A组"),
+        page("molecular.page.lnp_order", "抗原LNP-mRNA下单", resource="lnp_order",
+             route_path="/molecular-cell/lnp-order", sort_order=447, message="没有权限访问抗原LNP-mRNA下单"),
+        page("molecular.page.mrna_library", "mRNA库", resource="mrna_library",
+             route_path="/molecular-cell/mrna-library", sort_order=448, message="没有权限访问mRNA库"),
+        action("molecular.mrna.checkout.review", "mRNA库出库审核", resource="mrna_library", action="review",
+               ui_key="molecular.mrna.checkout.review_button", parent_code="molecular.page.mrna_library",
+               sort_order=449, message="没有权限审核mRNA出库"),
+        page("molecular.page.lnp_weekly", "每周LNP需求", resource="lnp_weekly",
+             route_path="/molecular-cell/lnp-weekly", sort_order=450, message="没有权限访问每周LNP需求"),
+        action("molecular.lnp_weekly.confirm", "确认每周LNP需求", resource="lnp_weekly", action="confirm",
+               ui_key="molecular.lnp_weekly.confirm_button", parent_code="molecular.page.lnp_weekly",
+               sort_order=451, message="没有权限确认每周LNP需求"),
         page("molecular.page.cell_checkout", "出库审核页", resource="library_checkout",
              route_path="/molecular-cell/cell-checkout", sort_order=437, message="没有权限访问出库审核"),
         action("molecular.library.cell_checkout.review", "库管出库审核与质控", resource="library_checkout",
@@ -88,6 +100,9 @@ ACCESS = ModuleAccess(
         "transfection": "转染工单",
         "detection_synthesis": "检测与合成",
         "group_a": "A组构建",
+        "lnp_order": "抗原LNP下单",
+        "mrna_library": "mRNA库",
+        "lnp_weekly": "每周LNP需求",
         "primer": "引物库",
     },
     features=(
@@ -103,6 +118,14 @@ ACCESS = ModuleAccess(
              path="/molecular-cell/detection-synthesis", icon="lucide:microscope", parent_code="menu.molecular_cell"),
         menu("menu.molecular_cell.group_a", "A组构建", "控制 A组构建页面显示", sort_order=22,
              path="/molecular-cell/group-a", icon="lucide:boxes", parent_code="menu.molecular_cell"),
+        menu("menu.molecular_cell.lnp_order", "抗原LNP-mRNA下单", "控制抗原LNP-mRNA下单页面显示", sort_order=23,
+             path="/molecular-cell/lnp-order", icon="lucide:droplets", parent_code="menu.molecular_cell"),
+        menu("menu.molecular_cell.mrna_library", "mRNA库", "控制mRNA库页面显示", sort_order=24,
+             path="/molecular-cell/mrna-library", icon="lucide:warehouse", parent_code="menu.molecular_cell"),
+        menu("menu.molecular_cell.lnp_weekly", "每周LNP需求", "控制每周LNP需求页面显示", sort_order=25,
+             path="/molecular-cell/lnp-weekly", icon="lucide:calendar-check", parent_code="menu.molecular_cell"),
+        job("job.lnp_weekly_push", "每周LNP需求", "每周一 9:00 从免疫方案生成当周 LNP 需求，10 点前可确认",
+            sort_order=230, hour=9, minute=0, schedule="weekly", weekday=0),
         menu("menu.molecular_cell.primer", "引物库", "控制引物库页面显示", sort_order=5,
              path="/molecular-cell/primer-library", icon="lucide:flask-conical", parent_code="menu.molecular_cell"),
     ),

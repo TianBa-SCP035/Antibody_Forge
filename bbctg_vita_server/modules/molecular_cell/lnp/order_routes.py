@@ -1,0 +1,45 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy.orm import Session
+
+from core.response import success
+from db.session import get_db
+from models.system import SysUser
+from modules.auth.dependencies import actor_name, get_current_user
+from modules.auth.permissions import require
+from modules.molecular_cell.lnp import order_service as service
+from modules.system.audit_routes import audit_quiet
+
+router = APIRouter()
+PAGE_PERMISSION = "molecular.page.lnp_order"
+
+
+class ListRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class SaveRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: int | None = Field(default=None, gt=0)
+
+
+@router.post("/list", dependencies=[require(PAGE_PERMISSION)])
+def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_list(db, data.model_dump() if data else {}))
+
+
+@router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存抗原LNP下单", "lnp_order")])
+def save_order(
+    data: SaveRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+
+
+@router.post("/pull", dependencies=[require(PAGE_PERMISSION), audit_quiet("从免疫方案带出LNP下单", "lnp_order")])
+def pull_orders(
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.pull_from_scheme(db, created_by=actor_name(current_user)))

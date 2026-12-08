@@ -10,6 +10,7 @@ from jobs.lock import job_lock
 from jobs.discovery_status import discovery_auto_update_status_job
 from jobs.employee_profile_sync import employee_profile_sync_job
 from jobs.labillion_status_sync import labillion_status_sync_job
+from jobs.lnp_weekly import lnp_weekly_push_job
 from jobs.serum_status import auto_update_status_job
 from jobs.supernatant_pull import supernatant_pull_job
 from jobs.synthesis_order_sync import synthesis_order_sync_job
@@ -69,6 +70,13 @@ SCHEDULED_JOBS = [
         "resource": "synthesis_progress",
         "feature_code": "job.discovery_supernatant_pull",
         "func": supernatant_pull_job,
+    },
+    {
+        "id": "lnp_weekly_push",
+        "name": "每周LNP需求",
+        "resource": "lnp_weekly",
+        "feature_code": "job.lnp_weekly_push",
+        "func": lnp_weekly_push_job,
     },
 ]
 

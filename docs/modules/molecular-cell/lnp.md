@@ -1,0 +1,68 @@
+# 分子与细胞 · 抗原 LNP-mRNA 下单、mRNA 库、每周需求
+
+> 第一版只把页面和字段做出来。浓度怎么算、项目负责人是谁，两列先空着，不写公式，也不填成某个角色。相关：[免疫方案](../immunology/workbench.md)
+
+## 1. 入口与权限
+
+| 页面 | 路由 | 页面权限 | 动作权限 |
+|---|---|---|---|
+| 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 无。查询、手建、从免疫方案带出都用页面权限 |
+| mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | `molecular.mrna.checkout.review` 审核出库 |
+| 每周 LNP 需求 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后不可改 |
+
+菜单在 A组构建后面。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
+
+页面码应补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。审核码、确认码不进角色包，也不在这次写进生产库。
+
+每周一 9:00 的定时任务 `job.lnp_weekly_push` 生成当周清单，赶在 10 点前。
+
+## 2. 抗原 LNP-mRNA 下单
+
+下单号 `LNP-YYMMDD-六位`。状态依次是：未开始、策略构建中、策略构建完成、线性中、线性完成、mRNA部分制备完成、mRNA制备完成。
+
+从免疫方案带出时：
+
+- 常规：一个项目号一张。单次量是该项目下每个抗原为 LNP 的鼠型，同一组多行的给药只数相加后再乘这一次的给药剂量。品系空着且只数不是数字的占位行跳过。品系有值但只数不是数字时，单次量留空，笼位仍拼上。步骤上的抗原号按中英文逗号拆开，只和同一个实验号里的抗原、组别对。各次单次量一致才填；对不上就空着，说明写在 `gap_note`，可以手建或手改。免疫次数是这些给药日期（没有日期就按阶段）的个数。
+- 笼位取 `serum_imm_mouse.cage_position`，只取抗原名称或抗原类型含 LNP 的组。同一组多行的笼位去重后用顿号拼上。没有就空。
+- 种属、靶点从这些 LNP 抗原和项目带出。多个靶点用 `&`。
+- 冲击：发现工作台 `boost_antigen` 含 LNP 就出一张。量是 `discovery_workbench.mouse_count` 乘免疫方案里唯一的 LNP 给药剂量。剂量不止一个、只数为空、或对不上项目，单次量留空。主库没有单独的上机表，冲击按发现工作台这几个字段对。冲击单的免疫次数留空，可手填。
+- `owner_name`、`concentration` 两列在，带出和保存都不写。抗原上的原液浓度不拿来当浓度。
+
+## 3. mRNA 库
+
+入库浓度手填。入库总量 = 浓度 × 单管体积 × 管数，三项都有才算。库存总量 = 入库总量 − 出库总量，剩余小于 600ug 为预警，等于 600 不预警。这是库存自己的浓度，不下单页那个还没定的公式。
+
+位置：冰箱 4 层，每层 5 架，每架 20 格，每格 9×9。编号 `1-1-1-A1` 是第一层第一架第一格的 A1，孔按 A1…A9、B1 往后。接着上次最后位置放。同一批同一靶点必须连着，所以同靶点同批号只能有一条库存。只有一段连续空孔的个数大于待入库个数，才插进这段空孔；正好相等、或空孔不连成一段，就接到最后位置后面。管数不是整数时不自动占孔。只有这次改了管数或位置才重新占孔，改种属、批号、浓度不动已有孔。浓度、单管体积、管数缺一项时，入库总量清空，不再沿用旧乘积。
+
+出库先申请，审核通过才把出库量加进出库总量。审核页可以导出表格。
+
+流式图只存文件。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。
+
+## 4. 每周需求
+
+只收抗原是 LNP、并且 `serum_imm_step.date_actual` 落在当周（周一到周日）的给药。没有实际日期的步骤不进这张清单。单次免疫量按这一天、这个抗原下的鼠型加总。免疫次数用方案里 LNP 给药的次数。脂质取抗原名括号里的字，例如 `SM102+AA`。笼位只取这一次给药里抗原是 LNP 的组。能按靶点名称带出 mRNA 库的库存位置。
+
+项目负责人、浓度、包封率、质控浓度、粒径五格留空，生成时写回空，不填数。确认后这行不再被重新生成改掉。
+
+## 5. 接口
+
+| 方法 | 路径 | 权限 |
+|---|---|---|
+| POST | `/api/molecular-cell/lnp-order/list` | 页面 |
+| POST | `/api/molecular-cell/lnp-order/save` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-order/pull` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/list` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/save` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/checkout/list` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/checkout/review` | 出库审核 |
+| POST | `/api/molecular-cell/mrna-library/export` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/qc/list` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |
+| GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面 |
+| POST | `/api/molecular-cell/lnp-weekly/list` | 页面 |
+| POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认 |
+
+表要先建：`molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`，这次不直接对生产库执行。

@@ -185,6 +185,7 @@ sudo apt install -y libreoffice
 | `labillion_status_sync` | 02:00 | 镁伽非终态流式工单状态批量同步；未配 `LABILLION_BASE_URL` 时 skip 并记日志 |
 | `discovery_synthesis_order_sync` | 每隔 1 小时 | One 合成订单与交付进度同步，并把 One 新订单建成合成与验证工单；未配 `ONE_DB_URL` 时 skip 并记日志 |
 | `discovery_supernatant_pull` | 每隔 2 小时 | 合成日期过了 7 天仍没收到上清推送的合成到货工单，向合成公司查询上清板布局并入库，每次最多 40 单；未配 `SUPERNATANT_QUERY_URLS` 或令牌时 skip |
+| `lnp_weekly_push` | 每周一 09:00 | 从免疫方案生成当周抗原为 LNP 的需求清单，赶在 10 点前；已确认的行不再改 |
 
 每个任务（含「立即执行」）运行前先取 MySQL `GET_LOCK`，取不到就跳过并记日志，所以即使误开了多个后端进程也不会重复执行；但仍建议只让一个进程开调度。
 

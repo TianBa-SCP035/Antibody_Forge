@@ -1067,6 +1067,121 @@ CREATE TABLE IF NOT EXISTS molecular_group_a_file (
     FOREIGN KEY (order_id) REFERENCES molecular_group_a_order (id)
 ) COMMENT='A组构建策略表格';
 
+CREATE TABLE IF NOT EXISTS molecular_lnp_order (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  lnp_order_id VARCHAR(32) NOT NULL COMMENT '下单号',
+  source_key VARCHAR(80) NULL COMMENT '来源键，手建为空',
+  order_kind VARCHAR(16) NOT NULL DEFAULT '常规' COMMENT '常规或冲击',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
+  experiment_id VARCHAR(64) NULL COMMENT '实验号',
+  target_name VARCHAR(128) NULL COMMENT '靶点',
+  species VARCHAR(64) NULL COMMENT '种属',
+  single_amount VARCHAR(64) NULL COMMENT '单次LNP需求量',
+  immune_times INT NULL COMMENT '免疫次数',
+  cage_position VARCHAR(255) NULL COMMENT '笼位',
+  owner_name VARCHAR(64) NULL COMMENT '项目负责人，第一版不自动填',
+  concentration VARCHAR(64) NULL COMMENT '浓度，第一版不计算',
+  status VARCHAR(32) NOT NULL DEFAULT '未开始' COMMENT '制备状态',
+  source_discovery_id VARCHAR(32) NULL COMMENT '冲击来源发现安排号',
+  antigen_name VARCHAR(255) NULL COMMENT '来源抗原名称',
+  gap_note VARCHAR(255) NULL COMMENT '对不上字段时的说明',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_lnp_order_id (lnp_order_id),
+  UNIQUE KEY uk_molecular_lnp_order_source_key (source_key),
+  KEY idx_molecular_lnp_order_status (status)
+) COMMENT='抗原LNP-mRNA下单';
+
+CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  target_name VARCHAR(128) NULL COMMENT '靶点名称',
+  species VARCHAR(64) NULL COMMENT '种属',
+  batch_no VARCHAR(64) NULL COMMENT '批号',
+  locations JSON NULL COMMENT '库存位置',
+  order_qty VARCHAR(64) NULL COMMENT '下单量',
+  conc VARCHAR(64) NULL COMMENT '入库浓度，手填',
+  tube_volume VARCHAR(64) NULL COMMENT '单管体积',
+  tube_count VARCHAR(64) NULL COMMENT '管数',
+  inbound_total VARCHAR(64) NULL COMMENT '入库总量',
+  outbound_total VARCHAR(64) NULL COMMENT '出库总量',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_mrna_stock_target (target_name)
+) COMMENT='mRNA库库存';
+
+CREATE TABLE IF NOT EXISTS molecular_mrna_checkout (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  request_no VARCHAR(32) NOT NULL COMMENT '出库单号',
+  stock_id BIGINT NOT NULL COMMENT '库存ID',
+  quantity VARCHAR(64) NOT NULL COMMENT '出库量',
+  status VARCHAR(16) NOT NULL DEFAULT '待审核' COMMENT '审核状态',
+  applicant VARCHAR(64) NULL COMMENT '申请人',
+  reviewer VARCHAR(64) NULL COMMENT '审核人',
+  reviewed_at DATETIME NULL COMMENT '审核时间',
+  review_note VARCHAR(255) NULL COMMENT '审核意见',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '申请时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_mrna_checkout_no (request_no),
+  KEY idx_molecular_mrna_checkout_stock (stock_id),
+  KEY idx_molecular_mrna_checkout_status (status),
+  CONSTRAINT fk_molecular_mrna_checkout_stock
+    FOREIGN KEY (stock_id) REFERENCES molecular_mrna_stock (id)
+) COMMENT='mRNA库出库申请';
+
+CREATE TABLE IF NOT EXISTS molecular_mrna_qc_image (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  stock_id BIGINT NULL COMMENT '匹配到的库存ID',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  row_text VARCHAR(1000) NULL COMMENT '图右侧文字',
+  parsed_target VARCHAR(128) NULL COMMENT '拆出的靶点名称',
+  parsed_batch VARCHAR(64) NULL COMMENT '拆出的批号',
+  match_status VARCHAR(16) NOT NULL DEFAULT '待选择' COMMENT '已匹配或待选择',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_mrna_qc_image_stock (stock_id),
+  CONSTRAINT fk_molecular_mrna_qc_image_stock
+    FOREIGN KEY (stock_id) REFERENCES molecular_mrna_stock (id)
+) COMMENT='mRNA库流式图';
+
+CREATE TABLE IF NOT EXISTS molecular_lnp_weekly (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  source_key VARCHAR(512) NOT NULL COMMENT '当周来源键',
+  week_start DATE NOT NULL COMMENT '当周周一',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
+  dose_date DATE NULL COMMENT '当周要打的日期',
+  target_name VARCHAR(128) NULL COMMENT '靶点',
+  species VARCHAR(64) NULL COMMENT '种属',
+  single_amount VARCHAR(64) NULL COMMENT '单次免疫量',
+  immune_times INT NULL COMMENT '免疫次数',
+  lipid VARCHAR(128) NULL COMMENT '脂质',
+  cage_position VARCHAR(255) NULL COMMENT '笼位',
+  stock_location VARCHAR(2000) NULL COMMENT 'mRNA库库存位置',
+  owner_name VARCHAR(64) NULL COMMENT '项目负责人，第一版不填',
+  concentration VARCHAR(64) NULL COMMENT '浓度，第一版不填',
+  qc_encapsulation VARCHAR(64) NULL COMMENT '包封率，第一版空着',
+  qc_concentration VARCHAR(64) NULL COMMENT '质控浓度，第一版空着',
+  qc_particle_size VARCHAR(64) NULL COMMENT '粒径，第一版空着',
+  antigen_name VARCHAR(255) NULL COMMENT '抗原名称',
+  gap_note VARCHAR(255) NULL COMMENT '单次量对不上时的说明',
+  status VARCHAR(16) NOT NULL DEFAULT '待确认' COMMENT '确认状态',
+  confirmed_by VARCHAR(64) NULL COMMENT '确认人',
+  confirmed_at DATETIME NULL COMMENT '确认时间',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_lnp_weekly_source_key (source_key),
+  KEY idx_molecular_lnp_weekly_week (week_start),
+  KEY idx_molecular_lnp_weekly_status (status)
+) COMMENT='每周LNP需求';
+
 CREATE TABLE IF NOT EXISTS molecular_cell_checkout_request (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   request_no VARCHAR(32) NOT NULL COMMENT '申请单号',

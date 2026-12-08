@@ -1,0 +1,276 @@
+"""LNP 数量：单次量是各鼠型只数乘剂量再相加。浓度不在这里算。"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
+
+WARN_UG = Decimal("600")
+_NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?")
+_LIPID = re.compile(r"\(([^)]+)\)")
+
+
+def is_lnp_text(value: Any) -> bool:
+    return "LNP" in str(value or "").upper()
+
+
+def lipid_in_name(name: Any) -> str | None:
+    """抗原名括号里的脂质，例如 hMLCmRNA-LNP(SM102+AA) → SM102+AA。"""
+    text = str(name or "").strip()
+    if not is_lnp_text(text):
+        return None
+    match = _LIPID.search(text)
+    lipid = match.group(1).strip() if match else ""
+    return lipid or None
+
+
+def parse_quantity(value: Any) -> Decimal | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, (int, float)):
+        return Decimal(str(value))
+    text = str(value).strip().replace(",", "").replace("，", "")
+    if not text:
+        return None
+    match = _NUMBER.match(text)
+    if not match:
+        return None
+    return Decimal(match.group(0))
+
+
+def format_quantity(value: Decimal) -> str:
+    text = format(value.normalize(), "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def inbound_from_parts(conc: Any, volume: Any, tubes: Any) -> str | None:
+    """入库总量 = 手填浓度 × 单管体积 × 管数。缺一项就不算。"""
+    parts = [parse_quantity(conc), parse_quantity(volume), parse_quantity(tubes)]
+    if any(part is None for part in parts):
+        return None
+    return format_quantity(parts[0] * parts[1] * parts[2])
+
+
+def stock_remaining(inbound: Any, outbound: Any) -> Decimal | None:
+    total = parse_quantity(inbound)
+    if total is None:
+        return None
+    return total - (parse_quantity(outbound) or Decimal(0))
+
+
+def stock_alert(inbound: Any, outbound: Any) -> bool:
+    left = stock_remaining(inbound, outbound)
+    return left is not None and left < WARN_UG
+
+
+def whole_tube_count(value: Any) -> int | None:
+    number = parse_quantity(value)
+    if number is None or number <= 0 or number != number.to_integral_value():
+        return None
+    return int(number)
+
+
+def join_unique(values: list[Any], sep: str) -> str | None:
+    seen: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        if text and text not in seen:
+            seen.append(text)
+    return sep.join(seen) or None
+
+
+def date_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value).strip().replace("/", "-")
+    if len(text) >= 10 and text[4] == "-" and text[7] == "-":
+        return text[:10]
+    return ""
+
+
+def week_monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+def _scope_key(row: dict[str, Any], field: str) -> tuple[str, str]:
+    return (str(row.get("experiment_id") or "").strip(), str(row.get(field) or "").strip())
+
+
+def _split_ids(value: Any) -> list[str]:
+    return [part.strip() for part in re.split(r"[,，]", str(value or "")) if part.strip()]
+
+
+def _antigen_map(antigens: list[dict[str, Any]]) -> dict[tuple[str, str], dict[str, Any]]:
+    mapped = {}
+    for antigen in antigens:
+        key = _scope_key(antigen, "antigen_id")
+        if key[1]:
+            mapped[key] = antigen
+    return mapped
+
+
+def _is_lnp_antigen(antigen: dict[str, Any]) -> bool:
+    return is_lnp_text(antigen.get("antigen_name")) or is_lnp_text(antigen.get("antigen_type"))
+
+
+def lnp_pairs(steps: list[dict[str, Any]], antigens: list[dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    mapped = _antigen_map(antigens)
+    pairs = []
+    for step in steps:
+        experiment_id = str(step.get("experiment_id") or "").strip()
+        for antigen_id in _split_ids(step.get("antigen_id")):
+            antigen = mapped.get((experiment_id, antigen_id))
+            if antigen and _is_lnp_antigen(antigen):
+                pairs.append((step, antigen))
+    return pairs
+
+
+def _bucket_key(step: dict[str, Any]) -> str:
+    day = date_text(step.get("date_actual"))
+    if day:
+        return day
+    stage = str(step.get("stage_name") or "").strip()
+    if stage:
+        return f"stage:{stage}"
+    return "undated"
+
+
+def _mice_by_group(mice: list[dict[str, Any]]) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for mouse in mice:
+        key = _scope_key(mouse, "group_id")
+        if key[1]:
+            grouped.setdefault(key, []).append(mouse)
+    return grouped
+
+
+def _group_mice(rows: list[dict[str, Any]]) -> tuple[Decimal | None, list[str], str | None]:
+    """同一组多行鼠型的只数相加。品系空着且只数不是数字的占位行跳过。"""
+    total = Decimal(0)
+    counted = False
+    cages: list[str] = []
+    note = None
+    for mouse in rows:
+        strain = str(mouse.get("mouse_strain") or "").strip()
+        count = parse_quantity(mouse.get("mouse_count"))
+        cage = str(mouse.get("cage_position") or "").strip()
+        if count is None:
+            if not strain:
+                continue
+            note = "给药只数对不上"
+        else:
+            total += count
+            counted = True
+        if cage:
+            cages.append(cage)
+    if note:
+        return None, cages, note
+    if not counted:
+        return None, cages, "给药只数对不上"
+    return total, cages, None
+
+
+def administration_amount(
+    mice: list[dict[str, Any]],
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> tuple[Decimal | None, str | None]:
+    """一次给药：每个鼠型只数乘这一次的剂量，再相加。同一组剂量对不上就留空。"""
+    if not pairs:
+        return None, "没有 LNP 给药"
+    doses_by_group: dict[tuple[str, str], set[Decimal | None]] = {}
+    for step, _antigen in pairs:
+        doses_by_group.setdefault(_scope_key(step, "group_id"), set()).add(parse_quantity(step.get("antigen_dose")))
+    mice_map = _mice_by_group(mice)
+    total = Decimal(0)
+    for group_id, doses in doses_by_group.items():
+        if None in doses or len(doses) != 1:
+            return None, "同一组的 LNP 给药剂量对不上"
+        rows = mice_map.get(group_id)
+        if not rows:
+            return None, "小鼠信息里没有这一组"
+        count, _cages, note = _group_mice(rows)
+        if note or count is None:
+            return None, note or "给药只数对不上"
+        total += count * next(iter(doses))
+    return total, None
+
+
+def lnp_cage(mice: list[dict[str, Any]], pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    mice_map = _mice_by_group(mice)
+    cages: list[str] = []
+    for step, _antigen in pairs:
+        rows = mice_map.get(_scope_key(step, "group_id")) or []
+        _count, group_cages, _note = _group_mice(rows)
+        cages.extend(group_cages)
+    return join_unique(cages, "、")
+
+
+def _lnp_species(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    return join_unique([antigen.get("species") for _step, antigen in pairs], "、")
+
+
+def _lnp_names(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    return join_unique([antigen.get("antigen_name") for _step, antigen in pairs], "、")
+
+
+def summarize_lnp(mice: list[dict[str, Any]], antigens: list[dict[str, Any]], steps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    pairs = lnp_pairs(steps, antigens)
+    if not pairs:
+        return None
+    buckets: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    for step, antigen in pairs:
+        buckets.setdefault(_bucket_key(step), []).append((step, antigen))
+    amounts: list[Decimal | None] = []
+    gap = None
+    for key in sorted(buckets):
+        amount, note = administration_amount(mice, buckets[key])
+        amounts.append(amount)
+        if note and gap is None:
+            gap = note
+    present = {amount for amount in amounts if amount is not None}
+    single = None
+    if gap or not amounts or None in amounts or len(present) != 1:
+        if len(present) > 1:
+            gap = "各次单次量不一致"
+        elif not gap:
+            gap = "单次量算不齐"
+    else:
+        single = next(iter(present))
+        gap = None
+    return {
+        "single_amount": format_quantity(single) if single is not None else None,
+        "immune_times": len(buckets),
+        "species": _lnp_species(pairs),
+        "cage_position": lnp_cage(mice, pairs),
+        "antigen_name": _lnp_names(pairs),
+        "gap_note": gap,
+    }
+
+
+def boost_amount(
+    mouse_count: Any,
+    mice: list[dict[str, Any]],
+    antigens: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> tuple[str | None, str | None, str | None, str | None]:
+    """冲击量 = 发现工作台只数 × 免疫方案里唯一的 LNP 给药剂量。剂量不唯一就留空。"""
+    pairs = lnp_pairs(steps, antigens)
+    species = _lnp_species(pairs)
+    cage = lnp_cage(mice, pairs)
+    count = parse_quantity(mouse_count)
+    if count is None:
+        return None, "发现工作台只数为空", species, cage
+    if not pairs:
+        return None, "免疫方案里没有对上 LNP 给药剂量", species, cage
+    doses = {parse_quantity(step.get("antigen_dose")) for step, _antigen in pairs}
+    if None in doses or len(doses) != 1:
+        return None, "免疫方案里 LNP 给药剂量不止一个", species, cage
+    return format_quantity(count * next(iter(doses))), None, species, cage

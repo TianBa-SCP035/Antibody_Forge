@@ -304,6 +304,18 @@
           @update:model-value="onPlateDraftInput"
           @blur="persistRow(editingRow, 'plate_nos')"
         />
+        <div
+          v-else-if="field.type === 'source-link'"
+          class="source-link"
+          :class="{ 'is-link': Boolean(editingRow[field.key]) }"
+          @click="openSourceDiscovery(editingRow[field.key])"
+        >
+          <el-input :model-value="editingRow[field.key] || ''" readonly>
+            <template v-if="editingRow[field.key]" #suffix>
+              <span class="source-link-action">查看</span>
+            </template>
+          </el-input>
+        </div>
         <div v-else class="drawer-field-stack">
           <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
           <div
@@ -407,6 +419,7 @@ import {
   workbenchTargetMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { applyOptionLists } from '#/utils/optionLists'
@@ -472,6 +485,7 @@ const READONLY_KEYS = new Set([
   'protein_count',
   'synthesis_order_id',
   'instrument_on',
+  'source_discovery_id',
 ])
 const SYNTHESIS_AUTOFILL_KEYS = ['target_codes', 'target_type', 'synthetic_count', 'synthetic_date', 'arrival_date']
 const DERIVED_FIELDS = ['status', 'transfected_on', 'finished_on']
@@ -581,7 +595,11 @@ export default {
       return WORKBENCH_COLUMNS
     },
     editorSections() {
-      return ORDER_EDITOR_SECTIONS
+      if (this.editingRow?.transfection_type === TYPE_PCR) return ORDER_EDITOR_SECTIONS
+      return ORDER_EDITOR_SECTIONS.map((section) => ({
+        ...section,
+        fields: section.fields.filter((field) => field.key !== 'source_discovery_id'),
+      }))
     },
     hasAdvancedFilters() {
       return ADVANCED_FILTER_KEYS.some((key) => String(this.listQuery[key] || '').trim())
@@ -659,6 +677,12 @@ export default {
     drawerFieldValue(field, row) {
       if (field.key === 'source_library_order_id') return row?.source_library_order_id || '自建'
       return row?.[field.key]
+    },
+    openSourceDiscovery(discoveryId) {
+      const id = String(discoveryId || '').trim()
+      if (!id) return
+      rememberDiscoveryFocus(id)
+      this.$router.push({ name: 'DiscoveryWorkbench' })
     },
     async selectStatus(status) {
       if (this.isExcelMode && !await this.flushPendingSheetEdits()) return
@@ -1060,6 +1084,20 @@ export default {
 
 .drawer-field-stack {
   width: 100%;
+}
+
+.source-link.is-link {
+  cursor: pointer;
+}
+
+.source-link.is-link :deep(.el-input) {
+  pointer-events: none;
+}
+
+.source-link-action {
+  color: var(--el-color-primary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .synthesis-match-box {

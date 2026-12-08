@@ -105,6 +105,10 @@ export const FIELDS = defineFields({
     list: { minWidth: 170 },
     sheet: { readonly: true, minWidth: 170 },
   },
+  source_discovery_id: {
+    label: '来源发现 ID',
+    drawer: { type: 'source-link' },
+  },
   project_code: {
     label: '项目编号',
     max: 64,
@@ -285,7 +289,7 @@ export const ORDER_EDITOR_SECTIONS = editorSections(FIELDS, [
   {
     title: '工单安排',
     queue: true,
-    fields: ['status', 'priority', 'owner', 'instrument_on', 'transfected_on', 'finished_on', 'remark'],
+    fields: ['status', 'priority', 'owner', 'instrument_on', 'source_discovery_id', 'transfected_on', 'finished_on', 'remark'],
   },
   {
     title: '基本信息',

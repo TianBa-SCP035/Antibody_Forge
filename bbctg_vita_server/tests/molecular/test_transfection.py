@@ -604,6 +604,42 @@ class TransfectionTests(DbTestCase):
         self.assertIn("上机日期", headers)
         self.assertEqual(rows[1][headers.index("上机日期")], "2026-12-08")
 
+    def test_pcr_handoff_copies_source_discovery_id_and_save_cannot_change_it(self):
+        library = self._library()
+        library_row = self.db.get(MolecularLibraryOrder, library["id"])
+        library_row.source_discovery_id = "DSC-261107-VHMD"
+        self.db.commit()
+        created = service.handoff_from_library(self.db, library["id"], created_by="王五")
+        self.assertEqual(created["transfection_type"], service.TYPE_PCR)
+        self.assertEqual(created["source_discovery_id"], "DSC-261107-VHMD")
+
+        library_row.source_discovery_id = "DSC-261201-OTHER"
+        self.db.commit()
+        listed = service.get_list(self.db, {"transfection_order_id": created["transfection_order_id"]})
+        self.assertEqual(listed["items"][0]["source_discovery_id"], "DSC-261107-VHMD")
+
+        saved = service.save(self.db, {
+            "id": created["id"],
+            "source_discovery_id": "DSC-HACK",
+            "remark": "只改备注",
+        })
+        self.assertEqual(saved["source_discovery_id"], "DSC-261107-VHMD")
+        self.assertEqual(saved["remark"], "只改备注")
+        batched = service.batch_save(self.db, [{"id": created["id"], "source_discovery_id": "DSC-BATCH"}])
+        self.assertEqual(batched["items"][0]["source_discovery_id"], "DSC-261107-VHMD")
+
+        empty = service.handoff_from_library(self.db, self._library()["id"])
+        self.assertIsNone(empty["source_discovery_id"])
+
+        plasmid = self._order(source_discovery_id="DSC-PLASMID")
+        self.assertEqual(plasmid["transfection_type"], service.TYPE_PLASMID)
+        self.assertIsNone(plasmid["source_discovery_id"])
+        ignored = service.save(self.db, {"id": plasmid["id"], "source_discovery_id": "DSC-NOPE"})
+        self.assertIsNone(ignored["source_discovery_id"])
+
+        self_pcr = self._order(transfection_type=service.TYPE_PCR, source_discovery_id="DSC-SELF")
+        self.assertIsNone(self_pcr["source_discovery_id"])
+
     def test_synthesis_handoff_creates_internal_row_waiting_for_assay(self):
         order = self._done_order(
             study_type="抗体发现",

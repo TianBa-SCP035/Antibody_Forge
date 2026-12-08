@@ -1558,6 +1558,13 @@ def delete(
         raise ForbiddenError(error)
     if "full" not in scopes and not _eng_covers(row, scopes) and row.status != STATUS_WAIT_ORDER:
         raise ForbiddenError("PM 权限只能删除待下单状态的工单")
+    order_no = str(row.order_no or "").strip()
+    if _is_transfection_order_no(order_no):
+        # 质粒转染交接写上的版布局挂在转染工单号下，合成单删掉后一起去掉，再交接才按当时的清单重写。
+        for well in db.scalars(
+            select(SynthesisSupernatantWell).where(func.lower(SynthesisSupernatantWell.order_no) == order_no.lower())
+        ).all():
+            db.delete(well)
     db.delete(row)
     db.flush()
     repack_queue(db, QUEUE_SPEC)

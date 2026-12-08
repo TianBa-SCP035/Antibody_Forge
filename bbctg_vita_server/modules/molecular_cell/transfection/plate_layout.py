@@ -1,0 +1,325 @@
+"""质粒转染版布局。
+
+完全一致：上传蛋白名去首尾空白后的集合，等于原订单编号那张合成单已合成孔
+（not_synthesized=0）的 sample_name 集合时，沿用上清孔位，不重新排。
+原订单号没填、或集合对不上，都不用「蛋白只指向一张原单」来代替。
+
+其余整表按导入顺序竖排（A1→H1→A2…），每板空出 G12、H12。
+内部老质粒开关默认关；打开才把这两孔也排进去。混表不自动打开。
+
+交接时把这份布局写到转染工单号上，合成与验证按订单号下载的就是同一份。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from io import BytesIO
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from models.molecular_cell import (
+    MolecularTransfectionItem,
+    MolecularTransfectionOrder,
+    MolecularTransfectionProtein,
+)
+from models.supernatant import SynthesisSupernatantWell
+from modules.discovery.synthesis_progress.constants import INTERNAL_CORP, TRANSFECTION_ORDER_PREFIX
+
+ROWS = "ABCDEFGH"
+COLUMNS = range(1, 13)
+RESERVED = {("G", 12), ("H", 12)}
+MODE_EXACT = "exact"
+MODE_SKIP = "skip"
+MODE_FROZEN = "frozen"
+HINT_EXACT = "蛋白名和原单已合成孔完全一致，沿用上清版布局"
+HINT_SKIP = "按上传顺序竖排，每板空出 G12、H12"
+HINT_OLD = "内部老质粒：G12、H12 也按顺序排满"
+HINT_FROZEN = "已交接，版布局和合成与验证下载的一致"
+
+
+@dataclass
+class LayoutWell:
+    plate_no: str
+    well_no: str
+    sample_name: str
+    potency: None = None
+    specs: None = None
+    volume: None = None
+    sample_enter_vol: None = None
+    received_at: None = None
+    not_synthesized: bool = False
+
+
+def _name(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _position(well_no: Any) -> tuple[str, int] | None:
+    text = str(well_no or "").strip().upper()
+    if len(text) < 2 or text[0] not in ROWS or not text[1:].isdigit():
+        return None
+    column = int(text[1:])
+    if column not in COLUMNS:
+        return None
+    return text[0], column
+
+
+def _well_no(letter: str, column: int) -> str:
+    return f"{letter}{column:02d}"
+
+
+def _proteins(db: Session, order_id: int) -> list[MolecularTransfectionProtein]:
+    return list(
+        db.scalars(
+            select(MolecularTransfectionProtein)
+            .join(MolecularTransfectionItem, MolecularTransfectionItem.protein_id == MolecularTransfectionProtein.id)
+            .where(MolecularTransfectionItem.order_id == order_id)
+            .order_by(MolecularTransfectionItem.id)
+        ).all()
+    )
+
+
+def _chains(proteins: list[MolecularTransfectionProtein]) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
+    for protein in proteins:
+        key = _name(protein.protein_name)
+        if key and key not in found:
+            found[key] = (protein.heavy_chain or "", protein.light_chain or "")
+    return found
+
+
+def skip_wells(proteins: list[Any], *, fill_reserved: bool) -> list[LayoutWell]:
+    """按导入顺序竖排。fill_reserved 为假时每板跳过 G12、H12。"""
+    slots = [
+        (letter, column)
+        for column in COLUMNS
+        for letter in ROWS
+        if fill_reserved or (letter, column) not in RESERVED
+    ]
+    wells: list[LayoutWell] = []
+    placed = 0
+    for protein in proteins:
+        name = _name(getattr(protein, "protein_name", ""))
+        if not name:
+            continue
+        letter, column = slots[placed % len(slots)]
+        wells.append(LayoutWell(
+            plate_no=str(placed // len(slots) + 1),
+            well_no=_well_no(letter, column),
+            sample_name=name,
+        ))
+        placed += 1
+    return wells
+
+
+def _source_wells(db: Session, source_no: str) -> list[SynthesisSupernatantWell]:
+    rows = db.scalars(
+        select(SynthesisSupernatantWell).where(
+            func.lower(func.trim(SynthesisSupernatantWell.order_no)) == source_no.lower()
+        )
+    ).all()
+    found = []
+    for row in rows:
+        if str(row.order_no or "").strip() != source_no or row.not_synthesized:
+            continue
+        if not _name(row.sample_name) or _position(row.well_no) is None:
+            continue
+        found.append(row)
+    return found
+
+
+def exact_wells(
+    db: Session, order: MolecularTransfectionOrder, proteins: list[MolecularTransfectionProtein]
+) -> list[LayoutWell] | None:
+    """集合相等才沿用原孔。对不上、没填原订单号、或原订单号是转染工单号，都返回 None。"""
+    source_no = _name(order.source_order_no)
+    if not source_no or source_no.upper().startswith(TRANSFECTION_ORDER_PREFIX):
+        return None
+    uploaded = {_name(protein.protein_name) for protein in proteins}
+    uploaded.discard("")
+    if not uploaded:
+        return None
+    source = _source_wells(db, source_no)
+    synthesized = {_name(row.sample_name) for row in source}
+    if uploaded != synthesized:
+        return None
+    seen: set[tuple[str, str]] = set()
+    wells: list[LayoutWell] = []
+    for row in source:
+        plate_no = str(row.plate_no or "")
+        well_no = str(row.well_no or "").strip().upper()
+        key = (plate_no, well_no)
+        if key in seen:
+            continue
+        seen.add(key)
+        wells.append(LayoutWell(plate_no=plate_no, well_no=well_no, sample_name=_name(row.sample_name)))
+    return wells
+
+
+def compute(
+    db: Session, order: MolecularTransfectionOrder, *, fill_reserved: bool
+) -> tuple[str, bool, str, list[LayoutWell]]:
+    proteins = _proteins(db, order.id)
+    copied = exact_wells(db, order, proteins)
+    if copied is not None:
+        return MODE_EXACT, False, HINT_EXACT, copied
+    reserved = bool(fill_reserved)
+    hint = HINT_OLD if reserved else HINT_SKIP
+    return MODE_SKIP, True, hint, skip_wells(proteins, fill_reserved=reserved)
+
+
+def _stored_wells(db: Session, order: MolecularTransfectionOrder) -> list[SynthesisSupernatantWell] | None:
+    from modules.molecular_cell.transfection.service import handed_off_to
+
+    if not handed_off_to(db, order):
+        return None
+    rows = [
+        row for row in db.scalars(
+            select(SynthesisSupernatantWell).where(
+                func.lower(SynthesisSupernatantWell.order_no) == order.transfection_order_id.lower()
+            )
+        ).all()
+        if not row.not_synthesized and _name(row.sample_name) and _position(row.well_no)
+    ]
+    return rows or None
+
+
+def resolve(db: Session, order: MolecularTransfectionOrder, *, fill_reserved: bool) -> dict[str, Any]:
+    proteins = _proteins(db, order.id)
+    stored = _stored_wells(db, order)
+    if stored is not None:
+        wells: list[Any] = stored
+        mode, enabled, shown, hint = MODE_FROZEN, False, False, HINT_FROZEN
+    else:
+        mode, enabled, hint, computed = compute(db, order, fill_reserved=fill_reserved)
+        wells = computed
+        shown = False if mode == MODE_EXACT else bool(fill_reserved)
+    return {
+        "mode": mode,
+        "switch_enabled": enabled,
+        "fill_reserved": shown,
+        "hint": hint,
+        "wells": wells,
+        "chains": _chains(proteins),
+    }
+
+
+def _plates(wells: list[Any], chains: dict[str, tuple[str, str]]) -> list[dict[str, Any]]:
+    from modules.discovery.synthesis_progress.order_files import _well_position
+
+    ordered = sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+    grouped: dict[str, dict[tuple[str, int], Any]] = {}
+    for well in ordered:
+        position = _position(well.well_no)
+        if position is None:
+            continue
+        plate = grouped.setdefault(str(well.plate_no or ""), {})
+        current = plate.get(position)
+        if current is None or (not _name(current.sample_name) and _name(well.sample_name)):
+            plate[position] = well
+    plates = []
+    for index, plate_no in enumerate(sorted(grouped), start=1):
+        rows = []
+        for letter in ROWS:
+            row_wells = []
+            for column in COLUMNS:
+                well = grouped[plate_no].get((letter, column))
+                name = _name(well.sample_name) if well is not None else ""
+                heavy, light = chains.get(name, ("", "")) if name else ("", "")
+                title = " · ".join(part for part in (name, heavy, light) if part)
+                row_wells.append({"label": f"{letter}{column}", "name": name, "title": title})
+            rows.append({"letter": letter, "wells": row_wells})
+        plates.append({"no": index, "plate_no": plate_no, "rows": rows})
+    return plates
+
+
+def preview(db: Session, order_id: int, *, fill_reserved: bool = False) -> dict[str, Any]:
+    from modules.molecular_cell.transfection.service import TYPE_PLASMID, load_order
+
+    order = load_order(db, order_id)
+    if order.transfection_type != TYPE_PLASMID:
+        raise ValueError("只有质粒转染按这套规则排版")
+    payload = resolve(db, order, fill_reserved=fill_reserved)
+    return {
+        "mode": payload["mode"],
+        "switch_enabled": payload["switch_enabled"],
+        "fill_reserved": payload["fill_reserved"],
+        "hint": payload["hint"],
+        "plates": _plates(payload["wells"], payload["chains"]),
+    }
+
+
+def _workbook(order_no: str, target: str, wells: list[Any]):
+    from types import SimpleNamespace
+
+    from openpyxl import Workbook
+
+    from modules.discovery.synthesis_progress.order_files import (
+        _layout_file_name,
+        _well_position,
+        _write_plate_grid,
+        _write_well_detail,
+    )
+
+    ordered = sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+    plates: dict[str, list] = {}
+    for well in ordered:
+        plates.setdefault(str(well.plate_no or ""), []).append(well)
+    book = Workbook()
+    grid = book.active
+    grid.title = f"{order_no}布局表"[:31]
+    _write_plate_grid(grid, order_no, target, plates, [])
+    _write_well_detail(book.create_sheet("孔位明细"), plates, [])
+    output = BytesIO()
+    book.save(output)
+    output.seek(0)
+    filename = _layout_file_name(SimpleNamespace(target_name=target), order_no)
+    return output, filename
+
+
+def export_workbook(db: Session, order_id: int, *, fill_reserved: bool = False):
+    from modules.molecular_cell.transfection.service import TYPE_PLASMID, load_order
+
+    order = load_order(db, order_id)
+    if order.transfection_type != TYPE_PLASMID:
+        raise ValueError("只有质粒转染可以导出版布局")
+    payload = resolve(db, order, fill_reserved=fill_reserved)
+    if not payload["wells"]:
+        raise ValueError("还没有蛋白，排不出版布局")
+    return _workbook(order.transfection_order_id, _name(order.target_name), payload["wells"])
+
+
+def write_handoff_layout(db: Session, order: MolecularTransfectionOrder, *, fill_reserved: bool = False) -> None:
+    """把这次算出的布局写到转染工单号上，替换该单号上已有的孔。不走上清接收，不改发货日期和发货个数。"""
+    from modules.molecular_cell.transfection.service import TYPE_PLASMID
+
+    if order.transfection_type != TYPE_PLASMID:
+        return
+    _mode, _enabled, _hint, wells = compute(db, order, fill_reserved=fill_reserved)
+    order_no = order.transfection_order_id
+    existing = db.scalars(
+        select(SynthesisSupernatantWell).where(func.lower(SynthesisSupernatantWell.order_no) == order_no.lower())
+    ).all()
+    for row in existing:
+        db.delete(row)
+    db.flush()
+    seen: set[tuple[str, str]] = set()
+    for well in wells:
+        plate_no = str(well.plate_no or "")
+        well_no = str(well.well_no or "").strip().upper()
+        name = _name(well.sample_name)
+        key = (plate_no, well_no)
+        if not name or not well_no or key in seen:
+            continue
+        seen.add(key)
+        db.add(SynthesisSupernatantWell(
+            order_no=order_no,
+            corp_name=INTERNAL_CORP,
+            plate_no=plate_no,
+            well_no=well_no,
+            sample_name=name,
+            not_synthesized=False,
+        ))
+    db.flush()

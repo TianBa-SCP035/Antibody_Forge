@@ -58,6 +58,11 @@ class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class HandoffSynthesisRequest(BaseModel):
+    id: int = Field(gt=0)
+    fill_reserved: bool = False
+
+
 class SynthesisMatchRequest(BaseModel):
     synthesis_code: str = Field(default="", max_length=64)
 
@@ -150,11 +155,38 @@ def handoff_library(
 
 @router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, audit="交接转染工单至合成与验证")])
 def handoff_synthesis(
-    data: OrderIdRequest,
+    data: HandoffSynthesisRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.handoff_to_synthesis(db, data.id, created_by=actor_name(current_user)))
+    return success(
+        service.handoff_to_synthesis(
+            db, data.id, created_by=actor_name(current_user), fill_reserved=data.fill_reserved
+        )
+    )
+
+
+@router.get("/plate_layout", dependencies=[require(PAGE_PERMISSION)])
+def plasmid_plate_layout(
+    order_id: int = Query(gt=0),
+    fill_reserved: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> dict:
+    from modules.molecular_cell.transfection.plate_layout import preview
+
+    return success(preview(db, order_id, fill_reserved=fill_reserved))
+
+
+@router.get("/plate_layout/export", dependencies=[require(PAGE_PERMISSION)])
+def export_plasmid_plate_layout(
+    order_id: int = Query(gt=0),
+    fill_reserved: bool = Query(default=False),
+    db: Session = Depends(get_db),
+) -> Response:
+    from modules.molecular_cell.transfection.plate_layout import export_workbook
+
+    output, filename = export_workbook(db, order_id, fill_reserved=fill_reserved)
+    return xlsx_response(output, filename)
 
 
 @router.get("/order_proteins", dependencies=[require(PAGE_PERMISSION)])

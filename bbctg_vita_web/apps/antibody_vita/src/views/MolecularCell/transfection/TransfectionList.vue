@@ -341,7 +341,11 @@
           :order-code="editingRow.transfection_order_id"
           :can-edit="canEdit"
           :lock-reason="proteinLockReason"
+          :plasmid="editingRow.transfection_type === TYPE_PLASMID"
+          :handed-off="Boolean(editingRow.synthesis_order_id)"
+          :fill-reserved="Boolean(fillReservedByOrder[editingRow.id])"
           @changed="onProteinsChanged"
+          @update:fill-reserved="setFillReserved(editingRow.id, $event)"
         />
       </template>
     </WorkbenchDrawer>
@@ -556,7 +560,16 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { Download, fetchTransfectionRecordedTargets, Plus, Search, Tickets, TYPE_PCR, typeHints: TYPE_HINTS }
+    return {
+      Download,
+      fetchTransfectionRecordedTargets,
+      Plus,
+      Search,
+      Tickets,
+      TYPE_PCR,
+      TYPE_PLASMID,
+      typeHints: TYPE_HINTS,
+    }
   },
   data() {
     return {
@@ -582,6 +595,7 @@ export default {
       listLoaded: false,
       consumingFocus: false,
       pcrExpandedId: null,
+      fillReservedByOrder: {},
     }
   },
   computed: {
@@ -906,7 +920,7 @@ export default {
       }
       if (!await this.flushEditorForAction(row)) return
       try {
-        const result = await handoffTransfectionToSynthesis(row.id)
+        const result = await handoffTransfectionToSynthesis(row.id, Boolean(this.fillReservedByOrder[row.id]))
         this.applySavedFields(result.order, ['synthesis_order_id'])
         ElMessage.success(`已交接为合成与验证单 ${result.synthesis_order_id}`)
       } catch (error) {
@@ -923,6 +937,9 @@ export default {
     },
     onProteinsChanged(order) {
       applyProteinOrderChange(this, order)
+    },
+    setFillReserved(orderId, value) {
+      this.fillReservedByOrder = { ...this.fillReservedByOrder, [orderId]: Boolean(value) }
     },
     openProteinLibrary() {
       this.$router.push({ name: 'TransfectionProteins' })

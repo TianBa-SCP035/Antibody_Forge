@@ -77,12 +77,31 @@ export function handoffLibraryToTransfection(libraryOrderId: number | string) {
   );
 }
 
-export function handoffTransfectionToSynthesis(id: number | string) {
-  return requestClient.post(`${BASE}/handoff_synthesis`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+export function handoffTransfectionToSynthesis(id: number | string, fillReserved = false) {
+  return requestClient.post(
+    `${BASE}/handoff_synthesis`,
+    { id, fill_reserved: fillReserved },
+    { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function fetchOrderProteins(orderId: number | string) {
   return requestClient.get(`${BASE}/order_proteins`, { params: { order_id: orderId }, ...skipGlobalErrorHandler });
+}
+
+export function fetchTransfectionPlateLayout(orderId: number | string, fillReserved = false) {
+  return requestClient.get(`${BASE}/plate_layout`, {
+    params: { order_id: orderId, fill_reserved: fillReserved },
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function exportTransfectionPlateLayout(orderId: number | string, fillReserved = false) {
+  return requestClient.download(`${BASE}/plate_layout/export`, {
+    params: { order_id: orderId, fill_reserved: fillReserved },
+    timeout: DOWNLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
 }
 
 export function importTransfectionProteins(orderId: number | string, items: ProteinImportItem[]) {

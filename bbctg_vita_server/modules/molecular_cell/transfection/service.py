@@ -399,7 +399,10 @@ def _is_blank(value: Any) -> bool:
 
 
 def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrder | None:
-    """蛋白名对上清 sample_name：去首尾空白后原文相等。对上的蛋白只指向一张原单才返回那张。"""
+    """蛋白名对上清 sample_name：去首尾空白后原文相等。对上的蛋白只指向一张原单才返回那张。
+
+    质粒转染交接写在 TRF- 工单号上的版布局孔不参与，避免盖掉合成公司原单。
+    """
     wanted = {name.strip() for name in names if name and name.strip()}
     if not wanted:
         return None
@@ -412,6 +415,8 @@ def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrd
     for sample_name, order_no in wells:
         sample = str(sample_name or "").strip()
         number = str(order_no or "").strip()
+        if number.upper().startswith(TRANSFECTION_ORDER_PREFIX):
+            continue
         if sample in wanted and number:
             order_nos.add(number)
     if len(order_nos) != 1:
@@ -924,11 +929,14 @@ def handoff_from_library(
     return serialize_rows(db, [row])[0]
 
 
-def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
+def handoff_to_synthesis(
+    db: Session, row_id: int, created_by: str | None = None, *, fill_reserved: bool = False
+) -> dict[str, Any]:
     """已完成的转染工单交接为合成与验证单。
 
     订单号一律写转染工单号，不抄原订单编号。PCR 的合成、发货日期取本单这两列，空着就传空。
     质粒转染的合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
+    质粒转染同时把版布局写到这个工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
     """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
@@ -986,6 +994,10 @@ def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None
     synthesis.order_no = row.transfection_order_id
     if row.order_sender:
         synthesis.order_sender = row.order_sender
+    if plasmid:
+        from modules.molecular_cell.transfection.plate_layout import write_handoff_layout
+
+        write_handoff_layout(db, row, fill_reserved=bool(fill_reserved))
     db.commit()
     return {"synthesis_order_id": synthesis.synthesis_order_id, "order": serialize_rows(db, [row])[0]}
 

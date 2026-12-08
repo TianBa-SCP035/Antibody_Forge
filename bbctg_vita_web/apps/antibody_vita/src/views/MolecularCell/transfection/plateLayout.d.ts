@@ -10,6 +10,7 @@ export function platesFromItems(
   }>,
 ): Array<{
   no: number;
+  plate_no?: string;
   rows: Array<{
     letter: string;
     wells: Array<{

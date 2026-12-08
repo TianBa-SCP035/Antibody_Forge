@@ -3,6 +3,7 @@
 import re
 import unittest
 from datetime import date
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -31,7 +32,8 @@ from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.molecular_cell.library_orders import service as library_service
-from modules.molecular_cell.transfection import proteins, service
+from modules.discovery.synthesis_progress import order_files
+from modules.molecular_cell.transfection import plate_layout, proteins, service
 from modules.molecular_cell.transfection import routes as transfection_routes
 from support import DbTestCase
 
@@ -922,6 +924,10 @@ class TransfectionTests(DbTestCase):
         synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
         self.assertEqual(synthesis.order_no, order["transfection_order_id"])
         self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
+        self.assertEqual(
+            self.db.query(SynthesisSupernatantWell).filter_by(order_no=order["transfection_order_id"]).count(),
+            0,
+        )
         self.assertEqual(synthesis.supply_mode, "改亚型")
         self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-01", "2026-11-02"))
 
@@ -1075,6 +1081,155 @@ class TransfectionTests(DbTestCase):
         self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-10", "2026-11-14"))
         self.assertEqual(synthesis.supply_mode, "内部转染")
 
+    def _placed(self, order_id, fill_reserved=False):
+        payload = plate_layout.preview(self.db, order_id, fill_reserved=fill_reserved)
+        placed = []
+        for plate in payload["plates"]:
+            names = {
+                well["label"]: well["name"]
+                for row in plate["rows"]
+                for well in row["wells"]
+                if well["name"]
+            }
+            placed.append((plate["plate_no"], names))
+        return payload, placed
+
+    def _ready(self, rows, **fields):
+        order = self._order(**{
+            "project_code": "P9",
+            "pm": "李四",
+            "mouse_strain": "RN",
+            "target_name": "CD19",
+            "target_codes": ["T9"],
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-14",
+            **fields,
+        })
+        return proteins.import_proteins(self.db, order["id"], rows)["order"]
+
+    def test_skip_slots_leave_g12_h12_until_switch_on(self):
+        class Protein:
+            def __init__(self, name):
+                self.protein_name = name
+
+        plain = plate_layout.skip_wells([Protein(f"P{i}") for i in range(1, 96)], fill_reserved=False)
+        self.assertEqual((plain[0].plate_no, plain[0].well_no, plain[0].sample_name), ("1", "A01", "P1"))
+        self.assertEqual((plain[7].well_no, plain[8].well_no), ("H01", "A02"))
+        self.assertEqual((plain[93].plate_no, plain[93].well_no, plain[93].sample_name), ("1", "F12", "P94"))
+        self.assertEqual((plain[94].plate_no, plain[94].well_no, plain[94].sample_name), ("2", "A01", "P95"))
+        self.assertFalse(any(item.plate_no == "1" and item.well_no in {"G12", "H12"} for item in plain))
+
+        filled = plate_layout.skip_wells([Protein(f"P{i}") for i in range(1, 98)], fill_reserved=True)
+        self.assertEqual((filled[94].plate_no, filled[94].well_no, filled[94].sample_name), ("1", "G12", "P95"))
+        self.assertEqual((filled[95].plate_no, filled[95].well_no, filled[95].sample_name), ("1", "H12", "P96"))
+        self.assertEqual((filled[96].plate_no, filled[96].well_no, filled[96].sample_name), ("2", "A01", "P97"))
+
+    def test_plasmid_layout_exact_copies_wells_and_partial_does_not(self):
+        self._synthesis(synthesis_order_id="SYN-LAYOUT", order_no="CN-9", target_name="CD19", target_codes=["T9"])
+        self._well(" Ab1 ", "CN-9", plate_no="板A", well_no="H12")
+        self._well("Ab2", "CN-9", plate_no="板A", well_no="C03")
+        self._well("Ab3", "CN-9", plate_no="板B", well_no="A02")
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-9", corp_name="擎科", sample_name="Ab0", not_synthesized=True,
+        ))
+        self.db.commit()
+
+        exact = self._ready(_rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None), ("Ab3", "H3", "L3")))
+        self.assertEqual(exact["source_order_no"], "CN-9")
+        payload, placed = self._placed(exact["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_EXACT)
+        self.assertFalse(payload["switch_enabled"])
+        self.assertEqual(placed, [
+            ("板A", {"H12": "Ab1", "C3": "Ab2"}),
+            ("板B", {"A2": "Ab3"}),
+        ])
+        self.assertEqual(
+            next(well["title"] for row in payload["plates"][0]["rows"] for well in row["wells"] if well["label"] == "H12"),
+            "Ab1 · H1 · L1",
+        )
+
+        cleared = self.db.get(MolecularTransfectionOrder, exact["id"])
+        cleared.source_order_no = None
+        self.db.commit()
+        payload, placed = self._placed(exact["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": "Ab1", "B1": "Ab2", "C1": "Ab3"})])
+
+        mixed = self._ready(_rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None), ("Nope", "H4", "L4")))
+        self.assertEqual(mixed["source_order_no"], "CN-9")
+        payload, placed = self._placed(mixed["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertTrue(payload["switch_enabled"])
+        self.assertFalse(payload["fill_reserved"])
+        self.assertEqual(placed, [("1", {"A1": "Ab1", "B1": "Ab2", "C1": "Nope"})])
+
+        subset = self._ready(_rows(("Ab1", "H1", "L1")))
+        self.assertEqual(subset["source_order_no"], "CN-9")
+        _payload, placed = self._placed(subset["id"], fill_reserved=True)
+        self.assertEqual(_payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": "Ab1"})])
+
+        self._well("Cd1", "CN-1", plate_no="P1", well_no="B02")
+        self._well("Cd2", "CN-1", plate_no="P1", well_no="D04")
+        self._well("Cd1", "CN-2", plate_no="P9", well_no="A01")
+        split = self._ready(_rows(("Cd1", "Hx", "Lx"), ("Cd2", "Hy", None)))
+        self.assertIsNone(split["source_order_no"])
+        named = service.save(self.db, {"id": split["id"], "source_order_no": "CN-1"})
+        self.assertEqual(named["source_order_no"], "CN-1")
+        payload, placed = self._placed(split["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_EXACT)
+        self.assertEqual(placed, [("P1", {"B2": "Cd1", "D4": "Cd2"})])
+        service.save(self.db, {"id": split["id"], "source_order_no": "CN-2"})
+        payload, placed = self._placed(split["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": "Cd1", "B1": "Cd2"})])
+
+    def test_plasmid_layout_handoff_matches_synthesis_download(self):
+        self._synthesis(synthesis_order_id="SYN-KEEP", order_no="CN-9", target_name="CD19", target_codes=["T9"])
+        self._well("AbZ", "CN-9", plate_no="原板", well_no="A03")
+        order = self._ready(_rows(("AbZ", "HZ", "LZ")))
+        self.assertEqual(order["source_order_no"], "CN-9")
+        before, before_name = plate_layout.export_workbook(self.db, order["id"], fill_reserved=True)
+        service.handoff_to_synthesis(self.db, order["id"], fill_reserved=True)
+        synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
+        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (1, 1))
+        after, after_name = order_files.export_plate_layout(self.db, synthesis.id)
+        self.assertEqual(before_name, after_name)
+        self.assertEqual(_occupied(before), _occupied(after))
+        self.assertEqual(_occupied(after), [("原板", "A03", "AbZ")])
+        frozen, placed = self._placed(order["id"], fill_reserved=True)
+        self.assertEqual(frozen["mode"], plate_layout.MODE_FROZEN)
+        self.assertFalse(frozen["switch_enabled"])
+        self.assertEqual(placed, [("原板", {"A3": "AbZ"})])
+
+        again = self._order(target_name="CD19", target_codes=["T9"])
+        imported = proteins.import_proteins(self.db, again["id"], _rows(("AbZ", "HZ", "LZ")))
+        self.assertEqual(imported["order"]["source_order_no"], "CN-9")
+
+        synthesis_service.delete(self.db, synthesis.id)
+        self.assertEqual(
+            self.db.query(SynthesisSupernatantWell).filter_by(order_no=order["transfection_order_id"]).count(),
+            0,
+        )
+        restored, placed = self._placed(order["id"])
+        self.assertEqual(restored["mode"], plate_layout.MODE_EXACT)
+        self.assertEqual(placed, [("原板", {"A3": "AbZ"})])
+        self.assertEqual(
+            self.db.query(SynthesisSupernatantWell).filter_by(order_no="CN-9").count(),
+            1,
+        )
+
+
+def _occupied(output):
+    book = load_workbook(BytesIO(output.getvalue()))
+    detail = book.worksheets[1]
+    found = []
+    for index in range(2, detail.max_row + 1):
+        name = detail.cell(index, 3).value
+        if name and name != "\\":
+            found.append((detail.cell(index, 1).value, detail.cell(index, 2).value, name))
+    return found
+
 
 def _user(permissions, superuser=False) -> UserContext:
     return UserContext(id=1, username="u", display_name="u", roles=[], permissions=permissions, is_superuser=superuser)
@@ -1150,6 +1305,8 @@ class TransfectionHttpPermissionTests(DbTestCase):
             ("POST", "/api/molecular-cell/transfection/delete", {"id": 1}),
             ("POST", "/api/molecular-cell/transfection/handoff_library", {"library_order_id": 1}),
             ("POST", "/api/molecular-cell/transfection/handoff_synthesis", {"id": 1}),
+            ("GET", "/api/molecular-cell/transfection/plate_layout?order_id=1", None),
+            ("GET", "/api/molecular-cell/transfection/plate_layout/export?order_id=1", None),
             ("POST", "/api/molecular-cell/transfection/proteins/list", {}),
             ("POST", "/api/molecular-cell/transfection/proteins/clear", {"id": 1}),
         ):

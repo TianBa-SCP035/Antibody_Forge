@@ -66,13 +66,23 @@
       </ElTableColumn>
     </ElTable>
 
-    <section v-if="plates.length" class="plate-layout">
+    <section v-if="showLayout" v-loading="layoutLoading" class="plate-layout">
       <div class="plate-layout-head">
         <h3 class="protein-title">版布局</h3>
-        <span class="plate-hint">按清单顺序竖向排：A1→H1，再 A2→H2</span>
+        <ElButton v-if="plasmid" link type="primary" size="small" @click="exportLayout">导出版布局</ElButton>
+        <span class="plate-hint">{{ layoutHint }}</span>
+        <ElCheckbox
+          v-if="plasmid && items.length"
+          class="plate-switch"
+          :model-value="switchChecked"
+          :disabled="switchDisabled"
+          @update:model-value="onSwitch"
+        >
+          内部老质粒，排满 G12、H12
+        </ElCheckbox>
       </div>
-      <div v-for="plate in plates" :key="plate.no" class="plate">
-        <p v-if="plates.length > 1" class="plate-no">第 {{ plate.no }} 板</p>
+      <div v-for="plate in plates" :key="plate.plate_no || plate.no" class="plate">
+        <p v-if="plates.length > 1" class="plate-no">{{ plate.plate_no || `第 ${plate.no} 板` }}</p>
         <div class="plate-scroll">
           <table class="plate-grid">
             <thead>
@@ -109,6 +119,7 @@ import { UploadFilled } from '@element-plus/icons-vue';
 import {
   ElAlert,
   ElButton,
+  ElCheckbox,
   ElIcon,
   ElMessage,
   ElMessageBox,
@@ -124,7 +135,9 @@ import { extractApiError, notifyApiError } from '#/api/errors';
 import {
   clearTransfectionProteins,
   exportOrderProteins,
+  exportTransfectionPlateLayout,
   fetchOrderProteins,
+  fetchTransfectionPlateLayout,
   importTransfectionProteins,
 } from '#/api/molecularTransfection';
 import { downloadBlob } from '#/utils/file-resource';
@@ -140,23 +153,50 @@ type OrderProtein = {
   registered_here: boolean;
 };
 
+type PlateLayout = {
+  mode: string;
+  switch_enabled: boolean;
+  fill_reserved: boolean;
+  hint: string;
+  plates: Array<{
+    no: number;
+    plate_no?: string;
+    rows: Array<{ letter: string; wells: Array<{ label: string; name: string; title: string }> }>;
+  }>;
+};
+
 const props = defineProps<{
   canEdit: boolean;
+  fillReserved?: boolean;
+  handedOff?: boolean;
   lockReason?: string;
   orderCode?: string;
   orderId: number;
+  plasmid?: boolean;
 }>();
-const emit = defineEmits<{ changed: [order: Record<string, unknown>] }>();
+const emit = defineEmits<{
+  changed: [order: Record<string, unknown>];
+  'update:fillReserved': [value: boolean];
+}>();
 
 const router = useRouter();
 const items = ref<OrderProtein[]>([]);
+const layout = ref<PlateLayout | null>(null);
 const loading = ref(false);
+const layoutLoading = ref(false);
 const importing = ref(false);
 const clearing = ref(false);
 const problems = ref('');
 const importable = computed(() => props.canEdit && !props.lockReason);
-const plates = computed(() => platesFromItems(items.value));
+const plates = computed(() => (props.plasmid ? layout.value?.plates || [] : platesFromItems(items.value)));
+const showLayout = computed(() => (props.plasmid ? items.value.length > 0 : plates.value.length > 0));
+const layoutHint = computed(() =>
+  props.plasmid ? layout.value?.hint || '按上传顺序竖排，每板空出 G12、H12' : '按清单顺序竖向排：A1→H1，再 A2→H2',
+);
+const switchChecked = computed(() => (layout.value?.switch_enabled ? Boolean(props.fillReserved) : false));
+const switchDisabled = computed(() => layoutLoading.value || !layout.value?.switch_enabled);
 let loadSeq = 0;
+let layoutSeq = 0;
 
 async function load() {
   const seq = ++loadSeq;
@@ -164,13 +204,54 @@ async function load() {
   try {
     const data = await fetchOrderProteins(props.orderId);
     if (seq === loadSeq) items.value = data?.items || [];
+    if (seq === loadSeq) await loadLayout();
   } catch (error) {
     if (seq === loadSeq) {
       items.value = [];
+      layout.value = null;
       notifyApiError(error, { messages: { default: '加载转染蛋白失败' } });
     }
   } finally {
     if (seq === loadSeq) loading.value = false;
+  }
+}
+
+async function loadLayout() {
+  if (!props.plasmid || !items.value.length) {
+    layout.value = null;
+    return;
+  }
+  const seq = ++layoutSeq;
+  const orderId = props.orderId;
+  layoutLoading.value = true;
+  try {
+    const data = await fetchTransfectionPlateLayout(orderId, Boolean(props.fillReserved));
+    if (seq !== layoutSeq || orderId !== props.orderId) return;
+    layout.value = data;
+    if (!data?.switch_enabled && props.fillReserved) emit('update:fillReserved', false);
+  } catch (error) {
+    if (seq === layoutSeq) {
+      layout.value = null;
+      notifyApiError(error, { messages: { default: '版布局加载失败' } });
+    }
+  } finally {
+    if (seq === layoutSeq) layoutLoading.value = false;
+  }
+}
+
+function onSwitch(value: boolean | number | string) {
+  if (switchDisabled.value) return;
+  emit('update:fillReserved', Boolean(value));
+}
+
+async function exportLayout() {
+  try {
+    downloadBlob(
+      await exportTransfectionPlateLayout(props.orderId, Boolean(props.fillReserved)),
+      `${props.orderCode || props.orderId}孔板上清布局.xlsx`,
+    );
+  } catch (error) {
+    notifyApiError(error, { messages: { default: '导出版布局失败' } });
   }
 }
 
@@ -179,9 +260,17 @@ watch(
   () => {
     problems.value = '';
     items.value = [];
+    layout.value = null;
     load();
   },
   { immediate: true },
+);
+
+watch(
+  () => [props.fillReserved, props.handedOff, props.plasmid] as const,
+  () => {
+    if (props.plasmid && items.value.length) void loadLayout();
+  },
 );
 
 async function readRows(file: File) {
@@ -378,10 +467,20 @@ function openLibrary() {
 
 .plate-layout-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+.plate-switch {
+  flex-basis: 100%;
+  height: 24px;
+}
+
+.plate-switch :deep(.el-checkbox__label) {
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .plate-hint,

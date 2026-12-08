@@ -1025,6 +1025,48 @@ CREATE TABLE IF NOT EXISTS molecular_detection_file (
     FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
 ) COMMENT='检测与合成测序文件';
 
+CREATE TABLE IF NOT EXISTS molecular_group_a_order (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  group_a_order_id VARCHAR(32) NOT NULL COMMENT '内部工单号',
+  system_order_no VARCHAR(64) NULL COMMENT '系统订单号',
+  source_synthesis_order_id BIGINT NULL COMMENT '来源改造单ID',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
+  mouse_strain VARCHAR(128) NULL COMMENT '小鼠品系',
+  pm VARCHAR(64) NULL COMMENT 'PM',
+  target_name VARCHAR(128) NULL COMMENT '靶点名称',
+  target_codes JSON NULL COMMENT '靶点编号列表',
+  eng_type VARCHAR(128) NULL COMMENT '改造类型',
+  eng_method VARCHAR(128) NULL COMMENT '改造方式',
+  eng_requirement VARCHAR(1000) NULL COMMENT '改造要求',
+  eng_parent_seq VARCHAR(500) NULL COMMENT '母本序列',
+  strategy_url VARCHAR(1000) NULL COMMENT '项目策略地址',
+  status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '状态',
+  transfection_order_id VARCHAR(32) NULL COMMENT '交出去的转染单号',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_group_a_order_id (group_a_order_id),
+  UNIQUE KEY uk_molecular_group_a_order_source (source_synthesis_order_id),
+  UNIQUE KEY uk_molecular_group_a_order_transfection (transfection_order_id),
+  KEY idx_molecular_group_a_order_status (status)
+) COMMENT='A组构建工单';
+
+CREATE TABLE IF NOT EXISTS molecular_group_a_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT 'A组工单ID',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_group_a_file_order_id (order_id),
+  CONSTRAINT fk_molecular_group_a_file_order
+    FOREIGN KEY (order_id) REFERENCES molecular_group_a_order (id)
+) COMMENT='A组构建策略表格';
+
 CREATE TABLE IF NOT EXISTS molecular_cell_checkout_request (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   request_no VARCHAR(32) NOT NULL COMMENT '申请单号',

@@ -1,0 +1,618 @@
+<template>
+  <div class="group-a-page">
+    <div class="page-header-band">
+      <div class="title-group">
+        <h1 class="page-title">A组构建</h1>
+        <p class="page-subtitle">从改造单交接，或自己新建。可以直接结题，或交到质粒转染。</p>
+      </div>
+      <div class="header-actions">
+        <span class="total-count">共 {{ total }} 条</span>
+        <ElButton size="small" type="primary" @click="createOrder">新建</ElButton>
+        <ElButton size="small" :disabled="!canHandoff" @click="openHandoff">从改造单交接</ElButton>
+      </div>
+    </div>
+
+    <section class="workbench-panel">
+      <div class="stats-strip">
+        <button
+          v-for="item in statusTiles"
+          :key="item.status"
+          type="button"
+          class="stat-tile stat-tile-interactive"
+          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
+          @click="selectStatus(item.status)"
+        >
+          <span class="stat-copy">
+            <span class="stat-label">{{ item.status }}</span>
+            <small>{{ item.hint }}</small>
+          </span>
+          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
+        </button>
+      </div>
+    </section>
+
+    <div class="filter-strip">
+      <ElInput
+        v-model="listQuery.keyword"
+        class="filter-keyword"
+        clearable
+        placeholder="工单号、系统订单号、项目、靶点、PM"
+        @keyup.enter="handleFilter"
+        @clear="handleFilter"
+      />
+      <ElButton type="primary" @click="handleFilter">查询</ElButton>
+      <ElButton @click="reset">重置</ElButton>
+    </div>
+
+    <ElCard shadow="never" class="list-table-card">
+      <ElTable
+        v-loading="loading"
+        :data="list"
+        size="small"
+        stripe
+        highlight-current-row
+        empty-text="还没有 A组单"
+        @row-click="openDrawer"
+      >
+        <ElTableColumn prop="group_a_order_id" label="内部工单号" min-width="148" />
+        <ElTableColumn prop="system_order_no" label="系统订单号" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
+        <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
+        <ElTableColumn prop="status" label="状态" width="96" />
+        <ElTableColumn prop="source_synthesis_no" label="来源改造单" min-width="140" show-overflow-tooltip />
+        <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
+      </ElTable>
+      <ElPagination
+        v-show="total > 0"
+        v-model:current-page="listQuery.page"
+        v-model:page-size="listQuery.limit"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        class="list-pagination"
+        @size-change="handleFilter"
+        @current-change="getList"
+      />
+    </ElCard>
+
+    <WorkbenchDrawer
+      v-model="drawerVisible"
+      size="640px"
+      label-width="108px"
+      title-mark
+      :title="editingRow?.group_a_order_id || 'A组构建'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
+    >
+      <template #meta>
+        <p v-if="editingRow" class="drawer-header-meta">
+          {{ editingRow.status }}
+          <template v-if="editingRow.transfection_order_id"> · {{ editingRow.transfection_order_id }}</template>
+        </p>
+      </template>
+      <template #actions>
+        <ElButton size="small" :disabled="!canHandoff || !isOpen" @click="confirmConclude">直接结题</ElButton>
+        <ElButton size="small" type="primary" :disabled="!canHandoff || !isOpen" @click="confirmPlasmid">交质粒转染</ElButton>
+      </template>
+      <template #field="{ field }">
+        <ElInput
+          v-if="field.key === 'target_codes'"
+          v-model="codesInput"
+          maxlength="500"
+          clearable
+          placeholder="多个用 & 连接"
+          @blur="saveManual('target_codes')"
+        />
+        <ElInput
+          v-else-if="longKeys.has(field.key)"
+          v-model="editingRow[field.key]"
+          type="textarea"
+          :rows="3"
+          :maxlength="field.key === 'eng_parent_seq' ? 500 : 1000"
+          @blur="saveManual(field.key)"
+        />
+        <div v-else-if="field.key === 'strategy_url'" class="url-field">
+          <ElInput
+            v-model="editingRow.strategy_url"
+            maxlength="1000"
+            clearable
+            placeholder="https://"
+            @blur="saveManual('strategy_url')"
+          />
+          <a
+            v-if="safeUrl(editingRow.strategy_url)"
+            class="strategy-link"
+            :href="editingRow.strategy_url"
+            target="_blank"
+            rel="noopener noreferrer"
+          >打开</a>
+        </div>
+        <ElInput
+          v-else-if="editableKeys.has(field.key)"
+          v-model="editingRow[field.key]"
+          :maxlength="textLimit(field.key)"
+          clearable
+          @blur="saveManual(field.key)"
+        />
+        <span v-else>{{ display(field.key) }}</span>
+      </template>
+      <template #after-fields>
+        <h3 class="file-title">项目策略表格</h3>
+        <div class="file-slot-head">
+          <span>xlsx、xls、csv，只存文件</span>
+          <ElUpload
+            accept=".xlsx,.xls,.csv"
+            :show-file-list="false"
+            :disabled="uploading"
+            :http-request="uploadFile"
+          >
+            <ElButton size="small" :loading="uploading">上传</ElButton>
+          </ElUpload>
+        </div>
+        <div v-for="file in editingRow?.files || []" :key="file.id" class="file-row">
+          <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
+            {{ file.original_name }}
+          </button>
+          <ElButton link type="danger" @click="removeFile(file)">删除</ElButton>
+        </div>
+      </template>
+    </WorkbenchDrawer>
+
+    <ElDialog v-model="handoffVisible" title="从改造单交接" width="720px" append-to-body>
+      <div class="filter-strip dialog-filter">
+        <ElInput
+          v-model="handoffKeyword"
+          clearable
+          placeholder="单号、项目、靶点、PM"
+          @keyup.enter="loadCandidates"
+        />
+        <ElButton type="primary" @click="loadCandidates">查询</ElButton>
+      </div>
+      <ElTable v-loading="handoffLoading" :data="candidates" size="small" empty-text="没有可交接的改造单" max-height="360">
+        <ElTableColumn prop="synthesis_order_id" label="系统单号" min-width="140" />
+        <ElTableColumn prop="order_no" label="订单号" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
+        <ElTableColumn label="" width="72">
+          <template #default="{ row }">
+            <ElButton link type="primary" :disabled="handing" @click="confirmHandoff(row)">交接</ElButton>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </ElDialog>
+  </div>
+</template>
+
+<script>
+import {
+  ElButton,
+  ElCard,
+  ElDialog,
+  ElInput,
+  ElMessage,
+  ElMessageBox,
+  ElPagination,
+  ElTable,
+  ElTableColumn,
+  ElUpload,
+} from 'element-plus'
+import { useUserStore } from '@vben/stores'
+
+import { notifyApiError } from '#/api/errors'
+import {
+  concludeGroupAOrder,
+  deleteGroupAFile,
+  downloadGroupAFile,
+  fetchGroupAEngineeringOrders,
+  fetchGroupAList,
+  GROUP_A_HANDOFF,
+  handoffGroupAFromSynthesis,
+  handoffGroupAToTransfection,
+  saveGroupAOrder,
+  uploadGroupAFile,
+} from '#/api/molecularGroupA'
+import { WorkbenchDrawer } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
+import { downloadBlob } from '#/utils/file-resource'
+
+const EDITABLE = [
+  'system_order_no',
+  'project_code',
+  'mouse_strain',
+  'pm',
+  'target_name',
+  'target_codes',
+  'eng_type',
+  'eng_method',
+  'eng_requirement',
+  'eng_parent_seq',
+  'strategy_url',
+]
+const LONG_KEYS = new Set(['eng_requirement', 'eng_parent_seq'])
+const LIMITS = {
+  system_order_no: 64,
+  project_code: 64,
+  mouse_strain: 128,
+  pm: 64,
+  target_name: 128,
+  eng_type: 128,
+  eng_method: 128,
+}
+
+export default {
+  name: 'GroupAList',
+  components: {
+    ElButton,
+    ElCard,
+    ElDialog,
+    ElInput,
+    ElPagination,
+    ElTable,
+    ElTableColumn,
+    ElUpload,
+    WorkbenchDrawer,
+  },
+  data() {
+    return {
+      loading: false,
+      uploading: false,
+      handing: false,
+      list: [],
+      total: 0,
+      stats: {},
+      listQuery: { page: 1, limit: 20, keyword: '', status: '' },
+      drawerVisible: false,
+      editingRow: null,
+      codesInput: '',
+      manualSnapshot: {},
+      editableKeys: new Set(EDITABLE),
+      longKeys: LONG_KEYS,
+      handoffVisible: false,
+      handoffKeyword: '',
+      handoffLoading: false,
+      candidates: [],
+    }
+  },
+  computed: {
+    canHandoff() {
+      return hasAccessCode(useUserStore().userInfo, GROUP_A_HANDOFF)
+    },
+    isOpen() {
+      return this.editingRow?.status === '进行中'
+    },
+    statusTiles() {
+      return [
+        { status: '进行中', hint: '还没结题', tone: 'stat-blue' },
+        { status: '已结题', hint: '直接结题', tone: 'stat-green' },
+        { status: '已交转染', hint: '已交质粒转染', tone: 'stat-teal' },
+      ]
+    },
+    editorSections() {
+      return [
+        {
+          title: '工单',
+          fields: [
+            { key: 'group_a_order_id', label: '内部工单号' },
+            { key: 'system_order_no', label: '系统订单号' },
+            { key: 'status', label: '状态' },
+            { key: 'source_synthesis_no', label: '来源改造单' },
+            { key: 'source_order_no', label: '来源订单号' },
+            { key: 'transfection_order_id', label: '转染单号' },
+          ],
+        },
+        {
+          title: '项目',
+          fields: [
+            { key: 'project_code', label: '项目编号' },
+            { key: 'mouse_strain', label: '小鼠品系' },
+            { key: 'pm', label: 'PM' },
+            { key: 'target_name', label: '靶点' },
+            { key: 'target_codes', label: '靶点编号', wide: true },
+          ],
+        },
+        {
+          title: '改造与策略',
+          fields: [
+            { key: 'eng_type', label: '改造类型' },
+            { key: 'eng_method', label: '改造方式' },
+            { key: 'eng_requirement', label: '改造要求', wide: true },
+            { key: 'eng_parent_seq', label: '母本序列', wide: true },
+            { key: 'strategy_url', label: '策略地址', wide: true },
+          ],
+        },
+      ]
+    },
+    editorIndex() {
+      if (!this.editingRow) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
+  },
+  created() {
+    this.getList()
+  },
+  methods: {
+    textLimit(key) {
+      return LIMITS[key] || 128
+    },
+    safeUrl(value) {
+      return /^https?:\/\//i.test(String(value || '').trim())
+    },
+    joinList(value) {
+      return Array.isArray(value) && value.length ? value.join('&') : '—'
+    },
+    display(key) {
+      const row = this.editingRow
+      if (!row) return '—'
+      if (key === 'target_codes') return this.joinList(row[key])
+      const value = row[key]
+      return value == null || value === '' ? '—' : value
+    },
+    async getList() {
+      this.loading = true
+      try {
+        const data = await fetchGroupAList({ ...this.listQuery })
+        this.list = data?.items || []
+        this.total = data?.total || 0
+        this.stats = data?.stats || {}
+        if (this.editingRow) {
+          const fresh = this.list.find((item) => item.id === this.editingRow.id)
+          if (fresh) this.applyOrder(fresh, false)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载 A组构建失败' } })
+      } finally {
+        this.loading = false
+      }
+    },
+    handleFilter() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    reset() {
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
+      this.getList()
+    },
+    selectStatus(status) {
+      this.listQuery.status = this.listQuery.status === status ? '' : status
+      this.handleFilter()
+    },
+    openDrawer(row) {
+      this.applyOrder(row, false)
+      this.drawerVisible = true
+    },
+    applyOrder(order, snapshot = true) {
+      this.editingRow = { ...order, files: order.files || [] }
+      this.codesInput = Array.isArray(order.target_codes) ? order.target_codes.join('&') : ''
+      if (snapshot || !this.manualSnapshot) {
+        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [
+          key,
+          key === 'target_codes' ? this.codesInput : (order[key] ?? ''),
+        ]))
+      }
+      const index = this.list.findIndex((item) => item.id === order.id)
+      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+    },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.applyOrder(next, false)
+    },
+    async createOrder() {
+      try {
+        const saved = await saveGroupAOrder({})
+        this.applyOrder(saved)
+        this.drawerVisible = true
+        ElMessage.success('已新建，系统订单号请手填')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '新建失败' } })
+      }
+    },
+    async saveManual(key) {
+      const row = this.editingRow
+      if (!row?.id) return
+      const value = key === 'target_codes' ? this.codesInput : (row[key] ?? '')
+      if (String(value ?? '') === String(this.manualSnapshot[key] ?? '')) return
+      try {
+        const saved = await saveGroupAOrder({ id: row.id, [key]: value })
+        this.manualSnapshot[key] = key === 'target_codes'
+          ? (Array.isArray(saved.target_codes) ? saved.target_codes.join('&') : '')
+          : (saved[key] ?? '')
+        this.applyOrder(saved, false)
+      } catch (error) {
+        if (key === 'target_codes') this.codesInput = this.manualSnapshot[key] ?? ''
+        else row[key] = this.manualSnapshot[key] ?? ''
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
+    },
+    openHandoff() {
+      if (!this.canHandoff) return
+      this.handoffVisible = true
+      this.loadCandidates()
+    },
+    async loadCandidates() {
+      this.handoffLoading = true
+      try {
+        const data = await fetchGroupAEngineeringOrders(this.handoffKeyword || '')
+        this.candidates = data?.items || []
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载改造单失败' } })
+      } finally {
+        this.handoffLoading = false
+      }
+    },
+    async confirmHandoff(row) {
+      if (!this.canHandoff || this.handing) return
+      try {
+        await ElMessageBox.confirm(
+          `把 ${row.synthesis_order_id} 交成一张 A组单？交完不再跟着原单改。`,
+          '从改造单交接',
+          { type: 'warning' },
+        )
+      } catch {
+        return
+      }
+      this.handing = true
+      try {
+        const saved = await handoffGroupAFromSynthesis(row.id)
+        this.handoffVisible = false
+        this.applyOrder(saved)
+        this.drawerVisible = true
+        ElMessage.success('已交接，系统订单号请手填')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '交接失败' } })
+      } finally {
+        this.handing = false
+      }
+    },
+    async confirmConclude() {
+      if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      try {
+        await ElMessageBox.confirm('直接结题后这张 A组单标成已结题，不建下游单。', '直接结题', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await concludeGroupAOrder(this.editingRow.id)
+        this.applyOrder(saved)
+        ElMessage.success('已结题')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结题失败' } })
+      }
+    },
+    async confirmPlasmid() {
+      if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      try {
+        await ElMessageBox.confirm(
+          '新建一张质粒转染，状态待转染。同一张 A组单只能交一次。',
+          '交质粒转染',
+          { type: 'warning' },
+        )
+      } catch {
+        return
+      }
+      try {
+        const saved = await handoffGroupAToTransfection(this.editingRow.id)
+        this.applyOrder(saved)
+        ElMessage.success(`已交到质粒转染 ${saved.transfection_order_id || ''}`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '交接失败' } })
+      }
+    },
+    async uploadFile(options) {
+      if (!this.editingRow) return
+      this.uploading = true
+      try {
+        const saved = await uploadGroupAFile(this.editingRow.id, options.file)
+        this.applyOrder(saved, false)
+        options.onSuccess?.(saved)
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        this.uploading = false
+      }
+    },
+    async removeFile(file) {
+      try {
+        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await deleteGroupAFile(file.id)
+        this.applyOrder(saved, false)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      }
+    },
+    async downloadFile(file) {
+      try {
+        const blob = await downloadGroupAFile(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
+    },
+  },
+}
+</script>
+
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.stats-strip {
+  grid-template-columns: repeat(3, minmax(140px, 220px));
+}
+
+.header-actions,
+.filter-strip,
+.file-slot-head,
+.file-row,
+.url-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.filter-keyword {
+  width: 320px;
+}
+
+.dialog-filter {
+  margin-bottom: 8px;
+}
+
+.dialog-filter .el-input {
+  width: 280px;
+}
+
+.list-pagination {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.file-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.file-slot-head,
+.file-row {
+  justify-content: space-between;
+}
+
+.file-row {
+  margin-top: 4px;
+}
+
+.url-field .el-input {
+  flex: 1;
+}
+
+.strategy-link {
+  flex: none;
+  font-size: 13px;
+}
+
+.list-code-text.is-clickable {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+</style>

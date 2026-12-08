@@ -31,6 +31,7 @@
 | 分子与细胞 · 引物库 | [modules/molecular-cell/primer-library.md](./modules/molecular-cell/primer-library.md) |
 | 分子与细胞 · 转染与表达 | [modules/molecular-cell/transfection.md](./modules/molecular-cell/transfection.md) |
 | 分子与细胞 · 检测与合成 | [modules/molecular-cell/detection-synthesis.md](./modules/molecular-cell/detection-synthesis.md) |
+| 分子与细胞 · A组构建 | [modules/molecular-cell/group-a.md](./modules/molecular-cell/group-a.md) |
 | 镁伽流式工单 | [modules/mega-automation/flow-work-order.md](./modules/mega-automation/flow-work-order.md) |
 | 效价 → 流式工单 | [modules/mega-automation/titer-upstream-flow.md](./modules/mega-automation/titer-upstream-flow.md) |
 | 工单数据回传接口（对外协议） | [modules/mega-automation/order-experiment-sync-api.md](./modules/mega-automation/order-experiment-sync-api.md) |

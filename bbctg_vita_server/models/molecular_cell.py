@@ -573,3 +573,77 @@ class MolecularDetectionFile(Base):
 
     def to_dict(self) -> dict:
         return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularGroupAOrder(Base):
+    __tablename__ = "molecular_group_a_order"
+    __log_label__ = "A组构建"
+    __audit_label__ = ("group_a_order_id",)
+    __table_args__ = (
+        UniqueConstraint("group_a_order_id", name="uk_molecular_group_a_order_id"),
+        UniqueConstraint("source_synthesis_order_id", name="uk_molecular_group_a_order_source"),
+        UniqueConstraint("transfection_order_id", name="uk_molecular_group_a_order_transfection"),
+        Index("idx_molecular_group_a_order_status", "status"),
+        {"comment": "A组构建工单"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    group_a_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="内部工单号")
+    system_order_no: Mapped[str | None] = mapped_column(String(64), comment="系统订单号")
+    source_synthesis_order_id: Mapped[int | None] = mapped_column(BigInteger, comment="来源改造单ID")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
+    mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="小鼠品系")
+    pm: Mapped[str | None] = mapped_column(String(64), comment="PM")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
+    target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")
+    eng_type: Mapped[str | None] = mapped_column(String(128), comment="改造类型")
+    eng_method: Mapped[str | None] = mapped_column(String(128), comment="改造方式")
+    eng_requirement: Mapped[str | None] = mapped_column(String(1000), comment="改造要求")
+    eng_parent_seq: Mapped[str | None] = mapped_column(String(500), comment="母本序列")
+    strategy_url: Mapped[str | None] = mapped_column(String(1000), comment="项目策略地址")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
+    transfection_order_id: Mapped[str | None] = mapped_column(String(32), comment="交出去的转染单号")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: getattr(self, column.name) for column in self.__table__.columns}
+        data["target_codes"] = self.target_codes if isinstance(self.target_codes, list) else []
+        return {key: _format_value(value) for key, value in data.items()}
+
+
+class MolecularGroupAFile(Base):
+    __tablename__ = "molecular_group_a_file"
+    __log_label__ = "A组策略表格"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_molecular_group_a_file_order_id", "order_id"),
+        {"comment": "A组构建策略表格"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_group_a_order.id"),
+        nullable=False,
+        comment="A组工单ID",
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}

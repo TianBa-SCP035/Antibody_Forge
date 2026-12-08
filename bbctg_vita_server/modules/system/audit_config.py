@@ -40,6 +40,7 @@ AUDIT_SET_LIKE_FIELDS: dict[str, frozenset[str]] = {
     "MolecularTransfectionOrder": frozenset({"plate_nos", "target_codes"}),
     "DiscoveryWorkbench": frozenset({"target_codes"}),
     "DiscoverySynthesisOrder": frozenset({"target_codes"}),
+    "MolecularGroupAOrder": frozenset({"target_codes"}),
     "SerumImmProject": frozenset({"target_codes"}),
     "SerumImmWorkbench": frozenset({"target_codes"}),
     "SerumTiterOrder": frozenset({"test_dates", "titer_owners"}),

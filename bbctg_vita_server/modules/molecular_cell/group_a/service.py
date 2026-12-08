@@ -1,0 +1,430 @@
+"""A组构建：自建或从改造单交接，直接结题，或交到质粒转染。"""
+
+import secrets
+import string
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import UploadFile
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from core.config import get_settings
+from core.errors import ConflictError, NotFoundError
+from models.discovery import DiscoverySynthesisOrder
+from models.molecular_cell import MolecularGroupAFile, MolecularGroupAOrder, MolecularTransfectionOrder
+from modules.discovery.synthesis_progress.constants import ORDER_KIND_ENGINEERING, SUPPLY_MODE_INTERNAL
+from modules.molecular_cell.transfection.service import (
+    STATUS_PENDING as TX_PENDING,
+)
+from modules.molecular_cell.transfection.service import (
+    TYPE_PLASMID,
+    _next_order_id as next_transfection_order_id,
+)
+from utils.clock import now_local
+from utils.codes import is_duplicate_key
+from utils.filter_values import like_contains
+from utils.model_fields import clean_field, clean_text, model_fields
+from utils.normalize import normalize_target_codes, parse_row_id
+from utils.pagination import paginate_select
+from utils.uploads import contained_path, read_limited, upload_filename
+from utils.workbench_queue import DEFAULT_PRIORITY
+
+_O = MolecularGroupAOrder
+_File = MolecularGroupAFile
+_Synthesis = DiscoverySynthesisOrder
+_Tx = MolecularTransfectionOrder
+
+MISSING_ROW = "A组工单不存在"
+MISSING_FILE = "策略表格不存在"
+MISSING_SYNTHESIS = "合成与验证工单不存在"
+
+STATUS_OPEN = "进行中"
+STATUS_CONCLUDED = "已结题"
+STATUS_HANDED = "已交转染"
+STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED, STATUS_HANDED)
+
+EDITABLE = (
+    "system_order_no",
+    "strategy_url",
+    "project_code",
+    "mouse_strain",
+    "pm",
+    "target_name",
+    "target_codes",
+    "eng_type",
+    "eng_method",
+    "eng_requirement",
+    "eng_parent_seq",
+)
+BREAK_FIELDS = frozenset({"eng_requirement", "eng_parent_seq"})
+FILE_SUFFIXES = {".xlsx", ".xls", ".csv"}
+
+FIELDS = model_fields(_O, readonly=tuple(
+    column.name for column in _O.__table__.columns if column.name not in EDITABLE
+))
+
+ORDER_ID_RANDOM_LEN = 6
+ORDER_ID_MAX_ATTEMPTS = 20
+ORDER_ID_ALPHABET = string.ascii_uppercase + string.digits
+ORDER_PREFIX = "AGR-"
+CANDIDATE_LIMIT = 50
+
+
+def _next_order_id(db: Session) -> str:
+    for _ in range(ORDER_ID_MAX_ATTEMPTS):
+        suffix = "".join(secrets.choice(ORDER_ID_ALPHABET) for _ in range(ORDER_ID_RANDOM_LEN))
+        candidate = f"{ORDER_PREFIX}{now_local().strftime('%y%m%d')}-{suffix}"
+        if not db.scalar(select(_O.id).where(_O.group_a_order_id == candidate)):
+            return candidate
+    raise ValueError("无法分配 A组工单号")
+
+
+def _uploads_root() -> Path:
+    return Path(get_settings().repository_root) / "uploads"
+
+
+def _full_path(storage_path: str) -> Path:
+    return contained_path(_uploads_root(), storage_path)
+
+
+def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
+    stmt = select(_O).where(_O.id == row_id)
+    row = db.scalar(stmt.with_for_update() if lock else stmt)
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    return row
+
+
+def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
+    if not order_ids:
+        return {}
+    grouped: dict[int, list[dict[str, Any]]] = {order_id: [] for order_id in order_ids}
+    rows = db.scalars(select(_File).where(_File.order_id.in_(order_ids)).order_by(_File.id)).all()
+    for item in rows:
+        grouped.setdefault(item.order_id, []).append(item.to_dict())
+    return grouped
+
+
+def _source_labels(db: Session, rows: list[_O]) -> dict[int, dict[str, Any]]:
+    ids = [row.source_synthesis_order_id for row in rows if row.source_synthesis_order_id]
+    if not ids:
+        return {}
+    found = db.execute(
+        select(_Synthesis.id, _Synthesis.synthesis_order_id, _Synthesis.order_no).where(_Synthesis.id.in_(ids))
+    ).all()
+    return {
+        item.id: {"source_synthesis_no": item.synthesis_order_id, "source_order_no": item.order_no}
+        for item in found
+    }
+
+
+def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
+    files = _files_by_order(db, [row.id for row in rows])
+    sources = _source_labels(db, rows)
+    items = []
+    for row in rows:
+        data = row.to_dict()
+        data.update(sources.get(row.source_synthesis_order_id or 0, {
+            "source_synthesis_no": None,
+            "source_order_no": None,
+        }))
+        data["files"] = files.get(row.id, [])
+        items.append(data)
+    return items
+
+
+def _clean_strategy_url(value: Any) -> str | None:
+    text = clean_text(FIELDS["strategy_url"], value)
+    if text is None:
+        return None
+    parts = urlsplit(text)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise ValueError("项目策略地址只允许 http 或 https")
+    return text
+
+
+def _clean_codes(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = value.replace("&", ",")
+    return normalize_target_codes(value)
+
+
+def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
+    for key in EDITABLE:
+        if key not in payload:
+            continue
+        if key == "strategy_url":
+            row.strategy_url = _clean_strategy_url(payload.get(key))
+        elif key == "target_codes":
+            row.target_codes = _clean_codes(payload.get(key))
+        else:
+            setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))
+
+
+def _filters(data: dict[str, Any]) -> list[Any]:
+    filters = []
+    keyword = str(data.get("keyword") or "").strip()
+    if keyword:
+        source_ids = select(_Synthesis.id).where(or_(
+            like_contains(_Synthesis.synthesis_order_id, keyword),
+            like_contains(_Synthesis.order_no, keyword),
+        ))
+        filters.append(or_(
+            like_contains(_O.group_a_order_id, keyword),
+            like_contains(_O.system_order_no, keyword),
+            like_contains(_O.project_code, keyword),
+            like_contains(_O.target_name, keyword),
+            like_contains(_O.pm, keyword),
+            like_contains(_O.mouse_strain, keyword),
+            like_contains(_O.transfection_order_id, keyword),
+            _O.source_synthesis_order_id.in_(source_ids),
+        ))
+    status = str(data.get("status") or "").strip()
+    if status:
+        if status not in STATUS_OPTIONS:
+            raise ValueError("状态不正确")
+        filters.append(_O.status == status)
+    return filters
+
+
+def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
+    filtered = {key: value for key, value in (data or {}).items() if key != "status"}
+    counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
+    return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+
+
+def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    payload = data or {}
+    filters = _filters(payload)
+    return paginate_select(
+        db,
+        select(_O).where(*filters),
+        select(func.count()).select_from(_O).where(*filters),
+        payload,
+        order_by=(_O.id.desc(),),
+        serialize_rows=lambda rows: serialize_rows(db, rows),
+        clamp_page=True,
+        stats=_stats(db, payload),
+    )
+
+
+def engineering_candidates(db: Session, keyword: str) -> list[dict[str, Any]]:
+    """还没交过的改造单。不返回改造结果。"""
+    handed = select(_O.source_synthesis_order_id).where(_O.source_synthesis_order_id.is_not(None))
+    stmt = select(_Synthesis).where(
+        _Synthesis.order_kind == ORDER_KIND_ENGINEERING,
+        _Synthesis.id.not_in(handed),
+    )
+    text = str(keyword or "").strip()
+    if text:
+        stmt = stmt.where(or_(
+            like_contains(_Synthesis.synthesis_order_id, text),
+            like_contains(_Synthesis.order_no, text),
+            like_contains(_Synthesis.project_code, text),
+            like_contains(_Synthesis.target_name, text),
+            like_contains(_Synthesis.pm, text),
+        ))
+    rows = db.scalars(stmt.order_by(_Synthesis.id.desc()).limit(CANDIDATE_LIMIT)).all()
+    return [
+        {
+            "id": row.id,
+            "synthesis_order_id": row.synthesis_order_id,
+            "order_no": row.order_no,
+            "project_code": row.project_code,
+            "target_name": row.target_name,
+            "mouse_strain": row.mouse_strain,
+            "pm": row.pm,
+            "target_codes": list(row.target_codes or []),
+        }
+        for row in rows
+    ]
+
+
+def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+    """新建或改手填字段。内部工单号在这里生成，系统订单号只接受客户端传来的值。"""
+    payload = dict(data or {})
+    row_id = parse_row_id(payload.get("id"))
+    if payload.get("id") not in (None, "") and row_id is None:
+        raise ValueError("工单 ID 不正确")
+    if row_id is None:
+        row = _O(
+            group_a_order_id=_next_order_id(db),
+            status=STATUS_OPEN,
+            target_codes=[],
+            created_by=(created_by or "").strip() or None,
+        )
+        db.add(row)
+    else:
+        row = load_order(db, row_id, lock=True)
+    _apply_fields(row, payload)
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def _already_handed(db: Session, synthesis_id: int) -> _O | None:
+    return db.scalar(select(_O).where(_O.source_synthesis_order_id == synthesis_id))
+
+
+def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | None = None) -> dict[str, Any]:
+    """改造单交接成一张 A组单。抄完不再跟着合成单改，不写改造结果，不改合成单。"""
+    source = db.get(_Synthesis, synthesis_id)
+    if source is None:
+        raise NotFoundError(MISSING_SYNTHESIS)
+    if source.order_kind != ORDER_KIND_ENGINEERING:
+        raise ValueError("只有改造单可以交到 A组构建")
+    existing = _already_handed(db, source.id)
+    if existing is not None:
+        raise ValueError(f"这张改造单已经交过 {existing.group_a_order_id}")
+    codes = list(source.target_codes) if isinstance(source.target_codes, list) else []
+    row = _O(
+        group_a_order_id=_next_order_id(db),
+        system_order_no=None,
+        source_synthesis_order_id=source.id,
+        project_code=source.project_code,
+        mouse_strain=source.mouse_strain,
+        pm=source.pm,
+        target_name=source.target_name,
+        target_codes=codes,
+        eng_type=source.eng_type,
+        eng_method=source.eng_method,
+        eng_requirement=source.eng_requirement,
+        eng_parent_seq=source.eng_parent_seq,
+        status=STATUS_OPEN,
+        created_by=(created_by or "").strip() or None,
+    )
+    db.add(row)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        if is_duplicate_key(exc):
+            raise ConflictError("这张改造单已经交过") from exc
+        raise
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def _require_open(row: _O) -> None:
+    if row.status == STATUS_CONCLUDED:
+        raise ValueError("这张 A组单已经结题")
+    if row.status == STATUS_HANDED or row.transfection_order_id:
+        raise ValueError("这张 A组单已经交过转染")
+    if row.status != STATUS_OPEN:
+        raise ValueError("这张 A组单不能再交接")
+
+
+def conclude(db: Session, row_id: int) -> dict[str, Any]:
+    """直接结题：只改这张 A组单，不建下游单。"""
+    row = load_order(db, row_id, lock=True)
+    _require_open(row)
+    row.status = STATUS_CONCLUDED
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
+    """交到质粒转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
+    row = load_order(db, row_id, lock=True)
+    _require_open(row)
+    tx = _Tx(
+        transfection_order_id=next_transfection_order_id(db),
+        transfection_type=TYPE_PLASMID,
+        project_code=row.project_code,
+        target_name=row.target_name,
+        target_codes=list(row.target_codes or []),
+        mouse_strain=row.mouse_strain,
+        pm=row.pm,
+        supply_mode=SUPPLY_MODE_INTERNAL,
+        status=TX_PENDING,
+        priority=DEFAULT_PRIORITY,
+        plate_nos=[],
+        pcr_rows=[],
+        created_by=(created_by or "").strip() or None,
+    )
+    db.add(tx)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        if is_duplicate_key(exc):
+            raise ConflictError("转染工单号刚被占用，请再试一次") from exc
+        raise
+    row.status = STATUS_HANDED
+    row.transfection_order_id = tx.transfection_order_id
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def _check_suffix(filename: str) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in FILE_SUFFIXES:
+        raise ValueError("策略表格只接受 .xlsx、.xls、.csv")
+    return suffix
+
+
+def add_file(
+    db: Session,
+    order_id: int,
+    filename: str,
+    content: bytes,
+    uploaded_by: str | None = None,
+    mime_type: str | None = None,
+) -> dict[str, Any]:
+    name = upload_filename(filename)
+    suffix = _check_suffix(name)
+    if not content:
+        raise ValueError(f"{name}：文件内容为空")
+    row = load_order(db, order_id, lock=True)
+    relative = f"group_a/{row.group_a_order_id}/{secrets.token_hex(8)}{suffix}"
+    storage_path = f"/{relative}"
+    path = _full_path(storage_path)
+    record = _File(
+        order_id=row.id,
+        original_name=name,
+        storage_path=storage_path,
+        mime_type=(mime_type or "").strip() or None,
+        byte_size=len(content),
+        uploaded_by=(uploaded_by or "").strip() or None,
+    )
+    db.add(record)
+    db.flush()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_bytes(content)
+        db.commit()
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def upload_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+    name = upload_filename(upload.filename)
+    content = read_limited(upload, label=name)
+    return add_file(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+
+
+def delete_file(db: Session, file_id: int) -> dict[str, Any]:
+    record = db.get(_File, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FILE)
+    order = load_order(db, record.order_id, lock=True)
+    path = _full_path(record.storage_path)
+    db.delete(record)
+    db.commit()
+    path.unlink(missing_ok=True)
+    db.refresh(order)
+    return serialize_rows(db, [order])[0]
+
+
+def file_download(db: Session, file_id: int) -> tuple[Path, str]:
+    record = db.get(_File, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FILE)
+    return _full_path(record.storage_path), record.original_name

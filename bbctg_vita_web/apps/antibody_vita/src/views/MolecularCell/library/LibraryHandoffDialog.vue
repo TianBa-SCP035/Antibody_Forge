@@ -114,6 +114,30 @@
         </div>
       </div>
 
+      <div v-if="showWholeCellGroups" class="cell-groups plasma-groups">
+        <div class="cell-groups-head">
+          <span class="cell-groups-title">
+            按冻存组别交接全细胞
+            <em>已选 {{ checkedWholeCellGroups.length }} / {{ wholeCellGroups.length }} 组</em>
+          </span>
+          <div class="cell-groups-actions">
+            <button type="button" class="link-btn" @click="setAllWholeCellGroups(true)">全选</button>
+            <button type="button" class="link-btn" @click="setAllWholeCellGroups(false)">全不选</button>
+          </div>
+        </div>
+        <div class="cell-groups-list">
+          <div v-for="group in wholeCellGroups" :key="group.id" class="cell-group-row">
+            <el-checkbox v-model="group.checked" />
+            <span class="plasma-group-label">{{ group.label }}</span>
+            <span class="muted">
+              {{ group.cell_count || '未填细胞量' }}
+              <template v-if="group.tube_count">，{{ group.tube_count }} 管</template>
+              <template v-if="group.box_location">，{{ group.box_location }}</template>
+            </span>
+          </div>
+        </div>
+      </div>
+
       <p v-if="needsInstrumentDate && !preview.instrument_on" class="gate-hint">
         孔板、打管、浆细胞直测和噬菌体展示需要先在发现台填写剖鼠日期，交接后写入上机日期。
       </p>
@@ -178,6 +202,7 @@ export default {
       selectedIds: [],
       cellGroups: [],
       plasmaGroups: [],
+      wholeCellGroups: [],
       loadRequestId: 0,
     }
   },
@@ -218,17 +243,26 @@ export default {
     hasPlasmaSelected() {
       return this.selectedIds.some((id) => id === 'plasma-nano' || id === 'plasma-lite')
     },
+    hasPhageDisplaySelected() {
+      return this.selectedIds.includes('phage-display')
+    },
     showCellGroups() {
       return this.cellGroups.length >= 1 && this.hasDapuTubeSelected
     },
     showPlasmaGroups() {
       return this.plasmaGroups.length >= 1 && this.hasPlasmaSelected
     },
+    showWholeCellGroups() {
+      return this.wholeCellGroups.length >= 1 && this.hasPhageDisplaySelected
+    },
     checkedCellGroups() {
       return this.cellGroups.filter((item) => item.checked)
     },
     checkedPlasmaGroups() {
       return this.plasmaGroups.filter((item) => item.checked)
+    },
+    checkedWholeCellGroups() {
+      return this.wholeCellGroups.filter((item) => item.checked)
     },
     canSubmit() {
       return (
@@ -237,6 +271,7 @@ export default {
         && !(this.needsInstrumentDate && !this.preview.instrument_on)
         && (!this.showCellGroups || this.checkedCellGroups.length > 0)
         && (!this.showPlasmaGroups || this.checkedPlasmaGroups.length > 0)
+        && (!this.showWholeCellGroups || this.checkedWholeCellGroups.length > 0)
       )
     },
   },
@@ -308,6 +343,10 @@ export default {
           ...item,
           checked: true,
         }))
+        this.wholeCellGroups = (data?.whole_cell_groups || []).map((item) => ({
+          ...item,
+          checked: true,
+        }))
         const suggestions = data?.suggested_items || []
         const ids = []
         suggestions.forEach((item) => {
@@ -353,6 +392,11 @@ export default {
         item.checked = checked
       })
     },
+    setAllWholeCellGroups(checked) {
+      this.wholeCellGroups.forEach((item) => {
+        item.checked = checked
+      })
+    },
     async confirm() {
       if (!this.canSubmit) return
       this.saving = true
@@ -379,6 +423,14 @@ export default {
                 ...base,
                 plasma_cell_group_id: group.id,
                 positive_cell_count: group.cell_count || undefined,
+              })
+            })
+          } else if (this.wholeCellGroups.length > 0 && pick.id === 'phage-display') {
+            const groups = this.showWholeCellGroups ? this.checkedWholeCellGroups : this.wholeCellGroups
+            groups.forEach((group) => {
+              items.push({
+                ...base,
+                whole_cell_group_id: group.id,
               })
             })
           } else {

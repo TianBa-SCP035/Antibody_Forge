@@ -602,6 +602,30 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(values["library_code"], "EXPORT-1")
         self.assertEqual(values["owner"], "张三")
 
+    def test_export_positive_cell_count_header_follows_single_build_type(self):
+        from openpyxl import load_workbook
+
+        service.save(self.db, {"build_type": service.BUILD_PLASMA_NGS, "library_code": "PC-1"})
+        service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "WC-1"})
+
+        def headers(payload):
+            output, _ = service.export_list_workbook(self.db, payload)
+            return [cell.value for cell in next(load_workbook(output, read_only=True).active.iter_rows(max_row=1))]
+
+        mixed = headers({})
+        self.assertIn("阳性细胞数", mixed)
+        self.assertNotIn("浆细胞数量", mixed)
+        self.assertNotIn("全细胞数量", mixed)
+        plasma = headers({"build_type": service.BUILD_PLASMA_NGS})
+        self.assertIn("浆细胞数量", plasma)
+        self.assertNotIn("阳性细胞数", plasma)
+        phage = headers({"build_type": service.BUILD_PHAGE_DISPLAY})
+        self.assertIn("全细胞数量", phage)
+        self.assertNotIn("阳性细胞数", phage)
+        both = headers({"build_type": [service.BUILD_PLASMA_NGS, service.BUILD_PHAGE_DISPLAY]})
+        self.assertIn("阳性细胞数", both)
+        self.assertNotIn("浆细胞数量", both)
+
     def test_plate_numbers_are_unique(self):
         saved = service.save(
             self.db,
@@ -1314,6 +1338,110 @@ class LibraryOrderTests(DbTestCase):
             },
         )
         self.assertEqual(result["discovery_status"], service.DISCOVERY_WAIT_PHAGE)
+        item = result["items"][0]
+        self.assertIsNone(item["positive_cell_count"])
+        self.assertIsNone(item["group_name"])
+        self.assertIsNone(item["remark"])
+
+    def test_phage_display_keeps_whole_cell_count(self):
+        saved = service.save(
+            self.db,
+            {"build_type": service.BUILD_PHAGE_DISPLAY, "positive_cell_count": "1E9"},
+        )
+        self.assertEqual(saved["positive_cell_count"], "1E9")
+
+    def test_phage_handoff_uses_whole_cell_count_and_full_remark(self):
+        row = self._discovery()
+        self.db.add_all([
+            DiscoveryCellBank(
+                workbench_id=row["id"],
+                discovery_id=row["discovery_id"],
+                cell_kind="浆细胞",
+                cell_count="4.2E8",
+                remark="KLK5 / RL-1",
+            ),
+            DiscoveryCellBank(
+                workbench_id=row["id"],
+                discovery_id=row["discovery_id"],
+                cell_kind="全细胞",
+                cell_count="1E9",
+                remark="KLK5 / RMB/C",
+            ),
+            DiscoveryCellBank(
+                workbench_id=row["id"],
+                discovery_id=row["discovery_id"],
+                cell_kind="全细胞",
+                mouse_nos="M09",
+                cell_count="2E8",
+            ),
+        ])
+        self.db.commit()
+        preview = service.list_by_discovery(self.db, discovery_workbench_id=row["id"])
+        self.assertEqual(
+            [(item["label"], item["cell_count"]) for item in preview["whole_cell_groups"]],
+            [("KLK5 / RMB/C", "1E9"), ("M09", "2E8")],
+        )
+        plasma = preview["plasma_cell_groups"][0]
+        whole = preview["whole_cell_groups"]
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                    },
+                    {
+                        "build_type": service.BUILD_PLASMA_NGS,
+                        "sample_source": service.SOURCE_SPLEEN,
+                        "sample_type": service.SAMPLE_NANO,
+                        "plasma_cell_group_id": plasma["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                        "whole_cell_group_id": whole[0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                        "whole_cell_group_id": whole[1]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(
+            [
+                (item["build_type"], item["positive_cell_count"], item["group_name"], item["remark"])
+                for item in result["items"]
+            ],
+            [
+                (service.BUILD_POOLED_BCR, "120", None, None),
+                (service.BUILD_PLASMA_NGS, "4.2E8", None, "KLK5 / RL-1"),
+                (service.BUILD_PHAGE_DISPLAY, "1E9", "KLK5 / RMB/C", "KLK5 / RMB/C"),
+                (service.BUILD_PHAGE_DISPLAY, "2E8", None, None),
+                (service.BUILD_PHAGE_DISPLAY, None, None, None),
+            ],
+        )
+        stored = self.db.get(DiscoveryCellBank, whole[0]["id"])
+        self.assertEqual(stored.remark, "KLK5 / RMB/C")
+        with self.assertRaisesRegex(ValueError, "全细胞交接组别"):
+            service.handoff(
+                self.db,
+                {
+                    "discovery_workbench_id": row["id"],
+                    "items": [{
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                        "whole_cell_group_id": plasma["id"],
+                    }],
+                },
+            )
 
     def test_plasma_direct_handoff_sets_sample_source_and_type(self):
         row = self._discovery()

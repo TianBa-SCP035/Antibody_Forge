@@ -168,6 +168,51 @@ class CellCheckoutTests(DbTestCase):
         reviewed = cell_checkout.review(self.db, request["id"], True, "管理员", scope=blocked)
         self.assertEqual(reviewed["status"], "已通过")
 
+    def test_candidates_follow_build_type_cell_kind(self):
+        arrangement = discovery_service.save(self.db, {"project_code": "P-KIND", "mouse_strain": "RN"})
+        plasma = service.save(self.db, {
+            "build_type": service.BUILD_PLASMA_NGS,
+            "library_code": "KIND-P",
+            "target_name": "KLK5",
+        })
+        phage = service.save(self.db, {
+            "build_type": service.BUILD_PHAGE_DISPLAY,
+            "library_code": "KIND-W",
+            "target_name": "KLK5",
+        })
+        tube = service.save(self.db, {
+            "build_type": service.BUILD_POOLED_BCR,
+            "sample_source": service.SOURCE_DAPU_TUBE,
+            "library_code": "KIND-T",
+            "target_name": "KLK5",
+        })
+        for order in (plasma, phage, tube):
+            self.db.get(MolecularLibraryOrder, order["id"]).source_discovery_id = arrangement["discovery_id"]
+        self.db.commit()
+        plasma_bank = cell_bank.save_record(self.db, {
+            "workbench_id": arrangement["id"], "cell_kind": "浆细胞", "cell_count": "4.2E8", "remark": "KLK5 / RL-1",
+        })
+        whole_bank = cell_bank.save_record(self.db, {
+            "workbench_id": arrangement["id"], "cell_kind": "全细胞", "cell_count": "1E9", "remark": "KLK5 / RMB/C",
+        })
+        flow_bank = cell_bank.save_record(self.db, {
+            "workbench_id": arrangement["id"], "cell_kind": "流穿液", "cell_count": "3",
+        })
+
+        def kinds(order_ids):
+            found = cell_checkout.candidates(self.db, {"order_ids": order_ids})
+            return [item["cell_kind"] for item in found["items"]]
+
+        self.assertEqual(kinds([plasma["id"]]), ["浆细胞"])
+        self.assertEqual(kinds([phage["id"]]), ["全细胞"])
+        self.assertEqual(kinds([tube["id"]]), ["浆细胞", "全细胞", "流穿液"])
+        together = cell_checkout.candidates(self.db, {"order_ids": [plasma["id"], phage["id"]]})
+        self.assertEqual(
+            [(item["library_code"], item["cell_kind"], item["cell_count"]) for item in together["items"]],
+            [("KIND-P", "浆细胞", "4.2E8"), ("KIND-W", "全细胞", "1E9")],
+        )
+        self.assertNotIn(flow_bank["id"], [item["cell_bank_id"] for item in together["items"]])
+
     def test_item_qc_save_and_images_service(self):
         order, banks = self._order_with_cells("C401", {"cell_kind": "脾细胞"})
         request = cell_checkout.submit(

@@ -56,6 +56,24 @@ const BUILD_LABELS = Object.fromEntries(BUILD_TYPE_OPTIONS.map((item) => [item.v
 export function buildTypeLabel(value) {
   return BUILD_LABELS[value] || value || ''
 }
+/** 分类型看到的列名。未选定类型、或混在一张表里导出时，仍用阳性细胞数。 */
+export function positiveCellCountLabel(buildType) {
+  if (buildType === BUILD_PLASMA_NGS) return '浆细胞数量'
+  if (buildType === BUILD_PHAGE_DISPLAY) return '全细胞数量'
+  return '阳性细胞数'
+}
+function withPositiveCellCountLabel(columns, buildType, { showOnPhage = false } = {}) {
+  const label = positiveCellCountLabel(buildType)
+  if (!buildType || label === '阳性细胞数') return columns
+  return columns.map((column) => {
+    if (column.key !== 'positive_cell_count') return column
+    return {
+      ...column,
+      label,
+      ...(showOnPhage && buildType === BUILD_PHAGE_DISPLAY ? { defaultVisible: true } : {}),
+    }
+  })
+}
 export function typeGroup(value) {
   return TYPE_VALUES.includes(value) ? value : ''
 }
@@ -555,6 +573,7 @@ const PROFILE_SECTIONS = {
         'source_experiment_type',
         'project_goal',
         { key: 'instrument_on', rowBreak: true },
+        'positive_cell_count',
         'library_batch_no',
         'target_forms',
         'initial_library_size',
@@ -600,7 +619,7 @@ const PROFILE_SECTIONS = {
 
 export function orderEditorSections(buildType, order) {
   const indexFields = Object.keys(INDEX_KEY_MODES).filter((key) => INDEX_KEY_MODES[key].includes(order?.index_mode))
-  return editorSections(FIELDS, [
+  const sections = editorSections(FIELDS, [
     {
       title: '工单安排',
       queue: true,
@@ -627,6 +646,10 @@ export function orderEditorSections(buildType, order) {
       : []),
     { title: '质控结果', fields: ['qc_result', 'qc_owner', 'qc_on', 'qc_note'] },
   ])
+  return sections.map((section) => ({
+    ...section,
+    fields: withPositiveCellCountLabel(section.fields, buildType),
+  }))
 }
 
 const COMMON_SHEET_KEYS = [
@@ -690,6 +713,7 @@ const PROFILE_SHEET_KEYS = {
     'source_experiment_type',
     'project_goal',
     'instrument_on',
+    'positive_cell_count',
     'library_batch_no',
     'cell_type',
     'target_forms',
@@ -784,13 +808,20 @@ export function isSheetFieldApplicable(buildType, key) {
   return COMMON_SHEET_KEYS.includes(key) || PROFILE_SHEET_KEYS[buildType].includes(key)
 }
 export function sheetColumnsForBuild(buildType) {
-  return SHEET_COLUMNS.filter((column) => isSheetFieldApplicable(buildType, column.key))
+  return withPositiveCellCountLabel(
+    SHEET_COLUMNS.filter((column) => isSheetFieldApplicable(buildType, column.key)),
+    buildType,
+  )
 }
 
 /** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。 */
 export function workbenchColumnsForBuild(buildType) {
   if (!buildType) return WORKBENCH_COLUMNS
-  return WORKBENCH_COLUMNS.filter((column) => column.key === 'actions' || isSheetFieldApplicable(buildType, column.key))
+  return withPositiveCellCountLabel(
+    WORKBENCH_COLUMNS.filter((column) => column.key === 'actions' || isSheetFieldApplicable(buildType, column.key)),
+    buildType,
+    { showOnPhage: true },
+  )
 }
 
 const SHEET_COLUMN_ORDERS = new Map()

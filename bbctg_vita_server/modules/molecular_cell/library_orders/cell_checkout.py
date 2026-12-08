@@ -84,9 +84,15 @@ def _candidate_rows(
     pending = pending_cell_bank_ids(db, all_bank_ids) if all_bank_ids else {}
     items: list[dict[str, Any]] = []
     seen: set[int] = set()
+    matched_pending: set[int] = set()
     for order in orders:
         for bank in banks.get(order.source_discovery_id or "", []):
-            if bank.id in seen or bank.id in pending:
+            if not _order_accepts_bank(order, bank):
+                continue
+            if bank.id in pending:
+                matched_pending.add(bank.id)
+                continue
+            if bank.id in seen:
                 continue
             seen.add(bank.id)
             items.append({
@@ -104,7 +110,16 @@ def _candidate_rows(
                 "box_location": bank.box_location,
                 "remark": bank.remark,
             })
-    return orders, items, len(pending)
+    return orders, items, len(matched_pending)
+
+
+def _order_accepts_bank(order: MolecularLibraryOrder, bank: DiscoveryCellBank) -> bool:
+    """浆细胞库只出浆细胞，噬菌体展示只出全细胞；其余类型仍出全部未出库细胞。"""
+    if order.build_type == service.BUILD_PLASMA_NGS:
+        return bank.cell_kind == "浆细胞"
+    if order.build_type == service.BUILD_PHAGE_DISPLAY:
+        return bank.cell_kind == "全细胞"
+    return True
 
 
 def candidates(

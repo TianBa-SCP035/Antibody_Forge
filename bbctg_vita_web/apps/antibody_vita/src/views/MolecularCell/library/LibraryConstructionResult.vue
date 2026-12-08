@@ -907,6 +907,7 @@ import {
   BUILD_PERIPHERAL_BLOOD,
   BUILD_PHAGE_DISPLAY,
   BUILD_PHAGE_NGS,
+  BUILD_PLASMA_NGS,
   BUILD_PLATE,
   BUILD_POOLED_BARCODE,
   BUILD_POOLED_BCR,
@@ -915,6 +916,7 @@ import {
   FIELDS,
   libraryFieldOptions,
   orderEditorSections,
+  positiveCellCountLabel,
   plateNumbersFromText,
   plateNumbersText,
   PRIORITY_OPTIONS,
@@ -1146,14 +1148,18 @@ export default {
       if (this.group === BUILD_PLATE) {
         const plates = (this.order.plate_nos || []).join('、')
         metrics.push({ label: '板号', value: plates || '—' })
-        metrics.push({ label: '阳性细胞数', value: this.order.positive_cell_count ?? '—' })
+        metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })
       }
       if (this.group === BUILD_POOLED_BCR) {
-        metrics.push({ label: '阳性细胞数', value: this.order.positive_cell_count ?? '—' })
+        metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })
         metrics.push({ label: 'cDNA 浓度', value: this.order.cdna_concentration || '—' })
         metrics.push({ label: '文库浓度', value: this.order.library_concentration || '—' })
       }
+      if (this.group === BUILD_PLASMA_NGS) {
+        metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })
+      }
       if (this.group === BUILD_PHAGE_DISPLAY) {
+        metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })
         metrics.push({ label: '样品来源', value: sampleSourceLabel(this.order.sample_source) || '—' })
         metrics.push({ label: '初始库容', value: this.order.initial_library_size || '—' })
         metrics.push({ label: '有效库容', value: this.order.effective_library_size || '—' })

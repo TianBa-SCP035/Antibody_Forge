@@ -355,6 +355,7 @@ PHAGE_DISPLAY_FIELDS = {
     "source_experiment_type",
     "project_goal",
     "instrument_on",
+    "positive_cell_count",
     "cell_type",
     "library_batch_no",
     "target_forms",
@@ -409,6 +410,15 @@ POSITIVE_CELL_COUNT_BUILDS = frozenset({
     BUILD_PLASMA_NGS,
     BUILD_PERIPHERAL_BLOOD,
 })
+
+
+def positive_cell_count_label(build_type: str | None) -> str:
+    """分类型表头。混在一张表里时调用方应继续用「阳性细胞数」。"""
+    if build_type == BUILD_PLASMA_NGS:
+        return "浆细胞数量"
+    if build_type == BUILD_PHAGE_DISPLAY:
+        return "全细胞数量"
+    return "阳性细胞数"
 FILLS_INSTRUMENT_ON = INSTRUMENT_DATE_BUILDS | {BUILD_PLASMA_NGS}
 CELL_TYPE_CHOICE_BUILDS = frozenset({BUILD_PLASMA_NGS, BUILD_PHAGE_DISPLAY})
 
@@ -1507,19 +1517,21 @@ def _handoff_preview(row: DiscoveryWorkbench) -> dict[str, Any]:
     }
 
 
-def _plasma_cell_groups(db: Session, row: DiscoveryWorkbench) -> list[dict[str, Any]]:
+def _cell_bank_groups(
+    db: Session, row: DiscoveryWorkbench, cell_kind: str, empty_label: str
+) -> list[dict[str, Any]]:
     groups = db.scalars(
         select(DiscoveryCellBank)
         .where(
             DiscoveryCellBank.workbench_id == row.id,
-            DiscoveryCellBank.cell_kind == "浆细胞",
+            DiscoveryCellBank.cell_kind == cell_kind,
         )
         .order_by(DiscoveryCellBank.id.asc())
     ).all()
     return [
         {
             "id": group.id,
-            "label": group.remark or group.mouse_nos or f"浆细胞组 {index + 1}",
+            "label": group.remark or group.mouse_nos or f"{empty_label} {index + 1}",
             "cell_kind": group.cell_kind,
             "mouse_nos": group.mouse_nos,
             "tube_count": group.tube_count,
@@ -1531,6 +1543,14 @@ def _plasma_cell_groups(db: Session, row: DiscoveryWorkbench) -> list[dict[str, 
         }
         for index, group in enumerate(groups)
     ]
+
+
+def _plasma_cell_groups(db: Session, row: DiscoveryWorkbench) -> list[dict[str, Any]]:
+    return _cell_bank_groups(db, row, "浆细胞", "浆细胞组")
+
+
+def _whole_cell_groups(db: Session, row: DiscoveryWorkbench) -> list[dict[str, Any]]:
+    return _cell_bank_groups(db, row, "全细胞", "全细胞组")
 
 
 def _suggested_handoff(
@@ -1582,6 +1602,7 @@ def list_by_discovery(
         "discovery": _handoff_preview(row),
         "items": [item.to_dict() for item in items if _in_scope(item.build_type, scope)],
         "plasma_cell_groups": _plasma_cell_groups(db, row),
+        "whole_cell_groups": _whole_cell_groups(db, row),
         # 建议按全部已有工单算，范围外已建过的类型不会被重复建议
         "suggested_items": [
             item for item in _suggested_handoff(row, items) if _in_scope(item["build_type"], scope)
@@ -1592,7 +1613,7 @@ def list_by_discovery(
 
 def _validate_handoff_item(
     db: Session, row: DiscoveryWorkbench, item: dict[str, Any]
-) -> tuple[str, str, str | None, str | None, str | None]:
+) -> tuple[str, str, str | None, str | None, str | None, str | None]:
     build_type = _normalize_build_type(item.get("build_type"))
     sample_source = str(
         normalize_choice(
@@ -1624,6 +1645,7 @@ def _validate_handoff_item(
         else None
     )
     group_label = None
+    group_name = None
     if build_type == BUILD_PLASMA_NGS and item.get("plasma_cell_group_id") not in (None, ""):
         group_id = parse_row_id(item.get("plasma_cell_group_id"))
         group = db.scalar(
@@ -1637,7 +1659,26 @@ def _validate_handoff_item(
             raise ValueError("浆细胞交接组别不存在或不属于当前发现安排")
         group_label = group.remark or group.mouse_nos or f"浆细胞组 {group.id}"
         positive_cell_count = group.cell_count
-    return build_type, sample_source, sample_type, positive_cell_count, group_label
+    if build_type == BUILD_PHAGE_DISPLAY:
+        # 不复制发现台阳性细胞数。没有全细胞组就留空，不阻断交接。
+        positive_cell_count = None
+        raw_group_id = item.get("whole_cell_group_id")
+        if raw_group_id not in (None, ""):
+            group_id = parse_row_id(raw_group_id)
+            group = db.scalar(
+                select(DiscoveryCellBank).where(
+                    DiscoveryCellBank.id == group_id,
+                    DiscoveryCellBank.workbench_id == row.id,
+                    DiscoveryCellBank.cell_kind == "全细胞",
+                )
+            )
+            if not group:
+                raise ValueError("全细胞交接组别不存在或不属于当前发现安排")
+            positive_cell_count = group.cell_count
+            # 备注整段进分组名，不按斜杠拆，也不把备注清空。
+            group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
+            group_label = clean_text(FIELDS["remark"], group.remark, keep_breaks=True)
+    return build_type, sample_source, sample_type, positive_cell_count, group_label, group_name
 
 
 def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -> None:
@@ -1684,11 +1725,11 @@ def handoff(
     if row.status in DISCOVERY_TERMINAL_STATUSES:
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
-    for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label in normalized:
+    for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label, _group_name in normalized:
         _require_in_scope(build_type, scope)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
-    for build_type, sample_source, sample_type, positive_cell_count, group_label in normalized:
+    for build_type, sample_source, sample_type, positive_cell_count, group_label, group_name in normalized:
         mouse_strain = _normalize_mouse_strain(row.mouse_strain)
         resolved_sample_type = sample_type or _auto_sample_type(mouse_strain)
         if build_type == BUILD_PLASMA_NGS and resolved_sample_type not in (None, *PLASMA_SAMPLE_TYPES):
@@ -1713,6 +1754,7 @@ def handoff(
             cell_type=DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None,
             positive_cell_count=positive_cell_count,
             mouse_nos=_handoff_mouse_nos(row, build_type),
+            group_name=group_name,
             remark=group_label,
             status=STATUS_PENDING,
             priority=row.priority,
@@ -1827,10 +1869,16 @@ def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = N
         table_rows.append(
             [cell_text(item.get(key)) for _, key in EXPORT_COLUMNS]
         )
+    type_terms = [term for term in filter_terms(payload.get("build_type")) if term != "all"]
+    count_label = positive_cell_count_label(type_terms[0]) if len(type_terms) == 1 else "阳性细胞数"
+    headers = [
+        count_label if key == "positive_cell_count" else label
+        for label, key in EXPORT_COLUMNS
+    ]
     return build_list_workbook(
         sheet_title="文库构建",
         filename_prefix="文库构建",
-        headers=[label for label, _ in EXPORT_COLUMNS],
+        headers=headers,
         rows=table_rows,
     )
 

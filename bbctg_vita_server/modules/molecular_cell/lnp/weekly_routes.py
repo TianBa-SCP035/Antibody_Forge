@@ -25,6 +25,12 @@ class ConfirmRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class RemarkRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int = Field(gt=0)
+    remark: str | None = None
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
@@ -35,6 +41,11 @@ def generate_rows(data: ListRequest | None = None, db: Session = Depends(get_db)
     payload = data.model_dump() if data else {}
     week = service.parse_week_start(payload.get("week_start")) if payload.get("week_start") else week_monday(now_local().date())
     return success(service.generate_week(db, week))
+
+
+@router.post("/remark", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存每周LNP备注", "lnp_weekly")])
+def save_remark(data: RemarkRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.save_remark(db, {"id": data.id, "remark": data.remark}))
 
 
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])

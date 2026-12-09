@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 无。查询、手建、从免疫方案带出都用页面权限 |
 | mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | `molecular.mrna.checkout.review` 审核出库 |
-| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后不可改 |
+| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后方案字段不可改。备注用页面权限，确认码不能改备注 |
 
 三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
@@ -27,6 +27,7 @@
 - 种属、靶点从这些 LNP 抗原和项目带出。多个靶点用 `&`。
 - 冲击：发现工作台 `boost_antigen` 含 LNP 就出一张。量是 `discovery_workbench.mouse_count` 乘免疫方案里唯一的 LNP 给药剂量。剂量不止一个、只数为空、或对不上项目，单次量留空。主库没有单独的上机表，冲击按发现工作台这几个字段对。冲击单的免疫次数留空，可手填。
 - `owner_name`、`concentration` 两列在库里仍不写。下单页列表和抽屉只摆示例：浓度显示 `10ug/100ul`，项目负责人写明带免疫方案上的免疫实验员（方案页叫负责人）。带出和保存都不接收这两格。抗原上的原液浓度不拿来当浓度。清单为空时表格放一行「示例行」，点开能看这两格，不会入库。
+- 备注 `remark` 最长 1000，可空，保留换行。下单用现有保存。
 
 ## 3. mRNA 库
 
@@ -42,7 +43,7 @@
 
 只收抗原是 LNP、并且 `serum_imm_step.date_actual` 落在当周（周一到周日）的给药。没有实际日期的步骤不进这张清单。单次免疫量按这一天、这个抗原下的鼠型加总。免疫次数用方案里 LNP 给药的次数。脂质取抗原名括号里的字，例如 `SM102+AA`。笼位只取这一次给药里抗原是 LNP 的组。能按靶点名称带出 mRNA 库的库存位置。
 
-项目负责人、浓度在页面上是示例占位（浓度 `10ug/100ul`，负责人写明带方案上的免疫实验员），生成时仍写回空，不填数。包封率、质控浓度、粒径仍留空。确认后这行不再被重新生成改掉。清单为空时表格放一行「示例行」，不会入库。
+项目负责人、浓度在页面上是示例占位（浓度 `10ug/100ul`，负责人写明带方案上的免疫实验员），生成时仍写回空，不填数。包封率、质控浓度、粒径仍留空。确认后这行不再被重新生成改掉。清单为空时表格放一行「示例行」，不会入库。备注 `remark` 最长 1000，可空，保留换行。每周用页面权限的 `/remark` 保存，确认码不能当备注权限。重新生成不清空已写备注，已确认的行也能改备注。
 
 ## 5. 接口
 
@@ -63,6 +64,7 @@
 | GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面 |
 | POST | `/api/molecular-cell/lnp-weekly/list` | 页面 |
 | POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-weekly/remark` | 页面，`audit_quiet`。只认 `id` 和 `remark` |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认 |
 
 表要先建：`molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`，这次不直接对生产库执行。

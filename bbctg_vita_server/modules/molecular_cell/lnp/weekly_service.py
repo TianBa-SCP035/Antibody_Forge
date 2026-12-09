@@ -16,6 +16,7 @@ from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts
 from utils.clock import now_local
 from utils.filter_values import like_contains
+from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
 from utils.workbench_queue import lock_queue
@@ -74,6 +75,12 @@ def _clamp_weekly(key: str, value: Any) -> Any:
         return value
     text = str(value).strip()
     return text[: _WEEKLY_LIMITS[key]] if text else None
+
+
+_REMARK = model_fields(
+    _W,
+    readonly=tuple(column.name for column in _W.__table__.columns if column.name != "remark"),
+)["remark"]
 
 
 def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> None:
@@ -177,6 +184,21 @@ def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) 
     row.status = STATUS_DONE
     row.confirmed_by = (confirmed_by or "").strip() or None
     row.confirmed_at = now_local()
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
+
+
+def save_remark(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    """只写备注。已确认的行也能改，不碰状态、确认人、浓度和其它列。"""
+    payload = data or {}
+    row_id = parse_row_id(payload.get("id"))
+    if row_id is None:
+        raise ValueError("需求 ID 不正确")
+    row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    row.remark = clean_field(_REMARK, payload.get("remark"), keep_breaks=True)
     db.commit()
     db.refresh(row)
     return row.to_dict()

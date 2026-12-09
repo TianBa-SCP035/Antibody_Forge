@@ -650,6 +650,7 @@ class MolecularLnpOrder(Base):
     source_discovery_id: Mapped[str | None] = mapped_column(String(32), comment="冲击来源发现安排号")
     antigen_name: Mapped[str | None] = mapped_column(String(255), comment="来源抗原名称")
     gap_note: Mapped[str | None] = mapped_column(String(255), comment="对不上字段时的说明")
+    remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
@@ -792,6 +793,7 @@ class MolecularLnpWeekly(Base):
     qc_particle_size: Mapped[str | None] = mapped_column(String(64), comment="粒径，第一版空着")
     antigen_name: Mapped[str | None] = mapped_column(String(255), comment="抗原名称")
     gap_note: Mapped[str | None] = mapped_column(String(255), comment="单次量对不上时的说明")
+    remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="待确认", comment="确认状态")
     confirmed_by: Mapped[str | None] = mapped_column(String(64), comment="确认人")
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="确认时间")

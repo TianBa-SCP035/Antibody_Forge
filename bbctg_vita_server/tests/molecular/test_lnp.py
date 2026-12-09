@@ -288,6 +288,73 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(saved["owner_name"])
         self.assertEqual(saved["single_amount"], "40")
 
+    def test_remarks_keep_breaks_reject_overlong_and_survive_refresh(self):
+        created = order_service.save(self.db, {"project_code": "P9", "remark": "甲\n乙"})
+        self.assertEqual(created["remark"], "甲\n乙")
+        row = self.db.get(MolecularLnpOrder, created["id"])
+        row.concentration = "10ug/100ul"
+        row.owner_name = "原负责人"
+        self.db.commit()
+        only = order_service.save(self.db, {
+            "id": row.id,
+            "remark": "只改\n备注",
+            "concentration": "99",
+            "owner_name": "改掉",
+        })
+        self.assertEqual(only["remark"], "只改\n备注")
+        self.assertEqual(only["concentration"], "10ug/100ul")
+        self.assertEqual(only["owner_name"], "原负责人")
+        self.assertEqual(only["project_code"], "P9")
+        blank = order_service.save(self.db, {"id": row.id, "remark": " \n "})
+        self.assertIsNone(blank["remark"])
+        self.assertEqual(blank["concentration"], "10ug/100ul")
+        with self.assertRaisesRegex(ValueError, "1000"):
+            order_service.save(self.db, {"id": row.id, "remark": "备" * 1001, "project_code": "被改"})
+        self.db.rollback()
+        fresh = self.db.get(MolecularLnpOrder, row.id)
+        self.assertIsNone(fresh.remark)
+        self.assertEqual(fresh.concentration, "10ug/100ul")
+        self.assertEqual(fresh.project_code, "P9")
+
+        self._scheme()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        weekly = self.db.scalar(select(MolecularLnpWeekly))
+        weekly.concentration = "10ug/100ul"
+        self.db.commit()
+        saved = weekly_service.save_remark(self.db, {
+            "id": weekly.id,
+            "remark": "周\n备注",
+            "status": "已确认",
+            "concentration": "1",
+            "confirmed_by": "旁人",
+        })
+        self.assertEqual(saved["remark"], "周\n备注")
+        self.assertEqual(saved["status"], "待确认")
+        self.assertIsNone(saved["confirmed_by"])
+        self.assertEqual(saved["concentration"], "10ug/100ul")
+        self.assertEqual(saved["single_amount"], "37")
+        self.db.execute(update(SerumImmStep).where(SerumImmStep.group_id == "G1").values(antigen_dose="100"))
+        self.db.commit()
+        again = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertGreaterEqual(again["updated"], 1)
+        self.db.refresh(weekly)
+        self.assertEqual(weekly.remark, "周\n备注")
+        self.assertNotEqual(weekly.single_amount, "37")
+        cleared = weekly_service.save_remark(self.db, {"id": weekly.id, "remark": ""})
+        self.assertIsNone(cleared["remark"])
+        weekly_service.save_remark(self.db, {"id": weekly.id, "remark": "留着"})
+        with self.assertRaisesRegex(ValueError, "1000"):
+            weekly_service.save_remark(self.db, {"id": weekly.id, "remark": "备" * 1001})
+        self.db.rollback()
+        self.db.refresh(weekly)
+        self.assertEqual(weekly.remark, "留着")
+        weekly_service.confirm(self.db, {"id": weekly.id}, confirmed_by="实验员")
+        after = weekly_service.save_remark(self.db, {"id": weekly.id, "remark": "确认后\n还能改"})
+        self.assertEqual(after["status"], "已确认")
+        self.assertEqual(after["confirmed_by"], "实验员")
+        self.assertEqual(after["remark"], "确认后\n还能改")
+        self.assertEqual(after["concentration"], weekly.concentration)
+
     def test_location_inserts_only_a_larger_gap_and_warns_under_600(self):
         first = library_service.save(self.db, {
             "target_name": "VISTA", "batch_no": "B1", "locations": ["1-1-1-A1"],
@@ -443,6 +510,18 @@ class LnpPermissionTests(DbTestCase):
         self.db.refresh(weekly)
         cannot = page.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
         self.assertEqual(cannot.status_code, 403)
+        remarked = page.post("/api/molecular-cell/lnp-weekly/remark", json={
+            "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
+        })
+        self.assertEqual(remarked.status_code, 200, remarked.text)
+        self.assertEqual(remarked.json()["data"]["remark"], "第一行\n第二行")
+        self.assertEqual(remarked.json()["data"]["status"], "待确认")
+        self.assertIsNone(remarked.json()["data"]["concentration"])
+        confirm_only = self._make_client({"molecular.lnp_weekly.confirm"})
+        blocked_remark = confirm_only.post("/api/molecular-cell/lnp-weekly/remark", json={
+            "id": weekly.id, "remark": "不行",
+        })
+        self.assertEqual(blocked_remark.status_code, 403)
 
         reviewer = self._make_client({"molecular.mrna.checkout.review"})
         approved = reviewer.post("/api/molecular-cell/mrna-library/checkout/review", json={

@@ -49,6 +49,7 @@ EDITABLE = (
     "status",
     "antigen_name",
     "gap_note",
+    "remark",
 )
 PULL_KEYS = (
     "project_code",
@@ -94,8 +95,10 @@ def _quantity_text(value: Any, label: str) -> str | None:
 
 
 def _apply_manual(row: _O, payload: dict[str, Any]) -> None:
+    if "remark" in payload:
+        row.remark = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
     for key in EDITABLE:
-        if key not in payload:
+        if key not in payload or key == "remark":
             continue
         if key == "status":
             status = str(payload.get(key) or "").strip()

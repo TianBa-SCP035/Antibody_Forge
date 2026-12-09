@@ -47,7 +47,8 @@ STATUS_OPTIONS = (STATUS_OPEN, STATUS_CLOSED, STATUS_HANDED, STATUS_CONCLUDED)
 _CLOSED_STATUSES = frozenset({STATUS_CLOSED, STATUS_CONCLUDED})
 STATUS_ONLY_MESSAGE = "这个权限只能改状态"
 PROGRESS_AWAIT = "待检测"
-PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", "可合成")
+PROGRESS_READY = "可合成"
+PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", PROGRESS_READY)
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
@@ -263,13 +264,23 @@ def _filters(data: dict[str, Any]) -> list[Any]:
         if status not in STATUS_OPTIONS:
             raise ValueError("结题状态不正确")
         filters.append(_O.status == status)
+    source_status = str(data.get("source_status") or "").strip()
+    if source_status:
+        if source_status != PROGRESS_READY:
+            raise ValueError("进度不正确")
+        filters.append(_O.source_status == PROGRESS_READY)
     return filters
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
-    filtered = {key: value for key, value in (data or {}).items() if key != "status"}
+    filtered = {key: value for key, value in (data or {}).items() if key not in {"status", "source_status"}}
     counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
-    return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+    stats = {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+    ready = db.scalar(
+        select(func.count()).select_from(_O).where(*_filters(filtered), _O.source_status == PROGRESS_READY)
+    )
+    stats[PROGRESS_READY] = int(ready or 0)
+    return stats
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:

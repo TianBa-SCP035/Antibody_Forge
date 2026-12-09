@@ -455,6 +455,36 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(stored.plate_nos, ["B01", "B02"])
         self.assertEqual(stored.source_status, detection.PROGRESS_AWAIT)
 
+    def test_ready_tile_filters_progress_and_keeps_open_status(self):
+        self._pcr(project_code="P-OPEN")
+        self._pcr(project_code="P-READY")
+        self._pcr(project_code="P-CLOSED")
+        open_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-OPEN"))
+        ready_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-READY"))
+        closed_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-CLOSED"))
+        detection.save(self.db, {"id": ready_row.id, "source_status": "可合成"})
+        detection.save(self.db, {"id": closed_row.id, "source_status": "可合成"})
+        detection.conclude(self.db, closed_row.id)
+
+        ready = detection.get_list(self.db, {"source_status": "可合成"})
+        self.assertEqual({item["id"] for item in ready["items"]}, {ready_row.id, closed_row.id})
+        self.assertNotIn(open_row.id, {item["id"] for item in ready["items"]})
+        self.assertEqual(ready["stats"]["可合成"], 2)
+        self.assertEqual(ready["stats"]["进行中"], 2)
+        self.assertEqual(ready["stats"]["结题"], 1)
+        self.assertEqual(ready["stats"]["已合成"], 0)
+        self.assertEqual(ready["stats"]["已结题"], 0)
+
+        opened = detection.get_list(self.db, {"status": "进行中"})
+        self.assertEqual({item["id"] for item in opened["items"]}, {open_row.id, ready_row.id})
+        self.assertNotIn(closed_row.id, {item["id"] for item in opened["items"]})
+        self.assertEqual(opened["stats"]["进行中"], 2)
+        self.assertEqual(opened["stats"]["可合成"], 2)
+        self.assertEqual(opened["stats"]["结题"], 1)
+
+        with self.assertRaisesRegex(ValueError, "进度不正确"):
+            detection.get_list(self.db, {"source_status": "检测中"})
+
     def _watch_sql(self):
         seen = []
 

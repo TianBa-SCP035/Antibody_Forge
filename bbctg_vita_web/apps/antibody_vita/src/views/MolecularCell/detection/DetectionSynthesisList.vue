@@ -17,8 +17,8 @@
           :key="item.status"
           type="button"
           class="stat-tile stat-tile-interactive"
-          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
-          @click="selectStatus(item.status)"
+          :class="[item.tone, { 'stat-tile-active': tileActive(item) }]"
+          @click="selectStatus(item)"
         >
           <span class="stat-copy">
             <span class="stat-label">{{ item.status }}</span>
@@ -463,8 +463,8 @@ export default {
       uploading: false,
       list: [],
       total: 0,
-      stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0 },
-      listQuery: { page: 1, limit: 20, keyword: '', status: '' },
+      stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0, 可合成: 0 },
+      listQuery: { page: 1, limit: 20, keyword: '', status: '', source_status: '' },
       stamping: {},
       handoffVisible: false,
       handoffSaving: false,
@@ -496,6 +496,7 @@ export default {
         { status: '结题', hint: '只结束这张检测单', tone: 'stat-green' },
         { status: '已合成', hint: '已交到合成与验证', tone: 'stat-orange' },
         { status: '已结题', hint: '以前的已结题', tone: 'stat-gray' },
+        { status: '可合成', field: 'source_status', hint: '进度是可合成', tone: 'stat-teal' },
       ]
     },
     editorSections() {
@@ -682,12 +683,19 @@ export default {
       this.productRow = null
     },
     reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '', source_status: '' }
       this.getList()
     },
-    async selectStatus(status) {
+    tileActive(item) {
+      const field = item.field || 'status'
+      return this.listQuery[field] === item.status
+    },
+    async selectStatus(item) {
       if (this.isExcelMode && !await this.flushPendingSheetEdits()) return
-      this.listQuery.status = this.listQuery.status === status ? '' : status
+      const field = item.field || 'status'
+      const next = this.listQuery[field] === item.status ? '' : item.status
+      this.listQuery.status = field === 'status' ? next : ''
+      this.listQuery.source_status = field === 'source_status' ? next : ''
       this.handleFilter()
     },
     display(key) {

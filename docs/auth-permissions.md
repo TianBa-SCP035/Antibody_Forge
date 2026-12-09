@@ -168,7 +168,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，并改项目号、项目等级、靶点、下单人、下单日期、改造类型、质粒构建需求类型、标签 |
 | `molecular.group_b.edit` | action | 手工新建、点开始、点完成、操作栏结题和删除。备注只认显示名杨静或王雅洁，不看这个码。补进 molecular_admin，不进 visitor_readonly |
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行；列表里改靶点、抗体、重轻链和项目等级 |
-| `molecular.reference_drug.edit` | action | 下单、点开始、点完成、结题、按模板上传。只进 molecular_admin。下单人、下单时间只认显示名杨静、王雅洁。备注接口不按人名拦，页面上只有这两人能改 |
+| `molecular.reference_drug.edit` | action | 下单、点开始、点完成、删除、按模板上传。结题接口仍要这个码，页面不调用。只进 molecular_admin。下单人、下单时间只认显示名杨静、王雅洁。备注接口不按人名拦，页面上只有这两人能改 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图。出库审核不在这一页 |
 | `molecular.mrna.checkout.review` | action | 审核 mRNA 出库，并进入出库审核页的 mRNA 块（列出、导出、通过、驳回）。不进角色权限包。没有这个码不显示 mRNA 块 |

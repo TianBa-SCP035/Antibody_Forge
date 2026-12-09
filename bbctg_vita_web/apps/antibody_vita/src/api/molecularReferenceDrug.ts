@@ -20,10 +20,6 @@ export function saveReferenceDrug(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
-export function concludeReferenceDrug(id: number) {
-  return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
-}
-
 export function deleteReferenceDrug(id: number) {
   return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }

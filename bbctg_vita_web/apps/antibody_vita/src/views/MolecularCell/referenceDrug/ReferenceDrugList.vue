@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">对照药合成</h1>
-        <p class="page-subtitle">在列表里改。点开始写成当时时间，没入库就变成合成中；点完成写成当时时间并入库。结题只改状态。下载要先勾选。</p>
+        <p class="page-subtitle">在列表里改。点开始写成当时时间，没入库就变成合成中；点完成写成当时时间并入库。下载要先勾选。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -47,6 +47,22 @@
       >
         <ElTableColumn type="selection" width="42" />
         <ElTableColumn prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip />
+        <ElTableColumn label="项目等级" width="120">
+          <template #default="{ row }">
+            <ElSelect
+              v-model="row.project_level"
+              class="cell-editor"
+              size="small"
+              clearable
+              placeholder=""
+              @click.stop
+              @change="commitCell(row, 'project_level')"
+            >
+              <ElOption label="普通" value="普通" />
+              <ElOption label="加急" value="加急" />
+            </ElSelect>
+          </template>
+        </ElTableColumn>
         <ElTableColumn
           v-for="col in textColumns"
           :key="col.key"
@@ -112,32 +128,10 @@
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="项目等级" width="120">
-          <template #default="{ row }">
-            <ElSelect
-              v-model="row.project_level"
-              class="cell-editor"
-              size="small"
-              clearable
-              placeholder=""
-              @click.stop
-              @change="commitCell(row, 'project_level')"
-            >
-              <ElOption label="普通" value="普通" />
-              <ElOption label="加急" value="加急" />
-            </ElSelect>
-          </template>
-        </ElTableColumn>
         <ElTableColumn prop="status" label="状态" width="88" />
-        <ElTableColumn label="操作" width="168" align="center">
+        <ElTableColumn label="操作" width="112" align="center">
           <template #default="{ row }">
             <div class="action-cell" @click.stop>
-              <ElButton
-                v-if="canEdit && row.status !== storedStatus"
-                size="small"
-                @mousedown.stop
-                @click.stop="concludeRow(row)"
-              >结题</ElButton>
               <ElButton
                 class="list-table-action-btn"
                 type="warning"
@@ -202,7 +196,6 @@ import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
-  concludeReferenceDrug,
   deleteReferenceDrug,
   downloadReferenceDrugTemplate,
   exportReferenceDrugs,
@@ -417,21 +410,6 @@ export default {
         await downloadListExcel(downloadReferenceDrugTemplate, '对照药合成模板.xlsx')
       } catch (error) {
         notifyApiError(error, { messages: { default: '下载模板失败' } })
-      }
-    },
-    async concludeRow(row) {
-      if (!this.canEdit || !row?.id || row.status === this.storedStatus) return
-      try {
-        await ElMessageBox.confirm('结题后这条对照药标成已入库，不填合成结束时间。之后改日期不会退回。', '结题', { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
-        const saved = await concludeReferenceDrug(row.id)
-        this.patchRow(saved)
-        ElMessage.success('已入库')
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '结题失败' } })
       }
     },
     async deleteRow(row) {

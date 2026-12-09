@@ -50,7 +50,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；点靶点手填产物详情；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
 | 分子与细胞 · B组抗原细胞系质粒构建 | `/molecular-cell/group-b` | `/api/molecular-cell/group-b` | 列表直接改。点完成写成结题。右侧结题只改状态，删除只删本单。不交细胞系，不对接外部系统 |
-| 分子与细胞 · 对照药合成 | `/molecular-cell/reference-drug` | `/api/molecular-cell/reference-drug` | 下单后等待合成，填开始时间变为合成中，行内结题后已入库；六列模板上传，勾选行按页面列下载 |
+| 分子与细胞 · 对照药合成 | `/molecular-cell/reference-drug` | `/api/molecular-cell/reference-drug` | 下单后等待合成，填开始时间变为合成中，点完成入库；列表无结题。六列模板上传，勾选下载列序不跟列表走 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `/api/molecular-cell/lnp-order` | 从免疫方案带出常规单和冲击单；浓度、项目负责人先空着 |
 | 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、流式图挂接。出库审核在出库审核页 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 每周需求推送 | `/molecular-cell/lnp-weekly` | `/api/molecular-cell/lnp-weekly` | 当周 LNP 给药清单，确认后不可改 |

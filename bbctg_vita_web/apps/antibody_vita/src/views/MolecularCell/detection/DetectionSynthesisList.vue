@@ -297,14 +297,13 @@
       <template #after-fields>
         <h3 class="file-title">测序文件</h3>
         <div class="file-slot-head">
-          <span>上传 zip，里面是 ABI、fast、表格、CLC。再传一包会一起留着。</span>
+          <span>上传 zip 或单个文件，后缀不限。再传一份会一起留着。</span>
           <ElUpload
-            accept=".zip,application/zip"
             :show-file-list="false"
             :disabled="!canEdit || uploading"
             :http-request="uploadArchive"
           >
-            <ElButton size="small" :disabled="!canEdit" :loading="uploading">上传压缩包</ElButton>
+            <ElButton size="small" :disabled="!canEdit" :loading="uploading">上传文件</ElButton>
           </ElUpload>
         </div>
         <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
@@ -414,7 +413,7 @@ import {
   WORKBENCH_COLUMNS,
 } from './detectionColumns'
 
-const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC' }
+const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
 const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])

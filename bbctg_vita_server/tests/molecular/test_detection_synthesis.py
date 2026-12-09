@@ -305,6 +305,7 @@ class DetectionSynthesisTests(DbTestCase):
             "read.fastq": b"FAST",
             "sheet.xlsx": b"XLSX",
             "asm.clc": b"CLC",
+            "report.pdf": b"%PDF",
             "__MACOSX/._read.ab1": b"JUNK",
             ".DS_Store": b"STORE",
         })
@@ -317,6 +318,7 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual(files["read.fastq"]["file_kind"], "fast")
                 self.assertEqual(files["sheet.xlsx"]["file_kind"], "table")
                 self.assertEqual(files["asm.clc"]["file_kind"], "clc")
+                self.assertEqual(files["report.pdf"]["file_kind"], "other")
                 self.assertNotIn("._read.ab1", files)
                 self.assertNotIn(".DS_Store", files)
                 for name, expected in {
@@ -324,6 +326,7 @@ class DetectionSynthesisTests(DbTestCase):
                     "read.fastq": b"FAST",
                     "sheet.xlsx": b"XLSX",
                     "asm.clc": b"CLC",
+                    "report.pdf": b"%PDF",
                 }.items():
                     path, download_name = detection.file_download(self.db, files[name]["id"])
                     self.assertEqual(download_name, name)
@@ -331,8 +334,6 @@ class DetectionSynthesisTests(DbTestCase):
                 zip_path, zip_name = detection.file_download(self.db, files["reads.zip"]["id"])
                 self.assertEqual(zip_name, "reads.zip")
                 self.assertEqual(Path(zip_path).read_bytes(), content)
-                with self.assertRaisesRegex(ValueError, "不是 ABI"):
-                    detection.add_archive(self.db, row.id, "bad.zip", _zip_bytes({"notes.txt": b"NO"}))
                 self.db.expire_all()
                 still = detection.serialize_rows(self.db, [self.db.get(MolecularDetectionOrder, row.id)])[0]
                 self.assertEqual({item["original_name"] for item in still["files"]}, set(files))
@@ -342,7 +343,7 @@ class DetectionSynthesisTests(DbTestCase):
                 )
                 self.assertEqual(
                     {item["original_name"] for item in both["files"]},
-                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "next.zip", "only.csv"},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "report.pdf", "next.zip", "only.csv"},
                 )
                 by_name = {item["original_name"]: item for item in both["files"]}
                 csv_path, csv_name = detection.file_download(self.db, by_name["only.csv"]["id"])
@@ -360,21 +361,45 @@ class DetectionSynthesisTests(DbTestCase):
                 kept = detection.delete_file(self.db, by_name["only.csv"]["id"])
                 self.assertEqual(
                     {item["original_name"] for item in kept["files"]},
-                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "next.zip"},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "report.pdf", "next.zip"},
                 )
                 next_zip = next(item for item in kept["files"] if item["original_name"] == "next.zip")
                 after_next = detection.delete_file(self.db, next_zip["id"])
                 self.assertEqual(
                     {item["original_name"] for item in after_next["files"]},
-                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc"},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "report.pdf"},
                 )
                 first_archive = next(
                     item for item in after_next["files"] if item["file_kind"] == detection.ARCHIVE_KIND
                 )
                 cleared = detection.delete_file(self.db, first_archive["id"])
                 self.assertEqual(cleared["files"], [])
-                with self.assertRaisesRegex(ValueError, "zip"):
-                    detection.add_archive(self.db, row.id, "read.ab1", b"ABI")
+                loose = detection.add_archive(self.db, row.id, "notes.txt", b"PLAIN", uploaded_by="张三")
+                loose_files = {item["original_name"]: item for item in loose["files"]}
+                self.assertEqual(loose_files["notes.txt"]["file_kind"], "other")
+                txt_path, txt_name = detection.file_download(self.db, loose_files["notes.txt"]["id"])
+                self.assertEqual(txt_name, "notes.txt")
+                self.assertEqual(Path(txt_path).read_bytes(), b"PLAIN")
+                pdf = detection.add_archive(self.db, row.id, "alone.pdf", b"%PDF-direct")
+                pdf_files = {item["original_name"]: item for item in pdf["files"]}
+                self.assertEqual(pdf_files["alone.pdf"]["file_kind"], "other")
+                pdf_path, pdf_name = detection.file_download(self.db, pdf_files["alone.pdf"]["id"])
+                self.assertEqual(pdf_name, "alone.pdf")
+                self.assertEqual(Path(pdf_path).read_bytes(), b"%PDF-direct")
+                abi = detection.add_archive(self.db, row.id, "alone.ab1", b"ABI2")
+                abi_files = {item["original_name"]: item for item in abi["files"]}
+                self.assertEqual(abi_files["alone.ab1"]["file_kind"], "abi")
+                abi_path, abi_name = detection.file_download(self.db, abi_files["alone.ab1"]["id"])
+                self.assertEqual(abi_name, "alone.ab1")
+                self.assertEqual(Path(abi_path).read_bytes(), b"ABI2")
+                with self.assertRaisesRegex(ValueError, "文件内容为空"):
+                    detection.add_archive(self.db, row.id, "empty.pdf", b"")
+                self.db.expire_all()
+                kept_loose = detection.serialize_rows(self.db, [self.db.get(MolecularDetectionOrder, row.id)])[0]
+                self.assertEqual(
+                    {item["original_name"] for item in kept_loose["files"]},
+                    {"notes.txt", "alone.pdf", "alone.ab1"},
+                )
 
     def test_archive_rejects_odd_compression_and_oversized_member(self):
         self._pcr()

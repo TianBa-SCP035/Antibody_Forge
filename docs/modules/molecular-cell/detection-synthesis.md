@@ -50,7 +50,7 @@
 
 列表上送测日期、合成日期各有一个「开始」。点开始把该列写成当天（北京时间），已经有日期再点仍写成当天。没有整页编辑码的人看不到这个按钮。备注有整页编辑码才能改，没有的人只读。序列分析人紧挨备注右边，规则一样。
 
-测序文件改成上传一个 zip，只接受未加密的普通 zip（存储或 deflate）。包里仍是这四种，按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`）。不解析、不预览内容，下载就是查看。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`，包内文件按上面的类型写。目录、`__MACOSX`、`.` 开头的杂项跳过；其他后缀整包拒绝。同名（只看文件名）拒绝。再传一个 zip 另记一行，上一包和包里的文件都留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
+测序文件可以上传 zip，也可以直接上传单个文件。zip 只接受未加密的普通 zip（存储或 deflate）。按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`），其他后缀写 `other`。单个文件同样认这四种，认不出写 `other`。不解析、不预览内容，下载就是查看。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`。目录、`__MACOSX`、`.` 开头的杂项跳过。同名（只看文件名）拒绝。空文件拒绝。再传一份另记一行，上一份留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
 
 ## 5. 结题和交接
 
@@ -70,7 +70,7 @@
 | `POST` | `/stamp` | 编辑 | 字段 `field` 为 `test_sent_on` 或 `synthesis_on`，写成当天。已有日期再点仍写成当天，不改进度和结题状态 |
 | `POST` | `/conclude` | 编辑 | 结题，状态改成 `结题` |
 | `POST` | `/handoff_plasmid` | 编辑 | 交接。必填 `synthesis_code`、`synthetic_count`、`batch_label` |
-| `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip） |
+| `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
 | `GET` | `/files/{file_id}` | 页面 | 下载测序文件 |
 | `POST` | `/product` | 页面 | 当前检测单的产物实验详情 |

@@ -57,6 +57,7 @@ FILE_KIND_SUFFIXES = {
 }
 ARCHIVE_KIND = "zip"
 ARCHIVE_SUFFIX = ".zip"
+OTHER_KIND = "other"
 MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_FILES = 500
 _ARCHIVE_CHUNK = 1024 * 1024
@@ -426,7 +427,7 @@ def _kind_for_name(filename: str) -> str:
     for kind, suffixes in FILE_KIND_SUFFIXES.items():
         if suffix in suffixes:
             return kind
-    return ""
+    return OTHER_KIND
 
 
 def _skip_archive_entry(raw_name: str) -> bool:
@@ -471,7 +472,7 @@ def _read_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) ->
 
 
 def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
-    """只读出四种测序文件的原始字节，不解析内容。"""
+    """读出压缩包里的文件。认得出的后缀用原类型，其余记 other。不解析内容。"""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile as exc:
@@ -500,8 +501,6 @@ def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
             except ValueError as exc:
                 raise ValueError(f"压缩包里的文件名不合法：{PurePosixPath(raw_name).name}") from exc
             kind = _kind_for_name(member_name)
-            if not kind:
-                raise ValueError(f"{member_name} 不是 ABI、fast、表格或 CLC")
             if member_name in seen:
                 raise ValueError(f"压缩包里有重名文件：{member_name}")
             seen.add(member_name)
@@ -517,9 +516,9 @@ def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
             total += len(data)
             members.append((member_name, kind, data))
             if len(members) > MAX_ARCHIVE_FILES:
-                raise ValueError(f"压缩包里的测序文件不能超过 {MAX_ARCHIVE_FILES} 个")
+                raise ValueError(f"压缩包里的文件不能超过 {MAX_ARCHIVE_FILES} 个")
     if not members:
-        raise ValueError("压缩包里没有测序文件")
+        raise ValueError("压缩包里没有可上传的文件")
     return members
 
 
@@ -547,28 +546,38 @@ def add_archive(
     uploaded_by: str | None = None,
     mime_type: str | None = None,
 ) -> dict[str, Any]:
-    """存下 zip 本身，并把包内四种测序文件各记一行，供单独下载。再传一包另记一行，不删上一包。"""
+    """存下 zip 或单个文件。zip 里每个文件各记一行，供单独下载。再传一份另记一行，不删上一份。"""
     name = upload_filename(filename)
-    if Path(name).suffix.lower() != ARCHIVE_SUFFIX:
-        raise ValueError("请上传 zip 压缩包")
     if not content:
         raise ValueError(f"{name}：文件内容为空")
-    members = _archive_members(content)
+    is_archive = Path(name).suffix.lower() == ARCHIVE_SUFFIX
+    members = _archive_members(content) if is_archive else []
     row = load_order(db, order_id, lock=True)
     actor = (uploaded_by or "").strip() or None
     token = secrets.token_hex(8)
     folder = f"detection_synthesis/{row.detection_order_id}/{token}"
     written: list[Path] = []
     try:
-        db.add(_File(
-            order_id=row.id,
-            file_kind=ARCHIVE_KIND,
-            original_name=name,
-            storage_path=_write_stored(f"{folder}.zip", content, written),
-            mime_type=(mime_type or "").strip() or "application/zip",
-            byte_size=len(content),
-            uploaded_by=actor,
-        ))
+        if is_archive:
+            db.add(_File(
+                order_id=row.id,
+                file_kind=ARCHIVE_KIND,
+                original_name=name,
+                storage_path=_write_stored(f"{folder}.zip", content, written),
+                mime_type=(mime_type or "").strip() or "application/zip",
+                byte_size=len(content),
+                uploaded_by=actor,
+            ))
+        else:
+            db.add(_File(
+                order_id=row.id,
+                file_kind=_kind_for_name(name),
+                original_name=name,
+                storage_path=_write_stored(f"{folder}{Path(name).suffix.lower()}", content, written),
+                mime_type=(mime_type or "").strip() or None,
+                byte_size=len(content),
+                uploaded_by=actor,
+            ))
         for index, (member_name, kind, data) in enumerate(members):
             suffix = Path(member_name).suffix.lower()
             db.add(_File(

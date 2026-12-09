@@ -131,8 +131,23 @@
             rel="noopener noreferrer"
           >打开</a>
         </div>
+        <div v-else-if="canEdit && dateKeys.has(field.key)" class="date-stamp-row">
+          <ElDatePicker
+            v-model="editingRow[field.key]"
+            class="field-control"
+            type="date"
+            value-format="YYYY-MM-DD"
+            clearable
+            @change="saveManual(field.key)"
+          />
+          <ElButton
+            v-if="stampKeys.has(field.key)"
+            size="small"
+            @click="stampToday(field.key)"
+          >今天</ElButton>
+        </div>
         <ElInput
-          v-else-if="editableKeys.has(field.key)"
+          v-else-if="editableKeys.has(field.key) && !dateKeys.has(field.key)"
           v-model="editingRow[field.key]"
           :maxlength="textLimit(field.key)"
           clearable
@@ -168,6 +183,7 @@
 import {
   ElButton,
   ElCard,
+  ElDatePicker,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -185,6 +201,7 @@ import {
   downloadGroupAFile,
   fetchGroupAList,
   GROUP_A_HANDOFF,
+  GROUP_A_PAGE,
   handoffGroupAToTransfection,
   saveGroupAOrder,
   uploadGroupAFile,
@@ -205,8 +222,12 @@ const EDITABLE = [
   'eng_requirement',
   'eng_parent_seq',
   'strategy_url',
+  'start_date',
+  'conclude_date',
 ]
 const LONG_KEYS = new Set(['eng_requirement', 'eng_parent_seq'])
+const DATE_KEYS = new Set(['start_date', 'conclude_date'])
+const STAMP_KEYS = new Set(['start_date', 'conclude_date'])
 const LIMITS = {
   system_order_no: 64,
   project_code: 64,
@@ -222,6 +243,7 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElDatePicker,
     ElInput,
     ElPagination,
     ElTable,
@@ -243,9 +265,14 @@ export default {
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
       longKeys: LONG_KEYS,
+      dateKeys: DATE_KEYS,
+      stampKeys: STAMP_KEYS,
     }
   },
   computed: {
+    canEdit() {
+      return hasAccessCode(useUserStore().userInfo, GROUP_A_PAGE)
+    },
     canHandoff() {
       return hasAccessCode(useUserStore().userInfo, GROUP_A_HANDOFF)
     },
@@ -270,6 +297,7 @@ export default {
             { key: 'source_synthesis_no', label: '来源改造单' },
             { key: 'source_order_no', label: '来源订单号' },
             { key: 'transfection_order_id', label: '转染单号' },
+            { key: 'start_date', label: '开始日期' },
           ],
         },
         {
@@ -290,6 +318,7 @@ export default {
             { key: 'eng_requirement', label: '改造要求', wide: true },
             { key: 'eng_parent_seq', label: '母本序列', wide: true },
             { key: 'strategy_url', label: '策略地址', wide: true },
+            { key: 'conclude_date', label: '结题日期' },
           ],
         },
       ]
@@ -384,6 +413,18 @@ export default {
       } catch (error) {
         notifyApiError(error, { messages: { default: '新建失败' } })
       }
+    },
+    todayText() {
+      const now = new Date()
+      const month = String(now.getMonth() + 1).padStart(2, '0')
+      const day = String(now.getDate()).padStart(2, '0')
+      return `${now.getFullYear()}-${month}-${day}`
+    },
+    async stampToday(key) {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
+      row[key] = this.todayText()
+      await this.saveManual(key)
     },
     async saveManual(key) {
       const row = this.editingRow
@@ -519,6 +560,22 @@ export default {
 
 .url-field .el-input {
   flex: 1;
+}
+
+.field-control {
+  width: 100%;
+}
+
+.date-stamp-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.date-stamp-row .field-control {
+  flex: 1;
+  width: auto;
 }
 
 .strategy-link {

@@ -19,6 +19,7 @@ from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.group_a import service
 from support import DbTestCase
+from utils.clock import today_local
 
 AGR_RE = re.compile(r"^AGR-\d{6}-[A-Z0-9]{6}$")
 TRF_RE = re.compile(r"^TRF-\d{6}-[A-Z0-9]{6}$")
@@ -91,24 +92,47 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "已经交过"):
             service.handoff_from_synthesis(self.db, source.id)
 
-    def test_date_columns_stay_empty_and_conclude_does_not_fill_them(self):
+    def test_save_writes_dates_and_conclude_does_not_fill_them(self):
         self.assertIn("start_date", MolecularGroupAOrder.__table__.columns)
         self.assertIn("conclude_date", MolecularGroupAOrder.__table__.columns)
         self.assertNotIn("end_date", MolecularGroupAOrder.__table__.columns)
+        self.assertIn("start_date", service.EDITABLE)
+        self.assertIn("conclude_date", service.EDITABLE)
         created = service.save(self.db, {
             "project_code": "P-date",
-            "start_date": "2026-12-09",
-            "conclude_date": "2026-12-09",
+            "start_date": "2026-01-01",
+            "conclude_date": "2026-01-02",
             "end_date": "2026-12-09",
         })
-        self.assertIsNone(created["start_date"])
-        self.assertIsNone(created["conclude_date"])
+        self.assertEqual(created["start_date"], "2026-01-01")
+        self.assertEqual(created["conclude_date"], "2026-01-02")
         self.assertNotIn("end_date", created)
         self.assertEqual(created["status"], service.STATUS_OPEN)
+        today = today_local().isoformat()
+        started = service.save(self.db, {"id": created["id"], "start_date": today})
+        self.assertEqual(started["start_date"], today)
+        self.assertEqual(started["conclude_date"], "2026-01-02")
+        self.assertEqual(started["status"], service.STATUS_OPEN)
+        stamped = service.save(self.db, {"id": created["id"], "conclude_date": today})
+        self.assertEqual(stamped["start_date"], today)
+        self.assertEqual(stamped["conclude_date"], today)
+        self.assertEqual(stamped["status"], service.STATUS_OPEN)
+        self.assertIsNone(stamped["transfection_order_id"])
+        again = service.save(self.db, {"id": created["id"], "start_date": today, "conclude_date": today})
+        self.assertEqual(again["start_date"], today)
+        self.assertEqual(again["conclude_date"], today)
+        self.assertEqual(again["status"], service.STATUS_OPEN)
         done = service.conclude(self.db, created["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
-        self.assertIsNone(done["start_date"])
-        self.assertIsNone(done["conclude_date"])
+        self.assertEqual(done["start_date"], today)
+        self.assertEqual(done["conclude_date"], today)
+        blank = service.save(self.db, {"project_code": "P-blank"})
+        self.assertIsNone(blank["start_date"])
+        self.assertIsNone(blank["conclude_date"])
+        concluded = service.conclude(self.db, blank["id"])
+        self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
+        self.assertIsNone(concluded["start_date"])
+        self.assertIsNone(concluded["conclude_date"])
 
     def test_system_order_no_stays_empty_until_typed(self):
         created = service.save(self.db, {

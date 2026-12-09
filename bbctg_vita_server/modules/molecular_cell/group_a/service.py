@@ -58,6 +58,8 @@ EDITABLE = (
     "eng_method",
     "eng_requirement",
     "eng_parent_seq",
+    "start_date",
+    "conclude_date",
 )
 BREAK_FIELDS = frozenset({"eng_requirement", "eng_parent_seq"})
 FILE_SUFFIXES = {".xlsx", ".xls", ".csv"}
@@ -285,7 +287,7 @@ def _require_open(row: _O) -> None:
 
 
 def conclude(db: Session, row_id: int) -> dict[str, Any]:
-    """直接结题：只改这张 A组单，不建下游单。"""
+    """直接结题：只改这张 A组单的状态，不写开始日期和结题日期，不建下游单。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     row.status = STATUS_CONCLUDED

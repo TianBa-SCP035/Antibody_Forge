@@ -45,13 +45,14 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
+| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。有对应权限才显示那一块 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；点靶点手填产物详情；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
 | 分子与细胞 · B组抗原细胞系质粒构建 | `/molecular-cell/group-b` | `/api/molecular-cell/group-b` | 列表直接改。点完成写成结题。右侧结题只改状态，删除只删本单。不交细胞系，不对接外部系统 |
 | 分子与细胞 · 对照药合成 | `/molecular-cell/reference-drug` | `/api/molecular-cell/reference-drug` | 下单后等待合成，填开始时间变为合成中，行内结题后已入库；六列模板上传，勾选行按页面列下载 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `/api/molecular-cell/lnp-order` | 从免疫方案带出常规单和冲击单；浓度、项目负责人先空着 |
-| 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、出库审核、流式图挂接 |
+| 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、流式图挂接。出库审核在出库审核页 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 每周需求推送 | `/molecular-cell/lnp-weekly` | `/api/molecular-cell/lnp-weekly` | 当周 LNP 给药清单，确认后不可改 |
 | 效价数据 | `/serum/titer` | `/api/serum/titer` | 靶点、FACS、ELISA、附件（可选 DRM） |
 | 效价实验列表 | `/serum/titer-orders` | `/api/serum/titer/order/*` | 效价工单；「工单」→ 镁伽流式；「测序」→ 发现工作台 |

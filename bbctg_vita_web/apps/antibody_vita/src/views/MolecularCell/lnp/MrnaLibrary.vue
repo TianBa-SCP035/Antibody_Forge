@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">mRNA 库</h1>
-        <p class="page-subtitle">位置从 1-1-1-A1 往后放。剩余小于 600ug 预警。出库要审核。</p>
+        <p class="page-subtitle">位置从 1-1-1-A1 往后放。剩余小于 600ug 预警。出库申请到出库审核页审。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">预警 {{ alertCount }} 条</span>
@@ -63,53 +63,6 @@
         @current-change="getList"
       />
     </ElCard>
-
-    <section class="workbench-panel">
-      <div class="section-head">
-        <h2>出库审核</h2>
-        <ElButton size="small" @click="exportSheet">导出表格</ElButton>
-      </div>
-      <ElTable v-loading="checkoutLoading" :data="checkouts" size="small" empty-text="还没有出库申请">
-        <ElTableColumn prop="request_no" label="出库单号" min-width="148" />
-        <ElTableColumn prop="target_name" label="靶点名称" min-width="110" />
-        <ElTableColumn prop="batch_no" label="批号" width="100" />
-        <ElTableColumn prop="quantity" label="出库量" width="90" />
-        <ElTableColumn prop="status" label="状态" width="88" />
-        <ElTableColumn prop="applicant" label="申请人" width="100" />
-        <ElTableColumn label="审核" width="160">
-          <template #default="{ row }">
-            <ElButton
-              v-if="row.status === '待审核'"
-              size="small"
-              type="primary"
-              :disabled="!canReview"
-              @click="review(row, '已通过')"
-            >
-              通过
-            </ElButton>
-            <ElButton
-              v-if="row.status === '待审核'"
-              size="small"
-              :disabled="!canReview"
-              @click="review(row, '已驳回')"
-            >
-              驳回
-            </ElButton>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-      <ElPagination
-        v-show="checkoutTotal > 0"
-        v-model:current-page="checkoutQuery.page"
-        v-model:page-size="checkoutQuery.limit"
-        :total="checkoutTotal"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="resetCheckouts"
-        @current-change="getCheckouts"
-      />
-    </section>
 
     <section class="workbench-panel">
       <h2>流式图</h2>
@@ -186,24 +139,17 @@ import {
   ElTableColumn,
   ElUpload,
 } from 'element-plus'
-import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
   assignMrnaQc,
-  exportMrnaCheckouts,
-  fetchMrnaCheckouts,
   fetchMrnaQc,
   fetchMrnaStocks,
-  MRNA_REVIEW,
-  reviewMrnaCheckout,
   saveMrnaStock,
   submitMrnaCheckout,
   uploadMrnaQc,
 } from '#/api/molecularMrna'
 import { WorkbenchDrawer } from '#/components/workbench'
-import { hasAccessCode } from '#/utils/accessCode'
-import { downloadListExcel } from '#/utils/downloadExcel'
 
 const EDITABLE = ['target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
 
@@ -225,18 +171,14 @@ export default {
     return {
       loading: false,
       creating: false,
-      checkoutLoading: false,
       uploading: false,
       list: [],
       total: 0,
       alertCount: 0,
-      checkouts: [],
-      checkoutTotal: 0,
       stockOptions: [],
       qcRows: [],
       qcText: '',
       listQuery: { page: 1, limit: 50, keyword: '' },
-      checkoutQuery: { page: 1, limit: 50 },
       drawerVisible: false,
       editingRow: null,
       manualSnapshot: {},
@@ -244,9 +186,6 @@ export default {
     }
   },
   computed: {
-    canReview() {
-      return hasAccessCode(useUserStore().userInfo, MRNA_REVIEW)
-    },
     editorSections() {
       return [
         {
@@ -282,7 +221,6 @@ export default {
   created() {
     this.getList()
     this.getStockOptions()
-    this.getCheckouts()
     this.getQc()
   },
   methods: {
@@ -319,18 +257,6 @@ export default {
         this.stockOptions = []
       }
     },
-    async getCheckouts() {
-      this.checkoutLoading = true
-      try {
-        const data = await fetchMrnaCheckouts({ ...this.checkoutQuery })
-        this.checkouts = data?.items || []
-        this.checkoutTotal = data?.total || 0
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载出库审核失败' } })
-      } finally {
-        this.checkoutLoading = false
-      }
-    },
     async getQc() {
       try {
         const data = await fetchMrnaQc({ page: 1, limit: 50 })
@@ -342,10 +268,6 @@ export default {
     handleFilter() {
       this.listQuery.page = 1
       this.getList()
-    },
-    resetCheckouts() {
-      this.checkoutQuery.page = 1
-      this.getCheckouts()
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
@@ -448,27 +370,10 @@ export default {
         })
         await submitMrnaCheckout({ stock_id: this.editingRow.id, quantity: value })
         ElMessage.success('已提交审核')
-        this.getCheckouts()
       } catch (error) {
         if (error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '申请出库失败' } })
       }
-    },
-    async review(row, decision) {
-      if (!this.canReview) return
-      try {
-        await reviewMrnaCheckout({ id: row.id, decision })
-        ElMessage.success(decision)
-        this.getCheckouts()
-        this.getList()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '审核失败' } })
-      }
-    },
-    exportSheet() {
-      downloadListExcel(() => exportMrnaCheckouts({}), 'mRNA出库审核.xlsx').catch((error) => {
-        notifyApiError(error, { messages: { default: '导出失败' } })
-      })
     },
     async onPickImage(uploadFile) {
       const raw = uploadFile?.raw
@@ -501,14 +406,12 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
 .header-actions,
-.filter-strip,
-.section-head {
+.filter-strip {
   display: flex;
   gap: 8px;
   align-items: center;
 }
 
-.section-head,
 .workbench-panel h2 {
   margin: 16px 0 8px;
   font-size: 15px;

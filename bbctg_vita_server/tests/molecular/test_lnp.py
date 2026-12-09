@@ -516,6 +516,8 @@ class LnpPermissionTests(DbTestCase):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 403)
+        self.assertEqual(denied.post("/api/molecular-cell/mrna-library/checkout/list", json={}).status_code, 403)
+        self.assertEqual(denied.post("/api/molecular-cell/mrna-library/export", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/lnp-weekly/list", json={}).status_code, 403)
 
         page = self._make_client({
@@ -565,6 +567,19 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(blocked_remark.status_code, 403)
 
         reviewer = self._make_client({"molecular.mrna.checkout.review"})
+        listed = reviewer.post("/api/molecular-cell/mrna-library/checkout/list", json={})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertGreaterEqual(listed.json()["data"]["total"], 1)
+        exported_by_reviewer = reviewer.post("/api/molecular-cell/mrna-library/export", json={})
+        self.assertEqual(exported_by_reviewer.status_code, 200, exported_by_reviewer.text)
+        self.assertEqual(reviewer.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 403)
+        self.assertEqual(
+            reviewer.post(
+                "/api/molecular-cell/mrna-library/checkout/submit",
+                json={"stock_id": stock_id, "quantity": "1"},
+            ).status_code,
+            403,
+        )
         approved = reviewer.post("/api/molecular-cell/mrna-library/checkout/review", json={
             "id": checkout.json()["data"]["id"], "decision": "已通过",
         })

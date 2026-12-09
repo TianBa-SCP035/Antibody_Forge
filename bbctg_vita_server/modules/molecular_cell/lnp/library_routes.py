@@ -56,7 +56,7 @@ def save_stock(
     return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
 
 
-@router.post("/checkout/list", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/checkout/list", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])
 def list_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.list_checkouts(db, data.model_dump() if data else {}))
 
@@ -79,7 +79,7 @@ def review_checkout(
     return success(service.review_checkout(db, data.model_dump(), reviewer=actor_name(current_user)))
 
 
-@router.post("/export", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/export", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])
 def export_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)):
     return service.export_checkouts(db, data.model_dump() if data else {})
 

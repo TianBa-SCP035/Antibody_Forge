@@ -7,7 +7,7 @@
 | 页面 | 路由 | 页面权限 | 动作权限 |
 |---|---|---|---|
 | 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 无。查询、手建、从免疫方案带出都用页面权限 |
-| mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | `molecular.mrna.checkout.review` 审核出库 |
+| mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 本页申请出库。审核在出库审核页的 mRNA 块，码仍是 `molecular.mrna.checkout.review` |
 | 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | `molecular.lnp_weekly.confirm` 确认后方案字段不可改。备注用页面权限，确认码不能改备注 |
 
 三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
@@ -35,7 +35,7 @@
 
 位置：冰箱 4 层，每层 5 架，每架 20 格，每格 9×9。编号 `1-1-1-A1` 是第一层第一架第一格的 A1，孔按 A1…A9、B1 往后。接着上次最后位置放。同一批同一靶点必须连着，所以同靶点同批号只能有一条库存。只有一段连续空孔的个数大于待入库个数，才插进这段空孔；正好相等、或空孔不连成一段，就接到最后位置后面。管数不是整数时不自动占孔。只有这次改了管数或位置才重新占孔，改种属、批号、浓度不动已有孔。浓度、单管体积、管数缺一项时，入库总量清空，不再沿用旧乘积。
 
-出库先申请，审核通过才把出库量加进出库总量。审核页可以导出表格。
+出库先在本页申请，审核通过才把出库量加进出库总量。审核不在本页，在分子与细胞的「出库审核」（`/molecular-cell/cell-checkout`）里标题为「mRNA」的一块：出库单号、靶点名称、批号、出库量、状态、申请人，以及通过、驳回、导出。没有 `molecular.mrna.checkout.review` 的人不显示这一块，也不能审。列出和导出接受 mRNA 库页面权限或这个审核码，这样只有审核码的人也能打开这一块。通过和驳回仍只认审核码，接口还是 `POST /api/molecular-cell/mrna-library/checkout/review`。申请出库仍只要页面权限。
 
 流式图只存文件。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。
 
@@ -54,10 +54,10 @@
 | POST | `/api/molecular-cell/lnp-order/pull` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/list` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/save` | 页面，`audit_quiet` |
-| POST | `/api/molecular-cell/mrna-library/checkout/list` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/checkout/list` | 页面或出库审核 |
 | POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/checkout/review` | 出库审核 |
-| POST | `/api/molecular-cell/mrna-library/export` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/export` | 页面或出库审核 |
 | POST | `/api/molecular-cell/mrna-library/qc/list` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |

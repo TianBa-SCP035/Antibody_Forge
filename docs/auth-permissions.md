@@ -144,7 +144,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 |--------|------|------|
 | `molecular.page.library` | page | 文库构建列表与字典查询 |
 | `molecular.library.edit` | action | 两页的工单编辑：保存、取消、Excel、手工新增、删除；申请冻存细胞出库 |
-| `molecular.page.cell_checkout` | page | 出库审核页（独立菜单，查看出库申请与质控信息） |
+| `molecular.page.cell_checkout` | page | 出库审核页的细胞块（独立菜单）。有 mRNA 审核码的人进同一页，只看 mRNA 块 |
 | `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库 |
 | `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），一个都没配的不限；七种都配上则一张工单都看不到，页面仍可进，出库审核不收窄 |
 | `molecular.library.type.pooled_bcr` | data | 限定混管 H/K/L：规则同上，多个类型权限点一起配时范围取并集 |
@@ -169,8 +169,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行；列表里改靶点、抗体、重轻链和项目等级 |
 | `molecular.reference_drug.edit` | action | 下单、点开始、点完成、结题、按模板上传。只进 molecular_admin。下单人、下单时间只认显示名杨静、王雅洁。备注接口不按人名拦，页面上只有这两人能改 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |
-| `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图、导出审核表 |
-| `molecular.mrna.checkout.review` | action | 审核 mRNA 出库。不进角色权限包 |
+| `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图。出库审核不在这一页 |
+| `molecular.mrna.checkout.review` | action | 审核 mRNA 出库，并进入出库审核页的 mRNA 块（列出、导出、通过、驳回）。不进角色权限包。没有这个码不显示 mRNA 块 |
 | `molecular.page.lnp_weekly` | page | 每周 LNP 需求：查看当周清单、生成当周清单 |
 | `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改。不进角色权限包 |
 

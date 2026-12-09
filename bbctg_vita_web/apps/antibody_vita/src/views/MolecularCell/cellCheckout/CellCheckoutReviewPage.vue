@@ -1,23 +1,30 @@
 <template>
   <div class="app-container cell-checkout-page">
     <div class="page-header">
-      <div>
-        <h2 class="page-title">出库审核</h2>
-        <p class="page-subtitle">
-          冻存细胞出库申请集中审核与库管质控，仅库管可执行质控及通过/驳回出库。
-        </p>
-      </div>
-      <div class="header-actions">
-        <el-radio-group v-model="status" size="default" @change="load">
-          <el-radio-button v-for="tab in statusTabs" :key="tab.value" :value="tab.value">
-            {{ tab.label }}
-          </el-radio-button>
-        </el-radio-group>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      </div>
+      <h2 class="page-title">出库审核</h2>
     </div>
 
-    <el-card shadow="never" class="checkout-card">
+    <MrnaCheckoutReviewSection v-if="canReviewMrna" ref="mrnaSection" />
+
+    <section v-if="canSeeCell" class="checkout-block">
+      <div class="block-head">
+        <div>
+          <h3 class="block-title">细胞</h3>
+          <p class="page-subtitle">
+            冻存细胞出库申请集中审核与库管质控，仅库管可执行质控及通过/驳回出库。
+          </p>
+        </div>
+        <div class="header-actions">
+          <el-radio-group v-model="status" size="default" @change="load">
+            <el-radio-button v-for="tab in statusTabs" :key="tab.value" :value="tab.value">
+              {{ tab.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+        </div>
+      </div>
+
+      <el-card shadow="never" class="checkout-card">
       <div class="table-meta">
         <span class="meta-hint">
           点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
@@ -279,6 +286,7 @@
         </el-table-column>
       </el-table>
     </el-card>
+    </section>
   </div>
 </template>
 
@@ -306,13 +314,16 @@ import {
   deleteCellCheckoutItemQcImage,
   deleteCellCheckoutRequestQcImage,
   fetchCellCheckoutRequests,
+  LIBRARY_CHECKOUT_PAGE,
   LIBRARY_CHECKOUT_REVIEW,
   reviewCellCheckout,
   saveCellCheckoutItemQc,
   uploadCellCheckoutItemQcImage,
   uploadCellCheckoutRequestQcImage,
 } from '#/api/molecularLibrary'
+import { MRNA_REVIEW } from '#/api/molecularMrna'
 import { hasAccessCode } from '#/utils/accessCode'
+import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
 import { fetchFileBlob } from '#/utils/file-resource'
 
@@ -336,6 +347,7 @@ export default {
     ElTable,
     ElTableColumn,
     ElTag,
+    MrnaCheckoutReviewSection,
   },
   setup() {
     return { Refresh }
@@ -363,14 +375,21 @@ export default {
     canReview() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
+    canSeeCell() {
+      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_PAGE, LIBRARY_CHECKOUT_REVIEW)
+    },
+    canReviewMrna() {
+      return hasAccessCode(useUserStore().userInfo, MRNA_REVIEW)
+    },
   },
   mounted() {
     window.addEventListener('paste', this.onWindowPaste, true)
-    this.load()
+    if (this.canSeeCell) this.load()
   },
   activated() {
     window.addEventListener('paste', this.onWindowPaste, true)
-    this.load()
+    if (this.canSeeCell) this.load()
+    this.refreshMrna()
   },
   deactivated() {
     window.removeEventListener('paste', this.onWindowPaste, true)
@@ -380,6 +399,9 @@ export default {
     this.clearThumbs()
   },
   methods: {
+    refreshMrna() {
+      this.$refs.mrnaSection?.load?.()
+    },
     statusTone(status) {
       return STATUS_TONES[status] || 'info'
     },
@@ -768,6 +790,22 @@ export default {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+.block-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.block-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
 }
 
 .page-title {

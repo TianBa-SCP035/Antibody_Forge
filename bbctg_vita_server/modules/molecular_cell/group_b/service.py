@@ -31,6 +31,7 @@ ENG_OPTIONS = (ENG_SYNTH, ENG_BUILD)
 STATUS_BY_ENG = {ENG_SYNTH: STATUS_SYNTHESIZING, ENG_BUILD: STATUS_BUILDING}
 TAG_OPTIONS = ("是", "否")
 BUILD_NEED_OPTIONS = ("报告细胞系", "稳转细胞系", "瞬转细胞系")
+LEVEL_OPTIONS = ("普通", "加急")
 REMARK_EDITORS = frozenset({"杨静", "王雅洁"})
 
 # 列表上不出现。有编辑权限时请求里带来才写，没带来不能被别的格子清空。
@@ -42,6 +43,7 @@ EDIT_FIELDS = frozenset({
 })
 EDITABLE = (
     "project_code",
+    "project_level",
     "target_name",
     "ordered_by",
     "order_date",
@@ -118,6 +120,13 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
                 field=key,
                 options=BUILD_NEED_OPTIONS,
                 message="质粒构建需求类型只能是报告细胞系、稳转细胞系或瞬转细胞系",
+            )
+        elif key == "project_level":
+            row.project_level = _clean_choice(
+                payload.get(key),
+                field=key,
+                options=LEVEL_OPTIONS,
+                message="项目等级只能是普通或加急",
             )
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))

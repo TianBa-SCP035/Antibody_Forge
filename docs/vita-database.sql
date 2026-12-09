@@ -1180,6 +1180,7 @@ CREATE TABLE IF NOT EXISTS molecular_group_b_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   group_b_order_id VARCHAR(32) NOT NULL COMMENT '内部工单号',
   project_code VARCHAR(64) NULL COMMENT '项目号',
+  project_level VARCHAR(16) NULL COMMENT '项目等级',
   target_name VARCHAR(128) NULL COMMENT '靶点名称',
   ordered_by VARCHAR(64) NULL COMMENT '下单人',
   order_date DATE NULL COMMENT '下单日期',

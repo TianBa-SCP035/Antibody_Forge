@@ -258,6 +258,39 @@ class GroupBTests(DbTestCase):
         self.assertEqual(filled["conclude_date"], today)
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
 
+    def test_project_level_accepts_only_normal_or_urgent(self):
+        created = service.save(self.db, {
+            "project_code": "P-level",
+            "eng_type": "合成",
+            "start_date": "2026-12-01",
+            "conclude_date": "2026-12-02",
+        })
+        self.assertIsNone(created["project_level"])
+        self.assertEqual(created["status"], service.STATUS_PENDING)
+        normal = service.save(self.db, {"id": created["id"], "project_level": " 普通 "})
+        self.assertEqual(normal["project_level"], "普通")
+        self.assertEqual(normal["status"], service.STATUS_PENDING)
+        self.assertEqual(normal["start_date"], "2026-12-01")
+        self.assertEqual(normal["conclude_date"], "2026-12-02")
+        urgent = service.save(self.db, {"id": created["id"], "project_level": "加急"})
+        self.assertEqual(urgent["project_level"], "加急")
+        self.assertEqual(urgent["status"], service.STATUS_PENDING)
+        self.assertEqual(urgent["start_date"], "2026-12-01")
+        self.assertEqual(urgent["conclude_date"], "2026-12-02")
+        with self.assertRaisesRegex(ValueError, "项目等级"):
+            service.save(self.db, {"id": created["id"], "project_level": "特急"})
+        self.db.rollback()
+        kept = service.load_order(self.db, created["id"])
+        self.assertEqual(kept.project_level, "加急")
+        self.assertEqual(kept.status, service.STATUS_PENDING)
+        self.assertEqual(kept.start_date.isoformat(), "2026-12-01")
+        self.assertEqual(kept.conclude_date.isoformat(), "2026-12-02")
+        cleared = service.save(self.db, {"id": created["id"], "project_level": "  "})
+        self.assertIsNone(cleared["project_level"])
+        self.assertEqual(cleared["status"], service.STATUS_PENDING)
+        self.assertEqual(cleared["start_date"], "2026-12-01")
+        self.assertEqual(cleared["conclude_date"], "2026-12-02")
+
     def test_service_has_no_downstream_or_external_call(self):
         tree = ast.parse(inspect.getsource(service))
         imported = []
@@ -346,6 +379,22 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(renamed_body["target_name"], "VISTA")
         self.assertEqual(renamed_body["need_tag"], "是")
         self.assertEqual(renamed_body["status"], "待开展")
+        leveled = page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "project_level": "普通",
+        })
+        self.assertEqual(leveled.status_code, 200, leveled.text)
+        self.assertEqual(leveled.json()["data"]["project_level"], "普通")
+        self.assertEqual(leveled.json()["data"]["status"], "待开展")
+        self.assertEqual(leveled.json()["data"]["ordered_by"], "李四")
+        bad_level = page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "project_level": "特急",
+        })
+        self.assertEqual(bad_level.status_code, 422, bad_level.text)
+        self.assertIn("项目等级", bad_level.json()["message"])
+        self.db.rollback()
+        kept_level = self.db.get(MolecularGroupBOrder, body["id"])
+        self.assertEqual(kept_level.project_level, "普通")
+        self.assertEqual(kept_level.status, "待开展")
         blocked_remark = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "remark": "先记着",
         })

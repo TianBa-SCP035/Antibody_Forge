@@ -822,6 +822,7 @@ class MolecularGroupBOrder(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     group_b_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="内部工单号")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目号")
+    project_level: Mapped[str | None] = mapped_column(String(16), comment="项目等级")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     ordered_by: Mapped[str | None] = mapped_column(String(64), comment="下单人")
     order_date: Mapped[date | None] = mapped_column(Date, comment="下单日期")

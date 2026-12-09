@@ -912,3 +912,120 @@ class MolecularGroupAFile(Base):
 
     def to_dict(self) -> dict:
         return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularDetectionTarget(Base):
+    __tablename__ = "molecular_detection_target"
+    __log_label__ = "产物检测靶标"
+    __audit_label__ = ("name",)
+    __table_args__ = (
+        Index("idx_molecular_detection_target_order_id", "order_id"),
+        {"comment": "检测单产物检测靶标"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+    )
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="行序")
+    name: Mapped[str | None] = mapped_column(String(128), comment="名称")
+    target_type: Mapped[str | None] = mapped_column(String(64), comment="类型")
+    species: Mapped[str | None] = mapped_column(String(64), comment="种属")
+    batch_no: Mapped[str | None] = mapped_column(String(64), comment="批次")
+    passage: Mapped[str | None] = mapped_column(String(64), comment="代次")
+    cell_amount: Mapped[str | None] = mapped_column(String(64), comment="细胞量")
+    catalog_no: Mapped[str | None] = mapped_column(String(64), comment="货号")
+    source: Mapped[str | None] = mapped_column(String(128), comment="来源")
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularDetectionControl(Base):
+    __tablename__ = "molecular_detection_control"
+    __log_label__ = "阳性对照"
+    __audit_label__ = ("name",)
+    __table_args__ = (
+        Index("idx_molecular_detection_control_order_id", "order_id"),
+        {"comment": "检测单阳性对照"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+    )
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="行序")
+    name: Mapped[str | None] = mapped_column(String(128), comment="名称")
+    catalog_batch: Mapped[str | None] = mapped_column(String(128), comment="货号批次")
+    source: Mapped[str | None] = mapped_column(String(128), comment="来源")
+    concentration: Mapped[str | None] = mapped_column(String(64), comment="浓度")
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularDetectionElisa(Base):
+    __tablename__ = "molecular_detection_elisa"
+    __log_label__ = "ELISA结果"
+    __audit_label__ = ("qr_code",)
+    __table_args__ = (
+        Index("idx_molecular_detection_elisa_order_id", "order_id"),
+        {"comment": "检测单ELISA结果板"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+    )
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="板序")
+    qr_code: Mapped[str | None] = mapped_column(String(128), comment="二维码编号")
+    immune_stage: Mapped[str | None] = mapped_column(String(64), comment="免疫阶段")
+    dilutions: Mapped[list | None] = mapped_column(JSON, comment="八行稀释度")
+    absorbance: Mapped[dict | None] = mapped_column(JSON, comment="吸光度预览")
+    original_name: Mapped[str | None] = mapped_column(String(255), comment="Excel原文件名")
+    storage_path: Mapped[str | None] = mapped_column(String(1024), comment="Excel存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int | None] = mapped_column(BigInteger, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+        data.pop("storage_path", None)
+        return data
+
+
+class MolecularDetectionFacsFile(Base):
+    __tablename__ = "molecular_detection_facs_file"
+    __log_label__ = "FACS结果"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_molecular_detection_facs_file_order_id", "order_id"),
+        {"comment": "检测单FACS结果文件"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+        data.pop("storage_path", None)
+        return data

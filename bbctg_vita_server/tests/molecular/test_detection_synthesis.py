@@ -8,21 +8,26 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import func, select
+from openpyxl import Workbook
+from sqlalchemy import event, func, select
 
 from core.config import get_settings
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.molecular_cell import (
+    MolecularDetectionControl,
+    MolecularDetectionElisa,
+    MolecularDetectionFacsFile,
     MolecularDetectionFile,
     MolecularDetectionOrder,
+    MolecularDetectionTarget,
     MolecularLibraryOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
 from modules.discovery.synthesis_progress.constants import STATUS_SYNTHESIZING
-from modules.molecular_cell.detection_synthesis import service as detection
+from modules.molecular_cell.detection_synthesis import product, service as detection
 from modules.molecular_cell.library_orders import service as library_service
 from modules.molecular_cell.transfection import service
 from support import DbTestCase
@@ -48,6 +53,10 @@ class DetectionSynthesisTests(DbTestCase):
         MolecularTransfectionItem,
         MolecularDetectionOrder,
         MolecularDetectionFile,
+        MolecularDetectionTarget,
+        MolecularDetectionControl,
+        MolecularDetectionElisa,
+        MolecularDetectionFacsFile,
     )
 
     def setUp(self):
@@ -356,6 +365,102 @@ class DetectionSynthesisTests(DbTestCase):
         stored = self.db.get(MolecularDetectionOrder, row.id)
         self.assertEqual(stored.plate_nos, ["B01", "B02"])
         self.assertEqual(stored.source_status, detection.PROGRESS_AWAIT)
+
+    def _watch_sql(self):
+        seen = []
+
+        def grab(_conn, _cursor, statement, _parameters, _context, _executemany):
+            seen.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", grab)
+        self.addCleanup(event.remove, self.engine, "before_cursor_execute", grab)
+        return seen
+
+    def _elisa_xlsx(self):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "吸光度 1"
+        sheet["A1"] = "波长：450 nm"
+        for column in range(1, 13):
+            sheet.cell(3, column + 1, str(column))
+        sheet["A4"] = "A"
+        sheet.cell(4, 2, 0.25)
+        sheet["A5"] = "B"
+        sheet.cell(5, 2, 1.5)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+
+    def test_product_is_stored_on_detection_order_and_does_not_touch_titer(self):
+        self._pcr()
+        order = self._one()
+        seen = self._watch_sql()
+        saved = product.save_product(self.db, order.id, {
+            "targets": [{
+                "name": "PD1蛋白",
+                "target_type": "蛋白",
+                "species": "人",
+                "batch_no": "B1",
+                "passage": "P3",
+                "cell_amount": "1e6",
+                "catalog_no": "C9",
+                "source": "自产",
+            }, {"name": ""}],
+            "controls": [{
+                "name": "PC1",
+                "catalog_batch": "货号1",
+                "source": "购入",
+                "concentration": "1ug/ml",
+            }],
+            "elisa": [{"qr_code": "QR-1", "immune_stage": "三免", "dilutions": ["100", "500"]}],
+        })
+        self.assertEqual(saved["order_id"], order.id)
+        self.assertEqual(saved["targets"][0]["name"], "PD1蛋白")
+        self.assertEqual(saved["targets"][0]["cell_amount"], "1e6")
+        self.assertEqual(len(saved["targets"]), 1)
+        self.assertEqual(saved["controls"][0]["catalog_batch"], "货号1")
+        self.assertEqual(saved["elisa"][0]["qr_code"], "QR-1")
+        self.assertEqual(saved["elisa"][0]["immune_stage"], "三免")
+        self.assertEqual(saved["elisa"][0]["dilutions"][:2], ["100", "500"])
+        plate_id = saved["elisa"][0]["id"]
+        self.assertEqual(self.db.get(MolecularDetectionTarget, saved["targets"][0]["id"]).order_id, order.id)
+        self.assertEqual(self.db.get(MolecularDetectionControl, saved["controls"][0]["id"]).order_id, order.id)
+        self.assertEqual(self.db.get(MolecularDetectionElisa, plate_id).order_id, order.id)
+        self.assertEqual(self.db.get(MolecularDetectionOrder, order.id).target_name, "PD1")
+
+        replaced = product.save_product(self.db, order.id, {
+            "targets": [{"name": "换一个", "target_type": "细胞"}],
+            "controls": [],
+            "elisa": [{"id": plate_id, "qr_code": "QR-2", "immune_stage": "四免"}],
+        })
+        self.assertEqual(replaced["elisa"][0]["id"], plate_id)
+        self.assertEqual(replaced["elisa"][0]["qr_code"], "QR-2")
+        self.assertEqual(replaced["targets"][0]["name"], "换一个")
+        self.assertEqual(replaced["controls"], [])
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                uploaded = product.upload_elisa(self.db, plate_id, "吸光度.xlsx", self._elisa_xlsx(), uploaded_by="张三")
+                self.assertIsNone(uploaded["parse_error"])
+                self.assertEqual(uploaded["plate"]["absorbance"]["wavelength"], 450)
+                self.assertEqual(uploaded["plate"]["absorbance"]["matrix"][0][0], 0.25)
+                self.assertEqual(uploaded["plate"]["absorbance"]["matrix"][1][0], 1.5)
+                self.assertIsNone(uploaded["plate"]["absorbance"]["matrix"][0][1])
+                path, name = product.elisa_download(self.db, plate_id)
+                self.assertEqual(name, "吸光度.xlsx")
+                self.assertTrue(Path(path).is_file())
+                facs = product.upload_facs(self.db, order.id, "plot.png", b"\x89PNG", uploaded_by="张三", mime_type="image/png")
+                self.assertEqual(facs["file"]["original_name"], "plot.png")
+                self.assertEqual(self.db.get(MolecularDetectionFacsFile, facs["file"]["id"]).order_id, order.id)
+                facs_path, facs_name = product.facs_download(self.db, facs["file"]["id"])
+                self.assertEqual(facs_name, "plot.png")
+                self.assertEqual(Path(facs_path).read_bytes(), b"\x89PNG")
+                cleared = product.save_product(self.db, order.id, {"targets": [], "controls": [], "elisa": []})
+                self.assertEqual(cleared["elisa"], [])
+                self.assertFalse(Path(path).exists())
+                self.assertEqual(int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFacsFile)) or 0), 1)
+
+        self.assertFalse(any("serum_" in statement.lower() for statement in seen))
 
 
 if __name__ == "__main__":

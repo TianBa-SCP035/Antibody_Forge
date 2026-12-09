@@ -47,3 +47,57 @@ export function downloadDetectionFile(id: number) {
     responseReturn: 'body',
   } as Parameters<typeof requestClient.download>[1]);
 }
+
+export function fetchDetectionProduct(id: number) {
+  return requestClient.post(`${BASE}/product`, { id }, skipGlobalErrorHandler);
+}
+
+export function saveDetectionProduct(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/product/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function uploadDetectionElisa(plateId: number, file: File) {
+  const form = new FormData();
+  form.append('plate_id', String(plateId));
+  form.append('file', file);
+  return requestClient.post(`${BASE}/product/elisa/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function clearDetectionElisa(id: number) {
+  return requestClient.post(`${BASE}/product/elisa/clear`, { id }, skipGlobalErrorHandler);
+}
+
+export function downloadDetectionElisa(id: number) {
+  return requestClient.download(`${BASE}/product/elisa/${id}/file`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
+}
+
+export function uploadDetectionFacs(orderId: number, file: File) {
+  const form = new FormData();
+  form.append('order_id', String(orderId));
+  form.append('file', file);
+  return requestClient.post(`${BASE}/product/facs/upload`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function deleteDetectionFacs(id: number) {
+  return requestClient.post(`${BASE}/product/facs/delete`, { id }, skipGlobalErrorHandler);
+}
+
+export function downloadDetectionFacs(id: number) {
+  return requestClient.download(`${BASE}/product/facs/${id}`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
+}

@@ -41,8 +41,8 @@ export const FIELDS = defineFields({
   },
   target_name: {
     label: '靶点',
-    list: { show: true, minWidth: 110 },
-    sheet: readonly('靶点不能在这里改', 110),
+    list: { show: true, minWidth: 110, tooltip: false },
+    sheet: readonly('靶点不能在表格里改。点这一格看产物实验详情', 140),
   },
   source_status: {
     label: '状态',

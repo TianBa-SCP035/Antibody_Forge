@@ -73,6 +73,11 @@
               {{ row.project_code || '—' }}
             </button>
           </template>
+          <template #target_name="{ row }">
+            <button type="button" class="list-code-text is-clickable project-code-btn" @click.stop="openProduct(row)">
+              {{ row.target_name || '—' }}
+            </button>
+          </template>
           <template #source_status="{ row }">
             <WorkbenchStatusEditor
               :value="row.source_status"
@@ -108,6 +113,16 @@
               @click.stop="openPlate(row)"
             >
               {{ row.project_code || '—' }}
+            </button>
+          </template>
+          <template #cell-target_name="{ row }">
+            <button
+              type="button"
+              class="list-code-text is-clickable project-code-btn"
+              @mousedown.stop
+              @click.stop="openProduct(row)"
+            >
+              {{ row.target_name || '—' }}
             </button>
           </template>
           <template #actions="{ row }">
@@ -229,6 +244,8 @@
         empty-text="没有板号"
       />
     </ElDrawer>
+
+    <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEdit" />
   </div>
 </template>
 
@@ -263,6 +280,7 @@ import { listTableLockMixin } from '#/utils/listTableLock'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
+import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import {
   DETECTION_VIEW_PREFS_KEY,
   EDITABLE_KEYS,
@@ -288,6 +306,7 @@ export default {
     ElPagination,
     ElSelect,
     ElUpload,
+    DetectionProductDrawer,
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
@@ -324,6 +343,8 @@ export default {
       listQuery: { page: 1, limit: 20, keyword: '', status: '' },
       plateVisible: false,
       plateRow: null,
+      productVisible: false,
+      productRow: null,
       editableKeys: EDITABLE,
       progressOptions: PROGRESS_OPTIONS,
     }
@@ -454,14 +475,21 @@ export default {
     },
     async toggleViewMode() {
       this.closePlate()
+      this.closeProduct()
       return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     onListLoaded(data, options) {
       workbenchCrudMixin.methods.onListLoaded.call(this, data, options)
-      if (!this.plateRow) return
-      const fresh = this.list.find((item) => item.id === this.plateRow.id)
-      if (fresh) this.plateRow = fresh
-      else this.closePlate()
+      if (this.plateRow) {
+        const fresh = this.list.find((item) => item.id === this.plateRow.id)
+        if (fresh) this.plateRow = fresh
+        else this.closePlate()
+      }
+      if (this.productRow) {
+        const fresh = this.list.find((item) => item.id === this.productRow.id)
+        if (fresh) this.productRow = fresh
+        else this.closeProduct()
+      }
     },
     onDocumentPointerDown(event) {
       workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
@@ -478,10 +506,15 @@ export default {
         this.openPlate(row)
         return
       }
+      if (key === 'target_name') {
+        this.openProduct(row)
+        return
+      }
       this.openDetail(row)
     },
     openPlate(row) {
       if (!row?.id) return
+      this.closeProduct()
       if (!(this.plateVisible && this.plateRow?.id === row.id)) this.closeDrawer()
       this.plateRow = this.list.find((item) => item.id === row.id) || row
       this.plateVisible = true
@@ -492,7 +525,19 @@ export default {
     },
     openDetail(row) {
       this.closePlate()
+      this.closeProduct()
       this.openDrawer(row)
+    },
+    openProduct(row) {
+      if (!row?.id) return
+      this.closePlate()
+      this.closeDrawer()
+      this.productRow = this.list.find((item) => item.id === row.id) || row
+      this.productVisible = true
+    },
+    closeProduct() {
+      this.productVisible = false
+      this.productRow = null
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }

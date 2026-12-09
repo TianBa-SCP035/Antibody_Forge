@@ -1,0 +1,393 @@
+"""检测单上的产物实验详情。只读写本单子表，不读不写效价表。"""
+
+import secrets
+from pathlib import Path
+from typing import Any
+
+from fastapi import UploadFile
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from core.config import get_settings
+from core.errors import NotFoundError
+from models.molecular_cell import (
+    MolecularDetectionControl,
+    MolecularDetectionElisa,
+    MolecularDetectionFacsFile,
+    MolecularDetectionTarget,
+)
+from modules.molecular_cell.detection_synthesis.absorbance import parse_elisa_bytes
+from modules.molecular_cell.detection_synthesis.service import load_order
+from utils.uploads import contained_path, read_limited, upload_filename
+
+_Target = MolecularDetectionTarget
+_Control = MolecularDetectionControl
+_Elisa = MolecularDetectionElisa
+_Facs = MolecularDetectionFacsFile
+
+MISSING_PLATE = "ELISA板不存在"
+MISSING_FACS = "FACS结果不存在"
+MAX_TARGETS = 40
+MAX_CONTROLS = 40
+MAX_PLATES = 20
+MAX_FACS = 30
+DEFAULT_DILUTIONS = ["100", "500", "2500", "12500", "62500", "312500", "1562500", ""]
+TARGET_FIELDS = (
+    ("name", 128, "名称"),
+    ("target_type", 64, "类型"),
+    ("species", 64, "种属"),
+    ("batch_no", 64, "批次"),
+    ("passage", 64, "代次"),
+    ("cell_amount", 64, "细胞量"),
+    ("catalog_no", 64, "货号"),
+    ("source", 128, "来源"),
+)
+CONTROL_FIELDS = (
+    ("name", 128, "名称"),
+    ("catalog_batch", 128, "货号批次"),
+    ("source", 128, "来源"),
+    ("concentration", 64, "浓度"),
+)
+ELISA_SUFFIXES = {".xlsx", ".xls", ".csv"}
+FACS_SUFFIXES = {".xlsx", ".xls", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf", ".tif", ".tiff", ".fcs"}
+
+
+def _uploads_root() -> Path:
+    return Path(get_settings().repository_root) / "uploads"
+
+
+def _full_path(storage_path: str) -> Path:
+    return contained_path(_uploads_root(), storage_path)
+
+
+def _text(value: Any, limit: int, label: str) -> str | None:
+    text = str(value or "").strip()
+    if len(text) > limit:
+        raise ValueError(f"{label}不能超过{limit}个字")
+    return text or None
+
+
+def _blank(text: str | None) -> str:
+    return text or ""
+
+
+def _dilutions(value: Any, *, use_default: bool) -> list[str]:
+    if value is None:
+        return list(DEFAULT_DILUTIONS) if use_default else [""] * 8
+    if not isinstance(value, list):
+        raise ValueError("稀释度要按八行填写")
+    if len(value) > 8:
+        raise ValueError("稀释度只有八行")
+    rows = [""] * 8
+    for index, item in enumerate(value):
+        text = str(item or "").strip()
+        if len(text) > 32:
+            raise ValueError("稀释度不能超过32个字")
+        rows[index] = text
+    return rows
+
+
+def _stored_dilutions(value: Any) -> list[str]:
+    rows = _dilutions(value if isinstance(value, list) else None, use_default=False)
+    if isinstance(value, list):
+        return rows
+    return list(DEFAULT_DILUTIONS)
+
+
+def _row_payload(item: dict[str, Any], fields: tuple[tuple[str, int, str], ...]) -> dict[str, str | None] | None:
+    payload = {key: _text(item.get(key), limit, label) for key, limit, label in fields}
+    if all(value is None for value in payload.values()):
+        return None
+    return payload
+
+
+def _targets_of(db: Session, order_id: int) -> list[_Target]:
+    return list(db.scalars(select(_Target).where(_Target.order_id == order_id).order_by(_Target.sort_no, _Target.id)))
+
+
+def _controls_of(db: Session, order_id: int) -> list[_Control]:
+    return list(db.scalars(
+        select(_Control).where(_Control.order_id == order_id).order_by(_Control.sort_no, _Control.id)
+    ))
+
+
+def _plates_of(db: Session, order_id: int) -> list[_Elisa]:
+    return list(db.scalars(select(_Elisa).where(_Elisa.order_id == order_id).order_by(_Elisa.sort_no, _Elisa.id)))
+
+
+def _facs_of(db: Session, order_id: int) -> list[_Facs]:
+    return list(db.scalars(select(_Facs).where(_Facs.order_id == order_id).order_by(_Facs.id)))
+
+
+def _target_out(row: _Target) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "sort_no": row.sort_no,
+        "name": _blank(row.name),
+        "target_type": _blank(row.target_type),
+        "species": _blank(row.species),
+        "batch_no": _blank(row.batch_no),
+        "passage": _blank(row.passage),
+        "cell_amount": _blank(row.cell_amount),
+        "catalog_no": _blank(row.catalog_no),
+        "source": _blank(row.source),
+    }
+
+
+def _control_out(row: _Control) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "sort_no": row.sort_no,
+        "name": _blank(row.name),
+        "catalog_batch": _blank(row.catalog_batch),
+        "source": _blank(row.source),
+        "concentration": _blank(row.concentration),
+    }
+
+
+def _plate_out(row: _Elisa) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "sort_no": row.sort_no,
+        "qr_code": _blank(row.qr_code),
+        "immune_stage": _blank(row.immune_stage),
+        "dilutions": _stored_dilutions(row.dilutions),
+        "absorbance": row.absorbance if isinstance(row.absorbance, dict) else None,
+        "original_name": _blank(row.original_name),
+        "mime_type": _blank(row.mime_type),
+        "byte_size": row.byte_size or 0,
+        "has_file": bool(row.storage_path),
+    }
+
+
+def _facs_out(row: _Facs) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "original_name": row.original_name,
+        "mime_type": _blank(row.mime_type),
+        "byte_size": row.byte_size,
+        "uploaded_by": _blank(row.uploaded_by),
+        "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
+    }
+
+
+def get_product(db: Session, order_id: int) -> dict[str, Any]:
+    order = load_order(db, order_id)
+    return {
+        "order_id": order.id,
+        "detection_order_id": order.detection_order_id,
+        "project_code": order.project_code or "",
+        "target_name": order.target_name or "",
+        "targets": [_target_out(row) for row in _targets_of(db, order.id)],
+        "controls": [_control_out(row) for row in _controls_of(db, order.id)],
+        "elisa": [_plate_out(row) for row in _plates_of(db, order.id)],
+        "facs_files": [_facs_out(row) for row in _facs_of(db, order.id)],
+    }
+
+
+def _replace_children(db: Session, order_id: int, model, rows: list[dict[str, Any]]) -> None:
+    for current in list(db.scalars(select(model).where(model.order_id == order_id))):
+        db.delete(current)
+    db.flush()
+    for sort_no, payload in enumerate(rows):
+        db.add(model(order_id=order_id, sort_no=sort_no, **payload))
+
+
+def _unlink(storage_path: str | None) -> None:
+    if not storage_path:
+        return
+    _full_path(storage_path).unlink(missing_ok=True)
+
+
+def save_product(db: Session, order_id: int, data: dict[str, Any]) -> dict[str, Any]:
+    order = load_order(db, order_id, lock=True)
+    raw_targets = data.get("targets") or []
+    raw_controls = data.get("controls") or []
+    raw_plates = data.get("elisa") or []
+    if not isinstance(raw_targets, list) or not isinstance(raw_controls, list) or not isinstance(raw_plates, list):
+        raise ValueError("产物详情格式不对")
+    if len(raw_targets) > MAX_TARGETS or len(raw_controls) > MAX_CONTROLS or len(raw_plates) > MAX_PLATES:
+        raise ValueError("行数太多了")
+    targets = [row for item in raw_targets if isinstance(item, dict) and (row := _row_payload(item, TARGET_FIELDS))]
+    controls = [row for item in raw_controls if isinstance(item, dict) and (row := _row_payload(item, CONTROL_FIELDS))]
+    _replace_children(db, order.id, _Target, targets)
+    _replace_children(db, order.id, _Control, controls)
+
+    existing = {row.id: row for row in _plates_of(db, order.id)}
+    removed_paths: list[str] = []
+    seen: set[int] = set()
+    for sort_no, item in enumerate(raw_plates):
+        if not isinstance(item, dict):
+            raise ValueError("ELISA板格式不对")
+        plate_id = item.get("id")
+        if plate_id:
+            plate = existing.get(int(plate_id))
+            if plate is None:
+                raise ValueError(MISSING_PLATE)
+            seen.add(plate.id)
+        else:
+            plate = _Elisa(order_id=order.id, dilutions=list(DEFAULT_DILUTIONS))
+            db.add(plate)
+        plate.sort_no = sort_no
+        plate.qr_code = _text(item.get("qr_code"), 128, "二维码编号")
+        plate.immune_stage = _text(item.get("immune_stage"), 64, "免疫阶段")
+        plate.dilutions = _dilutions(item.get("dilutions"), use_default=plate_id is None)
+    for plate in existing.values():
+        if plate.id not in seen:
+            if plate.storage_path:
+                removed_paths.append(plate.storage_path)
+            db.delete(plate)
+    db.commit()
+    for storage_path in removed_paths:
+        _unlink(storage_path)
+    return get_product(db, order.id)
+
+
+def _load_plate(db: Session, plate_id: int, *, lock: bool = False) -> _Elisa:
+    stmt = select(_Elisa).where(_Elisa.id == plate_id)
+    row = db.scalar(stmt.with_for_update() if lock else stmt)
+    if row is None:
+        raise NotFoundError(MISSING_PLATE)
+    return row
+
+
+def _check_suffix(filename: str, allowed: set[str], label: str) -> str:
+    suffix = Path(filename).suffix.lower()
+    if suffix not in allowed:
+        names = "、".join(sorted(allowed))
+        raise ValueError(f"{label}只接受 {names}")
+    return suffix
+
+
+def _write_bytes(order_no: str, folder: str, filename: str, content: bytes) -> str:
+    relative = f"detection_synthesis/{order_no}/{folder}/{secrets.token_hex(8)}{Path(filename).suffix.lower()}"
+    storage_path = f"/{relative}"
+    path = _full_path(storage_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return storage_path
+
+
+def upload_elisa(
+    db: Session,
+    plate_id: int,
+    filename: str,
+    content: bytes,
+    uploaded_by: str | None = None,
+    mime_type: str | None = None,
+) -> dict[str, Any]:
+    name = upload_filename(filename)
+    _check_suffix(name, ELISA_SUFFIXES, "ELISA结果")
+    if not content:
+        raise ValueError(f"{name}：文件内容为空")
+    plate = _load_plate(db, plate_id, lock=True)
+    order = load_order(db, plate.order_id)
+    parsed = parse_elisa_bytes(content, name)
+    storage_path = _write_bytes(order.detection_order_id, "elisa", name, content)
+    previous = plate.storage_path
+    plate.original_name = name
+    plate.storage_path = storage_path
+    plate.mime_type = (mime_type or "").strip() or None
+    plate.byte_size = len(content)
+    plate.uploaded_by = (uploaded_by or "").strip() or None
+    plate.absorbance = parsed
+    try:
+        db.commit()
+    except Exception:
+        _unlink(storage_path)
+        raise
+    if previous and previous != storage_path:
+        _unlink(previous)
+    db.refresh(plate)
+    return {
+        "plate": _plate_out(plate),
+        "parse_error": None if parsed else "文件已保存，没解析出吸光度，可以下载原文件看",
+    }
+
+
+def upload_elisa_file(db: Session, plate_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+    name = upload_filename(upload.filename)
+    content = read_limited(upload, label=name)
+    return upload_elisa(db, plate_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+
+
+def clear_elisa_file(db: Session, plate_id: int) -> dict[str, Any]:
+    plate = _load_plate(db, plate_id, lock=True)
+    previous = plate.storage_path
+    plate.original_name = None
+    plate.storage_path = None
+    plate.mime_type = None
+    plate.byte_size = None
+    plate.uploaded_by = None
+    plate.absorbance = None
+    db.commit()
+    _unlink(previous)
+    db.refresh(plate)
+    return {"plate": _plate_out(plate)}
+
+
+def elisa_download(db: Session, plate_id: int) -> tuple[Path, str]:
+    plate = _load_plate(db, plate_id)
+    if not plate.storage_path or not plate.original_name:
+        raise NotFoundError("这张板还没有Excel")
+    return _full_path(plate.storage_path), plate.original_name
+
+
+def upload_facs(
+    db: Session,
+    order_id: int,
+    filename: str,
+    content: bytes,
+    uploaded_by: str | None = None,
+    mime_type: str | None = None,
+) -> dict[str, Any]:
+    name = upload_filename(filename)
+    _check_suffix(name, FACS_SUFFIXES, "FACS结果")
+    if not content:
+        raise ValueError(f"{name}：文件内容为空")
+    order = load_order(db, order_id, lock=True)
+    count = len(_facs_of(db, order.id))
+    if count >= MAX_FACS:
+        raise ValueError("FACS结果文件太多了")
+    storage_path = _write_bytes(order.detection_order_id, "facs", name, content)
+    record = _Facs(
+        order_id=order.id,
+        original_name=name,
+        storage_path=storage_path,
+        mime_type=(mime_type or "").strip() or None,
+        byte_size=len(content),
+        uploaded_by=(uploaded_by or "").strip() or None,
+    )
+    db.add(record)
+    try:
+        db.commit()
+    except Exception:
+        _unlink(storage_path)
+        raise
+    db.refresh(record)
+    return {"file": _facs_out(record)}
+
+
+def upload_facs_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+    name = upload_filename(upload.filename)
+    content = read_limited(upload, label=name)
+    return upload_facs(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+
+
+def delete_facs(db: Session, file_id: int) -> dict[str, Any]:
+    record = db.get(_Facs, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FACS)
+    load_order(db, record.order_id, lock=True)
+    path = record.storage_path
+    db.delete(record)
+    db.commit()
+    _unlink(path)
+    return {"id": file_id}
+
+
+def facs_download(db: Session, file_id: int) -> tuple[Path, str]:
+    record = db.get(_Facs, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FACS)
+    return _full_path(record.storage_path), record.original_name

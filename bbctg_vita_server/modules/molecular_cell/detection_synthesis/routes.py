@@ -8,7 +8,7 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import require
-from modules.molecular_cell.detection_synthesis import service
+from modules.molecular_cell.detection_synthesis import product, service
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
@@ -33,6 +33,42 @@ class OrderIdRequest(BaseModel):
 
 class FileIdRequest(BaseModel):
     id: int = Field(gt=0)
+
+
+class ProductTarget(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    name: str | None = None
+    target_type: str | None = None
+    species: str | None = None
+    batch_no: str | None = None
+    passage: str | None = None
+    cell_amount: str | None = None
+    catalog_no: str | None = None
+    source: str | None = None
+
+
+class ProductControl(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    name: str | None = None
+    catalog_batch: str | None = None
+    source: str | None = None
+    concentration: str | None = None
+
+
+class ProductElisa(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int | None = Field(default=None, gt=0)
+    qr_code: str | None = None
+    immune_stage: str | None = None
+    dilutions: list[str] | None = None
+
+
+class ProductSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int = Field(gt=0)
+    targets: list[ProductTarget] = Field(default_factory=list, max_length=40)
+    controls: list[ProductControl] = Field(default_factory=list, max_length=40)
+    elisa: list[ProductElisa] = Field(default_factory=list, max_length=20)
 
 
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
@@ -77,4 +113,56 @@ def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
 @router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
 def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
     path, name = service.file_download(db, file_id)
+    return FileResponse(path, filename=name)
+
+
+@router.post("/product", dependencies=[require(PAGE_PERMISSION)])
+def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.get_product(db, data.id))
+
+
+@router.post("/product/save", dependencies=[require(EDIT_PERMISSION, audit="保存检测产物详情")])
+def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.save_product(db, data.id, data.model_dump()))
+
+
+@router.post("/product/elisa/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测ELISA结果")])
+def upload_elisa(
+    plate_id: int = Form(gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(product.upload_elisa_file(db, plate_id, file, uploaded_by=actor_name(current_user)))
+
+
+@router.post("/product/elisa/clear", dependencies=[require(EDIT_PERMISSION, audit="去掉检测ELISA结果文件")])
+def clear_elisa(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.clear_elisa_file(db, data.id))
+
+
+@router.get("/product/elisa/{plate_id}/file", dependencies=[require(PAGE_PERMISSION)])
+def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    path, name = product.elisa_download(db, plate_id)
+    return FileResponse(path, filename=name)
+
+
+@router.post("/product/facs/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测FACS结果")])
+def upload_facs(
+    order_id: int = Form(gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(product.upload_facs_file(db, order_id, file, uploaded_by=actor_name(current_user)))
+
+
+@router.post("/product/facs/delete", dependencies=[require(EDIT_PERMISSION, audit="删除检测FACS结果")])
+def delete_facs(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.delete_facs(db, data.id))
+
+
+@router.get("/product/facs/{file_id}", dependencies=[require(PAGE_PERMISSION)])
+def download_facs(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    path, name = product.facs_download(db, file_id)
     return FileResponse(path, filename=name)

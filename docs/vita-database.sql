@@ -1061,6 +1061,74 @@ CREATE TABLE IF NOT EXISTS molecular_detection_file (
     FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
 ) COMMENT='检测与合成测序文件';
 
+CREATE TABLE IF NOT EXISTS molecular_detection_target (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '检测单ID',
+  sort_no INT NOT NULL DEFAULT 0 COMMENT '行序',
+  name VARCHAR(128) NULL COMMENT '名称',
+  target_type VARCHAR(64) NULL COMMENT '类型',
+  species VARCHAR(64) NULL COMMENT '种属',
+  batch_no VARCHAR(64) NULL COMMENT '批次',
+  passage VARCHAR(64) NULL COMMENT '代次',
+  cell_amount VARCHAR(64) NULL COMMENT '细胞量',
+  catalog_no VARCHAR(64) NULL COMMENT '货号',
+  source VARCHAR(128) NULL COMMENT '来源',
+  PRIMARY KEY (id),
+  KEY idx_molecular_detection_target_order_id (order_id),
+  CONSTRAINT fk_molecular_detection_target_order
+    FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
+) COMMENT='检测单产物检测靶标';
+
+CREATE TABLE IF NOT EXISTS molecular_detection_control (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '检测单ID',
+  sort_no INT NOT NULL DEFAULT 0 COMMENT '行序',
+  name VARCHAR(128) NULL COMMENT '名称',
+  catalog_batch VARCHAR(128) NULL COMMENT '货号批次',
+  source VARCHAR(128) NULL COMMENT '来源',
+  concentration VARCHAR(64) NULL COMMENT '浓度',
+  PRIMARY KEY (id),
+  KEY idx_molecular_detection_control_order_id (order_id),
+  CONSTRAINT fk_molecular_detection_control_order
+    FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
+) COMMENT='检测单阳性对照';
+
+CREATE TABLE IF NOT EXISTS molecular_detection_elisa (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '检测单ID',
+  sort_no INT NOT NULL DEFAULT 0 COMMENT '板序',
+  qr_code VARCHAR(128) NULL COMMENT '二维码编号',
+  immune_stage VARCHAR(64) NULL COMMENT '免疫阶段',
+  dilutions JSON NULL COMMENT '八行稀释度',
+  absorbance JSON NULL COMMENT '吸光度预览',
+  original_name VARCHAR(255) NULL COMMENT 'Excel原文件名',
+  storage_path VARCHAR(1024) NULL COMMENT 'Excel存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_detection_elisa_order_id (order_id),
+  CONSTRAINT fk_molecular_detection_elisa_order
+    FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
+) COMMENT='检测单ELISA结果板';
+
+CREATE TABLE IF NOT EXISTS molecular_detection_facs_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '检测单ID',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_detection_facs_file_order_id (order_id),
+  CONSTRAINT fk_molecular_detection_facs_file_order
+    FOREIGN KEY (order_id) REFERENCES molecular_detection_order (id)
+) COMMENT='检测单FACS结果文件';
+
 CREATE TABLE IF NOT EXISTS molecular_group_a_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   group_a_order_id VARCHAR(32) NOT NULL COMMENT '内部工单号',

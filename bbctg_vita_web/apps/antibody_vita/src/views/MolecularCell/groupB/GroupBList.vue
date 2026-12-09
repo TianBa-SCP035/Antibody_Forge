@@ -96,15 +96,21 @@
       </template>
       <template #field="{ field }">
         <template v-if="canEdit && editableKeys.has(field.key)">
-          <ElDatePicker
-            v-if="dateKeys.has(field.key)"
-            v-model="editingRow[field.key]"
-            class="field-control"
-            type="date"
-            value-format="YYYY-MM-DD"
-            clearable
-            @change="saveManual(field.key)"
-          />
+          <div v-if="dateKeys.has(field.key)" class="date-stamp-row">
+            <ElDatePicker
+              v-model="editingRow[field.key]"
+              class="field-control"
+              type="date"
+              value-format="YYYY-MM-DD"
+              clearable
+              @change="saveManual(field.key)"
+            />
+            <ElButton
+              v-if="stampKeys.has(field.key)"
+              size="small"
+              @click="stampToday(field.key)"
+            >今天</ElButton>
+          </div>
           <ElSelect
             v-else-if="field.key === 'need_tag'"
             v-model="editingRow.need_tag"
@@ -177,6 +183,7 @@ const EDITABLE = [
   'conclude_date',
 ]
 const DATE_KEYS = new Set(['order_date', 'start_date', 'conclude_date'])
+const STAMP_KEYS = new Set(['start_date', 'conclude_date'])
 const LIMITS = {
   project_code: 64,
   target_name: 128,
@@ -211,6 +218,7 @@ export default {
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
       dateKeys: DATE_KEYS,
+      stampKeys: STAMP_KEYS,
     }
   },
   computed: {
@@ -336,6 +344,18 @@ export default {
         notifyApiError(error, { messages: { default: '新建失败' } })
       }
     },
+    todayText() {
+      const now = new Date()
+      const month = String(now.getMonth() + 1).padStart(2, '0')
+      const day = String(now.getDate()).padStart(2, '0')
+      return `${now.getFullYear()}-${month}-${day}`
+    },
+    async stampToday(key) {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
+      row[key] = this.todayText()
+      await this.saveManual(key)
+    },
     async saveManual(key) {
       const row = this.editingRow
       if (!this.canEdit || !row?.id) return
@@ -394,5 +414,17 @@ export default {
 
 .field-control {
   width: 100%;
+}
+
+.date-stamp-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+}
+
+.date-stamp-row .field-control {
+  flex: 1;
+  width: auto;
 }
 </style>

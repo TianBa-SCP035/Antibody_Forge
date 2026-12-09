@@ -56,6 +56,23 @@ class GroupBTests(DbTestCase):
             service.save(self.db, {"id": created["id"], "need_tag": "要"})
         self.db.rollback()
 
+    def test_save_overwrites_start_and_conclude_dates_without_changing_status(self):
+        created = service.save(self.db, {
+            "project_code": "P3",
+            "start_date": "2026-01-01",
+            "conclude_date": "2026-01-02",
+        })
+        today = today_local().isoformat()
+        started = service.save(self.db, {"id": created["id"], "start_date": today})
+        self.assertEqual(started["start_date"], today)
+        self.assertEqual(started["conclude_date"], "2026-01-02")
+        self.assertEqual(started["status"], service.STATUS_OPEN)
+        concluded = service.save(self.db, {"id": created["id"], "conclude_date": today})
+        self.assertEqual(concluded["start_date"], today)
+        self.assertEqual(concluded["conclude_date"], today)
+        self.assertEqual(concluded["status"], service.STATUS_OPEN)
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
     def test_conclude_only_updates_this_order(self):
         blank = service.save(self.db, {"project_code": "P1", "target_name": "CD3"})
         done = service.conclude(self.db, blank["id"])

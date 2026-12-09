@@ -1,0 +1,108 @@
+import { createColumnOrder, defineFields, sheetColumns } from '#/components/workbench'
+
+export const MRNA_VIEW_PREFS_KEY = 'mrnaLibraryWorkbench.v1'
+
+const readonly = (hint, width) => ({ readonly: true, width, lockHint: hint })
+
+export const FIELDS = defineFields({
+  library_no: {
+    label: '库编号',
+    max: 64,
+    list: { show: true, width: 110 },
+    sheet: { width: 110 },
+  },
+  target_name: {
+    label: '靶点名称',
+    max: 128,
+    list: { show: true, minWidth: 110 },
+    sheet: { minWidth: 110 },
+  },
+  species: {
+    label: '种属',
+    max: 64,
+    list: { show: true, width: 80 },
+    sheet: { width: 80 },
+  },
+  batch_no: {
+    label: '批号',
+    max: 64,
+    list: { show: true, width: 100 },
+    sheet: { width: 100 },
+  },
+  location_text: {
+    label: '库存位置',
+    list: { show: true, minWidth: 160 },
+    sheet: { minWidth: 160 },
+  },
+  order_qty: {
+    label: '下单量',
+    max: 64,
+    list: { show: true, width: 90 },
+    sheet: { width: 90 },
+  },
+  conc: {
+    label: '入库浓度',
+    max: 64,
+    list: { show: true, width: 90 },
+    sheet: { width: 90 },
+  },
+  tube_volume: {
+    label: '单管体积',
+    max: 64,
+    list: { show: true, width: 90 },
+    sheet: { width: 90 },
+  },
+  tube_count: {
+    label: '管数',
+    max: 64,
+    list: { show: true, width: 70 },
+    sheet: { width: 70 },
+  },
+  inbound_total: {
+    label: '入库总量',
+    sheet: readonly('入库总量按浓度、单管体积和管数计算', 90),
+  },
+  outbound_total: {
+    label: '出库总量',
+    sheet: readonly('出库总量在审核通过后累加', 90),
+  },
+  stock_total: {
+    label: '库存总量',
+    sheet: readonly('库存总量不能手改', 90),
+  },
+  stock_alert: {
+    label: '库存预警',
+    sheet: readonly('库存预警不能手改', 90),
+  },
+})
+
+const SHEET_KEYS = [
+  'library_no',
+  'target_name',
+  'species',
+  'batch_no',
+  'location_text',
+  'order_qty',
+  'conc',
+  'tube_volume',
+  'tube_count',
+  'inbound_total',
+  'outbound_total',
+  'stock_total',
+  'stock_alert',
+]
+
+export const SHEET_EDITABLE = new Set([
+  'library_no',
+  'target_name',
+  'species',
+  'batch_no',
+  'location_text',
+  'order_qty',
+  'conc',
+  'tube_volume',
+  'tube_count',
+])
+
+export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
+export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS)

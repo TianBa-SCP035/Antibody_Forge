@@ -25,16 +25,22 @@
         v-model="listQuery.keyword"
         class="filter-keyword"
         clearable
-        placeholder="靶点、种属、批号"
+        placeholder="库编号、靶点、种属、批号"
         @keyup.enter="handleFilter"
         @clear="handleFilter"
       />
       <ElButton type="primary" @click="handleFilter">查询</ElButton>
       <ElButton @click="reset">重置</ElButton>
+      <WorkbenchViewToggle
+        :model-value="viewMode"
+        @toggle="toggleViewMode"
+        @reset-columns="resetSheetColumnOrder"
+      />
     </div>
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
+        v-if="viewMode === 'workbench'"
         v-loading="loading"
         :data="list"
         size="small"
@@ -43,6 +49,7 @@
         empty-text="还没有 mRNA 库存"
         @row-click="openDrawer"
       >
+        <ElTableColumn prop="library_no" label="库编号" width="110" show-overflow-tooltip />
         <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" />
         <ElTableColumn prop="batch_no" label="批号" width="100" />
@@ -60,6 +67,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" />
       <ElPagination
         v-show="total > 0"
         v-model:current-page="listQuery.page"
@@ -75,7 +83,7 @@
 
     <section class="workbench-panel">
       <h2>流式图</h2>
-      <p class="page-subtitle">图先存下来。右侧文字能拆就按靶点和批号挂上，挂不上就手选。没有批号时只在靶点唯一时才挂。</p>
+      <p class="page-subtitle">线性胶图和 mRNA胶图按文件名里的库编号挂。流式图仍按右侧文字拆靶点和批号，挂不上就手选。</p>
       <div class="filter-strip">
         <ElInput v-model="qcText" type="textarea" :rows="3" placeholder="一行一个 mRNA，例如 VISTA B1" />
         <ElUpload :show-file-list="false" :auto-upload="false" accept="image/*" :on-change="onPickImage">
@@ -140,7 +148,7 @@
         <ElSelect v-model="qcKind" placeholder="选择图类型" class="qc-kind">
           <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
         </ElSelect>
-        <ElInput v-model="qcBatchText" type="textarea" :rows="4" placeholder="一行一个 mRNA，例如 VISTA B1。按靶点加批号匹配。" />
+        <ElInput v-model="qcBatchText" type="textarea" :rows="4" :placeholder="qcBatchPlaceholder" />
         <ElUpload
           :auto-upload="false"
           :file-list="qcBatchFiles"
@@ -164,6 +172,7 @@
 
 <script>
 import { Upload } from '@element-plus/icons-vue'
+import { useUserStore } from '@vben/stores'
 import {
   ElButton,
   ElCard,
@@ -181,6 +190,7 @@ import {
 
 import { notifyApiError } from '#/api/errors'
 import {
+  MRNA_PAGE,
   assignMrnaQc,
   downloadMrnaCheckoutTemplate,
   downloadMrnaStockTemplate,
@@ -189,15 +199,19 @@ import {
   importMrnaCheckouts,
   importMrnaStocks,
   saveMrnaStock,
+  saveMrnaStockBatch,
   submitMrnaCheckout,
   uploadMrnaQc,
 } from '#/api/molecularMrna'
-import { WorkbenchDrawer } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchSheet, WorkbenchViewToggle, workbenchExcelMixin } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
+import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
+const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
-const EDITABLE = ['target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
+const EDITABLE = ['library_no', 'target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
 
 export default {
   name: 'MrnaLibrary',
@@ -213,10 +227,27 @@ export default {
     ElDialog,
     ElUpload,
     WorkbenchDrawer,
+    WorkbenchSheet,
+    WorkbenchViewToggle,
   },
+  mixins: [workbenchExcelMixin],
+  workbenchFields: FIELDS,
+  workbenchApi: {
+    list: fetchMrnaStocks,
+    save: saveMrnaStock,
+    saveBatch: saveMrnaStockBatch,
+    errors: {
+      load: { default: '加载 mRNA 库失败' },
+      save: { default: '保存失败' },
+    },
+  },
+  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   data() {
     return {
       Upload,
+      viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
+      excelRowSelectKey: 'id',
+      listTableHeight: 480,
       loading: false,
       creating: false,
       uploading: false,
@@ -241,11 +272,19 @@ export default {
     }
   },
   computed: {
+    canEdit() {
+      return hasAccessCode(useUserStore().userInfo, MRNA_PAGE)
+    },
+    qcBatchPlaceholder() {
+      if (GEL_KINDS.has(this.qcKind)) return '胶图按文件名里的库编号匹配，例如 M001-M002.png。这里的文字不参与匹配。'
+      return '一行一个 mRNA，例如 VISTA B1。按靶点加批号匹配。'
+    },
     editorSections() {
       return [
         {
           title: '库存',
           fields: [
+            { key: 'library_no', label: '库编号' },
             { key: 'target_name', label: '靶点名称' },
             { key: 'species', label: '种属' },
             { key: 'batch_no', label: '批号' },
@@ -279,6 +318,63 @@ export default {
     this.getQc()
   },
   methods: {
+    sheetCellLockReason(_row, key) {
+      if (!this.canEdit) return '你没有编辑权限'
+      if (!SHEET_EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
+      return ''
+    },
+    sheetFormatter(column) {
+      if (column.key === 'stock_alert') return this.formatSheetCellValue
+      return workbenchExcelMixin.methods.sheetFormatter.call(this, column)
+    },
+    sheetDirectTextValue(row, key) {
+      if (key === 'stock_alert') return row?.stock_alert ? '预警' : '正常'
+      return workbenchExcelMixin.methods.sheetDirectTextValue.call(this, row, key)
+    },
+    coerceSheetValue(key, value, row) {
+      if (key !== 'library_no') return workbenchExcelMixin.methods.coerceSheetValue.call(this, key, value, row)
+      const text = String(value ?? '').trim()
+      if (!text) return { ok: true, value: null }
+      if ([...text].some((char) => /\s/.test(char))) return { ok: false, reason: 'library_space' }
+      if (!text.startsWith('M')) return { ok: false, reason: 'library_prefix' }
+      if ([...text].length > 64) return { ok: false, reason: 'length' }
+      return { ok: true, value: text }
+    },
+    sheetValidationExtraMessage(key, reason, label) {
+      if (key === 'library_no' && reason === 'library_space') return '库编号中间不能有空格'
+      if (key === 'library_no' && reason === 'library_prefix') return '库编号要以大写 M 开头'
+      if (reason === 'length' && key === 'library_no') return `${label}不能超过 64 个字符`
+      return ''
+    },
+    rowSavePayload(row, fields) {
+      const payload = workbenchExcelMixin.methods.rowSavePayload.call(this, row, fields)
+      if (Object.prototype.hasOwnProperty.call(payload, 'location_text')) {
+        payload.locations = payload.location_text
+        delete payload.location_text
+      }
+      return payload
+    },
+    async persistRow(row, key) {
+      if (!row?.id || this.sheetCellLockReason(row, key)) return null
+      try {
+        const saved = await saveMrnaStock(this.rowSavePayload(row, [key]))
+        this.patchExistingListRow(saved)
+        if (this.editingRow?.id === saved.id) this.syncEditingStock(saved, key, row[key])
+        return saved
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+        await this.getList()
+        return null
+      }
+    },
+    async resetSheetColumnOrder() {
+      if (!this.isExcelMode) return
+      return workbenchExcelMixin.methods.resetSheetColumnOrder.call(this)
+    },
+    async toggleViewMode() {
+      if (!this.isExcelMode) this.drawerVisible = false
+      return workbenchExcelMixin.methods.toggleViewMode.call(this)
+    },
     display(key) {
       const row = this.editingRow
       if (!row) return '—'
@@ -287,8 +383,9 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
-    async getList() {
-      this.loading = true
+    async getList(options = {}) {
+      const silent = Boolean(options?.silent)
+      if (!silent) this.loading = true
       try {
         const data = await fetchMrnaStocks({ ...this.listQuery })
         this.list = data?.items || []
@@ -505,17 +602,23 @@ export default {
       if (!this.qcKind || !this.qcBatchFiles.length) return
       this.uploading = true
       let done = 0
+      const missed = []
       try {
         for (const item of this.qcBatchFiles) {
           const raw = item.raw
           if (!raw) continue
-          await uploadMrnaQc(raw, this.qcBatchText, this.qcKind)
+          const saved = await uploadMrnaQc(raw, this.qcBatchText, this.qcKind)
+          ;(saved?.unmatched || []).forEach((code) => missed.push(`${raw.name}：${code}`))
           done += 1
         }
-        ElMessage.success(`已上传 ${done} 张`)
         this.qcBatchFiles = []
         this.qcBatchVisible = false
         this.getQc()
+        if (missed.length) {
+          ElMessageBox.alert(missed.slice(0, 12).join('\n'), `已上传 ${done} 张，这些编号没对上`)
+        } else {
+          ElMessage.success(`已上传 ${done} 张`)
+        }
       } catch (error) {
         notifyApiError(error, { messages: { default: done ? `已上传 ${done} 张，后面的失败` : '上传失败' } })
         this.getQc()

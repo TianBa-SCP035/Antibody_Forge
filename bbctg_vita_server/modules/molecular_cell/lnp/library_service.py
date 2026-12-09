@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import UploadFile
 from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -53,12 +54,13 @@ CHECKOUT_OPTIONS = (CHECKOUT_PENDING, CHECKOUT_APPROVED, CHECKOUT_REJECTED)
 MATCH_PENDING = "待选择"
 MATCH_DONE = "已匹配"
 IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
+GEL_IMAGE_KINDS = frozenset({"mRNA胶图", "线性胶图"})
 DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
 STOCK_HEADERS = ("靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
-EDITABLE = ("target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
+EDITABLE = ("library_no", "target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
 ))
@@ -110,6 +112,31 @@ def _occupied(db: Session, except_id: int | None = None) -> set[str]:
     return taken
 
 
+def clean_library_no(value: Any) -> str | None:
+    """去掉首尾空格。空着存 NULL。有字时必须以大写 M 开头，中间不能有空格。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if any(char.isspace() for char in text):
+        raise ValueError("库编号中间不能有空格")
+    if not text.startswith("M"):
+        raise ValueError("库编号要以大写 M 开头")
+    if len(text) > 64:
+        raise ValueError("库编号不能超过 64 个字符")
+    return text
+
+
+def _library_no_taken(db: Session, library_no: str | None, except_id: int | None) -> bool:
+    if not library_no:
+        return False
+    stmt = select(_S.id).where(_S.library_no == library_no)
+    if except_id is not None:
+        stmt = stmt.where(_S.id != except_id)
+    return db.scalar(stmt.limit(1)) is not None
+
+
 def _same_batch_exists(db: Session, target: str | None, batch: str | None, except_id: int | None) -> bool:
     target_text = str(target or "").strip()
     batch_text = str(batch or "").strip()
@@ -137,9 +164,15 @@ def _place(row: _S, payload: dict[str, Any], occupied: set[str]) -> None:
     row.locations = extend_locations(occupied | set(row.locations or []), list(row.locations or []), count)
 
 
-def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
+def _apply_parts(db: Session, row: _S, payload: dict[str, Any]) -> None:
     for key in EDITABLE:
         if key not in payload:
+            continue
+        if key == "library_no":
+            number = clean_library_no(payload.get(key))
+            if _library_no_taken(db, number, row.id):
+                raise ValueError("库编号不能重复")
+            row.library_no = number
             continue
         if key in {"order_qty", "conc", "tube_volume", "tube_count"}:
             text = payload.get(key)
@@ -179,6 +212,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     keyword = str(payload.get("keyword") or "").strip()
     if keyword:
         filters.append(or_(
+            like_contains(_S.library_no, keyword),
             like_contains(_S.target_name, keyword),
             like_contains(_S.species, keyword),
             like_contains(_S.batch_no, keyword),
@@ -201,7 +235,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+def _write_stock(db: Session, data: dict[str, Any], created_by: str | None = None) -> _S:
     payload = dict(data or {})
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
@@ -220,12 +254,47 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else row.batch_no
         if _same_batch_exists(db, target, batch, row.id):
             raise ValueError("同一批同一靶点要放在同一条库存上")
-    _apply_parts(row, payload)
+    _apply_parts(db, row, payload)
     if "locations" in payload or "tube_count" in payload:
         _place(row, payload, _occupied(db, row.id))
-    db.commit()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError("库编号不能重复") from None
+    return row
+
+
+def _commit_stock(db: Session) -> None:
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError("库编号不能重复") from None
+
+
+def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+    row = _write_stock(db, data, created_by)
+    _commit_stock(db)
     db.refresh(row)
     return serialize_stock(row)
+
+
+def save_batch(db: Session, items: list[dict[str, Any]], created_by: str | None = None) -> dict[str, Any]:
+    """Excel 一次改多行。任一格不合法就整批不写。"""
+    if not items:
+        raise ValueError("没有要保存的库存")
+    saved: list[_S] = []
+    try:
+        for item in items:
+            saved.append(_write_stock(db, item or {}, created_by))
+        _commit_stock(db)
+    except Exception:
+        db.rollback()
+        raise
+    for row in saved:
+        db.refresh(row)
+    return {"items": [serialize_stock(row) for row in saved]}
 
 
 def submit_checkout(db: Session, data: dict[str, Any], applicant: str | None = None) -> dict[str, Any]:
@@ -389,6 +458,67 @@ def list_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _library_segments(filename: str) -> list[str]:
+    """去掉扩展名，按 - 拆开，每段去首尾空格。同一段出现多次只留一次。"""
+    seen: set[str] = set()
+    segments: list[str] = []
+    for raw in Path(filename).stem.split("-"):
+        text = raw.strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        segments.append(text)
+    return segments
+
+
+def _library_index(stocks: list[_S]) -> dict[str, _S]:
+    found: dict[str, _S] = {}
+    ambiguous: set[str] = set()
+    for stock in stocks:
+        number = str(stock.library_no or "").strip()
+        if not number:
+            continue
+        if number in found:
+            ambiguous.add(number)
+        else:
+            found[number] = stock
+    for number in ambiguous:
+        found.pop(number, None)
+    return found
+
+
+def _add_qc(
+    db: Session,
+    *,
+    stock_id: int | None,
+    name: str,
+    kind: str,
+    storage_path: str,
+    mime_type: str | None,
+    byte_size: int,
+    row_text: str | None,
+    parsed_target: str | None,
+    parsed_batch: str | None,
+    match_status: str,
+    uploaded_by: str | None,
+) -> _Q:
+    record = _Q(
+        stock_id=stock_id,
+        original_name=name,
+        image_kind=kind,
+        storage_path=storage_path,
+        mime_type=mime_type,
+        byte_size=byte_size,
+        row_text=row_text,
+        parsed_target=parsed_target,
+        parsed_batch=parsed_batch,
+        match_status=match_status,
+        uploaded_by=uploaded_by,
+    )
+    db.add(record)
+    return record
+
+
 def upload_qc(
     db: Session,
     upload: UploadFile,
@@ -407,28 +537,71 @@ def upload_qc(
     relative = f"mrna_qc/{secrets.token_hex(8)}{suffix}"
     storage_path = f"/{relative}"
     path = _full_path(storage_path)
-    lines = parse_caption_lines(row_text)
-    if not lines:
-        lines = [{"target_name": None, "batch_no": None}]
+    mime_type = (upload.content_type or "").strip() or None
+    actor = (uploaded_by or "").strip()[:64] or None
+    caption = str(row_text or "").strip()[:1000] or None
     stocks = list(db.scalars(select(_S)).all())
-    records = []
-    for line in lines:
-        stock = match_stock(stocks, line.get("target_name"), line.get("batch_no"))
-        record = _Q(
-            stock_id=stock.id if stock is not None else None,
-            original_name=name,
-            image_kind=kind,
-            storage_path=storage_path,
-            mime_type=(upload.content_type or "").strip() or None,
-            byte_size=len(content),
-            row_text=(str(row_text or "").strip()[:1000] or None),
-            parsed_target=(str(line.get("target_name") or "").strip()[:128] or None),
-            parsed_batch=(str(line.get("batch_no") or "").strip()[:64] or None),
-            match_status=MATCH_DONE if stock is not None else MATCH_PENDING,
-            uploaded_by=(uploaded_by or "").strip()[:64] or None,
-        )
-        db.add(record)
-        records.append(record)
+    records: list[_Q] = []
+    unmatched: list[str] = []
+    if kind in GEL_IMAGE_KINDS:
+        matched: list[tuple[str, _S]] = []
+        by_no = _library_index(stocks)
+        for segment in _library_segments(name):
+            stock = by_no.get(segment)
+            if stock is None:
+                unmatched.append(segment)
+            else:
+                matched.append((segment, stock))
+        for _segment, stock in matched:
+            records.append(_add_qc(
+                db,
+                stock_id=stock.id,
+                name=name,
+                kind=kind,
+                storage_path=storage_path,
+                mime_type=mime_type,
+                byte_size=len(content),
+                row_text=None,
+                parsed_target=None,
+                parsed_batch=None,
+                match_status=MATCH_DONE,
+                uploaded_by=actor,
+            ))
+        if unmatched or not records:
+            records.append(_add_qc(
+                db,
+                stock_id=None,
+                name=name,
+                kind=kind,
+                storage_path=storage_path,
+                mime_type=mime_type,
+                byte_size=len(content),
+                row_text=None,
+                parsed_target=None,
+                parsed_batch=None,
+                match_status=MATCH_PENDING,
+                uploaded_by=actor,
+            ))
+    else:
+        lines = parse_caption_lines(row_text)
+        if not lines:
+            lines = [{"target_name": None, "batch_no": None}]
+        for line in lines:
+            stock = match_stock(stocks, line.get("target_name"), line.get("batch_no"))
+            records.append(_add_qc(
+                db,
+                stock_id=stock.id if stock is not None else None,
+                name=name,
+                kind=kind,
+                storage_path=storage_path,
+                mime_type=mime_type,
+                byte_size=len(content),
+                row_text=caption,
+                parsed_target=(str(line.get("target_name") or "").strip()[:128] or None),
+                parsed_batch=(str(line.get("batch_no") or "").strip()[:64] or None),
+                match_status=MATCH_DONE if stock is not None else MATCH_PENDING,
+                uploaded_by=actor,
+            ))
     db.flush()
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -437,7 +610,10 @@ def upload_qc(
     except Exception:
         path.unlink(missing_ok=True)
         raise
-    return {"items": [serialize_qc(record) for record in records]}
+    result: dict[str, Any] = {"items": [serialize_qc(record) for record in records]}
+    if kind in GEL_IMAGE_KINDS:
+        result["unmatched"] = unmatched
+    return result
 
 
 def assign_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:

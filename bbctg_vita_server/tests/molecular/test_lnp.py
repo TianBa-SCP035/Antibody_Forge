@@ -640,16 +640,22 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(values[-1], "1-1-1-A1、1-1-1-A2")
 
     def test_qc_image_kind_rejects_unknown_and_null_displays_as_flow(self):
-        library_service.save(self.db, {"target_name": "PD1", "batch_no": "B1", "tube_count": "1"})
+        library_service.save(self.db, {
+            "target_name": "PD1", "batch_no": "B1", "tube_count": "1", "library_no": "M001",
+        })
         with tempfile.TemporaryDirectory() as folder:
-            upload = SimpleNamespace(filename="gel.png", file=io.BytesIO(b"png"), content_type="image/png")
+            upload = SimpleNamespace(filename="M001.png", file=io.BytesIO(b"png"), content_type="image/png")
             with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
-                saved = library_service.upload_qc(self.db, upload, "PD1 B1", image_kind="mRNA胶图")
-                plain = SimpleNamespace(filename="flow.png", file=io.BytesIO(b"png"), content_type="image/png")
+                saved = library_service.upload_qc(self.db, upload, "没有这个靶点", image_kind="mRNA胶图")
+                plain = SimpleNamespace(filename="M001.png", file=io.BytesIO(b"png"), content_type="image/png")
                 defaulted = library_service.upload_qc(self.db, plain, "PD1 B1")
         self.assertEqual(saved["items"][0]["image_kind"], "mRNA胶图")
         self.assertEqual(saved["items"][0]["match_status"], "已匹配")
+        self.assertEqual(saved["unmatched"], [])
+        self.assertIsNone(saved["items"][0]["parsed_target"])
         self.assertEqual(defaulted["items"][0]["image_kind"], "mRNA转染流式结果")
+        self.assertEqual(defaulted["items"][0]["match_status"], "已匹配")
+        self.assertNotIn("unmatched", defaulted)
         rejected = SimpleNamespace(filename="bad.png", file=io.BytesIO(b"png"), content_type="image/png")
         with self.assertRaisesRegex(ValueError, "质检图类型"):
             library_service.upload_qc(self.db, rejected, "PD1", image_kind="电泳图")
@@ -665,6 +671,54 @@ class LnpServiceTests(DbTestCase):
         old = next(item for item in listed["items"] if item["original_name"] == "old.png")
         self.assertIsNone(old["image_kind"])
         self.assertEqual(old["image_kind_label"], "mRNA转染流式结果")
+
+    def test_library_no_is_manual_and_gel_keeps_partial_matches(self):
+        first = library_service.save(self.db, {"target_name": "VISTA", "batch_no": "B1", "library_no": " M001 "})
+        second = library_service.save(self.db, {"library_no": "M002", "target_name": "PD1", "batch_no": "B9"})
+        blank = library_service.save(self.db, {"target_name": "空白", "batch_no": "B3"})
+        self.assertEqual(first["library_no"], "M001")
+        self.assertIsNone(blank["library_no"])
+        self.assertIsNone(library_service.save(self.db, {"id": blank["id"], "library_no": "  "})["library_no"])
+        with self.assertRaisesRegex(ValueError, "大写 M"):
+            library_service.save(self.db, {"id": blank["id"], "library_no": "m001"})
+        with self.assertRaisesRegex(ValueError, "空格"):
+            library_service.save(self.db, {"id": blank["id"], "library_no": "M 001"})
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save(self.db, {"library_no": "M001", "target_name": "别的", "batch_no": "B8"})
+        listed = library_service.get_list(self.db, {"keyword": "M002"})
+        self.assertEqual([item["id"] for item in listed["items"]], [second["id"]])
+        book = load_workbook(io.BytesIO(library_service.stock_template()[0].getvalue()))
+        headers = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
+        self.assertEqual(headers, ["靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数"])
+        self.assertNotIn("库编号", headers)
+        with tempfile.TemporaryDirectory() as folder:
+            upload = SimpleNamespace(filename="M001 - M002-NOPE-M001.png", file=io.BytesIO(b"png"), content_type="image/png")
+            flow = SimpleNamespace(filename="M001.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                gel = library_service.upload_qc(self.db, upload, "PD1 B9", image_kind="线性胶图")
+                missed = library_service.upload_qc(self.db, flow, "没有的靶点", image_kind="mRNA转染流式结果")
+                self.assertEqual(len(list(Path(folder).rglob("*.png"))), 2)
+        self.assertEqual(gel["unmatched"], ["NOPE"])
+        matched = [item for item in gel["items"] if item["match_status"] == "已匹配"]
+        pending = [item for item in gel["items"] if item["match_status"] == "待选择"]
+        self.assertEqual(sorted(item["stock_id"] for item in matched), sorted([first["id"], second["id"]]))
+        self.assertEqual(len(pending), 1)
+        self.assertIsNone(pending[0]["stock_id"])
+        self.assertEqual({item["storage_path"] for item in gel["items"]}, {matched[0]["storage_path"]})
+        self.assertEqual(missed["items"][0]["match_status"], "待选择")
+        self.assertIsNone(missed["items"][0]["stock_id"])
+        rolled = library_service.save_batch(self.db, [
+            {"id": first["id"], "species": "人"},
+            {"id": second["id"], "library_no": "M009"},
+        ])
+        self.assertEqual(rolled["items"][1]["library_no"], "M009")
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save_batch(self.db, [
+                {"id": first["id"], "library_no": "M008"},
+                {"id": second["id"], "library_no": "M008"},
+            ])
+        self.db.refresh(self.db.get(MolecularMrnaStock, first["id"]))
+        self.assertEqual(self.db.get(MolecularMrnaStock, first["id"]).library_no, "M001")
 
 
 def _xlsx(headers, rows) -> bytes:

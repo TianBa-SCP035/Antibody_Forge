@@ -27,6 +27,11 @@ class SaveRequest(BaseModel):
     id: int | None = Field(default=None, gt=0)
 
 
+class BatchSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    items: list[SaveRequest] = Field(default_factory=list)
+
+
 class CheckoutRequest(BaseModel):
     stock_id: int = Field(gt=0)
     quantity: str
@@ -74,6 +79,16 @@ def save_stock(
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+
+
+@router.post("/save-batch", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量保存mRNA库", "mrna_library")])
+def save_stocks(
+    data: BatchSaveRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    payloads = [item.model_dump(exclude_unset=True) for item in data.items]
+    return success(service.save_batch(db, payloads, created_by=actor_name(current_user)))
 
 
 @router.post("/checkout/list", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])

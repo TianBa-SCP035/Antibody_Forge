@@ -37,11 +37,17 @@
 
 出库先在本页申请，审核通过才把出库量加进出库总量。审核不在本页，在分子与细胞的「出库审核」（`/molecular-cell/cell-checkout`）里标题为「mRNA」的一块：出库单号、靶点名称、批号、出库量、状态、申请人，以及通过、驳回、导出。页面表格不加库位置。导出末尾加一列「库位置」，值是接口已有的 `location_text`（顿号拼接）。没有 `molecular.mrna.checkout.review` 的人不显示这一块，也不能审。列出和导出接受 mRNA 库页面权限或这个审核码，这样只有审核码的人也能打开这一块。通过和驳回仍只认审核码，接口还是 `POST /api/molecular-cell/mrna-library/checkout/review`。申请出库仍只要页面权限。
 
-批量入库用页面权限。表头是靶点名称、种属、批号、入库浓度、单管体积、管数。不读位置，仍按连续空孔分配，同一批同一靶点只能一条。没写上的行在结果里列出，已经写入的留下。批量出库表头是靶点名称、批号、出库量，按靶点加批号找到库存后走现有出库申请，不直接扣库存，仍要审核通过。
+批量入库用页面权限。表头是靶点名称、种属、批号、入库浓度、单管体积、管数。不读位置，也不读库编号，仍按连续空孔分配，同一批同一靶点只能一条。没写上的行在结果里列出，已经写入的留下。批量出库表头是靶点名称、批号、出库量，按靶点加批号找到库存后走现有出库申请，不直接扣库存，仍要审核通过。
 
-质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。匹配仍按靶点加批号，不看类型。页头「批量上传」可选这三种；原来的「上传流式图」写入第三种。
+库编号 `library_no` 放在靶点名称前面，可空，最长 64。手填，不自动编号，不进批量入库模板。去掉首尾空格后空着就存空；有字时必须以大写 M 开头，中间不能有空格，不能和另一条库存重复。空编号可以有多条。旧行不回填。入库抽屉和列表都能看能改。列表查询带上库编号。
 
-流式图只存文件。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。
+列表有工作台和 Excel 两种视图，用现成的工作台表格切换。工作台就是原来的库存表，多一列库编号，下面的质检图还在。Excel 能改抽屉里已经能改的字段，再加上库编号；库存位置在表格里改的是同一格，保存时仍写入 `locations`。校验和抽屉相同。没有 `molecular.page.mrna_library` 的不能改格子。
+
+质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。页头「批量上传」位置不动，可选这三种；原来的「上传流式图」写入第三种。
+
+线性胶图和 mRNA胶图按文件名挂库编号：去掉扩展名，按 `-` 拆开，每段去掉首尾空格，整段和 `library_no` 相等才算对上。同一段出现多次只挂一条。对上的各记一条质检图，共用同一个文件，`stock_id` 指向对应库存，`match_status` 为已匹配。对不上的编号留在上传结果 `unmatched` 里，并另留一条 `stock_id` 为空、`match_status` 为待选择的记录，文件不删。有一段对不上，已经对上的仍留下。不新建关联表。
+
+mRNA转染流式结果不按文件名。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。仍走 `match_stock`。
 
 ## 4. 每周需求
 
@@ -62,6 +68,7 @@
 | POST | `/api/molecular-cell/lnp-order/pull` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/list` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/save` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/save-batch` | 页面，`audit_quiet`。Excel 多行一次保存，有一格不合法就整批不写 |
 | GET | `/api/molecular-cell/mrna-library/import/template` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/import` | 页面，`audit_quiet`。批量入库 |
 | POST | `/api/molecular-cell/mrna-library/checkout/list` | 页面或出库审核 |
@@ -81,4 +88,4 @@
 | POST | `/api/molecular-cell/lnp-weekly/remark` | 页面，`audit_quiet`。只认 `id` 和 `remark` |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认 |
 
-表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`。质检图多一列 `image_kind`，其余表结构不动。
+表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`。库存多一列 `library_no`，质检图多一列 `image_kind`。

@@ -1241,6 +1241,7 @@ CREATE TABLE IF NOT EXISTS molecular_lnp_order (
 
 CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  library_no VARCHAR(64) NULL COMMENT '库编号',
   target_name VARCHAR(128) NULL COMMENT '靶点名称',
   species VARCHAR(64) NULL COMMENT '种属',
   batch_no VARCHAR(64) NULL COMMENT '批号',
@@ -1255,6 +1256,7 @@ CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_mrna_stock_library_no (library_no),
   KEY idx_molecular_mrna_stock_target (target_name)
 ) COMMENT='mRNA库库存';
 

@@ -528,6 +528,7 @@ class MolecularDetectionOrder(Base):
     test_sent_on: Mapped[date | None] = mapped_column(Date, comment="送测日期")
     synthesis_on: Mapped[date | None] = mapped_column(Date, comment="合成日期")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
+    sequence_analyst: Mapped[str | None] = mapped_column(String(64), comment="序列分析人")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="结题状态")
     conclusion: Mapped[str | None] = mapped_column(String(16), comment="结题方式")
     synthesis_order_id: Mapped[str | None] = mapped_column(String(32), comment="交接到的合成与验证单号")

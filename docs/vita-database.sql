@@ -1042,6 +1042,7 @@ CREATE TABLE IF NOT EXISTS molecular_detection_order (
   test_sent_on DATE NULL COMMENT '送测日期',
   synthesis_on DATE NULL COMMENT '合成日期',
   remark VARCHAR(1000) NULL COMMENT '备注',
+  sequence_analyst VARCHAR(64) NULL COMMENT '序列分析人',
   status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '结题状态',
   conclusion VARCHAR(16) NULL COMMENT '结题方式',
   synthesis_order_id VARCHAR(32) NULL COMMENT '交接到的合成与验证单号',

@@ -15,6 +15,7 @@ const routes: RouteRecordRaw[] = [
         'molecular.page.transfection',
         'molecular.page.detection_synthesis',
         'molecular.page.group_a',
+        'molecular.page.group_b',
         'molecular.page.lnp_order',
         'molecular.page.mrna_library',
         'molecular.page.lnp_weekly',
@@ -137,6 +138,19 @@ const routes: RouteRecordRaw[] = [
           keepAlive: true,
           order: 22,
           title: 'A组构建',
+        },
+      },
+      {
+        name: 'GroupBList',
+        path: '/molecular-cell/group-b',
+        component: () => import('#/views/MolecularCell/groupB/GroupBList.vue'),
+        meta: {
+          authority: ['molecular.page.group_b'],
+          featureCode: 'menu.molecular_cell.group_b',
+          icon: 'lucide:hexagon',
+          keepAlive: true,
+          order: 22.5,
+          title: 'B组抗原细胞系质粒构建',
         },
       },
       {

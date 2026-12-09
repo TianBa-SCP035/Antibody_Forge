@@ -1067,6 +1067,28 @@ CREATE TABLE IF NOT EXISTS molecular_group_a_file (
     FOREIGN KEY (order_id) REFERENCES molecular_group_a_order (id)
 ) COMMENT='A组构建策略表格';
 
+CREATE TABLE IF NOT EXISTS molecular_group_b_order (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  group_b_order_id VARCHAR(32) NOT NULL COMMENT '内部工单号',
+  project_code VARCHAR(64) NULL COMMENT '项目号',
+  target_name VARCHAR(128) NULL COMMENT '靶点名称',
+  ordered_by VARCHAR(64) NULL COMMENT '下单人',
+  order_date DATE NULL COMMENT '下单日期',
+  eng_type VARCHAR(128) NULL COMMENT '改造类型',
+  need_tag VARCHAR(8) NULL COMMENT '是否需要标签',
+  eng_requirement VARCHAR(1000) NULL COMMENT '具体改造要求',
+  plasmid_destination VARCHAR(255) NULL COMMENT '质粒去向',
+  start_date DATE NULL COMMENT '开始日期',
+  conclude_date DATE NULL COMMENT '结题日期',
+  status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '状态',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_group_b_order_id (group_b_order_id),
+  KEY idx_molecular_group_b_order_status (status)
+) COMMENT='B组抗原细胞系质粒构建';
+
 CREATE TABLE IF NOT EXISTS molecular_lnp_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   lnp_order_id VARCHAR(32) NOT NULL COMMENT '下单号',

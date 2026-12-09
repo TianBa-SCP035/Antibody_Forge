@@ -807,6 +807,44 @@ class MolecularLnpWeekly(Base):
         return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
 
 
+class MolecularGroupBOrder(Base):
+    __tablename__ = "molecular_group_b_order"
+    __log_label__ = "B组抗原细胞系质粒构建"
+    __audit_label__ = ("group_b_order_id",)
+    __table_args__ = (
+        UniqueConstraint("group_b_order_id", name="uk_molecular_group_b_order_id"),
+        Index("idx_molecular_group_b_order_status", "status"),
+        {"comment": "B组抗原细胞系质粒构建"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    group_b_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="内部工单号")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目号")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
+    ordered_by: Mapped[str | None] = mapped_column(String(64), comment="下单人")
+    order_date: Mapped[date | None] = mapped_column(Date, comment="下单日期")
+    eng_type: Mapped[str | None] = mapped_column(String(128), comment="改造类型")
+    need_tag: Mapped[str | None] = mapped_column(String(8), comment="是否需要标签")
+    eng_requirement: Mapped[str | None] = mapped_column(String(1000), comment="具体改造要求")
+    plasmid_destination: Mapped[str | None] = mapped_column(String(255), comment="质粒去向")
+    start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
+    conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
 class MolecularGroupAFile(Base):
     __tablename__ = "molecular_group_a_file"
     __log_label__ = "A组策略表格"

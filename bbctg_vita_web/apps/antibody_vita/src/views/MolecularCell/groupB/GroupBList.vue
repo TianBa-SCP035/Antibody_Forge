@@ -1,0 +1,398 @@
+<template>
+  <div class="group-b-page">
+    <div class="page-header-band">
+      <div class="title-group">
+        <h1 class="page-title">B组抗原细胞系质粒构建</h1>
+        <p class="page-subtitle">手工新建，直接结题。</p>
+      </div>
+      <div class="header-actions">
+        <span class="total-count">共 {{ total }} 条</span>
+        <ElButton v-if="canEdit" size="small" type="primary" @click="createOrder">新建</ElButton>
+      </div>
+    </div>
+
+    <section class="workbench-panel">
+      <div class="stats-strip">
+        <button
+          v-for="item in statusTiles"
+          :key="item.status"
+          type="button"
+          class="stat-tile stat-tile-interactive"
+          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
+          @click="selectStatus(item.status)"
+        >
+          <span class="stat-copy">
+            <span class="stat-label">{{ item.status }}</span>
+            <small>{{ item.hint }}</small>
+          </span>
+          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
+        </button>
+      </div>
+    </section>
+
+    <div class="filter-strip">
+      <ElInput
+        v-model="listQuery.keyword"
+        class="filter-keyword"
+        clearable
+        placeholder="工单号、项目号、靶点、下单人"
+        @keyup.enter="handleFilter"
+        @clear="handleFilter"
+      />
+      <ElButton type="primary" @click="handleFilter">查询</ElButton>
+      <ElButton @click="reset">重置</ElButton>
+    </div>
+
+    <ElCard shadow="never" class="list-table-card">
+      <ElTable
+        v-loading="loading"
+        :data="list"
+        size="small"
+        stripe
+        highlight-current-row
+        empty-text="还没有 B组单"
+        @row-click="openDrawer"
+      >
+        <ElTableColumn prop="group_b_order_id" label="内部工单号" min-width="148" />
+        <ElTableColumn prop="project_code" label="项目号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="ordered_by" label="下单人" width="96" show-overflow-tooltip />
+        <ElTableColumn prop="order_date" label="下单日期" width="110" />
+        <ElTableColumn prop="eng_type" label="改造类型" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="need_tag" label="标签" width="72" />
+        <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn prop="conclude_date" label="结题日期" width="110" />
+      </ElTable>
+      <ElPagination
+        v-show="total > 0"
+        v-model:current-page="listQuery.page"
+        v-model:page-size="listQuery.limit"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        class="list-pagination"
+        @size-change="handleFilter"
+        @current-change="getList"
+      />
+    </ElCard>
+
+    <WorkbenchDrawer
+      v-model="drawerVisible"
+      size="640px"
+      label-width="108px"
+      title-mark
+      :title="editingRow?.group_b_order_id || 'B组抗原细胞系质粒构建'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
+    >
+      <template #meta>
+        <p v-if="editingRow" class="drawer-header-meta">{{ editingRow.status }}</p>
+      </template>
+      <template #actions>
+        <ElButton v-if="canEdit" size="small" type="primary" :disabled="!isOpen" @click="confirmConclude">直接结题</ElButton>
+      </template>
+      <template #field="{ field }">
+        <template v-if="canEdit && editableKeys.has(field.key)">
+          <ElDatePicker
+            v-if="dateKeys.has(field.key)"
+            v-model="editingRow[field.key]"
+            class="field-control"
+            type="date"
+            value-format="YYYY-MM-DD"
+            clearable
+            @change="saveManual(field.key)"
+          />
+          <ElSelect
+            v-else-if="field.key === 'need_tag'"
+            v-model="editingRow.need_tag"
+            class="field-control"
+            clearable
+            placeholder="是或否"
+            @change="saveManual('need_tag')"
+          >
+            <ElOption label="是" value="是" />
+            <ElOption label="否" value="否" />
+          </ElSelect>
+          <ElInput
+            v-else-if="field.key === 'eng_requirement'"
+            v-model="editingRow.eng_requirement"
+            type="textarea"
+            :rows="3"
+            maxlength="1000"
+            @blur="saveManual('eng_requirement')"
+          />
+          <ElInput
+            v-else
+            v-model="editingRow[field.key]"
+            :maxlength="textLimit(field.key)"
+            clearable
+            @blur="saveManual(field.key)"
+          />
+        </template>
+        <span v-else>{{ display(field.key) }}</span>
+      </template>
+    </WorkbenchDrawer>
+  </div>
+</template>
+
+<script>
+import {
+  ElButton,
+  ElCard,
+  ElDatePicker,
+  ElInput,
+  ElMessage,
+  ElMessageBox,
+  ElOption,
+  ElPagination,
+  ElSelect,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus'
+import { useUserStore } from '@vben/stores'
+
+import { notifyApiError } from '#/api/errors'
+import {
+  concludeGroupBOrder,
+  fetchGroupBList,
+  GROUP_B_EDIT,
+  saveGroupBOrder,
+} from '#/api/molecularGroupB'
+import { WorkbenchDrawer } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
+
+const EDITABLE = [
+  'project_code',
+  'target_name',
+  'ordered_by',
+  'order_date',
+  'eng_type',
+  'need_tag',
+  'eng_requirement',
+  'plasmid_destination',
+  'start_date',
+  'conclude_date',
+]
+const DATE_KEYS = new Set(['order_date', 'start_date', 'conclude_date'])
+const LIMITS = {
+  project_code: 64,
+  target_name: 128,
+  ordered_by: 64,
+  eng_type: 128,
+  plasmid_destination: 255,
+}
+
+export default {
+  name: 'GroupBList',
+  components: {
+    ElButton,
+    ElCard,
+    ElDatePicker,
+    ElInput,
+    ElOption,
+    ElPagination,
+    ElSelect,
+    ElTable,
+    ElTableColumn,
+    WorkbenchDrawer,
+  },
+  data() {
+    return {
+      loading: false,
+      list: [],
+      total: 0,
+      stats: {},
+      listQuery: { page: 1, limit: 20, keyword: '', status: '' },
+      drawerVisible: false,
+      editingRow: null,
+      manualSnapshot: {},
+      editableKeys: new Set(EDITABLE),
+      dateKeys: DATE_KEYS,
+    }
+  },
+  computed: {
+    canEdit() {
+      return hasAccessCode(useUserStore().userInfo, GROUP_B_EDIT)
+    },
+    isOpen() {
+      return this.editingRow?.status === '进行中'
+    },
+    statusTiles() {
+      return [
+        { status: '进行中', hint: '还没结题', tone: 'stat-blue' },
+        { status: '已结题', hint: '直接结题', tone: 'stat-green' },
+      ]
+    },
+    editorSections() {
+      return [
+        {
+          title: '工单',
+          fields: [
+            { key: 'group_b_order_id', label: '内部工单号' },
+            { key: 'status', label: '状态' },
+            { key: 'project_code', label: '项目号' },
+            { key: 'target_name', label: '靶点名称' },
+            { key: 'ordered_by', label: '下单人' },
+            { key: 'order_date', label: '下单日期' },
+            { key: 'start_date', label: '开始日期' },
+          ],
+        },
+        {
+          title: '改造',
+          fields: [
+            { key: 'eng_type', label: '改造类型' },
+            { key: 'need_tag', label: '是否需要标签' },
+            { key: 'eng_requirement', label: '具体改造要求', wide: true },
+            { key: 'plasmid_destination', label: '质粒去向', wide: true },
+            { key: 'conclude_date', label: '结题日期' },
+          ],
+        },
+      ]
+    },
+    editorIndex() {
+      if (!this.editingRow) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
+  },
+  created() {
+    this.getList()
+  },
+  methods: {
+    textLimit(key) {
+      return LIMITS[key] || 128
+    },
+    shown(value) {
+      return value == null || value === '' ? '' : String(value)
+    },
+    display(key) {
+      const row = this.editingRow
+      if (!row) return '—'
+      const value = row[key]
+      return value == null || value === '' ? '—' : value
+    },
+    async getList() {
+      this.loading = true
+      try {
+        const data = await fetchGroupBList({ ...this.listQuery })
+        this.list = data?.items || []
+        this.total = data?.total || 0
+        this.stats = data?.stats || {}
+        if (this.editingRow) {
+          const fresh = this.list.find((item) => item.id === this.editingRow.id)
+          if (fresh) this.applyOrder(fresh, false)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载 B组抗原细胞系质粒构建失败' } })
+      } finally {
+        this.loading = false
+      }
+    },
+    handleFilter() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    reset() {
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
+      this.getList()
+    },
+    selectStatus(status) {
+      this.listQuery.status = this.listQuery.status === status ? '' : status
+      this.handleFilter()
+    },
+    openDrawer(row) {
+      this.applyOrder(row, false)
+      this.drawerVisible = true
+    },
+    applyOrder(order, snapshot = true) {
+      this.editingRow = { ...order }
+      if (snapshot || !this.manualSnapshot) {
+        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, this.shown(order[key])]))
+      }
+      const index = this.list.findIndex((item) => item.id === order.id)
+      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+    },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.applyOrder(next, false)
+    },
+    async createOrder() {
+      if (!this.canEdit) return
+      try {
+        const saved = await saveGroupBOrder({})
+        this.applyOrder(saved)
+        this.drawerVisible = true
+        ElMessage.success('已新建')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '新建失败' } })
+      }
+    },
+    async saveManual(key) {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id) return
+      const value = this.shown(row[key])
+      if (value === this.shown(this.manualSnapshot[key])) return
+      try {
+        const saved = await saveGroupBOrder({ id: row.id, [key]: value })
+        this.manualSnapshot[key] = this.shown(saved[key])
+        this.applyOrder(saved, false)
+      } catch (error) {
+        row[key] = this.manualSnapshot[key] ?? ''
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
+    },
+    async confirmConclude() {
+      if (!this.canEdit || !this.editingRow || !this.isOpen) return
+      try {
+        await ElMessageBox.confirm('直接结题后这张单标成已结题。结题日期空着就填今天。', '直接结题', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await concludeGroupBOrder(this.editingRow.id)
+        this.applyOrder(saved)
+        ElMessage.success('已结题')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结题失败' } })
+      }
+    },
+  },
+}
+</script>
+
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.stats-strip {
+  grid-template-columns: repeat(2, minmax(140px, 220px));
+}
+
+.header-actions,
+.filter-strip {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.filter-keyword {
+  width: 280px;
+}
+
+.list-pagination {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.field-control {
+  width: 100%;
+}
+</style>

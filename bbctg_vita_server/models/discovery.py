@@ -33,6 +33,7 @@ class DiscoveryWorkbench(Base):
     screening_antigen: Mapped[str | None] = mapped_column(String(1000), comment="筛选抗原")
     prior_screening: Mapped[str | None] = mapped_column(String(2000), comment="既往筛选")
     prior_screening_images: Mapped[list | None] = mapped_column(JSON, comment="既往筛选图片")
+    target_batch_no: Mapped[str | None] = mapped_column(String(128), comment="靶点批号")
     positive_cell_count: Mapped[str | None] = mapped_column(String(1000), comment="阳性细胞数")
     plate_nos: Mapped[str | None] = mapped_column(String(1000), comment="板号")
     harvest_date: Mapped[str | None] = mapped_column(DateString, comment="剖鼠取细胞日")
@@ -82,6 +83,7 @@ class DiscoveryWorkbench(Base):
             "screening_antigen": self.screening_antigen,
             "prior_screening": self.prior_screening,
             "prior_screening_images": self.prior_screening_images or [],
+            "target_batch_no": self.target_batch_no,
             "positive_cell_count": self.positive_cell_count,
             "plate_nos": self.plate_nos,
             "harvest_date": self.harvest_date,

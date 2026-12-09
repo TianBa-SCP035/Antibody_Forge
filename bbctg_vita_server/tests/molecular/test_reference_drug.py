@@ -1,4 +1,4 @@
-"""对照药合成：直接入库，模板六列上传，上传不访问外部系统。"""
+"""对照药合成：新下单是等待合成，结题后已入库，模板六列上传，上传不访问外部系统。"""
 
 import re
 import unittest
@@ -34,7 +34,7 @@ def _workbook(rows):
 class ReferenceDrugTests(DbTestCase):
     tables = (MolecularReferenceDrug, SysFeatureFlag)
 
-    def test_manual_create_is_stored_without_approval(self):
+    def test_manual_create_waits_then_follows_start_date_and_conclude(self):
         created = service.save(self.db, {
             "target_name": " PD-1 ",
             "antibody_name": "对照-1",
@@ -49,7 +49,7 @@ class ReferenceDrugTests(DbTestCase):
         }, ordered_by="杨静")
         self.assertRegex(created["ref_no"], REF_RE)
         self.assertNotEqual(created["ref_no"], "REF-000000-HACK00")
-        self.assertEqual(created["status"], service.STATUS_STORED)
+        self.assertEqual(created["status"], service.STATUS_WAITING)
         self.assertEqual(created["ordered_by"], "杨静")
         self.assertEqual(created["created_by"], "杨静")
         self.assertTrue(created["ordered_at"])
@@ -59,7 +59,7 @@ class ReferenceDrugTests(DbTestCase):
         self.assertIsNone(created["synthesis_ended_at"])
         self.assertEqual(created["project_level"], "S")
 
-        blocked = service.save(self.db, {
+        running = service.save(self.db, {
             "id": created["id"],
             "status": "审批中",
             "ordered_by": "别人",
@@ -68,14 +68,54 @@ class ReferenceDrugTests(DbTestCase):
             "synthesis_ended_at": "2026-12-10",
             "project_level": " A ",
         })
-        self.assertEqual(blocked["status"], service.STATUS_STORED)
-        self.assertEqual(blocked["ordered_by"], "杨静")
-        self.assertEqual(blocked["ref_no"], created["ref_no"])
-        self.assertEqual(blocked["synthesis_started_at"], "2026-12-09 10:00:00")
-        self.assertEqual(blocked["synthesis_ended_at"], "2026-12-10 00:00:00")
-        self.assertEqual(blocked["project_level"], "A")
+        self.assertEqual(running["status"], service.STATUS_RUNNING)
+        self.assertEqual(running["ordered_by"], "杨静")
+        self.assertEqual(running["ref_no"], created["ref_no"])
+        self.assertEqual(running["synthesis_started_at"], "2026-12-09 10:00:00")
+        self.assertEqual(running["synthesis_ended_at"], "2026-12-10 00:00:00")
+        self.assertEqual(running["project_level"], "A")
+
+        waiting = service.save(self.db, {"id": created["id"], "synthesis_started_at": ""})
+        self.assertEqual(waiting["status"], service.STATUS_WAITING)
+        self.assertIsNone(waiting["synthesis_started_at"])
+        self.assertEqual(waiting["synthesis_ended_at"], "2026-12-10 00:00:00")
+
+        stored = service.conclude(self.db, created["id"])
+        self.assertEqual(stored["status"], service.STATUS_STORED)
+        cleared = service.save(self.db, {
+            "id": created["id"],
+            "status": "等待合成",
+            "synthesis_started_at": "",
+            "synthesis_ended_at": "",
+        })
+        self.assertEqual(cleared["status"], service.STATUS_STORED)
+        self.assertIsNone(cleared["synthesis_started_at"])
+        self.assertIsNone(cleared["synthesis_ended_at"])
+        with self.assertRaisesRegex(ValueError, "已经入库"):
+            service.conclude(self.db, created["id"])
         with self.assertRaisesRegex(ValueError, "格式不正确"):
             service.save(self.db, {"id": created["id"], "synthesis_started_at": "明天"})
+
+    def test_existing_stored_row_stays_stored_when_dates_change(self):
+        row = MolecularReferenceDrug(
+            ref_no="REF-251201-OLD001",
+            status=service.STATUS_STORED,
+            ordered_by="旧人",
+            antibody_name="旧抗体",
+        )
+        self.db.add(row)
+        self.db.commit()
+        kept = service.save(self.db, {
+            "id": row.id,
+            "synthesis_started_at": "2026-12-01",
+            "synthesis_ended_at": "",
+            "status": "等待合成",
+        })
+        self.assertEqual(kept["status"], service.STATUS_STORED)
+        self.assertEqual(kept["ordered_by"], "旧人")
+        self.assertEqual(kept["antibody_name"], "旧抗体")
+        self.assertEqual(kept["synthesis_started_at"], "2026-12-01 00:00:00")
+        self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
 
     def test_template_has_six_columns_and_upload_stores_rows(self):
         output, filename = service.template_workbook()
@@ -104,17 +144,24 @@ class ReferenceDrugTests(DbTestCase):
         self.assertIsNone(rows[0].synthesis_started_at)
         self.assertIsNone(rows[0].synthesis_ended_at)
         self.assertIsNone(rows[0].project_level)
-        self.assertEqual(rows[0].status, service.STATUS_STORED)
+        self.assertEqual(rows[0].status, service.STATUS_WAITING)
         self.assertRegex(rows[0].ref_no, REF_RE)
         self.assertEqual(rows[1].antibody_name, "Ab-2")
 
-        exported, _name = service.export_workbook(self.db, {})
+        with self.assertRaisesRegex(ValueError, "请先勾选"):
+            service.export_workbook(self.db, {})
+        exported, _name = service.export_workbook(self.db, {"ids": [rows[1].id]})
         sheet_rows = list(load_workbook(exported).active.iter_rows(values_only=True))
         self.assertEqual(list(sheet_rows[0]), list(service.PAGE_HEADERS))
+        self.assertEqual(len(sheet_rows), 2)
         self.assertEqual(sheet_rows[1][1], "PD-1")
-        self.assertEqual(sheet_rows[1][12], service.STATUS_STORED)
+        self.assertEqual(sheet_rows[1][2], "Ab-2")
+        self.assertEqual(sheet_rows[1][12], service.STATUS_WAITING)
         self.assertIn(sheet_rows[1][9], (None, ""))
         self.assertIn(sheet_rows[1][11], (None, ""))
+        both, _name = service.export_workbook(self.db, {"ids": [rows[0].id, rows[1].id, rows[1].id]})
+        both_rows = list(load_workbook(both).active.iter_rows(values_only=True))
+        self.assertEqual([row[2] for row in both_rows[1:]], ["Ab-2", "Ab-1"])
 
         with self.assertRaisesRegex(ValueError, "模板列必须是"):
             service.import_workbook(self.db, _workbook([
@@ -134,7 +181,7 @@ class ReferenceDrugTests(DbTestCase):
         opened.assert_not_called()
         self.assertEqual(result["created"], 1)
         row = self.db.query(MolecularReferenceDrug).one()
-        self.assertEqual(row.status, service.STATUS_STORED)
+        self.assertEqual(row.status, service.STATUS_WAITING)
         self.assertEqual(row.antibody_name, "Ab-9")
         self.assertIsNone(row.project_level)
 
@@ -166,6 +213,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         denied = self._client(set())
         self.assertEqual(denied.post("/api/molecular-cell/reference-drug/list", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/reference-drug/save", json={}).status_code, 403)
+        self.assertEqual(denied.post("/api/molecular-cell/reference-drug/conclude", json={"id": 1}).status_code, 403)
         self.assertEqual(denied.get("/api/molecular-cell/reference-drug/template").status_code, 403)
 
         page = self._client({"molecular.page.reference_drug"})
@@ -174,17 +222,34 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(template.status_code, 200, template.text)
         headers = [cell.value for cell in next(load_workbook(BytesIO(template.content)).active.iter_rows(max_row=1))]
         self.assertEqual(headers, list(service.TEMPLATE_HEADERS))
-        exported = page.post("/api/molecular-cell/reference-drug/export", json={})
-        self.assertEqual(exported.status_code, 200, exported.text)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/export", json={}).status_code, 422)
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={}).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/conclude", json={"id": 1}).status_code, 403)
 
         edit = self._client({"molecular.reference_drug.edit"})
         saved = edit.post("/api/molecular-cell/reference-drug/save", json={"antibody_name": "手建"})
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()["data"]
-        self.assertEqual(body["status"], service.STATUS_STORED)
+        self.assertEqual(body["status"], service.STATUS_WAITING)
         self.assertEqual(body["ordered_by"], "测试员")
         self.assertRegex(body["ref_no"], REF_RE)
+        self.assertTrue(body["ordered_at"])
+        running = edit.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "synthesis_started_at": "2026-12-09 09:00:00",
+        })
+        self.assertEqual(running.status_code, 200, running.text)
+        self.assertEqual(running.json()["data"]["status"], service.STATUS_RUNNING)
+        concluded = edit.post("/api/molecular-cell/reference-drug/conclude", json={"id": body["id"]})
+        self.assertEqual(concluded.status_code, 200, concluded.text)
+        self.assertEqual(concluded.json()["data"]["status"], service.STATUS_STORED)
+        exported = page.post("/api/molecular-cell/reference-drug/export", json={"ids": [body["id"]]})
+        self.assertEqual(exported.status_code, 200, exported.text)
+        sheet_rows = list(load_workbook(BytesIO(exported.content)).active.iter_rows(values_only=True))
+        self.assertEqual(list(sheet_rows[0]), list(service.PAGE_HEADERS))
+        self.assertEqual(len(sheet_rows), 2)
+        self.assertEqual(sheet_rows[1][2], "手建")
+        self.assertEqual(sheet_rows[1][12], service.STATUS_STORED)
         content = _workbook([service.TEMPLATE_HEADERS, ["T", "上传抗体", "H", "QQQ", "L", "WWW"]])
         uploaded = edit.post(
             "/api/molecular-cell/reference-drug/import",

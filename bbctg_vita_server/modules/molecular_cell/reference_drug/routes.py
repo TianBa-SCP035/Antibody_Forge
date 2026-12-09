@@ -25,6 +25,10 @@ class SaveRequest(BaseModel):
     id: int | None = Field(default=None, gt=0)
 
 
+class ConcludeRequest(BaseModel):
+    id: int = Field(gt=0)
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
@@ -37,6 +41,11 @@ def save_row(
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.save(db, data.model_dump(exclude_unset=True), ordered_by=actor_name(current_user)))
+
+
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="对照药结题")])
+def conclude_row(data: ConcludeRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.conclude(db, data.id))
 
 
 @router.get("/template", dependencies=[require(PAGE_PERMISSION)])

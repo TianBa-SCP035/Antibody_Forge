@@ -1,4 +1,4 @@
-"""对照药合成：新建即已入库。模板只收六列，不对接外部系统。"""
+"""对照药合成：新下单是等待合成。模板只收六列，不对接外部系统。"""
 
 import re
 import secrets
@@ -24,6 +24,8 @@ from utils.normalize import parse_row_id
 
 _Row = MolecularReferenceDrug
 
+STATUS_WAITING = "等待合成"
+STATUS_RUNNING = "合成中"
 STATUS_STORED = "已入库"
 MISSING_ROW = "对照药记录不存在"
 REF_PREFIX = "REF-"
@@ -155,13 +157,20 @@ def _new_row(db: Session, reserved: set[str], ordered_by: str | None) -> _Row:
     actor = _actor(ordered_by)
     row = _Row(
         ref_no=_next_ref_no(db, reserved),
-        status=STATUS_STORED,
+        status=STATUS_WAITING,
         ordered_by=actor,
         ordered_at=now_local(),
         created_by=actor,
     )
     db.add(row)
     return row
+
+
+def _sync_status(row: _Row) -> None:
+    """未入库时按合成开始时间算出状态。已入库后再改日期不倒退。"""
+    if row.status == STATUS_STORED:
+        return
+    row.status = STATUS_RUNNING if row.synthesis_started_at else STATUS_WAITING
 
 
 def _filters(data: dict[str, Any]) -> list:
@@ -195,7 +204,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def save(db: Session, data: dict[str, Any], ordered_by: str | None = None) -> dict[str, Any]:
-    """直接入库。内部编号、下单人、下单时间和状态不接受改写。"""
+    """新建是等待合成。内部编号、下单人、下单时间和状态不接受客户端改写。"""
     payload = dict(data or {})
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
@@ -207,9 +216,42 @@ def save(db: Session, data: dict[str, Any], ordered_by: str | None = None) -> di
         if row is None:
             raise NotFoundError(MISSING_ROW)
     _apply(row, payload)
+    _sync_status(row)
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def conclude(db: Session, row_id: int) -> dict[str, Any]:
+    """结题这一行：写成已入库。不改日期，也不建下游单。"""
+    row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    if row.status == STATUS_STORED:
+        raise ValueError("这条对照药已经入库")
+    row.status = STATUS_STORED
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
+
+
+def _selected_ids(data: dict[str, Any]) -> list[int]:
+    raw = data.get("ids")
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("请先勾选要下载的行")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for item in raw:
+        row_id = parse_row_id(item)
+        if row_id is None or row_id in seen:
+            continue
+        seen.add(row_id)
+        ids.append(row_id)
+    if not ids:
+        raise ValueError("请先勾选要下载的行")
+    if len(ids) > MAX_IMPORT_ROWS:
+        raise ValueError(f"一次最多下载 {MAX_IMPORT_ROWS} 行")
+    return ids
 
 
 def template_workbook() -> tuple[BytesIO, str]:
@@ -223,8 +265,11 @@ def template_workbook() -> tuple[BytesIO, str]:
 
 
 def export_workbook(db: Session, data: dict[str, Any] | None = None) -> tuple[BytesIO, str]:
-    payload = data or {}
-    rows = db.scalars(select(_Row).where(*_filters(payload)).order_by(_Row.id.desc())).all()
+    """只导出勾选的行，列与当前列表一致。没勾选不导出。"""
+    ids = _selected_ids(data or {})
+    rows = db.scalars(select(_Row).where(_Row.id.in_(ids)).order_by(_Row.id.desc())).all()
+    if not rows:
+        raise ValueError("没有可下载的对照药")
     return build_list_workbook(
         sheet_title="对照药合成",
         filename_prefix="对照药合成",
@@ -295,7 +340,7 @@ def import_workbook(
     filename: str,
     ordered_by: str | None = None,
 ) -> dict[str, int]:
-    """按模板六列建已入库记录。合成时间和项目等级留空，不访问外部系统。"""
+    """按模板六列新建等待合成的记录。合成时间和项目等级留空，不访问外部系统。"""
     rows = _sheet_rows(_read_upload(db, content), filename)
     if not rows:
         raise ValueError("Excel 中没有可导入的数据行")
@@ -322,5 +367,6 @@ def import_workbook(
     for item in parsed:
         row = _new_row(db, reserved, ordered_by)
         _apply(row, item)
+        _sync_status(row)
     db.commit()
     return {"created": len(parsed)}

@@ -20,6 +20,10 @@ export function saveReferenceDrug(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function concludeReferenceDrug(id: number) {
+  return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function importReferenceDrugs(file: File) {
   const form = new FormData();
   form.append('file', file);

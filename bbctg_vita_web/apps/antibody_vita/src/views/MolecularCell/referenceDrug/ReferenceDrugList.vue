@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">对照药合成</h1>
-        <p class="page-subtitle">新建即已入库。模板只含六列，合成时间和项目等级可后补。</p>
+        <p class="page-subtitle">下单后是等待合成。填了开始时间变为合成中，点该行结题后已入库。下载要先勾选。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -15,10 +15,10 @@
           :disabled="importing"
           :http-request="uploadSheet"
         >
-          <ElButton size="small" :loading="importing">上传入库</ElButton>
+          <ElButton size="small" :loading="importing">上传</ElButton>
         </ElUpload>
-        <ElButton size="small" :loading="exporting" @click="downloadList">导出</ElButton>
-        <ElButton v-if="canEdit" size="small" type="primary" @click="createRow">直接入库</ElButton>
+        <ElButton size="small" :loading="exporting" @click="downloadList">下载勾选</ElButton>
+        <ElButton v-if="canEdit" size="small" type="primary" @click="createRow">下单</ElButton>
       </div>
     </div>
 
@@ -42,9 +42,12 @@
         size="small"
         stripe
         highlight-current-row
+        row-key="id"
         empty-text="还没有对照药"
-        @row-click="openDrawer"
+        @row-click="onRowClick"
+        @selection-change="onSelectionChange"
       >
+        <ElTableColumn type="selection" width="42" />
         <ElTableColumn prop="ref_no" label="内部编号" min-width="148" />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="antibody_name" label="抗体名称" min-width="120" show-overflow-tooltip />
@@ -57,7 +60,16 @@
         <ElTableColumn prop="synthesis_started_at" label="合成开始时间" min-width="150" />
         <ElTableColumn prop="synthesis_ended_at" label="合成结束时间" min-width="150" />
         <ElTableColumn prop="project_level" label="项目等级" width="88" show-overflow-tooltip />
-        <ElTableColumn prop="status" label="状态" width="80" />
+        <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn label="操作" width="76" fixed="right">
+          <template #default="{ row }">
+            <ElButton
+              v-if="canEdit && row.status !== storedStatus"
+              size="small"
+              @click.stop="concludeRow(row)"
+            >结题</ElButton>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -125,6 +137,7 @@ import {
   ElDatePicker,
   ElInput,
   ElMessage,
+  ElMessageBox,
   ElPagination,
   ElTable,
   ElTableColumn,
@@ -134,6 +147,7 @@ import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
+  concludeReferenceDrug,
   downloadReferenceDrugTemplate,
   exportReferenceDrugs,
   fetchReferenceDrugList,
@@ -189,6 +203,8 @@ export default {
       listQuery: { page: 1, limit: 20, keyword: '' },
       drawerVisible: false,
       editingRow: null,
+      selectedRows: [],
+      storedStatus: '已入库',
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
       longKeys: LONG_KEYS,
@@ -202,7 +218,7 @@ export default {
     editorSections() {
       return [
         {
-          title: '入库',
+          title: '下单',
           fields: [
             { key: 'ref_no', label: '内部编号' },
             { key: 'status', label: '状态' },
@@ -277,6 +293,14 @@ export default {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
       this.getList()
     },
+    onRowClick(row, column, event) {
+      if (column?.type === 'selection' || column?.label === '操作') return
+      if (event?.target?.closest?.('.el-checkbox, .el-button, button')) return
+      this.openDrawer(row)
+    },
+    onSelectionChange(rows) {
+      this.selectedRows = rows || []
+    },
     openDrawer(row) {
       this.applyRow(row)
       this.drawerVisible = true
@@ -299,10 +323,10 @@ export default {
         const saved = await saveReferenceDrug({})
         this.applyRow(saved)
         this.drawerVisible = true
-        ElMessage.success('已入库')
+        ElMessage.success('已下单')
         this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '入库失败' } })
+        notifyApiError(error, { messages: { default: '下单失败' } })
       }
     },
     async saveManual(key) {
@@ -326,15 +350,39 @@ export default {
         notifyApiError(error, { messages: { default: '下载模板失败' } })
       }
     },
+    async concludeRow(row) {
+      if (!this.canEdit || !row?.id || row.status === this.storedStatus) return
+      try {
+        await ElMessageBox.confirm('结题后这条对照药标成已入库，之后改日期不会退回。', '结题', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await concludeReferenceDrug(row.id)
+        if (this.editingRow?.id === saved.id) this.applyRow(saved, false)
+        else {
+          const index = this.list.findIndex((item) => item.id === saved.id)
+          if (index >= 0) this.list.splice(index, 1, { ...this.list[index], ...saved })
+        }
+        ElMessage.success('已入库')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结题失败' } })
+      }
+    },
     async downloadList() {
+      const ids = this.selectedRows.map((row) => row.id).filter(Boolean)
+      if (!ids.length) {
+        ElMessage.warning('请先勾选要下载的行')
+        return
+      }
       this.exporting = true
       try {
         await downloadListExcel(
-          () => exportReferenceDrugs({ keyword: this.listQuery.keyword }),
+          () => exportReferenceDrugs({ ids }),
           `对照药合成_${excelTimestamp()}.xlsx`,
         )
       } catch (error) {
-        notifyApiError(error, { messages: { default: '导出失败' } })
+        notifyApiError(error, { messages: { default: '下载失败' } })
       } finally {
         this.exporting = false
       }
@@ -345,7 +393,7 @@ export default {
       try {
         const saved = await importReferenceDrugs(options.file)
         options.onSuccess?.(saved)
-        ElMessage.success(`已入库 ${saved?.created || 0} 条`)
+        ElMessage.success(`已上传 ${saved?.created || 0} 条`)
         this.handleFilter()
       } catch (error) {
         options.onError?.(error)

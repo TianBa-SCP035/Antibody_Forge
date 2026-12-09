@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">B组抗原细胞系质粒构建</h1>
-        <p class="page-subtitle">手工新建。点开始日期的今天按改造类型开工，结题为已完成。</p>
+        <p class="page-subtitle">手工新建。列表点开始按改造类型开工，点完成只写结束时间。直接结题为已完成。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -63,7 +63,22 @@
         <ElTableColumn prop="need_tag" label="标签" width="72" />
         <ElTableColumn prop="remark" label="备注" min-width="160" show-overflow-tooltip />
         <ElTableColumn prop="status" label="状态" min-width="120" />
-        <ElTableColumn prop="conclude_date" label="结题日期" width="110" />
+        <ElTableColumn label="开始时间" width="112">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.start_date" @mousedown.stop @click.stop="stampListStart(row)">
+              <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
+            </span>
+            <span v-else>{{ row.start_date || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="结束时间" width="112">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.conclude_date" @mousedown.stop @click.stop="stampListFinish(row)">
+              <ElButton size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
+            </span>
+            <span v-else>{{ row.conclude_date || '' }}</span>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -207,8 +222,8 @@ const EDITABLE = [
   'start_date',
   'conclude_date',
 ]
-const DATE_KEYS = new Set(['start_date', 'conclude_date'])
-const STAMP_KEYS = new Set(['start_date', 'conclude_date'])
+const DATE_KEYS = new Set(['conclude_date'])
+const STAMP_KEYS = new Set(['conclude_date'])
 const LIMITS = {
   project_code: 64,
   target_name: 128,
@@ -239,6 +254,7 @@ export default {
       drawerVisible: false,
       editingRow: null,
       manualSnapshot: {},
+      stamping: {},
       editableKeys: new Set(EDITABLE),
       dateKeys: DATE_KEYS,
       stampKeys: STAMP_KEYS,
@@ -270,7 +286,6 @@ export default {
             { key: 'target_name', label: '靶点名称' },
             { key: 'ordered_by', label: '下单人' },
             { key: 'order_date', label: '下单日期' },
-            { key: 'start_date', label: '开始日期' },
           ],
         },
         {
@@ -380,24 +395,55 @@ export default {
     async stampToday(key) {
       const row = this.editingRow
       if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
-      if (key === 'start_date') {
-        await this.markStarted()
-        return
-      }
       row[key] = this.todayText()
       await this.saveManual(key)
     },
-    async markStarted() {
-      const row = this.editingRow
-      if (!this.canEdit || !row?.id) return
+    isStamping(row, key) {
+      return !!this.stamping[`${row?.id}:${key}`]
+    },
+    async stampListStart(row) {
+      if (!this.canEdit || !row?.id || row.start_date) return
+      const token = `${row.id}:start_date`
+      if (this.stamping[token]) return
+      this.stamping = { ...this.stamping, [token]: true }
       try {
         const saved = await saveGroupBOrder({ id: row.id, mark_started: true })
-        this.applyOrder(saved)
+        this.patchRow(saved)
         ElMessage.success(`已写成今天，状态为${saved.status}`)
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
       }
+    },
+    async stampListFinish(row) {
+      if (!this.canEdit || !row?.id || row.conclude_date) return
+      const token = `${row.id}:conclude_date`
+      if (this.stamping[token]) return
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        const saved = await saveGroupBOrder({ id: row.id, conclude_date: this.todayText() })
+        this.patchRow(saved)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    patchRow(saved) {
+      if (this.editingRow?.id === saved.id) {
+        this.applyOrder(saved, false)
+        this.manualSnapshot.start_date = this.shown(saved.start_date)
+        this.manualSnapshot.conclude_date = this.shown(saved.conclude_date)
+        return
+      }
+      const index = this.list.findIndex((item) => item.id === saved.id)
+      if (index >= 0) this.list.splice(index, 1, { ...this.list[index], ...saved })
     },
     async saveManual(key) {
       const row = this.editingRow

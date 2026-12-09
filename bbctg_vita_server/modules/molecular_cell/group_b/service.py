@@ -113,7 +113,7 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
 
 
 def _mark_started(row: _O) -> None:
-    """点开始日期的今天：日期写成当天，状态按改造类型重算。没选类型则两样都不改。"""
+    """点列表的开始：日期写成当天，状态按改造类型重算。没选类型则两样都不改。"""
     status = STATUS_BY_ENG.get((row.eng_type or "").strip())
     if status is None:
         raise ValueError("请先选择改造类型")
@@ -165,7 +165,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     """新建或改手填字段。下单人、下单日期和状态不接受客户端改写。
 
-    mark_started 表示点了开始日期旁边的今天：写成当天，并按改造类型改状态。
+    mark_started 表示点了列表的开始：写成当天，并按改造类型改状态。
     """
     payload = dict(data or {})
     mark_started = _is_flag(payload.pop("mark_started", False))

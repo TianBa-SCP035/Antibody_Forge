@@ -60,6 +60,22 @@
         <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
         <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
         <ElTableColumn prop="status" label="状态" width="96" />
+        <ElTableColumn label="开始时间" width="112">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.start_date" @mousedown.stop @click.stop="stampList(row, 'start_date')">
+              <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
+            </span>
+            <span v-else>{{ row.start_date || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="结束时间" width="112">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
+              <ElButton size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
+            </span>
+            <span v-else>{{ row.conclude_date || '' }}</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="source_synthesis_no" label="来源改造单" min-width="140" show-overflow-tooltip />
         <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
       </ElTable>
@@ -226,8 +242,9 @@ const EDITABLE = [
   'conclude_date',
 ]
 const LONG_KEYS = new Set(['eng_requirement', 'eng_parent_seq'])
-const DATE_KEYS = new Set(['start_date', 'conclude_date'])
-const STAMP_KEYS = new Set(['start_date', 'conclude_date'])
+const DATE_KEYS = new Set(['conclude_date'])
+const STAMP_KEYS = new Set(['conclude_date'])
+const LIST_STAMP_KEYS = new Set(['start_date', 'conclude_date'])
 const LIMITS = {
   system_order_no: 64,
   project_code: 64,
@@ -263,6 +280,7 @@ export default {
       editingRow: null,
       codesInput: '',
       manualSnapshot: {},
+      stamping: {},
       editableKeys: new Set(EDITABLE),
       longKeys: LONG_KEYS,
       dateKeys: DATE_KEYS,
@@ -297,7 +315,6 @@ export default {
             { key: 'source_synthesis_no', label: '来源改造单' },
             { key: 'source_order_no', label: '来源订单号' },
             { key: 'transfection_order_id', label: '转染单号' },
-            { key: 'start_date', label: '开始日期' },
           ],
         },
         {
@@ -425,6 +442,37 @@ export default {
       if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
       row[key] = this.todayText()
       await this.saveManual(key)
+    },
+    isStamping(row, key) {
+      return !!this.stamping[`${row?.id}:${key}`]
+    },
+    async stampList(row, key) {
+      if (!this.canEdit || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
+      const token = `${row.id}:${key}`
+      if (this.stamping[token]) return
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        const saved = await saveGroupAOrder({ id: row.id, [key]: this.todayText() })
+        this.patchRow(saved)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    patchRow(saved) {
+      if (this.editingRow?.id === saved.id) {
+        this.applyOrder(saved, false)
+        this.manualSnapshot.start_date = saved.start_date ?? ''
+        this.manualSnapshot.conclude_date = saved.conclude_date ?? ''
+        return
+      }
+      const index = this.list.findIndex((item) => item.id === saved.id)
+      if (index < 0) return
+      const current = this.list[index]
+      this.list.splice(index, 1, { ...current, ...saved, files: saved.files || current.files || [] })
     },
     async saveManual(key) {
       const row = this.editingRow

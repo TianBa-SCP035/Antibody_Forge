@@ -59,7 +59,9 @@
         <ElTableColumn prop="ordered_by" label="下单人" width="96" show-overflow-tooltip />
         <ElTableColumn prop="order_date" label="下单日期" width="110" />
         <ElTableColumn prop="eng_type" label="改造类型" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="build_need_type" label="质粒构建需求类型" min-width="148" show-overflow-tooltip />
         <ElTableColumn prop="need_tag" label="标签" width="72" />
+        <ElTableColumn prop="remark" label="备注" min-width="160" show-overflow-tooltip />
         <ElTableColumn prop="status" label="状态" min-width="120" />
         <ElTableColumn prop="conclude_date" label="结题日期" width="110" />
       </ElTable>
@@ -133,13 +135,25 @@
             <ElOption label="是" value="是" />
             <ElOption label="否" value="否" />
           </ElSelect>
+          <ElSelect
+            v-else-if="field.key === 'build_need_type'"
+            v-model="editingRow.build_need_type"
+            class="field-control"
+            clearable
+            placeholder="报告、稳转或瞬转细胞系"
+            @change="saveManual('build_need_type')"
+          >
+            <ElOption label="报告细胞系" value="报告细胞系" />
+            <ElOption label="稳转细胞系" value="稳转细胞系" />
+            <ElOption label="瞬转细胞系" value="瞬转细胞系" />
+          </ElSelect>
           <ElInput
-            v-else-if="field.key === 'eng_requirement'"
-            v-model="editingRow.eng_requirement"
+            v-else-if="field.key === 'eng_requirement' || field.key === 'remark'"
+            v-model="editingRow[field.key]"
             type="textarea"
             :rows="3"
             maxlength="1000"
-            @blur="saveManual('eng_requirement')"
+            @blur="saveManual(field.key)"
           />
           <ElInput
             v-else
@@ -188,6 +202,8 @@ const EDITABLE = [
   'need_tag',
   'eng_requirement',
   'plasmid_destination',
+  'build_need_type',
+  'remark',
   'start_date',
   'conclude_date',
 ]
@@ -262,8 +278,10 @@ export default {
           fields: [
             { key: 'eng_type', label: '改造类型' },
             { key: 'need_tag', label: '是否需要标签' },
+            { key: 'build_need_type', label: '质粒构建需求类型', wide: true, labelWidth: '148px' },
             { key: 'eng_requirement', label: '具体改造要求', wide: true },
             { key: 'plasmid_destination', label: '质粒去向', wide: true },
+            { key: 'remark', label: '备注', wide: true },
             { key: 'conclude_date', label: '结题日期' },
           ],
         },

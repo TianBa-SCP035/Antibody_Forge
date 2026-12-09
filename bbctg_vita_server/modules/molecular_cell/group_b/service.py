@@ -29,6 +29,7 @@ ENG_BUILD = "改造"
 ENG_OPTIONS = (ENG_SYNTH, ENG_BUILD)
 STATUS_BY_ENG = {ENG_SYNTH: STATUS_SYNTHESIZING, ENG_BUILD: STATUS_BUILDING}
 TAG_OPTIONS = ("是", "否")
+BUILD_NEED_OPTIONS = ("报告细胞系", "稳转细胞系", "瞬转细胞系")
 
 EDITABLE = (
     "project_code",
@@ -37,10 +38,12 @@ EDITABLE = (
     "need_tag",
     "eng_requirement",
     "plasmid_destination",
+    "build_need_type",
+    "remark",
     "start_date",
     "conclude_date",
 )
-BREAK_FIELDS = frozenset({"eng_requirement"})
+BREAK_FIELDS = frozenset({"eng_requirement", "remark"})
 
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -97,6 +100,13 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
         elif key == "eng_type":
             row.eng_type = _clean_choice(
                 payload.get(key), field=key, options=ENG_OPTIONS, message="改造类型只能是合成或改造",
+            )
+        elif key == "build_need_type":
+            row.build_need_type = _clean_choice(
+                payload.get(key),
+                field=key,
+                options=BUILD_NEED_OPTIONS,
+                message="质粒构建需求类型只能是报告细胞系、稳转细胞系或瞬转细胞系",
             )
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))

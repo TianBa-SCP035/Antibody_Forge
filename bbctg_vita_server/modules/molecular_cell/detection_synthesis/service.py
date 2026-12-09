@@ -1,10 +1,12 @@
 """检测与合成：PCR 转染点交接后建单，直接结题，或把合成质粒交到合成与验证。"""
 
 import io
+import re
 import secrets
 import string
 import zipfile
 import zlib
+from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -54,7 +56,17 @@ MAX_ARCHIVE_FILES = 500
 _ARCHIVE_CHUNK = 1024 * 1024
 _ALLOWED_COMPRESS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
 _JUNK_NAMES = {".DS_Store", "Thumbs.db"}
-EDITABLE = ("species", "synthesis_subtype", "project_abbr", "source_status")
+EDITABLE = (
+    "species",
+    "synthesis_subtype",
+    "project_abbr",
+    "test_sent_on",
+    "synthesis_on",
+    "remark",
+    "source_status",
+)
+DATE_FIELDS = ("test_sent_on", "synthesis_on")
+_EXACT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
 ))
@@ -119,6 +131,25 @@ def _clean_progress(value: Any) -> str:
     if text not in PROGRESS_OPTIONS:
         raise ValueError("进度只允许待检测、检测中、检测完成、已送测、可合成")
     return text
+
+
+def _exact_day(value: Any, label: str) -> date | None:
+    """只收 YYYY-MM-DD。空着存 NULL，斜杠、缺零和带时间的写法都拒绝。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD：{value}")
+    if isinstance(value, date):
+        return value
+    text = str(value).strip()
+    if not text:
+        return None
+    if _EXACT_DAY.fullmatch(text) is None:
+        raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD：{text}")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD：{text}") from exc
 
 
 def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
@@ -247,13 +278,20 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     row = load_order(db, int(data["id"]), lock=True)
+    updates: dict[str, Any] = {}
     for key in EDITABLE:
         if key not in data:
             continue
         if key == "source_status":
-            row.source_status = _clean_progress(data.get(key))
-            continue
-        setattr(row, key, clean_field(FIELDS[key], data.get(key)))
+            updates[key] = _clean_progress(data.get(key))
+        elif key in DATE_FIELDS:
+            updates[key] = _exact_day(data.get(key), FIELDS[key].label)
+        elif key == "remark":
+            updates[key] = clean_field(FIELDS[key], data.get(key), keep_breaks=True)
+        else:
+            updates[key] = clean_field(FIELDS[key], data.get(key))
+    for key, value in updates.items():
+        setattr(row, key, value)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]

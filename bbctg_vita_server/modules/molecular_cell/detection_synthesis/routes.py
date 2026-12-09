@@ -25,6 +25,9 @@ class SaveRequest(BaseModel):
     species: str | None = None
     synthesis_subtype: str | None = None
     project_abbr: str | None = None
+    test_sent_on: str | None = None
+    synthesis_on: str | None = None
+    remark: str | None = None
     source_status: str | None = None
 
 

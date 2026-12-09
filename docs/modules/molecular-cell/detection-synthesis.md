@@ -14,7 +14,7 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果 |
-| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写；上传和删除测序文件；直接结题；合成质粒；手填产物实验详情并上传结果 |
+| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、送测日期、合成日期、备注；上传和删除测序文件；直接结题；合成质粒；手填产物实验详情并上传结果 |
 
 已经有 `molecular.page.transfection` 的权限包加上页面码，已经有 `molecular.transfection.edit` 的权限包加上编辑码。
 
@@ -41,7 +41,7 @@
 
 ## 4. 手填和文件
 
-种属、合成亚型、项目缩写只在这一页改，可空，最长 64。进度 `source_status` 也在这一页改，只能是待检测、检测中、检测完成、已送测、可合成。
+种属、合成亚型、项目缩写只在这一页改，可空，最长 64。进度 `source_status` 也在这一页改，只能是待检测、检测中、检测完成、已送测、可合成。送测日期 `test_sent_on`、合成日期 `synthesis_on`、备注 `remark` 可空，不回填。日期只收 `YYYY-MM-DD`，空着存空。备注最长 1000，换行保留，超长拒绝且不改原来的值。交接新建检测单时这三列留空，结题也不写这三列。页面按钮由页面做。
 
 测序文件改成上传一个 zip，只接受未加密的普通 zip（存储或 deflate）。包里仍是这四种，按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`）。不解析、不预览内容，下载就是查看。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`，包内文件按上面的类型写。目录、`__MACOSX`、`.` 开头的杂项跳过；其他后缀整包拒绝。同名（只看文件名）拒绝。再传一个 zip 另记一行，上一包和包里的文件都留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
 
@@ -59,7 +59,7 @@
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
 | `POST` | `/list` | 页面 | 分页列表。每行附带只读 `pcr_rows`（来源 PCR 的板号、重链、轻链、数量）。`keyword` 搜单号、项目、靶点、PM、来源发现 ID、转染单号；`status` 为 `进行中` 或 `已结题` |
-| `POST` | `/save` | 编辑 | 只写种属、合成亚型、项目缩写，以及进度 `source_status`（待检测 / 检测中 / 检测完成 / 已送测 / 可合成） |
+| `POST` | `/save` | 编辑 | 只写种属、合成亚型、项目缩写、送测日期、合成日期、备注，以及进度 `source_status`（待检测 / 检测中 / 检测完成 / 已送测 / 可合成）。请求里没带的字段保持原值 |
 | `POST` | `/conclude` | 编辑 | 直接结题 |
 | `POST` | `/handoff_plasmid` | 编辑 | 合成质粒交到合成与验证 |
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip） |

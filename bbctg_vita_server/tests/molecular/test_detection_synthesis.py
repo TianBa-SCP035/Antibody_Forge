@@ -581,6 +581,58 @@ class DetectionSynthesisTests(DbTestCase):
                 with self.assertRaisesRegex(ValueError, "符号链接"):
                     detection.add_archive(self.db, row.id, "sym.zip", symlink_buf.getvalue())
 
+    def test_sent_synthesis_and_remark_save_without_touching_status(self):
+        self._pcr()
+        row = self._one()
+        self.assertIsNone(row.test_sent_on)
+        self.assertIsNone(row.synthesis_on)
+        self.assertIsNone(row.remark)
+        saved = detection.save(self.db, {
+            "id": row.id,
+            "test_sent_on": "2026-12-09",
+            "synthesis_on": "2026-12-10",
+            "remark": "第一行\n第二行",
+        })
+        self.assertEqual(saved["test_sent_on"], "2026-12-09")
+        self.assertEqual(saved["synthesis_on"], "2026-12-10")
+        self.assertEqual(saved["remark"], "第一行\n第二行")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        self.assertEqual(saved["source_status"], detection.PROGRESS_AWAIT)
+        self.assertIsNone(saved["conclusion"])
+        cleared = detection.save(self.db, {
+            "id": row.id,
+            "test_sent_on": "",
+            "synthesis_on": "   ",
+        })
+        self.assertIsNone(cleared["test_sent_on"])
+        self.assertIsNone(cleared["synthesis_on"])
+        self.assertEqual(cleared["remark"], "第一行\n第二行")
+        self.assertEqual(cleared["status"], detection.STATUS_OPEN)
+        self.assertEqual(cleared["source_status"], detection.PROGRESS_AWAIT)
+        detection.save(self.db, {"id": row.id, "source_status": "检测中"})
+        noted = detection.save(self.db, {"id": row.id, "remark": "只改备注"})
+        self.assertEqual(noted["remark"], "只改备注")
+        self.assertEqual(noted["status"], detection.STATUS_OPEN)
+        self.assertEqual(noted["source_status"], "检测中")
+        self.assertIsNone(noted["conclusion"])
+        self.assertIsNone(noted["test_sent_on"])
+        with self.assertRaisesRegex(ValueError, "不能超过 1000"):
+            detection.save(self.db, {"id": row.id, "remark": "测" * 1001})
+        self.db.refresh(row)
+        self.assertEqual(row.remark, "只改备注")
+        self.assertEqual(row.status, detection.STATUS_OPEN)
+        self.assertEqual(row.source_status, "检测中")
+        with self.assertRaisesRegex(ValueError, "应为 YYYY-MM-DD"):
+            detection.save(self.db, {"id": row.id, "test_sent_on": "2026/12/09"})
+        self.db.refresh(row)
+        self.assertIsNone(row.test_sent_on)
+        concluded = detection.conclude(self.db, row.id)
+        self.assertEqual(concluded["status"], detection.STATUS_CONCLUDED)
+        self.assertEqual(concluded["conclusion"], detection.CONCLUSION_DIRECT)
+        self.assertEqual(concluded["remark"], "只改备注")
+        self.assertIsNone(concluded["test_sent_on"])
+        self.assertIsNone(concluded["synthesis_on"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,8 @@
           class="list-data-table"
           row-key="id"
           empty-text="还没有旧上机记录"
+          :cell-class-name="legacyCellClassName"
+          @cell-dblclick="onWorkbenchCellDblclick"
         >
           <template v-for="col in workbenchColumns" :key="col.key" #[col.key]="{ row }">
             <ElInput
@@ -301,6 +303,18 @@ export default {
       const editing = this.editingCell
       return Boolean(editing && row && editing.id === row.id && editing.key === key)
     },
+    legacyColumnKey(column) {
+      return column?.columnKey || column?.property || ''
+    },
+    // 空格子没有文字，span 高度是 0，双击落在格子空白处到不了文字。有编辑权限时整格都显示可写。
+    legacyCellClassName({ column }) {
+      if (!this.canEdit) return ''
+      return FIELDS[this.legacyColumnKey(column)] ? 'is-legacy-editable' : ''
+    },
+    onWorkbenchCellDblclick(row, column, _cell, event) {
+      if (event?.target?.closest?.('input, textarea, .legacy-cell-editor')) return
+      this.beginWorkbenchCell(row, this.legacyColumnKey(column))
+    },
     beginWorkbenchCell(row, key) {
       if (!this.canEdit || !row?.id || !FIELDS[key]) return
       if (this.isEditingCell(row, key)) return
@@ -356,12 +370,15 @@ export default {
 
 .legacy-cell {
   display: block;
+  min-height: 23px;
   overflow: hidden;
+  line-height: 23px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.legacy-cell.is-editable {
+.legacy-cell.is-editable,
+.legacy-workbench-page :deep(td.is-legacy-editable) {
   cursor: text;
 }
 

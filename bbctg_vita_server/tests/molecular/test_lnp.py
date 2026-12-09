@@ -678,6 +678,41 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(old["image_kind"])
         self.assertEqual(old["image_kind_label"], "mRNA转染流式结果")
 
+    def test_list_qc_by_stock_returns_only_that_rows_images(self):
+        first = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "tube_count": "1", "library_no": "M101",
+        })
+        second = library_service.save(self.db, {
+            "target_name": "PD1", "batch_no": "B2", "tube_count": "1", "library_no": "M102",
+        })
+        with tempfile.TemporaryDirectory() as folder:
+            gel = SimpleNamespace(filename="M101.png", file=io.BytesIO(b"png"), content_type="image/png")
+            linear = SimpleNamespace(filename="M101-extra.png", file=io.BytesIO(b"png"), content_type="image/png")
+            flow = SimpleNamespace(filename="vista-flow.png", file=io.BytesIO(b"png"), content_type="image/png")
+            other = SimpleNamespace(filename="M102.png", file=io.BytesIO(b"png"), content_type="image/png")
+            missed = SimpleNamespace(filename="none.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                library_service.upload_qc(self.db, gel, "", image_kind="mRNA胶图")
+                library_service.upload_qc(self.db, linear, "", image_kind="线性胶图")
+                library_service.upload_qc(self.db, flow, "VISTA B1", image_kind="mRNA转染流式结果")
+                library_service.upload_qc(self.db, other, "", image_kind="mRNA胶图")
+                library_service.upload_qc(self.db, missed, "没有的靶点", image_kind="mRNA转染流式结果")
+        listed = library_service.list_qc(self.db, {"stock_id": first["id"], "limit": 50})
+        self.assertEqual(listed["total"], 3)
+        self.assertEqual(
+            {item["image_kind"] for item in listed["items"]},
+            {"mRNA胶图", "线性胶图", "mRNA转染流式结果"},
+        )
+        self.assertTrue(all(item["stock_id"] == first["id"] for item in listed["items"]))
+        other_listed = library_service.list_qc(self.db, {"stock_id": second["id"]})
+        self.assertEqual(other_listed["total"], 1)
+        self.assertEqual(other_listed["items"][0]["image_kind"], "mRNA胶图")
+        pending = library_service.list_qc(self.db, {"match_status": "待选择"})
+        self.assertTrue(pending["items"])
+        self.assertTrue(all(item["stock_id"] is None for item in pending["items"]))
+        with self.assertRaisesRegex(ValueError, "库存不正确"):
+            library_service.list_qc(self.db, {"stock_id": "nope"})
+
     def test_library_no_is_manual_and_gel_keeps_partial_matches(self):
         first = library_service.save(self.db, {"target_name": "VISTA", "batch_no": "B1", "library_no": " M001 "})
         second = library_service.save(self.db, {"library_no": "M002", "target_name": "PD1", "batch_no": "B9"})

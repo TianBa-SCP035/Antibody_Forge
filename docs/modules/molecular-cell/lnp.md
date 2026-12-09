@@ -43,13 +43,13 @@
 
 库编号 `library_no` 放在靶点名称前面，可空，最长 64。手填，不自动编号，不进批量入库模板。去掉首尾空格后空着就存空；有字时必须以大写 M 开头，中间不能有空格，不能和另一条库存重复。空编号可以有多条。旧行不回填。入库抽屉和列表都能看能改。列表查询带上库编号。
 
-列表有工作台和 Excel 两种视图，用现成的工作台表格切换。工作台就是原来的库存表，多一列库编号，下面的质检图还在。Excel 能改抽屉里已经能改的字段，再加上库编号；库存位置在表格里改的是同一格，保存时仍写入 `locations`。校验和抽屉相同。没有 `molecular.page.mrna_library` 的不能改格子。
+列表有工作台和 Excel 两种视图，用现成的工作台表格切换。工作台就是原来的库存表，多一列库编号。点一行打开详情，库存字段下面是这一条已挂上的质控图。列表底部不再放流式图。Excel 能改抽屉里已经能改的字段，再加上库编号；库存位置在表格里改的是同一格，保存时仍写入 `locations`。校验和抽屉相同。没有 `molecular.page.mrna_library` 的不能改格子。
 
-质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。页头「批量上传」位置不动，可选这三种；原来的「上传流式图」写入第三种。
+质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。页头「批量上传」位置不动，弹窗里仍是图类型、文字框和选择图片，三种都能选。不选类型时上传接口仍按「mRNA转染流式结果」记。
 
 线性胶图和 mRNA胶图按文件名挂库编号：去掉扩展名，按 `-` 拆开，每段去掉首尾空格，整段和 `library_no` 相等才算对上。同一段出现多次只挂一条。对上的各记一条质检图，共用同一个文件，`stock_id` 指向对应库存，`match_status` 为已匹配。对不上的编号留在上传结果 `unmatched` 里，并另留一条 `stock_id` 为空、`match_status` 为待选择的记录，文件不删。有一段对不上，已经对上的仍留下。不新建关联表。
 
-mRNA转染流式结果不按文件名。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。仍走 `match_stock`。
+mRNA转染流式结果不按文件名。项目里没有识图库，不读图里的字。批量上传弹窗里的文字仍参与匹配：一行一个 mRNA，有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，`stock_id` 为空。列表底部不再手选。详情只列出 `stock_id` 对上这一条的图，按 mRNA胶图、线性胶图、mRNA转染流式结果分开，点缩略图打开原图。仍走 `match_stock`。`POST /qc/list` 可带 `stock_id`，只返回这一条；不带则仍是全部。
 
 ## 4. 每周需求
 
@@ -85,10 +85,10 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/checkout/review` | 出库审核 |
 | POST | `/api/molecular-cell/mrna-library/export` | 页面或出库审核。末尾多一列库位置 |
-| POST | `/api/molecular-cell/mrna-library/qc/list` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/qc/list` | 页面。可带 `stock_id`，只返回这一条库存的图 |
 | POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet`。可带 `image_kind` |
 | POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |
-| GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面 |
+| GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面。详情里打开这一张 |
 | POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是当周 |
 | POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/lnp-weekly/export` | 页面 |

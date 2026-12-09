@@ -101,3 +101,7 @@ export function uploadMrnaQc(file: File, rowText: string, imageKind = 'mRNAè½¬æŸ
 export function assignMrnaQc(id: number, stockId: number) {
   return requestClient.post(`${BASE}/qc/assign`, { id, stock_id: stockId }, skipGlobalErrorHandler);
 }
+
+export function mrnaQcFileUrl(fileId: number) {
+  return `/api/molecular-cell/mrna-library/qc/${fileId}`;
+}

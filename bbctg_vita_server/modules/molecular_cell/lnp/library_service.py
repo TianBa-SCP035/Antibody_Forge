@@ -448,6 +448,11 @@ def list_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         if status not in {MATCH_PENDING, MATCH_DONE}:
             raise ValueError("匹配状态不正确")
         filters.append(_Q.match_status == status)
+    if payload.get("stock_id") not in (None, ""):
+        stock_id = parse_row_id(payload.get("stock_id"))
+        if stock_id is None:
+            raise ValueError("库存不正确")
+        filters.append(_Q.stock_id == stock_id)
     return paginate_select(
         db,
         select(_Q).where(*filters),

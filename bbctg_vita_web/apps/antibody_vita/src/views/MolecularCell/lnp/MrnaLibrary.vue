@@ -82,42 +82,6 @@
       />
     </ElCard>
 
-    <section class="workbench-panel">
-      <h2>流式图</h2>
-      <p class="page-subtitle">线性胶图和 mRNA胶图按文件名里的库编号挂。流式图仍按右侧文字拆靶点和批号，挂不上就手选。</p>
-      <div class="filter-strip">
-        <ElInput v-model="qcText" type="textarea" :rows="3" placeholder="一行一个 mRNA，例如 VISTA B1" />
-        <ElUpload :show-file-list="false" :auto-upload="false" accept="image/*" :on-change="onPickImage">
-          <ElButton size="small" :loading="uploading">上传流式图</ElButton>
-        </ElUpload>
-      </div>
-      <ElTable :data="qcRows" size="small" empty-text="还没有流式图">
-        <ElTableColumn prop="original_name" label="文件" min-width="140" show-overflow-tooltip />
-        <ElTableColumn label="类型" min-width="150" show-overflow-tooltip>
-          <template #default="{ row }">{{ row.image_kind_label || 'mRNA转染流式结果' }}</template>
-        </ElTableColumn>
-        <ElTableColumn prop="parsed_target" label="靶点名称" width="120" />
-        <ElTableColumn prop="parsed_batch" label="批号" width="100" />
-        <ElTableColumn prop="match_status" label="匹配" width="88" />
-        <ElTableColumn label="手选" min-width="220">
-          <template #default="{ row }">
-            <div v-if="row.match_status !== '已匹配'" class="header-actions">
-              <ElSelect v-model="row.pickId" placeholder="选对应 mRNA" filterable size="small">
-                <ElOption
-                  v-for="item in stockOptions"
-                  :key="item.id"
-                  :label="`${item.target_name || '未命名'} ${item.batch_no || ''}`"
-                  :value="item.id"
-                />
-              </ElSelect>
-              <ElButton size="small" :disabled="!row.pickId" @click="assign(row)">挂上</ElButton>
-            </div>
-            <span v-else>已挂库存 {{ row.stock_id }}</span>
-          </template>
-        </ElTableColumn>
-      </ElTable>
-    </section>
-
     <WorkbenchDrawer
       v-model="drawerVisible"
       size="640px"
@@ -141,6 +105,31 @@
           clearable
           @blur="saveManual(field.key)"
         />
+      </template>
+      <template #after-fields>
+        <h3 class="qc-detail-title">质控图</h3>
+        <p v-if="detailQcLoading" class="qc-detail-empty">正在加载质控图</p>
+        <p v-else-if="detailQcFailed" class="qc-detail-empty">质控图没加载出来</p>
+        <p v-else-if="!detailQc.length" class="qc-detail-empty">这一条还没有质控图</p>
+        <div v-for="group in detailQcGroups" v-show="!detailQcLoading" :key="group.kind" class="qc-detail-group">
+          <div class="qc-detail-kind">{{ group.kind }}</div>
+          <div class="qc-detail-images">
+            <figure v-for="item in group.items" :key="item.id" class="qc-detail-figure">
+              <ElImage
+                v-if="item.objectUrl"
+                :src="item.objectUrl"
+                :preview-src-list="previewUrls(group)"
+                :initial-index="previewIndex(group, item)"
+                :title="item.original_name"
+                fit="cover"
+                preview-teleported
+                :z-index="5000"
+              />
+              <span v-else class="qc-detail-pending">{{ item.original_name }}</span>
+              <figcaption :title="item.original_name">{{ item.original_name }}</figcaption>
+            </figure>
+          </div>
+        </div>
       </template>
     </WorkbenchDrawer>
 
@@ -178,6 +167,7 @@ import {
   ElButton,
   ElCard,
   ElDialog,
+  ElImage,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -192,13 +182,13 @@ import {
 import { notifyApiError } from '#/api/errors'
 import {
   MRNA_PAGE,
-  assignMrnaQc,
   downloadMrnaCheckoutTemplate,
   downloadMrnaStockTemplate,
   fetchMrnaQc,
   fetchMrnaStocks,
   importMrnaCheckouts,
   importMrnaStocks,
+  mrnaQcFileUrl,
   saveMrnaStock,
   saveMrnaStockBatch,
   submitMrnaCheckout,
@@ -207,6 +197,7 @@ import {
 import { WorkbenchDrawer, WorkbenchSheet, WorkbenchViewToggle, workbenchExcelMixin } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
+import { fetchFileBlob } from '#/utils/file-resource'
 import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
@@ -219,6 +210,7 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElImage,
     ElInput,
     ElOption,
     ElPagination,
@@ -262,9 +254,10 @@ export default {
       list: [],
       total: 0,
       alertCount: 0,
-      stockOptions: [],
-      qcRows: [],
-      qcText: '',
+      detailQc: [],
+      detailQcLoading: false,
+      detailQcFailed: false,
+      detailQcSeq: 0,
       listQuery: { page: 1, limit: 50, keyword: '' },
       drawerVisible: false,
       editingRow: null,
@@ -313,11 +306,26 @@ export default {
     hasNext() {
       return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
     },
+    detailQcGroups() {
+      const order = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
+      return order
+        .map((kind) => ({
+          kind,
+          items: this.detailQc.filter((item) => item.kind === kind),
+        }))
+        .filter((group) => group.items.length)
+    },
+  },
+  watch: {
+    drawerVisible(open) {
+      if (!open) this.clearDetailQc()
+    },
   },
   created() {
     this.getList()
-    this.getStockOptions()
-    this.getQc()
+  },
+  beforeUnmount() {
+    this.clearDetailQc()
   },
   methods: {
     sheetCellLockReason(_row, key) {
@@ -403,21 +411,63 @@ export default {
         this.loading = false
       }
     },
-    async getStockOptions() {
+    clearDetailQc() {
+      this.detailQcSeq += 1
+      const urls = this.detailQc.map((item) => item.objectUrl).filter(Boolean)
+      this.detailQc = []
+      this.detailQcLoading = false
+      this.detailQcFailed = false
+      urls.forEach((url) => URL.revokeObjectURL(url))
+    },
+    async loadDetailQc(stockId) {
+      this.clearDetailQc()
+      const seq = this.detailQcSeq
+      if (!stockId) return
+      this.detailQcLoading = true
       try {
-        const data = await fetchMrnaStocks({ page: 1, limit: 500 })
-        this.stockOptions = data?.items || []
-      } catch {
-        this.stockOptions = []
+        const data = await fetchMrnaQc({ page: 1, limit: 500, stock_id: stockId })
+        if (this.detailQcSeq !== seq) return
+        const items = (data?.items || []).map((item) => ({
+          ...item,
+          kind: item.image_kind_label || 'mRNA转染流式结果',
+          objectUrl: '',
+        }))
+        this.detailQc = items
+        await Promise.all(items.map((item) => this.loadDetailQcBlob(item, seq)))
+      } catch (error) {
+        if (this.detailQcSeq !== seq) return
+        this.detailQcFailed = true
+        notifyApiError(error, { messages: { default: '加载质控图失败' } })
+      } finally {
+        if (this.detailQcSeq === seq) this.detailQcLoading = false
       }
     },
-    async getQc() {
+    async loadDetailQcBlob(item, seq) {
       try {
-        const data = await fetchMrnaQc({ page: 1, limit: 50 })
-        this.qcRows = (data?.items || []).map((item) => ({ ...item, pickId: item.stock_id || null }))
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载流式图失败' } })
+        const blob = await fetchFileBlob(mrnaQcFileUrl(item.id))
+        if (this.detailQcSeq !== seq) return
+        const url = URL.createObjectURL(blob)
+        if (this.detailQcSeq !== seq) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        const index = this.detailQc.findIndex((row) => row.id === item.id)
+        if (index < 0) {
+          URL.revokeObjectURL(url)
+          return
+        }
+        const next = [...this.detailQc]
+        next[index] = { ...next[index], objectUrl: url }
+        this.detailQc = next
+      } catch {
+        /* 单张打不开不影响其余的 */
       }
+    },
+    previewUrls(group) {
+      return (group?.items || []).map((item) => item.objectUrl).filter(Boolean)
+    },
+    previewIndex(group, item) {
+      return Math.max(0, this.previewUrls(group).indexOf(item.objectUrl))
     },
     handleFilter() {
       this.listQuery.page = 1
@@ -473,18 +523,21 @@ export default {
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
-      if (next) this.applyStock(next)
+      if (!next) return
+      this.applyStock(next)
+      this.loadDetailQc(next.id)
     },
     openDrawer(row) {
       this.applyStock(row)
       this.drawerVisible = true
+      this.loadDetailQc(row?.id)
     },
     async createStock() {
       if (this.creating) return
       this.creating = true
       try {
         const saved = await saveMrnaStock({})
-        await Promise.all([this.getList(), this.getStockOptions()])
+        await this.getList()
         const fresh = this.list.find((item) => item.id === saved.id) || saved
         this.openDrawer(fresh)
         ElMessage.success('已建一条空库存')
@@ -507,7 +560,6 @@ export default {
         const saved = await saveMrnaStock(payload)
         this.syncEditingStock(saved, key, value)
         this.getList()
-        this.getStockOptions()
       } catch (error) {
         if (this.editingRow?.id === rowId) {
           this.editingRow[key] = prevSnap
@@ -527,20 +579,6 @@ export default {
       } catch (error) {
         if (error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '申请出库失败' } })
-      }
-    },
-    async onPickImage(uploadFile) {
-      const raw = uploadFile?.raw
-      if (!raw) return
-      this.uploading = true
-      try {
-        await uploadMrnaQc(raw, this.qcText, 'mRNA转染流式结果')
-        ElMessage.success('图已存下')
-        this.getQc()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '上传失败' } })
-      } finally {
-        this.uploading = false
       }
     },
     async downloadStockTemplate() {
@@ -573,7 +611,6 @@ export default {
         options.onSuccess?.(result)
         this.showImportResult(result, '已入库')
         this.getList()
-        this.getStockOptions()
       } catch (error) {
         options.onError?.(error)
         notifyApiError(error, { messages: { default: '批量入库失败' } })
@@ -615,7 +652,6 @@ export default {
         }
         this.qcBatchFiles = []
         this.qcBatchVisible = false
-        this.getQc()
         if (missed.length) {
           ElMessageBox.alert(missed.slice(0, 12).join('\n'), `已上传 ${done} 张，这些编号没对上`)
         } else {
@@ -623,19 +659,9 @@ export default {
         }
       } catch (error) {
         notifyApiError(error, { messages: { default: done ? `已上传 ${done} 张，后面的失败` : '上传失败' } })
-        this.getQc()
       } finally {
         this.uploading = false
-      }
-    },
-    async assign(row) {
-      if (!row.pickId) return
-      try {
-        await assignMrnaQc(row.id, row.pickId)
-        ElMessage.success('已挂上')
-        this.getQc()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '手选失败' } })
+        if (this.drawerVisible && this.editingRow?.id) this.loadDetailQc(this.editingRow.id)
       }
     },
   },
@@ -662,9 +688,71 @@ export default {
   width: 100%;
 }
 
-.workbench-panel h2 {
-  margin: 16px 0 8px;
-  font-size: 15px;
+.qc-detail-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.qc-detail-empty {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.qc-detail-group + .qc-detail-group {
+  margin-top: 10px;
+}
+
+.qc-detail-kind {
+  margin-bottom: 6px;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+}
+
+.qc-detail-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.qc-detail-figure {
+  width: 96px;
+  margin: 0;
+}
+
+.qc-detail-figure :deep(.el-image) {
+  width: 96px;
+  height: 96px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  background: var(--el-fill-color-light);
+  cursor: pointer;
+}
+
+.qc-detail-figure figcaption {
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qc-detail-pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 96px;
+  height: 96px;
+  padding: 4px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+  word-break: break-all;
 }
 
 .filter-keyword {

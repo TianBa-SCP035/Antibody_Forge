@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">发现旧工作台</h1>
-        <p class="page-subtitle">千鼠万抗 21–24 年 Beacon 上机表。默认工作台 12 列，Excel 是除级别外的全部列。有编辑权限时，工作台双击格子、Excel 里键入或粘贴，都只保存改过的那一格。没有编辑权限只能看和复制。右键「视图」恢复默认列。</p>
+        <p class="page-subtitle">千鼠万抗 21–24 年 Beacon 上机表。默认工作台 13 列，Excel 是除级别外的全部列。有编辑权限时，工作台双击格子、Excel 里键入或粘贴，都只保存改过的那一格。没有编辑权限只能看和复制。右键「视图」恢复默认列。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -62,6 +62,7 @@
           :storage-key="viewPrefsStorageKey"
           pin-first=""
           pin-last=""
+          :place-missing-after="placeMissingAfter"
           :columns="workbenchColumns"
           :data="list"
           border
@@ -139,6 +140,7 @@ function column(label, width, max) {
 // 级别（grade）只留在库和接口里，两个视图都不显示，保存也不接收。
 const FIELDS = defineFields({
   project_level: column('项目等级', 96, 64),
+  project_code: column('项目编号', 120, 64),
   target_name: column('靶点', 88, 128),
   run_on: column('上机日期', 108, 32),
   mouse_type: column('鼠型', 120, 128),
@@ -172,14 +174,19 @@ const FIELDS = defineFields({
 
 const EXCEL_KEYS = Object.keys(FIELDS)
 const SHEET_COLUMNS = sheetColumns(FIELDS, EXCEL_KEYS)
-// 整表列序仍用原来的键。校正板号不在旧缓存里时，仍贴在板号右边。
+// 列序键不换。旧缓存没有项目编号时贴在项目等级右边，没有校正板号时仍贴在板号右边。
+const PLACE_MISSING_AFTER = Object.freeze({
+  project_code: 'project_level',
+  corrected_plate_no: 'plate_no',
+})
 const SHEET_COLUMN_ORDER = createColumnOrder('discoveryLegacyWorkbenchColumnOrder', SHEET_COLUMNS, {
-  placeMissingAfter: { corrected_plate_no: 'plate_no' },
+  placeMissingAfter: PLACE_MISSING_AFTER,
 })
 
-// 工作台视图单独记列序，避免被整表的旧顺序打乱。顺序按苏正凤的图。
+// 工作台视图单独记列序，避免被整表的旧顺序打乱。顺序按苏正凤的图，项目编号紧挨项目等级。
 const WORKBENCH_KEYS = [
   'project_level',
+  'project_code',
   'target_name',
   'run_on',
   'mouse_type',
@@ -247,6 +254,7 @@ export default {
   data() {
     return {
       viewPrefsStorageKey: 'discoveryLegacyWorkbenchViewColumnOrder',
+      placeMissingAfter: PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
       loading: false,
       list: [],

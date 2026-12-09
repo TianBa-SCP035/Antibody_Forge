@@ -59,6 +59,14 @@ class ReferenceDrugTests(DbTestCase):
         self.assertIsNone(created["synthesis_ended_at"])
         self.assertEqual(created["project_level"], "S")
 
+        ended_only = service.save(self.db, {
+            "id": created["id"],
+            "synthesis_ended_at": "2026-12-09 11:30:00",
+        })
+        self.assertEqual(ended_only["status"], service.STATUS_WAITING)
+        self.assertIsNone(ended_only["synthesis_started_at"])
+        self.assertEqual(ended_only["synthesis_ended_at"], "2026-12-09 11:30:00")
+
         running = service.save(self.db, {
             "id": created["id"],
             "status": "审批中",
@@ -243,6 +251,8 @@ class ReferenceDrugHttpTests(DbTestCase):
         concluded = edit.post("/api/molecular-cell/reference-drug/conclude", json={"id": body["id"]})
         self.assertEqual(concluded.status_code, 200, concluded.text)
         self.assertEqual(concluded.json()["data"]["status"], service.STATUS_STORED)
+        self.assertEqual(concluded.json()["data"]["synthesis_started_at"], "2026-12-09 09:00:00")
+        self.assertIsNone(concluded.json()["data"]["synthesis_ended_at"])
         exported = page.post("/api/molecular-cell/reference-drug/export", json={"ids": [body["id"]]})
         self.assertEqual(exported.status_code, 200, exported.text)
         sheet_rows = list(load_workbook(BytesIO(exported.content)).active.iter_rows(values_only=True))

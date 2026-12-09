@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">对照药合成</h1>
-        <p class="page-subtitle">下单后是等待合成。填了开始时间变为合成中，点该行结题后已入库。下载要先勾选。</p>
+        <p class="page-subtitle">下单后是等待合成。列表点开始写成当时时间，未结题变为合成中；点完成只写结束时间。结题后已入库。下载要先勾选。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -57,8 +57,22 @@
         <ElTableColumn prop="light_chain_seq" label="轻链序列" min-width="160" show-overflow-tooltip />
         <ElTableColumn prop="ordered_by" label="下单人" width="88" show-overflow-tooltip />
         <ElTableColumn prop="ordered_at" label="下单时间" min-width="150" />
-        <ElTableColumn prop="synthesis_started_at" label="合成开始时间" min-width="150" />
-        <ElTableColumn prop="synthesis_ended_at" label="合成结束时间" min-width="150" />
+        <ElTableColumn label="合成开始时间" min-width="168">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.synthesis_started_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
+              <ElButton size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
+            </span>
+            <span v-else>{{ row.synthesis_started_at || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="合成结束时间" min-width="168">
+          <template #default="{ row }">
+            <span v-if="canEdit && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
+              <ElButton size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
+            </span>
+            <span v-else>{{ row.synthesis_ended_at || '' }}</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="project_level" label="项目等级" width="88" show-overflow-tooltip />
         <ElTableColumn prop="status" label="状态" width="88" />
         <ElTableColumn label="操作" width="76" fixed="right">
@@ -171,7 +185,8 @@ const EDITABLE = [
   'project_level',
 ]
 const LONG_KEYS = new Set(['heavy_chain_seq', 'light_chain_seq'])
-const DATE_KEYS = new Set(['synthesis_started_at', 'synthesis_ended_at'])
+const DATE_KEYS = new Set(['synthesis_ended_at'])
+const LIST_STAMP_KEYS = new Set(['synthesis_started_at', 'synthesis_ended_at'])
 const LIMITS = {
   target_name: 128,
   antibody_name: 255,
@@ -206,6 +221,7 @@ export default {
       selectedRows: [],
       storedStatus: '已入库',
       manualSnapshot: {},
+      stamping: {},
       editableKeys: new Set(EDITABLE),
       longKeys: LONG_KEYS,
       dateKeys: DATE_KEYS,
@@ -240,7 +256,6 @@ export default {
         {
           title: '合成',
           fields: [
-            { key: 'synthesis_started_at', label: '合成开始时间' },
             { key: 'synthesis_ended_at', label: '合成结束时间' },
             { key: 'project_level', label: '项目等级' },
           ],
@@ -328,6 +343,40 @@ export default {
       } catch (error) {
         notifyApiError(error, { messages: { default: '下单失败' } })
       }
+    },
+    nowText() {
+      const now = new Date()
+      const pad = (value) => String(value).padStart(2, '0')
+      return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
+    },
+    isStamping(row, key) {
+      return !!this.stamping[`${row?.id}:${key}`]
+    },
+    async stampList(row, key) {
+      if (!this.canEdit || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
+      const token = `${row.id}:${key}`
+      if (this.stamping[token]) return
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        const saved = await saveReferenceDrug({ id: row.id, [key]: this.nowText() })
+        this.patchRow(saved)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    patchRow(saved) {
+      if (this.editingRow?.id === saved.id) {
+        this.applyRow(saved, false)
+        this.manualSnapshot.synthesis_started_at = saved.synthesis_started_at ?? ''
+        this.manualSnapshot.synthesis_ended_at = saved.synthesis_ended_at ?? ''
+        return
+      }
+      const index = this.list.findIndex((item) => item.id === saved.id)
+      if (index >= 0) this.list.splice(index, 1, { ...this.list[index], ...saved })
     },
     async saveManual(key) {
       const row = this.editingRow

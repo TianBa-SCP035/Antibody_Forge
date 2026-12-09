@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：手工新建，点开始日期的今天按改造类型开工，直接结题。不交细胞系，不对接外部系统。"""
+"""B组抗原细胞系质粒构建：主表直接改。点开始按改造类型开工，点完成写成结题。不交细胞系，不对接外部系统。"""
 
 import secrets
 import string
@@ -22,18 +22,29 @@ MISSING_ROW = "B组工单不存在"
 STATUS_PENDING = "待开展"
 STATUS_BUILDING = "质粒构建中"
 STATUS_SYNTHESIZING = "质粒合成中"
+STATUS_CLOSED = "结题"
 STATUS_DONE = "已完成"
-STATUS_OPTIONS = (STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_DONE)
+STATUS_OPTIONS = (STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_CLOSED, STATUS_DONE)
 ENG_SYNTH = "合成"
 ENG_BUILD = "改造"
 ENG_OPTIONS = (ENG_SYNTH, ENG_BUILD)
 STATUS_BY_ENG = {ENG_SYNTH: STATUS_SYNTHESIZING, ENG_BUILD: STATUS_BUILDING}
 TAG_OPTIONS = ("是", "否")
 BUILD_NEED_OPTIONS = ("报告细胞系", "稳转细胞系", "瞬转细胞系")
+REMARK_EDITORS = frozenset({"杨静", "王雅洁"})
 
+# 列表上不出现。有编辑权限时请求里带来才写，没带来不能被别的格子清空。
+EDIT_FIELDS = frozenset({
+    "eng_requirement",
+    "plasmid_destination",
+    "start_date",
+    "conclude_date",
+})
 EDITABLE = (
     "project_code",
     "target_name",
+    "ordered_by",
+    "order_date",
     "eng_type",
     "need_tag",
     "eng_requirement",
@@ -121,6 +132,36 @@ def _mark_started(row: _O) -> None:
     row.status = status
 
 
+def _mark_finished(row: _O) -> None:
+    """点列表的完成：结束日期空着才写成当天。已完成的旧单保持已完成，其它写成结题。"""
+    if row.conclude_date is None:
+        row.conclude_date = today_local()
+    if row.status != STATUS_DONE:
+        row.status = STATUS_CLOSED
+
+
+def _guard_remark(row: _O, payload: dict[str, Any], actor: str | None) -> None:
+    """备注只认显示名，不认编辑权限。没改内容的原样带回不算改。"""
+    if "remark" not in payload:
+        return
+    new_value = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
+    if new_value == row.remark:
+        payload.pop("remark")
+        return
+    if (actor or "") not in REMARK_EDITORS:
+        raise ValueError("只有杨静或王雅洁能改备注")
+
+
+def needs_edit_permission(payload: dict[str, Any] | None) -> bool:
+    """新建、点开始、点完成，以及列表上不出现的字段，仍要编辑权限。"""
+    data = payload or {}
+    if data.get("id") in (None, ""):
+        return True
+    if _is_flag(data.get("mark_started")) or _is_flag(data.get("mark_finished")):
+        return True
+    return any(key in data for key in EDIT_FIELDS)
+
+
 def _filters(data: dict[str, Any]) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
@@ -163,19 +204,25 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
-    """新建或改手填字段。下单人、下单日期和状态不接受客户端改写。
+    """新建或改格子。状态不接受客户端直接改。
 
-    mark_started 表示点了列表的开始：写成当天，并按改造类型改状态。
+    新建时下单人、下单日期仍用登录显示名和当天。已有行可以改这两项。
+    mark_started 表示点了列表的开始。mark_finished 表示点了列表的完成。
     """
     payload = dict(data or {})
     mark_started = _is_flag(payload.pop("mark_started", False))
+    mark_finished = _is_flag(payload.pop("mark_finished", False))
     if mark_started:
         payload.pop("start_date", None)
+    if mark_finished:
+        payload.pop("conclude_date", None)
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("工单 ID 不正确")
     actor = (created_by or "").strip() or None
     if row_id is None:
+        payload.pop("ordered_by", None)
+        payload.pop("order_date", None)
         row = _O(
             group_b_order_id=_next_order_id(db),
             status=STATUS_PENDING,
@@ -186,9 +233,12 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
+    _guard_remark(row, payload, actor)
     _apply_fields(row, payload)
     if mark_started:
         _mark_started(row)
+    if mark_finished:
+        _mark_finished(row)
     db.commit()
     db.refresh(row)
     return row.to_dict()

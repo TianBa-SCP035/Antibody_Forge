@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：手工建单，直接结题只改本单。"""
+"""B组抗原细胞系质粒构建：列表直接改，点完成写成结题。直接结题接口仍只改本单。"""
 
 import ast
 import inspect
@@ -79,7 +79,7 @@ class GroupBTests(DbTestCase):
             "id": created["id"],
             "remark": " 第一行\n第二行 ",
             "build_need_type": " 报告细胞系 ",
-        })
+        }, created_by="杨静")
         self.assertEqual(updated["project_code"], "P9b")
         self.assertEqual(updated["remark"], "第一行\n第二行")
         self.assertEqual(updated["build_need_type"], "报告细胞系")
@@ -94,10 +94,10 @@ class GroupBTests(DbTestCase):
         kept = service.load_order(self.db, created["id"])
         self.assertEqual(kept.build_need_type, "瞬转细胞系")
         self.assertEqual(kept.remark, "第一行\n第二行")
-        long_ok = service.save(self.db, {"id": created["id"], "remark": "字" * 1000})
+        long_ok = service.save(self.db, {"id": created["id"], "remark": "字" * 1000}, created_by="杨静")
         self.assertEqual(len(long_ok["remark"]), 1000)
         with self.assertRaisesRegex(ValueError, "1000"):
-            service.save(self.db, {"id": created["id"], "remark": "字" * 1001})
+            service.save(self.db, {"id": created["id"], "remark": "字" * 1001}, created_by="杨静")
         self.db.rollback()
         kept = service.load_order(self.db, created["id"])
         self.assertEqual(len(kept.remark), 1000)
@@ -105,7 +105,7 @@ class GroupBTests(DbTestCase):
             "id": created["id"],
             "build_need_type": "",
             "remark": "   ",
-        })
+        }, created_by="王雅洁")
         self.assertIsNone(cleared["build_need_type"])
         self.assertIsNone(cleared["remark"])
         self.assertEqual(cleared["project_code"], "P9b")
@@ -163,7 +163,7 @@ class GroupBTests(DbTestCase):
             "eng_type": "合成",
             "build_need_type": "报告细胞系",
             "remark": "还在",
-        })
+        }, created_by="杨静")
         started = service.save(self.db, {"id": created["id"], "mark_started": True, "start_date": ""})
         self.assertEqual(started["start_date"], today)
         self.assertEqual(started["status"], service.STATUS_SYNTHESIZING)
@@ -177,15 +177,85 @@ class GroupBTests(DbTestCase):
         moved = service.save(self.db, {"id": created["id"], "start_date": "2026-12-03"})
         self.assertEqual(moved["start_date"], "2026-12-03")
         self.assertEqual(moved["status"], service.STATUS_BUILDING)
-        ignored = service.save(self.db, {
+        changed = service.save(self.db, {
             "id": created["id"],
             "ordered_by": "别人",
             "order_date": "2020-01-01",
             "status": service.STATUS_DONE,
         })
-        self.assertEqual(ignored["ordered_by"], "李四")
-        self.assertEqual(ignored["order_date"], today)
-        self.assertEqual(ignored["status"], service.STATUS_BUILDING)
+        self.assertEqual(changed["ordered_by"], "别人")
+        self.assertEqual(changed["order_date"], "2020-01-01")
+        self.assertEqual(changed["status"], service.STATUS_BUILDING)
+        self.assertEqual(changed["start_date"], "2026-12-03")
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_remark_only_named_editors_and_finish_closes(self):
+        created = service.save(self.db, {
+            "project_code": "P8",
+            "eng_requirement": "别清",
+            "plasmid_destination": "留下",
+            "build_need_type": "稳转细胞系",
+        }, created_by="张三")
+        with self.assertRaisesRegex(ValueError, "杨静或王雅洁"):
+            service.save(self.db, {"id": created["id"], "remark": "不行"}, created_by="张三")
+        self.db.rollback()
+        kept = service.load_order(self.db, created["id"])
+        self.assertIsNone(kept.remark)
+        self.assertEqual(kept.project_code, "P8")
+        self.assertEqual(kept.eng_requirement, "别清")
+        saved = service.save(self.db, {
+            "id": created["id"],
+            "remark": "可以\n换行",
+            "project_code": "P8b",
+        }, created_by="王雅洁")
+        self.assertEqual(saved["remark"], "可以\n换行")
+        self.assertEqual(saved["project_code"], "P8b")
+        self.assertEqual(saved["plasmid_destination"], "留下")
+        same = service.save(self.db, {
+            "id": created["id"],
+            "remark": "可以\n换行",
+            "target_name": "CD3",
+        }, created_by="张三")
+        self.assertEqual(same["remark"], "可以\n换行")
+        self.assertEqual(same["target_name"], "CD3")
+
+        today = today_local().isoformat()
+        finished = service.save(self.db, {
+            "id": created["id"],
+            "mark_finished": True,
+            "conclude_date": "",
+            "status": service.STATUS_DONE,
+        })
+        self.assertEqual(finished["conclude_date"], today)
+        self.assertEqual(finished["status"], service.STATUS_CLOSED)
+        self.assertIsNone(finished["start_date"])
+        self.assertEqual(finished["remark"], "可以\n换行")
+        self.assertEqual(finished["eng_requirement"], "别清")
+        self.assertEqual(finished["plasmid_destination"], "留下")
+        self.assertEqual(finished["build_need_type"], "稳转细胞系")
+        again = service.save(self.db, {"id": created["id"], "mark_finished": True})
+        self.assertEqual(again["conclude_date"], today)
+        self.assertEqual(again["status"], service.STATUS_CLOSED)
+        listed = service.get_list(self.db, {"status": service.STATUS_CLOSED})
+        self.assertEqual(listed["total"], 1)
+        self.assertIn(service.STATUS_CLOSED, listed["stats"])
+        self.assertIn(service.STATUS_DONE, listed["stats"])
+
+        dated = service.save(self.db, {"project_code": "P6", "conclude_date": "2026-02-02"})
+        done = service.conclude(self.db, dated["id"])
+        self.assertEqual(done["status"], service.STATUS_DONE)
+        held = service.save(self.db, {"id": dated["id"], "mark_finished": True})
+        self.assertEqual(held["status"], service.STATUS_DONE)
+        self.assertEqual(held["conclude_date"], "2026-02-02")
+
+        empty_done = service.save(self.db, {"project_code": "P5"})
+        row = service.load_order(self.db, empty_done["id"])
+        row.status = service.STATUS_DONE
+        row.conclude_date = None
+        self.db.commit()
+        filled = service.save(self.db, {"id": empty_done["id"], "mark_finished": True})
+        self.assertEqual(filled["status"], service.STATUS_DONE)
+        self.assertEqual(filled["conclude_date"], today)
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
 
     def test_service_has_no_downstream_or_external_call(self):
@@ -209,22 +279,24 @@ class GroupBTests(DbTestCase):
         })
 
 
-def _user(permissions) -> UserContext:
-    return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)
+def _user(permissions, display_name="测试员") -> UserContext:
+    return UserContext(
+        id=2, username="tester", display_name=display_name, roles=[], permissions=permissions, is_superuser=False,
+    )
 
 
 class GroupBHttpPermissionTests(DbTestCase):
     tables = (MolecularGroupBOrder, MolecularTransfectionOrder, SysFeatureFlag)
 
-    def _make_client(self, permissions: set[str]) -> TestClient:
+    def _make_client(self, permissions: set[str], display_name: str = "测试员") -> TestClient:
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
 
         def _override_ctx():
-            return _user(permissions)
+            return _user(permissions, display_name)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -259,7 +331,31 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(body["status"], "待开展")
         self.assertEqual(body["ordered_by"], "测试员")
         self.assertEqual(body["order_date"], today)
-        filled = edit.post("/api/molecular-cell/group-b/save", json={
+        renamed = page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"],
+            "ordered_by": "李四",
+            "order_date": "2020-01-01",
+            "target_name": "VISTA",
+            "need_tag": "是",
+            "status": "已完成",
+        })
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        renamed_body = renamed.json()["data"]
+        self.assertEqual(renamed_body["ordered_by"], "李四")
+        self.assertEqual(renamed_body["order_date"], "2020-01-01")
+        self.assertEqual(renamed_body["target_name"], "VISTA")
+        self.assertEqual(renamed_body["need_tag"], "是")
+        self.assertEqual(renamed_body["status"], "待开展")
+        blocked_remark = edit.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "remark": "先记着",
+        })
+        self.assertEqual(blocked_remark.status_code, 422, blocked_remark.text)
+        self.assertIn("杨静或王雅洁", blocked_remark.json()["message"])
+        self.db.rollback()
+        untouched = self.db.get(MolecularGroupBOrder, body["id"])
+        self.assertIsNone(untouched.remark)
+        jing = self._make_client({"molecular.page.group_b"}, display_name="杨静")
+        filled = jing.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
             "build_need_type": "稳转细胞系",
             "remark": "先记着",
@@ -269,7 +365,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(filled_body["build_need_type"], "稳转细胞系")
         self.assertEqual(filled_body["remark"], "先记着")
         self.assertEqual(filled_body["status"], "待开展")
-        self.assertEqual(filled_body["ordered_by"], "测试员")
+        self.assertEqual(filled_body["ordered_by"], "李四")
         rejected = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "build_need_type": "手填别的",
         })
@@ -292,6 +388,23 @@ class GroupBHttpPermissionTests(DbTestCase):
         item = next(row for row in listed.json()["data"]["items"] if row["id"] == body["id"])
         self.assertEqual(item["build_need_type"], "稳转细胞系")
         self.assertEqual(item["remark"], "先记着")
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "mark_started": True,
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "mark_finished": True,
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "start_date": "2026-12-01",
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "eng_requirement": "改掉",
+        }).status_code, 403)
+        self.db.rollback()
+        kept_hidden = self.db.get(MolecularGroupBOrder, body["id"])
+        self.assertIsNone(kept_hidden.start_date)
+        self.assertIsNone(kept_hidden.eng_requirement)
+        self.assertEqual(kept_hidden.remark, "先记着")
         blocked = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "mark_started": True, "start_date": "",
         })
@@ -319,6 +432,37 @@ class GroupBHttpPermissionTests(DbTestCase):
         again = edit.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]})
         self.assertEqual(again.status_code, 422)
         self.assertIn("已经完成", again.json()["message"])
+        held = edit.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "mark_finished": True,
+        })
+        self.assertEqual(held.status_code, 200, held.text)
+        self.assertEqual(held.json()["data"]["status"], "已完成")
+        self.assertEqual(held.json()["data"]["conclude_date"], today)
+
+        second = edit.post("/api/molecular-cell/group-b/save", json={
+            "project_code": "P2",
+            "eng_requirement": "别清",
+            "plasmid_destination": "留下",
+        })
+        self.assertEqual(second.status_code, 200, second.text)
+        second_id = second.json()["data"]["id"]
+        noted = jing.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id, "remark": "还在", "build_need_type": "报告细胞系",
+        })
+        self.assertEqual(noted.status_code, 200, noted.text)
+        finished = edit.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id, "mark_finished": True, "conclude_date": "", "status": "待开展",
+        })
+        self.assertEqual(finished.status_code, 200, finished.text)
+        closed = finished.json()["data"]
+        self.assertEqual(closed["status"], "结题")
+        self.assertEqual(closed["conclude_date"], today)
+        self.assertIsNone(closed["start_date"])
+        self.assertEqual(closed["remark"], "还在")
+        self.assertEqual(closed["eng_requirement"], "别清")
+        self.assertEqual(closed["plasmid_destination"], "留下")
+        self.assertEqual(closed["build_need_type"], "报告细胞系")
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
 
 
 if __name__ == "__main__":

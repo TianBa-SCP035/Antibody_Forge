@@ -6,7 +6,7 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_b import service
 
 router = APIRouter()
@@ -32,13 +32,20 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存B组抗原细胞系质粒构建")])
+@router.post(
+    "/save",
+    dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, audit="保存B组抗原细胞系质粒构建")],
+)
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+    payload = data.model_dump(exclude_unset=True)
+    if service.needs_edit_permission(payload):
+        context.require(EDIT_PERMISSION)
+    return success(service.save(db, payload, created_by=actor_name(current_user)))
 
 
 @router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="B组直接结题")])

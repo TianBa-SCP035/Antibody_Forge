@@ -91,6 +91,25 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "已经交过"):
             service.handoff_from_synthesis(self.db, source.id)
 
+    def test_date_columns_stay_empty_and_conclude_does_not_fill_them(self):
+        self.assertIn("start_date", MolecularGroupAOrder.__table__.columns)
+        self.assertIn("conclude_date", MolecularGroupAOrder.__table__.columns)
+        self.assertNotIn("end_date", MolecularGroupAOrder.__table__.columns)
+        created = service.save(self.db, {
+            "project_code": "P-date",
+            "start_date": "2026-12-09",
+            "conclude_date": "2026-12-09",
+            "end_date": "2026-12-09",
+        })
+        self.assertIsNone(created["start_date"])
+        self.assertIsNone(created["conclude_date"])
+        self.assertNotIn("end_date", created)
+        self.assertEqual(created["status"], service.STATUS_OPEN)
+        done = service.conclude(self.db, created["id"])
+        self.assertEqual(done["status"], service.STATUS_CONCLUDED)
+        self.assertIsNone(done["start_date"])
+        self.assertIsNone(done["conclude_date"])
+
     def test_system_order_no_stays_empty_until_typed(self):
         created = service.save(self.db, {
             "project_code": "P1",

@@ -1144,6 +1144,8 @@ CREATE TABLE IF NOT EXISTS molecular_group_a_order (
   eng_requirement VARCHAR(1000) NULL COMMENT '改造要求',
   eng_parent_seq VARCHAR(500) NULL COMMENT '母本序列',
   strategy_url VARCHAR(1000) NULL COMMENT '项目策略地址',
+  start_date DATE NULL COMMENT '开始日期',
+  conclude_date DATE NULL COMMENT '结题日期',
   status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '状态',
   transfection_order_id VARCHAR(32) NULL COMMENT '交出去的转染单号',
   created_by VARCHAR(64) NULL COMMENT '创建人',

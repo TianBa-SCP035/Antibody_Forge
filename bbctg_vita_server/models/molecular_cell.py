@@ -601,6 +601,8 @@ class MolecularGroupAOrder(Base):
     eng_requirement: Mapped[str | None] = mapped_column(String(1000), comment="改造要求")
     eng_parent_seq: Mapped[str | None] = mapped_column(String(500), comment="母本序列")
     strategy_url: Mapped[str | None] = mapped_column(String(1000), comment="项目策略地址")
+    start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
+    conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
     transfection_order_id: Mapped[str | None] = mapped_column(String(32), comment="交出去的转染单号")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")

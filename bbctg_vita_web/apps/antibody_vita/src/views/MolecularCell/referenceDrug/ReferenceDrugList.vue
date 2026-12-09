@@ -1,0 +1,383 @@
+<template>
+  <div class="reference-drug-page">
+    <div class="page-header-band">
+      <div class="title-group">
+        <h1 class="page-title">对照药合成</h1>
+        <p class="page-subtitle">新建即已入库。模板只含六列，合成时间和项目等级可后补。</p>
+      </div>
+      <div class="header-actions">
+        <span class="total-count">共 {{ total }} 条</span>
+        <ElButton size="small" @click="downloadTemplate">下载模板</ElButton>
+        <ElUpload
+          v-if="canEdit"
+          accept=".xlsx"
+          :show-file-list="false"
+          :disabled="importing"
+          :http-request="uploadSheet"
+        >
+          <ElButton size="small" :loading="importing">上传入库</ElButton>
+        </ElUpload>
+        <ElButton size="small" :loading="exporting" @click="downloadList">导出</ElButton>
+        <ElButton v-if="canEdit" size="small" type="primary" @click="createRow">直接入库</ElButton>
+      </div>
+    </div>
+
+    <div class="filter-strip">
+      <ElInput
+        v-model="listQuery.keyword"
+        class="filter-keyword"
+        clearable
+        placeholder="编号、靶点、抗体名称、链名称、下单人"
+        @keyup.enter="handleFilter"
+        @clear="handleFilter"
+      />
+      <ElButton type="primary" @click="handleFilter">查询</ElButton>
+      <ElButton @click="reset">重置</ElButton>
+    </div>
+
+    <ElCard shadow="never" class="list-table-card">
+      <ElTable
+        v-loading="loading"
+        :data="list"
+        size="small"
+        stripe
+        highlight-current-row
+        empty-text="还没有对照药"
+        @row-click="openDrawer"
+      >
+        <ElTableColumn prop="ref_no" label="内部编号" min-width="148" />
+        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn prop="antibody_name" label="抗体名称" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="heavy_chain_name" label="重链名称" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="heavy_chain_seq" label="重链序列" min-width="160" show-overflow-tooltip />
+        <ElTableColumn prop="light_chain_name" label="轻链名称" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="light_chain_seq" label="轻链序列" min-width="160" show-overflow-tooltip />
+        <ElTableColumn prop="ordered_by" label="下单人" width="88" show-overflow-tooltip />
+        <ElTableColumn prop="ordered_at" label="下单时间" min-width="150" />
+        <ElTableColumn prop="synthesis_started_at" label="合成开始时间" min-width="150" />
+        <ElTableColumn prop="synthesis_ended_at" label="合成结束时间" min-width="150" />
+        <ElTableColumn prop="project_level" label="项目等级" width="88" show-overflow-tooltip />
+        <ElTableColumn prop="status" label="状态" width="80" />
+      </ElTable>
+      <ElPagination
+        v-show="total > 0"
+        v-model:current-page="listQuery.page"
+        v-model:page-size="listQuery.limit"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next"
+        class="list-pagination"
+        @size-change="handleFilter"
+        @current-change="getList"
+      />
+    </ElCard>
+
+    <WorkbenchDrawer
+      v-model="drawerVisible"
+      size="680px"
+      label-width="108px"
+      title-mark
+      :title="editingRow?.antibody_name || editingRow?.ref_no || '对照药合成'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
+    >
+      <template #meta>
+        <p v-if="editingRow" class="drawer-header-meta">{{ editingRow.status }} · {{ editingRow.ref_no }}</p>
+      </template>
+      <template #field="{ field }">
+        <ElDatePicker
+          v-if="dateKeys.has(field.key) && canEdit"
+          v-model="editingRow[field.key]"
+          type="datetime"
+          value-format="YYYY-MM-DD HH:mm:ss"
+          clearable
+          placeholder="选择时间"
+          @change="saveManual(field.key)"
+        />
+        <ElInput
+          v-else-if="longKeys.has(field.key) && canEdit"
+          v-model="editingRow[field.key]"
+          type="textarea"
+          :rows="3"
+          :maxlength="20000"
+          @blur="saveManual(field.key)"
+        />
+        <ElInput
+          v-else-if="editableKeys.has(field.key) && canEdit"
+          v-model="editingRow[field.key]"
+          :maxlength="textLimit(field.key)"
+          clearable
+          @blur="saveManual(field.key)"
+        />
+        <span v-else>{{ display(field.key) }}</span>
+      </template>
+    </WorkbenchDrawer>
+  </div>
+</template>
+
+<script>
+import {
+  ElButton,
+  ElCard,
+  ElDatePicker,
+  ElInput,
+  ElMessage,
+  ElPagination,
+  ElTable,
+  ElTableColumn,
+  ElUpload,
+} from 'element-plus'
+import { useUserStore } from '@vben/stores'
+
+import { notifyApiError } from '#/api/errors'
+import {
+  downloadReferenceDrugTemplate,
+  exportReferenceDrugs,
+  fetchReferenceDrugList,
+  importReferenceDrugs,
+  REFERENCE_DRUG_EDIT,
+  saveReferenceDrug,
+} from '#/api/molecularReferenceDrug'
+import { WorkbenchDrawer } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
+import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
+
+const EDITABLE = [
+  'target_name',
+  'antibody_name',
+  'heavy_chain_name',
+  'heavy_chain_seq',
+  'light_chain_name',
+  'light_chain_seq',
+  'synthesis_started_at',
+  'synthesis_ended_at',
+  'project_level',
+]
+const LONG_KEYS = new Set(['heavy_chain_seq', 'light_chain_seq'])
+const DATE_KEYS = new Set(['synthesis_started_at', 'synthesis_ended_at'])
+const LIMITS = {
+  target_name: 128,
+  antibody_name: 255,
+  heavy_chain_name: 255,
+  light_chain_name: 255,
+  project_level: 64,
+}
+
+export default {
+  name: 'ReferenceDrugList',
+  components: {
+    ElButton,
+    ElCard,
+    ElDatePicker,
+    ElInput,
+    ElPagination,
+    ElTable,
+    ElTableColumn,
+    ElUpload,
+    WorkbenchDrawer,
+  },
+  data() {
+    return {
+      loading: false,
+      importing: false,
+      exporting: false,
+      list: [],
+      total: 0,
+      listQuery: { page: 1, limit: 20, keyword: '' },
+      drawerVisible: false,
+      editingRow: null,
+      manualSnapshot: {},
+      editableKeys: new Set(EDITABLE),
+      longKeys: LONG_KEYS,
+      dateKeys: DATE_KEYS,
+    }
+  },
+  computed: {
+    canEdit() {
+      return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_EDIT)
+    },
+    editorSections() {
+      return [
+        {
+          title: '入库',
+          fields: [
+            { key: 'ref_no', label: '内部编号' },
+            { key: 'status', label: '状态' },
+            { key: 'ordered_by', label: '下单人' },
+            { key: 'ordered_at', label: '下单时间' },
+          ],
+        },
+        {
+          title: '抗体',
+          fields: [
+            { key: 'target_name', label: '靶点' },
+            { key: 'antibody_name', label: '抗体名称' },
+            { key: 'heavy_chain_name', label: '重链名称' },
+            { key: 'heavy_chain_seq', label: '重链序列', wide: true },
+            { key: 'light_chain_name', label: '轻链名称' },
+            { key: 'light_chain_seq', label: '轻链序列', wide: true },
+          ],
+        },
+        {
+          title: '合成',
+          fields: [
+            { key: 'synthesis_started_at', label: '合成开始时间' },
+            { key: 'synthesis_ended_at', label: '合成结束时间' },
+            { key: 'project_level', label: '项目等级' },
+          ],
+        },
+      ]
+    },
+    editorIndex() {
+      if (!this.editingRow) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
+  },
+  created() {
+    this.getList()
+  },
+  methods: {
+    textLimit(key) {
+      return LIMITS[key] || 255
+    },
+    display(key) {
+      const value = this.editingRow?.[key]
+      return value == null || value === '' ? '—' : value
+    },
+    async getList() {
+      this.loading = true
+      try {
+        const data = await fetchReferenceDrugList({ ...this.listQuery })
+        this.list = data?.items || []
+        this.total = data?.total || 0
+        if (this.editingRow) {
+          const fresh = this.list.find((item) => item.id === this.editingRow.id)
+          if (fresh) this.applyRow(fresh, false)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载对照药合成失败' } })
+      } finally {
+        this.loading = false
+      }
+    },
+    handleFilter() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    reset() {
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
+      this.getList()
+    },
+    openDrawer(row) {
+      this.applyRow(row, false)
+      this.drawerVisible = true
+    },
+    applyRow(row, snapshot = true) {
+      this.editingRow = { ...row }
+      if (snapshot || !this.manualSnapshot) {
+        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, row[key] ?? '']))
+      }
+      const index = this.list.findIndex((item) => item.id === row.id)
+      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+    },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.applyRow(next, false)
+    },
+    async createRow() {
+      if (!this.canEdit) return
+      try {
+        const saved = await saveReferenceDrug({})
+        this.applyRow(saved)
+        this.drawerVisible = true
+        ElMessage.success('已入库')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '入库失败' } })
+      }
+    },
+    async saveManual(key) {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id) return
+      const value = row[key] ?? ''
+      if (String(value ?? '') === String(this.manualSnapshot[key] ?? '')) return
+      try {
+        const saved = await saveReferenceDrug({ id: row.id, [key]: value })
+        this.manualSnapshot[key] = saved[key] ?? ''
+        this.applyRow(saved, false)
+      } catch (error) {
+        row[key] = this.manualSnapshot[key] ?? ''
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
+    },
+    async downloadTemplate() {
+      try {
+        await downloadListExcel(downloadReferenceDrugTemplate, '对照药合成模板.xlsx')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载模板失败' } })
+      }
+    },
+    async downloadList() {
+      this.exporting = true
+      try {
+        await downloadListExcel(
+          () => exportReferenceDrugs({ keyword: this.listQuery.keyword }),
+          `对照药合成_${excelTimestamp()}.xlsx`,
+        )
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '导出失败' } })
+      } finally {
+        this.exporting = false
+      }
+    },
+    async uploadSheet(options) {
+      if (!this.canEdit) return
+      this.importing = true
+      try {
+        const saved = await importReferenceDrugs(options.file)
+        options.onSuccess?.(saved)
+        ElMessage.success(`已入库 ${saved?.created || 0} 条`)
+        this.handleFilter()
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        this.importing = false
+      }
+    },
+  },
+}
+</script>
+
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.header-actions,
+.filter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.reference-drug-page :deep(.el-date-editor) {
+  width: 100%;
+}
+
+.filter-keyword {
+  width: 320px;
+}
+
+.list-pagination {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+</style>

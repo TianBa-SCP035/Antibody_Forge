@@ -21,7 +21,7 @@ bbctg_vita_server/
     immunology/        # serum / workbench / titer / cell
     atlas/             # 千鼠万抗
     discovery/         # 抗体发现：workbench / synthesis_progress（合成与验证，含 One 库同步）/ ngs（NGS测序）
-    molecular_cell/    # 分子与细胞：library_orders（文库构建）/ primer_catalog（引物库）/ transfection（转染与表达）/ detection_synthesis（检测与合成）/ group_a（A组构建）/ group_b（B组抗原细胞系质粒构建）
+    molecular_cell/    # 分子与细胞：library_orders（文库构建）/ primer_catalog（引物库）/ transfection（转染与表达）/ detection_synthesis（检测与合成）/ group_a（A组构建）/ group_b（B组抗原细胞系质粒构建）/ reference_drug（对照药合成）
     mega_automation/   # 镁伽流式工单（含 callback、labillion_sync）
     order_sync/        # 工单数据回传
     supernatant_receive/  # 合成公司上清板布局接收（service）与向合成公司补查（query）

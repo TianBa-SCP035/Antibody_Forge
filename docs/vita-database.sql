@@ -1247,6 +1247,30 @@ CREATE TABLE IF NOT EXISTS molecular_cell_checkout_item (
     FOREIGN KEY (request_id) REFERENCES molecular_cell_checkout_request (id)
 ) COMMENT='冻存细胞出库申请明细';
 
+CREATE TABLE IF NOT EXISTS molecular_reference_drug (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  ref_no VARCHAR(32) NOT NULL COMMENT '内部编号',
+  target_name VARCHAR(128) NULL COMMENT '靶点',
+  antibody_name VARCHAR(255) NULL COMMENT '抗体名称',
+  heavy_chain_name VARCHAR(255) NULL COMMENT '重链名称',
+  heavy_chain_seq TEXT NULL COMMENT '重链序列',
+  light_chain_name VARCHAR(255) NULL COMMENT '轻链名称',
+  light_chain_seq TEXT NULL COMMENT '轻链序列',
+  ordered_by VARCHAR(64) NULL COMMENT '下单人',
+  ordered_at DATETIME NULL COMMENT '下单时间',
+  synthesis_started_at DATETIME NULL COMMENT '合成开始时间',
+  synthesis_ended_at DATETIME NULL COMMENT '合成结束时间',
+  project_level VARCHAR(64) NULL COMMENT '项目等级',
+  status VARCHAR(16) NOT NULL DEFAULT '已入库' COMMENT '状态，新建即已入库',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_reference_drug_ref_no (ref_no),
+  KEY idx_molecular_reference_drug_target (target_name),
+  KEY idx_molecular_reference_drug_antibody (antibody_name)
+) COMMENT='对照药合成';
+
 
 -- =============================================================================
 -- 权限包 / 角色（仅示例三档：访客、业务员、系统管理；生产环境完全自定义）

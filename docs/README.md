@@ -33,6 +33,7 @@
 | 分子与细胞 · 检测与合成 | [modules/molecular-cell/detection-synthesis.md](./modules/molecular-cell/detection-synthesis.md) |
 | 分子与细胞 · A组构建 | [modules/molecular-cell/group-a.md](./modules/molecular-cell/group-a.md) |
 | 分子与细胞 · B组抗原细胞系质粒构建 | [modules/molecular-cell/group-b.md](./modules/molecular-cell/group-b.md) |
+| 分子与细胞 · 对照药合成 | [modules/molecular-cell/reference-drug.md](./modules/molecular-cell/reference-drug.md) |
 | 分子与细胞 · LNP-mRNA抗原制备 | [modules/molecular-cell/lnp.md](./modules/molecular-cell/lnp.md) |
 | 镁伽流式工单 | [modules/mega-automation/flow-work-order.md](./modules/mega-automation/flow-work-order.md) |
 | 效价 → 流式工单 | [modules/mega-automation/titer-upstream-flow.md](./modules/mega-automation/titer-upstream-flow.md) |

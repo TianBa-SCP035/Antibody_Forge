@@ -16,6 +16,7 @@ const routes: RouteRecordRaw[] = [
         'molecular.page.detection_synthesis',
         'molecular.page.group_a',
         'molecular.page.group_b',
+        'molecular.page.reference_drug',
         'molecular.page.lnp_order',
         'molecular.page.mrna_library',
         'molecular.page.lnp_weekly',
@@ -151,6 +152,19 @@ const routes: RouteRecordRaw[] = [
           keepAlive: true,
           order: 22.5,
           title: 'B组抗原细胞系质粒构建',
+        },
+      },
+      {
+        name: 'ReferenceDrugList',
+        path: '/molecular-cell/reference-drug',
+        component: () => import('#/views/MolecularCell/referenceDrug/ReferenceDrugList.vue'),
+        meta: {
+          authority: ['molecular.page.reference_drug'],
+          featureCode: 'menu.molecular_cell.reference_drug',
+          icon: 'lucide:pill',
+          keepAlive: true,
+          order: 27,
+          title: '对照药合成',
         },
       },
       {

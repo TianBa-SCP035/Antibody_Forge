@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Boolean, CHAR, Date, DateTime, ForeignKey, Index, Integer, JSON, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, CHAR, Date, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -830,6 +830,46 @@ class MolecularGroupBOrder(Base):
     start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
     conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularReferenceDrug(Base):
+    __tablename__ = "molecular_reference_drug"
+    __log_label__ = "对照药合成"
+    __audit_label__ = ("ref_no",)
+    __table_args__ = (
+        UniqueConstraint("ref_no", name="uk_molecular_reference_drug_ref_no"),
+        Index("idx_molecular_reference_drug_target", "target_name"),
+        Index("idx_molecular_reference_drug_antibody", "antibody_name"),
+        {"comment": "对照药合成"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    ref_no: Mapped[str] = mapped_column(String(32), nullable=False, comment="内部编号")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
+    antibody_name: Mapped[str | None] = mapped_column(String(255), comment="抗体名称")
+    heavy_chain_name: Mapped[str | None] = mapped_column(String(255), comment="重链名称")
+    heavy_chain_seq: Mapped[str | None] = mapped_column(Text, comment="重链序列")
+    light_chain_name: Mapped[str | None] = mapped_column(String(255), comment="轻链名称")
+    light_chain_seq: Mapped[str | None] = mapped_column(Text, comment="轻链序列")
+    ordered_by: Mapped[str | None] = mapped_column(String(64), comment="下单人")
+    ordered_at: Mapped[datetime | None] = mapped_column(DateTime, comment="下单时间")
+    synthesis_started_at: Mapped[datetime | None] = mapped_column(DateTime, comment="合成开始时间")
+    synthesis_ended_at: Mapped[datetime | None] = mapped_column(DateTime, comment="合成结束时间")
+    project_level: Mapped[str | None] = mapped_column(String(64), comment="项目等级")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="已入库", comment="状态，新建即已入库")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"

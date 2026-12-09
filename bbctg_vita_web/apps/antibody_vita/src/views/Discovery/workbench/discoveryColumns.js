@@ -264,8 +264,8 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'cell_collector', 'mouse_strain_category', 'cage_position', 'remark', 'experiment_id', 'status',
 ])
 
+// 详情不展示状态、优先级、负责人、排序。列表和 Excel 仍保留这四列；保存其它字段时请求体不带它们，不会清空。
 export const EDITOR_SECTIONS = editorSections(FIELDS, [
-  { title: '队列 / 状态', queue: true, fields: ['status', 'priority', 'owner', 'sort_order'] },
   { title: '项目', fields: ['project_code', 'experiment_id', 'pm', 'study_type', TARGET_DRAWER_FIELD, 'target_codes'] },
   { title: '小鼠', fields: ['mouse_strain_category', 'mouse_strain', 'cage_position', 'mouse_count', 'mouse_nos'] },
   {

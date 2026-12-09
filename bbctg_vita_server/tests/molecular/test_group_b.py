@@ -262,8 +262,10 @@ class GroupBTests(DbTestCase):
         self.assertEqual(again["status"], service.STATUS_CLOSED)
         listed = service.get_list(self.db, {"status": service.STATUS_CLOSED})
         self.assertEqual(listed["total"], 1)
-        self.assertIn(service.STATUS_CLOSED, listed["stats"])
-        self.assertIn(service.STATUS_DONE, listed["stats"])
+        self.assertEqual(listed["items"][0]["status"], service.STATUS_CLOSED)
+        self.assertEqual(listed["stats"]["已完成"], 1)
+        self.assertEqual(listed["stats"]["待开展"], 0)
+        self.assertNotIn(service.STATUS_CLOSED, listed["stats"])
 
         dated = service.save(self.db, {"project_code": "P6", "conclude_date": "2026-02-02"})
         done = service.conclude(self.db, dated["id"])
@@ -281,6 +283,55 @@ class GroupBTests(DbTestCase):
         self.assertEqual(filled["status"], service.STATUS_DONE)
         self.assertEqual(filled["conclude_date"], today)
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_list_tiles_group_running_and_finished(self):
+        pending = service.save(self.db, {"project_code": "P-pend"})
+        building = service.save(self.db, {"project_code": "P-build", "eng_type": "改造"})
+        service.save(self.db, {"id": building["id"], "mark_started": True})
+        synthesizing = service.save(self.db, {"project_code": "P-syn", "eng_type": "合成"})
+        service.save(self.db, {"id": synthesizing["id"], "mark_started": True})
+        closed = service.save(self.db, {"project_code": "P-close"})
+        service.close_status(self.db, closed["id"])
+        done = service.save(self.db, {"project_code": "P-done"})
+        service.conclude(self.db, done["id"])
+        literal = service.save(self.db, {"project_code": "P-literal"})
+        row = service.load_order(self.db, literal["id"])
+        row.status = "进行中"
+        self.db.commit()
+
+        listed = service.get_list(self.db, {})
+        self.assertEqual(listed["stats"], {"待开展": 1, "进行中": 2, "已完成": 2})
+        self.assertEqual(listed["total"], 6)
+        self.assertEqual(
+            {item["status"] for item in listed["items"]},
+            {"待开展", "进行中", "质粒构建中", "质粒合成中", "结题", "已完成"},
+        )
+
+        running = service.get_list(self.db, {"status": "进行中"})
+        self.assertEqual(running["total"], 2)
+        self.assertEqual(
+            {item["status"] for item in running["items"]},
+            {service.STATUS_BUILDING, service.STATUS_SYNTHESIZING},
+        )
+        self.assertEqual(running["stats"]["进行中"], 2)
+
+        finished = service.get_list(self.db, {"status": "已完成"})
+        self.assertEqual(finished["total"], 2)
+        self.assertEqual(
+            {item["status"] for item in finished["items"]},
+            {service.STATUS_CLOSED, service.STATUS_DONE},
+        )
+
+        pending_only = service.get_list(self.db, {"status": service.STATUS_PENDING})
+        self.assertEqual(pending_only["total"], 1)
+        self.assertEqual(pending_only["items"][0]["id"], pending["id"])
+
+        closed_only = service.get_list(self.db, {"status": service.STATUS_CLOSED})
+        self.assertEqual(closed_only["total"], 1)
+        self.assertEqual(closed_only["items"][0]["status"], service.STATUS_CLOSED)
+
+        with self.assertRaisesRegex(ValueError, "状态不正确"):
+            service.get_list(self.db, {"status": "没有这种"})
 
     def test_project_level_accepts_only_normal_or_urgent(self):
         created = service.save(self.db, {

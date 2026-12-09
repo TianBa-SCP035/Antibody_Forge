@@ -47,8 +47,12 @@
       <ElTable
         v-loading="loading"
         :data="list"
-        size="small"
+        size="large"
+        border
         stripe
+        row-key="id"
+        class="list-data-table"
+        style="width: 100%"
         empty-text="还没有 B组单"
       >
         <ElTableColumn prop="group_b_order_id" label="内部工单号" min-width="148" />
@@ -160,7 +164,7 @@
               class="cell-control"
               size="small"
               type="textarea"
-              :rows="2"
+              :autosize="{ minRows: 1, maxRows: 4 }"
               maxlength="1000"
               @click.stop
               @blur="saveCell(row, 'eng_requirement')"
@@ -221,7 +225,15 @@
             <span v-else>{{ row.need_tag || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="status" label="状态" min-width="120" />
+        <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
+          <template #default="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="statusTone(row.status)"
+              :editable="false"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
             <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListStart(row)">
@@ -246,7 +258,7 @@
               class="cell-control"
               size="small"
               type="textarea"
-              :rows="2"
+              :autosize="{ minRows: 1, maxRows: 4 }"
               maxlength="1000"
               @click.stop
               @blur="saveCell(row, 'remark')"
@@ -305,6 +317,7 @@ import {
   GROUP_B_PAGE,
   saveGroupBOrder,
 } from '#/api/molecularGroupB'
+import { WorkbenchStatusEditor } from '#/components/workbench'
 import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 
@@ -349,6 +362,7 @@ export default {
     ElSelect,
     ElTable,
     ElTableColumn,
+    WorkbenchStatusEditor,
   },
   data() {
     return {
@@ -378,11 +392,9 @@ export default {
     },
     statusTiles() {
       return [
-        { status: '待开展', hint: '还没开始', tone: 'stat-blue' },
-        { status: '质粒构建中', hint: '改造已开工', tone: 'stat-orange' },
-        { status: '质粒合成中', hint: '合成已开工', tone: 'stat-teal' },
-        { status: '结题', hint: '点完成或结题', tone: 'stat-green' },
-        { status: '已完成', hint: '旧的直接结题', tone: 'stat-green' },
+        { status: '待开展', hint: '还没开始', tone: 'stat-gray' },
+        { status: '进行中', hint: '质粒构建中和质粒合成中', tone: 'stat-blue' },
+        { status: '已完成', hint: '结题和旧的已完成', tone: 'stat-green' },
       ]
     },
   },
@@ -448,6 +460,11 @@ export default {
     },
     isTerminalStatus(status) {
       return status === '结题' || status === '已完成'
+    },
+    statusTone(status) {
+      if (status === '质粒构建中' || status === '质粒合成中') return 'primary'
+      if (status === '结题' || status === '已完成') return 'success'
+      return 'info'
     },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
@@ -617,8 +634,21 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.group-b-page {
+  position: relative;
+  min-height: 100%;
+  padding: var(--list-page-padding);
+  background: var(--list-page-bg);
+}
+
 .stats-strip {
-  grid-template-columns: repeat(5, minmax(120px, 1fr));
+  grid-template-columns: repeat(3, minmax(160px, 1fr));
+}
+
+.list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .header-actions,

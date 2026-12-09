@@ -24,8 +24,16 @@ STATUS_BUILDING = "质粒构建中"
 STATUS_SYNTHESIZING = "质粒合成中"
 STATUS_CLOSED = "结题"
 STATUS_DONE = "已完成"
+STATUS_RUNNING = "进行中"
 TERMINAL_STATUSES = frozenset({STATUS_CLOSED, STATUS_DONE})
 STATUS_OPTIONS = (STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_CLOSED, STATUS_DONE)
+# 顶部三格。进行中、已完成是筛选口径，不是行上的状态文字。
+TILE_FILTERS = {
+    STATUS_PENDING: (STATUS_PENDING,),
+    STATUS_RUNNING: (STATUS_BUILDING, STATUS_SYNTHESIZING),
+    STATUS_DONE: (STATUS_CLOSED, STATUS_DONE),
+}
+EXACT_STATUS_FILTERS = frozenset({STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_CLOSED})
 ENG_SYNTH = "合成"
 ENG_BUILD = "改造"
 ENG_OPTIONS = (ENG_SYNTH, ENG_BUILD)
@@ -189,16 +197,26 @@ def _filters(data: dict[str, Any]) -> list[Any]:
         ))
     status = str(data.get("status") or "").strip()
     if status:
-        if status not in STATUS_OPTIONS:
-            raise ValueError("状态不正确")
-        filters.append(_O.status == status)
+        filters.append(_status_clause(status))
     return filters
+
+
+def _status_clause(status: str):
+    """顶部三格按口径筛。结题、质粒构建中、质粒合成中、待开展仍精确匹配。"""
+    if status in (STATUS_RUNNING, STATUS_DONE):
+        return _O.status.in_(TILE_FILTERS[status])
+    if status in EXACT_STATUS_FILTERS:
+        return _O.status == status
+    raise ValueError("状态不正确")
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
     filtered = {key: value for key, value in (data or {}).items() if key != "status"}
     counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
-    return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+    return {
+        tile: sum(int(counts.get(name) or 0) for name in members)
+        for tile, members in TILE_FILTERS.items()
+    }
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:

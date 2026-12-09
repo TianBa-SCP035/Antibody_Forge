@@ -31,7 +31,7 @@
         :title="handoffTitle"
         @click="$emit('handoff', row)"
       >
-        {{ handedOff ? '已交接' : '交接' }}
+        交接
       </el-button>
       <el-button
         class="list-table-action-btn"
@@ -68,9 +68,6 @@ export default {
   computed: {
     isPcr() {
       return this.row.transfection_type === TYPE_PCR
-    },
-    handedOff() {
-      return this.isPcr ? Boolean(this.row.detection_order_id) : Boolean(this.row.synthesis_order_id)
     },
     concludeTitle() {
       if (this.row.status === '结题') return '这张转染工单已经结题'

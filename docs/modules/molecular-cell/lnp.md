@@ -1,6 +1,6 @@
 # 分子与细胞 · LNP-mRNA抗原制备
 
-> 第一版页面已有。每周推送和下单页上，浓度、项目负责人先用示例占位，还没从免疫方案写入。浓度样子是剂量和注射体积原文拼接，例如 `10ug/100ul`，不换算、不补单位。项目负责人写明带免疫方案上的免疫实验员（方案页叫负责人，即 `serum_imm_project.owner`）。包封率、质控浓度、粒径仍空着。相关：[免疫方案](../immunology/workbench.md)
+> 第一版页面已有。每周推送和下单页上，浓度、项目负责人先用示例占位，还没从免疫方案写入。浓度样子是剂量和注射体积原文拼接，例如 `10ug/100ul`，不换算、不补单位。项目负责人写明带免疫方案上的免疫实验员（方案页叫负责人，即 `serum_imm_project.owner`）。包封率、质控浓度、粒径用每周页的批量上传写入。相关：[免疫方案](../immunology/workbench.md)
 
 ## 1. 入口与权限
 
@@ -18,7 +18,7 @@
 
 ## 2. 抗原 LNP-mRNA 下单
 
-下单号 `LNP-YYMMDD-六位`。状态依次是：未开始、策略构建中、策略构建完成、线性中、线性完成、mRNA部分制备完成、mRNA制备完成。
+下单号 `LNP-YYMMDD-六位`。状态依次是：未开始、策略构建中、策略构建完成、线性中、线性完成、mRNA部分制备完成、mRNA制备完成。列表上的状态点一下就能选，不用进抽屉，仍是这七个，保存走现有编辑。
 
 从免疫方案带出时：
 
@@ -35,15 +35,23 @@
 
 位置：冰箱 4 层，每层 5 架，每架 20 格，每格 9×9。编号 `1-1-1-A1` 是第一层第一架第一格的 A1，孔按 A1…A9、B1 往后。接着上次最后位置放。同一批同一靶点必须连着，所以同靶点同批号只能有一条库存。只有一段连续空孔的个数大于待入库个数，才插进这段空孔；正好相等、或空孔不连成一段，就接到最后位置后面。管数不是整数时不自动占孔。只有这次改了管数或位置才重新占孔，改种属、批号、浓度不动已有孔。浓度、单管体积、管数缺一项时，入库总量清空，不再沿用旧乘积。
 
-出库先在本页申请，审核通过才把出库量加进出库总量。审核不在本页，在分子与细胞的「出库审核」（`/molecular-cell/cell-checkout`）里标题为「mRNA」的一块：出库单号、靶点名称、批号、出库量、状态、申请人，以及通过、驳回、导出。没有 `molecular.mrna.checkout.review` 的人不显示这一块，也不能审。列出和导出接受 mRNA 库页面权限或这个审核码，这样只有审核码的人也能打开这一块。通过和驳回仍只认审核码，接口还是 `POST /api/molecular-cell/mrna-library/checkout/review`。申请出库仍只要页面权限。
+出库先在本页申请，审核通过才把出库量加进出库总量。审核不在本页，在分子与细胞的「出库审核」（`/molecular-cell/cell-checkout`）里标题为「mRNA」的一块：出库单号、靶点名称、批号、出库量、状态、申请人，以及通过、驳回、导出。页面表格不加库位置。导出末尾加一列「库位置」，值是接口已有的 `location_text`（顿号拼接）。没有 `molecular.mrna.checkout.review` 的人不显示这一块，也不能审。列出和导出接受 mRNA 库页面权限或这个审核码，这样只有审核码的人也能打开这一块。通过和驳回仍只认审核码，接口还是 `POST /api/molecular-cell/mrna-library/checkout/review`。申请出库仍只要页面权限。
+
+批量入库用页面权限。表头是靶点名称、种属、批号、入库浓度、单管体积、管数。不读位置，仍按连续空孔分配，同一批同一靶点只能一条。没写上的行在结果里列出，已经写入的留下。批量出库表头是靶点名称、批号、出库量，按靶点加批号找到库存后走现有出库申请，不直接扣库存，仍要审核通过。
+
+质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。匹配仍按靶点加批号，不看类型。页头「批量上传」可选这三种；原来的「上传流式图」写入第三种。
 
 流式图只存文件。项目里没有识图库，不读图里的字。上传时如果带了右侧文字，一行一个 mRNA：有批号就按靶点加批号匹配；没有批号只在靶点唯一时才挂上。匹配不上留「待选择」，页面手选。
 
 ## 4. 每周需求
 
-只收抗原是 LNP、并且 `serum_imm_step.date_actual` 落在当周（周一到周日）的给药。没有实际日期的步骤不进这张清单。单次免疫量按这一天、这个抗原下的鼠型加总。免疫次数用方案里 LNP 给药的次数。脂质取抗原名括号里的字，例如 `SM102+AA`。笼位只取这一次给药里抗原是 LNP 的组。能按靶点名称带出 mRNA 库的库存位置。
+页上有年份、月份、周。周是自然周，周一到周日，选项写成几号到几号，例如 `12/7-12/13`。三个都不选就看当周。选了某周就按该周的 `week_start` 查。过完的周留着，可以再选出来看，不删历史周。
 
-项目负责人、浓度在页面上是示例占位（浓度 `10ug/100ul`，负责人写明带方案上的免疫实验员），生成时仍写回空，不填数。包封率、质控浓度、粒径仍留空。确认后这行不再被重新生成改掉。清单为空时表格放一行「示例行」，不会入库。备注 `remark` 最长 1000，可空，保留换行。每周用页面权限的 `/remark` 保存，确认码不能当备注权限。重新生成不清空已写备注，已确认的行也能改备注。
+只收抗原是 LNP、并且 `serum_imm_step.date_actual` 落在这一周（周一到周日）的给药。没有实际日期的步骤不进这张清单。单次免疫量按这一天、这个抗原下的鼠型加总。免疫次数用方案里 LNP 给药的次数。脂质取抗原名括号里的字，例如 `SM102+AA`。笼位只取这一次给药里抗原是 LNP 的组。能按靶点名称带出 mRNA 库的库存位置。
+
+项目负责人、浓度在页面上是示例占位（浓度 `10ug/100ul`，负责人写明带方案上的免疫实验员），生成时仍写回空，不填数。确认后这行不再被重新生成改掉。重新生成也不清空包封率、质控浓度、粒径。清单为空时表格放一行「示例行」，不会入库。备注 `remark` 最长 1000，可空，保留换行。每周用页面权限的 `/remark` 保存，确认码不能当备注权限。重新生成不清空已写备注，已确认的行也能改备注。
+
+批量上传质控只在当前选中的这一周里对。要打的日期、项目编号、靶点、种属四列都要有值，并且这一周里只对上一条，才写包封率、质控浓度、粒径。少一列、任一列对不上、或同一周对上多行，整份不写，把这些行报出来。上传表里这三格有字才写，空单元格不覆盖已有值，也不改别的列。已确认的行也只许改这三列。导出含页面上能看到的列，并带上这三列。
 
 ## 5. 接口
 
@@ -54,17 +62,23 @@
 | POST | `/api/molecular-cell/lnp-order/pull` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/list` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/save` | 页面，`audit_quiet` |
+| GET | `/api/molecular-cell/mrna-library/import/template` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/import` | 页面，`audit_quiet`。批量入库 |
 | POST | `/api/molecular-cell/mrna-library/checkout/list` | 页面或出库审核 |
+| GET | `/api/molecular-cell/mrna-library/checkout/template` | 页面 |
+| POST | `/api/molecular-cell/mrna-library/checkout/import` | 页面，`audit_quiet`。批量申请，不扣库存 |
 | POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/checkout/review` | 出库审核 |
-| POST | `/api/molecular-cell/mrna-library/export` | 页面或出库审核 |
+| POST | `/api/molecular-cell/mrna-library/export` | 页面或出库审核。末尾多一列库位置 |
 | POST | `/api/molecular-cell/mrna-library/qc/list` | 页面 |
-| POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet`。可带 `image_kind` |
 | POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |
 | GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面 |
-| POST | `/api/molecular-cell/lnp-weekly/list` | 页面 |
+| POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是当周 |
 | POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-weekly/export` | 页面 |
+| POST | `/api/molecular-cell/lnp-weekly/qc/import` | 页面，`audit_quiet`。四列对上才写质控，有问题整份不写 |
 | POST | `/api/molecular-cell/lnp-weekly/remark` | 页面，`audit_quiet`。只认 `id` 和 `remark` |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认 |
 
-表要先建：`molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`，这次不直接对生产库执行。
+表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`。语句在 `docs/vita-database.sql`。质检图多一列 `image_kind`，其余表结构不动。

@@ -3,12 +3,40 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">每周需求推送</h1>
-        <p class="page-subtitle">当周 {{ weekStart || '—' }} 起。只带抗原是 LNP、而且这周有实际日期的。确认后不可改。浓度和项目负责人是示例，还没从方案写入。包封率、质控浓度、粒径仍空着。</p>
+        <p class="page-subtitle">正在看 {{ weekText }}。不选年份、月份、周就是当周。包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
-        <ElButton size="small" type="primary" :loading="generating" @click="generate">生成当周清单</ElButton>
+        <ElButton size="small" :loading="exporting" @click="exportSheet">导出</ElButton>
+        <ElUpload
+          accept=".xlsx"
+          :show-file-list="false"
+          :disabled="importing"
+          :http-request="uploadSheet"
+        >
+          <ElButton size="small" type="primary" :icon="Upload" :loading="importing">批量上传</ElButton>
+        </ElUpload>
+        <ElButton size="small" type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
       </div>
+    </div>
+
+    <div class="filter-strip">
+      <ElSelect v-model="year" class="week-year" clearable placeholder="年份" @change="onYearChange">
+        <ElOption v-for="item in yearOptions" :key="item" :label="String(item)" :value="item" />
+      </ElSelect>
+      <ElSelect v-model="month" class="week-month" clearable placeholder="月份" :disabled="!year" @change="onMonthChange">
+        <ElOption v-for="item in 12" :key="item" :label="`${item}月`" :value="item" />
+      </ElSelect>
+      <ElSelect
+        v-model="pickedWeek"
+        class="week-pick"
+        clearable
+        placeholder="周"
+        :disabled="!year || !month"
+        @change="onWeekChange"
+      >
+        <ElOption v-for="item in weekOptions" :key="item.start" :label="item.label" :value="item.start" />
+      </ElSelect>
     </div>
 
     <ElCard shadow="never" class="list-table-card">
@@ -43,14 +71,14 @@
             <span class="sample-tag">示例</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="包封率" width="80">
-          <template #default>—</template>
+        <ElTableColumn label="包封率" width="80" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.qc_encapsulation) }}</template>
         </ElTableColumn>
-        <ElTableColumn label="质控浓度" width="90">
-          <template #default>—</template>
+        <ElTableColumn label="质控浓度" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.qc_concentration) }}</template>
         </ElTableColumn>
-        <ElTableColumn label="粒径" width="72">
-          <template #default>—</template>
+        <ElTableColumn label="粒径" width="72" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.qc_particle_size) }}</template>
         </ElTableColumn>
         <ElTableColumn prop="status" label="状态" width="88" />
       </ElTable>
@@ -105,7 +133,7 @@
           <span>10ug/100ul</span>
           <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
         </div>
-        <span v-else-if="blankKeys.has(field.key)" class="blank-value">先空着</span>
+        <span v-else-if="blankKeys.has(field.key)">{{ display(field.key) }}</span>
         <span v-else>{{ display(field.key) }}</span>
       </template>
     </WorkbenchDrawer>
@@ -113,36 +141,101 @@
 </template>
 
 <script>
+import { Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
   ElMessage,
+  ElMessageBox,
+  ElOption,
   ElPagination,
+  ElSelect,
   ElTable,
   ElTableColumn,
+  ElUpload,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
   confirmLnpWeekly,
+  exportLnpWeekly,
   fetchLnpWeekly,
   generateLnpWeekly,
+  importLnpWeeklyQc,
   LNP_WEEKLY_CONFIRM,
 } from '#/api/molecularLnpWeekly'
 import { WorkbenchDrawer } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { downloadListExcel } from '#/utils/downloadExcel'
+
+function isoDate(day) {
+  const month = String(day.getMonth() + 1).padStart(2, '0')
+  const date = String(day.getDate()).padStart(2, '0')
+  return `${day.getFullYear()}-${month}-${date}`
+}
+
+function mondayOf(day) {
+  const date = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+  const dow = date.getDay()
+  const delta = dow === 0 ? -6 : 1 - dow
+  date.setDate(date.getDate() + delta)
+  return date
+}
+
+function weekLabel(iso) {
+  if (!iso) return '当周'
+  const [year, month, day] = String(iso).slice(0, 10).split('-').map(Number)
+  if (!year || !month || !day) return String(iso)
+  const start = new Date(year, month - 1, day)
+  const end = new Date(year, month - 1, day + 6)
+  return `${start.getMonth() + 1}/${start.getDate()}-${end.getMonth() + 1}/${end.getDate()}`
+}
+
+function weeksOverlapping(year, month) {
+  const first = new Date(year, month - 1, 1)
+  const last = new Date(year, month, 0)
+  const start = mondayOf(first)
+  const end = mondayOf(last)
+  const weeks = []
+  for (let cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 7)) {
+    const sunday = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6)
+    weeks.push({
+      start: isoDate(cursor),
+      label: `${cursor.getMonth() + 1}/${cursor.getDate()}-${sunday.getMonth() + 1}/${sunday.getDate()}`,
+    })
+  }
+  return weeks
+}
 
 export default {
   name: 'LnpWeekly',
-  components: { ElButton, ElCard, ElPagination, ElTable, ElTableColumn, WorkbenchDrawer },
+  components: {
+    ElButton,
+    ElCard,
+    ElOption,
+    ElPagination,
+    ElSelect,
+    ElTable,
+    ElTableColumn,
+    ElUpload,
+    WorkbenchDrawer,
+  },
   data() {
+    const year = new Date().getFullYear()
     return {
+      Upload,
       loading: false,
       generating: false,
+      exporting: false,
+      importing: false,
       list: [],
       total: 0,
       weekStart: '',
+      year: null,
+      month: null,
+      pickedWeek: '',
+      yearChoices: [year - 1, year, year + 1],
       listQuery: { page: 1, limit: 100 },
       drawerVisible: false,
       editingRow: null,
@@ -152,6 +245,19 @@ export default {
   computed: {
     canConfirm() {
       return hasAccessCode(useUserStore().userInfo, LNP_WEEKLY_CONFIRM)
+    },
+    yearOptions() {
+      return this.yearChoices
+    },
+    weekOptions() {
+      if (!this.year || !this.month) return []
+      return weeksOverlapping(this.year, this.month)
+    },
+    weekText() {
+      return weekLabel(this.weekStart)
+    },
+    generateLabel() {
+      return this.pickedWeek ? '生成这周清单' : '生成当周清单'
     },
     tableRows() {
       if (this.list.length) return this.list
@@ -198,7 +304,7 @@ export default {
           ],
         },
         {
-          title: '先空着',
+          title: '质控',
           fields: [
             { key: 'qc_encapsulation', label: '包封率' },
             { key: 'qc_concentration', label: '质控浓度' },
@@ -226,13 +332,21 @@ export default {
       const value = this.editingRow?.[key]
       return value == null || value === '' ? '—' : value
     },
+    showText(value) {
+      return value == null || value === '' ? '—' : value
+    },
+    listPayload() {
+      const payload = { ...this.listQuery }
+      if (this.pickedWeek) payload.week_start = this.pickedWeek
+      return payload
+    },
     rowClassName({ row }) {
       return row?.sample ? 'is-sample-row' : ''
     },
     async getList() {
       this.loading = true
       try {
-        const data = await fetchLnpWeekly({ ...this.listQuery })
+        const data = await fetchLnpWeekly(this.listPayload())
         this.list = data?.items || []
         this.total = data?.total || 0
         this.weekStart = data?.week_start || ''
@@ -263,10 +377,69 @@ export default {
       const next = this.list[this.editorIndex + step]
       if (next) this.editingRow = { ...next }
     },
+    onYearChange() {
+      if (!this.year) this.month = null
+      this.pickedWeek = ''
+      this.listQuery.page = 1
+      this.getList()
+    },
+    onMonthChange() {
+      this.pickedWeek = ''
+      this.listQuery.page = 1
+      this.getList()
+    },
+    onWeekChange() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    async exportSheet() {
+      this.exporting = true
+      try {
+        const payload = this.weekStart ? { week_start: this.weekStart } : {}
+        await downloadListExcel(() => exportLnpWeekly(payload), '每周LNP需求.xlsx')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '导出失败' } })
+      } finally {
+        this.exporting = false
+      }
+    },
+    async uploadSheet(options) {
+      if (!this.weekStart) {
+        ElMessage.warning('先等这周的清单加载完')
+        return
+      }
+      this.importing = true
+      try {
+        const result = await importLnpWeeklyQc(options.file, this.weekStart)
+        options.onSuccess?.(result)
+        const errors = result?.errors || []
+        if (result?.written === false || errors.length) {
+          const lines = errors.slice(0, 12).map((item) => {
+            const bits = [item.project_code, item.dose_date, item.target_name, item.species].filter(Boolean).join(' ')
+            return `第${item.row}行 ${bits} ${item.reason || ''}`.trim()
+          })
+          const more = errors.length > lines.length ? `<br>还有 ${errors.length - lines.length} 行` : ''
+          ElMessageBox.alert(
+            `${lines.map((line) => line.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]))).join('<br>')}${more}`,
+            `整份没有写入${errors.length ? `，${errors.length} 行有问题` : ''}`,
+            { dangerouslyUseHTMLString: true },
+          )
+          return
+        }
+        ElMessage.success(`写入 ${result?.updated || 0} 行`)
+        this.getList()
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        this.importing = false
+      }
+    },
     async generate() {
       this.generating = true
       try {
-        const result = await generateLnpWeekly({})
+        const payload = this.pickedWeek ? { week_start: this.pickedWeek } : {}
+        const result = await generateLnpWeekly(payload)
         ElMessage.success(`新增 ${result?.created || 0} 条，更新 ${result?.updated || 0} 条`)
         this.getList()
       } catch (error) {
@@ -295,19 +468,26 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.header-actions {
+.header-actions,
+.filter-strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.week-year,
+.week-month {
+  width: 96px;
+}
+
+.week-pick {
+  width: 148px;
 }
 
 .list-pagination {
   justify-content: flex-end;
   margin-top: 8px;
-}
-
-.blank-value {
-  color: var(--el-text-color-secondary);
 }
 
 .sample-tag {

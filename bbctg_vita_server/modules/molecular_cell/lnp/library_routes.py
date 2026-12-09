@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from utils.excel import xlsx_response
+from utils.uploads import read_limited, upload_filename
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import require
@@ -47,6 +49,24 @@ def list_stocks(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
+@router.get("/import/template", dependencies=[require(PAGE_PERMISSION)])
+def download_stock_template():
+    output, filename = service.stock_template()
+    return xlsx_response(output, filename)
+
+
+@router.post("/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量入库mRNA", "mrna_library")])
+def import_stocks(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    content = read_limited(file, label=upload_filename(file.filename))
+    return success(service.import_stocks(
+        db, content, upload_filename(file.filename), created_by=actor_name(current_user),
+    ))
+
+
 @router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存mRNA库", "mrna_library")])
 def save_stock(
     data: SaveRequest,
@@ -59,6 +79,24 @@ def save_stock(
 @router.post("/checkout/list", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])
 def list_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.list_checkouts(db, data.model_dump() if data else {}))
+
+
+@router.get("/checkout/template", dependencies=[require(PAGE_PERMISSION)])
+def download_checkout_template():
+    output, filename = service.checkout_template()
+    return xlsx_response(output, filename)
+
+
+@router.post("/checkout/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量申请mRNA出库", "mrna_library")])
+def import_checkouts(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    content = read_limited(file, label=upload_filename(file.filename))
+    return success(service.import_checkouts(
+        db, content, upload_filename(file.filename), applicant=actor_name(current_user),
+    ))
 
 
 @router.post("/checkout/submit", dependencies=[require(PAGE_PERMISSION), audit_quiet("申请mRNA出库", "mrna_library")])
@@ -93,10 +131,13 @@ def list_qc(data: ListRequest | None = None, db: Session = Depends(get_db)) -> d
 def upload_qc(
     file: UploadFile = File(...),
     row_text: str = Form(default=""),
+    image_kind: str = Form(default=""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.upload_qc(db, file, row_text, uploaded_by=actor_name(current_user)))
+    return success(service.upload_qc(
+        db, file, row_text, uploaded_by=actor_name(current_user), image_kind=image_kind,
+    ))
 
 
 @router.post("/qc/assign", dependencies=[require(PAGE_PERMISSION), audit_quiet("手选mRNA流式图", "mrna_library")])

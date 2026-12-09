@@ -21,6 +21,42 @@ export function saveMrnaStock(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function downloadMrnaStockTemplate() {
+  return requestClient.download(`${BASE}/import/template`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
+export function importMrnaStocks(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return requestClient.post(`${BASE}/import`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function downloadMrnaCheckoutTemplate() {
+  return requestClient.download(`${BASE}/checkout/template`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
+export function importMrnaCheckouts(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return requestClient.post(`${BASE}/checkout/import`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function fetchMrnaCheckouts(data: Record<string, unknown>, config?: PostConfig) {
   return requestClient.post(`${BASE}/checkout/list`, data, { ...skipGlobalErrorHandler, ...config });
 }
@@ -46,10 +82,11 @@ export function fetchMrnaQc(data: Record<string, unknown>, config?: PostConfig) 
   return requestClient.post(`${BASE}/qc/list`, data, { ...skipGlobalErrorHandler, ...config });
 }
 
-export function uploadMrnaQc(file: File, rowText: string) {
+export function uploadMrnaQc(file: File, rowText: string, imageKind = 'mRNA转染流式结果') {
   const form = new FormData();
   form.append('file', file);
   form.append('row_text', rowText);
+  form.append('image_kind', imageKind);
   return requestClient.post(`${BASE}/qc/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: UPLOAD_TIMEOUT,

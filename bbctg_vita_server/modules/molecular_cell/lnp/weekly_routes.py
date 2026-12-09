@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,7 @@ from modules.molecular_cell.lnp import weekly_service as service
 from modules.molecular_cell.lnp.amount import week_monday
 from modules.system.audit_routes import audit_quiet
 from utils.clock import now_local
+from utils.uploads import read_limited, upload_filename
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_weekly"
@@ -46,6 +47,21 @@ def generate_rows(data: ListRequest | None = None, db: Session = Depends(get_db)
 @router.post("/remark", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存每周LNP备注", "lnp_weekly")])
 def save_remark(data: RemarkRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.save_remark(db, {"id": data.id, "remark": data.remark}))
+
+
+@router.post("/export", dependencies=[require(PAGE_PERMISSION)])
+def export_rows(data: ListRequest | None = None, db: Session = Depends(get_db)):
+    return service.export_week(db, data.model_dump() if data else {})
+
+
+@router.post("/qc/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量上传每周LNP质控", "lnp_weekly")])
+def import_qc(
+    file: UploadFile = File(...),
+    week_start: str = Form(default=""),
+    db: Session = Depends(get_db),
+) -> dict:
+    content = read_limited(file, label=upload_filename(file.filename))
+    return success(service.import_qc(db, content, upload_filename(file.filename), week_start))
 
 
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])

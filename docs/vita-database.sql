@@ -1278,6 +1278,7 @@ CREATE TABLE IF NOT EXISTS molecular_mrna_qc_image (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   stock_id BIGINT NULL COMMENT '匹配到的库存ID',
   original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  image_kind VARCHAR(32) NULL COMMENT '质检图类型',
   storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
   mime_type VARCHAR(128) NULL COMMENT '文件MIME',
   byte_size BIGINT NOT NULL COMMENT '文件大小',

@@ -56,7 +56,21 @@
             <span class="sample-tag">示例</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="status" label="状态" min-width="140" />
+        <ElTableColumn label="状态" min-width="188">
+          <template #default="{ row }">
+            <span v-if="row.sample">{{ row.status }}</span>
+            <div v-else class="status-cell" @click.stop>
+              <ElSelect
+                :model-value="row.status"
+                size="small"
+                class="status-select"
+                @change="(value) => saveStatus(row, value)"
+              >
+                <ElOption v-for="item in statuses" :key="item" :label="item" :value="item" />
+              </ElSelect>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -379,6 +393,22 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
+    async saveStatus(row, value) {
+      if (!row?.id || row.sample) return
+      const previous = row.status
+      if (String(value) === String(previous)) return
+      row.status = value
+      try {
+        const saved = await saveLnpOrder({ id: row.id, status: value })
+        this.updateListRow(saved)
+        if (this.editingRow && !this.editingRow.sample && this.editingRow.id === row.id) {
+          this.syncEditingOrder(saved, 'status', value)
+        }
+      } catch (error) {
+        if (row.status === value) row.status = previous
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
+    },
   },
 }
 </script>
@@ -399,6 +429,10 @@ export default {
 .list-pagination {
   justify-content: flex-end;
   margin-top: 8px;
+}
+
+.status-select {
+  width: 168px;
 }
 
 .sample-tag {

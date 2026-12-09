@@ -5,6 +5,11 @@ export const LNP_WEEKLY_CONFIRM = 'molecular.lnp_weekly.confirm';
 
 const BASE = '/molecular-cell/lnp-weekly';
 const SAVE_TIMEOUT = 20000;
+const FILE_TIMEOUT = 120_000;
+
+const downloadConfig = {
+  responseReturn: 'body',
+} as Parameters<typeof requestClient.download>[1];
 
 type PostConfig = Parameters<typeof requestClient.post>[2];
 
@@ -14,6 +19,26 @@ export function fetchLnpWeekly(data: Record<string, unknown>, config?: PostConfi
 
 export function generateLnpWeekly(data: Record<string, unknown> = {}) {
   return requestClient.post(`${BASE}/generate`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function exportLnpWeekly(data: Record<string, unknown>) {
+  return requestClient.download(`${BASE}/export`, {
+    data,
+    method: 'POST',
+    timeout: FILE_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
+export function importLnpWeeklyQc(file: File, weekStart: string) {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('week_start', weekStart);
+  return requestClient.post(`${BASE}/qc/import`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: FILE_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
 }
 
 export function confirmLnpWeekly(id: number) {

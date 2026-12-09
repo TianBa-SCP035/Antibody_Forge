@@ -3,10 +3,19 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">mRNA 库</h1>
-        <p class="page-subtitle">位置从 1-1-1-A1 往后放。剩余小于 600ug 预警。出库申请到出库审核页审。</p>
+        <p class="page-subtitle">位置从 1-1-1-A1 往后放。批量入库不填位置。批量出库先申请，审核通过才扣。图按类型上传。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">预警 {{ alertCount }} 条</span>
+        <ElButton size="small" @click="downloadStockTemplate">入库模板</ElButton>
+        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
+          <ElButton size="small" :loading="importingStock">批量入库</ElButton>
+        </ElUpload>
+        <ElButton size="small" @click="downloadCheckoutTemplate">出库模板</ElButton>
+        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
+          <ElButton size="small" :loading="importingCheckout">批量出库</ElButton>
+        </ElUpload>
+        <ElButton size="small" type="primary" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
         <ElButton size="small" type="primary" :loading="creating" @click="createStock">入库</ElButton>
       </div>
     </div>
@@ -70,11 +79,14 @@
       <div class="filter-strip">
         <ElInput v-model="qcText" type="textarea" :rows="3" placeholder="一行一个 mRNA，例如 VISTA B1" />
         <ElUpload :show-file-list="false" :auto-upload="false" accept="image/*" :on-change="onPickImage">
-          <ElButton size="small" type="primary" :loading="uploading">上传流式图</ElButton>
+          <ElButton size="small" :loading="uploading">上传流式图</ElButton>
         </ElUpload>
       </div>
       <ElTable :data="qcRows" size="small" empty-text="还没有流式图">
         <ElTableColumn prop="original_name" label="文件" min-width="140" show-overflow-tooltip />
+        <ElTableColumn label="类型" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.image_kind_label || 'mRNA转染流式结果' }}</template>
+        </ElTableColumn>
         <ElTableColumn prop="parsed_target" label="靶点名称" width="120" />
         <ElTableColumn prop="parsed_batch" label="批号" width="100" />
         <ElTableColumn prop="match_status" label="匹配" width="88" />
@@ -122,13 +134,40 @@
         />
       </template>
     </WorkbenchDrawer>
+
+    <ElDialog v-model="qcBatchVisible" title="批量上传" width="480px" append-to-body>
+      <div class="qc-batch">
+        <ElSelect v-model="qcKind" placeholder="选择图类型" class="qc-kind">
+          <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
+        </ElSelect>
+        <ElInput v-model="qcBatchText" type="textarea" :rows="4" placeholder="一行一个 mRNA，例如 VISTA B1。按靶点加批号匹配。" />
+        <ElUpload
+          :auto-upload="false"
+          :file-list="qcBatchFiles"
+          accept="image/*"
+          multiple
+          :on-change="onQcBatchFile"
+          :on-remove="onQcBatchRemove"
+        >
+          <ElButton size="small">选择图片</ElButton>
+        </ElUpload>
+      </div>
+      <template #footer>
+        <ElButton @click="qcBatchVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="uploading" :disabled="!qcKind || !qcBatchFiles.length" @click="submitQcBatch">
+          上传
+        </ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <script>
+import { Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
+  ElDialog,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -143,13 +182,20 @@ import {
 import { notifyApiError } from '#/api/errors'
 import {
   assignMrnaQc,
+  downloadMrnaCheckoutTemplate,
+  downloadMrnaStockTemplate,
   fetchMrnaQc,
   fetchMrnaStocks,
+  importMrnaCheckouts,
+  importMrnaStocks,
   saveMrnaStock,
   submitMrnaCheckout,
   uploadMrnaQc,
 } from '#/api/molecularMrna'
 import { WorkbenchDrawer } from '#/components/workbench'
+import { downloadListExcel } from '#/utils/downloadExcel'
+
+const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 
 const EDITABLE = ['target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
 
@@ -164,14 +210,23 @@ export default {
     ElSelect,
     ElTable,
     ElTableColumn,
+    ElDialog,
     ElUpload,
     WorkbenchDrawer,
   },
   data() {
     return {
+      Upload,
       loading: false,
       creating: false,
       uploading: false,
+      importingStock: false,
+      importingCheckout: false,
+      qcBatchVisible: false,
+      qcKind: '',
+      qcBatchText: '',
+      qcBatchFiles: [],
+      qcKinds: QC_KINDS,
       list: [],
       total: 0,
       alertCount: 0,
@@ -380,11 +435,90 @@ export default {
       if (!raw) return
       this.uploading = true
       try {
-        await uploadMrnaQc(raw, this.qcText)
+        await uploadMrnaQc(raw, this.qcText, 'mRNA转染流式结果')
         ElMessage.success('图已存下')
         this.getQc()
       } catch (error) {
         notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        this.uploading = false
+      }
+    },
+    async downloadStockTemplate() {
+      try {
+        await downloadListExcel(downloadMrnaStockTemplate, 'mRNA批量入库.xlsx')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载模板失败' } })
+      }
+    },
+    async downloadCheckoutTemplate() {
+      try {
+        await downloadListExcel(downloadMrnaCheckoutTemplate, 'mRNA批量出库.xlsx')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载模板失败' } })
+      }
+    },
+    showImportResult(result, doneText) {
+      const failed = result?.failed || []
+      if (!failed.length) {
+        ElMessage.success(`${doneText} ${result?.created || 0} 条`)
+        return
+      }
+      const preview = failed.slice(0, 8).map((item) => `第${item.row}行 ${item.reason || ''}`).join('\n')
+      ElMessageBox.alert(preview, `${doneText} ${result?.created || 0} 条，${failed.length} 行没写入`)
+    },
+    async uploadStockSheet(options) {
+      this.importingStock = true
+      try {
+        const result = await importMrnaStocks(options.file)
+        options.onSuccess?.(result)
+        this.showImportResult(result, '已入库')
+        this.getList()
+        this.getStockOptions()
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '批量入库失败' } })
+      } finally {
+        this.importingStock = false
+      }
+    },
+    async uploadCheckoutSheet(options) {
+      this.importingCheckout = true
+      try {
+        const result = await importMrnaCheckouts(options.file)
+        options.onSuccess?.(result)
+        this.showImportResult(result, '已提交出库申请')
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '批量出库失败' } })
+      } finally {
+        this.importingCheckout = false
+      }
+    },
+    onQcBatchFile(uploadFile, fileList) {
+      this.qcBatchFiles = fileList
+    },
+    onQcBatchRemove(_uploadFile, fileList) {
+      this.qcBatchFiles = fileList
+    },
+    async submitQcBatch() {
+      if (!this.qcKind || !this.qcBatchFiles.length) return
+      this.uploading = true
+      let done = 0
+      try {
+        for (const item of this.qcBatchFiles) {
+          const raw = item.raw
+          if (!raw) continue
+          await uploadMrnaQc(raw, this.qcBatchText, this.qcKind)
+          done += 1
+        }
+        ElMessage.success(`已上传 ${done} 张`)
+        this.qcBatchFiles = []
+        this.qcBatchVisible = false
+        this.getQc()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: done ? `已上传 ${done} 张，后面的失败` : '上传失败' } })
+        this.getQc()
       } finally {
         this.uploading = false
       }
@@ -408,8 +542,19 @@ export default {
 .header-actions,
 .filter-strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.qc-batch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qc-kind {
+  width: 100%;
 }
 
 .workbench-panel h2 {

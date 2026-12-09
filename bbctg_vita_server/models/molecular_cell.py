@@ -754,6 +754,7 @@ class MolecularMrnaQcImage(Base):
         BigInteger, ForeignKey("molecular_mrna_stock.id"), comment="匹配到的库存ID"
     )
     original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    image_kind: Mapped[str | None] = mapped_column(String(32), comment="质检图类型")
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")

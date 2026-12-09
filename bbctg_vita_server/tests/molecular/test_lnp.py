@@ -8,6 +8,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from openpyxl import Workbook, load_workbook
+
 from sqlalchemy import event, select, update
 
 from fastapi.testclient import TestClient
@@ -491,6 +493,189 @@ class LnpServiceTests(DbTestCase):
         with patch("modules.molecular_cell.lnp.weekly_service.weekly_drafts", return_value=fake_weekly_drafts):
             generated = weekly_service.generate_week(self.db, date(2026, 12, 7))
         self.assertEqual((generated["created"], generated["updated"]), (1, 1))
+
+    def test_order_status_keeps_the_seven_options(self):
+        saved = order_service.save(self.db, {"status": "线性完成"})
+        self.assertEqual(saved["status"], "线性完成")
+        with self.assertRaisesRegex(ValueError, "状态不正确"):
+            order_service.save(self.db, {"id": saved["id"], "status": "已完成"})
+
+    def test_refresh_keeps_uploaded_qc(self):
+        self._scheme()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        row = self.db.scalar(select(MolecularLnpWeekly))
+        row.qc_encapsulation = "88%"
+        self.db.commit()
+        self.db.execute(update(SerumImmStep).where(SerumImmStep.group_id == "G1").values(antigen_dose="100"))
+        self.db.commit()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.qc_encapsulation, "88%")
+        self.assertNotEqual(row.single_amount, "37")
+        self.assertEqual(row.status, "待确认")
+
+    def test_weekly_qc_upload_rejects_the_whole_file(self):
+        self._scheme()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        row = self.db.scalar(select(MolecularLnpWeekly))
+        row.qc_encapsulation = "已有"
+        row.remark = "备注留着"
+        row.status = "已确认"
+        row.confirmed_by = "实验员"
+        other = MolecularLnpWeekly(
+            source_key="other-week",
+            week_start=date(2026, 12, 14),
+            project_code=row.project_code,
+            dose_date=row.dose_date,
+            target_name=row.target_name,
+            species=row.species,
+            status="待确认",
+            qc_encapsulation="别动",
+        )
+        self.db.add(other)
+        self.db.add(MolecularLnpWeekly(
+            source_key="twin-a",
+            week_start=date(2026, 12, 7),
+            project_code="P9",
+            dose_date=date(2026, 12, 8),
+            target_name="PD1",
+            species="鼠",
+            status="待确认",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="twin-b",
+            week_start=date(2026, 12, 7),
+            project_code="P9",
+            dose_date=date(2026, 12, 8),
+            target_name="PD1",
+            species="鼠",
+            status="待确认",
+        ))
+        self.db.commit()
+        headers = ["要打的日期", "项目编号", "靶点", "种属", "包封率", "质控浓度", "粒径", "状态"]
+        good = [date(2026, 12, 8), row.project_code, row.target_name, row.species, None, "12.5", "80", "已改"]
+        mixed = _xlsx(headers, [good, [date(2026, 12, 8), "没有", row.target_name, row.species, "1", "2", "3", ""]])
+        result = weekly_service.import_qc(self.db, mixed, "qc.xlsx", "2026-12-07")
+        self.assertFalse(result["written"])
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["errors"][0]["reason"], "这一周没有对上")
+        self.db.refresh(row)
+        self.assertEqual(row.qc_encapsulation, "已有")
+        self.assertIsNone(row.qc_concentration)
+        missing = _xlsx(headers, [[date(2026, 12, 8), row.project_code, row.target_name, None, "9", None, None, ""]])
+        missed = weekly_service.import_qc(self.db, missing, "qc.xlsx", "2026-12-07")
+        self.assertFalse(missed["written"])
+        self.assertIn("同时有值", missed["errors"][0]["reason"])
+        wrong = _xlsx(headers, [[date(2026, 12, 8), row.project_code, row.target_name, "鼠", "1", None, None, ""]])
+        unmatched = weekly_service.import_qc(self.db, wrong, "qc.xlsx", "2026-12-07")
+        self.assertEqual(unmatched["errors"][0]["reason"], "这一周没有对上")
+        many = weekly_service.import_qc(self.db, _xlsx(headers, [[
+            date(2026, 12, 8), "P9", "PD1", "鼠", "5", None, None, "",
+        ]]), "qc.xlsx", "2026-12-07")
+        self.assertFalse(many["written"])
+        self.assertEqual(many["errors"][0]["reason"], "同一周对上多行")
+        with self.assertRaisesRegex(ValueError, "种属"):
+            weekly_service.import_qc(self.db, _xlsx(
+                ["项目编号", "要打的日期", "靶点", "包封率", "质控浓度", "粒径"],
+                [[row.project_code, date(2026, 12, 8), row.target_name, "1", "2", "3"]],
+            ), "old.xlsx", "2026-12-07")
+        saved = weekly_service.import_qc(self.db, _xlsx(headers, [good]), "qc.xlsx", "2026-12-09")
+        self.assertTrue(saved["written"])
+        self.assertEqual(saved["updated"], 1)
+        self.db.refresh(row)
+        self.assertEqual(row.qc_encapsulation, "已有")
+        self.assertEqual(row.qc_concentration, "12.5")
+        self.assertEqual(row.qc_particle_size, "80")
+        self.assertEqual(row.remark, "备注留着")
+        self.assertEqual(row.status, "已确认")
+        self.assertEqual(row.confirmed_by, "实验员")
+        self.assertEqual(row.single_amount, "37")
+        self.db.refresh(other)
+        self.assertEqual(other.qc_encapsulation, "别动")
+        self.assertIsNone(other.qc_concentration)
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-14"})
+        self.assertEqual(listed["total"], 1)
+        self.assertEqual(listed["week_start"], "2026-12-14")
+        response = weekly_service.export_week(self.db, {"week_start": "2026-12-07"})
+        book = load_workbook(io.BytesIO(response.body))
+        exported = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
+        self.assertEqual(exported[0], "要打的日期")
+        self.assertIn("种属", exported)
+        self.assertIn("包封率", exported)
+        self.assertIn("粒径", exported)
+
+    def test_batch_stock_places_holes_and_checkout_does_not_deduct(self):
+        content = _xlsx(
+            ["靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数", "库存位置"],
+            [
+                ["VISTA", "人", "B1", "10", "2", "2", "9-9-9-Z9"],
+                ["PD1", "鼠", "B2", "10", "1", "1", ""],
+                ["VISTA", "人", "B1", "1", "1", "1", ""],
+            ],
+        )
+        result = library_service.import_stocks(self.db, content, "in.xlsx", created_by="杨静")
+        self.assertEqual(result["created"], 2)
+        self.assertEqual(len(result["failed"]), 1)
+        vista = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "VISTA"))
+        self.assertEqual(list(vista.locations), ["1-1-1-A1", "1-1-1-A2"])
+        pd1 = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "PD1"))
+        self.assertEqual(list(pd1.locations), ["1-1-1-A3"])
+        self.assertIsNone(vista.outbound_total)
+        requested = library_service.import_checkouts(self.db, _xlsx(
+            ["靶点名称", "批号", "出库量"],
+            [["VISTA", "B1", "3"], ["没有", "B9", "1"]],
+        ), "out.xlsx", applicant="实验员")
+        self.assertEqual(requested["created"], 1)
+        self.assertEqual(requested["failed"][0]["reason"], "没有对上的库存")
+        self.db.refresh(vista)
+        self.assertIsNone(vista.outbound_total)
+        checkout = self.db.scalar(select(MolecularMrnaCheckout))
+        self.assertEqual(checkout.status, "待审核")
+        self.assertEqual(checkout.quantity, "3")
+        exported = library_service.export_checkouts(self.db, {})
+        book = load_workbook(io.BytesIO(exported.body))
+        header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
+        self.assertEqual(header[-1], "库位置")
+        values = next(book.active.iter_rows(min_row=2, max_row=2, values_only=True))
+        self.assertEqual(values[-1], "1-1-1-A1、1-1-1-A2")
+
+    def test_qc_image_kind_rejects_unknown_and_null_displays_as_flow(self):
+        library_service.save(self.db, {"target_name": "PD1", "batch_no": "B1", "tube_count": "1"})
+        with tempfile.TemporaryDirectory() as folder:
+            upload = SimpleNamespace(filename="gel.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                saved = library_service.upload_qc(self.db, upload, "PD1 B1", image_kind="mRNA胶图")
+                plain = SimpleNamespace(filename="flow.png", file=io.BytesIO(b"png"), content_type="image/png")
+                defaulted = library_service.upload_qc(self.db, plain, "PD1 B1")
+        self.assertEqual(saved["items"][0]["image_kind"], "mRNA胶图")
+        self.assertEqual(saved["items"][0]["match_status"], "已匹配")
+        self.assertEqual(defaulted["items"][0]["image_kind"], "mRNA转染流式结果")
+        rejected = SimpleNamespace(filename="bad.png", file=io.BytesIO(b"png"), content_type="image/png")
+        with self.assertRaisesRegex(ValueError, "质检图类型"):
+            library_service.upload_qc(self.db, rejected, "PD1", image_kind="电泳图")
+        self.db.add(MolecularMrnaQcImage(
+            original_name="old.png",
+            storage_path="/mrna_qc/old.png",
+            byte_size=3,
+            match_status="待选择",
+            image_kind=None,
+        ))
+        self.db.commit()
+        listed = library_service.list_qc(self.db, {})
+        old = next(item for item in listed["items"] if item["original_name"] == "old.png")
+        self.assertIsNone(old["image_kind"])
+        self.assertEqual(old["image_kind_label"], "mRNA转染流式结果")
+
+
+def _xlsx(headers, rows) -> bytes:
+    book = Workbook()
+    sheet = book.active
+    sheet.append(list(headers))
+    for row in rows:
+        sheet.append(list(row))
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
 
 
 class LnpPermissionTests(DbTestCase):

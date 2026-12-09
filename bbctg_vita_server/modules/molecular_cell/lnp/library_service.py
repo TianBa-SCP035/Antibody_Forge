@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import secrets
+import shutil
 import string
+import tempfile
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
+from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import NotFoundError
+from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularMrnaCheckout, MolecularMrnaQcImage, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import (
     format_quantity,
@@ -47,7 +52,12 @@ CHECKOUT_REJECTED = "已驳回"
 CHECKOUT_OPTIONS = (CHECKOUT_PENDING, CHECKOUT_APPROVED, CHECKOUT_REJECTED)
 MATCH_PENDING = "待选择"
 MATCH_DONE = "已匹配"
+IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
+DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
+STOCK_HEADERS = ("靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
+CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
+_IMPORT_LIMIT = 2000
 EDITABLE = ("target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
@@ -326,7 +336,7 @@ def export_checkouts(db: Session, data: dict[str, Any]):
         if len(items) >= int(listed.get("total") or 0) or not batch:
             break
         page += 1
-    headers = ["出库单号", "靶点名称", "批号", "出库量", "状态", "申请人", "审核人", "审核意见"]
+    headers = ["出库单号", "靶点名称", "批号", "出库量", "状态", "申请人", "审核人", "审核意见", "库位置"]
     rows = [
         [
             item.get("request_no"),
@@ -337,11 +347,27 @@ def export_checkouts(db: Session, data: dict[str, Any]):
             item.get("applicant"),
             item.get("reviewer"),
             item.get("review_note"),
+            item.get("location_text"),
         ]
         for item in items
     ]
     output, filename = build_list_workbook(sheet_title="mRNA出库审核", filename_prefix="mRNA出库审核", headers=headers, rows=rows)
     return xlsx_response(output, filename)
+
+
+def _clean_image_kind(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return DEFAULT_IMAGE_KIND
+    if text not in IMAGE_KINDS:
+        raise ValueError("质检图类型只能是 mRNA胶图、线性胶图或 mRNA转染流式结果")
+    return text
+
+
+def serialize_qc(row: _Q) -> dict[str, Any]:
+    data = row.to_dict()
+    data["image_kind_label"] = row.image_kind or DEFAULT_IMAGE_KIND
+    return data
 
 
 def list_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -358,16 +384,23 @@ def list_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(func.count()).select_from(_Q).where(*filters),
         payload,
         order_by=(_Q.id.desc(),),
-        serialize_rows=lambda rows: [row.to_dict() for row in rows],
+        serialize_rows=lambda rows: [serialize_qc(row) for row in rows],
         clamp_page=True,
     )
 
 
-def upload_qc(db: Session, upload: UploadFile, row_text: str | None, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_qc(
+    db: Session,
+    upload: UploadFile,
+    row_text: str | None,
+    uploaded_by: str | None = None,
+    image_kind: str | None = None,
+) -> dict[str, Any]:
+    kind = _clean_image_kind(image_kind)
     name = upload_filename(upload.filename)
     suffix = Path(name).suffix.lower()
     if suffix not in IMAGE_SUFFIXES:
-        raise ValueError("流式图只接受 png、jpg、gif、webp、bmp、tif")
+        raise ValueError("质检图只接受 png、jpg、gif、webp、bmp、tif")
     content = read_limited(upload, label=name)
     if not content:
         raise ValueError(f"{name}：文件内容为空")
@@ -384,6 +417,7 @@ def upload_qc(db: Session, upload: UploadFile, row_text: str | None, uploaded_by
         record = _Q(
             stock_id=stock.id if stock is not None else None,
             original_name=name,
+            image_kind=kind,
             storage_path=storage_path,
             mime_type=(upload.content_type or "").strip() or None,
             byte_size=len(content),
@@ -403,7 +437,7 @@ def upload_qc(db: Session, upload: UploadFile, row_text: str | None, uploaded_by
     except Exception:
         path.unlink(missing_ok=True)
         raise
-    return {"items": [record.to_dict() for record in records]}
+    return {"items": [serialize_qc(record) for record in records]}
 
 
 def assign_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -419,7 +453,7 @@ def assign_qc(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     image.match_status = MATCH_DONE
     db.commit()
     db.refresh(image)
-    return image.to_dict()
+    return serialize_qc(image)
 
 
 def qc_download(db: Session, file_id: int) -> tuple[Path, str]:
@@ -442,3 +476,166 @@ def locations_for_target(db: Session, target: str | None) -> str | None:
             if code not in codes:
                 codes.append(code)
     return "、".join(codes) or None
+
+
+def _cell_filled(value: Any) -> bool:
+    return value is not None and str(value).strip() != ""
+
+
+def _plain_xlsx(db: Session, content: bytes, filename: str) -> bytes:
+    if filename and not str(filename).lower().endswith(".xlsx"):
+        raise ValueError("仅支持 .xlsx 格式的 Excel 文件")
+    if not content:
+        raise ValueError("请上传非空的 Excel 文件")
+    temp_dir = Path(tempfile.mkdtemp(prefix="mrna-library-"))
+    path = temp_dir / "upload.xlsx"
+    try:
+        path.write_bytes(content)
+        decrypt_upload_file_if_available(db, path)
+        return path.read_bytes()
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _numbered_rows(db: Session, content: bytes, filename: str) -> list[tuple[int, list[Any]]]:
+    plain = _plain_xlsx(db, content, filename)
+    try:
+        book = load_workbook(BytesIO(plain), data_only=True, read_only=True)
+    except Exception as exc:
+        raise ValueError(f"Excel 读取失败：{exc}。若是加密文件，解密未成功") from None
+    try:
+        sheet = book.active
+        if sheet is None:
+            raise ValueError("上传文件缺少工作表")
+        numbered: list[tuple[int, list[Any]]] = []
+        overflow = False
+        for index, row in enumerate(sheet.iter_rows(max_row=_IMPORT_LIMIT + 3, max_col=20, values_only=True), start=1):
+            values = list(row)
+            if not any(_cell_filled(value) for value in values):
+                continue
+            if len(numbered) > _IMPORT_LIMIT:
+                overflow = True
+                break
+            numbered.append((index, values))
+    finally:
+        book.close()
+    if overflow:
+        raise ValueError("单次最多导入 2000 行数据，请分批上传")
+    return numbered
+
+
+def _header_indexes(header: list[Any], required: tuple[str, ...]) -> dict[str, int]:
+    mapping: dict[str, int] = {}
+    for index, value in enumerate(header):
+        label = str(value).strip() if value is not None else ""
+        if label and label not in mapping:
+            mapping[label] = index
+    resolved: dict[str, int] = {}
+    for name in required:
+        if name in mapping:
+            resolved[name] = mapping[name]
+        elif name == "靶点名称" and "靶点" in mapping:
+            resolved[name] = mapping["靶点"]
+    missing = [name for name in required if name not in resolved]
+    if missing:
+        raise ValueError("表头要有：" + "、".join(required))
+    return resolved
+
+
+def _at(row: list[Any], index: int) -> Any:
+    if index >= len(row):
+        return None
+    return row[index]
+
+
+def _text(value: Any) -> str | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        text = str(int(value))
+    elif isinstance(value, int):
+        text = str(value)
+    else:
+        text = str(value).strip()
+    return text or None
+
+
+def _template(headers: tuple[str, ...], prefix: str):
+    output, filename = build_list_workbook(
+        sheet_title=prefix,
+        filename_prefix=prefix,
+        headers=list(headers),
+        rows=[],
+    )
+    return output, filename
+
+
+def stock_template():
+    return _template(STOCK_HEADERS, "mRNA批量入库")
+
+
+def checkout_template():
+    return _template(CHECKOUT_HEADERS, "mRNA批量出库")
+
+
+def import_stocks(db: Session, content: bytes, filename: str, created_by: str | None = None) -> dict[str, Any]:
+    """按表新建库存。位置按现有空孔规则分配，不读表里的位置。同一批同一靶点仍只能一条。"""
+    numbered = _numbered_rows(db, content, filename)
+    if len(numbered) < 2:
+        raise ValueError("Excel 中没有可导入的数据行")
+    indexes = _header_indexes(numbered[0][1], STOCK_HEADERS)
+    created = 0
+    failed: list[dict[str, Any]] = []
+    for sheet_row, values in numbered[1:]:
+        payload = {
+            "target_name": _text(_at(values, indexes["靶点名称"])),
+            "species": _text(_at(values, indexes["种属"])),
+            "batch_no": _text(_at(values, indexes["批号"])),
+            "conc": _text(_at(values, indexes["入库浓度"])),
+            "tube_volume": _text(_at(values, indexes["单管体积"])),
+            "tube_count": _text(_at(values, indexes["管数"])),
+        }
+        payload = {key: value for key, value in payload.items() if value}
+        if not payload:
+            continue
+        try:
+            save(db, payload, created_by=created_by)
+            created += 1
+        except ValueError as exc:
+            db.rollback()
+            failed.append({"row": sheet_row, "reason": str(exc)})
+    return {"created": created, "failed": failed}
+
+
+def import_checkouts(db: Session, content: bytes, filename: str, applicant: str | None = None) -> dict[str, Any]:
+    """按靶点和批号提交出库申请。不直接扣库存，仍要审核通过。"""
+    numbered = _numbered_rows(db, content, filename)
+    if len(numbered) < 2:
+        raise ValueError("Excel 中没有可导入的数据行")
+    indexes = _header_indexes(numbered[0][1], CHECKOUT_HEADERS)
+    created = 0
+    failed: list[dict[str, Any]] = []
+    for sheet_row, values in numbered[1:]:
+        target = _text(_at(values, indexes["靶点名称"]))
+        batch = _text(_at(values, indexes["批号"]))
+        quantity = _text(_at(values, indexes["出库量"]))
+        if not target and not batch and not quantity:
+            continue
+        if not target or not batch:
+            failed.append({"row": sheet_row, "reason": "靶点名称和批号要一起填"})
+            continue
+        if not quantity:
+            failed.append({"row": sheet_row, "reason": "出库量要写成大于 0 的数字"})
+            continue
+        matches = db.scalars(select(_S).where(_S.target_name == target, _S.batch_no == batch)).all()
+        if len(matches) != 1:
+            reason = "没有对上的库存" if not matches else "同一批同一靶点有多条库存"
+            failed.append({"row": sheet_row, "reason": reason})
+            continue
+        try:
+            submit_checkout(db, {"stock_id": matches[0].id, "quantity": quantity}, applicant=applicant)
+            created += 1
+        except ValueError as exc:
+            db.rollback()
+            failed.append({"row": sheet_row, "reason": str(exc)})
+    return {"created": created, "failed": failed}

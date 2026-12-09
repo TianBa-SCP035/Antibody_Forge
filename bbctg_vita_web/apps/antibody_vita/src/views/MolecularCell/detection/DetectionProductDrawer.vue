@@ -5,13 +5,13 @@
     :title="title"
     size="1080px"
     append-to-body
-    :close-on-click-modal="false"
+    :before-close="handleBeforeClose"
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <p class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <div class="product-toolbar">
       <span v-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
-      <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed" :loading="saving" @click="save">保存</ElButton>
+      <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed || Boolean(uploading)" :loading="saving" @click="save">保存</ElButton>
     </div>
 
     <div v-loading="loading" class="product-body">
@@ -19,36 +19,36 @@
         <section>
           <div class="section-head">
             <h3>产物检测靶标</h3>
-            <ElButton v-if="canEdit" link type="primary" :disabled="loading" @click="addTarget">加一行</ElButton>
+            <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving" @click="addTarget">加一行</ElButton>
           </div>
           <ElTable :data="targets" border size="small" empty-text="还没有靶标">
             <ElTableColumn label="名称" min-width="120">
-              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="类型" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.target_type" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.target_type" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="种属" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.species" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.species" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="批次" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.batch_no" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.batch_no" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="代次" min-width="72">
-              <template #default="{ row: item }"><ElInput v-model="item.passage" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.passage" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="细胞量" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.cell_amount" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.cell_amount" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="货号" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.catalog_no" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.catalog_no" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn width="64" align="center">
               <template #default="{ $index }">
-                <ElButton v-if="canEdit" link type="danger" @click="targets.splice($index, 1)">删除</ElButton>
+                <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="targets.splice($index, 1)">删除</ElButton>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -56,24 +56,24 @@
         <section>
           <div class="section-head">
             <h3>阳性对照</h3>
-            <ElButton v-if="canEdit" link type="primary" :disabled="loading" @click="addControl">加一行</ElButton>
+            <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving" @click="addControl">加一行</ElButton>
           </div>
           <ElTable :data="controls" border size="small" empty-text="还没有阳性对照">
             <ElTableColumn label="名称" min-width="120">
-              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="货号批次" min-width="110">
-              <template #default="{ row: item }"><ElInput v-model="item.catalog_batch" size="small" maxlength="128" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.catalog_batch" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn label="浓度" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.concentration" size="small" maxlength="64" :disabled="!canEdit" /></template>
+              <template #default="{ row: item }"><ElInput v-model="item.concentration" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
             </ElTableColumn>
             <ElTableColumn width="64" align="center">
               <template #default="{ $index }">
-                <ElButton v-if="canEdit" link type="danger" @click="controls.splice($index, 1)">删除</ElButton>
+                <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="controls.splice($index, 1)">删除</ElButton>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -83,20 +83,20 @@
       <section class="assay-block">
         <div class="section-head">
           <h3>ELISA 结果</h3>
-          <ElButton v-if="canEdit" link type="primary" :disabled="loading" @click="addPlate">加一板</ElButton>
+          <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
         </div>
         <p v-if="!elisa.length" class="empty-line">还没有板。加一板后可以填编号、免疫阶段、稀释度，并上传 Excel。</p>
         <ElTabs v-else v-model="activePlate" type="card">
           <ElTabPane v-for="(plate, index) in elisa" :key="plateKey(plate, index)" :name="plateKey(plate, index)" :label="`板 ${index + 1}`">
             <div class="plate-fields">
-              <label>二维码编号<ElInput v-model="plate.qr_code" size="small" maxlength="128" :disabled="!canEdit" placeholder="手填" /></label>
-              <label>免疫阶段<ElInput v-model="plate.immune_stage" size="small" maxlength="64" :disabled="!canEdit" placeholder="手填" /></label>
-              <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="!canEdit || uploading" :http-request="(options) => uploadElisa(index, options)">
-                <ElButton size="small" :disabled="!canEdit" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
+              <label>二维码编号<ElInput v-model="plate.qr_code" size="small" maxlength="128" :disabled="!canEdit || saving" placeholder="手填" /></label>
+              <label>免疫阶段<ElInput v-model="plate.immune_stage" size="small" maxlength="64" :disabled="!canEdit || saving" placeholder="手填" /></label>
+              <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="!canEdit || saving || Boolean(uploading)" :http-request="(options) => uploadElisa(index, options)">
+                <ElButton size="small" :disabled="!canEdit || saving || Boolean(uploading)" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
               </ElUpload>
               <ElButton v-if="plate.has_file" size="small" @click="downloadElisa(plate)">下载</ElButton>
-              <ElButton v-if="canEdit && plate.has_file" size="small" @click="clearElisa(plate)">去掉 Excel</ElButton>
-              <ElButton v-if="canEdit" size="small" type="danger" plain @click="removePlate(index)">删除此板</ElButton>
+              <ElButton v-if="canEdit && plate.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(plate)">去掉 Excel</ElButton>
+              <ElButton v-if="canEdit" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(index)">删除此板</ElButton>
             </div>
             <p v-if="plate.original_name" class="file-name">{{ plate.original_name }}</p>
             <p v-if="plate._parseError" class="parse-note">{{ plate._parseError }}</p>
@@ -130,7 +130,7 @@
                   v-model="plate.dilutions[rowIndex]"
                   size="small"
                   maxlength="32"
-                  :disabled="!canEdit"
+                  :disabled="!canEdit || saving"
                 />
               </div>
             </div>
@@ -143,8 +143,8 @@
       <section class="assay-block">
         <div class="section-head">
           <h3>FACS 结果</h3>
-          <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="!canEdit || loading || loadFailed || uploading === 'facs'" :http-request="uploadFacs">
-            <ElButton size="small" :disabled="!canEdit || loading || loadFailed" :loading="uploading === 'facs'">上传结果</ElButton>
+          <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :http-request="uploadFacs">
+            <ElButton size="small" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :loading="uploading === 'facs'">上传结果</ElButton>
           </ElUpload>
         </div>
         <p class="empty-line">上传后可以查看和下载。这里不排板。</p>
@@ -152,15 +152,18 @@
           <span>{{ file.original_name }}</span>
           <span>
             <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFacs(file)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="removeFacs(file)">删除</ElButton>
           </span>
         </div>
         <p v-if="!facsFiles.length" class="empty-line">还没有 FACS 结果。</p>
       </section>
     </div>
 
-    <ElDialog v-model="previewVisible" title="FACS 结果" width="720px" append-to-body @closed="clearPreview">
+    <ElDialog v-model="previewVisible" :title="previewName || 'FACS 结果'" width="720px" append-to-body @closed="clearPreview">
       <img v-if="previewUrl" :src="previewUrl" alt="FACS 结果" class="facs-preview" />
+      <template #footer>
+        <ElButton link type="primary" @click="downloadPreview">下载原文件</ElButton>
+      </template>
     </ElDialog>
   </ElDrawer>
 </template>
@@ -221,8 +224,11 @@ export default {
       activePlate: '',
       plateRows: PLATE_ROWS,
       localKey: 0,
+      savedSnapshot: '',
       previewVisible: false,
       previewUrl: '',
+      previewBlob: null,
+      previewName: '',
     }
   },
   computed: {
@@ -243,6 +249,42 @@ export default {
     plateKey(plate, index) {
       return plate.id ? `p-${plate.id}` : `n-${plate._key || index}`
     },
+    serializeState() {
+      const cleanRow = (item, keys) => keys.map((key) => String(item?.[key] ?? '').trim())
+      const targetKeys = ['name', 'target_type', 'species', 'batch_no', 'passage', 'cell_amount', 'catalog_no', 'source']
+      const controlKeys = ['name', 'catalog_batch', 'source', 'concentration']
+      const targets = this.targets
+        .map((item) => cleanRow(item, targetKeys))
+        .filter((values) => values.some(Boolean))
+      const controls = this.controls
+        .map((item) => cleanRow(item, controlKeys))
+        .filter((values) => values.some(Boolean))
+      const elisa = this.elisa.map((plate) => ({
+        id: plate.id || null,
+        qr_code: String(plate.qr_code ?? '').trim(),
+        immune_stage: String(plate.immune_stage ?? '').trim(),
+        dilutions: dilutionsOf(plate.dilutions).map((item) => String(item ?? '').trim()),
+      }))
+      return JSON.stringify({ targets, controls, elisa })
+    },
+    isDirty() {
+      if (!this.canEdit || this.loading || this.loadFailed) return false
+      return this.serializeState() !== this.savedSnapshot
+    },
+    handleBeforeClose(done) {
+      if (this.saving) return
+      if (!this.isDirty()) {
+        done()
+        return
+      }
+      ElMessageBox.confirm('当前有未保存的靶标、阳性对照或 ELISA 板改动，确定放弃并关闭吗？', '未保存改动', {
+        type: 'warning',
+        confirmButtonText: '放弃并关闭',
+        cancelButtonText: '继续编辑',
+      })
+        .then(() => done())
+        .catch(() => {})
+    },
     applyProduct(data) {
       this.targets = (data?.targets || []).map((item) => ({ ...item }))
       this.controls = (data?.controls || []).map((item) => ({ ...item }))
@@ -257,6 +299,19 @@ export default {
       else if (!this.elisa.some((plate, index) => this.plateKey(plate, index) === this.activePlate)) {
         this.activePlate = this.plateKey(this.elisa[0], 0)
       }
+      this.savedSnapshot = this.serializeState()
+    },
+    mergePlateFileFields(plate, serverPlate, parseError = '') {
+      if (!plate || !serverPlate) return
+      Object.assign(plate, {
+        absorbance: serverPlate.absorbance ?? null,
+        original_name: serverPlate.original_name || '',
+        mime_type: serverPlate.mime_type || '',
+        byte_size: serverPlate.byte_size || 0,
+        has_file: Boolean(serverPlate.has_file),
+        _sheet: undefined,
+        _parseError: parseError,
+      })
     },
     resetLocal() {
       this.targets = []
@@ -264,6 +319,7 @@ export default {
       this.elisa = []
       this.facsFiles = []
       this.activePlate = ''
+      this.savedSnapshot = this.serializeState()
     },
     async load() {
       if (!this.row?.id) return
@@ -276,15 +332,15 @@ export default {
         if (!this.modelValue || this.row?.id !== orderId) return
         this.applyProduct(data)
       } catch (error) {
-        this.loadFailed = true
+        if (this.row?.id === orderId) this.loadFailed = true
         notifyApiError(error, { messages: { default: '加载产物详情失败' } })
       } finally {
         if (this.row?.id === orderId) this.loading = false
       }
     },
-    payload(elisa = this.elisa) {
+    payload(orderId = this.row?.id, elisa = this.elisa) {
       return {
-        id: this.row.id,
+        id: orderId,
         targets: this.targets,
         controls: this.controls,
         elisa: elisa.map((plate) => ({
@@ -296,10 +352,12 @@ export default {
       }
     },
     async save() {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed) return null
+      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return null
+      const orderId = this.row?.id
       this.saving = true
       try {
-        const saved = await saveDetectionProduct(this.payload())
+        const saved = await saveDetectionProduct(this.payload(orderId))
+        if (this.row?.id !== orderId) return null
         this.applyProduct(saved)
         ElMessage.success('已保存')
         return saved
@@ -311,15 +369,15 @@ export default {
       }
     },
     addTarget() {
-      if (this.loading) return
+      if (this.loading || this.saving) return
       this.targets.push(blankTarget())
     },
     addControl() {
-      if (this.loading) return
+      if (this.loading || this.saving) return
       this.controls.push(blankControl())
     },
     addPlate() {
-      if (this.loading) return
+      if (this.loading || this.saving || this.uploading) return
       this.localKey += 1
       const plate = {
         id: null,
@@ -336,16 +394,19 @@ export default {
       this.activePlate = this.plateKey(plate, this.elisa.length - 1)
     },
     async removePlate(index) {
-      if (this.loading || this.loadFailed) return
+      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      const orderId = this.row.id
       try {
         await ElMessageBox.confirm('删除这一板？已上传的 Excel 会一起去掉。', '删除此板', { type: 'warning' })
       } catch {
         return
       }
+      if (this.row?.id !== orderId || this.saving || this.uploading) return
       const next = this.elisa.filter((_, itemIndex) => itemIndex !== index)
       this.saving = true
       try {
-        const saved = await saveDetectionProduct(this.payload(next))
+        const saved = await saveDetectionProduct(this.payload(orderId, next))
+        if (this.row?.id !== orderId) return
         this.applyProduct(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
@@ -354,38 +415,49 @@ export default {
       }
     },
     async uploadElisa(index, options) {
-      if (!this.canEdit || this.loading || this.loadFailed) return
+      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      const orderId = this.row.id
       let plate = this.elisa[index]
+      if (!plate) return
       const key = this.plateKey(plate, index)
       this.uploading = key
       try {
         if (!plate.id) {
-          const saved = await saveDetectionProduct(this.payload())
-          if (!saved) return
-          this.applyProduct(saved)
-          plate = this.elisa[index]
+          this.saving = true
+          try {
+            const saved = await saveDetectionProduct(this.payload(orderId))
+            if (this.row?.id !== orderId || !saved) return
+            this.applyProduct(saved)
+            plate = this.elisa[index]
+          } finally {
+            this.saving = false
+          }
         }
         if (!plate?.id) throw new Error('板还没保存')
-        const result = await uploadDetectionElisa(plate.id, options.file)
-        Object.assign(this.elisa[index], result.plate || {}, {
-          dilutions: dilutionsOf((result.plate || plate).dilutions),
-          _parseError: result.parse_error || '',
-        })
+        const plateId = plate.id
+        const result = await uploadDetectionElisa(plateId, options.file)
+        if (this.row?.id !== orderId) return
+        const currentPlate = this.elisa.find((item) => item.id === plateId) || this.elisa[index]
+        this.mergePlateFileFields(currentPlate, result?.plate, result?.parse_error || '')
         options.onSuccess?.(result)
-        if (result.parse_error) ElMessage.warning(result.parse_error)
+        if (result?.parse_error) ElMessage.warning(result.parse_error)
         else ElMessage.success('已上传')
       } catch (error) {
         options.onError?.(error)
         notifyApiError(error, { messages: { default: '上传失败' } })
       } finally {
-        this.uploading = ''
+        if (this.uploading === key) this.uploading = ''
       }
     },
     async clearElisa(plate) {
-      if (!plate?.id) return
+      if (!this.canEdit || !plate?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      const orderId = this.row?.id
+      const plateId = plate.id
       try {
-        const result = await clearDetectionElisa(plate.id)
-        Object.assign(plate, result.plate || {}, { dilutions: plate.dilutions, _parseError: '' })
+        const result = await clearDetectionElisa(plateId)
+        if (this.row?.id !== orderId) return
+        const currentPlate = this.elisa.find((item) => item.id === plateId) || plate
+        this.mergePlateFileFields(currentPlate, result?.plate || {}, '')
       } catch (error) {
         notifyApiError(error, { messages: { default: '去掉文件失败' } })
       }
@@ -422,10 +494,12 @@ export default {
       return number.toFixed(4)
     },
     async uploadFacs(options) {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed) return
+      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      const orderId = this.row?.id
       this.uploading = 'facs'
       try {
-        const result = await uploadDetectionFacs(this.row.id, options.file)
+        const result = await uploadDetectionFacs(orderId, options.file)
+        if (this.row?.id !== orderId) return
         if (result?.file) this.facsFiles.push(result.file)
         options.onSuccess?.(result)
         ElMessage.success('已上传')
@@ -433,13 +507,14 @@ export default {
         options.onError?.(error)
         notifyApiError(error, { messages: { default: '上传失败' } })
       } finally {
-        this.uploading = ''
+        if (this.uploading === 'facs') this.uploading = ''
       }
     },
     isImage(file) {
-      const mime = String(file?.mime_type || '')
+      const mime = String(file?.mime_type || '').toLowerCase()
       const name = String(file?.original_name || '')
-      return mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|tiff?)$/i.test(name)
+      if (/\.tiff?$/i.test(name) || mime === 'image/tiff' || mime === 'image/x-tiff') return false
+      return mime.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(name)
     },
     async viewFacs(file) {
       try {
@@ -450,17 +525,27 @@ export default {
           return
         }
         this.clearPreview()
+        this.previewBlob = body
+        this.previewName = file.original_name || 'facs'
         this.previewUrl = URL.createObjectURL(body)
         this.previewVisible = true
       } catch (error) {
         notifyApiError(error, { messages: { default: '查看失败' } })
       }
     },
+    downloadPreview() {
+      if (!this.previewBlob) return
+      downloadBlob(this.previewBlob, this.previewName || 'facs')
+    },
     clearPreview() {
       if (this.previewUrl) URL.revokeObjectURL(this.previewUrl)
       this.previewUrl = ''
+      this.previewBlob = null
+      this.previewName = ''
     },
     async removeFacs(file) {
+      if (!this.canEdit || this.saving) return
+      const orderId = this.row?.id
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除结果', { type: 'warning' })
       } catch {
@@ -468,6 +553,7 @@ export default {
       }
       try {
         await deleteDetectionFacs(file.id)
+        if (this.row?.id !== orderId) return
         this.facsFiles = this.facsFiles.filter((item) => item.id !== file.id)
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })

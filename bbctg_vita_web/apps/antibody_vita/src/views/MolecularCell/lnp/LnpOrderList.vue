@@ -8,7 +8,7 @@
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
-        <ElButton size="small" type="primary" @click="createOrder">手建</ElButton>
+        <ElButton size="small" type="primary" :loading="creating" @click="createOrder">手建</ElButton>
       </div>
     </div>
 
@@ -181,6 +181,7 @@ export default {
   data() {
     return {
       loading: false,
+      creating: false,
       pulling: false,
       list: [],
       total: 0,
@@ -272,9 +273,9 @@ export default {
             this.editingRow = null
             this.drawerVisible = false
           }
-        } else if (this.editingRow) {
+        } else if (this.editingRow?.id) {
           const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.applyOrder(fresh, false)
+          if (fresh) this.syncEditingOrder(fresh)
         }
       } catch (error) {
         notifyApiError(error, { messages: { default: '加载 LNP 下单失败' } })
@@ -290,17 +291,44 @@ export default {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
       this.getList()
     },
+    updateListRow(order) {
+      if (!order?.id) return
+      const index = this.list.findIndex((item) => item.id === order.id)
+      if (index < 0) return
+      this.list.splice(index, 1, { ...this.list[index], ...order })
+    },
     openDrawer(row) {
       this.applyOrder(row)
       this.drawerVisible = true
     },
-    applyOrder(order, snapshot = true) {
-      this.editingRow = { ...order }
-      if (snapshot || !this.manualSnapshot) {
-        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, order[key] ?? '']))
+    applyOrder(order) {
+      const next = { ...order }
+      this.editingRow = next
+      if (!next.sample) {
+        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
+        this.updateListRow(next)
       }
-      const index = this.list.findIndex((item) => item.id === order.id)
-      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+    },
+    syncEditingOrder(order, savedKey = null, sentValue = undefined) {
+      this.updateListRow(order)
+      if (!this.editingRow || this.editingRow.sample || this.editingRow.id !== order.id) return
+      const next = { ...this.editingRow, ...order }
+      for (const key of EDITABLE) {
+        const currentVal = this.editingRow[key] ?? ''
+        const snapVal = this.manualSnapshot[key] ?? ''
+        const serverVal = order[key] ?? ''
+        if (key === savedKey) {
+          this.manualSnapshot[key] = serverVal
+          if (String(currentVal) !== String(sentValue ?? '')) {
+            next[key] = this.editingRow[key]
+          }
+        } else if (String(currentVal) !== String(snapVal)) {
+          next[key] = this.editingRow[key]
+        } else {
+          this.manualSnapshot[key] = serverVal
+        }
+      }
+      this.editingRow = next
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
@@ -319,27 +347,35 @@ export default {
       }
     },
     async createOrder() {
+      if (this.creating) return
+      this.creating = true
       try {
         const saved = await saveLnpOrder({})
-        this.applyOrder(saved)
+        await this.getList()
+        const fresh = this.list.find((item) => item.id === saved.id) || saved
+        this.applyOrder(fresh)
         this.drawerVisible = true
         ElMessage.success('已手建')
-        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '手建失败' } })
+      } finally {
+        this.creating = false
       }
     },
     async saveManual(key) {
       const row = this.editingRow
       if (!row?.id || row.sample || !this.editableKeys.has(key)) return
+      const rowId = row.id
+      const prevSnap = this.manualSnapshot[key] ?? ''
       const value = row[key] ?? ''
-      if (String(value) === String(this.manualSnapshot[key] ?? '')) return
+      if (String(value) === String(prevSnap)) return
       try {
-        const saved = await saveLnpOrder({ id: row.id, [key]: value })
-        this.manualSnapshot[key] = saved[key] ?? ''
-        this.applyOrder(saved, false)
+        const saved = await saveLnpOrder({ id: rowId, [key]: value })
+        this.syncEditingOrder(saved, key, value)
       } catch (error) {
-        row[key] = this.manualSnapshot[key] ?? ''
+        if (this.editingRow?.id === rowId) {
+          this.editingRow[key] = prevSnap
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },

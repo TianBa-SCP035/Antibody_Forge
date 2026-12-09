@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from fastapi.testclient import TestClient
 
@@ -450,6 +450,47 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(config["weekday"], 0)
         self.assertEqual(config["hour"], 9)
         self.assertEqual(config["minute"], 0)
+
+    def test_list_checkouts_prefetches_stocks_without_n_plus_one(self):
+        stocks = [
+            library_service.save(self.db, {"target_name": f"T{idx}", "batch_no": "B1", "tube_count": "1"})
+            for idx in range(5)
+        ]
+        for stock in stocks:
+            library_service.submit_checkout(self.db, {"stock_id": stock["id"], "quantity": "1"})
+        self.db.expire_all()
+        statements: list[str] = []
+
+        def record_sql(_conn, _cursor, statement, _params, _ctx, _many):
+            statements.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", record_sql)
+        self.addCleanup(event.remove, self.engine, "before_cursor_execute", record_sql)
+        listed = library_service.list_checkouts(self.db, {"page": 1, "limit": 20})
+        self.assertEqual(len(listed["items"]), 5)
+        self.assertEqual({item["target_name"] for item in listed["items"]}, {f"T{idx}" for idx in range(5)})
+        stock_queries = [sql for sql in statements if "molecular_mrna_stock" in sql.lower()]
+        self.assertEqual(len(stock_queries), 1)
+
+    def test_clamped_source_key_collision_does_not_raise_integrity_error(self):
+        long_prefix = "REG|" + ("P" * 90)
+        fake_order_drafts = [
+            {"source_key": f"{long_prefix}|A", "order_kind": "常规", "project_code": "P1", "target_name": "VISTA"},
+            {"source_key": f"{long_prefix}|B", "order_kind": "常规", "project_code": "P1", "target_name": "PD1"},
+        ]
+        with patch("modules.molecular_cell.lnp.order_service.regular_drafts", return_value=fake_order_drafts), \
+                patch("modules.molecular_cell.lnp.order_service.boost_drafts", return_value=[]):
+            pulled = order_service.pull_from_scheme(self.db, created_by="测试员")
+        self.assertEqual((pulled["created"], pulled["updated"]), (1, 1))
+
+        weekly_prefix = "2026-12-07|" + ("W" * 520)
+        fake_weekly_drafts = [
+            {"source_key": f"{weekly_prefix}|1", "project_code": "P1", "dose_date": date(2026, 12, 8), "target_name": "VISTA"},
+            {"source_key": f"{weekly_prefix}|2", "project_code": "P1", "dose_date": date(2026, 12, 9), "target_name": "VISTA"},
+        ]
+        with patch("modules.molecular_cell.lnp.weekly_service.weekly_drafts", return_value=fake_weekly_drafts):
+            generated = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertEqual((generated["created"], generated["updated"]), (1, 1))
 
 
 class LnpPermissionTests(DbTestCase):

@@ -836,7 +836,9 @@ class MolecularGroupBOrder(Base):
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
     conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="待开展", server_default="待开展", comment="状态"
+    )
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
@@ -877,7 +879,9 @@ class MolecularReferenceDrug(Base):
     synthesis_ended_at: Mapped[datetime | None] = mapped_column(DateTime, comment="合成结束时间")
     project_level: Mapped[str | None] = mapped_column(String(64), comment="项目等级")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="已入库", comment="状态，新建即已入库")
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="等待合成", server_default="等待合成", comment="状态"
+    )
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"

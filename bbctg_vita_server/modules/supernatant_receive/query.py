@@ -102,8 +102,11 @@ def pull_order(db: Session, corp: str, order_no: str) -> dict[str, Any]:
             if not saved["wells"]:
                 result["message"] = "合成公司回复这单的样品都没合成出来"
     now = now_local()
+    key = str(order_no or "").strip()
     for row in db.scalars(
-        select(DiscoverySynthesisOrder).where(func.lower(DiscoverySynthesisOrder.order_no) == order_no.lower())
+        select(DiscoverySynthesisOrder).where(
+            DiscoverySynthesisOrder.order_no.in_({key, key.lower(), key.upper()})
+        )
     ):
         row.supernatant_checked_at = now
     db.commit()
@@ -115,7 +118,7 @@ def pull_pending(db: Session) -> dict[str, Any]:
     if not urls:
         return {"skipped": True, "message": "未配置 SUPERNATANT_QUERY_URLS 或查询令牌，已跳过"}
     received = exists().where(
-        func.lower(SynthesisSupernatantWell.order_no) == func.lower(func.trim(DiscoverySynthesisOrder.order_no))
+        SynthesisSupernatantWell.order_no == func.trim(DiscoverySynthesisOrder.order_no)
     )
     due = (today_local() - timedelta(days=PULL_AFTER_DAYS)).isoformat()
     rows = db.execute(

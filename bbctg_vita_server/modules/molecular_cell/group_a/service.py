@@ -396,4 +396,7 @@ def file_download(db: Session, file_id: int) -> tuple[Path, str]:
     record = db.get(_File, file_id)
     if record is None:
         raise NotFoundError(MISSING_FILE)
-    return _full_path(record.storage_path), record.original_name
+    path = _full_path(record.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_FILE)
+    return path, record.original_name

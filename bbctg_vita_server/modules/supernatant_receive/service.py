@@ -159,7 +159,7 @@ def _mark_shipped(db: Session, order_no: str, ship_date: str, well_count: int, *
 
     orders = db.scalars(
         select(DiscoverySynthesisOrder).where(
-            func.lower(DiscoverySynthesisOrder.order_no) == order_no.lower(),
+            DiscoverySynthesisOrder.order_no.in_({order_no, order_no.lower(), order_no.upper()}),
             DiscoverySynthesisOrder.supply_mode == SUPPLY_MODE_ARRIVAL,
             DiscoverySynthesisOrder.status.not_in((STATUS_COMPLETED, STATUS_CANCELLED)),
         )

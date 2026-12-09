@@ -7,7 +7,7 @@
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
-        <ElButton v-if="canEdit" size="small" type="primary" @click="createOrder">新建</ElButton>
+        <ElButton v-if="canEdit" size="small" type="primary" :loading="creating" @click="createOrder">新建</ElButton>
       </div>
     </div>
 
@@ -296,6 +296,7 @@ export default {
   data() {
     return {
       loading: false,
+      creating: false,
       list: [],
       total: 0,
       stats: {},
@@ -376,13 +377,16 @@ export default {
       this.handleFilter()
     },
     async createOrder() {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.creating) return
+      this.creating = true
       try {
         await saveGroupBOrder({})
         ElMessage.success('已新建')
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '新建失败' } })
+      } finally {
+        this.creating = false
       }
     },
     isStamping(row, key) {

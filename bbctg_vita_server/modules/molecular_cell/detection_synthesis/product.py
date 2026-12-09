@@ -26,6 +26,7 @@ _Elisa = MolecularDetectionElisa
 _Facs = MolecularDetectionFacsFile
 
 MISSING_PLATE = "ELISA板不存在"
+MISSING_FILE = "这张板还没有Excel"
 MISSING_FACS = "FACS结果不存在"
 MAX_TARGETS = 40
 MAX_CONTROLS = 40
@@ -329,8 +330,11 @@ def clear_elisa_file(db: Session, plate_id: int) -> dict[str, Any]:
 def elisa_download(db: Session, plate_id: int) -> tuple[Path, str]:
     plate = _load_plate(db, plate_id)
     if not plate.storage_path or not plate.original_name:
-        raise NotFoundError("这张板还没有Excel")
-    return _full_path(plate.storage_path), plate.original_name
+        raise NotFoundError(MISSING_FILE)
+    path = _full_path(plate.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_FILE)
+    return path, plate.original_name
 
 
 def upload_facs(
@@ -390,4 +394,7 @@ def facs_download(db: Session, file_id: int) -> tuple[Path, str]:
     record = db.get(_Facs, file_id)
     if record is None:
         raise NotFoundError(MISSING_FACS)
-    return _full_path(record.storage_path), record.original_name
+    path = _full_path(record.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_FACS)
+    return path, record.original_name

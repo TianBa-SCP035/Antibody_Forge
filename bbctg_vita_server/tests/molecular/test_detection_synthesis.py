@@ -12,6 +12,7 @@ from openpyxl import Workbook
 from sqlalchemy import event, func, select
 
 from core.config import get_settings
+from core.errors import NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.molecular_cell import (
@@ -27,7 +28,7 @@ from models.molecular_cell import (
     MolecularTransfectionProtein,
 )
 from modules.discovery.synthesis_progress.constants import STATUS_SYNTHESIZING
-from modules.molecular_cell.detection_synthesis import product, service as detection
+from modules.molecular_cell.detection_synthesis import absorbance, product, service as detection
 from modules.molecular_cell.library_orders import service as library_service
 from modules.molecular_cell.transfection import service
 from support import DbTestCase
@@ -511,6 +512,74 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual(int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFacsFile)) or 0), 1)
 
         self.assertFalse(any("serum_" in statement.lower() for statement in seen))
+
+    def test_missing_disk_files_raise_not_found_instead_of_runtime_error(self):
+        self._pcr()
+        order = self._one()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                saved = detection.add_archive(self.db, order.id, "reads.zip", _zip_bytes({"read.ab1": b"ABI"}))
+                seq_file_id = saved["files"][0]["id"]
+                seq_path, _ = detection.file_download(self.db, seq_file_id)
+                Path(seq_path).unlink()
+                with self.assertRaisesRegex(NotFoundError, detection.MISSING_FILE):
+                    detection.file_download(self.db, seq_file_id)
+
+                created_product = product.save_product(self.db, order.id, {"elisa": [{"qr_code": "QR-X"}]})
+                plate_id = created_product["elisa"][0]["id"]
+                product.upload_elisa(self.db, plate_id, "吸光度.xlsx", self._elisa_xlsx())
+                elisa_path, _ = product.elisa_download(self.db, plate_id)
+                Path(elisa_path).unlink()
+                with self.assertRaisesRegex(NotFoundError, product.MISSING_FILE):
+                    product.elisa_download(self.db, plate_id)
+
+                facs = product.upload_facs(self.db, order.id, "plot.png", b"\x89PNG")
+                facs_id = facs["file"]["id"]
+                facs_path, _ = product.facs_download(self.db, facs_id)
+                Path(facs_path).unlink()
+                with self.assertRaisesRegex(NotFoundError, product.MISSING_FACS):
+                    product.facs_download(self.db, facs_id)
+
+    def test_elisa_parser_filters_non_finite_and_handles_corrupt_inputs(self):
+        self.assertIsNone(absorbance._parse_od(float("inf")))
+        self.assertIsNone(absorbance._parse_od(float("-inf")))
+        self.assertIsNone(absorbance._parse_od(float("nan")))
+        self.assertIsNone(absorbance._parse_od("Inf"))
+        self.assertIsNone(absorbance._parse_od("-Infinity"))
+        self.assertEqual(absorbance._parse_od("1.234"), 1.234)
+        csv_text = (
+            "波长：450 nm\n"
+            ",1,2,3,4,5,6,7,8,9,10,11,12\n"
+            "A,0.5,Inf,-Inf,NaN,,,,,,,,\n"
+        ).encode("utf-8")
+        parsed_csv = absorbance.parse_elisa_bytes(csv_text, "plate.csv")
+        self.assertIsNotNone(parsed_csv)
+        self.assertEqual(parsed_csv["matrix"][0][0], 0.5)
+        self.assertIsNone(parsed_csv["matrix"][0][1])
+        self.assertIsNone(parsed_csv["matrix"][0][2])
+        self.assertIsNone(parsed_csv["matrix"][0][3])
+        self.assertIsNone(absorbance.parse_elisa_bytes(b"a,b\x00c\n1,2", "fake.csv"))
+        self.assertIsNone(absorbance.parse_elisa_bytes(b"not-a-valid-zip", "broken.xlsx"))
+
+    def test_archive_rejects_too_many_entries_and_symlinks(self):
+        self._pcr()
+        row = self._one()
+        too_many = io.BytesIO()
+        with zipfile.ZipFile(too_many, "w") as archive:
+            for idx in range(2001):
+                archive.writestr(f".junk_{idx}", b"x")
+        with self.assertRaisesRegex(ValueError, "条目过多"):
+            detection._archive_members(too_many.getvalue())
+
+        symlink_buf = io.BytesIO()
+        with zipfile.ZipFile(symlink_buf, "w") as archive:
+            info = zipfile.ZipInfo("link.ab1")
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, b"/etc/passwd")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                with self.assertRaisesRegex(ValueError, "符号链接"):
+                    detection.add_archive(self.db, row.id, "sym.zip", symlink_buf.getvalue())
 
 
 if __name__ == "__main__":

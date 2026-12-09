@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from core.errors import NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
@@ -202,6 +203,12 @@ class GroupATests(DbTestCase):
                     service.add_file(self.db, order["id"], "note.txt", b"abc")
                 self.db.rollback()
                 saved = service.add_file(self.db, order["id"], "策略.xlsx", b"PK")
+                file_id = saved["files"][0]["id"]
+                disk_path, download_name = service.file_download(self.db, file_id)
+                self.assertEqual(download_name, "策略.xlsx")
+                Path(disk_path).unlink()
+                with self.assertRaisesRegex(NotFoundError, service.MISSING_FILE):
+                    service.file_download(self.db, file_id)
         self.assertEqual(saved["files"][0]["original_name"], "策略.xlsx")
         self.assertTrue(saved["files"][0]["storage_path"].startswith("/group_a/"))
 

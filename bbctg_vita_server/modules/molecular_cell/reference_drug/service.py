@@ -409,7 +409,12 @@ def _sheet_rows(content: bytes, filename: str) -> list[list[Any]]:
         raise ValueError(f"Excel 读取失败：{exc}。若是加密文件，解密未成功") from None
     try:
         sheet = book.active
-        raw_rows = [list(row) for row in sheet.iter_rows(values_only=True)]
+        if sheet is None:
+            raise ValueError("上传文件缺少工作表")
+        try:
+            raw_rows = [list(row) for row in sheet.iter_rows(max_row=2002, max_col=20, values_only=True)]
+        except Exception as exc:
+            raise ValueError(f"Excel 读取失败：{exc}") from None
     finally:
         book.close()
     return [row for row in raw_rows if any(value is not None and str(value).strip() != "" for value in row)]

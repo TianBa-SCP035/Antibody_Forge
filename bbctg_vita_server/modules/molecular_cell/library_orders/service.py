@@ -2682,7 +2682,7 @@ def _same_named_packages(
 ) -> list[MolecularLibraryResultPackage]:
     rows = db.scalars(
         select(MolecularLibraryResultPackage)
-        .where(func.lower(MolecularLibraryResultPackage.original_name) == name.casefold())
+        .where(MolecularLibraryResultPackage.original_name.in_({name, name.lower(), name.upper()}))
         .order_by(MolecularLibraryResultPackage.id.desc())
         .with_for_update()
     ).all()

@@ -2,6 +2,7 @@
 
 import csv
 import io
+import math
 import re
 from typing import Any
 
@@ -17,8 +18,11 @@ def _cell_str(value: Any) -> str:
         return ""
     if isinstance(value, bool):
         return str(value)
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return ""
+        if value.is_integer():
+            return str(int(value))
     if isinstance(value, int):
         return str(value)
     return str(value).strip().strip('"')
@@ -30,16 +34,19 @@ def _parse_od(value: Any) -> float | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        if isinstance(value, float) and value != value:
+        try:
+            val = float(value)
+        except (ValueError, OverflowError):
             return None
-        return float(value)
+        return val if math.isfinite(val) else None
     raw = _cell_str(value)
-    if not raw or raw.lower() == "nan":
+    if not raw:
         return None
     try:
-        return float(raw)
-    except ValueError:
+        val = float(raw)
+    except (ValueError, OverflowError):
         return None
+    return val if math.isfinite(val) else None
 
 
 def _wavelength(rows: list[list[Any]]) -> int | None:
@@ -103,21 +110,25 @@ def parse_elisa_bytes(content: bytes, filename: str) -> dict[str, Any] | None:
     name = (filename or "").lower()
     sheets: list[dict[str, Any]] = []
     if name.endswith(".csv"):
-        text = content.decode("utf-8-sig", errors="replace")
-        rows = [list(row) for row in csv.reader(io.StringIO(text))]
-        matrix = extract_matrix(rows)
-        if matrix:
-            sheets.append(_sheet(1, "吸光度 1", rows, matrix))
+        try:
+            text = content.decode("utf-8-sig", errors="replace")
+            rows = [list(row) for row in csv.reader(io.StringIO(text))]
+            matrix = extract_matrix(rows)
+            if matrix:
+                sheets.append(_sheet(1, "吸光度 1", rows, matrix))
+        except (csv.Error, Exception):
+            return None
     elif name.endswith(".xlsx"):
+        workbook = None
         try:
             workbook = load_workbook(io.BytesIO(content), data_only=True, read_only=True)
-        except Exception:
-            return None
-        named: list[dict[str, Any]] = []
-        fallback: list[tuple[str, list[list[Any]], list[list[float | None]]]] = []
-        try:
+            named: list[dict[str, Any]] = []
+            fallback: list[tuple[str, list[list[Any]], list[list[float | None]]]] = []
             for worksheet in workbook.worksheets:
-                rows = [list(row) for row in worksheet.iter_rows(values_only=True)]
+                rows = [
+                    list(row)
+                    for row in worksheet.iter_rows(max_row=500, max_col=40, values_only=True)
+                ]
                 matrix = extract_matrix(rows)
                 if not matrix:
                     continue
@@ -127,13 +138,19 @@ def parse_elisa_bytes(content: bytes, filename: str) -> dict[str, Any] | None:
                     named.append(_sheet(int(match.group(1)), title, rows, matrix))
                 else:
                     fallback.append((title or "吸光度 1", rows, matrix))
+            if named:
+                sheets = sorted(named, key=lambda item: item["index"])
+            elif fallback:
+                title, rows, matrix = fallback[0]
+                sheets = [_sheet(1, title, rows, matrix)]
+        except Exception:
+            return None
         finally:
-            workbook.close()
-        if named:
-            sheets = sorted(named, key=lambda item: item["index"])
-        elif fallback:
-            title, rows, matrix = fallback[0]
-            sheets = [_sheet(1, title, rows, matrix)]
+            if workbook is not None:
+                try:
+                    workbook.close()
+                except Exception:
+                    pass
     if not sheets:
         return None
     primary = next((item for item in sheets if item["index"] == 1), sheets[0])

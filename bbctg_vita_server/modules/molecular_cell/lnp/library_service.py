@@ -105,12 +105,10 @@ def _same_batch_exists(db: Session, target: str | None, batch: str | None, excep
     batch_text = str(batch or "").strip()
     if not target_text or not batch_text:
         return False
-    for row in db.scalars(select(_S)).all():
-        if except_id is not None and row.id == except_id:
-            continue
-        if str(row.target_name or "").strip() == target_text and str(row.batch_no or "").strip() == batch_text:
-            return True
-    return False
+    stmt = select(_S.id).where(_S.target_name == target_text, _S.batch_no == batch_text)
+    if except_id is not None:
+        stmt = stmt.where(_S.id != except_id)
+    return db.scalar(stmt.limit(1)) is not None
 
 
 def _place(row: _S, payload: dict[str, Any], occupied: set[str]) -> None:
@@ -246,15 +244,27 @@ def format_quantity_required(value: Any, label: str) -> str:
     return format_quantity(number)
 
 
-def _checkout_dict(db: Session, row: _C) -> dict[str, Any]:
+def _checkout_dict(db: Session, row: _C, stocks: dict[int, _S] | None = None) -> dict[str, Any]:
     data = row.to_dict()
-    stock = db.get(_S, row.stock_id)
+    stock = stocks.get(row.stock_id) if stocks is not None else db.get(_S, row.stock_id)
     if stock is not None:
         data["target_name"] = stock.target_name
         data["batch_no"] = stock.batch_no
         data["species"] = stock.species
         data["location_text"] = "、".join(stock.locations or [])
     return data
+
+
+def _serialize_checkouts(db: Session, rows: list[_C]) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    stock_ids = {row.stock_id for row in rows if row.stock_id is not None}
+    stocks = (
+        {stock.id: stock for stock in db.scalars(select(_S).where(_S.id.in_(stock_ids))).all()}
+        if stock_ids
+        else {}
+    )
+    return [_checkout_dict(db, row, stocks) for row in rows]
 
 
 def list_checkouts(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -271,7 +281,7 @@ def list_checkouts(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(func.count()).select_from(_C).where(*filters),
         payload,
         order_by=(_C.id.desc(),),
-        serialize_rows=lambda rows: [_checkout_dict(db, row) for row in rows],
+        serialize_rows=lambda rows: _serialize_checkouts(db, rows),
         clamp_page=True,
     )
 

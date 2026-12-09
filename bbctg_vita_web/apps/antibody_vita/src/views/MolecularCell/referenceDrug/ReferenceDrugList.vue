@@ -18,7 +18,7 @@
           <ElButton size="small" :loading="importing">上传</ElButton>
         </ElUpload>
         <ElButton size="small" :loading="exporting" @click="downloadList">下载勾选</ElButton>
-        <ElButton v-if="canEdit" size="small" type="primary" @click="createRow">下单</ElButton>
+        <ElButton v-if="canEdit" size="small" type="primary" :loading="creating" @click="createRow">下单</ElButton>
       </div>
     </div>
 
@@ -235,6 +235,7 @@ export default {
   data() {
     return {
       loading: false,
+      creating: false,
       importing: false,
       exporting: false,
       list: [],
@@ -303,13 +304,16 @@ export default {
       this.selectedRows = rows || []
     },
     async createRow() {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.creating) return
+      this.creating = true
       try {
         await saveReferenceDrug({})
         ElMessage.success('已下单')
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '下单失败' } })
+      } finally {
+        this.creating = false
       }
     },
     nowText() {

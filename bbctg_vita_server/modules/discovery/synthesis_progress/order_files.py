@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -186,7 +186,9 @@ def _load_layout(db: Session, row_id: int):
     if not order_no:
         raise ValueError("请先填写订单号")
     records = db.scalars(
-        select(SynthesisSupernatantWell).where(func.lower(SynthesisSupernatantWell.order_no) == order_no.lower())
+        select(SynthesisSupernatantWell).where(
+            SynthesisSupernatantWell.order_no.in_({order_no, order_no.lower(), order_no.upper()})
+        )
     ).all()
     wells = sorted(
         (item for item in records if not item.not_synthesized),

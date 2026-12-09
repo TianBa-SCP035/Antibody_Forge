@@ -64,11 +64,15 @@ FIELDS = model_fields(_O, readonly=tuple(
 ))
 
 
-def _next_order_id(db: Session) -> str:
+def _next_order_id(db: Session, used_ids: set[str] | None = None) -> str:
     for _ in range(20):
         suffix = "".join(secrets.choice(ALPHABET) for _ in range(6))
         candidate = f"{ORDER_PREFIX}{now_local().strftime('%y%m%d')}-{suffix}"
+        if used_ids is not None and candidate in used_ids:
+            continue
         if not db.scalar(select(_O.id).where(_O.lnp_order_id == candidate)):
+            if used_ids is not None:
+                used_ids.add(candidate)
             return candidate
     raise ValueError("无法分配 LNP 下单号")
 
@@ -281,12 +285,22 @@ def _fill_empty(row: _O, draft: dict[str, Any]) -> None:
         row.gap_note = _clamp_order("gap_note", draft.get("gap_note"))
 
 
-def _upsert_draft(db: Session, draft: dict[str, Any], created_by: str | None) -> str:
+def _upsert_draft(
+    db: Session,
+    draft: dict[str, Any],
+    created_by: str | None,
+    existing_by_key: dict[str, _O] | None = None,
+    used_ids: set[str] | None = None,
+) -> str:
     skey = _clamp_order("source_key", draft["source_key"])
-    row = db.scalar(select(_O).where(_O.source_key == skey))
+    row = existing_by_key.get(skey) if existing_by_key is not None else None
+    if row is None:
+        row = db.scalar(select(_O).where(_O.source_key == skey))
+        if row is not None and existing_by_key is not None:
+            existing_by_key[skey] = row
     if row is None:
         row = _O(
-            lnp_order_id=_next_order_id(db),
+            lnp_order_id=_next_order_id(db, used_ids=used_ids),
             source_key=skey,
             order_kind=draft["order_kind"],
             source_discovery_id=_clamp_order("source_discovery_id", draft.get("source_discovery_id")),
@@ -294,6 +308,8 @@ def _upsert_draft(db: Session, draft: dict[str, Any], created_by: str | None) ->
             created_by=(created_by or "").strip()[:64] or None,
         )
         db.add(row)
+        if existing_by_key is not None and skey:
+            existing_by_key[skey] = row
         _fill_empty(row, draft)
         return "created"
     _fill_empty(row, draft)
@@ -305,11 +321,18 @@ def pull_from_scheme(db: Session, created_by: str | None = None) -> dict[str, in
     projects, mice, antigens, steps = _scheme_dicts(db)
     drafts = regular_drafts(projects, mice, antigens, steps)
     drafts.extend(boost_drafts(_discovery_dicts(db), projects, mice, antigens, steps))
+    keys = {_clamp_order("source_key", draft["source_key"]) for draft in drafts if draft.get("source_key")}
+    existing_by_key: dict[str, _O] = (
+        {row.source_key: row for row in db.scalars(select(_O).where(_O.source_key.in_(keys))).all() if row.source_key}
+        if keys
+        else {}
+    )
+    used_ids: set[str] = set()
     created = updated = 0
     for draft in drafts:
         if "owner_name" in draft or "concentration" in draft:
             raise ValueError("带出草稿不能含浓度或项目负责人")
-        kind = _upsert_draft(db, draft, created_by)
+        kind = _upsert_draft(db, draft, created_by, existing_by_key=existing_by_key, used_ids=used_ids)
         if kind == "created":
             created += 1
         else:

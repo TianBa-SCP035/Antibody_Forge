@@ -7,7 +7,7 @@
       </div>
       <div class="header-actions">
         <span class="total-count">预警 {{ alertCount }} 条</span>
-        <ElButton size="small" type="primary" @click="createStock">入库</ElButton>
+        <ElButton size="small" type="primary" :loading="creating" @click="createStock">入库</ElButton>
       </div>
     </div>
 
@@ -152,6 +152,9 @@
       :title="editingRow?.target_name || 'mRNA 入库'"
       :row="editingRow"
       :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
     >
       <template #actions>
         <ElButton size="small" type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
@@ -221,6 +224,7 @@ export default {
   data() {
     return {
       loading: false,
+      creating: false,
       checkoutLoading: false,
       uploading: false,
       list: [],
@@ -264,6 +268,16 @@ export default {
         },
       ]
     },
+    editorIndex() {
+      if (!this.editingRow?.id) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
   },
   created() {
     this.getList()
@@ -287,6 +301,10 @@ export default {
         this.list = data?.items || []
         this.total = data?.total || 0
         this.alertCount = data?.stats?.alert || 0
+        if (this.editingRow?.id) {
+          const fresh = this.list.find((item) => item.id === this.editingRow.id)
+          if (fresh) this.syncEditingStock(fresh)
+        }
       } catch (error) {
         notifyApiError(error, { messages: { default: '加载 mRNA 库失败' } })
       } finally {
@@ -333,39 +351,91 @@ export default {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
       this.getList()
     },
-    openDrawer(row) {
+    stockInputValue(row, key) {
+      if (key === 'locations') {
+        return Array.isArray(row?.locations) ? row.locations.join('、') : String(row?.locations ?? row?.location_text ?? '')
+      }
+      return row?.[key] ?? ''
+    },
+    updateListRow(saved) {
+      if (!saved?.id) return
+      const index = this.list.findIndex((item) => item.id === saved.id)
+      if (index < 0) return
+      this.list.splice(index, 1, { ...this.list[index], ...saved })
+    },
+    applyStock(row) {
       this.editingRow = {
         ...row,
-        locations: Array.isArray(row.locations) ? row.locations.join('、') : (row.location_text || ''),
+        locations: this.stockInputValue(row, 'locations'),
       }
       this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, this.editingRow[key] ?? '']))
+    },
+    syncEditingStock(saved, savedKey = null, sentValue = undefined) {
+      this.updateListRow(saved)
+      if (!this.editingRow || this.editingRow.id !== saved.id) return
+      const next = {
+        ...this.editingRow,
+        ...saved,
+        locations: this.stockInputValue(saved, 'locations'),
+      }
+      for (const key of EDITABLE) {
+        const currentVal = this.editingRow[key] ?? ''
+        const snapVal = this.manualSnapshot[key] ?? ''
+        const serverVal = this.stockInputValue(saved, key)
+        if (key === savedKey) {
+          this.manualSnapshot[key] = serverVal
+          if (String(currentVal) !== String(sentValue ?? '')) {
+            next[key] = this.editingRow[key]
+          }
+        } else if (String(currentVal) !== String(snapVal)) {
+          next[key] = this.editingRow[key]
+        } else {
+          this.manualSnapshot[key] = serverVal
+        }
+      }
+      this.editingRow = next
+    },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.applyStock(next)
+    },
+    openDrawer(row) {
+      this.applyStock(row)
       this.drawerVisible = true
     },
     async createStock() {
+      if (this.creating) return
+      this.creating = true
       try {
         const saved = await saveMrnaStock({})
-        this.openDrawer(saved)
+        await Promise.all([this.getList(), this.getStockOptions()])
+        const fresh = this.list.find((item) => item.id === saved.id) || saved
+        this.openDrawer(fresh)
         ElMessage.success('已建一条空库存')
-        this.getList()
-        this.getStockOptions()
       } catch (error) {
         notifyApiError(error, { messages: { default: '入库失败' } })
+      } finally {
+        this.creating = false
       }
     },
     async saveManual(key) {
       const row = this.editingRow
       if (!row?.id) return
+      const rowId = row.id
+      const prevSnap = this.manualSnapshot[key] ?? ''
       const value = row[key] ?? ''
-      if (String(value) === String(this.manualSnapshot[key] ?? '')) return
-      const payload = { id: row.id, [key]: value }
+      if (String(value) === String(prevSnap)) return
+      const payload = { id: rowId, [key]: value }
       if (key === 'locations') payload.locations = String(value || '').split(/[、,，\s]+/).filter(Boolean)
       try {
         const saved = await saveMrnaStock(payload)
-        this.openDrawer(saved)
+        this.syncEditingStock(saved, key, value)
         this.getList()
         this.getStockOptions()
       } catch (error) {
-        row[key] = this.manualSnapshot[key] ?? ''
+        if (this.editingRow?.id === rowId) {
+          this.editingRow[key] = prevSnap
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },

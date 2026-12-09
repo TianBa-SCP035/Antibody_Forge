@@ -874,6 +874,7 @@ export default {
     },
     deleteBlockReason(row) {
       if (!this.canEdit) return '您没有删除权限'
+      if (row.detection_order_id) return '已交接生成下游检测单，不能删除'
       return row.synthesis_order_id ? `已交接到合成与验证 ${row.synthesis_order_id}，不能删除` : ''
     },
     deleteConfirmText(row) {

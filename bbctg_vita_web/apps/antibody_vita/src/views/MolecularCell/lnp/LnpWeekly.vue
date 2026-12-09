@@ -75,6 +75,9 @@
       :title="editingRow?.project_code || '每周需求推送'"
       :row="editingRow"
       :sections="editorSections"
+      :has-prev="hasPrev"
+      :has-next="hasNext"
+      @shift="shiftEditor"
     >
       <template #actions>
         <ElButton
@@ -204,6 +207,16 @@ export default {
         },
       ]
     },
+    editorIndex() {
+      if (!this.editingRow || this.editingRow.sample) return -1
+      return this.list.findIndex((item) => item.id === this.editingRow.id)
+    },
+    hasPrev() {
+      return this.editorIndex > 0
+    },
+    hasNext() {
+      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    },
   },
   created() {
     this.getList()
@@ -246,6 +259,10 @@ export default {
       this.editingRow = { ...row }
       this.drawerVisible = true
     },
+    shiftEditor(step) {
+      const next = this.list[this.editorIndex + step]
+      if (next) this.editingRow = { ...next }
+    },
     async generate() {
       this.generating = true
       try {
@@ -260,9 +277,12 @@ export default {
     },
     async confirmRow() {
       if (!this.canConfirm || !this.editingRow || this.editingRow.sample || this.editingRow.status === '已确认') return
+      const rowId = this.editingRow.id
       try {
-        const saved = await confirmLnpWeekly(this.editingRow.id)
-        this.editingRow = { ...saved }
+        const saved = await confirmLnpWeekly(rowId)
+        if (this.editingRow?.id === rowId) {
+          this.editingRow = { ...saved }
+        }
         ElMessage.success('已确认，之后不能再改')
         this.getList()
       } catch (error) {

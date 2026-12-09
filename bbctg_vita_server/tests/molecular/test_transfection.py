@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
@@ -266,6 +266,9 @@ class TransfectionTests(DbTestCase):
         self.assertEqual(detection.mouse_strain, "RN")
         with self.assertRaisesRegex(ValueError, f"已交接到检测与合成 {detection.detection_order_id}"):
             service.handoff_to_detection(self.db, order["id"])
+        self.db.rollback()
+        with self.assertRaisesRegex(ConflictError, "已交接生成下游检测单，不能删除"):
+            service.delete_order(self.db, order["id"])
         self.db.rollback()
         with self.assertRaisesRegex(ValueError, "检测与合成"):
             service.handoff_to_synthesis(self.db, order["id"])

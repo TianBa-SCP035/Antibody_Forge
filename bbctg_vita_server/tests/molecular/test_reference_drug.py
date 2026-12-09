@@ -260,6 +260,38 @@ class ReferenceDrugTests(DbTestCase):
                 ["VISTA", "Ab-3", "VH", "EVQL", "VL", "DIQM", "A"],
             ]), "多一列.xlsx", ordered_by="杨静")
 
+        closed = []
+
+        class _NoActiveBook:
+            active = None
+
+            def close(self):
+                closed.append("no_active")
+
+        with patch.object(service, "load_workbook", return_value=_NoActiveBook()):
+            with self.assertRaisesRegex(ValueError, "上传文件缺少工作表"):
+                service.import_workbook(self.db, b"xlsx", "空表.xlsx", ordered_by="杨静")
+        self.assertEqual(closed, ["no_active"])
+
+        class _BrokenSheet:
+            def iter_rows(self, **kwargs):
+                self.kwargs = kwargs
+                raise RuntimeError("broken xml")
+
+        broken_sheet = _BrokenSheet()
+
+        class _BrokenBook:
+            active = broken_sheet
+
+            def close(self):
+                closed.append("broken")
+
+        with patch.object(service, "load_workbook", return_value=_BrokenBook()):
+            with self.assertRaisesRegex(ValueError, "Excel 读取失败"):
+                service.import_workbook(self.db, b"xlsx", "损坏.xlsx", ordered_by="杨静")
+        self.assertEqual(closed, ["no_active", "broken"])
+        self.assertEqual(broken_sheet.kwargs, {"max_row": 2002, "max_col": 20, "values_only": True})
+
     def test_upload_does_not_call_external_systems(self):
         for token in ("requests", "httpx", "urllib", "PROTEIN_GENE", "ONE_DB", "biocytogen", "陈国峰"):
             self.assertNotIn(token, SERVICE_SOURCE)

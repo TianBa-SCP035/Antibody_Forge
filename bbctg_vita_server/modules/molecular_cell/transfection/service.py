@@ -961,6 +961,15 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
     synthesis_id = handed_off_to(db, row)
     if synthesis_id:
         raise ValueError(f"已交接到合成与验证 {synthesis_id}，不能删除")
+    if (
+        db.scalar(
+            select(MolecularDetectionOrder.id)
+            .where(MolecularDetectionOrder.source_transfection_id == row.id)
+            .limit(1)
+        )
+        is not None
+    ):
+        raise ConflictError("已交接生成下游检测单，不能删除")
     items = db.scalars(select(_Item).where(_Item.order_id == row.id)).all()
     for item in items:
         db.delete(item)

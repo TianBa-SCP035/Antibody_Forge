@@ -7,7 +7,7 @@
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
-        <ElButton size="small" type="primary" @click="createOrder">新建</ElButton>
+        <ElButton size="small" type="primary" :loading="creating" @click="createOrder">新建</ElButton>
       </div>
     </div>
 
@@ -271,6 +271,7 @@ export default {
   data() {
     return {
       loading: false,
+      creating: false,
       uploading: false,
       list: [],
       total: 0,
@@ -378,9 +379,9 @@ export default {
         this.list = data?.items || []
         this.total = data?.total || 0
         this.stats = data?.stats || {}
-        if (this.editingRow) {
+        if (this.editingRow?.id) {
           const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.applyOrder(fresh, false)
+          if (fresh) this.syncEditingOrder(fresh)
         }
       } catch (error) {
         notifyApiError(error, { messages: { default: '加载 A组构建失败' } })
@@ -400,35 +401,78 @@ export default {
       this.listQuery.status = this.listQuery.status === status ? '' : status
       this.handleFilter()
     },
+    fieldInputValue(order, key) {
+      if (key === 'target_codes') {
+        return Array.isArray(order?.target_codes) ? order.target_codes.join('&') : ''
+      }
+      return order?.[key] ?? ''
+    },
+    currentFieldValue(key) {
+      if (!this.editingRow) return ''
+      return key === 'target_codes' ? this.codesInput : (this.editingRow[key] ?? '')
+    },
+    updateListRow(order) {
+      const index = this.list.findIndex((item) => item.id === order.id)
+      if (index < 0) return
+      const current = this.list[index]
+      this.list.splice(index, 1, { ...current, ...order, files: order.files || current.files || [] })
+    },
     openDrawer(row) {
       this.applyOrder(row)
       this.drawerVisible = true
     },
-    applyOrder(order, snapshot = true) {
-      this.editingRow = { ...order, files: order.files || [] }
-      this.codesInput = Array.isArray(order.target_codes) ? order.target_codes.join('&') : ''
-      if (snapshot || !this.manualSnapshot) {
-        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [
-          key,
-          key === 'target_codes' ? this.codesInput : (order[key] ?? ''),
-        ]))
+    applyOrder(order) {
+      const next = { ...order, files: order.files || [] }
+      this.editingRow = next
+      this.codesInput = this.fieldInputValue(next, 'target_codes')
+      this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [
+        key,
+        this.fieldInputValue(next, key),
+      ]))
+      this.updateListRow(next)
+    },
+    syncEditingOrder(order, savedKey = null, sentValue = undefined) {
+      this.updateListRow(order)
+      if (!this.editingRow || this.editingRow.id !== order.id) return
+      const next = { ...this.editingRow, ...order, files: order.files || this.editingRow.files || [] }
+      for (const key of EDITABLE) {
+        const currentVal = this.currentFieldValue(key)
+        const snapVal = this.manualSnapshot[key] ?? ''
+        const serverVal = this.fieldInputValue(order, key)
+        if (key === savedKey) {
+          this.manualSnapshot[key] = serverVal
+          if (String(currentVal ?? '') !== String(sentValue ?? '')) {
+            if (key !== 'target_codes') next[key] = this.editingRow[key]
+          } else if (key === 'target_codes') {
+            this.codesInput = serverVal
+          }
+        } else if (String(currentVal ?? '') !== String(snapVal)) {
+          if (key !== 'target_codes') next[key] = this.editingRow[key]
+        } else {
+          this.manualSnapshot[key] = serverVal
+          if (key === 'target_codes') this.codesInput = serverVal
+        }
       }
-      const index = this.list.findIndex((item) => item.id === order.id)
-      if (index >= 0) this.list.splice(index, 1, this.editingRow)
+      this.editingRow = next
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
       if (next) this.applyOrder(next)
     },
     async createOrder() {
+      if (this.creating) return
+      this.creating = true
       try {
         const saved = await saveGroupAOrder({})
-        this.applyOrder(saved)
+        await this.getList()
+        const fresh = this.list.find((item) => item.id === saved.id) || saved
+        this.applyOrder(fresh)
         this.drawerVisible = true
         ElMessage.success('已新建，系统订单号请手填')
-        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '新建失败' } })
+      } finally {
+        this.creating = false
       }
     },
     todayText() {
@@ -463,44 +507,37 @@ export default {
       }
     },
     patchRow(saved) {
-      if (this.editingRow?.id === saved.id) {
-        this.applyOrder(saved, false)
-        this.manualSnapshot.start_date = saved.start_date ?? ''
-        this.manualSnapshot.conclude_date = saved.conclude_date ?? ''
-        return
-      }
-      const index = this.list.findIndex((item) => item.id === saved.id)
-      if (index < 0) return
-      const current = this.list[index]
-      this.list.splice(index, 1, { ...current, ...saved, files: saved.files || current.files || [] })
+      this.syncEditingOrder(saved)
     },
     async saveManual(key) {
       const row = this.editingRow
       if (!row?.id) return
-      const value = key === 'target_codes' ? this.codesInput : (row[key] ?? '')
-      if (String(value ?? '') === String(this.manualSnapshot[key] ?? '')) return
+      const rowId = row.id
+      const prevSnap = this.manualSnapshot[key] ?? ''
+      const value = this.currentFieldValue(key)
+      if (String(value ?? '') === String(prevSnap)) return
       try {
-        const saved = await saveGroupAOrder({ id: row.id, [key]: value })
-        this.manualSnapshot[key] = key === 'target_codes'
-          ? (Array.isArray(saved.target_codes) ? saved.target_codes.join('&') : '')
-          : (saved[key] ?? '')
-        this.applyOrder(saved, false)
+        const saved = await saveGroupAOrder({ id: rowId, [key]: value })
+        this.syncEditingOrder(saved, key, value)
       } catch (error) {
-        if (key === 'target_codes') this.codesInput = this.manualSnapshot[key] ?? ''
-        else row[key] = this.manualSnapshot[key] ?? ''
+        if (this.editingRow?.id === rowId) {
+          if (key === 'target_codes') this.codesInput = prevSnap
+          else this.editingRow[key] = prevSnap
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
     async confirmConclude() {
       if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      const rowId = this.editingRow.id
       try {
         await ElMessageBox.confirm('直接结题后这张 A组单标成已结题，不建下游单。', '直接结题', { type: 'warning' })
       } catch {
         return
       }
       try {
-        const saved = await concludeGroupAOrder(this.editingRow.id)
-        this.applyOrder(saved)
+        const saved = await concludeGroupAOrder(rowId)
+        this.syncEditingOrder(saved)
         ElMessage.success('已结题')
         this.getList()
       } catch (error) {
@@ -509,6 +546,7 @@ export default {
     },
     async confirmPlasmid() {
       if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      const rowId = this.editingRow.id
       try {
         await ElMessageBox.confirm(
           '新建一张质粒转染，状态待转染。同一张 A组单只能交一次。',
@@ -519,8 +557,8 @@ export default {
         return
       }
       try {
-        const saved = await handoffGroupAToTransfection(this.editingRow.id)
-        this.applyOrder(saved)
+        const saved = await handoffGroupAToTransfection(rowId)
+        this.syncEditingOrder(saved)
         ElMessage.success(`已交到质粒转染 ${saved.transfection_order_id || ''}`)
         this.getList()
       } catch (error) {
@@ -528,11 +566,12 @@ export default {
       }
     },
     async uploadFile(options) {
-      if (!this.editingRow) return
+      if (!this.editingRow?.id) return
+      const rowId = this.editingRow.id
       this.uploading = true
       try {
-        const saved = await uploadGroupAFile(this.editingRow.id, options.file)
-        this.applyOrder(saved, false)
+        const saved = await uploadGroupAFile(rowId, options.file)
+        this.syncEditingOrder(saved)
         options.onSuccess?.(saved)
       } catch (error) {
         options.onError?.(error)
@@ -549,7 +588,7 @@ export default {
       }
       try {
         const saved = await deleteGroupAFile(file.id)
-        this.applyOrder(saved, false)
+        this.syncEditingOrder(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }

@@ -101,12 +101,22 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
     lock_queue(db, _W)
     projects, mice, antigens, steps = _scheme_dicts(db)
     drafts = weekly_drafts(projects, mice, antigens, steps, monday)
+    keys = {_clamp_weekly("source_key", draft["source_key"]) for draft in drafts if draft.get("source_key")}
+    existing_by_key: dict[str, _W] = (
+        {row.source_key: row for row in db.scalars(select(_W).where(_W.source_key.in_(keys))).all() if row.source_key}
+        if keys
+        else {}
+    )
     created = updated = unchanged = removed = 0
     seen: set[str] = set()
     for draft in drafts:
         skey = _clamp_weekly("source_key", draft["source_key"])
         seen.add(skey)
-        row = db.scalar(select(_W).where(_W.source_key == skey))
+        row = existing_by_key.get(skey)
+        if row is None:
+            row = db.scalar(select(_W).where(_W.source_key == skey))
+            if row is not None:
+                existing_by_key[skey] = row
         location = locations_for_target(db, draft.get("target_name"))
         if row is not None and row.status == STATUS_DONE:
             unchanged += 1
@@ -114,6 +124,7 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
         if row is None:
             row = _W(source_key=skey, week_start=monday, status=STATUS_OPEN)
             db.add(row)
+            existing_by_key[skey] = row
             created += 1
         else:
             updated += 1

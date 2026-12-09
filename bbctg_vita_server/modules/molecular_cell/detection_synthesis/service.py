@@ -49,6 +49,7 @@ FILE_KIND_SUFFIXES = {
 }
 ARCHIVE_KIND = "zip"
 ARCHIVE_SUFFIX = ".zip"
+MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_FILES = 500
 _ARCHIVE_CHUNK = 1024 * 1024
 _ALLOWED_COMPRESS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
@@ -386,7 +387,12 @@ def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
     seen: set[str] = set()
     total = 0
     with archive:
-        for info in archive.infolist():
+        infos = archive.infolist()
+        if len(infos) > MAX_ARCHIVE_ENTRIES:
+            raise ValueError("压缩包内条目过多")
+        for info in infos:
+            if ((info.external_attr >> 16) & 0o170000) == 0o120000:
+                raise ValueError("压缩包内不能包含符号链接")
             raw_name = str(info.filename or "").replace("\\", "/")
             if info.is_dir() or raw_name.endswith("/"):
                 continue
@@ -523,4 +529,7 @@ def file_download(db: Session, file_id: int) -> tuple[Path, str]:
     record = db.get(_File, file_id)
     if record is None:
         raise NotFoundError(MISSING_FILE)
-    return _full_path(record.storage_path), record.original_name
+    path = _full_path(record.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_FILE)
+    return path, record.original_name

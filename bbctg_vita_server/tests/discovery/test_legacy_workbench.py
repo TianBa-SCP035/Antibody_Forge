@@ -109,6 +109,8 @@ class LegacyWorkbenchTests(DbTestCase):
         matched = service.get_list(self.db, {"target_name": "CCR", "run_on": "01-04", "mouse_type": "RenMab", "pm": "宋"})
         self.assertEqual(matched["total"], 1)
         self.assertEqual(matched["items"][0]["target_name"], "CCR4")
+        self.assertIsNone(matched["items"][0]["corrected_plate_no"])
+        self.assertIn("grade", matched["items"][0])
         self.assertEqual(service.get_list(self.db, {"target_name": "没有"})["total"], 0)
 
     def _count(self, model) -> int:

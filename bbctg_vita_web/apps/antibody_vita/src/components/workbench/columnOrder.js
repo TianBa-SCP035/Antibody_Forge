@@ -27,7 +27,7 @@ function sanitizeColors(colors) {
 export function createColumnOrder(
   storageKey,
   defaultColumns,
-  { pinFirstKey, pinLastKey, defaultHidden = [] } = {},
+  { pinFirstKey, pinLastKey, defaultHidden = [], placeMissingAfter = {} } = {},
 ) {
   function isPinned(key) {
     return key === pinFirstKey || key === pinLastKey
@@ -57,8 +57,14 @@ export function createColumnOrder(
       ordered.push(column)
       remaining.delete(column.key)
     }
+    // 缓存里没有的新列默认追加到末尾。placeMissingAfter 指定锚点时，锚点已经排进去就贴在它右边。
     for (const column of defaultColumns) {
-      if (remaining.has(column.key)) ordered.push(column)
+      if (!remaining.has(column.key)) continue
+      const anchor = placeMissingAfter[column.key]
+      const at = anchor ? ordered.findIndex((item) => item.key === anchor) : -1
+      if (at >= 0) ordered.splice(at + 1, 0, column)
+      else ordered.push(column)
+      remaining.delete(column.key)
     }
     return applyPins(ordered)
   }

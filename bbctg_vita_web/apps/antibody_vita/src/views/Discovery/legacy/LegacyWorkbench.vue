@@ -103,7 +103,8 @@ import { notifyApiError } from '#/api/errors'
 import { fetchLegacyWorkbenchList } from '#/api/discoveryLegacy'
 import { createColumnOrder } from '#/components/workbench/columnOrder'
 
-// 级别（grade）只留在库和接口里，列表不显示。列序记在这台浏览器，不改后端默认顺序。
+// 级别（grade）只留在库和接口里，列表不显示。校正板号默认在板号右边。
+// 这台浏览器存过的旧列序里没有校正板号时，仍插在板号右边，不甩到末尾。
 const COLUMNS = [
   { key: 'project_level', label: '项目等级', width: 96 },
   { key: 'target_name', label: '靶点', width: 88 },
@@ -123,6 +124,7 @@ const COLUMNS = [
   { key: 'screening_antigen', label: '筛选抗原', width: 120 },
   { key: 'positive_cell_count', label: '阳性细胞数', width: 110 },
   { key: 'plate_no', label: '板号', width: 110 },
+  { key: 'corrected_plate_no', label: '校正板号', width: 120 },
   { key: 'rna', label: 'RNA', width: 88 },
   { key: 'cdna_stored', label: 'cDNA板是否已入库', width: 140 },
   { key: 'pcr_stored', label: 'PCR板是否已入库', width: 130 },
@@ -130,7 +132,9 @@ const COLUMNS = [
   { key: 'remark', label: '备注', width: 120 },
   { key: 'sequencing_uploaded', label: '测序结果是否上传', width: 140 },
 ]
-const columnOrder = createColumnOrder('discoveryLegacyWorkbenchColumnOrder', COLUMNS)
+const columnOrder = createColumnOrder('discoveryLegacyWorkbenchColumnOrder', COLUMNS, {
+  placeMissingAfter: { corrected_plate_no: 'plate_no' },
+})
 const DRAG_THRESHOLD = 4
 
 function emptyQuery() {

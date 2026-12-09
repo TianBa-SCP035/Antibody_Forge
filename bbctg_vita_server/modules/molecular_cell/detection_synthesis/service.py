@@ -444,7 +444,7 @@ def add_archive(
     uploaded_by: str | None = None,
     mime_type: str | None = None,
 ) -> dict[str, Any]:
-    """存下 zip 本身，并把包内四种测序文件各记一行，供单独下载。再传一包会换掉上一包。"""
+    """存下 zip 本身，并把包内四种测序文件各记一行，供单独下载。再传一包另记一行，不删上一包。"""
     name = upload_filename(filename)
     if Path(name).suffix.lower() != ARCHIVE_SUFFIX:
         raise ValueError("请上传 zip 压缩包")
@@ -452,11 +452,6 @@ def add_archive(
         raise ValueError(f"{name}：文件内容为空")
     members = _archive_members(content)
     row = load_order(db, order_id, lock=True)
-    previous = list(db.scalars(select(_File).where(_File.order_id == row.id)).all())
-    old_paths = [item.storage_path for item in previous]
-    for item in previous:
-        db.delete(item)
-    db.flush()
     actor = (uploaded_by or "").strip() or None
     token = secrets.token_hex(8)
     folder = f"detection_synthesis/{row.detection_order_id}/{token}"
@@ -488,11 +483,6 @@ def add_archive(
         for path in written:
             path.unlink(missing_ok=True)
         raise
-    for storage in old_paths:
-        try:
-            _full_path(storage).unlink(missing_ok=True)
-        except ValueError:
-            continue
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 

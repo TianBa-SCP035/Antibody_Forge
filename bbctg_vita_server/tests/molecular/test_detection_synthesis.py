@@ -271,18 +271,42 @@ class DetectionSynthesisTests(DbTestCase):
                 self.db.expire_all()
                 still = detection.serialize_rows(self.db, [self.db.get(MolecularDetectionOrder, row.id)])[0]
                 self.assertEqual({item["original_name"] for item in still["files"]}, set(files))
-                replaced = detection.add_archive(
-                    self.db, row.id, "next.zip", _zip_bytes({"only.csv": b"CSV"}), uploaded_by="张三",
+                second_content = _zip_bytes({"only.csv": b"CSV"})
+                both = detection.add_archive(
+                    self.db, row.id, "next.zip", second_content, uploaded_by="张三",
                 )
                 self.assertEqual(
-                    {item["original_name"] for item in replaced["files"]},
-                    {"next.zip", "only.csv"},
+                    {item["original_name"] for item in both["files"]},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "next.zip", "only.csv"},
                 )
-                member = next(item for item in replaced["files"] if item["file_kind"] == "table")
-                kept = detection.delete_file(self.db, member["id"])
-                self.assertEqual({item["original_name"] for item in kept["files"]}, {"next.zip"})
-                archive = next(item for item in kept["files"] if item["file_kind"] == detection.ARCHIVE_KIND)
-                cleared = detection.delete_file(self.db, archive["id"])
+                by_name = {item["original_name"]: item for item in both["files"]}
+                csv_path, csv_name = detection.file_download(self.db, by_name["only.csv"]["id"])
+                self.assertEqual(csv_name, "only.csv")
+                self.assertEqual(Path(csv_path).read_bytes(), b"CSV")
+                first_member, first_member_name = detection.file_download(self.db, by_name["read.ab1"]["id"])
+                self.assertEqual(first_member_name, "read.ab1")
+                self.assertEqual(Path(first_member).read_bytes(), b"ABI")
+                kept_zip, kept_zip_name = detection.file_download(self.db, by_name["reads.zip"]["id"])
+                self.assertEqual(kept_zip_name, "reads.zip")
+                self.assertEqual(Path(kept_zip).read_bytes(), content)
+                next_path, next_name = detection.file_download(self.db, by_name["next.zip"]["id"])
+                self.assertEqual(next_name, "next.zip")
+                self.assertEqual(Path(next_path).read_bytes(), second_content)
+                kept = detection.delete_file(self.db, by_name["only.csv"]["id"])
+                self.assertEqual(
+                    {item["original_name"] for item in kept["files"]},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc", "next.zip"},
+                )
+                next_zip = next(item for item in kept["files"] if item["original_name"] == "next.zip")
+                after_next = detection.delete_file(self.db, next_zip["id"])
+                self.assertEqual(
+                    {item["original_name"] for item in after_next["files"]},
+                    {"reads.zip", "read.ab1", "read.fastq", "sheet.xlsx", "asm.clc"},
+                )
+                first_archive = next(
+                    item for item in after_next["files"] if item["file_kind"] == detection.ARCHIVE_KIND
+                )
+                cleared = detection.delete_file(self.db, first_archive["id"])
                 self.assertEqual(cleared["files"], [])
                 with self.assertRaisesRegex(ValueError, "zip"):
                     detection.add_archive(self.db, row.id, "read.ab1", b"ABI")

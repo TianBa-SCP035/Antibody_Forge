@@ -195,7 +195,7 @@
       <template #after-fields>
         <h3 class="file-title">测序文件</h3>
         <div class="file-slot-head">
-          <span>上传一个 zip，里面是 ABI、fast、表格、CLC。再传会换掉上一包。</span>
+          <span>上传 zip，里面是 ABI、fast、表格、CLC。再传一包会一起留着。</span>
           <ElUpload
             accept=".zip,application/zip"
             :show-file-list="false"

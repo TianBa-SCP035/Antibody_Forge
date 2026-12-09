@@ -43,7 +43,7 @@ PCR 转染保存（含批量保存）走完状态之后：`transfection_type` �
 
 种属、合成亚型、项目缩写只在这一页改，可空，最长 64。进度 `source_status` 也在这一页改，只能是待检测、检测中、检测完成、已送测、可合成。
 
-测序文件改成上传一个 zip，只接受未加密的普通 zip（存储或 deflate）。包里仍是这四种，按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`）。不解析、不预览内容，下载就是查看。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`，包内文件按上面的类型写。目录、`__MACOSX`、`.` 开头的杂项跳过；其他后缀整包拒绝。同名（只看文件名）拒绝。再传一个 zip 会换掉这一单上一包和清单。删压缩包会连包里列出的文件一起删；单独删某个文件只删那一行。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
+测序文件改成上传一个 zip，只接受未加密的普通 zip（存储或 deflate）。包里仍是这四种，按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`）。不解析、不预览内容，下载就是查看。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`，包内文件按上面的类型写。目录、`__MACOSX`、`.` 开头的杂项跳过；其他后缀整包拒绝。同名（只看文件名）拒绝。再传一个 zip 另记一行，上一包和包里的文件都留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
 
 ## 5. 结题
 

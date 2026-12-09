@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api import api_routes
+from core.errors import NotFoundError
 from db.session import get_db
 from main import create_app
 from models.molecular_cell import MolecularGroupBOrder, MolecularTransfectionOrder
@@ -291,6 +292,69 @@ class GroupBTests(DbTestCase):
         self.assertEqual(cleared["start_date"], "2026-12-01")
         self.assertEqual(cleared["conclude_date"], "2026-12-02")
 
+    def test_close_status_only_changes_status(self):
+        created = service.save(self.db, {
+            "project_code": "P7",
+            "project_level": "普通",
+            "eng_requirement": "别清",
+            "build_need_type": "稳转细胞系",
+            "eng_type": "改造",
+        }, created_by="杨静")
+        service.save(self.db, {"id": created["id"], "remark": "还在", "mark_started": True}, created_by="杨静")
+        closed = service.close_status(self.db, created["id"])
+        self.assertEqual(closed["status"], service.STATUS_CLOSED)
+        self.assertIsNone(closed["conclude_date"])
+        self.assertEqual(closed["start_date"], today_local().isoformat())
+        self.assertEqual(closed["remark"], "还在")
+        self.assertEqual(closed["eng_requirement"], "别清")
+        self.assertEqual(closed["build_need_type"], "稳转细胞系")
+        self.assertEqual(closed["project_code"], "P7")
+        self.assertEqual(closed["project_level"], "普通")
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        with self.assertRaisesRegex(ValueError, "已经结题"):
+            service.close_status(self.db, created["id"])
+        self.db.rollback()
+        kept = service.load_order(self.db, created["id"])
+        self.assertEqual(kept.status, service.STATUS_CLOSED)
+        self.assertIsNone(kept.conclude_date)
+
+        dated = service.save(self.db, {
+            "project_code": "P7b",
+            "conclude_date": "2026-02-02",
+            "start_date": "2026-02-01",
+        })
+        closed_dated = service.close_status(self.db, dated["id"])
+        self.assertEqual(closed_dated["status"], service.STATUS_CLOSED)
+        self.assertEqual(closed_dated["conclude_date"], "2026-02-02")
+        self.assertEqual(closed_dated["start_date"], "2026-02-01")
+
+        old = service.save(self.db, {"project_code": "P7c", "conclude_date": "2026-03-03"})
+        row = service.load_order(self.db, old["id"])
+        row.status = service.STATUS_DONE
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "旧的已完成"):
+            service.close_status(self.db, old["id"])
+        self.db.rollback()
+        kept_old = service.load_order(self.db, old["id"])
+        self.assertEqual(kept_old.status, service.STATUS_DONE)
+        self.assertEqual(kept_old.conclude_date.isoformat(), "2026-03-03")
+        self.assertEqual(kept_old.project_code, "P7c")
+        self.assertEqual(self.db.query(MolecularGroupBOrder).count(), 3)
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_delete_only_this_order(self):
+        first = service.save(self.db, {"project_code": "D1", "remark": "留下"}, created_by="杨静")
+        second = service.save(self.db, {"project_code": "D2"})
+        removed = service.delete_order(self.db, first["id"])
+        self.assertEqual(removed, {"id": first["id"]})
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, first["id"]))
+        kept = service.load_order(self.db, second["id"])
+        self.assertEqual(kept.project_code, "D2")
+        self.assertEqual(self.db.query(MolecularGroupBOrder).count(), 1)
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        with self.assertRaises(NotFoundError):
+            service.delete_order(self.db, first["id"])
+
     def test_service_has_no_downstream_or_external_call(self):
         tree = ast.parse(inspect.getsource(service))
         imported = []
@@ -309,6 +373,8 @@ class GroupBTests(DbTestCase):
             "/api/molecular-cell/group-b/list",
             "/api/molecular-cell/group-b/save",
             "/api/molecular-cell/group-b/conclude",
+            "/api/molecular-cell/group-b/close",
+            "/api/molecular-cell/group-b/delete",
         })
 
 
@@ -512,6 +578,65 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(closed["plasmid_destination"], "留下")
         self.assertEqual(closed["build_need_type"], "报告细胞系")
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_close_and_delete_require_edit(self):
+        denied = self._make_client(set())
+        page = self._make_client({"molecular.page.group_b"})
+        edit = self._make_client({"molecular.group_b.edit"})
+        for client in (denied, page):
+            self.assertEqual(client.post("/api/molecular-cell/group-b/close", json={"id": 1}).status_code, 403)
+            self.assertEqual(client.post("/api/molecular-cell/group-b/delete", json={"id": 1}).status_code, 403)
+
+        saved = edit.post("/api/molecular-cell/group-b/save", json={
+            "project_code": "C1",
+            "conclude_date": "2026-01-02",
+            "eng_requirement": "别清",
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        body = saved.json()["data"]
+        closed = edit.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
+        self.assertEqual(closed.status_code, 200, closed.text)
+        data = closed.json()["data"]
+        self.assertEqual(data["status"], "结题")
+        self.assertEqual(data["conclude_date"], "2026-01-02")
+        self.assertEqual(data["eng_requirement"], "别清")
+        self.assertIsNone(data["start_date"])
+        again = edit.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
+        self.assertEqual(again.status_code, 422)
+        self.assertIn("已经结题", again.json()["message"])
+        self.db.rollback()
+        still = self.db.get(MolecularGroupBOrder, body["id"])
+        self.assertEqual(still.status, "结题")
+        self.assertEqual(still.conclude_date.isoformat(), "2026-01-02")
+
+        old = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C2", "conclude_date": "2026-03-03"})
+        self.assertEqual(old.status_code, 200, old.text)
+        old_id = old.json()["data"]["id"]
+        row = self.db.get(MolecularGroupBOrder, old_id)
+        row.status = "已完成"
+        self.db.commit()
+        blocked = edit.post("/api/molecular-cell/group-b/close", json={"id": old_id})
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertIn("旧的已完成", blocked.json()["message"])
+        self.db.rollback()
+        kept_old = self.db.get(MolecularGroupBOrder, old_id)
+        self.assertEqual(kept_old.status, "已完成")
+        self.assertEqual(kept_old.conclude_date.isoformat(), "2026-03-03")
+
+        other = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C3"})
+        self.assertEqual(other.status_code, 200, other.text)
+        other_id = other.json()["data"]["id"]
+        removed = edit.post("/api/molecular-cell/group-b/delete", json={"id": body["id"]})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()["data"], {"id": body["id"]})
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, body["id"]))
+        self.assertEqual(self.db.get(MolecularGroupBOrder, other_id).project_code, "C3")
+        self.assertEqual(self.db.get(MolecularGroupBOrder, old_id).status, "已完成")
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        missing = edit.post("/api/molecular-cell/group-b/delete", json={"id": 99999})
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(page.post("/api/molecular-cell/group-b/delete", json={"id": other_id}).status_code, 403)
+        self.assertIsNotNone(self.db.get(MolecularGroupBOrder, other_id))
 
 
 if __name__ == "__main__":

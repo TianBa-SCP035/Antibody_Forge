@@ -19,3 +19,11 @@ export function saveGroupBOrder(data: Record<string, unknown>) {
 export function concludeGroupBOrder(id: number) {
   return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
+
+export function closeGroupBOrder(id: number) {
+  return requestClient.post(`${BASE}/close`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function deleteGroupBOrder(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}

@@ -51,3 +51,13 @@ def save_order(
 @router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="B组直接结题")])
 def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.conclude(db, data.id))
+
+
+@router.post("/close", dependencies=[require(EDIT_PERMISSION, audit="B组结题")])
+def close_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.close_status(db, data.id))
+
+
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除B组抗原细胞系质粒构建")])
+def delete_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.delete_order(db, data.id))

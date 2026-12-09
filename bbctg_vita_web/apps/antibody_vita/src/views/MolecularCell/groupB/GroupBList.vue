@@ -204,6 +204,16 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="操作" width="180" fixed="right" align="center">
+          <template #default="{ row }">
+            <GroupBRowActions
+              :row="row"
+              :can-edit="canEdit"
+              @close="handleClose"
+              @delete="handleDelete"
+            />
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -227,6 +237,7 @@ import {
   ElDatePicker,
   ElInput,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElPagination,
   ElSelect,
@@ -237,11 +248,14 @@ import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
+  closeGroupBOrder,
+  deleteGroupBOrder,
   fetchGroupBList,
   GROUP_B_EDIT,
   GROUP_B_PAGE,
   saveGroupBOrder,
 } from '#/api/molecularGroupB'
+import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 
 const CELL_KEYS = [
@@ -274,6 +288,7 @@ export default {
     ElInput,
     ElOption,
     ElPagination,
+    GroupBRowActions,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -308,7 +323,7 @@ export default {
         { status: '待开展', hint: '还没开始', tone: 'stat-blue' },
         { status: '质粒构建中', hint: '改造已开工', tone: 'stat-orange' },
         { status: '质粒合成中', hint: '合成已开工', tone: 'stat-teal' },
-        { status: '结题', hint: '点完成', tone: 'stat-green' },
+        { status: '结题', hint: '点完成或结题', tone: 'stat-green' },
         { status: '已完成', hint: '旧的直接结题', tone: 'stat-green' },
       ]
     },
@@ -385,6 +400,75 @@ export default {
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    async handleClose(row) {
+      if (!row?.id) return
+      if (row.status === '结题') {
+        ElMessage.info('这张单已经结题')
+        return
+      }
+      if (row.status === '已完成') {
+        ElMessage.warning('这是旧的已完成，不能改成结题')
+        return
+      }
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限结题')
+        return
+      }
+      const token = `${row.id}:close`
+      if (this.stamping[token]) return
+      try {
+        await ElMessageBox.confirm(
+          `把 ${row.group_b_order_id} 标成结题？只改这一张的状态，不填结束日期。`,
+          '结题',
+          { type: 'warning', confirmButtonText: '结题' },
+        )
+      } catch {
+        return
+      }
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        const saved = await closeGroupBOrder(row.id)
+        this.patchRow(saved)
+        ElMessage.success('已结题')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结题失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    async handleDelete(row) {
+      if (!row?.id) return
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限删除工单')
+        return
+      }
+      const token = `${row.id}:delete`
+      if (this.stamping[token]) return
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${row.group_b_order_id}？只删这一张，不能恢复。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        await deleteGroupBOrder(row.id)
+        ElMessage.success('已删除')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
       } finally {
         const next = { ...this.stamping }
         delete next[token]

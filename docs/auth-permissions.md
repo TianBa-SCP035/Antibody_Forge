@@ -164,8 +164,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.group_a` | page | A组构建查询、新建、改手填字段、策略表格上传和下载 |
 | `molecular.group_a.handoff` | action | 直接结题、交到质粒转染 |
 | `molecular.group_a.place_from_synthesis` | action | 合成与验证里把改造单下到 A组。不进角色权限包 |
-| `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，并改项目号、靶点、下单人、下单日期、改造类型、质粒构建需求类型、标签 |
-| `molecular.group_b.edit` | action | 手工新建、点开始、点完成。备注只认显示名杨静或王雅洁，不看这个码。补进 molecular_admin，不进 visitor_readonly |
+| `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，并改项目号、项目等级、靶点、下单人、下单日期、改造类型、质粒构建需求类型、标签 |
+| `molecular.group_b.edit` | action | 手工新建、点开始、点完成、操作栏结题和删除。备注只认显示名杨静或王雅洁，不看这个码。补进 molecular_admin，不进 visitor_readonly |
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行 |
 | `molecular.reference_drug.edit` | action | 下单、结题、补合成时间和项目等级、按模板上传。只进 molecular_admin |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |

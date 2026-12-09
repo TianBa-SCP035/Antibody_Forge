@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：主表直接改。点开始按改造类型开工，点完成写成结题。不交细胞系，不对接外部系统。"""
+"""B组抗原细胞系质粒构建：主表直接改。点开始按改造类型开工，点完成写成结题。操作栏结题只改状态。不交细胞系，不对接外部系统。"""
 
 import secrets
 import string
@@ -264,3 +264,25 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def close_status(db: Session, row_id: int) -> dict[str, Any]:
+    """操作栏结题：只把状态改成结题。不填结束日期，不走直接结题。"""
+    row = load_order(db, row_id, lock=True)
+    if row.status == STATUS_CLOSED:
+        raise ValueError("这张单已经结题")
+    if row.status == STATUS_DONE:
+        raise ValueError("这是旧的已完成，不能改成结题")
+    row.status = STATUS_CLOSED
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
+
+
+def delete_order(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一张 B组单。不删别的表，不建下游。"""
+    row = load_order(db, row_id, lock=True)
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    return {"id": deleted_id}

@@ -14,6 +14,7 @@ from main import create_app
 from models.molecular_cell import MolecularReferenceDrug
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
+from core.errors import ForbiddenError
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.reference_drug import service
 from support import DbTestCase
@@ -46,7 +47,7 @@ class ReferenceDrugTests(DbTestCase):
             "ordered_by": "别人",
             "ref_no": "REF-000000-HACK00",
             "status": "待审批",
-            "project_level": "S",
+            "project_level": " 普通 ",
         }, ordered_by="杨静")
         self.assertRegex(created["ref_no"], REF_RE)
         self.assertNotEqual(created["ref_no"], "REF-000000-HACK00")
@@ -58,39 +59,39 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(created["heavy_chain_seq"], "QVQLQV")
         self.assertIsNone(created["synthesis_started_at"])
         self.assertIsNone(created["synthesis_ended_at"])
-        self.assertEqual(created["project_level"], "S")
-
-        ended_only = service.save(self.db, {
-            "id": created["id"],
-            "synthesis_ended_at": "2026-12-09 11:30:00",
-        })
-        self.assertEqual(ended_only["status"], service.STATUS_WAITING)
-        self.assertIsNone(ended_only["synthesis_started_at"])
-        self.assertEqual(ended_only["synthesis_ended_at"], "2026-12-09 11:30:00")
+        self.assertEqual(created["project_level"], "普通")
+        with self.assertRaisesRegex(ValueError, "只能选普通或加急"):
+            service.save(self.db, {"id": created["id"], "project_level": "S"})
 
         running = service.save(self.db, {
             "id": created["id"],
             "status": "审批中",
-            "ordered_by": "别人",
             "ref_no": "REF-000000-HACK00",
             "synthesis_started_at": "2026-12-09 10:00",
-            "synthesis_ended_at": "2026-12-10",
-            "project_level": " A ",
+            "project_level": "加急",
         })
         self.assertEqual(running["status"], service.STATUS_RUNNING)
         self.assertEqual(running["ordered_by"], "杨静")
         self.assertEqual(running["ref_no"], created["ref_no"])
         self.assertEqual(running["synthesis_started_at"], "2026-12-09 10:00:00")
-        self.assertEqual(running["synthesis_ended_at"], "2026-12-10 00:00:00")
-        self.assertEqual(running["project_level"], "A")
+        self.assertIsNone(running["synthesis_ended_at"])
+        self.assertEqual(running["project_level"], "加急")
+        self.assertEqual(running["antibody_name"], "对照-1")
 
         waiting = service.save(self.db, {"id": created["id"], "synthesis_started_at": ""})
         self.assertEqual(waiting["status"], service.STATUS_WAITING)
         self.assertIsNone(waiting["synthesis_started_at"])
-        self.assertEqual(waiting["synthesis_ended_at"], "2026-12-10 00:00:00")
+        self.assertEqual(waiting["project_level"], "加急")
 
-        stored = service.conclude(self.db, created["id"])
-        self.assertEqual(stored["status"], service.STATUS_STORED)
+        finished = service.save(self.db, {
+            "id": created["id"],
+            "synthesis_ended_at": "2026-12-09 11:30:00",
+        })
+        self.assertEqual(finished["status"], service.STATUS_STORED)
+        self.assertIsNone(finished["synthesis_started_at"])
+        self.assertEqual(finished["synthesis_ended_at"], "2026-12-09 11:30:00")
+        self.assertEqual(finished["antibody_name"], "对照-1")
+
         cleared = service.save(self.db, {
             "id": created["id"],
             "status": "等待合成",
@@ -133,11 +134,11 @@ class ReferenceDrugTests(DbTestCase):
             "synthesis_ended_at": "2026-12-09 18:00:00",
             "project_level": "普通",
         }, ordered_by="杨静")
-        self.assertEqual(created["status"], service.STATUS_RUNNING)
+        self.assertEqual(created["status"], service.STATUS_STORED)
         self.assertIsNone(created["remark"])
-        noted = service.save(self.db, {"id": created["id"], "remark": " 第一行\n第二行 "})
+        noted = service.save(self.db, {"id": created["id"], "remark": " 第一行\n第二行 "}, ordered_by="杨静")
         self.assertEqual(noted["remark"], "第一行\n第二行")
-        self.assertEqual(noted["status"], service.STATUS_RUNNING)
+        self.assertEqual(noted["status"], service.STATUS_STORED)
         self.assertEqual(noted["ordered_by"], "杨静")
         self.assertEqual(noted["ordered_at"], created["ordered_at"])
         self.assertEqual(noted["synthesis_started_at"], "2026-12-09 08:00:00")
@@ -145,19 +146,19 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(noted["project_level"], "普通")
         listed = service.get_list(self.db, {})
         self.assertEqual(listed["items"][0]["remark"], "第一行\n第二行")
-        long_ok = service.save(self.db, {"id": created["id"], "remark": "字" * 1000})
+        long_ok = service.save(self.db, {"id": created["id"], "remark": "字" * 1000}, ordered_by="杨静")
         self.assertEqual(len(long_ok["remark"]), 1000)
         with self.assertRaisesRegex(ValueError, "备注不能超过 1000"):
             service.save(self.db, {
                 "id": created["id"],
                 "remark": "字" * 1001,
                 "project_level": "加急",
-            })
+            }, ordered_by="杨静")
         self.db.rollback()
         kept = self.db.query(MolecularReferenceDrug).filter_by(id=created["id"]).one()
         self.assertEqual(len(kept.remark), 1000)
         self.assertEqual(kept.project_level, "普通")
-        self.assertEqual(kept.status, service.STATUS_RUNNING)
+        self.assertEqual(kept.status, service.STATUS_STORED)
         self.assertEqual(kept.synthesis_started_at, datetime(2026, 12, 9, 8, 0, 0))
         self.assertEqual(kept.synthesis_ended_at, datetime(2026, 12, 9, 18, 0, 0))
         with self.assertRaisesRegex(ValueError, "靶点不能超过 128"):
@@ -165,14 +166,14 @@ class ReferenceDrugTests(DbTestCase):
                 "id": created["id"],
                 "target_name": "靶" * 129,
                 "remark": "不该落下",
-            })
+            }, ordered_by="杨静")
         self.db.rollback()
         kept = self.db.query(MolecularReferenceDrug).filter_by(id=created["id"]).one()
         self.assertEqual(len(kept.remark), 1000)
         self.assertIsNone(kept.target_name)
-        cleared = service.save(self.db, {"id": created["id"], "remark": "  \n  "})
+        cleared = service.save(self.db, {"id": created["id"], "remark": "  \n  "}, ordered_by="杨静")
         self.assertIsNone(cleared["remark"])
-        self.assertEqual(cleared["status"], service.STATUS_RUNNING)
+        self.assertEqual(cleared["status"], service.STATUS_STORED)
         self.assertEqual(cleared["synthesis_started_at"], "2026-12-09 08:00:00")
         self.assertEqual(cleared["synthesis_ended_at"], "2026-12-09 18:00:00")
         self.assertEqual(cleared["ordered_by"], "杨静")
@@ -190,7 +191,7 @@ class ReferenceDrugTests(DbTestCase):
         )
         self.db.add(stored)
         self.db.commit()
-        only_note = service.save(self.db, {"id": stored.id, "remark": "入库后\n只改备注"})
+        only_note = service.save(self.db, {"id": stored.id, "remark": "入库后\n只改备注"}, ordered_by="王雅洁")
         self.assertEqual(only_note["status"], service.STATUS_STORED)
         self.assertEqual(only_note["remark"], "入库后\n只改备注")
         self.assertEqual(only_note["ordered_by"], "旧人")
@@ -275,23 +276,116 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(row.antibody_name, "Ab-9")
         self.assertIsNone(row.project_level)
 
+    def test_page_user_edits_cells_but_order_fields_stay_with_named_people(self):
+        created = service.save(self.db, {"antibody_name": "对照", "target_name": "VISTA"}, ordered_by="测试员")
+        self.assertEqual(service.get_list(self.db, {})["remark_limit"], service._remark_limit())
+        with self.assertRaisesRegex(ForbiddenError, "没有权限下单"):
+            service.save(self.db, {"antibody_name": "不行"}, ordered_by="测试员", can_edit=False)
+        edited = service.save(self.db, {
+            "id": created["id"],
+            "target_name": " PD-1 ",
+            "project_level": "普通",
+        }, ordered_by="测试员", can_edit=False)
+        self.assertEqual(edited["target_name"], "PD-1")
+        self.assertEqual(edited["project_level"], "普通")
+        self.assertEqual(edited["antibody_name"], "对照")
+        self.assertEqual(edited["ordered_by"], "测试员")
+        self.assertEqual(edited["status"], service.STATUS_WAITING)
+        with self.assertRaisesRegex(ForbiddenError, "合成时间"):
+            service.save(self.db, {
+                "id": created["id"],
+                "synthesis_started_at": "2026-12-09 09:00:00",
+            }, ordered_by="测试员", can_edit=False)
+        with self.assertRaisesRegex(ForbiddenError, "杨静或王雅洁"):
+            service.save(self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="测试员")
+        changed = service.save(self.db, {
+            "id": created["id"],
+            "ordered_by": "王雅洁",
+            "ordered_at": "2026-12-09 08:00:00",
+        }, ordered_by="杨静", can_edit=False)
+        self.assertEqual(changed["ordered_by"], "王雅洁")
+        self.assertEqual(changed["ordered_at"], "2026-12-09 08:00:00")
+        self.assertEqual(changed["target_name"], "PD-1")
+        again = service.save(self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="王雅洁")
+        self.assertEqual(again["ordered_by"], "杨静")
+        self.assertEqual(again["ordered_at"], "2026-12-09 08:00:00")
 
-def _user(permissions) -> UserContext:
-    return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)
+    def test_remark_when_column_exists(self):
+        limit = service._remark_limit()
+        column = MolecularReferenceDrug.__table__.columns.get("remark")
+        if column is None:
+            self.assertIsNone(limit)
+            return
+        self.assertEqual(column.comment, "备注")
+        self.assertEqual(limit, column.type.length)
+        created = service.save(self.db, {
+            "antibody_name": "Ab",
+            "project_level": "普通",
+            "synthesis_started_at": "2026-12-09 08:00:00",
+        }, ordered_by="杨静")
+        saved = service.save(
+            self.db,
+            {"id": created["id"], "remark": "第一行\n第二行"},
+            ordered_by="测试员",
+            can_edit=False,
+        )
+        self.assertEqual(saved["remark"], "第一行\n第二行")
+        self.assertEqual(saved["ordered_by"], "杨静")
+        self.assertEqual(saved["ordered_at"], created["ordered_at"])
+        self.assertEqual(saved["synthesis_started_at"], "2026-12-09 08:00:00")
+        self.assertIsNone(saved["synthesis_ended_at"])
+        self.assertEqual(saved["project_level"], "普通")
+        self.assertEqual(saved["status"], service.STATUS_RUNNING)
+        self.assertEqual(saved["antibody_name"], "Ab")
+        renamed = service.save(
+            self.db,
+            {"id": created["id"], "antibody_name": "新"},
+            ordered_by="测试员",
+            can_edit=False,
+        )
+        self.assertEqual(renamed["remark"], "第一行\n第二行")
+        self.assertEqual(renamed["antibody_name"], "新")
+        self.assertEqual(renamed["status"], service.STATUS_RUNNING)
+        cleared = service.save(
+            self.db,
+            {"id": created["id"], "remark": "  \n  "},
+            ordered_by="测试员",
+            can_edit=False,
+        )
+        self.assertIsNone(cleared["remark"])
+        self.assertEqual(cleared["ordered_by"], "杨静")
+        self.assertEqual(cleared["ordered_at"], created["ordered_at"])
+        self.assertEqual(cleared["synthesis_started_at"], "2026-12-09 08:00:00")
+        self.assertIsNone(cleared["synthesis_ended_at"])
+        self.assertEqual(cleared["project_level"], "普通")
+        self.assertEqual(cleared["status"], service.STATUS_RUNNING)
+        with self.assertRaisesRegex(ValueError, "不能超过"):
+            service.save(self.db, {"id": created["id"], "remark": "字" * (limit + 1)}, ordered_by="测试员")
+
+
+def _user(permissions, display_name="测试员") -> UserContext:
+    return UserContext(
+        id=2,
+        username="tester",
+        display_name=display_name,
+        roles=[],
+        permissions=permissions,
+        is_superuser=False,
+    )
 
 
 class ReferenceDrugHttpTests(DbTestCase):
     tables = (MolecularReferenceDrug, SysFeatureFlag)
 
-    def _client(self, permissions: set[str]) -> TestClient:
+    def _client(self, permissions: set[str], display_name: str = "测试员") -> TestClient:
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
 
         def _override_ctx():
-            return _user(permissions)
+            return _user(permissions, display_name)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -324,6 +418,45 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(body["ordered_by"], "测试员")
         self.assertRegex(body["ref_no"], REF_RE)
         self.assertTrue(body["ordered_at"])
+        listed = page.post("/api/molecular-cell/reference-drug/list", json={})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["data"]["remark_limit"], service._remark_limit())
+        cell = page.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "target_name": "PD-1",
+            "project_level": "加急",
+        })
+        self.assertEqual(cell.status_code, 200, cell.text)
+        self.assertEqual(cell.json()["data"]["target_name"], "PD-1")
+        self.assertEqual(cell.json()["data"]["project_level"], "加急")
+        self.assertEqual(cell.json()["data"]["antibody_name"], "手建")
+        self.assertEqual(cell.json()["data"]["status"], service.STATUS_WAITING)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "synthesis_started_at": "2026-12-09 09:00:00",
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "ordered_by": "杨静",
+        }).status_code, 403)
+        self.assertEqual(edit.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "ordered_by": "杨静",
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "project_level": "S",
+        }).status_code, 422)
+        yang = self._client({"molecular.page.reference_drug", "molecular.reference_drug.edit"}, "杨静")
+        renamed = yang.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "ordered_by": "王雅洁",
+            "ordered_at": "2026-12-09 08:00:00",
+        })
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual(renamed.json()["data"]["ordered_by"], "王雅洁")
+        self.assertEqual(renamed.json()["data"]["ordered_at"], "2026-12-09 08:00:00")
+        self.assertEqual(renamed.json()["data"]["project_level"], "加急")
         running = edit.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "synthesis_started_at": "2026-12-09 09:00:00",
@@ -335,6 +468,17 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(concluded.json()["data"]["status"], service.STATUS_STORED)
         self.assertEqual(concluded.json()["data"]["synthesis_started_at"], "2026-12-09 09:00:00")
         self.assertIsNone(concluded.json()["data"]["synthesis_ended_at"])
+        fresh = edit.post("/api/molecular-cell/reference-drug/save", json={"antibody_name": "点完成"})
+        self.assertEqual(fresh.status_code, 200, fresh.text)
+        finished = edit.post("/api/molecular-cell/reference-drug/save", json={
+            "id": fresh.json()["data"]["id"],
+            "synthesis_ended_at": "2026-12-09 12:00:00",
+        })
+        self.assertEqual(finished.status_code, 200, finished.text)
+        self.assertEqual(finished.json()["data"]["status"], service.STATUS_STORED)
+        self.assertEqual(finished.json()["data"]["synthesis_ended_at"], "2026-12-09 12:00:00")
+        self.assertIsNone(finished.json()["data"]["synthesis_started_at"])
+        self.assertEqual(finished.json()["data"]["antibody_name"], "点完成")
         exported = page.post("/api/molecular-cell/reference-drug/export", json={"ids": [body["id"]]})
         self.assertEqual(exported.status_code, 200, exported.text)
         sheet_rows = list(load_workbook(BytesIO(exported.content)).active.iter_rows(values_only=True))

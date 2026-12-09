@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">对照药合成</h1>
-        <p class="page-subtitle">下单后是等待合成。列表点开始写成当时时间，未结题变为合成中；点完成只写结束时间。结题后已入库。下载要先勾选。</p>
+        <p class="page-subtitle">在列表里改。点开始写成当时时间，没入库就变成合成中；点完成写成当时时间并入库。结题只改状态。下载要先勾选。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -41,22 +41,61 @@
         :data="list"
         size="small"
         stripe
-        highlight-current-row
         row-key="id"
         empty-text="还没有对照药"
-        @row-click="onRowClick"
         @selection-change="onSelectionChange"
       >
         <ElTableColumn type="selection" width="42" />
-        <ElTableColumn prop="ref_no" label="内部编号" min-width="148" />
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="antibody_name" label="抗体名称" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="heavy_chain_name" label="重链名称" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="heavy_chain_seq" label="重链序列" min-width="160" show-overflow-tooltip />
-        <ElTableColumn prop="light_chain_name" label="轻链名称" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="light_chain_seq" label="轻链序列" min-width="160" show-overflow-tooltip />
-        <ElTableColumn prop="ordered_by" label="下单人" width="88" show-overflow-tooltip />
-        <ElTableColumn prop="ordered_at" label="下单时间" min-width="150" />
+        <ElTableColumn prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip />
+        <ElTableColumn
+          v-for="col in textColumns"
+          :key="col.key"
+          :label="col.label"
+          :min-width="col.width"
+        >
+          <template #default="{ row }">
+            <ElInput
+              v-model="row[col.key]"
+              class="cell-editor"
+              size="small"
+              :type="col.long ? 'textarea' : 'text'"
+              :autosize="col.long ? { minRows: 1, maxRows: 4 } : undefined"
+              :maxlength="col.max"
+              @click.stop
+              @blur="commitCell(row, col.key)"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="下单人" width="110">
+          <template #default="{ row }">
+            <ElInput
+              v-if="canEditOrder"
+              v-model="row.ordered_by"
+              class="cell-editor"
+              size="small"
+              maxlength="64"
+              @click.stop
+              @blur="commitCell(row, 'ordered_by')"
+            />
+            <span v-else>{{ row.ordered_by || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="下单时间" min-width="188">
+          <template #default="{ row }">
+            <ElDatePicker
+              v-if="canEditOrder"
+              v-model="row.ordered_at"
+              class="cell-editor"
+              type="datetime"
+              value-format="YYYY-MM-DD HH:mm:ss"
+              size="small"
+              clearable
+              @click.stop
+              @change="commitCell(row, 'ordered_at')"
+            />
+            <span v-else>{{ row.ordered_at || '' }}</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="合成开始时间" min-width="168">
           <template #default="{ row }">
             <span v-if="canEdit && !row.synthesis_started_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
@@ -73,15 +112,46 @@
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="project_level" label="项目等级" width="88" show-overflow-tooltip />
+        <ElTableColumn label="项目等级" width="120">
+          <template #default="{ row }">
+            <ElSelect
+              v-model="row.project_level"
+              class="cell-editor"
+              size="small"
+              clearable
+              placeholder=""
+              @click.stop
+              @change="commitCell(row, 'project_level')"
+            >
+              <ElOption label="普通" value="普通" />
+              <ElOption label="加急" value="加急" />
+            </ElSelect>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="status" label="状态" width="88" />
-        <ElTableColumn label="操作" width="76" fixed="right">
+        <ElTableColumn label="操作" width="76">
           <template #default="{ row }">
             <ElButton
               v-if="canEdit && row.status !== storedStatus"
               size="small"
+              @mousedown.stop
               @click.stop="concludeRow(row)"
             >结题</ElButton>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="remarkMax" label="备注" min-width="180">
+          <template #default="{ row }">
+            <ElInput
+              v-if="canEditOrder"
+              v-model="row.remark"
+              class="cell-editor"
+              type="textarea"
+              :autosize="{ minRows: 1, maxRows: 4 }"
+              :maxlength="remarkMax"
+              @click.stop
+              @blur="commitCell(row, 'remark')"
+            />
+            <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -97,50 +167,6 @@
         @current-change="getList"
       />
     </ElCard>
-
-    <WorkbenchDrawer
-      v-model="drawerVisible"
-      size="680px"
-      label-width="108px"
-      title-mark
-      :title="editingRow?.antibody_name || editingRow?.ref_no || '对照药合成'"
-      :row="editingRow"
-      :sections="editorSections"
-      :has-prev="hasPrev"
-      :has-next="hasNext"
-      @shift="shiftEditor"
-    >
-      <template #meta>
-        <p v-if="editingRow" class="drawer-header-meta">{{ editingRow.status }} · {{ editingRow.ref_no }}</p>
-      </template>
-      <template #field="{ field }">
-        <ElDatePicker
-          v-if="dateKeys.has(field.key) && canEdit"
-          v-model="editingRow[field.key]"
-          type="datetime"
-          value-format="YYYY-MM-DD HH:mm:ss"
-          clearable
-          placeholder="选择时间"
-          @change="saveManual(field.key)"
-        />
-        <ElInput
-          v-else-if="longKeys.has(field.key) && canEdit"
-          v-model="editingRow[field.key]"
-          type="textarea"
-          :rows="3"
-          :maxlength="20000"
-          @blur="saveManual(field.key)"
-        />
-        <ElInput
-          v-else-if="editableKeys.has(field.key) && canEdit"
-          v-model="editingRow[field.key]"
-          :maxlength="textLimit(field.key)"
-          clearable
-          @blur="saveManual(field.key)"
-        />
-        <span v-else>{{ display(field.key) }}</span>
-      </template>
-    </WorkbenchDrawer>
   </div>
 </template>
 
@@ -152,7 +178,9 @@ import {
   ElInput,
   ElMessage,
   ElMessageBox,
+  ElOption,
   ElPagination,
+  ElSelect,
   ElTable,
   ElTableColumn,
   ElUpload,
@@ -169,31 +197,26 @@ import {
   REFERENCE_DRUG_EDIT,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
-import { WorkbenchDrawer } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 
-const EDITABLE = [
-  'target_name',
-  'antibody_name',
-  'heavy_chain_name',
-  'heavy_chain_seq',
-  'light_chain_name',
-  'light_chain_seq',
-  'synthesis_started_at',
-  'synthesis_ended_at',
-  'project_level',
+const TEXT_COLUMNS = [
+  { key: 'target_name', label: '靶点', width: 120, max: 128 },
+  { key: 'antibody_name', label: '抗体名称', width: 140, max: 255 },
+  { key: 'heavy_chain_name', label: '重链名称', width: 140, max: 255 },
+  { key: 'heavy_chain_seq', label: '重链序列', width: 180, max: 20000, long: true },
+  { key: 'light_chain_name', label: '轻链名称', width: 140, max: 255 },
+  { key: 'light_chain_seq', label: '轻链序列', width: 180, max: 20000, long: true },
 ]
-const LONG_KEYS = new Set(['heavy_chain_seq', 'light_chain_seq'])
-const DATE_KEYS = new Set(['synthesis_ended_at'])
-const LIST_STAMP_KEYS = new Set(['synthesis_started_at', 'synthesis_ended_at'])
-const LIMITS = {
-  target_name: 128,
-  antibody_name: 255,
-  heavy_chain_name: 255,
-  light_chain_name: 255,
-  project_level: 64,
-}
+const CELL_KEYS = [
+  ...TEXT_COLUMNS.map((col) => col.key),
+  'ordered_by',
+  'ordered_at',
+  'project_level',
+  'remark',
+]
+const OWNER_KEYS = new Set(['ordered_by', 'ordered_at', 'remark'])
+const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
   name: 'ReferenceDrugList',
@@ -202,11 +225,12 @@ export default {
     ElCard,
     ElDatePicker,
     ElInput,
+    ElOption,
     ElPagination,
+    ElSelect,
     ElTable,
     ElTableColumn,
     ElUpload,
-    WorkbenchDrawer,
   },
   data() {
     return {
@@ -216,84 +240,51 @@ export default {
       list: [],
       total: 0,
       listQuery: { page: 1, limit: 20, keyword: '' },
-      drawerVisible: false,
-      editingRow: null,
       selectedRows: [],
       storedStatus: '已入库',
-      manualSnapshot: {},
+      baselines: {},
       stamping: {},
-      editableKeys: new Set(EDITABLE),
-      longKeys: LONG_KEYS,
-      dateKeys: DATE_KEYS,
+      remarkMax: 0,
+      textColumns: TEXT_COLUMNS,
     }
   },
   computed: {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_EDIT)
     },
-    editorSections() {
-      return [
-        {
-          title: '下单',
-          fields: [
-            { key: 'ref_no', label: '内部编号' },
-            { key: 'status', label: '状态' },
-            { key: 'ordered_by', label: '下单人' },
-            { key: 'ordered_at', label: '下单时间' },
-          ],
-        },
-        {
-          title: '抗体',
-          fields: [
-            { key: 'target_name', label: '靶点' },
-            { key: 'antibody_name', label: '抗体名称' },
-            { key: 'heavy_chain_name', label: '重链名称' },
-            { key: 'heavy_chain_seq', label: '重链序列', wide: true },
-            { key: 'light_chain_name', label: '轻链名称' },
-            { key: 'light_chain_seq', label: '轻链序列', wide: true },
-          ],
-        },
-        {
-          title: '合成',
-          fields: [
-            { key: 'synthesis_ended_at', label: '合成结束时间' },
-            { key: 'project_level', label: '项目等级' },
-          ],
-        },
-      ]
-    },
-    editorIndex() {
-      if (!this.editingRow) return -1
-      return this.list.findIndex((item) => item.id === this.editingRow.id)
-    },
-    hasPrev() {
-      return this.editorIndex > 0
-    },
-    hasNext() {
-      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    canEditOrder() {
+      const info = useUserStore().userInfo || {}
+      const name = String(info.realName || info.username || '').trim()
+      return ORDER_EDITORS.has(name)
     },
   },
   created() {
     this.getList()
   },
   methods: {
-    textLimit(key) {
-      return LIMITS[key] || 255
+    blankCell(row) {
+      const next = { ...row }
+      for (const key of CELL_KEYS) {
+        if (key === 'ordered_at') continue
+        if (next[key] == null) next[key] = ''
+      }
+      return next
     },
-    display(key) {
-      const value = this.editingRow?.[key]
-      return value == null || value === '' ? '—' : value
+    remember(rows) {
+      const baselines = {}
+      for (const row of rows) {
+        baselines[row.id] = Object.fromEntries(CELL_KEYS.map((key) => [key, row[key] ?? '']))
+      }
+      this.baselines = baselines
     },
     async getList() {
       this.loading = true
       try {
         const data = await fetchReferenceDrugList({ ...this.listQuery })
-        this.list = data?.items || []
+        this.remarkMax = Number(data?.remark_limit) || 0
+        this.list = (data?.items || []).map((row) => this.blankCell(row))
         this.total = data?.total || 0
-        if (this.editingRow) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.applyRow(fresh, false)
-        }
+        this.remember(this.list)
       } catch (error) {
         notifyApiError(error, { messages: { default: '加载对照药合成失败' } })
       } finally {
@@ -308,36 +299,13 @@ export default {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
       this.getList()
     },
-    onRowClick(row, column, event) {
-      if (column?.type === 'selection' || column?.label === '操作') return
-      if (event?.target?.closest?.('.el-checkbox, .el-button, button')) return
-      this.openDrawer(row)
-    },
     onSelectionChange(rows) {
       this.selectedRows = rows || []
-    },
-    openDrawer(row) {
-      this.applyRow(row)
-      this.drawerVisible = true
-    },
-    applyRow(row, snapshot = true) {
-      this.editingRow = { ...row }
-      if (snapshot || !this.manualSnapshot) {
-        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, row[key] ?? '']))
-      }
-      const index = this.list.findIndex((item) => item.id === row.id)
-      if (index >= 0) this.list.splice(index, 1, this.editingRow)
-    },
-    shiftEditor(step) {
-      const next = this.list[this.editorIndex + step]
-      if (next) this.applyRow(next)
     },
     async createRow() {
       if (!this.canEdit) return
       try {
-        const saved = await saveReferenceDrug({})
-        this.applyRow(saved)
-        this.drawerVisible = true
+        await saveReferenceDrug({})
         ElMessage.success('已下单')
         this.getList()
       } catch (error) {
@@ -353,7 +321,8 @@ export default {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
-      if (!this.canEdit || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
+      if (!this.canEdit || !row?.id || row[key]) return
+      if (key !== 'synthesis_started_at' && key !== 'synthesis_ended_at') return
       const token = `${row.id}:${key}`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
@@ -369,26 +338,26 @@ export default {
       }
     },
     patchRow(saved) {
-      if (this.editingRow?.id === saved.id) {
-        this.applyRow(saved, false)
-        this.manualSnapshot.synthesis_started_at = saved.synthesis_started_at ?? ''
-        this.manualSnapshot.synthesis_ended_at = saved.synthesis_ended_at ?? ''
-        return
-      }
       const index = this.list.findIndex((item) => item.id === saved.id)
-      if (index >= 0) this.list.splice(index, 1, { ...this.list[index], ...saved })
+      if (index < 0) return
+      const next = this.blankCell({ ...this.list[index], ...saved })
+      this.list.splice(index, 1, next)
+      this.baselines = {
+        ...this.baselines,
+        [saved.id]: Object.fromEntries(CELL_KEYS.map((key) => [key, next[key] ?? ''])),
+      }
     },
-    async saveManual(key) {
-      const row = this.editingRow
-      if (!this.canEdit || !row?.id) return
+    async commitCell(row, key) {
+      if (!row?.id) return
+      if (OWNER_KEYS.has(key) && !this.canEditOrder) return
       const value = row[key] ?? ''
-      if (String(value ?? '') === String(this.manualSnapshot[key] ?? '')) return
+      const previous = this.baselines[row.id]?.[key] ?? ''
+      if (String(value ?? '') === String(previous ?? '')) return
       try {
         const saved = await saveReferenceDrug({ id: row.id, [key]: value })
-        this.manualSnapshot[key] = saved[key] ?? ''
-        this.applyRow(saved, false)
+        this.patchRow(saved)
       } catch (error) {
-        row[key] = this.manualSnapshot[key] ?? ''
+        row[key] = previous
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
@@ -402,17 +371,13 @@ export default {
     async concludeRow(row) {
       if (!this.canEdit || !row?.id || row.status === this.storedStatus) return
       try {
-        await ElMessageBox.confirm('结题后这条对照药标成已入库，之后改日期不会退回。', '结题', { type: 'warning' })
+        await ElMessageBox.confirm('结题后这条对照药标成已入库，不填合成结束时间。之后改日期不会退回。', '结题', { type: 'warning' })
       } catch {
         return
       }
       try {
         const saved = await concludeReferenceDrug(row.id)
-        if (this.editingRow?.id === saved.id) this.applyRow(saved, false)
-        else {
-          const index = this.list.findIndex((item) => item.id === saved.id)
-          if (index >= 0) this.list.splice(index, 1, { ...this.list[index], ...saved })
-        }
+        this.patchRow(saved)
         ElMessage.success('已入库')
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })
@@ -465,7 +430,7 @@ export default {
   align-items: center;
 }
 
-.reference-drug-page :deep(.el-date-editor) {
+.reference-drug-page :deep(.cell-editor) {
   width: 100%;
 }
 
@@ -476,5 +441,10 @@ export default {
 .list-pagination {
   justify-content: flex-end;
   margin-top: 8px;
+}
+
+.remark-text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

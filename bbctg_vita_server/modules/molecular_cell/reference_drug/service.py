@@ -1,4 +1,4 @@
-"""对照药合成：新下单是等待合成。模板只收六列，不对接外部系统。"""
+"""对照药合成：列表直接改。新下单是等待合成。点完成写入结束时间并已入库。模板只收六列。"""
 
 import re
 import secrets
@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from core.errors import NotFoundError
+from core.errors import ForbiddenError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularReferenceDrug
 from utils.clock import now_local
@@ -65,32 +65,34 @@ TEXT_LIMITS = {
     "antibody_name": 255,
     "heavy_chain_name": 255,
     "light_chain_name": 255,
-    "project_level": 64,
-    "remark": 1000,
+    "ordered_by": 64,
 }
 TEXT_LABELS = {
     "target_name": "靶点",
     "antibody_name": "抗体名称",
     "heavy_chain_name": "重链名称",
     "light_chain_name": "轻链名称",
-    "project_level": "项目等级",
-    "remark": "备注",
+    "ordered_by": "下单人",
 }
 SEQUENCE_FIELDS = {"heavy_chain_seq", "light_chain_seq"}
-DATETIME_FIELDS = {"synthesis_started_at", "synthesis_ended_at"}
-BREAK_FIELDS = frozenset({"remark"})
-EDITABLE = (
+PAGE_FIELDS = (
     "target_name",
     "antibody_name",
     "heavy_chain_name",
     "heavy_chain_seq",
     "light_chain_name",
     "light_chain_seq",
-    "synthesis_started_at",
-    "synthesis_ended_at",
     "project_level",
-    "remark",
 )
+TIME_FIELDS = ("synthesis_started_at", "synthesis_ended_at")
+OWNER_FIELDS = ("ordered_by", "ordered_at")
+ORDER_EDITORS = frozenset({"杨静", "王雅洁"})
+PROJECT_LEVELS = frozenset({"普通", "加急"})
+DATETIME_LABELS = {
+    "synthesis_started_at": "合成开始时间",
+    "synthesis_ended_at": "合成结束时间",
+    "ordered_at": "下单时间",
+}
 DATETIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
 
 
@@ -145,24 +147,76 @@ def _datetime(value: Any, label: str) -> datetime | None:
     raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD HH:MM:SS")
 
 
-def _prepared(key: str, value: Any) -> Any:
+def _project_level(value: Any) -> str | None:
+    text = clean_field_text(value)
+    if not text:
+        return None
+    if text not in PROJECT_LEVELS:
+        raise ValueError("项目等级只能选普通或加急")
+    return text
+
+
+def _remark_limit() -> int | None:
+    """有 VARCHAR 且注释为备注的 remark 才允许写入。没有这一列就当没有。"""
+    column = _Row.__table__.columns.get("remark")
+    if column is None or (column.comment or "") != "备注":
+        return None
+    length = getattr(column.type, "length", None)
+    if not isinstance(length, int) or length <= 0:
+        return None
+    return length
+
+
+def _remark(value: Any) -> str | None:
+    limit = _remark_limit()
+    if limit is None:
+        raise ValueError("备注列还没有")
+    text = clean_field_text(value, keep_breaks=True)
+    if not text:
+        return None
+    if len(text) > limit:
+        raise ValueError(f"备注不能超过 {limit} 个字符")
+    return text
+
+
+def _owner_fields() -> tuple[str, ...]:
+    if _remark_limit() is None:
+        return OWNER_FIELDS
+    return (*OWNER_FIELDS, "remark")
+
+
+def _coerce(key: str, value: Any) -> Any:
     if key in SEQUENCE_FIELDS:
         return _sequence(value)
-    if key in DATETIME_FIELDS:
-        label = "合成开始时间" if key == "synthesis_started_at" else "合成结束时间"
-        return _datetime(value, label)
-    return _text(key, value, keep_breaks=key in BREAK_FIELDS)
+    if key in DATETIME_LABELS:
+        return _datetime(value, DATETIME_LABELS[key])
+    if key == "project_level":
+        return _project_level(value)
+    if key == "remark":
+        return _remark(value)
+    return _text(key, value)
 
 
-def _apply(row: _Row, payload: dict[str, Any]) -> None:
-    """先校验再写入。任一字段超限或格式不对，这一次提交的字段都不改原值。"""
-    updates = {
-        key: _prepared(key, payload.get(key))
-        for key in EDITABLE
-        if key in payload
-    }
+def _collect(payload: dict[str, Any], *, owner: bool) -> dict[str, Any]:
+    keys = PAGE_FIELDS + TIME_FIELDS
+    if owner:
+        keys = (*keys, *_owner_fields())
+    return {key: _coerce(key, payload.get(key)) for key in keys if key in payload}
+
+
+def _apply(row: _Row, payload: dict[str, Any], *, owner: bool = False) -> dict[str, Any]:
+    updates = _collect(payload, owner=owner)
     for key, value in updates.items():
         setattr(row, key, value)
+    return updates
+
+
+def _guard(payload: dict[str, Any], actor: str | None, can_edit: bool) -> None:
+    """备注不在这里按人名拦，页面只给杨静、王雅洁出输入框。"""
+    if any(key in payload for key in TIME_FIELDS) and not can_edit:
+        raise ForbiddenError("没有权限修改合成时间")
+    if any(key in payload for key in OWNER_FIELDS) and _actor(actor) not in ORDER_EDITORS:
+        raise ForbiddenError("只有杨静或王雅洁能改下单人和下单时间")
 
 
 def _new_row(db: Session, reserved: set[str], ordered_by: str | None) -> _Row:
@@ -178,8 +232,11 @@ def _new_row(db: Session, reserved: set[str], ordered_by: str | None) -> _Row:
     return row
 
 
-def _sync_status(row: _Row) -> None:
-    """未入库时按合成开始时间算出状态。已入库后再改日期不倒退。"""
+def _sync_status(row: _Row, *, mark_stored: bool = False) -> None:
+    """写入非空的合成结束时间就是入库。已入库后再改日期不倒退。"""
+    if mark_stored:
+        row.status = STATUS_STORED
+        return
     if row.status == STATUS_STORED:
         return
     row.status = STATUS_RUNNING if row.synthesis_started_at else STATUS_WAITING
@@ -205,7 +262,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
     payload = data or {}
     filters = _filters(payload)
-    return paginate_select(
+    page = paginate_select(
         db,
         select(_Row).where(*filters),
         select(func.count()).select_from(_Row).where(*filters),
@@ -213,22 +270,42 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         order_by=(_Row.id.desc(),),
         clamp_page=True,
     )
+    page["remark_limit"] = _remark_limit()
+    return page
 
 
-def save(db: Session, data: dict[str, Any], ordered_by: str | None = None) -> dict[str, Any]:
-    """新建是等待合成。内部编号、下单人、下单时间和状态不接受客户端改写。"""
+def save(
+    db: Session,
+    data: dict[str, Any],
+    ordered_by: str | None = None,
+    *,
+    can_edit: bool = True,
+) -> dict[str, Any]:
+    """新建是等待合成，要有编辑权限。内部编号和状态不接受客户端改写。
+
+    能开页面的人可以改靶点、抗体、重轻链和项目等级。合成时间要编辑权限。
+    下单人、下单时间只有杨静或王雅洁能改。备注不按人名拦。
+    请求里没带的字段保持原值。只改备注时不动下单人、下单时间、合成时间和状态。
+    写入非空的合成结束时间时，状态改为已入库。
+    """
     payload = dict(data or {})
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("记录 ID 不正确")
     if row_id is None:
+        if not can_edit:
+            raise ForbiddenError("没有权限下单")
         row = _new_row(db, set(), ordered_by)
+        owner = False
     else:
         row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
         if row is None:
             raise NotFoundError(MISSING_ROW)
-    _apply(row, payload)
-    _sync_status(row)
+        _guard(payload, ordered_by, can_edit)
+        owner = True
+    updates = _apply(row, payload, owner=owner)
+    ending = updates.get("synthesis_ended_at") if "synthesis_ended_at" in updates else None
+    _sync_status(row, mark_stored=ending is not None)
     db.commit()
     db.refresh(row)
     return row.to_dict()

@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：只有手工新建和直接结题。不交细胞系，不对接外部系统。"""
+"""B组抗原细胞系质粒构建：手工新建，点开始日期的今天按改造类型开工，直接结题。不交细胞系，不对接外部系统。"""
 
 import secrets
 import string
@@ -19,16 +19,20 @@ _O = MolecularGroupBOrder
 
 MISSING_ROW = "B组工单不存在"
 
-STATUS_OPEN = "进行中"
-STATUS_CONCLUDED = "已结题"
-STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED)
+STATUS_PENDING = "待开展"
+STATUS_BUILDING = "质粒构建中"
+STATUS_SYNTHESIZING = "质粒合成中"
+STATUS_DONE = "已完成"
+STATUS_OPTIONS = (STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_DONE)
+ENG_SYNTH = "合成"
+ENG_BUILD = "改造"
+ENG_OPTIONS = (ENG_SYNTH, ENG_BUILD)
+STATUS_BY_ENG = {ENG_SYNTH: STATUS_SYNTHESIZING, ENG_BUILD: STATUS_BUILDING}
 TAG_OPTIONS = ("是", "否")
 
 EDITABLE = (
     "project_code",
     "target_name",
-    "ordered_by",
-    "order_date",
     "eng_type",
     "need_tag",
     "eng_requirement",
@@ -65,12 +69,20 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
     return row
 
 
-def _clean_tag(value: Any) -> str | None:
-    text = clean_text(FIELDS["need_tag"], value)
+def _is_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
+
+
+def _clean_choice(value: Any, *, field: str, options: tuple[str, ...], message: str) -> str | None:
+    text = clean_text(FIELDS[field], value)
     if text is None:
         return None
-    if text not in TAG_OPTIONS:
-        raise ValueError("是否需要标签只能填是或否")
+    if text not in options:
+        raise ValueError(message)
     return text
 
 
@@ -79,9 +91,24 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
         if key not in payload:
             continue
         if key == "need_tag":
-            row.need_tag = _clean_tag(payload.get(key))
+            row.need_tag = _clean_choice(
+                payload.get(key), field=key, options=TAG_OPTIONS, message="是否需要标签只能填是或否",
+            )
+        elif key == "eng_type":
+            row.eng_type = _clean_choice(
+                payload.get(key), field=key, options=ENG_OPTIONS, message="改造类型只能是合成或改造",
+            )
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))
+
+
+def _mark_started(row: _O) -> None:
+    """点开始日期的今天：日期写成当天，状态按改造类型重算。没选类型则两样都不改。"""
+    status = STATUS_BY_ENG.get((row.eng_type or "").strip())
+    if status is None:
+        raise ValueError("请先选择改造类型")
+    row.start_date = today_local()
+    row.status = status
 
 
 def _filters(data: dict[str, Any]) -> list[Any]:
@@ -126,34 +153,43 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
-    """新建或改手填字段。内部工单号在这里生成，状态只能由直接结题改。"""
+    """新建或改手填字段。下单人、下单日期和状态不接受客户端改写。
+
+    mark_started 表示点了开始日期旁边的今天：写成当天，并按改造类型改状态。
+    """
     payload = dict(data or {})
+    mark_started = _is_flag(payload.pop("mark_started", False))
+    if mark_started:
+        payload.pop("start_date", None)
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("工单 ID 不正确")
+    actor = (created_by or "").strip() or None
     if row_id is None:
         row = _O(
             group_b_order_id=_next_order_id(db),
-            status=STATUS_OPEN,
-            created_by=(created_by or "").strip() or None,
+            status=STATUS_PENDING,
+            ordered_by=actor,
+            order_date=today_local(),
+            created_by=actor,
         )
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
     _apply_fields(row, payload)
+    if mark_started:
+        _mark_started(row)
     db.commit()
     db.refresh(row)
     return row.to_dict()
 
 
 def conclude(db: Session, row_id: int) -> dict[str, Any]:
-    """直接结题：只改这张单的状态。结题日期空着就填今天。不建下游单。"""
+    """直接结题：状态改为已完成。结题日期空着就填今天。不建下游单。"""
     row = load_order(db, row_id, lock=True)
-    if row.status == STATUS_CONCLUDED:
-        raise ValueError("这张单已经结题")
-    if row.status != STATUS_OPEN:
-        raise ValueError("这张单不能结题")
-    row.status = STATUS_CONCLUDED
+    if row.status == STATUS_DONE:
+        raise ValueError("这张单已经完成")
+    row.status = STATUS_DONE
     if row.conclude_date is None:
         row.conclude_date = today_local()
     db.commit()

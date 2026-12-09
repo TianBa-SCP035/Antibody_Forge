@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">B组抗原细胞系质粒构建</h1>
-        <p class="page-subtitle">手工新建，直接结题。</p>
+        <p class="page-subtitle">手工新建。点开始日期的今天按改造类型开工，结题为已完成。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -60,7 +60,7 @@
         <ElTableColumn prop="order_date" label="下单日期" width="110" />
         <ElTableColumn prop="eng_type" label="改造类型" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="need_tag" label="标签" width="72" />
-        <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn prop="status" label="状态" min-width="120" />
         <ElTableColumn prop="conclude_date" label="结题日期" width="110" />
       </ElTable>
       <ElPagination
@@ -92,7 +92,7 @@
         <p v-if="editingRow" class="drawer-header-meta">{{ editingRow.status }}</p>
       </template>
       <template #actions>
-        <ElButton v-if="canEdit" size="small" type="primary" :disabled="!isOpen" @click="confirmConclude">直接结题</ElButton>
+        <ElButton v-if="canEdit" size="small" type="primary" :disabled="!canConclude" @click="confirmConclude">直接结题</ElButton>
       </template>
       <template #field="{ field }">
         <template v-if="canEdit && editableKeys.has(field.key)">
@@ -111,6 +111,17 @@
               @click="stampToday(field.key)"
             >今天</ElButton>
           </div>
+          <ElSelect
+            v-else-if="field.key === 'eng_type'"
+            v-model="editingRow.eng_type"
+            class="field-control"
+            clearable
+            placeholder="合成或改造"
+            @change="saveManual('eng_type')"
+          >
+            <ElOption label="合成" value="合成" />
+            <ElOption label="改造" value="改造" />
+          </ElSelect>
           <ElSelect
             v-else-if="field.key === 'need_tag'"
             v-model="editingRow.need_tag"
@@ -173,8 +184,6 @@ import { hasAccessCode } from '#/utils/accessCode'
 const EDITABLE = [
   'project_code',
   'target_name',
-  'ordered_by',
-  'order_date',
   'eng_type',
   'need_tag',
   'eng_requirement',
@@ -182,13 +191,11 @@ const EDITABLE = [
   'start_date',
   'conclude_date',
 ]
-const DATE_KEYS = new Set(['order_date', 'start_date', 'conclude_date'])
+const DATE_KEYS = new Set(['start_date', 'conclude_date'])
 const STAMP_KEYS = new Set(['start_date', 'conclude_date'])
 const LIMITS = {
   project_code: 64,
   target_name: 128,
-  ordered_by: 64,
-  eng_type: 128,
   plasmid_destination: 255,
 }
 
@@ -225,13 +232,15 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, GROUP_B_EDIT)
     },
-    isOpen() {
-      return this.editingRow?.status === '进行中'
+    canConclude() {
+      return !!this.editingRow && this.editingRow.status !== '已完成'
     },
     statusTiles() {
       return [
-        { status: '进行中', hint: '还没结题', tone: 'stat-blue' },
-        { status: '已结题', hint: '直接结题', tone: 'stat-green' },
+        { status: '待开展', hint: '还没开始', tone: 'stat-blue' },
+        { status: '质粒构建中', hint: '改造已开工', tone: 'stat-orange' },
+        { status: '质粒合成中', hint: '合成已开工', tone: 'stat-teal' },
+        { status: '已完成', hint: '直接结题', tone: 'stat-green' },
       ]
     },
     editorSections() {
@@ -353,8 +362,24 @@ export default {
     async stampToday(key) {
       const row = this.editingRow
       if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
+      if (key === 'start_date') {
+        await this.markStarted()
+        return
+      }
       row[key] = this.todayText()
       await this.saveManual(key)
+    },
+    async markStarted() {
+      const row = this.editingRow
+      if (!this.canEdit || !row?.id) return
+      try {
+        const saved = await saveGroupBOrder({ id: row.id, mark_started: true })
+        this.applyOrder(saved)
+        ElMessage.success(`已写成今天，状态为${saved.status}`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      }
     },
     async saveManual(key) {
       const row = this.editingRow
@@ -371,16 +396,16 @@ export default {
       }
     },
     async confirmConclude() {
-      if (!this.canEdit || !this.editingRow || !this.isOpen) return
+      if (!this.canEdit || !this.editingRow || !this.canConclude) return
       try {
-        await ElMessageBox.confirm('直接结题后这张单标成已结题。结题日期空着就填今天。', '直接结题', { type: 'warning' })
+        await ElMessageBox.confirm('直接结题后这张单标成已完成。结题日期空着就填今天。', '直接结题', { type: 'warning' })
       } catch {
         return
       }
       try {
         const saved = await concludeGroupBOrder(this.editingRow.id)
         this.applyOrder(saved)
-        ElMessage.success('已结题')
+        ElMessage.success('已完成')
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })
@@ -393,7 +418,7 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
 .stats-strip {
-  grid-template-columns: repeat(2, minmax(140px, 220px));
+  grid-template-columns: repeat(4, minmax(148px, 1fr));
 }
 
 .header-actions,

@@ -1,0 +1,104 @@
+import {
+  createColumnOrder,
+  defineFields,
+  sheetColumns,
+  workbenchColumns,
+} from '#/components/workbench'
+
+export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
+
+export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
+
+export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr']
+
+const COLUMN_KEYS = [
+  'detection_order_id',
+  'project_code',
+  'target_name',
+  'source_status',
+  'status',
+  'pm',
+  'mouse_strain',
+  'plate_nos',
+  'source_discovery_id',
+  'species',
+  'synthesis_subtype',
+  'project_abbr',
+]
+
+const readonly = (hint, width) => ({ readonly: true, minWidth: width, lockHint: hint })
+
+export const FIELDS = defineFields({
+  detection_order_id: {
+    label: '检测单号',
+    list: { show: true, minWidth: 156 },
+    sheet: readonly('检测单号不能改', 156),
+  },
+  project_code: {
+    label: '项目编号',
+    list: { show: true, minWidth: 120, tooltip: false },
+    sheet: readonly('项目编号不能改。点这一格看板号、重链、轻链和数量', 120),
+  },
+  target_name: {
+    label: '靶点',
+    list: { show: true, minWidth: 110 },
+    sheet: readonly('靶点不能在这里改', 110),
+  },
+  source_status: {
+    label: '状态',
+    type: 'select',
+    options: PROGRESS_OPTIONS,
+    required: true,
+    list: { show: true, width: 108, tooltip: false },
+    sheet: { width: 110 },
+  },
+  status: {
+    label: '结题',
+    list: { show: true, minWidth: 140, tooltip: false },
+    sheet: readonly('结题在右侧抽屉里操作', 140),
+  },
+  pm: {
+    label: 'PM',
+    list: { show: true, width: 88 },
+    sheet: readonly('PM 不能在这里改', 88),
+  },
+  mouse_strain: {
+    label: '鼠型',
+    list: { show: true, width: 96 },
+    sheet: readonly('鼠型不能在这里改', 96),
+  },
+  plate_nos: {
+    label: '板号',
+    list: { show: true, minWidth: 120 },
+    sheet: readonly('板号、重链、轻链和数量在项目编号里看，不能在表格里改', 140),
+  },
+  source_discovery_id: {
+    label: '来源发现 ID',
+    list: { show: true, minWidth: 156, tooltip: false },
+    sheet: readonly('来源发现 ID 不能在这里改', 156),
+  },
+  species: {
+    label: '种属',
+    max: 64,
+    list: { show: true, width: 88 },
+    sheet: { width: 88 },
+  },
+  synthesis_subtype: {
+    label: '合成亚型',
+    max: 64,
+    list: { show: true, minWidth: 110 },
+    sheet: { minWidth: 110 },
+  },
+  project_abbr: {
+    label: '项目缩写',
+    max: 64,
+    list: { show: true, minWidth: 110 },
+    sheet: { minWidth: 110 },
+  },
+})
+
+export const SHEET_COLUMNS = sheetColumns(FIELDS, COLUMN_KEYS)
+export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1', SHEET_COLUMNS, {
+  pinFirstKey: 'detection_order_id',
+})
+export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS).filter((column) => column.key !== 'actions')

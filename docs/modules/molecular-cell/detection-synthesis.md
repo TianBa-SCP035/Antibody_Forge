@@ -22,13 +22,15 @@
 
 PCR 转染保存（含批量保存）走完状态之后：`transfection_type` 为 `PCR转染`、`finished_on` 有值、状态不是 `已取消`，建一张检测单。质粒转染不建。没有完成日期不建。同一张 PCR 只建一次，已有就不覆盖手填字段，也不改已经抄来的字段。之后转染单再改，不回写检测单；检测单也不改转染单的状态和 `updated_at`。
 
-建单时抄一次：项目编号、靶点名称和编号、转染类型（固定 `PCR转染`）、上机日期、当时的转染状态（页面上叫状态）、PM、鼠型。板号从这张 PCR 的 `pcr_rows` 里有字的 `plate_no` 按出现顺序去重拼出来。来源发现 ID 从文库单 `molecular_library_order.source_discovery_id` 抄（`source_library_order_id` = `library_order_id`）。详情和列表都能点，记到发现工作台后打开。文库没有这个 ID 就空着。
+建单时抄一次：项目编号、靶点名称和编号、转染类型（固定 `PCR转染`）、上机日期、PM、鼠型。进度写在已有列 `source_status`，新建固定为「待检测」，不抄 PCR 当时的状态。有编辑权限的人可以改成「检测中」或「检测完成」，不能写成「已送测」，也不能改 PCR 转染自己的状态。结题仍是 `status`（进行中 / 已结题），和这条进度分开。板号从这张 PCR 的 `pcr_rows` 里有字的 `plate_no` 按出现顺序去重拼出来，记在检测单的 `plate_nos`。来源发现 ID 从文库单 `molecular_library_order.source_discovery_id` 抄（`source_library_order_id` = `library_order_id`）。详情和列表都能点，记到发现工作台后打开。文库没有这个 ID 就空着。
+
+列表有工作台视图和 Excel 视图。点项目编号只打开板号抽屉，内容是来源 PCR 转染单的 `pcr_rows`（板号、重链、轻链、数量），和转染页展开区同一套表格，只读，不回写，也不给检测单加列。点这一行其他格子打开右侧抽屉：直接结题、合成质粒、测序文件。Excel 按同样的列做表格，板号、重链、轻链、数量不拆成单元格来改。列表接口把来源 PCR 的 `pcr_rows` 附在检测单上返回；来源后来改了板号行，下次列表读到新的，检测单自己的 `plate_nos` 不跟着改。
 
 单号 `DET-YYMMDD-XXXXXX`。
 
 ## 3. 手填和文件
 
-种属、合成亚型、项目缩写只在这一页改，可空，最长 64。
+种属、合成亚型、项目缩写只在这一页改，可空，最长 64。进度 `source_status` 也在这一页改，只能是待检测、检测中、检测完成。
 
 测序文件四种：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`）。只存文件和类型，不解析内容。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
 
@@ -45,8 +47,8 @@ PCR 转染保存（含批量保存）走完状态之后：`transfection_type` �
 
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
-| `POST` | `/list` | 页面 | 分页列表。`keyword` 搜单号、项目、靶点、PM、来源发现 ID、转染单号；`status` 为 `进行中` 或 `已结题` |
-| `POST` | `/save` | 编辑 | 只写种属、合成亚型、项目缩写 |
+| `POST` | `/list` | 页面 | 分页列表。每行附带只读 `pcr_rows`（来源 PCR 的板号、重链、轻链、数量）。`keyword` 搜单号、项目、靶点、PM、来源发现 ID、转染单号；`status` 为 `进行中` 或 `已结题` |
+| `POST` | `/save` | 编辑 | 只写种属、合成亚型、项目缩写，以及进度 `source_status`（待检测 / 检测中 / 检测完成） |
 | `POST` | `/conclude` | 编辑 | 直接结题 |
 | `POST` | `/handoff_plasmid` | 编辑 | 合成质粒交到合成与验证 |
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file_kind`、`file` |

@@ -15,7 +15,7 @@
       </h3>
       <ElButton v-if="canEdit" link type="primary" size="small" :icon="Plus" @click="addRow">添加行</ElButton>
     </div>
-    <ElTable class="pcr-table" :data="draft" size="small" max-height="360" empty-text="点「添加行」填写板号、重链、轻链和数量">
+    <ElTable class="pcr-table" :data="draft" size="small" max-height="360" :empty-text="emptyText">
       <ElTableColumn type="index" label="#" width="40" align="center" />
       <ElTableColumn
         v-for="(col, colIndex) in columns"
@@ -88,11 +88,14 @@ const COL_KEYS = columns.map((col) => col.key);
 const LIMITS: Partial<Record<ColKey, number>> = { plate_no: 64, heavy_chain: 128, light_chain: 128 };
 const LABELS: Record<ColKey, string> = { plate_no: '板号', heavy_chain: '重链', light_chain: '轻链', quantity: '数量' };
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   canEdit: boolean;
+  emptyText?: string;
   orderId: number;
   rows?: PcrRow[];
-}>();
+}>(), {
+  emptyText: '点「添加行」填写板号、重链、轻链和数量',
+});
 const emit = defineEmits<{ change: [rows: PcrRow[]] }>();
 
 const panelRef = ref<HTMLElement | null>(null);

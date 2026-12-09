@@ -24,6 +24,7 @@ class SaveRequest(BaseModel):
     species: str | None = None
     synthesis_subtype: str | None = None
     project_abbr: str | None = None
+    source_status: str | None = None
 
 
 class OrderIdRequest(BaseModel):

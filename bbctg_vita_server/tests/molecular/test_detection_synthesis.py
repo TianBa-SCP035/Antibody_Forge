@@ -83,7 +83,7 @@ class DetectionSynthesisTests(DbTestCase):
         row = self._one()
         self.assertTrue(row.detection_order_id.startswith("DET-"))
         self.assertEqual(row.source_transfection_order_id, order["transfection_order_id"])
-        self.assertEqual(row.source_status, service.STATUS_AWAIT_TEST)
+        self.assertEqual(row.source_status, detection.PROGRESS_AWAIT)
         self.assertEqual(row.project_code, "P9")
         self.assertEqual(row.target_name, "PD1")
         self.assertEqual(row.plate_nos, ["B01", "B02"])
@@ -93,7 +93,8 @@ class DetectionSynthesisTests(DbTestCase):
         service.save(self.db, {"id": order["id"], "remark": "再存一次"})
         self.assertEqual(self._count(), 1)
         self.assertEqual(self._one().species, "人")
-        self.assertEqual(self._one().source_status, service.STATUS_AWAIT_TEST)
+        self.assertEqual(self._one().source_status, detection.PROGRESS_AWAIT)
+        self.assertEqual(self.db.get(MolecularTransfectionOrder, order["id"]).status, service.STATUS_AWAIT_TEST)
 
     def test_without_finished_date_or_plasmid_or_cancelled_does_not_create(self):
         service.save(self.db, {"transfection_type": service.TYPE_PCR, "transfected_on": "2026-11-10"})
@@ -226,6 +227,60 @@ class DetectionSynthesisTests(DbTestCase):
                     detection.add_file(self.db, row.id, "table", "read.ab1", b"NO")
                 cleared = detection.delete_file(self.db, saved["files"][0]["id"])
                 self.assertEqual(cleared["files"], [])
+
+    def test_progress_starts_at_await_and_save_does_not_touch_pcr(self):
+        order = self._pcr()
+        source = self.db.get(MolecularTransfectionOrder, order["id"])
+        source.status = service.STATUS_SENT
+        self.db.flush()
+        created = self._one()
+        self.db.delete(created)
+        self.db.flush()
+        self.db.refresh(source)
+        before_updated = source.updated_at
+        made = detection.ensure_for_transfection(self.db, source)
+        self.assertEqual(made.source_status, detection.PROGRESS_AWAIT)
+        self.db.refresh(source)
+        self.assertEqual(source.status, service.STATUS_SENT)
+        self.assertEqual(source.updated_at, before_updated)
+        saved = detection.save(self.db, {"id": made.id, "source_status": "检测中"})
+        self.assertEqual(saved["source_status"], "检测中")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        self.db.refresh(source)
+        self.assertEqual(source.status, service.STATUS_SENT)
+        self.assertEqual(source.updated_at, before_updated)
+        with self.assertRaisesRegex(ValueError, "进度只允许"):
+            detection.save(self.db, {"id": made.id, "source_status": "已送测"})
+        with self.assertRaisesRegex(ValueError, "进度只允许"):
+            detection.save(self.db, {"id": made.id, "source_status": ""})
+        self.db.refresh(made)
+        self.assertEqual(made.source_status, "检测中")
+
+    def test_list_attaches_live_pcr_rows_and_does_not_write_them_back(self):
+        order = self._pcr()
+        source = self.db.get(MolecularTransfectionOrder, order["id"])
+        before_rows = [dict(item) for item in source.pcr_rows]
+        before_updated = source.updated_at
+        row = self._one()
+        self.assertNotIn("pcr_rows", MolecularDetectionOrder.__table__.columns)
+        saved = detection.save(self.db, {"id": row.id, "pcr_rows": [], "species": "人"})
+        self.assertEqual(saved["species"], "人")
+        self.assertEqual(saved["pcr_rows"], before_rows)
+        self.db.refresh(source)
+        self.assertEqual(source.pcr_rows, before_rows)
+        self.assertEqual(source.updated_at, before_updated)
+        self.assertEqual(self.db.get(MolecularDetectionOrder, row.id).plate_nos, ["B01", "B02"])
+        service.save(self.db, {"id": source.id, "pcr_rows": [
+            {"plate_no": "Z9", "heavy_chain": "HZ", "light_chain": "LZ"},
+        ]})
+        listed = detection.get_list(self.db, {})
+        item = next(entry for entry in listed["items"] if entry["id"] == row.id)
+        self.assertEqual(item["pcr_rows"], [
+            {"plate_no": "Z9", "heavy_chain": "HZ", "light_chain": "LZ", "quantity": None},
+        ])
+        stored = self.db.get(MolecularDetectionOrder, row.id)
+        self.assertEqual(stored.plate_nos, ["B01", "B02"])
+        self.assertEqual(stored.source_status, detection.PROGRESS_AWAIT)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,8 @@ STATUS_CONCLUDED = "已结题"
 CONCLUSION_DIRECT = "直接结题"
 CONCLUSION_PLASMID = "合成质粒"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED)
+PROGRESS_AWAIT = "待检测"
+PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成")
 FILE_KINDS = ("abi", "fast", "table", "clc")
 FILE_KIND_LABELS = {"abi": "ABI", "fast": "fast", "table": "表格", "clc": "CLC"}
 FILE_KIND_SUFFIXES = {
@@ -44,7 +46,7 @@ FILE_KIND_SUFFIXES = {
     "table": {".xlsx", ".xls", ".csv"},
     "clc": {".clc"},
 }
-EDITABLE = ("species", "synthesis_subtype", "project_abbr")
+EDITABLE = ("species", "synthesis_subtype", "project_abbr", "source_status")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
 ))
@@ -104,6 +106,13 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
     return row
 
 
+def _clean_progress(value: Any) -> str:
+    text = str(value or "").strip()
+    if text not in PROGRESS_OPTIONS:
+        raise ValueError("进度只允许待检测、检测中、检测完成")
+    return text
+
+
 def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     if not order_ids:
         return {}
@@ -114,9 +123,29 @@ def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[st
     return grouped
 
 
+def _source_pcr_rows(db: Session, rows: list[_O]) -> dict[int, list[Any]]:
+    """来源 PCR 的板号行。只读附在返回值上，不写入检测单。"""
+    source_ids = [row.source_transfection_id for row in rows if row.source_transfection_id]
+    if not source_ids:
+        return {}
+    found = db.execute(select(_Tx.id, _Tx.pcr_rows).where(_Tx.id.in_(source_ids))).all()
+    return {
+        source_id: payload if isinstance(payload, list) else []
+        for source_id, payload in found
+    }
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     files = _files_by_order(db, [row.id for row in rows])
-    return [{**row.to_dict(), "files": files.get(row.id, [])} for row in rows]
+    plates = _source_pcr_rows(db, rows)
+    return [
+        {
+            **row.to_dict(),
+            "files": files.get(row.id, []),
+            "pcr_rows": plates.get(row.source_transfection_id, []),
+        }
+        for row in rows
+    ]
 
 
 def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None) -> _O | None:
@@ -142,7 +171,7 @@ def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None
         target_codes=list(row.target_codes or []),
         transfection_type=TYPE_PCR,
         instrument_on=row.instrument_on,
-        source_status=row.status,
+        source_status=PROGRESS_AWAIT,
         pm=row.pm,
         mouse_strain=row.mouse_strain,
         plate_nos=_plate_numbers(row.pcr_rows),
@@ -209,6 +238,9 @@ def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     row = load_order(db, int(data["id"]), lock=True)
     for key in EDITABLE:
         if key not in data:
+            continue
+        if key == "source_status":
+            row.source_status = _clean_progress(data.get(key))
             continue
         setattr(row, key, clean_field(FIELDS[key], data.get(key)))
     db.commit()

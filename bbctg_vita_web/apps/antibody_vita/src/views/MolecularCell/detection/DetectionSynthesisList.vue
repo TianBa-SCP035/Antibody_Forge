@@ -1,5 +1,5 @@
 <template>
-  <div class="detection-page">
+  <div class="detection-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">检测与合成</h1>
@@ -40,35 +40,53 @@
       />
       <ElButton type="primary" @click="handleFilter">查询</ElButton>
       <ElButton @click="reset">重置</ElButton>
+      <WorkbenchViewToggle
+        :model-value="viewMode"
+        @toggle="toggleViewMode"
+        @reset-columns="resetSheetColumnOrder"
+      />
     </div>
 
     <ElCard shadow="never" class="list-table-card">
-      <ElTable
-        v-loading="loading"
-        :data="list"
-        size="small"
-        stripe
-        highlight-current-row
-        empty-text="还没有检测单"
-        @row-click="openDrawer"
-      >
-        <ElTableColumn prop="detection_order_id" label="检测单号" min-width="148" />
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="source_status" label="状态" width="88" />
-        <ElTableColumn label="结题" width="120">
-          <template #default="{ row }">
+      <div ref="listTableBody" class="list-table-body">
+        <WorkbenchDataTable
+          v-if="viewMode === 'workbench'"
+          ref="workbenchTable"
+          v-loading="loading"
+          :height="listTableHeight"
+          :storage-key="viewPrefsStorageKey"
+          pin-first="detection_order_id"
+          :columns="workbenchColumns"
+          :data="list"
+          border
+          stripe
+          fit
+          highlight-current-row
+          size="small"
+          class="list-data-table"
+          row-key="id"
+          :row-class-name="workbenchRowClassName"
+          @row-click="onWorkbenchRowClick"
+        >
+          <template #project_code="{ row }">
+            <button type="button" class="list-code-text is-clickable project-code-btn" @click.stop="openPlate(row)">
+              {{ row.project_code || '—' }}
+            </button>
+          </template>
+          <template #source_status="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.source_status"
+              :options="progressOptions"
+              :type="progressTone(row.source_status)"
+              :editable="canEdit"
+              @change="(value) => persistRowValue(row, 'source_status', value)"
+            />
+          </template>
+          <template #status="{ row }">
             <span>{{ row.status }}</span>
             <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
           </template>
-        </ElTableColumn>
-        <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
-        <ElTableColumn prop="mouse_strain" label="鼠型" width="88" show-overflow-tooltip />
-        <ElTableColumn label="板号" min-width="120" show-overflow-tooltip>
-          <template #default="{ row }">{{ joinList(row.plate_nos) }}</template>
-        </ElTableColumn>
-        <ElTableColumn label="来源发现 ID" min-width="150">
-          <template #default="{ row }">
+          <template #source_discovery_id="{ row }">
             <button
               v-if="row.source_discovery_id"
               type="button"
@@ -79,11 +97,24 @@
             </button>
             <span v-else>—</span>
           </template>
-        </ElTableColumn>
-        <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
-        <ElTableColumn prop="synthesis_subtype" label="合成亚型" width="96" show-overflow-tooltip />
-        <ElTableColumn prop="project_abbr" label="项目缩写" width="96" show-overflow-tooltip />
-      </ElTable>
+        </WorkbenchDataTable>
+
+        <WorkbenchSheet v-else actions-width="88">
+          <template #cell-project_code="{ row }">
+            <button
+              type="button"
+              class="list-code-text is-clickable project-code-btn"
+              @mousedown.stop
+              @click.stop="openPlate(row)"
+            >
+              {{ row.project_code || '—' }}
+            </button>
+          </template>
+          <template #actions="{ row }">
+            <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+          </template>
+        </WorkbenchSheet>
+      </div>
       <ElPagination
         v-show="total > 0"
         v-model:current-page="listQuery.page"
@@ -92,8 +123,8 @@
         :page-sizes="[20, 50, 100]"
         layout="total, sizes, prev, pager, next"
         class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
 
@@ -105,8 +136,8 @@
       :title="editingRow?.detection_order_id || '检测与合成'"
       :row="editingRow"
       :sections="editorSections"
-      :has-prev="hasPrev"
-      :has-next="hasNext"
+      :has-prev="hasPrevEditor"
+      :has-next="hasNextEditor"
       @shift="shiftEditor"
     >
       <template #meta>
@@ -120,13 +151,21 @@
         <ElButton size="small" type="primary" :disabled="!canEdit || concluded" @click="confirmHandoff">合成质粒</ElButton>
       </template>
       <template #field="{ field }">
+        <ElSelect
+          v-if="field.key === 'source_status'"
+          :model-value="editingRow.source_status"
+          :disabled="!canEdit"
+          @change="(value) => persistRowValue(editingRow, 'source_status', value)"
+        >
+          <ElOption v-for="item in progressOptions" :key="item" :label="item" :value="item" />
+        </ElSelect>
         <ElInput
-          v-if="editableKeys.has(field.key)"
+          v-else-if="editableKeys.has(field.key)"
           v-model="editingRow[field.key]"
           maxlength="64"
           clearable
           :disabled="!canEdit"
-          @blur="saveManual(field.key)"
+          @blur="persistRow(editingRow, field.key)"
         />
         <button
           v-else-if="field.key === 'source_discovery_id' && editingRow.source_discovery_id"
@@ -161,11 +200,30 @@
         </div>
       </template>
     </WorkbenchDrawer>
+
+    <ElDrawer
+      v-model="plateVisible"
+      class="plate-drawer"
+      :title="plateTitle"
+      size="720px"
+      append-to-body
+      :modal="false"
+    >
+      <p class="plate-hint">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
+      <TransfectionPcrRows
+        v-if="plateRow"
+        :key="plateRow.id"
+        :order-id="plateRow.id"
+        :rows="plateRow.pcr_rows || []"
+        :can-edit="false"
+        empty-text="没有板号"
+      />
+    </ElDrawer>
   </div>
 </template>
 
 <script>
-import { ElButton, ElCard, ElInput, ElMessage, ElMessageBox, ElPagination, ElTable, ElTableColumn, ElUpload } from 'element-plus'
+import { ElButton, ElCard, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElUpload } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -179,35 +237,91 @@ import {
   saveDetectionOrder,
   uploadDetectionFile,
 } from '#/api/molecularDetection'
-import { WorkbenchDrawer } from '#/components/workbench'
+import {
+  WorkbenchDataTable,
+  WorkbenchDrawer,
+  WorkbenchSheet,
+  WorkbenchStatusEditor,
+  WorkbenchViewToggle,
+  workbenchCrudMixin,
+  workbenchDrawerMixin,
+  workbenchExcelMixin,
+} from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
+import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
+import {
+  DETECTION_VIEW_PREFS_KEY,
+  EDITABLE_KEYS,
+  FIELDS,
+  PROGRESS_OPTIONS,
+  SHEET_COLUMN_ORDER,
+  SHEET_COLUMNS,
+  WORKBENCH_COLUMNS,
+} from './detectionColumns'
 
-const EDITABLE = ['species', 'synthesis_subtype', 'project_abbr']
 const FILE_SLOTS = [
   { kind: 'abi', label: 'ABI', accept: '.ab1,.abi' },
   { kind: 'fast', label: 'fast', accept: '.fastq,.fq,.fasta,.fa,.fast' },
   { kind: 'table', label: '表格', accept: '.xlsx,.xls,.csv' },
   { kind: 'clc', label: 'CLC', accept: '.clc' },
 ]
+const EDITABLE = new Set(EDITABLE_KEYS)
+const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 
 export default {
   name: 'DetectionSynthesisList',
-  components: { ElButton, ElCard, ElInput, ElPagination, ElTable, ElTableColumn, ElUpload, WorkbenchDrawer },
+  components: {
+    ElButton,
+    ElCard,
+    ElDrawer,
+    ElInput,
+    ElOption,
+    ElPagination,
+    ElSelect,
+    ElUpload,
+    TransfectionPcrRows,
+    WorkbenchDataTable,
+    WorkbenchDrawer,
+    WorkbenchSheet,
+    WorkbenchStatusEditor,
+    WorkbenchViewToggle,
+  },
+  mixins: [
+    workbenchExcelMixin,
+    workbenchDrawerMixin,
+    workbenchCrudMixin,
+    listPageMixin,
+    listTableLockMixin,
+  ],
+  workbenchFields: FIELDS,
+  workbenchApi: {
+    list: fetchDetectionList,
+    save: saveDetectionOrder,
+    errors: {
+      load: { default: '加载检测与合成失败' },
+      save: { default: '保存失败' },
+    },
+  },
+  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   data() {
     return {
+      viewPrefsStorageKey: DETECTION_VIEW_PREFS_KEY,
+      excelRowSelectKey: 'id',
       loading: false,
       uploading: '',
       list: [],
       total: 0,
-      stats: {},
+      stats: { 进行中: 0, 已结题: 0 },
       listQuery: { page: 1, limit: 20, keyword: '', status: '' },
-      drawerVisible: false,
-      editingRow: null,
-      manualSnapshot: {},
+      plateVisible: false,
+      plateRow: null,
       fileSlots: FILE_SLOTS,
-      editableKeys: new Set(EDITABLE),
+      editableKeys: EDITABLE,
+      progressOptions: PROGRESS_OPTIONS,
     }
   },
   computed: {
@@ -216,6 +330,9 @@ export default {
     },
     concluded() {
       return this.editingRow?.status === '已结题'
+    },
+    workbenchColumns() {
+      return WORKBENCH_COLUMNS
     },
     statusTiles() {
       return [
@@ -252,98 +369,148 @@ export default {
         },
       ]
     },
-    editorIndex() {
-      if (!this.editingRow) return -1
-      return this.list.findIndex((item) => item.id === this.editingRow.id)
-    },
-    hasPrev() {
-      return this.editorIndex > 0
-    },
-    hasNext() {
-      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
+    plateTitle() {
+      const row = this.plateRow
+      if (!row) return '板号与重轻链'
+      return `${row.project_code || row.detection_order_id || ''} 板号与重轻链`.trim()
     },
   },
   created() {
     this.getList()
   },
   methods: {
-    joinList(value) {
-      return Array.isArray(value) && value.length ? value.join('、') : '—'
+    buildQuery() {
+      return { ...this.listQuery }
+    },
+    progressTone(status) {
+      if (status === '检测中') return 'primary'
+      if (status === '待检测') return 'warning'
+      if (status === '检测完成') return 'success'
+      return 'info'
+    },
+    canEditField(_row, key) {
+      return this.canEdit && EDITABLE.has(key)
+    },
+    sheetCellLockReason(_row, key) {
+      if (!EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
+      if (!this.canEdit) return '你没有编辑权限'
+      return ''
+    },
+    sheetDirectTextValue(row, key) {
+      if (key === 'source_status') return String(row?.source_status ?? '')
+      if (JOINED_KEYS.has(key)) {
+        const value = row?.[key]
+        return Array.isArray(value) ? value.join('、') : String(value ?? '')
+      }
+      if (key === 'status') {
+        const extra = row?.conclusion ? ` ${row.conclusion}` : ''
+        return `${row?.status || ''}${extra}`.trim()
+      }
+      return workbenchExcelMixin.methods.sheetDirectTextValue.call(this, row, key)
+    },
+    sheetFormatter(column) {
+      if (column.key === 'source_status' || column.key === 'status' || JOINED_KEYS.has(column.key)) {
+        return this.formatSheetCellValue
+      }
+      return this.sheetTypeFormatter(column)
+    },
+    async saveSheetPasteItems(entries) {
+      const items = []
+      for (const { payload } of entries) {
+        items.push(await saveDetectionOrder(payload))
+      }
+      return { items }
+    },
+    async saveRowField(row, field) {
+      if (!this.canEdit || !row?.id || !EDITABLE.has(field)) return null
+      if (!this.normalizeDrawerValue(row, field)) return null
+      const fields = this.drawerValueKeys(field)
+      if (this.rowFieldsUnchanged(row, fields)) return row
+      return this.submitRowFields(row, fields)
+    },
+    async toggleViewMode() {
+      this.closePlate()
+      return workbenchExcelMixin.methods.toggleViewMode.call(this)
+    },
+    onListLoaded(data, options) {
+      workbenchCrudMixin.methods.onListLoaded.call(this, data, options)
+      if (!this.plateRow) return
+      const fresh = this.list.find((item) => item.id === this.plateRow.id)
+      if (fresh) this.plateRow = fresh
+      else this.closePlate()
+    },
+    onDocumentPointerDown(event) {
+      workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+      if (!this.plateVisible) return
+      const target = event.target
+      if (!(target instanceof Element)) return
+      if (target.closest('.el-drawer') || target.closest('.project-code-btn')) return
+      this.closePlate()
+    },
+    onWorkbenchRowClick(row, column, event) {
+      if (this.workbenchRowClickIgnored(event)) return
+      const key = column?.columnKey || column?.property
+      if (key === 'project_code') {
+        this.openPlate(row)
+        return
+      }
+      this.openDetail(row)
+    },
+    openPlate(row) {
+      if (!row?.id) return
+      if (!(this.plateVisible && this.plateRow?.id === row.id)) this.closeDrawer()
+      this.plateRow = this.list.find((item) => item.id === row.id) || row
+      this.plateVisible = true
+    },
+    closePlate() {
+      this.plateVisible = false
+      this.plateRow = null
+    },
+    openDetail(row) {
+      this.closePlate()
+      this.openDrawer(row)
+    },
+    reset() {
+      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
+      this.getList()
+    },
+    async selectStatus(status) {
+      if (this.isExcelMode && !await this.flushPendingSheetEdits()) return
+      this.listQuery.status = this.listQuery.status === status ? '' : status
+      this.handleFilter()
     },
     display(key) {
       const row = this.editingRow
       if (!row) return '—'
-      if (key === 'target_codes' || key === 'plate_nos') return this.joinList(row[key])
+      if (JOINED_KEYS.has(key)) {
+        const value = row[key]
+        return Array.isArray(value) && value.length ? value.join('、') : '—'
+      }
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
     filesOf(kind) {
       return (this.editingRow?.files || []).filter((item) => item.file_kind === kind)
     },
-    async getList() {
-      this.loading = true
-      try {
-        const data = await fetchDetectionList({ ...this.listQuery })
-        this.list = data?.items || []
-        this.total = data?.total || 0
-        this.stats = data?.stats || {}
-        if (this.editingRow) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.applyOrder(fresh, false)
-        }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载检测与合成失败' } })
-      } finally {
-        this.loading = false
+    applyOrder(saved) {
+      if (!saved?.id) return
+      const current = this.list.find((item) => item.id === saved.id)
+      if (current) Object.assign(current, saved)
+      if (this.editingId === saved.id && this.editingRow) {
+        const dirty = new Set(this.drawerDirtyFields())
+        Object.keys(saved).forEach((key) => {
+          if (key === 'id' || dirty.has(key)) return
+          this.editingRow[key] = saved[key]
+        })
       }
-    },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
-    },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
-      this.getList()
-    },
-    selectStatus(status) {
-      this.listQuery.status = this.listQuery.status === status ? '' : status
-      this.handleFilter()
-    },
-    openDrawer(row) {
-      this.applyOrder(row, false)
-      this.drawerVisible = true
-    },
-    applyOrder(order, snapshot = true) {
-      this.editingRow = { ...order, files: order.files || [] }
-      if (snapshot || !this.manualSnapshot) {
-        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, order[key] ?? '']))
-      }
-      const index = this.list.findIndex((item) => item.id === order.id)
-      if (index >= 0) this.list.splice(index, 1, this.editingRow)
-    },
-    shiftEditor(step) {
-      const next = this.list[this.editorIndex + step]
-      if (next) this.applyOrder(next, false)
+      if (this.plateRow?.id === saved.id) this.plateRow = current || saved
+      this.updateRowBaseline(current || saved)
     },
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
       if (!id) return
       rememberDiscoveryFocus(id)
       this.$router.push({ name: 'DiscoveryWorkbench' })
-    },
-    async saveManual(key) {
-      const row = this.editingRow
-      if (!this.canEdit || !row?.id) return
-      const value = row[key] ?? ''
-      if (value === (this.manualSnapshot[key] ?? '')) return
-      try {
-        const saved = await saveDetectionOrder({ id: row.id, [key]: value })
-        this.manualSnapshot[key] = saved[key] ?? ''
-        this.applyOrder(saved)
-      } catch (error) {
-        row[key] = this.manualSnapshot[key] ?? ''
-        notifyApiError(error, { messages: { default: '保存失败' } })
-      }
     },
     async confirmConclude() {
       if (!this.canEdit || !this.editingRow || this.concluded) return
@@ -356,7 +523,7 @@ export default {
         const saved = await concludeDetectionOrder(this.editingRow.id)
         this.applyOrder(saved)
         ElMessage.success('已结题')
-        this.getList()
+        this.getList({ flushEditor: false })
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })
       }
@@ -376,7 +543,7 @@ export default {
         const saved = await handoffDetectionPlasmid(this.editingRow.id)
         this.applyOrder(saved.order || saved)
         ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
-        this.getList()
+        this.getList({ flushEditor: false })
       } catch (error) {
         notifyApiError(error, { messages: { default: '交接失败' } })
       }
@@ -475,5 +642,19 @@ export default {
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+.project-code-btn {
+  display: inline-block;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+}
+
+.plate-hint {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
 }
 </style>

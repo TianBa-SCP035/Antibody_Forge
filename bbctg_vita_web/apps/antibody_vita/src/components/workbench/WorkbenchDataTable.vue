@@ -360,6 +360,7 @@ export default {
     storageKey: { type: String, required: true },
     pinFirst: { type: String, default: 'sort_order' },
     pinLast: { type: String, default: 'actions' },
+    placeMissingAfter: { type: Object, default: () => ({}) },
     headerMenuStates: { type: Object, default: null },
   },
   emits: ['reorder', 'header-menu'],
@@ -410,6 +411,7 @@ export default {
       return createColumnOrder(this.storageKey, this.columns, {
         pinFirstKey: this.pinFirst,
         pinLastKey: this.pinLast,
+        placeMissingAfter: this.placeMissingAfter,
         defaultHidden: this.columns
           .filter((column) => !this.isPinned(column.key) && column.defaultVisible !== true)
           .map((column) => column.key),

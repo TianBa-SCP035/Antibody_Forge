@@ -98,6 +98,13 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 220, readonly: true, wrap: true },
     drawer: { wide: true },
   },
+  target_batch_no: {
+    label: '靶点批号',
+    type: 'text',
+    max: 128,
+    list: { show: true, minWidth: 140 },
+    sheet: { minWidth: 140 },
+  },
   boost_antigen: {
     label: '冲击免抗原',
     type: 'textarea',
@@ -252,7 +259,7 @@ export const FIELDS = defineFields({
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'pm', 'project_code', 'target_name', 'mouse_strain', 'mouse_count',
-  'screening_methods', 'screening_antigen', 'prior_screening', 'boost_antigen', 'harvest_date', 'boost_date', 'remark', 'owner',
+  'screening_methods', 'screening_antigen', 'prior_screening', 'target_batch_no', 'boost_antigen', 'harvest_date', 'boost_date', 'remark', 'owner',
   'immune_owner', 'cell_collector', 'experiment_id', 'target_codes', 'study_type', 'mouse_strain_category',
   'cage_position', 'mouse_nos', 'serum_titer', 'immune_antigen', 'boost_cells', 'positive_cell_count', 'plate_nos',
 ])
@@ -260,7 +267,7 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'sort_order', 'priority', 'target_codes', 'project_code', 'target_name', 'pm', 'study_type', 'mouse_strain',
   'screening_methods', 'harvest_date', 'mouse_count', 'mouse_nos', 'serum_titer', 'immune_antigen', 'boost_date',
-  'boost_antigen', 'boost_cells', 'screening_antigen', 'prior_screening', 'positive_cell_count', 'plate_nos', 'owner', 'immune_owner',
+  'boost_antigen', 'boost_cells', 'screening_antigen', 'prior_screening', 'target_batch_no', 'positive_cell_count', 'plate_nos', 'owner', 'immune_owner',
   'cell_collector', 'mouse_strain_category', 'cage_position', 'remark', 'experiment_id', 'status',
 ])
 
@@ -270,7 +277,7 @@ export const EDITOR_SECTIONS = editorSections(FIELDS, [
   { title: '小鼠', fields: ['mouse_strain_category', 'mouse_strain', 'cage_position', 'mouse_count', 'mouse_nos'] },
   {
     title: '筛选',
-    fields: ['screening_methods', 'immune_antigen', 'screening_antigen', 'prior_screening', 'serum_titer', 'positive_cell_count', 'plate_nos'],
+    fields: ['screening_methods', 'immune_antigen', 'screening_antigen', 'prior_screening', 'serum_titer', 'positive_cell_count', 'target_batch_no', 'plate_nos'],
   },
   {
     title: '日程',
@@ -282,10 +289,15 @@ export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 
 // 本地存储键已发布，不要改值
 export const VIEW_PREFS_KEY = 'discoveryWorkbenchViewPrefs.v4'
+// 浏览器旧列序没有靶点批号时，插在既往筛选右边，不要甩到末尾。列表表格用同一个对象。
+export const PLACE_MISSING_AFTER = Object.freeze({
+  target_batch_no: 'prior_screening',
+})
+
 export const SHEET_COLUMN_ORDER = createColumnOrder(
   'discoveryWorkbenchSheetColumnOrder.v4',
   SHEET_COLUMNS,
-  { pinFirstKey: 'sort_order' },
+  { pinFirstKey: 'sort_order', placeMissingAfter: PLACE_MISSING_AFTER },
 )
 
 export const SHEET_HEADER_ALIASES = Object.freeze({

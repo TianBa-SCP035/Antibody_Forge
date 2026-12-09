@@ -289,6 +289,7 @@
         :height="listTableHeight"
         v-loading="loading"
         :storage-key="viewPrefsStorageKey"
+        :place-missing-after="placeMissingAfter"
         :columns="workbenchColumns"
         :data="list"
         border
@@ -596,6 +597,7 @@ import {
   EDITOR_SECTIONS,
   FIELDS,
   HEADER_MENU_COLUMNS,
+  PLACE_MISSING_AFTER,
   SCREENING_METHOD_TONES,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
@@ -735,6 +737,7 @@ export default {
   data() {
     return {
       viewPrefsStorageKey: VIEW_PREFS_KEY,
+      placeMissingAfter: PLACE_MISSING_AFTER,
       loading: false,
       list: [],
       total: 0,

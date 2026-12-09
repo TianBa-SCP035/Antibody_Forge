@@ -32,6 +32,35 @@ class DiscoveryWorkbenchIdTests(DbTestCase):
         self.assertEqual(value[:11], "DSC-260917-")
         self.assertRegex(value, DISCOVERY_ID_RE)
 
+    def test_target_batch_no_partial_save_and_export_column(self):
+        with self.assertRaisesRegex(ValueError, "靶点批号不能超过 128"):
+            service.save(self.db, {"project_code": "P1", "target_batch_no": "x" * 129})
+        self.db.rollback()
+        saved = service.save(
+            self.db,
+            {"project_code": "P1", "target_batch_no": "B2026-01", "remark": "原备注"},
+        )
+        self.assertEqual(saved["target_batch_no"], "B2026-01")
+        updated = service.save(
+            self.db,
+            {"id": saved["id"], "remark": "只改备注"},
+            full_edit=False,
+        )
+        self.assertEqual(updated["remark"], "只改备注")
+        self.assertEqual(updated["target_batch_no"], "B2026-01")
+        self.assertEqual(updated["project_code"], "P1")
+        immune = service.save(
+            self.db,
+            {"id": saved["id"], "target_batch_no": "B2026-02"},
+            full_edit=False,
+        )
+        self.assertEqual(immune["target_batch_no"], "B2026-02")
+        self.assertEqual(immune["remark"], "只改备注")
+        labels = [label for label, _ in service.EXPORT_COLUMNS]
+        keys = [key for _, key in service.EXPORT_COLUMNS]
+        self.assertEqual(labels[labels.index("既往筛选") + 1], "靶点批号")
+        self.assertEqual(keys[keys.index("prior_screening") + 1], "target_batch_no")
+
     def test_save_assigns_discovery_id_and_ignores_client_value(self):
         saved = service.save(
             self.db,

@@ -766,6 +766,7 @@ EXPORT_COLUMNS = (
     ("筛选方式", "screening_methods"),
     ("筛选抗原", "screening_antigen"),
     ("既往筛选", "prior_screening"),
+    ("靶点批号", "target_batch_no"),
     ("阳性细胞数", "positive_cell_count"),
     ("板号", "plate_nos"),
     ("剖鼠日期", "harvest_date"),

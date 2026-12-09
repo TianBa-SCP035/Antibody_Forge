@@ -634,6 +634,42 @@ CREATE TABLE IF NOT EXISTS discovery_workbench (
   UNIQUE KEY uk_discovery_workbench_discovery_id (discovery_id)
 ) COMMENT='抗体发现项目工作台';
 
+CREATE TABLE IF NOT EXISTS discovery_legacy_workbench (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  source_row_no INT NOT NULL COMMENT '源表行号',
+  project_level VARCHAR(64) NULL COMMENT '项目等级',
+  target_name VARCHAR(128) NULL COMMENT '靶点',
+  grade VARCHAR(32) NULL COMMENT '级别',
+  run_on VARCHAR(32) NULL COMMENT '上机日期',
+  mouse_type VARCHAR(128) NULL COMMENT '鼠型',
+  screening_method VARCHAR(64) NULL COMMENT '筛选方式',
+  pm VARCHAR(64) NULL COMMENT 'PM',
+  mouse_count VARCHAR(32) NULL COMMENT '只数',
+  immune_antigen VARCHAR(1000) NULL COMMENT '免疫用抗原',
+  mouse_id VARCHAR(1000) NULL COMMENT '小鼠ID',
+  serum_titer VARCHAR(500) NULL COMMENT '血清效价',
+  boost_time VARCHAR(64) NULL COMMENT '冲击免疫时间',
+  titer_cell_provider VARCHAR(64) NULL COMMENT '效价冲击细胞提供人',
+  boost_method VARCHAR(500) NULL COMMENT '冲击免方式',
+  spleen_method VARCHAR(255) NULL COMMENT '脾脏处理方式',
+  run_cell_provider VARCHAR(500) NULL COMMENT '上机细胞/提供人',
+  screening_antigen VARCHAR(1000) NULL COMMENT '筛选抗原',
+  positive_cell_count VARCHAR(1000) NULL COMMENT '阳性细胞数',
+  plate_no VARCHAR(500) NULL COMMENT '板号',
+  rna VARCHAR(255) NULL COMMENT 'RNA',
+  cdna_stored VARCHAR(64) NULL COMMENT 'cDNA板是否已入库',
+  pcr_stored VARCHAR(32) NULL COMMENT 'PCR板是否已入库',
+  single_cell_owner VARCHAR(64) NULL COMMENT '单细胞负责人',
+  remark TEXT NULL COMMENT '备注',
+  sequencing_uploaded VARCHAR(32) NULL COMMENT '测序结果是否上传',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_discovery_legacy_workbench_source_row (source_row_no),
+  KEY idx_discovery_legacy_workbench_target (target_name),
+  KEY idx_discovery_legacy_workbench_run_on (run_on),
+  KEY idx_discovery_legacy_workbench_mouse_type (mouse_type),
+  KEY idx_discovery_legacy_workbench_pm (pm)
+) COMMENT='千鼠万抗 Beacon 上机旧表';
+
 CREATE TABLE IF NOT EXISTS discovery_cell_bank (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   workbench_id BIGINT NOT NULL COMMENT '发现安排ID',

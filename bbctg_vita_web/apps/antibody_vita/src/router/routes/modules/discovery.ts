@@ -1,13 +1,14 @@
 import type { RouteRecordRaw } from 'vue-router';
 
 const DISCOVERY_WORKBENCH_TAB_GROUP = '/discovery/workbench';
+const DISCOVERY_LEGACY_TAB_GROUP = '/discovery/legacy-workbench';
 const DISCOVERY_NGS_TAB_GROUP = '/discovery/ngs';
 const DISCOVERY_SYNTHESIS_TAB_GROUP = '/discovery/synthesis-progress';
 
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      authority: ['discovery.page.workbench', 'discovery.page.ngs', 'discovery.page.synthesis_progress'],
+      authority: ['discovery.page.workbench', 'discovery.page.legacy_workbench', 'discovery.page.ngs', 'discovery.page.synthesis_progress'],
       featureCode: 'menu.discovery',
       icon: 'lucide:microscope',
       order: 15,
@@ -30,6 +31,21 @@ const routes: RouteRecordRaw[] = [
           order: 5,
           tabGroup: DISCOVERY_WORKBENCH_TAB_GROUP,
           title: '发现工作台',
+        },
+      },
+      {
+        name: 'DiscoveryLegacyWorkbench',
+        path: '/discovery/legacy-workbench',
+        component: () => import('#/views/Discovery/legacy/LegacyWorkbench.vue'),
+        meta: {
+          authority: ['discovery.page.legacy_workbench'],
+          featureCode: 'menu.discovery.legacy_workbench',
+          fullPathKey: false,
+          icon: 'lucide:archive',
+          keepAlive: true,
+          order: 6,
+          tabGroup: DISCOVERY_LEGACY_TAB_GROUP,
+          title: '发现旧工作台',
         },
       },
       {

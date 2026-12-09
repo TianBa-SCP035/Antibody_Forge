@@ -1,7 +1,13 @@
 from models.order_sync import OrderSync, OrderSyncBoard
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
-from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench
+from models.discovery import (
+    DiscoveryCellBank,
+    DiscoveryLegacyWorkbench,
+    DiscoveryNgsRun,
+    DiscoverySynthesisOrder,
+    DiscoveryWorkbench,
+)
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
@@ -51,6 +57,7 @@ __all__ = [
     "SynthesisSupernatantWell",
     "Target",
     "DiscoveryCellBank",
+    "DiscoveryLegacyWorkbench",
     "DiscoveryNgsRun",
     "DiscoveryWorkbench",
     "DiscoverySynthesisOrder",

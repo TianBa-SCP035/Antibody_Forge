@@ -25,6 +25,7 @@
 | 千鼠万抗 · 靶点库 | [modules/atlas/target-library.md](./modules/atlas/target-library.md) |
 | 小鼠免疫 · 免疫工作台 | [modules/immunology/workbench.md](./modules/immunology/workbench.md) |
 | 抗体发现 · 发现工作台 | [modules/discovery/workbench.md](./modules/discovery/workbench.md) |
+| 抗体发现 · 发现旧工作台 | [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md) |
 | 抗体发现 · 合成与验证 | [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md) |
 | 抗体发现 · NGS测序 | [modules/discovery/ngs.md](./modules/discovery/ngs.md) |
 | 分子与细胞 · 文库构建 | [modules/molecular-cell/library-construction.md](./modules/molecular-cell/library-construction.md) |

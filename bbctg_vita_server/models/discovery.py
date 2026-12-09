@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -385,5 +385,78 @@ class DiscoveryNgsRun(Base):
             "created_by": self.created_by,
             "created_at": format_time(self.created_at),
             "updated_at": format_time(self.updated_at),
+        }
+
+
+class DiscoveryLegacyWorkbench(Base):
+    __tablename__ = "discovery_legacy_workbench"
+    __log_label__ = "发现旧工作台"
+    __audit_label__ = ("target_name", "run_on", "source_row_no")
+    __table_args__ = (
+        UniqueConstraint("source_row_no", name="uk_discovery_legacy_workbench_source_row"),
+        Index("idx_discovery_legacy_workbench_target", "target_name"),
+        Index("idx_discovery_legacy_workbench_run_on", "run_on"),
+        Index("idx_discovery_legacy_workbench_mouse_type", "mouse_type"),
+        Index("idx_discovery_legacy_workbench_pm", "pm"),
+        {"comment": "千鼠万抗 Beacon 上机旧表"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    source_row_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="源表行号")
+    project_level: Mapped[str | None] = mapped_column(String(64), comment="项目等级")
+    target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
+    grade: Mapped[str | None] = mapped_column(String(32), comment="级别")
+    run_on: Mapped[str | None] = mapped_column(String(32), comment="上机日期")
+    mouse_type: Mapped[str | None] = mapped_column(String(128), comment="鼠型")
+    screening_method: Mapped[str | None] = mapped_column(String(64), comment="筛选方式")
+    pm: Mapped[str | None] = mapped_column(String(64), comment="PM")
+    mouse_count: Mapped[str | None] = mapped_column(String(32), comment="只数")
+    immune_antigen: Mapped[str | None] = mapped_column(String(1000), comment="免疫用抗原")
+    mouse_id: Mapped[str | None] = mapped_column(String(1000), comment="小鼠ID")
+    serum_titer: Mapped[str | None] = mapped_column(String(500), comment="血清效价")
+    boost_time: Mapped[str | None] = mapped_column(String(64), comment="冲击免疫时间")
+    titer_cell_provider: Mapped[str | None] = mapped_column(String(64), comment="效价冲击细胞提供人")
+    boost_method: Mapped[str | None] = mapped_column(String(500), comment="冲击免方式")
+    spleen_method: Mapped[str | None] = mapped_column(String(255), comment="脾脏处理方式")
+    run_cell_provider: Mapped[str | None] = mapped_column(String(500), comment="上机细胞/提供人")
+    screening_antigen: Mapped[str | None] = mapped_column(String(1000), comment="筛选抗原")
+    positive_cell_count: Mapped[str | None] = mapped_column(String(1000), comment="阳性细胞数")
+    plate_no: Mapped[str | None] = mapped_column(String(500), comment="板号")
+    rna: Mapped[str | None] = mapped_column(String(255), comment="RNA")
+    cdna_stored: Mapped[str | None] = mapped_column(String(64), comment="cDNA板是否已入库")
+    pcr_stored: Mapped[str | None] = mapped_column(String(32), comment="PCR板是否已入库")
+    single_cell_owner: Mapped[str | None] = mapped_column(String(64), comment="单细胞负责人")
+    remark: Mapped[str | None] = mapped_column(Text, comment="备注")
+    sequencing_uploaded: Mapped[str | None] = mapped_column(String(32), comment="测序结果是否上传")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "source_row_no": self.source_row_no,
+            "project_level": self.project_level,
+            "target_name": self.target_name,
+            "grade": self.grade,
+            "run_on": self.run_on,
+            "mouse_type": self.mouse_type,
+            "screening_method": self.screening_method,
+            "pm": self.pm,
+            "mouse_count": self.mouse_count,
+            "immune_antigen": self.immune_antigen,
+            "mouse_id": self.mouse_id,
+            "serum_titer": self.serum_titer,
+            "boost_time": self.boost_time,
+            "titer_cell_provider": self.titer_cell_provider,
+            "boost_method": self.boost_method,
+            "spleen_method": self.spleen_method,
+            "run_cell_provider": self.run_cell_provider,
+            "screening_antigen": self.screening_antigen,
+            "positive_cell_count": self.positive_cell_count,
+            "plate_no": self.plate_no,
+            "rna": self.rna,
+            "cdna_stored": self.cdna_stored,
+            "pcr_stored": self.pcr_stored,
+            "single_cell_owner": self.single_cell_owner,
+            "remark": self.remark,
+            "sequencing_uploaded": self.sequencing_uploaded,
         }
 

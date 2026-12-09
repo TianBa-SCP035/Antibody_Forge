@@ -40,7 +40,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 千鼠万抗 · 靶点库 | `/atlas/targets` | `/api/atlas/targets/list` | 本地靶点主数据分页搜索与详情浏览 |
 | 小鼠免疫 | `/serum/workbench`、`/serum/list`、`/serum/detail`、`/serum/edit` 等 | `/api/serum`、`/api/serum/workbench` | 免疫工作台（开做前准备）、实验列表、笼位、方案导出 |
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
-| 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表，只读 |
+| 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
 | 抗体发现 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |

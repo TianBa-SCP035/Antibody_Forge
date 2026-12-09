@@ -1,6 +1,6 @@
 # 项目工作台共用约定
 
-> 适用页面：免疫工作台、发现工作台、发现合成与验证、文库构建、转染与表达使用工作台 / Excel 双视图；免疫实验列表、效价实验列表、流式工单列表、引物库、转染表也使用共用表头菜单。模块事实见 [免疫工作台](./immunology/workbench.md) 与 [发现工作台](./discovery/workbench.md)。
+> 适用页面：免疫工作台、发现工作台、发现旧工作台、发现合成与验证、文库构建、转染与表达使用工作台 / Excel 双视图；免疫实验列表、效价实验列表、流式工单列表、引物库、转染表也使用共用表头菜单。模块事实见 [免疫工作台](./immunology/workbench.md)、[发现工作台](./discovery/workbench.md) 与 [发现旧工作台](./discovery/legacy-workbench.md)。发现旧工作台不开抽屉、不新建、不删除；有 `discovery.legacy_workbench.edit` 才能改已有行上显示的格子，没有这个码只能看和复制。
 
 ## 页面模式
 

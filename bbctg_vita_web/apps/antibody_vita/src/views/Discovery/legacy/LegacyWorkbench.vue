@@ -1,9 +1,9 @@
 <template>
-  <div class="legacy-workbench-page" :class="{ 'is-col-dragging': dragging }">
+  <div class="legacy-workbench-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">发现旧工作台</h1>
-        <p class="page-subtitle">只读。千鼠万抗 21–24 年 Beacon 上机表。表头可以拖动换顺序，刷新还在。</p>
+        <p class="page-subtitle">千鼠万抗 21–24 年 Beacon 上机表。默认工作台 12 列，Excel 是除级别外的全部列。有编辑权限时，工作台双击格子、Excel 里键入或粘贴，都只保存改过的那一格。没有编辑权限只能看和复制。右键「视图」恢复默认列。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -45,35 +45,52 @@
       />
       <ElButton type="primary" @click="handleFilter">查询</ElButton>
       <ElButton @click="reset">重置</ElButton>
+      <WorkbenchViewToggle
+        :model-value="viewMode"
+        @toggle="toggleViewMode"
+        @reset-columns="resetSheetColumnOrder"
+      />
     </div>
 
     <ElCard shadow="never" class="list-table-card">
-      <ElTable
-        :key="columnRenderKey"
-        v-loading="loading"
-        :data="list"
-        size="small"
-        stripe
-        empty-text="还没有旧上机记录"
-      >
-        <ElTableColumn
-          v-for="col in columns"
-          :key="col.key"
-          :prop="col.key"
-          :label="col.label"
-          :min-width="col.width"
-          show-overflow-tooltip
+      <div ref="listTableBody" class="list-table-body">
+        <WorkbenchDataTable
+          v-if="viewMode === 'workbench'"
+          ref="workbenchTable"
+          v-loading="loading"
+          :height="listTableHeight"
+          :storage-key="viewPrefsStorageKey"
+          pin-first=""
+          pin-last=""
+          :columns="workbenchColumns"
+          :data="list"
+          border
+          stripe
+          fit
+          size="small"
+          class="list-data-table"
+          row-key="id"
+          empty-text="还没有旧上机记录"
         >
-          <template #header>
+          <template v-for="col in workbenchColumns" :key="col.key" #[col.key]="{ row }">
+            <ElInput
+              v-if="isEditingCell(row, col.key)"
+              v-model="editingCell.text"
+              class="legacy-cell-editor"
+              size="small"
+              @blur="commitWorkbenchCell(row, col.key)"
+              @keydown="onWorkbenchCellKeydown"
+            />
             <span
-              class="col-drag-handle"
-              :class="{ 'is-over': dragging && dragOver === col.key }"
-              :data-col-key="col.key"
-              @mousedown="onHeaderMouseDown(col.key, $event)"
-            >{{ col.label }}</span>
+              v-else
+              class="legacy-cell"
+              :class="{ 'is-editable': canEdit }"
+              @dblclick.stop="beginWorkbenchCell(row, col.key)"
+            >{{ row[col.key] }}</span>
           </template>
-        </ElTableColumn>
-      </ElTable>
+        </WorkbenchDataTable>
+        <WorkbenchSheet v-else empty-text="还没有旧上机记录" />
+      </div>
       <ElPagination
         v-show="total > 0"
         v-model:current-page="listQuery.page"
@@ -82,60 +99,110 @@
         :page-sizes="[20, 50, 100]"
         layout="total, sizes, prev, pager, next"
         class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
   </div>
 </template>
 
 <script>
+import { ElButton, ElCard, ElInput, ElMessage, ElPagination } from 'element-plus'
+import { useUserStore } from '@vben/stores'
+
+import { LEGACY_WORKBENCH_EDIT, fetchLegacyWorkbenchList, saveLegacyWorkbench, batchSaveLegacyWorkbench } from '#/api/discoveryLegacy'
 import {
-  ElButton,
-  ElCard,
-  ElInput,
-  ElPagination,
-  ElTable,
-  ElTableColumn,
-} from 'element-plus'
+  WorkbenchDataTable,
+  WorkbenchSheet,
+  WorkbenchViewToggle,
+  createColumnOrder,
+  defineFields,
+  sheetColumns,
+  workbenchCrudMixin,
+  workbenchDrawerMixin,
+  workbenchExcelMixin,
+} from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
+import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 
-import { notifyApiError } from '#/api/errors'
-import { fetchLegacyWorkbenchList } from '#/api/discoveryLegacy'
-import { createColumnOrder } from '#/components/workbench/columnOrder'
+function column(label, width, max) {
+  return {
+    label,
+    type: 'text',
+    max,
+    list: { width, show: true },
+    sheet: { width },
+  }
+}
 
-// 级别（grade）只留在库和接口里，列表不显示。校正板号默认在板号右边。
-// 这台浏览器存过的旧列序里没有校正板号时，仍插在板号右边，不甩到末尾。
-const COLUMNS = [
-  { key: 'project_level', label: '项目等级', width: 96 },
-  { key: 'target_name', label: '靶点', width: 88 },
-  { key: 'run_on', label: '上机日期', width: 108 },
-  { key: 'mouse_type', label: '鼠型', width: 120 },
-  { key: 'screening_method', label: '筛选方式', width: 120 },
-  { key: 'pm', label: 'PM', width: 88 },
-  { key: 'mouse_count', label: '只数', width: 64 },
-  { key: 'immune_antigen', label: '免疫用抗原', width: 140 },
-  { key: 'mouse_id', label: '小鼠ID', width: 140 },
-  { key: 'serum_titer', label: '血清效价', width: 100 },
-  { key: 'boost_time', label: '冲击免疫时间', width: 120 },
-  { key: 'titer_cell_provider', label: '效价冲击细胞提供人', width: 140 },
-  { key: 'boost_method', label: '冲击免方式', width: 120 },
-  { key: 'spleen_method', label: '脾脏处理方式', width: 120 },
-  { key: 'run_cell_provider', label: '上机细胞/提供人', width: 130 },
-  { key: 'screening_antigen', label: '筛选抗原', width: 120 },
-  { key: 'positive_cell_count', label: '阳性细胞数', width: 110 },
-  { key: 'plate_no', label: '板号', width: 110 },
-  { key: 'corrected_plate_no', label: '校正板号', width: 120 },
-  { key: 'rna', label: 'RNA', width: 88 },
-  { key: 'cdna_stored', label: 'cDNA板是否已入库', width: 140 },
-  { key: 'pcr_stored', label: 'PCR板是否已入库', width: 130 },
-  { key: 'single_cell_owner', label: '单细胞负责人', width: 110 },
-  { key: 'remark', label: '备注', width: 120 },
-  { key: 'sequencing_uploaded', label: '测序结果是否上传', width: 140 },
-]
-const columnOrder = createColumnOrder('discoveryLegacyWorkbenchColumnOrder', COLUMNS, {
+// 级别（grade）只留在库和接口里，两个视图都不显示，保存也不接收。
+const FIELDS = defineFields({
+  project_level: column('项目等级', 96, 64),
+  target_name: column('靶点', 88, 128),
+  run_on: column('上机日期', 108, 32),
+  mouse_type: column('鼠型', 120, 128),
+  screening_method: column('筛选方式', 120, 64),
+  pm: column('PM', 88, 64),
+  mouse_count: column('只数', 64, 32),
+  immune_antigen: column('免疫用抗原', 140, 1000),
+  mouse_id: column('小鼠ID', 140, 1000),
+  serum_titer: column('血清效价', 100, 500),
+  boost_time: column('冲击免疫时间', 120, 64),
+  titer_cell_provider: column('效价冲击细胞提供人', 140, 64),
+  boost_method: column('冲击免方式', 120, 500),
+  spleen_method: column('脾脏处理方式', 120, 255),
+  run_cell_provider: column('上机细胞/提供人', 130, 500),
+  screening_antigen: column('筛选抗原', 120, 1000),
+  positive_cell_count: column('阳性细胞数', 110, 1000),
+  plate_no: column('板号', 110, 500),
+  corrected_plate_no: column('校正板号', 120, 500),
+  rna: column('RNA', 88, 255),
+  cdna_stored: column('cDNA板是否已入库', 140, 64),
+  pcr_stored: column('PCR板是否已入库', 130, 32),
+  single_cell_owner: column('单细胞负责人', 110, 64),
+  remark: {
+    label: '备注',
+    type: 'textarea',
+    list: { width: 120, show: true },
+    sheet: { width: 120 },
+  },
+  sequencing_uploaded: column('测序结果是否上传', 140, 32),
+})
+
+const EXCEL_KEYS = Object.keys(FIELDS)
+const SHEET_COLUMNS = sheetColumns(FIELDS, EXCEL_KEYS)
+// 整表列序仍用原来的键。校正板号不在旧缓存里时，仍贴在板号右边。
+const SHEET_COLUMN_ORDER = createColumnOrder('discoveryLegacyWorkbenchColumnOrder', SHEET_COLUMNS, {
   placeMissingAfter: { corrected_plate_no: 'plate_no' },
 })
-const DRAG_THRESHOLD = 4
+
+// 工作台视图单独记列序，避免被整表的旧顺序打乱。顺序按苏正凤的图。
+const WORKBENCH_KEYS = [
+  'project_level',
+  'target_name',
+  'run_on',
+  'mouse_type',
+  'pm',
+  'screening_method',
+  'mouse_count',
+  'immune_antigen',
+  'screening_antigen',
+  'positive_cell_count',
+  'plate_no',
+  'corrected_plate_no',
+]
+const WORKBENCH_COLUMNS = WORKBENCH_KEYS.map((key) => {
+  const field = FIELDS[key]
+  return {
+    key,
+    label: field.label,
+    prop: key,
+    width: field.list.width,
+    defaultVisible: true,
+    showOverflowTooltip: false,
+  }
+})
 
 function emptyQuery() {
   return {
@@ -155,109 +222,106 @@ export default {
     ElCard,
     ElInput,
     ElPagination,
-    ElTable,
-    ElTableColumn,
+    WorkbenchDataTable,
+    WorkbenchSheet,
+    WorkbenchViewToggle,
   },
+  mixins: [
+    workbenchExcelMixin,
+    workbenchDrawerMixin,
+    workbenchCrudMixin,
+    listPageMixin,
+    listTableLockMixin,
+  ],
+  workbenchFields: FIELDS,
+  workbenchApi: {
+    list: fetchLegacyWorkbenchList,
+    save: saveLegacyWorkbench,
+    saveBatch: batchSaveLegacyWorkbench,
+    errors: {
+      load: { default: '加载发现旧工作台失败' },
+      save: { default: '保存失败' },
+    },
+  },
+  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   data() {
     return {
-      columns: columnOrder.load(),
+      viewPrefsStorageKey: 'discoveryLegacyWorkbenchViewColumnOrder',
+      excelRowSelectKey: 'id',
+      loading: false,
       list: [],
       total: 0,
-      loading: false,
       listQuery: emptyQuery(),
-      dragFrom: '',
-      dragOver: '',
-      dragOrigin: null,
-      dragging: false,
+      editingCell: null,
     }
   },
   computed: {
-    columnRenderKey() {
-      return this.columns.map((col) => col.key).join(',')
+    canEdit() {
+      return hasAccessCode(useUserStore().userInfo, LEGACY_WORKBENCH_EDIT)
+    },
+    workbenchColumns() {
+      return WORKBENCH_COLUMNS
+    },
+    editorSections() {
+      return []
     },
   },
   mounted() {
     this.getList()
   },
-  beforeUnmount() {
-    this.unbindHeaderDrag()
-  },
   methods: {
-    async getList() {
-      this.loading = true
-      try {
-        const data = await fetchLegacyWorkbenchList({ ...this.listQuery })
-        this.list = data?.items || []
-        this.total = data?.total || 0
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载发现旧工作台失败' } })
-      } finally {
-        this.loading = false
-      }
-    },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
+    buildQuery() {
+      return { ...this.listQuery }
     },
     reset() {
       this.listQuery = emptyQuery()
       this.getList()
     },
-    onHeaderMouseDown(key, event) {
-      if (event.button !== 0) return
-      event.preventDefault()
-      this.dragFrom = key
-      this.dragOrigin = { x: event.clientX, y: event.clientY }
-      this.dragging = false
-      this.dragOver = key
-      window.addEventListener('mousemove', this.onHeaderMouseMove)
-      window.addEventListener('mouseup', this.onHeaderMouseUp)
+    // 靶点名称不要连带靶点编号。这页没有编号列，也没有人员列。
+    drawerValueKeys(key) {
+      return [key]
     },
-    onHeaderMouseMove(event) {
-      if (!this.dragFrom || !this.dragOrigin) return
-      const dx = event.clientX - this.dragOrigin.x
-      const dy = event.clientY - this.dragOrigin.y
-      if (!this.dragging && Math.hypot(dx, dy) < DRAG_THRESHOLD) return
-      this.dragging = true
-      const hit = this.headerHit(event.clientX)
-      if (hit) this.dragOver = hit
+    loadAllUserOptions() {},
+    async saveRowField(row, field) {
+      if (!this.canEdit || !row?.id || !FIELDS[field]) return null
+      if (!this.normalizeDrawerValue(row, field)) return null
+      const fields = this.drawerValueKeys(field)
+      if (this.rowFieldsUnchanged(row, fields)) return row
+      return this.submitRowFields(row, fields)
     },
-    onHeaderMouseUp() {
-      const from = this.dragFrom
-      const to = this.dragOver
-      const moved = this.dragging
-      this.unbindHeaderDrag()
-      if (!moved || !from || !to || from === to) return
-      const next = columnOrder.move(this.columns, from, to)
-      if (next === this.columns) return
-      this.columns = next
-      columnOrder.save(next)
+    isEditingCell(row, key) {
+      const editing = this.editingCell
+      return Boolean(editing && row && editing.id === row.id && editing.key === key)
     },
-    unbindHeaderDrag() {
-      window.removeEventListener('mousemove', this.onHeaderMouseMove)
-      window.removeEventListener('mouseup', this.onHeaderMouseUp)
-      this.dragFrom = ''
-      this.dragOver = ''
-      this.dragOrigin = null
-      this.dragging = false
+    beginWorkbenchCell(row, key) {
+      if (!this.canEdit || !row?.id || !FIELDS[key]) return
+      if (this.isEditingCell(row, key)) return
+      this.editingCell = { id: row.id, key, text: row[key] == null ? '' : String(row[key]) }
+      this.$nextTick(() => {
+        this.$el.querySelector('.legacy-cell-editor input')?.focus()
+        this.$el.querySelector('.legacy-cell-editor input')?.select()
+      })
     },
-    headerHit(clientX) {
-      const nodes = this.$el?.querySelectorAll?.('.col-drag-handle[data-col-key]') || []
-      let nearest = ''
-      let best = Infinity
-      for (const el of nodes) {
-        const key = el.getAttribute('data-col-key') || ''
-        if (!key) continue
-        const rect = (el.closest('th') || el).getBoundingClientRect()
-        if (rect.width <= 2) continue
-        if (clientX >= rect.left && clientX <= rect.right) return key
-        const dist = clientX < rect.left ? rect.left - clientX : clientX - rect.right
-        if (dist < best) {
-          best = dist
-          nearest = key
-        }
+    onWorkbenchCellKeydown(event) {
+      if (event.key === 'Escape') {
+        this.editingCell = null
+        return
       }
-      return nearest
+      if (event.key === 'Enter') event.target.blur()
+    },
+    async commitWorkbenchCell(row, key) {
+      const editing = this.editingCell
+      if (!editing || !row || editing.id !== row.id || editing.key !== key) return
+      this.editingCell = null
+      if (!this.canEdit) return
+      const result = this.coerceSheetValue(key, editing.text, row)
+      if (!result.ok) {
+        ElMessage.warning(this.sheetValidationMessage(key, result.reason))
+        return
+      }
+      if (this.sameSheetValue(key, result.value, row[key])) return
+      row[key] = result.value
+      await this.persistRow(row, key)
     },
   },
 }
@@ -282,18 +346,18 @@ export default {
   margin-top: 8px;
 }
 
-.col-drag-handle {
-  display: inline-block;
-  cursor: grab;
-  user-select: none;
+.legacy-cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.col-drag-handle.is-over {
-  color: var(--el-color-primary);
+.legacy-cell.is-editable {
+  cursor: text;
 }
 
-.is-col-dragging,
-.is-col-dragging .col-drag-handle {
-  cursor: grabbing;
+.legacy-cell-editor {
+  width: 100%;
 }
 </style>

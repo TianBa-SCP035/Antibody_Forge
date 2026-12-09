@@ -8,6 +8,7 @@ import unittest
 from openpyxl import Workbook
 from sqlalchemy import func, select
 
+from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoveryLegacyWorkbench, DiscoveryWorkbench
 from models.system import SysOperationLog
 from modules.auth.permissions import PERMISSIONS
@@ -51,7 +52,13 @@ class LegacyWorkbenchTests(DbTestCase):
 
     def test_permissions_registered(self):
         self.assertIn("discovery.page.legacy_workbench", PERMISSIONS)
-        self.assertNotIn("discovery.legacy_workbench.edit", PERMISSIONS)
+        edit = PERMISSIONS["discovery.legacy_workbench.edit"]
+        self.assertEqual(edit.type, "action")
+        self.assertTrue(edit.auditable)
+        self.assertEqual(edit.parent_code, "discovery.page.legacy_workbench")
+        self.assertNotIn("grade", service.WRITABLE)
+        self.assertNotIn("source_row_no", service.WRITABLE)
+        self.assertIn("corrected_plate_no", service.WRITABLE)
         self.assertIn("menu.discovery.legacy_workbench", {flag["code"] for flag in ACCESS.features})
 
     def test_wrong_header_does_not_insert(self):
@@ -112,6 +119,141 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertIsNone(matched["items"][0]["corrected_plate_no"])
         self.assertIn("grade", matched["items"][0])
         self.assertEqual(service.get_list(self.db, {"target_name": "没有"})["total"], 0)
+
+    def test_save_updates_only_the_submitted_cell(self):
+        row = self._seed()
+        saved = service.save(self.db, {"id": row.id, "corrected_plate_no": "  C1  "})
+        self.assertEqual(saved["corrected_plate_no"], "C1")
+        self.assertEqual(saved["target_name"], "CCR4")
+        self.assertEqual(saved["grade"], "A")
+        self.assertEqual(saved["plate_no"], "P1")
+        self.assertEqual(saved["pm"], "宋盼")
+        self.assertEqual(saved["source_row_no"], 2)
+        self.assertEqual(saved["run_on"], "2021-01-04")
+        self.assertEqual(self.db.get(DiscoveryLegacyWorkbench, row.id).run_on, "01-04-21")
+        self.assertEqual(self._count(DiscoveryWorkbench), 0)
+
+    def test_save_clear_does_not_blank_other_columns(self):
+        row = self._seed()
+        service.save(self.db, {"id": row.id, "corrected_plate_no": "C1"})
+        saved = service.save(self.db, {"id": row.id, "corrected_plate_no": "  "})
+        self.assertIsNone(saved["corrected_plate_no"])
+        self.assertEqual(saved["target_name"], "CCR4")
+        self.assertEqual(saved["plate_no"], "P1")
+        self.assertEqual(saved["grade"], "A")
+
+    def test_save_rejects_locked_fields_and_new_rows(self):
+        row = self._seed()
+        with self.assertRaisesRegex(ValueError, "级别"):
+            service.save(self.db, {"id": row.id, "grade": "B", "pm": "新人"})
+        with self.assertRaisesRegex(ValueError, "源行号"):
+            service.save(self.db, {"id": row.id, "source_row_no": 9})
+        with self.assertRaisesRegex(ValueError, "已有"):
+            service.save(self.db, {"target_name": "新行"})
+        with self.assertRaises(NotFoundError):
+            service.save(self.db, {"id": 999, "pm": "没有"})
+        self.db.rollback()
+        fresh = self.db.get(DiscoveryLegacyWorkbench, row.id)
+        self.assertEqual(fresh.grade, "A")
+        self.assertEqual(fresh.pm, "宋盼")
+        self.assertEqual(fresh.source_row_no, 2)
+        self.assertEqual(self._count(DiscoveryLegacyWorkbench), 1)
+        self.assertEqual(self._count(DiscoveryWorkbench), 0)
+
+    def test_save_rejects_overlong_value_without_writing(self):
+        row = self._seed()
+        with self.assertRaisesRegex(ValueError, "项目等级"):
+            service.save(self.db, {"id": row.id, "project_level": "超" * 65})
+        self.db.rollback()
+        self.assertEqual(self.db.get(DiscoveryLegacyWorkbench, row.id).project_level, "三级项目")
+
+    def test_save_rejects_stale_cell(self):
+        row = self._seed()
+        with self.assertRaises(ConflictError):
+            service.save(self.db, {"id": row.id, "pm": "新人", "_expected": {"pm": "旧人"}})
+        self.db.rollback()
+        self.assertEqual(self.db.get(DiscoveryLegacyWorkbench, row.id).pm, "宋盼")
+
+    def test_batch_save_keeps_untouched_columns(self):
+        first = self._seed()
+        second = DiscoveryLegacyWorkbench(
+            source_row_no=3,
+            target_name="TIGIT",
+            grade="B",
+            pm="陈云云",
+            plate_no="P2",
+        )
+        self.db.add(second)
+        self.db.commit()
+        saved = service.save_batch(self.db, [
+            {"id": first.id, "pm": "甲"},
+            {"id": second.id, "plate_no": " B2 "},
+        ])
+        by_id = {item["id"]: item for item in saved["items"]}
+        self.assertEqual(by_id[first.id]["pm"], "甲")
+        self.assertEqual(by_id[first.id]["target_name"], "CCR4")
+        self.assertEqual(by_id[first.id]["plate_no"], "P1")
+        self.assertEqual(by_id[second.id]["plate_no"], "B2")
+        self.assertEqual(by_id[second.id]["pm"], "陈云云")
+        self.assertEqual(by_id[second.id]["grade"], "B")
+        self.assertEqual(self._count(DiscoveryWorkbench), 0)
+
+    def test_run_on_displays_as_ymd_without_rewriting_rows(self):
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=2, run_on="09-07-22", target_name="CCR4"))
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=3, run_on="2022/09/07", target_name="已斜杠"))
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=4, run_on="2022-09-08", target_name="已横线"))
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=5, run_on="", target_name="空日期"))
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=6, run_on="？", target_name="认不出"))
+        self.db.commit()
+        items = {item["target_name"]: item["run_on"] for item in service.get_list(self.db, {})["items"]}
+        self.assertEqual(items["CCR4"], "2022-09-07")
+        self.assertEqual(items["已斜杠"], "2022-09-07")
+        self.assertEqual(items["已横线"], "2022-09-08")
+        self.assertIsNone(items["空日期"])
+        self.assertEqual(items["认不出"], "？")
+        self.assertEqual(self.db.scalar(select(DiscoveryLegacyWorkbench.run_on).where(DiscoveryLegacyWorkbench.source_row_no == 2)), "09-07-22")
+
+    def test_run_on_filter_matches_stored_month_day_year(self):
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=2, run_on="09-07-22", target_name="CCR4"))
+        self.db.add(DiscoveryLegacyWorkbench(source_row_no=3, run_on="2022-09-08", target_name="另一天"))
+        self.db.commit()
+        matched = service.get_list(self.db, {"run_on": "2022-09-07"})
+        self.assertEqual(matched["total"], 1)
+        self.assertEqual(matched["items"][0]["target_name"], "CCR4")
+        self.assertEqual(matched["items"][0]["run_on"], "2022-09-07")
+        also = service.get_list(self.db, {"run_on": "09-07-22"})
+        self.assertEqual([item["target_name"] for item in also["items"]], ["CCR4"])
+
+    def test_save_run_on_writes_ymd_text_only_on_that_cell(self):
+        row = self._seed()
+        saved = service.save(self.db, {"id": row.id, "run_on": "09-08-22", "_expected": {"run_on": "2021-01-04"}})
+        self.assertEqual(saved["run_on"], "2022-09-08")
+        fresh = self.db.get(DiscoveryLegacyWorkbench, row.id)
+        self.assertEqual(fresh.run_on, "2022-09-08")
+        self.assertEqual(fresh.target_name, "CCR4")
+        self.assertEqual(fresh.plate_no, "P1")
+        self.assertEqual(self._count(DiscoveryLegacyWorkbench), 1)
+
+    def test_save_run_on_rejects_unparsed_text(self):
+        row = self._seed()
+        with self.assertRaisesRegex(ValueError, "上机日期"):
+            service.save(self.db, {"id": row.id, "run_on": "下周二"})
+        self.db.rollback()
+        self.assertEqual(self.db.get(DiscoveryLegacyWorkbench, row.id).run_on, "01-04-21")
+
+    def _seed(self) -> DiscoveryLegacyWorkbench:
+        row = DiscoveryLegacyWorkbench(
+            source_row_no=2,
+            project_level="三级项目",
+            target_name="CCR4",
+            grade="A",
+            run_on="01-04-21",
+            plate_no="P1",
+            pm="宋盼",
+        )
+        self.db.add(row)
+        self.db.commit()
+        return row
 
     def _count(self, model) -> int:
         return int(self.db.scalar(select(func.count()).select_from(model)) or 0)

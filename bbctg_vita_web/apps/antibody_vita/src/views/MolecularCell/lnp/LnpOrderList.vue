@@ -3,10 +3,10 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
-        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人先空着。</p>
+        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人是示例，还没从方案写入。</p>
       </div>
       <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
+        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
         <ElButton size="small" type="primary" @click="createOrder">手建</ElButton>
       </div>
@@ -28,11 +28,12 @@
     <ElCard shadow="never" class="list-table-card">
       <ElTable
         v-loading="loading"
-        :data="list"
+        :data="tableRows"
         size="small"
         stripe
         highlight-current-row
         empty-text="还没有 LNP 下单"
+        :row-class-name="rowClassName"
         @row-click="openDrawer"
       >
         <ElTableColumn prop="lnp_order_id" label="下单号" min-width="148" />
@@ -43,11 +44,17 @@
         <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
-        <ElTableColumn label="项目负责人" width="110">
-          <template #default>—</template>
+        <ElTableColumn label="项目负责人" min-width="220" show-overflow-tooltip>
+          <template #default>
+            <span>免疫方案上的免疫实验员</span>
+            <span class="sample-tag">示例</span>
+          </template>
         </ElTableColumn>
-        <ElTableColumn label="浓度" width="72">
-          <template #default>—</template>
+        <ElTableColumn label="浓度" min-width="168" show-overflow-tooltip>
+          <template #default>
+            <span>10ug/100ul</span>
+            <span class="sample-tag">示例</span>
+          </template>
         </ElTableColumn>
         <ElTableColumn prop="status" label="状态" min-width="140" />
       </ElTable>
@@ -83,7 +90,15 @@
         </p>
       </template>
       <template #field="{ field }">
-        <span v-if="blankKeys.has(field.key)" class="blank-value">先空着</span>
+        <div v-if="field.key === 'owner_name'" class="sample-value">
+          <span>带免疫方案上的免疫实验员（方案页叫负责人）</span>
+          <span class="sample-tag">示例，还没带出</span>
+        </div>
+        <div v-else-if="field.key === 'concentration'" class="sample-value">
+          <span>10ug/100ul</span>
+          <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
+        </div>
+        <span v-else-if="editingRow?.sample">{{ display(field.key) }}</span>
         <ElSelect
           v-else-if="field.key === 'status' && editingRow"
           v-model="editingRow.status"
@@ -174,11 +189,29 @@ export default {
       editingRow: null,
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
-      blankKeys: new Set(['owner_name', 'concentration']),
       statuses: STATUSES,
     }
   },
   computed: {
+    tableRows() {
+      if (this.list.length) return this.list
+      return [
+        {
+          sample: true,
+          lnp_order_id: '示例行',
+          order_kind: '—',
+          project_code: '—',
+          target_name: '—',
+          species: '—',
+          single_amount: '—',
+          immune_times: '—',
+          cage_position: '—',
+          antigen_name: '—',
+          status: '示例',
+          gap_note: '没有下单时用来看版式，不会入库',
+        },
+      ]
+    },
     editorSections() {
       return [
         {
@@ -199,8 +232,8 @@ export default {
             { key: 'single_amount', label: '单次LNP需求量' },
             { key: 'immune_times', label: '免疫次数' },
             { key: 'cage_position', label: '笼位', wide: true },
-            { key: 'owner_name', label: '项目负责人' },
-            { key: 'concentration', label: '浓度' },
+            { key: 'owner_name', label: '项目负责人', wide: true },
+            { key: 'concentration', label: '浓度', wide: true },
             { key: 'gap_note', label: '说明', wide: true },
           ],
         },
@@ -225,13 +258,21 @@ export default {
       const value = this.editingRow?.[key]
       return value == null || value === '' ? '—' : value
     },
+    rowClassName({ row }) {
+      return row?.sample ? 'is-sample-row' : ''
+    },
     async getList() {
       this.loading = true
       try {
         const data = await fetchLnpOrders({ ...this.listQuery })
         this.list = data?.items || []
         this.total = data?.total || 0
-        if (this.editingRow) {
+        if (this.editingRow?.sample) {
+          if (this.list.length) {
+            this.editingRow = null
+            this.drawerVisible = false
+          }
+        } else if (this.editingRow) {
           const fresh = this.list.find((item) => item.id === this.editingRow.id)
           if (fresh) this.applyOrder(fresh, false)
         }
@@ -290,7 +331,7 @@ export default {
     },
     async saveManual(key) {
       const row = this.editingRow
-      if (!row?.id || !this.editableKeys.has(key)) return
+      if (!row?.id || row.sample || !this.editableKeys.has(key)) return
       const value = row[key] ?? ''
       if (String(value) === String(this.manualSnapshot[key] ?? '')) return
       try {
@@ -324,7 +365,19 @@ export default {
   margin-top: 8px;
 }
 
-.blank-value {
+.sample-tag {
+  margin-left: 6px;
   color: var(--el-text-color-secondary);
+}
+
+.sample-value {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+:deep(.is-sample-row) {
+  --el-table-tr-bg-color: var(--el-fill-color-lighter);
 }
 </style>

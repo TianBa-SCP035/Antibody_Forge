@@ -3,10 +3,10 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">每周需求推送</h1>
-        <p class="page-subtitle">当周 {{ weekStart || '—' }} 起。只带抗原是 LNP、而且这周有实际日期的。确认后不可改。浓度、项目负责人和质控先空着。</p>
+        <p class="page-subtitle">当周 {{ weekStart || '—' }} 起。只带抗原是 LNP、而且这周有实际日期的。确认后不可改。浓度和项目负责人是示例，还没从方案写入。包封率、质控浓度、粒径仍空着。</p>
       </div>
       <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
+        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" type="primary" :loading="generating" @click="generate">生成当周清单</ElButton>
       </div>
     </div>
@@ -14,11 +14,12 @@
     <ElCard shadow="never" class="list-table-card">
       <ElTable
         v-loading="loading"
-        :data="list"
+        :data="tableRows"
         size="small"
         stripe
         highlight-current-row
         empty-text="这周还没有 LNP 需求"
+        :row-class-name="rowClassName"
         @row-click="openDrawer"
       >
         <ElTableColumn prop="dose_date" label="要打的日期" width="120" />
@@ -30,11 +31,17 @@
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="stock_location" label="库存位置" min-width="140" show-overflow-tooltip />
-        <ElTableColumn label="项目负责人" width="110">
-          <template #default>—</template>
+        <ElTableColumn label="项目负责人" min-width="220" show-overflow-tooltip>
+          <template #default>
+            <span>免疫方案上的免疫实验员</span>
+            <span class="sample-tag">示例</span>
+          </template>
         </ElTableColumn>
-        <ElTableColumn label="浓度" width="72">
-          <template #default>—</template>
+        <ElTableColumn label="浓度" min-width="168" show-overflow-tooltip>
+          <template #default>
+            <span>10ug/100ul</span>
+            <span class="sample-tag">示例</span>
+          </template>
         </ElTableColumn>
         <ElTableColumn label="包封率" width="80">
           <template #default>—</template>
@@ -73,7 +80,7 @@
         <ElButton
           size="small"
           type="primary"
-          :disabled="!canConfirm || editingRow?.status === '已确认'"
+          :disabled="!canConfirm || editingRow?.sample || editingRow?.status === '已确认'"
           @click="confirmRow"
         >
           确认
@@ -87,7 +94,15 @@
         </p>
       </template>
       <template #field="{ field }">
-        <span v-if="blankKeys.has(field.key)" class="blank-value">先空着</span>
+        <div v-if="field.key === 'owner_name'" class="sample-value">
+          <span>带免疫方案上的免疫实验员（方案页叫负责人）</span>
+          <span class="sample-tag">示例，还没带出</span>
+        </div>
+        <div v-else-if="field.key === 'concentration'" class="sample-value">
+          <span>10ug/100ul</span>
+          <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
+        </div>
+        <span v-else-if="blankKeys.has(field.key)" class="blank-value">先空着</span>
         <span v-else>{{ display(field.key) }}</span>
       </template>
     </WorkbenchDrawer>
@@ -128,18 +143,31 @@ export default {
       listQuery: { page: 1, limit: 100 },
       drawerVisible: false,
       editingRow: null,
-      blankKeys: new Set([
-        'owner_name',
-        'concentration',
-        'qc_encapsulation',
-        'qc_concentration',
-        'qc_particle_size',
-      ]),
+      blankKeys: new Set(['qc_encapsulation', 'qc_concentration', 'qc_particle_size']),
     }
   },
   computed: {
     canConfirm() {
       return hasAccessCode(useUserStore().userInfo, LNP_WEEKLY_CONFIRM)
+    },
+    tableRows() {
+      if (this.list.length) return this.list
+      return [
+        {
+          sample: true,
+          dose_date: '—',
+          project_code: '示例行',
+          target_name: '—',
+          species: '—',
+          single_amount: '—',
+          immune_times: '—',
+          lipid: '—',
+          cage_position: '—',
+          stock_location: '—',
+          status: '示例',
+          gap_note: '没有清单时用来看版式，不会入库',
+        },
+      ]
     },
     editorSections() {
       return [
@@ -160,10 +188,15 @@ export default {
           ],
         },
         {
+          title: '从免疫方案带出（示例）',
+          fields: [
+            { key: 'owner_name', label: '项目负责人', wide: true },
+            { key: 'concentration', label: '浓度', wide: true },
+          ],
+        },
+        {
           title: '先空着',
           fields: [
-            { key: 'owner_name', label: '项目负责人' },
-            { key: 'concentration', label: '浓度' },
             { key: 'qc_encapsulation', label: '包封率' },
             { key: 'qc_concentration', label: '质控浓度' },
             { key: 'qc_particle_size', label: '粒径' },
@@ -180,6 +213,9 @@ export default {
       const value = this.editingRow?.[key]
       return value == null || value === '' ? '—' : value
     },
+    rowClassName({ row }) {
+      return row?.sample ? 'is-sample-row' : ''
+    },
     async getList() {
       this.loading = true
       try {
@@ -187,7 +223,12 @@ export default {
         this.list = data?.items || []
         this.total = data?.total || 0
         this.weekStart = data?.week_start || ''
-        if (this.editingRow) {
+        if (this.editingRow?.sample) {
+          if (this.list.length) {
+            this.editingRow = null
+            this.drawerVisible = false
+          }
+        } else if (this.editingRow) {
           const fresh = this.list.find((item) => item.id === this.editingRow.id)
           if (fresh) this.editingRow = { ...fresh }
         }
@@ -218,7 +259,7 @@ export default {
       }
     },
     async confirmRow() {
-      if (!this.canConfirm || !this.editingRow || this.editingRow.status === '已确认') return
+      if (!this.canConfirm || !this.editingRow || this.editingRow.sample || this.editingRow.status === '已确认') return
       try {
         const saved = await confirmLnpWeekly(this.editingRow.id)
         this.editingRow = { ...saved }
@@ -247,5 +288,21 @@ export default {
 
 .blank-value {
   color: var(--el-text-color-secondary);
+}
+
+.sample-tag {
+  margin-left: 6px;
+  color: var(--el-text-color-secondary);
+}
+
+.sample-value {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+
+:deep(.is-sample-row) {
+  --el-table-tr-bg-color: var(--el-fill-color-lighter);
 }
 </style>

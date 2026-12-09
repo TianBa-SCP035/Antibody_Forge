@@ -54,6 +54,11 @@ def conclude_row(data: ConcludeRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.conclude(db, data.id))
 
 
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除对照药合成")])
+def delete_row(data: ConcludeRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.delete_row(db, data.id))
+
+
 @router.get("/template", dependencies=[require(PAGE_PERMISSION)])
 def download_template() -> object:
     output, filename = service.template_workbook()

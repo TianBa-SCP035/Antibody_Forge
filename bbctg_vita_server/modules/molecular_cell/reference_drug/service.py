@@ -324,6 +324,17 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
     return row.to_dict()
 
 
+def delete_row(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一张对照药单。不删别的表。"""
+    row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    return {"id": deleted_id}
+
+
 def _selected_ids(data: dict[str, Any]) -> list[int]:
     raw = data.get("ids")
     if not isinstance(raw, list) or not raw:

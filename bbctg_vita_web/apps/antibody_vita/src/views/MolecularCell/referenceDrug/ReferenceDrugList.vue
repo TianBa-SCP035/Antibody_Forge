@@ -129,14 +129,26 @@
           </template>
         </ElTableColumn>
         <ElTableColumn prop="status" label="状态" width="88" />
-        <ElTableColumn label="操作" width="76">
+        <ElTableColumn label="操作" width="168" align="center">
           <template #default="{ row }">
-            <ElButton
-              v-if="canEdit && row.status !== storedStatus"
-              size="small"
-              @mousedown.stop
-              @click.stop="concludeRow(row)"
-            >结题</ElButton>
+            <div class="action-cell" @click.stop>
+              <ElButton
+                v-if="canEdit && row.status !== storedStatus"
+                size="small"
+                @mousedown.stop
+                @click.stop="concludeRow(row)"
+              >结题</ElButton>
+              <ElButton
+                class="list-table-action-btn"
+                type="warning"
+                plain
+                :icon="Delete"
+                :class="{ 'no-permission-btn': !canEdit }"
+                :title="canEdit ? '删除这一张对照药单' : '您没有权限删除'"
+                @mousedown.stop
+                @click.stop="deleteRow(row)"
+              >删除</ElButton>
+            </div>
           </template>
         </ElTableColumn>
         <ElTableColumn v-if="remarkMax" label="备注" min-width="180">
@@ -171,6 +183,7 @@
 </template>
 
 <script>
+import { Delete } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
@@ -190,6 +203,7 @@ import { useUserStore } from '@vben/stores'
 import { notifyApiError } from '#/api/errors'
 import {
   concludeReferenceDrug,
+  deleteReferenceDrug,
   downloadReferenceDrugTemplate,
   exportReferenceDrugs,
   fetchReferenceDrugList,
@@ -231,6 +245,9 @@ export default {
     ElTable,
     ElTableColumn,
     ElUpload,
+  },
+  setup() {
+    return { Delete }
   },
   data() {
     return {
@@ -387,6 +404,36 @@ export default {
         notifyApiError(error, { messages: { default: '结题失败' } })
       }
     },
+    async deleteRow(row) {
+      if (!row?.id) return
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限删除')
+        return
+      }
+      const token = `${row.id}:delete`
+      if (this.stamping[token]) return
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${row.ref_no || '这一张'}？只删这一张，不能恢复。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        await deleteReferenceDrug(row.id)
+        ElMessage.success('已删除')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
     async downloadList() {
       const ids = this.selectedRows.map((row) => row.id).filter(Boolean)
       if (!ids.length) {
@@ -450,5 +497,13 @@ export default {
 .remark-text {
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.action-cell {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
 }
 </style>

@@ -24,6 +24,10 @@ export function concludeReferenceDrug(id: number) {
   return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function deleteReferenceDrug(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function importReferenceDrugs(file: File) {
   const form = new FormData();
   form.append('file', file);

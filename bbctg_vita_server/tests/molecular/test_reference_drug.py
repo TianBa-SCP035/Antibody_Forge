@@ -14,7 +14,7 @@ from main import create_app
 from models.molecular_cell import MolecularReferenceDrug
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
-from core.errors import ForbiddenError
+from core.errors import ForbiddenError, NotFoundError
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.reference_drug import service
 from support import DbTestCase
@@ -394,6 +394,24 @@ class ReferenceDrugTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "不能超过"):
             service.save(self.db, {"id": created["id"], "remark": "字" * (limit + 1)}, ordered_by="测试员")
 
+    def test_delete_only_this_row(self):
+        first = service.save(self.db, {"antibody_name": "删我", "target_name": "PD-1"}, ordered_by="杨静")
+        second = service.save(self.db, {
+            "antibody_name": "留下",
+            "project_level": "加急",
+            "synthesis_started_at": "2026-12-09 09:00:00",
+        })
+        removed = service.delete_row(self.db, first["id"])
+        self.assertEqual(removed, {"id": first["id"]})
+        self.assertIsNone(self.db.get(MolecularReferenceDrug, first["id"]))
+        kept = self.db.get(MolecularReferenceDrug, second["id"])
+        self.assertEqual(kept.antibody_name, "留下")
+        self.assertEqual(kept.project_level, "加急")
+        self.assertEqual(kept.status, service.STATUS_RUNNING)
+        self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
+        with self.assertRaises(NotFoundError):
+            service.delete_row(self.db, first["id"])
+
 
 def _user(permissions, display_name="测试员") -> UserContext:
     return UserContext(
@@ -525,6 +543,39 @@ class ReferenceDrugHttpTests(DbTestCase):
         )
         self.assertEqual(uploaded.status_code, 200, uploaded.text)
         self.assertEqual(uploaded.json()["data"]["created"], 1)
+
+    def test_delete_requires_edit_and_removes_only_this_row(self):
+        denied = self._client(set())
+        page = self._client({"molecular.page.reference_drug"})
+        edit = self._client({"molecular.reference_drug.edit"})
+        for client in (denied, page):
+            self.assertEqual(client.post("/api/molecular-cell/reference-drug/delete", json={"id": 1}).status_code, 403)
+
+        first = edit.post("/api/molecular-cell/reference-drug/save", json={"antibody_name": "删我", "target_name": "PD-1"})
+        self.assertEqual(first.status_code, 200, first.text)
+        first_id = first.json()["data"]["id"]
+        second = edit.post("/api/molecular-cell/reference-drug/save", json={
+            "antibody_name": "留下",
+            "project_level": "普通",
+        })
+        self.assertEqual(second.status_code, 200, second.text)
+        second_id = second.json()["data"]["id"]
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id}).status_code, 403)
+        self.assertIsNotNone(self.db.get(MolecularReferenceDrug, first_id))
+
+        removed = edit.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()["data"], {"id": first_id})
+        self.assertIsNone(self.db.get(MolecularReferenceDrug, first_id))
+        kept = self.db.get(MolecularReferenceDrug, second_id)
+        self.assertEqual(kept.antibody_name, "留下")
+        self.assertEqual(kept.project_level, "普通")
+        self.assertEqual(kept.status, service.STATUS_WAITING)
+        self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
+        missing = edit.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/delete", json={"id": second_id}).status_code, 403)
+        self.assertIsNotNone(self.db.get(MolecularReferenceDrug, second_id))
 
 
 if __name__ == "__main__":

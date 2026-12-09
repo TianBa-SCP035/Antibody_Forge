@@ -639,6 +639,7 @@ CREATE TABLE IF NOT EXISTS discovery_legacy_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   source_row_no INT NOT NULL COMMENT '源表行号',
   project_level VARCHAR(64) NULL COMMENT '项目等级',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
   target_name VARCHAR(128) NULL COMMENT '靶点',
   grade VARCHAR(32) NULL COMMENT '级别',
   run_on VARCHAR(32) NULL COMMENT '上机日期',

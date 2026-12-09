@@ -118,6 +118,7 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertEqual(matched["items"][0]["target_name"], "CCR4")
         self.assertIsNone(matched["items"][0]["corrected_plate_no"])
         self.assertIn("grade", matched["items"][0])
+        self.assertIsNone(matched["items"][0]["project_code"])
         self.assertEqual(service.get_list(self.db, {"target_name": "没有"})["total"], 0)
 
     def test_save_updates_only_the_submitted_cell(self):

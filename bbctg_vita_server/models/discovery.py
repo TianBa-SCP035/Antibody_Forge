@@ -406,6 +406,7 @@ class DiscoveryLegacyWorkbench(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     source_row_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="源表行号")
     project_level: Mapped[str | None] = mapped_column(String(64), comment="项目等级")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
     grade: Mapped[str | None] = mapped_column(String(32), comment="级别")
     run_on: Mapped[str | None] = mapped_column(String(32), comment="上机日期")
@@ -437,6 +438,7 @@ class DiscoveryLegacyWorkbench(Base):
             "id": self.id,
             "source_row_no": self.source_row_no,
             "project_level": self.project_level,
+            "project_code": self.project_code,
             "target_name": self.target_name,
             "grade": self.grade,
             "run_on": self.run_on,

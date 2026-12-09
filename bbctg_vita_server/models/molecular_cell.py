@@ -829,6 +829,8 @@ class MolecularGroupBOrder(Base):
     need_tag: Mapped[str | None] = mapped_column(String(8), comment="是否需要标签")
     eng_requirement: Mapped[str | None] = mapped_column(String(1000), comment="具体改造要求")
     plasmid_destination: Mapped[str | None] = mapped_column(String(255), comment="质粒去向")
+    build_need_type: Mapped[str | None] = mapped_column(String(32), comment="质粒构建需求类型")
+    remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
     conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")

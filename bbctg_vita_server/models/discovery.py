@@ -422,6 +422,7 @@ class DiscoveryLegacyWorkbench(Base):
     screening_antigen: Mapped[str | None] = mapped_column(String(1000), comment="筛选抗原")
     positive_cell_count: Mapped[str | None] = mapped_column(String(1000), comment="阳性细胞数")
     plate_no: Mapped[str | None] = mapped_column(String(500), comment="板号")
+    corrected_plate_no: Mapped[str | None] = mapped_column(String(500), comment="校正板号")
     rna: Mapped[str | None] = mapped_column(String(255), comment="RNA")
     cdna_stored: Mapped[str | None] = mapped_column(String(64), comment="cDNA板是否已入库")
     pcr_stored: Mapped[str | None] = mapped_column(String(32), comment="PCR板是否已入库")
@@ -452,6 +453,7 @@ class DiscoveryLegacyWorkbench(Base):
             "screening_antigen": self.screening_antigen,
             "positive_cell_count": self.positive_cell_count,
             "plate_no": self.plate_no,
+            "corrected_plate_no": self.corrected_plate_no,
             "rna": self.rna,
             "cdna_stored": self.cdna_stored,
             "pcr_stored": self.pcr_stored,

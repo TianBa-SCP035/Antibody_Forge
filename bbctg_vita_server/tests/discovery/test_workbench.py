@@ -61,6 +61,29 @@ class DiscoveryWorkbenchIdTests(DbTestCase):
         self.assertEqual(labels[labels.index("既往筛选") + 1], "靶点批号")
         self.assertEqual(keys[keys.index("prior_screening") + 1], "target_batch_no")
 
+    def test_target_batch_no_keeps_line_breaks_and_leaves_remark(self):
+        saved = service.save(
+            self.db,
+            {"project_code": "P1", "remark": "原备注", "target_batch_no": "  Lot-A\r\nLot-B\t"},
+        )
+        self.assertEqual(saved["target_batch_no"], "Lot-A\nLot-B")
+        self.assertEqual(saved["remark"], "原备注")
+        listed = service.get_list(self.db, {"keyword": saved["discovery_id"]})
+        self.assertEqual(listed["total"], 1)
+        self.assertEqual(listed["items"][0]["target_batch_no"], "Lot-A\nLot-B")
+        self.assertEqual(listed["items"][0]["remark"], "原备注")
+        updated = service.save(
+            self.db,
+            {"id": saved["id"], "target_batch_no": "Lot-A\nLot-C"},
+            full_edit=False,
+        )
+        self.assertEqual(updated["target_batch_no"], "Lot-A\nLot-C")
+        self.assertEqual(updated["remark"], "原备注")
+        self.assertEqual(updated["project_code"], "P1")
+        remark_only = service.save(self.db, {"id": saved["id"], "remark": "只改备注"})
+        self.assertEqual(remark_only["remark"], "只改备注")
+        self.assertEqual(remark_only["target_batch_no"], "Lot-A\nLot-C")
+
     def test_save_assigns_discovery_id_and_ignores_client_value(self):
         saved = service.save(
             self.db,
@@ -255,6 +278,7 @@ class DiscoveryWorkbenchScheduleAndCleanTests(DbTestCase):
             ("cage_position", "104-5E\n104-5H\t", "104-5E 104-5H"),
             ("mouse_nos", "35\t37\u00a039\r\n40\u200c", "35 37 39\n40"),
             ("screening_antigen", "\nAg-1\tLot1\r\nAg-2\u00a0Lot2\n", "Ag-1 Lot1\nAg-2 Lot2"),
+            ("target_batch_no", "\nB1\tLot\r\nB2\u00a0x\n", "B1 Lot\nB2 x"),
         )
         for field, raw, expected in cases:
             with self.subTest(field=field):

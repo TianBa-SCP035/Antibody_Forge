@@ -100,10 +100,10 @@ export const FIELDS = defineFields({
   },
   target_batch_no: {
     label: '靶点批号',
-    type: 'text',
+    type: 'textarea',
     max: 128,
-    list: { show: true, minWidth: 140 },
-    sheet: { minWidth: 140 },
+    list: { show: true, minWidth: 140, className: 'target-batch-cell' },
+    sheet: { minWidth: 140, wrap: true, edit: 'textarea' },
   },
   boost_antigen: {
     label: '冲击免抗原',

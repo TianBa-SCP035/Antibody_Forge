@@ -153,11 +153,12 @@ export default {
     },
     sheetEditRender(column) {
       if (column?.edit === 'readonly') return undefined
-      const cacheKey = column?.edit === 'date' ? `date:${column.key}` : `text:${column.key}`
+      const kind = column?.edit === 'date' ? 'date' : column?.edit === 'textarea' ? 'textarea' : 'text'
+      const cacheKey = `${kind}:${column.key}`
       const cached = SHEET_EDIT_RENDER_CACHE.get(cacheKey)
       if (cached) return cached
       const render = Object.freeze(
-        column?.edit === 'date'
+        kind === 'date'
           ? {
               name: 'VxeInput',
               props: {
@@ -170,16 +171,27 @@ export default {
                 valueFormat: 'yyyy-MM-dd',
               },
             }
-          : {
-              name: 'VxeInput',
-              props: {
-                align: column?.key === 'sort_order' ? 'center' : undefined,
-                className: 'sheet-grid-editor',
-                clearable: false,
-                placeholder: '',
-                type: 'text',
+          : kind === 'textarea'
+            ? {
+                name: 'VxeTextarea',
+                props: {
+                  autosize: { minRows: 2, maxRows: 8 },
+                  className: 'sheet-grid-editor sheet-textarea-editor',
+                  placeholder: '',
+                  resize: 'none',
+                  trim: false,
+                },
+              }
+            : {
+                name: 'VxeInput',
+                props: {
+                  align: column?.key === 'sort_order' ? 'center' : undefined,
+                  className: 'sheet-grid-editor',
+                  clearable: false,
+                  placeholder: '',
+                  type: 'text',
+                },
               },
-            },
       )
       SHEET_EDIT_RENDER_CACHE.set(cacheKey, render)
       return render
@@ -587,13 +599,15 @@ export default {
       )
       const withCtrl = event.ctrlKey || event.metaKey
       if (editor) {
-        // Ctrl+Enter 提交并填满批量编辑的选区
+        // Ctrl+Enter 提交并填满批量编辑的选区。多行格的 Enter 留给文本框换行，不让表格把编辑关掉。
         if (withCtrl && event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
           if (this.sheetBatchEdit) this.sheetBatchEdit.fillOnCommit = true
           this.sheetEl('table')?.clearEdit?.()
+          return
         }
+        if (event.key === 'Enter' && event.target?.closest?.('textarea')) event.stopPropagation()
         return
       }
       if (withCtrl && !event.shiftKey && String(event.key).toLowerCase() === 'z') {

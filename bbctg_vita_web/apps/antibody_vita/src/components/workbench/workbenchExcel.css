@@ -126,6 +126,26 @@
   width: 100%;
   height: 100%;
 }
+.sheet-wrap :deep(.vxe-body--column.col--active.sheet-wrap-cell) {
+  z-index: 4;
+  overflow: visible;
+}
+.sheet-wrap :deep(.vxe-body--column.col--active.sheet-wrap-cell > .vxe-cell),
+.sheet-wrap :deep(.vxe-body--column.col--active.sheet-wrap-cell > .vxe-cell > .vxe-cell--wrapper) {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+.sheet-wrap :deep(.sheet-textarea-editor) {
+  width: 100%;
+  min-height: 100%;
+  background: var(--el-bg-color);
+}
+.sheet-wrap :deep(.sheet-textarea-editor textarea) {
+  min-height: 48px;
+  line-height: 1.35;
+  white-space: pre-wrap;
+}
 .sheet-wrap :deep(.vxe-body--column.col--active > .vxe-cell) {
   padding: 0 !important;
 }

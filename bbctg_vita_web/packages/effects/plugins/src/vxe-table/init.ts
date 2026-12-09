@@ -15,6 +15,7 @@ import {
   VxePager,
   VxeRadioGroup,
   VxeSelect,
+  VxeTextarea,
   VxeTooltip,
   VxeUI,
   VxeUpload,
@@ -101,7 +102,7 @@ export function initVxeTable() {
   VxeUI.component(VxeRadioGroup);
   VxeUI.component(VxeSelect);
   // VxeUI.component(VxeSwitch);
-  // VxeUI.component(VxeTextarea);
+  VxeUI.component(VxeTextarea);
   VxeUI.component(VxeTooltip);
   VxeUI.component(VxeUpload);
 

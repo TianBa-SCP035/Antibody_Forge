@@ -372,6 +372,23 @@
             @images="(items) => syncPriorImages(row, items)"
           />
         </template>
+        <template #target_batch_no="{ row }">
+          <el-input
+            v-if="canEditField(row, 'target_batch_no')"
+            :model-value="row.target_batch_no || ''"
+            class="target-batch-input"
+            type="textarea"
+            resize="none"
+            :autosize="{ minRows: 1, maxRows: 8 }"
+            maxlength="128"
+            @update:model-value="row.target_batch_no = $event"
+            @mousedown.stop
+            @click.stop
+            @keydown.enter.stop
+            @blur="persistRow(row, 'target_batch_no')"
+          />
+          <span v-else class="target-batch-text">{{ row.target_batch_no || '' }}</span>
+        </template>
         <template #boost_date="{ row }">
           <WorkbenchInlineDatePicker
             v-model="row.boost_date"
@@ -1268,6 +1285,25 @@ td.prior-screening-cell .cell {
   overflow: visible;
   text-overflow: unset;
   white-space: normal;
+  line-height: 1.4;
+}
+td.target-batch-cell .cell {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: pre-line;
+  line-height: 1.4;
+}
+td.target-batch-cell .target-batch-text {
+  display: block;
+  white-space: pre-line;
+  line-height: 1.4;
+  text-align: left;
+}
+td.target-batch-cell .target-batch-input {
+  width: 100%;
+}
+td.target-batch-cell .el-textarea__inner {
+  white-space: pre-wrap;
   line-height: 1.4;
 }
 </style>

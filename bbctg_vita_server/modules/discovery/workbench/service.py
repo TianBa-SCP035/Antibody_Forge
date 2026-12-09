@@ -103,6 +103,7 @@ BREAK_FIELDS = frozenset({
     "boost_antigen",
     "boost_cells",
     "remark",
+    "target_batch_no",
 })
 
 

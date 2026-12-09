@@ -355,7 +355,7 @@ export default {
       this.handleFilter()
     },
     openDrawer(row) {
-      this.applyOrder(row, false)
+      this.applyOrder(row)
       this.drawerVisible = true
     },
     applyOrder(order, snapshot = true) {
@@ -372,7 +372,7 @@ export default {
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
-      if (next) this.applyOrder(next, false)
+      if (next) this.applyOrder(next)
     },
     async createOrder() {
       try {

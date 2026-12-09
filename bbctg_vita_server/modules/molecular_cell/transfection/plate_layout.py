@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from models.molecular_cell import (
@@ -114,11 +114,22 @@ def skip_wells(proteins: list[Any], *, fill_reserved: bool) -> list[LayoutWell]:
     return wells
 
 
+def _case_keys(value: str) -> set[str]:
+    text = value.strip()
+    return {text, text.lower(), text.upper()} if text else set()
+
+
+def _plate_sort_key(plate_no: Any) -> tuple[int, int, str]:
+    text = str(plate_no or "").strip()
+    return (0, int(text), text) if text.isdigit() else (1, 0, text)
+
+
 def _source_wells(db: Session, source_no: str) -> list[SynthesisSupernatantWell]:
+    keys = _case_keys(source_no)
+    if not keys:
+        return []
     rows = db.scalars(
-        select(SynthesisSupernatantWell).where(
-            func.lower(func.trim(SynthesisSupernatantWell.order_no)) == source_no.lower()
-        )
+        select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no.in_(keys))
     ).all()
     found = []
     for row in rows:
@@ -175,11 +186,10 @@ def _stored_wells(db: Session, order: MolecularTransfectionOrder) -> list[Synthe
 
     if not handed_off_to(db, order):
         return None
+    keys = _case_keys(order.transfection_order_id)
     rows = [
         row for row in db.scalars(
-            select(SynthesisSupernatantWell).where(
-                func.lower(SynthesisSupernatantWell.order_no) == order.transfection_order_id.lower()
-            )
+            select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no.in_(keys))
         ).all()
         if not row.not_synthesized and _name(row.sample_name) and _position(row.well_no)
     ]
@@ -210,7 +220,7 @@ def _sort_wells(wells: list[Any]) -> list[Any]:
     """和导出版布局相同：板号、列、行。"""
     from modules.discovery.synthesis_progress.order_files import _well_position
 
-    return sorted(wells, key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]))
+    return sorted(wells, key=lambda item: (_plate_sort_key(item.plate_no), _well_position(item)[1], _well_position(item)[0]))
 
 
 def protein_rows_in_layout_order(db: Session, order: MolecularTransfectionOrder) -> list[list[Any]]:
@@ -248,7 +258,7 @@ def _plates(wells: list[Any], chains: dict[str, tuple[str, str]]) -> list[dict[s
         if current is None or (not _name(current.sample_name) and _name(well.sample_name)):
             plate[position] = well
     plates = []
-    for index, plate_no in enumerate(sorted(grouped), start=1):
+    for index, plate_no in enumerate(sorted(grouped, key=_plate_sort_key), start=1):
         rows = []
         for letter in ROWS:
             row_wells = []
@@ -327,7 +337,7 @@ def write_handoff_layout(db: Session, order: MolecularTransfectionOrder, *, fill
     _mode, _enabled, _hint, wells = compute(db, order, fill_reserved=fill_reserved)
     order_no = order.transfection_order_id
     existing = db.scalars(
-        select(SynthesisSupernatantWell).where(func.lower(SynthesisSupernatantWell.order_no) == order_no.lower())
+        select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no.in_(_case_keys(order_no)))
     ).all()
     for row in existing:
         db.delete(row)

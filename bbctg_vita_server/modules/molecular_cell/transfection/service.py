@@ -407,9 +407,10 @@ def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrd
     wanted = {name.strip() for name in names if name and name.strip()}
     if not wanted:
         return None
+    lookup_names = wanted | {name.lower() for name in wanted} | {name.upper() for name in wanted}
     wells = db.execute(
         select(SynthesisSupernatantWell.sample_name, SynthesisSupernatantWell.order_no).where(
-            func.lower(func.trim(SynthesisSupernatantWell.sample_name)).in_({name.lower() for name in wanted})
+            SynthesisSupernatantWell.sample_name.in_(lookup_names)
         )
     ).all()
     order_nos: set[str] = set()
@@ -425,7 +426,7 @@ def _unique_source_order(db: Session, names: list[str]) -> DiscoverySynthesisOrd
     number = next(iter(order_nos))
     rows = db.scalars(
         select(_Synthesis)
-        .where(func.lower(func.trim(_Synthesis.order_no)) == number.lower())
+        .where(_Synthesis.order_no.in_({number, number.lower(), number.upper()}))
         .order_by(_Synthesis.id)
     ).all()
     exact = [row for row in rows if str(row.order_no or "").strip() == number]

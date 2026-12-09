@@ -278,7 +278,7 @@ export default {
       this.getList()
     },
     openDrawer(row) {
-      this.applyRow(row, false)
+      this.applyRow(row)
       this.drawerVisible = true
     },
     applyRow(row, snapshot = true) {
@@ -291,7 +291,7 @@ export default {
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
-      if (next) this.applyRow(next, false)
+      if (next) this.applyRow(next)
     },
     async createRow() {
       if (!this.canEdit) return

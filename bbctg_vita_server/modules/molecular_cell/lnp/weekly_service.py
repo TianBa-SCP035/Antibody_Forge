@@ -18,6 +18,7 @@ from utils.clock import now_local
 from utils.filter_values import like_contains
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
+from utils.workbench_queue import lock_queue
 
 _W = MolecularLnpWeekly
 STATUS_OPEN = "待确认"
@@ -54,12 +55,33 @@ def parse_week_start(value: Any) -> date:
         raise ValueError("周起始日期不正确") from exc
 
 
+_WEEKLY_LIMITS = {
+    "source_key": 512,
+    "project_code": 64,
+    "target_name": 128,
+    "species": 64,
+    "single_amount": 64,
+    "lipid": 128,
+    "cage_position": 255,
+    "stock_location": 2000,
+    "antigen_name": 255,
+    "gap_note": 255,
+}
+
+
+def _clamp_weekly(key: str, value: Any) -> Any:
+    if value is None or key not in _WEEKLY_LIMITS:
+        return value
+    text = str(value).strip()
+    return text[: _WEEKLY_LIMITS[key]] if text else None
+
+
 def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> None:
     for key in REFRESH_KEYS:
         if key == "stock_location":
-            row.stock_location = stock_location
+            row.stock_location = _clamp_weekly("stock_location", stock_location)
         else:
-            setattr(row, key, draft.get(key))
+            setattr(row, key, _clamp_weekly(key, draft.get(key)))
     row.owner_name = None
     row.concentration = None
     row.qc_encapsulation = None
@@ -69,19 +91,21 @@ def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> 
 
 def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]:
     monday = week_start or _current_monday()
+    lock_queue(db, _W)
     projects, mice, antigens, steps = _scheme_dicts(db)
     drafts = weekly_drafts(projects, mice, antigens, steps, monday)
     created = updated = unchanged = removed = 0
     seen: set[str] = set()
     for draft in drafts:
-        seen.add(draft["source_key"])
-        row = db.scalar(select(_W).where(_W.source_key == draft["source_key"]))
+        skey = _clamp_weekly("source_key", draft["source_key"])
+        seen.add(skey)
+        row = db.scalar(select(_W).where(_W.source_key == skey))
         location = locations_for_target(db, draft.get("target_name"))
         if row is not None and row.status == STATUS_DONE:
             unchanged += 1
             continue
         if row is None:
-            row = _W(source_key=draft["source_key"], week_start=monday, status=STATUS_OPEN)
+            row = _W(source_key=skey, week_start=monday, status=STATUS_OPEN)
             db.add(row)
             created += 1
         else:

@@ -10,7 +10,7 @@ from fastapi import Request
 from fastapi.routing import APIRoute
 from starlette.concurrency import run_in_threadpool
 
-from db.session import SessionLocal
+import db.session as db_session
 from modules.auth.security import decode_access_token
 from modules.system.audit import write_operation_log
 from modules.system.audit_config import WRITE_METHODS, is_readonly_post
@@ -47,6 +47,9 @@ class AuditMiddleware:
             return
 
         context = _build_context(method, path, _headers(scope), scope)
+        app_obj = scope.get("app")
+        if db_session.get_db in getattr(app_obj, "dependency_overrides", {}):
+            context._skip_global_db = True  # type: ignore[attr-defined]
         scope.setdefault("state", {})["request_id"] = context.request_id
         token = set_audit_context(context)
         status_code = 500
@@ -238,8 +241,10 @@ def _write_attempt_log(
     target_id, target_label = (
         _target_from_response(body) if result == "success" else (None, None)
     )
+    if getattr(context, "_skip_global_db", False):
+        return
     try:
-        with SessionLocal() as db:
+        with db_session.SessionLocal() as db:
             write_operation_log(
                 db,
                 action.code,

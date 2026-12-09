@@ -20,6 +20,7 @@ from utils.filter_values import like_contains
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
+from utils.workbench_queue import lock_queue
 
 _O = MolecularLnpOrder
 MISSING_ROW = "LNP 下单不存在"
@@ -245,27 +246,49 @@ def _discovery_dicts(db: Session) -> list[dict[str, Any]]:
     ]
 
 
+_ORDER_LIMITS = {
+    "source_key": 80,
+    "project_code": 64,
+    "experiment_id": 64,
+    "target_name": 128,
+    "species": 64,
+    "single_amount": 64,
+    "cage_position": 255,
+    "source_discovery_id": 32,
+    "antigen_name": 255,
+    "gap_note": 255,
+}
+
+
+def _clamp_order(key: str, value: Any) -> Any:
+    if value is None or key not in _ORDER_LIMITS:
+        return value
+    text = str(value).strip()
+    return text[: _ORDER_LIMITS[key]] if text else None
+
+
 def _fill_empty(row: _O, draft: dict[str, Any]) -> None:
     for key in PULL_KEYS:
         if _blank(getattr(row, key)) and not _blank(draft.get(key)):
-            setattr(row, key, draft.get(key))
+            setattr(row, key, _clamp_order(key, draft.get(key)))
     if row.immune_times is None and draft.get("immune_times") is not None:
         row.immune_times = draft.get("immune_times")
     if _blank(row.single_amount):
-        row.single_amount = draft.get("single_amount")
-        row.gap_note = draft.get("gap_note")
+        row.single_amount = _clamp_order("single_amount", draft.get("single_amount"))
+        row.gap_note = _clamp_order("gap_note", draft.get("gap_note"))
 
 
 def _upsert_draft(db: Session, draft: dict[str, Any], created_by: str | None) -> str:
-    row = db.scalar(select(_O).where(_O.source_key == draft["source_key"]))
+    skey = _clamp_order("source_key", draft["source_key"])
+    row = db.scalar(select(_O).where(_O.source_key == skey))
     if row is None:
         row = _O(
             lnp_order_id=_next_order_id(db),
-            source_key=draft["source_key"],
+            source_key=skey,
             order_kind=draft["order_kind"],
-            source_discovery_id=draft.get("source_discovery_id"),
+            source_discovery_id=_clamp_order("source_discovery_id", draft.get("source_discovery_id")),
             status=STATUS_OPTIONS[0],
-            created_by=(created_by or "").strip() or None,
+            created_by=(created_by or "").strip()[:64] or None,
         )
         db.add(row)
         _fill_empty(row, draft)
@@ -275,6 +298,7 @@ def _upsert_draft(db: Session, draft: dict[str, Any], created_by: str | None) ->
 
 
 def pull_from_scheme(db: Session, created_by: str | None = None) -> dict[str, int]:
+    lock_queue(db, _O)
     projects, mice, antigens, steps = _scheme_dicts(db)
     drafts = regular_drafts(projects, mice, antigens, steps)
     drafts.extend(boost_drafts(_discovery_dicts(db), projects, mice, antigens, steps))

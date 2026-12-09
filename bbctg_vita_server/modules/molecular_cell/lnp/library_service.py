@@ -31,6 +31,7 @@ from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
+from utils.workbench_queue import lock_queue
 
 _S = MolecularMrnaStock
 _C = MolecularMrnaCheckout
@@ -138,9 +139,9 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
                 setattr(row, key, None)
             else:
                 number = parse_quantity(text)
-                if number is None:
+                if number is None or number < 0:
                     label = FIELDS[key].label
-                    raise ValueError(f"{label}要写成数字")
+                    raise ValueError(f"{label}要写成不小于 0 的数字")
                 setattr(row, key, format_quantity(number))
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key)))
@@ -155,8 +156,8 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
             row.inbound_total = None
         else:
             number = parse_quantity(text)
-            if number is None:
-                raise ValueError("入库总量要写成数字")
+            if number is None or number < 0:
+                raise ValueError("入库总量要写成不小于 0 的数字")
             row.inbound_total = format_quantity(number)
 
 
@@ -197,6 +198,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("库存 ID 不正确")
+    lock_queue(db, _S)
     if row_id is None:
         target = clean_field(FIELDS["target_name"], payload.get("target_name")) if "target_name" in payload else None
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else None
@@ -292,9 +294,9 @@ def review_checkout(db: Session, data: dict[str, Any], reviewer: str | None = No
         added = parse_quantity(row.quantity) or 0
         stock.outbound_total = format_quantity(current + added)
     row.status = decision
-    row.reviewer = (reviewer or "").strip() or None
+    row.reviewer = (reviewer or "").strip()[:64] or None
     row.reviewed_at = now_local()
-    note = str(data.get("review_note") or "").strip()
+    note = str(data.get("review_note") or "").strip()[:255]
     row.review_note = note or None
     db.commit()
     db.refresh(row)
@@ -375,11 +377,11 @@ def upload_qc(db: Session, upload: UploadFile, row_text: str | None, uploaded_by
             storage_path=storage_path,
             mime_type=(upload.content_type or "").strip() or None,
             byte_size=len(content),
-            row_text=(str(row_text or "").strip() or None),
-            parsed_target=line.get("target_name"),
-            parsed_batch=line.get("batch_no"),
+            row_text=(str(row_text or "").strip()[:1000] or None),
+            parsed_target=(str(line.get("target_name") or "").strip()[:128] or None),
+            parsed_batch=(str(line.get("batch_no") or "").strip()[:64] or None),
             match_status=MATCH_DONE if stock is not None else MATCH_PENDING,
-            uploaded_by=(uploaded_by or "").strip() or None,
+            uploaded_by=(uploaded_by or "").strip()[:64] or None,
         )
         db.add(record)
         records.append(record)
@@ -414,7 +416,10 @@ def qc_download(db: Session, file_id: int) -> tuple[Path, str]:
     record = db.get(_Q, file_id)
     if record is None:
         raise NotFoundError(MISSING_IMAGE)
-    return _full_path(record.storage_path), record.original_name
+    path = _full_path(record.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_IMAGE)
+    return path, record.original_name
 
 
 def locations_for_target(db: Session, target: str | None) -> str | None:

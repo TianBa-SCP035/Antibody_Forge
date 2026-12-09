@@ -1562,7 +1562,9 @@ def delete(
     if _is_transfection_order_no(order_no):
         # 质粒转染交接写上的版布局挂在转染工单号下，合成单删掉后一起去掉，再交接才按当时的清单重写。
         for well in db.scalars(
-            select(SynthesisSupernatantWell).where(func.lower(SynthesisSupernatantWell.order_no) == order_no.lower())
+            select(SynthesisSupernatantWell).where(
+                SynthesisSupernatantWell.order_no.in_({order_no, order_no.lower(), order_no.upper()})
+            )
         ).all():
             db.delete(well)
     db.delete(row)

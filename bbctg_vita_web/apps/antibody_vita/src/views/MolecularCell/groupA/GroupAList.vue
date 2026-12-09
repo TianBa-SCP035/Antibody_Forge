@@ -55,6 +55,10 @@
       >
         <ElTableColumn prop="group_a_order_id" label="内部工单号" min-width="148" />
         <ElTableColumn prop="system_order_no" label="系统订单号" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="source_order_no" label="原订单号" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="synthesis_code" label="测转码" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="batch_label" label="工单批次" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="detection_remark" label="检测备注" min-width="140" show-overflow-tooltip />
         <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
@@ -228,6 +232,10 @@ import { downloadBlob } from '#/utils/file-resource'
 
 const EDITABLE = [
   'system_order_no',
+  'source_order_no',
+  'synthesis_code',
+  'batch_label',
+  'detection_remark',
   'project_code',
   'mouse_strain',
   'pm',
@@ -241,12 +249,15 @@ const EDITABLE = [
   'start_date',
   'conclude_date',
 ]
-const LONG_KEYS = new Set(['eng_requirement', 'eng_parent_seq'])
+const LONG_KEYS = new Set(['eng_requirement', 'eng_parent_seq', 'detection_remark'])
 const DATE_KEYS = new Set(['conclude_date'])
 const STAMP_KEYS = new Set(['conclude_date'])
 const LIST_STAMP_KEYS = new Set(['start_date', 'conclude_date'])
 const LIMITS = {
   system_order_no: 64,
+  source_order_no: 64,
+  synthesis_code: 64,
+  batch_label: 255,
   project_code: 64,
   mouse_strain: 128,
   pm: 64,
@@ -312,9 +323,12 @@ export default {
           fields: [
             { key: 'group_a_order_id', label: '内部工单号' },
             { key: 'system_order_no', label: '系统订单号' },
+            { key: 'source_order_no', label: '原订单号' },
+            { key: 'synthesis_code', label: '测转码' },
+            { key: 'batch_label', label: '工单批次' },
+            { key: 'detection_remark', label: '检测备注', wide: true },
             { key: 'status', label: '状态' },
             { key: 'source_synthesis_no', label: '来源改造单' },
-            { key: 'source_order_no', label: '来源订单号' },
             { key: 'transfection_order_id', label: '转染单号' },
           ],
         },

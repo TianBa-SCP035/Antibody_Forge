@@ -58,6 +58,8 @@ class GroupATests(DbTestCase):
         source = self._synthesis(
             synthesis_order_id="SYN-E",
             order_no="CN-E",
+            synthesis_code="SC-E",
+            batch_label="批E",
             project_code="P9",
             mouse_strain="RN",
             pm="杨静",
@@ -68,6 +70,7 @@ class GroupATests(DbTestCase):
             eng_requirement="改CDR",
             eng_parent_seq="QVQL",
             eng_result="不要抄",
+            remark="  检测备注\n下一行  ",
         )
         source.updated_at = stamp
         self.db.commit()
@@ -77,6 +80,10 @@ class GroupATests(DbTestCase):
         self.assertEqual(source.updated_at, stamp)
         self.assertNotIn("eng_result", saved)
         self.assertIsNone(saved["system_order_no"])
+        self.assertEqual(saved["source_order_no"], "CN-E")
+        self.assertEqual(saved["synthesis_code"], "SC-E")
+        self.assertEqual(saved["batch_label"], "批E")
+        self.assertEqual(saved["detection_remark"], "检测备注\n下一行")
         self.assertRegex(saved["group_a_order_id"], AGR_RE)
         self.assertEqual(saved["source_synthesis_order_id"], source.id)
         self.assertEqual(saved["source_synthesis_no"], "SYN-E")
@@ -90,6 +97,17 @@ class GroupATests(DbTestCase):
         self.assertEqual(saved["eng_requirement"], "改CDR")
         self.assertEqual(saved["eng_parent_seq"], "QVQL")
         self.assertEqual(saved["status"], service.STATUS_OPEN)
+        source.order_no = "CN-LATER"
+        source.synthesis_code = "SC-LATER"
+        source.batch_label = "批后"
+        source.remark = "改过的备注"
+        self.db.commit()
+        listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == saved["id"])
+        self.assertEqual(listed["source_order_no"], "CN-E")
+        self.assertEqual(listed["synthesis_code"], "SC-E")
+        self.assertEqual(listed["batch_label"], "批E")
+        self.assertEqual(listed["detection_remark"], "检测备注\n下一行")
+        self.assertEqual(listed["source_synthesis_no"], "SYN-E")
         with self.assertRaisesRegex(ValueError, "已经交过"):
             service.handoff_from_synthesis(self.db, source.id)
 
@@ -148,10 +166,132 @@ class GroupATests(DbTestCase):
         self.assertEqual(created["created_by"], "张三")
         filled = service.save(self.db, {"id": created["id"], "system_order_no": " SO-1 "})
         self.assertEqual(filled["system_order_no"], "SO-1")
+        self.assertIsNone(filled["source_order_no"])
+        self.assertIsNone(filled["synthesis_code"])
+        self.assertIsNone(filled["batch_label"])
+        self.assertIsNone(filled["detection_remark"])
         linked = service.save(self.db, {"id": created["id"], "strategy_url": "https://example.com/plan"})
         self.assertEqual(linked["strategy_url"], "https://example.com/plan")
         with self.assertRaisesRegex(ValueError, "http"):
             service.save(self.db, {"id": created["id"], "strategy_url": "ftp://files/plan"})
+
+    def test_order_code_and_batch_are_hand_filled_without_changing_status(self):
+        for key in ("source_order_no", "synthesis_code", "batch_label", "detection_remark"):
+            self.assertIn(key, service.EDITABLE)
+        created = service.save(self.db, {
+            "project_code": "P-code",
+            "start_date": "2026-12-01",
+            "conclude_date": "2026-12-02",
+        })
+        self.assertIsNone(created["source_order_no"])
+        self.assertIsNone(created["synthesis_code"])
+        self.assertIsNone(created["batch_label"])
+        self.assertIsNone(created["detection_remark"])
+        self.assertEqual(created["status"], service.STATUS_OPEN)
+        filled = service.save(self.db, {
+            "id": created["id"],
+            "source_order_no": " CN-1 ",
+            "synthesis_code": " SC-1 ",
+            "batch_label": " 批1 ",
+            "detection_remark": " 第一行\n第二行 ",
+        })
+        self.assertEqual(filled["source_order_no"], "CN-1")
+        self.assertEqual(filled["synthesis_code"], "SC-1")
+        self.assertEqual(filled["batch_label"], "批1")
+        self.assertEqual(filled["detection_remark"], "第一行\n第二行")
+        self.assertEqual(filled["status"], service.STATUS_OPEN)
+        self.assertEqual(filled["start_date"], "2026-12-01")
+        self.assertEqual(filled["conclude_date"], "2026-12-02")
+        self.assertEqual(filled["project_code"], "P-code")
+        cleared = service.save(self.db, {
+            "id": created["id"],
+            "source_order_no": "  ",
+            "synthesis_code": "",
+            "batch_label": None,
+            "detection_remark": " \n ",
+        })
+        self.assertIsNone(cleared["source_order_no"])
+        self.assertIsNone(cleared["synthesis_code"])
+        self.assertIsNone(cleared["batch_label"])
+        self.assertIsNone(cleared["detection_remark"])
+        self.assertEqual(cleared["status"], service.STATUS_OPEN)
+        self.assertEqual(cleared["start_date"], "2026-12-01")
+        self.assertEqual(cleared["conclude_date"], "2026-12-02")
+        kept = service.save(self.db, {
+            "id": created["id"],
+            "source_order_no": "KEEP",
+            "synthesis_code": "KEEP-SC",
+            "batch_label": "KEEP-B",
+            "detection_remark": "KEEP\n备注",
+        })
+        self.assertEqual(kept["status"], service.STATUS_OPEN)
+        with self.assertRaisesRegex(ValueError, "原订单号不能超过 64"):
+            service.save(self.db, {"id": created["id"], "source_order_no": "x" * 65})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "送测转码不能超过 64"):
+            service.save(self.db, {"id": created["id"], "synthesis_code": "y" * 65})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "工单批次不能超过 255"):
+            service.save(self.db, {"id": created["id"], "batch_label": "z" * 256})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "检测备注不能超过 1000"):
+            service.save(self.db, {"id": created["id"], "detection_remark": "测\n" + ("字" * 1000)})
+        self.db.rollback()
+        fresh = self.db.get(MolecularGroupAOrder, created["id"])
+        self.assertEqual(fresh.source_order_no, "KEEP")
+        self.assertEqual(fresh.synthesis_code, "KEEP-SC")
+        self.assertEqual(fresh.batch_label, "KEEP-B")
+        self.assertEqual(fresh.detection_remark, "KEEP\n备注")
+        self.assertEqual(fresh.status, service.STATUS_OPEN)
+        self.assertEqual(fresh.start_date.isoformat(), "2026-12-01")
+        self.assertEqual(fresh.conclude_date.isoformat(), "2026-12-02")
+        done = service.conclude(self.db, created["id"])
+        self.assertEqual(done["status"], service.STATUS_CONCLUDED)
+        self.assertEqual(done["source_order_no"], "KEEP")
+        self.assertEqual(done["synthesis_code"], "KEEP-SC")
+        self.assertEqual(done["batch_label"], "KEEP-B")
+        self.assertEqual(done["detection_remark"], "KEEP\n备注")
+        self.assertEqual(done["start_date"], "2026-12-01")
+        self.assertEqual(done["conclude_date"], "2026-12-02")
+        other = service.save(self.db, {
+            "project_code": "P-tx",
+            "source_order_no": "TX-1",
+            "synthesis_code": "TX-SC",
+            "batch_label": "TX-B",
+            "detection_remark": "不要带去\n转染",
+        })
+        handed = service.handoff_to_transfection(self.db, other["id"])
+        self.assertEqual(handed["status"], service.STATUS_HANDED)
+        self.assertEqual(handed["source_order_no"], "TX-1")
+        self.assertEqual(handed["synthesis_code"], "TX-SC")
+        self.assertEqual(handed["batch_label"], "TX-B")
+        self.assertEqual(handed["detection_remark"], "不要带去\n转染")
+        tx = self.db.query(MolecularTransfectionOrder).filter_by(
+            transfection_order_id=handed["transfection_order_id"]
+        ).one()
+        self.assertEqual(tx.project_code, "P-tx")
+        self.assertEqual(tx.source_order_no, "TX-1")
+        self.assertEqual(tx.synthesis_code, "TX-SC")
+        self.assertEqual(tx.batch_label, "TX-B")
+        self.assertIsNone(tx.remark)
+        blank_source = self._synthesis(
+            synthesis_order_id="SYN-BLANK",
+            order_no="  ",
+            synthesis_code="",
+            batch_label=None,
+            remark=" \n\t ",
+        )
+        blank = service.handoff_from_synthesis(self.db, blank_source.id)
+        self.assertIsNone(blank["source_order_no"])
+        self.assertIsNone(blank["synthesis_code"])
+        self.assertIsNone(blank["batch_label"])
+        self.assertIsNone(blank["detection_remark"])
+        long_text = "上\n" + ("测" * 998)
+        long_source = self._synthesis(synthesis_order_id="SYN-LONG", remark=long_text)
+        copied = service.handoff_from_synthesis(self.db, long_source.id)
+        self.assertEqual(copied["detection_remark"], long_text)
+        self.assertEqual(len(copied["detection_remark"]), 1000)
+        self.assertIsNone(blank["system_order_no"])
 
     def test_conclude_does_not_create_transfection_and_plasmid_handoff_is_not_pcr(self):
         blank = service.save(self.db, {"project_code": "P2", "target_name": "CD3", "target_codes": "T1&T2", "pm": "王", "mouse_strain": "RL"})
@@ -170,6 +310,10 @@ class GroupATests(DbTestCase):
             target_codes=["T9"],
             mouse_strain="RNKO",
             pm="李四",
+            order_no="CN-P",
+            synthesis_code="SC-P",
+            batch_label="批P",
+            remark="检测\n备注",
             eng_result="仍不抄",
         )
         order = service.handoff_from_synthesis(self.db, source.id)
@@ -186,6 +330,11 @@ class GroupATests(DbTestCase):
         self.assertEqual(tx.target_codes, ["T9"])
         self.assertEqual(tx.mouse_strain, "RNKO")
         self.assertEqual(tx.pm, "李四")
+        self.assertEqual(tx.source_order_no, "CN-P")
+        self.assertEqual(tx.synthesis_code, "SC-P")
+        self.assertEqual(tx.batch_label, "批P")
+        self.assertIsNone(tx.remark)
+        self.assertEqual(handed["detection_remark"], "检测\n备注")
         self.assertIsNone(tx.instrument_on)
         self.assertIsNone(tx.source_discovery_id)
         self.assertIsNone(tx.source_library_order_id)
@@ -291,7 +440,26 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()["data"]
         self.assertIsNone(body["system_order_no"])
+        self.assertIsNone(body["source_order_no"])
+        self.assertIsNone(body["synthesis_code"])
+        self.assertIsNone(body["batch_label"])
+        self.assertIsNone(body["detection_remark"])
         self.assertRegex(body["group_a_order_id"], AGR_RE)
+        typed = page.post("/api/molecular-cell/group-a/save", json={
+            "id": body["id"],
+            "source_order_no": " H1 ",
+            "synthesis_code": " S1 ",
+            "batch_label": " B1 ",
+            "detection_remark": " 检测\n备注 ",
+        })
+        self.assertEqual(typed.status_code, 200, typed.text)
+        typed_body = typed.json()["data"]
+        self.assertEqual(typed_body["source_order_no"], "H1")
+        self.assertEqual(typed_body["synthesis_code"], "S1")
+        self.assertEqual(typed_body["batch_label"], "B1")
+        self.assertEqual(typed_body["detection_remark"], "检测\n备注")
+        self.assertEqual(typed_body["status"], "进行中")
+        self.assertEqual(typed_body["project_code"], "P1")
         blocked = page.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
         self.assertEqual(blocked.status_code, 403)
         for path, payload in (
@@ -326,17 +494,24 @@ class GroupAHttpPermissionTests(DbTestCase):
         source = self._synthesis(
             synthesis_order_id="SYN-E",
             order_no="CN-E",
+            synthesis_code="SC-E",
+            batch_label="批E",
             project_code="P9",
             eng_type="序列",
             eng_method="点突变",
             eng_requirement="改CDR",
             eng_parent_seq="QVQL",
             eng_result="不要抄",
+            remark="检测\n备注",
         )
         created = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": source.id})
         self.assertEqual(created.status_code, 200, created.text)
         body = created.json()["data"]
         self.assertIsNone(body["system_order_no"])
+        self.assertEqual(body["source_order_no"], "CN-E")
+        self.assertEqual(body["synthesis_code"], "SC-E")
+        self.assertEqual(body["batch_label"], "批E")
+        self.assertEqual(body["detection_remark"], "检测\n备注")
         self.assertNotIn("eng_result", body)
         self.assertEqual(body["eng_type"], "序列")
         self.assertEqual(body["eng_parent_seq"], "QVQL")

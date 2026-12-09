@@ -49,6 +49,10 @@ STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED, STATUS_HANDED)
 
 EDITABLE = (
     "system_order_no",
+    "source_order_no",
+    "synthesis_code",
+    "batch_label",
+    "detection_remark",
     "strategy_url",
     "project_code",
     "mouse_strain",
@@ -62,7 +66,7 @@ EDITABLE = (
     "start_date",
     "conclude_date",
 )
-BREAK_FIELDS = frozenset({"eng_requirement", "eng_parent_seq"})
+BREAK_FIELDS = frozenset({"eng_requirement", "eng_parent_seq", "detection_remark"})
 FILE_SUFFIXES = {".xlsx", ".xls", ".csv"}
 
 FIELDS = model_fields(_O, readonly=tuple(
@@ -110,17 +114,15 @@ def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[st
     return grouped
 
 
-def _source_labels(db: Session, rows: list[_O]) -> dict[int, dict[str, Any]]:
+def _source_labels(db: Session, rows: list[_O]) -> dict[int, str]:
+    """只取来源改造单号。原订单号用库存列，不用合成单的 order_no 盖掉。"""
     ids = [row.source_synthesis_order_id for row in rows if row.source_synthesis_order_id]
     if not ids:
         return {}
     found = db.execute(
-        select(_Synthesis.id, _Synthesis.synthesis_order_id, _Synthesis.order_no).where(_Synthesis.id.in_(ids))
+        select(_Synthesis.id, _Synthesis.synthesis_order_id).where(_Synthesis.id.in_(ids))
     ).all()
-    return {
-        item.id: {"source_synthesis_no": item.synthesis_order_id, "source_order_no": item.order_no}
-        for item in found
-    }
+    return {item.id: item.synthesis_order_id for item in found}
 
 
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
@@ -129,10 +131,7 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     items = []
     for row in rows:
         data = row.to_dict()
-        data.update(sources.get(row.source_synthesis_order_id or 0, {
-            "source_synthesis_no": None,
-            "source_order_no": None,
-        }))
+        data["source_synthesis_no"] = sources.get(row.source_synthesis_order_id or 0)
         data["files"] = files.get(row.id, [])
         items.append(data)
     return items
@@ -264,6 +263,19 @@ def _already_handed(db: Session, synthesis_id: int) -> _O | None:
     return db.scalar(select(_O).where(_O.source_synthesis_order_id == synthesis_id))
 
 
+def _snapshot_text(value: Any) -> str | None:
+    text = "" if value is None else str(value)
+    return text if text.strip() else None
+
+
+def _snapshot_remark(value: Any) -> str | None:
+    """合成单备注抄进检测备注：空白存 NULL，有字则原样保留换行，不截断。"""
+    if value is None:
+        return None
+    text = str(value)
+    return text if text.strip() else None
+
+
 def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | None = None) -> dict[str, Any]:
     """改造单交接成一张 A组单。抄完不再跟着合成单改，不写改造结果，不改合成单。"""
     source = db.get(_Synthesis, synthesis_id)
@@ -278,6 +290,10 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
     row = _O(
         group_a_order_id=_next_order_id(db),
         system_order_no=None,
+        source_order_no=_snapshot_text(source.order_no),
+        synthesis_code=_snapshot_text(source.synthesis_code),
+        batch_label=_snapshot_text(source.batch_label),
+        detection_remark=_snapshot_remark(source.remark),
         source_synthesis_order_id=source.id,
         project_code=source.project_code,
         mouse_strain=source.mouse_strain,
@@ -323,7 +339,7 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
+    """交到质粒转染。带上原订单号、送测转码、工单批次，不把检测备注写进转染备注。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     tx = _Tx(
@@ -334,6 +350,9 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         target_codes=list(row.target_codes or []),
         mouse_strain=row.mouse_strain,
         pm=row.pm,
+        source_order_no=row.source_order_no,
+        synthesis_code=row.synthesis_code,
+        batch_label=row.batch_label,
         supply_mode=SUPPLY_MODE_INTERNAL,
         status=TX_PENDING,
         priority=DEFAULT_PRIORITY,

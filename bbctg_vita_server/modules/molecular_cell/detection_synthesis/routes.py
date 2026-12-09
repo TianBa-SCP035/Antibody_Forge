@@ -29,6 +29,7 @@ class SaveRequest(BaseModel):
     test_sent_on: str | None = None
     synthesis_on: str | None = None
     remark: str | None = None
+    sequence_analyst: str | None = None
     source_status: str | None = None
 
 

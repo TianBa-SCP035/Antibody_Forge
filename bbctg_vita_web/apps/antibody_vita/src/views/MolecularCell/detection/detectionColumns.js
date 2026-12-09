@@ -9,7 +9,7 @@ export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
 export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已送测', '可合成']
 
-export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark']
+export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst']
 export const DATE_STAMP_KEYS = ['test_sent_on', 'synthesis_on']
 
 const COLUMN_KEYS = [
@@ -28,6 +28,7 @@ const COLUMN_KEYS = [
   'test_sent_on',
   'synthesis_on',
   'remark',
+  'sequence_analyst',
 ]
 
 const readonly = (hint, width) => ({ readonly: true, minWidth: width, lockHint: hint })
@@ -118,11 +119,23 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 180, tooltip: false },
     sheet: { minWidth: 180, wrap: true },
   },
+  sequence_analyst: {
+    label: '序列分析人',
+    max: 64,
+    list: { show: true, minWidth: 120 },
+    sheet: { minWidth: 120 },
+  },
+})
+
+// 列序键不换。旧缓存没有序列分析人时贴在备注右边。
+export const PLACE_MISSING_AFTER = Object.freeze({
+  sequence_analyst: 'remark',
 })
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, COLUMN_KEYS)
 export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1', SHEET_COLUMNS, {
   pinFirstKey: 'detection_order_id',
+  placeMissingAfter: PLACE_MISSING_AFTER,
 })
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS).map((column) => (
   column.key === 'actions' ? { ...column, width: 180 } : column

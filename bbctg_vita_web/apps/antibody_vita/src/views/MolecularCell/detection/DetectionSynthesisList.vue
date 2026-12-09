@@ -56,6 +56,7 @@
           :height="listTableHeight"
           :storage-key="viewPrefsStorageKey"
           pin-first="detection_order_id"
+          :place-missing-after="placeMissingAfter"
           :columns="workbenchColumns"
           :data="list"
           border
@@ -406,6 +407,7 @@ import {
   DETECTION_VIEW_PREFS_KEY,
   EDITABLE_KEYS,
   FIELDS,
+  PLACE_MISSING_AFTER,
   PROGRESS_OPTIONS,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
@@ -458,6 +460,7 @@ export default {
   data() {
     return {
       viewPrefsStorageKey: DETECTION_VIEW_PREFS_KEY,
+      placeMissingAfter: PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
       loading: false,
       uploading: false,
@@ -527,6 +530,7 @@ export default {
             { key: 'test_sent_on', label: '送测日期' },
             { key: 'synthesis_on', label: '合成日期' },
             { key: 'remark', label: '备注', wide: true },
+            { key: 'sequence_analyst', label: '序列分析人' },
           ],
         },
       ]

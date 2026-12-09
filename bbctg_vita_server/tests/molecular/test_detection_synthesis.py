@@ -828,6 +828,68 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(remarked["data"]["source_status"], "检测中")
         self.assertEqual(remarked["data"]["status"], detection.STATUS_OPEN)
 
+    def test_sequence_analyst_saves_one_cell_and_rejects_overlong(self):
+        self._pcr()
+        row = self._one()
+        self.assertIsNone(row.sequence_analyst)
+        listed = detection.get_list(self.db, {})
+        item = next(entry for entry in listed["items"] if entry["id"] == row.id)
+        self.assertIsNone(item["sequence_analyst"])
+        detection.save(self.db, {"id": row.id, "remark": "原来的备注", "species": "人", "source_status": "检测中"})
+        saved = detection.save(self.db, {"id": row.id, "sequence_analyst": "  张三  "})
+        self.assertEqual(saved["sequence_analyst"], "张三")
+        self.assertEqual(saved["remark"], "原来的备注")
+        self.assertEqual(saved["species"], "人")
+        self.assertEqual(saved["source_status"], "检测中")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        cleared = detection.save(self.db, {"id": row.id, "sequence_analyst": "   "})
+        self.assertIsNone(cleared["sequence_analyst"])
+        self.assertEqual(cleared["remark"], "原来的备注")
+        self.assertEqual(cleared["species"], "人")
+        self.assertEqual(cleared["source_status"], "检测中")
+        self.db.refresh(row)
+        self.assertIsNone(row.sequence_analyst)
+        noted = detection.save(self.db, {"id": row.id, "sequence_analyst": "王五"})
+        self.assertEqual(noted["sequence_analyst"], "王五")
+        self.assertEqual(noted["remark"], "原来的备注")
+        with self.assertRaisesRegex(ValueError, "不能超过 64"):
+            detection.save(self.db, {"id": row.id, "sequence_analyst": "人" * 65})
+        self.db.refresh(row)
+        self.assertEqual(row.sequence_analyst, "王五")
+        self.assertEqual(row.remark, "原来的备注")
+        self.assertEqual(row.species, "人")
+        self.assertEqual(row.source_status, "检测中")
+        self.assertEqual(row.status, detection.STATUS_OPEN)
+        with self.assertRaisesRegex(ForbiddenError, "只能改状态"):
+            detection.save(self.db, {"id": row.id, "sequence_analyst": "赵六"}, status_only=True)
+        self.db.refresh(row)
+        self.assertEqual(row.sequence_analyst, "王五")
+        editor = _user({"molecular.detection_synthesis.edit"})
+        status = _user({"molecular.detection_synthesis.status_edit"})
+        with self.assertRaisesRegex(ForbiddenError, "只能改状态"):
+            routes.save_order(
+                routes.SaveRequest.model_validate({"id": row.id, "sequence_analyst": "不行"}),
+                self.db,
+                status,
+            )
+        self.db.refresh(row)
+        self.assertEqual(row.sequence_analyst, "王五")
+        self.assertEqual(row.remark, "原来的备注")
+        emptied = routes.save_order(
+            routes.SaveRequest.model_validate({"id": row.id, "sequence_analyst": ""}),
+            self.db,
+            editor,
+        )
+        self.assertIsNone(emptied["data"]["sequence_analyst"])
+        self.assertEqual(emptied["data"]["remark"], "原来的备注")
+        self.assertEqual(emptied["data"]["species"], "人")
+        self.assertEqual(emptied["data"]["source_status"], "检测中")
+        self.assertEqual(emptied["data"]["status"], detection.STATUS_OPEN)
+        concluded = detection.conclude(self.db, row.id)
+        self.assertIsNone(concluded["sequence_analyst"])
+        self.assertEqual(concluded["remark"], "原来的备注")
+        self.assertEqual(concluded["status"], detection.STATUS_CLOSED)
+
 
 def _user(permissions) -> UserContext:
     return UserContext(

@@ -69,6 +69,7 @@ EDITABLE = (
     "test_sent_on",
     "synthesis_on",
     "remark",
+    "sequence_analyst",
     "source_status",
 )
 DATE_FIELDS = ("test_sent_on", "synthesis_on")

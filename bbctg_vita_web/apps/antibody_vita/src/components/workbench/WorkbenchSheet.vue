@@ -112,6 +112,7 @@ function setSelectEditor(el) {
         @cell-delete-value="host.onSheetEditClosed"
       >
         <slot name="columns">
+          <VxeColumn v-if="host.sheetCheckbox" type="checkbox" width="46" fixed="left" />
           <template v-for="column in host.sheetColumns" :key="column.key">
             <slot v-if="host.isSheetCustomColumn(column)" name="column" :column="column" />
             <VxeColumn

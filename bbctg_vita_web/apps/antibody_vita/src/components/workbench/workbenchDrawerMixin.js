@@ -26,6 +26,7 @@ const DRAWER_KEEP_OPEN_SELECTOR = [
 const DRAWER_ROW_SELECTOR = '.el-table__row, .vxe-body--row, .action-cell, .sort-column-cell, .sort-cell'
 const ROW_CLICK_IGNORE_SELECTOR = [
   '.el-button',
+  '.el-checkbox',
   '.el-input',
   '.el-select',
   '.el-date-editor',

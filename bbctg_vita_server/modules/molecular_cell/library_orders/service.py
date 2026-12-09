@@ -23,6 +23,8 @@ from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
+    MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -149,6 +151,7 @@ STATUS_IN_PROGRESS = "建库中"
 STATUS_WAIT_QC = "待质检"
 STATUS_QC_HOLD = "质检待确认"
 STATUS_QC_PASS = "质检通过"
+STATUS_WAIT_INBOUND = "待入库"
 STATUS_DONE = "已完成"
 STATUS_QC_FAIL = "质检不通过"
 STATUS_CANCELLED = "已取消"
@@ -158,6 +161,7 @@ STATUS_OPTIONS = (
     STATUS_WAIT_QC,
     STATUS_QC_HOLD,
     STATUS_QC_PASS,
+    STATUS_WAIT_INBOUND,
     STATUS_DONE,
     STATUS_QC_FAIL,
     STATUS_CANCELLED,
@@ -301,6 +305,7 @@ PLATE_FIELDS = {
     "plate_nos",
     "cdna_location",
     "mouse_nos",
+    "library_batch_no",
 }
 POOLED_FIELDS = {
     "group_name",
@@ -327,6 +332,7 @@ POOLED_FIELDS = {
     "l_reverse_primer_id",
     "l_reverse_primer_name",
     "l_primer_concentration",
+    "library_batch_no",
 }
 POOLED_BARCODE_FIELDS = {
     "group_name",
@@ -338,6 +344,7 @@ POOLED_BARCODE_FIELDS = {
     "cdna_concentration",
     "library_concentration",
     "fragment_size_bp",
+    "library_batch_no",
 } | INDEX_FIELDS
 PLASMA_FIELDS = {
     "group_name",
@@ -349,6 +356,7 @@ PLASMA_FIELDS = {
     "library_location",
     "library_concentration",
     "fragment_size_bp",
+    "library_batch_no",
 }
 PHAGE_DISPLAY_FIELDS = {
     "group_name",
@@ -384,6 +392,7 @@ PERIPHERAL_FIELDS = {
     "cdna_concentration",
     "library_concentration",
     "fragment_size_bp",
+    "library_batch_no",
 } | INDEX_FIELDS
 PROFILE_FIELDS = {
     BUILD_PLATE: PLATE_FIELDS,
@@ -396,7 +405,10 @@ PROFILE_FIELDS = {
 }
 PROFILE_SCOPED_FIELDS = set().union(*PROFILE_FIELDS.values())
 
-FIELDS = model_fields(MolecularLibraryOrder, readonly=("library_order_id", "source_discovery_id"))
+FIELDS = model_fields(
+    MolecularLibraryOrder,
+    readonly=("library_order_id", "source_discovery_id", "fridge_location"),
+)
 INSTRUMENT_DATE_BUILDS = frozenset({
     BUILD_PLATE,
     BUILD_POOLED_BCR,
@@ -498,6 +510,7 @@ BREAK_FIELDS = frozenset({
     "positive_cell_count",
     "fragment_size_bp",
     "remark",
+    "build_remark",
     "group_name",
     "mouse_nos",
     "qc_note",
@@ -844,40 +857,61 @@ def _qc_file_facts(db: Session, order: MolecularLibraryOrder) -> QcFileFacts:
     )
 
 
+def _materials_ready(row: MolecularLibraryOrder) -> bool:
+    """混管 H/K/L 看 cDNA 位置和浓度；其余类型看 RNA 位置和 cDNA 位置。"""
+    if row.build_type == BUILD_POOLED_BCR:
+        return _text_filled(row.cdna_location) and _text_filled(row.cdna_concentration)
+    return _text_filled(row.rna_location) and _text_filled(row.cdna_location)
+
+
+def _inbound_ready(row: MolecularLibraryOrder) -> bool:
+    return (
+        _text_filled(row.library_batch_no)
+        and _text_filled(row.library_code)
+        and _materials_ready(row)
+    )
+
+
+def _apply_qc_pass(row: MolecularLibraryOrder) -> None:
+    """质检通过后，批次、编号和位置都齐了才到待入库。库位置有字也不直接完成。"""
+    row.status = STATUS_WAIT_INBOUND if _inbound_ready(row) else STATUS_QC_PASS
+
+
 def _advance_order_status(
     db: Session,
     row: MolecularLibraryOrder,
     *,
     status_chosen: bool = False,
 ) -> None:
-    """质检结论优先；无结论时，自动推导不覆盖当次手工选择、已完成或质检失败状态。"""
-    if row.status == STATUS_CANCELLED:
+    """保存或质检时只推这一行。已完成、已取消不拉回去。已完成只由一键入库写入。"""
+    if row.status in {STATUS_CANCELLED, STATUS_DONE}:
         return
     if row.qc_result == QC_FAIL:
         row.status = STATUS_QC_FAIL
         return
     if row.qc_result == QC_PASS:
-        row.status = STATUS_DONE if _text_filled(row.library_location) else STATUS_QC_PASS
+        _apply_qc_pass(row)
         return
-    if status_chosen or row.status in {STATUS_DONE, STATUS_QC_FAIL}:
+    if status_chosen or row.status == STATUS_QC_FAIL:
         return
     facts = _qc_file_facts(db, row)
     if facts.has_read and facts.conflict:
         row.status = STATUS_QC_HOLD
         return
     if facts.has_gel and facts.has_read and facts.all_matched:
-        row.status = STATUS_QC_PASS
+        _apply_qc_pass(row)
         return
     if facts.has_gel or facts.has_read:
         row.status = STATUS_WAIT_QC
         return
-    if (
-        _text_filled(row.rna_location) or _text_filled(row.cdna_location)
-    ):
+    if _materials_ready(row):
+        row.status = STATUS_WAIT_QC
+        return
+    if _text_filled(row.library_code) and row.status == STATUS_PENDING:
         row.status = STATUS_IN_PROGRESS
         return
-    if row.status in {STATUS_WAIT_QC, STATUS_QC_HOLD, STATUS_QC_PASS}:
-        row.status = STATUS_PENDING
+    if row.status in {STATUS_WAIT_QC, STATUS_QC_HOLD, STATUS_QC_PASS, STATUS_WAIT_INBOUND}:
+        row.status = STATUS_IN_PROGRESS if _text_filled(row.library_code) else STATUS_PENDING
 
 
 def _stamp_work_dates(row: MolecularLibraryOrder) -> None:
@@ -913,7 +947,7 @@ def _qc_status_detail(
     arm_only: bool = False,
     short: bool = False,
 ) -> str:
-    if status in {STATUS_QC_PASS, STATUS_DONE}:
+    if status in {STATUS_QC_PASS, STATUS_WAIT_INBOUND, STATUS_DONE}:
         return "引物已对上" if checks_primers else ""
     if status == STATUS_QC_HOLD:
         if arm_only and not partial:
@@ -1075,7 +1109,7 @@ def _apply_list_filters(
     for column, key, upper, label in (
         (MolecularLibraryOrder.library_code, "library_code", True, "建库编号"),
         (MolecularLibraryOrder.source_project_code, "source_project_code", False, "项目编号"),
-        (MolecularLibraryOrder.library_batch_no, "library_batch_no", False, "建库批号"),
+        (MolecularLibraryOrder.library_batch_no, "library_batch_no", False, "库批次号"),
         (MolecularLibraryOrder.source_discovery_id, "source_discovery_id", True, "发现编号"),
     ):
         clause = code_search_clause(column, data.get(key), upper=upper, label=label)
@@ -1468,6 +1502,33 @@ def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str,
         for package_record in package_records:
             db.delete(package_record)
         db.delete(package)
+    inbound_rows = list(
+        db.scalars(
+            select(MolecularLibraryInbound).where(MolecularLibraryInbound.order_id == row.id)
+        ).all()
+    )
+    batch_keys = {record.batch_key for record in inbound_rows}
+    for record in inbound_rows:
+        db.delete(record)
+    db.flush()
+    for batch_key in batch_keys:
+        remaining = db.scalar(
+            select(func.count())
+            .select_from(MolecularLibraryInbound)
+            .where(MolecularLibraryInbound.batch_key == batch_key)
+        )
+        if remaining:
+            continue
+        images = list(
+            db.scalars(
+                select(MolecularLibraryInboundImage).where(
+                    MolecularLibraryInboundImage.batch_key == batch_key
+                )
+            ).all()
+        )
+        for image in images:
+            files_to_remove.append(_full_path(image.storage_path))
+            db.delete(image)
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()
@@ -1797,7 +1858,9 @@ EXPORT_COLUMNS = (
     ("系统工单号", "library_order_id"),
     ("来源发现 ID", "source_discovery_id"),
     ("建库编号", "library_code"),
-    ("建库批号", "library_batch_no"),
+    ("库批次号", "library_batch_no"),
+    ("库位置", "fridge_location"),
+    ("建库备注", "build_remark"),
     ("建库类型", "build_type"),
     ("样品来源", "sample_source"),
     ("项目编号", "source_project_code"),

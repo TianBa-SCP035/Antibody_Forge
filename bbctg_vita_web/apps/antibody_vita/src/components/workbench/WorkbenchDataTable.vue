@@ -5,6 +5,7 @@
     :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': Boolean($slots.expand) }"
   >
     <el-table
+      ref="table"
       v-bind="$attrs"
       :header-cell-class-name="headerCellClassName"
       @header-click="onHeaderClick"
@@ -23,6 +24,14 @@
           </div>
         </template>
       </el-table-column>
+      <el-table-column
+        v-if="selectable"
+        type="selection"
+        width="46"
+        align="center"
+        fixed="left"
+        :resizable="false"
+      />
       <el-table-column
         v-for="col in displayColumns"
         :key="col.key"
@@ -362,6 +371,7 @@ export default {
     pinLast: { type: String, default: 'actions' },
     placeMissingAfter: { type: Object, default: () => ({}) },
     headerMenuStates: { type: Object, default: null },
+    selectable: { type: Boolean, default: false },
   },
   emits: ['reorder', 'header-menu'],
   data() {
@@ -407,6 +417,9 @@ export default {
     if (this.expandFrame) cancelAnimationFrame(this.expandFrame)
   },
   methods: {
+    clearSelection() {
+      this.$refs.table?.clearSelection?.()
+    },
     columnOrder() {
       return createColumnOrder(this.storageKey, this.columns, {
         pinFirstKey: this.pinFirst,

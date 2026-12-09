@@ -75,6 +75,7 @@ class MolecularLibraryOrder(Base):
     rna_location: Mapped[str | None] = mapped_column(String(255), comment="RNA存放位置")
     cdna_location: Mapped[str | None] = mapped_column(String(255), comment="cDNA存放位置")
     library_location: Mapped[str | None] = mapped_column(String(255), comment="文库产物位置")
+    fridge_location: Mapped[str | None] = mapped_column(String(64), comment="库位置（冰箱孔位）")
     cdna_concentration: Mapped[str | None] = mapped_column(String(64), comment="cDNA浓度")
     library_concentration: Mapped[str | None] = mapped_column(String(64), comment="文库浓度")
     initial_library_size: Mapped[str | None] = mapped_column(String(64), comment="初始库容")
@@ -112,6 +113,7 @@ class MolecularLibraryOrder(Base):
     group_name: Mapped[str | None] = mapped_column(String(1000), comment="分组名")
     mouse_nos: Mapped[str | None] = mapped_column(String(1000), comment="鼠号")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
+    build_remark: Mapped[str | None] = mapped_column(String(1000), comment="建库备注")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
@@ -1071,6 +1073,67 @@ class MolecularDetectionFacsFile(Base):
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+        data.pop("storage_path", None)
+        return data
+
+
+class MolecularLibraryInbound(Base):
+    __tablename__ = "molecular_library_inbound"
+    __log_label__ = "NGS入库记录"
+    __audit_label__ = ("library_code",)
+    __table_args__ = (
+        Index("idx_molecular_library_inbound_order", "order_id"),
+        Index("idx_molecular_library_inbound_batch", "batch_key"),
+        Index("idx_molecular_library_inbound_on", "inbound_on"),
+        {"comment": "NGS入库记录"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_library_order.id"),
+        nullable=False,
+        comment="文库工单ID",
+    )
+    library_code: Mapped[str | None] = mapped_column(String(64), comment="建库编号快照")
+    fridge_location: Mapped[str | None] = mapped_column(String(64), comment="库位置（冰箱孔位）")
+    library_batch_no: Mapped[str | None] = mapped_column(String(64), comment="库批次号")
+    inbound_on: Mapped[date | None] = mapped_column(Date, comment="入库日期")
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False, comment="同一次点击的批次")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            column.name: _format_value(getattr(self, column.name))
+            for column in self.__table__.columns
+        }
+
+
+class MolecularLibraryInboundImage(Base):
+    __tablename__ = "molecular_library_inbound_image"
+    __log_label__ = "NGS入库图片"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_molecular_library_inbound_image_batch", "batch_key"),
+        {"comment": "NGS入库图片"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False, comment="同一次入库批次")
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    sha256: Mapped[str] = mapped_column(CHAR(64), nullable=False, comment="文件哈希")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="上传时间"

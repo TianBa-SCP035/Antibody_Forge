@@ -643,7 +643,7 @@ export default {
       event.preventDefault()
     },
     onSheetWrapMouseDown(event) {
-      if (event.target?.closest?.('input, textarea, button, .el-button, .el-checkbox, .vxe-input, .vxe-select')) {
+      if (event.target?.closest?.('input, textarea, button, .el-button, .el-checkbox, .vxe-cell--checkbox, .vxe-input, .vxe-select')) {
         return
       }
       if (event.target?.closest?.('.vxe-cell--col-resizable')) return

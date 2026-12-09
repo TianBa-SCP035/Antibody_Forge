@@ -1165,7 +1165,7 @@ export default {
         metrics.push({ label: '有效库容', value: this.order.effective_library_size || '—' })
       }
       if (this.group === BUILD_PHAGE_NGS) {
-        metrics.push({ label: '建库批号', value: this.order.library_batch_no || '—' })
+        metrics.push({ label: '库批次号', value: this.order.library_batch_no || '—' })
         metrics.push({ label: '片段大小', value: this.order.fragment_size_bp || '—' })
       }
       metrics.push({ label: '完成时间', value: this.order.finished_at || '—' })

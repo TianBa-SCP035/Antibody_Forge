@@ -74,6 +74,19 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'LibraryInbound',
+        path: '/molecular-cell/library-inbound',
+        component: () => import('#/views/MolecularCell/library/LibraryInbound.vue'),
+        meta: {
+          authority: ['molecular.page.library'],
+          featureCode: 'menu.molecular_cell.library_inbound',
+          icon: 'lucide:warehouse',
+          keepAlive: true,
+          order: 11,
+          title: 'NGS入库记录',
+        },
+      },
+      {
         name: 'CellCheckoutReview',
         path: '/molecular-cell/cell-checkout',
         component: () => import('#/views/MolecularCell/cellCheckout/CellCheckoutReviewPage.vue'),

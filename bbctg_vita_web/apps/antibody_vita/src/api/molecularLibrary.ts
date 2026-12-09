@@ -264,3 +264,42 @@ export function libraryFileDownloadUrl(id: number, extra = '') {
 export function libraryStoredFileDownloadUrl(fileId: number, extra = '') {
   return `/api/molecular-cell/library-orders/files/download?file_id=${fileId}${extra}`;
 }
+
+export function inboundLibraryOrders(ids: Array<number | string>) {
+  return requestClient.post(
+    '/molecular-cell/library-orders/inbound',
+    { ids },
+    { timeout: LONG_TIMEOUT, ...skipGlobalErrorHandler },
+  );
+}
+
+export function handoffLibraryOrdersToNgs(ids: Array<number | string>) {
+  return requestClient.post(
+    '/molecular-cell/library-orders/handoff_ngs',
+    { ids },
+    { timeout: LONG_TIMEOUT, ...skipGlobalErrorHandler },
+  );
+}
+
+export function fetchLibraryInboundRecords() {
+  return requestClient.post(
+    '/molecular-cell/library-orders/inbound_records',
+    {},
+    skipGlobalErrorHandler,
+  );
+}
+
+export function uploadLibraryInboundImages(batchKey: string, files: File[]) {
+  const form = new FormData();
+  form.append('batch_key', batchKey);
+  files.forEach((file) => form.append('files', file));
+  return requestClient.post('/molecular-cell/library-orders/inbound_images', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function libraryInboundImageUrl(imageId: number) {
+  return `/api/molecular-cell/library-orders/inbound_images/${imageId}`;
+}

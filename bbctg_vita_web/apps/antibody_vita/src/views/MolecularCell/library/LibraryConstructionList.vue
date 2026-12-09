@@ -13,7 +13,7 @@
         <el-input
           v-model="listQuery.library_batch_no"
           clearable
-          v-bind="headerTop('library_batch_no', '建库批号')"
+          v-bind="headerTop('library_batch_no', '库批次号')"
           title="多个批号用逗号、空格或换行分隔，按完整批号查找；只填一个时按包含查找"
           @keyup.enter="handleFilter"
           @clear="handleFilter"
@@ -83,6 +83,21 @@
       </div>
       <div class="header-actions">
         <span class="total-count text-secondary">共 {{ total }} 条工单</span>
+        <el-button
+          :class="{ 'no-permission-btn': !canEdit }"
+          :title="!canEdit ? '您没有权限入库' : '给勾中的待入库工单各分一个库位置'"
+          @click="inboundSelected"
+        >
+          一键入库
+        </el-button>
+        <el-button
+          :class="{ 'no-permission-btn': !canNgs }"
+          :title="!canNgs ? '您没有权限交到 NGS' : '把勾中、已有库位置的工单交到 NGS测序'"
+          @click="handoffSelectedNgs"
+        >
+          一键交NGS
+        </el-button>
+        <el-button @click="openInboundRecords">NGS入库记录</el-button>
         <el-button
           :icon="Box"
           :class="{ 'no-permission-btn': !canEdit }"
@@ -220,7 +235,9 @@
         class="list-data-table"
         style="width: 100%"
         row-key="id"
+        selectable
         :header-menu-states="headerMenuStates"
+        @selection-change="onSelectionChange"
         :row-class-name="workbenchRowClassName"
         @header-menu="openHeaderMenu"
         @row-click="onWorkbenchRowClick"
@@ -543,6 +560,8 @@ import {
   fetchLibraryOrderColumnValues,
   fetchLibraryOrderList,
   fetchLibraryOrderOptions,
+  handoffLibraryOrdersToNgs,
+  inboundLibraryOrders,
   saveLibraryOrder,
   fetchLibraryRecordedTargets,
   LIBRARY_CHECKOUT_PAGE,
@@ -765,6 +784,8 @@ export default {
       optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [], qc_owner: [] },
       buildTypeScope: null,
       excelRowSelectKey: 'id',
+      sheetCheckbox: true,
+      selectedRows: [],
       showAdvancedOps: false,
       loading: false,
       list: [],
@@ -972,12 +993,14 @@ export default {
     },
     canEditField(row, key) {
       if (!this.canEdit) return false
+      if (key === 'fridge_location') return false
       if (key === 'build_type') return !this.activeType && row?.status === '待处理'
       return true
     },
     sheetCellLockReason(row, key) {
       const label = this.sheetColumnLabel(key)
       if (!this.canEdit) return '你没有编辑权限'
+      if (key === 'fridge_location') return '库位置由一键入库写入'
       if (!this.canEditField(row, key)) {
         return this.activeType ? '按建库类型筛选时不能改建库类型' : '只有待处理的工单能改建库类型'
       }
@@ -1259,6 +1282,10 @@ export default {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }
+      if (!String(row?.fridge_location || '').trim()) {
+        ElMessage.warning('还没有库位置，不能交到 NGS')
+        return
+      }
       try {
         await ElMessageBox.confirm(
           `把 ${row.library_code || row.library_order_id} 交接到 NGS测序？会新建一条测序单，带上建库编号、项目、靶点、PM 和小鼠品系。同一文库可以多次交接。`,
@@ -1294,6 +1321,85 @@ export default {
     },
     openCheckoutReview() {
       this.$router.push('/molecular-cell/cell-checkout')
+    },
+    openInboundRecords() {
+      this.$router.push('/molecular-cell/library-inbound')
+    },
+    onSelectionChange(rows) {
+      this.selectedRows = rows || []
+    },
+    selectedOrderRows() {
+      if (this.isExcelMode) {
+        return this.sheetEl('table')?.getCheckboxRecords?.() || []
+      }
+      return this.selectedRows
+    },
+    clearOrderSelection() {
+      this.selectedRows = []
+      this.$refs.workbenchTable?.clearSelection?.()
+      this.sheetEl('table')?.clearCheckboxRow?.()
+    },
+    skippedText(title, done, skipped) {
+      const lines = [`${title} ${done} 条。`]
+      skipped.forEach((item) => lines.push(item.reason))
+      return lines.join('\n')
+    },
+    async inboundSelected() {
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限入库')
+        return
+      }
+      const rows = this.selectedOrderRows()
+      if (!rows.length) {
+        ElMessage.info('先勾选要入库的工单')
+        return
+      }
+      let result
+      try {
+        result = await inboundLibraryOrders(rows.map((row) => row.id))
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '入库失败' } })
+        return
+      }
+      this.clearOrderSelection()
+      await this.getList()
+      const skipped = result?.skipped || []
+      const done = result?.inbound?.length || 0
+      if (skipped.length) {
+        await ElMessageBox.alert(this.skippedText('已入库', done, skipped), '一键入库', {
+          confirmButtonText: '知道了',
+        }).catch(() => {})
+        return
+      }
+      ElMessage.success(`已入库 ${done} 条`)
+    },
+    async handoffSelectedNgs() {
+      if (!this.canNgs) {
+        ElMessage.warning('您没有权限交到 NGS')
+        return
+      }
+      const rows = this.selectedOrderRows()
+      if (!rows.length) {
+        ElMessage.info('先勾选要交到 NGS 的工单')
+        return
+      }
+      let result
+      try {
+        result = await handoffLibraryOrdersToNgs(rows.map((row) => row.id))
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '交接失败' } })
+        return
+      }
+      this.clearOrderSelection()
+      const skipped = result?.skipped || []
+      const done = result?.handed?.length || 0
+      if (skipped.length) {
+        await ElMessageBox.alert(this.skippedText('已交接', done, skipped), '一键交NGS', {
+          confirmButtonText: '知道了',
+        }).catch(() => {})
+        return
+      }
+      ElMessage.success(`已交到 NGS ${done} 条`)
     },
     onCheckoutSubmitted() {
       if (this.canOpenCheckoutReview) {

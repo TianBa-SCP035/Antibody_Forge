@@ -15,6 +15,8 @@ from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbe
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
+    MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -24,6 +26,7 @@ from models.molecular_cell import (
 )
 from modules.discovery.workbench import service as discovery_service
 from modules.discovery.ngs import service as ngs_service
+from modules.molecular_cell.library_orders import inbound
 from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
 import modules.system.audit_middleware as audit_middleware
@@ -52,6 +55,8 @@ TABLES = (
     MolecularCellCheckoutRequest,
     MolecularCellCheckoutItem,
     MolecularLibraryOrder,
+    MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
     MolecularPrimerIndexCatalog,
     MolecularLibraryResultPackage,
     MolecularLibraryResultFile,
@@ -180,6 +185,9 @@ class LibraryOrderTests(DbTestCase):
         with self.assertRaisesRegex(ForbiddenError, service.OUT_OF_SCOPE):
             service.save(self.db, {"build_type": service.BUILD_POOLED_BCR}, scope=plate_only)
         self.db.rollback()
+        plate_row = self.db.get(MolecularLibraryOrder, plate["id"])
+        plate_row.status = service.STATUS_PENDING
+        self.db.commit()
         with self.assertRaisesRegex(ForbiddenError, service.OUT_OF_SCOPE):
             service.save(self.db, {"id": plate["id"], "build_type": service.BUILD_POOLED_BCR}, scope=plate_only)
         self.db.rollback()
@@ -388,19 +396,181 @@ class LibraryOrderTests(DbTestCase):
             self.db,
             {"build_type": service.BUILD_PLATE, "cdna_location": "C-01"},
         )
-        self.assertEqual(started["status"], service.STATUS_IN_PROGRESS)
+        self.assertEqual(started["status"], service.STATUS_PENDING)
+        coded = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE1001"},
+        )
+        self.assertEqual(coded["status"], service.STATUS_IN_PROGRESS)
         judged = service.save(
             self.db,
             {"build_type": service.BUILD_PHAGE_DISPLAY, "qc_result": "通过"},
         )
         self.assertEqual(judged["status"], service.STATUS_QC_PASS)
         finished = service.save(self.db, {"id": judged["id"], "library_location": "盒 A1"})
-        self.assertEqual(finished["status"], service.STATUS_DONE)
+        self.assertEqual(finished["status"], service.STATUS_QC_PASS)
         parked = service.save(
             self.db,
             {"build_type": service.BUILD_PHAGE_NGS, "library_location": "盒 B1"},
         )
         self.assertEqual(parked["status"], service.STATUS_PENDING)
+
+    def _wait_inbound(self, code):
+        return service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": code,
+                "library_batch_no": "B1",
+                "cdna_location": "C1",
+                "cdna_concentration": "12",
+                "qc_result": "通过",
+            },
+        )
+
+    def test_status_moves_to_wait_inbound_only_when_ready(self):
+        partial = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": "CE2001",
+                "cdna_location": "C1",
+            },
+        )
+        self.assertEqual(partial["status"], service.STATUS_IN_PROGRESS)
+        ready_qc = service.save(
+            self.db,
+            {
+                "id": partial["id"],
+                "cdna_concentration": "12",
+            },
+        )
+        self.assertEqual(ready_qc["status"], service.STATUS_WAIT_QC)
+        other = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PLASMA_NGS,
+                "sample_type": service.SAMPLE_NANO,
+                "rna_location": "R1",
+                "cdna_location": "C1",
+            },
+        )
+        self.assertEqual(other["status"], service.STATUS_WAIT_QC)
+        passed = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": "CE2002",
+                "cdna_location": "C1",
+                "cdna_concentration": "12",
+                "qc_result": "通过",
+            },
+        )
+        self.assertEqual(passed["status"], service.STATUS_QC_PASS)
+        waiting = service.save(self.db, {"id": passed["id"], "library_batch_no": "B2"})
+        self.assertEqual(waiting["status"], service.STATUS_WAIT_INBOUND)
+        located = service.save(self.db, {"id": waiting["id"], "library_location": "盒 A"})
+        self.assertEqual(located["status"], service.STATUS_WAIT_INBOUND)
+        self.assertIsNone(located["fridge_location"])
+        done = service.save(self.db, {"id": located["id"], "status": service.STATUS_DONE, "qc_result": "不通过"})
+        self.assertEqual(done["status"], service.STATUS_DONE)
+        kept = service.save(self.db, {"id": done["id"], "remark": "仍是已完成"})
+        self.assertEqual(kept["status"], service.STATUS_DONE)
+        noted = service.save(
+            self.db,
+            {"build_type": service.BUILD_PLATE, "build_remark": "甲\n乙", "library_batch_no": "B9"},
+        )
+        self.assertEqual(noted["build_remark"], "甲\n乙")
+        self.assertEqual(noted["library_batch_no"], "B9")
+        cleared = service.save(self.db, {"id": noted["id"], "build_remark": "  "})
+        self.assertIsNone(cleared["build_remark"])
+
+    def test_list_does_not_push_status(self):
+        saved = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE3001"},
+        )
+        row = self.db.get(MolecularLibraryOrder, saved["id"])
+        row.status = service.STATUS_PENDING
+        self.db.commit()
+        service.get_list(self.db, {})
+        self.assertEqual(self.db.get(MolecularLibraryOrder, saved["id"]).status, service.STATUS_PENDING)
+
+    def test_inbound_starts_at_g6_and_skips(self):
+        self.assertEqual(inbound.next_fridge_codes(set(), 1), ["3-4-4-G6"])
+        self.assertEqual(inbound.next_fridge_codes({"3-4-4-H1"}, 1), ["3-4-4-H2"])
+        self.assertEqual(inbound.extract_well_codes("C371-H:3-3-5-G5"), ["3-3-5-G5"])
+        self.assertEqual(inbound.extract_well_codes("3-4-4-F10"), [])
+        legacy = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": "OLDLOC",
+                "library_location": "C371-H:3-3-5-G5",
+            },
+        )
+        legacy_text = legacy["library_location"]
+        waiting = self._wait_inbound("WAIT1")
+        self.assertEqual(waiting["status"], service.STATUS_WAIT_INBOUND)
+        occupied = self._wait_inbound("HAVE1")
+        occupied_row = self.db.get(MolecularLibraryOrder, occupied["id"])
+        occupied_row.fridge_location = "3-4-4-G6"
+        self.db.commit()
+        pending = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "library_code": "PEND1"},
+        )
+        result = inbound.inbound_checked(
+            self.db,
+            [waiting["id"], occupied["id"], pending["id"], legacy["id"]],
+        )
+        self.assertEqual([item["fridge_location"] for item in result["inbound"]], ["3-4-4-G7"])
+        self.assertEqual(self.db.get(MolecularLibraryOrder, waiting["id"]).status, service.STATUS_DONE)
+        self.assertEqual(self.db.get(MolecularLibraryOrder, legacy["id"]).library_location, legacy_text)
+        reasons = " ".join(item["reason"] for item in result["skipped"])
+        self.assertIn("已有库位置", reasons)
+        self.assertIn("不是待入库", reasons)
+        records = inbound.list_records(self.db)
+        legacy_groups = [group for group in records["groups"] if group["legacy"]]
+        self.assertEqual(len(legacy_groups), 1)
+        self.assertTrue(legacy_groups[0]["legacy"])
+        self.assertEqual(legacy_groups[0]["items"][0]["fridge_location"], "3-3-5-G5")
+        self.assertFalse(legacy_groups[0]["can_upload"])
+        self.assertEqual(
+            self.db.query(MolecularLibraryInbound).filter_by(order_id=legacy["id"]).count(),
+            0,
+        )
+        bare = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "library_code": "NOFRIDGE"},
+        )
+        with self.assertRaisesRegex(ValueError, "库位置"):
+            ngs_service.handoff_from_library(self.db, bare["id"])
+        fresh = self._wait_inbound("WAIT2")
+        first = inbound.inbound_checked(self.db, [fresh["id"]])
+        self.assertEqual(first["inbound"][0]["fridge_location"], "3-4-4-G8")
+        handed = ngs_service.handoff_from_library(self.db, fresh["id"], created_by="张三")
+        again = ngs_service.handoff_from_library(self.db, fresh["id"], created_by="张三")
+        self.assertNotEqual(handed["ngs_run_id"], again["ngs_run_id"])
+
+    def test_delete_removes_inbound_rows_and_keeps_shared_batch(self):
+        first = self._wait_inbound("DEL1")
+        second = self._wait_inbound("DEL2")
+        result = inbound.inbound_checked(self.db, [first["id"], second["id"]])
+        batch_key = result["batch_key"]
+        service.delete_order(self.db, first["id"])
+        self.assertIsNone(self.db.get(MolecularLibraryOrder, first["id"]))
+        self.assertEqual(
+            self.db.query(MolecularLibraryInbound).filter_by(order_id=first["id"]).count(),
+            0,
+        )
+        kept = self.db.query(MolecularLibraryInbound).filter_by(order_id=second["id"]).one()
+        self.assertEqual(kept.batch_key, batch_key)
+        service.delete_order(self.db, second["id"])
+        self.assertEqual(
+            self.db.query(MolecularLibraryInbound).filter_by(batch_key=batch_key).count(),
+            0,
+        )
 
     def test_status_can_be_set_explicitly(self):
         saved = service.save(self.db, {"build_type": service.BUILD_PLATE})
@@ -1216,6 +1386,9 @@ class LibraryOrderTests(DbTestCase):
             )
             self.assertIsNone(cleared["group_name"])
             self.assertEqual(cleared["remark"], remark)
+        typed = self.db.get(MolecularLibraryOrder, first_id)
+        typed.status = service.STATUS_PENDING
+        self.db.commit()
         switched = service.save(self.db, {"id": first_id, "build_type": service.BUILD_PLATE})
         self.assertIsNone(switched["group_name"])
         self.assertEqual(switched["remark"], "备注不动")
@@ -1828,6 +2001,9 @@ class LibraryOrderTests(DbTestCase):
                 "instrument_on": "2026-11-20",
             },
         )
+        placed = self.db.get(MolecularLibraryOrder, library["id"])
+        placed.fridge_location = "3-4-4-G6"
+        self.db.commit()
         handed_off = ngs_service.handoff_from_library(self.db, library["id"], created_by="张三")
         with self.assertRaisesRegex(ValueError, "已交接为 NGS 测序单"):
             service.delete_order(self.db, library["id"])

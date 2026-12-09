@@ -35,6 +35,7 @@ class NgsTests(DbTestCase):
         return service.save(self.db, payload, created_by="张三")
 
     def _library(self, **fields):
+        fridge = fields.pop("fridge_location", "3-4-4-G6")
         payload = {
             "build_type": library_service.BUILD_PLASMA_NGS,
             "sample_type": library_service.SAMPLE_NANO,
@@ -48,7 +49,13 @@ class NgsTests(DbTestCase):
             "positive_cell_count": "120",
             **fields,
         }
-        return library_service.save(self.db, payload)
+        saved = library_service.save(self.db, payload)
+        if fridge:
+            row = self.db.get(MolecularLibraryOrder, saved["id"])
+            row.fridge_location = fridge
+            self.db.commit()
+            saved["fridge_location"] = fridge
+        return saved
 
     def test_permissions_registered(self):
         self.assertIn("discovery.page.ngs", PERMISSIONS)

@@ -835,6 +835,7 @@ CREATE TABLE IF NOT EXISTS molecular_library_order (
   rna_location VARCHAR(255) NULL COMMENT 'RNA存放位置',
   cdna_location VARCHAR(255) NULL COMMENT 'cDNA存放位置',
   library_location VARCHAR(255) NULL COMMENT '文库产物位置',
+  fridge_location VARCHAR(64) NULL COMMENT '库位置（冰箱孔位）',
   cdna_concentration VARCHAR(64) NULL COMMENT 'cDNA浓度',
   library_concentration VARCHAR(64) NULL COMMENT '文库浓度',
   initial_library_size VARCHAR(64) NULL COMMENT '初始库容',
@@ -869,6 +870,7 @@ CREATE TABLE IF NOT EXISTS molecular_library_order (
   group_name VARCHAR(1000) NULL COMMENT '分组名',
   mouse_nos VARCHAR(1000) NULL COMMENT '鼠号',
   remark VARCHAR(1000) NULL COMMENT '备注',
+  build_remark VARCHAR(1000) NULL COMMENT '建库备注',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -949,6 +951,37 @@ CREATE TABLE IF NOT EXISTS molecular_library_result_link (
   CONSTRAINT fk_molecular_library_result_link_order
     FOREIGN KEY (order_id) REFERENCES molecular_library_order (id)
 ) COMMENT='文库结果关联';
+
+CREATE TABLE IF NOT EXISTS molecular_library_inbound (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '文库工单ID',
+  library_code VARCHAR(64) NULL COMMENT '建库编号快照',
+  fridge_location VARCHAR(64) NULL COMMENT '库位置（冰箱孔位）',
+  library_batch_no VARCHAR(64) NULL COMMENT '库批次号',
+  inbound_on DATE NULL COMMENT '入库日期',
+  batch_key VARCHAR(64) NOT NULL COMMENT '同一次点击的批次',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_library_inbound_order (order_id),
+  KEY idx_molecular_library_inbound_batch (batch_key),
+  KEY idx_molecular_library_inbound_on (inbound_on),
+  CONSTRAINT fk_molecular_library_inbound_order
+    FOREIGN KEY (order_id) REFERENCES molecular_library_order (id)
+) COMMENT='NGS入库记录';
+
+CREATE TABLE IF NOT EXISTS molecular_library_inbound_image (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  batch_key VARCHAR(64) NOT NULL COMMENT '同一次入库批次',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  sha256 CHAR(64) NOT NULL COMMENT '文件哈希',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_molecular_library_inbound_image_batch (batch_key)
+) COMMENT='NGS入库图片';
 
 CREATE TABLE IF NOT EXISTS molecular_transfection_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

@@ -441,10 +441,16 @@ export const FIELDS = defineFields({
   },
   notebook_no: { ...shortText('实验记录本号', recent({ query: 'notebook_no', kind: 'contains' })), list: { minWidth: 140 } },
   immunization_stage: shortText('免疫阶段', allValues('enum')),
-  library_batch_no: { ...shortText('建库批号', recent({ query: 'library_batch_no', kind: 'codes' })), list: { minWidth: 130 } },
+  library_batch_no: { ...shortText('库批次号', recent({ query: 'library_batch_no', kind: 'codes' })), list: { show: true, minWidth: 130 } },
   rna_location: location('RNA 位置'),
   cdna_location: location('cDNA 位置'),
   library_location: location('文库位置', 'textarea'),
+  fridge_location: {
+    label: '库位置',
+    max: 64,
+    list: { show: true, minWidth: 130 },
+    sheet: { readonly: true, minWidth: 130, lockHint: '库位置由一键入库写入' },
+  },
   cdna_concentration: shortText('cDNA 浓度'),
   library_concentration: shortText('文库浓度'),
   initial_library_size: shortText('初始库容'),
@@ -523,6 +529,15 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 180 },
     drawer: { wide: true },
   },
+  build_remark: {
+    label: '建库备注',
+    type: 'textarea',
+    max: 1000,
+    header: searchText({ query: 'build_remark', kind: 'contains' }),
+    list: { minWidth: 180 },
+    sheet: { minWidth: 180 },
+    drawer: { wide: true },
+  },
 })
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
@@ -574,7 +589,6 @@ const PROFILE_SECTIONS = {
         'project_goal',
         { key: 'instrument_on', rowBreak: true },
         'positive_cell_count',
-        'library_batch_no',
         'target_forms',
         'initial_library_size',
         'effective_library_size',
@@ -592,7 +606,6 @@ const PROFILE_SECTIONS = {
         'group_name',
         'source_experiment_type',
         'project_goal',
-        'library_batch_no',
         'fragment_size_bp',
         'library_location',
         'library_concentration',
@@ -623,7 +636,18 @@ export function orderEditorSections(buildType, order) {
     {
       title: '工单安排',
       queue: true,
-      fields: ['status', 'priority', 'owner', 'started_at', 'finished_at', 'source_discovery_id', 'remark'],
+      fields: [
+        'status',
+        'priority',
+        'owner',
+        'library_batch_no',
+        'build_remark',
+        'fridge_location',
+        'started_at',
+        'finished_at',
+        'source_discovery_id',
+        'remark',
+      ],
     },
     {
       title: '基本信息',
@@ -677,6 +701,9 @@ const COMMON_SHEET_KEYS = [
   'qc_on',
   'qc_note',
   'remark',
+  'build_remark',
+  'library_batch_no',
+  'fridge_location',
 ]
 const INDEX_SHEET_KEYS = ['index_mode', 'i7_name', 'i7_sequence', 'i5_name', 'i5_sequence']
 const MATERIAL_SHEET_KEYS = [
@@ -773,6 +800,8 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'source_experiment_type',
   'project_goal',
   'library_batch_no',
+  'fridge_location',
+  'build_remark',
   'rna_location',
   'cdna_location',
   'library_location',
@@ -870,6 +899,8 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'source_experiment_type',
   'project_goal',
   'library_batch_no',
+  'fridge_location',
+  'build_remark',
   'rna_location',
   'cdna_location',
   'library_location',

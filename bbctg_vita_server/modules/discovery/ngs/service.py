@@ -453,6 +453,8 @@ def handoff_from_library(
         raise ValueError("这种建库类型不能交接到 NGS测序")
     if library.status == LIBRARY_CANCELLED:
         raise ValueError("已取消的文库工单不能交接")
+    if not str(library.fridge_location or "").strip():
+        raise ValueError("还没有库位置，不能交到 NGS")
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
     cell_count = str(library.positive_cell_count or "").strip()[:1000] or None

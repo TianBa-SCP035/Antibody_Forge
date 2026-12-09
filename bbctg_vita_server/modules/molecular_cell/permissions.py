@@ -126,6 +126,8 @@ ACCESS = ModuleAccess(
              icon="lucide:dna"),
         menu("menu.molecular_cell.library", "文库构建", "控制文库构建页面显示", sort_order=10,
              path="/molecular-cell/library-construction", icon="lucide:library", parent_code="menu.molecular_cell"),
+        menu("menu.molecular_cell.library_inbound", "NGS入库记录", "控制 NGS 入库记录页面显示", sort_order=11,
+             path="/molecular-cell/library-inbound", icon="lucide:warehouse", parent_code="menu.molecular_cell"),
         menu("menu.molecular_cell.cell_checkout", "出库审核", "控制出库审核页面显示", sort_order=15,
              path="/molecular-cell/cell-checkout", icon="lucide:stamp", parent_code="menu.molecular_cell"),
         menu("menu.molecular_cell.transfection", "转染与表达", "控制转染与表达页面显示", sort_order=20,

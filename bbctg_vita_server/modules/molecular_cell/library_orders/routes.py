@@ -26,7 +26,7 @@ from modules.auth.permissions import (
     permission_denied,
     require,
 )
-from modules.molecular_cell.library_orders import cell_checkout, service
+from modules.molecular_cell.library_orders import cell_checkout, inbound, service
 from modules.molecular_cell.library_orders.result_upload import (
     TRACE_EXTENSIONS,
     preview_extension,
@@ -47,6 +47,7 @@ HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
 CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 CHECKOUT_VIEW_PERMISSIONS = (CHECKOUT_PAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION, PAGE_PERMISSION)
+NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit")
 
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -66,6 +67,10 @@ class OrderUpdateItem(OrderFields):
 
 class OrderBatchSaveRequest(BaseModel):
     items: list[OrderUpdateItem] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
+
+
+class OrderIdsRequest(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
 
 class OrderListRequest(BaseModel):
@@ -587,5 +592,68 @@ def file_download(
                 f"{'inline' if is_inline_preview else 'attachment'}; "
                 f"filename*=UTF-8''{quote(original_name)}"
             )
+        },
+    )
+
+
+@router.post("/inbound", dependencies=[require(EDIT_PERMISSION, audit="文库一键入库")])
+def inbound_orders(
+    data: OrderIdsRequest,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(inbound.inbound_checked(db, data.ids, scope))
+
+
+@router.post("/handoff_ngs", dependencies=[require(*NGS_HANDOFF_PERMISSIONS, audit="文库一键交NGS")])
+def handoff_ngs_orders(
+    data: OrderIdsRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=scope))
+
+
+@router.post("/inbound_records", dependencies=[require(PAGE_PERMISSION)])
+def inbound_records(
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(inbound.list_records(db, scope))
+
+
+@router.post("/inbound_images", dependencies=[require(EDIT_PERMISSION, audit="上传NGS入库图片")])
+def upload_inbound_images(
+    batch_key: str = Form(),
+    files: list[UploadFile] = File(),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(
+        inbound.upload_images(
+            db,
+            batch_key,
+            files,
+            uploaded_by=actor_name(current_user),
+            scope=scope,
+        )
+    )
+
+
+@router.get("/inbound_images/{image_id}", dependencies=[require(PAGE_PERMISSION)])
+def download_inbound_image(
+    image_id: int,
+    db: Session = Depends(get_db),
+    scope: service.TypeScope = Depends(_type_scope),
+):
+    original_name, file_path = inbound.image_file(db, image_id, scope)
+    return FileResponse(
+        file_path,
+        filename=original_name,
+        media_type=None,
+        headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(original_name)}",
         },
     )

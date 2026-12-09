@@ -141,6 +141,21 @@ class LibraryFileTests(DbTestCase):
             service.STATUS_QC_PASS,
         )
 
+    def test_automatic_qc_waits_for_inbound_when_batch_and_locations_ready(self):
+        order = self._barcode_order(
+            "C789",
+            i5_sequence="AAAA",
+            library_batch_no="B1",
+            rna_location="R1",
+            cdna_location="C1",
+        )
+        self._upload("C789.png", b"gel", order["id"])
+        self._upload("C789_M13F.seq", _read("AAAA"), order["id"])
+        self.assertEqual(
+            self.db.get(MolecularLibraryOrder, order["id"]).status,
+            service.STATUS_WAIT_INBOUND,
+        )
+
     def test_partial_primer_match_outranks_waiting_qc(self):
         order = self._barcode_order("C123", i5_sequence="AAAA")
         self._upload("C123.png", b"gel", order["id"])

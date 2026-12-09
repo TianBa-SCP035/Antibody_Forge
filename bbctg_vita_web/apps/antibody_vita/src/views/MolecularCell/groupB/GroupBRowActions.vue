@@ -46,7 +46,7 @@ export default {
     concludeTitle() {
       if (this.row.status === '结题') return '这张单已经结题'
       if (this.row.status === '已完成') return '这是旧的已完成，不能改成结题'
-      return this.canEdit ? '只改本单状态为结题，不填结束日期' : '您没有权限结题'
+      return this.canEdit ? '结束日期写成今天，状态改为结题' : '您没有权限结题'
     },
     deleteTitle() {
       return this.canEdit ? '删除这一张 B组单' : '您没有权限删除工单'

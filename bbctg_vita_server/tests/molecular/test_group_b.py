@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：列表直接改，点完成写成结题。直接结题接口仍只改本单。"""
+"""B组抗原细胞系质粒构建：列表直接改，点完成写成结题。操作栏结题把结束日期写成当天。"""
 
 import ast
 import inspect
@@ -292,21 +292,24 @@ class GroupBTests(DbTestCase):
         self.assertEqual(cleared["start_date"], "2026-12-01")
         self.assertEqual(cleared["conclude_date"], "2026-12-02")
 
-    def test_close_status_only_changes_status(self):
+    def test_close_writes_today_and_rejects_again(self):
+        today = today_local().isoformat()
         created = service.save(self.db, {
             "project_code": "P7",
             "project_level": "普通",
             "eng_requirement": "别清",
+            "plasmid_destination": "留下",
             "build_need_type": "稳转细胞系",
             "eng_type": "改造",
         }, created_by="杨静")
         service.save(self.db, {"id": created["id"], "remark": "还在", "mark_started": True}, created_by="杨静")
         closed = service.close_status(self.db, created["id"])
         self.assertEqual(closed["status"], service.STATUS_CLOSED)
-        self.assertIsNone(closed["conclude_date"])
-        self.assertEqual(closed["start_date"], today_local().isoformat())
+        self.assertEqual(closed["conclude_date"], today)
+        self.assertEqual(closed["start_date"], today)
         self.assertEqual(closed["remark"], "还在")
         self.assertEqual(closed["eng_requirement"], "别清")
+        self.assertEqual(closed["plasmid_destination"], "留下")
         self.assertEqual(closed["build_need_type"], "稳转细胞系")
         self.assertEqual(closed["project_code"], "P7")
         self.assertEqual(closed["project_level"], "普通")
@@ -316,17 +319,19 @@ class GroupBTests(DbTestCase):
         self.db.rollback()
         kept = service.load_order(self.db, created["id"])
         self.assertEqual(kept.status, service.STATUS_CLOSED)
-        self.assertIsNone(kept.conclude_date)
+        self.assertEqual(kept.conclude_date.isoformat(), today)
 
         dated = service.save(self.db, {
             "project_code": "P7b",
             "conclude_date": "2026-02-02",
             "start_date": "2026-02-01",
+            "eng_requirement": "别清",
         })
         closed_dated = service.close_status(self.db, dated["id"])
         self.assertEqual(closed_dated["status"], service.STATUS_CLOSED)
-        self.assertEqual(closed_dated["conclude_date"], "2026-02-02")
+        self.assertEqual(closed_dated["conclude_date"], today)
         self.assertEqual(closed_dated["start_date"], "2026-02-01")
+        self.assertEqual(closed_dated["eng_requirement"], "别清")
 
         old = service.save(self.db, {"project_code": "P7c", "conclude_date": "2026-03-03"})
         row = service.load_order(self.db, old["id"])
@@ -587,10 +592,12 @@ class GroupBHttpPermissionTests(DbTestCase):
             self.assertEqual(client.post("/api/molecular-cell/group-b/close", json={"id": 1}).status_code, 403)
             self.assertEqual(client.post("/api/molecular-cell/group-b/delete", json={"id": 1}).status_code, 403)
 
+        today = today_local().isoformat()
         saved = edit.post("/api/molecular-cell/group-b/save", json={
             "project_code": "C1",
             "conclude_date": "2026-01-02",
             "eng_requirement": "别清",
+            "plasmid_destination": "留下",
         })
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()["data"]
@@ -598,8 +605,9 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(closed.status_code, 200, closed.text)
         data = closed.json()["data"]
         self.assertEqual(data["status"], "结题")
-        self.assertEqual(data["conclude_date"], "2026-01-02")
+        self.assertEqual(data["conclude_date"], today)
         self.assertEqual(data["eng_requirement"], "别清")
+        self.assertEqual(data["plasmid_destination"], "留下")
         self.assertIsNone(data["start_date"])
         again = edit.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
         self.assertEqual(again.status_code, 422)
@@ -607,7 +615,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.db.rollback()
         still = self.db.get(MolecularGroupBOrder, body["id"])
         self.assertEqual(still.status, "结题")
-        self.assertEqual(still.conclude_date.isoformat(), "2026-01-02")
+        self.assertEqual(still.conclude_date.isoformat(), today)
 
         old = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C2", "conclude_date": "2026-03-03"})
         self.assertEqual(old.status_code, 200, old.text)

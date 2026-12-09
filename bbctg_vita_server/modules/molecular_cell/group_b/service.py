@@ -1,4 +1,4 @@
-"""B组抗原细胞系质粒构建：主表直接改。点开始按改造类型开工，点完成写成结题。操作栏结题只改状态。不交细胞系，不对接外部系统。"""
+"""B组抗原细胞系质粒构建：主表直接改。点开始按改造类型开工，点完成写成结题。操作栏结题把结束日期写成当天。不交细胞系，不对接外部系统。"""
 
 import secrets
 import string
@@ -34,7 +34,7 @@ BUILD_NEED_OPTIONS = ("报告细胞系", "稳转细胞系", "瞬转细胞系")
 LEVEL_OPTIONS = ("普通", "加急")
 REMARK_EDITORS = frozenset({"杨静", "王雅洁"})
 
-# 列表上不出现。有编辑权限时请求里带来才写，没带来不能被别的格子清空。
+# 请求里没带就不写，避免改别的格子时被清空。这四项都要编辑权限。
 EDIT_FIELDS = frozenset({
     "eng_requirement",
     "plasmid_destination",
@@ -162,7 +162,7 @@ def _guard_remark(row: _O, payload: dict[str, Any], actor: str | None) -> None:
 
 
 def needs_edit_permission(payload: dict[str, Any] | None) -> bool:
-    """新建、点开始、点完成，以及列表上不出现的字段，仍要编辑权限。"""
+    """新建、点开始、点完成，以及具体改造要求、质粒去向、开始日期、结束日期，仍要编辑权限。"""
     data = payload or {}
     if data.get("id") in (None, ""):
         return True
@@ -267,12 +267,13 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def close_status(db: Session, row_id: int) -> dict[str, Any]:
-    """操作栏结题：只把状态改成结题。不填结束日期，不走直接结题。"""
+    """操作栏结题：结束日期写成当天（已有也改成当天），状态改成结题。不走直接结题。"""
     row = load_order(db, row_id, lock=True)
     if row.status == STATUS_CLOSED:
         raise ValueError("这张单已经结题")
     if row.status == STATUS_DONE:
         raise ValueError("这是旧的已完成，不能改成结题")
+    row.conclude_date = today_local()
     row.status = STATUS_CLOSED
     db.commit()
     db.refresh(row)

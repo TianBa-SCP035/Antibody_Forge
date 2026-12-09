@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">B组抗原细胞系质粒构建</h1>
-        <p class="page-subtitle">手工新建。格子里直接改。点开始按改造类型开工，点完成写成当天并结题。</p>
+        <p class="page-subtitle">手工新建。格子里直接改。点开始按改造类型开工，点完成写成当天并结题，点结题把结束日期改成当天。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -66,6 +66,24 @@
               @clear="saveCell(row, 'project_code')"
             />
             <span v-else>{{ row.project_code || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="项目等级" width="120">
+          <template #default="{ row }">
+            <ElSelect
+              v-if="canEditCells"
+              v-model="row.project_level"
+              class="cell-control"
+              size="small"
+              clearable
+              placeholder="普通或加急"
+              @click.stop
+              @change="saveCell(row, 'project_level')"
+            >
+              <ElOption label="普通" value="普通" />
+              <ElOption label="加急" value="加急" />
+            </ElSelect>
+            <span v-else>{{ row.project_level || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="靶点名称" min-width="140">
@@ -132,6 +150,38 @@
               <ElOption label="改造" value="改造" />
             </ElSelect>
             <span v-else>{{ row.eng_type || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="具体改造要求" min-width="180">
+          <template #default="{ row }">
+            <ElInput
+              v-if="canEdit"
+              v-model="row.eng_requirement"
+              class="cell-control"
+              size="small"
+              type="textarea"
+              :rows="2"
+              maxlength="1000"
+              @click.stop
+              @blur="saveCell(row, 'eng_requirement')"
+            />
+            <span v-else class="remark-text">{{ row.eng_requirement || '' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="质粒去向" min-width="160">
+          <template #default="{ row }">
+            <ElInput
+              v-if="canEdit"
+              v-model="row.plasmid_destination"
+              class="cell-control"
+              size="small"
+              maxlength="255"
+              clearable
+              @click.stop
+              @blur="saveCell(row, 'plasmid_destination')"
+              @clear="saveCell(row, 'plasmid_destination')"
+            />
+            <span v-else>{{ row.plasmid_destination || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="质粒构建需求类型" min-width="160">
@@ -260,23 +310,30 @@ import { hasAccessCode } from '#/utils/accessCode'
 
 const CELL_KEYS = [
   'project_code',
+  'project_level',
   'target_name',
   'ordered_by',
   'order_date',
   'eng_type',
+  'eng_requirement',
+  'plasmid_destination',
   'build_need_type',
   'need_tag',
   'remark',
 ]
 const TEXT_KEYS = [
   'project_code',
+  'project_level',
   'target_name',
   'ordered_by',
   'eng_type',
+  'eng_requirement',
+  'plasmid_destination',
   'build_need_type',
   'need_tag',
   'remark',
 ]
+const EDIT_ONLY_KEYS = new Set(['eng_requirement', 'plasmid_destination'])
 const REMARK_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
@@ -428,7 +485,7 @@ export default {
       if (this.stamping[token]) return
       try {
         await ElMessageBox.confirm(
-          `把 ${row.group_b_order_id} 标成结题？只改这一张的状态，不填结束日期。`,
+          `把 ${row.group_b_order_id} 标成结题？结束日期写成今天，只改这一张。`,
           '结题',
           { type: 'warning', confirmButtonText: '结题' },
         )
@@ -439,7 +496,7 @@ export default {
       try {
         const saved = await closeGroupBOrder(row.id)
         this.patchRow(saved)
-        ElMessage.success('已结题')
+        ElMessage.success('已结题，结束日期写成今天')
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })
@@ -511,7 +568,12 @@ export default {
     },
     async commitCell(row, key) {
       if (!row?.id) return
-      if (key === 'remark' ? !this.canEditRemark : !this.canEditCells) return
+      const allowed = key === 'remark'
+        ? this.canEditRemark
+        : EDIT_ONLY_KEYS.has(key)
+          ? this.canEdit
+          : this.canEditCells
+      if (!allowed) return
       const value = this.shown(row[key])
       const baseline = this.shown(this.baselines[row.id]?.[key])
       if (value === baseline) return

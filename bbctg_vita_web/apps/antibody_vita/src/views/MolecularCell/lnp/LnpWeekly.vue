@@ -8,6 +8,7 @@
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" :loading="exporting" @click="exportSheet">导出</ElButton>
+        <ElButton size="small" @click="openYield">得率计算</ElButton>
         <ElUpload
           accept=".xlsx"
           :show-file-list="false"
@@ -81,6 +82,12 @@
           <template #default="{ row }">{{ showText(row.qc_particle_size) }}</template>
         </ElTableColumn>
         <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn label="mRNA浓度" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.mrna_conc) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -137,6 +144,23 @@
         <span v-else>{{ display(field.key) }}</span>
       </template>
     </WorkbenchDrawer>
+
+    <ElDialog v-model="yieldVisible" title="得率计算" width="640px" append-to-body>
+      <p class="page-subtitle">正向公式用 mRNA 表示 mRNA 量，算出来是 LNP 量。例如 mRNA*0.05。只算当前这一周，算完可以一键出库。</p>
+      <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
+        <span class="yield-lipid">{{ item.lipid }}</span>
+        <ElInput v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
+        <span v-if="!item.in_week" class="sample-tag">这周没有</span>
+      </div>
+      <p v-if="!yieldRows.length" class="page-subtitle">这一周还没有脂质，也没有存过公式。</p>
+      <ul v-if="yieldNotes.length" class="yield-notes">
+        <li v-for="(item, index) in yieldNotes" :key="index">{{ noteText(item) }}</li>
+      </ul>
+      <template #footer>
+        <ElButton :loading="yieldCalculating" @click="runYield">计算</ElButton>
+        <ElButton type="primary" :disabled="!yieldReady" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
@@ -145,6 +169,8 @@ import { Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
+  ElDialog,
+  ElInput,
   ElMessage,
   ElMessageBox,
   ElOption,
@@ -158,9 +184,12 @@ import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
+  calculateLnpYield,
+  checkoutLnpYield,
   confirmLnpWeekly,
   exportLnpWeekly,
   fetchLnpWeekly,
+  fetchLnpYieldFormulas,
   generateLnpWeekly,
   importLnpWeeklyQc,
   LNP_WEEKLY_CONFIRM,
@@ -213,6 +242,8 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElDialog,
+    ElInput,
     ElOption,
     ElPagination,
     ElSelect,
@@ -239,6 +270,12 @@ export default {
       listQuery: { page: 1, limit: 100 },
       drawerVisible: false,
       editingRow: null,
+      yieldVisible: false,
+      yieldCalculating: false,
+      yieldCheckingOut: false,
+      yieldReady: false,
+      yieldRows: [],
+      yieldNotes: [],
       blankKeys: new Set(['qc_encapsulation', 'qc_concentration', 'qc_particle_size']),
     }
   },
@@ -311,6 +348,14 @@ export default {
             { key: 'qc_particle_size', label: '粒径' },
           ],
         },
+        {
+          title: '得率',
+          fields: [
+            { key: 'mrna_amount', label: 'mRNA量' },
+            { key: 'mrna_conc', label: 'mRNA浓度' },
+            { key: 'checkout_request_nos', label: '出库单号', wide: true },
+          ],
+        },
       ]
     },
     editorIndex() {
@@ -334,6 +379,9 @@ export default {
     },
     showText(value) {
       return value == null || value === '' ? '—' : value
+    },
+    noteText(item) {
+      return [item?.project_code, item?.target_name, item?.dose_date, item?.reason].filter((part) => part != null && part !== '').join(' ')
     },
     listPayload() {
       const payload = { ...this.listQuery }
@@ -448,6 +496,62 @@ export default {
         this.generating = false
       }
     },
+    async openYield() {
+      if (!this.weekStart) {
+        ElMessage.warning('先等这周的清单加载完')
+        return
+      }
+      this.yieldVisible = true
+      this.yieldReady = false
+      this.yieldNotes = []
+      try {
+        const data = await fetchLnpYieldFormulas({ week_start: this.weekStart })
+        this.yieldRows = (data?.items || []).map((item) => ({
+          lipid: item.lipid,
+          formula: item.formula || '',
+          in_week: item.in_week !== false,
+        }))
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载得率公式失败' } })
+      }
+    },
+    async runYield() {
+      if (!this.weekStart) return
+      this.yieldCalculating = true
+      this.yieldNotes = []
+      try {
+        const result = await calculateLnpYield({
+          week_start: this.weekStart,
+          formulas: this.yieldRows.map((item) => ({ lipid: item.lipid, formula: item.formula })),
+        })
+        const formulaErrors = (result?.formula_errors || []).map((item) => ({
+          reason: [item.lipid, item.reason].filter(Boolean).join(' '),
+        }))
+        this.yieldNotes = [...formulaErrors, ...(result?.failed || [])]
+        this.yieldReady = true
+        const failed = this.yieldNotes.length
+        ElMessage.success(failed ? `算出 ${result?.calculated || 0} 行，${failed} 行没算成` : `算出 ${result?.calculated || 0} 行`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '计算失败' } })
+      } finally {
+        this.yieldCalculating = false
+      }
+    },
+    async runCheckout() {
+      if (!this.weekStart || !this.yieldReady) return
+      this.yieldCheckingOut = true
+      try {
+        const result = await checkoutLnpYield({ week_start: this.weekStart })
+        this.yieldNotes = result?.notes || []
+        ElMessage.success(`提出库 ${result?.created || 0} 张`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '出库失败' } })
+      } finally {
+        this.yieldCheckingOut = false
+      }
+    },
     async confirmRow() {
       if (!this.canConfirm || !this.editingRow || this.editingRow.sample || this.editingRow.status === '已确认') return
       const rowId = this.editingRow.id
@@ -500,6 +604,23 @@ export default {
   flex-wrap: wrap;
   gap: 6px;
   align-items: baseline;
+}
+
+.yield-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.yield-lipid {
+  width: 140px;
+  flex: none;
+}
+
+.yield-notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
 }
 
 :deep(.is-sample-row) {

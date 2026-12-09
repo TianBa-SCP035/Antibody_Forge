@@ -57,10 +57,10 @@ IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
 GEL_IMAGE_KINDS = frozenset({"mRNA胶图", "线性胶图"})
 DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
-STOCK_HEADERS = ("靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
+STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
-EDITABLE = ("library_no", "target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
+EDITABLE = ("project_code", "library_no", "target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
 ))
@@ -212,6 +212,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     keyword = str(payload.get("keyword") or "").strip()
     if keyword:
         filters.append(or_(
+            like_contains(_S.project_code, keyword),
             like_contains(_S.library_no, keyword),
             like_contains(_S.target_name, keyword),
             like_contains(_S.species, keyword),
@@ -755,7 +756,7 @@ def checkout_template():
 
 
 def import_stocks(db: Session, content: bytes, filename: str, created_by: str | None = None) -> dict[str, Any]:
-    """按表新建库存。位置按现有空孔规则分配，不读表里的位置。同一批同一靶点仍只能一条。"""
+    """按表新建库存。位置按现有空孔规则分配，不读表里的位置。同一批同一靶点仍只能一条，项目编号不参与。"""
     numbered = _numbered_rows(db, content, filename)
     if len(numbered) < 2:
         raise ValueError("Excel 中没有可导入的数据行")
@@ -764,6 +765,7 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
     failed: list[dict[str, Any]] = []
     for sheet_row, values in numbered[1:]:
         payload = {
+            "project_code": _text(_at(values, indexes["项目编号"])),
             "target_name": _text(_at(values, indexes["靶点名称"])),
             "species": _text(_at(values, indexes["种属"])),
             "batch_no": _text(_at(values, indexes["批号"])),

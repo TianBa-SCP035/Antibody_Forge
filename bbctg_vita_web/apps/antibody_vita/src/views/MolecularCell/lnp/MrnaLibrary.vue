@@ -25,7 +25,7 @@
         v-model="listQuery.keyword"
         class="filter-keyword"
         clearable
-        placeholder="库编号、靶点、种属、批号"
+        placeholder="项目编号、库编号、靶点、种属、批号"
         @keyup.enter="handleFilter"
         @clear="handleFilter"
       />
@@ -49,6 +49,7 @@
         empty-text="还没有 mRNA 库存"
         @row-click="openDrawer"
       >
+        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="library_no" label="库编号" width="110" show-overflow-tooltip />
         <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" />
@@ -211,7 +212,7 @@ import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_E
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
-const EDITABLE = ['library_no', 'target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
+const EDITABLE = ['project_code', 'library_no', 'target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
 
 export default {
   name: 'MrnaLibrary',
@@ -284,6 +285,7 @@ export default {
         {
           title: '库存',
           fields: [
+            { key: 'project_code', label: '项目编号' },
             { key: 'library_no', label: '库编号' },
             { key: 'target_name', label: '靶点名称' },
             { key: 'species', label: '种属' },

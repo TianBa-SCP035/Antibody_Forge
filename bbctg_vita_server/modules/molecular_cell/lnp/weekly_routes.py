@@ -32,6 +32,18 @@ class RemarkRequest(BaseModel):
     remark: str | None
 
 
+class FormulaItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    lipid: str | None = None
+    formula: str | None = None
+
+
+class YieldRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+    formulas: list[FormulaItem] | None = None
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
@@ -62,6 +74,28 @@ def import_qc(
 ) -> dict:
     content = read_limited(file, label=upload_filename(file.filename))
     return success(service.import_qc(db, content, upload_filename(file.filename), week_start))
+
+
+@router.post("/yield/formulas", dependencies=[require(PAGE_PERMISSION)])
+def list_yield_formulas(data: YieldRequest | None = None, db: Session = Depends(get_db)) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.list_formulas(db, payload.get("week_start")))
+
+
+@router.post("/yield/calculate", dependencies=[require(PAGE_PERMISSION), audit_quiet("计算每周LNP得率", "lnp_weekly")])
+def calculate_yield(data: YieldRequest | None = None, db: Session = Depends(get_db)) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.calculate_week(db, payload.get("week_start"), formulas=payload.get("formulas")))
+
+
+@router.post("/yield/checkout", dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP按得率出库", "lnp_weekly")])
+def checkout_yield(
+    data: YieldRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.checkout_week(db, payload.get("week_start"), applicant=actor_name(current_user)))
 
 
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])

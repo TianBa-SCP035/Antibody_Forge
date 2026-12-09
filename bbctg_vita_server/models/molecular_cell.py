@@ -686,6 +686,7 @@ class MolecularMrnaStock(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     library_no: Mapped[str | None] = mapped_column(String(64), comment="库编号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     species: Mapped[str | None] = mapped_column(String(64), comment="种属")
@@ -800,6 +801,9 @@ class MolecularLnpWeekly(Base):
     stock_location: Mapped[str | None] = mapped_column(String(2000), comment="mRNA库库存位置")
     owner_name: Mapped[str | None] = mapped_column(String(64), comment="项目负责人，第一版不填")
     concentration: Mapped[str | None] = mapped_column(String(64), comment="浓度，第一版不填")
+    mrna_amount: Mapped[str | None] = mapped_column(String(64), comment="反推的mRNA量")
+    mrna_conc: Mapped[str | None] = mapped_column(String(64), comment="对上库存的入库浓度")
+    checkout_request_nos: Mapped[str | None] = mapped_column(String(2000), comment="这次提出库的单号")
     qc_encapsulation: Mapped[str | None] = mapped_column(String(64), comment="包封率，第一版空着")
     qc_concentration: Mapped[str | None] = mapped_column(String(64), comment="质控浓度，第一版空着")
     qc_particle_size: Mapped[str | None] = mapped_column(String(64), comment="粒径，第一版空着")
@@ -812,6 +816,29 @@ class MolecularLnpWeekly(Base):
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
     )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
+class MolecularLnpYieldFormula(Base):
+    __tablename__ = "molecular_lnp_yield_formula"
+    __log_label__ = "mRNA得率公式"
+    __audit_label__ = ("lipid",)
+    __table_args__ = (
+        UniqueConstraint("lipid", name="uk_molecular_lnp_yield_formula_lipid"),
+        {"comment": "mRNA得率公式"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    lipid: Mapped[str] = mapped_column(String(128), nullable=False, comment="脂质")
+    formula: Mapped[str] = mapped_column(String(255), nullable=False, comment="由mRNA量算出LNP量的正向公式")
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime,
         server_default=func.current_timestamp(),

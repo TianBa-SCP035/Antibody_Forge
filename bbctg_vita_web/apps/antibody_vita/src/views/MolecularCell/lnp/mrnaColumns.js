@@ -5,6 +5,12 @@ export const MRNA_VIEW_PREFS_KEY = 'mrnaLibraryWorkbench.v1'
 const readonly = (hint, width) => ({ readonly: true, width, lockHint: hint })
 
 export const FIELDS = defineFields({
+  project_code: {
+    label: '项目编号',
+    max: 64,
+    list: { show: true, minWidth: 110 },
+    sheet: { minWidth: 110 },
+  },
   library_no: {
     label: '库编号',
     max: 64,
@@ -77,6 +83,7 @@ export const FIELDS = defineFields({
 })
 
 const SHEET_KEYS = [
+  'project_code',
   'library_no',
   'target_name',
   'species',
@@ -93,6 +100,7 @@ const SHEET_KEYS = [
 ]
 
 export const SHEET_EDITABLE = new Set([
+  'project_code',
   'library_no',
   'target_name',
   'species',

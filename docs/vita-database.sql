@@ -1241,6 +1241,7 @@ CREATE TABLE IF NOT EXISTS molecular_lnp_order (
 
 CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  project_code VARCHAR(64) NULL COMMENT '项目编号',
   library_no VARCHAR(64) NULL COMMENT '库编号',
   target_name VARCHAR(128) NULL COMMENT '靶点名称',
   species VARCHAR(64) NULL COMMENT '种属',
@@ -1314,6 +1315,9 @@ CREATE TABLE IF NOT EXISTS molecular_lnp_weekly (
   stock_location VARCHAR(2000) NULL COMMENT 'mRNA库库存位置',
   owner_name VARCHAR(64) NULL COMMENT '项目负责人，第一版不填',
   concentration VARCHAR(64) NULL COMMENT '浓度，第一版不填',
+  mrna_amount VARCHAR(64) NULL COMMENT '反推的mRNA量',
+  mrna_conc VARCHAR(64) NULL COMMENT '对上库存的入库浓度',
+  checkout_request_nos VARCHAR(2000) NULL COMMENT '这次提出库的单号',
   qc_encapsulation VARCHAR(64) NULL COMMENT '包封率，第一版空着',
   qc_concentration VARCHAR(64) NULL COMMENT '质控浓度，第一版空着',
   qc_particle_size VARCHAR(64) NULL COMMENT '粒径，第一版空着',
@@ -1330,6 +1334,15 @@ CREATE TABLE IF NOT EXISTS molecular_lnp_weekly (
   KEY idx_molecular_lnp_weekly_week (week_start),
   KEY idx_molecular_lnp_weekly_status (status)
 ) COMMENT='每周LNP需求';
+
+CREATE TABLE IF NOT EXISTS molecular_lnp_yield_formula (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  lipid VARCHAR(128) NOT NULL COMMENT '脂质',
+  formula VARCHAR(255) NOT NULL COMMENT '由mRNA量算出LNP量的正向公式',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_lnp_yield_formula_lipid (lipid)
+) COMMENT='mRNA得率公式';
 
 CREATE TABLE IF NOT EXISTS molecular_cell_checkout_request (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

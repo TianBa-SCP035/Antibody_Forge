@@ -44,3 +44,15 @@ export function importLnpWeeklyQc(file: File, weekStart: string) {
 export function confirmLnpWeekly(id: number) {
   return requestClient.post(`${BASE}/confirm`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
 }
+
+export function fetchLnpYieldFormulas(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/yield/formulas`, data, { ...skipGlobalErrorHandler });
+}
+
+export function calculateLnpYield(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/yield/calculate`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function checkoutLnpYield(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/yield/checkout`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}

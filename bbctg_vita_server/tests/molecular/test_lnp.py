@@ -4,6 +4,7 @@ import io
 import tempfile
 import unittest
 from datetime import date
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -21,6 +22,7 @@ from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, S
 from models.molecular_cell import (
     MolecularLnpOrder,
     MolecularLnpWeekly,
+    MolecularLnpYieldFormula,
     MolecularMrnaCheckout,
     MolecularMrnaQcImage,
     MolecularMrnaStock,
@@ -29,6 +31,7 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.lnp import amount, caption, drafts, library_service, location, order_service, weekly_service
+from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
 from modules.registry import FEATURE_INDEX
 from support import DbTestCase
@@ -41,6 +44,7 @@ SCHEME_TABLES = (
     DiscoveryWorkbench,
     MolecularLnpOrder,
     MolecularLnpWeekly,
+    MolecularLnpYieldFormula,
     MolecularMrnaStock,
     MolecularMrnaCheckout,
     MolecularMrnaQcImage,
@@ -606,19 +610,21 @@ class LnpServiceTests(DbTestCase):
 
     def test_batch_stock_places_holes_and_checkout_does_not_deduct(self):
         content = _xlsx(
-            ["靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数", "库存位置"],
+            ["项目编号", "靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数", "库存位置"],
             [
-                ["VISTA", "人", "B1", "10", "2", "2", "9-9-9-Z9"],
-                ["PD1", "鼠", "B2", "10", "1", "1", ""],
-                ["VISTA", "人", "B1", "1", "1", "1", ""],
+                ["P1", "VISTA", "人", "B1", "10", "2", "2", "9-9-9-Z9"],
+                ["", "PD1", "鼠", "B2", "10", "1", "1", ""],
+                ["P9", "VISTA", "人", "B1", "1", "1", "1", ""],
             ],
         )
         result = library_service.import_stocks(self.db, content, "in.xlsx", created_by="杨静")
         self.assertEqual(result["created"], 2)
         self.assertEqual(len(result["failed"]), 1)
         vista = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "VISTA"))
+        self.assertEqual(vista.project_code, "P1")
         self.assertEqual(list(vista.locations), ["1-1-1-A1", "1-1-1-A2"])
         pd1 = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "PD1"))
+        self.assertIsNone(pd1.project_code)
         self.assertEqual(list(pd1.locations), ["1-1-1-A3"])
         self.assertIsNone(vista.outbound_total)
         requested = library_service.import_checkouts(self.db, _xlsx(
@@ -689,7 +695,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual([item["id"] for item in listed["items"]], [second["id"]])
         book = load_workbook(io.BytesIO(library_service.stock_template()[0].getvalue()))
         headers = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
-        self.assertEqual(headers, ["靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数"])
+        self.assertEqual(headers, ["项目编号", "靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数"])
         self.assertNotIn("库编号", headers)
         with tempfile.TemporaryDirectory() as folder:
             upload = SimpleNamespace(filename="M001 - M002-NOPE-M001.png", file=io.BytesIO(b"png"), content_type="image/png")
@@ -720,6 +726,37 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(self.db.get(MolecularMrnaStock, first["id"]))
         self.assertEqual(self.db.get(MolecularMrnaStock, first["id"]).library_no, "M001")
 
+    def test_regenerate_keeps_yield_until_amount_or_lipid_changes(self):
+        self._scheme()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        row = self.db.scalar(select(MolecularLnpWeekly))
+        row.mrna_amount = "5"
+        row.mrna_conc = "1"
+        self.db.commit()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.single_amount, "37")
+        self.assertEqual(row.mrna_amount, "5")
+        self.assertEqual(row.mrna_conc, "1")
+        row.lipid = "OTHER"
+        self.db.commit()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.lipid, "SM102+AA")
+        self.assertIsNone(row.mrna_amount)
+        self.assertIsNone(row.mrna_conc)
+        row.mrna_amount = "8"
+        row.mrna_conc = "2"
+        self.db.commit()
+        weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="实验员")
+        self.db.execute(update(SerumImmStep).where(SerumImmStep.group_id == "G1").values(antigen_dose="9"))
+        self.db.commit()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_amount, "8")
+        self.assertEqual(row.mrna_conc, "2")
+        self.assertEqual(row.single_amount, "37")
+
 
 def _xlsx(headers, rows) -> bytes:
     book = Workbook()
@@ -730,6 +767,241 @@ def _xlsx(headers, rows) -> bytes:
     buf = io.BytesIO()
     book.save(buf)
     return buf.getvalue()
+
+
+class FormulaTests(unittest.TestCase):
+    def test_examples_reverse_to_a_finite_decimal(self):
+        self.assertEqual(reverse_mrna("mRNA*0.05", Fraction(10)), "200")
+        self.assertEqual(reverse_mrna("(mRNA-1)*2", Fraction(10)), "6")
+        self.assertEqual(reverse_mrna(" mRNA * 0.05 ", Fraction("1")), "20")
+
+    def test_rejects_other_characters_zero_divide_and_non_linear(self):
+        for formula in ("mRNA*0.05ug", "mrna*1", "2mRNA", "mRNA*mRNA", "5", "mRNA/0", "(mRNA+1)/(2-2)"):
+            with self.assertRaises(FormulaError):
+                reverse_mrna(formula, Fraction(10))
+
+    def test_repeating_decimal_cannot_be_reversed(self):
+        with self.assertRaisesRegex(FormulaError, "除不尽"):
+            reverse_mrna("mRNA*3", Fraction(1))
+
+
+class YieldCheckoutTests(DbTestCase):
+    tables = SCHEME_TABLES
+
+    def _week(self, **kwargs):
+        payload = {
+            "source_key": kwargs.pop("source_key", "week-1"),
+            "week_start": date(2026, 12, 7),
+            "project_code": "P1",
+            "dose_date": date(2026, 12, 8),
+            "target_name": "VISTA",
+            "species": "人",
+            "single_amount": "10",
+            "lipid": "SM102",
+            "antigen_name": "hMLCmRNA-LNP(OTHER)",
+            "status": "待确认",
+            "mrna_amount": "20",
+        }
+        payload.update(kwargs)
+        row = MolecularLnpWeekly(**payload)
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def _stock(self, **kwargs):
+        payload = {
+            "project_code": "P1",
+            "target_name": "VISTA",
+            "species": "人",
+            "batch_no": "B1",
+            "conc": "12.5",
+            "inbound_total": "100",
+            "outbound_total": "0",
+        }
+        payload.update(kwargs)
+        row = MolecularMrnaStock(**payload)
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def test_project_code_is_editable_and_not_part_of_the_batch_key(self):
+        saved = library_service.save(self.db, {
+            "project_code": "P1", "target_name": "VISTA", "batch_no": "B1", "tube_count": "1",
+        })
+        self.assertEqual(saved["project_code"], "P1")
+        with self.assertRaisesRegex(ValueError, "同一批"):
+            library_service.save(self.db, {"project_code": "P2", "target_name": "VISTA", "batch_no": "B1"})
+        listed = library_service.get_list(self.db, {"keyword": "P1"})
+        self.assertEqual(listed["total"], 1)
+        template, _name = library_service.stock_template()
+        book = load_workbook(template)
+        headers = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
+        self.assertEqual(headers[0], "项目编号")
+
+    def test_calculate_uses_the_row_lipid_and_leaves_other_rows(self):
+        good = self._week(mrna_amount=None)
+        bad = self._week(
+            source_key="week-2",
+            project_code="P2",
+            target_name="PD1",
+            dose_date=date(2026, 12, 9),
+            lipid="没有公式",
+            mrna_amount="旧值",
+            mrna_conc="旧浓度",
+        )
+        other_week = self._week(
+            source_key="other-week",
+            week_start=date(2026, 12, 14),
+            mrna_amount="留着",
+            mrna_conc="留着",
+        )
+        result = weekly_service.calculate_week(self.db, "2026-12-07", formulas=[
+            {"lipid": " OTHER ", "formula": "mRNA*1"},
+            {"lipid": "SM102", "formula": "mRNA*0.05"},
+            {"lipid": "没有公式", "formula": "mRNA*mRNA"},
+        ])
+        self.assertEqual(result["calculated"], 1)
+        self.assertEqual(len(result["failed"]), 1)
+        self.assertEqual(result["failed"][0]["project_code"], "P2")
+        self.assertEqual(result["failed"][0]["target_name"], "PD1")
+        self.assertEqual(result["failed"][0]["dose_date"], "2026-12-09")
+        self.assertIn("反推不了", result["failed"][0]["reason"])
+        stored = {
+            row.lipid: row.formula
+            for row in self.db.scalars(select(MolecularLnpYieldFormula)).all()
+        }
+        self.assertEqual(stored.get("SM102"), "mRNA*0.05")
+        self.assertEqual(stored.get("OTHER"), "mRNA*1")
+        self.assertNotIn("没有公式", stored)
+        self.db.refresh(good)
+        self.db.refresh(bad)
+        self.db.refresh(other_week)
+        self.assertEqual(good.mrna_amount, "200")
+        self.assertIsNone(bad.mrna_amount)
+        self.assertIsNone(bad.mrna_conc)
+        self.assertEqual(other_week.mrna_amount, "留着")
+        self.assertEqual(other_week.mrna_conc, "留着")
+        listed = weekly_service.list_formulas(self.db, "2026-12-07")
+        lipids = [item["lipid"] for item in listed["items"]]
+        self.assertEqual(lipids[:2], ["SM102", "没有公式"])
+        self.assertIn("OTHER", lipids)
+
+    def test_checkout_splits_by_text_order_and_does_not_deduct(self):
+        row = self._week(species="人", mrna_amount="12")
+        first = self._stock(batch_no="10", conc="from-10", inbound_total="5", project_code=" P1 ")
+        second = self._stock(batch_no="2", conc="from-2", inbound_total="5")
+        empty = self._stock(batch_no="", conc="empty", inbound_total="100")
+        self._stock(batch_no="人猴", species="人、猴", conc="mixed", inbound_total="100")
+        self._stock(project_code="P9", batch_no="别的项目", conc="nope", inbound_total="100")
+        result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静")
+        self.assertEqual(result["created"], 3)
+        self.assertIn("用了 3 批", result["notes"][0]["reason"])
+        self.assertIn("浓度空着", result["notes"][0]["reason"])
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_amount, "12")
+        self.assertIsNone(row.mrna_conc)
+        self.db.refresh(first)
+        self.db.refresh(second)
+        self.db.refresh(empty)
+        self.assertEqual(first.outbound_total, "0")
+        self.assertEqual(second.outbound_total, "0")
+        self.assertEqual(empty.outbound_total, "0")
+        checkouts = self.db.scalars(select(MolecularMrnaCheckout).order_by(MolecularMrnaCheckout.id.asc())).all()
+        self.assertEqual([item.stock_id for item in checkouts], [first.id, second.id, empty.id])
+        self.assertEqual([item.quantity for item in checkouts], ["5", "5", "2"])
+        self.assertTrue(all(item.status == "待审核" and item.applicant == "杨静" for item in checkouts))
+        self.assertEqual(row.checkout_request_nos, ",".join(item.request_no for item in checkouts))
+        again = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静")
+        self.assertEqual(again["created"], 0)
+        self.assertIn("已经有待审核", again["notes"][0]["reason"])
+        still_pending = self.db.scalars(
+            select(MolecularMrnaCheckout).where(MolecularMrnaCheckout.status == "待审核")
+        ).all()
+        self.assertEqual(len(still_pending), 3)
+
+    def test_one_batch_writes_conc_and_species_is_not_split(self):
+        row = self._week(species="人、猴", mrna_amount="3")
+        human = self._stock(species="人", batch_no="2", conc="human", inbound_total="100")
+        mixed = self._stock(species="人、猴", batch_no="10", conc="mixed", inbound_total="100")
+        result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(result["notes"], [])
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_conc, "mixed")
+        self.assertEqual(row.mrna_amount, "3")
+        checkout = self.db.scalar(select(MolecularMrnaCheckout))
+        self.assertEqual(checkout.stock_id, mixed.id)
+        self.assertEqual(checkout.quantity, "3")
+        self.assertNotEqual(checkout.stock_id, human.id)
+        self.db.refresh(mixed)
+        self.assertEqual(mixed.outbound_total, "0")
+
+    def test_short_batch_reports_the_gap_and_skips_unusable_stock(self):
+        row = self._week(mrna_amount="20")
+        self._stock(batch_no="10", conc="early", inbound_total=None, outbound_total=None)
+        usable = self._stock(batch_no="2", conc="later", inbound_total="8", outbound_total="0")
+        self._stock(batch_no="9", conc="gone", inbound_total="4", outbound_total="4")
+        result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(result["created"], 1)
+        self.assertIn("还差 12", result["notes"][0]["reason"])
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_conc, "later")
+        self.assertEqual(row.mrna_amount, "20")
+        checkout = self.db.scalar(select(MolecularMrnaCheckout))
+        self.assertEqual(checkout.stock_id, usable.id)
+        self.assertEqual(checkout.quantity, "8")
+        self.db.refresh(usable)
+        self.assertEqual(usable.outbound_total, "0")
+
+    def test_empty_project_or_species_or_missing_stock_does_not_checkout(self):
+        blank_project = self._week(source_key="blank-project", project_code="  ", mrna_conc="旧")
+        blank_species = self._week(source_key="blank-species", project_code="P2", species="", mrna_conc="旧")
+        missing = self._week(source_key="missing", project_code="P3", species="鼠", mrna_conc="旧")
+        wrong_species = self._week(source_key="wrong-species", project_code="P4", species="狗", mrna_conc="旧")
+        self._stock(project_code="P4", species="鼠", batch_no="B1", inbound_total="50")
+        result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        reasons = {item["project_code"]: item["reason"] for item in result["notes"]}
+        self.assertEqual(result["created"], 0)
+        self.assertEqual(reasons[blank_project.project_code], "项目编号空着")
+        self.assertIn("种属空着", reasons["P2"])
+        self.assertIn("库存没有这个项目编号", reasons["P3"])
+        self.assertIn("种属对不上", reasons["P4"])
+        self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
+        for row in (blank_project, blank_species, missing, wrong_species):
+            self.db.refresh(row)
+            self.assertIsNone(row.mrna_conc)
+
+    def test_rejected_request_can_be_submitted_again_and_approval_deducts(self):
+        row = self._week(mrna_amount="4")
+        stock = self._stock(inbound_total="10", conc="12.5")
+        first = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(first["created"], 1)
+        checkout = self.db.scalar(select(MolecularMrnaCheckout))
+        library_service.review_checkout(self.db, {"id": checkout.id, "decision": "已驳回"}, reviewer="杨静")
+        self.db.refresh(stock)
+        self.assertEqual(stock.outbound_total, "0")
+        second = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(second["created"], 1)
+        latest = self.db.scalars(select(MolecularMrnaCheckout).order_by(MolecularMrnaCheckout.id.desc())).first()
+        reviewed = library_service.review_checkout(self.db, {"id": latest.id, "decision": "已通过"}, reviewer="杨静")
+        self.assertEqual(reviewed["status"], "已通过")
+        self.db.refresh(stock)
+        self.assertEqual(stock.outbound_total, "4")
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_conc, "12.5")
+        self.assertNotIn(checkout.request_no, row.checkout_request_nos)
+
+    def test_export_appends_mrna_columns(self):
+        self._week(mrna_amount="200", mrna_conc="12.5")
+        response = weekly_service.export_week(self.db, {"week_start": "2026-12-07"})
+        book = load_workbook(io.BytesIO(response.body))
+        header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
+        self.assertEqual(header[-2:], ["mRNA浓度", "mRNA量"])
+        self.assertIn("浓度", header)
+        values = next(book.active.iter_rows(min_row=2, max_row=2, values_only=True))
+        self.assertEqual(values[-2:], ("12.5", "200"))
 
 
 class LnpPermissionTests(DbTestCase):

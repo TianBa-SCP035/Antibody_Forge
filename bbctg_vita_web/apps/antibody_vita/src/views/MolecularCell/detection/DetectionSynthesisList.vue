@@ -179,24 +179,34 @@
       </template>
       <template #after-fields>
         <h3 class="file-title">测序文件</h3>
-        <div v-for="slot in fileSlots" :key="slot.kind" class="file-slot">
+        <div class="file-slot-head">
+          <span>上传一个 zip，里面是 ABI、fast、表格、CLC。再传会换掉上一包。</span>
+          <ElUpload
+            accept=".zip,application/zip"
+            :show-file-list="false"
+            :disabled="!canEdit || uploading"
+            :http-request="uploadArchive"
+          >
+            <ElButton size="small" :disabled="!canEdit" :loading="uploading">上传压缩包</ElButton>
+          </ElUpload>
+        </div>
+        <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
           <div class="file-slot-head">
-            <span>{{ slot.label }}</span>
-            <ElUpload
-              :accept="slot.accept"
-              :show-file-list="false"
-              :disabled="!canEdit || uploading"
-              :http-request="(options) => uploadFile(slot.kind, options)"
-            >
-              <ElButton size="small" :disabled="!canEdit" :loading="uploading === slot.kind">上传</ElButton>
-            </ElUpload>
+            <span>{{ group.zip.original_name }}</span>
+            <ElButton v-if="canEdit" link type="danger" @click="removeFile(group.zip, true)">删除压缩包</ElButton>
           </div>
-          <div v-for="file in filesOf(slot.kind)" :key="file.id" class="file-row">
+          <div v-for="file in group.files" :key="file.id" class="file-row">
             <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
-              {{ file.original_name }}
+              {{ kindLabel(file.file_kind) }} · {{ file.original_name }}
             </button>
             <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
           </div>
+        </div>
+        <div v-for="file in looseFiles" :key="file.id" class="file-row">
+          <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
+            {{ kindLabel(file.file_kind) }} · {{ file.original_name }}
+          </button>
+          <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
         </div>
       </template>
     </WorkbenchDrawer>
@@ -263,12 +273,7 @@ import {
   WORKBENCH_COLUMNS,
 } from './detectionColumns'
 
-const FILE_SLOTS = [
-  { kind: 'abi', label: 'ABI', accept: '.ab1,.abi' },
-  { kind: 'fast', label: 'fast', accept: '.fastq,.fq,.fasta,.fa,.fast' },
-  { kind: 'table', label: '表格', accept: '.xlsx,.xls,.csv' },
-  { kind: 'clc', label: 'CLC', accept: '.clc' },
-]
+const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC' }
 const EDITABLE = new Set(EDITABLE_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 
@@ -312,14 +317,13 @@ export default {
       viewPrefsStorageKey: DETECTION_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
       loading: false,
-      uploading: '',
+      uploading: false,
       list: [],
       total: 0,
       stats: { 进行中: 0, 已结题: 0 },
       listQuery: { page: 1, limit: 20, keyword: '', status: '' },
       plateVisible: false,
       plateRow: null,
-      fileSlots: FILE_SLOTS,
       editableKeys: EDITABLE,
       progressOptions: PROGRESS_OPTIONS,
     }
@@ -374,6 +378,23 @@ export default {
       if (!row) return '板号与重轻链'
       return `${row.project_code || row.detection_order_id || ''} 板号与重轻链`.trim()
     },
+    archiveGroups() {
+      const files = this.editingRow?.files || []
+      return files.filter((item) => item.file_kind === 'zip').map((zip) => {
+        const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
+        const inner = files.filter((item) => item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix))
+        return { zip, files: inner }
+      })
+    },
+    looseFiles() {
+      const files = this.editingRow?.files || []
+      const grouped = new Set()
+      this.archiveGroups.forEach((group) => {
+        grouped.add(group.zip.id)
+        group.files.forEach((file) => grouped.add(file.id))
+      })
+      return files.filter((item) => !grouped.has(item.id))
+    },
   },
   created() {
     this.getList()
@@ -383,10 +404,13 @@ export default {
       return { ...this.listQuery }
     },
     progressTone(status) {
-      if (status === '检测中') return 'primary'
+      if (status === '检测中' || status === '已送测') return 'primary'
       if (status === '待检测') return 'warning'
-      if (status === '检测完成') return 'success'
+      if (status === '检测完成' || status === '可合成') return 'success'
       return 'info'
+    },
+    kindLabel(kind) {
+      return FILE_KIND_LABELS[kind] || kind || '文件'
     },
     canEditField(_row, key) {
       return this.canEdit && EDITABLE.has(key)
@@ -489,9 +513,6 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
-    filesOf(kind) {
-      return (this.editingRow?.files || []).filter((item) => item.file_kind === kind)
-    },
     applyOrder(saved) {
       if (!saved?.id) return
       const current = this.list.find((item) => item.id === saved.id)
@@ -548,24 +569,28 @@ export default {
         notifyApiError(error, { messages: { default: '交接失败' } })
       }
     },
-    async uploadFile(kind, options) {
+    async uploadArchive(options) {
       if (!this.canEdit || !this.editingRow) return
-      this.uploading = kind
+      this.uploading = true
       try {
-        const saved = await uploadDetectionFile(this.editingRow.id, kind, options.file)
+        const saved = await uploadDetectionFile(this.editingRow.id, options.file)
         this.applyOrder(saved)
         options.onSuccess?.(saved)
       } catch (error) {
         options.onError?.(error)
         notifyApiError(error, { messages: { default: '上传失败' } })
       } finally {
-        this.uploading = ''
+        this.uploading = false
       }
     },
-    async removeFile(file) {
+    async removeFile(file, wholePackage = false) {
       if (!this.canEdit) return
+      const title = wholePackage ? '删除压缩包' : '删除文件'
+      const message = wholePackage
+        ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
+        : `删除 ${file.original_name}？`
       try {
-        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
+        await ElMessageBox.confirm(message, title, { type: 'warning' })
       } catch {
         return
       }

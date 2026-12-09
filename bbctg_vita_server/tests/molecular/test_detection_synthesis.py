@@ -1,7 +1,9 @@
 """检测与合成：收完才建单，直接结题，合成质粒交到合成与验证。"""
 
+import io
 import tempfile
 import unittest
+import zipfile
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -26,6 +28,14 @@ from modules.molecular_cell.transfection import service
 from support import DbTestCase
 
 TODAY = date(2026, 11, 17)
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+    return buffer.getvalue()
 
 
 class DetectionSynthesisTests(DbTestCase):
@@ -213,20 +223,80 @@ class DetectionSynthesisTests(DbTestCase):
         synthesis = self.db.scalar(select(DiscoverySynthesisOrder))
         self.assertEqual(synthesis.synthetic_count, 4)
 
-    def test_upload_stores_kind_and_rejects_wrong_suffix(self):
+    def test_upload_zip_lists_members_and_each_can_be_downloaded(self):
         self._pcr()
         row = self._one()
+        content = _zip_bytes({
+            "dir/read.ab1": b"ABI",
+            "read.fastq": b"FAST",
+            "sheet.xlsx": b"XLSX",
+            "asm.clc": b"CLC",
+            "__MACOSX/._read.ab1": b"JUNK",
+            ".DS_Store": b"STORE",
+        })
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir):
-                saved = detection.add_file(self.db, row.id, "abi", "read.ab1", b"ABI", uploaded_by="张三")
-                self.assertEqual(saved["files"][0]["file_kind"], "abi")
-                path, name = detection.file_download(self.db, saved["files"][0]["id"])
-                self.assertEqual(name, "read.ab1")
-                self.assertEqual(Path(path).read_bytes(), b"ABI")
-                with self.assertRaisesRegex(ValueError, "表格"):
-                    detection.add_file(self.db, row.id, "table", "read.ab1", b"NO")
-                cleared = detection.delete_file(self.db, saved["files"][0]["id"])
+                saved = detection.add_archive(self.db, row.id, "reads.zip", content, uploaded_by="张三")
+                files = {item["original_name"]: item for item in saved["files"]}
+                self.assertEqual(files["reads.zip"]["file_kind"], detection.ARCHIVE_KIND)
+                self.assertEqual(files["read.ab1"]["file_kind"], "abi")
+                self.assertEqual(files["read.fastq"]["file_kind"], "fast")
+                self.assertEqual(files["sheet.xlsx"]["file_kind"], "table")
+                self.assertEqual(files["asm.clc"]["file_kind"], "clc")
+                self.assertNotIn("._read.ab1", files)
+                self.assertNotIn(".DS_Store", files)
+                for name, expected in {
+                    "read.ab1": b"ABI",
+                    "read.fastq": b"FAST",
+                    "sheet.xlsx": b"XLSX",
+                    "asm.clc": b"CLC",
+                }.items():
+                    path, download_name = detection.file_download(self.db, files[name]["id"])
+                    self.assertEqual(download_name, name)
+                    self.assertEqual(Path(path).read_bytes(), expected)
+                zip_path, zip_name = detection.file_download(self.db, files["reads.zip"]["id"])
+                self.assertEqual(zip_name, "reads.zip")
+                self.assertEqual(Path(zip_path).read_bytes(), content)
+                with self.assertRaisesRegex(ValueError, "不是 ABI"):
+                    detection.add_archive(self.db, row.id, "bad.zip", _zip_bytes({"notes.txt": b"NO"}))
+                self.db.expire_all()
+                still = detection.serialize_rows(self.db, [self.db.get(MolecularDetectionOrder, row.id)])[0]
+                self.assertEqual({item["original_name"] for item in still["files"]}, set(files))
+                replaced = detection.add_archive(
+                    self.db, row.id, "next.zip", _zip_bytes({"only.csv": b"CSV"}), uploaded_by="张三",
+                )
+                self.assertEqual(
+                    {item["original_name"] for item in replaced["files"]},
+                    {"next.zip", "only.csv"},
+                )
+                member = next(item for item in replaced["files"] if item["file_kind"] == "table")
+                kept = detection.delete_file(self.db, member["id"])
+                self.assertEqual({item["original_name"] for item in kept["files"]}, {"next.zip"})
+                archive = next(item for item in kept["files"] if item["file_kind"] == detection.ARCHIVE_KIND)
+                cleared = detection.delete_file(self.db, archive["id"])
                 self.assertEqual(cleared["files"], [])
+                with self.assertRaisesRegex(ValueError, "zip"):
+                    detection.add_archive(self.db, row.id, "read.ab1", b"ABI")
+
+    def test_archive_rejects_odd_compression_and_oversized_member(self):
+        self._pcr()
+        row = self._one()
+        odd = io.BytesIO()
+        with zipfile.ZipFile(odd, "w", compression=zipfile.ZIP_BZIP2) as archive:
+            archive.writestr("read.ab1", b"ABI")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                with self.assertRaisesRegex(ValueError, "普通 zip"):
+                    detection.add_archive(self.db, row.id, "odd.zip", odd.getvalue())
+                with patch.object(detection, "_member_byte_limit", return_value=8):
+                    with self.assertRaisesRegex(ValueError, "大小限制"):
+                        detection.add_archive(
+                            self.db, row.id, "big.zip", _zip_bytes({"read.ab1": b"0123456789abcdef"}),
+                        )
+                self.assertEqual(
+                    int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFile)) or 0),
+                    0,
+                )
 
     def test_progress_starts_at_await_and_save_does_not_touch_pcr(self):
         order = self._pcr()
@@ -246,15 +316,20 @@ class DetectionSynthesisTests(DbTestCase):
         saved = detection.save(self.db, {"id": made.id, "source_status": "检测中"})
         self.assertEqual(saved["source_status"], "检测中")
         self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        saved = detection.save(self.db, {"id": made.id, "source_status": "已送测"})
+        self.assertEqual(saved["source_status"], "已送测")
+        saved = detection.save(self.db, {"id": made.id, "source_status": "可合成"})
+        self.assertEqual(saved["source_status"], "可合成")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
         self.db.refresh(source)
         self.assertEqual(source.status, service.STATUS_SENT)
         self.assertEqual(source.updated_at, before_updated)
         with self.assertRaisesRegex(ValueError, "进度只允许"):
-            detection.save(self.db, {"id": made.id, "source_status": "已送测"})
+            detection.save(self.db, {"id": made.id, "source_status": "已完成"})
         with self.assertRaisesRegex(ValueError, "进度只允许"):
             detection.save(self.db, {"id": made.id, "source_status": ""})
         self.db.refresh(made)
-        self.assertEqual(made.source_status, "检测中")
+        self.assertEqual(made.source_status, "可合成")
 
     def test_list_attaches_live_pcr_rows_and_does_not_write_them_back(self):
         order = self._pcr()

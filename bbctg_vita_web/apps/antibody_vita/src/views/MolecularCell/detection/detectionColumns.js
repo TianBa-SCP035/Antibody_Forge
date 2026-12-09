@@ -7,7 +7,7 @@ import {
 
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
-export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
+export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已送测', '可合成']
 
 export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr']
 

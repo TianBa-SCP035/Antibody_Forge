@@ -1,8 +1,11 @@
 """检测与合成：PCR 转染收完后建单，直接结题，或把合成质粒交到合成与验证。"""
 
+import io
 import secrets
 import string
-from pathlib import Path
+import zipfile
+import zlib
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from fastapi import UploadFile
@@ -37,15 +40,19 @@ CONCLUSION_DIRECT = "直接结题"
 CONCLUSION_PLASMID = "合成质粒"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED)
 PROGRESS_AWAIT = "待检测"
-PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成")
-FILE_KINDS = ("abi", "fast", "table", "clc")
-FILE_KIND_LABELS = {"abi": "ABI", "fast": "fast", "table": "表格", "clc": "CLC"}
+PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", "可合成")
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
     "table": {".xlsx", ".xls", ".csv"},
     "clc": {".clc"},
 }
+ARCHIVE_KIND = "zip"
+ARCHIVE_SUFFIX = ".zip"
+MAX_ARCHIVE_FILES = 500
+_ARCHIVE_CHUNK = 1024 * 1024
+_ALLOWED_COMPRESS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+_JUNK_NAMES = {".DS_Store", "Thumbs.db"}
 EDITABLE = ("species", "synthesis_subtype", "project_abbr", "source_status")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -109,7 +116,7 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
 def _clean_progress(value: Any) -> str:
     text = str(value or "").strip()
     if text not in PROGRESS_OPTIONS:
-        raise ValueError("进度只允许待检测、检测中、检测完成")
+        raise ValueError("进度只允许待检测、检测中、检测完成、已送测、可合成")
     return text
 
 
@@ -316,61 +323,184 @@ def handoff_plasmid(db: Session, row_id: int, created_by: str | None = None) -> 
     }
 
 
-def _check_kind(file_kind: str, filename: str) -> str:
-    kind = str(file_kind or "").strip().lower()
-    if kind not in FILE_KIND_SUFFIXES:
-        raise ValueError("文件类型只允许 ABI、fast、表格、CLC")
+def _kind_for_name(filename: str) -> str:
     suffix = Path(filename).suffix.lower()
-    allowed = FILE_KIND_SUFFIXES[kind]
-    if suffix not in allowed:
-        names = "、".join(sorted(allowed))
-        raise ValueError(f"{FILE_KIND_LABELS[kind]} 只接受 {names}")
-    return kind
+    for kind, suffixes in FILE_KIND_SUFFIXES.items():
+        if suffix in suffixes:
+            return kind
+    return ""
 
 
-def add_file(
+def _skip_archive_entry(raw_name: str) -> bool:
+    name = raw_name.replace("\\", "/").strip()
+    if not name or name.endswith("/"):
+        return True
+    if name.startswith("__MACOSX/"):
+        return True
+    base = PurePosixPath(name).name
+    return not base or base in _JUNK_NAMES or base.startswith(".")
+
+
+def _member_byte_limit() -> int:
+    return get_settings().upload_max_bytes * 4
+
+
+def _read_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
+    """按小块读出成员。只认存储和 deflate，解压字节一超上限就停。"""
+    if info.compress_type not in _ALLOWED_COMPRESS:
+        raise ValueError("压缩包只接受未加密的普通 zip")
+    if info.flag_bits & 0x1:
+        raise ValueError("不支持加密压缩包")
+    if info.file_size > limit:
+        raise ValueError("超过大小限制")
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with archive.open(info, "r") as handle:
+            while True:
+                piece = handle.read(_ARCHIVE_CHUNK)
+                if not piece:
+                    break
+                total += len(piece)
+                if total > limit:
+                    raise ValueError("压缩包解压后超过大小限制")
+                chunks.append(piece)
+    except ValueError:
+        raise
+    except (zipfile.BadZipFile, EOFError, zlib.error, RuntimeError) as exc:
+        raise ValueError("压缩包打不开，请上传 zip") from exc
+    return b"".join(chunks)
+
+
+def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
+    """只读出四种测序文件的原始字节，不解析内容。"""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(content))
+    except zipfile.BadZipFile as exc:
+        raise ValueError("压缩包打不开，请上传 zip") from exc
+    uncompressed_limit = _member_byte_limit()
+    members: list[tuple[str, str, bytes]] = []
+    seen: set[str] = set()
+    total = 0
+    with archive:
+        for info in archive.infolist():
+            raw_name = str(info.filename or "").replace("\\", "/")
+            if info.is_dir() or raw_name.endswith("/"):
+                continue
+            parts = PurePosixPath(raw_name).parts
+            if not parts or raw_name.startswith("/") or ".." in parts:
+                raise ValueError("压缩包里的路径不合法")
+            if _skip_archive_entry(raw_name):
+                continue
+            try:
+                member_name = upload_filename(raw_name)
+            except ValueError as exc:
+                raise ValueError(f"压缩包里的文件名不合法：{PurePosixPath(raw_name).name}") from exc
+            kind = _kind_for_name(member_name)
+            if not kind:
+                raise ValueError(f"{member_name} 不是 ABI、fast、表格或 CLC")
+            if member_name in seen:
+                raise ValueError(f"压缩包里有重名文件：{member_name}")
+            seen.add(member_name)
+            try:
+                data = _read_capped(archive, info, uncompressed_limit - total)
+            except ValueError as exc:
+                text = str(exc)
+                if text == "超过大小限制" or text == "压缩包解压后超过大小限制":
+                    raise ValueError(f"{member_name} 超过大小限制") from exc
+                raise
+            if not data:
+                raise ValueError(f"{member_name}：文件内容为空")
+            total += len(data)
+            members.append((member_name, kind, data))
+            if len(members) > MAX_ARCHIVE_FILES:
+                raise ValueError(f"压缩包里的测序文件不能超过 {MAX_ARCHIVE_FILES} 个")
+    if not members:
+        raise ValueError("压缩包里没有测序文件")
+    return members
+
+
+def _package_prefix(zip_storage: str) -> str:
+    path = str(zip_storage or "")
+    if path.lower().endswith(ARCHIVE_SUFFIX):
+        path = path[: -len(ARCHIVE_SUFFIX)]
+    return path if path.endswith("/") else f"{path}/"
+
+
+def _write_stored(relative: str, content: bytes, written: list[Path]) -> str:
+    storage_path = f"/{relative.lstrip('/')}"
+    path = _full_path(storage_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    written.append(path)
+    return storage_path
+
+
+def add_archive(
     db: Session,
     order_id: int,
-    file_kind: str,
     filename: str,
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
 ) -> dict[str, Any]:
+    """存下 zip 本身，并把包内四种测序文件各记一行，供单独下载。再传一包会换掉上一包。"""
     name = upload_filename(filename)
-    kind = _check_kind(file_kind, name)
+    if Path(name).suffix.lower() != ARCHIVE_SUFFIX:
+        raise ValueError("请上传 zip 压缩包")
     if not content:
         raise ValueError(f"{name}：文件内容为空")
+    members = _archive_members(content)
     row = load_order(db, order_id, lock=True)
-    relative = f"detection_synthesis/{row.detection_order_id}/{secrets.token_hex(8)}{Path(name).suffix.lower()}"
-    storage_path = f"/{relative}"
-    path = _full_path(storage_path)
-    record = _File(
-        order_id=row.id,
-        file_kind=kind,
-        original_name=name,
-        storage_path=storage_path,
-        mime_type=(mime_type or "").strip() or None,
-        byte_size=len(content),
-        uploaded_by=(uploaded_by or "").strip() or None,
-    )
-    db.add(record)
+    previous = list(db.scalars(select(_File).where(_File.order_id == row.id)).all())
+    old_paths = [item.storage_path for item in previous]
+    for item in previous:
+        db.delete(item)
     db.flush()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    actor = (uploaded_by or "").strip() or None
+    token = secrets.token_hex(8)
+    folder = f"detection_synthesis/{row.detection_order_id}/{token}"
+    written: list[Path] = []
     try:
-        path.write_bytes(content)
+        db.add(_File(
+            order_id=row.id,
+            file_kind=ARCHIVE_KIND,
+            original_name=name,
+            storage_path=_write_stored(f"{folder}.zip", content, written),
+            mime_type=(mime_type or "").strip() or "application/zip",
+            byte_size=len(content),
+            uploaded_by=actor,
+        ))
+        for index, (member_name, kind, data) in enumerate(members):
+            suffix = Path(member_name).suffix.lower()
+            db.add(_File(
+                order_id=row.id,
+                file_kind=kind,
+                original_name=member_name,
+                storage_path=_write_stored(f"{folder}/{index:04d}{suffix}", data, written),
+                mime_type=None,
+                byte_size=len(data),
+                uploaded_by=actor,
+            ))
         db.commit()
     except Exception:
-        path.unlink(missing_ok=True)
+        db.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
         raise
+    for storage in old_paths:
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
-def upload_file(db: Session, order_id: int, file_kind: str, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return add_file(db, order_id, file_kind, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return add_archive(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
 
 
 def delete_file(db: Session, file_id: int) -> dict[str, Any]:
@@ -378,10 +508,20 @@ def delete_file(db: Session, file_id: int) -> dict[str, Any]:
     if record is None:
         raise NotFoundError(MISSING_FILE)
     order = load_order(db, record.order_id, lock=True)
-    path = _full_path(record.storage_path)
-    db.delete(record)
+    targets = [record]
+    if record.file_kind == ARCHIVE_KIND:
+        prefix = _package_prefix(record.storage_path)
+        siblings = db.scalars(select(_File).where(_File.order_id == order.id, _File.id != record.id)).all()
+        targets.extend(item for item in siblings if str(item.storage_path).startswith(prefix))
+    paths = [item.storage_path for item in targets]
+    for item in targets:
+        db.delete(item)
     db.commit()
-    path.unlink(missing_ok=True)
+    for storage in paths:
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
     db.refresh(order)
     return serialize_rows(db, [order])[0]
 

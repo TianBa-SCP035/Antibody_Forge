@@ -25,10 +25,9 @@ export function handoffDetectionPlasmid(id: number) {
   return requestClient.post(`${BASE}/handoff_plasmid`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
-export function uploadDetectionFile(orderId: number, fileKind: string, file: File) {
+export function uploadDetectionFile(orderId: number, file: File) {
   const form = new FormData();
   form.append('order_id', String(orderId));
-  form.append('file_kind', fileKind);
   form.append('file', file);
   return requestClient.post(`${BASE}/files/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },

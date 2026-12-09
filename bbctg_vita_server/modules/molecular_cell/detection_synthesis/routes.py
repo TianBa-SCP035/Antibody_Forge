@@ -62,12 +62,11 @@ def handoff_plasmid(
 @router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测测序文件")])
 def upload_file(
     order_id: int = Form(gt=0),
-    file_kind: str = Form(min_length=1, max_length=16),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.upload_file(db, order_id, file_kind, file, uploaded_by=actor_name(current_user)))
+    return success(service.upload_file(db, order_id, file, uploaded_by=actor_name(current_user)))
 
 
 @router.post("/files/delete", dependencies=[require(EDIT_PERMISSION, audit="删除检测测序文件")])

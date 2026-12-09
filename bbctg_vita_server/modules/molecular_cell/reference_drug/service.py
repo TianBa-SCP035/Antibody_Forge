@@ -50,6 +50,7 @@ PAGE_HEADERS = (
     "合成结束时间",
     "项目等级",
     "状态",
+    "备注",
 )
 TEMPLATE_FIELDS = (
     "target_name",
@@ -65,6 +66,7 @@ TEXT_LIMITS = {
     "heavy_chain_name": 255,
     "light_chain_name": 255,
     "project_level": 64,
+    "remark": 1000,
 }
 TEXT_LABELS = {
     "target_name": "靶点",
@@ -72,9 +74,11 @@ TEXT_LABELS = {
     "heavy_chain_name": "重链名称",
     "light_chain_name": "轻链名称",
     "project_level": "项目等级",
+    "remark": "备注",
 }
 SEQUENCE_FIELDS = {"heavy_chain_seq", "light_chain_seq"}
 DATETIME_FIELDS = {"synthesis_started_at", "synthesis_ended_at"}
+BREAK_FIELDS = frozenset({"remark"})
 EDITABLE = (
     "target_name",
     "antibody_name",
@@ -85,6 +89,7 @@ EDITABLE = (
     "synthesis_started_at",
     "synthesis_ended_at",
     "project_level",
+    "remark",
 )
 DATETIME_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d")
 
@@ -107,8 +112,8 @@ def _next_ref_no(db: Session, reserved: set[str]) -> str:
     raise ValueError("无法分配对照药内部编号")
 
 
-def _text(key: str, value: Any) -> str | None:
-    text = clean_field_text(value)
+def _text(key: str, value: Any, *, keep_breaks: bool = False) -> str | None:
+    text = clean_field_text(value, keep_breaks=keep_breaks)
     if not text:
         return None
     limit = TEXT_LIMITS[key]
@@ -140,17 +145,24 @@ def _datetime(value: Any, label: str) -> datetime | None:
     raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD HH:MM:SS")
 
 
+def _prepared(key: str, value: Any) -> Any:
+    if key in SEQUENCE_FIELDS:
+        return _sequence(value)
+    if key in DATETIME_FIELDS:
+        label = "合成开始时间" if key == "synthesis_started_at" else "合成结束时间"
+        return _datetime(value, label)
+    return _text(key, value, keep_breaks=key in BREAK_FIELDS)
+
+
 def _apply(row: _Row, payload: dict[str, Any]) -> None:
-    for key in EDITABLE:
-        if key not in payload:
-            continue
-        if key in SEQUENCE_FIELDS:
-            setattr(row, key, _sequence(payload.get(key)))
-        elif key in DATETIME_FIELDS:
-            label = "合成开始时间" if key == "synthesis_started_at" else "合成结束时间"
-            setattr(row, key, _datetime(payload.get(key), label))
-        else:
-            setattr(row, key, _text(key, payload.get(key)))
+    """先校验再写入。任一字段超限或格式不对，这一次提交的字段都不改原值。"""
+    updates = {
+        key: _prepared(key, payload.get(key))
+        for key in EDITABLE
+        if key in payload
+    }
+    for key, value in updates.items():
+        setattr(row, key, value)
 
 
 def _new_row(db: Session, reserved: set[str], ordered_by: str | None) -> _Row:
@@ -294,6 +306,7 @@ def _export_values(row: _Row) -> list[Any]:
         data["synthesis_ended_at"],
         data["project_level"],
         data["status"],
+        data["remark"],
     ]
 
 

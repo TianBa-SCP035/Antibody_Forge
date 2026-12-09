@@ -1372,6 +1372,7 @@ CREATE TABLE IF NOT EXISTS molecular_reference_drug (
   synthesis_started_at DATETIME NULL COMMENT '合成开始时间',
   synthesis_ended_at DATETIME NULL COMMENT '合成结束时间',
   project_level VARCHAR(64) NULL COMMENT '项目等级',
+  remark VARCHAR(1000) NULL COMMENT '备注',
   status VARCHAR(16) NOT NULL DEFAULT '已入库' COMMENT '状态，新建即已入库',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

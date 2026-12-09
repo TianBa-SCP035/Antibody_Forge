@@ -2,6 +2,7 @@
 
 import re
 import unittest
+from datetime import datetime
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -124,6 +125,87 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(kept["antibody_name"], "旧抗体")
         self.assertEqual(kept["synthesis_started_at"], "2026-12-01 00:00:00")
         self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
+
+    def test_remark_keeps_breaks_and_leaves_status_and_times(self):
+        created = service.save(self.db, {
+            "antibody_name": "备注抗体",
+            "synthesis_started_at": "2026-12-09 08:00:00",
+            "synthesis_ended_at": "2026-12-09 18:00:00",
+            "project_level": "普通",
+        }, ordered_by="杨静")
+        self.assertEqual(created["status"], service.STATUS_RUNNING)
+        self.assertIsNone(created["remark"])
+        noted = service.save(self.db, {"id": created["id"], "remark": " 第一行\n第二行 "})
+        self.assertEqual(noted["remark"], "第一行\n第二行")
+        self.assertEqual(noted["status"], service.STATUS_RUNNING)
+        self.assertEqual(noted["ordered_by"], "杨静")
+        self.assertEqual(noted["ordered_at"], created["ordered_at"])
+        self.assertEqual(noted["synthesis_started_at"], "2026-12-09 08:00:00")
+        self.assertEqual(noted["synthesis_ended_at"], "2026-12-09 18:00:00")
+        self.assertEqual(noted["project_level"], "普通")
+        listed = service.get_list(self.db, {})
+        self.assertEqual(listed["items"][0]["remark"], "第一行\n第二行")
+        long_ok = service.save(self.db, {"id": created["id"], "remark": "字" * 1000})
+        self.assertEqual(len(long_ok["remark"]), 1000)
+        with self.assertRaisesRegex(ValueError, "备注不能超过 1000"):
+            service.save(self.db, {
+                "id": created["id"],
+                "remark": "字" * 1001,
+                "project_level": "加急",
+            })
+        self.db.rollback()
+        kept = self.db.query(MolecularReferenceDrug).filter_by(id=created["id"]).one()
+        self.assertEqual(len(kept.remark), 1000)
+        self.assertEqual(kept.project_level, "普通")
+        self.assertEqual(kept.status, service.STATUS_RUNNING)
+        self.assertEqual(kept.synthesis_started_at, datetime(2026, 12, 9, 8, 0, 0))
+        self.assertEqual(kept.synthesis_ended_at, datetime(2026, 12, 9, 18, 0, 0))
+        with self.assertRaisesRegex(ValueError, "靶点不能超过 128"):
+            service.save(self.db, {
+                "id": created["id"],
+                "target_name": "靶" * 129,
+                "remark": "不该落下",
+            })
+        self.db.rollback()
+        kept = self.db.query(MolecularReferenceDrug).filter_by(id=created["id"]).one()
+        self.assertEqual(len(kept.remark), 1000)
+        self.assertIsNone(kept.target_name)
+        cleared = service.save(self.db, {"id": created["id"], "remark": "  \n  "})
+        self.assertIsNone(cleared["remark"])
+        self.assertEqual(cleared["status"], service.STATUS_RUNNING)
+        self.assertEqual(cleared["synthesis_started_at"], "2026-12-09 08:00:00")
+        self.assertEqual(cleared["synthesis_ended_at"], "2026-12-09 18:00:00")
+        self.assertEqual(cleared["ordered_by"], "杨静")
+        self.assertEqual(cleared["project_level"], "普通")
+
+        stored = MolecularReferenceDrug(
+            ref_no="REF-251209-NOTE01",
+            status=service.STATUS_STORED,
+            ordered_by="旧人",
+            ordered_at=datetime(2026, 12, 8, 9, 0, 0),
+            synthesis_started_at=datetime(2026, 12, 1, 9, 0, 0),
+            synthesis_ended_at=datetime(2026, 12, 2, 10, 0, 0),
+            project_level="A",
+            antibody_name="旧抗体",
+        )
+        self.db.add(stored)
+        self.db.commit()
+        only_note = service.save(self.db, {"id": stored.id, "remark": "入库后\n只改备注"})
+        self.assertEqual(only_note["status"], service.STATUS_STORED)
+        self.assertEqual(only_note["remark"], "入库后\n只改备注")
+        self.assertEqual(only_note["ordered_by"], "旧人")
+        self.assertEqual(only_note["ordered_at"], "2026-12-08 09:00:00")
+        self.assertEqual(only_note["synthesis_started_at"], "2026-12-01 09:00:00")
+        self.assertEqual(only_note["synthesis_ended_at"], "2026-12-02 10:00:00")
+        self.assertEqual(only_note["project_level"], "A")
+        self.assertEqual(only_note["antibody_name"], "旧抗体")
+        exported, _name = service.export_workbook(self.db, {"ids": [stored.id]})
+        sheet_rows = list(load_workbook(exported).active.iter_rows(values_only=True))
+        self.assertEqual(sheet_rows[0][-1], "备注")
+        self.assertEqual(list(sheet_rows[0]), list(service.PAGE_HEADERS))
+        self.assertNotIn("备注", service.TEMPLATE_HEADERS)
+        self.assertEqual(sheet_rows[1][-1], "入库后\n只改备注")
+        self.assertEqual(sheet_rows[1][12], service.STATUS_STORED)
 
     def test_template_has_six_columns_and_upload_stores_rows(self):
         output, filename = service.template_workbook()

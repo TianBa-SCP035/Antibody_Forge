@@ -873,6 +873,7 @@ class MolecularReferenceDrug(Base):
     synthesis_started_at: Mapped[datetime | None] = mapped_column(DateTime, comment="合成开始时间")
     synthesis_ended_at: Mapped[datetime | None] = mapped_column(DateTime, comment="合成结束时间")
     project_level: Mapped[str | None] = mapped_column(String(64), comment="项目等级")
+    remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="已入库", comment="状态，新建即已入库")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(

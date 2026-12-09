@@ -9,7 +9,8 @@ export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
 export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已送测', '可合成']
 
-export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr']
+export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark']
+export const DATE_STAMP_KEYS = ['test_sent_on', 'synthesis_on']
 
 const COLUMN_KEYS = [
   'detection_order_id',
@@ -24,6 +25,9 @@ const COLUMN_KEYS = [
   'species',
   'synthesis_subtype',
   'project_abbr',
+  'test_sent_on',
+  'synthesis_on',
+  'remark',
 ]
 
 const readonly = (hint, width) => ({ readonly: true, minWidth: width, lockHint: hint })
@@ -55,7 +59,7 @@ export const FIELDS = defineFields({
   status: {
     label: '结题',
     list: { show: true, minWidth: 140, tooltip: false },
-    sheet: readonly('结题在右侧抽屉里操作', 140),
+    sheet: readonly('结题和交接在操作列', 140),
   },
   pm: {
     label: 'PM',
@@ -95,10 +99,31 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 110 },
     sheet: { minWidth: 110 },
   },
+  test_sent_on: {
+    label: '送测日期',
+    type: 'date',
+    list: { show: true, width: 168, tooltip: false },
+    sheet: readonly('点开始写成当天', 168),
+  },
+  synthesis_on: {
+    label: '合成日期',
+    type: 'date',
+    list: { show: true, width: 168, tooltip: false },
+    sheet: readonly('点开始写成当天', 168),
+  },
+  remark: {
+    label: '备注',
+    type: 'textarea',
+    max: 1000,
+    list: { show: true, minWidth: 180, tooltip: false },
+    sheet: { minWidth: 180, wrap: true },
+  },
 })
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, COLUMN_KEYS)
 export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1', SHEET_COLUMNS, {
   pinFirstKey: 'detection_order_id',
 })
-export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS).filter((column) => column.key !== 'actions')
+export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS).map((column) => (
+  column.key === 'actions' ? { ...column, width: 180 } : column
+))

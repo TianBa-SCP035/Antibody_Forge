@@ -2,6 +2,7 @@ import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const DETECTION_PAGE = 'molecular.page.detection_synthesis';
 export const DETECTION_EDIT = 'molecular.detection_synthesis.edit';
+export const DETECTION_STATUS_EDIT = 'molecular.detection_synthesis.status_edit';
 
 const BASE = '/molecular-cell/detection-synthesis';
 const SAVE_TIMEOUT = 5000;
@@ -17,12 +18,23 @@ export function saveDetectionOrder(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function stampDetectionDate(id: number, field: 'test_sent_on' | 'synthesis_on') {
+  return requestClient.post(`${BASE}/stamp`, { id, field }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function concludeDetectionOrder(id: number) {
   return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
-export function handoffDetectionPlasmid(id: number) {
-  return requestClient.post(`${BASE}/handoff_plasmid`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+export function handoffDetectionPlasmid(
+  id: number,
+  data: { synthesis_code: string; synthetic_count: number; batch_label: string },
+) {
+  return requestClient.post(
+    `${BASE}/handoff_plasmid`,
+    { id, ...data },
+    { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function uploadDetectionFile(orderId: number, file: File) {

@@ -7,13 +7,14 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.detection_synthesis import product, service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
 EDIT_PERMISSION = "molecular.detection_synthesis.edit"
+STATUS_PERMISSION = "molecular.detection_synthesis.status_edit"
 
 
 class ListRequest(BaseModel):
@@ -33,6 +34,20 @@ class SaveRequest(BaseModel):
 
 class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
+
+
+class StampRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0)
+    field: str
+
+
+class HandoffRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int = Field(gt=0)
+    synthesis_code: str | None = None
+    synthetic_count: int | str | None = None
+    batch_label: str | None = None
 
 
 class FileIdRequest(BaseModel):
@@ -80,23 +95,43 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存检测与合成")])
-def save_order(data: SaveRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True)))
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, audit="保存检测与合成")])
+def save_order(
+    data: SaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(service.save(
+        db,
+        data.model_dump(exclude_unset=True),
+        status_only=not context.allows(EDIT_PERMISSION),
+    ))
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="检测与合成直接结题")])
+@router.post("/stamp", dependencies=[require(EDIT_PERMISSION, audit="填写检测送测或合成日期")])
+def stamp_date(data: StampRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.stamp_date(db, data.id, data.field))
+
+
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="检测与合成结题")])
 def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.conclude(db, data.id))
 
 
-@router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, audit="检测与合成交接到合成与验证")])
+@router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, audit="检测与合成交接")])
 def handoff_plasmid(
-    data: OrderIdRequest,
+    data: HandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.handoff_plasmid(db, data.id, created_by=actor_name(current_user)))
+    return success(service.handoff_plasmid(
+        db,
+        data.id,
+        synthesis_code=data.synthesis_code,
+        synthetic_count=data.synthetic_count,
+        batch_label=data.batch_label,
+        created_by=actor_name(current_user),
+    ))
 
 
 @router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测测序文件")])

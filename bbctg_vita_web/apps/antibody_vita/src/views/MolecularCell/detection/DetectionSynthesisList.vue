@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">检测与合成</h1>
-        <p class="page-subtitle">PCR 转染收完后在这里检测。可以直接结题，或把合成质粒交到合成与验证。</p>
+        <p class="page-subtitle">PCR 转染收完后在这里检测。可以结题，或交接到合成与验证。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -83,9 +83,55 @@
               :value="row.source_status"
               :options="progressOptions"
               :type="progressTone(row.source_status)"
-              :editable="canEdit"
+              :editable="canEditStatus"
               @change="(value) => persistRowValue(row, 'source_status', value)"
             />
+          </template>
+          <template #test_sent_on="{ row }">
+            <div class="date-stamp" @mousedown.stop @click.stop>
+              <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
+              <ElButton
+                v-if="canEdit"
+                size="small"
+                type="warning"
+                :disabled="isStamping(row, 'test_sent_on')"
+                @click="stampDate(row, 'test_sent_on')"
+              >
+                开始
+              </ElButton>
+            </div>
+          </template>
+          <template #synthesis_on="{ row }">
+            <div class="date-stamp" @mousedown.stop @click.stop>
+              <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
+              <ElButton
+                v-if="canEdit"
+                size="small"
+                type="warning"
+                :disabled="isStamping(row, 'synthesis_on')"
+                @click="stampDate(row, 'synthesis_on')"
+              >
+                开始
+              </ElButton>
+            </div>
+          </template>
+          <template #remark="{ row }">
+            <ElInput
+              v-if="canEdit"
+              v-model="row.remark"
+              class="cell-control"
+              size="small"
+              type="textarea"
+              :rows="2"
+              maxlength="1000"
+              @mousedown.stop
+              @click.stop
+              @blur="saveRowField(row, 'remark')"
+            />
+            <span v-else class="remark-text">{{ row.remark || '' }}</span>
+          </template>
+          <template #actions="{ row }">
+            <DetectionRowActions :row="row" :can-edit="canEdit" @conclude="confirmConclude" @handoff="openHandoff" />
           </template>
           <template #status="{ row }">
             <span>{{ row.status }}</span>
@@ -104,7 +150,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else actions-width="88">
+        <WorkbenchSheet v-else actions-width="248">
           <template #cell-project_code="{ row }">
             <button
               type="button"
@@ -125,8 +171,37 @@
               {{ row.target_name || '—' }}
             </button>
           </template>
+          <template #cell-test_sent_on="{ row }">
+            <div class="date-stamp" @mousedown.stop @click.stop>
+              <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
+              <ElButton
+                v-if="canEdit"
+                size="small"
+                type="warning"
+                :disabled="isStamping(row, 'test_sent_on')"
+                @click="stampDate(row, 'test_sent_on')"
+              >
+                开始
+              </ElButton>
+            </div>
+          </template>
+          <template #cell-synthesis_on="{ row }">
+            <div class="date-stamp" @mousedown.stop @click.stop>
+              <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
+              <ElButton
+                v-if="canEdit"
+                size="small"
+                type="warning"
+                :disabled="isStamping(row, 'synthesis_on')"
+                @click="stampDate(row, 'synthesis_on')"
+              >
+                开始
+              </ElButton>
+            </div>
+          </template>
           <template #actions="{ row }">
             <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+            <DetectionRowActions :row="row" :can-edit="canEdit" @conclude="confirmConclude" @handoff="openHandoff" />
           </template>
         </WorkbenchSheet>
       </div>
@@ -162,18 +237,44 @@
         </p>
       </template>
       <template #actions>
-        <ElButton size="small" :disabled="!canEdit || concluded" @click="confirmConclude">直接结题</ElButton>
-        <ElButton size="small" type="primary" :disabled="!canEdit || concluded" @click="confirmHandoff">合成质粒</ElButton>
+        <DetectionRowActions
+          v-if="editingRow"
+          :row="editingRow"
+          :can-edit="canEdit"
+          @conclude="confirmConclude"
+          @handoff="openHandoff"
+        />
       </template>
       <template #field="{ field }">
         <ElSelect
           v-if="field.key === 'source_status'"
           :model-value="editingRow.source_status"
-          :disabled="!canEdit"
+          :disabled="!canEditStatus"
           @change="(value) => persistRowValue(editingRow, 'source_status', value)"
         >
           <ElOption v-for="item in progressOptions" :key="item" :label="item" :value="item" />
         </ElSelect>
+        <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
+          <span>{{ editingRow[field.key] || '—' }}</span>
+          <ElButton
+            v-if="canEdit"
+            size="small"
+            type="warning"
+            :disabled="isStamping(editingRow, field.key)"
+            @click="stampDate(editingRow, field.key)"
+          >
+            开始
+          </ElButton>
+        </div>
+        <ElInput
+          v-else-if="field.key === 'remark'"
+          v-model="editingRow.remark"
+          type="textarea"
+          :rows="3"
+          maxlength="1000"
+          :disabled="!canEdit"
+          @blur="persistRow(editingRow, 'remark')"
+        />
         <ElInput
           v-else-if="editableKeys.has(field.key)"
           v-model="editingRow[field.key]"
@@ -246,11 +347,27 @@
     </ElDrawer>
 
     <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEdit" />
+
+    <ElDialog v-model="handoffVisible" title="交接" width="420px" append-to-body>
+      <p class="plate-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
+      <div class="handoff-form">
+        <label>送测转码</label>
+        <ElInput v-model="handoffForm.synthesis_code" maxlength="64" />
+        <label>合成个数</label>
+        <ElInput v-model="handoffForm.synthetic_count" />
+        <label>工单批次</label>
+        <ElInput v-model="handoffForm.batch_label" maxlength="255" />
+      </div>
+      <template #footer>
+        <ElButton @click="handoffVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="handoffSaving" @click="submitHandoff">交接</ElButton>
+      </template>
+    </ElDialog>
   </div>
 </template>
 
 <script>
-import { ElButton, ElCard, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElUpload } from 'element-plus'
+import { ElButton, ElCard, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElUpload } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -258,10 +375,12 @@ import {
   concludeDetectionOrder,
   deleteDetectionFile,
   DETECTION_EDIT,
+  DETECTION_STATUS_EDIT,
   downloadDetectionFile,
   fetchDetectionList,
   handoffDetectionPlasmid,
   saveDetectionOrder,
+  stampDetectionDate,
   uploadDetectionFile,
 } from '#/api/molecularDetection'
 import {
@@ -281,7 +400,9 @@ import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
+import DetectionRowActions from './DetectionRowActions.vue'
 import {
+  DATE_STAMP_KEYS,
   DETECTION_VIEW_PREFS_KEY,
   EDITABLE_KEYS,
   FIELDS,
@@ -293,6 +414,7 @@ import {
 
 const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC' }
 const EDITABLE = new Set(EDITABLE_KEYS)
+const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 
 export default {
@@ -300,6 +422,7 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElDialog,
     ElDrawer,
     ElInput,
     ElOption,
@@ -307,6 +430,7 @@ export default {
     ElSelect,
     ElUpload,
     DetectionProductDrawer,
+    DetectionRowActions,
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
@@ -339,13 +463,19 @@ export default {
       uploading: false,
       list: [],
       total: 0,
-      stats: { 进行中: 0, 已结题: 0 },
+      stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0 },
       listQuery: { page: 1, limit: 20, keyword: '', status: '' },
+      stamping: {},
+      handoffVisible: false,
+      handoffSaving: false,
+      handoffRow: null,
+      handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
       plateVisible: false,
       plateRow: null,
       productVisible: false,
       productRow: null,
       editableKeys: EDITABLE,
+      dateStampKeys: DATE_STAMPS,
       progressOptions: PROGRESS_OPTIONS,
     }
   },
@@ -353,8 +483,9 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, DETECTION_EDIT)
     },
-    concluded() {
-      return this.editingRow?.status === '已结题'
+    canEditStatus() {
+      const info = useUserStore().userInfo
+      return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
     },
     workbenchColumns() {
       return WORKBENCH_COLUMNS
@@ -362,7 +493,9 @@ export default {
     statusTiles() {
       return [
         { status: '进行中', hint: '还没结题', tone: 'stat-blue' },
-        { status: '已结题', hint: '直接结题或已交合成', tone: 'stat-green' },
+        { status: '结题', hint: '只结束这张检测单', tone: 'stat-green' },
+        { status: '已合成', hint: '已交到合成与验证', tone: 'stat-orange' },
+        { status: '已结题', hint: '以前的已结题', tone: 'stat-gray' },
       ]
     },
     editorSections() {
@@ -390,6 +523,9 @@ export default {
             { key: 'species', label: '种属' },
             { key: 'synthesis_subtype', label: '合成亚型' },
             { key: 'project_abbr', label: '项目缩写' },
+            { key: 'test_sent_on', label: '送测日期' },
+            { key: 'synthesis_on', label: '合成日期' },
+            { key: 'remark', label: '备注', wide: true },
           ],
         },
       ]
@@ -434,12 +570,18 @@ export default {
       return FILE_KIND_LABELS[kind] || kind || '文件'
     },
     canEditField(_row, key) {
-      return this.canEdit && EDITABLE.has(key)
+      if (!EDITABLE.has(key)) return false
+      if (key === 'source_status') return this.canEditStatus
+      return this.canEdit
     },
     sheetCellLockReason(_row, key) {
       if (!EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
+      if (key === 'source_status') return this.canEditStatus ? '' : '你没有编辑状态的权限'
       if (!this.canEdit) return '你没有编辑权限'
       return ''
+    },
+    isStamping(row, field) {
+      return Boolean(this.stamping[`${row?.id}:${field}`])
     },
     sheetDirectTextValue(row, key) {
       if (key === 'source_status') return String(row?.source_status ?? '')
@@ -467,7 +609,7 @@ export default {
       return { items }
     },
     async saveRowField(row, field) {
-      if (!this.canEdit || !row?.id || !EDITABLE.has(field)) return null
+      if (!row?.id || !this.canEditField(row, field)) return null
       if (!this.normalizeDrawerValue(row, field)) return null
       const fields = this.drawerValueKeys(field)
       if (this.rowFieldsUnchanged(row, fields)) return row
@@ -578,15 +720,48 @@ export default {
       rememberDiscoveryFocus(id)
       this.$router.push({ name: 'DiscoveryWorkbench' })
     },
-    async confirmConclude() {
-      if (!this.canEdit || !this.editingRow || this.concluded) return
+    async stampDate(row, field) {
+      if (!DATE_STAMPS.has(field) || !row?.id) return
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限填写日期')
+        return
+      }
+      const token = `${row.id}:${field}`
+      if (this.stamping[token]) return
+      this.stamping = { ...this.stamping, [token]: true }
       try {
-        await ElMessageBox.confirm('直接结题后这张检测单标成已结题，不建下游工单。', '直接结题', { type: 'warning' })
+        const saved = await stampDetectionDate(row.id, field)
+        this.applyOrder(saved)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    async confirmConclude(row) {
+      const target = row?.id ? row : this.editingRow
+      if (!target?.id) return
+      if (target.status === '结题' || target.status === '已结题') {
+        ElMessage.info('这张检测单已经结题')
+        return
+      }
+      if (target.status === '已合成' || target.synthesis_order_id) {
+        ElMessage.info('这张检测单已经交接')
+        return
+      }
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限结题')
+        return
+      }
+      try {
+        await ElMessageBox.confirm('结题后这张检测单标成结题，不建下游工单，也不改转染单。', '结题', { type: 'warning' })
       } catch {
         return
       }
       try {
-        const saved = await concludeDetectionOrder(this.editingRow.id)
+        const saved = await concludeDetectionOrder(target.id)
         this.applyOrder(saved)
         ElMessage.success('已结题')
         this.getList({ flushEditor: false })
@@ -594,24 +769,62 @@ export default {
         notifyApiError(error, { messages: { default: '结题失败' } })
       }
     },
-    async confirmHandoff() {
-      if (!this.canEdit || !this.editingRow || this.concluded) return
-      try {
-        await ElMessageBox.confirm(
-          '在合成与验证新建一张工单，订单号用这张检测单号。交完检测单标成已结题，不改转染单。',
-          '合成质粒',
-          { type: 'warning' },
-        )
-      } catch {
+    openHandoff(row) {
+      const target = row?.id ? row : this.editingRow
+      if (!target?.id) return
+      if (target.status === '已合成' || target.synthesis_order_id) {
+        ElMessage.info('这张检测单已经交接')
         return
       }
+      if (target.status === '结题' || target.status === '已结题') {
+        ElMessage.info('这张检测单已经结题')
+        return
+      }
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限交接')
+        return
+      }
+      this.handoffRow = target
+      this.handoffForm = {
+        synthesis_code: target.source_synthesis_code || '',
+        synthetic_count: target.source_synthetic_count == null ? '' : String(target.source_synthetic_count),
+        batch_label: target.source_batch_label || '',
+      }
+      this.handoffVisible = true
+    },
+    async submitHandoff() {
+      const target = this.handoffRow
+      if (!this.canEdit || !target?.id || this.handoffSaving) return
+      const synthesisCode = String(this.handoffForm.synthesis_code || '').trim()
+      const batchLabel = String(this.handoffForm.batch_label || '').trim()
+      const countText = String(this.handoffForm.synthetic_count ?? '').trim()
+      if (!synthesisCode) {
+        ElMessage.warning('请填写送测转码')
+        return
+      }
+      if (!/^[1-9]\d*$/.test(countText)) {
+        ElMessage.warning('合成个数必须是正整数')
+        return
+      }
+      if (!batchLabel) {
+        ElMessage.warning('请填写工单批次')
+        return
+      }
+      this.handoffSaving = true
       try {
-        const saved = await handoffDetectionPlasmid(this.editingRow.id)
+        const saved = await handoffDetectionPlasmid(target.id, {
+          synthesis_code: synthesisCode,
+          synthetic_count: Number(countText),
+          batch_label: batchLabel,
+        })
+        this.handoffVisible = false
         this.applyOrder(saved.order || saved)
         ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
         this.getList({ flushEditor: false })
       } catch (error) {
         notifyApiError(error, { messages: { default: '交接失败' } })
+      } finally {
+        this.handoffSaving = false
       }
     },
     async uploadArchive(options) {
@@ -661,7 +874,25 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
 .stats-strip {
-  grid-template-columns: repeat(2, minmax(160px, 240px));
+  grid-template-columns: repeat(auto-fit, minmax(160px, 220px));
+}
+
+.date-stamp {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+}
+
+.remark-text {
+  white-space: pre-wrap;
+}
+
+.handoff-form {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 8px 10px;
+  align-items: center;
 }
 
 .filter-strip {

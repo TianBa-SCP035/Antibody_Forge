@@ -1,4 +1,4 @@
-"""检测与合成：PCR 转染点交接后建单，直接结题，或把合成质粒交到合成与验证。"""
+"""检测与合成：PCR 转染点交接后建单。结题只改本单；交接在合成与验证新建常规合成。"""
 
 import io
 import re
@@ -16,16 +16,17 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from core.errors import NotFoundError
+from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import MolecularDetectionFile, MolecularDetectionOrder, MolecularLibraryOrder, MolecularTransfectionOrder
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_INTERNAL
 from modules.molecular_cell.transfection.service import STATUS_CANCELLED, TYPE_PCR
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, model_fields
+from utils.normalize import normalize_positive_int
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
 from utils.workbench_queue import DEFAULT_PRIORITY, lock_queue
@@ -38,9 +39,13 @@ MISSING_ROW = "检测单不存在"
 MISSING_FILE = "测序文件不存在"
 STATUS_OPEN = "进行中"
 STATUS_CONCLUDED = "已结题"
+STATUS_CLOSED = "结题"
+STATUS_HANDED = "已合成"
 CONCLUSION_DIRECT = "直接结题"
 CONCLUSION_PLASMID = "合成质粒"
-STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED)
+STATUS_OPTIONS = (STATUS_OPEN, STATUS_CLOSED, STATUS_HANDED, STATUS_CONCLUDED)
+_CLOSED_STATUSES = frozenset({STATUS_CLOSED, STATUS_CONCLUDED})
+STATUS_ONLY_MESSAGE = "这个权限只能改状态"
 PROGRESS_AWAIT = "待检测"
 PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", "可合成")
 FILE_KIND_SUFFIXES = {
@@ -98,16 +103,6 @@ def _plate_numbers(rows: Any) -> list[str]:
         if text and text not in seen:
             seen.append(text)
     return seen
-
-
-def _plate_row_count(rows: Any) -> int:
-    if not isinstance(rows, list):
-        return 0
-    return sum(
-        1
-        for item in rows
-        if isinstance(item, dict) and str(item.get("plate_no") or "").strip()
-    )
 
 
 def _uploads_root() -> Path:
@@ -174,17 +169,33 @@ def _source_pcr_rows(db: Session, rows: list[_O]) -> dict[int, list[Any]]:
     }
 
 
+def _source_handoff_hints(db: Session, rows: list[_O]) -> dict[int, tuple[Any, Any, Any]]:
+    """转染单上已有的送测转码、工单批次、合成个数。只给交接弹窗带出，不写入检测单。"""
+    source_ids = [row.source_transfection_id for row in rows if row.source_transfection_id]
+    if not source_ids:
+        return {}
+    found = db.execute(
+        select(_Tx.id, _Tx.synthesis_code, _Tx.batch_label, _Tx.synthetic_count).where(_Tx.id.in_(source_ids))
+    ).all()
+    return {source_id: (code, batch, count) for source_id, code, batch, count in found}
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     files = _files_by_order(db, [row.id for row in rows])
     plates = _source_pcr_rows(db, rows)
-    return [
-        {
+    hints = _source_handoff_hints(db, rows)
+    payload = []
+    for row in rows:
+        code, batch, count = hints.get(row.source_transfection_id, (None, None, None))
+        payload.append({
             **row.to_dict(),
             "files": files.get(row.id, []),
             "pcr_rows": plates.get(row.source_transfection_id, []),
-        }
-        for row in rows
-    ]
+            "source_synthesis_code": code,
+            "source_batch_label": batch,
+            "source_synthetic_count": count,
+        })
+    return payload
 
 
 def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None) -> _O | None:
@@ -276,12 +287,13 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+def save(db: Session, data: dict[str, Any], *, status_only: bool = False) -> dict[str, Any]:
     row = load_order(db, int(data["id"]), lock=True)
+    present = [key for key in EDITABLE if key in data]
+    if status_only and set(present) != {"source_status"}:
+        raise ForbiddenError(STATUS_ONLY_MESSAGE)
     updates: dict[str, Any] = {}
-    for key in EDITABLE:
-        if key not in data:
-            continue
+    for key in present:
         if key == "source_status":
             updates[key] = _clean_progress(data.get(key))
         elif key in DATE_FIELDS:
@@ -297,30 +309,62 @@ def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     return serialize_rows(db, [row])[0]
 
 
-def conclude(db: Session, row_id: int) -> dict[str, Any]:
-    """直接结题：只把检测单标成已结题，不建下游单。"""
+def stamp_date(db: Session, row_id: int, field: str) -> dict[str, Any]:
+    """送测日期或合成日期写成今天。已有日期再点仍写成今天，不改状态。"""
+    key = str(field or "").strip()
+    if key not in DATE_FIELDS:
+        raise ValueError("只能填写送测日期或合成日期")
     row = load_order(db, row_id, lock=True)
-    if row.status == STATUS_CONCLUDED:
-        raise ValueError("这张检测单已经结题")
-    row.status = STATUS_CONCLUDED
-    row.conclusion = CONCLUSION_DIRECT
+    setattr(row, key, today_local())
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
-def _synthetic_count(row: _Tx) -> int:
-    if row.synthetic_count is not None:
-        return int(row.synthetic_count)
-    count = _plate_row_count(row.pcr_rows)
-    return count or 1
+def conclude(db: Session, row_id: int) -> dict[str, Any]:
+    """结题：检测单状态改成结题。不建下游单，不改转染单，旧的已结题保持原样。"""
+    row = load_order(db, row_id, lock=True)
+    if row.status in _CLOSED_STATUSES:
+        raise ValueError("这张检测单已经结题")
+    if row.status == STATUS_HANDED or row.synthesis_order_id:
+        raise ValueError("这张检测单已经交接")
+    row.status = STATUS_CLOSED
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
 
 
-def handoff_plasmid(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """合成质粒：在合成与验证新建一张工单。订单号用检测单号，不改转染单。"""
+def _required_text(key: str, value: Any, label: str) -> str:
+    text = clean_field(synthesis_service.FIELDS[key], value)
+    if not text:
+        raise ValueError(f"请填写{label}")
+    return text
+
+
+def _required_count(value: Any) -> int:
+    if isinstance(value, bool) or (isinstance(value, float) and not float(value).is_integer()):
+        raise ValueError("合成个数必须是正整数")
+    return normalize_positive_int(value, "合成个数必须是正整数")
+
+
+def handoff_plasmid(
+    db: Session,
+    row_id: int,
+    *,
+    synthesis_code: Any,
+    synthetic_count: Any,
+    batch_label: Any,
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    """交接：在合成与验证新建一张常规合成。订单号用检测单号，三个必填项以弹窗为准，不改转染单。"""
+    code = _required_text("synthesis_code", synthesis_code, "送测转码")
+    count = _required_count(synthetic_count)
+    batch = _required_text("batch_label", batch_label, "工单批次")
     lock_queue(db, DiscoverySynthesisOrder)
     row = load_order(db, row_id, lock=True)
-    if row.status == STATUS_CONCLUDED or row.synthesis_order_id:
+    if row.synthesis_order_id or row.status == STATUS_HANDED:
+        raise ValueError("这张检测单已经交接")
+    if row.status in _CLOSED_STATUSES:
         raise ValueError("这张检测单已经结题")
     source = db.get(_Tx, row.source_transfection_id)
     if source is None:
@@ -338,10 +382,10 @@ def handoff_plasmid(db: Session, row_id: int, created_by: str | None = None) -> 
             "target_codes": list(source.target_codes or []),
             "target_type": source.target_type,
             "mouse_strain": source.mouse_strain,
-            "synthesis_code": source.synthesis_code,
-            "batch_label": source.batch_label,
+            "synthesis_code": code,
+            "batch_label": batch,
             "priority": source.priority or DEFAULT_PRIORITY,
-            "synthetic_count": _synthetic_count(source),
+            "synthetic_count": count,
             "order_no": row.detection_order_id,
         },
         created_by,
@@ -354,7 +398,7 @@ def handoff_plasmid(db: Session, row_id: int, created_by: str | None = None) -> 
         raise ValueError("合成与验证工单没有建成")
     synthesis.synthetic_date = None
     synthesis.arrival_date = None
-    row.status = STATUS_CONCLUDED
+    row.status = STATUS_HANDED
     row.conclusion = CONCLUSION_PLASMID
     row.synthesis_order_id = synthesis.synthesis_order_id
     db.commit()

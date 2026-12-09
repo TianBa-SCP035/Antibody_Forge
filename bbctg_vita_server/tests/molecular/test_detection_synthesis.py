@@ -1,4 +1,4 @@
-"""检测与合成：PCR 点交接才建单，直接结题，合成质粒交到合成与验证。"""
+"""检测与合成：PCR 点交接才建单。结题只改本单，交接按弹窗新建合成单。"""
 
 import io
 import tempfile
@@ -8,11 +8,12 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from openpyxl import Workbook
 from sqlalchemy import event, func, select
 
 from core.config import get_settings
-from core.errors import NotFoundError
+from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.molecular_cell import (
@@ -27,8 +28,9 @@ from models.molecular_cell import (
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
+from modules.auth.permissions import PermissionRequirement, UserContext
 from modules.discovery.synthesis_progress.constants import STATUS_SYNTHESIZING
-from modules.molecular_cell.detection_synthesis import absorbance, product, service as detection
+from modules.molecular_cell.detection_synthesis import absorbance, product, routes, service as detection
 from modules.molecular_cell.library_orders import service as library_service
 from modules.molecular_cell.transfection import service
 from support import DbTestCase
@@ -100,6 +102,16 @@ class DetectionSynthesisTests(DbTestCase):
         detection.ensure_for_transfection(self.db, source, created_by="张三")
         self.db.commit()
         return order
+
+    def _handoff(self, row_id, **kwargs):
+        payload = {
+            "synthesis_code": "CODE-1",
+            "synthetic_count": 3,
+            "batch_label": "批次A",
+        }
+        payload.update(kwargs)
+        created_by = payload.pop("created_by", None)
+        return detection.handoff_plasmid(self.db, row_id, created_by=created_by, **payload)
 
     def test_finished_pcr_creates_once_and_keeps_manual_fields(self):
         order = service.save(self.db, {
@@ -182,13 +194,15 @@ class DetectionSynthesisTests(DbTestCase):
         before_tx = int(self.db.scalar(select(func.count()).select_from(MolecularTransfectionOrder)) or 0)
         before_syn = int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0)
         saved = detection.conclude(self.db, row.id)
-        self.assertEqual(saved["status"], detection.STATUS_CONCLUDED)
-        self.assertEqual(saved["conclusion"], detection.CONCLUSION_DIRECT)
+        self.assertEqual(saved["status"], detection.STATUS_CLOSED)
+        self.assertIsNone(saved["conclusion"])
         self.assertIsNone(saved["synthesis_order_id"])
         self.assertEqual(int(self.db.scalar(select(func.count()).select_from(MolecularTransfectionOrder)) or 0), before_tx)
         self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), before_syn)
         with self.assertRaisesRegex(ValueError, "已经结题"):
-            detection.handoff_plasmid(self.db, row.id)
+            detection.conclude(self.db, row.id)
+        with self.assertRaisesRegex(ValueError, "已经结题"):
+            self._handoff(row.id)
 
     def test_plasmid_handoff_uses_detection_number_and_leaves_transfection(self):
         order = self._pcr(synthetic_count=None)
@@ -201,7 +215,14 @@ class DetectionSynthesisTests(DbTestCase):
             )
         ) or 0)
         row = self._one()
-        result = detection.handoff_plasmid(self.db, row.id, created_by="王五")
+        self.assertEqual(detection.serialize_rows(self.db, [row])[0]["source_synthesis_code"], "CODE-1")
+        result = self._handoff(
+            row.id,
+            synthesis_code="POP-9",
+            synthetic_count=7,
+            batch_label="弹窗批次",
+            created_by="王五",
+        )
         synthesis = self.db.scalar(select(DiscoverySynthesisOrder))
         self.assertEqual(synthesis.order_no, row.detection_order_id)
         self.assertTrue(synthesis.order_no.startswith("DET-"))
@@ -214,11 +235,11 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual([code.upper() for code in synthesis.target_codes], ["T1"])
         self.assertEqual(synthesis.target_type, "单抗")
         self.assertEqual(synthesis.mouse_strain, "RL")
-        self.assertEqual(synthesis.synthesis_code, "CODE-1")
-        self.assertEqual(synthesis.batch_label, "批次A")
+        self.assertEqual(synthesis.synthesis_code, "POP-9")
+        self.assertEqual(synthesis.batch_label, "弹窗批次")
         self.assertEqual(synthesis.priority, "加急")
         self.assertEqual(synthesis.supply_mode, "合成到货")
-        self.assertEqual(synthesis.synthetic_count, 3)
+        self.assertEqual(synthesis.synthetic_count, 7)
         self.assertIsNone(synthesis.synthetic_date)
         self.assertIsNone(synthesis.arrival_date)
         self.assertEqual(synthesis.status, STATUS_SYNTHESIZING)
@@ -231,33 +252,48 @@ class DetectionSynthesisTests(DbTestCase):
             )
         ) or 0), before_plasmid)
         concluded = self._one()
-        self.assertEqual(concluded.status, detection.STATUS_CONCLUDED)
+        self.assertEqual(concluded.status, detection.STATUS_HANDED)
         self.assertEqual(concluded.conclusion, detection.CONCLUSION_PLASMID)
         self.assertEqual(concluded.synthesis_order_id, synthesis.synthesis_order_id)
-        with self.assertRaisesRegex(ValueError, "已经结题"):
-            detection.handoff_plasmid(self.db, row.id)
+        with self.assertRaisesRegex(ValueError, "已经交接"):
+            self._handoff(row.id, synthesis_code="POP-2", synthetic_count=1, batch_label="另一批")
         self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), 1)
-        with self.assertRaisesRegex(ValueError, "已经结题"):
+        with self.assertRaisesRegex(ValueError, "已经交接"):
             detection.conclude(self.db, row.id)
+        self.db.refresh(concluded)
+        self.assertEqual(concluded.status, detection.STATUS_HANDED)
 
-    def test_synthetic_count_falls_back_to_one_and_blank_supply_is_internal(self):
+    def test_popup_count_is_required_and_blank_supply_is_internal(self):
         order = self._pcr(pcr_rows=[], synthetic_count=None, supply_mode="内部转染")
         source = self.db.get(MolecularTransfectionOrder, order["id"])
         source.supply_mode = ""
         source.synthetic_count = None
         self.db.commit()
-        detection.handoff_plasmid(self.db, self._one().id)
+        row = self._one()
+        with self.assertRaisesRegex(ValueError, "合成个数"):
+            detection.handoff_plasmid(
+                self.db, row.id, synthesis_code="C", synthetic_count=None, batch_label="B",
+            )
+        with self.assertRaisesRegex(ValueError, "送测转码"):
+            detection.handoff_plasmid(
+                self.db, row.id, synthesis_code="  ", synthetic_count=2, batch_label="B",
+            )
+        self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), 0)
+        self._handoff(row.id, synthesis_code="C", synthetic_count=6, batch_label="B")
         synthesis = self.db.scalar(select(DiscoverySynthesisOrder))
-        self.assertEqual(synthesis.synthetic_count, 1)
+        self.assertEqual(synthesis.synthetic_count, 6)
+        self.assertEqual(synthesis.synthesis_code, "C")
+        self.assertEqual(synthesis.batch_label, "B")
         self.assertEqual(synthesis.supply_mode, "内部转染")
         self.assertIsNone(synthesis.synthetic_date)
         self.assertIsNone(synthesis.arrival_date)
+        self.assertEqual(synthesis.status, STATUS_SYNTHESIZING)
 
-    def test_given_synthetic_count_is_kept_without_proteins(self):
+    def test_popup_count_overrides_transfection_count(self):
         self._pcr(synthetic_count=4)
-        detection.handoff_plasmid(self.db, self._one().id)
+        self._handoff(self._one().id, synthetic_count=9)
         synthesis = self.db.scalar(select(DiscoverySynthesisOrder))
-        self.assertEqual(synthesis.synthetic_count, 4)
+        self.assertEqual(synthesis.synthetic_count, 9)
 
     def test_upload_zip_lists_members_and_each_can_be_downloaded(self):
         self._pcr()
@@ -627,11 +663,135 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.refresh(row)
         self.assertIsNone(row.test_sent_on)
         concluded = detection.conclude(self.db, row.id)
-        self.assertEqual(concluded["status"], detection.STATUS_CONCLUDED)
-        self.assertEqual(concluded["conclusion"], detection.CONCLUSION_DIRECT)
+        self.assertEqual(concluded["status"], detection.STATUS_CLOSED)
+        self.assertIsNone(concluded["conclusion"])
         self.assertEqual(concluded["remark"], "只改备注")
         self.assertIsNone(concluded["test_sent_on"])
         self.assertIsNone(concluded["synthesis_on"])
+        self.assertEqual(concluded["source_status"], "检测中")
+
+    def test_legacy_concluded_is_not_rewritten(self):
+        self._pcr()
+        row = self._one()
+        row.status = detection.STATUS_CONCLUDED
+        row.conclusion = detection.CONCLUSION_DIRECT
+        self.db.commit()
+        updated = row.updated_at
+        with self.assertRaisesRegex(ValueError, "已经结题"):
+            detection.conclude(self.db, row.id)
+        self.db.refresh(row)
+        self.assertEqual(row.status, detection.STATUS_CONCLUDED)
+        self.assertEqual(row.conclusion, detection.CONCLUSION_DIRECT)
+        self.assertEqual(row.updated_at, updated)
+        with self.assertRaisesRegex(ValueError, "已经结题"):
+            self._handoff(row.id)
+        self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), 0)
+
+    def test_status_only_save_rejects_other_fields_and_full_edit_still_saves(self):
+        self._pcr()
+        row = self._one()
+        saved = detection.save(self.db, {"id": row.id, "source_status": "检测中"}, status_only=True)
+        self.assertEqual(saved["source_status"], "检测中")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        self.assertIsNone(saved["species"])
+        self.assertIsNone(saved["remark"])
+        with self.assertRaisesRegex(ForbiddenError, "只能改状态"):
+            detection.save(self.db, {"id": row.id, "source_status": "已送测", "remark": "不行"}, status_only=True)
+        self.db.refresh(row)
+        self.assertEqual(row.source_status, "检测中")
+        self.assertIsNone(row.remark)
+        with self.assertRaisesRegex(ForbiddenError, "只能改状态"):
+            detection.save(self.db, {"id": row.id, "species": "人"}, status_only=True)
+        self.db.refresh(row)
+        self.assertIsNone(row.species)
+        self.assertEqual(row.source_status, "检测中")
+        full = detection.save(self.db, {"id": row.id, "species": "人", "source_status": "可合成"})
+        self.assertEqual(full["species"], "人")
+        self.assertEqual(full["source_status"], "可合成")
+        self.assertEqual(full["status"], detection.STATUS_OPEN)
+
+    def test_stamp_date_rewrites_today_and_leaves_status(self):
+        self._pcr()
+        row = self._one()
+        with patch("modules.molecular_cell.detection_synthesis.service.today_local", return_value=date(2026, 12, 9)):
+            saved = detection.stamp_date(self.db, row.id, "test_sent_on")
+        self.assertEqual(saved["test_sent_on"], "2026-12-09")
+        self.assertIsNone(saved["synthesis_on"])
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        self.assertEqual(saved["source_status"], detection.PROGRESS_AWAIT)
+        with patch("modules.molecular_cell.detection_synthesis.service.today_local", return_value=date(2026, 12, 11)):
+            again = detection.stamp_date(self.db, row.id, "test_sent_on")
+            other = detection.stamp_date(self.db, row.id, "synthesis_on")
+        self.assertEqual(again["test_sent_on"], "2026-12-11")
+        self.assertEqual(other["synthesis_on"], "2026-12-11")
+        self.assertEqual(other["test_sent_on"], "2026-12-11")
+        self.assertEqual(other["status"], detection.STATUS_OPEN)
+        self.assertEqual(other["source_status"], detection.PROGRESS_AWAIT)
+        with self.assertRaisesRegex(ValueError, "送测日期或合成日期"):
+            detection.stamp_date(self.db, row.id, "source_status")
+        self.db.refresh(row)
+        self.assertEqual(row.source_status, detection.PROGRESS_AWAIT)
+        self.assertEqual(row.status, detection.STATUS_OPEN)
+
+    def test_status_code_reaches_save_only_and_edit_keeps_the_rest(self):
+        self._pcr()
+        made = self._one()
+        page = _user({"molecular.page.detection_synthesis"})
+        status = _user({"molecular.detection_synthesis.status_edit"})
+        edit = _user({"molecular.detection_synthesis.edit"})
+        save_req = _requirement("/save")
+        with self.assertRaises(HTTPException):
+            save_req(page)
+        save_req(status)
+        save_req(edit)
+        for path in ("/stamp", "/conclude", "/handoff_plasmid", "/files/upload", "/files/delete"):
+            requirement = _requirement(path)
+            with self.assertRaises(HTTPException):
+                requirement(status)
+            requirement(edit)
+
+        saved = routes.save_order(
+            routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
+            self.db,
+            status,
+        )
+        self.assertEqual(saved["data"]["source_status"], "检测中")
+        self.assertEqual(saved["data"]["status"], detection.STATUS_OPEN)
+        with self.assertRaisesRegex(ForbiddenError, "只能改状态"):
+            routes.save_order(
+                routes.SaveRequest.model_validate({
+                    "id": made.id, "source_status": "已送测", "remark": "不行",
+                }),
+                self.db,
+                status,
+            )
+        self.db.refresh(made)
+        self.assertEqual(made.source_status, "检测中")
+        self.assertIsNone(made.remark)
+        remarked = routes.save_order(
+            routes.SaveRequest.model_validate({"id": made.id, "remark": "只改备注", "species": "人"}),
+            self.db,
+            edit,
+        )
+        self.assertEqual(remarked["data"]["remark"], "只改备注")
+        self.assertEqual(remarked["data"]["species"], "人")
+        self.assertEqual(remarked["data"]["source_status"], "检测中")
+        self.assertEqual(remarked["data"]["status"], detection.STATUS_OPEN)
+
+
+def _user(permissions) -> UserContext:
+    return UserContext(
+        id=2, username="tester", display_name="测试员", roles=[], permissions=list(permissions), is_superuser=False,
+    )
+
+
+def _requirement(path: str) -> PermissionRequirement:
+    for route in routes.router.routes:
+        if route.path == path:
+            for dependency in route.dependencies:
+                if isinstance(dependency.dependency, PermissionRequirement):
+                    return dependency.dependency
+    raise AssertionError(path)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,15 @@ from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import MolecularGroupAFile, MolecularGroupAOrder, MolecularTransfectionOrder
-from modules.discovery.synthesis_progress.constants import ORDER_KIND_ENGINEERING, SUPPLY_MODE_INTERNAL
+from modules.discovery.synthesis_progress.constants import (
+    ORDER_KIND_ENGINEERING,
+    STATUS_BUILDING,
+    STATUS_TRANSFECTING,
+    STATUS_WAIT_ASSAY,
+    STATUS_WAIT_BUILD,
+    STATUS_WAIT_TRANSFECTION,
+    SUPPLY_MODE_INTERNAL,
+)
 from modules.molecular_cell.transfection.service import (
     STATUS_PENDING as TX_PENDING,
 )
@@ -77,6 +85,8 @@ ORDER_ID_RANDOM_LEN = 6
 ORDER_ID_MAX_ATTEMPTS = 20
 ORDER_ID_ALPHABET = string.ascii_uppercase + string.digits
 ORDER_PREFIX = "AGR-"
+# 原单已经走到转染或待检测时，再点开始不能退回去。
+_SOURCE_LATER = frozenset({STATUS_WAIT_TRANSFECTION, STATUS_TRANSFECTING, STATUS_WAIT_ASSAY})
 
 
 def _next_order_id(db: Session) -> str:
@@ -254,6 +264,8 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         row.start_date = stamped_start or today_local()
     if mark_finished and row.conclude_date is None:
         row.conclude_date = stamped_conclude or today_local()
+    if mark_started:
+        _move_source_status(db, row.source_synthesis_order_id, STATUS_BUILDING, keep=_SOURCE_LATER)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -276,8 +288,18 @@ def _snapshot_remark(value: Any) -> str | None:
     return text if text.strip() else None
 
 
+def _move_source_status(db: Session, source_id: int | None, status: str, *, keep: frozenset[str] = frozenset()) -> None:
+    """只改来源序列改造单的 status。没有来源、或已经在 keep 里，就不动。"""
+    if not source_id:
+        return
+    source = db.get(_Synthesis, source_id)
+    if source is None or source.status in keep or source.status == status:
+        return
+    source.status = status
+
+
 def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """改造单交接成一张 A组单。抄完不再跟着合成单改，不写改造结果，不改合成单。"""
+    """改造单下成一张 A组单。仍抄备注到检测备注。来源单只把 status 改成待构建，其它字段不回写。"""
     source = db.get(_Synthesis, synthesis_id)
     if source is None:
         raise NotFoundError(MISSING_SYNTHESIS)
@@ -314,6 +336,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
         if is_duplicate_key(exc):
             raise ConflictError("这张改造单已经交过") from exc
         raise
+    _move_source_status(db, source.id, STATUS_WAIT_BUILD)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -339,7 +362,7 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染。带上原订单号、送测转码、工单批次，不把检测备注写进转染备注。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
+    """交到质粒转染。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     tx = _Tx(
@@ -353,6 +376,7 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         source_order_no=row.source_order_no,
         synthesis_code=row.synthesis_code,
         batch_label=row.batch_label,
+        detection_remark=_snapshot_remark(row.detection_remark),
         supply_mode=SUPPLY_MODE_INTERNAL,
         status=TX_PENDING,
         priority=DEFAULT_PRIORITY,
@@ -369,6 +393,7 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         raise
     row.status = STATUS_HANDED
     row.transfection_order_id = tx.transfection_order_id
+    _move_source_status(db, row.source_synthesis_order_id, STATUS_WAIT_TRANSFECTION)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]

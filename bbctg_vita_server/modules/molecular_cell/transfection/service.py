@@ -13,6 +13,7 @@ from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
+    MolecularGroupAOrder,
     MolecularLibraryOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
@@ -23,11 +24,13 @@ from models.target import Target
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_NORMAL,
+    STATUS_WAIT_ASSAY,
     SUPPLY_MODE_INTERNAL,
     SUPPLY_MODE_OPTIONS,
     TARGET_TYPE_OPTIONS,
     TRANSFECTION_ORDER_PREFIX,
 )
+from modules.discovery.synthesis_progress.one_sync import assign_handoff_assay, sync_derived_statuses
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
 from modules.molecular_cell.library_orders.service import BUILD_PLATE
 from modules.molecular_cell.library_orders.service import STATUS_CANCELLED as LIBRARY_CANCELLED
@@ -157,7 +160,7 @@ CUSTOM_FIELDS = frozenset({
 })
 PCR_ROW_LIMITS = {"plate_no": ("板号", 64), "heavy_chain": ("重链", 128), "light_chain": ("轻链", 128)}
 MAX_PCR_ROWS = 500
-BREAK_FIELDS = frozenset({"remark"})
+BREAK_FIELDS = frozenset({"remark", "detection_remark"})
 # 交接到合成与验证后，转染类型、状态和转染、完成日期不能再改。
 # PCR 交接把合成、发货日期原样带过去；质粒交接改用转染日期、完成日期。
 HANDOFF_LOCKED_FIELDS = ("transfection_type", "status", "transfected_on", "finished_on")
@@ -317,6 +320,46 @@ def _apply_status(
         )
         return
     _apply_plasmid_status(row, chosen)
+
+
+def _group_a_source(db: Session, row: _O) -> DiscoverySynthesisOrder | None:
+    """这张转染来自 A 组、且那张 A 组有来源序列改造单时，返回那张原单。没有就返回 None。"""
+    if not row.transfection_order_id:
+        return None
+    source_id = db.scalar(
+        select(MolecularGroupAOrder.source_synthesis_order_id).where(
+            MolecularGroupAOrder.transfection_order_id == row.transfection_order_id,
+            MolecularGroupAOrder.source_synthesis_order_id.is_not(None),
+        )
+    )
+    if not source_id:
+        return None
+    return db.get(_Synthesis, int(source_id))
+
+
+def _layout_written(db: Session, order_no: str) -> bool:
+    return (
+        db.scalar(
+            select(SynthesisSupernatantWell.id)
+            .where(SynthesisSupernatantWell.order_no == order_no)
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _follow_source_synthesis_status(db: Session, row: _O, previous_status: str | None) -> None:
+    """转染变成待转染或转染中时，来源序列改造单跟同一个状态。其它状态不动原单。"""
+    if row.transfection_type != TYPE_PLASMID:
+        return
+    if row.status not in {STATUS_PENDING, STATUS_RUNNING} or row.status == previous_status:
+        return
+    source = _group_a_source(db, row)
+    if source is None or source.status == row.status:
+        return
+    if source.status in {"待检测", "检测中", "已完成", "已取消"}:
+        return
+    source.status = row.status
 
 
 def _mark_done_for_handoff(row: _O) -> None:
@@ -631,7 +674,44 @@ def _handoff_ids(db: Session, codes: list[str]) -> dict[str, str]:
     rows = db.execute(
         select(_Synthesis.order_no, _Synthesis.synthesis_order_id).where(_Synthesis.order_no.in_(codes))
     ).all()
-    return {code: synthesis_id for code, synthesis_id in rows}
+    found = {code: synthesis_id for code, synthesis_id in rows if code}
+    missing = [code for code in codes if code not in found]
+    if not missing:
+        return found
+    # 序列改造下到 A 组的原单不改 order_no。交接后孔写在转染工单号上，这时才算已交接。
+    written = [
+        code
+        for code in db.scalars(
+            select(SynthesisSupernatantWell.order_no)
+            .where(SynthesisSupernatantWell.order_no.in_(missing))
+            .distinct()
+        ).all()
+        if code
+    ]
+    if not written:
+        return found
+    linked = db.execute(
+        select(MolecularGroupAOrder.transfection_order_id, _Synthesis.synthesis_order_id)
+        .join(_Synthesis, _Synthesis.id == MolecularGroupAOrder.source_synthesis_order_id)
+        .where(MolecularGroupAOrder.transfection_order_id.in_(written))
+    ).all()
+    for code, synthesis_id in linked:
+        if code and synthesis_id:
+            found.setdefault(code, synthesis_id)
+    # 原单被删掉时 JOIN 对不上，孔还在就仍然算已交接，不能把状态和蛋白重新放开。
+    marked = {
+        code
+        for code in db.scalars(
+            select(MolecularGroupAOrder.transfection_order_id).where(
+                MolecularGroupAOrder.transfection_order_id.in_(written),
+                MolecularGroupAOrder.source_synthesis_order_id.is_not(None),
+            )
+        ).all()
+        if code
+    }
+    for code in marked:
+        found.setdefault(code, code)
+    return found
 
 
 def sync_protein_targets(db: Session, protein_ids: set[int]) -> None:
@@ -898,12 +978,15 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
         handed_off = False
         previous_code = ""
+        previous_status = row.status
     else:
         row = load_order(db, row_id, lock=True)
         check_expected(row.to_dict(), expected, fields=FIELDS)
         handed_off = handed_off_to(db, row) is not None
         previous_code = _code_text(row.synthesis_code)
+        previous_status = row.status
     _apply_fields(row, payload, handed_off=handed_off)
+    _follow_source_synthesis_status(db, row, previous_status)
     if "target_codes" in payload and "target_type" not in payload:
         row.target_type = infer_target_type(db, row.target_codes)
     _apply_synthesis_autofill(db, row, payload, previous_code)
@@ -936,9 +1019,11 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
         payloads.append((row, payload))
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows_by_id.values()])
     previous_codes = {row.id: _code_text(row.synthesis_code) for row, _payload in payloads}
+    previous_statuses = {row.id: row.status for row, _payload in payloads}
     for row, payload in payloads:
         try:
             _apply_fields(row, payload, handed_off=row.transfection_order_id in handoffs)
+            _follow_source_synthesis_status(db, row, previous_statuses[row.id])
             if "target_codes" in payload and "target_type" not in payload:
                 row.target_type = infer_target_type(db, row.target_codes)
             _apply_synthesis_autofill(db, row, payload, previous_codes[row.id])
@@ -1080,10 +1165,11 @@ def handoff_to_synthesis(
 ) -> dict[str, Any]:
     """质粒转染交接为合成与验证单。点交接时把状态改成已完成，不再要求点之前已经是已完成。
 
-    订单号一律写转染工单号，不抄原订单编号。合成日期取转染日期，发货日期取完成日期，
-    合成个数取蛋白数，供应方式固定内部转染。完成日期空着按手选已完成补今天。
-    同时把版布局写到这个工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
-    PCR 转染不走这里。
+    来自 A 组且那张 A 组有来源序列改造单时，不再新建合成单，只把原单 status 改成待检测。
+    没有这条来源的，仍新建一条常规合成。订单号一律写转染工单号，不抄原订单编号。
+    合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
+    完成日期空着按手选已完成补今天。版布局仍写到转染工单号上
+    （fill_reserved 只在不成完全一致时排满 G12、H12）。PCR 转染不走这里。已经交接过的拒绝。
     """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
@@ -1098,6 +1184,28 @@ def handoff_to_synthesis(
     protein_count = _protein_counts(db, [row.id]).get(row.id, 0)
     if not protein_count:
         raise ValueError("请先导入转染蛋白")
+    source_id = db.scalar(
+        select(MolecularGroupAOrder.source_synthesis_order_id).where(
+            MolecularGroupAOrder.transfection_order_id == row.transfection_order_id,
+            MolecularGroupAOrder.source_synthesis_order_id.is_not(None),
+        )
+    )
+    if source_id:
+        source = db.get(_Synthesis, int(source_id))
+        if source is None:
+            raise NotFoundError("来源改造单不存在")
+        if _layout_written(db, row.transfection_order_id):
+            raise ValueError(f"已交接到合成与验证 {source.synthesis_order_id}")
+        _mark_done_for_handoff(row)
+        if source.status != "已取消":
+            source.status = STATUS_WAIT_ASSAY
+        assign_handoff_assay(source, row.detection_remark)
+        from modules.molecular_cell.transfection.plate_layout import write_handoff_layout
+
+        write_handoff_layout(db, row, fill_reserved=bool(fill_reserved))
+        db.commit()
+        db.refresh(row)
+        return {"synthesis_order_id": source.synthesis_order_id, "order": serialize_rows(db, [row])[0]}
     _mark_done_for_handoff(row)
     plasmid = row.transfection_type == TYPE_PLASMID
     if plasmid:
@@ -1144,6 +1252,8 @@ def handoff_to_synthesis(
     synthesis.order_no = row.transfection_order_id
     if row.order_sender:
         synthesis.order_sender = row.order_sender
+    assign_handoff_assay(synthesis, row.detection_remark)
+    sync_derived_statuses(synthesis, changed_fields={"arrival_date"})
     if plasmid:
         from modules.molecular_cell.transfection.plate_layout import write_handoff_layout
 

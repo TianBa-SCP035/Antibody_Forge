@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from db.external import open_one_db
 from models.discovery import DiscoverySynthesisOrder
 from modules.discovery.synthesis_progress.constants import (
+    A_GROUP_HELD_STATUSES,
     AFFINITY_STATUS_ASSAYING,
     AFFINITY_STATUS_COMPLETED,
     AFFINITY_STATUS_NOT_REQUIRED,
@@ -131,6 +132,49 @@ def assay_shape(target_type: Any) -> str:
     return "both"
 
 
+def assay_only_from_text(value: Any) -> str | None:
+    """检测备注整段原文，去掉首尾空白后只认两句。多了字、两句都在、只出现「流式」或「亲和力」都不认。"""
+    text = "" if value is None else str(value).strip()
+    if text == "只检测流式":
+        return "流式"
+    if text == "只检测亲和力":
+        return "亲和力"
+    return None
+
+
+def effective_assay_only(row: DiscoverySynthesisOrder) -> str | None:
+    """只在两项都要做时生效。分泌型、多次穿膜仍按靶点类型，不拿这句话再藏起剩下的那项。"""
+    raw = str(getattr(row, "assay_only", None) or "").strip()
+    if raw not in {"流式", "亲和力"} or assay_shape(row.target_type) != "both":
+        return None
+    return raw
+
+
+def assign_handoff_assay(row: DiscoverySynthesisOrder, detection_remark: Any) -> None:
+    """交接时把检测备注写进 assay_only，并补上要做的检测子状态。
+
+    对上就让指定的那一项待检测，另一项留空，不写成不适用。没对上就两项都待检测。
+    分泌型、多次穿膜仍按靶点类型写成不适用。子状态补上之后，后面的推导才不会把待检测退回合成中。
+    """
+    row.assay_only = assay_only_from_text(detection_remark)
+    only = effective_assay_only(row)
+    shape = assay_shape(row.target_type)
+    if shape == "multipass":
+        row.affinity_status = AFFINITY_STATUS_NOT_REQUIRED
+    elif only == "流式":
+        if row.affinity_status in (None, "", AFFINITY_STATUS_WAIT):
+            row.affinity_status = None
+    elif not row.affinity_status or row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED:
+        row.affinity_status = AFFINITY_STATUS_WAIT
+    if shape == "secreted":
+        row.flow_status = FLOW_STATUS_NOT_REQUIRED
+    elif only == "亲和力":
+        if row.flow_status in (None, "", FLOW_STATUS_WAIT):
+            row.flow_status = None
+    elif not row.flow_status:
+        row.flow_status = FLOW_STATUS_WAIT
+
+
 def _default_affinity_status(row: DiscoverySynthesisOrder) -> str:
     if row.affinity_date:
         return AFFINITY_STATUS_COMPLETED
@@ -145,6 +189,8 @@ def sync_derived_statuses(
     """Derive the two assay states and the aggregate workflow state; cancelled rows keep their status."""
     changed = set(changed_fields)
     current_status = row.status
+    if current_status in A_GROUP_HELD_STATUSES:
+        return current_status
     if current_status == STATUS_COMPLETED and "target_type" not in changed:
         # 已完成只在要不要做的实验变了（分泌型不做流式、多次穿膜不做亲和力）时重算
         return current_status
@@ -172,8 +218,12 @@ def sync_derived_statuses(
 
     if has_assay_data or row.affinity_status or row.flow_status:
         shape = assay_shape(row.target_type)
+        only = effective_assay_only(row)
         if shape == "multipass":
             row.affinity_status = AFFINITY_STATUS_NOT_REQUIRED
+        elif only == "流式":
+            if "affinity_status" not in changed and row.affinity_status in (None, "", AFFINITY_STATUS_WAIT):
+                row.affinity_status = None
         elif row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED and "affinity_status" not in changed:
             row.affinity_status = AFFINITY_STATUS_WAIT if has_reason else _default_affinity_status(row)
         elif row.affinity_status == AFFINITY_STATUS_COMPLETED:
@@ -197,16 +247,24 @@ def sync_derived_statuses(
 
         if shape == "secreted":
             row.flow_status = FLOW_STATUS_NOT_REQUIRED
+        elif only == "亲和力":
+            if "flow_status" not in changed and row.flow_status in (None, "", FLOW_STATUS_WAIT):
+                row.flow_status = None
         elif row.flow_status not in FLOW_STATUS_OPTIONS or (
             "flow_status" not in changed
             and ("flow_date" in changed or ("target_type" in changed and row.flow_status == FLOW_STATUS_NOT_REQUIRED))
         ):
             row.flow_status = FLOW_STATUS_COMPLETED if row.flow_date else FLOW_STATUS_WAIT
 
-        if row.affinity_status in {AFFINITY_STATUS_COMPLETED, AFFINITY_STATUS_NOT_REQUIRED} and row.flow_status in {
+        affinity_done = only == "流式" or row.affinity_status in {
+            AFFINITY_STATUS_COMPLETED,
+            AFFINITY_STATUS_NOT_REQUIRED,
+        }
+        flow_done = only == "亲和力" or row.flow_status in {
             FLOW_STATUS_COMPLETED,
             FLOW_STATUS_NOT_REQUIRED,
-        }:
+        }
+        if affinity_done and flow_done:
             # 外送合成没录发货日期时，填实验日期不自动完成：多半是发货前误填，完成后实验员自己打不回；
             # 补上发货日期即完成，手动标子状态照常完成
             awaiting = external and not row.arrival_date and not explicit_status and current_status != STATUS_COMPLETED

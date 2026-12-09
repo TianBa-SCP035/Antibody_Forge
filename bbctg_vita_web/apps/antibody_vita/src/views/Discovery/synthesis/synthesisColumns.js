@@ -17,6 +17,10 @@ export const SYNTHESIS_VIEW_PREFS_KEY = 'discoverySynthesisViewPrefs.v8';
 
 export const STATUS_OPTIONS = [
   '待下单',
+  '待构建',
+  '构建中',
+  '待转染',
+  '转染中',
   '合成中',
   '待检测',
   '检测中',

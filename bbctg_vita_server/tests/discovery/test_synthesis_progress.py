@@ -42,6 +42,139 @@ class SynthesisStatusMachineTests(DbTestCase):
         self.assertEqual(row["status"], "已完成")
         return row
 
+    def test_group_a_pipeline_statuses_stay_put_and_old_statuses_still_derive(self):
+        held = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-HOLD",
+            status="待构建",
+            priority="正常",
+            order_kind="改造",
+            supply_mode="合成到货",
+            order_no="CN-HOLD",
+        )
+        for status in ("待构建", "构建中", "待转染", "转染中"):
+            held.status = status
+            held.affinity_status = "亲和力待检测"
+            held.flow_status = "流式待检测"
+            self.assertEqual(one_sync.sync_derived_statuses(held, changed_fields={"order_no"}), status)
+            self.assertEqual(held.affinity_status, "亲和力待检测")
+            self.assertEqual(held.flow_status, "流式待检测")
+        held.status = "待检测"
+        held.affinity_status = None
+        held.flow_status = None
+        held.arrival_date = None
+        held.affinity_owner = None
+        held.affinity_date = None
+        held.report_reason = None
+        held.flow_date = None
+        self.assertEqual(one_sync.sync_derived_statuses(held, changed_fields={"order_no"}), "合成中")
+        plain = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-PLAIN",
+            status="待下单",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="合成到货",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(plain), "待下单")
+        plain.order_no = "CN-PLAIN"
+        self.assertEqual(one_sync.sync_derived_statuses(plain, changed_fields={"order_no"}), "合成中")
+        self.assertNotIn(plain.status, {"待构建", "构建中", "待转染", "转染中"})
+
+        saved = service.save(
+            self.db,
+            {"target_name": "PD1", "mouse_strain": "RN", "pm": "李四"},
+            created_by="测试员",
+        )
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = "构建中"
+        self.db.commit()
+        again = service.save(self.db, {"id": saved["id"], "order_no": "CN-KEEP"})
+        self.assertEqual(again["status"], "构建中")
+        self.assertEqual(again["order_no"], "CN-KEEP")
+        self.assertIsNone(again["affinity_status"])
+
+    def test_assay_only_skips_one_side_without_marking_not_required(self):
+        flow_only = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-FLOW",
+            status="待检测",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="内部转染",
+            target_type="I型跨膜",
+            assay_only="流式",
+            arrival_date="2026-12-01",
+            affinity_status="亲和力待检测",
+            flow_status="流式待检测",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(flow_only, changed_fields={"arrival_date"}), "待检测")
+        self.assertIsNone(flow_only.affinity_status)
+        self.assertEqual(flow_only.flow_status, "流式待检测")
+        flow_only.flow_date = "2026-12-02"
+        self.assertEqual(one_sync.sync_derived_statuses(flow_only, changed_fields={"flow_date"}), "已完成")
+        self.assertIsNone(flow_only.affinity_status)
+        self.assertNotEqual(flow_only.affinity_status, "亲和力不适用")
+
+        affinity_only = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-AFF",
+            status="待检测",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="内部转染",
+            target_type="I型跨膜",
+            assay_only="亲和力",
+            arrival_date="2026-12-01",
+            affinity_status="亲和力待检测",
+            flow_status="流式待检测",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(affinity_only, changed_fields={"arrival_date"}), "待检测")
+        self.assertIsNone(affinity_only.flow_status)
+        self.assertEqual(affinity_only.affinity_status, "亲和力待检测")
+        affinity_only.affinity_date = "2026-12-02"
+        self.assertEqual(one_sync.sync_derived_statuses(affinity_only, changed_fields={"affinity_date"}), "已完成")
+        self.assertIsNone(affinity_only.flow_status)
+        self.assertNotEqual(affinity_only.flow_status, "流式不适用")
+
+        plain = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-BOTH",
+            status="待检测",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="内部转染",
+            target_type="I型跨膜",
+            arrival_date="2026-12-01",
+            affinity_status="亲和力待检测",
+            flow_status="流式待检测",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(plain, changed_fields={"arrival_date"}), "待检测")
+        self.assertEqual((plain.affinity_status, plain.flow_status), ("亲和力待检测", "流式待检测"))
+
+        secreted = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-SEC",
+            status="待检测",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="内部转染",
+            target_type="分泌型",
+            assay_only="流式",
+            arrival_date="2026-12-01",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(secreted, changed_fields={"arrival_date"}), "待检测")
+        self.assertEqual(secreted.flow_status, "流式不适用")
+        self.assertEqual(secreted.affinity_status, "亲和力待检测")
+
+        multipass = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-MP",
+            status="待检测",
+            priority="正常",
+            order_kind="常规合成",
+            supply_mode="内部转染",
+            target_type="多次穿膜",
+            assay_only="亲和力",
+            arrival_date="2026-12-01",
+        )
+        self.assertEqual(one_sync.sync_derived_statuses(multipass, changed_fields={"arrival_date"}), "待检测")
+        self.assertEqual(multipass.affinity_status, "亲和力不适用")
+        self.assertEqual(multipass.flow_status, "流式待检测")
+
     def test_create_and_auto_advance_through_arrival_and_assays(self):
         row = service.save(
             self.db,

@@ -956,7 +956,7 @@ export default {
       try {
         const message = pcr
           ? `把 ${row.transfection_order_id} 交到检测与合成？状态会改成已完成。完成日期空着会补成今天，并先补上转染日期。已有检测单不覆盖，也不会建合成与验证单。`
-          : `把 ${row.transfection_order_id} 交到合成与验证？状态会改成已完成。完成日期空着会补成今天。会新建一条内部转染的合成单（${row.protein_count} 个蛋白），合成日期取转染日期，发货日期取完成日期；交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`
+          : `把 ${row.transfection_order_id} 交到合成与验证？状态会改成已完成。完成日期空着会补成今天。没有来源序列改造单时，新建一条内部转染的合成单（${row.protein_count} 个蛋白），合成日期取转染日期，发货日期取完成日期。来自序列改造下到 A 组的，用原来的那张单，只把状态改成待检测，不再新建。检测备注整段是「只检测流式」或「只检测亲和力」时，合成单状态列只显示这一项。交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`
         await ElMessageBox.confirm(message, '交接确认', { type: 'warning', confirmButtonText: '交接' })
       } catch {
         return

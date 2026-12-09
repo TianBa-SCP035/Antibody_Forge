@@ -1508,7 +1508,7 @@ export default {
       if (this.placingGroupA || !this.canPlaceGroupA || String(row?.order_kind || '').trim() !== '改造' || !row?.id) return
       try {
         await ElMessageBox.confirm(
-          '把这张改造单交成一张 A组单？交完不再跟着原单改。',
+          '把这张改造单交成一张 A组单？这张单会改成待构建，之后跟着 A 组和转染的状态走。',
           '下单',
           { type: 'warning', confirmButtonText: '下单', cancelButtonText: '再想想' },
         )
@@ -1601,7 +1601,8 @@ export default {
       if (value === '已取消') return 'info'
       if (value === '已完成') return 'success'
       if (value === '待检测' || value === '检测中') return 'warning'
-      if (value === '合成中') return 'primary'
+      if (value === '合成中' || value === '构建中' || value === '转染中') return 'primary'
+      if (value === '待构建' || value === '待转染') return 'warning'
       return 'info'
     },
     assayStatusBadges(row) {
@@ -1609,9 +1610,12 @@ export default {
       const targetType = String(row.target_type || '').trim()
       const flowSkip = targetType === '分泌型'
       const affinitySkip = targetType === '多次穿膜'
-      const solo = flowSkip || affinitySkip
+      const assayOnly = flowSkip || affinitySkip ? '' : String(row.assay_only || '').trim()
+      const hideAffinity = affinitySkip || assayOnly === '流式'
+      const hideFlow = flowSkip || assayOnly === '亲和力'
+      const solo = flowSkip || affinitySkip || hideAffinity || hideFlow
       const badges = []
-      const affLabel = !affinitySkip && BADGE_TEXT[row.affinity_status]
+      const affLabel = !hideAffinity && BADGE_TEXT[row.affinity_status]
       if (affLabel) {
         const lockReason = this.assayLockReason(row, 'affinity_status')
         const hasReason = Boolean(String(row.report_reason || '').trim())
@@ -1631,7 +1635,7 @@ export default {
           lockReason,
         })
       }
-      const flowLabel = !flowSkip && BADGE_TEXT[row.flow_status]
+      const flowLabel = !hideFlow && BADGE_TEXT[row.flow_status]
       if (flowLabel) {
         const lockReason = this.assayLockReason(row, 'flow_status')
         badges.push({

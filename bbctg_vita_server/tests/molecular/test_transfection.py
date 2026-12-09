@@ -17,6 +17,7 @@ from main import create_app
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
+    MolecularGroupAOrder,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -53,6 +54,7 @@ class TransfectionTests(DbTestCase):
     tables = (
         Target,
         DiscoverySynthesisOrder,
+        MolecularGroupAOrder,
         MolecularLibraryOrder,
         MolecularPrimerIndexCatalog,
         MolecularLibraryResultPackage,
@@ -977,6 +979,159 @@ class TransfectionTests(DbTestCase):
         self.db.rollback()
         self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 0)
 
+    def test_group_a_source_reused_on_handoff_and_detection_remark_is_separate(self):
+        source = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-A",
+            status="待转染",
+            priority="正常",
+            order_kind="改造",
+            supply_mode="合成到货",
+            order_no="CN-KEEP",
+            remark="合成备注",
+            project_code="P9",
+            target_name="PD1",
+            pm="李四",
+            mouse_strain="RN",
+        )
+        self.db.add(source)
+        self.db.commit()
+        self.db.refresh(source)
+        order = self._order(
+            project_code="P9",
+            pm="李四",
+            mouse_strain="RN",
+            target_name="PD1",
+            remark="转染备注",
+            detection_remark="检测\n备注",
+        )
+        self.db.add(MolecularGroupAOrder(
+            group_a_order_id="AGR-261209-TEST01",
+            source_synthesis_order_id=source.id,
+            transfection_order_id=order["transfection_order_id"],
+            status="已交转染",
+            detection_remark="检测\n备注",
+        ))
+        self.db.commit()
+        kept = service.save(self.db, {"id": order["id"], "remark": "只改备注"})
+        self.assertEqual(kept["remark"], "只改备注")
+        self.assertEqual(kept["detection_remark"], "检测\n备注")
+        typed = service.save(self.db, {"id": order["id"], "detection_remark": " 新\n备注 "})
+        self.assertEqual(typed["detection_remark"], "新\n备注")
+        self.assertEqual(typed["remark"], "只改备注")
+        blanked = service.save(self.db, {"id": order["id"], "detection_remark": " \n "})
+        self.assertIsNone(blanked["detection_remark"])
+        self.assertEqual(blanked["remark"], "只改备注")
+        restored = service.save(self.db, {"id": order["id"], "detection_remark": "新\n备注"})
+        self.assertEqual(restored["detection_remark"], "新\n备注")
+        with self.assertRaisesRegex(ValueError, "1000"):
+            service.save(self.db, {"id": order["id"], "detection_remark": "字" * 1001})
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularTransfectionOrder, order["id"]).detection_remark, "新\n备注")
+
+        running = service.save(self.db, {"id": order["id"], "transfected_on": "2026-11-10"})
+        self.assertEqual(running["status"], service.STATUS_RUNNING)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "转染中")
+        self.assertEqual(source.order_no, "CN-KEEP")
+        self.assertEqual(source.remark, "合成备注")
+        checkout = service.save(self.db, {"id": order["id"], "status": service.STATUS_AWAIT_CHECKOUT})
+        self.assertEqual(checkout["status"], service.STATUS_AWAIT_CHECKOUT)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "转染中")
+        finished = service.save(self.db, {"id": order["id"], "status": service.STATUS_DONE, "finished_on": "2026-11-14"})
+        self.assertEqual(finished["status"], service.STATUS_DONE)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "转染中")
+
+        proteins.import_proteins(self.db, order["id"], _rows(("A1", "H1", "L1")))
+        before = self.db.query(DiscoverySynthesisOrder).count()
+        handed = service.handoff_to_synthesis(self.db, order["id"])
+        self.assertEqual(handed["synthesis_order_id"], "SYN-A")
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
+        self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), before)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待检测")
+        self.assertEqual(source.order_no, "CN-KEEP")
+        self.assertEqual(source.remark, "合成备注")
+        self.assertIsNone(source.assay_only)
+        self.assertEqual((source.affinity_status, source.flow_status), ("亲和力待检测", "流式待检测"))
+        self.assertEqual(handed["order"]["synthesis_order_id"], "SYN-A")
+        with self.assertRaisesRegex(ValueError, "不能再改状态"):
+            service.save(self.db, {"id": order["id"], "status": service.STATUS_RUNNING})
+        self.db.rollback()
+        self.assertGreater(
+            self.db.query(SynthesisSupernatantWell).filter_by(order_no=order["transfection_order_id"]).count(),
+            0,
+        )
+        with self.assertRaisesRegex(ValueError, "已交接到合成与验证 SYN-A"):
+            service.handoff_to_synthesis(self.db, order["id"])
+        self.db.rollback()
+
+        other = self._done_order()
+        created = service.handoff_to_synthesis(self.db, other["id"])
+        self.assertNotEqual(created["synthesis_order_id"], "SYN-A")
+        self.assertEqual(
+            self.db.query(DiscoverySynthesisOrder).filter_by(order_no=other["transfection_order_id"]).count(),
+            1,
+        )
+
+    def test_detection_remark_assigns_assay_only_by_exact_text(self):
+        def handed(remark):
+            order = self._done_order(detection_remark=remark, remark="只检测流式")
+            service.handoff_to_synthesis(self.db, order["id"])
+            return self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
+
+        flow = handed("  只检测流式  ")
+        self.assertEqual((flow.assay_only, flow.status, flow.flow_status), ("流式", "待检测", "流式待检测"))
+        self.assertIsNone(flow.affinity_status)
+        affinity = handed("只检测亲和力")
+        self.assertEqual((affinity.assay_only, affinity.status, affinity.affinity_status), ("亲和力", "待检测", "亲和力待检测"))
+        self.assertIsNone(affinity.flow_status)
+        for text in ("只检测流式。", "只检测流式，加亲和力", "只检测流式\n只检测亲和力", "流式", None):
+            row = handed(text)
+            self.assertIsNone(row.assay_only)
+            self.assertEqual((row.affinity_status, row.flow_status), ("亲和力待检测", "流式待检测"))
+        secreted = self._done_order(detection_remark="只检测流式", target_type="分泌型")
+        service.handoff_to_synthesis(self.db, secreted["id"])
+        secreted_row = self.db.query(DiscoverySynthesisOrder).filter_by(
+            order_no=secreted["transfection_order_id"]
+        ).one()
+        self.assertEqual(secreted_row.assay_only, "流式")
+        self.assertEqual(secreted_row.flow_status, "流式不适用")
+        self.assertEqual(secreted_row.affinity_status, "亲和力待检测")
+
+        source = DiscoverySynthesisOrder(
+            synthesis_order_id="SYN-ONLY",
+            status="待转染",
+            priority="正常",
+            order_kind="改造",
+            supply_mode="合成到货",
+            order_no="CN-ONLY",
+            target_type="I型跨膜",
+        )
+        self.db.add(source)
+        self.db.commit()
+        self.db.refresh(source)
+        linked = self._done_order(detection_remark="只检测亲和力", remark="原来的备注")
+        self.db.add(MolecularGroupAOrder(
+            group_a_order_id="AGR-261209-ONLY01",
+            source_synthesis_order_id=source.id,
+            transfection_order_id=linked["transfection_order_id"],
+            status="已交转染",
+        ))
+        self.db.commit()
+        before = self.db.query(DiscoverySynthesisOrder).count()
+        reused = service.handoff_to_synthesis(self.db, linked["id"])
+        self.assertEqual(reused["synthesis_order_id"], "SYN-ONLY")
+        self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), before)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待检测")
+        self.assertEqual(source.order_no, "CN-ONLY")
+        self.assertEqual(source.assay_only, "亲和力")
+        self.assertIsNone(source.flow_status)
+        self.assertEqual(source.affinity_status, "亲和力待检测")
+        self.assertIsNone(source.remark)
+
     def test_plasmid_autofill_fields_override_and_handoff(self):
         self.db.add(Target(external_id=10, snum="T10", name="PD-L1", structural_properties="单次跨膜"))
         self.db.commit()
@@ -1511,6 +1666,7 @@ class TransfectionHttpPermissionTests(DbTestCase):
         MolecularTransfectionItem,
         MolecularDetectionOrder,
         DiscoverySynthesisOrder,
+        SynthesisSupernatantWell,
         SysFeatureFlag,
     )
 

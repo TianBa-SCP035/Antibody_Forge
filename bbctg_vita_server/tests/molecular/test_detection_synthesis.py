@@ -23,6 +23,7 @@ from models.molecular_cell import (
     MolecularDetectionFile,
     MolecularDetectionOrder,
     MolecularDetectionTarget,
+    MolecularGroupAOrder,
     MolecularLibraryOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
@@ -50,6 +51,7 @@ class DetectionSynthesisTests(DbTestCase):
     tables = (
         DiscoverySynthesisOrder,
         SynthesisSupernatantWell,
+        MolecularGroupAOrder,
         MolecularLibraryOrder,
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,

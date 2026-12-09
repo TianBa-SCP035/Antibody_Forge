@@ -143,6 +143,9 @@ class DiscoverySynthesisOrder(Base):
     affinity_owner: Mapped[str | None] = mapped_column(String(64), comment="亲和力人员")
     flow_date: Mapped[str | None] = mapped_column(DateString, comment="流式日期")
     flow_status: Mapped[str | None] = mapped_column(String(32), comment="流式检测状态")
+    assay_only: Mapped[str | None] = mapped_column(
+        String(16), comment="交接指定只检测流式或只检测亲和力"
+    )
     affinity_date: Mapped[str | None] = mapped_column(DateString, comment="亲和力日期")
     affinity_result: Mapped[str | None] = mapped_column(String(32), comment="亲和力结果")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
@@ -208,6 +211,7 @@ class DiscoverySynthesisOrder(Base):
             "affinity_owner": self.affinity_owner,
             "flow_date": self.flow_date,
             "flow_status": self.flow_status,
+            "assay_only": self.assay_only,
             "affinity_date": self.affinity_date,
             "affinity_result": self.affinity_result,
             "owner": self.owner,

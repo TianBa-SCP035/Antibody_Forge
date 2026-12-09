@@ -13,7 +13,7 @@ globalThis.document = { activeElement: null }
 
 // 与 transfectionColumns.js 的 ORDER_EDITOR_SECTIONS 一致：靶点控件键是 target，不是 target_name。
 const DRAWER_FIELDS = [
-  'status', 'priority', 'owner', 'instrument_on', 'source_discovery_id', 'transfected_on', 'finished_on', 'remark',
+  'status', 'priority', 'owner', 'instrument_on', 'source_discovery_id', 'transfected_on', 'finished_on', 'remark', 'detection_remark',
   'transfection_type', 'source_library_order_id', 'project_code', 'study_type', 'pm', 'mouse_strain',
   TARGET_DRAWER_FIELD,
   'target_codes', 'target_type', 'plate_nos',
@@ -41,6 +41,7 @@ function blankOrder(id = 7) {
     synthetic_count: null,
     protein_count: 0,
     remark: '原备注',
+    detection_remark: '检测\n备注',
     status: '待转染',
   }
 }
@@ -62,6 +63,7 @@ function filledOrder(id = 7) {
     synthetic_count: 178,
     protein_count: 178,
     remark: '原备注',
+    detection_remark: '检测\n备注',
   }
 }
 

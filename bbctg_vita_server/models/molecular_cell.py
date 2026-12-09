@@ -332,6 +332,7 @@ class MolecularTransfectionOrder(Base):
     transfected_on: Mapped[date | None] = mapped_column(Date, comment="转染日期")
     finished_on: Mapped[date | None] = mapped_column(Date, comment="完成日期")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
+    detection_remark: Mapped[str | None] = mapped_column(String(1000), comment="检测备注")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"

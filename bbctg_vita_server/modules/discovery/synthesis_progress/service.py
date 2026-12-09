@@ -67,6 +67,7 @@ from modules.discovery.synthesis_progress.one_sync import (
     collect_new_remote_orders,
     assay_shape,
     compute_drift_fields,
+    effective_assay_only,
     parse_one_target,
     sync_derived_statuses,
 )
@@ -156,6 +157,7 @@ FIELDS = model_fields(
         "source_one_type",
         "source_one_id",
         "order_sender",
+        "assay_only",
         "owner_claimed_at",
         "source_snapshot",
         "supernatant_checked_at",
@@ -1378,16 +1380,24 @@ def save(
     if "target_codes" in payload and "target_type" not in payload:
         row.target_type = _infer_target_type(db, row.target_codes)
     shape = assay_shape(row.target_type)
+    only = effective_assay_only(row)
     if "status" in payload and row.status in {STATUS_WAIT_ASSAY, STATUS_ASSAYING}:
         # 手动进入检测阶段时两项实验从待测开始，之后改订单号、One 回填等不会退回合成阶段；
-        # 从已完成打回即重做，两项一并回到待测（不做的那项保留），日期和人员留作记录
+        # 从已完成打回即重做，两项一并回到待测（不做的那项保留），日期和人员留作记录。
+        # 交接指定只做一项时，被藏起的那项不补成待检测，也不写成不适用。
         reopen = previous_status == STATUS_COMPLETED
         if shape == "multipass":
             row.affinity_status = AFFINITY_STATUS_NOT_REQUIRED
+        elif only == "流式":
+            if not row.affinity_status or row.affinity_status == AFFINITY_STATUS_WAIT:
+                row.affinity_status = None
         elif reopen or not row.affinity_status or row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED:
             row.affinity_status = AFFINITY_STATUS_WAIT
         if shape == "secreted":
             row.flow_status = FLOW_STATUS_NOT_REQUIRED
+        elif only == "亲和力":
+            if not row.flow_status or row.flow_status == FLOW_STATUS_WAIT:
+                row.flow_status = None
         elif not row.flow_status or (reopen and row.flow_status != FLOW_STATUS_NOT_REQUIRED):
             row.flow_status = FLOW_STATUS_WAIT
     if "status" not in payload and (is_new or AUTO_STATUS_FIELDS.intersection(payload)):

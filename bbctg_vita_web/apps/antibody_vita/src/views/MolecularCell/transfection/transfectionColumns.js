@@ -283,6 +283,12 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 180 },
     drawer: { wide: true },
   },
+  detection_remark: {
+    label: '检测备注',
+    type: 'textarea',
+    max: 1000,
+    drawer: { wide: true },
+  },
 })
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
@@ -291,7 +297,7 @@ export const ORDER_EDITOR_SECTIONS = editorSections(FIELDS, [
   {
     title: '工单安排',
     queue: true,
-    fields: ['status', 'priority', 'owner', 'instrument_on', 'source_discovery_id', 'transfected_on', 'finished_on', 'remark'],
+    fields: ['status', 'priority', 'owner', 'instrument_on', 'source_discovery_id', 'transfected_on', 'finished_on', 'remark', 'detection_remark'],
   },
   {
     title: '基本信息',

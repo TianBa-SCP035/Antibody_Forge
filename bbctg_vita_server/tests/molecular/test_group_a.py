@@ -3,7 +3,6 @@
 import re
 import tempfile
 import unittest
-from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -54,7 +53,6 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "只有改造单"):
             service.handoff_from_synthesis(self.db, normal.id)
         self.db.rollback()
-        stamp = datetime(2026, 12, 1, 8, 30, 0)
         source = self._synthesis(
             synthesis_order_id="SYN-E",
             order_no="CN-E",
@@ -71,13 +69,14 @@ class GroupATests(DbTestCase):
             eng_parent_seq="QVQL",
             eng_result="不要抄",
             remark="  检测备注\n下一行  ",
+            status="合成中",
         )
-        source.updated_at = stamp
-        self.db.commit()
         saved = service.handoff_from_synthesis(self.db, source.id, created_by="杨静")
         self.db.refresh(source)
         self.assertEqual(source.eng_result, "不要抄")
-        self.assertEqual(source.updated_at, stamp)
+        self.assertEqual(source.status, "待构建")
+        self.assertEqual(source.order_no, "CN-E")
+        self.assertEqual(source.remark, "检测备注\n下一行")
         self.assertNotIn("eng_result", saved)
         self.assertIsNone(saved["system_order_no"])
         self.assertEqual(saved["source_order_no"], "CN-E")
@@ -273,6 +272,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(tx.source_order_no, "TX-1")
         self.assertEqual(tx.synthesis_code, "TX-SC")
         self.assertEqual(tx.batch_label, "TX-B")
+        self.assertEqual(tx.detection_remark, "不要带去\n转染")
         self.assertIsNone(tx.remark)
         blank_source = self._synthesis(
             synthesis_order_id="SYN-BLANK",
@@ -333,8 +333,14 @@ class GroupATests(DbTestCase):
         self.assertEqual(tx.source_order_no, "CN-P")
         self.assertEqual(tx.synthesis_code, "SC-P")
         self.assertEqual(tx.batch_label, "批P")
+        self.assertEqual(tx.detection_remark, "检测\n备注")
         self.assertIsNone(tx.remark)
         self.assertEqual(handed["detection_remark"], "检测\n备注")
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        self.assertEqual(source.order_no, "CN-P")
+        self.assertEqual(source.remark, "检测\n备注")
+        self.assertEqual(source.eng_result, "仍不抄")
         self.assertIsNone(tx.instrument_on)
         self.assertIsNone(tx.source_discovery_id)
         self.assertIsNone(tx.source_library_order_id)
@@ -384,6 +390,32 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
             service.save(self.db, {"id": handed["id"], "mark_started": True})
         self.db.rollback()
+
+    def test_source_status_moves_on_place_and_start_but_not_on_conclude(self):
+        source = self._synthesis(
+            synthesis_order_id="SYN-ST",
+            order_no="CN-ST",
+            remark="检测\n备注",
+            status="合成中",
+        )
+        order = service.handoff_from_synthesis(self.db, source.id)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待构建")
+        self.assertEqual(source.order_no, "CN-ST")
+        self.assertEqual(source.remark, "检测\n备注")
+        service.save(self.db, {"id": order["id"], "mark_started": True})
+        self.db.refresh(source)
+        self.assertEqual(source.status, "构建中")
+        source.status = "待检测"
+        self.db.commit()
+        service.save(self.db, {"id": order["id"], "mark_started": True})
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待检测")
+        self.assertEqual(source.order_no, "CN-ST")
+        done = service.conclude(self.db, order["id"])
+        self.assertEqual(done["status"], service.STATUS_CONCLUDED)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待检测")
 
 
 def _user(permissions) -> UserContext:

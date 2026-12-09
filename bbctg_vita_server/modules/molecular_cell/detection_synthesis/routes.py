@@ -9,6 +9,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import require
 from modules.molecular_cell.detection_synthesis import product, service
+from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
@@ -116,7 +117,7 @@ def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
     return FileResponse(path, filename=name)
 
 
-@router.post("/product", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/product", dependencies=[require(PAGE_PERMISSION), audit_quiet("查询检测产物详情", "detection_synthesis")])
 def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.get_product(db, data.id))
 

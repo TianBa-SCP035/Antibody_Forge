@@ -59,6 +59,7 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertNotIn("grade", service.WRITABLE)
         self.assertNotIn("source_row_no", service.WRITABLE)
         self.assertIn("corrected_plate_no", service.WRITABLE)
+        self.assertIn("project_code", service.WRITABLE)
         self.assertIn("menu.discovery.legacy_workbench", {flag["code"] for flag in ACCESS.features})
 
     def test_wrong_header_does_not_insert(self):

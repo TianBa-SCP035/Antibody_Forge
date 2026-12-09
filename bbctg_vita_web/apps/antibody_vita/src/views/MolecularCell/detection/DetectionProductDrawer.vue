@@ -11,7 +11,7 @@
     <p class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <div class="product-toolbar">
       <span v-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
-      <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed || Boolean(uploading)" :loading="saving" @click="save">保存</ElButton>
+      <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :loading="saving" @click="save">保存</ElButton>
     </div>
 
     <div v-loading="loading" class="product-body">
@@ -152,7 +152,7 @@
           <span>{{ file.original_name }}</span>
           <span>
             <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
-            <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="removeFacs(file)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
           </span>
         </div>
         <p v-if="!facsFiles.length" class="empty-line">还没有 FACS 结果。</p>
@@ -224,6 +224,7 @@ export default {
       activePlate: '',
       plateRows: PLATE_ROWS,
       localKey: 0,
+      openSeq: 0,
       savedSnapshot: '',
       previewVisible: false,
       previewUrl: '',
@@ -239,7 +240,13 @@ export default {
   },
   watch: {
     modelValue(visible) {
-      if (visible) this.load()
+      if (visible) {
+        this.load()
+      } else {
+        this.openSeq = (this.openSeq || 0) + 1
+        this.saving = false
+        this.uploading = ''
+      }
     },
     row(next, prev) {
       if (this.modelValue && next?.id && next.id !== prev?.id) this.load()
@@ -322,6 +329,8 @@ export default {
       this.savedSnapshot = this.serializeState()
     },
     async load() {
+      this.openSeq = (this.openSeq || 0) + 1
+      const seq = this.openSeq
       if (!this.row?.id) return
       const orderId = this.row.id
       this.loading = true
@@ -329,13 +338,15 @@ export default {
       this.resetLocal()
       try {
         const data = await fetchDetectionProduct(orderId)
-        if (!this.modelValue || this.row?.id !== orderId) return
+        if (seq !== this.openSeq || !this.modelValue || this.row?.id !== orderId) return
         this.applyProduct(data)
       } catch (error) {
-        if (this.row?.id === orderId) this.loadFailed = true
-        notifyApiError(error, { messages: { default: '加载产物详情失败' } })
+        if (seq === this.openSeq && this.row?.id === orderId) {
+          this.loadFailed = true
+          notifyApiError(error, { messages: { default: '加载产物详情失败' } })
+        }
       } finally {
-        if (this.row?.id === orderId) this.loading = false
+        if (seq === this.openSeq && this.row?.id === orderId) this.loading = false
       }
     },
     payload(orderId = this.row?.id, elisa = this.elisa) {
@@ -354,18 +365,21 @@ export default {
     async save() {
       if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return null
       const orderId = this.row?.id
+      const seq = this.openSeq
       this.saving = true
       try {
         const saved = await saveDetectionProduct(this.payload(orderId))
-        if (this.row?.id !== orderId) return null
+        if (seq !== this.openSeq || this.row?.id !== orderId) return null
         this.applyProduct(saved)
         ElMessage.success('已保存')
         return saved
       } catch (error) {
-        notifyApiError(error, { messages: { default: '保存失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '保存失败' } })
+        }
         return null
       } finally {
-        this.saving = false
+        if (seq === this.openSeq) this.saving = false
       }
     },
     addTarget() {
@@ -396,27 +410,31 @@ export default {
     async removePlate(index) {
       if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
+      const seq = this.openSeq
       try {
         await ElMessageBox.confirm('删除这一板？已上传的 Excel 会一起去掉。', '删除此板', { type: 'warning' })
       } catch {
         return
       }
-      if (this.row?.id !== orderId || this.saving || this.uploading) return
+      if (seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       const next = this.elisa.filter((_, itemIndex) => itemIndex !== index)
       this.saving = true
       try {
         const saved = await saveDetectionProduct(this.payload(orderId, next))
-        if (this.row?.id !== orderId) return
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         this.applyProduct(saved)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '删除失败' } })
+        }
       } finally {
-        this.saving = false
+        if (seq === this.openSeq) this.saving = false
       }
     },
     async uploadElisa(index, options) {
       if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
+      const seq = this.openSeq
       let plate = this.elisa[index]
       if (!plate) return
       const key = this.plateKey(plate, index)
@@ -426,17 +444,17 @@ export default {
           this.saving = true
           try {
             const saved = await saveDetectionProduct(this.payload(orderId))
-            if (this.row?.id !== orderId || !saved) return
+            if (seq !== this.openSeq || this.row?.id !== orderId || !saved) return
             this.applyProduct(saved)
             plate = this.elisa[index]
           } finally {
-            this.saving = false
+            if (seq === this.openSeq) this.saving = false
           }
         }
         if (!plate?.id) throw new Error('板还没保存')
         const plateId = plate.id
         const result = await uploadDetectionElisa(plateId, options.file)
-        if (this.row?.id !== orderId) return
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         const currentPlate = this.elisa.find((item) => item.id === plateId) || this.elisa[index]
         this.mergePlateFileFields(currentPlate, result?.plate, result?.parse_error || '')
         options.onSuccess?.(result)
@@ -444,22 +462,30 @@ export default {
         else ElMessage.success('已上传')
       } catch (error) {
         options.onError?.(error)
-        notifyApiError(error, { messages: { default: '上传失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '上传失败' } })
+        }
       } finally {
-        if (this.uploading === key) this.uploading = ''
+        if (seq === this.openSeq && this.uploading === key) this.uploading = ''
       }
     },
     async clearElisa(plate) {
       if (!this.canEdit || !plate?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
+      const seq = this.openSeq
       const plateId = plate.id
+      this.saving = true
       try {
         const result = await clearDetectionElisa(plateId)
-        if (this.row?.id !== orderId) return
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         const currentPlate = this.elisa.find((item) => item.id === plateId) || plate
         this.mergePlateFileFields(currentPlate, result?.plate || {}, '')
       } catch (error) {
-        notifyApiError(error, { messages: { default: '去掉文件失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '去掉文件失败' } })
+        }
+      } finally {
+        if (seq === this.openSeq) this.saving = false
       }
     },
     async downloadElisa(plate) {
@@ -496,18 +522,21 @@ export default {
     async uploadFacs(options) {
       if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
+      const seq = this.openSeq
       this.uploading = 'facs'
       try {
         const result = await uploadDetectionFacs(orderId, options.file)
-        if (this.row?.id !== orderId) return
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         if (result?.file) this.facsFiles.push(result.file)
         options.onSuccess?.(result)
         ElMessage.success('已上传')
       } catch (error) {
         options.onError?.(error)
-        notifyApiError(error, { messages: { default: '上传失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '上传失败' } })
+        }
       } finally {
-        if (this.uploading === 'facs') this.uploading = ''
+        if (seq === this.openSeq && this.uploading === 'facs') this.uploading = ''
       }
     },
     isImage(file) {
@@ -544,19 +573,26 @@ export default {
       this.previewName = ''
     },
     async removeFacs(file) {
-      if (!this.canEdit || this.saving) return
+      if (!this.canEdit || this.saving || this.uploading) return
       const orderId = this.row?.id
+      const seq = this.openSeq
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除结果', { type: 'warning' })
       } catch {
         return
       }
+      if (seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      this.saving = true
       try {
         await deleteDetectionFacs(file.id)
-        if (this.row?.id !== orderId) return
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         this.facsFiles = this.facsFiles.filter((item) => item.id !== file.id)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
+        if (seq === this.openSeq) {
+          notifyApiError(error, { messages: { default: '删除失败' } })
+        }
+      } finally {
+        if (seq === this.openSeq) this.saving = false
       }
     },
   },

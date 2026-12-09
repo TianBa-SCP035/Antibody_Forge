@@ -224,10 +224,10 @@
         <ElTableColumn prop="status" label="状态" min-width="120" />
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.start_date" @mousedown.stop @click.stop="stampListStart(row)">
+            <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListStart(row)">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
-            <span v-else>{{ row.start_date || '' }}</span>
+            <span v-else>{{ row.start_date || '-' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="结束时间" width="112">
@@ -446,11 +446,14 @@ export default {
         this.creating = false
       }
     },
+    isTerminalStatus(status) {
+      return status === '结题' || status === '已完成'
+    },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampListStart(row) {
-      if (!this.canEdit || !row?.id || row.start_date) return
+      if (!this.canEdit || !row?.id || row.start_date || this.isTerminalStatus(row.status)) return
       const token = `${row.id}:start_date`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
@@ -554,13 +557,33 @@ export default {
         this.stamping = next
       }
     },
-    patchRow(saved) {
-      const row = this.normalizeRow(saved)
-      const index = this.list.findIndex((item) => item.id === row.id)
-      if (index >= 0) this.list.splice(index, 1, row)
+    patchRow(saved, savedKey = null, sentValue = undefined) {
+      const normalized = this.normalizeRow(saved)
+      const current = this.list.find((item) => item.id === normalized.id)
+      if (!current) return
+      const nextBase = { ...(this.baselines[normalized.id] || {}) }
+      for (const linked of ['status', 'start_date', 'conclude_date', 'updated_at']) {
+        if (linked in normalized) current[linked] = normalized[linked]
+      }
+      if (savedKey) {
+        if (savedKey in normalized) {
+          nextBase[savedKey] = this.shown(normalized[savedKey])
+          if (sentValue === undefined || this.shown(current[savedKey]) === this.shown(sentValue)) {
+            current[savedKey] = normalized[savedKey]
+          }
+        }
+      } else {
+        for (const key of CELL_KEYS) {
+          if (!(key in normalized)) continue
+          if (this.shown(current[key]) === this.shown(nextBase[key])) {
+            current[key] = normalized[key]
+            nextBase[key] = this.shown(normalized[key])
+          }
+        }
+      }
       this.baselines = {
         ...this.baselines,
-        [row.id]: Object.fromEntries(CELL_KEYS.map((key) => [key, this.shown(row[key])])),
+        [normalized.id]: nextBase,
       }
     },
     saveCell(row, key) {
@@ -579,9 +602,12 @@ export default {
       if (value === baseline) return
       try {
         const saved = await saveGroupBOrder({ id: row.id, [key]: value })
-        this.patchRow(saved)
+        this.patchRow(saved, key, value)
       } catch (error) {
-        row[key] = this.baselines[row.id]?.[key] ?? ''
+        const current = this.list.find((item) => item.id === row.id) || row
+        if (this.shown(current[key]) === value) {
+          current[key] = this.baselines[row.id]?.[key] ?? ''
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },

@@ -270,6 +270,22 @@ class TransfectionTests(DbTestCase):
         with self.assertRaisesRegex(ConflictError, "已交接生成下游检测单，不能删除"):
             service.delete_order(self.db, order["id"])
         self.db.rollback()
+        deletable = self._order(transfection_type=service.TYPE_PCR)
+        seen_selects = []
+        real_scalar = self.db.scalar
+
+        def spy_scalar(stmt, *args, **kwargs):
+            seen_selects.append(stmt)
+            return real_scalar(stmt, *args, **kwargs)
+
+        with patch.object(self.db, "scalar", side_effect=spy_scalar):
+            service.delete_order(self.db, deletable["id"])
+        detection_checks = [
+            stmt for stmt in seen_selects
+            if "molecular_detection_order" in str(stmt)
+        ]
+        self.assertEqual(len(detection_checks), 1)
+        self.assertIsNotNone(detection_checks[0]._for_update_arg)
         with self.assertRaisesRegex(ValueError, "检测与合成"):
             service.handoff_to_synthesis(self.db, order["id"])
         cancelled = service.save(self.db, {"transfection_type": service.TYPE_PCR, "status": service.STATUS_CANCELLED})
@@ -457,6 +473,16 @@ class TransfectionTests(DbTestCase):
         with patch.object(gene, "lookup", side_effect=AssertionError("已登记的不再查接口")):
             result = proteins.import_proteins(self.db, other["id"], _rows(("n1", "", "")))
         self.assertEqual((result["from_table"], result["from_api"]), (1, 0))
+
+        mixed_src = self._order()
+        proteins.import_proteins(self.db, mixed_src["id"], _rows(("Muc1-His", "VH-MUC1", "VL-MUC1")))
+        mixed_dst = self._order()
+        with patch.object(gene, "lookup", side_effect=AssertionError("混合大小写已登记不应查接口")):
+            mixed_res = proteins.import_proteins(self.db, mixed_dst["id"], _rows(("muc1-his", "", "")))
+        self.assertEqual((mixed_res["from_table"], mixed_res["from_api"]), (1, 0))
+        with self.assertRaisesRegex(ValueError, "Muc1-His 已登记为 重链 VH-MUC1、轻链 VL-MUC1"):
+            proteins.import_proteins(self.db, mixed_dst["id"], _rows(("muc1-his", "VH-OTHER", "VL-MUC1")))
+        self.db.rollback()
 
         unavailable = gene.ProteinGeneUnavailable("基因名接口密钥无效")
         with patch.object(gene, "lookup", side_effect=unavailable), self.assertRaises(ValueError) as caught:

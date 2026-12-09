@@ -7,7 +7,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from models.molecular_cell import MolecularGroupBOrder
 from utils.clock import today_local
 from utils.filter_values import like_contains
@@ -24,6 +24,7 @@ STATUS_BUILDING = "质粒构建中"
 STATUS_SYNTHESIZING = "质粒合成中"
 STATUS_CLOSED = "结题"
 STATUS_DONE = "已完成"
+TERMINAL_STATUSES = frozenset({STATUS_CLOSED, STATUS_DONE})
 STATUS_OPTIONS = (STATUS_PENDING, STATUS_BUILDING, STATUS_SYNTHESIZING, STATUS_CLOSED, STATUS_DONE)
 ENG_SYNTH = "合成"
 ENG_BUILD = "改造"
@@ -133,11 +134,14 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
 
 
 def _mark_started(row: _O) -> None:
-    """点列表的开始：日期写成当天，状态按改造类型重算。没选类型则两样都不改。"""
+    """点列表的开始：日期空着才写成当天，状态按改造类型重算。终态不能再点开始。"""
+    if row.status in TERMINAL_STATUSES:
+        raise ConflictError("当前状态不能再点开始")
     status = STATUS_BY_ENG.get((row.eng_type or "").strip())
     if status is None:
         raise ValueError("请先选择改造类型")
-    row.start_date = today_local()
+    if row.start_date is None:
+        row.start_date = today_local()
     row.status = status
 
 
@@ -242,6 +246,15 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
+        incoming_start = (
+            clean_field(FIELDS["start_date"], payload.get("start_date"))
+            if "start_date" in payload
+            else None
+        )
+        if row.status in TERMINAL_STATUSES and (
+            mark_started or (incoming_start is not None and incoming_start != row.start_date)
+        ):
+            raise ConflictError("当前状态不能再点开始")
     _guard_remark(row, payload, actor)
     _apply_fields(row, payload)
     if mark_started:

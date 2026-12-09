@@ -102,18 +102,20 @@ def build_list_workbook(
         cell.alignment = HEADER_ALIGN
         cell.border = THIN_BORDER
 
-    for row in rows:
-        ws.append([excel_value(item) for item in row])
-        ws.row_dimensions[ws.max_row].height = 18
-
-    if ws.max_row >= 2:
-        for row in ws.iter_rows(min_row=2, max_row=ws.max_row, max_col=ws.max_column):
-            for cell in row:
-                cell.font = BODY_FONT
-                cell.alignment = BODY_ALIGN
-                cell.border = THIN_BORDER
-                if isinstance(cell.value, str):
-                    cell.number_format = "@"
+    for row_idx, row in enumerate(rows, start=2):
+        for col_idx, item in enumerate(row, start=1):
+            val = excel_value(item)
+            cell = ws.cell(row=row_idx, column=col_idx)
+            cell.value = val
+            cell.font = BODY_FONT
+            cell.alignment = BODY_ALIGN
+            cell.border = THIN_BORDER
+            if isinstance(val, str):
+                cell.data_type = "s"
+                cell.number_format = "@"
+                if val.lstrip().startswith(("=", "+", "-", "@")):
+                    cell.quotePrefix = True
+        ws.row_dimensions[row_idx].height = 18
 
     ws.freeze_panes = "A2"
     auto_fit_worksheet_columns(ws)

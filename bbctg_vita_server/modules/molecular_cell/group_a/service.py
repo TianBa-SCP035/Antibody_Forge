@@ -23,7 +23,7 @@ from modules.molecular_cell.transfection.service import (
     TYPE_PLASMID,
     _next_order_id as next_transfection_order_id,
 )
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, clean_text, model_fields
@@ -44,6 +44,7 @@ MISSING_SYNTHESIS = "合成与验证工单不存在"
 STATUS_OPEN = "进行中"
 STATUS_CONCLUDED = "已结题"
 STATUS_HANDED = "已交转染"
+TERMINAL_STATUSES = frozenset({STATUS_CONCLUDED, STATUS_HANDED, "结题", "已完成"})
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED, STATUS_HANDED)
 
 EDITABLE = (
@@ -212,9 +213,19 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _is_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
+
+
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     """新建或改手填字段。内部工单号在这里生成，系统订单号只接受客户端传来的值。"""
     payload = dict(data or {})
+    mark_started = _is_flag(payload.pop("mark_started", False))
+    mark_finished = _is_flag(payload.pop("mark_finished", False))
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("工单 ID 不正确")
@@ -228,7 +239,22 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
+        incoming_start = (
+            clean_field(FIELDS["start_date"], payload.get("start_date"))
+            if "start_date" in payload
+            else None
+        )
+        if (mark_started or (incoming_start is not None and incoming_start != row.start_date)) and (
+            row.status in TERMINAL_STATUSES or row.status != STATUS_OPEN
+        ):
+            raise ConflictError("当前状态不能再点开始")
+    stamped_start = clean_field(FIELDS["start_date"], payload.pop("start_date", None)) if mark_started else None
+    stamped_conclude = clean_field(FIELDS["conclude_date"], payload.pop("conclude_date", None)) if mark_finished else None
     _apply_fields(row, payload)
+    if mark_started and row.start_date is None:
+        row.start_date = stamped_start or today_local()
+    if mark_finished and row.conclude_date is None:
+        row.conclude_date = stamped_conclude or today_local()
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]

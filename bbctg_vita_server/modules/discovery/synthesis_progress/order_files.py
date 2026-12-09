@@ -180,15 +180,17 @@ def _write_well_detail(ws, plates: dict[str, list], missing: list[str]) -> None:
     auto_fit_worksheet_columns(ws)
 
 
+def _ci_eq(db: Session, col, val):
+    return (col.collate("NOCASE") if db.bind is not None and db.bind.dialect.name == "sqlite" else col) == val
+
+
 def _load_layout(db: Session, row_id: int):
     row = _order(db, row_id)
     order_no = str(row.order_no or "").strip()
     if not order_no:
         raise ValueError("请先填写订单号")
     records = db.scalars(
-        select(SynthesisSupernatantWell).where(
-            SynthesisSupernatantWell.order_no.in_({order_no, order_no.lower(), order_no.upper()})
-        )
+        select(SynthesisSupernatantWell).where(_ci_eq(db, SynthesisSupernatantWell.order_no, order_no))
     ).all()
     wells = sorted(
         (item for item in records if not item.not_synthesized),

@@ -152,6 +152,10 @@ def parse_payload(raw: bytes) -> tuple[str, str, dict[str, dict[str, dict[str, A
     return order_no, corp_name, plates, list(not_synthesized)
 
 
+def _ci_eq(db: Session, col, val):
+    return (col.collate("NOCASE") if db.bind is not None and db.bind.dialect.name == "sqlite" else col) == val
+
+
 def _mark_shipped(db: Session, order_no: str, ship_date: str, well_count: int, *, keep_date: bool = False) -> None:
     """合成与验证的发货日期、发货个数只取上清推送：首次推送当天、板上蛋白数。
     keep_date：补查到的布局不知道实际发货日，已有发货日期的工单不改日期。"""
@@ -159,7 +163,7 @@ def _mark_shipped(db: Session, order_no: str, ship_date: str, well_count: int, *
 
     orders = db.scalars(
         select(DiscoverySynthesisOrder).where(
-            DiscoverySynthesisOrder.order_no.in_({order_no, order_no.lower(), order_no.upper()}),
+            _ci_eq(db, DiscoverySynthesisOrder.order_no, order_no),
             DiscoverySynthesisOrder.supply_mode == SUPPLY_MODE_ARRIVAL,
             DiscoverySynthesisOrder.status.not_in((STATUS_COMPLETED, STATUS_CANCELLED)),
         )
@@ -181,7 +185,7 @@ def receive(db: Session, raw: bytes, *, pulled: bool = False) -> dict[str, Any]:
     # 对方一单会分几批推，同一块板可能拆在不同批里，所以只按孔位覆盖，不删整板
     order_no, corp_name, plates, not_synthesized = parse_payload(raw)
     rows = db.scalars(
-        select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no == order_no)
+        select(SynthesisSupernatantWell).where(_ci_eq(db, SynthesisSupernatantWell.order_no, order_no))
     ).all()
     existing = {(row.plate_no, row.well_no): row for row in rows if not row.not_synthesized}
     now = now_local()
@@ -221,7 +225,7 @@ def receive(db: Session, raw: bytes, *, pulled: bool = False) -> dict[str, Any]:
         db.flush()
         proteins = db.scalar(
             select(func.count(func.distinct(SynthesisSupernatantWell.sample_name))).where(
-                SynthesisSupernatantWell.order_no == order_no, SynthesisSupernatantWell.not_synthesized.is_(False)
+                _ci_eq(db, SynthesisSupernatantWell.order_no, order_no), SynthesisSupernatantWell.not_synthesized.is_(False)
             )
         )
         _mark_shipped(db, order_no, ship_date, proteins or 0, keep_date=pulled)

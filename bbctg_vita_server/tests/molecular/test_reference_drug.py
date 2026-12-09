@@ -14,7 +14,7 @@ from main import create_app
 from models.molecular_cell import MolecularReferenceDrug
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
-from core.errors import ForbiddenError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.reference_drug import service
 from support import DbTestCase
@@ -115,17 +115,33 @@ class ReferenceDrugTests(DbTestCase):
         )
         self.db.add(row)
         self.db.commit()
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": row.id, "synthesis_started_at": "2026-12-01"})
+        self.db.rollback()
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": row.id, "mark_started": True})
+        self.db.rollback()
         kept = service.save(self.db, {
             "id": row.id,
-            "synthesis_started_at": "2026-12-01",
+            "synthesis_started_at": "",
             "synthesis_ended_at": "",
             "status": "等待合成",
         })
         self.assertEqual(kept["status"], service.STATUS_STORED)
         self.assertEqual(kept["ordered_by"], "旧人")
         self.assertEqual(kept["antibody_name"], "旧抗体")
-        self.assertEqual(kept["synthesis_started_at"], "2026-12-01 00:00:00")
+        self.assertIsNone(kept["synthesis_started_at"])
         self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
+
+        concurrent = service.save(self.db, {"antibody_name": "并发抗体"}, ordered_by="杨静")
+        first_start = service.save(self.db, {"id": concurrent["id"], "synthesis_started_at": "2026-12-09 09:00:00"})
+        second_start = service.save(self.db, {"id": concurrent["id"], "synthesis_started_at": "2026-12-09 09:05:00", "mark_started": True})
+        self.assertEqual(first_start["synthesis_started_at"], "2026-12-09 09:00:00")
+        self.assertEqual(second_start["synthesis_started_at"], "2026-12-09 09:00:00")
+        first_end = service.save(self.db, {"id": concurrent["id"], "synthesis_ended_at": "2026-12-09 18:00:00"})
+        second_end = service.save(self.db, {"id": concurrent["id"], "synthesis_ended_at": "2026-12-09 18:05:00", "mark_finished": True})
+        self.assertEqual(first_end["synthesis_ended_at"], "2026-12-09 18:00:00")
+        self.assertEqual(second_end["synthesis_ended_at"], "2026-12-09 18:00:00")
 
     def test_remark_keeps_breaks_and_leaves_status_and_times(self):
         created = service.save(self.db, {
@@ -290,7 +306,37 @@ class ReferenceDrugTests(DbTestCase):
             with self.assertRaisesRegex(ValueError, "Excel 读取失败"):
                 service.import_workbook(self.db, b"xlsx", "损坏.xlsx", ordered_by="杨静")
         self.assertEqual(closed, ["no_active", "broken"])
-        self.assertEqual(broken_sheet.kwargs, {"max_row": 2002, "max_col": 20, "values_only": True})
+        self.assertEqual(broken_sheet.kwargs, {"max_row": 2003, "max_col": 25, "values_only": True})
+
+        too_many_rows = _workbook([
+            service.TEMPLATE_HEADERS,
+            *(["VISTA", f"Ab-{idx}", "VH", "EVQL", "VL", "DIQM"] for idx in range(2001)),
+        ])
+        with self.assertRaisesRegex(ValueError, "单次最多导入 2000 行数据，请分批上传"):
+            service.import_workbook(self.db, too_many_rows, "超限.xlsx", ordered_by="杨静")
+        self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 2)
+
+        formula_row = service.save(self.db, {
+            "target_name": "@VISTA",
+            "antibody_name": "+Ab",
+            "heavy_chain_name": "-VH",
+        }, ordered_by="杨静")
+        service.save(self.db, {"id": formula_row["id"], "remark": "=1+1"}, ordered_by="杨静")
+        formula_out, _ = service.export_workbook(self.db, {"ids": [formula_row["id"]]})
+        import zipfile
+        with zipfile.ZipFile(BytesIO(formula_out.getvalue())) as zf:
+            sheet_xml = zf.read("xl/worksheets/sheet1.xml")
+        self.assertNotIn(b"<f>", sheet_xml)
+        formula_out.seek(0)
+        formula_sheet = load_workbook(formula_out).active
+        remark_cell = formula_sheet.cell(row=2, column=len(service.PAGE_HEADERS))
+        target_cell = formula_sheet.cell(row=2, column=2)
+        ab_cell = formula_sheet.cell(row=2, column=3)
+        vh_cell = formula_sheet.cell(row=2, column=4)
+        for cell, expected in ((remark_cell, "=1+1"), (target_cell, "@VISTA"), (ab_cell, "+Ab"), (vh_cell, "-VH")):
+            self.assertIn(cell.data_type, ("s", "inlineStr"))
+            self.assertNotEqual(cell.data_type, "f")
+            self.assertEqual(cell.value, expected)
 
     def test_upload_does_not_call_external_systems(self):
         for token in ("requests", "httpx", "urllib", "PROTEIN_GENE", "ONE_DB", "biocytogen", "陈国峰"):

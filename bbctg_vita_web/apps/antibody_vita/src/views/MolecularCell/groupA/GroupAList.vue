@@ -62,10 +62,10 @@
         <ElTableColumn prop="status" label="状态" width="96" />
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.start_date" @mousedown.stop @click.stop="stampList(row, 'start_date')">
+            <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
-            <span v-else>{{ row.start_date || '' }}</span>
+            <span v-else>{{ row.start_date || '-' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="结束时间" width="112">
@@ -487,16 +487,21 @@ export default {
       row[key] = this.todayText()
       await this.saveManual(key)
     },
+    isTerminalStatus(status) {
+      return ['已结题', '已交转染', '结题', '已完成'].includes(status)
+    },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
       if (!this.canEdit || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
+      if (key === 'start_date' && this.isTerminalStatus(row.status)) return
       const token = `${row.id}:${key}`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
-        const saved = await saveGroupAOrder({ id: row.id, [key]: this.todayText() })
+        const flag = key === 'start_date' ? { mark_started: true } : { mark_finished: true }
+        const saved = await saveGroupAOrder({ id: row.id, [key]: this.todayText(), ...flag })
         this.patchRow(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })

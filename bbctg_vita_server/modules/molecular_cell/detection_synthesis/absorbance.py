@@ -125,10 +125,15 @@ def parse_elisa_bytes(content: bytes, filename: str) -> dict[str, Any] | None:
             named: list[dict[str, Any]] = []
             fallback: list[tuple[str, list[list[Any]], list[list[float | None]]]] = []
             for worksheet in workbook.worksheets:
-                rows = [
+                raw_rows = [
                     list(row)
-                    for row in worksheet.iter_rows(max_row=500, max_col=40, values_only=True)
+                    for row in worksheet.iter_rows(max_row=501, max_col=41, values_only=True)
                 ]
+                if len(raw_rows) > 500 and any(_cell_str(val) != "" for val in raw_rows[500]):
+                    return None
+                if any(len(row) > 40 and _cell_str(row[40]) != "" for row in raw_rows):
+                    return None
+                rows = [row[:40] for row in raw_rows[:500]]
                 matrix = extract_matrix(rows)
                 if not matrix:
                     continue

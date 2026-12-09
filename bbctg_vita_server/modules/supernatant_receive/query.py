@@ -83,6 +83,10 @@ def _fetch(url: str, token: str, order_no: str) -> tuple[str, dict[str, Any] | N
     return FAILED, None, f"合成公司查询失败：{message[:100] or '未说明原因'}"
 
 
+def _ci_eq(db: Session, col, val):
+    return (col.collate("NOCASE") if db.bind is not None and db.bind.dialect.name == "sqlite" else col) == val
+
+
 def pull_order(db: Session, corp: str, order_no: str) -> dict[str, Any]:
     """查一个订单号；查到就入库。不论结果都记下补查时间。"""
     corp = str(corp or "").strip()
@@ -104,9 +108,7 @@ def pull_order(db: Session, corp: str, order_no: str) -> dict[str, Any]:
     now = now_local()
     key = str(order_no or "").strip()
     for row in db.scalars(
-        select(DiscoverySynthesisOrder).where(
-            DiscoverySynthesisOrder.order_no.in_({key, key.lower(), key.upper()})
-        )
+        select(DiscoverySynthesisOrder).where(_ci_eq(db, DiscoverySynthesisOrder.order_no, key))
     ):
         row.supernatant_checked_at = now
     db.commit()
@@ -118,7 +120,7 @@ def pull_pending(db: Session) -> dict[str, Any]:
     if not urls:
         return {"skipped": True, "message": "未配置 SUPERNATANT_QUERY_URLS 或查询令牌，已跳过"}
     received = exists().where(
-        SynthesisSupernatantWell.order_no == func.trim(DiscoverySynthesisOrder.order_no)
+        _ci_eq(db, SynthesisSupernatantWell.order_no, func.trim(DiscoverySynthesisOrder.order_no))
     )
     due = (today_local() - timedelta(days=PULL_AFTER_DAYS)).isoformat()
     rows = db.execute(

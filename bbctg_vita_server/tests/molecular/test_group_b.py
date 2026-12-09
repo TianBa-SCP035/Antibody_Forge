@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api import api_routes
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.molecular_cell import MolecularGroupBOrder, MolecularTransfectionOrder
@@ -163,9 +163,10 @@ class GroupBTests(DbTestCase):
             "id": created["id"],
             "eng_type": "合成",
             "build_need_type": "报告细胞系",
+            "start_date": "",
             "remark": "还在",
         }, created_by="杨静")
-        started = service.save(self.db, {"id": created["id"], "mark_started": True, "start_date": ""})
+        started = service.save(self.db, {"id": created["id"], "mark_started": True})
         self.assertEqual(started["start_date"], today)
         self.assertEqual(started["status"], service.STATUS_SYNTHESIZING)
         self.assertEqual(started["build_need_type"], "报告细胞系")
@@ -189,6 +190,28 @@ class GroupBTests(DbTestCase):
         self.assertEqual(changed["status"], service.STATUS_BUILDING)
         self.assertEqual(changed["start_date"], "2026-12-03")
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_terminal_order_rejects_start_and_existing_start_date_is_preserved(self):
+        preset = service.save(self.db, {"project_code": "P-KEEP", "eng_type": "合成", "start_date": "2026-01-15"})
+        started = service.save(self.db, {"id": preset["id"], "mark_started": True})
+        self.assertEqual(started["start_date"], "2026-01-15")
+        self.assertEqual(started["status"], service.STATUS_SYNTHESIZING)
+
+        closed_row = service.save(self.db, {"project_code": "P-CLOSED", "eng_type": "改造"})
+        service.close_status(self.db, closed_row["id"])
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": closed_row["id"], "mark_started": True})
+        self.db.rollback()
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": closed_row["id"], "start_date": "2026-12-09"})
+        self.db.rollback()
+
+        done_row = service.save(self.db, {"project_code": "P-DONE", "eng_type": "合成"})
+        service.conclude(self.db, done_row["id"])
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": done_row["id"], "mark_started": True})
+        self.db.rollback()
+        self.assertEqual(service.load_order(self.db, done_row["id"]).status, service.STATUS_DONE)
 
     def test_remark_only_named_editors_and_finish_closes(self):
         created = service.save(self.db, {

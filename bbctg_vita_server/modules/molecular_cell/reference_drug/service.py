@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from core.errors import ForbiddenError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularReferenceDrug
 from utils.clock import now_local
@@ -27,12 +27,14 @@ _Row = MolecularReferenceDrug
 STATUS_WAITING = "等待合成"
 STATUS_RUNNING = "合成中"
 STATUS_STORED = "已入库"
+TERMINAL_STATUSES = frozenset({STATUS_STORED, "结题", "已完成"})
 MISSING_ROW = "对照药记录不存在"
 REF_PREFIX = "REF-"
 REF_RANDOM_LEN = 6
 REF_ALPHABET = string.ascii_uppercase + string.digits
 REF_ATTEMPTS = 20
-MAX_IMPORT_ROWS = 1000
+MAX_EXPORT_ROWS = 1000
+MAX_IMPORT_ROWS = 2000
 MAX_SEQUENCE = 20000
 
 TEMPLATE_HEADERS = ("靶点", "抗体名称", "重链名称", "重链序列", "轻链名称", "轻链序列")
@@ -211,9 +213,17 @@ def _apply(row: _Row, payload: dict[str, Any], *, owner: bool = False) -> dict[s
     return updates
 
 
-def _guard(payload: dict[str, Any], actor: str | None, can_edit: bool) -> None:
+def _is_flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    return str(value or "").strip().lower() in {"1", "true", "yes"}
+
+
+def _guard(payload: dict[str, Any], actor: str | None, can_edit: bool, *, mark_time: bool = False) -> None:
     """备注不在这里按人名拦，页面只给杨静、王雅洁出输入框。"""
-    if any(key in payload for key in TIME_FIELDS) and not can_edit:
+    if (mark_time or any(key in payload for key in TIME_FIELDS)) and not can_edit:
         raise ForbiddenError("没有权限修改合成时间")
     if any(key in payload for key in OWNER_FIELDS) and _actor(actor) not in ORDER_EDITORS:
         raise ForbiddenError("只有杨静或王雅洁能改下单人和下单时间")
@@ -289,6 +299,8 @@ def save(
     写入非空的合成结束时间时，状态改为已入库。
     """
     payload = dict(data or {})
+    mark_started = _is_flag(payload.pop("mark_started", False))
+    mark_finished = _is_flag(payload.pop("mark_finished", False))
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("记录 ID 不正确")
@@ -301,11 +313,29 @@ def save(
         row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
         if row is None:
             raise NotFoundError(MISSING_ROW)
-        _guard(payload, ordered_by, can_edit)
+        _guard(payload, ordered_by, can_edit, mark_time=mark_started or mark_finished)
         owner = True
-    updates = _apply(row, payload, owner=owner)
-    ending = updates.get("synthesis_ended_at") if "synthesis_ended_at" in updates else None
-    _sync_status(row, mark_stored=ending is not None)
+    updates = _collect(payload, owner=owner)
+    starting = mark_started or (
+        updates.get("synthesis_started_at") is not None
+        and (row_id is None or updates.get("synthesis_started_at") != row.synthesis_started_at)
+    )
+    if row_id is not None and starting and row.status in TERMINAL_STATUSES:
+        raise ConflictError("当前状态不能再点开始")
+    if starting:
+        if row.synthesis_started_at is not None:
+            updates.pop("synthesis_started_at", None)
+        elif updates.get("synthesis_started_at") is None:
+            updates["synthesis_started_at"] = now_local().replace(microsecond=0)
+    finishing = mark_finished or updates.get("synthesis_ended_at") is not None
+    if finishing:
+        if row.synthesis_ended_at is not None:
+            updates.pop("synthesis_ended_at", None)
+        elif updates.get("synthesis_ended_at") is None:
+            updates["synthesis_ended_at"] = now_local().replace(microsecond=0)
+    for key, value in updates.items():
+        setattr(row, key, value)
+    _sync_status(row, mark_stored=finishing)
     db.commit()
     db.refresh(row)
     return row.to_dict()
@@ -349,8 +379,8 @@ def _selected_ids(data: dict[str, Any]) -> list[int]:
         ids.append(row_id)
     if not ids:
         raise ValueError("请先勾选要下载的行")
-    if len(ids) > MAX_IMPORT_ROWS:
-        raise ValueError(f"一次最多下载 {MAX_IMPORT_ROWS} 行")
+    if len(ids) > MAX_EXPORT_ROWS:
+        raise ValueError(f"一次最多下载 {MAX_EXPORT_ROWS} 行")
     return ids
 
 
@@ -411,6 +441,10 @@ def _read_upload(db: Session, content: bytes) -> bytes:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
+def _has_cell(row: list[Any]) -> bool:
+    return any(value is not None and str(value).strip() != "" for value in row)
+
+
 def _sheet_rows(content: bytes, filename: str) -> list[list[Any]]:
     if filename and not filename.lower().endswith(".xlsx"):
         raise ValueError("仅支持 .xlsx 格式的 Excel 文件")
@@ -423,12 +457,25 @@ def _sheet_rows(content: bytes, filename: str) -> list[list[Any]]:
         if sheet is None:
             raise ValueError("上传文件缺少工作表")
         try:
-            raw_rows = [list(row) for row in sheet.iter_rows(max_row=2002, max_col=20, values_only=True)]
+            raw_rows = [list(row) for row in sheet.iter_rows(max_row=2003, max_col=25, values_only=True)]
         except Exception as exc:
             raise ValueError(f"Excel 读取失败：{exc}") from None
     finally:
         book.close()
-    return [row for row in raw_rows if any(value is not None and str(value).strip() != "" for value in row)]
+    overflow = raw_rows[2002:]
+    rows = [row for row in raw_rows[:2002] if _has_cell(row)]
+    if any(_has_cell(row) for row in overflow):
+        if rows:
+            indexes = _header_index(rows[0])
+            has_data = any(
+                any(idx < len(row) and row[idx] is not None and str(row[idx]).strip() != "" for idx in indexes.values())
+                for row in overflow
+            )
+        else:
+            has_data = True
+        if has_data:
+            raise ValueError("单次最多导入 2000 行数据，请分批上传")
+    return rows
 
 
 def _header_index(header: list[Any]) -> dict[str, int]:
@@ -468,7 +515,7 @@ def import_workbook(
     if not parsed:
         raise ValueError("Excel 中没有可导入的数据行")
     if len(parsed) > MAX_IMPORT_ROWS:
-        raise ValueError(f"一次最多导入 {MAX_IMPORT_ROWS} 行")
+        raise ValueError("单次最多导入 2000 行数据，请分批上传")
     reserved: set[str] = set()
     for item in parsed:
         row = _new_row(db, reserved, ordered_by)

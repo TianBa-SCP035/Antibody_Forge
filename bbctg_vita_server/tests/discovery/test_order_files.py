@@ -138,6 +138,15 @@ class OrderFileTests(DbTestCase):
         blank = order_files.plate_layout_preview(self.db, empty.id)
         self.assertEqual((blank["plates"], blank["message"]), ([], order_files.LAYOUT_MISSING))
 
+        mixed = self._synthesis(synthesis_order_id="SYN-261123-MIXED01", order_no="muc1-his", target_name="MUC1")
+        self.db.add(SynthesisSupernatantWell(
+            order_no="Muc1-His", corp_name="擎科", plate_no="PM1", well_no="A01", sample_name="AbMix",
+        ))
+        self.db.commit()
+        mixed_preview = order_files.plate_layout_preview(self.db, mixed.id)
+        self.assertEqual(mixed_preview["message"], "")
+        self.assertEqual(mixed_preview["plates"][0]["wells"][0]["sample_name"], "AbMix")
+
     def test_plate_layout_query_follows_company_order_no_not_supply_mode(self):
         from modules.supernatant_receive import query
 

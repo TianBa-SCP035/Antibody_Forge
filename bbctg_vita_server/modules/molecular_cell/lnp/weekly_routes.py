@@ -28,7 +28,7 @@ class ConfirmRequest(BaseModel):
 class RemarkRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: int = Field(gt=0)
-    remark: str | None = None
+    remark: str | None
 
 
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])

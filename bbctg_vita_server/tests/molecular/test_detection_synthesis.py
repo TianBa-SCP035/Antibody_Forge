@@ -597,6 +597,24 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertIsNone(absorbance.parse_elisa_bytes(b"a,b\x00c\n1,2", "fake.csv"))
         self.assertIsNone(absorbance.parse_elisa_bytes(b"not-a-valid-zip", "broken.xlsx"))
 
+        over_rows_book = Workbook()
+        over_rows_sheet = over_rows_book.active
+        over_rows_sheet.append(["", *range(1, 13)])
+        over_rows_sheet.append(["A", 0.5, *([None] * 11)])
+        over_rows_sheet.cell(row=501, column=1, value="overflow")
+        over_rows_buf = io.BytesIO()
+        over_rows_book.save(over_rows_buf)
+        self.assertIsNone(absorbance.parse_elisa_bytes(over_rows_buf.getvalue(), "over_rows.xlsx"))
+
+        over_cols_book = Workbook()
+        over_cols_sheet = over_cols_book.active
+        over_cols_sheet.append(["", *range(1, 13)])
+        over_cols_sheet.append(["A", 0.5, *([None] * 11)])
+        over_cols_sheet.cell(row=2, column=41, value="overflow")
+        over_cols_buf = io.BytesIO()
+        over_cols_book.save(over_cols_buf)
+        self.assertIsNone(absorbance.parse_elisa_bytes(over_cols_buf.getvalue(), "over_cols.xlsx"))
+
     def test_archive_rejects_too_many_entries_and_symlinks(self):
         self._pcr()
         row = self._one()

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
@@ -211,6 +211,30 @@ class GroupATests(DbTestCase):
                     service.file_download(self.db, file_id)
         self.assertEqual(saved["files"][0]["original_name"], "策略.xlsx")
         self.assertTrue(saved["files"][0]["storage_path"].startswith("/group_a/"))
+
+    def test_terminal_order_rejects_start_and_stamps_preserve_existing_dates(self):
+        order = service.save(self.db, {"project_code": "P-STAMP"})
+        first = service.save(self.db, {"id": order["id"], "start_date": "2026-01-10", "mark_started": True})
+        second = service.save(self.db, {"id": order["id"], "start_date": "2026-01-20", "mark_started": True})
+        self.assertEqual(first["start_date"], "2026-01-10")
+        self.assertEqual(second["start_date"], "2026-01-10")
+
+        concluded = service.conclude(self.db, order["id"])
+        self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": order["id"], "mark_started": True})
+        self.db.rollback()
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": order["id"], "start_date": "2026-02-01"})
+        self.db.rollback()
+        echoed = service.save(self.db, {"id": order["id"], "start_date": "2026-01-10", "project_code": "P-ECHO"})
+        self.assertEqual(echoed["project_code"], "P-ECHO")
+
+        handed = service.save(self.db, {"project_code": "P-HAND"})
+        service.handoff_to_transfection(self.db, handed["id"])
+        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+            service.save(self.db, {"id": handed["id"], "mark_started": True})
+        self.db.rollback()
 
 
 def _user(permissions) -> UserContext:

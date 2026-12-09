@@ -300,6 +300,23 @@ class SupernatantReceiveTest(DbTestCase):
         self.db.refresh(shipped)
         self.assertEqual((shipped.arrival_date, shipped.arrival_count), ("2026-11-25", 1))
 
+        mixed_order = self._order("Muc1-His", synthetic_corp="擎科", synthetic_date="2026-11-01")
+        receive_resp = self.client.post(URL, json=_payload(
+            _well("PM1", "A1", "AbMix"), order_no="muc1-his",
+        ))
+        self.assertEqual(receive_resp.status_code, 200)
+        self.db.refresh(mixed_order)
+        self.assertIsNotNone(mixed_order.arrival_date)
+        self.assertEqual(mixed_order.arrival_count, 1)
+        qingke_only = SimpleNamespace(
+            supernatant_query_urls="擎科=http://q", supernatant_query_tokens="擎科=qk", supernatant_receive_token="",
+        )
+        with patch("modules.supernatant_receive.query.get_settings", return_value=qingke_only), \
+                patch("modules.supernatant_receive.query.requests.post", side_effect=AssertionError("已收货混排大小写不应再漏查")), \
+                patch("modules.supernatant_receive.query.today_local", return_value=now.date()):
+            pending_res = query.pull_pending(self.db)
+        self.assertEqual(pending_res["total"], 0)
+
     def test_bad_body_and_missing_order(self):
         cases = (
             (b"{bad", "JSON 格式错误"),

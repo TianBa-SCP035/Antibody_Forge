@@ -864,6 +864,40 @@ class LibraryFileTests(DbTestCase):
         self.assertEqual(self.db.query(MolecularLibraryResultPackage).count(), 1)
         self.assertEqual(len(service.list_files(self.db, first["id"])["items"]), 1)
 
+        mixed_first = self._barcode_order("C789", i5_sequence="GGGG")
+        seq_g = _read("GGGG")
+        service.upload_batch(
+            self.db,
+            [
+                UploadFile(filename="C789_M13F.seq", file=io.BytesIO(seq_g)),
+                UploadFile(filename="assembled.txt", file=io.BytesIO(b"assembled-m")),
+                UploadFile(filename="trimmed.txt", file=io.BytesIO(b"trimmed-m")),
+            ],
+            [
+                "Muc1-His/测序结果/C789_M13F.seq",
+                "Muc1-His/拼接结果/assembled.txt",
+                "Muc1-His/去载体序列/trimmed.txt",
+            ],
+            "tester",
+        )
+        mixed_again = service.upload_batch(
+            self.db,
+            [
+                UploadFile(filename="C789_M13F.seq", file=io.BytesIO(seq_g)),
+                UploadFile(filename="assembled.txt", file=io.BytesIO(b"assembled-m")),
+                UploadFile(filename="trimmed.txt", file=io.BytesIO(b"trimmed-m")),
+            ],
+            [
+                "muc1-his/测序结果/C789_M13F.seq",
+                "muc1-his/拼接结果/assembled.txt",
+                "muc1-his/去载体序列/trimmed.txt",
+            ],
+            "tester",
+        )
+        self.assertEqual(mixed_again["summary"][0]["outcome"], "already")
+        self.assertEqual(self.db.query(MolecularLibraryResultPackage).count(), 2)
+        self.assertEqual(len(service.list_files(self.db, mixed_first["id"])["items"]), 1)
+
     def test_same_name_with_different_paths_stays_a_separate_package(self):
         self._barcode_order("C123", i5_sequence="AAAA")
         self._barcode_order("C456", i5_sequence="CCCC")

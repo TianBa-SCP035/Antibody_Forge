@@ -560,6 +560,13 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(remarked.json()["data"]["remark"], "第一行\n第二行")
         self.assertEqual(remarked.json()["data"]["status"], "待确认")
         self.assertIsNone(remarked.json()["data"]["concentration"])
+        missing_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id})
+        self.assertEqual(missing_remark.status_code, 422)
+        self.db.refresh(weekly)
+        self.assertEqual(weekly.remark, "第一行\n第二行")
+        cleared_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id, "remark": None})
+        self.assertEqual(cleared_remark.status_code, 200, cleared_remark.text)
+        self.assertIsNone(cleared_remark.json()["data"]["remark"])
         confirm_only = self._make_client({"molecular.lnp_weekly.confirm"})
         blocked_remark = confirm_only.post("/api/molecular-cell/lnp-weekly/remark", json={
             "id": weekly.id, "remark": "不行",

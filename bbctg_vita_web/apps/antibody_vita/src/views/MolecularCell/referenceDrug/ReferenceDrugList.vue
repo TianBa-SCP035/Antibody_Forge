@@ -98,10 +98,10 @@
         </ElTableColumn>
         <ElTableColumn label="合成开始时间" min-width="168">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.synthesis_started_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
+            <span v-if="canEdit && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
-            <span v-else>{{ row.synthesis_started_at || '' }}</span>
+            <span v-else>{{ row.synthesis_started_at || '-' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="合成结束时间" min-width="168">
@@ -338,17 +338,25 @@ export default {
       const pad = (value) => String(value).padStart(2, '0')
       return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
     },
+    shown(value) {
+      return value == null ? '' : String(value)
+    },
+    isTerminalStatus(status) {
+      return [this.storedStatus, '结题', '已完成'].includes(status)
+    },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
       if (!this.canEdit || !row?.id || row[key]) return
       if (key !== 'synthesis_started_at' && key !== 'synthesis_ended_at') return
+      if (key === 'synthesis_started_at' && this.isTerminalStatus(row.status)) return
       const token = `${row.id}:${key}`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
-        const saved = await saveReferenceDrug({ id: row.id, [key]: this.nowText() })
+        const flag = key === 'synthesis_started_at' ? { mark_started: true } : { mark_finished: true }
+        const saved = await saveReferenceDrug({ id: row.id, [key]: this.nowText(), ...flag })
         this.patchRow(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
@@ -358,14 +366,33 @@ export default {
         this.stamping = next
       }
     },
-    patchRow(saved) {
-      const index = this.list.findIndex((item) => item.id === saved.id)
-      if (index < 0) return
-      const next = this.blankCell({ ...this.list[index], ...saved })
-      this.list.splice(index, 1, next)
+    patchRow(saved, savedKey = null, sentValue = undefined) {
+      const current = this.list.find((item) => item.id === saved?.id)
+      if (!current) return
+      const normalized = this.blankCell(saved)
+      const nextBase = { ...(this.baselines[saved.id] || {}) }
+      for (const linked of ['status', 'synthesis_started_at', 'synthesis_ended_at', 'updated_at']) {
+        if (linked in normalized) current[linked] = normalized[linked]
+      }
+      if (savedKey) {
+        if (savedKey in normalized) {
+          nextBase[savedKey] = normalized[savedKey] ?? ''
+          if (sentValue === undefined || this.shown(current[savedKey]) === this.shown(sentValue)) {
+            current[savedKey] = normalized[savedKey]
+          }
+        }
+      } else {
+        for (const key of CELL_KEYS) {
+          if (!(key in normalized)) continue
+          if (this.shown(current[key]) === this.shown(nextBase[key])) {
+            current[key] = normalized[key]
+            nextBase[key] = normalized[key] ?? ''
+          }
+        }
+      }
       this.baselines = {
         ...this.baselines,
-        [saved.id]: Object.fromEntries(CELL_KEYS.map((key) => [key, next[key] ?? ''])),
+        [saved.id]: nextBase,
       }
     },
     async commitCell(row, key) {
@@ -373,12 +400,15 @@ export default {
       if (OWNER_KEYS.has(key) && !this.canEditOrder) return
       const value = row[key] ?? ''
       const previous = this.baselines[row.id]?.[key] ?? ''
-      if (String(value ?? '') === String(previous ?? '')) return
+      if (this.shown(value) === this.shown(previous)) return
       try {
         const saved = await saveReferenceDrug({ id: row.id, [key]: value })
-        this.patchRow(saved)
+        this.patchRow(saved, key, value)
       } catch (error) {
-        row[key] = previous
+        const current = this.list.find((item) => item.id === row.id) || row
+        if (this.shown(current[key]) === this.shown(value)) {
+          current[key] = previous
+        }
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },

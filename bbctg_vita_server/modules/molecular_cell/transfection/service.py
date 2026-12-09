@@ -966,6 +966,7 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
             select(MolecularDetectionOrder.id)
             .where(MolecularDetectionOrder.source_transfection_id == row.id)
             .limit(1)
+            .with_for_update()
         )
         is not None
     ):

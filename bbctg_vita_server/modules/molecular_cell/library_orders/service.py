@@ -2676,13 +2676,17 @@ def _package_file_rows(
     ).all())
 
 
+def _ci_eq(db: Session, col, val):
+    return (col.collate("NOCASE") if db.bind is not None and db.bind.dialect.name == "sqlite" else col) == val
+
+
 def _same_named_packages(
     db: Session,
     name: str,
 ) -> list[MolecularLibraryResultPackage]:
     rows = db.scalars(
         select(MolecularLibraryResultPackage)
-        .where(MolecularLibraryResultPackage.original_name.in_({name, name.lower(), name.upper()}))
+        .where(_ci_eq(db, MolecularLibraryResultPackage.original_name, name))
         .order_by(MolecularLibraryResultPackage.id.desc())
         .with_for_update()
     ).all()

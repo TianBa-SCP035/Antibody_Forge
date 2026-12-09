@@ -65,8 +65,9 @@ def _key(name: str) -> str:
     return name.lower()
 
 
-def _case_variants(names: list[str]) -> set[str]:
-    return {variant for name in names for variant in (name, name.lower(), name.upper())}
+def _ci_in(db: Session, col, names: list[str]):
+    target = col.collate("NOCASE") if db.bind is not None and db.bind.dialect.name == "sqlite" else col
+    return target.in_(list(dict.fromkeys(names)))
 
 
 def _problem_message(problems: list[str]) -> str:
@@ -123,7 +124,7 @@ def _fill_chains(
     known = {
         _key(protein.protein_name): protein
         for protein in db.scalars(
-            select(_Protein).where(_Protein.protein_name.in_(_case_variants(missing)))
+            select(_Protein).where(_ci_in(db, _Protein.protein_name, missing))
         ).all()
     } if missing else {}
     remote: dict[str, tuple[str, str | None]] = {}
@@ -193,16 +194,16 @@ def import_proteins(
     db.rollback()
     order = _editable_order(db, order_id)
 
-    lookup_names = _case_variants([name for _, name, _, _ in parsed])
+    names = [name for _, name, _, _ in parsed]
     existing = {
         _key(protein.protein_name): protein
         for protein in db.scalars(
             select(_Protein)
-            .where(_Protein.protein_name.in_(lookup_names))
+            .where(_ci_in(db, _Protein.protein_name, names))
             .order_by(_Protein.id)
             .with_for_update()
         ).all()
-    } if lookup_names else {}
+    } if names else {}
     used_elsewhere = set(
         db.scalars(
             select(_Item.protein_id).where(

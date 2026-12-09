@@ -39,9 +39,12 @@
       <ElTable
         v-loading="loading"
         :data="list"
-        size="small"
+        size="large"
+        border
         stripe
         row-key="id"
+        class="list-data-table"
+        style="width: 100%"
         empty-text="还没有对照药"
         @selection-change="onSelectionChange"
       >
@@ -128,7 +131,15 @@
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
+          <template #default="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="statusTone(row.status)"
+              :editable="false"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="操作" width="112" align="center">
           <template #default="{ row }">
             <div class="action-cell" @click.stop>
@@ -204,6 +215,7 @@ import {
   REFERENCE_DRUG_EDIT,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
+import { WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 
@@ -238,6 +250,7 @@ export default {
     ElTable,
     ElTableColumn,
     ElUpload,
+    WorkbenchStatusEditor,
   },
   setup() {
     return { Delete }
@@ -336,6 +349,11 @@ export default {
     },
     isTerminalStatus(status) {
       return [this.storedStatus, '结题', '已完成'].includes(status)
+    },
+    statusTone(status) {
+      if (status === '合成中') return 'primary'
+      if (status === '已入库' || status === '结题' || status === '已完成') return 'success'
+      return 'info'
     },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
@@ -481,12 +499,25 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.reference-drug-page {
+  position: relative;
+  min-height: 100%;
+  padding: var(--list-page-padding);
+  background: var(--list-page-bg);
+}
+
 .header-actions,
 .filter-strip {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .reference-drug-page :deep(.cell-editor) {

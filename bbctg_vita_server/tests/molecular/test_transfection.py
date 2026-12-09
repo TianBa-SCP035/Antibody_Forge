@@ -239,7 +239,7 @@ class TransfectionTests(DbTestCase):
         saved = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-16"})
         self.assertEqual(saved["status"], service.STATUS_AWAIT_TEST)
 
-    def test_pcr_assay_statuses_cannot_handoff_until_done(self):
+    def test_pcr_handoff_goes_to_detection_and_marks_done(self):
         order = self._order(
             transfection_type=service.TYPE_PCR,
             project_code="P9",
@@ -247,24 +247,78 @@ class TransfectionTests(DbTestCase):
             mouse_strain="RN",
             target_name="PD1",
             target_codes=["T1"],
-            transfected_on="2026-11-10",
-            finished_on="2026-11-14",
         )
-        proteins.import_proteins(self.db, order["id"], _rows(("A1", "H1", "L1")))
-        for status in (
-            service.STATUS_AWAIT_TEST,
-            service.STATUS_TESTING,
-            service.STATUS_TEST_DONE,
-            service.STATUS_SENT,
-        ):
-            if status != service.STATUS_AWAIT_TEST:
-                service.save(self.db, {"id": order["id"], "status": status})
-            with self.assertRaisesRegex(ValueError, "只有已完成"):
-                service.handoff_to_synthesis(self.db, order["id"])
-            self.db.rollback()
-        service.save(self.db, {"id": order["id"], "status": service.STATUS_DONE})
-        handed = service.handoff_to_synthesis(self.db, order["id"])
+        self.assertEqual(self.db.query(MolecularDetectionOrder).count(), 0)
+        handed = service.handoff_to_detection(self.db, order["id"], created_by="王五")
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
+        self.assertEqual(
+            (handed["order"]["transfected_on"], handed["order"]["finished_on"]),
+            ("2026-11-17", "2026-11-17"),
+        )
+        self.assertTrue(handed["detection_order_id"].startswith("DET-"))
+        self.assertEqual(handed["order"]["detection_order_id"], handed["detection_order_id"])
+        self.assertIsNone(handed["order"]["synthesis_order_id"])
+        self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 0)
+        detection = self.db.query(MolecularDetectionOrder).one()
+        self.assertEqual(detection.source_status, "待检测")
+        self.assertEqual(detection.project_code, "P9")
+        self.assertEqual(detection.pm, "李四")
+        self.assertEqual(detection.mouse_strain, "RN")
+        with self.assertRaisesRegex(ValueError, f"已交接到检测与合成 {detection.detection_order_id}"):
+            service.handoff_to_detection(self.db, order["id"])
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "检测与合成"):
+            service.handoff_to_synthesis(self.db, order["id"])
+        cancelled = service.save(self.db, {"transfection_type": service.TYPE_PCR, "status": service.STATUS_CANCELLED})
+        with self.assertRaisesRegex(ValueError, "已取消"):
+            service.handoff_to_detection(self.db, cancelled["id"])
+        self.assertEqual(self.db.query(MolecularDetectionOrder).count(), 1)
+
+    def test_conclude_sticks_and_does_not_create_downstream(self):
+        pcr = self._order(transfection_type=service.TYPE_PCR)
+        concluded = service.conclude(self.db, pcr["id"])
+        self.assertEqual(
+            (concluded["status"], concluded["transfected_on"], concluded["finished_on"], concluded["detection_order_id"]),
+            (service.STATUS_CONCLUDED, None, None, None),
+        )
+        self.assertEqual(self.db.query(MolecularDetectionOrder).count(), 0)
+        self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 0)
+        noted = service.save(self.db, {
+            "id": pcr["id"],
+            "remark": "结题后改备注",
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-12",
+        })
+        self.assertEqual(noted["status"], service.STATUS_CONCLUDED)
+        self.assertEqual((noted["transfected_on"], noted["finished_on"]), ("2026-11-10", "2026-11-12"))
+        self.assertEqual(self.db.query(MolecularDetectionOrder).count(), 0)
+        with self.assertRaisesRegex(ValueError, "已经结题"):
+            service.conclude(self.db, pcr["id"])
+        left = service.save(self.db, {"id": pcr["id"], "status": service.STATUS_PENDING})
+        self.assertEqual((left["status"], left["transfected_on"], left["finished_on"]), (service.STATUS_PENDING, None, None))
+
+        bare = self._order(pm="李四", mouse_strain="RN", target_name="PD1")
+        proteins.import_proteins(self.db, bare["id"], _rows(("A1", "H1", "L1")))
+        picked = service.save(self.db, {"id": bare["id"], "status": service.STATUS_CONCLUDED})
+        self.assertEqual(
+            (picked["status"], picked["transfected_on"], picked["finished_on"]),
+            (service.STATUS_CONCLUDED, None, None),
+        )
+        handed = service.handoff_to_synthesis(self.db, bare["id"])
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
+        self.assertEqual(
+            (handed["order"]["transfected_on"], handed["order"]["finished_on"]),
+            ("2026-11-17", "2026-11-17"),
+        )
         self.assertTrue(handed["synthesis_order_id"])
+        again = service.conclude(self.db, bare["id"])
+        self.assertEqual(again["status"], service.STATUS_CONCLUDED)
+        self.assertEqual(again["synthesis_order_id"], handed["synthesis_order_id"])
+        self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 1)
+        with self.assertRaisesRegex(ValueError, "不能再改状态"):
+            service.save(self.db, {"id": bare["id"], "status": service.STATUS_PENDING})
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularTransfectionOrder, bare["id"]).status, service.STATUS_CONCLUDED)
 
     def test_plasmid_finished_on_stays_done_and_rejects_pcr_statuses(self):
         order = self._order(transfected_on="2026-11-10", finished_on="2026-11-14")
@@ -330,15 +384,12 @@ class TransfectionTests(DbTestCase):
                 service.save(self.db, {"id": pcr["id"], "status": status})
             self.db.rollback()
 
-    def test_plasmid_checkout_statuses_cannot_handoff_until_done(self):
+    def test_plasmid_handoff_marks_done_from_checkout(self):
         order = self._done_order()
-        for status in (service.STATUS_AWAIT_CHECKOUT, service.STATUS_CHECKED_OUT):
-            service.save(self.db, {"id": order["id"], "status": status})
-            with self.assertRaisesRegex(ValueError, "只有已完成"):
-                service.handoff_to_synthesis(self.db, order["id"])
-            self.db.rollback()
-        service.save(self.db, {"id": order["id"], "status": service.STATUS_DONE})
+        service.save(self.db, {"id": order["id"], "status": service.STATUS_AWAIT_CHECKOUT})
         handed = service.handoff_to_synthesis(self.db, order["id"])
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
+        self.assertEqual(handed["order"]["finished_on"], "2026-11-14")
         self.assertTrue(handed["synthesis_order_id"])
 
     def test_import_registers_proteins_in_file_order(self):
@@ -882,7 +933,7 @@ class TransfectionTests(DbTestCase):
 
     def test_synthesis_handoff_needs_finished_order_with_proteins_and_required_fields(self):
         pending = self._order(pm="李四", mouse_strain="RN", target_name="PD1")
-        with self.assertRaisesRegex(ValueError, "只有已完成"):
+        with self.assertRaisesRegex(ValueError, "请先导入转染蛋白"):
             service.handoff_to_synthesis(self.db, pending["id"])
         self.db.rollback()
         empty = self._order(
@@ -1095,35 +1146,20 @@ class TransfectionTests(DbTestCase):
             "supply_mode": "改亚型",
         })
         self.assertEqual(dated["status"], service.STATUS_AWAIT_TEST)
-        dated = service.save(self.db, {"id": order["id"], "status": service.STATUS_DONE})
-        self.assertEqual(dated["status"], service.STATUS_DONE)
-        service.handoff_to_synthesis(self.db, order["id"])
-        synthesis = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
-        self.assertEqual(synthesis.order_no, order["transfection_order_id"])
-        self.assertEqual((synthesis.synthetic_count, synthesis.arrival_count), (5, 5))
+        with self.assertRaisesRegex(ValueError, "检测与合成"):
+            service.handoff_to_synthesis(self.db, order["id"])
+        self.db.rollback()
+        handed = service.handoff_to_detection(self.db, order["id"])
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
+        self.assertEqual(
+            self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).count(),
+            0,
+        )
         self.assertEqual(
             self.db.query(SynthesisSupernatantWell).filter_by(order_no=order["transfection_order_id"]).count(),
             0,
         )
-        self.assertEqual(synthesis.supply_mode, "改亚型")
-        self.assertEqual((str(synthesis.synthetic_date), str(synthesis.arrival_date)), ("2026-11-01", "2026-11-02"))
-
-        empty_dates = self._order(
-            transfection_type=service.TYPE_PCR,
-            pm="李四",
-            mouse_strain="RN",
-            target_name="PD1",
-            target_codes=["T1"],
-            transfected_on="2026-11-10",
-            finished_on="2026-11-14",
-        )
-        proteins.import_proteins(self.db, empty_dates["id"], _rows(("Ab3", "H3", None)))
-        service.save(self.db, {"id": empty_dates["id"], "status": service.STATUS_DONE})
-        service.handoff_to_synthesis(self.db, empty_dates["id"])
-        bare = self.db.query(DiscoverySynthesisOrder).filter_by(order_no=empty_dates["transfection_order_id"]).one()
-        self.assertIsNone(bare.synthetic_date)
-        self.assertIsNone(bare.arrival_date)
-        self.assertEqual((bare.synthetic_count, bare.arrival_count), (1, 1))
+        self.assertEqual(self.db.query(MolecularDetectionOrder).filter_by(source_transfection_id=order["id"]).count(), 1)
 
     def _synthesis(self, **fields):
         row = DiscoverySynthesisOrder(
@@ -1444,6 +1480,7 @@ class TransfectionHttpPermissionTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularDetectionOrder,
         DiscoverySynthesisOrder,
         SysFeatureFlag,
     )
@@ -1481,6 +1518,8 @@ class TransfectionHttpPermissionTests(DbTestCase):
             ("POST", "/api/molecular-cell/transfection/save", {"transfection_type": service.TYPE_PLASMID}),
             ("POST", "/api/molecular-cell/transfection/delete", {"id": 1}),
             ("POST", "/api/molecular-cell/transfection/handoff_library", {"library_order_id": 1}),
+            ("POST", "/api/molecular-cell/transfection/conclude", {"id": 1}),
+            ("POST", "/api/molecular-cell/transfection/handoff_detection", {"id": 1}),
             ("POST", "/api/molecular-cell/transfection/handoff_synthesis", {"id": 1}),
             ("GET", "/api/molecular-cell/transfection/plate_layout?order_id=1", None),
             ("GET", "/api/molecular-cell/transfection/plate_layout/export?order_id=1", None),
@@ -1507,6 +1546,11 @@ class TransfectionHttpPermissionTests(DbTestCase):
         )
         self.assertEqual(
             page_only.post("/api/molecular-cell/transfection/handoff_library", json={"library_order_id": 1}).status_code,
+            403,
+        )
+        self.assertEqual(page_only.post("/api/molecular-cell/transfection/conclude", json={"id": 1}).status_code, 403)
+        self.assertEqual(
+            page_only.post("/api/molecular-cell/transfection/handoff_detection", json={"id": 1}).status_code,
             403,
         )
         self.assertEqual(

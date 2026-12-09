@@ -153,6 +153,20 @@ def handoff_library(
     )
 
 
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="转染工单结题")])
+def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.conclude(db, data.id))
+
+
+@router.post("/handoff_detection", dependencies=[require(EDIT_PERMISSION, audit="交接转染工单至检测与合成")])
+def handoff_detection(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.handoff_to_detection(db, data.id, created_by=actor_name(current_user)))
+
+
 @router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, audit="交接转染工单至合成与验证")])
 def handoff_synthesis(
     data: HandoffSynthesisRequest,

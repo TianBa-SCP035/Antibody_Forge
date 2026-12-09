@@ -24,10 +24,10 @@ export const TYPE_HINTS = {
 }
 /** 列表统计块只用这四项。 */
 export const STATUS_OPTIONS = ['待转染', '转染中', '已完成', '已取消']
-/** 待出库、已出库只能手选；交接仍只认已完成。 */
-export const PLASMID_STATUS_OPTIONS = ['待转染', '转染中', '已完成', '待出库', '已出库', '已取消']
-/** PCR 在原四项之间加上检测流程；已完成仍可手选，交接只认这一项。不含出库两项。 */
-export const PCR_STATUS_OPTIONS = ['待转染', '转染中', '待检测', '检测中', '检测完成', '已送测', '已完成', '已取消']
+/** 待出库、已出库、结题只能手选。交接会把状态改成已完成。 */
+export const PLASMID_STATUS_OPTIONS = ['待转染', '转染中', '已完成', '待出库', '已出库', '结题', '已取消']
+/** PCR 在原四项之间加上检测流程。结题两种都有。不含出库两项。 */
+export const PCR_STATUS_OPTIONS = ['待转染', '转染中', '待检测', '检测中', '检测完成', '已送测', '已完成', '结题', '已取消']
 /** 表头和字段静态可选项：两种类型合在一起。行内下拉仍按类型分开。 */
 export const STATUS_FIELD_OPTIONS = [
   '待转染',
@@ -39,9 +39,11 @@ export const STATUS_FIELD_OPTIONS = [
   '已完成',
   '待出库',
   '已出库',
+  '结题',
   '已取消',
 ]
 export const STATUS_DONE = '已完成'
+export const STATUS_CONCLUDED = '结题'
 
 export function statusOptionsFor(type) {
   return type === TYPE_PCR ? PCR_STATUS_OPTIONS : PLASMID_STATUS_OPTIONS
@@ -66,7 +68,7 @@ export const TARGET_TYPE_OPTIONS = [
 export const HANDOFF_LOCKED_KEYS = ['transfection_type', 'status', 'transfected_on', 'finished_on']
 
 export function statusTone(status) {
-  if (status === '已完成' || status === '检测完成') return 'success'
+  if (status === '已完成' || status === '检测完成' || status === '结题') return 'success'
   if (status === '已取消') return 'danger'
   if (status === '转染中' || status === '检测中') return 'primary'
   if (status === '待检测' || status === '已送测' || status === '待出库') return 'warning'

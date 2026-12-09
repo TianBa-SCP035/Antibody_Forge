@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 from core.errors import NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
+    MolecularDetectionOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
@@ -28,6 +29,7 @@ class OrderFileTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularDetectionOrder,
         SynthesisSupernatantWell,
     )
 

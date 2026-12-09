@@ -77,6 +77,18 @@ export function handoffLibraryToTransfection(libraryOrderId: number | string) {
   );
 }
 
+export function concludeTransfectionOrder(id: number | string) {
+  return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function handoffTransfectionToDetection(id: number | string) {
+  return requestClient.post(
+    `${BASE}/handoff_detection`,
+    { id },
+    { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
+}
+
 export function handoffTransfectionToSynthesis(id: number | string, fillReserved = false) {
   return requestClient.post(
     `${BASE}/handoff_synthesis`,

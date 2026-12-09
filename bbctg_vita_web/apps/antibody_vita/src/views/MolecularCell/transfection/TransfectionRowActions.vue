@@ -13,6 +13,17 @@
       </el-button>
       <el-button
         class="list-table-action-btn"
+        type="info"
+        plain
+        :icon="CircleCheck"
+        :class="{ 'no-permission-btn': !canEdit }"
+        :title="concludeTitle"
+        @click="$emit('conclude', row)"
+      >
+        结题
+      </el-button>
+      <el-button
+        class="list-table-action-btn"
         type="success"
         plain
         :icon="CopyDocument"
@@ -20,7 +31,7 @@
         :title="handoffTitle"
         @click="$emit('handoff', row)"
       >
-        {{ row.synthesis_order_id ? '已交接' : '交接' }}
+        {{ handedOff ? '已交接' : '交接' }}
       </el-button>
       <el-button
         class="list-table-action-btn"
@@ -38,8 +49,10 @@
 </template>
 
 <script>
-import { CopyDocument, Delete, Document } from '@element-plus/icons-vue'
+import { CircleCheck, CopyDocument, Delete, Document } from '@element-plus/icons-vue'
 import { ElButton, ElButtonGroup } from 'element-plus'
+
+import { TYPE_PCR } from './transfectionColumns'
 
 export default {
   name: 'TransfectionRowActions',
@@ -48,14 +61,28 @@ export default {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
   },
-  emits: ['delete', 'handoff', 'proteins'],
+  emits: ['delete', 'handoff', 'conclude', 'proteins'],
   setup() {
-    return { CopyDocument, Delete, Document }
+    return { CircleCheck, CopyDocument, Delete, Document }
   },
   computed: {
+    isPcr() {
+      return this.row.transfection_type === TYPE_PCR
+    },
+    handedOff() {
+      return this.isPcr ? Boolean(this.row.detection_order_id) : Boolean(this.row.synthesis_order_id)
+    },
+    concludeTitle() {
+      if (this.row.status === '结题') return '这张转染工单已经结题'
+      return this.canEdit ? '只改本单状态为结题，不建下游单' : '您没有权限结题'
+    },
     handoffTitle() {
+      if (this.isPcr) {
+        if (this.row.detection_order_id) return `已交接到检测与合成 ${this.row.detection_order_id}`
+        return this.canEdit ? '交到检测与合成，并把状态改成已完成' : '您没有权限交接工单'
+      }
       if (this.row.synthesis_order_id) return `已交接到合成与验证 ${this.row.synthesis_order_id}`
-      return this.canEdit ? '交接到合成与验证' : '您没有权限交接工单'
+      return this.canEdit ? '交到合成与验证，并把状态改成已完成' : '您没有权限交接工单'
     },
   },
 }

@@ -1,4 +1,4 @@
-"""检测与合成：收完才建单，直接结题，合成质粒交到合成与验证。"""
+"""检测与合成：PCR 点交接才建单，直接结题，合成质粒交到合成与验证。"""
 
 import io
 import tempfile
@@ -94,10 +94,32 @@ class DetectionSynthesisTests(DbTestCase):
             ],
             **fields,
         }
-        return service.save(self.db, payload, created_by="张三")
+        order = service.save(self.db, payload, created_by="张三")
+        source = self.db.get(MolecularTransfectionOrder, order["id"])
+        detection.ensure_for_transfection(self.db, source, created_by="张三")
+        self.db.commit()
+        return order
 
     def test_finished_pcr_creates_once_and_keeps_manual_fields(self):
-        order = self._pcr()
+        order = service.save(self.db, {
+            "transfection_type": service.TYPE_PCR,
+            "project_code": "P9",
+            "pm": "李四",
+            "target_name": "PD1",
+            "mouse_strain": "RL",
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-14",
+            "pcr_rows": [
+                {"plate_no": "B01", "heavy_chain": "H1", "light_chain": "L1"},
+                {"plate_no": "B02", "heavy_chain": "H2", "light_chain": "L2"},
+            ],
+        }, created_by="张三")
+        self.assertEqual(self._count(), 0)
+        self.assertEqual(order["status"], service.STATUS_AWAIT_TEST)
+        service.batch_save(self.db, [{"id": order["id"], "remark": "批量保存不建检测单"}])
+        self.assertEqual(self._count(), 0)
+        handed = service.handoff_to_detection(self.db, order["id"], created_by="张三")
+        self.assertEqual(handed["order"]["status"], service.STATUS_DONE)
         self.assertEqual(self._count(), 1)
         row = self._one()
         self.assertTrue(row.detection_order_id.startswith("DET-"))
@@ -113,7 +135,9 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(self._count(), 1)
         self.assertEqual(self._one().species, "人")
         self.assertEqual(self._one().source_status, detection.PROGRESS_AWAIT)
-        self.assertEqual(self.db.get(MolecularTransfectionOrder, order["id"]).status, service.STATUS_AWAIT_TEST)
+        self.assertEqual(self.db.get(MolecularTransfectionOrder, order["id"]).status, service.STATUS_DONE)
+        with self.assertRaisesRegex(ValueError, "已交接到检测与合成"):
+            service.handoff_to_detection(self.db, order["id"])
 
     def test_without_finished_date_or_plasmid_or_cancelled_does_not_create(self):
         service.save(self.db, {"transfection_type": service.TYPE_PCR, "transfected_on": "2026-11-10"})
@@ -147,6 +171,8 @@ class DetectionSynthesisTests(DbTestCase):
             "transfected_on": "2026-11-10",
             "finished_on": "2026-11-14",
         })
+        self.assertEqual(self._count(), 0)
+        service.handoff_to_detection(self.db, created["id"], created_by="张三")
         self.assertEqual(self._one().source_discovery_id, "DSC-261107-VHMD")
 
     def test_direct_conclude_does_not_create_downstream(self):

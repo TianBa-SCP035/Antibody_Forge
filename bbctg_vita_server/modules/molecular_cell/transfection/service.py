@@ -1,4 +1,4 @@
-"""转染与表达工单：列表与编辑、文库单细胞孔板交接进来、交接到合成与验证。转染表（蛋白与重轻链）在 proteins.py。"""
+"""转染与表达工单：列表与编辑、文库单细胞孔板交接进来、结题，以及按类型交接。转染表（蛋白与重轻链）在 proteins.py。"""
 
 import secrets
 import string
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
+    MolecularDetectionOrder,
     MolecularLibraryOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
@@ -94,14 +95,16 @@ STATUS_SENT = "已送测"
 STATUS_DONE = "已完成"
 STATUS_AWAIT_CHECKOUT = "待出库"
 STATUS_CHECKED_OUT = "已出库"
+STATUS_CONCLUDED = "结题"
 STATUS_CANCELLED = "已取消"
-# 质粒在已完成和已取消之间多两项手选状态。PCR 不加这两项。
+# 质粒在已完成和已取消之间多两项手选状态。PCR 不加这两项。结题两种都有，不进统计块。
 PLASMID_STATUS_OPTIONS = (
     STATUS_PENDING,
     STATUS_RUNNING,
     STATUS_DONE,
     STATUS_AWAIT_CHECKOUT,
     STATUS_CHECKED_OUT,
+    STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
 PCR_STATUS_OPTIONS = (
@@ -112,6 +115,7 @@ PCR_STATUS_OPTIONS = (
     STATUS_TEST_DONE,
     STATUS_SENT,
     STATUS_DONE,
+    STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
 # 表头筛选和统计用这份完整顺序。统计块页面只展示待转染、转染中、已完成、已取消。
@@ -125,6 +129,7 @@ STATUS_OPTIONS = (
     STATUS_DONE,
     STATUS_AWAIT_CHECKOUT,
     STATUS_CHECKED_OUT,
+    STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
 # 手选后要有完成日期；检测中、检测完成、已送测改别的字段（含改完成日期）也不回到待检测。
@@ -226,6 +231,7 @@ def _apply_plasmid_status(row: _O, chosen: str | None) -> None:
 
     待出库、已出库只能手选，不补日期，也不要求先有完成日期。
     手选之后再改别的字段（含完成日期）保持这两项，不会被日期推回已完成。
+    结题同样不补日期。再改别的字段保持结题，只有再手选别的状态才离开。
     """
     today = today_local()
     previous = row.status
@@ -240,6 +246,8 @@ def _apply_plasmid_status(row: _O, chosen: str | None) -> None:
     _check_status_dates(row)
     if chosen == STATUS_CANCELLED or (chosen is None and previous == STATUS_CANCELLED):
         row.status = STATUS_CANCELLED
+    elif chosen == STATUS_CONCLUDED or (chosen is None and previous == STATUS_CONCLUDED):
+        row.status = STATUS_CONCLUDED
     elif chosen in PLASMID_CHECKOUT_STATUSES or (chosen is None and previous in PLASMID_CHECKOUT_STATUSES):
         row.status = chosen or previous
     else:
@@ -254,7 +262,10 @@ def _apply_pcr_status(
     was_pcr: bool,
     previous_status: str | None,
 ) -> None:
-    """PCR：完成日期推出待检测。检测中、检测完成、已送测手选后粘住；已完成只在没改完成日期时粘住。"""
+    """PCR：完成日期推出待检测。检测中、检测完成、已送测手选后粘住；已完成只在没改完成日期时粘住。
+
+    结题不补日期。再改别的字段（含完成日期）保持结题，只有再手选别的状态才离开。
+    """
     today = today_local()
     if chosen == STATUS_PENDING:
         row.transfected_on = None
@@ -267,6 +278,9 @@ def _apply_pcr_status(
     _check_status_dates(row)
     if chosen == STATUS_CANCELLED or (chosen is None and previous_status == STATUS_CANCELLED):
         row.status = STATUS_CANCELLED
+        return
+    if chosen == STATUS_CONCLUDED or (chosen is None and previous_status == STATUS_CONCLUDED):
+        row.status = STATUS_CONCLUDED
         return
     if chosen in PCR_DATE_REQUIRED:
         row.status = chosen
@@ -303,6 +317,17 @@ def _apply_status(
         )
         return
     _apply_plasmid_status(row, chosen)
+
+
+def _mark_done_for_handoff(row: _O) -> None:
+    """点交接时改成已完成。完成日期空着按手选已完成补今天，转染日期也空就先补。"""
+    _apply_status(
+        row,
+        STATUS_DONE,
+        finished_on_changed=False,
+        was_pcr=row.transfection_type == TYPE_PCR,
+        previous_status=row.status,
+    )
 
 
 def _normalize_pcr_rows(value: Any) -> list[dict[str, Any]]:
@@ -671,15 +696,30 @@ def _protein_counts(db: Session, order_ids: list[int]) -> dict[int, int]:
     return {order_id: int(count or 0) for order_id, count in rows}
 
 
+def _detection_ids(db: Session, order_ids: list[int]) -> dict[int, str]:
+    """PCR 转染工单主键 → 已交到的检测与合成单号。"""
+    if not order_ids:
+        return {}
+    rows = db.execute(
+        select(
+            MolecularDetectionOrder.source_transfection_id,
+            MolecularDetectionOrder.detection_order_id,
+        ).where(MolecularDetectionOrder.source_transfection_id.in_(order_ids))
+    ).all()
+    return {source_id: detection_id for source_id, detection_id in rows}
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
-    """列表行：工单列 + 蛋白数 + 交接出去的合成与验证单号（未交接为 None）。"""
+    """列表行：工单列 + 蛋白数 + 交到合成与验证、检测与合成的单号（未交接为 None）。"""
     counts = _protein_counts(db, [row.id for row in rows])
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows])
+    detections = _detection_ids(db, [row.id for row in rows])
     return [
         {
             **row.to_dict(),
             "protein_count": counts.get(row.id, 0),
             "synthesis_order_id": handoffs.get(row.transfection_order_id),
+            "detection_order_id": detections.get(row.id),
         }
         for row in rows
     ]
@@ -837,18 +877,6 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _ensure_detection_orders(db: Session, rows: list[_O], created_by: str | None = None) -> None:
-    """PCR 收完后幂等建检测与合成单。和这次保存同一事务，失败就一起回滚。
-
-    新建工单这时还没刷出主键，先 flush 再抄来源 ID。
-    """
-    from modules.molecular_cell.detection_synthesis.service import ensure_for_transfection
-
-    db.flush()
-    for row in rows:
-        ensure_for_transfection(db, row, created_by=created_by)
-
-
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     payload = dict(data or {})
     expected = payload.pop("_expected", None)
@@ -882,7 +910,6 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     if row_id is not None and any(field in payload for field in PROTEIN_SYNC_FIELDS):
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, [row.id]))
-    _ensure_detection_orders(db, [row], created_by)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -921,7 +948,6 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
     if synced:
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, synced))
-    _ensure_detection_orders(db, [row for row, _payload in payloads])
     db.commit()
     rows = [row for row, _payload in payloads]
     for row in rows:
@@ -1003,26 +1029,66 @@ def handoff_from_library(
     return serialize_rows(db, [row])[0]
 
 
+def conclude(db: Session, row_id: int) -> dict[str, Any]:
+    """结题：只把本单状态改成结题。不建下游单，不删已经交接出去的单，不补日期。"""
+    row = load_order(db, row_id, lock=True)
+    if row.status == STATUS_CONCLUDED:
+        raise ValueError("这张转染工单已经结题")
+    row.status = STATUS_CONCLUDED
+    db.commit()
+    db.refresh(row)
+    return serialize_rows(db, [row])[0]
+
+
+def handoff_to_detection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
+    """PCR 转染点交接：状态改为已完成，并建一张检测与合成单。不建合成与验证单。
+
+    已有检测单不覆盖。完成日期空着按手选已完成补今天，否则检测单建不出来。
+    """
+    from modules.molecular_cell.detection_synthesis.service import ensure_for_transfection
+
+    row = load_order(db, row_id, lock=True)
+    if row.transfection_type != TYPE_PCR:
+        raise ValueError("只有 PCR转染可以交到检测与合成")
+    if row.status == STATUS_CANCELLED:
+        raise ValueError("已取消的转染工单不能交接")
+    existing = _detection_ids(db, [row.id]).get(row.id)
+    if existing:
+        raise ValueError(f"已交接到检测与合成 {existing}")
+    _mark_done_for_handoff(row)
+    db.flush()
+    created = ensure_for_transfection(db, row, created_by=created_by)
+    if created is None:
+        raise ValueError("检测单没有建成")
+    db.commit()
+    db.refresh(row)
+    return {"detection_order_id": created.detection_order_id, "order": serialize_rows(db, [row])[0]}
+
+
 def handoff_to_synthesis(
     db: Session, row_id: int, created_by: str | None = None, *, fill_reserved: bool = False
 ) -> dict[str, Any]:
-    """已完成的转染工单交接为合成与验证单。
+    """质粒转染交接为合成与验证单。点交接时把状态改成已完成，不再要求点之前已经是已完成。
 
-    订单号一律写转染工单号，不抄原订单编号。PCR 的合成、发货日期取本单这两列，空着就传空。
-    质粒转染的合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
-    质粒转染同时把版布局写到这个工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
+    订单号一律写转染工单号，不抄原订单编号。合成日期取转染日期，发货日期取完成日期，
+    合成个数取蛋白数，供应方式固定内部转染。完成日期空着按手选已完成补今天。
+    同时把版布局写到这个工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
+    PCR 转染不走这里。
     """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
     row = load_order(db, row_id, lock=True)
-    if row.status != STATUS_DONE:
-        raise ValueError("只有已完成的转染工单可以交接到合成与验证")
+    if row.transfection_type != TYPE_PLASMID:
+        raise ValueError("PCR转染请交到检测与合成")
+    if row.status == STATUS_CANCELLED:
+        raise ValueError("已取消的转染工单不能交接")
     existing = handed_off_to(db, row)
     if existing:
         raise ValueError(f"已交接到合成与验证 {existing}")
     protein_count = _protein_counts(db, [row.id]).get(row.id, 0)
     if not protein_count:
         raise ValueError("请先导入转染蛋白")
+    _mark_done_for_handoff(row)
     plasmid = row.transfection_type == TYPE_PLASMID
     if plasmid:
         count = protein_count

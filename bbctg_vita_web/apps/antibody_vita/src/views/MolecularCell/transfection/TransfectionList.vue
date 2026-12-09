@@ -44,7 +44,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">转染与表达</h1>
-        <p class="page-subtitle">单细胞孔板交接来的 PCR 转染和自建的质粒转染，导入蛋白清单，完成后交接到合成与验证。</p>
+        <p class="page-subtitle">单细胞孔板交接来的 PCR 转染和自建的质粒转染。结题只改本单。PCR 交接交到检测与合成，质粒交接交到合成与验证。</p>
       </div>
       <div class="header-actions">
         <span class="total-count text-secondary">共 {{ total }} 条工单</span>
@@ -232,19 +232,21 @@
             :row="row"
             :can-edit="canEdit"
             @proteins="openOrderProteins"
+            @conclude="handleConclude"
             @handoff="handleHandoff"
             @delete="handleDelete"
           />
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else>
+      <WorkbenchSheet v-else actions-width="360">
         <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
               :row="row"
               :can-edit="canEdit"
               @proteins="openOrderProteins"
+              @conclude="handleConclude"
               @handoff="handleHandoff"
               @delete="handleDelete"
             />
@@ -291,6 +293,7 @@
           :row="editingRow"
           :can-edit="canEdit"
           @proteins="openOrderProteins"
+          @conclude="handleConclude"
           @handoff="handleHandoff"
           @delete="handleDelete"
         />
@@ -386,6 +389,7 @@ import { useUserStore } from '@vben/stores'
 
 import {
   batchSaveTransfectionOrders,
+  concludeTransfectionOrder,
   deleteTransfectionOrder,
   exportTransfectionList,
   fetchTransfectionColumnValues,
@@ -393,6 +397,7 @@ import {
   fetchTransfectionOptions,
   fetchTransfectionRecordedTargets,
   fetchTransfectionSynthesisMatches,
+  handoffTransfectionToDetection,
   handoffTransfectionToSynthesis,
   saveTransfectionOrder,
   TRANSFECTION_EDIT,
@@ -440,7 +445,7 @@ import {
   ORDER_EDITOR_SECTIONS,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
-  STATUS_DONE,
+  STATUS_CONCLUDED,
   STATUS_OPTIONS,
   statusOptionsFor as statusOptionsForType,
   statusTone,
@@ -480,7 +485,7 @@ function emptyQuery() {
 const STATUS_TILES = [
   { status: '待转染', hint: '还没开始转染', tone: 'stat-blue' },
   { status: '转染中', hint: '已填转染日期', tone: 'stat-orange' },
-  { status: '已完成', hint: '可交接到合成与验证', tone: 'stat-green' },
+  { status: '已完成', hint: '本单已完成', tone: 'stat-green' },
   { status: '已取消', hint: '不再进行', tone: 'stat-gray' },
 ]
 const READONLY_KEYS = new Set([
@@ -606,7 +611,9 @@ export default {
       return STATUS_TILES
     },
     workbenchColumns() {
-      return WORKBENCH_COLUMNS
+      return WORKBENCH_COLUMNS.map((column) => (
+        column.key === 'actions' ? { ...column, width: 360 } : column
+      ))
     },
     editorSections() {
       if (this.editingRow?.transfection_type === TYPE_PCR) return ORDER_EDITOR_SECTIONS
@@ -629,7 +636,12 @@ export default {
       return [
         { key: 'type', text: row.transfection_type },
         { key: 'target', text: targetText || '靶点待关联' },
-        ...(row.synthesis_order_id ? [{ key: 'synthesis', text: `已交接 ${row.synthesis_order_id}` }] : []),
+        ...(row.transfection_type === TYPE_PCR && row.detection_order_id
+          ? [{ key: 'detection', text: `已交接 ${row.detection_order_id}` }]
+          : []),
+        ...(row.transfection_type !== TYPE_PCR && row.synthesis_order_id
+          ? [{ key: 'synthesis', text: `已交接 ${row.synthesis_order_id}` }]
+          : []),
       ]
     },
     proteinLockReason() {
@@ -890,8 +902,41 @@ export default {
         this.creating = false
       }
     },
+    async handleConclude(row) {
+      if (row.status === STATUS_CONCLUDED) {
+        ElMessage.info('这张转染工单已经结题')
+        return
+      }
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限结题')
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          `把 ${row.transfection_order_id} 标成结题？只改这一张的状态，不补日期，不新建检测与合成单，也不新建合成与验证单。已经交出去的单不动。`,
+          '结题',
+          { type: 'warning', confirmButtonText: '结题' },
+        )
+      } catch {
+        return
+      }
+      if (!await this.flushEditorForAction(row)) return
+      try {
+        const saved = await concludeTransfectionOrder(row.id)
+        this.applySavedFields(saved, ['status'])
+        ElMessage.success('已结题')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结题失败' } })
+        await this.getList({ flushEditor: false, silent: true })
+      }
+    },
     async handleHandoff(row) {
-      if (row.synthesis_order_id) {
+      const pcr = row.transfection_type === TYPE_PCR
+      if (pcr && row.detection_order_id) {
+        ElMessage.info(`已交接到检测与合成 ${row.detection_order_id}`)
+        return
+      }
+      if (!pcr && row.synthesis_order_id) {
         ElMessage.info(`已交接到合成与验证 ${row.synthesis_order_id}`)
         return
       }
@@ -899,27 +944,30 @@ export default {
         ElMessage.warning('您没有权限交接转染工单')
         return
       }
-      if (row.status !== STATUS_DONE) {
-        ElMessage.warning('只有已完成的转染工单可以交接到合成与验证')
+      if (row.status === '已取消') {
+        ElMessage.warning('已取消的转染工单不能交接')
         return
       }
-      if (!row.protein_count) {
+      if (!pcr && !row.protein_count) {
         ElMessage.warning('请先在详情里导入转染蛋白')
         return
       }
       try {
-        const count = row.synthetic_count ?? row.protein_count
-        const supplyMode = row.supply_mode || '内部转染'
-        await ElMessageBox.confirm(
-          `把 ${row.transfection_order_id} 交接到合成与验证？会新建一条${supplyMode}的合成单（${count} 个蛋白），合成日期和发货日期按本单已填的带过去；交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`,
-          '交接确认',
-          { type: 'warning', confirmButtonText: '交接' },
-        )
+        const message = pcr
+          ? `把 ${row.transfection_order_id} 交到检测与合成？状态会改成已完成。完成日期空着会补成今天，并先补上转染日期。已有检测单不覆盖，也不会建合成与验证单。`
+          : `把 ${row.transfection_order_id} 交到合成与验证？状态会改成已完成。完成日期空着会补成今天。会新建一条内部转染的合成单（${row.protein_count} 个蛋白），合成日期取转染日期，发货日期取完成日期；交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`
+        await ElMessageBox.confirm(message, '交接确认', { type: 'warning', confirmButtonText: '交接' })
       } catch {
         return
       }
       if (!await this.flushEditorForAction(row)) return
       try {
+        if (pcr) {
+          const result = await handoffTransfectionToDetection(row.id)
+          this.applySavedFields(result.order, ['detection_order_id'])
+          ElMessage.success(`已交到检测与合成 ${result.detection_order_id}`)
+          return
+        }
         const result = await handoffTransfectionToSynthesis(row.id, Boolean(this.fillReservedByOrder[row.id]))
         this.applySavedFields(result.order, ['synthesis_order_id'])
         ElMessage.success(`已交接为合成与验证单 ${result.synthesis_order_id}`)

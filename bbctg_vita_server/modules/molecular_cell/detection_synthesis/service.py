@@ -1,4 +1,4 @@
-"""检测与合成：PCR 转染收完后建单，直接结题，或把合成质粒交到合成与验证。"""
+"""检测与合成：PCR 转染点交接后建单，直接结题，或把合成质粒交到合成与验证。"""
 
 import io
 import secrets
@@ -156,7 +156,10 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
 
 
 def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None) -> _O | None:
-    """PCR 有完成日期且未取消时建一张检测单。已有则原样返回，不覆盖手填，也不改转染单。"""
+    """PCR 有完成日期且未取消时建一张检测单。已有则原样返回，不覆盖手填，也不改转染单。
+
+    只由 PCR 的交接调用。保存和批量保存不再调用。
+    """
     if row.transfection_type != TYPE_PCR or not row.finished_on or row.status == STATUS_CANCELLED:
         return None
     existing = db.scalar(select(_O).where(_O.source_transfection_id == row.id))

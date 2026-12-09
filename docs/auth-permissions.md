@@ -158,7 +158,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.primer` | page | 引物库 |
 | `molecular.primer.edit` | action | 新增、修改、停用、删除、改系列、改方向和批量导入引物 |
 | `molecular.page.transfection` | page | 转染与表达和转染表查询 |
-| `molecular.transfection.edit` | action | 转染工单新建、编辑、删除，导入和删除蛋白清单，交接到合成与验证，在文库构建交接单细胞孔板 |
+| `molecular.transfection.edit` | action | 转染工单新建、编辑、删除，导入和删除蛋白清单，结题，PCR 交到检测与合成，质粒交到合成与验证，在文库构建交接单细胞孔板 |
 | `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载 |
 | `molecular.detection_synthesis.edit` | action | 手填种属、合成亚型、项目缩写，上传和删除测序文件，直接结题，合成质粒交到合成与验证，手填产物实验详情并上传 ELISA / FACS 结果 |
 | `molecular.page.group_a` | page | A组构建查询、新建、改手填字段、策略表格上传和下载 |

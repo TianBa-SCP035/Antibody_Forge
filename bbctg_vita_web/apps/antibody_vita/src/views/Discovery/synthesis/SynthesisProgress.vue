@@ -752,15 +752,6 @@
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'affinity_files'" class="affinity-files">
-          <p v-if="canManageAffinityFiles" class="affinity-file-hint">上传 zip 或单个文件，后缀不限。再传一份会一起留着。</p>
-          <ElUpload
-            v-if="canManageAffinityFiles"
-            :show-file-list="false"
-            :disabled="uploadingAffinityFile"
-            :http-request="uploadAffinityFile"
-          >
-            <ElButton size="small" :loading="uploadingAffinityFile">上传文件</ElButton>
-          </ElUpload>
           <div v-for="group in affinityArchiveGroups" :key="group.zip.id" class="affinity-file-row">
             <span class="affinity-file-name" @click="openAffinityPreview(group)">{{ group.zip.original_name }}</span>
             <span class="affinity-file-actions">
@@ -1010,7 +1001,6 @@ import {
   ElOptionGroup,
   ElPagination,
   ElPopover,
-  ElUpload,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -1283,7 +1273,6 @@ export default {
     ElOptionGroup,
     ElPagination,
     ElPopover,
-    ElUpload,
     ListFilterSelect,
     OwnerChip,
     Search,
@@ -1346,7 +1335,6 @@ export default {
       arrivalDateRange: [],
       flowDateRange: [],
       affinityDateRange: [],
-      uploadingAffinityFile: false,
       affinityPreviewZipId: null,
       listQuery: emptyQuery(),
       optionLists: {
@@ -1550,7 +1538,12 @@ export default {
       return '左键只看无人问津待认领；右键只看有变更的批次。'
     },
     editorSections() {
-      return this.editingRow?.order_kind === '改造' ? ENGINEERING_EDITOR_SECTIONS : EDITOR_SECTIONS
+      const sections = this.editingRow?.order_kind === '改造' ? ENGINEERING_EDITOR_SECTIONS : EDITOR_SECTIONS
+      if (this.drawerAffinityFiles.length) return sections
+      return sections.map((section) => ({
+        ...section,
+        fields: section.fields.filter((field) => field.key !== 'affinity_files'),
+      }))
     },
     isDraftEditing() {
       return Boolean(this.draftRow && this.editingRow === this.draftRow)
@@ -2042,20 +2035,6 @@ export default {
         if (this.editingRow?.id === target.id) this.editingRow.files = saved?.files || []
       } catch (error) {
         notifyApiError(error, { messages: { default: '验证文件加载失败' } })
-      }
-    },
-    async uploadAffinityFile(options) {
-      if (!this.canManageAffinityFiles || !this.editingRow?.id) return
-      this.uploadingAffinityFile = true
-      try {
-        const saved = await uploadSynthesisFile(this.editingRow.id, options.file)
-        this.editingRow.files = saved?.files || []
-        options.onSuccess?.(saved)
-      } catch (error) {
-        options.onError?.(error)
-        notifyApiError(error, { messages: { default: '上传失败' } })
-      } finally {
-        this.uploadingAffinityFile = false
       }
     },
     async removeAffinityFile(file, wholePackage = false) {

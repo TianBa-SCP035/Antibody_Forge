@@ -566,15 +566,15 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
 ]);
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
-  'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'selection_method', 'is_rechoose',
-  'synthesis_code', 'order_no', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date',
-  'remark', 'affinity_owner', 'affinity_date', 'affinity_result', 'report_reason', 'flow_date', 'flow_note', 'owner',
-  'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'target_codes', 'project_code', 'pm', 'study_type',
-  'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
+  'sort_order', 'priority', 'status', 'target_codes', 'project_code', 'target_name', 'target_type', 'mouse_strain',
+  'order_no', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date',
+  'affinity_date', 'affinity_result', 'flow_date', 'remark', 'flow_note', 'report_reason', 'selection_method',
+  'is_rechoose', 'affinity_owner', 'owner', 'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'pm',
+  'study_type', 'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);
 
 export const SHEET_COLUMN_ORDER = createColumnOrder(
-  'discoverySynthesisSheetColumnOrder.v12',
+  'discoverySynthesisSheetColumnOrder.v13',
   SHEET_COLUMNS,
   { pinFirstKey: 'sort_order' },
 );

@@ -11,3 +11,5 @@ export const WEATHER_CACHE_KEY = 'home-weather-beijing-v4';
 export const RECENT_LOGIN_ACCOUNTS_KEY = `ANTIBODY_RECENT_LOGIN_ACCOUNTS_${location.hostname}`;
 
 export const LIST_FILTER_STORAGE_PREFIX = 'listFilters:';
+/** 当前标签页里各页面上次的工作台 / Excel 视图。关掉标签页即丢，不要改成 localStorage。 */
+export const WORKBENCH_VIEW_MODE_PREFIX = 'workbenchView:';

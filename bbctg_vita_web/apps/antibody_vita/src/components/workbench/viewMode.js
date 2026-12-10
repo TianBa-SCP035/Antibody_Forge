@@ -1,6 +1,9 @@
-export const WORKBENCH_VIEW = 'workbench'
-export const EXCEL_VIEW = 'excel'
-
-export function coerceWorkbenchViewMode(value) {
-  return value === EXCEL_VIEW || value === 'sheet' ? EXCEL_VIEW : WORKBENCH_VIEW
-}
+// Vite 解析不带后缀的路径时先找到这个文件。实现在 viewMode.ts，避免两份逻辑。
+export {
+  WORKBENCH_VIEW,
+  EXCEL_VIEW,
+  clearWorkbenchViewModes,
+  coerceWorkbenchViewMode,
+  readWorkbenchViewMode,
+  writeWorkbenchViewMode,
+} from './viewMode.ts'

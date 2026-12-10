@@ -1,6 +1,6 @@
 import type { Recordable, UserInfo } from '@vben/types';
 
-import { ref } from 'vue';
+import { nextTick, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { LOGIN_PATH } from '@vben/constants';
@@ -16,8 +16,10 @@ import {
   logoutApi,
   yunzhijiaLoginApi,
 } from '#/api';
+import { clearWorkbenchViewModes } from '#/components/workbench/viewMode';
 import { RECENT_LOGIN_ACCOUNTS_KEY } from '#/constants/storageKeys';
 import { $t } from '#/locales';
+import { clearAllListFilters } from '#/utils/listFilterStorage';
 import {
   createAccessChecker,
   resolveUserStartPath,
@@ -107,14 +109,21 @@ export const useAuthStore = defineStore('auth', () => {
     accessStore.setLoginExpired(false);
 
     // 保留当前地址，重新登录后可返回原页面。
-    await router.replace({
-      path: LOGIN_PATH,
-      query: redirect
-        ? {
-            redirect: encodeURIComponent(router.currentRoute.value.fullPath),
-          }
-        : {},
-    });
+    // 列表卸载时会把当前筛选写回，所以等离开业务页后再清，避免下一个人看见。
+    try {
+      await router.replace({
+        path: LOGIN_PATH,
+        query: redirect
+          ? {
+              redirect: encodeURIComponent(router.currentRoute.value.fullPath),
+            }
+          : {},
+      });
+    } finally {
+      await nextTick();
+      clearAllListFilters();
+      clearWorkbenchViewModes();
+    }
   }
 
   async function fetchUserInfo() {

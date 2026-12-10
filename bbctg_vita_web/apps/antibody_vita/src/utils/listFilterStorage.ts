@@ -2,7 +2,8 @@
  * 列表筛选暂存。
  *
  * 同一 tabGroup 的子页面会顶掉列表页签，列表实例随之销毁；离开前存一份，重新挂载时恢复。
- * F5 冷启动由路由守卫按前缀统一清空，新列表接入时不用再去守卫里登记。
+ * 浏览器刷新后仍保留。退出登录在离开业务页之后按前缀清空，避免下一个人看见。
+ * 新列表接入时不用再去守卫里登记。
  */
 import { LIST_FILTER_STORAGE_PREFIX as KEY_PREFIX } from '#/constants/storageKeys';
 

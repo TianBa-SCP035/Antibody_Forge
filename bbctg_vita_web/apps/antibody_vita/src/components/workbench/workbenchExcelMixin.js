@@ -19,7 +19,13 @@ import {
 } from './fieldSchema'
 import sheetSelectionMixin from './sheetSelectionMixin'
 import { uniqueTargetCodes } from './targetOptions'
-import { coerceWorkbenchViewMode, EXCEL_VIEW, WORKBENCH_VIEW } from './viewMode'
+import {
+  coerceWorkbenchViewMode,
+  EXCEL_VIEW,
+  readWorkbenchViewMode,
+  WORKBENCH_VIEW,
+  writeWorkbenchViewMode,
+} from './viewMode'
 
 const SHEET_CUSTOM_EDIT_RENDER = Object.freeze({ name: 'VxeInput' })
 const SHEET_TARGET_POPUP_CONFIG = Object.freeze({
@@ -38,8 +44,6 @@ const SHEET_CATALOG_POPUP_CONFIG = Object.freeze({
   width: 280,
 })
 const SHEET_EDIT_RENDER_CACHE = new Map()
-// 页面名 -> 上次的视图（工作台 / Excel）：离开再回来仍是那个视图，刷新页面后回到工作台视图
-const LAST_VIEW_MODES = new Map()
 const TARGET_KEYS = ['target_codes', 'target_name']
 const USER_TYPES = new Set(['user', 'users'])
 const choiceOption = (item) => (item && typeof item === 'object' ? item : { label: item, value: item })
@@ -53,7 +57,7 @@ const SHEET_UNDO_PREVIEW = 5
  * 多格保存（粘贴、批量编辑、清空、撤回）都走 saveSheetCells；单格编辑走 finishSheetEdit。两条路径保存成功后各记一步撤回。
  * 约定见 docs/modules/workbench.md。
  * 页面需提供：list, canEdit，组件选项 workbenchFields（fieldSchema.js 的 defineFields）和 workbenchSheet（见 sheetSelectionMixin）。
- * 视图（viewMode）按页面名记住，切到 Excel 时加载全部人员名单 allUserOptions。
+ * 视图（viewMode）按页面名记在当前标签页，刷新后仍是上次的视图；切到 Excel 时加载全部人员名单 allUserOptions。
  * 字段相关的默认实现都按字段类型走：coerceSheetValue（校验转换，特殊列覆写后在末尾调 coerceSheetField）、
  * sheetChoiceOptionsMap / sheetChoiceSelectOptions（可选项）、isUserColumn、sheetFormatter / sheetDirectTextValue（显示）、
  * sheetStringMax（长度上限）。动态可选项由页面覆写 fieldOptions(field, row)，人员列再并入全部人员名单 allUserOptions。
@@ -71,7 +75,7 @@ export default {
   mixins: [sheetSelectionMixin],
   data() {
     return {
-      viewMode: coerceWorkbenchViewMode(LAST_VIEW_MODES.get(this.$options.name)),
+      viewMode: coerceWorkbenchViewMode(readWorkbenchViewMode(this.$options.name)),
       allUserOptions: getCachedUserNames(),
       pendingSheetOps: new Set(),
       sheetEditOriginal: null,
@@ -109,7 +113,7 @@ export default {
   },
   watch: {
     viewMode(value) {
-      LAST_VIEW_MODES.set(this.$options.name, value)
+      writeWorkbenchViewMode(this.$options.name, value)
       this.clearSheetRange()
       this.loadSheetColumnColors()
       if (this.isExcelMode) this.loadAllUserOptions()

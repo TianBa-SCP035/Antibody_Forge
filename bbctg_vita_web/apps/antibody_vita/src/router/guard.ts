@@ -7,7 +7,6 @@ import { startProgress, stopProgress } from '@vben/utils';
 
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { useAuthStore } from '#/store';
-import { clearAllListFilters } from '#/utils/listFilterStorage';
 import {
   createAccessChecker,
   resolveUserStartPath,
@@ -133,8 +132,7 @@ function setupAccessGuard(router: Router) {
     accessStore.setAccessMenus(accessibleMenus);
     accessStore.setAccessRoutes(accessibleRoutes);
     accessStore.setIsAccessChecked(true);
-    // 只有 F5 冷启动会走到这里，站内 Tab 刷新不清筛选
-    clearAllListFilters();
+    // 刷新不清列表筛选，退出登录离开业务页之后再清。
 
     const hasAccessByCodes = createAccessChecker(accessStore.accessCodes);
     const startPath = resolveUserStartPath(userInfo.homePath, hasAccessByCodes);

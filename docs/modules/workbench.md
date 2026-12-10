@@ -28,7 +28,7 @@
 | `workbenchSheet` | `{ columns, order, aliases }`：Excel 的全部列、`createColumnOrder` 实例、旧表头别名 | `sheetSelectionMixin`（`sheetColumns` 初值、列序列宽记忆）、`workbenchExcelMixin`（带表头粘贴时识别列） |
 | `listFilterKey` | 筛选暂存键 | `listPageMixin` |
 
-视图模式由 `workbenchExcelMixin` 按页面 `name` 记住，切走再回来恢复上次的视图（刷新浏览器后回到工作台视图）；人员名单 `allUserOptions` 切到 Excel 视图时才加载。`viewMode`、`allUserOptions`、`sheetColumns` 由混入提供。
+视图模式由 `workbenchExcelMixin` 按页面 `name` 记在当前标签页，切走再回来、刷新浏览器都还是上次的视图；关掉标签页或退出登录后忘记。人员名单 `allUserOptions` 切到 Excel 视图时才加载。`viewMode`、`allUserOptions`、`sheetColumns` 由混入提供。
 
 免疫实验列表、效价实验列表只复用表头菜单和靶点筛选（效价实验列表另用顶部面板）；公共模块不为它们加分支，兼容不了的留在页面里。流式工单列表只用顶部面板和表头菜单。
 

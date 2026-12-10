@@ -171,7 +171,7 @@ def _affinity_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
 
 
 def _count_sample_id(cells: dict[tuple[int, int], str], header_at: tuple[int, int]) -> tuple[int, int]:
-    """分母是 Sample ID 以 h/H 开头的数据行。同一行另有 positive 算一行，表头和 Sample ID 自己不算。"""
+    """分母是 Sample ID 以 h/H 开头的数据行。同一行另有 positive 或 weak 算一行，表头和 Sample ID 自己不算。"""
     header_row, header_col = header_at
     by_row: dict[int, dict[int, str]] = {}
     for (row, col), text in cells.items():
@@ -188,7 +188,7 @@ def _count_sample_id(cells: dict[tuple[int, int], str], header_at: tuple[int, in
         for col, text in cols.items():
             if col == header_col:
                 continue
-            if text.casefold() == "positive":
+            if text.casefold() in {"positive", "weak"}:
                 positive += 1
                 break
     return positive, total

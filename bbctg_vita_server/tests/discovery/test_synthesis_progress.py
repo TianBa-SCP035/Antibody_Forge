@@ -1457,13 +1457,13 @@ class CancelledVisibilityTests(DbTestCase):
 class SynthesisProgressHttpPermissionTests(DbTestCase):
     tables = (*TABLES, SysFeatureFlag)
 
-    def _make_client(self, permissions: set[str]):
+    def _make_client(self, permissions: set[str], *, is_superuser: bool = False):
         from fastapi.testclient import TestClient
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=is_superuser)
 
         def _override_ctx():
             return UserContext(
@@ -1472,7 +1472,7 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
                 display_name="测试员",
                 roles=[],
                 permissions=permissions,
-                is_superuser=False,
+                is_superuser=is_superuser,
             )
 
         app = create_app()
@@ -1541,6 +1541,35 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
             json={"target_name": "PD-1"},
         )
         self.assertNotEqual(created.status_code, 403)
+
+    def test_list_hides_positive_rates_without_personal_permission(self):
+        service.save(self.db, {"target_name": "CD19"}, created_by="测试员")
+        page = "discovery.page.synthesis_progress"
+        rate = "discovery.synthesis_progress.view_positive_rate"
+
+        def listed(client):
+            response = client.post("/api/discovery/synthesis-progress/list", json={})
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            items = body["data"]["items"]
+            self.assertEqual(len(items), 1)
+            return items[0]
+
+        hidden = listed(self._make_client({page}))
+        self.assertNotIn("affinity_positive_rate", hidden)
+        self.assertNotIn("flow_positive_rate", hidden)
+
+        shown = listed(self._make_client({page, rate}))
+        self.assertEqual(shown["affinity_positive_rate"], "")
+        self.assertEqual(shown["flow_positive_rate"], "")
+
+        super_hidden = listed(self._make_client({page}, is_superuser=True))
+        self.assertNotIn("affinity_positive_rate", super_hidden)
+        self.assertNotIn("flow_positive_rate", super_hidden)
+
+        via_service = next(item for item in service.get_list(self.db, {})["items"] if item["target_name"] == "CD19")
+        self.assertEqual(via_service["affinity_positive_rate"], "")
+        self.assertEqual(via_service["flow_positive_rate"], "")
 
 
 def _zip_bytes(members: dict[str, bytes]) -> bytes:
@@ -1883,6 +1912,23 @@ class SynthesisAffinityFileTests(DbTestCase):
                 "affinity_excel",
             ),
             "",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("结果", [
+                        ["Sample ID", "判定"],
+                        ["h1", "weak"],
+                        ["h2", "Weak"],
+                        ["h3", "positive"],
+                        ["h4", "no"],
+                        ["m5", "weak"],
+                    ]),
+                ]),
+                ".xlsx",
+                "affinity_excel",
+            ),
+            "3/4（75.0%）",
         )
         split = "人结合".encode("utf-16le")
         head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]

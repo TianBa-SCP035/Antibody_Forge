@@ -6,6 +6,7 @@ export const SYNTHESIS_PM_EDIT = 'discovery.synthesis_progress.pm_edit';
 export const SYNTHESIS_ENG_EDIT = 'discovery.synthesis_progress.eng_edit';
 export const SYNTHESIS_AFFINITY_EDIT = 'discovery.synthesis_progress.affinity_edit';
 export const SYNTHESIS_FLOW_EDIT = 'discovery.synthesis_progress.flow_edit';
+export const SYNTHESIS_VIEW_POSITIVE_RATE = 'discovery.synthesis_progress.view_positive_rate';
 
 const SAVE_TIMEOUT = 5000;
 const REMOTE_CHECK_TIMEOUT = 3000;

@@ -26,6 +26,7 @@ from modules.auth import service as auth_service
 from modules.auth.external import check_external_caller
 from modules.auth.permissions import build_user_context, get_role_permissions
 from modules.auth.security import hash_password, verify_password
+from modules.discovery.permissions import VIEW_POSITIVE_RATE
 from modules.registry import PERMISSIONS
 from support import DbTestCase
 
@@ -75,7 +76,34 @@ class PermissionResolutionTests(DbTestCase):
 
     def test_superuser_has_every_registered_code(self):
         admin = SysUser(id=3, username="admin", is_superuser=True)
-        self.assertEqual(build_user_context(self.db, admin).permissions, sorted(PERMISSIONS))
+        self.assertEqual(
+            build_user_context(self.db, admin).permissions,
+            sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}),
+        )
+
+    def test_superuser_positive_rate_follows_only_that_override(self):
+        admin = SysUser(id=3, username="admin", is_superuser=True)
+        self.db.add(admin)
+        self.db.add(SysUserPermissionOverride(user_id=3, permission_code=VIEW_POSITIVE_RATE, effect="allow"))
+        self.db.add(SysUserPermissionOverride(user_id=3, permission_code="serum.page.list", effect="deny"))
+        self.db.commit()
+        allowed = build_user_context(self.db, admin).permissions
+        self.assertIn(VIEW_POSITIVE_RATE, allowed)
+        self.assertIn("serum.page.list", allowed)
+        self.assertEqual(set(allowed), set(PERMISSIONS))
+
+        row = self.db.scalar(
+            select(SysUserPermissionOverride).where(
+                SysUserPermissionOverride.user_id == 3,
+                SysUserPermissionOverride.permission_code == VIEW_POSITIVE_RATE,
+            )
+        )
+        row.effect = "deny"
+        self.db.commit()
+        blocked = build_user_context(self.db, admin).permissions
+        self.assertNotIn(VIEW_POSITIVE_RATE, blocked)
+        self.assertIn("serum.page.list", blocked)
+        self.assertEqual(blocked, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}))
 
 
 class LoginTests(DbTestCase):

@@ -1,4 +1,7 @@
-from core.module_spec import ModuleAccess, action, job, menu, page
+from core.module_spec import ModuleAccess, action, data, job, menu, page
+
+# 只登记，不进任何角色包。超管默认也没有，要个人 allow 特批。
+VIEW_POSITIVE_RATE = "discovery.synthesis_progress.view_positive_rate"
 
 ACCESS = ModuleAccess(
     module="discovery",
@@ -45,6 +48,9 @@ ACCESS = ModuleAccess(
         action("discovery.ngs.edit", "编辑NGS测序", resource="ngs", action="edit",
                ui_key="discovery.ngs.edit_button", parent_code="discovery.page.ngs", sort_order=412,
                message="没有权限编辑NGS测序"),
+        data(VIEW_POSITIVE_RATE, "查看合成阳性率", resource="synthesis_progress",
+             parent_code="discovery.page.synthesis_progress", sort_order=413,
+             message="没有权限查看合成阳性率"),
     ),
     resources={
         "discovery_workbench": "发现工作台",

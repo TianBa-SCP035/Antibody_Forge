@@ -464,7 +464,7 @@
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
           :place-after="resultPlaceAfter"
-          picker-hint="勾选列表里要显示的列。结果上传和阳性率可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。"
+          :picker-hint="columnPickerHint"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
           @row-contextmenu="onWorkbenchRowContextMenu"
@@ -1067,6 +1067,7 @@ import {
   SYNTHESIS_ENG_EDIT,
   SYNTHESIS_FLOW_EDIT,
   SYNTHESIS_PM_EDIT,
+  SYNTHESIS_VIEW_POSITIVE_RATE,
 } from '#/api/discoverySynthesis'
 import { notifyApiError } from '#/api/errors'
 import { FilePreviewer } from '#/components/file-preview'
@@ -1126,6 +1127,23 @@ import {
   TRANSFECTION_ORDER_NO_MESSAGE,
   WORKBENCH_COLUMNS,
 } from './synthesisColumns'
+
+const RATE_KEYS = new Set(RESULT_RATES.map((rate) => rate.key))
+
+function columnsForRates(canView) {
+  if (canView) return WORKBENCH_COLUMNS
+  return WORKBENCH_COLUMNS.filter((column) => !RATE_KEYS.has(column.key))
+}
+
+function placeAfterForRates(canView) {
+  if (canView) return RESULT_PLACE_AFTER
+  const place = {}
+  for (const [key, anchor] of Object.entries(RESULT_PLACE_AFTER)) {
+    if (RATE_KEYS.has(key)) continue
+    place[key] = anchor === 'affinity_positive_rate' ? 'affinity_result' : anchor
+  }
+  return place
+}
 
 const BADGE_TEXT = Object.freeze({
   亲和力待检测: '待测',
@@ -1344,8 +1362,6 @@ export default {
       assayBreakdownCounts: null,
       assayBreakdownLoading: false,
       assayBreakdownSlow: false,
-      workbenchColumns: WORKBENCH_COLUMNS,
-      resultPlaceAfter: RESULT_PLACE_AFTER,
       pairingVisible: false,
       pairingRow: null,
       resultVisible: false,
@@ -1378,6 +1394,19 @@ export default {
     },
     canFlowEdit() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_FLOW_EDIT)
+    },
+    canViewPositiveRate() {
+      return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
+    },
+    workbenchColumns() {
+      return columnsForRates(this.canViewPositiveRate)
+    },
+    resultPlaceAfter() {
+      return placeAfterForRates(this.canViewPositiveRate)
+    },
+    columnPickerHint() {
+      const rates = this.canViewPositiveRate ? '和阳性率' : ''
+      return `勾选列表里要显示的列。结果上传${rates}可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。`
     },
     canManageAffinityFiles() {
       const row = this.editingRow
@@ -1440,7 +1469,7 @@ export default {
       return RESULT_GROUPS
     },
     resultRates() {
-      return RESULT_RATES
+      return this.canViewPositiveRate ? RESULT_RATES : []
     },
     resultGroup() {
       return RESULT_GROUPS.find((group) => group.key === this.resultKind) || null

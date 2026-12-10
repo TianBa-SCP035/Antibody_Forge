@@ -19,6 +19,7 @@ from models.system import (
     SysUserRole,
 )
 from modules.auth.dependencies import get_current_user
+from modules.discovery.permissions import VIEW_POSITIVE_RATE
 from modules.registry import PERMISSIONS
 
 DEFAULT_PERMISSION_MESSAGE = "没有权限执行此操作"
@@ -48,7 +49,13 @@ def build_user_context(db: Session, user: SysUser) -> UserContext:
     # 用户表上的组织、资料字段只用于展示和筛选；有效权限只来自角色、权限包和个人覆盖。
     roles = _get_user_role_codes(db, user.id)
     if user.is_superuser:
-        permissions = sorted(PERMISSIONS)
+        # 阳性率不跟着超管身份走。其他码仍全部给，deny 也不作用于它们。
+        allow_codes, deny_codes = _get_user_overrides(db, user.id)
+        codes = set(PERMISSIONS)
+        codes.discard(VIEW_POSITIVE_RATE)
+        if VIEW_POSITIVE_RATE in allow_codes and VIEW_POSITIVE_RATE not in deny_codes:
+            codes.add(VIEW_POSITIVE_RATE)
+        permissions = sorted(codes)
     else:
         allow_codes, deny_codes = _get_user_overrides(db, user.id)
         permissions = sorted((set(get_role_permissions(db, user.id)) | allow_codes) - deny_codes)

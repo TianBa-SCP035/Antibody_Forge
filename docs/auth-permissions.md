@@ -135,6 +135,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.synthesis_progress.eng_edit` | action | 改造实验员操作合成与验证：只管改造、内部转染、改亚型的工单。可新建这类工单（下单人填本人，PM 默认本人可改，负责人不可填），可修改其中除负责人、靶点底色、亲和力与流式外的全部字段（含状态、合成订单与到货信息、合成公司），可调整排序、删除未关联 One 的工单；能看到这类工单的合成公司。不能认领 |
 | `discovery.synthesis_progress.affinity_edit` | action | 亲和力操作合成与验证：在状态列往返修改亲和力实验状态（待检测/检测中/已完成），并编辑亲和力人员、亲和力结果、亲和力日期、未出原因（填亲和力日期时亲和力人员为空会自动填本人）；不能打回已完成的工单 |
 | `discovery.synthesis_progress.flow_edit` | action | 流式操作合成与验证：在状态列往返修改流式实验状态（待检测/已完成/不做），并编辑流式日期、流式说明；不能打回已完成的工单。与亲和力权限同时具备时，可在有未出原因时把亲和力标为已完成（结案），也可把已完成的工单打回待检测重做，或把任何未取消的工单改为已取消（不能从已取消改回） |
+| `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进角色包。超管的权限列表默认不含这个码，只有个人 allow 且没有 deny 才加进去。能不能看这两列按权限列表判断，不用 `allows()` |
 
 写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。权限码和菜单开关（`menu.discovery` / `menu.discovery.workbench` / `menu.discovery.legacy_workbench` / `menu.discovery.ngs` / `menu.discovery.synthesis_progress`）在 `modules/discovery/permissions.py`。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
 
@@ -232,7 +233,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 ```mermaid
 flowchart TD
   U[sys_user] --> SU{is_superuser?}
-  SU -->|是| ALL[代码登记的全部权限码]
+  SU -->|是| ALL[除查看合成阳性率外的全部权限码]
   SU -->|否| R[用户 active 角色]
   R --> B[角色绑定的 active 权限包]
   B --> P[包内已登记权限码并集]
@@ -243,7 +244,7 @@ flowchart TD
 
 规则摘要：
 
-1. **超级管理员**（`is_superuser=true`）：拥有代码登记的全部权限码。**不依赖**角色与权限包。
+1. **超级管理员**（`is_superuser=true`）：权限列表是代码登记的全部权限码，但 `discovery.synthesis_progress.view_positive_rate` 默认不在里面。这个码只有个人 allow 且没有 deny 时才加进列表；其他码的 deny 对超管无效。`allows()` 仍对超管恒为真，路由放行不变。**不依赖**角色与权限包。
 2. **普通用户**：`角色 → 权限包 → 权限码` 去重；只统计 `status=active` 的角色和包，代码已不登记的权限码忽略。
 3. **个人覆盖**：`allow` 并入集合，`deny` 从集合移除（deny 优先）。
 4. **组织字段**（部门、组别、职位等）不参与上述计算。

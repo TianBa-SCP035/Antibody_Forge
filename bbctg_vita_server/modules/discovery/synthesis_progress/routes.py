@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -11,6 +11,7 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
+from modules.discovery.permissions import VIEW_POSITIVE_RATE
 from modules.discovery.synthesis_progress import affinity_files, order_files, positive_rate, service
 from modules.system.audit_routes import audit_quiet
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
@@ -38,6 +39,7 @@ AFFINITY_FILE_PERMISSIONS = (
     SYNTHESIS_AFFINITY_EDIT_PERMISSION,
     SYNTHESIS_FLOW_EDIT_PERMISSION,
 )
+_RATE_KEYS = ("affinity_positive_rate", "flow_positive_rate")
 
 
 SynthesisFields = fields_request_model("SynthesisOrderFields", service.FIELDS)
@@ -97,10 +99,30 @@ def _visible(data, scopes: frozenset[str]):
     return service.mask_synthetic_corp(data, keep_engineering_rows="eng" in scopes)
 
 
-def _save_confirming(db: Session, fn, scopes: frozenset[str]) -> dict:
+def _strip_positive_rates(data: Any) -> Any:
+    """没有查看码时去掉这两个键。空字符串也要去掉，避免和「有键但没文件」混在一起。"""
+    if isinstance(data, list):
+        return [_strip_positive_rates(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    return {
+        key: _strip_positive_rates(value) if key == "items" else value
+        for key, value in data.items()
+        if key not in _RATE_KEYS
+    }
+
+
+def _visible_to(data, scopes: frozenset[str], context: UserContext):
+    shown = _visible(data, scopes)
+    if VIEW_POSITIVE_RATE in context.permissions:
+        return shown
+    return _strip_positive_rates(shown)
+
+
+def _save_confirming(db: Session, fn, scopes: frozenset[str], context: UserContext) -> dict:
     """保存会让整单完成时先回滚，返回 needs_confirm 让前端弹确认，用户确认后带 confirm_complete 重提。"""
     try:
-        return success(_visible(fn(), scopes))
+        return success(_visible_to(fn(), scopes, context))
     except service.CompletionConfirmRequired as exc:
         db.rollback()
         return success({"needs_confirm": True, "message": str(exc)})
@@ -119,7 +141,7 @@ def list_synthesis_orders(
         payload if "full" in scopes else service.without_corp_query(payload),
         include_cancelled=service.sees_cancelled(scopes),
     )
-    return success(_visible(result, scopes))
+    return success(_visible_to(result, scopes, context))
 
 
 @router.post("/column_values", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
@@ -191,6 +213,7 @@ def save_synthesis_order(
             confirm_complete=confirm_complete,
         ),
         scopes,
+        context,
     )
 
 
@@ -214,6 +237,7 @@ def save_synthesis_order_batch(
             confirm_complete=data.confirm_complete,
         ),
         scopes,
+        context,
     )
 
 
@@ -237,7 +261,7 @@ def reorder_synthesis_orders(
 ) -> dict:
     scopes = _user_scopes(context)
     result = service.reorder(db, data.moved_id, data.target_id, scopes=scopes, actor_name=actor_name(current_user))
-    return success(_visible(result, scopes))
+    return success(_visible_to(result, scopes, context))
 
 
 @router.post("/delete", dependencies=[require(*ARRANGE_PERMISSIONS, audit="删除合成与验证单")])
@@ -339,17 +363,23 @@ def _require_channel_edit(context: UserContext, kind: str | None) -> None:
         raise permission_denied(SYNTHESIS_AFFINITY_EDIT_PERMISSION)
 
 
-def _files_payload(db: Session, order_id: int, files: list) -> dict:
-    return {
+def _files_payload(db: Session, order_id: int, files: list, context: UserContext) -> dict:
+    payload = {
         "files": files,
-        **positive_rate.for_order(db, order_id),
         **affinity_files.order_result_dates(db, order_id),
     }
+    if VIEW_POSITIVE_RATE in context.permissions:
+        payload.update(positive_rate.for_order(db, order_id))
+    return payload
 
 
 @router.post("/files/list", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
-def list_affinity_files(data: SynthesisIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(_files_payload(db, data.id, affinity_files.list_files(db, data.id)))
+def list_affinity_files(
+    data: SynthesisIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(_files_payload(db, data.id, affinity_files.list_files(db, data.id), context))
 
 
 @router.post(
@@ -377,7 +407,7 @@ def upload_affinity_file(
         batch=batch,
         folder_name=folder_name,
     )
-    return success(_files_payload(db, order_id, saved))
+    return success(_files_payload(db, order_id, saved, context))
 
 
 @router.post(
@@ -393,7 +423,7 @@ def delete_affinity_file(
     _require_channel_edit(context, record.file_kind)
     order_id = record.order_id
     removed = affinity_files.delete_file(db, data.id)
-    return success(_files_payload(db, order_id, removed))
+    return success(_files_payload(db, order_id, removed, context))
 
 
 @router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])

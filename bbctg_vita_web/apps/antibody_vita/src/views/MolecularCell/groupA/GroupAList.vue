@@ -255,60 +255,66 @@
         <span v-else>{{ display(field.key) }}</span>
       </template>
       <template #after-fields>
-        <h3 class="file-title">项目策略表格</h3>
-        <div class="file-slot-head">
-          <span>xlsx、xls、csv，只存文件</span>
-          <ElUpload
-            accept=".xlsx,.xls,.csv"
-            :show-file-list="false"
-            :disabled="uploading"
-            :http-request="uploadFile"
-          >
-            <ElButton size="small" :loading="uploading">上传</ElButton>
-          </ElUpload>
-        </div>
-        <div v-for="file in strategyFiles" :key="file.id" class="file-row">
-          <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
-            {{ file.original_name }}
-          </button>
-          <ElButton link type="danger" @click="removeFile(file)">删除</ElButton>
-        </div>
-        <h3 class="file-title">入库单</h3>
-        <div class="file-slot-head">
-          <span>xlsx、xls，一份，再传替换</span>
-          <ElUpload
-            accept=".xlsx,.xls"
-            :show-file-list="false"
-            :disabled="uploading"
-            :http-request="(options) => uploadKind('入库单', options)"
-          >
-            <ElButton size="small" :loading="uploading">上传</ElButton>
-          </ElUpload>
-        </div>
-        <div v-if="inboundFile" class="file-row">
-          <button type="button" class="list-code-text is-clickable" @click="downloadFile(inboundFile)">
-            {{ inboundFile.original_name }}
-          </button>
-          <ElButton link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
-        </div>
-        <h3 class="file-title">转染单</h3>
-        <div class="file-slot-head">
-          <span>xlsx、xls，一份，再传替换</span>
-          <ElUpload
-            accept=".xlsx,.xls"
-            :show-file-list="false"
-            :disabled="uploading"
-            :http-request="(options) => uploadKind('转染单', options)"
-          >
-            <ElButton size="small" :loading="uploading">上传</ElButton>
-          </ElUpload>
-        </div>
-        <div v-if="transfectionSheet" class="file-row">
-          <button type="button" class="list-code-text is-clickable" @click="downloadFile(transfectionSheet)">
-            {{ transfectionSheet.original_name }}
-          </button>
-          <ElButton link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
-        </div>
+        <section class="file-block">
+          <h3 class="file-title">项目策略表格</h3>
+          <div class="file-slot-head">
+            <span class="file-hint">xlsx、xls、csv，只存文件</span>
+            <ElUpload
+              accept=".xlsx,.xls,.csv"
+              :show-file-list="false"
+              :disabled="uploading"
+              :http-request="uploadFile"
+            >
+              <ElButton size="small" :loading="uploading">上传</ElButton>
+            </ElUpload>
+          </div>
+          <div v-for="file in strategyFiles" :key="file.id" class="file-row">
+            <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
+              {{ file.original_name }}
+            </button>
+            <ElButton link type="danger" @click="removeFile(file)">删除</ElButton>
+          </div>
+        </section>
+        <section class="file-block">
+          <h3 class="file-title">入库单</h3>
+          <div class="file-slot-head">
+            <span class="file-hint">xlsx、xls，一份，再传替换</span>
+            <ElUpload
+              accept=".xlsx,.xls"
+              :show-file-list="false"
+              :disabled="uploading"
+              :http-request="(options) => uploadKind('入库单', options)"
+            >
+              <ElButton size="small" :loading="uploading">上传</ElButton>
+            </ElUpload>
+          </div>
+          <div v-if="inboundFile" class="file-row">
+            <button type="button" class="list-code-text is-clickable" @click="downloadFile(inboundFile)">
+              {{ inboundFile.original_name }}
+            </button>
+            <ElButton link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
+          </div>
+        </section>
+        <section class="file-block">
+          <h3 class="file-title">转染单</h3>
+          <div class="file-slot-head">
+            <span class="file-hint">xlsx、xls，一份，再传替换</span>
+            <ElUpload
+              accept=".xlsx,.xls"
+              :show-file-list="false"
+              :disabled="uploading"
+              :http-request="(options) => uploadKind('转染单', options)"
+            >
+              <ElButton size="small" :loading="uploading">上传</ElButton>
+            </ElUpload>
+          </div>
+          <div v-if="transfectionSheet" class="file-row">
+            <button type="button" class="list-code-text is-clickable" @click="downloadFile(transfectionSheet)">
+              {{ transfectionSheet.original_name }}
+            </button>
+            <ElButton link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
+          </div>
+        </section>
       </template>
     </WorkbenchDrawer>
   </div>
@@ -849,10 +855,24 @@ export default {
   margin-top: 8px;
 }
 
+.file-block + .file-block {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-light);
+}
+
 .file-title {
   margin: 0 0 8px;
-  font-size: 13px;
+  color: var(--el-text-color-primary);
+  font-size: var(--el-font-size-medium);
   font-weight: 650;
+  line-height: 1.4;
+}
+
+.file-hint {
+  color: var(--el-text-color-regular);
+  font-size: var(--el-font-size-medium);
+  line-height: 1.4;
 }
 
 .file-slot-head,

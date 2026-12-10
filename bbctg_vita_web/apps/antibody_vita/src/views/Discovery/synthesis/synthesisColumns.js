@@ -1,5 +1,5 @@
+import { createColumnOrder } from '#/components/workbench/columnOrder';
 import {
-  createColumnOrder,
   defineFields,
   editorSections,
   headerMenuColumns,
@@ -8,7 +8,7 @@ import {
   SORT_FIELD,
   TARGET_DRAWER_FIELD,
   workbenchColumns,
-} from '#/components/workbench';
+} from '#/components/workbench/fieldSchema';
 import { SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions';
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes';
 
@@ -424,7 +424,7 @@ export const FIELDS = defineFields({
     drawer: { wide: true },
   },
   affinity_result: {
-    label: '亲和力结果',
+    label: '亲和力总结',
     type: 'select',
     options: ['正常', '阳性极少', '全阴'],
     header: { type: 'enum', values: 'all', top: { query: 'affinity_result' } },
@@ -697,7 +697,7 @@ function resultListColumn(item, className) {
   }
 }
 
-/** 工作台「显示字段」里的结果列。表头仍用 label；上传列和数据列都叫亲和力结果，勾选名分开。 */
+/** 工作台「显示字段」里的结果列。表头仍用 label；上传列叫亲和力结果，数据列叫亲和力总结。 */
 export const RESULT_LIST_COLUMNS = Object.freeze([
   ...RESULT_GROUPS.map((group) => resultListColumn(group, 'result-upload-column')),
   ...RESULT_RATES.map((rate) => resultListColumn(rate, 'result-rate-column')),
@@ -706,7 +706,7 @@ export const RESULT_LIST_COLUMNS = Object.freeze([
 /**
  * 每次加载都按这个顺序贴回原位。先贴锚点，再贴靠它的列。
  * 不升偏好键：旧顺序里没有的列会补进来，并且默认显示。
- * 数据列亲和力结果改贴在上传列右边，这样日期和上传列之间不会被它挤回去。
+ * 数据列亲和力总结改贴在上传列右边，这样日期和上传列之间不会被它挤回去。
  */
 export const RESULT_PLACE_AFTER = Object.freeze({
   affinity_excel_result: 'affinity_date',
@@ -788,6 +788,15 @@ export const ENGINEERING_EDITOR_SECTIONS = [QUEUE_SECTION, ENGINEERING_SECTION, 
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS);
 
+/** 列表整行字体。已取消用蓝字，盖过全阴红字。看的是状态和亲和力总结，不是上传列。 */
+export function synthesisListRowClass(row, editingId) {
+  const classes = []
+  if (editingId != null && row?.id === editingId) classes.push('is-editing')
+  if (String(row?.status || '').trim() === '已取消') classes.push('is-synthesis-row-blue')
+  else if (String(row?.affinity_result || '').trim() === '全阴') classes.push('is-synthesis-row-red')
+  return classes.join(' ')
+}
+
 export const SHEET_HEADER_ALIASES = Object.freeze({
   序号: 'sort_order',
   靶点: 'target_name',
@@ -807,6 +816,7 @@ export const SHEET_HEADER_ALIASES = Object.freeze({
   上清发货日期: 'arrival_date',
   发货日期: 'arrival_date',
   亲和力是否全阴: 'affinity_result',
+  亲和力结果: 'affinity_result',
   项目负责人: 'owner',
   流式检测说明: 'flow_note',
   流式备注: 'flow_note',

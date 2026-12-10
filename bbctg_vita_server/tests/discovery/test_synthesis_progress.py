@@ -1225,6 +1225,8 @@ class SynthesisHeaderFilterTests(DbTestCase):
         rows = built.call_args.kwargs["rows"]
         code_at = [h for h, _ in service.EXPORT_COLUMNS].index("送测转码")
         self.assertEqual([row[code_at] for row in rows], ["S003", "S001"])
+        self.assertIn(("亲和力总结", "affinity_result"), service.EXPORT_COLUMNS)
+        self.assertNotIn("亲和力结果", [header for header, _ in service.EXPORT_COLUMNS])
 
     def test_value_search_keeps_list_keyword_and_text_search(self):
         found = self.values("remark", value_keyword="补做", value_order="recent")["items"]

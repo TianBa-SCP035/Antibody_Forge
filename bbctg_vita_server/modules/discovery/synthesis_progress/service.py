@@ -562,7 +562,7 @@ def _normalize_supply_mode(value: Any) -> str:
 
 
 def _normalize_affinity_result(value: Any) -> str | None:
-    return normalize_choice(value, AFFINITY_RESULT_OPTIONS, "亲和力结果", nullable=True)
+    return normalize_choice(value, AFFINITY_RESULT_OPTIONS, "亲和力总结", nullable=True)
 
 
 def _normalize_target_color(value: Any) -> str | None:
@@ -1929,7 +1929,7 @@ EXPORT_COLUMNS = (
     ("亲和力状态", "affinity_status"),
     ("亲和力人员", "affinity_owner"),
     ("亲和力日期", "affinity_date"),
-    ("亲和力结果", "affinity_result"),
+    ("亲和力总结", "affinity_result"),
     ("未出原因", "report_reason"),
     ("流式状态", "flow_status"),
     ("流式日期", "flow_date"),

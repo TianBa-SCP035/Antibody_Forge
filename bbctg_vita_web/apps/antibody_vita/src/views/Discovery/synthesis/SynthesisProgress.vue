@@ -383,7 +383,7 @@
           </div>
           <ListFilterSelect
             v-model="listQuery.affinity_result"
-            v-bind="headerTop('affinity_result', '亲和力结果')"
+            v-bind="headerTop('affinity_result', '亲和力总结')"
             clearable
             class="filter-select"
             @change="handleFilter"
@@ -460,7 +460,7 @@
           :class="{ 'is-row-sortable': canDragRows }"
           style="width: 100%;"
           row-key="id"
-          :row-class-name="workbenchRowClassName"
+          :row-class-name="synthesisRowClassName"
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
           :place-after="resultPlaceAfter"
@@ -615,7 +615,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else>
+        <WorkbenchSheet v-else :row-class-name="synthesisRowClassName">
           <template #cell-target_name="{ row }">
             <WorkbenchColorMark
               :value="row.target_color"
@@ -1123,6 +1123,7 @@ import {
   RESULT_PLACE_AFTER,
   RESULT_RATES,
   RESULT_UPLOAD_KINDS,
+  synthesisListRowClass,
   SYNTHESIS_VIEW_PREFS_KEY,
   TRANSFECTION_ORDER_NO_MESSAGE,
   WORKBENCH_COLUMNS,
@@ -2980,6 +2981,9 @@ export default {
       }
       return list
     },
+    synthesisRowClassName({ row }) {
+      return synthesisListRowClass(row, this.editingId)
+    },
     workbenchCellClassName({ row, column }) {
       if (column?.property === 'target_name') return cellColorClass(row?.target_color)
       return ''
@@ -3203,6 +3207,29 @@ export default {
 .table-card :deep(.el-tag.target-tone-cell) { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
 .sheet-wrap :deep(.sheet-tone-secreted) { color: #be185d; }
 .sheet-wrap :deep(.sheet-tone-cell) { color: #0f766e; }
+/* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
+.table-card :deep(tr.is-synthesis-row-red > td),
+.table-card :deep(tr.is-synthesis-row-red > td .cell),
+.table-card :deep(tr.is-synthesis-row-red > td .el-tag),
+.table-card :deep(tr.is-synthesis-row-red > td .el-button),
+.table-card :deep(tr.is-synthesis-row-red .target-corner-badge),
+.table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column),
+.table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column .vxe-cell) {
+  --el-tag-text-color: var(--el-color-danger);
+  --el-button-text-color: var(--el-color-danger);
+  color: var(--el-color-danger);
+}
+.table-card :deep(tr.is-synthesis-row-blue > td),
+.table-card :deep(tr.is-synthesis-row-blue > td .cell),
+.table-card :deep(tr.is-synthesis-row-blue > td .el-tag),
+.table-card :deep(tr.is-synthesis-row-blue > td .el-button),
+.table-card :deep(tr.is-synthesis-row-blue .target-corner-badge),
+.table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column),
+.table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column .vxe-cell) {
+  --el-tag-text-color: var(--el-color-primary);
+  --el-button-text-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
 .assay-breakdown {
   display: flex;
   flex-direction: column;
@@ -3455,6 +3482,22 @@ html.dark .target-corner-badge.is-drift {
   color: var(--el-color-warning);
   background: var(--el-color-warning-light-9);
   border-color: var(--el-color-warning-light-7);
+}
+html.dark .table-card :deep(tr.is-synthesis-row-red > td),
+html.dark .table-card :deep(tr.is-synthesis-row-red > td .cell),
+html.dark .table-card :deep(tr.is-synthesis-row-red > td .el-tag),
+html.dark .table-card :deep(tr.is-synthesis-row-red > td .el-button),
+html.dark .table-card :deep(tr.is-synthesis-row-red .target-corner-badge),
+html.dark .table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column) {
+  color: var(--el-color-danger);
+}
+html.dark .table-card :deep(tr.is-synthesis-row-blue > td),
+html.dark .table-card :deep(tr.is-synthesis-row-blue > td .cell),
+html.dark .table-card :deep(tr.is-synthesis-row-blue > td .el-tag),
+html.dark .table-card :deep(tr.is-synthesis-row-blue > td .el-button),
+html.dark .table-card :deep(tr.is-synthesis-row-blue .target-corner-badge),
+html.dark .table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column) {
+  color: var(--el-color-primary);
 }
 
 html.dark .drift-banner {

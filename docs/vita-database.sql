@@ -1446,6 +1446,15 @@ CREATE TABLE IF NOT EXISTS molecular_reference_drug (
   KEY idx_molecular_reference_drug_antibody (antibody_name)
 ) COMMENT='对照药合成';
 
+CREATE TABLE IF NOT EXISTS molecular_menu_view (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  user_id BIGINT NOT NULL COMMENT '登录用户',
+  module_key VARCHAR(32) NOT NULL COMMENT '分子与细胞菜单',
+  viewed_at DATETIME NOT NULL COMMENT '上次打开列表的时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_menu_view_user_module (user_id, module_key)
+) COMMENT='分子与细胞菜单已读时间';
+
 
 -- =============================================================================
 -- 权限包 / 角色（仅示例三档：访客、业务员、系统管理；生产环境完全自定义）

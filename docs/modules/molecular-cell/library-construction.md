@@ -1,5 +1,5 @@
 # 分子与细胞 · 文库构建
-> 承接上游发现交接或手工创建的建库任务，记录各工艺关键数据、产物位置与内部胶图/引物质控。相关：[引物库](./primer-library.md) · [转染与表达](./transfection.md) · [NGS测序](../discovery/ngs.md) · [发现工作台](../discovery/workbench.md) · [项目工作台共用约定](../workbench.md)
+> 承接上游发现交接或手工创建的建库任务，记录各工艺关键数据、产物位置与内部胶图/引物质控。侧栏角标是该登录人上次点进文库构建列表之后新建的工单数，NGS入库记录单独计；没点开过从 0 起，0 不显示。文库质控不标。出库审核的角标是细胞申请和（有审核码时）mRNA 出库申请里、上次点进该页之后新建的张数。相关：[引物库](./primer-library.md) · [转染与表达](./transfection.md) · [NGS测序](../discovery/ngs.md) · [发现工作台](../discovery/workbench.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 

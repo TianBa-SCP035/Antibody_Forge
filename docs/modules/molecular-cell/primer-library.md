@@ -1,5 +1,5 @@
 # 分子与细胞 · 引物库
-> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
+> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。侧栏角标是该登录人上次点进引物库之后新建的条数；没点开过从 0 起，0 不显示。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 

@@ -1144,3 +1144,18 @@ class MolecularLibraryInboundImage(Base):
         data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
         data.pop("storage_path", None)
         return data
+
+
+class MolecularMenuView(Base):
+    __tablename__ = "molecular_menu_view"
+    __log_label__ = "菜单已读"
+    __audit_label__ = ("module_key",)
+    __table_args__ = (
+        UniqueConstraint("user_id", "module_key", name="uk_molecular_menu_view_user_module"),
+        {"comment": "分子与细胞菜单已读时间"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="登录用户")
+    module_key: Mapped[str] = mapped_column(String(32), nullable=False, comment="分子与细胞菜单")
+    viewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="上次打开列表的时间")

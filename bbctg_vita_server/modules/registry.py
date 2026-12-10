@@ -59,6 +59,8 @@ MOUNTS: tuple[Mount, ...] = (
           "分子与细胞-mRNA库"),
     Mount("modules.molecular_cell.lnp.weekly_routes:router", "/molecular-cell/lnp-weekly",
           "分子与细胞-每周LNP需求"),
+    Mount("modules.molecular_cell.menu_unread.routes:router", "/molecular-cell/menu-unread",
+          "分子与细胞-菜单未读"),
     Mount("modules.order_sync.routes:router", "/order-experiment", "工单数据回传"),
     Mount("modules.order_sync.record_routes:router", "/mega-automation/order-sync", "镁伽自动化-回传记录"),
     Mount("modules.supernatant_receive.routes:router", "/protein-supernatant", "上清板布局接收"),

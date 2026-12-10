@@ -14,6 +14,7 @@ import {
 } from '#/views/Home/home-data';
 
 import { generateAccess } from './access';
+import { syncMolecularMenuUnread } from './molecular-menu-unread';
 
 /** 弹窗重登仅适用于已进入业务布局的页面；冷启动/404 应跳转登录页 */
 function shouldPreservePageForReLogin(
@@ -47,6 +48,7 @@ function setupCommonGuard(router: Router) {
     if (preferences.transition.progress) {
       stopProgress();
     }
+    void syncMolecularMenuUnread(to.path);
   });
 }
 

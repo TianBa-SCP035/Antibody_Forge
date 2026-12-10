@@ -67,7 +67,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 
 ## 设计要点
 
-- **菜单**：由前端路由 `meta` 维护，不落库；`sys_feature_flag` 控制功能/任务开关（见 [auth-permissions.md](./auth-permissions.md)）。
+- **菜单**：结构由前端路由 `meta` 维护，不把菜单树落库；`sys_feature_flag` 控制功能/任务开关（见 [auth-permissions.md](./auth-permissions.md)）。分子与细胞看得见的子菜单另有未读角标，记在 `molecular_menu_view`（登录人、模块、上次打开该列表的时间）。没打开过从 0 起，只数这次之后新建的单，0 不显示；点进该列表写成现在。文库质控和转染表不标。LNP-mRNA抗原制备的数字是抗原下单、mRNA 库、每周需求未读的合计。
 - **鉴权模型**：RBAC + 权限包 + 个人覆盖；组织字段不参与鉴权；权限点、功能开关默认值在各模块 `permissions.py` 登记，写接口的权限和操作日志名称写在路由上（详见权限文档）。
 
 ## 定时任务

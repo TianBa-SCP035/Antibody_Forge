@@ -1,6 +1,6 @@
 # 分子与细胞 · 检测与合成
 
-> PCR 转染点交接后单独的一步。结题只结束这张检测单；交接在合成与验证新建工单，订单号用检测单号。相关：[转染与表达](./transfection.md) · [合成与验证](../discovery/synthesis-progress.md) · [发现工作台](../discovery/workbench.md)
+> PCR 转染点交接后单独的一步。结题只结束这张检测单；交接在合成与验证新建工单，订单号用检测单号。侧栏角标是该登录人上次点进检测与合成之后新建的单数；没点开过从 0 起，0 不显示。相关：[转染与表达](./transfection.md) · [合成与验证](../discovery/synthesis-progress.md) · [发现工作台](../discovery/workbench.md)
 
 ## 1. 入口与权限
 

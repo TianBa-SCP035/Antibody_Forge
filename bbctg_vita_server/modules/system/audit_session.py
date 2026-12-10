@@ -86,7 +86,11 @@ def setup_session_audit() -> None:
 
 
 def _is_excluded(obj: Any) -> bool:
-    return isinstance(obj, (SysOperationLog, SysOperationLogItem, SysJobRunLog))
+    if isinstance(obj, (SysOperationLog, SysOperationLogItem, SysJobRunLog)):
+        return True
+    # 点进列表只刷新已读时间，不进操作日志。
+    table = getattr(getattr(obj, "__table__", None), "name", None)
+    return table == "molecular_menu_view"
 
 
 def _before_flush(session: Session, _flush_context: Any, _instances: Any) -> None:

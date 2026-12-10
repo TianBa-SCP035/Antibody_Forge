@@ -701,7 +701,39 @@
         </el-button>
       </template>
       <template #field="{ field }">
-        <div class="drawer-field-stack">
+        <div v-if="field.key === 'affinity_files'" class="affinity-files">
+          <p v-if="canManageAffinityFiles" class="affinity-file-hint">上传 zip 或单个文件，后缀不限。再传一份会一起留着。</p>
+          <ElUpload
+            v-if="canManageAffinityFiles"
+            :show-file-list="false"
+            :disabled="uploadingAffinityFile"
+            :http-request="uploadAffinityFile"
+          >
+            <ElButton size="small" :loading="uploadingAffinityFile">上传文件</ElButton>
+          </ElUpload>
+          <div v-for="group in affinityArchiveGroups" :key="group.zip.id" class="affinity-file-row">
+            <span class="affinity-file-name" @click="openAffinityPreview(group)">{{ group.zip.original_name }}</span>
+            <span class="affinity-file-actions">
+              <span class="affinity-file-link" @click="downloadAffinityFile(group.zip)">下载</span>
+              <span
+                v-if="canManageAffinityFiles"
+                class="affinity-file-link is-danger"
+                @click="removeAffinityFile(group.zip, true)"
+              >删除压缩包</span>
+            </span>
+          </div>
+          <div v-for="file in affinityLooseFiles" :key="file.id" class="affinity-file-row">
+            <span class="affinity-file-name" @click="downloadAffinityFile(file)">
+              {{ affinityFileKindLabel(file.file_kind) }} · {{ file.original_name }}
+            </span>
+            <span
+              v-if="canManageAffinityFiles"
+              class="affinity-file-link is-danger"
+              @click="removeAffinityFile(file)"
+            >删除</span>
+          </div>
+        </div>
+        <div v-else class="drawer-field-stack">
           <div class="drawer-control">
             <WorkbenchStatusEditor
               v-if="field.key === 'status' && isVhhEng(editingRow)"
@@ -778,6 +810,28 @@
     </WorkbenchDrawer>
     <SynthesisPairingDialog v-model="pairingVisible" :row="pairingRow" />
     <SynthesisPlateLayoutDialog v-model="plateLayoutVisible" :row="plateLayoutRow" @refreshed="applySavedFields" />
+    <ElDialog
+      :model-value="Boolean(affinityArchivePreview)"
+      :title="affinityArchivePreview ? affinityArchivePreview.zip.original_name : '压缩包'"
+      width="520px"
+      append-to-body
+      @update:model-value="onAffinityPreviewVisible"
+    >
+      <div v-if="affinityArchivePreview">
+        <div v-for="file in affinityArchivePreview.files" :key="file.id" class="affinity-file-row">
+          <span>{{ affinityFileKindLabel(file.file_kind) }} · {{ file.original_name }}</span>
+          <span class="affinity-file-actions">
+            <span class="affinity-file-link" @click="downloadAffinityFile(file)">下载</span>
+            <span
+              v-if="canManageAffinityFiles"
+              class="affinity-file-link is-danger"
+              @click="removeAffinityFile(file)"
+            >删除</span>
+          </span>
+        </div>
+        <p v-if="!affinityArchivePreview.files.length" class="affinity-file-hint">这个压缩包里没有列出文件。</p>
+      </div>
+    </ElDialog>
   </div>
 </template>
 
@@ -794,6 +848,7 @@ import {
   ElButton,
   ElCard,
   ElDatePicker,
+  ElDialog,
   ElIcon,
   ElInput,
   ElMessage,
@@ -802,6 +857,7 @@ import {
   ElOptionGroup,
   ElPagination,
   ElPopover,
+  ElUpload,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -839,13 +895,17 @@ import {
   checkRemoteDiscoverySynthesis,
   claimDiscoverySynthesis,
   deleteDiscoverySynthesis,
+  deleteSynthesisFile,
+  downloadSynthesisFile,
   exportDiscoverySynthesisList,
   fetchDiscoverySynthesisColumnValues,
   fetchDiscoverySynthesisList,
   fetchDiscoverySynthesisOptions,
   reorderDiscoverySynthesis,
+  listSynthesisFiles,
   saveDiscoverySynthesis,
   saveDiscoverySynthesisBatch,
+  uploadSynthesisFile,
   syncDiscoverySynthesisOrdersNow,
   fetchSynthesisRecordedTargets,
   SYNTHESIS_AFFINITY_EDIT,
@@ -862,6 +922,7 @@ import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { copyToClipboard } from '#/utils/clipboard'
+import { downloadBlob } from '#/utils/file-resource'
 import { WORKBENCH_PRIORITY_DEFAULT } from '#/utils/serumProjectStatus'
 import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
@@ -1034,12 +1095,14 @@ export default {
     ElButton,
     ElCard,
     ElDatePicker,
+    ElDialog,
     ElIcon,
     ElInput,
     ElOption,
     ElOptionGroup,
     ElPagination,
     ElPopover,
+    ElUpload,
     ListFilterSelect,
     Search,
     UserSelect,
@@ -1100,6 +1163,8 @@ export default {
       arrivalDateRange: [],
       flowDateRange: [],
       affinityDateRange: [],
+      uploadingAffinityFile: false,
+      affinityPreviewZipId: null,
       listQuery: emptyQuery(),
       optionLists: {
         ...fieldOptionLists(FIELDS),
@@ -1143,6 +1208,32 @@ export default {
     },
     canFlowEdit() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_FLOW_EDIT)
+    },
+    canManageAffinityFiles() {
+      const row = this.editingRow
+      return Boolean(row?.id) && this.canEditField(row, 'affinity_date')
+    },
+    affinityArchiveGroups() {
+      const files = this.editingRow?.files || []
+      return files.filter((item) => item.file_kind === 'zip').map((zip) => {
+        const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
+        const inner = files.filter((item) => item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix))
+        return { zip, files: inner }
+      })
+    },
+    affinityLooseFiles() {
+      const files = this.editingRow?.files || []
+      const grouped = new Set()
+      this.affinityArchiveGroups.forEach((group) => {
+        grouped.add(group.zip.id)
+        group.files.forEach((file) => grouped.add(file.id))
+      })
+      return files.filter((item) => !grouped.has(item.id))
+    },
+    affinityArchivePreview() {
+      const id = this.affinityPreviewZipId
+      if (id == null) return null
+      return this.affinityArchiveGroups.find((group) => group.zip.id === id) || null
     },
     canAssayMainEdit() {
       return this.canAffinityEdit && this.canFlowEdit
@@ -1506,6 +1597,7 @@ export default {
     drawerLockReason(field) {
       const row = this.editingRow
       if (!row) return ''
+      if (field.key === 'affinity_files') return ''
       if (field.type === 'target_codes') return '靶点编号随「靶点」自动带出，请修改靶点'
       if (field.key === 'status' && this.isVhhEng(row)) {
         return this.vhhStatusEditable(row) ? '' : this.vhhStatusLockReason(row)
@@ -1604,8 +1696,70 @@ export default {
       this.releaseDraftEditor()
     },
     onDrawerOpened(row) {
+      this.affinityPreviewZipId = null
+      this.loadAffinityFiles(row)
       if ((row.synthesis_code || row.batch_label) && !(String(row.id) in this.remoteCandidatesById)) {
         this.scheduleRemoteCheck([row])
+      }
+    },
+    affinityFileKindLabel(kind) {
+      return { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }[kind] || kind || '其他'
+    },
+    async loadAffinityFiles(row) {
+      const target = row || this.editingRow
+      if (!target?.id) return
+      try {
+        const saved = await listSynthesisFiles(target.id)
+        if (this.editingRow?.id === target.id) this.editingRow.files = saved?.files || []
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '验证文件加载失败' } })
+      }
+    },
+    async uploadAffinityFile(options) {
+      if (!this.canManageAffinityFiles || !this.editingRow?.id) return
+      this.uploadingAffinityFile = true
+      try {
+        const saved = await uploadSynthesisFile(this.editingRow.id, options.file)
+        this.editingRow.files = saved?.files || []
+        options.onSuccess?.(saved)
+      } catch (error) {
+        options.onError?.(error)
+        notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        this.uploadingAffinityFile = false
+      }
+    },
+    async removeAffinityFile(file, wholePackage = false) {
+      if (!this.canManageAffinityFiles) return
+      const title = wholePackage ? '删除压缩包' : '删除文件'
+      const message = wholePackage
+        ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
+        : `删除 ${file.original_name}？`
+      try {
+        await ElMessageBox.confirm(message, title, { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await deleteSynthesisFile(file.id)
+        if (wholePackage && this.affinityPreviewZipId === file.id) this.affinityPreviewZipId = null
+        if (this.editingRow) this.editingRow.files = saved?.files || []
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      }
+    },
+    openAffinityPreview(group) {
+      this.affinityPreviewZipId = group?.zip?.id ?? null
+    },
+    onAffinityPreviewVisible(open) {
+      if (!open) this.affinityPreviewZipId = null
+    },
+    async downloadAffinityFile(file) {
+      try {
+        const blob = await downloadSynthesisFile(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
       }
     },
     async saveRowField(row, field) {
@@ -2747,5 +2901,44 @@ html.dark .drift-adopt-btn {
 
 html.dark .drift-adopt-btn:hover {
   background: var(--el-color-warning-light-9);
+}
+
+.affinity-files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.affinity-file-hint {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.affinity-file-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.affinity-file-name,
+.affinity-file-link {
+  color: var(--el-color-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.affinity-file-name {
+  min-width: 0;
+  text-align: left;
+  word-break: break-all;
+}
+.affinity-file-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+.affinity-file-link.is-danger {
+  color: var(--el-color-danger);
 }
 </style>

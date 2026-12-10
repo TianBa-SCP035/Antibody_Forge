@@ -3,13 +3,13 @@
 import unittest
 from unittest.mock import patch
 
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from modules.discovery.synthesis_progress import one_sync, service
 from support import DbTestCase
 
-TABLES = (Target, DiscoverySynthesisOrder, SynthesisSupernatantWell)
+TABLES = (Target, DiscoverySynthesisOrder, DiscoverySynthesisFile, SynthesisSupernatantWell)
 
 
 class OneSyncMappingTests(unittest.TestCase):

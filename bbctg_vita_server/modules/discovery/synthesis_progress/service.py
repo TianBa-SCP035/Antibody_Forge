@@ -1636,10 +1636,14 @@ def delete(
             )
         ).all():
             db.delete(well)
+    from modules.discovery.synthesis_progress.affinity_files import remove_order_files, unlink_stored
+
+    stored_paths = remove_order_files(db, int(row.id))
     db.delete(row)
     db.flush()
     repack_queue(db, QUEUE_SPEC)
     db.commit()
+    unlink_stored(stored_paths)
 
 
 def reorder(

@@ -599,7 +599,9 @@ const [QUEUE_SECTION, ...DETAIL_SECTIONS] = editorSections(FIELDS, [
   {
     title: '到货与验证',
     fields: [
-      'arrival_count', 'arrival_date', 'affinity_owner', 'affinity_result', 'affinity_date', 'report_reason',
+      'arrival_count', 'arrival_date', 'affinity_owner', 'affinity_result', 'affinity_date',
+      { key: 'affinity_files', label: '验证文件' },
+      'report_reason',
       'flow_date', 'flow_note',
     ],
   },

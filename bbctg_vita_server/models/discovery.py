@@ -1,4 +1,6 @@
-from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from datetime import datetime
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -232,6 +234,47 @@ class DiscoverySynthesisOrder(Base):
             "created_by": self.created_by,
             "created_at": format_time(self.created_at),
             "updated_at": format_time(self.updated_at),
+        }
+
+
+class DiscoverySynthesisFile(Base):
+    __tablename__ = "discovery_synthesis_file"
+    __log_label__ = "合成验证文件"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_discovery_synthesis_file_order_id", "order_id"),
+        {"comment": "合成与验证附件"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("discovery_synthesis_order.id", name="fk_discovery_synthesis_file_order"),
+        nullable=False,
+        comment="合成工单ID",
+    )
+    file_kind: Mapped[str] = mapped_column(String(16), nullable=False, comment="文件类型")
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        created = self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None
+        return {
+            "id": self.id,
+            "order_id": self.order_id,
+            "file_kind": self.file_kind,
+            "original_name": self.original_name,
+            "storage_path": self.storage_path,
+            "mime_type": self.mime_type,
+            "byte_size": self.byte_size,
+            "uploaded_by": self.uploaded_by,
+            "created_at": created,
         }
 
 

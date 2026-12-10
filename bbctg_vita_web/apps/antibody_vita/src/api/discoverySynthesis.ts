@@ -11,6 +11,7 @@ const SAVE_TIMEOUT = 5000;
 const REMOTE_CHECK_TIMEOUT = 3000;
 const SYNC_NOW_TIMEOUT = 30_000;
 const DOWNLOAD_TIMEOUT = 360_000;
+const UPLOAD_TIMEOUT = 120_000;
 // 合成公司查询接口大单要几十秒
 const PLATE_QUERY_TIMEOUT = 90_000;
 
@@ -69,6 +70,33 @@ export function saveDiscoverySynthesisBatch(data: any) {
     timeout: SAVE_TIMEOUT,
     ...skipGlobalErrorHandler,
   });
+}
+
+export function listSynthesisFiles(id: number) {
+  return requestClient.post('/discovery/synthesis-progress/files/list', { id }, skipGlobalErrorHandler);
+}
+
+export function uploadSynthesisFile(orderId: number, file: File) {
+  const form = new FormData();
+  form.append('order_id', String(orderId));
+  form.append('file', file);
+  return requestClient.post('/discovery/synthesis-progress/files/upload', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: UPLOAD_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function deleteSynthesisFile(id: number) {
+  return requestClient.post('/discovery/synthesis-progress/files/delete', { id }, skipGlobalErrorHandler);
+}
+
+export function downloadSynthesisFile(id: number) {
+  return requestClient.download(`/discovery/synthesis-progress/files/${id}`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
 }
 
 export function deleteDiscoverySynthesis(id: number | string) {

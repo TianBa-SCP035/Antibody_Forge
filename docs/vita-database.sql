@@ -801,6 +801,22 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   UNIQUE KEY uk_discovery_synthesis_order_source_one (source_one_type, source_one_id)
 ) COMMENT='抗体发现合成与验证单';
 
+CREATE TABLE IF NOT EXISTS discovery_synthesis_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '合成工单ID',
+  file_kind VARCHAR(16) NOT NULL COMMENT '文件类型',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_discovery_synthesis_file_order_id (order_id),
+  CONSTRAINT fk_discovery_synthesis_file_order
+    FOREIGN KEY (order_id) REFERENCES discovery_synthesis_order (id)
+) COMMENT='合成与验证附件';
+
 CREATE TABLE IF NOT EXISTS molecular_library_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   library_order_id VARCHAR(32) NOT NULL COMMENT '系统工单号',

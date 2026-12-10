@@ -1,24 +1,29 @@
 """发现合成与验证进度：状态机、权限认领、列表筛选与排队并发。"""
 
+import io
+import tempfile
+import zipfile
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from sqlalchemy import event, select, update
+from sqlalchemy import event, func, select, update
 
+from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError
 from db.session import get_db
 from main import create_app
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.system import SysFeatureFlag
 from models.target import Target
 from modules.auth.dependencies import get_current_user
-from modules.auth.permissions import UserContext, get_user_context
-from modules.discovery.synthesis_progress import one_sync, service
+from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
+from modules.discovery.synthesis_progress import affinity_files, one_sync, routes, service
 from support import DbTestCase
 
-TABLES = (Target, DiscoverySynthesisOrder, SynthesisSupernatantWell)
+TABLES = (Target, DiscoverySynthesisOrder, DiscoverySynthesisFile, SynthesisSupernatantWell)
 FIXED_NOW = datetime(2026, 11, 17, 10, 0, 0)
 
 
@@ -1501,4 +1506,100 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
             json={"target_name": "PD-1"},
         )
         self.assertNotEqual(created.status_code, 403)
+
+
+def _zip_bytes(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, payload in members.items():
+            archive.writestr(name, payload)
+    return buffer.getvalue()
+
+
+def _file_requirement(path: str) -> PermissionRequirement:
+    for route in routes.router.routes:
+        if route.path == path:
+            for dependency in route.dependencies:
+                if isinstance(dependency.dependency, PermissionRequirement):
+                    return dependency.dependency
+    raise AssertionError(path)
+
+
+class SynthesisAffinityFileTests(DbTestCase):
+    tables = TABLES
+
+    def _order(self):
+        saved = service.save(self.db, {"target_name": "PD1", "affinity_date": "2026-12-01"}, created_by="测试员")
+        return self.db.get(DiscoverySynthesisOrder, saved["id"])
+
+    def test_upload_keeps_previous_and_kinds_are_filled(self):
+        row = self._order()
+        before_status = row.status
+        content = _zip_bytes({
+            "dir/read.ab1": b"ABI",
+            "read.fastq": b"FAST",
+            "sheet.xlsx": b"XLSX",
+            "asm.clc": b"CLC",
+            "report.pdf": b"%PDF",
+            "__MACOSX/._read.ab1": b"JUNK",
+            ".DS_Store": b"STORE",
+        })
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                saved = affinity_files.add_archive(self.db, row.id, "reads.zip", content, uploaded_by="张三")
+                files = {item["original_name"]: item for item in saved}
+                self.assertEqual(files["reads.zip"]["file_kind"], affinity_files.ARCHIVE_KIND)
+                self.assertEqual(files["read.ab1"]["file_kind"], "abi")
+                self.assertEqual(files["read.fastq"]["file_kind"], "fast")
+                self.assertEqual(files["sheet.xlsx"]["file_kind"], "table")
+                self.assertEqual(files["asm.clc"]["file_kind"], "clc")
+                self.assertEqual(files["report.pdf"]["file_kind"], "other")
+                self.assertTrue(all(item["file_kind"] for item in saved))
+                self.assertNotIn("._read.ab1", files)
+                path, name = affinity_files.file_download(self.db, files["read.ab1"]["id"])
+                self.assertEqual((name, Path(path).read_bytes()), ("read.ab1", b"ABI"))
+                second = _zip_bytes({"only.csv": b"CSV"})
+                both = affinity_files.add_archive(self.db, row.id, "next.zip", second, uploaded_by="李四")
+                names = {item["original_name"] for item in both}
+                self.assertIn("reads.zip", names)
+                self.assertIn("next.zip", names)
+                self.assertIn("only.csv", names)
+                by_name = {item["original_name"]: item for item in both}
+                kept = affinity_files.delete_file(self.db, by_name["only.csv"]["id"])
+                self.assertIn("next.zip", {item["original_name"] for item in kept})
+                self.assertNotIn("only.csv", {item["original_name"] for item in kept})
+                cleared = affinity_files.delete_file(self.db, by_name["next.zip"]["id"])
+                self.assertNotIn("only.csv", {item["original_name"] for item in cleared})
+                self.assertIn("reads.zip", {item["original_name"] for item in cleared})
+                loose = affinity_files.add_archive(self.db, row.id, "notes.txt", b"PLAIN", uploaded_by="张三")
+                loose_files = {item["original_name"]: item for item in loose}
+                self.assertEqual(loose_files["notes.txt"]["file_kind"], "other")
+                with self.assertRaisesRegex(ValueError, "文件内容为空"):
+                    affinity_files.add_archive(self.db, row.id, "empty.pdf", b"")
+                self.db.refresh(row)
+                self.assertEqual(row.status, before_status)
+                self.assertEqual(str(row.affinity_date), "2026-12-01")
+                service.delete(self.db, row.id)
+                self.assertEqual(
+                    int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisFile)) or 0),
+                    0,
+                )
+
+    def test_file_routes_follow_affinity_date_edit(self):
+        upload = _file_requirement("/files/upload")
+        delete = _file_requirement("/files/delete")
+        listing = _file_requirement("/files/list")
+        download = _file_requirement("/files/{file_id}")
+        allowed = {
+            "discovery.synthesis_progress.edit",
+            "discovery.synthesis_progress.affinity_edit",
+        }
+        self.assertEqual(set(upload.codes), allowed)
+        self.assertEqual(set(delete.codes), allowed)
+        self.assertEqual(upload.audit, "上传合成验证文件")
+        self.assertEqual(delete.audit, "删除合成验证文件")
+        self.assertEqual(listing.codes, ("discovery.page.synthesis_progress",))
+        self.assertEqual(download.codes, ("discovery.page.synthesis_progress",))
+        self.assertIsNone(listing.audit)
+        self.assertIsNone(download.audit)
 

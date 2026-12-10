@@ -14,7 +14,7 @@ from openpyxl import load_workbook
 from core.errors import ConflictError, NotFoundError
 from db.session import get_db
 from main import create_app
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
     MolecularGroupAOrder,
@@ -54,6 +54,7 @@ class TransfectionTests(DbTestCase):
     tables = (
         Target,
         DiscoverySynthesisOrder,
+        DiscoverySynthesisFile,
         MolecularGroupAOrder,
         MolecularLibraryOrder,
         MolecularPrimerIndexCatalog,

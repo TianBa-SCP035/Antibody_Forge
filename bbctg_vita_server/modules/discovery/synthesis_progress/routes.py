@@ -1,7 +1,7 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -10,7 +10,7 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
-from modules.discovery.synthesis_progress import order_files, service
+from modules.discovery.synthesis_progress import affinity_files, order_files, service
 from modules.system.audit_routes import audit_quiet
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
@@ -32,6 +32,7 @@ PERMISSION_SCOPES = {
 ANY_EDIT_PERMISSIONS = tuple(PERMISSION_SCOPES)
 CLAIM_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_PM_EDIT_PERMISSION)
 ARRANGE_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_PM_EDIT_PERMISSION, SYNTHESIS_ENG_EDIT_PERMISSION)
+AFFINITY_FILE_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_AFFINITY_EDIT_PERMISSION)
 
 
 SynthesisFields = fields_request_model("SynthesisOrderFields", service.FIELDS)
@@ -318,3 +319,37 @@ def synthesis_plate_layout_query(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     return success(_visible(order_files.query_plate_layout(db, id), _user_scopes(context)))
+
+
+@router.post("/files/list", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
+def list_affinity_files(data: SynthesisIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success({"files": affinity_files.list_files(db, data.id)})
+
+
+@router.post(
+    "/files/upload",
+    dependencies=[require(*AFFINITY_FILE_PERMISSIONS, audit="上传合成验证文件")],
+)
+def upload_affinity_file(
+    order_id: int = Form(gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success({
+        "files": affinity_files.upload_file(db, order_id, file, uploaded_by=actor_name(current_user)),
+    })
+
+
+@router.post(
+    "/files/delete",
+    dependencies=[require(*AFFINITY_FILE_PERMISSIONS, audit="删除合成验证文件")],
+)
+def delete_affinity_file(data: SynthesisIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success({"files": affinity_files.delete_file(db, data.id)})
+
+
+@router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
+def download_affinity_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    path, name = affinity_files.file_download(db, file_id)
+    return FileResponse(path, filename=name)

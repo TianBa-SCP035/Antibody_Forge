@@ -5,6 +5,7 @@ from models.discovery import (
     DiscoveryCellBank,
     DiscoveryLegacyWorkbench,
     DiscoveryNgsRun,
+    DiscoverySynthesisFile,
     DiscoverySynthesisOrder,
     DiscoveryWorkbench,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "DiscoveryLegacyWorkbench",
     "DiscoveryNgsRun",
     "DiscoveryWorkbench",
+    "DiscoverySynthesisFile",
     "DiscoverySynthesisOrder",
     "MolecularCellCheckoutItem",
     "MolecularCellCheckoutRequest",

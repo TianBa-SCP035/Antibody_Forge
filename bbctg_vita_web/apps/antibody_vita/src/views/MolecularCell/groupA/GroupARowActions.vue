@@ -5,16 +5,27 @@
         class="list-table-action-btn"
         type="info"
         plain
-        :icon="CircleCheck"
+        :icon="Clock"
         :disabled="!canConclude"
         title="直接结题后这张 A组单标成结题，不建下游单。"
         @click="$emit('conclude', row)"
       >
-        直接结题
+        结题
       </el-button>
       <el-button
         class="list-table-action-btn"
-        type="warning"
+        type="success"
+        plain
+        :icon="Refresh"
+        :disabled="!canPlasmid"
+        title="新建一张质粒转染，状态待转染。同一张 A组单只能交一次。"
+        @click="$emit('plasmid', row)"
+      >
+        交接
+      </el-button>
+      <el-button
+        class="list-table-action-btn"
+        type="danger"
         plain
         :icon="Delete"
         title="只删这一张 A组单"
@@ -22,23 +33,12 @@
       >
         删除
       </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="success"
-        plain
-        :icon="CopyDocument"
-        :disabled="!canPlasmid"
-        title="新建一张质粒转染，状态待转染。同一张 A组单只能交一次。"
-        @click="$emit('plasmid', row)"
-      >
-        交质粒转染
-      </el-button>
     </el-button-group>
   </div>
 </template>
 
 <script>
-import { CircleCheck, CopyDocument, Delete } from '@element-plus/icons-vue'
+import { Clock, Delete, Refresh } from '@element-plus/icons-vue'
 import { ElButton, ElButtonGroup } from 'element-plus'
 
 export default {
@@ -51,7 +51,7 @@ export default {
   },
   emits: ['conclude', 'delete', 'plasmid'],
   setup() {
-    return { CircleCheck, CopyDocument, Delete }
+    return { Clock, Delete, Refresh }
   },
 }
 </script>

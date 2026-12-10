@@ -100,6 +100,16 @@
             >{{ row.source_synthesis_no }}</button>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="验证单号" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <button
+              v-if="row.verification_order_no"
+              type="button"
+              class="list-code-text is-clickable"
+              @click.stop="openSourceSynthesis(row.verification_order_no)"
+            >{{ row.verification_order_no }}</button>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="转染单号" min-width="148" show-overflow-tooltip>
           <template #default="{ row }">
             <button
@@ -110,7 +120,7 @@
             >{{ row.transfection_order_id }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canHandoff" label="操作" width="380" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="248" align="center" fixed="right">
           <template #default="{ row }">
             <GroupARowActions
               :row="row"
@@ -151,6 +161,14 @@
       <template #meta>
         <p v-if="editingRow" class="drawer-header-meta">
           {{ editingRow.status }}
+          <template v-if="editingRow.verification_order_no">
+            ·
+            <button
+              type="button"
+              class="list-code-text is-clickable"
+              @click="openSourceSynthesis(editingRow.verification_order_no)"
+            >{{ editingRow.verification_order_no }}</button>
+          </template>
           <template v-if="editingRow.transfection_order_id">
             ·
             <button
@@ -222,6 +240,12 @@
           class="list-code-text is-clickable"
           @click="openSourceSynthesis(editingRow.source_synthesis_no)"
         >{{ editingRow.source_synthesis_no }}</button>
+        <button
+          v-else-if="field.key === 'verification_order_no' && editingRow.verification_order_no"
+          type="button"
+          class="list-code-text is-clickable"
+          @click="openSourceSynthesis(editingRow.verification_order_no)"
+        >{{ editingRow.verification_order_no }}</button>
         <button
           v-else-if="field.key === 'transfection_order_id' && editingRow.transfection_order_id"
           type="button"
@@ -437,6 +461,7 @@ export default {
             { key: 'detection_remark', label: '检测备注', wide: true },
             { key: 'status', label: '状态' },
             { key: 'source_synthesis_no', label: '来源改造单' },
+            { key: 'verification_order_no', label: '验证单号' },
             { key: 'transfection_order_id', label: '转染单号' },
           ],
         },

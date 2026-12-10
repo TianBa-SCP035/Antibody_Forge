@@ -190,14 +190,44 @@ def display_status(status: str | None, start_date: Any, conclude_date: Any) -> s
     return STATUS_PENDING
 
 
+def _verification_numbers(db: Session, rows: list[_O], sources: dict[int, str]) -> dict[int, str | None]:
+    """验证单号不落库。有来源改造单就用那个号；没有来源的，等合成单订单号等于转染工单号再取合成单号。"""
+    numbers: dict[int, str | None] = {}
+    pending: list[tuple[_O, str]] = []
+    for row in rows:
+        source_no = sources.get(row.source_synthesis_order_id or 0)
+        if source_no:
+            numbers[row.id] = source_no
+            continue
+        code = str(row.transfection_order_id or "").strip()
+        if code:
+            pending.append((row, code))
+        else:
+            numbers[row.id] = None
+    found: dict[str, str] = {}
+    if pending:
+        # 跟转染 _handoff_ids 的第一段一样：合成单订单号写的是转染工单号。不走孔位那一段。
+        rows_found = db.execute(
+            select(_Synthesis.order_no, _Synthesis.synthesis_order_id).where(
+                _Synthesis.order_no.in_([code for _row, code in pending])
+            )
+        ).all()
+        found = {code: synthesis_id for code, synthesis_id in rows_found if code and synthesis_id}
+    for row, code in pending:
+        numbers[row.id] = found.get(code)
+    return numbers
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     files = _files_by_order(db, [row.id for row in rows])
     sources = _source_labels(db, rows)
+    verification = _verification_numbers(db, rows, sources)
     items = []
     for row in rows:
         data = row.to_dict()
         data["status"] = display_status(row.status, row.start_date, row.conclude_date)
         data["source_synthesis_no"] = sources.get(row.source_synthesis_order_id or 0)
+        data["verification_order_no"] = verification.get(row.id)
         data["files"] = files.get(row.id, [])
         items.append(data)
     return items

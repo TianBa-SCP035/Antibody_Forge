@@ -152,6 +152,49 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "已经交过"):
             service.handoff_from_synthesis(self.db, source.id)
 
+    def test_verification_number_copies_source_or_follows_new_synthesis(self):
+        self.assertNotIn("verification_order_no", MolecularGroupAOrder.__table__.columns)
+        fresh = service.save(self.db, {"project_code": "P-VER", "verification_order_no": "不许手填"})
+        self.assertIsNone(fresh["source_synthesis_no"])
+        self.assertIsNone(fresh["transfection_order_id"])
+        self.assertIsNone(fresh["verification_order_no"])
+
+        source = self._synthesis(synthesis_order_id="SYN-SRC", order_no="CN-SRC")
+        from_source = service.handoff_from_synthesis(self.db, source.id)
+        self.assertEqual(from_source["source_synthesis_no"], "SYN-SRC")
+        self.assertEqual(from_source["verification_order_no"], "SYN-SRC")
+        self.assertIsNone(from_source["transfection_order_id"])
+
+        self._attach(from_source["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
+        handed_source = service.handoff_to_transfection(self.db, from_source["id"], created_by="杨静")
+        self._synthesis(
+            synthesis_order_id="SYN-OTHER",
+            order_kind="常规合成",
+            order_no=handed_source["transfection_order_id"],
+        )
+        listed_source = next(
+            item for item in service.get_list(self.db, {"limit": 50})["items"] if item["id"] == from_source["id"]
+        )
+        self.assertEqual(listed_source["verification_order_no"], "SYN-SRC")
+        self.assertEqual(listed_source["source_synthesis_no"], "SYN-SRC")
+
+        created = service.save(self.db, {"project_code": "P-MADE"})
+        self.assertIsNone(created["verification_order_no"])
+        self._attach(created["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
+        handed = service.handoff_to_transfection(self.db, created["id"], created_by="杨静")
+        self.assertTrue(handed["transfection_order_id"])
+        self.assertIsNone(handed["source_synthesis_no"])
+        self.assertIsNone(handed["verification_order_no"])
+        self._synthesis(
+            synthesis_order_id="SYN-MADE",
+            order_kind="内部转染",
+            order_no=handed["transfection_order_id"],
+            supply_mode="内部转染",
+        )
+        listed = next(item for item in service.get_list(self.db, {"limit": 50})["items"] if item["id"] == created["id"])
+        self.assertEqual(listed["verification_order_no"], "SYN-MADE")
+        self.assertIsNone(listed["source_synthesis_no"])
+
     def test_save_writes_dates_and_conclude_does_not_fill_them(self):
         self.assertIn("start_date", MolecularGroupAOrder.__table__.columns)
         self.assertIn("conclude_date", MolecularGroupAOrder.__table__.columns)

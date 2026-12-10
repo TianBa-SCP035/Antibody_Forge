@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 无。查询、手建、从免疫方案带出都用页面权限 |
 | mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 本页申请出库。审核在出库审核页的 mRNA 块，码仍是 `molecular.mrna.checkout.review` |
-| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 杨静、梁晓东只看已确认。其他人看当周全部。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。备注和导出用页面权限，确认码不能改备注。确认码不进角色包，不给杨静、梁晓东加 |
+| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 杨静、梁晓东只看已确认。其他人看当周全部。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。导出用页面权限。备注只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，确认码和页面权限都不能改备注。页面上没有备注输入框，接口会拒绝。确认码不进角色包，不给杨静、梁晓东加 |
 
 三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计。未读只给 LNP 模块管理人 `molecular.lnp.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。这三页目前没有开始、结束、删除、交接，未读会一直留着，直到以后有这类操作。清其中一页不影响另外两页。杨静、梁晓东的每周需求只数已确认的。`molecular.lnp.manage` 不是 `molecular.lnp_weekly.confirm`。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
@@ -27,7 +27,7 @@
 - 种属、靶点从这些 LNP 抗原和项目带出。多个靶点用 `&`。
 - 冲击：发现工作台 `boost_antigen` 含 LNP 就出一张。量是 `discovery_workbench.mouse_count` 乘免疫方案里唯一的 LNP 给药剂量。剂量不止一个、只数为空、或对不上项目，单次量留空。主库没有单独的上机表，冲击按发现工作台这几个字段对。冲击单的免疫次数留空，可手填。
 - `owner_name`、`concentration` 两列在库里仍不写。下单页列表和抽屉只摆示例：浓度显示 `10ug/100ul`，项目负责人写明带免疫方案上的免疫实验员（方案页叫负责人）。带出和保存都不接收这两格。抗原上的原液浓度不拿来当浓度。清单为空时表格放一行「示例行」，点开能看这两格，不会入库。
-- 备注 `remark` 最长 1000，可空，保留换行。下单用现有保存。
+- 备注 `remark` 最长 1000，可空，保留换行。下单保存时只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。超级管理员不算。页面没有这一格的输入框。内容和库里一样不算改。
 
 ## 3. mRNA 库
 
@@ -69,7 +69,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 
 只有杨静和梁晓东的页面上方有本周确认进度。还有哪些负责人名下存在未确认，就列出这些名字；负责人空着的未确认单独写「未填负责人」；都确认了就写「都确认了」。进度按这一周全部未确认算，不按他俩列表里看得到的行算。其他人没有这行字。
 
-清单为空时表格放一行「示例行」，不会入库。备注 `remark` 最长 1000，可空，保留换行。每周用页面权限的 `/remark` 保存，确认码不能当备注权限。重新生成不清空已写备注，已确认的行也能改备注。
+清单为空时表格放一行「示例行」，不会入库。备注 `remark` 最长 1000，可空，保留换行。每周 `/remark` 只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），页面权限和确认码都不能改。页面没有备注输入框。内容和库里一样不算改。重新生成不清空已写备注，已确认的行管理人也能改备注。
 
 批量上传质控只在当前选中的这一周里对。要打的日期、项目编号、靶点、种属四列都要有值，并且这一周里只对上一条，才写包封率、质控浓度、粒径。少一列、任一列对不上、或同一周对上多行，整份不写，把这些行报出来。上传表里这三格有字才写，空单元格不覆盖已有值，也不改别的列。已确认的行也只许改这三列。
 
@@ -107,7 +107,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
 | POST | `/api/molecular-cell/lnp-weekly/export` | 页面。 body 带 `ids`，只导出其中已确认的行。成功后写 `exported_on` |
 | POST | `/api/molecular-cell/lnp-weekly/qc/import` | 页面，`audit_quiet`。四列对上才写质控，有问题整份不写 |
-| POST | `/api/molecular-cell/lnp-weekly/remark` | 页面，`audit_quiet`。只认 `id` 和 `remark` |
+| POST | `/api/molecular-cell/lnp-weekly/remark` | 页面能进接口，`audit_quiet`。只认 `id` 和 `remark`。真改备注要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404） |
 | POST | `/api/molecular-cell/lnp-weekly/yield/formulas` | 页面。当前周的脂质，加上已存但不在本周的公式 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/calculate` | 页面，`audit_quiet`。可带公式一并保存，再反推这一周的 mRNA 量 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面，`audit_quiet`。按项目编号和种属续批申请出库，不扣库存 |

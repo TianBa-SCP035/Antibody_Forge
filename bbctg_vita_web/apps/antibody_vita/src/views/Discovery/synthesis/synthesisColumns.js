@@ -557,7 +557,7 @@ export const FIELDS = defineFields({
   },
 });
 
-/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后，功能实验贴在负责人后，大体积紧跟功能实验。 */
+/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后。功能实验和大体积亲和力先不上列表。 */
 export const RESULT_GROUPS = Object.freeze([
   {
     key: 'affinity_excel_result',
@@ -595,39 +595,13 @@ export const RESULT_GROUPS = Object.freeze([
       },
     ],
   },
-  {
-    key: 'func_exp',
-    label: '功能实验',
-    after: 'owner',
-    width: 120,
-    manage: 'full',
-    slots: [
-      {
-        kind: 'func_exp',
-        label: '功能实验',
-        accept: '',
-        directory: true,
-        hint: '可以传文件夹里的多个文件，也可以传 ppt、excel，格式不限。再传一份会一起留着，不覆盖旧文件。',
-      },
-    ],
-  },
-  {
-    key: 'affinity_bulk',
-    label: '大体积亲和力结果',
-    after: 'func_exp',
-    width: 188,
-    manage: 'full',
-    slots: [
-      {
-        kind: 'affinity_bulk',
-        label: '大体积亲和力结果',
-        accept: '',
-        hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
-      },
-    ],
-  },
 ])
-export const RESULT_UPLOAD_KINDS = new Set(RESULT_GROUPS.flatMap((group) => group.slots.map((slot) => slot.kind)))
+/** 这两种先不上列表，也不能混进抽屉的验证文件。 */
+export const HELD_RESULT_KINDS = new Set(['func_exp', 'affinity_bulk'])
+export const RESULT_UPLOAD_KINDS = new Set([
+  ...RESULT_GROUPS.flatMap((group) => group.slots.map((slot) => slot.kind)),
+  ...HELD_RESULT_KINDS,
+])
 
 /** 只读阳性率，挂在对应结果右边。值由列表接口现算，不是数据列。 */
 export const RESULT_RATES = Object.freeze([

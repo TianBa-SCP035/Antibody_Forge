@@ -2014,6 +2014,100 @@ class LibraryOrderTests(DbTestCase):
                 },
             )
 
+    def test_phage_handoff_without_group_uses_the_only_whole_cell(self):
+        row = self._discovery()
+        self.db.add_all([
+            DiscoveryCellBank(
+                workbench_id=row["id"],
+                discovery_id=row["discovery_id"],
+                cell_kind="浆细胞",
+                cell_count="4.2E8",
+                remark="浆细胞备注不带",
+            ),
+            DiscoveryCellBank(
+                workbench_id=row["id"],
+                discovery_id=row["discovery_id"],
+                cell_kind="全细胞",
+                cell_count="3.5E8",
+                remark="KLK5 / RMB/C",
+            ),
+        ])
+        self.db.commit()
+        item = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [{
+                    "build_type": service.BUILD_PHAGE_DISPLAY,
+                    "sample_source": service.SOURCE_DIRECT,
+                }],
+            },
+        )["items"][0]
+        self.assertEqual(item["positive_cell_count"], "3.5E8")
+        self.assertIsNone(item["group_name"])
+        self.assertIsNone(item["remark"])
+        plasma_only = self._discovery(experiment_id="E2")
+        self.db.add(
+            DiscoveryCellBank(
+                workbench_id=plasma_only["id"],
+                discovery_id=plasma_only["discovery_id"],
+                cell_kind="浆细胞",
+                cell_count="4.2E8",
+                remark="只有浆细胞",
+            )
+        )
+        self.db.commit()
+        skipped = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": plasma_only["id"],
+                "items": [{
+                    "build_type": service.BUILD_PHAGE_DISPLAY,
+                    "sample_source": service.SOURCE_DIRECT,
+                }],
+            },
+        )["items"][0]
+        self.assertIsNone(skipped["positive_cell_count"])
+        self.assertIsNone(skipped["group_name"])
+        self.assertIsNone(skipped["remark"])
+
+    def test_phage_handoff_keeps_count_already_on_the_item(self):
+        row = self._discovery()
+        group = DiscoveryCellBank(
+            workbench_id=row["id"],
+            discovery_id=row["discovery_id"],
+            cell_kind="全细胞",
+            cell_count="3.5E8",
+            remark="KLK5 / RMB/C",
+        )
+        self.db.add(group)
+        self.db.commit()
+        kept, named = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                        "positive_cell_count": "已填的9E8",
+                    },
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                        "whole_cell_group_id": group.id,
+                        "positive_cell_count": "已填的9E8",
+                    },
+                ],
+            },
+        )["items"]
+        self.assertEqual(kept["positive_cell_count"], "已填的9E8")
+        self.assertIsNone(kept["group_name"])
+        self.assertIsNone(kept["remark"])
+        self.assertEqual(named["positive_cell_count"], "已填的9E8")
+        self.assertEqual(named["group_name"], "KLK5 / RMB/C")
+        self.assertEqual(named["remark"], "KLK5 / RMB/C")
+
     def test_plasma_direct_handoff_writes_full_remark_to_group_name(self):
         row = self._discovery()
         self.db.add_all(

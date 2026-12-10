@@ -1966,8 +1966,13 @@ def _validate_handoff_item(
         # 冻存备注整段进分组名，去首尾空格，不按斜杠拆。没有备注不拿鼠号占位。
         group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
     if build_type == BUILD_PHAGE_DISPLAY:
-        # 不复制发现台阳性细胞数。没有全细胞组就留空，不阻断交接。
-        positive_cell_count = None
+        # 不复制发现台阳性细胞数。请求里已经写了全细胞数量的不覆盖。
+        supplied_count = item.get("positive_cell_count")
+        positive_cell_count = (
+            clean_text(FIELDS["positive_cell_count"], supplied_count, keep_breaks=True)
+            if supplied_count not in (None, "")
+            else None
+        )
         raw_group_id = item.get("whole_cell_group_id")
         if raw_group_id not in (None, ""):
             group_id = parse_row_id(raw_group_id)
@@ -1980,10 +1985,23 @@ def _validate_handoff_item(
             )
             if not group:
                 raise ValueError("全细胞交接组别不存在或不属于当前发现安排")
-            positive_cell_count = group.cell_count
+            if not positive_cell_count:
+                positive_cell_count = group.cell_count
             # 备注整段进分组名，不按斜杠拆，也不把备注清空。
             group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
             group_label = clean_text(FIELDS["remark"], group.remark, keep_breaks=True)
+        elif not positive_cell_count:
+            # 没带组别：只有一组全细胞才抄细胞量，不写分组名。两组及以上不猜。
+            groups = db.scalars(
+                select(DiscoveryCellBank)
+                .where(
+                    DiscoveryCellBank.workbench_id == row.id,
+                    DiscoveryCellBank.cell_kind == "全细胞",
+                )
+                .order_by(DiscoveryCellBank.id.asc())
+            ).all()
+            if len(groups) == 1:
+                positive_cell_count = groups[0].cell_count
     if build_type == BUILD_POOLED_BCR:
         positive_cell_count, group_name = _split_pooled_bcr_tube_name(
             positive_cell_count,

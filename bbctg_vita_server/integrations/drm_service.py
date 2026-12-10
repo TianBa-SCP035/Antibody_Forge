@@ -27,6 +27,22 @@ OFFICE_DOWNLOAD_SUFFIXES = {
 }
 
 
+def office_still_encrypted(db: Session, file_path: str | Path) -> bool | None:
+    """DRM 能判断时返回文件是否仍是密文。模块不可用时返回 None。"""
+
+    runtime = _get_drm_runtime(db)
+    if runtime is None:
+        return None
+    drm_module = _load_drm_module()
+    if drm_module is None or not hasattr(drm_module, "is_drm_encrypted_file"):
+        return None
+    try:
+        return bool(drm_module.is_drm_encrypted_file(Path(file_path), **runtime["sdk_kwargs"]))
+    except Exception:
+        logging.exception("DRM encrypted check failed: %s", file_path)
+        return None
+
+
 def decrypt_upload_file_if_available(
     db: Session,
     file_path: str | Path,

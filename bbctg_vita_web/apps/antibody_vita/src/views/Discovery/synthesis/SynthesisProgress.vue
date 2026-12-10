@@ -568,24 +568,18 @@
             />
           </template>
           <template v-for="group in resultGroups" :key="group.key" #[group.key]="{ row }">
-            <template v-if="group.key === 'affinity_excel_result'">
+            <template v-if="group.view === 'toggle'">
               <el-button
-                v-if="row.affinity_excel_file"
+                v-for="entry in group.slots"
+                :key="entry.kind"
                 class="list-table-action-btn"
-                type="success"
-                title="查看亲和力结果"
-                @click.stop="openAffinityExcelPreview(row)"
+                :type="slotFile(row, entry.kind) ? 'success' : 'primary'"
+                :plain="!slotFile(row, entry.kind)"
+                :title="entry.label"
+                @click.stop="onToggleSlot(row, group, entry)"
               >
-                查看
+                {{ slotFile(row, entry.kind) ? '查看' : '待上传' }}
               </el-button>
-              <button
-                v-else-if="canUploadAffinityExcel"
-                type="button"
-                class="affinity-excel-upload-hit"
-                title="上传亲和力结果"
-                aria-label="上传亲和力结果"
-                @click.stop="pickAffinityExcel(row)"
-              />
             </template>
             <template v-else>
               <el-button
@@ -858,38 +852,64 @@
     />
     <SynthesisPlateLayoutDialog v-model="plateLayoutVisible" :row="plateLayoutRow" @refreshed="applySavedFields" />
     <input
-      ref="affinityExcelInput"
+      ref="officeInput"
       class="affinity-excel-picker"
       type="file"
-      accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-      @change="onAffinityExcelPicked"
+      @change="onOfficePicked"
+    />
+    <input
+      ref="rawFolderInput"
+      class="affinity-excel-picker"
+      type="file"
+      multiple
+      webkitdirectory
+      @change="onRawFolderPicked"
     />
     <div
-      v-if="affinityExcelPreview"
-      ref="affinityExcelStage"
+      v-if="resultStage"
+      ref="resultStageEl"
       class="affinity-excel-stage"
       tabindex="-1"
-      @keydown.esc="closeAffinityExcelPreview"
+      @keydown.esc="closeResultStage"
     >
       <div class="affinity-excel-stage-bar">
-        <strong>{{ affinityExcelPreview.original_name }}</strong>
+        <strong>{{ resultStageTitle }}</strong>
         <span class="affinity-excel-stage-actions">
-          <button v-if="canUploadAffinityExcel" type="button" class="affinity-file-link" @click="pickAffinityExcel(affinityExcelRow)">再上传</button>
-          <button v-if="canUploadAffinityExcel" type="button" class="affinity-file-link is-danger" @click="removeAffinityExcelPreview">删除</button>
-          <button type="button" class="affinity-file-link" @click="downloadAffinityFile(affinityExcelPreview)">下载</button>
-          <button type="button" class="affinity-file-link" @click="closeAffinityExcelPreview">关闭</button>
+          <button v-if="resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="!resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
+          <button v-if="!resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
+          <button v-if="resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
+          <button type="button" class="affinity-file-link" @click="closeResultStage">关闭</button>
         </span>
       </div>
-      <FilePreviewer
-        :key="affinityExcelPreview.id"
-        class="affinity-excel-stage-view"
-        :source-url="affinityExcelPreviewUrl"
-        :file-name="affinityExcelPreview.original_name"
-        :mime-type="affinityExcelPreview.mime_type || ''"
-        :max-rows="800"
-        :max-cols="80"
-        height="100%"
-      />
+      <div class="affinity-excel-stage-body" :class="{ 'is-split': resultStage.directory }">
+        <div v-if="resultStage.directory" class="affinity-excel-stage-files">
+          <section v-for="folder in rawFolders" :key="folder.key">
+            <strong>{{ folder.label }}</strong>
+            <div v-for="file in folder.files" :key="file.id" class="affinity-excel-stage-file">
+              <button
+                type="button"
+                class="synthesis-result-name"
+                :class="{ 'is-active': resultStage.file?.id === file.id }"
+                @click="resultStage.file = file"
+              >{{ file.original_name }}</button>
+              <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
+              <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
+            </div>
+          </section>
+          <p v-if="!rawFolders.length" class="synthesis-result-hint">还没有文件夹。</p>
+        </div>
+        <FilePreviewer
+          v-if="resultStage.file"
+          :key="resultStage.file.id"
+          class="affinity-excel-stage-view"
+          :source-url="resultStageUrl"
+          :file-name="resultStage.file.original_name"
+          :mime-type="resultStage.file.mime_type || ''"
+          height="100%"
+        />
+        <p v-else class="synthesis-result-hint">点文件名在这里预览。</p>
+      </div>
     </div>
     <ElDialog
       :model-value="Boolean(affinityArchivePreview)"
@@ -1275,8 +1295,8 @@ export default {
       resultVisible: false,
       resultRow: null,
       resultKind: '',
-      affinityExcelPreview: null,
-      affinityExcelRow: null,
+      resultStage: null,
+      pendingSlot: null,
       plateLayoutVisible: false,
       plateLayoutRow: null,
       headerMenuColumns: HEADER_MENU_COLUMNS,
@@ -1310,6 +1330,38 @@ export default {
     canUploadAffinityExcel() {
       return this.canFullEdit || this.canAffinityEdit
     },
+    canUploadStage() {
+      const group = this.resultStage?.group
+      if (!group) return false
+      return this.canUploadGroup(group)
+    },
+    resultStageTitle() {
+      const stage = this.resultStage
+      if (!stage) return ''
+      return stage.file?.original_name || stage.entry?.label || ''
+    },
+    resultStageUrl() {
+      const id = this.resultStage?.file?.id
+      return id ? synthesisFilePreviewUrl(id) : ''
+    },
+    rawFolders() {
+      const files = (this.resultStage?.files || []).filter((item) => item.file_kind === 'affinity_raw')
+      const groups = []
+      const byKey = new Map()
+      files.forEach((file) => {
+        const parts = String(file.storage_path || '').split('/').filter(Boolean)
+        const grouped = parts[0] === 'synthesis_progress' && parts.length >= 5
+        const key = grouped ? `${parts[2]}/${parts[3]}` : `file-${file.id}`
+        const label = grouped ? parts[3] : '文件夹'
+        if (!byKey.has(key)) {
+          const folder = { key, label, files: [] }
+          byKey.set(key, folder)
+          groups.push(folder)
+        }
+        byKey.get(key).files.push(file)
+      })
+      return groups
+    },
     canManageResultFiles() {
       const group = this.resultGroup
       if (!this.resultRow?.id || !group) return false
@@ -1318,8 +1370,7 @@ export default {
       return this.canFullEdit
     },
     affinityExcelPreviewUrl() {
-      const id = this.affinityExcelPreview?.id
-      return id ? synthesisFilePreviewUrl(id) : ''
+      return this.resultStageUrl
     },
     resultGroups() {
       return RESULT_GROUPS
@@ -1328,13 +1379,15 @@ export default {
       return RESULT_RATES
     },
     resultAnchorColumns() {
-      const groups = RESULT_GROUPS.map((group) => ({
+      const toAnchor = (group) => ({
         key: group.key,
         after: group.after,
         label: group.label,
         width: group.width,
         className: 'result-upload-column',
-      }))
+      })
+      const groups = RESULT_GROUPS.filter((group) => group.key !== 'affinity_raw_data').map(toAnchor)
+      const raw = RESULT_GROUPS.filter((group) => group.key === 'affinity_raw_data').map(toAnchor)
       const rates = RESULT_RATES.map((rate) => ({
         key: rate.key,
         after: rate.after,
@@ -1342,7 +1395,7 @@ export default {
         width: rate.width,
         className: 'result-rate-column',
       }))
-      return [...groups, ...rates]
+      return [...groups, ...rates, ...raw]
     },
     resultGroup() {
       return RESULT_GROUPS.find((group) => group.key === this.resultKind) || null
@@ -1891,73 +1944,161 @@ export default {
       this.resultKind = group.key
       this.resultVisible = true
     },
-    latestAffinityExcelFile(files) {
-      const matches = (files || []).filter((item) => item?.file_kind === 'affinity_excel' && item.id)
+    slotFile(row, kind) {
+      return row?.[`${kind}_file`] || null
+    },
+    canUploadGroup(group) {
+      if (!group) return false
+      if (group.manage === 'affinity') return this.canFullEdit || this.canAffinityEdit
+      if (group.manage === 'flow') return this.canFullEdit || this.canFlowEdit
+      return this.canFullEdit
+    },
+    latestOf(files, kind) {
+      const matches = (files || []).filter((item) => item?.file_kind === kind && item.id)
       if (!matches.length) return null
       const file = matches.reduce((best, item) => (Number(item.id) > Number(best.id) ? item : best))
       return {
         id: file.id,
         original_name: file.original_name || '',
         mime_type: file.mime_type || '',
+        file_kind: file.file_kind,
+        storage_path: file.storage_path || '',
       }
     },
-    openAffinityExcelPreview(row) {
-      const file = row?.affinity_excel_file
-      if (!file?.id) return
-      this.affinityExcelRow = row
-      this.affinityExcelPreview = {
-        id: file.id,
-        original_name: file.original_name || '亲和力结果',
-        mime_type: file.mime_type || '',
-      }
-      this.$nextTick(() => this.$refs.affinityExcelStage?.focus())
-    },
-    closeAffinityExcelPreview() {
-      this.affinityExcelPreview = null
-      this.affinityExcelRow = null
-    },
-    pickAffinityExcel(row) {
-      if (!this.canUploadAffinityExcel || !row?.id) return
-      this.affinityExcelRow = row
-      const input = this.$refs.affinityExcelInput
-      if (!input) return
-      input.value = ''
-      input.click()
-    },
-    async onAffinityExcelPicked(event) {
-      const file = event.target.files?.[0]
-      event.target.value = ''
-      const row = this.affinityExcelRow
-      if (!file || !row?.id || !this.canUploadAffinityExcel) return
-      const name = String(file.name || '').toLowerCase()
-      if (!name.endsWith('.xls') && !name.endsWith('.xlsx')) {
-        ElMessage.warning('亲和力结果只收 xls、xlsx')
-        return
-      }
-      try {
-        const saved = await uploadSynthesisFile(row.id, file, 'affinity_excel')
-        this.applyAffinityExcelFiles(row, saved)
-        if (row.affinity_excel_file && this.affinityExcelPreview) this.openAffinityExcelPreview(row)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '上传失败' } })
-      }
-    },
-    applyAffinityExcelFiles(row, saved) {
+    applyResultFiles(row, saved) {
       const files = Array.isArray(saved) ? saved : (saved?.files || [])
+      if (!row) return files
       row.flow_positive_rate = saved?.flow_positive_rate || ''
       row.affinity_positive_rate = saved?.affinity_positive_rate || ''
-      row.affinity_excel_file = this.latestAffinityExcelFile(files)
+      ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw'].forEach((kind) => {
+        row[`${kind}_file`] = this.latestOf(files, kind)
+      })
       if (this.editingRow?.id && this.editingRow.id === row.id) {
         this.editingRow.files = files
         this.editingRow.flow_positive_rate = row.flow_positive_rate
         this.editingRow.affinity_positive_rate = row.affinity_positive_rate
-        this.editingRow.affinity_excel_file = row.affinity_excel_file
+        ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw'].forEach((kind) => {
+          this.editingRow[`${kind}_file`] = row[`${kind}_file`]
+        })
+      }
+      if (this.resultStage?.row?.id === row.id) this.resultStage.files = files
+      return files
+    },
+    focusResultStage() {
+      this.$nextTick(() => this.$refs.resultStageEl?.focus())
+    },
+    onToggleSlot(row, group, entry) {
+      if (!row?.id || !entry) return
+      if (this.slotFile(row, entry.kind)) {
+        this.openResultStage(row, group, entry)
+        return
+      }
+      if (!this.canUploadGroup(group)) return
+      this.pendingSlot = { row, group, entry }
+      if (entry.directory) this.pickRawFolder()
+      else this.pickOfficeInput(entry)
+    },
+    pickOfficeInput(entry) {
+      const input = this.$refs.officeInput
+      if (!input) return
+      input.accept = entry?.accept || ''
+      input.value = ''
+      input.click()
+    },
+    async openResultStage(row, group, entry) {
+      const directory = Boolean(entry.directory)
+      this.resultStage = {
+        row,
+        group,
+        entry,
+        file: directory ? null : this.slotFile(row, entry.kind),
+        files: [],
+        directory,
+      }
+      if (directory) {
+        try {
+          const saved = await listSynthesisFiles(row.id)
+          this.applyResultFiles(row, saved)
+        } catch (error) {
+          notifyApiError(error, { messages: { default: '结果文件加载失败' } })
+        }
+      }
+      this.focusResultStage()
+    },
+    closeResultStage() {
+      this.resultStage = null
+    },
+    pickStageFile() {
+      const stage = this.resultStage
+      if (!stage?.row?.id || !this.canUploadGroup(stage.group)) return
+      this.pendingSlot = stage
+      this.pickOfficeInput(stage.entry)
+    },
+    pickRawFolder() {
+      const input = this.$refs.rawFolderInput
+      if (!input) return
+      input.value = ''
+      input.click()
+    },
+    async onOfficePicked(event) {
+      const file = event.target.files?.[0]
+      event.target.value = ''
+      const stage = this.resultStage?.entry ? this.resultStage : this.pendingSlot
+      const row = stage?.row
+      const entry = stage?.entry
+      if (!file || !row?.id || !entry || !this.canUploadGroup(stage.group)) return
+      const accept = String(entry.accept || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean)
+      const name = String(file.name || '').toLowerCase()
+      if (accept.length && !accept.some((suffix) => name.endsWith(suffix))) {
+        ElMessage.warning(entry.hint || '这个文件格式不对')
+        return
+      }
+      try {
+        const saved = await uploadSynthesisFile(row.id, file, entry.kind)
+        this.applyResultFiles(row, saved)
+        const latest = this.slotFile(row, entry.kind)
+        if (!this.resultStage) {
+          this.resultStage = { row, group: stage.group, entry, file: latest, files: [], directory: false }
+        } else if (latest) {
+          this.resultStage.file = latest
+        }
+        this.focusResultStage()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '上传失败' } })
       }
     },
-    async removeAffinityExcelPreview() {
-      const file = this.affinityExcelPreview
-      const row = this.affinityExcelRow
-      if (!this.canUploadAffinityExcel || !file?.id || !row?.id) return
+    async onRawFolderPicked(event) {
+      const picked = [...(event.target.files || [])]
+      event.target.value = ''
+      const stage = this.resultStage?.entry ? this.resultStage : this.pendingSlot
+      const row = stage?.row
+      if (!row?.id || !stage?.entry || !this.canUploadGroup(stage.group) || !picked.length) return
+      const batch = [...crypto.getRandomValues(new Uint8Array(8))].map((item) => item.toString(16).padStart(2, '0')).join('')
+      const folderName = String(picked.find((file) => file.webkitRelativePath)?.webkitRelativePath || '').split('/')[0] || '文件夹'
+      let failed = 0
+      let lastError = null
+      let saved = null
+      for (const file of picked) {
+        if (!file.size) continue
+        try {
+          saved = await uploadSynthesisFile(row.id, file, 'affinity_raw', { batch, folderName })
+          this.applyResultFiles(row, saved)
+        } catch (error) {
+          failed += 1
+          lastError = error
+        }
+      }
+      if (lastError) notifyApiError(lastError, { messages: { default: failed > 1 ? `${failed} 个文件没传上` : '上传失败' } })
+      if (!this.resultStage && this.slotFile(row, 'affinity_raw')) {
+        this.resultStage = { row, group: stage.group, entry: stage.entry, file: null, files: saved?.files || [], directory: true }
+      }
+      this.focusResultStage()
+    },
+    async removeStageFile() {
+      const file = this.resultStage?.file
+      const row = this.resultStage?.row
+      const entry = this.resultStage?.entry
+      if (!this.canUploadStage || !file?.id || !row?.id) return
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
       } catch {
@@ -1965,26 +2106,33 @@ export default {
       }
       try {
         const saved = await deleteSynthesisFile(file.id)
-        this.applyAffinityExcelFiles(row, saved)
-        if (row.affinity_excel_file) this.openAffinityExcelPreview(row)
-        else this.closeAffinityExcelPreview()
+        this.applyResultFiles(row, saved)
+        const latest = entry ? this.slotFile(row, entry.kind) : null
+        if (latest) this.resultStage.file = latest
+        else this.closeResultStage()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      }
+    },
+    async removeRawFile(file) {
+      const row = this.resultStage?.row
+      if (!this.canUploadStage || !file?.id || !row?.id) return
+      try {
+        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await deleteSynthesisFile(file.id)
+        this.applyResultFiles(row, saved)
+        if (this.resultStage?.file?.id === file.id) this.resultStage.file = null
+        if (!this.slotFile(row, 'affinity_raw')) this.closeResultStage()
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
     onResultFiles(payload) {
-      const files = payload?.files || []
-      const row = this.resultRow
-      if (row) {
-        row.flow_positive_rate = payload?.flow_positive_rate || ''
-        row.affinity_positive_rate = payload?.affinity_positive_rate || ''
-        row.affinity_excel_file = this.latestAffinityExcelFile(files)
-      }
-      if (this.editingRow?.id && this.editingRow.id === row?.id) {
-        this.editingRow.files = files
-        this.editingRow.flow_positive_rate = row?.flow_positive_rate || ''
-        this.editingRow.affinity_positive_rate = row?.affinity_positive_rate || ''
-      }
+      this.applyResultFiles(this.resultRow, payload)
     },
     openAffinityPreview(group) {
       this.affinityPreviewZipId = group?.zip?.id ?? null
@@ -3237,6 +3385,49 @@ html.dark .drift-adopt-btn:hover {
 .affinity-excel-stage-view {
   flex: 1;
   min-height: 0;
+}
+.affinity-excel-stage-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.affinity-excel-stage-body.is-split {
+  flex-direction: row;
+}
+.affinity-excel-stage-files {
+  flex: none;
+  width: 320px;
+  padding: 12px 16px;
+  overflow: auto;
+  border-right: 1px solid var(--el-border-color-lighter);
+}
+.affinity-excel-stage-file {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin-top: 8px;
+}
+.synthesis-result-name {
+  min-width: 0;
+  padding: 0;
+  color: var(--el-color-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+.synthesis-result-name.is-active {
+  font-weight: 600;
+  text-decoration: underline;
+}
+.synthesis-result-hint {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 .affinity-excel-stage :deep(.preview-sheet td) {
   max-width: none;

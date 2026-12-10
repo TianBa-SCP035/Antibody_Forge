@@ -558,14 +558,15 @@ export const FIELDS = defineFields({
   },
 });
 
-/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后，功能实验贴在负责人后，蛋白亲和力紧跟功能实验。 */
+/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，原始数据贴在亲和力阳性率后，流式结果贴在流式日期后，功能实验贴在负责人后，蛋白亲和力紧跟功能实验。 */
 export const RESULT_GROUPS = Object.freeze([
   {
     key: 'affinity_excel_result',
     label: '亲和力结果',
     after: 'affinity_date',
-    width: 96,
+    width: 108,
     manage: 'affinity',
+    view: 'toggle',
     slots: [
       {
         kind: 'affinity_excel',
@@ -579,8 +580,9 @@ export const RESULT_GROUPS = Object.freeze([
     key: 'flow_result',
     label: '流式结果',
     after: 'flow_date',
-    width: 240,
+    width: 220,
     manage: 'flow',
+    view: 'toggle',
     slots: [
       {
         kind: 'flow_ppt',
@@ -630,6 +632,23 @@ export const RESULT_GROUPS = Object.freeze([
         label: '小体积亲和力',
         accept: '',
         hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
+      },
+    ],
+  },
+  {
+    key: 'affinity_raw_data',
+    label: '原始数据',
+    after: 'affinity_positive_rate',
+    width: 108,
+    manage: 'affinity',
+    view: 'toggle',
+    slots: [
+      {
+        kind: 'affinity_raw',
+        label: '原始数据',
+        accept: '',
+        directory: true,
+        hint: '可以传好几个文件夹，格式不限。每个文件夹另留，不覆盖。点文件名预览，旁边下载。',
       },
     ],
   },

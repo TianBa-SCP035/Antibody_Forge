@@ -1664,6 +1664,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(affinity, "affinity_small")
         routes._require_channel_edit(affinity, "affinity_excel")
+        routes._require_channel_edit(affinity, "affinity_raw")
         routes._require_channel_edit(affinity, None)
         routes._require_channel_edit(full, "flow_ppt")
         routes._require_channel_edit(full, "func_exp")
@@ -1678,6 +1679,8 @@ class SynthesisAffinityFileTests(DbTestCase):
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(flow, "affinity_excel")
         with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, "affinity_raw")
+        with self.assertRaises(HTTPException):
             routes._require_channel_edit(flow, None)
         self.assertTrue(affinity_files.requires_full_edit("func_exp"))
         self.assertTrue(affinity_files.requires_full_edit("affinity_bulk"))
@@ -1685,6 +1688,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         self.assertFalse(affinity_files.requires_full_edit("flow_ppt"))
         self.assertFalse(affinity_files.requires_full_edit("flow_excel"))
         self.assertFalse(affinity_files.requires_full_edit("affinity_excel"))
+        self.assertFalse(affinity_files.requires_full_edit("affinity_raw"))
         self.assertFalse(affinity_files.requires_full_edit(None))
         self.assertTrue(affinity_files.is_flow_result("flow_ppt"))
         self.assertTrue(affinity_files.is_flow_result("flow_excel"))
@@ -1699,11 +1703,11 @@ class SynthesisAffinityFileTests(DbTestCase):
                 affinity_files.add_archive(self.db, row.id, "old.xlsx", _result_xlsx("人结合", ["否"]), channel="flow_excel")
                 affinity_files.add_archive(self.db, row.id, "flow.xlsx", flow, channel="flow_excel")
                 affinity_files.add_archive(self.db, row.id, "aff.xlsx", affinity, channel="affinity_excel")
-                affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"not-a-workbook", channel="affinity_excel")
+                affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"PK\x03\x04not-a-workbook", channel="affinity_excel")
                 listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
                 self.assertEqual(
                     (listed["flow_positive_rate"], listed["affinity_positive_rate"]),
-                    ("5/7（71.4%）", ""),
+                    ("1/1（100.0%）", ""),
                 )
                 self.assertNotIn("flow_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
                 self.assertNotIn("affinity_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
@@ -1714,14 +1718,40 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertIsNone(empty["affinity_excel_file"])
                 self.assertEqual(listed["affinity_excel_file"]["original_name"], "bad.xlsx")
                 self.assertNotIn("affinity_excel_file", [field for _, field in service.EXPORT_COLUMNS])
-        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "5/7（71.4%）")
+        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "1/1（100.0%）")
         self.assertEqual(positive_rate.rate_for_bytes(affinity, ".xlsx", "affinity_excel"), "4/5（80.0%）")
         self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合 ", ["√"]), ".xlsx", "flow_excel"), "1/1（100.0%）")
         self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("别的列", ["√"]), ".xlsx", "flow_excel"), "")
         self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合", ["", "  "]), ".xlsx", "flow_excel"), "")
         self.assertEqual(positive_rate.rate_for_bytes(b"not-a-workbook", ".xlsx", "flow_excel"), "")
         xls = _xls_workbook([["人结合", "备注"], ["√", "a"], ["否", "b"], ["✓", "c"]])
-        self.assertEqual(positive_rate.rate_for_bytes(xls, ".xls", "flow_excel"), "2/3（66.7%）")
+        self.assertEqual(positive_rate.rate_for_bytes(xls, ".xls", "flow_excel"), "1/1（100.0%）")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(_result_xlsx("人", ["√", "×", "×", "阳性"]), ".xlsx", "flow_excel"),
+            "1/3（33.3%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("封面", [["别的列", "备注"], ["√", "a"]]),
+                    ("数据", [["人结合", "人"], ["√", "√"], ["×", "×"], ["否", "√"]]),
+                ]),
+                ".xlsx",
+                "flow_excel",
+            ),
+            "2/3（66.7%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("空表", [["说明"], ["没有表头"]]),
+                    ("结果", [["人的亲和力"], ["positive"], ["no"]]),
+                ]),
+                ".xlsx",
+                "affinity_excel",
+            ),
+            "1/2（50.0%）",
+        )
         split = "人结合".encode("utf-16le")
         head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]
         self.assertEqual(positive_rate._parse_sst([head, bytes([1]) + split[2:]]), ["人结合"])
@@ -1754,7 +1784,7 @@ class SynthesisAffinityFileTests(DbTestCase):
                         _result_xlsx("人结合", ["√"]),
                         channel="flow_excel",
                     )
-                flow_decrypt.assert_not_called()
+                flow_decrypt.assert_called()
                 with patch(
                     "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
                     return_value=False,
@@ -1769,6 +1799,38 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertEqual(listed["affinity_excel_file"]["original_name"], "plain.xlsx")
                 self.assertEqual(listed["affinity_positive_rate"], "1/2（50.0%）")
 
+    def test_encrypted_excel_is_not_stored_and_raw_folders_stay_apart(self):
+        row = self._order()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                with patch(
+                    "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                    return_value=False,
+                ), patch(
+                    "modules.discovery.synthesis_progress.affinity_files.office_still_encrypted",
+                    return_value=True,
+                ):
+                    with self.assertRaisesRegex(ValueError, "解密没有成功"):
+                        affinity_files.add_archive(self.db, row.id, "secret.xlsx", b"encrypted", channel="affinity_excel")
+                    with self.assertRaisesRegex(ValueError, "解密没有成功"):
+                        affinity_files.add_archive(self.db, row.id, "flow.xlsx", b"encrypted", channel="flow_excel")
+                    kept = affinity_files.add_archive(self.db, row.id, "deck.pptx", b"PPT", channel="flow_ppt")
+                self.assertEqual([item["file_kind"] for item in kept], ["flow_ppt"])
+                first = affinity_files.add_archive(
+                    self.db, row.id, "a.txt", b"A", channel="affinity_raw", batch="ab" * 8, folder_name="第一批",
+                )
+                second = affinity_files.add_archive(
+                    self.db, row.id, "b.txt", b"B", channel="affinity_raw", batch="cd" * 8, folder_name="第二批",
+                )
+                paths = [item["storage_path"] for item in second if item["file_kind"] == "affinity_raw"]
+                self.assertTrue(any("第一批" in path for path in paths))
+                self.assertTrue(any("第二批" in path for path in paths))
+                self.assertIn(next(item["id"] for item in first if item["original_name"] == "a.txt"), {item["id"] for item in second})
+                listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
+                self.assertEqual(listed["affinity_raw_file"]["original_name"], "b.txt")
+                self.assertIsNone(listed["affinity_excel_file"])
+                self.assertEqual(listed["flow_positive_rate"], "")
+
 
 def _result_xlsx(header: str, values: list[str]) -> bytes:
     from openpyxl import Workbook
@@ -1778,6 +1840,20 @@ def _result_xlsx(header: str, values: list[str]) -> bytes:
     sheet.append([header])
     for value in values:
         sheet.append([value])
+    output = io.BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+def _result_book(sheets: list[tuple[str, list[list[str]]]]) -> bytes:
+    from openpyxl import Workbook
+
+    book = Workbook()
+    for index, (name, rows) in enumerate(sheets):
+        sheet = book.active if index == 0 else book.create_sheet()
+        sheet.title = name
+        for row in rows:
+            sheet.append(row)
     output = io.BytesIO()
     book.save(output)
     return output.getvalue()

@@ -1,11 +1,12 @@
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.response import success
+from integrations.drm_service import remove_temp_file
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
@@ -355,6 +356,8 @@ def upload_affinity_file(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
     file_kind: str = Form(""),
+    batch: str = Form(""),
+    folder_name: str = Form(""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
@@ -367,6 +370,8 @@ def upload_affinity_file(
         file,
         uploaded_by=actor_name(current_user),
         channel=channel,
+        batch=batch,
+        folder_name=folder_name,
     )
     return success(_files_payload(db, order_id, saved))
 
@@ -388,6 +393,12 @@ def delete_affinity_file(
 
 
 @router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
-def download_affinity_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
-    path, name = affinity_files.file_download(db, file_id)
+def download_affinity_file(
+    file_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    path, name, temp = affinity_files.open_client_file(db, file_id)
+    if temp is not None:
+        background_tasks.add_task(remove_temp_file, temp)
     return FileResponse(path, filename=name)

@@ -76,11 +76,13 @@ export function listSynthesisFiles(id: number) {
   return requestClient.post('/discovery/synthesis-progress/files/list', { id }, skipGlobalErrorHandler);
 }
 
-export function uploadSynthesisFile(orderId: number, file: File, fileKind = '') {
+export function uploadSynthesisFile(orderId: number, file: File, fileKind = '', extra: { batch?: string, folderName?: string } = {}) {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
   if (fileKind) form.append('file_kind', fileKind);
+  if (extra.batch) form.append('batch', extra.batch);
+  if (extra.folderName) form.append('folder_name', extra.folderName);
   return requestClient.post('/discovery/synthesis-progress/files/upload', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: UPLOAD_TIMEOUT,

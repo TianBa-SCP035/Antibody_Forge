@@ -20,6 +20,8 @@ const objectUrl = ref('')
 const playbackError = ref(false)
 const textContent = ref('')
 const tableRows = ref([])
+const excelBook = ref(null)
+const activeExcel = ref(0)
 const previewNote = ref('')
 let requestVersion = 0
 let controller = null
@@ -64,8 +66,131 @@ function resetPreview() {
   errorMessage.value = ''
   textContent.value = ''
   tableRows.value = []
+  excelBook.value = null
+  activeExcel.value = 0
   previewNote.value = ''
 }
+
+function columnLetter(index) {
+  let n = index + 1
+  let text = ''
+  while (n > 0) {
+    const rem = (n - 1) % 26
+    text = String.fromCharCode(65 + rem) + text
+    n = Math.floor((n - 1) / 26)
+  }
+  return text
+}
+
+function cellText(cell) {
+  if (!cell) return ''
+  if (cell.w != null && String(cell.w) !== '') return String(cell.w)
+  const value = cell.v
+  if (value == null || typeof value === 'object') return ''
+  return String(value)
+}
+
+function cssColor(color) {
+  const rgb = String(color?.rgb || '')
+  if (/^[0-9A-Fa-f]{8}$/.test(rgb)) return `#${rgb.slice(2)}`
+  if (/^[0-9A-Fa-f]{6}$/.test(rgb)) return `#${rgb}`
+  return ''
+}
+
+function cellCss(cell) {
+  const style = cell?.s
+  if (!style || typeof style !== 'object') return null
+  const css = {}
+  const font = style.font || {}
+  if (font.bold) css.fontWeight = '700'
+  if (font.italic) css.fontStyle = 'italic'
+  if (font.sz) css.fontSize = `${font.sz}pt`
+  if (font.name) css.fontFamily = font.name
+  const fontColor = cssColor(font.color)
+  if (fontColor) css.color = fontColor
+  const fill = cssColor(style.fill?.fgColor)
+  if (fill && style.fill?.patternType && style.fill.patternType !== 'none') css.background = fill
+  const align = style.alignment || {}
+  if (align.horizontal) css.textAlign = align.horizontal
+  if (align.vertical) css.verticalAlign = align.vertical === 'center' ? 'middle' : align.vertical
+  if (align.wrapText) css.whiteSpace = 'pre-wrap'
+  return Object.keys(css).length ? css : null
+}
+
+function sheetBounds(XLSX, sheet) {
+  const maxRows = 5000
+  const maxCols = 200
+  const addresses = Object.keys(sheet).filter((key) => !key.startsWith('!'))
+  if (!sheet['!ref'] && !addresses.length) return null
+  let range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null
+  if (!range || range.e.r - range.s.r > maxRows || range.e.c - range.s.c > maxCols) {
+    let minR = Infinity
+    let maxR = 0
+    let minC = Infinity
+    let maxC = 0
+    addresses.forEach((key) => {
+      const addr = XLSX.utils.decode_cell(key)
+      minR = Math.min(minR, addr.r)
+      maxR = Math.max(maxR, addr.r)
+      minC = Math.min(minC, addr.c)
+      maxC = Math.max(maxC, addr.c)
+    })
+    if (!Number.isFinite(minR)) return null
+    range = {
+      s: { r: minR, c: minC },
+      e: { r: Math.min(maxR, minR + maxRows), c: Math.min(maxC, minC + maxCols) },
+    }
+  }
+  return range
+}
+
+function buildSheetGrid(XLSX, sheet) {
+  const range = sheetBounds(XLSX, sheet)
+  if (!range) return { letters: [], colWidths: [], rows: [] }
+  const span = new Map()
+  const skip = new Set()
+  ;(sheet['!merges'] || []).forEach((merge) => {
+    const r1 = Math.max(merge.s.r, range.s.r)
+    const c1 = Math.max(merge.s.c, range.s.c)
+    const r2 = Math.min(merge.e.r, range.e.r)
+    const c2 = Math.min(merge.e.c, range.e.c)
+    if (r1 > r2 || c1 > c2) return
+    span.set(`${r1},${c1}`, { rowspan: r2 - r1 + 1, colspan: c2 - c1 + 1 })
+    for (let row = r1; row <= r2; row += 1) {
+      for (let col = c1; col <= c2; col += 1) {
+        if (row !== r1 || col !== c1) skip.add(`${row},${col}`)
+      }
+    }
+  })
+  const letters = []
+  const colWidths = []
+  for (let col = range.s.c; col <= range.e.c; col += 1) {
+    letters.push(columnLetter(col))
+    const meta = sheet['!cols']?.[col]
+    colWidths.push(meta?.wpx || (meta?.wch ? Math.round(meta.wch * 8 + 12) : 72))
+  }
+  const rows = []
+  for (let row = range.s.r; row <= range.e.r; row += 1) {
+    const meta = sheet['!rows']?.[row]
+    const height = meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null)
+    const cells = []
+    for (let col = range.s.c; col <= range.e.c; col += 1) {
+      if (skip.has(`${row},${col}`)) continue
+      const cell = sheet[XLSX.utils.encode_cell({ r: row, c: col })]
+      const merged = span.get(`${row},${col}`)
+      cells.push({
+        text: cellText(cell),
+        style: cellCss(cell),
+        rowspan: merged?.rowspan || 1,
+        colspan: merged?.colspan || 1,
+      })
+    }
+    rows.push({ number: row + 1, height, cells })
+  }
+  return { letters, colWidths, rows }
+}
+
+const activeExcelSheet = computed(() => excelBook.value?.sheets?.[activeExcel.value] || null)
 
 async function loadPreview() {
   const version = ++requestVersion
@@ -109,15 +234,13 @@ async function loadPreview() {
     if (kind.value === 'sheet') {
       const XLSX = await import('xlsx')
       if (version !== requestVersion) return
-      const workbook = XLSX.read(arrayBuffer, { type: 'array' })
-      const sheet = workbook.Sheets[workbook.SheetNames[0]]
-      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
-      const maxRows = props.maxRows > 0 ? props.maxRows : 200
-      const maxCols = props.maxCols > 0 ? props.maxCols : 24
-      tableRows.value = rows.slice(0, maxRows).map((row) => row.slice(0, maxCols))
-      if (rows.length > maxRows || rows.some((row) => row.length > maxCols)) {
-        previewNote.value = `表格内容较大，仅显示首个工作表的前 ${maxRows} 行、${maxCols} 列`
+      const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, cellNF: true, cellStyles: true })
+      const names = workbook.SheetNames || []
+      excelBook.value = {
+        names,
+        sheets: names.map((name) => buildSheetGrid(XLSX, workbook.Sheets[name] || {})),
       }
+      activeExcel.value = 0
       return
     }
     if (kind.value === 'docx') {
@@ -187,15 +310,43 @@ onBeforeUnmount(() => {
       :src="objectUrl"
       :title="fileName"
     />
-    <div v-else-if="kind === 'sheet' && tableRows.length" class="preview-sheet">
-      <small v-if="previewNote">{{ previewNote }}</small>
-      <table>
-        <tbody>
-          <tr v-for="(row, rowIndex) in tableRows" :key="rowIndex">
-            <td v-for="(cell, colIndex) in row" :key="colIndex">{{ cell }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-else-if="kind === 'sheet' && excelBook" class="preview-excel">
+      <div class="preview-excel-grid">
+        <table v-if="activeExcelSheet">
+          <colgroup>
+            <col class="preview-excel-gutter" />
+            <col v-for="(width, index) in activeExcelSheet.colWidths" :key="index" :style="{ width: `${width}px` }" />
+          </colgroup>
+          <thead>
+            <tr>
+              <th class="preview-excel-corner" />
+              <th v-for="letter in activeExcelSheet.letters" :key="letter">{{ letter }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="row in activeExcelSheet.rows" :key="row.number" :style="row.height ? { height: `${row.height}px` } : null">
+              <th>{{ row.number }}</th>
+              <td
+                v-for="(cell, index) in row.cells"
+                :key="`${row.number}-${index}`"
+                :rowspan="cell.rowspan"
+                :colspan="cell.colspan"
+                :style="cell.style"
+              >{{ cell.text }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="preview-state">这个工作表是空的。</p>
+      </div>
+      <div v-if="excelBook.names.length" class="preview-excel-tabs">
+        <button
+          v-for="(name, index) in excelBook.names"
+          :key="`${name}-${index}`"
+          type="button"
+          :class="{ 'is-active': index === activeExcel }"
+          @click="activeExcel = index"
+        >{{ name }}</button>
+      </div>
     </div>
     <div v-else-if="['text', 'docx'].includes(kind) && textContent" class="preview-text">
       <small v-if="previewNote">{{ previewNote }}</small>
@@ -296,5 +447,96 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   border: 1px solid var(--el-border-color-lighter);
+}
+
+.preview-excel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--el-bg-color);
+}
+
+.preview-excel-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.preview-excel table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: Calibri, 'Segoe UI', sans-serif;
+  font-size: 12px;
+}
+
+.preview-excel th,
+.preview-excel td {
+  box-sizing: border-box;
+  min-width: 28px;
+  height: 22px;
+  padding: 1px 6px;
+  color: var(--el-text-color-primary);
+  white-space: pre;
+  border-right: 1px solid var(--el-border-color);
+  border-bottom: 1px solid var(--el-border-color);
+}
+
+.preview-excel th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  color: var(--el-text-color-regular);
+  font-weight: 400;
+  text-align: center;
+  background: var(--el-fill-color-light);
+}
+
+.preview-excel tbody th {
+  left: 0;
+  z-index: 2;
+  min-width: 36px;
+}
+
+.preview-excel thead th {
+  z-index: 3;
+}
+
+.preview-excel-corner {
+  left: 0;
+  z-index: 4;
+}
+
+.preview-excel td {
+  background: var(--el-bg-color);
+}
+
+.preview-excel-tabs {
+  display: flex;
+  flex: none;
+  overflow: auto;
+  background: var(--el-fill-color-light);
+  border-top: 1px solid var(--el-border-color);
+}
+
+.preview-excel-tabs button {
+  flex: none;
+  max-width: 180px;
+  padding: 6px 14px;
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-right: 1px solid var(--el-border-color-light);
+}
+
+.preview-excel-tabs button.is-active {
+  font-weight: 600;
+  background: var(--el-bg-color);
 }
 </style>

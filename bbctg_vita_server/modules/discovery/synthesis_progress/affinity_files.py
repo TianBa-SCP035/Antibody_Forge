@@ -1,6 +1,8 @@
 """合成与验证抽屉的验证文件。zip 规则与检测测序文件相同，再传一份另留一份。"""
 
 import io
+import os
+import re
 import secrets
 import shutil
 import tempfile
@@ -15,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import NotFoundError
-from integrations.drm_service import decrypt_upload_file_if_available
+from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
@@ -35,9 +37,14 @@ ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
 # 列表上的结果分组。和抽屉验证文件的 zip / abi / fast / table / clc / other 分开。
 AFFINITY_RESULT_KIND = "affinity_excel"
-FLOW_RESULT_KINDS = frozenset({"flow_ppt", "flow_excel"})
+AFFINITY_RAW_KIND = "affinity_raw"
+FLOW_EXCEL_KIND = "flow_excel"
+FLOW_PPT_KIND = "flow_ppt"
+EXCEL_CHANNEL_KINDS = frozenset({AFFINITY_RESULT_KIND, FLOW_EXCEL_KIND})
+FLOW_RESULT_KINDS = frozenset({FLOW_PPT_KIND, FLOW_EXCEL_KIND})
 FULL_EDIT_KINDS = frozenset({"func_exp", "affinity_bulk", "affinity_small"})
-CHANNEL_KINDS = FULL_EDIT_KINDS | FLOW_RESULT_KINDS | {AFFINITY_RESULT_KIND}
+CHANNEL_KINDS = FULL_EDIT_KINDS | FLOW_RESULT_KINDS | {AFFINITY_RESULT_KIND, AFFINITY_RAW_KIND}
+_BATCH_TOKEN = re.compile(r"^[0-9a-f]{16}$")
 LIMITED_CHANNEL_SUFFIXES = {
     "flow_ppt": frozenset({".ppt", ".pptx"}),
     "flow_excel": frozenset({".xls", ".xlsx"}),
@@ -186,47 +193,77 @@ def _write_stored(relative: str, content: bytes, written: list[Path]) -> str:
     return storage_path
 
 
-def decrypt_affinity_excel(db: Session, content: bytes, suffix: str) -> bytes:
-    """亲和力结果 Excel 先按现有 DRM 解密，再拿盘上的字节去存。
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+DECRYPT_FAILED = "文件仍是加密的，解密没有成功"
+_EXCEL_SUFFIXES = {".xls", ".xlsx", ".xlsm"}
+_PPT_SUFFIXES = {".ppt", ".pptx"}
 
-    解密没开、文件已是明文，或解密失败时，仍返回盘上的字节，不挡上传。
-    """
-    temp_dir = Path(tempfile.mkdtemp(prefix="synthesis-affinity-excel-"))
-    path = temp_dir / f"upload{suffix or '.xlsx'}"
+
+def _looks_like_office(content: bytes, suffix: str) -> bool:
+    if suffix in {".xlsx", ".xlsm", ".pptx"}:
+        return content.startswith(b"PK")
+    if suffix in {".xls", ".ppt"}:
+        return content.startswith(_OLE_MAGIC)
+    return content.startswith(b"PK") or content.startswith(_OLE_MAGIC)
+
+
+def decrypt_office_bytes(db: Session, content: bytes, suffix: str, *, must_unlock: bool) -> bytes:
+    """先按现有 DRM 解密。Excel 解不开、结果仍是密文时不把密文交出去。"""
+    temp_dir = Path(tempfile.mkdtemp(prefix="synthesis-office-"))
+    path = temp_dir / f"upload{suffix or '.bin'}"
     try:
         path.write_bytes(content)
         decrypt_upload_file_if_available(db, path)
-        return path.read_bytes()
+        data = path.read_bytes()
+        still = office_still_encrypted(db, path)
+        if must_unlock and still is True:
+            raise ValueError(DECRYPT_FAILED)
+        if must_unlock and still is None and not _looks_like_office(data, suffix):
+            raise ValueError(DECRYPT_FAILED)
+        return data
     finally:
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-def latest_excel_by_order(db: Session, order_ids: list[int]) -> dict[int, dict[str, Any] | None]:
-    """每张工单最新一份亲和力结果 Excel。没有就是 None。不是数据库列。"""
+_LIST_FILE_KINDS = (AFFINITY_RESULT_KIND, FLOW_PPT_KIND, FLOW_EXCEL_KIND, AFFINITY_RAW_KIND)
+_LIST_FILE_KEYS = {
+    AFFINITY_RESULT_KIND: "affinity_excel_file",
+    FLOW_PPT_KIND: "flow_ppt_file",
+    FLOW_EXCEL_KIND: "flow_excel_file",
+    AFFINITY_RAW_KIND: "affinity_raw_file",
+}
+
+
+def _file_marker(record: _File) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        "original_name": record.original_name,
+        "mime_type": record.mime_type or "",
+    }
+
+
+def latest_files_by_order(db: Session, order_ids: list[int]) -> dict[int, dict[str, dict[str, Any]]]:
+    """每张工单、每种列表文件的最新一份。没有的种类不放进去。不是数据库列。"""
     ids = list(dict.fromkeys(int(item) for item in order_ids if item))
-    found: dict[int, dict[str, Any] | None] = {item: None for item in ids}
+    found: dict[int, dict[str, dict[str, Any]]] = {item: {} for item in ids}
     if not ids:
         return found
     rows = db.scalars(
         select(_File)
-        .where(_File.order_id.in_(ids), _File.file_kind == AFFINITY_RESULT_KIND)
+        .where(_File.order_id.in_(ids), _File.file_kind.in_(_LIST_FILE_KINDS))
         .order_by(_File.id.desc())
     ).all()
     for record in rows:
-        if found.get(record.order_id) is not None:
-            continue
-        found[record.order_id] = {
-            "id": record.id,
-            "original_name": record.original_name,
-            "mime_type": record.mime_type or "",
-        }
+        found.setdefault(record.order_id, {}).setdefault(record.file_kind, _file_marker(record))
     return found
 
 
 def attach_latest_excel(db: Session, items: list[dict[str, Any]]) -> None:
-    found = latest_excel_by_order(db, [int(item["id"]) for item in items if item.get("id")])
+    found = latest_files_by_order(db, [int(item["id"]) for item in items if item.get("id")])
     for item in items:
-        item["affinity_excel_file"] = found.get(int(item["id"])) if item.get("id") else None
+        markers = found.get(int(item["id"]), {}) if item.get("id") else {}
+        for kind, key in _LIST_FILE_KEYS.items():
+            item[key] = markers.get(kind)
 
 
 def load_order(db: Session, row_id: int, *, lock: bool = False) -> _Order:
@@ -273,6 +310,23 @@ def stored_file_kind(db: Session, file_id: int) -> str:
     return load_file(db, file_id).file_kind
 
 
+def _batch_token(value: str | None) -> str:
+    text = str(value or "").strip().lower()
+    if not text:
+        return secrets.token_hex(8)
+    if _BATCH_TOKEN.fullmatch(text) is None:
+        raise ValueError("上传批次不正确")
+    return text
+
+
+def _folder_label(value: str | None) -> str:
+    text = str(value or "").replace("\\", "/").split("/")[0].strip()
+    text = "".join(ch for ch in text if ch not in "/\\:\x00")
+    if not text or text in {".", ".."}:
+        return "文件夹"
+    return text[:80]
+
+
 def add_archive(
     db: Session,
     order_id: int,
@@ -281,6 +335,8 @@ def add_archive(
     uploaded_by: str | None = None,
     mime_type: str | None = None,
     channel: str | None = None,
+    batch: str | None = None,
+    folder_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """存下 zip 或单个文件。再传一份另记一行，不删上一份，也不改工单上的其他字段。
 
@@ -295,15 +351,22 @@ def add_archive(
     limited = LIMITED_CHANNEL_SUFFIXES.get(channel or "")
     if channel and limited is not None and suffix not in limited:
         raise ValueError(LIMITED_CHANNEL_MESSAGE[channel])
-    if channel == AFFINITY_RESULT_KIND:
-        content = decrypt_affinity_excel(db, content, suffix)
+    if channel in EXCEL_CHANNEL_KINDS:
+        content = decrypt_office_bytes(db, content, suffix, must_unlock=True)
+    elif channel == FLOW_PPT_KIND:
+        content = decrypt_office_bytes(db, content, suffix, must_unlock=False)
     is_archive = channel is None and suffix == ARCHIVE_SUFFIX
     members = _archive_members(content) if is_archive else []
     outer_kind = channel or (ARCHIVE_KIND if is_archive else _kind_for_name(name))
     row = load_order(db, order_id, lock=True)
     actor = (uploaded_by or "").strip() or None
-    token = secrets.token_hex(8)
-    folder = f"synthesis_progress/{safe_path_part(row.synthesis_order_id, '工单号')}/{token}"
+    order_part = safe_path_part(row.synthesis_order_id, "工单号")
+    if channel == AFFINITY_RAW_KIND:
+        token = _batch_token(batch)
+        folder = f"synthesis_progress/{order_part}/{token}/{_folder_label(folder_name)}/{secrets.token_hex(4)}"
+    else:
+        token = secrets.token_hex(8)
+        folder = f"synthesis_progress/{order_part}/{token}"
     written: list[Path] = []
     try:
         if is_archive:
@@ -352,6 +415,8 @@ def upload_file(
     upload: UploadFile,
     uploaded_by: str | None = None,
     channel: str | None = None,
+    batch: str | None = None,
+    folder_name: str | None = None,
 ) -> list[dict[str, Any]]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
@@ -363,6 +428,8 @@ def upload_file(
         uploaded_by=uploaded_by,
         mime_type=upload.content_type,
         channel=channel,
+        batch=batch,
+        folder_name=folder_name,
     )
 
 
@@ -392,6 +459,40 @@ def file_download(db: Session, file_id: int) -> tuple[Path, str]:
     if not path.is_file():
         raise NotFoundError(MISSING_FILE)
     return path, record.original_name
+
+
+def open_client_file(db: Session, file_id: int) -> tuple[Path, str, Path | None]:
+    """预览和下载前再解一次。Excel 仍是密文就不把密文给前端。第三个值是用完要删的临时文件。"""
+    record = load_file(db, file_id)
+    path, name = file_download(db, file_id)
+    suffix = Path(name).suffix.lower()
+    excel = record.file_kind in EXCEL_CHANNEL_KINDS or suffix in _EXCEL_SUFFIXES
+    ppt = record.file_kind == FLOW_PPT_KIND or suffix in _PPT_SUFFIXES
+    if not excel and not ppt:
+        return path, name, None
+    fd, temp_name = tempfile.mkstemp(prefix="synthesis-serve-", suffix=suffix or ".bin")
+    os.close(fd)
+    dest = Path(temp_name)
+    try:
+        shutil.copyfile(path, dest)
+        decrypt_upload_file_if_available(db, dest)
+        still = office_still_encrypted(db, dest)
+        unlocked = still is False or (still is None and _looks_like_office(dest.read_bytes(), suffix))
+        if excel and not unlocked:
+            dest.unlink(missing_ok=True)
+            raise ValueError(DECRYPT_FAILED)
+        if ppt and still is True:
+            dest.unlink(missing_ok=True)
+            return path, name, None
+        return dest, name, dest
+    except ValueError:
+        dest.unlink(missing_ok=True)
+        raise
+    except Exception:
+        dest.unlink(missing_ok=True)
+        if excel:
+            raise ValueError(DECRYPT_FAILED) from None
+        return path, name, None
 
 
 def remove_order_files(db: Session, order_id: int) -> list[str]:

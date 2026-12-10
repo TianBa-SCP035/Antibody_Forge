@@ -19,9 +19,11 @@ logger = logging.getLogger(__name__)
 
 FLOW_KIND = "flow_excel"
 AFFINITY_KIND = "affinity_excel"
-FLOW_HEADER = "人结合"
+FLOW_HEADER = "人"
+FLOW_HEADER_FALLBACK = "人结合"
 AFFINITY_HEADER = "人的亲和力"
-_CHECKS = frozenset({"√", "✓", "✔", "☑", "✅"})
+_FLOW_TICK = "√"
+_FLOW_CROSS = "×"
 _HEADER_SCAN_ROWS = 30
 _RATE_KINDS = (FLOW_KIND, AFFINITY_KIND)
 _BLANK = {"flow_positive_rate": "", "affinity_positive_rate": ""}
@@ -62,32 +64,40 @@ def rates_by_order(db: Session, order_ids: list[int]) -> dict[int, dict[str, str
     cache: dict[int, str] = {}
     for order_id in ids:
         out[order_id] = {
-            "flow_positive_rate": _cached_rate(latest.get((order_id, FLOW_KIND)), cache),
-            "affinity_positive_rate": _cached_rate(latest.get((order_id, AFFINITY_KIND)), cache),
+            "flow_positive_rate": _cached_rate(db, latest.get((order_id, FLOW_KIND)), cache),
+            "affinity_positive_rate": _cached_rate(db, latest.get((order_id, AFFINITY_KIND)), cache),
         }
     return out
 
 
 def rate_for_bytes(content: bytes, suffix: str, kind: str) -> str:
     """给测试和算率共用。kind 只认 flow_excel、affinity_excel。"""
-    spec = _spec(kind)
-    if spec is None:
+    if kind not in {FLOW_KIND, AFFINITY_KIND}:
         return ""
     try:
-        return _rate_sheets(_sheets_from_bytes(content, suffix), spec)
+        sheets = _sheets_from_bytes(content, suffix)
+        if kind == FLOW_KIND:
+            return _flow_rate(sheets)
+        return _affinity_rate(sheets)
     except Exception as exc:
         logger.warning("合成结果阳性率没算出来：%s", exc)
         return ""
 
 
-def _cached_rate(record: DiscoverySynthesisFile | None, cache: dict[int, str]) -> str:
+def _cached_rate(db: Any, record: DiscoverySynthesisFile | None, cache: dict[int, str]) -> str:
     if record is None:
         return ""
     if record.id in cache:
         return cache[record.id]
     try:
         path = _stored_path(record.storage_path)
-        text = rate_for_bytes(path.read_bytes(), Path(record.original_name or path.name).suffix, record.file_kind)
+        suffix = Path(record.original_name or path.name).suffix
+        content = path.read_bytes()
+        if record.file_kind in {FLOW_KIND, AFFINITY_KIND}:
+            from modules.discovery.synthesis_progress.affinity_files import decrypt_office_bytes
+
+            content = decrypt_office_bytes(db, content, suffix, must_unlock=False)
+        text = rate_for_bytes(content, suffix, record.file_kind)
     except Exception as exc:
         logger.warning("合成结果阳性率没算出来 file_id=%s：%s", record.id, exc)
         text = ""
@@ -95,12 +105,63 @@ def _cached_rate(record: DiscoverySynthesisFile | None, cache: dict[int, str]) -
     return text
 
 
-def _spec(kind: str):
-    if kind == FLOW_KIND:
-        return FLOW_HEADER, lambda text: text in _CHECKS
-    if kind == AFFINITY_KIND:
-        return AFFINITY_HEADER, lambda text: text.casefold() == "positive"
+def _find_header(cells: dict[tuple[int, int], str], header: str) -> tuple[int, int] | None:
+    for row in range(_HEADER_SCAN_ROWS):
+        for col in sorted(index for (at, index) in cells if at == row):
+            if cells.get((row, col)) == header:
+                return row, col
     return None
+
+
+def _count_column(cells: dict[tuple[int, int], str], header_at: tuple[int, int], kind: str) -> tuple[int, int]:
+    header_row, header_col = header_at
+    positive = 0
+    filled = 0
+    for (row, col), text in cells.items():
+        if row <= header_row or col != header_col:
+            continue
+        if kind == FLOW_KIND:
+            if text == _FLOW_TICK:
+                positive += 1
+                filled += 1
+            elif text == _FLOW_CROSS:
+                filled += 1
+            continue
+        if not text:
+            continue
+        filled += 1
+        if text.casefold() == "positive":
+            positive += 1
+    return positive, filled
+
+
+def _first_countable(sheets: list[dict[tuple[int, int], str]], header: str, kind: str) -> str | None:
+    """None 表示所有表都没有这列表头。有表头但 √/× 或有字行都是 0 时继续看后面的表。"""
+    saw = False
+    for cells in sheets:
+        found = _find_header(cells, header)
+        if found is None:
+            continue
+        saw = True
+        positive, filled = _count_column(cells, found, kind)
+        if filled:
+            return _format_rate(positive, filled)
+    if saw:
+        return ""
+    return None
+
+
+def _flow_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
+    person = _first_countable(sheets, FLOW_HEADER, FLOW_KIND)
+    if person is not None:
+        return person
+    combined = _first_countable(sheets, FLOW_HEADER_FALLBACK, FLOW_KIND)
+    return combined if combined is not None else ""
+
+
+def _affinity_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
+    found = _first_countable(sheets, AFFINITY_HEADER, AFFINITY_KIND)
+    return found if found is not None else ""
 
 
 def _stored_path(storage_path: str) -> Path:
@@ -122,40 +183,6 @@ def _cell_text(value: Any) -> str:
 def _format_rate(positive: int, filled: int) -> str:
     tenths = (positive * 1000 + filled // 2) // filled
     return f"{positive}/{filled}（{tenths / 10:.1f}%）"
-
-
-def _rate_sheets(sheets: list[dict[tuple[int, int], str]], spec) -> str:
-    header, is_positive = spec
-    for cells in sheets:
-        found = _rate_sheet(cells, header, is_positive)
-        if found is not None:
-            return found
-    return ""
-
-
-def _rate_sheet(cells: dict[tuple[int, int], str], header: str, is_positive) -> str | None:
-    header_at = None
-    for row in range(_HEADER_SCAN_ROWS):
-        for col in sorted(index for (at, index) in cells if at == row):
-            if cells.get((row, col)) == header:
-                header_at = (row, col)
-                break
-        if header_at is not None:
-            break
-    if header_at is None:
-        return None
-    header_row, header_col = header_at
-    positive = 0
-    filled = 0
-    for (row, col), text in cells.items():
-        if row <= header_row or col != header_col or not text:
-            continue
-        filled += 1
-        if is_positive(text):
-            positive += 1
-    if filled == 0:
-        return ""
-    return _format_rate(positive, filled)
 
 
 def _sheets_from_bytes(content: bytes, suffix: str) -> list[dict[tuple[int, int], str]]:

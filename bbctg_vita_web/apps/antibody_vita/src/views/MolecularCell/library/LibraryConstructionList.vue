@@ -716,6 +716,8 @@ function linkedFields(field) {
   if (catalog) return [field, catalog.idKey, ...(catalog.sequenceKey ? [catalog.sequenceKey] : [])]
   if (field === 'mouse_strain') return [field, 'sample_type']
   if (field === 'index_mode') return [field, ...INDEX_LINKED_KEYS]
+  // 混管 H/K/L 保存阳性细胞数时，后端可能把全角冒号前的打管名写入分组名，回包要一起回填。
+  if (field === 'positive_cell_count') return [field, 'group_name']
   return [field]
 }
 

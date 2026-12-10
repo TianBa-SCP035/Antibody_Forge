@@ -583,6 +583,25 @@ def _clear_inapplicable_fields(row: MolecularLibraryOrder, build_type: str) -> N
             setattr(row, field, None)
 
 
+def _split_pooled_bcr_tube_name(
+    positive_cell_count: str | None,
+    group_name: str | None,
+) -> tuple[str | None, str | None]:
+    """混管 H/K/L：第一个全角冒号前是打管名，后面只留细胞数。
+
+    没有全角冒号，或只有半角冒号，两列都保持原样。分组名已有内容不覆盖。
+    """
+    text = positive_cell_count if isinstance(positive_cell_count, str) else None
+    if not text or "：" not in text:
+        return positive_cell_count, group_name
+    prefix, suffix = text.split("：", 1)
+    prefix = prefix.strip()
+    suffix = suffix.strip() or None
+    if prefix and not str(group_name or "").strip():
+        group_name = clean_text(FIELDS["group_name"], prefix, keep_breaks=True)
+    return suffix, group_name
+
+
 def _apply_catalog_reference(
     db: Session,
     row: MolecularLibraryOrder,
@@ -710,6 +729,11 @@ def _apply_fields(db: Session, row: MolecularLibraryOrder, data: dict[str, Any])
     for id_field, name_field, sequence_field in LIBRARY_PRIMER_REFERENCE_FIELDS:
         _apply_catalog_reference(db, row, data, id_field, name_field, sequence_field)
     _validate_profile(row)
+    if row.build_type == BUILD_POOLED_BCR and "positive_cell_count" in data:
+        row.positive_cell_count, row.group_name = _split_pooled_bcr_tube_name(
+            row.positive_cell_count,
+            row.group_name,
+        )
     if row.id and any(field in data for field in _SEQUENCE_RECHECK_FIELDS):
         _recheck_order_sequences(db, row)
     _advance_order_status(
@@ -1756,6 +1780,11 @@ def _validate_handoff_item(
             # 备注整段进分组名，不按斜杠拆，也不把备注清空。
             group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
             group_label = clean_text(FIELDS["remark"], group.remark, keep_breaks=True)
+    if build_type == BUILD_POOLED_BCR:
+        positive_cell_count, group_name = _split_pooled_bcr_tube_name(
+            positive_cell_count,
+            group_name,
+        )
     return build_type, sample_source, sample_type, positive_cell_count, group_label, group_name
 
 

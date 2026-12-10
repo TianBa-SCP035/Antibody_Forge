@@ -1445,7 +1445,7 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(saved["fragment_size_bp"], "450\n380")
         with self.assertRaisesRegex(ValueError, "不能超过 64"):
             service.save(self.db, {"id": saved["id"], "fragment_size_bp": "1" * 65})
-        long_count = "\n".join(f"达普打管-{i}：8.6E3" for i in range(1, 16))
+        long_count = "\n".join(f"达普打管-{i}:8.6E3" for i in range(1, 16))
         self.assertEqual(service.save(self.db, {"id": saved["id"], "positive_cell_count": long_count})["positive_cell_count"], long_count)
         with self.assertRaisesRegex(ValueError, "不能超过 1000"):
             service.save(self.db, {"id": saved["id"], "positive_cell_count": "1" * 1001})
@@ -1937,6 +1937,132 @@ class LibraryOrderTests(DbTestCase):
             },
         )
         self.assertEqual(result["items"][0]["positive_cell_count"], "约120")
+
+    def test_pooled_bcr_splits_fullwidth_colon_on_handoff_and_save(self):
+        row = self._discovery(positive_cell_count="达普打管-1：8.6E3")
+        handed = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": "达普打管-1：8.6E3",
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": "  达普打管高1  ：  1E4  ",
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": "17,导出17 达普打管：6.5E3",
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": "达普打管-1:8.6E3",
+                    },
+                    {
+                        "build_type": service.BUILD_PLATE,
+                        "sample_source": service.SOURCE_DAPU_PLATE,
+                        "positive_cell_count": "达普打管-1：8.6E3",
+                    },
+                ],
+            },
+        )["items"]
+        self.assertEqual(
+            [(item["build_type"], item["group_name"], item["positive_cell_count"]) for item in handed],
+            [
+                (service.BUILD_POOLED_BCR, "达普打管-1", "8.6E3"),
+                (service.BUILD_POOLED_BCR, "达普打管高1", "1E4"),
+                (service.BUILD_POOLED_BCR, "17,导出17 达普打管", "6.5E3"),
+                (service.BUILD_POOLED_BCR, None, "达普打管-1:8.6E3"),
+                (service.BUILD_PLATE, None, "达普打管-1：8.6E3"),
+            ],
+        )
+        copied = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                    }
+                ],
+            },
+        )["items"][0]
+        self.assertEqual(copied["group_name"], "达普打管-1")
+        self.assertEqual(copied["positive_cell_count"], "8.6E3")
+        self.assertEqual(self.db.get(DiscoveryWorkbench, row["id"]).positive_cell_count, "达普打管-1：8.6E3")
+
+        created = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "positive_cell_count": "达普打管-1：8.6E3",
+            },
+        )
+        self.assertEqual(created["group_name"], "达普打管-1")
+        self.assertEqual(created["positive_cell_count"], "8.6E3")
+        named = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "group_name": "已有分组",
+                "positive_cell_count": "达普打管高1：1E4",
+            },
+        )
+        self.assertEqual(named["group_name"], "已有分组")
+        self.assertEqual(named["positive_cell_count"], "1E4")
+        kept = service.save(
+            self.db,
+            {"id": created["id"], "positive_cell_count": "另一管：9E3"},
+        )
+        self.assertEqual(kept["group_name"], "达普打管-1")
+        self.assertEqual(kept["positive_cell_count"], "9E3")
+        blank_name = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "positive_cell_count": "：8.6E3",
+            },
+        )
+        self.assertIsNone(blank_name["group_name"])
+        self.assertEqual(blank_name["positive_cell_count"], "8.6E3")
+        first_only = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "positive_cell_count": "管A：1E4：备注",
+            },
+        )
+        self.assertEqual(first_only["group_name"], "管A")
+        self.assertEqual(first_only["positive_cell_count"], "1E4：备注")
+        other = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BARCODE,
+                "positive_cell_count": "达普打管-1：8.6E3",
+            },
+        )
+        self.assertIsNone(other["group_name"])
+        self.assertEqual(other["positive_cell_count"], "达普打管-1：8.6E3")
+        legacy = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "positive_cell_count": "8.6E3"},
+        )
+        stored = self.db.get(MolecularLibraryOrder, legacy["id"])
+        stored.positive_cell_count = "旧打管：1E4"
+        stored.group_name = None
+        self.db.commit()
+        untouched = service.save(self.db, {"id": legacy["id"], "owner": "杨静"})
+        self.assertEqual(untouched["owner"], "杨静")
+        self.assertEqual(untouched["positive_cell_count"], "旧打管：1E4")
+        self.assertIsNone(untouched["group_name"])
 
     def test_handoff_splits_positive_cell_count_by_item_group(self):
         row = self._discovery(positive_cell_count="1组: 500\n2组: 800\n3组: 1200")

@@ -412,6 +412,7 @@ def serialize_order(row: DiscoverySynthesisOrder, supernatant: dict[str, Any] | 
 
 
 def serialize_orders(db: Session, rows: list[DiscoverySynthesisOrder]) -> list[dict[str, Any]]:
+    affinity_files.apply_upload_dates(db, rows, commit=True)
     summaries = supernatant_summaries(db, [row.order_no for row in rows])
     items = [
         serialize_order(row, summaries.get(str(row.order_no or "").strip().upper()) or _empty_supernatant())
@@ -1933,6 +1934,7 @@ def export_list_workbook(
     payload = data or {}
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
+    affinity_files.apply_upload_dates(db, rows, commit=True)
     headers = [header for header, _ in EXPORT_COLUMNS]
 
     def cell(row: DiscoverySynthesisOrder, field: str) -> Any:

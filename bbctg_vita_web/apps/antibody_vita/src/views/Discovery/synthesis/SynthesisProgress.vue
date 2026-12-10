@@ -875,7 +875,9 @@
       <div class="affinity-excel-stage-bar">
         <strong>{{ resultStageTitle }}</strong>
         <span class="affinity-excel-stage-actions">
-          <button v-if="resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
+          <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="resultStage.directory && !stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
           <button v-if="!resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
           <button v-if="!resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
           <button v-if="resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
@@ -883,7 +885,20 @@
         </span>
       </div>
       <div class="affinity-excel-stage-body" :class="{ 'is-split': resultStage.directory }">
-        <div v-if="resultStage.directory" class="affinity-excel-stage-files">
+        <div v-if="stageBrowseAll" class="affinity-excel-stage-files">
+          <div v-for="file in stageFiles" :key="file.id" class="affinity-excel-stage-file">
+            <button
+              type="button"
+              class="synthesis-result-name"
+              :class="{ 'is-active': resultStage.file?.id === file.id }"
+              @click="resultStage.file = file"
+            >{{ file.original_name }}</button>
+            <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
+            <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
+          </div>
+          <p v-if="!stageFiles.length" class="synthesis-result-hint">还没有文件。</p>
+        </div>
+        <div v-else-if="resultStage.directory" class="affinity-excel-stage-files">
           <section v-for="folder in rawFolders" :key="folder.key">
             <strong>{{ folder.label }}</strong>
             <div v-for="file in folder.files" :key="file.id" class="affinity-excel-stage-file">
@@ -1343,6 +1358,14 @@ export default {
     resultStageUrl() {
       const id = this.resultStage?.file?.id
       return id ? synthesisFilePreviewUrl(id) : ''
+    },
+    stageBrowseAll() {
+      return this.resultStage?.entry?.browse === 'all'
+    },
+    stageFiles() {
+      const kind = this.resultStage?.entry?.kind
+      if (!kind || !this.stageBrowseAll) return []
+      return (this.resultStage?.files || []).filter((item) => item.file_kind === kind)
     },
     rawFolders() {
       const files = (this.resultStage?.files || []).filter((item) => item.file_kind === 'affinity_raw')
@@ -1970,14 +1993,20 @@ export default {
       if (!row) return files
       row.flow_positive_rate = saved?.flow_positive_rate || ''
       row.affinity_positive_rate = saved?.affinity_positive_rate || ''
-      ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw'].forEach((kind) => {
+      ;['affinity_date', 'flow_date', 'status', 'affinity_status', 'flow_status'].forEach((key) => {
+        if (saved && Object.prototype.hasOwnProperty.call(saved, key)) row[key] = saved[key] || ''
+      })
+      ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw', 'func_exp'].forEach((kind) => {
         row[`${kind}_file`] = this.latestOf(files, kind)
       })
       if (this.editingRow?.id && this.editingRow.id === row.id) {
         this.editingRow.files = files
         this.editingRow.flow_positive_rate = row.flow_positive_rate
         this.editingRow.affinity_positive_rate = row.affinity_positive_rate
-        ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw'].forEach((kind) => {
+        ;['affinity_date', 'flow_date', 'status', 'affinity_status', 'flow_status'].forEach((key) => {
+          if (saved && Object.prototype.hasOwnProperty.call(saved, key)) this.editingRow[key] = row[key]
+        })
+        ;['affinity_excel', 'flow_ppt', 'flow_excel', 'affinity_raw', 'func_exp'].forEach((kind) => {
           this.editingRow[`${kind}_file`] = row[`${kind}_file`]
         })
       }
@@ -1989,7 +2018,8 @@ export default {
     },
     onToggleSlot(row, group, entry) {
       if (!row?.id || !entry) return
-      if (this.slotFile(row, entry.kind)) {
+      if (entry.browse === 'all' || this.slotFile(row, entry.kind)) {
+        if (entry.browse === 'all' && !this.slotFile(row, entry.kind) && !this.canUploadGroup(group)) return
         this.openResultStage(row, group, entry)
         return
       }
@@ -2057,8 +2087,16 @@ export default {
         const saved = await uploadSynthesisFile(row.id, file, entry.kind)
         this.applyResultFiles(row, saved)
         const latest = this.slotFile(row, entry.kind)
+        const browseAll = entry.browse === 'all'
         if (!this.resultStage) {
-          this.resultStage = { row, group: stage.group, entry, file: latest, files: [], directory: false }
+          this.resultStage = {
+            row,
+            group: stage.group,
+            entry,
+            file: latest,
+            files: saved?.files || [],
+            directory: browseAll,
+          }
         } else if (latest) {
           this.resultStage.file = latest
         }
@@ -2073,6 +2111,7 @@ export default {
       const stage = this.resultStage?.entry ? this.resultStage : this.pendingSlot
       const row = stage?.row
       if (!row?.id || !stage?.entry || !this.canUploadGroup(stage.group) || !picked.length) return
+      const kind = stage.entry.kind
       const batch = [...crypto.getRandomValues(new Uint8Array(8))].map((item) => item.toString(16).padStart(2, '0')).join('')
       const folderName = String(picked.find((file) => file.webkitRelativePath)?.webkitRelativePath || '').split('/')[0] || '文件夹'
       let failed = 0
@@ -2081,7 +2120,9 @@ export default {
       for (const file of picked) {
         if (!file.size) continue
         try {
-          saved = await uploadSynthesisFile(row.id, file, 'affinity_raw', { batch, folderName })
+          saved = kind === 'affinity_raw'
+            ? await uploadSynthesisFile(row.id, file, kind, { batch, folderName })
+            : await uploadSynthesisFile(row.id, file, kind)
           this.applyResultFiles(row, saved)
         } catch (error) {
           failed += 1
@@ -2089,7 +2130,7 @@ export default {
         }
       }
       if (lastError) notifyApiError(lastError, { messages: { default: failed > 1 ? `${failed} 个文件没传上` : '上传失败' } })
-      if (!this.resultStage && this.slotFile(row, 'affinity_raw')) {
+      if (!this.resultStage && this.slotFile(row, stage.entry.kind)) {
         this.resultStage = { row, group: stage.group, entry: stage.entry, file: null, files: saved?.files || [], directory: true }
       }
       this.focusResultStage()
@@ -2126,7 +2167,8 @@ export default {
         const saved = await deleteSynthesisFile(file.id)
         this.applyResultFiles(row, saved)
         if (this.resultStage?.file?.id === file.id) this.resultStage.file = null
-        if (!this.slotFile(row, 'affinity_raw')) this.closeResultStage()
+        const kind = this.resultStage?.entry?.kind
+        if (kind && !this.slotFile(row, kind)) this.closeResultStage()
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }

@@ -340,7 +340,11 @@ def _require_channel_edit(context: UserContext, kind: str | None) -> None:
 
 
 def _files_payload(db: Session, order_id: int, files: list) -> dict:
-    return {"files": files, **positive_rate.for_order(db, order_id)}
+    return {
+        "files": files,
+        **positive_rate.for_order(db, order_id),
+        **affinity_files.order_result_dates(db, order_id),
+    }
 
 
 @router.post("/files/list", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])

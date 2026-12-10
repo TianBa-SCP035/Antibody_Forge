@@ -389,16 +389,16 @@ export const FIELDS = defineFields({
     options: SELECTION_METHOD_OPTIONS,
     max: 128,
     header: { type: 'csv', values: 'all', top: { query: 'selection_method' } },
-    list: { show: true, minWidth: 100 },
-    sheet: { minWidth: 115 },
+    list: { show: true, minWidth: 80 },
+    sheet: { minWidth: 88 },
   },
   is_rechoose: {
     label: '是否补挑',
     type: 'select',
     options: ['是', '否'],
     header: { type: 'enum', values: 'all', top: { query: 'is_rechoose' } },
-    list: { show: true, minWidth: 90, tooltip: false },
-    sheet: { width: 96 },
+    list: { show: true, minWidth: 76, tooltip: false },
+    sheet: { width: 76 },
   },
   batch_label: {
     label: '工单批次',
@@ -604,13 +604,15 @@ export const RESULT_GROUPS = Object.freeze([
     after: 'owner',
     width: 120,
     manage: 'full',
+    view: 'toggle',
     slots: [
       {
         kind: 'func_exp',
         label: '功能实验',
         accept: '',
         directory: true,
-        hint: '可以传文件夹里的多个文件，也可以传 ppt、excel，格式不限。再传一份会一起留着，不覆盖旧文件。',
+        browse: 'all',
+        hint: '可以传文件夹，也可以传 ppt、excel 和其他文件。再传一份会一起留着，不覆盖旧文件。',
       },
     ],
   },
@@ -661,13 +663,13 @@ export const RESULT_RATES = Object.freeze([
     key: 'affinity_positive_rate',
     label: '亲和力阳性率',
     after: 'affinity_excel_result',
-    width: 156,
+    width: 108,
   },
   {
     key: 'flow_positive_rate',
     label: '流式阳性率',
     after: 'flow_result',
-    width: 156,
+    width: 108,
   },
 ])
 

@@ -8,6 +8,7 @@ import shutil
 import tempfile
 import zipfile
 import zlib
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -19,6 +20,7 @@ from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
+from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
 _File = DiscoverySynthesisFile
@@ -40,6 +42,7 @@ AFFINITY_RESULT_KIND = "affinity_excel"
 AFFINITY_RAW_KIND = "affinity_raw"
 FLOW_EXCEL_KIND = "flow_excel"
 FLOW_PPT_KIND = "flow_ppt"
+FUNC_EXP_KIND = "func_exp"
 EXCEL_CHANNEL_KINDS = frozenset({AFFINITY_RESULT_KIND, FLOW_EXCEL_KIND})
 FLOW_RESULT_KINDS = frozenset({FLOW_PPT_KIND, FLOW_EXCEL_KIND})
 FULL_EDIT_KINDS = frozenset({"func_exp", "affinity_bulk", "affinity_small"})
@@ -225,13 +228,18 @@ def decrypt_office_bytes(db: Session, content: bytes, suffix: str, *, must_unloc
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 
-_LIST_FILE_KINDS = (AFFINITY_RESULT_KIND, FLOW_PPT_KIND, FLOW_EXCEL_KIND, AFFINITY_RAW_KIND)
+_LIST_FILE_KINDS = (AFFINITY_RESULT_KIND, FLOW_PPT_KIND, FLOW_EXCEL_KIND, AFFINITY_RAW_KIND, FUNC_EXP_KIND)
 _LIST_FILE_KEYS = {
     AFFINITY_RESULT_KIND: "affinity_excel_file",
     FLOW_PPT_KIND: "flow_ppt_file",
     FLOW_EXCEL_KIND: "flow_excel_file",
     AFFINITY_RAW_KIND: "affinity_raw_file",
+    FUNC_EXP_KIND: "func_exp_file",
 }
+_DATE_SOURCES = (
+    ("affinity_date", frozenset({AFFINITY_RESULT_KIND})),
+    ("flow_date", FLOW_RESULT_KINDS),
+)
 
 
 def _file_marker(record: _File) -> dict[str, Any]:
@@ -256,6 +264,83 @@ def latest_files_by_order(db: Session, order_ids: list[int]) -> dict[int, dict[s
     for record in rows:
         found.setdefault(record.order_id, {}).setdefault(record.file_kind, _file_marker(record))
     return found
+
+
+def _upload_day(record: _File) -> str | None:
+    if record.created_at is None:
+        return None
+    return record.created_at.strftime("%Y-%m-%d")
+
+
+def _latest_upload_day(files: list[_File], kinds: frozenset[str]) -> str | None:
+    chosen: tuple[datetime, int, str] | None = None
+    for item in files:
+        if item.file_kind not in kinds:
+            continue
+        day = _upload_day(item)
+        if day is None or item.created_at is None:
+            continue
+        stamp = (item.created_at, int(item.id or 0), day)
+        if chosen is None or stamp[:2] > chosen[:2]:
+            chosen = stamp
+    return None if chosen is None else chosen[2]
+
+
+def apply_upload_dates(db: Session, rows: list[_Order], *, commit: bool = False) -> None:
+    """亲和力日期、流式日期没填时，写成对应结果文件里上传时间最新的那一天。
+
+    格子里的日期如果正好是这些文件里某一次的上传日，也改成最新的那一天。
+    跟这些上传日都不同的手填日期不改。原始数据、功能实验、大小体积亲和力不参与。
+    """
+    ids = [int(row.id) for row in rows if getattr(row, "id", None)]
+    if not ids:
+        return
+    kinds = {kind for _, group in _DATE_SOURCES for kind in group}
+    files = db.scalars(
+        select(_File).where(_File.order_id.in_(ids), _File.file_kind.in_(kinds))
+    ).all()
+    now = datetime.now().replace(microsecond=0)
+    for item in files:
+        if item.created_at is None:
+            item.created_at = now
+    by_order: dict[int, list[_File]] = {}
+    for item in files:
+        by_order.setdefault(int(item.order_id), []).append(item)
+    changed = False
+    for row in rows:
+        owned = by_order.get(int(row.id), [])
+        touched: set[str] = set()
+        for field, group in _DATE_SOURCES:
+            latest = _latest_upload_day(owned, group)
+            if not latest:
+                continue
+            current = str(getattr(row, field) or "").strip()
+            if current == latest:
+                continue
+            days = {_upload_day(item) for item in owned if item.file_kind in group}
+            days.discard(None)
+            if current and current not in days:
+                continue
+            setattr(row, field, latest)
+            touched.add(field)
+        if touched:
+            sync_derived_statuses(row, changed_fields=touched)
+            changed = True
+    if changed:
+        db.flush()
+        if commit:
+            db.commit()
+
+
+def order_result_dates(db: Session, order_id: int) -> dict[str, str]:
+    row = load_order(db, order_id)
+    return {
+        "affinity_date": row.affinity_date or "",
+        "flow_date": row.flow_date or "",
+        "affinity_status": row.affinity_status or "",
+        "flow_status": row.flow_status or "",
+        "status": row.status or "",
+    }
 
 
 def attach_latest_excel(db: Session, items: list[dict[str, Any]]) -> None:
@@ -338,7 +423,9 @@ def add_archive(
     batch: str | None = None,
     folder_name: str | None = None,
 ) -> list[dict[str, Any]]:
-    """存下 zip 或单个文件。再传一份另记一行，不删上一份，也不改工单上的其他字段。
+    """存下 zip 或单个文件。再传一份另记一行，不删上一份。
+
+    亲和力结果、流式结果会在对应日期还没手填时，把日期写成最新一次上传的那天。
 
     channel 为空时是抽屉验证文件，按后缀记 zip / abi / fast / table / clc / other，zip 会拆开。
     列表上的分组把这一份原样记成对应的 file_kind，不拆包，也不混进抽屉那一类。
@@ -400,6 +487,8 @@ def add_archive(
                 byte_size=len(data),
                 uploaded_by=actor,
             ))
+        db.flush()
+        apply_upload_dates(db, [row])
         db.commit()
     except Exception:
         db.rollback()

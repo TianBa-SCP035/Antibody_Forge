@@ -1694,6 +1694,69 @@ class SynthesisAffinityFileTests(DbTestCase):
         self.assertTrue(affinity_files.is_flow_result("flow_excel"))
         self.assertFalse(affinity_files.is_flow_result("func_exp"))
 
+    def test_empty_dates_follow_latest_result_file_and_func_exp_keeps_every_file(self):
+        saved = service.save(self.db, {"target_name": "PD1"}, created_by="测试员")
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(self.db, row.id, "early.xlsx", _result_xlsx("人的亲和力", ["positive"]), channel="affinity_excel")
+                affinity_files.add_archive(self.db, row.id, "late.xlsx", _result_xlsx("人的亲和力", ["no"]), channel="affinity_excel")
+                excel = self.db.scalars(
+                    select(DiscoverySynthesisFile)
+                    .where(DiscoverySynthesisFile.order_id == row.id, DiscoverySynthesisFile.file_kind == "affinity_excel")
+                    .order_by(DiscoverySynthesisFile.id)
+                ).all()
+                excel[0].created_at = datetime(2026, 1, 2, 8, 0, 0)
+                excel[1].created_at = datetime(2026, 6, 7, 8, 0, 0)
+                row.affinity_date = None
+                self.db.commit()
+                affinity_files.apply_upload_dates(self.db, [row], commit=True)
+                self.db.refresh(row)
+                self.assertEqual(row.affinity_date, "2026-06-07")
+                row.affinity_date = "2024-05-06"
+                self.db.commit()
+                affinity_files.apply_upload_dates(self.db, [row], commit=True)
+                self.db.refresh(row)
+                self.assertEqual(row.affinity_date, "2024-05-06")
+                row.affinity_date = "2026-01-02"
+                self.db.commit()
+                affinity_files.apply_upload_dates(self.db, [row], commit=True)
+                self.db.refresh(row)
+                self.assertEqual(row.affinity_date, "2026-06-07")
+                affinity_files.add_archive(self.db, row.id, "deck.pptx", b"PPT", channel="flow_ppt")
+                affinity_files.add_archive(self.db, row.id, "flow.xlsx", _result_xlsx("人", ["√", "×"]), channel="flow_excel")
+                flow = self.db.scalars(
+                    select(DiscoverySynthesisFile)
+                    .where(
+                        DiscoverySynthesisFile.order_id == row.id,
+                        DiscoverySynthesisFile.file_kind.in_(["flow_ppt", "flow_excel"]),
+                    )
+                ).all()
+                for item in flow:
+                    item.created_at = datetime(2026, 2, 2, 8, 0, 0) if item.file_kind == "flow_ppt" else datetime(2026, 8, 9, 8, 0, 0)
+                row.flow_date = None
+                self.db.commit()
+                affinity_files.apply_upload_dates(self.db, [row], commit=True)
+                self.db.refresh(row)
+                self.assertEqual(row.flow_date, "2026-08-09")
+                first = affinity_files.add_archive(self.db, row.id, "note.txt", b"A", channel="func_exp")
+                both = affinity_files.add_archive(self.db, row.id, "sheet.xlsx", b"PK\x03\x04xlsx", channel="func_exp")
+                names = {item["original_name"] for item in both if item["file_kind"] == "func_exp"}
+                self.assertEqual(names, {"note.txt", "sheet.xlsx"})
+                self.assertIn(next(item["id"] for item in first if item["original_name"] == "note.txt"), {item["id"] for item in both})
+                affinity_files.add_archive(self.db, row.id, "raw.txt", b"R", channel="affinity_raw", batch="ab" * 8, folder_name="原始")
+                affinity_files.add_archive(self.db, row.id, "bulk.pdf", b"%PDF", channel="affinity_bulk")
+                other = service.save(self.db, {"target_name": "CD19"}, created_by="测试员")
+                other_row = self.db.get(DiscoverySynthesisOrder, other["id"])
+                affinity_files.add_archive(self.db, other_row.id, "only.txt", b"F", channel="func_exp")
+                self.db.refresh(other_row)
+                self.assertFalse(other_row.affinity_date)
+                self.assertFalse(other_row.flow_date)
+                listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
+                self.assertEqual(listed["func_exp_file"]["original_name"], "sheet.xlsx")
+                self.assertEqual(listed["affinity_date"], "2026-06-07")
+                self.assertEqual(listed["flow_date"], "2026-08-09")
+
     def test_positive_rates_use_latest_excel_and_leave_blank_when_unknown(self):
         row = self._order()
         flow = _result_xlsx("人结合", ["√", " ✓ ", "", "否", "✔", "☑", "✅", "  ", "√√"])

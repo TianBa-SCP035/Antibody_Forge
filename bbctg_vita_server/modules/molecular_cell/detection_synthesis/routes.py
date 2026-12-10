@@ -10,7 +10,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.detection_synthesis import product, service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
 from modules.system.audit_routes import audit, audit_quiet, permission_action
 
 router = APIRouter()
@@ -108,14 +108,18 @@ def save_order(
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
     managed = touches_manage(payload, *_DATE_KEYS)
+    manages = can_manage(context, "detection_synthesis")
+    remark_only = remark_only_payload(payload)
     if managed:
         require_module_manage(context, "detection_synthesis")
     elif not context.allows(EDIT_PERMISSION, STATUS_PERMISSION):
-        context.require(EDIT_PERMISSION)
+        if not (remark_only and manages):
+            context.require(EDIT_PERMISSION)
     result = service.save(
         db,
         payload,
-        status_only=not context.allows(EDIT_PERMISSION) and not managed,
+        status_only=not context.allows(EDIT_PERMISSION) and not managed and not (remark_only and manages),
+        can_manage_remark=manages,
     )
     if managed:
         forget_now(db, "detection_synthesis", [result.get("id")])

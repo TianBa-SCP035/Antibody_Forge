@@ -348,7 +348,6 @@ const TEXT_KEYS = [
   'remark',
 ]
 const EDIT_ONLY_KEYS = new Set(['eng_requirement', 'plasmid_destination'])
-const REMARK_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
   name: 'GroupBList',
@@ -391,8 +390,7 @@ export default {
       return canManageModule(this.userInfo, 'molecular.group_b.manage')
     },
     canEditRemark() {
-      const name = String(this.userInfo.realName || this.userInfo.displayName || this.userInfo.display_name || '').trim()
-      return REMARK_EDITORS.has(name)
+      return this.canManage
     },
     statusTiles() {
       return [

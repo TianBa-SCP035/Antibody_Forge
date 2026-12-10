@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
+from core.errors import ForbiddenError
 from db.session import get_db
 from main import create_app
 from models.molecular_cell import MolecularLibraryOrder, MolecularPrimerIndexCatalog
@@ -56,6 +57,92 @@ class PrimerCatalogServiceTests(DbTestCase):
         self.assertEqual(hidden["homology_arm_1"], "AA")
         self.assertEqual(hidden["homology_arm_2"], "TT")
         self.assertEqual(service.list_options(self.db, query="UDP-1")["items"], [])
+
+    def test_note_requires_manager_and_echo_is_not_a_change(self):
+        created = service.save(self.db, {
+            "name": "NOTE-1",
+            "family": "UDP",
+            "direction": "F",
+            "short_sequence": "ACGT",
+            "note": "原",
+        })
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.save(self.db, {
+                "id": created["id"],
+                "name": "NOTE-1",
+                "family": "UDP",
+                "direction": "F",
+                "short_sequence": "AAAA",
+                "note": "新",
+            }, can_manage_note=False)
+        self.db.rollback()
+        row = self.db.get(MolecularPrimerIndexCatalog, created["id"])
+        self.assertEqual(row.note, "原")
+        self.assertEqual(row.short_sequence, "ACGT")
+        kept = service.save(self.db, {
+            "id": created["id"],
+            "name": "NOTE-1",
+            "family": "UDP",
+            "direction": "F",
+            "short_sequence": "AAAA",
+            "note": "原",
+        }, can_manage_note=False)
+        self.assertEqual(kept["note"], "原")
+        self.assertEqual(kept["short_sequence"], "AAAA")
+        omitted = service.save(self.db, {
+            "id": created["id"],
+            "name": "NOTE-1",
+            "family": "UDP",
+            "direction": "F",
+            "short_sequence": "TTTT",
+        }, can_manage_note=False)
+        self.assertEqual(omitted["note"], "原")
+        self.assertEqual(omitted["short_sequence"], "TTTT")
+        blanked = service.batch_save(self.db, [{
+            "name": "NOTE-1",
+            "family": "UDP",
+            "direction": "F",
+            "short_sequence": "TTTT",
+            "note": None,
+        }], can_manage_note=False)
+        self.assertEqual(blanked["updated"], 1)
+        self.assertEqual(self.db.get(MolecularPrimerIndexCatalog, created["id"]).note, "原")
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.batch_save(self.db, [{
+                "name": "NOTE-1",
+                "family": "UDP",
+                "direction": "F",
+                "short_sequence": "TTTT",
+                "note": "另一句",
+            }], can_manage_note=False)
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularPrimerIndexCatalog, created["id"]).note, "原")
+        with self.assertRaisesRegex(ForbiddenError, "没有权限编辑引物库"):
+            service.save(self.db, {
+                "name": "NOTE-2",
+                "family": "UDP",
+                "direction": "F",
+                "short_sequence": "ACGT",
+            }, can_edit=False, can_manage_note=True)
+        with self.assertRaisesRegex(ForbiddenError, "没有权限编辑引物库"):
+            service.save(self.db, {
+                "id": created["id"],
+                "name": "NOTE-1",
+                "family": "UDP",
+                "direction": "F",
+                "short_sequence": "GGGG",
+                "note": "原",
+            }, can_edit=False, can_manage_note=True)
+        noted = service.save(self.db, {
+            "id": created["id"],
+            "name": "NOTE-1",
+            "family": "UDP",
+            "direction": "F",
+            "short_sequence": "TTTT",
+            "note": "管理人改",
+        }, can_edit=False, can_manage_note=True)
+        self.assertEqual(noted["note"], "管理人改")
+        self.assertEqual(noted["short_sequence"], "TTTT")
 
     def test_list_filters_and_families(self):
         service.save(

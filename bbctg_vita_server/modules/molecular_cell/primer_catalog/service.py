@@ -5,7 +5,8 @@ from typing import Any
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from core.errors import NotFoundError
+from core.errors import ForbiddenError, NotFoundError
+from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.menu_unread.service import remember_new
 from models.molecular_cell import (
     LIBRARY_PRIMER_ID_FIELDS,
@@ -239,12 +240,53 @@ def list_options(
     return {"items": [row.to_dict() for row in rows]}
 
 
-def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+CONTENT_DENIED = "没有权限编辑引物库"
+
+
+def _keep_absent_note(data: dict[str, Any], clean: dict[str, Any]) -> None:
+    """请求里没带备注就不要写。normalize 总会给出空备注，不丢掉就会把原值清掉。"""
+    if "note" not in data:
+        clean.pop("note", None)
+
+
+def _guard_note(current: str | None, data: dict[str, Any], clean: dict[str, Any], *, can_manage_note: bool) -> None:
+    if "note" not in data or "note" not in clean:
+        return
+    reject_remark_change(can_manage_note, current, clean.get("note"))
+
+
+def _guard_content(row: Primer | None, clean: dict[str, Any], *, can_edit: bool) -> None:
+    """没有编辑码时，管理人只能改备注。名称、序列、系列、方向、启停保持原值。新建仍要编辑码。"""
+    if can_edit:
+        return
+    if row is None:
+        raise ForbiddenError(CONTENT_DENIED)
+    for key, value in clean.items():
+        if key == "note":
+            continue
+        if key == "active":
+            if value is not None and value != row.active:
+                raise ForbiddenError(CONTENT_DENIED)
+            continue
+        if value != getattr(row, key):
+            raise ForbiddenError(CONTENT_DENIED)
+
+
+def save(
+    db: Session,
+    data: dict[str, Any],
+    *,
+    can_manage_note: bool = True,
+    can_edit: bool = True,
+) -> dict[str, Any]:
     row_id = data.get("id")
     row = db.get(Primer, int(row_id)) if row_id else None
     if row_id and row is None:
         raise NotFoundError(MISSING_PRIMER)
     clean = normalize(data)
+    _keep_absent_note(data, clean)
+    _guard_note(None if row is None else row.note, data, clean, can_manage_note=can_manage_note)
+    _guard_content(row, clean, can_edit=can_edit)
     duplicate = db.scalar(
         select(Primer.id).where(
             Primer.name == clean["name"],
@@ -362,7 +404,13 @@ def delete_primer(db: Session, row_id: int) -> dict[str, int]:
     return {"id": deleted_id}
 
 
-def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, int]:
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    can_manage_note: bool = True,
+    can_edit: bool = True,
+) -> dict[str, int]:
     if not items:
         raise ValueError("没有可导入的引物")
     if len(items) > MAX_BATCH_ITEMS:
@@ -383,8 +431,12 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, int]:
     existing = db.scalars(select(Primer).where(Primer.name.in_(names))).all()
     by_name = {row.name: row for row in existing}
     created = 0
-    for clean in normalized:
+    for item, clean in zip(items, normalized):
         row = by_name.get(clean["name"])
+        if "note" not in item or (row is not None and clean.get("note") is None):
+            clean.pop("note", None)
+        _guard_note(None if row is None else row.note, item, clean, can_manage_note=can_manage_note)
+        _guard_content(row, clean, can_edit=can_edit)
         if row is None:
             row = _new(clean)
             db.add(row)

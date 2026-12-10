@@ -6,9 +6,10 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import weekly_service as service
 from modules.molecular_cell.lnp.amount import week_monday
+from modules.molecular_cell.module_manage import can_manage
 from modules.system.audit_routes import audit_quiet
 from utils.clock import now_local
 from utils.uploads import read_limited, upload_filename
@@ -70,8 +71,16 @@ def generate_rows(data: ListRequest | None = None, db: Session = Depends(get_db)
 
 
 @router.post("/remark", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存每周LNP备注", "lnp_weekly")])
-def save_remark(data: RemarkRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.save_remark(db, {"id": data.id, "remark": data.remark}))
+def save_remark(
+    data: RemarkRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(service.save_remark(
+        db,
+        {"id": data.id, "remark": data.remark},
+        can_manage_remark=can_manage(context, "lnp_weekly"),
+    ))
 
 
 @router.post("/export", dependencies=[require(PAGE_PERMISSION)])

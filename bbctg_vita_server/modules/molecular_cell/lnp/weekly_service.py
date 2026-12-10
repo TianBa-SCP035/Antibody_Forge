@@ -42,6 +42,7 @@ from modules.molecular_cell.lnp.library_service import (
 )
 from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
 from modules.molecular_cell.lnp.order_service import _scheme_dicts
+from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local, today_local
 from utils.excel import (
     BODY_ALIGN,
@@ -474,8 +475,8 @@ def confirm_batch(db: Session, week_start: Any, actor: str | None = None) -> dic
     return {"confirmed": len(rows), "week_start": monday.isoformat()}
 
 
-def save_remark(db: Session, data: dict[str, Any]) -> dict[str, Any]:
-    """只写备注。已确认的行也能改，不碰状态、确认人、浓度和其它列。"""
+def save_remark(db: Session, data: dict[str, Any], *, can_manage_remark: bool = True) -> dict[str, Any]:
+    """只写备注。已确认的行也能改，不碰状态、确认人、浓度和其它列。只有模块管理人和总管理能改。"""
     payload = data or {}
     row_id = parse_row_id(payload.get("id"))
     if row_id is None:
@@ -483,7 +484,9 @@ def save_remark(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
     if row is None:
         raise NotFoundError(MISSING_ROW)
-    row.remark = clean_field(_REMARK, payload.get("remark"), keep_breaks=True)
+    cleaned = clean_field(_REMARK, payload.get("remark"), keep_breaks=True)
+    reject_remark_change(can_manage_remark, row.remark, cleaned)
+    row.remark = cleaned
     db.commit()
     db.refresh(row)
     return row.to_dict()

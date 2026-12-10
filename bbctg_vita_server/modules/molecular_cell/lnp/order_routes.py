@@ -6,8 +6,9 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import order_service as service
+from modules.molecular_cell.module_manage import can_manage
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
@@ -33,8 +34,14 @@ def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+    return success(service.save(
+        db,
+        data.model_dump(exclude_unset=True),
+        created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "lnp_order"),
+    ))
 
 
 @router.post("/pull", dependencies=[require(PAGE_PERMISSION), audit_quiet("从免疫方案带出LNP下单", "lnp_order")])

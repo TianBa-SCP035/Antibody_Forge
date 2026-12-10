@@ -148,7 +148,7 @@
         <ElTableColumn v-if="remarkMax" label="备注" min-width="180">
           <template #default="{ row }">
             <ElInput
-              v-if="canEditOrder"
+              v-if="canManage"
               v-model="row.remark"
               class="cell-editor"
               type="textarea"
@@ -223,7 +223,6 @@ const CELL_KEYS = [
   'project_level',
   'remark',
 ]
-const OWNER_KEYS = new Set(['ordered_by', 'remark'])
 const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
@@ -402,7 +401,8 @@ export default {
     },
     async commitCell(row, key) {
       if (!row?.id) return
-      if (OWNER_KEYS.has(key) && !this.canEditOrder) return
+      if (key === 'ordered_by' && !this.canEditOrder) return
+      if (key === 'remark' && !this.canManage) return
       const value = row[key] ?? ''
       const previous = this.baselines[row.id]?.[key] ?? ''
       if (this.shown(value) === this.shown(previous)) return

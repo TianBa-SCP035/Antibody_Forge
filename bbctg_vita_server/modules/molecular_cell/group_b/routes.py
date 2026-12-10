@@ -9,7 +9,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_b import service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_b"
@@ -53,8 +53,14 @@ def save_order(
     elif service.needs_edit_permission(payload):
         context.require(EDIT_PERMISSION)
     elif not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
-        context.require(PAGE_PERMISSION)
-    result = service.save(db, payload, created_by=actor_name(current_user))
+        if not (remark_only_payload(payload) and can_manage(context, "group_b")):
+            context.require(PAGE_PERMISSION)
+    result = service.save(
+        db,
+        payload,
+        created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "group_b"),
+    )
     if managed:
         forget_now(db, "group_b", [result.get("id")])
     return success(result)

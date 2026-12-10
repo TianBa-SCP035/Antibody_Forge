@@ -15,6 +15,7 @@ from openpyxl import Workbook, load_workbook
 
 from sqlalchemy import event, select, update
 
+from core.errors import ForbiddenError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoveryWorkbench
@@ -30,7 +31,7 @@ from models.molecular_cell import (
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
-from modules.molecular_cell.lnp import amount, caption, drafts, library_service, location, order_service, weekly_service
+from modules.molecular_cell.lnp import amount, caption, drafts, library_service, location, order_service, weekly_routes, weekly_service
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
 from modules.registry import FEATURE_INDEX
@@ -312,6 +313,16 @@ class LnpServiceTests(DbTestCase):
     def test_remarks_keep_breaks_reject_overlong_and_survive_refresh(self):
         created = order_service.save(self.db, {"project_code": "P9", "remark": "甲\n乙"})
         self.assertEqual(created["remark"], "甲\n乙")
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            order_service.save(
+                self.db,
+                {"id": created["id"], "remark": "不行", "project_code": "被改"},
+                can_manage_remark=False,
+            )
+        self.db.rollback()
+        denied = self.db.get(MolecularLnpOrder, created["id"])
+        self.assertEqual(denied.remark, "甲\n乙")
+        self.assertEqual(denied.project_code, "P9")
         row = self.db.get(MolecularLnpOrder, created["id"])
         row.concentration = "10ug/100ul"
         row.owner_name = "原负责人"
@@ -342,6 +353,11 @@ class LnpServiceTests(DbTestCase):
         weekly = self.db.scalar(select(MolecularLnpWeekly))
         weekly.concentration = "10ug/100ul"
         self.db.commit()
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            weekly_service.save_remark(self.db, {"id": weekly.id, "remark": "不行"}, can_manage_remark=False)
+        self.db.rollback()
+        self.db.refresh(weekly)
+        self.assertIsNone(weekly.remark)
         saved = weekly_service.save_remark(self.db, {
             "id": weekly.id,
             "remark": "周\n备注",
@@ -375,6 +391,22 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(after["confirmed_by"], "李婉绮")
         self.assertEqual(after["remark"], "确认后\n还能改")
         self.assertEqual(after["concentration"], weekly.concentration)
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            weekly_routes.save_remark(
+                weekly_routes.RemarkRequest(id=weekly.id, remark="路由不行"),
+                self.db,
+                _user(["molecular.page.lnp_weekly"]),
+            )
+        self.db.rollback()
+        self.db.refresh(weekly)
+        self.assertEqual(weekly.remark, "确认后\n还能改")
+        routed = weekly_routes.save_remark(
+            weekly_routes.RemarkRequest(id=weekly.id, remark="路由可以"),
+            self.db,
+            _user(["molecular.lnp.manage"]),
+        )
+        self.assertEqual(routed["data"]["remark"], "路由可以")
+        self.assertEqual(routed["data"]["status"], "已确认")
 
     def test_location_inserts_only_a_larger_gap_and_warns_under_600(self):
         first = library_service.save(self.db, {
@@ -1351,18 +1383,27 @@ class LnpPermissionTests(DbTestCase):
         self.db.refresh(weekly)
         cannot = page.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
         self.assertEqual(cannot.status_code, 403)
-        remarked = page.post("/api/molecular-cell/lnp-weekly/remark", json={
+        denied_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={
+            "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
+        })
+        self.assertEqual(denied_remark.status_code, 403, denied_remark.text)
+        self.assertIn("没有权限修改备注", denied_remark.json()["message"])
+        self.db.rollback()
+        self.db.refresh(weekly)
+        self.assertIsNone(weekly.remark)
+        missing_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id})
+        self.assertEqual(missing_remark.status_code, 422)
+        self.db.refresh(weekly)
+        self.assertIsNone(weekly.remark)
+        manager = self._make_client({"molecular.page.lnp_weekly", "molecular.lnp.manage"})
+        remarked = manager.post("/api/molecular-cell/lnp-weekly/remark", json={
             "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
         })
         self.assertEqual(remarked.status_code, 200, remarked.text)
         self.assertEqual(remarked.json()["data"]["remark"], "第一行\n第二行")
         self.assertEqual(remarked.json()["data"]["status"], "待确认")
         self.assertIsNone(remarked.json()["data"]["concentration"])
-        missing_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id})
-        self.assertEqual(missing_remark.status_code, 422)
-        self.db.refresh(weekly)
-        self.assertEqual(weekly.remark, "第一行\n第二行")
-        cleared_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id, "remark": None})
+        cleared_remark = manager.post("/api/molecular-cell/lnp-weekly/remark", json={"id": weekly.id, "remark": None})
         self.assertEqual(cleared_remark.status_code, 200, cleared_remark.text)
         self.assertIsNone(cleared_remark.json()["data"]["remark"])
         confirm_only = self._make_client({"molecular.lnp_weekly.confirm"})

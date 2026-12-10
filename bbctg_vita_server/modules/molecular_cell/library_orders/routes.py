@@ -32,7 +32,7 @@ from modules.molecular_cell.library_orders.result_upload import (
     preview_extension,
 )
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage
+from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
@@ -163,8 +163,11 @@ def _is_qc_conclusion_only(payload: dict) -> bool:
     return bool(changed) and changed <= QC_CONCLUSION_FIELDS
 
 
-def _require_save(context: UserContext, qc_conclusion_only: bool) -> None:
-    """只改已有工单的质检结论时，文库编辑或质检管理任一即可，日志记为质检操作；其余改动要文库编辑权限。"""
+def _require_save(context: UserContext, qc_conclusion_only: bool, *, remark_only: bool = False) -> None:
+    """只改已有工单的质检结论时，文库编辑或质检管理任一即可，日志记为质检操作；其余改动要文库编辑权限。只改备注时，模块管理人和总管理不必再有编辑码。"""
+    if remark_only and can_manage(context, "library"):
+        use_audit_action(EDIT_PERMISSION)
+        return
     if qc_conclusion_only:
         use_audit_action(FILE_PERMISSION)
         if not context.allows(EDIT_PERMISSION, FILE_PERMISSION):
@@ -250,8 +253,19 @@ def save_order(
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
-    _require_save(context, data.id is not None and _is_qc_conclusion_only(payload))
-    return success(service.save(db, payload, created_by=actor_name(current_user), scope=scope, sample_only=sample_only))
+    _require_save(
+        context,
+        data.id is not None and _is_qc_conclusion_only(payload),
+        remark_only=remark_only_payload(payload),
+    )
+    return success(service.save(
+        db,
+        payload,
+        created_by=actor_name(current_user),
+        scope=scope,
+        sample_only=sample_only,
+        can_manage_remark=can_manage(context, "library"),
+    ))
 
 
 @router.post(
@@ -271,8 +285,18 @@ def batch_save_orders(
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
     payloads = [item.model_dump(exclude_unset=True) for item in data.items]
-    _require_save(context, all(_is_qc_conclusion_only(payload) for payload in payloads))
-    return success(service.batch_save(db, payloads, scope, sample_only=sample_only))
+    _require_save(
+        context,
+        all(_is_qc_conclusion_only(payload) for payload in payloads),
+        remark_only=bool(payloads) and all(remark_only_payload(payload) for payload in payloads),
+    )
+    return success(service.batch_save(
+        db,
+        payloads,
+        scope,
+        sample_only=sample_only,
+        can_manage_remark=can_manage(context, "library"),
+    ))
 
 
 @router.post("/export_list", dependencies=[require(PAGE_PERMISSION)])

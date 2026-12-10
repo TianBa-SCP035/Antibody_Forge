@@ -8,7 +8,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
 from modules.molecular_cell.reference_drug import service
 from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
@@ -47,16 +47,19 @@ def save_row(
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
     managed = touches_manage(payload, *_MANAGE_KEYS)
+    manages = can_manage(context, "reference_drug")
     if managed:
         require_module_manage(context, "reference_drug")
     elif not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
-        context.require(PAGE_PERMISSION)
+        if not (remark_only_payload(payload) and manages):
+            context.require(PAGE_PERMISSION)
     result = service.save(
         db,
         payload,
         ordered_by=actor_name(current_user),
         can_edit=context.allows(EDIT_PERMISSION),
-        can_manage_time=can_manage(context, "reference_drug"),
+        can_manage_time=manages,
+        can_manage_remark=manages,
     )
     if managed:
         forget_now(db, "reference_drug", [result.get("id")])

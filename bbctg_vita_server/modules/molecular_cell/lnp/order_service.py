@@ -10,12 +10,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoveryWorkbench
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
 from models.molecular_cell import MolecularLnpOrder
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
 from modules.molecular_cell.lnp.drafts import boost_drafts, regular_drafts
+from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, model_fields
@@ -99,9 +100,11 @@ def _quantity_text(value: Any, label: str) -> str | None:
     return format_quantity(number)
 
 
-def _apply_manual(row: _O, payload: dict[str, Any]) -> None:
+def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool = True) -> None:
     if "remark" in payload:
-        row.remark = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
+        cleaned = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
+        reject_remark_change(can_manage_remark, row.remark, cleaned)
+        row.remark = cleaned
     for key in EDITABLE:
         if key not in payload or key == "remark":
             continue
@@ -169,7 +172,13 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+def save(
+    db: Session,
+    data: dict[str, Any],
+    created_by: str | None = None,
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
     payload = dict(data or {})
     payload.pop("owner_name", None)
     payload.pop("concentration", None)
@@ -186,7 +195,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
-    _apply_manual(row, payload)
+    _apply_manual(row, payload, can_manage_remark=can_manage_remark)
     if row_id is None:
         db.flush()
         remember_new(db, "lnp_order", row.id)

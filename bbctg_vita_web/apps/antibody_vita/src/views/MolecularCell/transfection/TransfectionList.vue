@@ -281,7 +281,7 @@
       :title="drawerTitle"
       :row="editingRow"
       :sections="editorSections"
-      :disabled="!canEdit"
+      :disabled="!canEdit && !canOperateSchedule"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
       @shift="shiftEditor"
@@ -325,6 +325,7 @@
           </el-input>
         </div>
         <span v-else-if="isPlainScheduleDate(field)" class="drawer-plain-date">{{ scheduleDateText(editingRow, field.key) }}</span>
+        <span v-else-if="field.key === 'remark' && !canOperateSchedule" class="remark-text">{{ editingRow.remark || '' }}</span>
         <div v-else class="drawer-field-stack">
           <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
           <div
@@ -732,13 +733,17 @@ export default {
       return SCHEDULE_DATE_KEYS.has(field?.key) && !this.canOperateSchedule
     },
     canEditField(row, key) {
-      if (SCHEDULE_DATE_KEYS.has(key)) {
+      if (key === 'remark' || SCHEDULE_DATE_KEYS.has(key)) {
         return this.canOperateSchedule && !this.handoffLockReason(row, key)
       }
       if (!this.canEdit || READONLY_KEYS.has(key)) return false
       return !this.handoffLockReason(row, key)
     },
     sheetCellLockReason(row, key) {
+      if (key === 'remark') {
+        if (!this.canOperateSchedule) return '你没有权限修改备注'
+        return this.handoffLockReason(row, key) || ''
+      }
       if (SCHEDULE_DATE_KEYS.has(key)) {
         if (!this.canOperateSchedule) return '你没有权限修改这个日期'
         return this.handoffLockReason(row, key) || ''
@@ -1153,9 +1158,15 @@ export default {
 }
 
 .plain-date,
-.drawer-plain-date {
+.drawer-plain-date,
+.remark-text {
   color: var(--el-text-color-regular);
   line-height: 24px;
+}
+
+.remark-text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .drawer-header-facts {

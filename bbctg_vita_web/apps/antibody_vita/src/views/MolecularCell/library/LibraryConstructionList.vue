@@ -373,7 +373,7 @@
       :title="drawerTitle"
       :row="editingRow"
       :sections="editorSections"
-      :disabled="!canEdit"
+      :disabled="!canEdit && !canManage"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
       @shift="shiftEditor"
@@ -496,6 +496,7 @@
                   @update:model-value="onPlateDraftInput"
                   @blur="persistRow(editingRow, 'plate_nos')"
                 />
+                <span v-else-if="field.key === 'remark' && !canManage" class="remark-text">{{ editingRow.remark || '' }}</span>
                 <WorkbenchDrawerField v-else v-bind="drawerFieldBind(field)" />
       </template>
     </WorkbenchDrawer>
@@ -998,6 +999,7 @@ export default {
       return this.persistRow(row, field.key, { force: true })
     },
     canEditField(row, key) {
+      if (key === 'remark') return this.canManage && isSheetFieldApplicable(row?.build_type, key)
       if (!this.canEdit) return false
       if (key === 'fridge_location') return false
       if (key === 'build_type') return !this.activeType && row?.status === '待处理'
@@ -1005,6 +1007,13 @@ export default {
     },
     sheetCellLockReason(row, key) {
       const label = this.sheetColumnLabel(key)
+      if (key === 'remark') {
+        if (!this.canManage) return '你没有权限修改备注'
+        if (!isSheetFieldApplicable(row?.build_type, key)) {
+          return `${buildTypeLabel(row.build_type) || '当前建库类型'}没有「${label}」`
+        }
+        return ''
+      }
       if (!this.canEdit) return '你没有编辑权限'
       if (key === 'fridge_location') return '库位置由一键入库写入'
       if (!this.canEditField(row, key)) {
@@ -1574,6 +1583,11 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style src="#/components/workbench/workbenchDrawer.css"></style>
 <style scoped>
+.remark-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .table-card :deep(tr.is-date-break > td) {
   border-top: 1px solid var(--el-text-color-placeholder);
 }

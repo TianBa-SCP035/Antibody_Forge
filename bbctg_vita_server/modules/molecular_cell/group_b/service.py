@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from core.errors import ConflictError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.module_manage import reject_remark_change
 from models.molecular_cell import MolecularGroupBOrder
 from utils.clock import today_local
 from utils.filter_values import like_contains
@@ -42,7 +43,6 @@ STATUS_BY_ENG = {ENG_SYNTH: STATUS_SYNTHESIZING, ENG_BUILD: STATUS_BUILDING}
 TAG_OPTIONS = ("是", "否")
 BUILD_NEED_OPTIONS = ("报告细胞系", "稳转细胞系", "瞬转细胞系")
 LEVEL_OPTIONS = ("普通", "加急")
-REMARK_EDITORS = frozenset({"杨静", "王雅洁"})
 
 # 请求里没带就不写，避免改别的格子时被清空。这四项都要编辑权限。
 EDIT_FIELDS = frozenset({
@@ -162,16 +162,15 @@ def _mark_finished(row: _O) -> None:
         row.status = STATUS_CLOSED
 
 
-def _guard_remark(row: _O, payload: dict[str, Any], actor: str | None) -> None:
-    """备注只认显示名，不认编辑权限。没改内容的原样带回不算改。"""
+def _guard_remark(row: _O, payload: dict[str, Any], *, can_manage_remark: bool) -> None:
+    """备注只给模块管理人和总管理。没改内容的原样带回不算改。"""
     if "remark" not in payload:
         return
     new_value = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
     if new_value == row.remark:
         payload.pop("remark")
         return
-    if (actor or "") not in REMARK_EDITORS:
-        raise ValueError("只有杨静或王雅洁能改备注")
+    reject_remark_change(can_manage_remark, row.remark, new_value)
 
 
 def needs_edit_permission(payload: dict[str, Any] | None) -> bool:
@@ -235,7 +234,13 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+def save(
+    db: Session,
+    data: dict[str, Any],
+    created_by: str | None = None,
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
     """新建或改格子。状态不接受客户端直接改。
 
     新建时下单人、下单日期仍用登录显示名和当天。已有行可以改这两项。
@@ -274,7 +279,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             mark_started or (incoming_start is not None and incoming_start != row.start_date)
         ):
             raise ConflictError("当前状态不能再点开始")
-    _guard_remark(row, payload, actor)
+    _guard_remark(row, payload, can_manage_remark=can_manage_remark)
     _apply_fields(row, payload)
     if mark_started:
         _mark_started(row)

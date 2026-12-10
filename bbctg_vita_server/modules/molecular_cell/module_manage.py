@@ -6,7 +6,10 @@
 
 from __future__ import annotations
 
+from core.errors import ForbiddenError
 from modules.auth.permissions import UserContext, permission_denied
+
+REMARK_DENIED = "没有权限修改备注"
 
 # 杨静。在职账号 id 42，工号 BJ1404。不要改成显示名。
 TOTAL_ADMIN_JOB_NO = "BJ1404"
@@ -61,3 +64,19 @@ def require_module_manage(context: UserContext, module_key: str) -> None:
         return
     code = MANAGE_CODE.get(module_key) or "molecular.library.manage"
     raise permission_denied(code)
+
+
+def reject_remark_change(allowed: bool, current, cleaned) -> None:
+    """清洗后的备注和库里一样不算改。真改了才要该模块管理人和总管理。"""
+    if cleaned == current:
+        return
+    if not allowed:
+        raise ForbiddenError(REMARK_DENIED)
+
+
+def remark_only_payload(payload: dict | None) -> bool:
+    """已有行、这次除了 id 只带备注。管理人没有编辑码时只能走这一条。"""
+    data = payload or {}
+    if data.get("id") in (None, ""):
+        return False
+    return set(data) <= {"id", "remark"}

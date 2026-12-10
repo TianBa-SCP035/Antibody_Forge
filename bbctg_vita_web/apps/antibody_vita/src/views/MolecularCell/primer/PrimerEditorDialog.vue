@@ -53,7 +53,15 @@
       </div>
       <p class="field-hint sequence-hint">两个填一个即可，另一个自动换算。核对序列就是测序文件里实际读到的那串。</p>
       <ElFormItem label="备注">
-        <ElInput v-model="form.note" type="textarea" :rows="2" maxlength="500" show-word-limit />
+        <ElInput
+          v-if="canManage"
+          v-model="form.note"
+          type="textarea"
+          :rows="2"
+          maxlength="500"
+          show-word-limit
+        />
+        <span v-else class="note-text">{{ form.note || '' }}</span>
       </ElFormItem>
     </ElForm>
     <template #footer>
@@ -99,11 +107,12 @@ type Draft = {
 
 const props = withDefaults(
   defineProps<{
+    canManage?: boolean;
     libraries?: string[];
     modelValue: boolean;
     primer?: null | PrimerItem;
   }>(),
-  { libraries: () => [], primer: null },
+  { canManage: false, libraries: () => [], primer: null },
 );
 const emit = defineEmits<{
   saved: [];
@@ -226,6 +235,11 @@ async function submit() {
   color: var(--el-text-color-placeholder);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.note-text {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .sequence-input :deep(.el-input__inner) {

@@ -118,7 +118,7 @@
           </template>
           <template #remark="{ row }">
             <ElInput
-              v-if="canEdit"
+              v-if="canManage"
               v-model="row.remark"
               class="cell-control"
               size="small"
@@ -282,14 +282,14 @@
           </ElButton>
         </div>
         <ElInput
-          v-else-if="field.key === 'remark'"
+          v-else-if="field.key === 'remark' && canManage"
           v-model="editingRow.remark"
           type="textarea"
           :rows="3"
           maxlength="1000"
-          :disabled="!canEdit"
           @blur="persistRow(editingRow, 'remark')"
         />
+        <span v-else-if="field.key === 'remark'" class="remark-text">{{ editingRow.remark || '' }}</span>
         <ElInput
           v-else-if="editableKeys.has(field.key)"
           v-model="editingRow[field.key]"
@@ -632,11 +632,13 @@ export default {
     },
     canEditField(_row, key) {
       if (!EDITABLE.has(key)) return false
+      if (key === 'remark') return this.canManage
       if (key === 'source_status') return this.canEditStatus
       return this.canEdit
     },
     sheetCellLockReason(_row, key) {
       if (!EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
+      if (key === 'remark') return this.canManage ? '' : '你没有权限修改备注'
       if (key === 'source_status') return this.canEditStatus ? '' : '你没有编辑状态的权限'
       if (!this.canEdit) return '你没有编辑权限'
       return ''

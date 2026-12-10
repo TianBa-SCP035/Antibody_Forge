@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from api import api_routes
-from core.errors import ConflictError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.molecular_cell import MolecularGroupBOrder, MolecularTransfectionOrder
@@ -220,8 +220,13 @@ class GroupBTests(DbTestCase):
             "plasmid_destination": "留下",
             "build_need_type": "稳转细胞系",
         }, created_by="张三")
-        with self.assertRaisesRegex(ValueError, "杨静或王雅洁"):
-            service.save(self.db, {"id": created["id"], "remark": "不行"}, created_by="张三")
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.save(
+                self.db,
+                {"id": created["id"], "remark": "不行"},
+                created_by="张三",
+                can_manage_remark=False,
+            )
         self.db.rollback()
         kept = service.load_order(self.db, created["id"])
         self.assertIsNone(kept.remark)
@@ -231,7 +236,7 @@ class GroupBTests(DbTestCase):
             "id": created["id"],
             "remark": "可以\n换行",
             "project_code": "P8b",
-        }, created_by="王雅洁")
+        }, created_by="王雅洁", can_manage_remark=True)
         self.assertEqual(saved["remark"], "可以\n换行")
         self.assertEqual(saved["project_code"], "P8b")
         self.assertEqual(saved["plasmid_destination"], "留下")
@@ -239,7 +244,7 @@ class GroupBTests(DbTestCase):
             "id": created["id"],
             "remark": "可以\n换行",
             "target_name": "CD3",
-        }, created_by="张三")
+        }, created_by="张三", can_manage_remark=False)
         self.assertEqual(same["remark"], "可以\n换行")
         self.assertEqual(same["target_name"], "CD3")
 
@@ -457,16 +462,17 @@ class GroupBTests(DbTestCase):
         })
 
 
-def _user(permissions, display_name="测试员") -> UserContext:
+def _user(permissions, display_name="测试员", job_no=None) -> UserContext:
     return UserContext(
-        id=2, username="tester", display_name=display_name, roles=[], permissions=permissions, is_superuser=False,
+        id=2, username="tester", display_name=display_name, roles=[], permissions=permissions,
+        is_superuser=False, job_no=job_no,
     )
 
 
 class GroupBHttpPermissionTests(DbTestCase):
     tables = (MolecularGroupBOrder, MolecularTransfectionOrder, SysFeatureFlag)
 
-    def _make_client(self, permissions: set[str], display_name: str = "测试员") -> TestClient:
+    def _make_client(self, permissions: set[str], display_name: str = "测试员", job_no=None) -> TestClient:
         def _override_db():
             yield self.db
 
@@ -474,7 +480,7 @@ class GroupBHttpPermissionTests(DbTestCase):
             return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
 
         def _override_ctx():
-            return _user(permissions, display_name)
+            return _user(permissions, display_name, job_no)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -540,15 +546,22 @@ class GroupBHttpPermissionTests(DbTestCase):
         kept_level = self.db.get(MolecularGroupBOrder, body["id"])
         self.assertEqual(kept_level.project_level, "普通")
         self.assertEqual(kept_level.status, "待开展")
-        blocked_remark = edit.post("/api/molecular-cell/group-b/save", json={
+        named = self._make_client({"molecular.group_b.edit"}, display_name="杨静")
+        blocked_remark = named.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "remark": "先记着",
         })
-        self.assertEqual(blocked_remark.status_code, 422, blocked_remark.text)
-        self.assertIn("杨静或王雅洁", blocked_remark.json()["message"])
+        self.assertEqual(blocked_remark.status_code, 403, blocked_remark.text)
+        self.assertIn("没有权限修改备注", blocked_remark.json()["message"])
         self.db.rollback()
         untouched = self.db.get(MolecularGroupBOrder, body["id"])
         self.assertIsNone(untouched.remark)
-        jing = self._make_client({"molecular.page.group_b"}, display_name="杨静")
+        manager = self._make_client({"molecular.group_b.manage"})
+        managed_note = manager.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "remark": "先记着",
+        })
+        self.assertEqual(managed_note.status_code, 200, managed_note.text)
+        self.assertEqual(managed_note.json()["data"]["remark"], "先记着")
+        jing = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
         filled = jing.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
             "build_need_type": "稳转细胞系",

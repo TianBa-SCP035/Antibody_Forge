@@ -846,15 +846,33 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.refresh(made)
         self.assertEqual(made.source_status, "检测中")
         self.assertIsNone(made.remark)
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            routes.save_order(
+                routes.SaveRequest.model_validate({"id": made.id, "remark": "不行", "species": "人"}),
+                self.db,
+                edit,
+            )
+        self.db.rollback()
+        self.db.refresh(made)
+        self.assertIsNone(made.remark)
+        self.assertIsNone(made.species)
+        yang = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1404")
         remarked = routes.save_order(
             routes.SaveRequest.model_validate({"id": made.id, "remark": "只改备注", "species": "人"}),
             self.db,
-            edit,
+            yang,
         )
         self.assertEqual(remarked["data"]["remark"], "只改备注")
         self.assertEqual(remarked["data"]["species"], "人")
         self.assertEqual(remarked["data"]["source_status"], "检测中")
         self.assertEqual(remarked["data"]["status"], detection.STATUS_OPEN)
+        species_only = routes.save_order(
+            routes.SaveRequest.model_validate({"id": made.id, "species": "猴"}),
+            self.db,
+            edit,
+        )
+        self.assertEqual(species_only["data"]["species"], "猴")
+        self.assertEqual(species_only["data"]["remark"], "只改备注")
 
     def test_sequence_analyst_saves_one_cell_and_rejects_overlong(self):
         self._pcr()

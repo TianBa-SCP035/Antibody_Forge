@@ -11,7 +11,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 
-from core.errors import ConflictError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
@@ -1667,6 +1667,35 @@ class TransfectionTests(DbTestCase):
             self.db.query(SynthesisSupernatantWell).filter_by(order_no="CN-9").count(),
             1,
         )
+
+    def test_remark_requires_manager_detection_remark_does_not(self):
+        order = self._order()
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.save(
+                self.db,
+                {"id": order["id"], "remark": "不行", "pm": "被改"},
+                can_manage_remark=False,
+            )
+        self.db.rollback()
+        row = service.load_order(self.db, order["id"])
+        self.assertIsNone(row.remark)
+        self.assertNotEqual(row.pm, "被改")
+        typed = service.save(
+            self.db,
+            {"id": order["id"], "detection_remark": "只检测流式"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(typed["detection_remark"], "只检测流式")
+        self.assertIsNone(typed["remark"])
+        service.save(self.db, {"id": order["id"], "remark": "可以\n甲"}, can_manage_remark=True)
+        echoed = service.save(
+            self.db,
+            {"id": order["id"], "remark": "可以\n甲", "pm": "李四"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(echoed["remark"], "可以\n甲")
+        self.assertEqual(echoed["pm"], "李四")
+        self.assertEqual(echoed["detection_remark"], "只检测流式")
 
 
 def _occupied(output):

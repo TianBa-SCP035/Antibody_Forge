@@ -9,7 +9,7 @@ from core.response import success
 from db.session import get_db
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage
+from modules.molecular_cell.module_manage import can_manage, require_module_manage
 from modules.molecular_cell.primer_catalog import service
 from modules.system.audit_routes import audit_quiet
 
@@ -112,12 +112,18 @@ def primer_column_values(
     return success(service.get_column_values(db, data.model_dump()))
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存引物")])
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存引物")])
 def primer_save(
     data: PrimerSaveRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True)))
+    return success(service.save(
+        db,
+        data.model_dump(exclude_unset=True),
+        can_manage_note=can_manage(context, "primer"),
+        can_edit=context.allows(EDIT_PERMISSION),
+    ))
 
 
 @router.post("/ids", dependencies=[require(PAGE_PERMISSION), audit_quiet()])
@@ -164,13 +170,19 @@ def primer_delete(
     return success(result)
 
 
-@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, audit="批量导入引物")])
+@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="批量导入引物")])
 def primer_batch_save(
     data: PrimerBatchSaveRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
     items = [item.model_dump(exclude_unset=True) for item in data.items]
-    return success(service.batch_save(db, items))
+    return success(service.batch_save(
+        db,
+        items,
+        can_manage_note=can_manage(context, "primer"),
+        can_edit=context.allows(EDIT_PERMISSION),
+    ))
 
 
 @router.post("/export", dependencies=[require(PAGE_PERMISSION)])

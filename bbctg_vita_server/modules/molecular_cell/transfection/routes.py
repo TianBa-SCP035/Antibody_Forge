@@ -11,7 +11,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.transfection import proteins, service
 from modules.system.audit_routes import audit_quiet
@@ -136,8 +136,14 @@ def save_order(
     if managed:
         require_module_manage(context, "transfection")
     elif not context.allows(EDIT_PERMISSION):
-        context.require(EDIT_PERMISSION)
-    result = service.save(db, payload, created_by=actor_name(current_user))
+        if not (remark_only_payload(payload) and can_manage(context, "transfection")):
+            context.require(EDIT_PERMISSION)
+    result = service.save(
+        db,
+        payload,
+        created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "transfection"),
+    )
     if managed:
         forget_now(db, "transfection", [result.get("id")])
     return success(result)
@@ -154,8 +160,10 @@ def batch_save_orders(
     if managed:
         require_module_manage(context, "transfection")
     elif not context.allows(EDIT_PERMISSION):
-        context.require(EDIT_PERMISSION)
-    result = service.batch_save(db, items)
+        remark_only = bool(items) and all(remark_only_payload(item) for item in items)
+        if not (remark_only and can_manage(context, "transfection")):
+            context.require(EDIT_PERMISSION)
+    result = service.batch_save(db, items, can_manage_remark=can_manage(context, "transfection"))
     if managed:
         forget_now(db, "transfection", [item.get("id") for item in managed])
     return success(result)

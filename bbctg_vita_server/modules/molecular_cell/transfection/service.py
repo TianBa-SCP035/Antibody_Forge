@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
+from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
@@ -658,6 +659,14 @@ def _lock_label(row: _O, *, synthesis_id: str | None, detection_id: str | None) 
     return None
 
 
+def _guard_remark(row: _O, data: dict[str, Any], *, can_manage_remark: bool) -> None:
+    """工单备注只给模块管理人和总管理。检测备注不算。没改内容不算改。"""
+    if "remark" not in data:
+        return
+    cleaned = clean_field(FIELDS["remark"], data.get("remark"), keep_breaks=True)
+    reject_remark_change(can_manage_remark, row.remark, cleaned)
+
+
 def _apply_fields(row: _O, data: dict[str, Any], *, lock_label: str | None) -> None:
     before = {field: getattr(row, field) for field in HANDOFF_LOCKED_FIELDS}
     if "transfection_type" in data:
@@ -1034,7 +1043,13 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
+def save(
+    db: Session,
+    data: dict[str, Any],
+    created_by: str | None = None,
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
     payload = dict(data or {})
     expected = payload.pop("_expected", None)
     row_id = parse_row_id(payload.get("id"))
@@ -1063,6 +1078,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         lock_label = _lock_label(row, synthesis_id=handed_off_to(db, row), detection_id=detection_id)
         previous_code = _code_text(row.synthesis_code)
         previous_status = row.status
+    _guard_remark(row, payload, can_manage_remark=can_manage_remark)
     _apply_fields(row, payload, lock_label=lock_label)
     _follow_source_synthesis_status(db, row, previous_status)
     if "target_codes" in payload and "target_type" not in payload:
@@ -1079,7 +1095,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     return serialize_rows(db, [row])[0]
 
 
-def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
+def batch_save(db: Session, items: list[dict[str, Any]], *, can_manage_remark: bool = True) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
         items,
         invalid_id_message="工单 ID 不正确",
@@ -1104,6 +1120,7 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
     previous_codes = {row.id: _code_text(row.synthesis_code) for row, _payload in payloads}
     previous_statuses = {row.id: row.status for row, _payload in payloads}
     for row, payload in payloads:
+        _guard_remark(row, payload, can_manage_remark=can_manage_remark)
         try:
             _apply_fields(
                 row,

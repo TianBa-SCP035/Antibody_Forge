@@ -490,6 +490,35 @@ class LibraryOrderTests(DbTestCase):
         cleared = service.save(self.db, {"id": noted["id"], "build_remark": "  "})
         self.assertIsNone(cleared["build_remark"])
 
+    def test_order_remark_requires_manager_build_remark_does_not(self):
+        created = service.save(self.db, {"build_type": service.BUILD_PLATE, "remark": "原"})
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.save(self.db, {
+                "id": created["id"],
+                "remark": "新",
+                "build_remark": "建库",
+                "pm": "被改",
+            }, can_manage_remark=False)
+        self.db.rollback()
+        row = self.db.get(MolecularLibraryOrder, created["id"])
+        self.assertEqual(row.remark, "原")
+        self.assertIsNone(row.build_remark)
+        self.assertNotEqual(row.pm, "被改")
+        noted = service.save(
+            self.db,
+            {"id": created["id"], "build_remark": "建库\n甲"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(noted["build_remark"], "建库\n甲")
+        self.assertEqual(noted["remark"], "原")
+        same = service.save(
+            self.db,
+            {"id": created["id"], "remark": "原", "pm": "张三"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(same["remark"], "原")
+        self.assertEqual(same["pm"], "张三")
+
     def test_list_does_not_push_status(self):
         saved = service.save(
             self.db,

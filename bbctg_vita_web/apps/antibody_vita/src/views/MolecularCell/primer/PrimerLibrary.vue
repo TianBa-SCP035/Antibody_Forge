@@ -286,6 +286,7 @@
 
     <PrimerEditorDialog
       v-model="editorVisible"
+      :can-manage="canManage"
       :libraries="libraryNames"
       :primer="editingRow"
       @saved="handleSaved"

@@ -14,6 +14,7 @@ from PIL import Image
 from sqlalchemy import false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from modules.molecular_cell.menu_unread.service import remember_new, sync_scope
+from modules.molecular_cell.module_manage import reject_remark_change
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -683,6 +684,14 @@ def _apply_catalog_reference(
     setattr(row, name_field, catalog.name)
     if sequence_field:
         setattr(row, sequence_field, catalog.short_sequence)
+
+
+def _guard_order_remark(row: MolecularLibraryOrder, data: dict[str, Any], *, can_manage_remark: bool) -> None:
+    """工单备注只给模块管理人和总管理。建库备注不算。没改内容不算改。"""
+    if "remark" not in data:
+        return
+    cleaned = clean_field(FIELDS["remark"], data.get("remark"), keep_breaks=True)
+    reject_remark_change(can_manage_remark, row.remark, cleaned)
 
 
 def _apply_fields(db: Session, row: MolecularLibraryOrder, data: dict[str, Any]) -> None:
@@ -1479,6 +1488,8 @@ def save(
     created_by: str | None = None,
     scope: TypeScope = None,
     sample_only: bool = False,
+    *,
+    can_manage_remark: bool = True,
 ) -> dict[str, Any]:
     payload = dict(data or {})
     expected = payload.pop("_expected", None)
@@ -1519,6 +1530,7 @@ def save(
         )
         if "library_code" in payload:
             _ensure_unique_library_codes(db, [(row_id, payload.get("library_code"))])
+    _guard_order_remark(row, payload, can_manage_remark=can_manage_remark)
     _apply_fields(db, row, payload)
     _require_readable(row.build_type, scope, sample_only)
     _flush_library_codes(db)
@@ -1536,6 +1548,8 @@ def batch_save(
     items: list[dict[str, Any]],
     scope: TypeScope = None,
     sample_only: bool = False,
+    *,
+    can_manage_remark: bool = True,
 ) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
         items,
@@ -1602,6 +1616,7 @@ def batch_save(
     rows = []
     for row_id, payload, _expected in payloads:
         row = rows_by_id[row_id]
+        _guard_order_remark(row, payload, can_manage_remark=can_manage_remark)
         try:
             _apply_fields(db, row, payload)
         except ValueError as exc:

@@ -224,6 +224,27 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(sheet_rows[1][-1], "入库后\n只改备注")
         self.assertEqual(sheet_rows[1][12], service.STATUS_STORED)
 
+    def test_remark_requires_manager_and_echo_is_not_a_change(self):
+        created = service.save(self.db, {"antibody_name": "权限抗体"}, ordered_by="测试员")
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            service.save(
+                self.db,
+                {"id": created["id"], "remark": "不行", "target_name": "被改"},
+                can_manage_remark=False,
+            )
+        self.db.rollback()
+        kept = self.db.query(MolecularReferenceDrug).filter_by(id=created["id"]).one()
+        self.assertIsNone(kept.remark)
+        self.assertIsNone(kept.target_name)
+        service.save(self.db, {"id": created["id"], "remark": "可以"}, can_manage_remark=True)
+        echoed = service.save(
+            self.db,
+            {"id": created["id"], "remark": "可以", "target_name": "PD-1"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(echoed["remark"], "可以")
+        self.assertEqual(echoed["target_name"], "PD-1")
+
     def test_template_has_six_columns_and_upload_stores_rows(self):
         output, filename = service.template_workbook()
         self.assertEqual(filename, "对照药合成模板.xlsx")

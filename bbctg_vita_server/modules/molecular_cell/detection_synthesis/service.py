@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ForbiddenError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.module_manage import reject_remark_change
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionControl,
@@ -311,7 +312,13 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(db: Session, data: dict[str, Any], *, status_only: bool = False) -> dict[str, Any]:
+def save(
+    db: Session,
+    data: dict[str, Any],
+    *,
+    status_only: bool = False,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
     row = load_order(db, int(data["id"]), lock=True)
     present = [key for key in EDITABLE if key in data]
     if status_only and set(present) != {"source_status"}:
@@ -323,7 +330,9 @@ def save(db: Session, data: dict[str, Any], *, status_only: bool = False) -> dic
         elif key in DATE_FIELDS:
             updates[key] = _exact_day(data.get(key), FIELDS[key].label)
         elif key == "remark":
-            updates[key] = clean_field(FIELDS[key], data.get(key), keep_breaks=True)
+            cleaned = clean_field(FIELDS[key], data.get(key), keep_breaks=True)
+            reject_remark_change(can_manage_remark, row.remark, cleaned)
+            updates[key] = cleaned
         else:
             updates[key] = clean_field(FIELDS[key], data.get(key))
     for key, value in updates.items():

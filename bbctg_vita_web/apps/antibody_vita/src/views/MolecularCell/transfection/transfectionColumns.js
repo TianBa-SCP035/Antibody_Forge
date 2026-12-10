@@ -14,6 +14,18 @@ import { plateNumbersText } from '../library/libraryColumns'
 
 /** 列顺序、列宽等视图偏好的本地存储键，已发布不要改值 */
 export const TRANSFECTION_VIEW_PREFS_KEY = 'transfectionWorkbench.v1'
+/** 已保存列序里也把优先级贴到靶点右边，不改存储键，其余列序保留。 */
+export const PRIORITY_PLACE_AFTER = Object.freeze({ priority: 'target_name' })
+const SCHEDULE_DATE_KEY_LIST = ['transfected_on', 'finished_on']
+export const SCHEDULE_DATE_KEYS = new Set(SCHEDULE_DATE_KEY_LIST)
+/** 转染日期、完成日期、操作只给这两个显示名。登录态里的 realName 就是账号 display_name。 */
+export const SCHEDULE_OPERATORS = new Set(['杨静', '杨征'])
+
+export function isScheduleOperator(userInfo) {
+  const info = userInfo || {}
+  const name = String(info.realName || info.display_name || info.displayName || '').trim()
+  return SCHEDULE_OPERATORS.has(name)
+}
 
 export const TYPE_PCR = 'PCR转染'
 export const TYPE_PLASMID = '质粒转染'
@@ -335,6 +347,7 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'source_library_order_id',
   'project_code',
   'target_name',
+  'priority',
   'target_codes',
   'target_type',
   'study_type',
@@ -356,15 +369,17 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'instrument_on',
   'transfected_on',
   'finished_on',
-  'priority',
   'synthesis_order_id',
   'remark',
 ])
-export const SHEET_COLUMN_ORDER = createColumnOrder('transfectionSheetColumnOrder.v1', SHEET_COLUMNS)
+export const SHEET_COLUMN_ORDER = createColumnOrder('transfectionSheetColumnOrder.v1', SHEET_COLUMNS, {
+  placeAfter: PRIORITY_PLACE_AFTER,
+})
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'project_code',
   'target_name',
+  'priority',
   'synthesis_code',
   'source_order_no',
   'transfection_type',
@@ -374,7 +389,6 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'instrument_on',
   'transfected_on',
   'finished_on',
-  'priority',
   'mouse_strain',
   'pm',
   'order_sender',

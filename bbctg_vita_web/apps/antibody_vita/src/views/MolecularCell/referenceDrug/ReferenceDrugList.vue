@@ -117,7 +117,7 @@
         </ElTableColumn>
         <ElTableColumn label="合成开始时间" min-width="168">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
+            <span v-if="canOperate && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
             <span v-else>{{ row.synthesis_started_at || '-' }}</span>
@@ -125,7 +125,7 @@
         </ElTableColumn>
         <ElTableColumn label="合成结束时间" min-width="168">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
+            <span v-if="canOperate && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
               <ElButton size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
             </span>
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
@@ -144,12 +144,12 @@
           <template #default="{ row }">
             <div class="action-cell" @click.stop>
               <ElButton
+                v-if="canOperate"
                 class="list-table-action-btn"
                 type="warning"
                 plain
                 :icon="Delete"
-                :class="{ 'no-permission-btn': !canEdit }"
-                :title="canEdit ? '删除这一张对照药单' : '您没有权限删除'"
+                title="删除这一张对照药单"
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
@@ -281,6 +281,9 @@ export default {
       const name = String(info.realName || info.username || '').trim()
       return ORDER_EDITORS.has(name)
     },
+    canOperate() {
+      return this.canEdit && this.canEditOrder
+    },
   },
   created() {
     this.getList()
@@ -359,7 +362,7 @@ export default {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
-      if (!this.canEdit || !row?.id || row[key]) return
+      if (!this.canOperate || !row?.id || row[key]) return
       if (key !== 'synthesis_started_at' && key !== 'synthesis_ended_at') return
       if (key === 'synthesis_started_at' && this.isTerminalStatus(row.status)) return
       const token = `${row.id}:${key}`
@@ -431,11 +434,7 @@ export default {
       }
     },
     async deleteRow(row) {
-      if (!row?.id) return
-      if (!this.canEdit) {
-        ElMessage.warning('您没有权限删除')
-        return
-      }
+      if (!this.canOperate || !row?.id) return
       const token = `${row.id}:delete`
       if (this.stamping[token]) return
       try {

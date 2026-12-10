@@ -370,6 +370,7 @@ export default {
     pinFirst: { type: String, default: 'sort_order' },
     pinLast: { type: String, default: 'actions' },
     placeMissingAfter: { type: Object, default: () => ({}) },
+    placeAfter: { type: Object, default: () => ({}) },
     headerMenuStates: { type: Object, default: null },
     selectable: { type: Boolean, default: false },
   },
@@ -425,6 +426,7 @@ export default {
         pinFirstKey: this.pinFirst,
         pinLastKey: this.pinLast,
         placeMissingAfter: this.placeMissingAfter,
+        placeAfter: this.placeAfter,
         defaultHidden: this.columns
           .filter((column) => !this.isPinned(column.key) && column.defaultVisible !== true)
           .map((column) => column.key),

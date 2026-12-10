@@ -167,6 +167,7 @@
         :height="listTableHeight"
         :storage-key="viewPrefsStorageKey"
         pin-first="project_code"
+        :place-after="priorityPlaceAfter"
         :columns="workbenchColumns"
         :data="list"
         border
@@ -212,7 +213,9 @@
           />
         </template>
         <template #transfected_on="{ row }">
+          <span v-if="!canOperateSchedule" class="plain-date">{{ scheduleDateText(row, 'transfected_on') }}</span>
           <WorkbenchInlineDatePicker
+            v-else
             v-model="row.transfected_on"
             class="inline-date"
             :disabled="!canEditField(row, 'transfected_on')"
@@ -220,14 +223,16 @@
           />
         </template>
         <template #finished_on="{ row }">
+          <span v-if="!canOperateSchedule" class="plain-date">{{ scheduleDateText(row, 'finished_on') }}</span>
           <WorkbenchInlineDatePicker
+            v-else
             v-model="row.finished_on"
             class="inline-date"
             :disabled="!canEditField(row, 'finished_on')"
             @change="persistRow(row, 'finished_on')"
           />
         </template>
-        <template #actions="{ row }">
+        <template v-if="canOperateSchedule" #actions="{ row }">
           <TransfectionRowActions
             :row="row"
             :can-edit="canEdit"
@@ -240,7 +245,7 @@
       </WorkbenchDataTable>
 
       <WorkbenchSheet v-else actions-width="360">
-        <template #actions="{ row }">
+        <template v-if="canOperateSchedule" #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
               :row="row"
@@ -288,7 +293,7 @@
           </span>
         </div>
       </template>
-      <template #actions>
+      <template v-if="canOperateSchedule" #actions>
         <TransfectionRowActions
           :row="editingRow"
           :can-edit="canEdit"
@@ -319,6 +324,7 @@
             </template>
           </el-input>
         </div>
+        <span v-else-if="isPlainScheduleDate(field)" class="drawer-plain-date">{{ scheduleDateText(editingRow, field.key) }}</span>
         <div v-else class="drawer-field-stack">
           <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
           <div
@@ -442,7 +448,10 @@ import {
   FIELDS,
   HANDOFF_LOCKED_KEYS,
   HEADER_MENU_COLUMNS,
+  isScheduleOperator,
   ORDER_EDITOR_SECTIONS,
+  PRIORITY_PLACE_AFTER,
+  SCHEDULE_DATE_KEYS,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
   STATUS_CONCLUDED,
@@ -568,6 +577,7 @@ export default {
     return {
       Download,
       fetchTransfectionRecordedTargets,
+      priorityPlaceAfter: PRIORITY_PLACE_AFTER,
       Plus,
       Search,
       Tickets,
@@ -607,11 +617,17 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, TRANSFECTION_EDIT)
     },
+    canOperateSchedule() {
+      return isScheduleOperator(useUserStore().userInfo)
+    },
     statusTiles() {
       return STATUS_TILES
     },
     workbenchColumns() {
-      return WORKBENCH_COLUMNS.map((column) => (
+      const columns = this.canOperateSchedule
+        ? WORKBENCH_COLUMNS
+        : WORKBENCH_COLUMNS.filter((column) => column.key !== 'actions')
+      return columns.map((column) => (
         column.key === 'actions' ? { ...column, width: 360 } : column
       ))
     },
@@ -691,11 +707,20 @@ export default {
       }
       return ''
     },
+    scheduleDateText(row, key) {
+      const value = row?.[key]
+      return value == null || value === '' ? '' : String(value)
+    },
+    isPlainScheduleDate(field) {
+      return SCHEDULE_DATE_KEYS.has(field?.key) && !this.canOperateSchedule
+    },
     canEditField(row, key) {
+      if (SCHEDULE_DATE_KEYS.has(key) && !this.canOperateSchedule) return false
       if (!this.canEdit || READONLY_KEYS.has(key)) return false
       return !this.handoffLockReason(row, key)
     },
     sheetCellLockReason(row, key) {
+      if (SCHEDULE_DATE_KEYS.has(key) && !this.canOperateSchedule) return '你没有权限修改这个日期'
       if (!this.canEdit) return '你没有编辑权限'
       const handedOff = this.handoffLockReason(row, key)
       if (handedOff) return handedOff
@@ -1097,6 +1122,12 @@ export default {
 
   width: 100%;
   max-width: 100%;
+}
+
+.plain-date,
+.drawer-plain-date {
+  color: var(--el-text-color-regular);
+  line-height: 24px;
 }
 
 .drawer-header-facts {

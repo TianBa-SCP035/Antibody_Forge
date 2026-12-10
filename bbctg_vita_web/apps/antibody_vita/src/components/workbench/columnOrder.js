@@ -24,10 +24,26 @@ function sanitizeColors(colors) {
   return result
 }
 
+function applyPlaceAfter(ordered, placeAfter) {
+  let next = ordered
+  for (const [key, anchor] of Object.entries(placeAfter || {})) {
+    if (!key || !anchor || key === anchor) continue
+    const from = next.findIndex((column) => column.key === key)
+    const at = next.findIndex((column) => column.key === anchor)
+    if (from < 0 || at < 0 || from === at + 1) continue
+    const copy = [...next]
+    const [column] = copy.splice(from, 1)
+    const anchorAt = copy.findIndex((item) => item.key === anchor)
+    copy.splice(anchorAt + 1, 0, column)
+    next = copy
+  }
+  return next
+}
+
 export function createColumnOrder(
   storageKey,
   defaultColumns,
-  { pinFirstKey, pinLastKey, defaultHidden = [], placeMissingAfter = {} } = {},
+  { pinFirstKey, pinLastKey, defaultHidden = [], placeMissingAfter = {}, placeAfter = {} } = {},
 ) {
   function isPinned(key) {
     return key === pinFirstKey || key === pinLastKey
@@ -66,7 +82,8 @@ export function createColumnOrder(
       else ordered.push(column)
       remaining.delete(column.key)
     }
-    return applyPins(ordered)
+    // placeAfter 把已有列贴到锚点右边，其余已保存顺序不动。
+    return applyPins(applyPlaceAfter(ordered, placeAfter))
   }
 
   function move(columns, fromKey, toKey) {

@@ -11,7 +11,13 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import (
+    can_manage,
+    library_manage_scope,
+    remark_only_payload,
+    require_module_manage,
+    touches_manage,
+)
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.transfection import proteins, service
 from modules.system.audit_routes import audit_quiet
@@ -192,9 +198,12 @@ def handoff_library(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_library_scope),
 ) -> dict:
-    require_module_manage(context, "library")
+    del scope
+    manage_scope = library_manage_scope(context)
+    if manage_scope is not None and not manage_scope:
+        require_module_manage(context, "library")
     result = service.handoff_from_library(
-        db, data.library_order_id, created_by=actor_name(current_user), scope=scope
+        db, data.library_order_id, created_by=actor_name(current_user), scope=manage_scope
     )
     forget_now(db, "library", [data.library_order_id])
     return success(result)

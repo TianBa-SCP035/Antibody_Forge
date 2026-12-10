@@ -204,6 +204,8 @@ export default {
       preview: {},
       existing: [],
       buildTypeScope: null,
+      buildTypeEditScope: null,
+      editScopeReady: false,
       selectedIds: [],
       cellGroups: [],
       plasmaGroups: [],
@@ -231,7 +233,7 @@ export default {
       ]
     },
     rows() {
-      return handoffRowsInScope(this.buildTypeScope)
+      return handoffRowsInScope(this.editScopeReady ? this.buildTypeEditScope : this.buildTypeScope)
     },
     picks() {
       return this.rows.flatMap((row) => row.picks)
@@ -344,6 +346,10 @@ export default {
         this.preview = data?.discovery || {}
         this.existing = data?.items || []
         this.buildTypeScope = data?.build_type_scope ?? null
+        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
+          ? data.build_type_edit_scope
+          : this.buildTypeScope
+        this.editScopeReady = true
         this.plasmaGroups = (data?.plasma_cell_groups || []).map((item) => ({
           ...item,
           checked: true,

@@ -32,8 +32,8 @@ from modules.molecular_cell.library_orders.result_upload import (
     preview_extension,
 )
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage
-from modules.molecular_cell.permissions import library_type_scope
+from modules.molecular_cell.module_manage import library_manage_scope, remark_only_payload, require_module_manage
+from modules.molecular_cell.permissions import library_edit_scope, library_type_scope
 from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
 from modules.system.audit_routes import audit, audit_quiet, permission_action
@@ -44,6 +44,7 @@ router = APIRouter()
 PAGE_PERMISSION = "molecular.page.library"
 EDIT_PERMISSION = "molecular.library.edit"
 MANAGE_PERMISSION = "molecular.library.manage"
+PHAGE_MANAGE_PERMISSION = "molecular.library.manage_type.phage_display"
 DETAIL_PERMISSION = "molecular.page.library_detail"
 FILE_PERMISSION = "molecular.library.file.manage"
 QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
@@ -51,11 +52,28 @@ HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
 CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 CHECKOUT_VIEW_PERMISSIONS = (CHECKOUT_PAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION, PAGE_PERMISSION)
-NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION)
+NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION)
 
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
     return library_type_scope(context.permissions, context.is_superuser)
+
+
+def _edit_scope(context: UserContext) -> service.TypeScope:
+    return library_edit_scope(context.permissions, context.is_superuser, context.job_no)
+
+
+def _manages_library(context: UserContext) -> bool:
+    scope = library_manage_scope(context)
+    return scope is None or bool(scope)
+
+
+def _require_library_manager(context: UserContext) -> service.TypeScope:
+    """没有管理人范围时按原来的文库管理人码拒绝。有范围则交给具体工单再收窄。"""
+    scope = library_manage_scope(context)
+    if scope is not None and not scope:
+        require_module_manage(context, "library")
+    return scope
 
 
 def _sample_only(context: UserContext = Depends(get_user_context)) -> bool:
@@ -165,7 +183,7 @@ def _is_qc_conclusion_only(payload: dict) -> bool:
 
 def _require_save(context: UserContext, qc_conclusion_only: bool, *, remark_only: bool = False) -> None:
     """只改已有工单的质检结论时，文库编辑或质检管理任一即可，日志记为质检操作；其余改动要文库编辑权限。只改备注时，模块管理人和总管理不必再有编辑码。"""
-    if remark_only and can_manage(context, "library"):
+    if remark_only and _manages_library(context):
         use_audit_action(EDIT_PERMISSION)
         return
     if qc_conclusion_only:
@@ -180,10 +198,17 @@ def _require_save(context: UserContext, qc_conclusion_only: bool, *, remark_only
 @router.get("/options", dependencies=[require(PAGE_PERMISSION, DETAIL_PERMISSION)])
 def order_options(
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_options(db, scope, sample_only=sample_only))
+    return success(service.get_options(
+        db,
+        scope,
+        sample_only=sample_only,
+        edit_scope=_edit_scope(context),
+        manage_scope=library_manage_scope(context),
+    ))
 
 
 @router.get("/recorded_targets", dependencies=[require(PAGE_PERMISSION)])
@@ -221,6 +246,7 @@ def by_discovery(
     discovery_workbench_id: int | None = Query(default=None),
     discovery_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
@@ -231,6 +257,7 @@ def by_discovery(
             discovery_workbench_id=discovery_workbench_id,
             scope=scope,
             sample_only=sample_only,
+            edit_scope=_edit_scope(context),
         )
     )
 
@@ -264,7 +291,9 @@ def save_order(
         created_by=actor_name(current_user),
         scope=scope,
         sample_only=sample_only,
-        can_manage_remark=can_manage(context, "library"),
+        can_manage_remark=_manages_library(context),
+        edit_scope=_edit_scope(context),
+        manage_scope=library_manage_scope(context),
     ))
 
 
@@ -295,7 +324,9 @@ def batch_save_orders(
         payloads,
         scope,
         sample_only=sample_only,
-        can_manage_remark=can_manage(context, "library"),
+        can_manage_remark=_manages_library(context),
+        edit_scope=_edit_scope(context),
+        manage_scope=library_manage_scope(context),
     ))
 
 
@@ -319,6 +350,7 @@ def handoff(
     data: HandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
@@ -329,19 +361,20 @@ def handoff(
             created_by=actor_name(current_user),
             scope=scope,
             sample_only=sample_only,
+            edit_scope=_edit_scope(context),
         )
     )
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除文库构建工单")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION, audit="删除文库构建工单")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    require_module_manage(context, "library")
-    result = service.delete_order(db, data.id, scope)
+    manage_scope = _require_library_manager(context)
+    result = service.delete_order(db, data.id, scope, manage_scope=manage_scope)
     forget_now(db, "library", [data.id])
     return success(result)
 
@@ -538,8 +571,10 @@ def file_upload_batch(
     order_id: int | None = Form(default=None),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
+    del scope
     return success(
         service.upload_batch(
             db,
@@ -547,7 +582,7 @@ def file_upload_batch(
             paths,
             actor_name(current_user),
             order_id,
-            scope,
+            _edit_scope(context),
         )
     )
 
@@ -559,38 +594,45 @@ def file_upload_batch(
 def file_preflight(
     data: FilePreflightRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(service.preflight_upload(db, data.paths, scope))
+    del scope
+    return success(service.preflight_upload(db, data.paths, _edit_scope(context)))
 
 
 @router.post("/files/delete", dependencies=[require(FILE_PERMISSION, audit="删除文库构建结果文件")])
 def file_delete(
     data: FileDeleteRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
+    del scope
+    write_scope = _edit_scope(context)
     if (data.package_id or data.file_id) and not data.order_id:
         raise HTTPException(status_code=422, detail="请指定工单")
     if data.package_id:
         return success(
-            service.delete_package(db, data.order_id, data.package_id, scope)
+            service.delete_package(db, data.order_id, data.package_id, write_scope)
         )
     if data.file_id:
         return success(
-            service.delete_stored_file(db, data.order_id, data.file_id, scope)
+            service.delete_stored_file(db, data.order_id, data.file_id, write_scope)
         )
     if not data.link_id:
         raise HTTPException(status_code=422, detail="请选择要删除的文件")
-    return success(service.delete_file(db, data.link_id, data.order_id, scope))
+    return success(service.delete_file(db, data.link_id, data.order_id, write_scope))
 
 
 @router.post("/files/update", dependencies=[require(FILE_PERMISSION, audit="更新文库构建结果文件标记")])
 def file_update(
     data: FileUpdateRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
+    del scope
     payload = data.model_dump(exclude_unset=True)
     return success(
         service.update_file_link(
@@ -598,7 +640,7 @@ def file_update(
             data.link_id,
             data.order_id,
             payload,
-            scope,
+            _edit_scope(context),
         )
     )
 
@@ -655,9 +697,11 @@ def file_download(
 def inbound_orders(
     data: OrderIdsRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(inbound.inbound_checked(db, data.ids, scope))
+    del scope
+    return success(inbound.inbound_checked(db, data.ids, _edit_scope(context)))
 
 
 @router.post("/handoff_ngs", dependencies=[require(*NGS_HANDOFF_PERMISSIONS, audit="文库一键交NGS")])
@@ -668,8 +712,9 @@ def handoff_ngs_orders(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    require_module_manage(context, "library")
-    result = inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=scope)
+    del scope
+    manage_scope = _require_library_manager(context)
+    result = inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=manage_scope)
     forget_now(db, "library", [item.get("id") for item in result.get("handed") or []])
     return success(result)
 
@@ -688,15 +733,17 @@ def upload_inbound_images(
     files: list[UploadFile] = File(),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
+    del scope
     return success(
         inbound.upload_images(
             db,
             batch_key,
             files,
             uploaded_by=actor_name(current_user),
-            scope=scope,
+            scope=_edit_scope(context),
         )
     )
 

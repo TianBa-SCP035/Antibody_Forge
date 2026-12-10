@@ -15,7 +15,7 @@
 | `molecular.page.transfection` | `page` | 访问转染与表达和转染表；查询、表头筛选候选值、导出、工单蛋白清单及其导出 |
 | `molecular.transfection.edit` | `action` | 新建、编辑、批量保存；导入、删除蛋白清单 |
 | `molecular.transfection.manage` | `action` | 转染日期、完成日期、删除、结题、交接。只登记，不进角色包，不在这里授予 |
-| `molecular.library.manage` | `action` | 在文库构建把单细胞孔板交过来（`/handoff_library`）。编辑码留在依赖里，处理前仍要这个码 |
+| `molecular.library.manage` | `action` | 在文库构建把单细胞孔板交过来（`/handoff_library`）。编辑码留在依赖里，处理前仍要管理人。有 `molecular.library.manage_type.phage_display`、没有这个码的人只能管噬菌体展示，孔板交接会被拒绝 |
 
 文库交接还受文库构建的建库类型数据范围（`molecular.library.type.*`）约束：范围外的文库工单按「不存在」处理。
 

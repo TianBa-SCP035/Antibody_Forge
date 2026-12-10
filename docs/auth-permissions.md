@@ -144,7 +144,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 |--------|------|------|
 | `molecular.page.library` | page | 文库构建列表与字典查询 |
 | `molecular.library.edit` | action | 两页的工单编辑：保存、取消、Excel、手工新增；申请冻存细胞出库。删除和交接要 `molecular.library.manage` |
-| `molecular.library.manage` | action | 文库构建模块管理人：删除、把单细胞孔板交到转染、一键交 NGS。不进角色包，不授予 |
+| `molecular.library.manage` | action | 文库构建模块管理人：删除、把单细胞孔板交到转染、一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
+| `molecular.library.manage_type.phage_display` | action | 只管理、只编辑噬菌体展示。不进角色包。查看仍按类型码。总管理杨静不按这个码收窄。没有文库编辑码时，删除和交 NGS 仍放行，类型再按这个码收窄。别的建库类型先不做这个码 |
 | `molecular.library_inbound.manage` | action | NGS入库记录模块管理人。这一页还没有开始、结束、删除、交接。不进角色包，不授予 |
 | `molecular.cell_checkout.manage` | action | 出库审核模块管理人。审核本身仍走原来的审核码。不进角色包，不授予 |
 | `molecular.page.cell_checkout` | page | 出库审核页的细胞块（独立菜单）。有 mRNA 审核码的人进同一页，只看 mRNA 块 |

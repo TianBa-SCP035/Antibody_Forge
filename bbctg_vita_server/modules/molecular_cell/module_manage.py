@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from core.errors import ForbiddenError
 from modules.auth.permissions import UserContext, permission_denied
+from modules.molecular_cell.permissions import library_manage_types, library_type_scope
 
 REMARK_DENIED = "没有权限修改备注"
 
@@ -33,6 +34,25 @@ MANAGE_CODE = {
 
 def is_total_admin(context: UserContext) -> bool:
     return (context.job_no or "").strip() == TOTAL_ADMIN_JOB_NO
+
+
+def library_manage_scope(context: UserContext) -> frozenset[str] | None:
+    """文库管理人动作和未读落在哪些建库类型。None 是不限，空集是不能管。
+
+    有按类型管理人码、又不是总管理：只这些类型，并且还要能查看。
+    没有这个码：总管理或 library.manage 跟原来的类型码走。超级管理员不是管理人。
+    """
+    if context.is_superuser:
+        return frozenset()
+    typed = library_manage_types(context.permissions, False)
+    view = library_type_scope(context.permissions, False)
+    if typed is not None and not is_total_admin(context):
+        if view is None:
+            return typed
+        return typed & view
+    if is_total_admin(context) or MANAGE_CODE["library"] in context.permissions:
+        return view
+    return frozenset()
 
 
 def can_manage(context: UserContext, module_key: str) -> bool:

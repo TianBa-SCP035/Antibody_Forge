@@ -913,6 +913,7 @@ import {
   BUILD_POOLED_BCR,
   buildTypeLabel,
   buildTypeOptions,
+  inBuildTypeScope,
   FIELDS,
   libraryFieldOptions,
   orderEditorSections,
@@ -1018,6 +1019,8 @@ export default {
       loadRequest: 0,
       peopleOptions: [],
       buildTypeScope: null,
+      buildTypeEditScope: null,
+      editScopeReady: false,
       activeInspector: 'summary',
       order: {},
       plateDraft: '',
@@ -1063,10 +1066,16 @@ export default {
       return Number(this.$route.query.id)
     },
     canEdit() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_EDIT)
+      if (!hasAccessCode(useUserStore().userInfo, LIBRARY_EDIT)) return false
+      return this.orderTypeEditable
     },
     canManageFiles() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
+      if (!hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)) return false
+      return this.orderTypeEditable
+    },
+    orderTypeEditable() {
+      if (!this.editScopeReady || !this.order?.build_type) return true
+      return inBuildTypeScope(this.buildTypeEditScope, this.order.build_type)
     },
     canEditQc() {
       return this.canEdit || this.canManageFiles
@@ -1440,6 +1449,10 @@ export default {
         const data = await fetchLibraryOrderOptions()
         this.peopleOptions = Array.isArray(data?.people) ? data.people : []
         this.buildTypeScope = data?.build_type_scope ?? null
+        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
+          ? data.build_type_edit_scope
+          : this.buildTypeScope
+        this.editScopeReady = true
       } catch {
         // 拿不到常用人员不影响输入关键字搜索；建库类型范围以后端校验为准
         this.peopleOptions = []

@@ -16,7 +16,8 @@
 | `molecular.page.library` | `page` | 访问文库构建列表；查询列表（`/list`）、表头筛选值（`/column_values`）、已录入靶点（`/recorded_targets`）、下拉枚举（`/options`）、启用引物选项（`/catalog/options`）及导出列表（`/export_list`） |
 | `molecular.page.library_detail` | `page` | 访问文库质控详情页；查询工单质检文件与测序包（`/files/list`）、下载或在线预览文件（`/files/download`）、查询下拉枚举（`/options`）及启用引物选项（`/catalog/options`） |
 | `molecular.library.edit` | `action` | 新建、编辑、取消工单（`/save`、`/batch_save`），发现交接查询与创建（`/by-discovery`、`/handoff`），以及冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`）；申请人可以提交申请，但候选与提交返回不下发冻存位置。删除和交接要 `molecular.library.manage` |
-| `molecular.library.manage` | `action` | 文库构建模块管理人：删除工单、单细胞孔板交到转染、一键交 NGS。只登记，不进角色包，不在这里授予 |
+| `molecular.library.manage` | `action` | 文库构建模块管理人：删除工单、单细胞孔板交到转染、一键交 NGS。只登记，不进角色包，不在这里授予。没有下面的按类型管理人码时，能管的类型跟类型码一样：一个类型码都没有就全部能管 |
+| `molecular.library.manage_type.phage_display` | `action` | 只管理噬菌体展示。只登记这一个类型，不进角色包。有这个码的人：开始、结束、备注、删除、交接、改工单内容和质检文件、未读，都只落在噬菌体展示；编辑也只这一类。查看仍按原来的类型码，孔板还能看。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.manage` | `action` | NGS入库记录模块管理人。这一页还没有开始、结束、删除、交接。只登记，不进角色包 |
 | `molecular.cell_checkout.manage` | `action` | 出库审核模块管理人。审核仍走原来的审核码。只登记，不进角色包 |
 | `molecular.page.cell_checkout` | `page` | 访问独立「出库审核」页（`/molecular-cell/cell-checkout`）的细胞块，查看出库申请与库管质控信息及图片。有 mRNA 审核码的人进同一页，只看 mRNA 块 |
@@ -31,14 +32,14 @@
 | `molecular.library.type.phage_display` | `data` | 限定噬菌体展示：规则同上 |
 | `molecular.library.type.phage_ngs` | `data` | 限定噬菌体 NGS：规则同上 |
 
-**按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划范围、不放行接口，能不能改仍看上表的编辑与质检权限。
+**按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划查看范围、不放行接口。没有 `molecular.library.manage_type.*` 时，编辑和质检也落在同一范围。有噬菌体展示管理人码时，编辑、质检改动和管理人动作只留噬菌体展示，列表仍按类型码显示。总管理杨静（工号 BJ1404）不按这个码收窄。只有这个码、没有文库编辑码时，删除和交 NGS 仍可对噬菌体展示操作。
 
 - 一个都没配的人不限；配了其中几种的人只能看、改这几种（多个取并集，角色和个人覆盖合并计算）；七种都配上的人一张工单都看不到，页面仍可进。超级管理员不受限。只配类型权限点 = 只能查看这些类型；再加编辑或质检权限 = 只能在这些类型里编辑或管质检。
 - 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。
 - 批量质检上传先按全部工单匹配文件名再收窄，匹配到范围外工单的文件跳过并提示「建库编号 X 不在你可查看的建库类型内」，不会改挂到别的工单。
 - 测序包是多张工单共看的文件夹：包里还关联范围外工单时，不往该包追加文件（另存新包），也不能在文件夹预览里删除其中的文件；解除本工单与包的关联不受影响。
 - 发现交接查询（`/by-discovery`）只返回范围内的已有工单与建议；建议按全部已有工单计算，范围外已建过的类型不会被重复建议。
-- `/options` 与 `/by-discovery` 返回 `build_type_scope`（`null` 为不限，`[]` 为一张都看不到，否则为范围内类型列表）：列表页只显示范围内的统计块，建库类型下拉、新建与交接弹窗只给范围内的类型；编辑和上传入口仍按编辑与质检权限显示。
+- `/options` 与 `/by-discovery` 返回 `build_type_scope`（`null` 为不限，`[]` 为一张都看不到，否则为范围内类型列表）：列表页只显示范围内的统计块。另有 `build_type_edit_scope`、`/options` 还有 `build_type_manage_scope`，规则相同。新建和发现交接弹窗按编辑范围；行内修改、质检改动按编辑范围；删除、交接和备注按管理范围。没有按类型管理人码时，这两个范围跟查看范围一样。
 - 典型配法：只看某一种建库类型 = `molecular.page.library` + `molecular.page.library_detail` + 对应类型权限点；只编辑该类型 = 再加 `molecular.library.edit`（需要管质检再加 `molecular.library.file.manage`）。多个类型权限点一起配，范围取并集。只进页面审核出库、不看工单 = `molecular.page.library` + `molecular.library.cell_checkout.review` + 全部七个类型权限点。
 
 ## 2. 数据与编号
@@ -78,7 +79,7 @@
 | `qc_result`、`qc_owner`、`qc_on`、`qc_note` | 质控结果 | `qc_result` 可选 `待判定`、`通过`、`不通过`；前端选择非空 `qc_result` 时，若 `qc_owner`、`qc_on` 为空则自动补当前用户姓名与当天日期；`qc_note` 最长 1000 字符（保留换行） |
 | `group_name` | 分组名 | 最长 1000 字符，保留换行。仅混管 H/K/L、混管 Barcode、浆细胞 NGS（Nano 与 Lite 同一列）、噬菌体展示、噬菌体 NGS 可填；单细胞孔板和外周血 BCR 保存时清空。改这一列不改 `remark`。浆细胞 Nano、Lite 和浆细胞直测交接都把冻存备注整段写入分组名，不拆斜杠。混管 H/K/L 和达普打管不拿冻存备注填分组名。混管 H/K/L 新写入阳性细胞数时，打管名按该字段的全角冒号规则按行写入本列 |
 | `mouse_nos` | 鼠号 | 最长 1000 字符，保留换行。仅单细胞孔板可填；其余建库类型保存时清空。发现台交接孔板时原样写入（发现台已是「品系-抗原类型：鼠号」，品系空则是「抗原类型：鼠号」），不另拼前缀，不改顿号和冒号，不写入 `remark` 或 `group_name`。旧单不回填 |
-| `remark` | 备注 | 最长 1000 字符，保留换行。只给 `molecular.library.manage` 或总管理杨静（工号 BJ1404）。超级管理员不算管理人。有编辑权限的人看得到文字，页面不给输入框，保存时改了内容会拒绝。内容和库里一样不算改。建库备注 `build_remark` 仍按编辑权限，不走这条。没有编辑码、只有管理人码时，可以只改工单备注 |
+| `remark` | 备注 | 最长 1000 字符，保留换行。只给 `molecular.library.manage`、`molecular.library.manage_type.phage_display`（仅噬菌体展示）或总管理杨静（工号 BJ1404）。超级管理员不算管理人。有编辑权限的人看得到文字，页面不给输入框，保存时改了内容会拒绝。内容和库里一样不算改。建库备注 `build_remark` 仍按编辑权限，不走这条。没有编辑码、只有管理人码时，可以只改工单备注 |
 | `created_by`、`created_at`、`updated_at` | 审计字段 | 创建人（保存时只读保护）、创建与更新时间 |
 
 ### 2.2 建库类型与专属字段（Profile）

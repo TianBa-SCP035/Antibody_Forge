@@ -128,6 +128,28 @@ class MenuUnreadTests(DbTestCase):
         liang = manager("lnp_weekly", uid=8, name="梁晓东")
         self.assertEqual(service.counts(self.db, liang)["lnp_weekly"], 1)
 
+    def test_phage_manage_type_unread_ignores_other_visible_types(self):
+        service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
+        service.remember_new(self.db, "library", 2, scope_key="phage_display")
+        self.db.commit()
+        sun = user(7, "孙静怡", [
+            PAGE["library"],
+            "molecular.library.edit",
+            "molecular.library.type.plate_single_cell",
+            "molecular.library.type.phage_display",
+            "molecular.library.manage_type.phage_display",
+        ])
+        self.assertEqual(service.counts(self.db, sun), {"library": 1})
+        shi = user(1, "石兆斌", [PAGE["library"], MANAGE["library"]])
+        self.assertEqual(service.counts(self.db, shi)["library"], 2)
+        editor = user(3, "编辑", [
+            PAGE["library"],
+            "molecular.library.edit",
+            "molecular.library.type.plate_single_cell",
+            "molecular.library.type.phage_display",
+        ])
+        self.assertNotIn("library", service.counts(self.db, editor))
+
     def test_require_manage_rejects_editor_and_superuser(self):
         editor = user(3, "编辑", ["molecular.primer.edit"])
         boss = user(1, "周科钢", ["molecular.primer.manage"], superuser=True)

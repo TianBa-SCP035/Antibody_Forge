@@ -14,6 +14,12 @@ LIBRARY_SCOPE_TYPES = {
     "phage_ngs": "噬菌体 NGS",
 }
 LIBRARY_TYPE_PERMISSIONS = {f"molecular.library.type.{build_type}": build_type for build_type in LIBRARY_SCOPE_TYPES}
+# 按建库类型的管理人码。目前只登记噬菌体展示。不进角色包。
+# 有这个码的人：管理人动作、未读和编辑只落在对应类型；查看仍按上面的类型码。
+# 一个都没有的人维持原样：library.manage 的管理范围跟类型码走。
+LIBRARY_MANAGE_TYPE_PERMISSIONS = {
+    "molecular.library.manage_type.phage_display": "phage_display",
+}
 # 个人码，不进任何角色包。有这个码、又没有噬菌体 NGS 类型码的人可以新建噬菌体 NGS，
 # 但列表、详情、Excel 和接口只返回样品六项。
 PHAGE_NGS_SAMPLE_PERMISSION = "molecular.library.phage_ngs.sample"
@@ -27,6 +33,43 @@ def phage_ngs_sample_only(permissions: Collection[str], is_superuser: bool) -> b
         PHAGE_NGS_SAMPLE_PERMISSION in permissions
         and "molecular.library.type.phage_ngs" not in permissions
     )
+
+
+def library_manage_types(permissions: Collection[str], is_superuser: bool) -> frozenset[str] | None:
+    """有按类型管理人码时返回这些类型。没有则 None，调用方按原来的 library.manage 处理。
+
+    超级管理员的权限列表含全部码，但不靠这个码变成管理人，也不收窄编辑。
+    """
+    if is_superuser:
+        return None
+    types = frozenset(
+        build_type for code, build_type in LIBRARY_MANAGE_TYPE_PERMISSIONS.items() if code in permissions
+    )
+    return types or None
+
+
+def library_edit_scope(
+    permissions: Collection[str],
+    is_superuser: bool,
+    job_no: str | None = None,
+) -> frozenset[str] | None:
+    """编辑范围。有按类型管理人码时只编辑这些类型（还要落在能查看的类型里）；否则跟查看范围一样。
+
+    总管理不按这个码收窄，仍跟查看范围走。超级管理员不收窄。
+    """
+    from modules.molecular_cell.module_manage import TOTAL_ADMIN_JOB_NO
+
+    if is_superuser:
+        return None
+    view = library_type_scope(permissions, False)
+    if (job_no or "").strip() == TOTAL_ADMIN_JOB_NO:
+        return view
+    manage = library_manage_types(permissions, False)
+    if manage is None:
+        return view
+    if view is None:
+        return manage
+    return manage & view
 
 
 def library_type_scope(permissions: Collection[str], is_superuser: bool) -> frozenset[str] | None:
@@ -131,6 +174,12 @@ ACCESS = ModuleAccess(
         action("molecular.library.manage", "文库构建模块管理人", resource="library", action="manage",
                ui_key="molecular.library.manage_button", parent_code="molecular.page.library",
                sort_order=471, message="没有文库构建模块管理人权限"),
+        *(
+            action(code, f"管理{LIBRARY_SCOPE_TYPES[build_type]}", resource="library", action="manage_type",
+                   ui_key=f"{code}_button", parent_code="molecular.page.library", sort_order=480,
+                   message=f"没有{LIBRARY_SCOPE_TYPES[build_type]}的文库管理人权限")
+            for code, build_type in LIBRARY_MANAGE_TYPE_PERMISSIONS.items()
+        ),
         action("molecular.library_inbound.manage", "NGS入库记录模块管理人", resource="library", action="manage",
                ui_key="molecular.library_inbound.manage_button", parent_code="molecular.page.library",
                sort_order=472, message="没有NGS入库记录模块管理人权限"),

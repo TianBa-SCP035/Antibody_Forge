@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from core.errors import ForbiddenError, NotFoundError
 from models.molecular_cell import MolecularLnpWeekly, MolecularMenuPending
 from modules.auth.permissions import UserContext
-from modules.molecular_cell.module_manage import can_manage
+from modules.molecular_cell.module_manage import can_manage, library_manage_scope
 from modules.molecular_cell.permissions import library_type_scope
 from utils.clock import now_local
 
@@ -58,11 +58,19 @@ _KIND_MRNA = "mrna"
 
 
 def counts(db: Session, context: UserContext) -> dict[str, int]:
-    scope = library_type_scope(context.permissions, context.is_superuser)
+    view_scope = library_type_scope(context.permissions, context.is_superuser)
     result: dict[str, int] = {}
     for key in MENU_KEYS:
-        if not context.allows(*_PAGE[key]) or not can_manage(context, key):
+        if not context.allows(*_PAGE[key]):
             continue
+        if key == "library":
+            scope = library_manage_scope(context)
+            if scope is not None and not scope:
+                continue
+        elif not can_manage(context, key):
+            continue
+        else:
+            scope = view_scope
         value = _count_key(db, context, key, scope)
         if value:
             result[key] = value

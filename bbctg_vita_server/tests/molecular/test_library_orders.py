@@ -31,13 +31,15 @@ from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
 import modules.system.audit_middleware as audit_middleware
 from modules.molecular_cell.library_orders.result_upload import assembled_primer
+from modules.molecular_cell.module_manage import library_manage_scope
 from modules.molecular_cell.permissions import (
     LIBRARY_SCOPE_TYPES,
     LIBRARY_TYPE_PERMISSIONS,
     PHAGE_NGS_SAMPLE_PERMISSION,
+    library_edit_scope,
     phage_ngs_sample_only,
 )
-from modules.auth.permissions import UserContext
+from modules.auth.permissions import PermissionRequirement, UserContext
 from modules.system.audit_context import AuditContext, reset_audit_context, set_audit_context
 from support import DbTestCase
 
@@ -210,6 +212,35 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(
             {(item["library_code"], item["build_type"], item["owner"]) for item in service.get_list(self.db, {})["items"]},
             {("P1", service.BUILD_PLATE, "王五"), ("B1", service.BUILD_POOLED_BCR, None)},
+        )
+
+    def test_phage_manage_type_keeps_plate_visible_but_not_editable(self):
+        plate = service.save(self.db, {"build_type": service.BUILD_PLATE, "library_code": "P1"})
+        phage = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "H1"})
+        view = frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY})
+        phage_only = frozenset({service.BUILD_PHAGE_DISPLAY})
+        listed = service.get_list(self.db, {}, view)
+        self.assertEqual({item["library_code"] for item in listed["items"]}, {"P1", "H1"})
+        with self.assertRaisesRegex(ForbiddenError, service.EDIT_OUT_OF_SCOPE):
+            service.save(
+                self.db, {"id": plate["id"], "owner": "改"}, scope=view, edit_scope=phage_only, manage_scope=phage_only,
+            )
+        self.db.rollback()
+        updated = service.save(
+            self.db, {"id": phage["id"], "owner": "改", "remark": "注"},
+            scope=view, edit_scope=phage_only, manage_scope=phage_only,
+        )
+        self.assertEqual(updated["owner"], "改")
+        self.assertEqual(updated["remark"], "注")
+        with self.assertRaisesRegex(ForbiddenError, service.EDIT_OUT_OF_SCOPE):
+            service.save(self.db, {"build_type": service.BUILD_PLATE}, scope=view, edit_scope=phage_only)
+        self.db.rollback()
+        with self.assertRaisesRegex(ForbiddenError, service.MANAGE_OUT_OF_SCOPE):
+            service.delete_order(self.db, plate["id"], view, manage_scope=phage_only)
+        service.delete_order(self.db, phage["id"], view, manage_scope=phage_only)
+        self.assertEqual(
+            [item["library_code"] for item in service.get_list(self.db, {}, view)["items"]],
+            ["P1"],
         )
 
     def test_type_scope_limits_handoff(self):
@@ -2757,6 +2788,33 @@ class LibraryOrderRouteTests(unittest.TestCase):
                 False,
             )
         )
+        plate = "molecular.library.type.plate_single_cell"
+        phage = "molecular.library.type.phage_display"
+        typed = "molecular.library.manage_type.phage_display"
+        broad = "molecular.library.manage"
+        both = _user(["molecular.page.library", "molecular.library.edit", plate, phage, typed])
+        self.assertEqual(
+            order_routes._type_scope(both),
+            frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY}),
+        )
+        self.assertEqual(library_edit_scope(both.permissions, False), frozenset({service.BUILD_PHAGE_DISPLAY}))
+        self.assertEqual(library_manage_scope(both), frozenset({service.BUILD_PHAGE_DISPLAY}))
+        shi = _user(["molecular.page.library", broad])
+        self.assertIsNone(library_edit_scope(shi.permissions, False))
+        self.assertIsNone(library_manage_scope(shi))
+        ma = _user(["molecular.page.library", broad, plate])
+        self.assertEqual(library_manage_scope(ma), frozenset({service.BUILD_PLATE}))
+        self.assertEqual(library_edit_scope(ma.permissions, False), frozenset({service.BUILD_PLATE}))
+        boss = _user([broad, typed, plate, phage], superuser=True)
+        self.assertIsNone(library_edit_scope(boss.permissions, True))
+        self.assertEqual(library_manage_scope(boss), frozenset())
+        yang = UserContext(
+            id=42, username="yang", display_name="杨静", roles=[],
+            permissions=[typed, plate], is_superuser=False, job_no="BJ1404",
+        )
+        self.assertEqual(library_manage_scope(yang), frozenset({service.BUILD_PLATE}))
+        self.assertEqual(library_edit_scope(yang.permissions, False, yang.job_no), frozenset({service.BUILD_PLATE}))
+        self.assertEqual(order_routes._edit_scope(yang), frozenset({service.BUILD_PLATE}))
         self.assertFalse(phage_ngs_sample_only(sample_user.permissions, True))
         self.assertTrue(order_routes._sample_only(sample_user))
         bare = _user(["molecular.page.library", "molecular.library.edit", PHAGE_NGS_SAMPLE_PERMISSION])
@@ -2764,6 +2822,18 @@ class LibraryOrderRouteTests(unittest.TestCase):
             order_routes._type_scope(bare),
             frozenset(set(LIBRARY_SCOPE_TYPES) - {service.BUILD_PHAGE_NGS}),
         )
+
+    def test_phage_manage_type_can_open_delete_and_ngs_handoff(self):
+        code = "molecular.library.manage_type.phage_display"
+        found: dict[str, tuple[str, ...]] = {}
+        for route in order_routes.router.routes:
+            if route.path not in {"/delete", "/handoff_ngs"}:
+                continue
+            for dep in route.dependant.dependencies:
+                if isinstance(dep.call, PermissionRequirement):
+                    found[route.path] = dep.call.codes
+        self.assertIn(code, found["/delete"])
+        self.assertIn(code, found["/handoff_ngs"])
 
     def test_every_library_route_applies_type_scope(self):
         def uses_scope(dependant) -> bool:

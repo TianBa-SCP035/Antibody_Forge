@@ -256,7 +256,7 @@
           <WorkbenchPriorityCell
             :value="row.priority"
             :options="optionLists.priority"
-            :editable="canEdit"
+            :editable="canEditRow(row)"
             @change="(value) => persistRowValue(row, 'priority', value)"
           />
         </template>
@@ -265,7 +265,7 @@
             :value="row.status"
             :options="optionLists.status"
             :type="statusTone(row.status)"
-            :editable="canEdit"
+            :editable="canEditRow(row)"
             @change="(value) => persistRowValue(row, 'status', value)"
           />
         </template>
@@ -273,16 +273,16 @@
           <WorkbenchInlineDatePicker
             v-model="row.received_on"
             class="inline-date"
-            :disabled="!canEdit"
+            :disabled="!canEditRow(row)"
             @change="persistRow(row, 'received_on')"
           />
         </template>
         <template #actions="{ row }">
           <LibraryRowActions
             :row="row"
-            :can-edit="canManage"
-            :can-handoff="canManage"
-            :can-ngs="canManage"
+            :can-edit="canManageRow(row)"
+            :can-handoff="canManageRow(row)"
+            :can-ngs="canManageRow(row)"
             :can-view="canViewDetail"
             @qc="openResult"
             @handoff="handleDownstreamHandoff"
@@ -329,9 +329,9 @@
           <div @mousedown.stop @click.stop>
             <LibraryRowActions
               :row="row"
-              :can-edit="canManage"
-              :can-handoff="canManage"
-              :can-ngs="canManage"
+              :can-edit="canManageRow(row)"
+              :can-handoff="canManageRow(row)"
+              :can-ngs="canManageRow(row)"
               :can-view="canViewDetail"
               @qc="openResult"
               @handoff="handleDownstreamHandoff"
@@ -373,7 +373,7 @@
       :title="drawerTitle"
       :row="editingRow"
       :sections="editorSections"
-      :disabled="!canEdit && !canManage"
+      :disabled="!canEditRow(editingRow) && !canManageRow(editingRow)"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
       @shift="shiftEditor"
@@ -392,16 +392,16 @@
       <template #actions>
         <LibraryRowActions
           :row="editingRow"
-          :can-edit="canManage"
-          :can-handoff="canManage"
-          :can-ngs="canManage"
+          :can-edit="canManageRow(editingRow)"
+          :can-handoff="canManageRow(editingRow)"
+          :can-ngs="canManageRow(editingRow)"
           :can-view="canViewDetail"
           @qc="openResult"
           @handoff="handleDownstreamHandoff"
           @delete="handleDelete"
         />
         <el-button
-          v-if="canEdit && editingRow.source_discovery_id"
+          v-if="canEditRow(editingRow) && editingRow.source_discovery_id"
           class="list-table-action-btn"
           type="primary"
           plain
@@ -428,7 +428,7 @@
                       no-data-text="输入名称或序列"
                       :loading="catalogLoading"
                       :filter-method="filterCatalog"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRow(editingRow)"
                       @change="(value) => onCatalogChange(editingRow, primer.forward, value)"
                     >
                       <el-option v-for="item in catalogOptions" :key="item.id" :label="item.name" :value="item.name" />
@@ -441,14 +441,14 @@
                       no-data-text="输入名称或序列"
                       :loading="catalogLoading"
                       :filter-method="filterCatalog"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRow(editingRow)"
                       @change="(value) => onCatalogChange(editingRow, primer.reverse, value)"
                     >
                       <el-option v-for="item in catalogOptions" :key="item.id" :label="item.name" :value="item.name" />
                     </el-select>
                     <el-input
                       v-model="editingRow[primer.concentrationKey]"
-                      :disabled="!canEdit"
+                      :disabled="!canEditRow(editingRow)"
                       @blur="persistRow(editingRow, primer.concentrationKey)"
                     />
                   </template>
@@ -475,7 +475,7 @@
                   :loading="catalogLoading"
                   :filter-method="filterCatalog"
                   style="width: 100%"
-                  :disabled="!canEdit"
+                  :disabled="!canEditRow(editingRow)"
                   @change="(value) => onCatalogChange(editingRow, field, value)"
                 >
                   <el-option
@@ -492,11 +492,11 @@
                   v-else-if="field.type === 'plate-list'"
                   :model-value="plateDraft"
                   placeholder="一行一个板号"
-                  :disabled="!canEdit"
+                  :disabled="!canEditRow(editingRow)"
                   @update:model-value="onPlateDraftInput"
                   @blur="persistRow(editingRow, 'plate_nos')"
                 />
-                <span v-else-if="field.key === 'remark' && !canManage" class="remark-text">{{ editingRow.remark || '' }}</span>
+                <span v-else-if="field.key === 'remark' && !canManageRow(editingRow)" class="remark-text">{{ editingRow.remark || '' }}</span>
                 <WorkbenchDrawerField v-else v-bind="drawerFieldBind(field)" />
       </template>
     </WorkbenchDrawer>
@@ -787,6 +787,9 @@ export default {
     return {
       optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [], qc_owner: [] },
       buildTypeScope: null,
+      buildTypeEditScope: null,
+      buildTypeManageScope: [],
+      scopesReady: false,
       excelRowSelectKey: 'id',
       sheetCheckbox: true,
       selectedRows: [],
@@ -835,9 +838,7 @@ export default {
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.library.manage')
-    },
-    canHandoff() {
-      return this.canManage
+        || hasAccessCode(useUserStore().userInfo, 'molecular.library.manage_type.phage_display')
     },
     canNgs() {
       return this.canManage
@@ -910,7 +911,7 @@ export default {
       return workbenchColumnsForBuild(this.activeType)
     },
     createRows() {
-      return handoffRowsInScope(this.buildTypeScope)
+      return handoffRowsInScope(this.scopesReady ? this.buildTypeEditScope : this.buildTypeScope)
     },
     createPicks() {
       return this.createRows.flatMap((row) => row.picks)
@@ -998,9 +999,18 @@ export default {
       // 名称没变也要存：后端按名称回绑字典 ID（纯文本同名条目选字典时才会带上 id）。
       return this.persistRow(row, field.key, { force: true })
     },
-    canEditField(row, key) {
-      if (key === 'remark') return this.canManage && isSheetFieldApplicable(row?.build_type, key)
+    canEditRow(row) {
       if (!this.canEdit) return false
+      if (!this.scopesReady) return true
+      return inBuildTypeScope(this.buildTypeEditScope, row?.build_type)
+    },
+    canManageRow(row) {
+      if (!this.scopesReady) return this.canManage
+      return inBuildTypeScope(this.buildTypeManageScope, row?.build_type)
+    },
+    canEditField(row, key) {
+      if (key === 'remark') return this.canManageRow(row) && isSheetFieldApplicable(row?.build_type, key)
+      if (!this.canEditRow(row)) return false
       if (key === 'fridge_location') return false
       if (key === 'build_type') return !this.activeType && row?.status === '待处理'
       return true
@@ -1008,13 +1018,13 @@ export default {
     sheetCellLockReason(row, key) {
       const label = this.sheetColumnLabel(key)
       if (key === 'remark') {
-        if (!this.canManage) return '你没有权限修改备注'
+        if (!this.canManageRow(row)) return '你没有权限修改备注'
         if (!isSheetFieldApplicable(row?.build_type, key)) {
           return `${buildTypeLabel(row.build_type) || '当前建库类型'}没有「${label}」`
         }
         return ''
       }
-      if (!this.canEdit) return '你没有编辑权限'
+      if (!this.canEditRow(row)) return '你没有编辑权限'
       if (key === 'fridge_location') return '库位置由一键入库写入'
       if (!this.canEditField(row, key)) {
         return this.activeType ? '按建库类型筛选时不能改建库类型' : '只有待处理的工单能改建库类型'
@@ -1198,6 +1208,13 @@ export default {
       try {
         const data = await fetchLibraryOrderOptions()
         this.buildTypeScope = data?.build_type_scope ?? null
+        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
+          ? data.build_type_edit_scope
+          : this.buildTypeScope
+        this.buildTypeManageScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_manage_scope')
+          ? data.build_type_manage_scope
+          : (this.canManage ? this.buildTypeScope : [])
+        this.scopesReady = true
         this.optionLists.build_type = buildTypeOptions(this.buildTypeScope)
         const people = uniqueNames(data?.people || [])
         PEOPLE_FIELDS.forEach((key) => { this.optionLists[key] = people })
@@ -1216,7 +1233,8 @@ export default {
       this.plateDraft = plateNumbersText(row?.plate_nos)
     },
     async saveRowField(row, field, { force = false } = {}) {
-      if (!this.canEdit || !row?.id) return
+      if (!row?.id) return
+      if (field === 'remark' ? !this.canManageRow(row) : !this.canEditRow(row)) return
       if (!this.normalizeDrawerValue(row, field)) return
       const valueKeys = this.drawerValueKeys(field)
       if (!force && this.rowFieldsUnchanged(row, valueKeys)) return
@@ -1251,15 +1269,15 @@ export default {
       }
       this.$router.push({ path: '/molecular-cell/library-construction/result', query: { id: row.id } })
     },
-    deleteBlockReason() {
-      if (!this.canManage) return '您没有权限删除工单'
+    deleteBlockReason(row) {
+      if (!this.canManageRow(row)) return '您没有权限删除工单'
       return ''
     },
     async handleDownstreamHandoff(row) {
       if (row.build_type !== BUILD_PLATE) {
         return this.handoffToNgs(row)
       }
-      if (!this.canHandoff) {
+      if (!this.canManageRow(row)) {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }
@@ -1297,7 +1315,7 @@ export default {
       this.$router.push({ name: 'TransfectionList', query: { order: code } })
     },
     async handoffToNgs(row) {
-      if (!this.canNgs) {
+      if (!this.canManageRow(row)) {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }

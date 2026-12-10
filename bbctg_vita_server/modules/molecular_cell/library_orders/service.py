@@ -138,6 +138,9 @@ MISSING_FILE = "结果文件不存在"
 MISSING_DISCOVERY = "发现工作台记录不存在"
 MISSING_CATALOG = "引物或Index字典记录不存在"
 OUT_OF_SCOPE = "只能使用你可查看的建库类型"
+EDIT_OUT_OF_SCOPE = "只能编辑你有权限的建库类型"
+MANAGE_OUT_OF_SCOPE = "只能管理你有权限的建库类型"
+_SCOPE_UNSET = object()
 
 # 当前用户可见的建库类型：由路由按建库类型权限点算出，不取自请求；None 表示不限。
 # 查看和修改共用这一个范围：范围外的已有工单按不存在处理，建成或改成范围外的类型按无权限拒绝。
@@ -1100,6 +1103,34 @@ def _require_in_scope(build_type: str | None, scope: TypeScope) -> None:
         raise ForbiddenError(OUT_OF_SCOPE)
 
 
+def _resolve_scope(scope: TypeScope, override: TypeScope | object) -> TypeScope:
+    return scope if override is _SCOPE_UNSET else override  # type: ignore[return-value]
+
+
+def _write_scope(scope: TypeScope, edit_scope: TypeScope | object, sample_only: bool) -> TypeScope:
+    """样品权限写噬菌体 NGS 时，编辑范围在原范围外多这一类，字段仍只收六项。"""
+    return _query_scope(_resolve_scope(scope, edit_scope), sample_only)
+
+
+def _require_editable(build_type: str | None, edit_scope: TypeScope) -> None:
+    if not _in_scope(build_type, edit_scope):
+        raise ForbiddenError(EDIT_OUT_OF_SCOPE)
+
+
+def _require_managed(build_type: str | None, manage_scope: TypeScope | object) -> None:
+    if manage_scope is _SCOPE_UNSET or manage_scope is None or build_type in manage_scope:  # type: ignore[operator]
+        return
+    raise ForbiddenError(MANAGE_OUT_OF_SCOPE)
+
+
+def _remark_allowed(build_type: str | None, *, manage_scope: TypeScope | object, can_manage_remark: bool) -> bool:
+    if manage_scope is _SCOPE_UNSET:
+        return can_manage_remark
+    if manage_scope is None:
+        return True
+    return build_type in manage_scope
+
+
 def _query_scope(scope: TypeScope, sample_only: bool) -> TypeScope:
     """样品权限在原范围外多看见噬菌体 NGS 这一类，字段另做裁剪。"""
     if not sample_only or scope is None:
@@ -1373,14 +1404,23 @@ def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope, sample_o
     return stats
 
 
-def get_options(db: Session, scope: TypeScope = None, sample_only: bool = False) -> dict[str, list[str] | bool | None]:
+def get_options(
+    db: Session,
+    scope: TypeScope = None,
+    sample_only: bool = False,
+    *,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
+    manage_scope: TypeScope | object = _SCOPE_UNSET,
+) -> dict[str, list[str] | bool | None]:
     people: set[str] = set()
     for column in (_L.owner, _L.pm, _L.qc_owner):
         for value in db.scalars(select(column).where(column.is_not(None)).distinct()).all():
             text = str(value or "").strip()
             if text:
                 people.add(text)
-    return {
+    view_scope = _query_scope(scope, sample_only)
+    edit_base = _resolve_scope(scope, edit_scope)
+    result: dict[str, list[str] | bool | None] = {
         "statuses": list(STATUS_OPTIONS),
         "priorities": list(PRIORITY_OPTIONS),
         "qc_results": list(QC_RESULT_OPTIONS),
@@ -1388,9 +1428,13 @@ def get_options(db: Session, scope: TypeScope = None, sample_only: bool = False)
         "mouse_strains": list(MOUSE_STRAIN_OPTIONS),
         # 人员下拉未输入关键字时先列出文库工单中的人员，输入后再查询全部在职人员。
         "people": sorted(people),
-        "build_type_scope": _scope_payload(_query_scope(scope, sample_only)),
+        "build_type_scope": _scope_payload(view_scope),
+        "build_type_edit_scope": _scope_payload(_query_scope(edit_base, sample_only)),
         "phage_ngs_sample_only": sample_only,
     }
+    if manage_scope is not _SCOPE_UNSET:
+        result["build_type_manage_scope"] = _scope_payload(manage_scope)  # type: ignore[arg-type]
+    return result
 
 
 def get_list(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False) -> dict[str, Any]:
@@ -1490,8 +1534,11 @@ def save(
     sample_only: bool = False,
     *,
     can_manage_remark: bool = True,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
+    manage_scope: TypeScope | object = _SCOPE_UNSET,
 ) -> dict[str, Any]:
     payload = dict(data or {})
+    write_scope = _write_scope(scope, edit_scope, sample_only)
     expected = payload.pop("_expected", None)
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
@@ -1520,6 +1567,7 @@ def save(
         )
         if not row or not _readable(row.build_type, scope, sample_only):
             raise NotFoundError(MISSING_ROW)
+        _require_editable(row.build_type, write_scope)
         payload = _limit_phage_ngs_write(
             payload, sample_only=sample_only, existing_type=row.build_type, creating=False
         )
@@ -1530,9 +1578,16 @@ def save(
         )
         if "library_code" in payload:
             _ensure_unique_library_codes(db, [(row_id, payload.get("library_code"))])
-    _guard_order_remark(row, payload, can_manage_remark=can_manage_remark)
+    _guard_order_remark(
+        row,
+        payload,
+        can_manage_remark=_remark_allowed(
+            row.build_type, manage_scope=manage_scope, can_manage_remark=can_manage_remark
+        ),
+    )
     _apply_fields(db, row, payload)
     _require_readable(row.build_type, scope, sample_only)
+    _require_editable(row.build_type, write_scope)
     _flush_library_codes(db)
     if row_id is None:
         remember_new(db, "library", row.id, scope_key=row.build_type)
@@ -1550,7 +1605,10 @@ def batch_save(
     sample_only: bool = False,
     *,
     can_manage_remark: bool = True,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
+    manage_scope: TypeScope | object = _SCOPE_UNSET,
 ) -> dict[str, Any]:
+    write_scope = _write_scope(scope, edit_scope, sample_only)
     parsed_items, row_ids = parse_batch_items(
         items,
         invalid_id_message="工单 ID 不正确",
@@ -1575,6 +1633,8 @@ def batch_save(
     )
     if any(not _readable(row.build_type, scope, sample_only) for row in rows_by_id.values()):
         raise NotFoundError(MISSING_ROW)
+    if any(not _in_scope(row.build_type, write_scope) for row in rows_by_id.values()):
+        raise ForbiddenError(EDIT_OUT_OF_SCOPE)
     payloads = [
         (
             row_id,
@@ -1616,13 +1676,21 @@ def batch_save(
     rows = []
     for row_id, payload, _expected in payloads:
         row = rows_by_id[row_id]
-        _guard_order_remark(row, payload, can_manage_remark=can_manage_remark)
+        _guard_order_remark(
+            row,
+            payload,
+            can_manage_remark=_remark_allowed(
+                row.build_type, manage_scope=manage_scope, can_manage_remark=can_manage_remark
+            ),
+        )
         try:
             _apply_fields(db, row, payload)
         except ValueError as exc:
             raise ValueError(f"{row.library_order_id}：{exc}") from exc
         if not _readable(row.build_type, scope, sample_only):
             raise ForbiddenError(f"{row.library_order_id}：{OUT_OF_SCOPE}")
+        if not _in_scope(row.build_type, write_scope):
+            raise ForbiddenError(f"{row.library_order_id}：{EDIT_OUT_OF_SCOPE}")
         rows.append(row)
     _flush_library_codes(db)
     db.commit()
@@ -1631,8 +1699,14 @@ def batch_save(
     return {"items": [present_order(row.to_dict(), sample_only=sample_only) for row in rows]}
 
 
-def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str, int]:
+def delete_order(
+    db: Session,
+    row_id: int,
+    scope: TypeScope = None,
+    manage_scope: TypeScope | object = _SCOPE_UNSET,
+) -> dict[str, int]:
     row = _load_order(db, row_id, scope=scope)
+    _require_managed(row.build_type, manage_scope)
     transfection_id = db.scalar(
         select(MolecularTransfectionOrder.transfection_order_id).where(
             MolecularTransfectionOrder.source_library_order_id == row.library_order_id
@@ -1879,6 +1953,8 @@ def list_by_discovery(
     discovery_workbench_id: int | None = None,
     scope: TypeScope = None,
     sample_only: bool = False,
+    *,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
 ) -> dict[str, Any]:
     row = _load_discovery(
         db,
@@ -1890,6 +1966,7 @@ def list_by_discovery(
         .where(MolecularLibraryOrder.source_discovery_id == row.discovery_id)
         .order_by(MolecularLibraryOrder.id.desc())
     ).all()
+    write_scope = _write_scope(scope, edit_scope, sample_only)
     return {
         "discovery": _handoff_preview(row),
         "items": [
@@ -1899,11 +1976,12 @@ def list_by_discovery(
         ],
         "plasma_cell_groups": _plasma_cell_groups(db, row),
         "whole_cell_groups": _whole_cell_groups(db, row),
-        # 建议按全部已有工单算，范围外已建过的类型不会被重复建议
+        # 建议按全部已有工单算，范围外已建过的类型不会被重复建议。能看不能改的类型不出现在建议里。
         "suggested_items": [
-            item for item in _suggested_handoff(row, items) if _readable(item["build_type"], scope, sample_only)
+            item for item in _suggested_handoff(row, items) if _readable(item["build_type"], write_scope, sample_only)
         ],
         "build_type_scope": _scope_payload(_query_scope(scope, sample_only)),
+        "build_type_edit_scope": _scope_payload(_query_scope(write_scope, sample_only)),
         "phage_ngs_sample_only": sample_only,
     }
 
@@ -2040,6 +2118,8 @@ def handoff(
     created_by: str | None = None,
     scope: TypeScope = None,
     sample_only: bool = False,
+    *,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
 ) -> dict[str, Any]:
     payload = data or {}
     raw_items = payload.get("items") or []
@@ -2055,8 +2135,10 @@ def handoff(
     if row.status in DISCOVERY_TERMINAL_STATUSES:
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
+    write_scope = _write_scope(scope, edit_scope, sample_only)
     for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label, _group_name in normalized:
         _require_readable(build_type, scope, sample_only)
+        _require_editable(build_type, write_scope)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
     for build_type, sample_source, sample_type, positive_cell_count, group_label, group_name in normalized:

@@ -1028,6 +1028,28 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(row.mrna_conc, "12.5")
         self.assertNotIn(checkout.request_no, row.checkout_request_nos)
 
+    def test_partial_approved_checkout_supplements_only_shortfall_and_preserves_approved_nos(self):
+        row = self._week(mrna_amount="60")
+        self._stock(batch_no="B1", inbound_total="30", conc="1.2")
+        r1 = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(r1["created"], 1)
+        self.assertIn("还差 30", r1["notes"][0]["reason"])
+        ck1 = self.db.scalar(select(MolecularMrnaCheckout))
+        self.assertEqual(ck1.quantity, "30")
+        library_service.review_checkout(self.db, {"id": ck1.id, "decision": "已通过"}, reviewer="杨静")
+        self._stock(batch_no="B2", inbound_total="50", conc="1.5")
+        r2 = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(r2["created"], 1)
+        self.db.refresh(row)
+        cks = self.db.scalars(select(MolecularMrnaCheckout).order_by(MolecularMrnaCheckout.id.asc())).all()
+        self.assertEqual([c.quantity for c in cks], ["30", "30"])
+        self.assertEqual(row.checkout_request_nos, f"{cks[0].request_no},{cks[1].request_no}")
+        self.assertIsNone(row.mrna_conc)
+        library_service.review_checkout(self.db, {"id": cks[1].id, "decision": "已通过"}, reviewer="杨静")
+        r3 = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(r3["created"], 0)
+        self.assertIn("已经有已通过出库", r3["notes"][0]["reason"])
+
     def test_two_weekly_rows_do_not_double_allocate_same_stock_and_review_blocks_overdraw(self):
         first_row = self._week(source_key="w-1", mrna_amount="5")
         second_row = self._week(source_key="w-2", dose_date=date(2026, 12, 9), mrna_amount="5")

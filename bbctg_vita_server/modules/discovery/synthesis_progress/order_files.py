@@ -48,9 +48,8 @@ def _remake_transfection_code(db: Session, synthesis_id: int) -> str:
 
 def transfection_pairs(db: Session, row_id: int) -> dict:
     row = _order(db, row_id)
-    code = str(row.order_no or "").strip()
-    if not code.upper().startswith("TRF-"):
-        code = _remake_transfection_code(db, row.id)
+    remake_code = _remake_transfection_code(db, row.id)
+    code = remake_code if remake_code.upper().startswith("TRF-") else str(row.order_no or "").strip()
     if not code.upper().startswith("TRF-"):
         return {"transfection_order_id": None, "items": [], "message": "这张工单不是转染交接单"}
     order = db.scalar(
@@ -207,7 +206,7 @@ def _ci_eq(db: Session, col, val):
 def _load_layout(db: Session, row_id: int):
     row = _order(db, row_id)
     order_no = str(row.order_no or "").strip()
-    trf_no = "" if order_no.upper().startswith("TRF-") else _remake_transfection_code(db, row.id)
+    trf_no = _remake_transfection_code(db, row.id)
     records = []
     if trf_no:
         records = db.scalars(

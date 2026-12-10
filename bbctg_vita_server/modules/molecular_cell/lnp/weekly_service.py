@@ -24,7 +24,12 @@ from models.molecular_cell import (
 )
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity, stock_remaining, week_monday
 from modules.molecular_cell.lnp.drafts import weekly_drafts
-from modules.molecular_cell.lnp.library_service import CHECKOUT_PENDING, locations_for_target, submit_checkout
+from modules.molecular_cell.lnp.library_service import (
+    CHECKOUT_APPROVED,
+    CHECKOUT_PENDING,
+    locations_for_target,
+    submit_checkout,
+)
 from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
 from modules.molecular_cell.lnp.order_service import _scheme_dicts
 from utils.clock import now_local
@@ -651,6 +656,21 @@ def _pending_nos(db: Session, row: _W) -> list[str]:
     return [number for number in nos if number in found]
 
 
+def _approved_checkout_state(db: Session, row: _W) -> tuple[list[str], Decimal]:
+    nos = list(dict.fromkeys(part.strip() for part in str(row.checkout_request_nos or "").split(",") if part.strip()))
+    if not nos:
+        return [], Decimal(0)
+    by_no: dict[str, Decimal] = {}
+    for req_no, qty_text in db.execute(
+        select(_C.request_no, _C.quantity).where(_C.request_no.in_(nos), _C.status == CHECKOUT_APPROVED)
+    ).all():
+        qty_val = parse_quantity(qty_text)
+        by_no[str(req_no)] = qty_val if (qty_val is not None and qty_val > 0) else Decimal(0)
+    ordered_nos = [number for number in nos if number in by_no]
+    total_qty = sum((by_no[number] for number in ordered_nos), Decimal(0))
+    return ordered_nos, total_qty
+
+
 def _batch_sort_key(stock: _S) -> tuple[bool, str, int]:
     batch = str(stock.batch_no or "").strip()
     return (batch == "", batch, int(stock.id or 0))
@@ -715,6 +735,11 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
         note = _note(row, "反推的 mRNA 量不是正数")
         _clear_conc(db, row)
         return 0, note
+    approved_nos, approved_qty = _approved_checkout_state(db, row)
+    if approved_qty >= need:
+        return 0, _note(row, "已经有已通过出库：" + "、".join(approved_nos))
+    if approved_qty > 0:
+        need -= approved_qty
     project = str(row.project_code or "").strip()
     if not project:
         note = _note(row, "项目编号空着")
@@ -777,7 +802,7 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
     stopped = False
     try:
         for plan in plans:
-            projected = ",".join([*nos, "X" * 32])
+            projected = ",".join([*approved_nos, *nos, "X" * 32])
             if len(projected) > _CHECKOUT_NOS_LIMIT:
                 stopped = True
                 break
@@ -790,18 +815,20 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
             nos.append(str(created["request_no"]))
             submitted_total += Decimal(plan["quantity"])
         used = len(nos)
+        combined_nos = [*approved_nos, *nos]
+        total_batches = len(combined_nos)
         conc = None
-        if used == 1:
+        if total_batches == 1 and used == 1:
             raw_conc = plans[0]["conc"]
             conc = str(raw_conc).strip() if raw_conc is not None and str(raw_conc).strip() else None
-        _remember_checkout(db, row_id, nos, conc)
+        _remember_checkout(db, row_id, combined_nos, conc)
     except Exception:
         db.rollback()
         raise
     shortfall = original - submitted_total
     reasons: list[str] = []
-    if used > 1:
-        reasons.append(f"用了 {used} 批，浓度空着")
+    if total_batches > 1:
+        reasons.append(f"用了 {total_batches} 批，浓度空着")
     if shortfall > 0:
         reasons.append(f"还差 {format_quantity(shortfall)}")
     if stopped:

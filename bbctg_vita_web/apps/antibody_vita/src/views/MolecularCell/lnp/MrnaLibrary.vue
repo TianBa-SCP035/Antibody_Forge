@@ -153,12 +153,13 @@
       :show-close="!uploading"
     >
       <div class="qc-batch">
-        <ElSelect v-model="qcKind" placeholder="选择图类型" class="qc-kind">
+        <ElSelect v-model="qcKind" :disabled="uploading" placeholder="选择图类型" class="qc-kind">
           <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
         </ElSelect>
-        <ElInput v-model="qcBatchText" type="textarea" :rows="4" :placeholder="qcBatchPlaceholder" />
+        <ElInput v-model="qcBatchText" :disabled="uploading" type="textarea" :rows="4" :placeholder="qcBatchPlaceholder" />
         <ElUpload
           :auto-upload="false"
+          :disabled="uploading"
           :file-list="qcBatchFiles"
           accept="image/*"
           multiple
@@ -662,6 +663,8 @@ export default {
       this.uploading = true
       let done = 0
       const missed = []
+      const kind = this.qcKind
+      const text = this.qcBatchText
       const queue = [...this.qcBatchFiles]
       try {
         for (let idx = 0; idx < queue.length; idx += 1) {
@@ -671,7 +674,7 @@ export default {
             this.qcBatchFiles = queue.slice(idx + 1)
             continue
           }
-          const saved = await uploadMrnaQc(raw, this.qcBatchText, this.qcKind)
+          const saved = await uploadMrnaQc(raw, text, kind)
           ;(saved?.unmatched || []).forEach((code) => missed.push(`${raw.name}：${code}`))
           done += 1
           this.qcBatchFiles = queue.slice(idx + 1)

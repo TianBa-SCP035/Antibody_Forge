@@ -77,7 +77,7 @@
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
             <span v-if="canManage && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
-              <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
+              <ElButton class="mol-round-action" round size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
             <span v-else>{{ row.start_date || '-' }}</span>
           </template>
@@ -85,7 +85,7 @@
         <ElTableColumn label="结束时间" width="112">
           <template #default="{ row }">
             <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
-              <ElButton size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
+              <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>

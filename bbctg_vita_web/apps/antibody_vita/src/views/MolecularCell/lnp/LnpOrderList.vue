@@ -7,8 +7,8 @@
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
-        <ElButton size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
-        <ElButton size="small" type="primary" :loading="creating" @click="createOrder">手建</ElButton>
+        <ElButton class="mol-round-action" round size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
+        <ElButton class="mol-round-action" round size="small" type="primary" :loading="creating" @click="createOrder">手建</ElButton>
       </div>
     </div>
 

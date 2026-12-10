@@ -900,6 +900,224 @@ class LibraryOrderTests(DbTestCase):
             0,
         )
 
+    def test_delete_one_inbound_row_reopens_order_and_allows_another_inbound(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+        from modules.molecular_cell.lnp.location import code_to_index
+
+        first = self._wait_inbound("DELROW1")
+        service.save(
+            self.db,
+            {"id": first["id"], "library_batch_no": "KEEP-1", "library_location": "备注位置"},
+        )
+        second = self._wait_inbound("DELROW2")
+        service.save(self.db, {"id": second["id"], "library_batch_no": "KEEP-2"})
+        third = self._wait_inbound("DELROW3")
+        service.save(self.db, {"id": third["id"], "library_batch_no": "KEEP-3"})
+        result = inbound.inbound_checked(self.db, [first["id"], second["id"], third["id"]])
+        batch_key = result["batch_key"]
+        listed = next(
+            group for group in inbound.list_records(self.db)["groups"] if group["batch_key"] == batch_key
+        )
+        by_code = {item["library_code"]: item for item in listed["items"]}
+        image_key = inbound.library_batch_image_key(batch_key, "KEEP-1")
+        other_key = inbound.library_batch_image_key(batch_key, "KEEP-2")
+
+        def upload(name, content):
+            return UploadFile(filename=name, file=io.BytesIO(content))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                inbound.upload_images(self.db, image_key, [upload("a.png", b"png-a")])
+                inbound.upload_images(self.db, other_key, [upload("b.png", b"png-b")])
+                inbound.upload_images(self.db, batch_key, [upload("day.png", b"png-day")])
+                self.db.expire_all()
+                opened = self.db.get(MolecularLibraryOrder, first["id"])
+                self.assertEqual(opened.status, service.STATUS_DONE)
+                kept_batch = opened.library_batch_no
+                kept_location = opened.library_location
+                second_fridge = self.db.get(MolecularLibraryOrder, second["id"]).fridge_location
+                later_fridge = self.db.get(MolecularLibraryOrder, third["id"]).fridge_location
+                removed = inbound.delete_records(self.db, inbound_id=by_code["DELROW1"]["inbound_id"])
+                self.assertEqual([item["order_id"] for item in removed["deleted"]], [first["id"]])
+                self.assertEqual(removed["skipped"], [])
+                self.db.expire_all()
+                reopened = self.db.get(MolecularLibraryOrder, first["id"])
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(order_id=first["id"]).count(),
+                    0,
+                )
+                self.assertIsNone(reopened.fridge_location)
+                self.assertEqual(reopened.status, service.STATUS_WAIT_INBOUND)
+                self.assertEqual(reopened.library_batch_no, kept_batch)
+                self.assertEqual(reopened.library_location, kept_location)
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    0,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=other_key).count(),
+                    1,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=batch_key).count(),
+                    1,
+                )
+                self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).fridge_location, second_fridge)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).status, service.STATUS_DONE)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, third["id"]).status, service.STATUS_WAIT_INBOUND)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, third["id"]).fridge_location, later_fridge)
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(order_id=second["id"]).count(),
+                    1,
+                )
+                again = inbound.inbound_checked(self.db, [first["id"]])
+                self.assertEqual(len(again["inbound"]), 1)
+                self.assertNotEqual(again["batch_key"], batch_key)
+                self.db.expire_all()
+                reopened = self.db.get(MolecularLibraryOrder, first["id"])
+                self.assertEqual(reopened.status, service.STATUS_WAIT_INBOUND)
+                self.assertTrue(reopened.fridge_location)
+                self.assertGreater(code_to_index(reopened.fridge_location), code_to_index(later_fridge))
+                self.assertEqual(self.db.get(MolecularLibraryOrder, third["id"]).fridge_location, later_fridge)
+                self.assertEqual(reopened.library_batch_no, "KEEP-1")
+                self.assertEqual(reopened.library_location, "备注位置")
+
+    def test_delete_inbound_batch_only_removes_that_key_and_skips_blocked(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        normal = self._wait_inbound("BATCHOK")
+        service.save(self.db, {"id": normal["id"], "library_batch_no": "LOT-OK"})
+        cancelled = self._wait_inbound("BATCHNO")
+        service.save(self.db, {"id": cancelled["id"], "library_batch_no": "LOT-NO"})
+        handed = self._wait_inbound("BATCHHAND")
+        service.save(self.db, {"id": handed["id"], "library_batch_no": "LOT-HAND"})
+        other = self._wait_inbound("BATCHELSE")
+        service.save(self.db, {"id": other["id"], "library_batch_no": "LOT-ELSE"})
+        first = inbound.inbound_checked(self.db, [normal["id"], cancelled["id"], handed["id"]])
+        second = inbound.inbound_checked(self.db, [other["id"]])
+        self.db.expire_all()
+        blocked = self.db.get(MolecularLibraryOrder, cancelled["id"])
+        blocked_fridge = blocked.fridge_location
+        blocked.status = service.STATUS_CANCELLED
+        self.db.commit()
+        handed_fridge = self.db.get(MolecularLibraryOrder, handed["id"]).fridge_location
+        ngs_service.handoff_from_library(self.db, handed["id"])
+        image_key = inbound.library_batch_image_key(first["batch_key"], "LOT-OK")
+        other_image = inbound.library_batch_image_key(second["batch_key"], "LOT-ELSE")
+
+        def upload(name, content):
+            return UploadFile(filename=name, file=io.BytesIO(content))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                inbound.upload_images(self.db, image_key, [upload("ok.png", b"png-ok")])
+                inbound.upload_images(self.db, first["batch_key"], [upload("day.png", b"png-day")])
+                inbound.upload_images(self.db, other_image, [upload("else.png", b"png-else")])
+                inbound.upload_images(self.db, second["batch_key"], [upload("day2.png", b"png-day2")])
+                self.db.expire_all()
+                other_fridge = self.db.get(MolecularLibraryOrder, other["id"]).fridge_location
+                other_status = self.db.get(MolecularLibraryOrder, other["id"]).status
+                removed = inbound.delete_records(self.db, batch_key=first["batch_key"])
+                self.assertEqual({item["order_id"] for item in removed["deleted"]}, {normal["id"]})
+                reasons = {item["order_id"]: item["reason"] for item in removed["skipped"]}
+                self.assertIn("已取消", reasons[cancelled["id"]])
+                self.assertIn("已交接", reasons[handed["id"]])
+                self.db.expire_all()
+                reopened = self.db.get(MolecularLibraryOrder, normal["id"])
+                self.assertIsNone(reopened.fridge_location)
+                self.assertEqual(reopened.status, service.STATUS_WAIT_INBOUND)
+                self.assertEqual(reopened.library_batch_no, "LOT-OK")
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(order_id=normal["id"]).count(),
+                    0,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    0,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=first["batch_key"]).count(),
+                    1,
+                )
+                cancelled_row = self.db.get(MolecularLibraryOrder, cancelled["id"])
+                self.assertEqual(cancelled_row.status, service.STATUS_CANCELLED)
+                self.assertEqual(cancelled_row.fridge_location, blocked_fridge)
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(order_id=cancelled["id"]).count(),
+                    1,
+                )
+                handed_row = self.db.get(MolecularLibraryOrder, handed["id"])
+                self.assertEqual(handed_row.fridge_location, handed_fridge)
+                self.assertEqual(handed_row.status, service.STATUS_WAIT_INBOUND)
+                self.assertEqual(handed_row.library_batch_no, "LOT-HAND")
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(order_id=handed["id"]).count(),
+                    1,
+                )
+                untouched = self.db.get(MolecularLibraryOrder, other["id"])
+                self.assertEqual(untouched.fridge_location, other_fridge)
+                self.assertEqual(untouched.status, other_status)
+                self.assertEqual(untouched.library_batch_no, "LOT-ELSE")
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(batch_key=second["batch_key"]).count(),
+                    1,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=other_image).count(),
+                    1,
+                )
+                plate_only = frozenset({service.BUILD_PLATE})
+                with self.assertRaises(NotFoundError):
+                    inbound.delete_records(
+                        self.db,
+                        inbound_id=self.db.query(MolecularLibraryInbound).filter_by(order_id=other["id"]).one().id,
+                        scope=plate_only,
+                    )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=second["batch_key"]).count(),
+                    1,
+                )
+                wiped = inbound.delete_records(self.db, batch_key=second["batch_key"])
+                self.assertEqual([item["order_id"] for item in wiped["deleted"]], [other["id"]])
+                self.assertEqual(wiped["skipped"], [])
+                self.db.expire_all()
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(batch_key=second["batch_key"]).count(),
+                    0,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=second["batch_key"]).count(),
+                    0,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=other_image).count(),
+                    0,
+                )
+                self.assertIsNone(self.db.get(MolecularLibraryOrder, other["id"]).fridge_location)
+                self.assertEqual(
+                    self.db.get(MolecularLibraryOrder, other["id"]).status,
+                    service.STATUS_WAIT_INBOUND,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(batch_key=first["batch_key"]).count(),
+                    2,
+                )
+                self.assertEqual(self.db.get(MolecularLibraryOrder, cancelled["id"]).fridge_location, blocked_fridge)
+
     def test_status_can_be_set_explicitly(self):
         saved = service.save(self.db, {"build_type": service.BUILD_PLATE})
         held = service.save(self.db, {"id": saved["id"], "status": service.STATUS_PENDING})

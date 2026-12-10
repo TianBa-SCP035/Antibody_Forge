@@ -107,7 +107,7 @@
         <ElTableColumn label="合成开始时间" min-width="168">
           <template #default="{ row }">
             <span v-if="canManage && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
-              <ElButton size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
+              <ElButton class="mol-round-action" round size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
             <span v-else>{{ row.synthesis_started_at || '-' }}</span>
           </template>
@@ -115,7 +115,7 @@
         <ElTableColumn label="合成结束时间" min-width="168">
           <template #default="{ row }">
             <span v-if="canManage && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
-              <ElButton size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
+              <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
             </span>
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
@@ -134,9 +134,10 @@
             <div class="action-cell" @click.stop>
               <ElButton
                 v-if="canManage"
-                class="list-table-action-btn"
-                type="warning"
+                class="list-table-action-btn mol-round-action"
+                type="danger"
                 plain
+                round
                 :icon="Delete"
                 title="删除这一张对照药单"
                 @mousedown.stop

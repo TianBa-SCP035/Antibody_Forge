@@ -1,10 +1,11 @@
 <template>
   <div class="action-cell" @mousedown.stop @click.stop>
-    <el-button-group>
+    <el-button-group class="mol-round-actions">
       <el-button
         class="list-table-action-btn"
         type="info"
         plain
+        round
         :icon="Clock"
         :disabled="!canConclude"
         title="直接结题后这张 A组单标成结题，不建下游单。"
@@ -16,6 +17,7 @@
         class="list-table-action-btn"
         type="success"
         plain
+        round
         :icon="Refresh"
         :disabled="!canPlasmid"
         title="新建一张质粒转染，状态待转染。同一张 A组单只能交一次。"
@@ -27,6 +29,7 @@
         class="list-table-action-btn"
         type="danger"
         plain
+        round
         :icon="Delete"
         title="只删这一张 A组单"
         @click="$emit('delete', row)"

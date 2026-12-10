@@ -150,6 +150,8 @@
     >
       <template #actions>
         <ElButton
+          class="mol-round-action"
+          round
           size="small"
           type="primary"
           :disabled="!canConfirm || !ownsEditing || editingRow?.status === '已确认'"

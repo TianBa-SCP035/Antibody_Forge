@@ -105,7 +105,7 @@
       @shift="shiftEditor"
     >
       <template #actions>
-        <ElButton size="small" type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
+        <ElButton class="mol-round-action" round size="small" type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
       </template>
       <template #field="{ field }">
         <span v-if="readonlyKeys.has(field.key)">{{ display(field.key) }}</span>

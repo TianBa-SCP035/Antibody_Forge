@@ -13,15 +13,17 @@ from fastapi import UploadFile
 from sqlalchemy import false, func, or_, select, text
 from sqlalchemy.orm import Session
 
-from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.menu_unread.service import forget_now, remember_new
 
 from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
+from models.discovery import DiscoveryNgsRun
 from models.molecular_cell import (
     MolecularLibraryInbound,
     MolecularLibraryInboundImage,
     MolecularLibraryOrder,
+    MolecularTransfectionOrder,
 )
 from modules.discovery.ngs import service as ngs_service
 from modules.molecular_cell.library_orders import service
@@ -406,6 +408,7 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
         library_location = order.library_location or ""
         fridge_location = record.fridge_location or ""
         group["items"].append({
+            "inbound_id": record.id,
             "order_id": record.order_id,
             "library_code": record.library_code or "",
             "fridge_location": fridge_location,
@@ -653,3 +656,177 @@ def image_file(db: Session, image_id: int, scope: service.TypeScope = None) -> t
     if not path.is_file():
         raise NotFoundError("图片不存在")
     return image.original_name, path
+
+
+_RESETTABLE = {service.STATUS_WAIT_INBOUND, service.STATUS_DONE}
+
+
+def _unlink_stored(paths: list[str]) -> None:
+    root = _uploads_root()
+    for storage_path in paths:
+        try:
+            path = contained_path(root, storage_path)
+        except ValueError:
+            continue
+        try:
+            if path.is_file():
+                path.unlink(missing_ok=True)
+        except OSError:
+            continue
+
+
+def _drop_image_rows(db: Session, batch_keys: set[str]) -> list[str]:
+    if not batch_keys:
+        return []
+    images = db.scalars(
+        select(MolecularLibraryInboundImage).where(
+            MolecularLibraryInboundImage.batch_key.in_(list(batch_keys))
+        )
+    ).all()
+    paths: list[str] = []
+    for image in images:
+        paths.append(image.storage_path)
+        db.delete(image)
+    return paths
+
+
+def _handoff_reason(db: Session, order: MolecularLibraryOrder) -> str | None:
+    label = _label(order)
+    transfection_id = db.scalar(
+        select(MolecularTransfectionOrder.transfection_order_id).where(
+            MolecularTransfectionOrder.source_library_order_id == order.library_order_id
+        )
+    )
+    if transfection_id:
+        return f"{label} 已交接为转染工单 {transfection_id}，这次不删"
+    ngs_run_id = db.scalar(
+        select(DiscoveryNgsRun.ngs_run_id).where(
+            DiscoveryNgsRun.source_library_order_id == order.library_order_id
+        )
+    )
+    if ngs_run_id:
+        return f"{label} 已交接为 NGS 测序单 {ngs_run_id}，这次不删"
+    return None
+
+
+def _skip_reason(db: Session, order: MolecularLibraryOrder) -> str | None:
+    if order.status not in _RESETTABLE:
+        return f"{_label(order)} 现在是{order.status}，不是待入库或已完成，这次不删"
+    return _handoff_reason(db, order)
+
+
+def _records_to_delete(
+    db: Session,
+    *,
+    batch_key: str | None,
+    inbound_id: int | None,
+    scope: service.TypeScope,
+) -> list[MolecularLibraryInbound]:
+    chosen_id = int(inbound_id) if inbound_id else None
+    chosen_key = str(batch_key or "").strip()
+    if bool(chosen_id) == bool(chosen_key):
+        raise ValueError("请选择要删除的一批或一行")
+    if chosen_id:
+        record = db.get(MolecularLibraryInbound, chosen_id)
+        if record is None:
+            raise NotFoundError("这条入库记录不存在")
+        order = db.get(MolecularLibraryOrder, record.order_id)
+        if order is None or not service._in_scope(order.build_type, scope):
+            raise NotFoundError("这条入库记录不存在")
+        return [record]
+    if not _BATCH_KEY.fullmatch(chosen_key):
+        raise ValueError("入库批次不正确")
+    rows = db.scalars(
+        select(MolecularLibraryInbound)
+        .where(MolecularLibraryInbound.batch_key == chosen_key)
+        .order_by(MolecularLibraryInbound.id.asc())
+    ).all()
+    if not rows:
+        raise NotFoundError("这批入库记录不存在")
+    visible: list[MolecularLibraryInbound] = []
+    for record in rows:
+        order = db.get(MolecularLibraryOrder, record.order_id)
+        if order is not None and service._in_scope(order.build_type, scope):
+            visible.append(record)
+    if not visible:
+        raise NotFoundError("这批入库记录不存在")
+    return visible
+
+
+def delete_records(
+    db: Session,
+    *,
+    batch_key: str | None = None,
+    inbound_id: int | None = None,
+    scope: service.TypeScope = None,
+) -> dict[str, Any]:
+    """删一整批（同一个 IB- batch_key）或其中一行入库记录。
+
+    待入库、已完成且还没交接的工单回到待入库，并清空库位置。库批次号和文库位置不动。
+    其它状态，或已经交到转染 / NGS 的，这一行留下并说明原因。
+    这一行是该库批次号在这次入库里的最后一行时收掉库批次图片；整批都没了再收补传图。
+    """
+    candidates = _records_to_delete(db, batch_key=batch_key, inbound_id=inbound_id, scope=scope)
+    deleting: list[tuple[MolecularLibraryInbound, MolecularLibraryOrder]] = []
+    skipped: list[dict[str, Any]] = []
+    for record in candidates:
+        order = db.get(MolecularLibraryOrder, record.order_id)
+        if order is None:
+            skipped.append({
+                "id": record.id,
+                "order_id": record.order_id,
+                "library_code": record.library_code or "",
+                "reason": f"入库记录 {record.id} 对应的工单不存在，这次不删",
+            })
+            continue
+        reason = _skip_reason(db, order)
+        if reason:
+            skipped.append({
+                "id": record.id,
+                "order_id": order.id,
+                "library_code": order.library_code or "",
+                "reason": reason,
+            })
+            continue
+        deleting.append((record, order))
+    if not deleting:
+        return {"deleted": [], "skipped": skipped}
+    pairs: set[tuple[str, str]] = set()
+    touched_batches: set[str] = set()
+    deleted_ids: list[int] = []
+    deleted: list[dict[str, Any]] = []
+    reset_orders: dict[int, MolecularLibraryOrder] = {}
+    for record, order in deleting:
+        pairs.add((record.batch_key, str(record.library_batch_no or "").strip()))
+        touched_batches.add(record.batch_key)
+        deleted_ids.append(int(record.id))
+        deleted.append({
+            "id": record.id,
+            "order_id": order.id,
+            "library_code": order.library_code or "",
+        })
+        reset_orders[int(order.id)] = order
+        db.delete(record)
+    for order in reset_orders.values():
+        order.status = service.STATUS_WAIT_INBOUND
+        order.fridge_location = None
+    try:
+        db.flush()
+        paths = discard_unused_library_batch_images(db, pairs)
+        empty_batches = {
+            key
+            for key in touched_batches
+            if not db.scalar(
+                select(func.count())
+                .select_from(MolecularLibraryInbound)
+                .where(MolecularLibraryInbound.batch_key == key)
+            )
+        }
+        paths.extend(_drop_image_rows(db, empty_batches))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    _unlink_stored(paths)
+    forget_now(db, "library_inbound", deleted_ids)
+    return {"deleted": deleted, "skipped": skipped}

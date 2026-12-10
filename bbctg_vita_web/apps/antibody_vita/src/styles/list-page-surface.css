@@ -181,6 +181,25 @@ html body .is-list-table-locked.is-list-table-locked {
   font-size: var(--list-filter-button-font-size);
 }
 
+/* 分子与细胞操作列：一组按钮两端圆角。不要套到血清、发现。 */
+.mol-round-actions.el-button-group > .el-button:first-child {
+  border-top-left-radius: 20px;
+  border-bottom-left-radius: 20px;
+}
+
+.mol-round-actions.el-button-group > .el-button:last-child {
+  border-top-right-radius: 20px;
+  border-bottom-right-radius: 20px;
+}
+
+.mol-round-actions.el-button-group > .el-button:not(:first-child):not(:last-child) {
+  border-radius: 0;
+}
+
+.el-button.mol-round-action {
+  border-radius: 20px;
+}
+
 /* 把上面的筛选变量套到 EP 控件上。必须包在 .list-filter-controls 里；写了 size 的走 EP 自己的尺寸 */
 
 .list-filter-controls .el-input:not(.el-input--small):not(.el-input--large) {

@@ -1,8 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElButton, ElMessage, ElTable, ElTableColumn, ElUpload } from 'element-plus'
+import { Delete, Upload } from '@element-plus/icons-vue'
+import { ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
 
 import {
+  deleteLibraryInbound,
   fetchLibraryInboundRecords,
   libraryInboundImageUrl,
   LIBRARY_EDIT,
@@ -49,6 +51,53 @@ async function uploadImages(group, request) {
   }
 }
 
+async function reportDelete(result) {
+  const deleted = result?.deleted || []
+  const skipped = result?.skipped || []
+  if (skipped.length) {
+    const lines = []
+    if (deleted.length) lines.push(`已删除 ${deleted.length} 行`)
+    skipped.forEach((item) => lines.push(item.reason))
+    await ElMessageBox.alert(lines.join('\n'), '删除入库记录')
+  } else if (deleted.length) {
+    ElMessage.success('已删除，工单回到待入库')
+  }
+  await load()
+}
+
+async function removeInbound(payload, confirmText) {
+  try {
+    await ElMessageBox.confirm(confirmText, '删除入库记录', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    const result = await deleteLibraryInbound(payload)
+    await reportDelete(result)
+  } catch (error) {
+    notifyApiError(error, { messages: { default: '删除入库记录失败' } })
+  }
+}
+
+function removeBatch(group) {
+  return removeInbound(
+    { batch_key: group.batch_key },
+    `删除 ${dayLabel(group)} 这一整批入库记录？待入库或已完成的工单会回到待入库，库位置清空，可以再一键入库。`,
+  )
+}
+
+function removeRow(row) {
+  const label = row.library_code || row.order_id
+  return removeInbound(
+    { id: row.inbound_id },
+    `删除建库编号 ${label} 这一行入库记录？待入库或已完成的工单会回到待入库，库位置清空。`,
+  )
+}
+
 async function openImage(image) {
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
@@ -89,8 +138,19 @@ onBeforeUnmount(() => {
             :show-file-list="false"
             :http-request="(request) => uploadImages(group, request)"
           >
-            <ElButton size="small">补传图片</ElButton>
+            <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round :icon="Upload">补传图片</ElButton>
           </ElUpload>
+          <ElButton
+            v-if="canEdit && !group.legacy"
+            class="list-table-action-btn mol-round-action"
+            type="danger"
+            plain
+            round
+            :icon="Delete"
+            @click="removeBatch(group)"
+          >
+            删除整批
+          </ElButton>
         </header>
         <div v-if="group.images?.length" class="image-line">
           <button
@@ -116,7 +176,7 @@ onBeforeUnmount(() => {
             :show-file-list="false"
             :http-request="(request) => uploadImages(batch, request)"
           >
-            <ElButton size="small">上传图片</ElButton>
+            <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round :icon="Upload">上传图片</ElButton>
           </ElUpload>
           <button
             v-for="image in batch.images || []"
@@ -137,6 +197,20 @@ onBeforeUnmount(() => {
           </ElTableColumn>
           <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" />
           <ElTableColumn prop="inbound_on" label="入库日期" width="120" />
+          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="120" align="center">
+            <template #default="{ row }">
+              <ElButton
+                class="list-table-action-btn mol-round-action"
+                type="danger"
+                plain
+                round
+                :icon="Delete"
+                @click="removeRow(row)"
+              >
+                删除
+              </ElButton>
+            </template>
+          </ElTableColumn>
         </ElTable>
       </article>
     </section>

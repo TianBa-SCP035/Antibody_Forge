@@ -402,9 +402,10 @@
         />
         <el-button
           v-if="canEditRow(editingRow) && editingRow.source_discovery_id"
-          class="list-table-action-btn"
+          class="list-table-action-btn mol-round-action"
           type="primary"
           plain
+          round
           :icon="Box"
           title="把来源发现安排在库的冻存细胞提交出库申请"
           @click="openRowCheckout(editingRow)"

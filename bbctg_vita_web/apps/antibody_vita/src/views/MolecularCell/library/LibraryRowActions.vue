@@ -1,10 +1,11 @@
 <template>
   <div class="action-cell" @click.stop>
-    <el-button-group>
+    <el-button-group class="mol-round-actions">
       <el-button
         class="list-table-action-btn"
         type="primary"
         plain
+        round
         :icon="Document"
         :class="{ 'no-permission-btn': !canView }"
         :title="!canView ? '您没有权限查看文库质检' : ''"
@@ -16,6 +17,7 @@
         class="list-table-action-btn"
         type="success"
         plain
+        round
         :icon="CopyDocument"
         :class="{ 'no-permission-btn': !canHandoffThis }"
         :title="handoffTitle"
@@ -25,8 +27,9 @@
       </el-button>
       <el-button
         class="list-table-action-btn"
-        type="warning"
+        type="danger"
         plain
+        round
         :icon="Delete"
         :class="{ 'no-permission-btn': !canEdit }"
         :title="!canEdit ? '您没有权限删除工单' : ''"

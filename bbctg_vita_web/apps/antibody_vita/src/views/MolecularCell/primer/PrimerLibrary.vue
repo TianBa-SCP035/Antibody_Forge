@@ -232,11 +232,12 @@
         </template>
         <template #actions="{ row }">
           <div class="sheet-actions" @mousedown.stop @click.stop @dblclick.stop>
-            <ElButtonGroup>
+            <ElButtonGroup class="mol-round-actions">
               <ElButton
                 class="list-table-action-btn"
                 type="primary"
                 plain
+                round
                 :icon="Edit"
                 :class="{ 'no-permission-btn': !canEdit }"
                 @click="openEdit(row)"
@@ -247,6 +248,7 @@
                 class="list-table-action-btn"
                 type="success"
                 plain
+                round
                 :icon="row.active ? CircleClose : CircleCheck"
                 :loading="savingId === row.id"
                 :class="{ 'no-permission-btn': !canEdit }"
@@ -256,8 +258,9 @@
               </ElButton>
               <ElButton
                 class="list-table-action-btn"
-                type="warning"
+                type="danger"
                 plain
+                round
                 :icon="Delete"
                 :loading="deletingId === row.id"
                 :class="{ 'no-permission-btn': !canManage }"

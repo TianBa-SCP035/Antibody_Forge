@@ -1,10 +1,11 @@
 <template>
   <div class="action-cell" @click.stop>
-    <el-button-group>
+    <el-button-group class="mol-round-actions">
       <el-button
         class="list-table-action-btn"
         type="info"
         plain
+        round
         :icon="CircleCheck"
         :class="{ 'no-permission-btn': !canEdit }"
         :title="concludeTitle"
@@ -14,8 +15,9 @@
       </el-button>
       <el-button
         class="list-table-action-btn"
-        type="warning"
+        type="danger"
         plain
+        round
         :icon="Delete"
         :class="{ 'no-permission-btn': !canEdit }"
         :title="deleteTitle"

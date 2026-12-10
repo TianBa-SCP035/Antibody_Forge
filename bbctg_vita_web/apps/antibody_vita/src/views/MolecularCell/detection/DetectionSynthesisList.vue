@@ -93,6 +93,8 @@
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
+                class="mol-round-action"
+                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -107,6 +109,8 @@
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
+                class="mol-round-action"
+                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -181,6 +185,8 @@
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
+                class="mol-round-action"
+                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -195,6 +201,8 @@
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
+                class="mol-round-action"
+                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -213,7 +221,7 @@
             <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
           </template>
           <template #actions="{ row }">
-            <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+            <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
             <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
           </template>
         </WorkbenchSheet>

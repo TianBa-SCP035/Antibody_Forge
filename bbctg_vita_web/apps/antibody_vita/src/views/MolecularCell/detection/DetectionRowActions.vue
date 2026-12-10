@@ -1,10 +1,11 @@
 <template>
   <div class="action-cell" @mousedown.stop @click.stop>
-    <el-button-group>
+    <el-button-group class="mol-round-actions">
       <el-button
         class="list-table-action-btn"
         type="info"
         plain
+        round
         :icon="CircleCheck"
         :class="{ 'no-permission-btn': !canEdit }"
         :title="concludeTitle"
@@ -16,6 +17,7 @@
         class="list-table-action-btn"
         type="success"
         plain
+        round
         :icon="CopyDocument"
         :class="{ 'no-permission-btn': !canEdit }"
         :title="handoffTitle"
@@ -28,6 +30,7 @@
         class="list-table-action-btn"
         type="danger"
         plain
+        round
         :icon="Delete"
         title="只删这一张检测单，不删来源转染单，也不改转染状态"
         @click="$emit('delete', row)"

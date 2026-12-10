@@ -303,3 +303,11 @@ export function uploadLibraryInboundImages(batchKey: string, files: File[]) {
 export function libraryInboundImageUrl(imageId: number) {
   return `/api/molecular-cell/library-orders/inbound_images/${imageId}`;
 }
+
+export function deleteLibraryInbound(payload: { batch_key?: string; id?: number }) {
+  return requestClient.post(
+    '/molecular-cell/library-orders/inbound_delete',
+    payload,
+    skipGlobalErrorHandler,
+  );
+}

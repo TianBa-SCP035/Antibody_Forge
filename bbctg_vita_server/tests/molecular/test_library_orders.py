@@ -2064,6 +2064,42 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(untouched["positive_cell_count"], "旧打管：1E4")
         self.assertIsNone(untouched["group_name"])
 
+    def test_pooled_bcr_splits_mixed_lines_on_handoff_and_create(self):
+        text = "达普打管-1：8.6E3\n纯分组名\n达普打管-2:1E4\n\n  达普打管高1 ： 1E4  "
+        row = self._discovery(positive_cell_count=text)
+        handed = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "positive_cell_count": text,
+                    }
+                ],
+            },
+        )["items"][0]
+        self.assertEqual(
+            handed["group_name"],
+            "达普打管-1\n纯分组名\n达普打管-2:1E4\n达普打管高1",
+        )
+        self.assertEqual(handed["positive_cell_count"], "8.6E3\n1E4")
+        self.assertEqual(self.db.get(DiscoveryWorkbench, row["id"]).positive_cell_count, row["positive_cell_count"])
+
+        created = service.save(
+            self.db,
+            {"build_type": service.BUILD_POOLED_BCR, "positive_cell_count": text},
+        )
+        self.assertEqual(created["group_name"], handed["group_name"])
+        self.assertEqual(created["positive_cell_count"], "8.6E3\n1E4")
+        kept = service.save(
+            self.db,
+            {"id": created["id"], "positive_cell_count": "另一行：2E3\n只进分组"},
+        )
+        self.assertEqual(kept["group_name"], created["group_name"])
+        self.assertEqual(kept["positive_cell_count"], "2E3")
+
     def test_handoff_splits_positive_cell_count_by_item_group(self):
         row = self._discovery(positive_cell_count="1组: 500\n2组: 800\n3组: 1200")
         result = service.handoff(

@@ -587,19 +587,33 @@ def _split_pooled_bcr_tube_name(
     positive_cell_count: str | None,
     group_name: str | None,
 ) -> tuple[str | None, str | None]:
-    """混管 H/K/L：第一个全角冒号前是打管名，后面只留细胞数。
+    """混管 H/K/L：阳性细胞数按行拆。整段没有全角冒号则两列保持原样。
 
-    没有全角冒号，或只有半角冒号，两列都保持原样。分组名已有内容不覆盖。
+    有全角冒号时，该行以第一个全角冒号分，前半进分组名，后半留细胞数。
+    没有全角冒号的行整行进分组名，半角冒号不拆。空行跳过。分组名已有内容不覆盖。
     """
     text = positive_cell_count if isinstance(positive_cell_count, str) else None
     if not text or "：" not in text:
         return positive_cell_count, group_name
-    prefix, suffix = text.split("：", 1)
-    prefix = prefix.strip()
-    suffix = suffix.strip() or None
-    if prefix and not str(group_name or "").strip():
-        group_name = clean_text(FIELDS["group_name"], prefix, keep_breaks=True)
-    return suffix, group_name
+    names: list[str] = []
+    counts: list[str] = []
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if not line:
+            continue
+        if "：" not in line:
+            names.append(line)
+            continue
+        prefix, suffix = line.split("：", 1)
+        prefix = prefix.strip()
+        suffix = suffix.strip()
+        if prefix:
+            names.append(prefix)
+        if suffix:
+            counts.append(suffix)
+    if names and not str(group_name or "").strip():
+        group_name = clean_text(FIELDS["group_name"], "\n".join(names), keep_breaks=True)
+    return "\n".join(counts) or None, group_name
 
 
 def _apply_catalog_reference(

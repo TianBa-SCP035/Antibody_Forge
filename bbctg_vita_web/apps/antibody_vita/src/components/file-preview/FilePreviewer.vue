@@ -8,6 +8,8 @@ const props = defineProps({
   fileName: { type: String, default: '' },
   mimeType: { type: String, default: '' },
   height: { type: String, default: '100%' },
+  maxRows: { type: Number, default: 200 },
+  maxCols: { type: Number, default: 24 },
 })
 
 const emit = defineEmits(['loading-change'])
@@ -110,9 +112,11 @@ async function loadPreview() {
       const workbook = XLSX.read(arrayBuffer, { type: 'array' })
       const sheet = workbook.Sheets[workbook.SheetNames[0]]
       const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
-      tableRows.value = rows.slice(0, 200).map((row) => row.slice(0, 24))
-      if (rows.length > 200 || rows.some((row) => row.length > 24)) {
-        previewNote.value = '表格内容较大，仅显示首个工作表的前 200 行、24 列'
+      const maxRows = props.maxRows > 0 ? props.maxRows : 200
+      const maxCols = props.maxCols > 0 ? props.maxCols : 24
+      tableRows.value = rows.slice(0, maxRows).map((row) => row.slice(0, maxCols))
+      if (rows.length > maxRows || rows.some((row) => row.length > maxCols)) {
+        previewNote.value = `表格内容较大，仅显示首个工作表的前 ${maxRows} 行、${maxCols} 列`
       }
       return
     }

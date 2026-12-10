@@ -1596,6 +1596,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         allowed = {
             "discovery.synthesis_progress.edit",
             "discovery.synthesis_progress.affinity_edit",
+            "discovery.synthesis_progress.flow_edit",
         }
         self.assertEqual(set(upload.codes), allowed)
         self.assertEqual(set(delete.codes), allowed)
@@ -1610,7 +1611,7 @@ class SynthesisAffinityFileTests(DbTestCase):
 
     def test_result_channels_stay_apart_from_drawer_files(self):
         row = self._order()
-        for kind in ("flow_ppt", "flow_excel", "func_exp", "affinity_bulk", "affinity_excel"):
+        for kind in ("flow_ppt", "flow_excel", "func_exp", "affinity_bulk", "affinity_small", "affinity_excel"):
             self.assertLessEqual(len(kind), 16)
             self.assertNotIn(kind, {"abi", "fast", "table", "clc", "zip", "other"})
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1634,6 +1635,7 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertIn(next(item["id"] for item in first if item["file_kind"] == "flow_excel"), {item["id"] for item in both})
                 affinity_files.add_archive(self.db, row.id, "aff.xlsx", _result_xlsx("人的亲和力", ["positive"]), channel="affinity_excel")
                 affinity_files.add_archive(self.db, row.id, "bulk.pdf", b"%PDF", channel="affinity_bulk")
+                affinity_files.add_archive(self.db, row.id, "small.txt", b"SMALL", channel="affinity_small")
                 with self.assertRaisesRegex(ValueError, "流式PPT只收 ppt、pptx"):
                     affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"PK", channel="flow_ppt")
                 with self.assertRaisesRegex(ValueError, "流式Excel只收 xls、xlsx"):
@@ -1647,18 +1649,41 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertIn("flow_excel", kinds)
         affinity = UserContext(1, "aff", "亲和力", [], ["discovery.synthesis_progress.affinity_edit"])
         full = UserContext(2, "edit", "全部", [], ["discovery.synthesis_progress.edit"])
+        flow = UserContext(3, "flow", "流式", [], ["discovery.synthesis_progress.flow_edit"])
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(affinity, "flow_excel")
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(affinity, "func_exp")
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(affinity, "affinity_bulk")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(affinity, "affinity_small")
         routes._require_channel_edit(affinity, "affinity_excel")
         routes._require_channel_edit(affinity, None)
         routes._require_channel_edit(full, "flow_ppt")
+        routes._require_channel_edit(full, "func_exp")
+        routes._require_channel_edit(flow, "flow_ppt")
+        routes._require_channel_edit(flow, "flow_excel")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, "func_exp")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, "affinity_bulk")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, "affinity_small")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, "affinity_excel")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(flow, None)
         self.assertTrue(affinity_files.requires_full_edit("func_exp"))
+        self.assertTrue(affinity_files.requires_full_edit("affinity_bulk"))
+        self.assertTrue(affinity_files.requires_full_edit("affinity_small"))
+        self.assertFalse(affinity_files.requires_full_edit("flow_ppt"))
+        self.assertFalse(affinity_files.requires_full_edit("flow_excel"))
         self.assertFalse(affinity_files.requires_full_edit("affinity_excel"))
         self.assertFalse(affinity_files.requires_full_edit(None))
+        self.assertTrue(affinity_files.is_flow_result("flow_ppt"))
+        self.assertTrue(affinity_files.is_flow_result("flow_excel"))
+        self.assertFalse(affinity_files.is_flow_result("func_exp"))
 
     def test_positive_rates_use_latest_excel_and_leave_blank_when_unknown(self):
         row = self._order()
@@ -1681,6 +1706,9 @@ class SynthesisAffinityFileTests(DbTestCase):
                 empty = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == missing.id)
                 self.assertEqual(empty["flow_positive_rate"], "")
                 self.assertEqual(empty["affinity_positive_rate"], "")
+                self.assertIsNone(empty["affinity_excel_file"])
+                self.assertEqual(listed["affinity_excel_file"]["original_name"], "bad.xlsx")
+                self.assertNotIn("affinity_excel_file", [field for _, field in service.EXPORT_COLUMNS])
         self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "5/7（71.4%）")
         self.assertEqual(positive_rate.rate_for_bytes(affinity, ".xlsx", "affinity_excel"), "4/5（80.0%）")
         self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合 ", ["√"]), ".xlsx", "flow_excel"), "1/1（100.0%）")
@@ -1692,6 +1720,49 @@ class SynthesisAffinityFileTests(DbTestCase):
         split = "人结合".encode("utf-16le")
         head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]
         self.assertEqual(positive_rate._parse_sst([head, bytes([1]) + split[2:]]), ["人结合"])
+
+    def test_affinity_excel_is_stored_after_decrypt_and_points_at_latest(self):
+        row = self._order()
+        plain = _result_xlsx("人的亲和力", ["positive", "no"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                def _rewrite(_db, path, decrypt_user_id=None):
+                    Path(path).write_bytes(plain)
+                    return True
+
+                with patch(
+                    "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                    side_effect=_rewrite,
+                ):
+                    saved = affinity_files.add_archive(self.db, row.id, "secret.xlsx", b"encrypted", channel="affinity_excel")
+                record = next(item for item in saved if item["original_name"] == "secret.xlsx")
+                self.assertEqual(record["byte_size"], len(plain))
+                stored, _name = affinity_files.file_download(self.db, record["id"])
+                self.assertEqual(stored.read_bytes(), plain)
+                with patch(
+                    "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                ) as flow_decrypt:
+                    affinity_files.add_archive(
+                        self.db,
+                        row.id,
+                        "flow.xlsx",
+                        _result_xlsx("人结合", ["√"]),
+                        channel="flow_excel",
+                    )
+                flow_decrypt.assert_not_called()
+                with patch(
+                    "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                    return_value=False,
+                ) as skipped:
+                    kept = affinity_files.add_archive(self.db, row.id, "plain.xlsx", plain, channel="affinity_excel")
+                skipped.assert_called_once()
+                latest = next(item for item in kept if item["original_name"] == "plain.xlsx")
+                kept_path, _name = affinity_files.file_download(self.db, latest["id"])
+                self.assertEqual(kept_path.read_bytes(), plain)
+                listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
+                self.assertEqual(listed["affinity_excel_file"]["id"], latest["id"])
+                self.assertEqual(listed["affinity_excel_file"]["original_name"], "plain.xlsx")
+                self.assertEqual(listed["affinity_positive_rate"], "1/2（50.0%）")
 
 
 def _result_xlsx(header: str, values: list[str]) -> bytes:

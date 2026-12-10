@@ -2,6 +2,8 @@
 
 import io
 import secrets
+import shutil
+import tempfile
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import NotFoundError
+from integrations.drm_service import decrypt_upload_file_if_available
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
@@ -32,8 +35,9 @@ ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
 # 列表上的结果分组。和抽屉验证文件的 zip / abi / fast / table / clc / other 分开。
 AFFINITY_RESULT_KIND = "affinity_excel"
-FULL_EDIT_KINDS = frozenset({"flow_ppt", "flow_excel", "func_exp", "affinity_bulk"})
-CHANNEL_KINDS = FULL_EDIT_KINDS | {AFFINITY_RESULT_KIND}
+FLOW_RESULT_KINDS = frozenset({"flow_ppt", "flow_excel"})
+FULL_EDIT_KINDS = frozenset({"func_exp", "affinity_bulk", "affinity_small"})
+CHANNEL_KINDS = FULL_EDIT_KINDS | FLOW_RESULT_KINDS | {AFFINITY_RESULT_KIND}
 LIMITED_CHANNEL_SUFFIXES = {
     "flow_ppt": frozenset({".ppt", ".pptx"}),
     "flow_excel": frozenset({".xls", ".xlsx"}),
@@ -182,6 +186,49 @@ def _write_stored(relative: str, content: bytes, written: list[Path]) -> str:
     return storage_path
 
 
+def decrypt_affinity_excel(db: Session, content: bytes, suffix: str) -> bytes:
+    """亲和力结果 Excel 先按现有 DRM 解密，再拿盘上的字节去存。
+
+    解密没开、文件已是明文，或解密失败时，仍返回盘上的字节，不挡上传。
+    """
+    temp_dir = Path(tempfile.mkdtemp(prefix="synthesis-affinity-excel-"))
+    path = temp_dir / f"upload{suffix or '.xlsx'}"
+    try:
+        path.write_bytes(content)
+        decrypt_upload_file_if_available(db, path)
+        return path.read_bytes()
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def latest_excel_by_order(db: Session, order_ids: list[int]) -> dict[int, dict[str, Any] | None]:
+    """每张工单最新一份亲和力结果 Excel。没有就是 None。不是数据库列。"""
+    ids = list(dict.fromkeys(int(item) for item in order_ids if item))
+    found: dict[int, dict[str, Any] | None] = {item: None for item in ids}
+    if not ids:
+        return found
+    rows = db.scalars(
+        select(_File)
+        .where(_File.order_id.in_(ids), _File.file_kind == AFFINITY_RESULT_KIND)
+        .order_by(_File.id.desc())
+    ).all()
+    for record in rows:
+        if found.get(record.order_id) is not None:
+            continue
+        found[record.order_id] = {
+            "id": record.id,
+            "original_name": record.original_name,
+            "mime_type": record.mime_type or "",
+        }
+    return found
+
+
+def attach_latest_excel(db: Session, items: list[dict[str, Any]]) -> None:
+    found = latest_excel_by_order(db, [int(item["id"]) for item in items if item.get("id")])
+    for item in items:
+        item["affinity_excel_file"] = found.get(int(item["id"])) if item.get("id") else None
+
+
 def load_order(db: Session, row_id: int, *, lock: bool = False) -> _Order:
     stmt = select(_Order).where(_Order.id == row_id)
     row = db.scalar(stmt.with_for_update() if lock else stmt)
@@ -206,8 +253,13 @@ def normalize_channel(value: str | None) -> str | None:
 
 
 def requires_full_edit(kind: str | None) -> bool:
-    """流式结果、功能实验、大体积亲和力结果只有全部编辑能上传和删除。"""
+    """功能实验、蛋白亲和力（大体积、小体积）只有全部编辑能上传和删除。"""
     return str(kind or "") in FULL_EDIT_KINDS
+
+
+def is_flow_result(kind: str | None) -> bool:
+    """流式 PPT、流式 Excel：全部编辑或流式实验员可以上传和删除。"""
+    return str(kind or "") in FLOW_RESULT_KINDS
 
 
 def load_file(db: Session, file_id: int) -> _File:
@@ -243,6 +295,8 @@ def add_archive(
     limited = LIMITED_CHANNEL_SUFFIXES.get(channel or "")
     if channel and limited is not None and suffix not in limited:
         raise ValueError(LIMITED_CHANNEL_MESSAGE[channel])
+    if channel == AFFINITY_RESULT_KIND:
+        content = decrypt_affinity_excel(db, content, suffix)
     is_archive = channel is None and suffix == ARCHIVE_SUFFIX
     members = _archive_members(content) if is_archive else []
     outer_kind = channel or (ARCHIVE_KIND if is_archive else _kind_for_name(name))

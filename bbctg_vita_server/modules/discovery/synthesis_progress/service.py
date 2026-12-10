@@ -18,7 +18,7 @@ from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
-from modules.discovery.synthesis_progress import positive_rate
+from modules.discovery.synthesis_progress import affinity_files, positive_rate
 from modules.discovery.synthesis_progress.constants import (
     ACTIVE_STATUSES,
     AFFINITY_RESULT_OPTIONS,
@@ -418,6 +418,7 @@ def serialize_orders(db: Session, rows: list[DiscoverySynthesisOrder]) -> list[d
         for row in rows
     ]
     positive_rate.attach(db, items)
+    affinity_files.attach_latest_excel(db, items)
     return items
 
 

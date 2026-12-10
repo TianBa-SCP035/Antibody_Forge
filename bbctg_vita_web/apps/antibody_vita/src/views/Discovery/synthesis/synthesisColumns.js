@@ -557,13 +557,13 @@ export const FIELDS = defineFields({
   },
 });
 
-/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后，功能实验贴在负责人后，大体积亲和力紧跟功能实验。 */
+/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后，功能实验贴在负责人后，蛋白亲和力紧跟功能实验。 */
 export const RESULT_GROUPS = Object.freeze([
   {
     key: 'affinity_excel_result',
     label: '亲和力结果',
     after: 'affinity_date',
-    width: 148,
+    width: 96,
     manage: 'affinity',
     slots: [
       {
@@ -579,7 +579,7 @@ export const RESULT_GROUPS = Object.freeze([
     label: '流式结果',
     after: 'flow_date',
     width: 240,
-    manage: 'full',
+    manage: 'flow',
     slots: [
       {
         kind: 'flow_ppt',
@@ -612,15 +612,21 @@ export const RESULT_GROUPS = Object.freeze([
     ],
   },
   {
-    key: 'affinity_bulk',
-    label: '大体积亲和力',
+    key: 'protein_affinity',
+    label: '蛋白亲和力',
     after: 'func_exp',
-    width: 148,
+    width: 292,
     manage: 'full',
     slots: [
       {
         kind: 'affinity_bulk',
         label: '大体积亲和力',
+        accept: '',
+        hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
+      },
+      {
+        kind: 'affinity_small',
+        label: '小体积亲和力',
         accept: '',
         hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
       },

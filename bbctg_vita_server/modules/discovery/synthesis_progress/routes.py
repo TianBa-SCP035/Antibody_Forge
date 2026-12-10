@@ -32,7 +32,11 @@ PERMISSION_SCOPES = {
 ANY_EDIT_PERMISSIONS = tuple(PERMISSION_SCOPES)
 CLAIM_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_PM_EDIT_PERMISSION)
 ARRANGE_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_PM_EDIT_PERMISSION, SYNTHESIS_ENG_EDIT_PERMISSION)
-AFFINITY_FILE_PERMISSIONS = (SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_AFFINITY_EDIT_PERMISSION)
+AFFINITY_FILE_PERMISSIONS = (
+    SYNTHESIS_EDIT_PERMISSION,
+    SYNTHESIS_AFFINITY_EDIT_PERMISSION,
+    SYNTHESIS_FLOW_EDIT_PERMISSION,
+)
 
 
 SynthesisFields = fields_request_model("SynthesisOrderFields", service.FIELDS)
@@ -322,8 +326,16 @@ def synthesis_plate_layout_query(
 
 
 def _require_channel_edit(context: UserContext, kind: str | None) -> None:
-    if affinity_files.requires_full_edit(kind) and not context.allows(SYNTHESIS_EDIT_PERMISSION):
-        raise permission_denied(SYNTHESIS_EDIT_PERMISSION)
+    if affinity_files.requires_full_edit(kind):
+        if not context.allows(SYNTHESIS_EDIT_PERMISSION):
+            raise permission_denied(SYNTHESIS_EDIT_PERMISSION)
+        return
+    if affinity_files.is_flow_result(kind):
+        if not context.allows(SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_FLOW_EDIT_PERMISSION):
+            raise permission_denied(SYNTHESIS_FLOW_EDIT_PERMISSION)
+        return
+    if not context.allows(SYNTHESIS_EDIT_PERMISSION, SYNTHESIS_AFFINITY_EDIT_PERMISSION):
+        raise permission_denied(SYNTHESIS_AFFINITY_EDIT_PERMISSION)
 
 
 def _files_payload(db: Session, order_id: int, files: list) -> dict:

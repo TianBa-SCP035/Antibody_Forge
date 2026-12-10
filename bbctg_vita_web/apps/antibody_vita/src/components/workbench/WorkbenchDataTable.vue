@@ -89,14 +89,14 @@
       :modal="false"
       :lock-scroll="false"
     >
-      <p class="wb-col-picker-hint">与 Excel 相同的字段。拖动可调序，序号和操作固定。点字段后的圆点切换字体颜色，只对自己生效。</p>
+      <p class="wb-col-picker-hint">{{ pickerHint }}</p>
       <el-checkbox-group v-model="visibleDraft" class="wb-col-picker">
         <div
           v-for="col in orderDraft"
           :key="col.key"
           class="wb-col-picker-item"
-          :class="[columnTextClass(colorDraft[col.key]), { 'is-pinned': isPinned(col.key), 'is-dragging': pickerDragFrom === col.key }]"
-          :draggable="!isPinned(col.key)"
+          :class="[columnTextClass(colorDraft[col.key]), { 'is-pinned': isPinned(col.key), 'is-anchored': isAnchored(col.key), 'is-dragging': pickerDragFrom === col.key }]"
+          :draggable="!isPinned(col.key) && !isAnchored(col.key)"
           @dragstart="onPickerDragStart($event, col)"
           @dragover.prevent="onPickerDragOver(col)"
           @dragend="onPickerDragEnd"
@@ -105,7 +105,7 @@
             :label="col.key"
             :disabled="isPinned(col.key)"
           >
-            {{ col.label }}
+            {{ col.pickerLabel || col.label }}
           </el-checkbox>
           <button
             v-if="!isPinned(col.key)"
@@ -376,6 +376,10 @@ export default {
     anchorColumns: { type: Array, default: () => [] },
     headerMenuStates: { type: Object, default: null },
     selectable: { type: Boolean, default: false },
+    pickerHint: {
+      type: String,
+      default: '与 Excel 相同的字段。拖动可调序，序号和操作固定。点字段后的圆点切换字体颜色，只对自己生效。',
+    },
   },
   emits: ['reorder', 'header-menu'],
   data() {
@@ -488,8 +492,9 @@ export default {
     },
     applyColumnPicker() {
       const visible = new Set(this.visibleDraft)
-      this.orderedColumns = this.orderDraft
-      this.hiddenKeys = this.orderDraft
+      const merged = this.columnOrder().merge(this.orderDraft.map((column) => column.key))
+      this.orderedColumns = merged
+      this.hiddenKeys = merged
         .filter((column) => !this.isPinned(column.key) && !visible.has(column.key))
         .map((column) => column.key)
       this.persistColumns()
@@ -499,7 +504,7 @@ export default {
       this.$emit('reorder', this.orderedColumns)
     },
     onPickerDragStart(event, column) {
-      if (this.isPinned(column.key) || event.target?.closest?.('.el-checkbox__input')) {
+      if (this.isPinned(column.key) || this.isAnchored(column.key) || event.target?.closest?.('.el-checkbox__input')) {
         event.preventDefault()
         return
       }
@@ -508,7 +513,7 @@ export default {
       event.dataTransfer.setData('text/plain', column.key)
     },
     onPickerDragOver(column) {
-      if (!this.pickerDragFrom || this.isPinned(column.key)) return
+      if (!this.pickerDragFrom || this.isPinned(column.key) || this.isAnchored(column.key)) return
       const next = this.columnOrder().move(this.orderDraft, this.pickerDragFrom, column.key)
       if (next !== this.orderDraft) this.orderDraft = next
     },
@@ -519,7 +524,8 @@ export default {
       return key === this.pinFirst || key === this.pinLast
     },
     isAnchored(key) {
-      return (this.anchorColumns || []).some((item) => item?.key === key)
+      if ((this.anchorColumns || []).some((item) => item?.key === key)) return true
+      return (this.columns || []).some((column) => column?.key === key && column.anchored)
     },
     placeAnchorColumn(columns) {
       const extras = (this.anchorColumns || []).filter((item) => item?.key && item.after)
@@ -678,9 +684,13 @@ export default {
       if (!move || move.from === move.to) return
       const next = this.columnOrder().move(this.orderedColumns, move.from, move.to)
       if (next === this.orderedColumns) return
-      this.orderedColumns = next
+      const fixed = this.columnOrder().merge(next.map((column) => column.key))
+      const same = fixed.length === this.orderedColumns.length
+        && fixed.every((column, index) => column.key === this.orderedColumns[index].key)
+      if (same) return
+      this.orderedColumns = fixed
       this.persistColumns()
-      this.$emit('reorder', next)
+      this.$emit('reorder', fixed)
     },
     unbindDrag() {
       window.removeEventListener('mousemove', this.onHeaderMouseMove)
@@ -907,7 +917,8 @@ td.wb-text-colored,
   color: var(--wb-text);
 }
 
-.wb-col-picker-item.is-pinned {
+.wb-col-picker-item.is-pinned,
+.wb-col-picker-item.is-anchored {
   cursor: default;
 }
 

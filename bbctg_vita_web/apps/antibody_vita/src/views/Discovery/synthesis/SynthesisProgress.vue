@@ -463,8 +463,8 @@
           :row-class-name="workbenchRowClassName"
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
-          :anchor-columns="resultAnchorColumns"
-          :place-after="{ affinity_result: 'affinity_date' }"
+          :place-after="resultPlaceAfter"
+          picker-hint="勾选列表里要显示的列。结果上传和阳性率可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
           @row-contextmenu="onWorkbenchRowContextMenu"
@@ -1112,6 +1112,7 @@ import {
   STATUS_FILTER_GROUPS,
   STATUS_VIEWS,
   RESULT_GROUPS,
+  RESULT_PLACE_AFTER,
   RESULT_RATES,
   RESULT_UPLOAD_KINDS,
   SYNTHESIS_VIEW_PREFS_KEY,
@@ -1336,6 +1337,7 @@ export default {
       assayBreakdownLoading: false,
       assayBreakdownSlow: false,
       workbenchColumns: WORKBENCH_COLUMNS,
+      resultPlaceAfter: RESULT_PLACE_AFTER,
       pairingVisible: false,
       pairingRow: null,
       resultVisible: false,
@@ -1431,25 +1433,6 @@ export default {
     },
     resultRates() {
       return RESULT_RATES
-    },
-    resultAnchorColumns() {
-      const toAnchor = (group) => ({
-        key: group.key,
-        after: group.after,
-        label: group.label,
-        width: group.width,
-        className: 'result-upload-column',
-      })
-      const groups = RESULT_GROUPS.filter((group) => group.key !== 'affinity_raw_data').map(toAnchor)
-      const raw = RESULT_GROUPS.filter((group) => group.key === 'affinity_raw_data').map(toAnchor)
-      const rates = RESULT_RATES.map((rate) => ({
-        key: rate.key,
-        after: rate.after,
-        label: rate.label,
-        width: rate.width,
-        className: 'result-rate-column',
-      }))
-      return [...groups, ...rates, ...raw]
     },
     resultGroup() {
       return RESULT_GROUPS.find((group) => group.key === this.resultKind) || null

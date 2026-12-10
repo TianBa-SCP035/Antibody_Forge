@@ -568,6 +568,7 @@ export const RESULT_GROUPS = Object.freeze([
   {
     key: 'affinity_excel_result',
     label: '亲和力结果',
+    pickerLabel: '亲和力结果（上传）',
     after: 'affinity_date',
     width: 108,
     manage: 'affinity',
@@ -681,13 +682,57 @@ export const RESULT_RATES = Object.freeze([
   },
 ])
 
-export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
+function resultListColumn(item, className) {
+  return {
+    key: item.key,
+    label: item.label,
+    ...(item.pickerLabel ? { pickerLabel: item.pickerLabel } : {}),
+    defaultVisible: true,
+    width: item.width,
+    className,
+    align: 'center',
+    anchored: true,
+    resizable: false,
+    showOverflowTooltip: false,
+  }
+}
+
+/** 工作台「显示字段」里的结果列。表头仍用 label；上传列和数据列都叫亲和力结果，勾选名分开。 */
+export const RESULT_LIST_COLUMNS = Object.freeze([
+  ...RESULT_GROUPS.map((group) => resultListColumn(group, 'result-upload-column')),
+  ...RESULT_RATES.map((rate) => resultListColumn(rate, 'result-rate-column')),
+])
+
+/**
+ * 每次加载都按这个顺序贴回原位。先贴锚点，再贴靠它的列。
+ * 不升偏好键：旧顺序里没有的列会补进来，并且默认显示。
+ * 数据列亲和力结果改贴在上传列右边，这样日期和上传列之间不会被它挤回去。
+ */
+export const RESULT_PLACE_AFTER = Object.freeze({
+  affinity_excel_result: 'affinity_date',
+  affinity_result: 'affinity_excel_result',
+  affinity_positive_rate: 'affinity_result',
+  affinity_raw_data: 'affinity_positive_rate',
+  flow_result: 'flow_date',
+  flow_positive_rate: 'flow_result',
+  func_exp: 'owner',
+  protein_affinity: 'func_exp',
+})
+
+const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label',
   'synthetic_count', 'synthetic_date', 'arrival_date', 'affinity_date', 'affinity_result', 'flow_date', 'selection_method', 'is_rechoose',
   'order_no', 'arrival_count', 'affinity_owner', 'owner', 'remark', 'report_reason', 'flow_note',
   'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'target_codes', 'project_code', 'pm', 'study_type',
   'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);
+
+const synthesisActions = SYNTHESIS_WORKBENCH_COLUMNS[SYNTHESIS_WORKBENCH_COLUMNS.length - 1]
+export const WORKBENCH_COLUMNS = [
+  ...SYNTHESIS_WORKBENCH_COLUMNS.slice(0, -1),
+  ...RESULT_LIST_COLUMNS,
+  synthesisActions,
+]
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_codes', 'project_code', 'target_name', 'target_type', 'mouse_strain',

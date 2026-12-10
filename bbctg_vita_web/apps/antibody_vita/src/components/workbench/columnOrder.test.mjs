@@ -61,6 +61,42 @@ test('saved order moves an existing column to the anchor and keeps the rest', ()
   )
 })
 
+test('synthesis result columns missing from a saved order snap back beside their anchors', () => {
+  const columns = [
+    { key: 'affinity_date', label: '亲和力日期' },
+    { key: 'affinity_result', label: '亲和力结果' },
+    { key: 'flow_date', label: '流式日期' },
+    { key: 'selection_method', label: '挑选方式' },
+    { key: 'owner', label: '负责人' },
+    { key: 'remark', label: '检测备注' },
+    { key: 'affinity_excel_result', label: '亲和力结果（上传）' },
+    { key: 'affinity_positive_rate', label: '亲和力阳性率' },
+    { key: 'affinity_raw_data', label: '原始数据' },
+    { key: 'flow_result', label: '流式结果' },
+    { key: 'flow_positive_rate', label: '流式阳性率' },
+    { key: 'func_exp', label: '功能实验' },
+    { key: 'protein_affinity', label: '蛋白亲和力' },
+  ]
+  const placeAfter = {
+    affinity_excel_result: 'affinity_date',
+    affinity_result: 'affinity_excel_result',
+    affinity_positive_rate: 'affinity_result',
+    affinity_raw_data: 'affinity_positive_rate',
+    flow_result: 'flow_date',
+    flow_positive_rate: 'flow_result',
+    func_exp: 'owner',
+    protein_affinity: 'func_exp',
+  }
+  const order = createColumnOrder('synthesis-result-columns', columns, { placeAfter })
+  assert.deepEqual(
+    keys(order.merge(['affinity_date', 'affinity_result', 'flow_date', 'selection_method', 'owner', 'remark'])),
+    [
+      'affinity_date', 'affinity_excel_result', 'affinity_result', 'affinity_positive_rate', 'affinity_raw_data',
+      'flow_date', 'flow_result', 'flow_positive_rate', 'selection_method', 'owner', 'func_exp', 'protein_affinity', 'remark',
+    ],
+  )
+})
+
 test('placeAfter leaves a column that is already beside the anchor', () => {
   const order = createColumnOrder('legacy-columns', COLUMNS, {
     placeAfter: { corrected_plate_no: 'plate_no' },

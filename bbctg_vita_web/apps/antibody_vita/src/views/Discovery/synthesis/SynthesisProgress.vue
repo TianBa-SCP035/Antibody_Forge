@@ -464,6 +464,7 @@
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
           :anchor-columns="resultAnchorColumns"
+          :place-after="{ affinity_result: 'affinity_date' }"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
           @row-contextmenu="onWorkbenchRowContextMenu"
@@ -876,7 +877,7 @@
         <strong>{{ resultStageTitle }}</strong>
         <span class="affinity-excel-stage-actions">
           <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
-          <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="stageBrowseAll && resultStage.entry?.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
           <button v-if="resultStage.directory && !stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
           <button v-if="!resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
           <button v-if="!resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
@@ -1601,6 +1602,14 @@ export default {
       this.listLoaded = true
     })
   },
+  mounted() {
+    this.$nextTick(() => this.restoreAffinityResultColumn())
+  },
+  watch: {
+    viewMode() {
+      this.$nextTick(() => this.restoreAffinityResultColumn())
+    },
+  },
   activated() {
     if (hasSynthesisFocus()) {
       this.openRememberedSynthesis()
@@ -1609,6 +1618,26 @@ export default {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    restoreAffinityResultColumn() {
+      const mark = 'discoverySynthesisShowAffinityResult.v1'
+      try {
+        if (localStorage.getItem(mark)) return
+      } catch {
+        return
+      }
+      const table = this.$refs.workbenchTable
+      if (!table) return
+      const hidden = table.hiddenKeys || []
+      if (hidden.includes('affinity_result')) {
+        table.hiddenKeys = hidden.filter((key) => key !== 'affinity_result')
+        table.persistColumns()
+      }
+      try {
+        localStorage.setItem(mark, '1')
+      } catch {
+        /* 记不住就下次再试 */
+      }
+    },
     savedFieldKeys(fields) {
       const keys = new Set(fields)
       if (keys.has('target_codes') || keys.has('target_name')) {
@@ -2018,12 +2047,15 @@ export default {
     },
     onToggleSlot(row, group, entry) {
       if (!row?.id || !entry) return
-      if (entry.browse === 'all' || this.slotFile(row, entry.kind)) {
-        if (entry.browse === 'all' && !this.slotFile(row, entry.kind) && !this.canUploadGroup(group)) return
+      if (this.slotFile(row, entry.kind)) {
         this.openResultStage(row, group, entry)
         return
       }
       if (!this.canUploadGroup(group)) return
+      if (entry.browse === 'all' && entry.directory) {
+        this.openResultStage(row, group, entry)
+        return
+      }
       this.pendingSlot = { row, group, entry }
       if (entry.directory) this.pickRawFolder()
       else this.pickOfficeInput(entry)
@@ -2036,7 +2068,8 @@ export default {
       input.click()
     },
     async openResultStage(row, group, entry) {
-      const directory = Boolean(entry.directory)
+      const browseAll = entry.browse === 'all'
+      const directory = Boolean(entry.directory) || browseAll
       this.resultStage = {
         row,
         group,
@@ -2045,7 +2078,7 @@ export default {
         files: [],
         directory,
       }
-      if (directory) {
+      if (browseAll || entry.directory) {
         try {
           const saved = await listSynthesisFiles(row.id)
           this.applyResultFiles(row, saved)

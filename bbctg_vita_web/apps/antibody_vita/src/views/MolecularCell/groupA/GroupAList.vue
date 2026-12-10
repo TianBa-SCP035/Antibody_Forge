@@ -101,6 +101,15 @@
           </template>
         </ElTableColumn>
         <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
+        <ElTableColumn v-if="canHandoff" label="操作" width="272" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="action-cell" @mousedown.stop @click.stop>
+              <ElButton size="small" :disabled="!rowCanConclude(row)" @click.stop="confirmConclude(row)">直接结题</ElButton>
+              <ElButton size="small" type="danger" @click.stop="confirmDelete(row)">删除</ElButton>
+              <ElButton size="small" type="primary" :disabled="!rowCanPlasmid(row)" @click.stop="confirmPlasmid(row)">交质粒转染</ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -132,11 +141,6 @@
           {{ editingRow.status }}
           <template v-if="editingRow.transfection_order_id"> · {{ editingRow.transfection_order_id }}</template>
         </p>
-      </template>
-      <template #actions>
-        <ElButton size="small" :disabled="!canHandoff || !isOpen || !inboundFile" @click="confirmConclude">直接结题</ElButton>
-        <ElButton v-if="canHandoff" size="small" type="danger" @click="confirmDelete">删除</ElButton>
-        <ElButton size="small" type="primary" :disabled="!canHandoff || !isOpen || !inboundFile || !transfectionSheet" @click="confirmPlasmid">交质粒转染</ElButton>
       </template>
       <template #field="{ field }">
         <ElInput
@@ -374,10 +378,6 @@ export default {
     },
     canHandoff() {
       return this.canManage
-    },
-    isOpen() {
-      const status = this.editingRow?.status
-      return status === '待构建' || status === '构建中' || status === '待交接' || status === '进行中'
     },
     strategyFiles() {
       return (this.editingRow?.files || []).filter((file) => !file.file_kind)
@@ -637,14 +637,27 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
-    sheetOf(kind) {
-      const rows = (this.editingRow?.files || []).filter((file) => file.file_kind === kind)
+    sheetOn(row, kind) {
+      const rows = (row?.files || []).filter((file) => file.file_kind === kind)
       return rows.length ? rows[rows.length - 1] : null
     },
-    async confirmDelete() {
-      if (!this.canHandoff || !this.editingRow?.id) return
-      const rowId = this.editingRow.id
-      const code = this.editingRow.group_a_order_id || '这张单'
+    sheetOf(kind) {
+      return this.sheetOn(this.editingRow, kind)
+    },
+    rowIsOpen(row) {
+      const status = row?.status
+      return status === '待构建' || status === '构建中' || status === '待交接' || status === '进行中'
+    },
+    rowCanConclude(row) {
+      return this.canHandoff && this.rowIsOpen(row) && !!this.sheetOn(row, '入库单')
+    },
+    rowCanPlasmid(row) {
+      return this.rowCanConclude(row) && !!this.sheetOn(row, '转染单')
+    },
+    async confirmDelete(row) {
+      if (!this.canHandoff || !row?.id) return
+      const rowId = row.id
+      const code = row.group_a_order_id || '这张单'
       try {
         await ElMessageBox.confirm(`删除 ${code}？只删这一张 A组单。`, '删除', {
           type: 'warning',
@@ -666,9 +679,9 @@ export default {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
-    async confirmConclude() {
-      if (!this.canHandoff || !this.editingRow || !this.isOpen || !this.inboundFile) return
-      const rowId = this.editingRow.id
+    async confirmConclude(row) {
+      if (!this.rowCanConclude(row)) return
+      const rowId = row.id
       try {
         await ElMessageBox.confirm('直接结题后这张 A组单标成结题，不建下游单。', '直接结题', { type: 'warning' })
       } catch {
@@ -683,9 +696,9 @@ export default {
         notifyApiError(error, { messages: { default: '结题失败' } })
       }
     },
-    async confirmPlasmid() {
-      if (!this.canHandoff || !this.editingRow || !this.isOpen || !this.inboundFile || !this.transfectionSheet) return
-      const rowId = this.editingRow.id
+    async confirmPlasmid(row) {
+      if (!this.rowCanPlasmid(row)) return
+      const rowId = row.id
       try {
         await ElMessageBox.confirm(
           '新建一张质粒转染，状态待转染。同一张 A组单只能交一次。',
@@ -823,5 +836,14 @@ export default {
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+.action-cell {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
 }
 </style>

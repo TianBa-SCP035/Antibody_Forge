@@ -1,0 +1,356 @@
+import { strFromU8, unzipSync } from 'fflate'
+
+export const GUTTER_PX = 36
+export const HEADER_PX = 22
+export const DEFAULT_COL_PX = 72
+export const DEFAULT_ROW_PX = 22
+const EMU_PER_PX = 9525
+const SHOWABLE = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  webp: 'image/webp',
+  svg: 'image/svg+xml',
+}
+
+function decodeXml(value) {
+  return String(value || '')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&')
+}
+
+function attrs(tag) {
+  const found = {}
+  const pattern = /([A-Za-z0-9:_-]+)="([^"]*)"/g
+  let match = pattern.exec(tag)
+  while (match) {
+    found[match[1]] = decodeXml(match[2])
+    match = pattern.exec(tag)
+  }
+  return found
+}
+
+function localTag(localName) {
+  return `(?:[A-Za-z0-9]+:)?${localName}`
+}
+
+function tags(xml, localName) {
+  const pattern = new RegExp(`<${localTag(localName)}\\b[^>]*\\/?>`, 'g')
+  return xml.match(pattern) || []
+}
+
+function blocks(xml, localName) {
+  const name = localTag(localName)
+  const pattern = new RegExp(`<${name}\\b[^>]*>[\\s\\S]*?</${name}>`, 'g')
+  return xml.match(pattern) || []
+}
+
+function integer(xml, localName) {
+  const name = localTag(localName)
+  const match = xml.match(new RegExp(`<${name}>(-?\\d+)</${name}>`))
+  return match ? Number(match[1]) : 0
+}
+
+function normalizePath(path) {
+  return String(path || '').replaceAll('\\', '/').replace(/^\/+/, '')
+}
+
+function resolveTarget(sourcePart, target) {
+  const raw = decodeXml(target).replaceAll('\\', '/')
+  if (raw.startsWith('/')) return normalizePath(raw)
+  const dir = normalizePath(sourcePart).split('/').slice(0, -1)
+  raw.split('/').forEach((part) => {
+    if (part === '..') dir.pop()
+    else if (part && part !== '.') dir.push(part)
+  })
+  return dir.join('/')
+}
+
+function relationships(xml) {
+  const found = {}
+  tags(xml, 'Relationship').forEach((tag) => {
+    const item = attrs(tag)
+    if (item.Id && item.Target) found[item.Id] = item.Target
+  })
+  return found
+}
+
+function mimeOf(path) {
+  const ext = normalizePath(path).split('.').pop().toLowerCase()
+  return SHOWABLE[ext] || ''
+}
+
+function readZip(buffer) {
+  const entries = unzipSync(new Uint8Array(buffer))
+  const files = new Map()
+  Object.entries(entries).forEach(([path, bytes]) => {
+    files.set(normalizePath(path), bytes)
+  })
+  return files
+}
+
+function xmlOf(files, path) {
+  const bytes = files.get(normalizePath(path))
+  return bytes ? strFromU8(bytes) : ''
+}
+
+function relsPath(part) {
+  return part.replace(/([^/]+)$/, '_rels/$1.rels')
+}
+
+function picture(files, sourcePart, rels, embedId) {
+  const target = rels[embedId]
+  if (!target) return null
+  const path = resolveTarget(sourcePart, target)
+  const mime = mimeOf(path)
+  const bytes = files.get(path)
+  if (!mime || !bytes?.length) return null
+  return { bytes, mime }
+}
+
+function marker(xml) {
+  return {
+    col: integer(xml, 'col'),
+    colOff: integer(xml, 'colOff'),
+    row: integer(xml, 'row'),
+    rowOff: integer(xml, 'rowOff'),
+  }
+}
+
+function embedId(chunk) {
+  return chunk.match(/\b(?:[A-Za-z0-9]+:)?embed="([^"]+)"/)?.[1] || ''
+}
+
+function anchorsOf(xml, files, sourcePart, rels) {
+  const anchors = []
+  const add = (chunk, to, ext) => {
+    const image = picture(files, sourcePart, rels, embedId(chunk))
+    if (!image) return
+    const fromBlock = chunk.match(/<(?:[A-Za-z0-9]+:)?from\b[^>]*>[\s\S]*?<\/(?:[A-Za-z0-9]+:)?from>/)?.[0] || ''
+    const start = marker(fromBlock)
+    anchors.push({
+      fromCol: start.col,
+      fromColOff: start.colOff,
+      fromRow: start.row,
+      fromRowOff: start.rowOff,
+      toCol: to?.col ?? null,
+      toColOff: to?.colOff ?? 0,
+      toRow: to?.row ?? null,
+      toRowOff: to?.rowOff ?? 0,
+      extX: ext?.cx || 0,
+      extY: ext?.cy || 0,
+      bytes: image.bytes,
+      mime: image.mime,
+    })
+  }
+  blocks(xml, 'twoCellAnchor').forEach((chunk) => {
+    const toBlock = chunk.match(/<(?:[A-Za-z0-9]+:)?to\b[^>]*>[\s\S]*?<\/(?:[A-Za-z0-9]+:)?to>/)?.[0] || ''
+    add(chunk, marker(toBlock), null)
+  })
+  blocks(xml, 'oneCellAnchor').forEach((chunk) => {
+    const ext = attrs(tags(chunk, 'ext')[0] || '')
+    add(chunk, null, { cx: Number(ext.cx || 0), cy: Number(ext.cy || 0) })
+  })
+  return anchors
+}
+
+function cssLengthToEmu(token) {
+  const match = String(token || '').trim().match(/^(-?\d+(?:\.\d+)?)(px|pt|in|cm|mm|emu)?$/i)
+  if (!match) return 0
+  const amount = Number(match[1])
+  const unit = (match[2] || 'pt').toLowerCase()
+  if (unit === 'px') return amount * EMU_PER_PX
+  if (unit === 'in') return amount * 914400
+  if (unit === 'cm') return amount * 360000
+  if (unit === 'mm') return amount * 36000
+  if (unit === 'emu') return amount
+  return amount * 12700
+}
+
+function vmlAnchors(xml, files, sourcePart, rels) {
+  const anchors = []
+  blocks(xml, 'shape').forEach((shape) => {
+    const style = attrs(tags(shape, 'shape')[0] || '').style || ''
+    const imageTag = tags(shape, 'imagedata')[0]
+    if (!imageTag) return
+    const item = attrs(imageTag)
+    const image = picture(files, sourcePart, rels, item['r:id'] || item['o:relid'] || item.relid || '')
+    const found = {}
+    style.split(';').forEach((part) => {
+      const [key, value] = part.split(':')
+      if (key && value) found[key.trim().toLowerCase()] = value.trim()
+    })
+    const width = cssLengthToEmu(found.width)
+    const height = cssLengthToEmu(found.height)
+    if (!image || !width || !height) return
+    anchors.push({
+      fromCol: 0,
+      fromColOff: cssLengthToEmu(found['margin-left']),
+      fromRow: 0,
+      fromRowOff: cssLengthToEmu(found['margin-top']),
+      toCol: null,
+      toColOff: 0,
+      toRow: null,
+      toRowOff: 0,
+      extX: width,
+      extY: height,
+      bytes: image.bytes,
+      mime: image.mime,
+    })
+  })
+  return anchors
+}
+
+function sheetAnchors(files, sheetPath) {
+  const rels = relationships(xmlOf(files, relsPath(sheetPath)))
+  const anchors = []
+  Object.values(rels).forEach((target) => {
+    if (/drawings\/[^/]+\.xml$/i.test(target)) {
+      const drawing = resolveTarget(sheetPath, target)
+      anchors.push(...anchorsOf(xmlOf(files, drawing), files, drawing, relationships(xmlOf(files, relsPath(drawing)))))
+      return
+    }
+    if (/vmlDrawing[^/]*\.vml$/i.test(target)) {
+      const drawing = resolveTarget(sheetPath, target)
+      anchors.push(...vmlAnchors(xmlOf(files, drawing), files, drawing, relationships(xmlOf(files, relsPath(drawing)))))
+    }
+  })
+  return anchors
+}
+
+function elementBlock(xml, localName) {
+  const name = localTag(localName)
+  const match = String(xml || '').match(new RegExp(`<${name}\\b[^>]*>[\\s\\S]*?</${name}>`))
+  return match ? match[0] : ''
+}
+
+function richImageList(files) {
+  const source = 'xl/richData/richValueRel.xml'
+  const rels = relationships(xmlOf(files, 'xl/richData/_rels/richValueRel.xml.rels'))
+  return tags(xmlOf(files, source), 'rel').map((tag) => {
+    const item = attrs(tag)
+    return picture(files, source, rels, item['r:id'] || item.id || '') || null
+  })
+}
+
+function richValueImages(files) {
+  const images = richImageList(files)
+  if (!images.length) return []
+  const structures = blocks(xmlOf(files, 'xl/richData/rdrichvaluestructure.xml'), 's').map((chunk) => (
+    tags(chunk, 'k').map((tag) => attrs(tag).n || '')
+  ))
+  return blocks(xmlOf(files, 'xl/richData/rdrichvalue.xml'), 'rv').map((chunk) => {
+    const values = [...chunk.matchAll(/<(?:[A-Za-z0-9]+:)?v>(-?\d+)<\/(?:[A-Za-z0-9]+:)?v>/g)].map((item) => Number(item[1]))
+    const structure = Number(attrs(tags(chunk, 'rv')[0] || '').s || 0)
+    const keys = structures[structure] || []
+    const at = keys.findIndex((key) => /localimage|rvrel/i.test(key))
+    const index = values[at >= 0 ? at : 0]
+    return images[index] || null
+  })
+}
+
+function metadataImages(files) {
+  const values = richValueImages(files)
+  if (!values.length) return []
+  return blocks(elementBlock(xmlOf(files, 'xl/metadata.xml'), 'valueMetadata'), 'bk').map((chunk) => {
+    const index = Number(attrs(tags(chunk, 'rc')[0] || '').v)
+    return Number.isInteger(index) ? values[index] || null : null
+  })
+}
+
+function decodeAddress(address) {
+  const match = /^([A-Z]+)(\d+)$/i.exec(String(address || ''))
+  if (!match) return null
+  let col = 0
+  for (const char of match[1].toUpperCase()) col = col * 26 + char.charCodeAt(0) - 64
+  return { c: col - 1, r: Number(match[2]) - 1 }
+}
+
+function sheetCellImages(xml, images) {
+  const found = {}
+  if (!images.length) return found
+  tags(xml, 'c').forEach((tag) => {
+    const item = attrs(tag)
+    const vm = Number(item.vm || 0)
+    const image = vm ? images[vm - 1] : null
+    if (item.r && image) found[item.r.toUpperCase()] = image
+  })
+  return found
+}
+
+function cellImagesOf(files) {
+  const source = 'xl/cellimages.xml'
+  const xml = xmlOf(files, source)
+  if (!xml) return {}
+  const rels = relationships(xmlOf(files, 'xl/_rels/cellimages.xml.rels'))
+  const found = {}
+  blocks(xml, 'pic').forEach((chunk) => {
+    const name = attrs(tags(chunk, 'cNvPr')[0] || '').name
+    const image = name ? picture(files, source, rels, embedId(chunk)) : null
+    if (image) found[name] = image
+  })
+  return found
+}
+
+export function readExcelPictures(buffer) {
+  const bySheet = {}
+  try {
+    const files = readZip(buffer)
+    const workbook = xmlOf(files, 'xl/workbook.xml')
+    const bookRels = relationships(xmlOf(files, 'xl/_rels/workbook.xml.rels'))
+    const cellImages = cellImagesOf(files)
+    const placedImages = metadataImages(files)
+    tags(workbook, 'sheet').forEach((tag) => {
+      const item = attrs(tag)
+      const target = bookRels[item['r:id'] || item.id || '']
+      if (!item.name || !target) return
+      const sheetPath = resolveTarget('xl/workbook.xml', target)
+      bySheet[item.name] = {
+        anchors: sheetAnchors(files, sheetPath),
+        cellImages,
+        cells: sheetCellImages(xmlOf(files, sheetPath), placedImages),
+      }
+    })
+  } catch {
+    return { bySheet: {} }
+  }
+  return { bySheet }
+}
+
+export { decodeAddress }
+
+export function dispimgId(value) {
+  const match = String(value || '').match(/DISPIMG\(\s*"([^"]+)"/i)
+  return match ? match[1] : ''
+}
+
+function along(sizes, origin, index, offsetEmu, fallback) {
+  let px = (offsetEmu || 0) / EMU_PER_PX
+  for (let cursor = origin; cursor < index; cursor += 1) {
+    const at = cursor - origin
+    px += at >= 0 && at < sizes.length ? sizes[at] : fallback
+  }
+  return px
+}
+
+export function anchorBox(anchor, colWidths, rowHeights, originCol, originRow) {
+  const left = along(colWidths, originCol, anchor.fromCol, anchor.fromColOff, DEFAULT_COL_PX)
+  const top = along(rowHeights, originRow, anchor.fromRow, anchor.fromRowOff, DEFAULT_ROW_PX)
+  const right = anchor.toCol == null
+    ? left + (anchor.extX || 0) / EMU_PER_PX
+    : along(colWidths, originCol, anchor.toCol, anchor.toColOff, DEFAULT_COL_PX)
+  const bottom = anchor.toRow == null
+    ? top + (anchor.extY || 0) / EMU_PER_PX
+    : along(rowHeights, originRow, anchor.toRow, anchor.toRowOff, DEFAULT_ROW_PX)
+  return {
+    left: Math.round(GUTTER_PX + left),
+    top: Math.round(HEADER_PX + top),
+    width: Math.max(1, Math.round(right - left)),
+    height: Math.max(1, Math.round(bottom - top)),
+  }
+}

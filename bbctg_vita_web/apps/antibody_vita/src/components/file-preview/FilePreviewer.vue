@@ -3,6 +3,16 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { fetchFileBlob } from '#/utils/file-resource'
 
+import {
+  DEFAULT_COL_PX,
+  DEFAULT_ROW_PX,
+  GUTTER_PX,
+  anchorBox,
+  decodeAddress,
+  dispimgId,
+  readExcelPictures,
+} from './excelPictures.js'
+
 const props = defineProps({
   sourceUrl: { type: String, default: '' },
   fileName: { type: String, default: '' },
@@ -25,6 +35,18 @@ const activeExcel = ref(0)
 const previewNote = ref('')
 let requestVersion = 0
 let controller = null
+let excelUrls = []
+
+function revokeExcelUrls() {
+  excelUrls.forEach((url) => URL.revokeObjectURL(url))
+  excelUrls = []
+}
+
+function excelObjectUrl(bytes, mime, bucket) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
+  bucket.push(url)
+  return url
+}
 
 const extension = computed(() => {
   const name = String(props.fileName || '').toLowerCase()
@@ -61,6 +83,7 @@ function clearObjectUrl() {
 }
 
 function resetPreview() {
+  revokeExcelUrls()
   clearObjectUrl()
   playbackError.value = false
   errorMessage.value = ''
@@ -117,11 +140,11 @@ function cellCss(cell) {
   return Object.keys(css).length ? css : null
 }
 
-function sheetBounds(XLSX, sheet) {
+function sheetBounds(XLSX, sheet, points) {
   const maxRows = 5000
   const maxCols = 200
   const addresses = Object.keys(sheet).filter((key) => !key.startsWith('!'))
-  if (!sheet['!ref'] && !addresses.length) return null
+  if (!sheet['!ref'] && !addresses.length && !points.length) return null
   let range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null
   if (!range || range.e.r - range.s.r > maxRows || range.e.c - range.s.c > maxCols) {
     let minR = Infinity
@@ -135,18 +158,44 @@ function sheetBounds(XLSX, sheet) {
       minC = Math.min(minC, addr.c)
       maxC = Math.max(maxC, addr.c)
     })
+    points.forEach((point) => {
+      minR = Math.min(minR, point.r)
+      maxR = Math.max(maxR, point.r)
+      minC = Math.min(minC, point.c)
+      maxC = Math.max(maxC, point.c)
+    })
     if (!Number.isFinite(minR)) return null
     range = {
       s: { r: minR, c: minC },
       e: { r: Math.min(maxR, minR + maxRows), c: Math.min(maxC, minC + maxCols) },
     }
   }
+  points.forEach((point) => {
+    range.s.r = Math.min(range.s.r, point.r)
+    range.s.c = Math.min(range.s.c, point.c)
+    range.e.r = Math.max(range.e.r, point.r)
+    range.e.c = Math.max(range.e.c, point.c)
+  })
+  range.e.r = Math.min(range.e.r, range.s.r + maxRows)
+  range.e.c = Math.min(range.e.c, range.s.c + maxCols)
   return range
 }
 
-function buildSheetGrid(XLSX, sheet) {
-  const range = sheetBounds(XLSX, sheet)
-  if (!range) return { letters: [], colWidths: [], rows: [] }
+function buildSheetGrid(XLSX, sheet, sheetPictures, bucket) {
+  const anchors = sheetPictures?.anchors || []
+  const cellImages = sheetPictures?.cellImages || {}
+  const placed = sheetPictures?.cells || {}
+  const points = []
+  Object.keys(placed).forEach((address) => {
+    const point = decodeAddress(address)
+    if (point) points.push(point)
+  })
+  anchors.forEach((anchor) => {
+    points.push({ r: anchor.fromRow, c: anchor.fromCol })
+    if (anchor.toRow != null) points.push({ r: anchor.toRow, c: anchor.toCol })
+  })
+  const range = sheetBounds(XLSX, sheet, points)
+  if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX }
   const span = new Map()
   const skip = new Set()
   ;(sheet['!merges'] || []).forEach((merge) => {
@@ -167,27 +216,41 @@ function buildSheetGrid(XLSX, sheet) {
   for (let col = range.s.c; col <= range.e.c; col += 1) {
     letters.push(columnLetter(col))
     const meta = sheet['!cols']?.[col]
-    colWidths.push(meta?.wpx || (meta?.wch ? Math.round(meta.wch * 8 + 12) : 72))
+    colWidths.push(meta?.wpx || (meta?.wch ? Math.round(meta.wch * 8 + 12) : DEFAULT_COL_PX))
   }
   const rows = []
   for (let row = range.s.r; row <= range.e.r; row += 1) {
     const meta = sheet['!rows']?.[row]
-    const height = meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null)
+    let height = meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null)
     const cells = []
+    let hasCellImage = false
     for (let col = range.s.c; col <= range.e.c; col += 1) {
       if (skip.has(`${row},${col}`)) continue
       const cell = sheet[XLSX.utils.encode_cell({ r: row, c: col })]
       const merged = span.get(`${row},${col}`)
+      const address = XLSX.utils.encode_cell({ r: row, c: col })
+      const imageId = dispimgId(cell?.f) || dispimgId(cell?.v) || dispimgId(cell?.w)
+      const embedded = (imageId ? cellImages[imageId] : null) || placed[address]
+      const image = embedded ? excelObjectUrl(embedded.bytes, embedded.mime, bucket) : ''
+      if (image) hasCellImage = true
       cells.push({
-        text: cellText(cell),
+        text: image ? '' : cellText(cell),
+        image,
         style: cellCss(cell),
         rowspan: merged?.rowspan || 1,
         colspan: merged?.colspan || 1,
       })
     }
+    if (hasCellImage) height = Math.max(height || DEFAULT_ROW_PX, 96)
     rows.push({ number: row + 1, height, cells })
   }
-  return { letters, colWidths, rows }
+  const rowHeights = rows.map((row) => row.height || DEFAULT_ROW_PX)
+  const images = anchors.map((anchor) => ({
+    url: excelObjectUrl(anchor.bytes, anchor.mime, bucket),
+    ...anchorBox(anchor, colWidths, rowHeights, range.s.c, range.s.r),
+  }))
+  const width = GUTTER_PX + colWidths.reduce((sum, item) => sum + item, 0)
+  return { letters, colWidths, rows, images, width }
 }
 
 const activeExcelSheet = computed(() => excelBook.value?.sheets?.[activeExcel.value] || null)
@@ -234,12 +297,23 @@ async function loadPreview() {
     if (kind.value === 'sheet') {
       const XLSX = await import('xlsx')
       if (version !== requestVersion) return
+      const pictures = readExcelPictures(arrayBuffer)
       const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, cellNF: true, cellStyles: true })
       const names = workbook.SheetNames || []
-      excelBook.value = {
-        names,
-        sheets: names.map((name) => buildSheetGrid(XLSX, workbook.Sheets[name] || {})),
+      const bucket = []
+      let book = null
+      try {
+        book = {
+          names,
+          sheets: names.map((name) => buildSheetGrid(XLSX, workbook.Sheets[name] || {}, pictures.bySheet[name], bucket)),
+        }
+        if (version !== requestVersion) return
+        excelUrls = bucket
+        excelBook.value = book
+      } finally {
+        if (excelUrls !== bucket) bucket.forEach((url) => URL.revokeObjectURL(url))
       }
+      if (!book || version !== requestVersion) return
       activeExcel.value = 0
       return
     }
@@ -278,6 +352,7 @@ onBeforeUnmount(() => {
   requestVersion += 1
   controller?.abort()
   clearObjectUrl()
+  revokeExcelUrls()
 })
 </script>
 
@@ -312,9 +387,10 @@ onBeforeUnmount(() => {
     />
     <div v-else-if="kind === 'sheet' && excelBook" class="preview-excel">
       <div class="preview-excel-grid">
-        <table v-if="activeExcelSheet">
+        <div v-if="activeExcelSheet" class="preview-excel-canvas">
+        <table :style="{ width: `${activeExcelSheet.width}px` }">
           <colgroup>
-            <col class="preview-excel-gutter" />
+            <col class="preview-excel-gutter" :style="{ width: `${GUTTER_PX}px` }" />
             <col v-for="(width, index) in activeExcelSheet.colWidths" :key="index" :style="{ width: `${width}px` }" />
           </colgroup>
           <thead>
@@ -331,11 +407,25 @@ onBeforeUnmount(() => {
                 :key="`${row.number}-${index}`"
                 :rowspan="cell.rowspan"
                 :colspan="cell.colspan"
-                :style="cell.style"
-              >{{ cell.text }}</td>
+                :style="{ ...cell.style, height: `${row.height || DEFAULT_ROW_PX}px` }"
+              >
+                <div class="preview-excel-cell" :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }">
+                  <img v-if="cell.image" class="preview-excel-cell-image" :src="cell.image" alt="" />
+                  <template v-else>{{ cell.text }}</template>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
+        <img
+          v-for="(image, index) in activeExcelSheet.images"
+          :key="index"
+          class="preview-excel-float"
+          :src="image.url"
+          alt=""
+          :style="{ left: `${image.left}px`, top: `${image.top}px`, width: `${image.width}px`, height: `${image.height}px` }"
+        />
+        </div>
         <p v-else class="preview-state">这个工作表是空的。</p>
       </div>
       <div v-if="excelBook.names.length" class="preview-excel-tabs">
@@ -464,7 +554,32 @@ onBeforeUnmount(() => {
   overflow: auto;
 }
 
+.preview-excel-canvas {
+  position: relative;
+  width: max-content;
+}
+
+.preview-excel-float {
+  position: absolute;
+  z-index: 1;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.preview-excel-cell {
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.preview-excel-cell-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .preview-excel table {
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-family: Calibri, 'Segoe UI', sans-serif;
@@ -474,9 +589,9 @@ onBeforeUnmount(() => {
 .preview-excel th,
 .preview-excel td {
   box-sizing: border-box;
-  min-width: 28px;
   height: 22px;
   padding: 1px 6px;
+  overflow: hidden;
   color: var(--el-text-color-primary);
   white-space: pre;
   border-right: 1px solid var(--el-border-color);
@@ -496,6 +611,7 @@ onBeforeUnmount(() => {
 .preview-excel tbody th {
   left: 0;
   z-index: 2;
+  width: 36px;
   min-width: 36px;
 }
 

@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { strToU8, zipSync } from 'fflate'
+
+import { anchorBox, dispimgId, readExcelPictures } from './excelPictures.js'
+
+const PNG = Uint8Array.from(Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+))
+
+function xml(text) {
+  return strToU8(text)
+}
+
+function sampleWorkbook() {
+  return zipSync({
+    'xl/workbook.xml': xml(`<?xml version="1.0"?>
+      <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <sheets>
+          <sheet name="结果" sheetId="1" r:id="rId1"/>
+          <sheet name="图" sheetId="2" r:id="rId2"/>
+        </sheets>
+      </workbook>`),
+    'xl/_rels/workbook.xml.rels': xml(`<?xml version="1.0"?>
+      <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+        <Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/>
+        <Relationship Id="rId2" Type="worksheet" Target="worksheets/sheet2.xml"/>
+      </Relationships>`),
+    'xl/worksheets/sheet1.xml': xml('<worksheet/>'),
+    'xl/worksheets/_rels/sheet1.xml.rels': xml(`<?xml version="1.0"?>
+      <Relationships>
+        <Relationship Id="rId1" Type="vmlDrawing" Target="../drawings/vmlDrawing1.vml"/>
+      </Relationships>`),
+    'xl/drawings/vmlDrawing1.vml': xml(`<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:o="urn:schemas-microsoft-com:office:office">
+      <v:shape style="position:absolute;margin-left:10pt;margin-top:20pt;width:30pt;height:40pt">
+        <v:imagedata r:id="rId1" o:relid="rId1"/>
+      </v:shape>
+    </xml>`),
+    'xl/drawings/_rels/vmlDrawing1.vml.rels': xml(`<Relationships>
+      <Relationship Id="rId1" Type="image" Target="../media/legacy.png"/>
+    </Relationships>`),
+    'xl/worksheets/sheet2.xml': xml('<worksheet><sheetData><row r="3"><c r="B3" vm="1"><v>0</v></c></row></sheetData></worksheet>'),
+    'xl/metadata.xml': xml(`<metadata>
+      <valueMetadata count="1"><bk><rc t="1" v="0"/></bk></valueMetadata>
+    </metadata>`),
+    'xl/richData/rdrichvaluestructure.xml': xml(`<rvStructures>
+      <s t="_localImage"><k n="_rvRel:LocalImageIdentifier" t="i"/><k n="CalcOrigin" t="i"/></s>
+    </rvStructures>`),
+    'xl/richData/rdrichvalue.xml': xml('<rvData><rv s="0"><v>0</v><v>1</v></rv></rvData>'),
+    'xl/richData/richValueRel.xml': xml(`<richValueRels xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <rel r:id="rId1"/>
+    </richValueRels>`),
+    'xl/richData/_rels/richValueRel.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId1" Type="image" Target="../media/cell-placed.png"/>
+    </Relationships>`),
+    'xl/worksheets/_rels/sheet2.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId1" Type="drawing" Target="../drawings/drawing1.xml"/>
+    </Relationships>`),
+    'xl/drawings/drawing1.xml': xml(`<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <xdr:twoCellAnchor>
+        <xdr:from><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>2</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+        <xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+        <xdr:pic><xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill></xdr:pic>
+      </xdr:twoCellAnchor>
+      <xdr:oneCellAnchor>
+        <xdr:from><xdr:col>0</xdr:col><xdr:colOff>9525</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
+        <xdr:ext cx="19050" cy="19050"/>
+        <xdr:pic><a:blip r:embed="rId2"/></xdr:pic>
+      </xdr:oneCellAnchor>
+    </xdr:wsDr>`),
+    'xl/drawings/_rels/drawing1.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId1" Type="image" Target="../media/float.png"/>
+      <Relationship Id="rId2" Type="image" Target="../media/skip.emf"/>
+    </Relationships>`),
+    'xl/cellimages.xml': xml(`<etc:cellImages xmlns:etc="http://www.wps.cn/officeDocument/2017/etCustomData" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+      <etc:cellImage><xdr:pic>
+        <xdr:nvPicPr><xdr:cNvPr id="1" name="ID_ABC"/></xdr:nvPicPr>
+        <xdr:blipFill><a:blip r:embed="rId1"/></xdr:blipFill>
+      </xdr:pic></etc:cellImage>
+    </etc:cellImages>`),
+    'xl/_rels/cellimages.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId1" Type="image" Target="media/cell.png"/>
+    </Relationships>`),
+    'xl/media/float.png': PNG,
+    'xl/media/legacy.png': PNG,
+    'xl/media/cell.png': PNG,
+    'xl/media/cell-placed.png': PNG,
+    'xl/media/skip.emf': Uint8Array.from([1, 2, 3]),
+  })
+}
+
+test('xlsx 里的浮动图、旧式图和单元格图按原表读出来', () => {
+  const book = readExcelPictures(sampleWorkbook())
+  assert.deepEqual(Object.keys(book.bySheet), ['结果', '图'])
+  assert.equal(book.bySheet['结果'].anchors.length, 1)
+  assert.equal(book.bySheet['结果'].anchors[0].extX, 30 * 12700)
+  assert.equal(book.bySheet['结果'].anchors[0].extY, 40 * 12700)
+  assert.equal(book.bySheet['结果'].anchors[0].mime, 'image/png')
+  assert.deepEqual(book.bySheet['结果'].anchors[0].bytes, PNG)
+  assert.equal(book.bySheet['图'].anchors.length, 1)
+  assert.equal(book.bySheet['图'].anchors[0].fromCol, 1)
+  assert.equal(book.bySheet['图'].anchors[0].fromRow, 2)
+  assert.equal(book.bySheet['图'].anchors[0].toCol, 3)
+  assert.equal(book.bySheet['图'].anchors[0].toRow, 6)
+  assert.equal(book.bySheet['图'].cells.B3.mime, 'image/png')
+  assert.deepEqual(book.bySheet['图'].cells.B3.bytes, PNG)
+  assert.equal(book.bySheet['图'].cellImages.ID_ABC.mime, 'image/png')
+  assert.deepEqual(book.bySheet['图'].cellImages.ID_ABC.bytes, PNG)
+})
+
+test('不是 xlsx 的内容不报错', () => {
+  assert.deepEqual(readExcelPictures(Uint8Array.from([1, 2, 3])).bySheet, {})
+})
+
+test('单元格公式里的图片编号和锚点像素', () => {
+  assert.equal(dispimgId('_xlfn.DISPIMG("ID_ABC",1)'), 'ID_ABC')
+  assert.equal(dispimgId('阳性'), '')
+  const box = anchorBox({
+    fromCol: 1,
+    fromColOff: 0,
+    fromRow: 2,
+    fromRowOff: 0,
+    toCol: 3,
+    toColOff: 0,
+    toRow: 6,
+    toRowOff: 0,
+    extX: 0,
+    extY: 0,
+  }, [72, 72, 72, 72], [22, 22, 22, 22, 22, 22, 22], 0, 0)
+  assert.deepEqual(box, { left: 108, top: 66, width: 144, height: 88 })
+})

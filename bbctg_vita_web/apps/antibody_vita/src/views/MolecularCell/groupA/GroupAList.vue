@@ -101,13 +101,16 @@
           </template>
         </ElTableColumn>
         <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
-        <ElTableColumn v-if="canHandoff" label="操作" width="272" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="380" align="center" fixed="right">
           <template #default="{ row }">
-            <div class="action-cell" @mousedown.stop @click.stop>
-              <ElButton size="small" :disabled="!rowCanConclude(row)" @click.stop="confirmConclude(row)">直接结题</ElButton>
-              <ElButton size="small" type="danger" @click.stop="confirmDelete(row)">删除</ElButton>
-              <ElButton size="small" type="primary" :disabled="!rowCanPlasmid(row)" @click.stop="confirmPlasmid(row)">交质粒转染</ElButton>
-            </div>
+            <GroupARowActions
+              :row="row"
+              :can-conclude="rowCanConclude(row)"
+              :can-plasmid="rowCanPlasmid(row)"
+              @conclude="confirmConclude"
+              @delete="confirmDelete"
+              @plasmid="confirmPlasmid"
+            />
           </template>
         </ElTableColumn>
       </ElTable>
@@ -299,6 +302,8 @@ import { canManageModule } from '#/utils/molecularManage'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFocus'
 
+import GroupARowActions from './GroupARowActions.vue'
+
 const EDITABLE = [
   'system_order_no',
   'source_order_no',
@@ -346,6 +351,7 @@ export default {
     ElTable,
     ElTableColumn,
     ElUpload,
+    GroupARowActions,
     WorkbenchDrawer,
     WorkbenchStatusEditor,
   },
@@ -836,14 +842,5 @@ export default {
   border: 0;
   background: transparent;
   cursor: pointer;
-}
-
-.action-cell {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 4px;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
 }
 </style>

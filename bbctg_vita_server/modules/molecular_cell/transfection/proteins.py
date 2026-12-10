@@ -50,6 +50,15 @@ _Protein = MolecularTransfectionProtein
 IMPORT_HEADERS = ("抗体名称", "重链名称", "轻链名称")
 MAX_IMPORT_ROWS = 5000
 MAX_PROBLEMS_SHOWN = 50
+# 和页面 proteinSheet.js 同一套表头。比较时去掉空白和末尾的 *。
+_HEADER_ALIASES = {
+    "protein_name": ("抗体名称", "抗体名", "蛋白名称", "蛋白名"),
+    "heavy_chain": ("重链名称", "重链名", "重链", "重链质粒名称", "重链质粒名", "重链质粒"),
+    "light_chain": ("轻链名称", "轻链名", "轻链", "轻链质粒名称", "轻链质粒名", "轻链质粒"),
+}
+_HEADER_FIELDS = {
+    name: field for field, names in _HEADER_ALIASES.items() for name in names
+}
 SOURCE_ORDER = "order"
 SOURCE_HISTORY = "history"
 
@@ -176,22 +185,109 @@ def _editable_order(db: Session, order_id: int, *, lock: bool = True) -> _O:
     return order
 
 
-def import_proteins(
-    db: Session,
-    order_id: int,
-    items: list[dict[str, Any]],
-    created_by: str | None = None,
-) -> dict[str, Any]:
-    """用导入的表格替换本单的蛋白清单；任何一行有问题整个文件不导入，并列出全部问题行。"""
-    _editable_order(db, order_id, lock=False)
+def _header_token(value: Any) -> str:
+    return "".join(str(value or "").split()).rstrip("*＊")
+
+
+def _cell_text(value: Any) -> str:
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _column_text(columns: dict[str, int], values: tuple, field: str) -> str:
+    index = columns.get(field)
+    if index is None or index >= len(values):
+        return ""
+    return _cell_text(values[index])
+
+
+def _sheet_items(rows: list[tuple[int, tuple]]) -> list[dict[str, Any]] | None:
+    """第一行认得出抗体名称的就是表头。没有表头返回 None；有表头但没有蛋白行返回空列表。"""
+    for offset, (_excel_row, cells) in enumerate(rows):
+        columns: dict[str, int] = {}
+        for index, cell in enumerate(cells or ()):
+            field = _HEADER_FIELDS.get(_header_token(cell))
+            if field and field not in columns:
+                columns[field] = index
+        if "protein_name" not in columns:
+            continue
+        items: list[dict[str, Any]] = []
+        for excel_row, data in rows[offset + 1:]:
+            values = tuple(data or ())
+            protein_name = _column_text(columns, values, "protein_name")
+            heavy_chain = _column_text(columns, values, "heavy_chain")
+            light_chain = _column_text(columns, values, "light_chain")
+            if not (protein_name or heavy_chain or light_chain):
+                continue
+            items.append({
+                "row": excel_row,
+                "protein_name": protein_name,
+                "heavy_chain": heavy_chain,
+                "light_chain": light_chain,
+            })
+        return items
+    return None
+
+
+def items_from_workbook(content: bytes) -> list[dict[str, Any]]:
+    """从转染表 Excel 读出蛋白行。表头和页面导入同一套，取第一张带表头的表。"""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    if not content:
+        raise ValueError("转染单文件是空的")
+    try:
+        book = load_workbook(BytesIO(content), data_only=True)
+    except Exception as exc:
+        raise ValueError("转染单不是能解析的 Excel") from exc
+    try:
+        for sheet in book.worksheets:
+            rows = [
+                (index, tuple(row))
+                for index, row in enumerate(sheet.iter_rows(values_only=True), start=1)
+            ]
+            items = _sheet_items(rows)
+            if items is None:
+                continue
+            if not items:
+                raise ValueError("文件里没有蛋白")
+            if len(items) > MAX_IMPORT_ROWS:
+                raise ValueError(f"单次最多导入 {MAX_IMPORT_ROWS} 个蛋白")
+            return items
+    finally:
+        book.close()
+    raise ValueError("找不到表头：至少需要抗体名称一列（重链名称、轻链名称可选）")
+
+
+def resolve_import_rows(
+    db: Session, items: list[dict[str, Any]]
+) -> tuple[list[tuple[int, str, str, str | None]], list[str], int, int]:
+    """整理导入行并补只填了名称的重轻链。查完就结束这次读事务。有问题也先返回，由调用方决定要不要写入。"""
     if not items:
         raise ValueError("文件里没有蛋白")
     if len(items) > MAX_IMPORT_ROWS:
         raise ValueError(f"单次最多导入 {MAX_IMPORT_ROWS} 个蛋白")
     parsed, problems = _parse_items(items)
     # 查外部接口可能要几十秒，放在锁工单之前；查完结束这次读事务，后面的读取不沿用查询前的快照。
-    parsed, from_table, from_api = _fill_chains(db, parsed, problems)
+    filled, from_table, from_api = _fill_chains(db, parsed, problems)
     db.rollback()
+    return filled, problems, from_table, from_api
+
+
+def apply_import(
+    db: Session,
+    order_id: int,
+    parsed: list[tuple[int, str, str, str | None]],
+    problems: list[str],
+    from_table: int,
+    from_api: int,
+    created_by: str | None = None,
+    *,
+    commit: bool = True,
+) -> dict[str, Any]:
+    """把已经整理好的行写入工单。commit 为假时只 flush，调用方和版布局一起提交；失败由调用方回滚。"""
     order = _editable_order(db, order_id)
 
     names = [name for _, name, _, _ in parsed]
@@ -267,7 +363,10 @@ def import_proteins(
         order.target_type = infer_target_type(db, order.target_codes)
     if not order.supply_mode:
         order.supply_mode = SUPPLY_MODE_INTERNAL
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     db.refresh(order)
     return {
         "total": len(proteins),
@@ -278,6 +377,20 @@ def import_proteins(
         "from_api": from_api,
         "order": serialize_rows(db, [order])[0],
     }
+
+
+def import_proteins(
+    db: Session,
+    order_id: int,
+    items: list[dict[str, Any]],
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    """用导入的表格替换本单的蛋白清单；任何一行有问题整个文件不导入，并列出全部问题行。"""
+    _editable_order(db, order_id, lock=False)
+    parsed, problems, from_table, from_api = resolve_import_rows(db, items)
+    return apply_import(
+        db, order_id, parsed, problems, from_table, from_api, created_by, commit=True
+    )
 
 
 def clear_proteins(db: Session, order_id: int) -> dict[str, Any]:

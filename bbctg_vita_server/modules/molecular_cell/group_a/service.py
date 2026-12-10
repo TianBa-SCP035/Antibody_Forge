@@ -501,18 +501,9 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
     return serialize_rows(db, [row])[0]
 
 
-def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染，A组状态写成已完成。入库单和转染单都要有。转染单 Excel 整份抄到转染工单的附件，不解析成蛋白清单，入库单不带过去。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。优先级写成加急。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。上传文件不会自动交接。"""
-    row = load_order(db, row_id, lock=True)
-    _require_open(row)
-    _require_sheet(db, row.id, KIND_INBOUND)
-    sheet = _require_sheet(db, row.id, KIND_TX_SHEET)
-    source_path = _full_path(sheet.storage_path)
-    if not source_path.is_file():
-        raise NotFoundError("转染单文件不存在")
-    content = source_path.read_bytes()
+def _new_transfection(db: Session, row: _O, created_by: str | None, *, order_id: str | None = None) -> _Tx:
     tx = _Tx(
-        transfection_order_id=next_transfection_order_id(db),
+        transfection_order_id=order_id or next_transfection_order_id(db),
         transfection_type=TYPE_PLASMID,
         project_code=row.project_code,
         target_name=row.target_name,
@@ -537,10 +528,13 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         if is_duplicate_key(exc):
             raise ConflictError("转染工单号刚被占用，请再试一次") from exc
         raise
+    return tx
+
+
+def _stage_sheet(tx: _Tx, sheet: _File, content: bytes, created_by: str | None) -> tuple[_TxFile, Path]:
     suffix = Path(sheet.original_name).suffix.lower() or ".xlsx"
     relative = f"transfection/{tx.transfection_order_id}/{secrets.token_hex(8)}{suffix}"
     storage_path = f"/{relative}"
-    dest = _full_path(storage_path)
     copied = _TxFile(
         order_id=tx.id,
         original_name=sheet.original_name,
@@ -549,21 +543,160 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         byte_size=len(content),
         uploaded_by=(created_by or sheet.uploaded_by or "").strip() or None,
     )
+    return copied, _full_path(storage_path)
+
+
+def _read_sheet_bytes(sheet: _File) -> bytes:
+    source_path = _full_path(sheet.storage_path)
+    if not source_path.is_file():
+        raise NotFoundError("转染单文件不存在")
+    return source_path.read_bytes()
+
+
+def _parsed_sheet(db: Session, content: bytes):
+    """解析转染表。查重轻链会结束当前读事务，调用方之后要重新加载工单。"""
+    from modules.molecular_cell.transfection.proteins import (
+        _problem_message,
+        items_from_workbook,
+        resolve_import_rows,
+    )
+
+    try:
+        items = items_from_workbook(content)
+    except ValueError:
+        db.rollback()
+        raise
+    parsed, problems, from_table, from_api = resolve_import_rows(db, items)
+    if problems:
+        raise ValueError(_problem_message(problems))
+    return parsed, from_table, from_api
+
+
+def _apply_sheet(db: Session, tx: _Tx, parsed, from_table: int, from_api: int, created_by: str | None) -> None:
+    from modules.molecular_cell.transfection.plate_layout import write_handoff_layout
+    from modules.molecular_cell.transfection.proteins import apply_import
+
+    apply_import(db, tx.id, parsed, [], from_table, from_api, created_by, commit=False)
+    write_handoff_layout(db, tx)
+
+
+def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
+    """交到质粒转染，A组状态写成已完成。入库单和转染单都要有。
+
+    转染单 Excel 整份抄到转染工单的附件，并按抗体名称、重链名称、轻链名称导入蛋白清单。
+    合成个数和蛋白数都是导入成功的行数。导入成功后立刻把版布局写到这张转染工单号上。
+    解析或导入失败则整次交接失败，不留下蛋白为 0 的单。入库单不解析、不带过去。
+    带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。
+    优先级写成加急。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。
+    同一张 A组单只能交一次。上传文件不会自动交接。
+    """
+    row = load_order(db, row_id, lock=True)
+    _require_open(row)
+    _require_sheet(db, row.id, KIND_INBOUND)
+    sheet = _require_sheet(db, row.id, KIND_TX_SHEET)
+    content = _read_sheet_bytes(sheet)
+    parsed, from_table, from_api = _parsed_sheet(db, content)
+    row = load_order(db, row_id, lock=True)
+    _require_open(row)
+    _require_sheet(db, row.id, KIND_INBOUND)
+    sheet = _require_sheet(db, row.id, KIND_TX_SHEET)
+    if _read_sheet_bytes(sheet) != content:
+        raise ValueError("转染单刚被替换，请再交接一次")
+    tx = _new_transfection(db, row, created_by)
+    copied, dest = _stage_sheet(tx, sheet, content, created_by)
     db.add(copied)
     db.flush()
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    remember_new(db, "transfection", tx.id)
-    row.status = STATUS_HANDED
-    row.transfection_order_id = tx.transfection_order_id
-    _move_source_status(db, row.source_synthesis_order_id, STATUS_WAIT_TRANSFECTION)
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(content)
+        remember_new(db, "transfection", tx.id)
+        row.status = STATUS_HANDED
+        row.transfection_order_id = tx.transfection_order_id
+        _move_source_status(db, row.source_synthesis_order_id, STATUS_WAIT_TRANSFECTION)
+        _apply_sheet(db, tx, parsed, from_table, from_api, created_by)
         db.commit()
     except Exception:
+        db.rollback()
         dest.unlink(missing_ok=True)
         raise
     db.refresh(row)
     return serialize_rows(db, [row])[0]
+
+
+def _sheet_bytes_for_reimport(db: Session, tx: _Tx | None, group: _O | None) -> bytes:
+    if tx is not None:
+        attached = db.scalar(select(_TxFile).where(_TxFile.order_id == tx.id))
+        if attached is not None:
+            path = _full_path(attached.storage_path)
+            if path.is_file():
+                return path.read_bytes()
+    if group is None:
+        raise ValueError("这张转染单没有交接上来的 Excel")
+    return _read_sheet_bytes(_require_sheet(db, group.id, KIND_TX_SHEET))
+
+
+def reimport_handoff_sheet(db: Session, transfection_order_id: str, created_by: str | None = None) -> dict[str, Any]:
+    """已交过的质粒转染单：用转染表 Excel 再导入蛋白并写版布局。
+
+    单还在就整份替换清单和孔。单已经被删、但 A组仍记着这个单号和转染单文件时，
+    按交接同样的字段重建这张单再导入。不写死单号。失败整次回滚，不留下半截。可重复调用。
+    已经交到合成与验证的不再改。
+    """
+    from modules.molecular_cell.transfection.service import handed_off_to, serialize_rows as serialize_tx
+
+    code = str(transfection_order_id or "").strip()
+    if not code:
+        raise ValueError("缺少转染工单号")
+    tx = db.scalar(select(_Tx).where(_Tx.transfection_order_id == code))
+    group = db.scalar(select(_O).where(_O.transfection_order_id == code))
+    if tx is None and group is None:
+        raise NotFoundError("转染工单不存在")
+    if tx is not None and tx.transfection_type != TYPE_PLASMID:
+        raise ValueError("只有质粒转染可以按转染表导入")
+    if tx is not None:
+        sealed = handed_off_to(db, tx)
+        if sealed:
+            raise ValueError(f"已交接到合成与验证 {sealed}，蛋白清单不能再改")
+    content = _sheet_bytes_for_reimport(db, tx, group)
+    parsed, from_table, from_api = _parsed_sheet(db, content)
+    tx = db.scalar(select(_Tx).where(_Tx.transfection_order_id == code))
+    group = db.scalar(select(_O).where(_O.transfection_order_id == code))
+    if tx is not None:
+        sealed = handed_off_to(db, tx)
+        if sealed:
+            raise ValueError(f"已交接到合成与验证 {sealed}，蛋白清单不能再改")
+    dest: Path | None = None
+    created = False
+    try:
+        if tx is None:
+            if group is None:
+                raise NotFoundError("转染工单不存在")
+            sheet = _require_sheet(db, group.id, KIND_TX_SHEET)
+            tx = _new_transfection(db, group, created_by, order_id=code)
+            copied, dest = _stage_sheet(tx, sheet, content, created_by)
+            db.add(copied)
+            db.flush()
+            created = True
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+            remember_new(db, "transfection", tx.id)
+        elif db.scalar(select(_TxFile.id).where(_TxFile.order_id == tx.id)) is None and group is not None:
+            sheet = _require_sheet(db, group.id, KIND_TX_SHEET)
+            copied, dest = _stage_sheet(tx, sheet, content, created_by)
+            db.add(copied)
+            db.flush()
+            created = True
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(content)
+        _apply_sheet(db, tx, parsed, from_table, from_api, created_by)
+        db.commit()
+    except Exception:
+        db.rollback()
+        if created and dest is not None:
+            dest.unlink(missing_ok=True)
+        raise
+    db.refresh(tx)
+    return serialize_tx(db, [tx])[0]
 
 
 def _normalize_kind(file_kind: str | None) -> str | None:

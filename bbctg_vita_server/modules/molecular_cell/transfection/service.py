@@ -28,6 +28,8 @@ from models.target import Target
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_NORMAL,
+    STATUS_ASSAYING,
+    STATUS_COMPLETED,
     STATUS_WAIT_ASSAY,
     SUPPLY_MODE_INTERNAL,
     SUPPLY_MODE_OPTIONS,
@@ -347,6 +349,10 @@ def _group_a_source(db: Session, row: _O) -> DiscoverySynthesisOrder | None:
     if not source_id:
         return None
     return db.get(_Synthesis, int(source_id))
+
+
+# 来源改造单已经点过「交到合成与验证」才是这些状态。A组交接先写下的孔，来源还停在待转染，不算。
+_SOURCE_HANDOFF_SEALED = frozenset({STATUS_WAIT_ASSAY, STATUS_ASSAYING, STATUS_COMPLETED})
 
 
 def _layout_written(db: Session, order_no: str) -> bool:
@@ -711,7 +717,8 @@ def _handoff_ids(db: Session, codes: list[str]) -> dict[str, str]:
     missing = [code for code in codes if code not in found]
     if not missing:
         return found
-    # 序列改造下到 A 组的原单不改 order_no。交接后孔写在转染工单号上，这时才算已交接。
+    # 序列改造下到 A 组的原单不改 order_no。点交到合成与验证之后，孔在转染工单号上，来源单已是待检测及以后，这时才算已交接。
+    # A组交质粒转染时就会先写孔，来源单那时还是待转染或转染中，不能据此锁蛋白、也不能挡住后面的交接。
     written = [
         code
         for code in db.scalars(
@@ -724,12 +731,20 @@ def _handoff_ids(db: Session, codes: list[str]) -> dict[str, str]:
     if not written:
         return found
     linked = db.execute(
-        select(MolecularGroupAOrder.transfection_order_id, _Synthesis.synthesis_order_id)
+        select(
+            MolecularGroupAOrder.transfection_order_id,
+            _Synthesis.synthesis_order_id,
+            _Synthesis.status,
+        )
         .join(_Synthesis, _Synthesis.id == MolecularGroupAOrder.source_synthesis_order_id)
         .where(MolecularGroupAOrder.transfection_order_id.in_(written))
     ).all()
-    for code, synthesis_id in linked:
-        if code and synthesis_id:
+    linked_codes: set[str] = set()
+    for code, synthesis_id, status in linked:
+        if not code:
+            continue
+        linked_codes.add(code)
+        if synthesis_id and status in _SOURCE_HANDOFF_SEALED:
             found.setdefault(code, synthesis_id)
     # 原单被删掉时 JOIN 对不上，孔还在就仍然算已交接，不能把状态和蛋白重新放开。
     marked = {
@@ -743,7 +758,8 @@ def _handoff_ids(db: Session, codes: list[str]) -> dict[str, str]:
         if code
     }
     for code in marked:
-        found.setdefault(code, code)
+        if code not in linked_codes:
+            found.setdefault(code, code)
     return found
 
 
@@ -1256,7 +1272,9 @@ def handoff_to_synthesis(
     没有这条来源的，仍新建一条常规合成。订单号一律写转染工单号，不抄原订单编号。
     合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
     完成日期空着按手选已完成补今天。版布局仍写到转染工单号上
-    （fill_reserved 只在不成完全一致时排满 G12、H12）。PCR 转染不走这里。已经交接过的拒绝。
+    （fill_reserved 只在不成完全一致时排满 G12、H12）。A组交接时可能已经写过一份，
+    来源单还不是待检测及以后就不算交过，这里按当时的蛋白再写一次。
+    PCR 转染不走这里。已经交接过的拒绝。
     """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
     lock_queue(db, _Synthesis)
@@ -1281,7 +1299,7 @@ def handoff_to_synthesis(
         source = db.get(_Synthesis, int(source_id))
         if source is None:
             raise NotFoundError("来源改造单不存在")
-        if _layout_written(db, row.transfection_order_id):
+        if source.status in _SOURCE_HANDOFF_SEALED and _layout_written(db, row.transfection_order_id):
             raise ValueError(f"已交接到合成与验证 {source.synthesis_order_id}")
         _mark_done_for_handoff(row)
         if source.status != "已取消":

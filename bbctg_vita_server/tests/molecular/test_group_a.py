@@ -13,12 +13,16 @@ from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
+    MolecularDetectionOrder,
     MolecularGroupAFile,
     MolecularGroupAOrder,
     MolecularTransfectionFile,
+    MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
 )
+from models.supernatant import SynthesisSupernatantWell
+from models.target import Target
 from modules.molecular_cell.transfection import service as transfection_service
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
@@ -31,6 +35,21 @@ AGR_RE = re.compile(r"^AGR-\d{6}-[A-Z0-9]{6}$")
 TRF_RE = re.compile(r"^TRF-\d{6}-[A-Z0-9]{6}$")
 
 
+def _protein_xlsx(rows=(("Ab1", "H1", "L1"),)):
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.append(["抗体名称", "重链名称", "轻链名称"])
+    for row in rows:
+        sheet.append(list(row))
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
 class GroupATests(DbTestCase):
     tables = (
         DiscoverySynthesisOrder,
@@ -39,6 +58,10 @@ class GroupATests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionFile,
         MolecularTransfectionProtein,
+        MolecularTransfectionItem,
+        MolecularDetectionOrder,
+        SynthesisSupernatantWell,
+        Target,
     )
 
     def _synthesis(self, **fields):
@@ -84,7 +107,7 @@ class GroupATests(DbTestCase):
         self._uploads()
         saved = None
         names = {service.KIND_INBOUND: "入库单.xlsx", service.KIND_TX_SHEET: "转染单.xls"}
-        bodies = {service.KIND_INBOUND: b"INBOUND", service.KIND_TX_SHEET: b"TXSHEET"}
+        bodies = {service.KIND_INBOUND: b"INBOUND", service.KIND_TX_SHEET: _protein_xlsx()}
         for kind in kinds:
             saved = service.add_file(self.db, order_id, names[kind], bodies[kind], file_kind=kind)
         return saved
@@ -721,17 +744,19 @@ class GroupATests(DbTestCase):
             service.handoff_to_transfection(self.db, order["id"])
         self.db.rollback()
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
-        service.add_file(self.db, order["id"], "转染单.xlsx", b"TXSHEET", file_kind=service.KIND_TX_SHEET)
+        sheet_body = _protein_xlsx()
+        service.add_file(self.db, order["id"], "转染单.xlsx", sheet_body, file_kind=service.KIND_TX_SHEET)
         handed = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
         self.assertEqual(handed["status"], service.STATUS_HANDED)
-        self.assertEqual(self.db.query(MolecularTransfectionProtein).count(), 0)
+        self.assertEqual(self.db.query(MolecularTransfectionProtein).count(), 1)
         tx = self.db.query(MolecularTransfectionOrder).filter_by(transfection_order_id=handed["transfection_order_id"]).one()
+        self.assertEqual(tx.synthetic_count, 1)
         sheet = self.db.query(MolecularTransfectionFile).one()
         self.assertEqual(sheet.order_id, tx.id)
         self.assertEqual(sheet.original_name, "转染单.xlsx")
         path, name = transfection_service.file_download(self.db, sheet.id)
         self.assertEqual(name, "转染单.xlsx")
-        self.assertEqual(path.read_bytes(), b"TXSHEET")
+        self.assertEqual(path.read_bytes(), sheet_body)
         self.assertEqual(self.db.query(MolecularTransfectionFile).count(), 1)
         group_paths = [service._full_path(item["storage_path"]) for item in handed["files"]]
         self.db.refresh(source)
@@ -749,7 +774,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(source.order_no, "CN-DEL")
         kept = self.db.get(MolecularTransfectionOrder, tx.id)
         self.assertEqual(kept.status, tx_status)
-        self.assertEqual(transfection_service.file_download(self.db, sheet.id)[0].read_bytes(), b"TXSHEET")
+        self.assertEqual(transfection_service.file_download(self.db, sheet.id)[0].read_bytes(), sheet_body)
         old_code = order["group_a_order_id"]
         again = service.handoff_from_synthesis(self.db, source.id)
         self.assertNotEqual(again["group_a_order_id"], old_code)
@@ -758,6 +783,141 @@ class GroupATests(DbTestCase):
             self.db.query(MolecularGroupAOrder).filter_by(source_synthesis_order_id=source.id).count(),
             1,
         )
+
+    def test_handoff_imports_sheet_writes_layout_and_reimport_can_rebuild(self):
+        plain = service.save(self.db, {"project_code": "P-LAY", "target_name": "CD19"})
+        self._uploads()
+        service.add_file(self.db, plain["id"], "入库.xlsx", b"INBOUND", file_kind=service.KIND_INBOUND)
+        service.add_file(self.db, plain["id"], "坏的.xlsx", b"not-excel", file_kind=service.KIND_TX_SHEET)
+        with self.assertRaisesRegex(ValueError, "不是能解析的 Excel"):
+            service.handoff_to_transfection(self.db, plain["id"])
+        self.db.rollback()
+        self.assertIsNone(self.db.get(MolecularGroupAOrder, plain["id"]).transfection_order_id)
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+        service.add_file(
+            self.db,
+            plain["id"],
+            "重复.xlsx",
+            _protein_xlsx((("Ab1", "H1", "L1"), ("Ab1", "H2", "L2"))),
+            file_kind=service.KIND_TX_SHEET,
+        )
+        with self.assertRaisesRegex(ValueError, "重复"):
+            service.handoff_to_transfection(self.db, plain["id"])
+        self.db.rollback()
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        self.assertEqual(self.db.query(MolecularTransfectionProtein).count(), 0)
+
+        service.add_file(
+            self.db,
+            plain["id"],
+            "竖排.xlsx",
+            _protein_xlsx((("V1", "HV1", "LV1"), ("V2", "HV2", ""))),
+            file_kind=service.KIND_TX_SHEET,
+        )
+        vertical = service.handoff_to_transfection(self.db, plain["id"], created_by="杨静")
+        vertical_tx = self.db.query(MolecularTransfectionOrder).filter_by(
+            transfection_order_id=vertical["transfection_order_id"]
+        ).one()
+        self.assertEqual(vertical_tx.synthetic_count, 2)
+        self.assertEqual(
+            [
+                row.well_no
+                for row in self.db.query(SynthesisSupernatantWell)
+                .filter_by(order_no=vertical_tx.transfection_order_id)
+                .order_by(SynthesisSupernatantWell.id)
+            ],
+            ["A01", "B01"],
+        )
+        listed = transfection_service.get_list(self.db, {"transfection_order_id": vertical_tx.transfection_order_id})
+        self.assertEqual(listed["items"][0]["protein_count"], 2)
+        self.assertIsNone(listed["items"][0]["synthesis_order_id"])
+
+        source = self._synthesis(synthesis_order_id="SYN-LAY", order_no="CN-LAY", status="构建完成")
+        order = service.handoff_from_synthesis(self.db, source.id)
+        for name, well in (("Exact1", "C03"), ("Exact2", "D04")):
+            self.db.add(SynthesisSupernatantWell(
+                order_no="CN-LAY",
+                corp_name="内部",
+                plate_no="S1",
+                well_no=well,
+                sample_name=name,
+                not_synthesized=False,
+            ))
+        self.db.commit()
+        service.add_file(self.db, order["id"], "入库.xlsx", b"INBOUND", file_kind=service.KIND_INBOUND)
+        service.add_file(
+            self.db,
+            order["id"],
+            "沿用.xlsx",
+            _protein_xlsx((("Exact2", "H2", "L2"), ("Exact1", "H1", "L1"))),
+            file_kind=service.KIND_TX_SHEET,
+        )
+        handed = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
+        tx = self.db.query(MolecularTransfectionOrder).filter_by(
+            transfection_order_id=handed["transfection_order_id"]
+        ).one()
+        self.assertEqual(tx.synthetic_count, 2)
+        self.assertEqual(tx.source_order_no, "CN-LAY")
+        self.assertEqual(tx.priority, "加急")
+        copied = {
+            (row.plate_no, row.well_no, row.sample_name)
+            for row in self.db.query(SynthesisSupernatantWell).filter_by(order_no=tx.transfection_order_id)
+        }
+        self.assertEqual(copied, {("S1", "C03", "Exact1"), ("S1", "D04", "Exact2")})
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        open_row = transfection_service.get_list(self.db, {"transfection_order_id": tx.transfection_order_id})
+        self.assertIsNone(open_row["items"][0]["synthesis_order_id"])
+
+        again = service.reimport_handoff_sheet(self.db, tx.transfection_order_id, created_by="杨静")
+        self.assertEqual((again["protein_count"], again["synthetic_count"]), (2, 2))
+        self.assertEqual(
+            self.db.query(SynthesisSupernatantWell).filter_by(order_no=tx.transfection_order_id).count(),
+            2,
+        )
+
+        code = tx.transfection_order_id
+        tx_id = tx.id
+        for item in self.db.query(MolecularTransfectionItem).filter_by(order_id=tx_id):
+            self.db.delete(item)
+        self.db.flush()
+        for protein in self.db.query(MolecularTransfectionProtein).filter(
+            MolecularTransfectionProtein.source_order_id == tx_id
+        ):
+            self.db.delete(protein)
+        file_row = self.db.query(MolecularTransfectionFile).filter_by(order_id=tx_id).one()
+        disk = service._full_path(file_row.storage_path)
+        self.db.delete(file_row)
+        for well in self.db.query(SynthesisSupernatantWell).filter_by(order_no=code):
+            self.db.delete(well)
+        self.db.delete(tx)
+        self.db.commit()
+        disk.unlink(missing_ok=True)
+        self.assertIsNone(self.db.query(MolecularTransfectionOrder).filter_by(transfection_order_id=code).one_or_none())
+
+        rebuilt = service.reimport_handoff_sheet(self.db, code, created_by="杨静")
+        self.assertEqual(rebuilt["transfection_order_id"], code)
+        self.assertEqual(rebuilt["protein_count"], 2)
+        self.assertEqual(rebuilt["synthetic_count"], 2)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        restored = {
+            (row.plate_no, row.well_no, row.sample_name)
+            for row in self.db.query(SynthesisSupernatantWell).filter_by(order_no=code)
+        }
+        self.assertEqual(restored, {("S1", "C03", "Exact1"), ("S1", "D04", "Exact2")})
+
+        rebuilt_row = self.db.query(MolecularTransfectionOrder).filter_by(transfection_order_id=code).one()
+        moved = transfection_service.handoff_to_synthesis(self.db, rebuilt_row.id, created_by="杨静")
+        self.assertEqual(moved["synthesis_order_id"], "SYN-LAY")
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待检测")
+        with self.assertRaisesRegex(ValueError, "已交接到合成与验证 SYN-LAY"):
+            transfection_service.handoff_to_synthesis(self.db, rebuilt_row.id)
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "蛋白清单不能再改"):
+            service.reimport_handoff_sheet(self.db, code)
 
 
 def _user(permissions) -> UserContext:

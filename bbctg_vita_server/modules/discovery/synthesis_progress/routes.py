@@ -9,8 +9,8 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require
-from modules.discovery.synthesis_progress import affinity_files, order_files, service
+from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
+from modules.discovery.synthesis_progress import affinity_files, order_files, positive_rate, service
 from modules.system.audit_routes import audit_quiet
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
@@ -321,9 +321,18 @@ def synthesis_plate_layout_query(
     return success(_visible(order_files.query_plate_layout(db, id), _user_scopes(context)))
 
 
+def _require_channel_edit(context: UserContext, kind: str | None) -> None:
+    if affinity_files.requires_full_edit(kind) and not context.allows(SYNTHESIS_EDIT_PERMISSION):
+        raise permission_denied(SYNTHESIS_EDIT_PERMISSION)
+
+
+def _files_payload(db: Session, order_id: int, files: list) -> dict:
+    return {"files": files, **positive_rate.for_order(db, order_id)}
+
+
 @router.post("/files/list", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
 def list_affinity_files(data: SynthesisIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success({"files": affinity_files.list_files(db, data.id)})
+    return success(_files_payload(db, data.id, affinity_files.list_files(db, data.id)))
 
 
 @router.post(
@@ -333,20 +342,37 @@ def list_affinity_files(data: SynthesisIdRequest, db: Session = Depends(get_db))
 def upload_affinity_file(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
+    file_kind: str = Form(""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success({
-        "files": affinity_files.upload_file(db, order_id, file, uploaded_by=actor_name(current_user)),
-    })
+    channel = affinity_files.normalize_channel(file_kind)
+    _require_channel_edit(context, channel)
+    saved = affinity_files.upload_file(
+        db,
+        order_id,
+        file,
+        uploaded_by=actor_name(current_user),
+        channel=channel,
+    )
+    return success(_files_payload(db, order_id, saved))
 
 
 @router.post(
     "/files/delete",
     dependencies=[require(*AFFINITY_FILE_PERMISSIONS, audit="删除合成验证文件")],
 )
-def delete_affinity_file(data: SynthesisIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success({"files": affinity_files.delete_file(db, data.id)})
+def delete_affinity_file(
+    data: SynthesisIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    record = affinity_files.load_file(db, data.id)
+    _require_channel_edit(context, record.file_kind)
+    order_id = record.order_id
+    removed = affinity_files.delete_file(db, data.id)
+    return success(_files_payload(db, order_id, removed))
 
 
 @router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])

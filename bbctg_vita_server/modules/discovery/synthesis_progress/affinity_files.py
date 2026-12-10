@@ -30,6 +30,20 @@ FILE_KIND_SUFFIXES = {
 ARCHIVE_KIND = "zip"
 ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
+# 列表上的结果分组。和抽屉验证文件的 zip / abi / fast / table / clc / other 分开。
+AFFINITY_RESULT_KIND = "affinity_excel"
+FULL_EDIT_KINDS = frozenset({"flow_ppt", "flow_excel", "func_exp", "affinity_bulk"})
+CHANNEL_KINDS = FULL_EDIT_KINDS | {AFFINITY_RESULT_KIND}
+LIMITED_CHANNEL_SUFFIXES = {
+    "flow_ppt": frozenset({".ppt", ".pptx"}),
+    "flow_excel": frozenset({".xls", ".xlsx"}),
+    "affinity_excel": frozenset({".xls", ".xlsx"}),
+}
+LIMITED_CHANNEL_MESSAGE = {
+    "flow_ppt": "流式PPT只收 ppt、pptx",
+    "flow_excel": "流式Excel只收 xls、xlsx",
+    "affinity_excel": "亲和力结果只收 xls、xlsx",
+}
 MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_FILES = 500
 _ARCHIVE_CHUNK = 1024 * 1024
@@ -182,6 +196,31 @@ def list_files(db: Session, order_id: int) -> list[dict[str, Any]]:
     return [item.to_dict() for item in rows]
 
 
+def normalize_channel(value: str | None) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text not in CHANNEL_KINDS:
+        raise ValueError("上传类型不正确")
+    return text
+
+
+def requires_full_edit(kind: str | None) -> bool:
+    """流式结果、功能实验、大体积亲和力结果只有全部编辑能上传和删除。"""
+    return str(kind or "") in FULL_EDIT_KINDS
+
+
+def load_file(db: Session, file_id: int) -> _File:
+    record = db.get(_File, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FILE)
+    return record
+
+
+def stored_file_kind(db: Session, file_id: int) -> str:
+    return load_file(db, file_id).file_kind
+
+
 def add_archive(
     db: Session,
     order_id: int,
@@ -189,13 +228,24 @@ def add_archive(
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
+    channel: str | None = None,
 ) -> list[dict[str, Any]]:
-    """存下 zip 或单个文件。再传一份另记一行，不删上一份，也不改工单上的其他字段。"""
+    """存下 zip 或单个文件。再传一份另记一行，不删上一份，也不改工单上的其他字段。
+
+    channel 为空时是抽屉验证文件，按后缀记 zip / abi / fast / table / clc / other，zip 会拆开。
+    列表上的分组把这一份原样记成对应的 file_kind，不拆包，也不混进抽屉那一类。
+    """
     name = upload_filename(filename)
     if not content:
         raise ValueError(f"{name}：文件内容为空")
-    is_archive = Path(name).suffix.lower() == ARCHIVE_SUFFIX
+    channel = normalize_channel(channel)
+    suffix = Path(name).suffix.lower()
+    limited = LIMITED_CHANNEL_SUFFIXES.get(channel or "")
+    if channel and limited is not None and suffix not in limited:
+        raise ValueError(LIMITED_CHANNEL_MESSAGE[channel])
+    is_archive = channel is None and suffix == ARCHIVE_SUFFIX
     members = _archive_members(content) if is_archive else []
+    outer_kind = channel or (ARCHIVE_KIND if is_archive else _kind_for_name(name))
     row = load_order(db, order_id, lock=True)
     actor = (uploaded_by or "").strip() or None
     token = secrets.token_hex(8)
@@ -205,7 +255,7 @@ def add_archive(
         if is_archive:
             db.add(_File(
                 order_id=row.id,
-                file_kind=_require_kind(ARCHIVE_KIND),
+                file_kind=_require_kind(outer_kind),
                 original_name=name,
                 storage_path=_write_stored(f"{folder}.zip", content, written),
                 mime_type=(mime_type or "").strip() or "application/zip",
@@ -215,20 +265,20 @@ def add_archive(
         else:
             db.add(_File(
                 order_id=row.id,
-                file_kind=_kind_for_name(name),
+                file_kind=_require_kind(outer_kind),
                 original_name=name,
-                storage_path=_write_stored(f"{folder}{Path(name).suffix.lower()}", content, written),
+                storage_path=_write_stored(f"{folder}{suffix}", content, written),
                 mime_type=(mime_type or "").strip() or None,
                 byte_size=len(content),
                 uploaded_by=actor,
             ))
         for index, (member_name, kind, data) in enumerate(members):
-            suffix = Path(member_name).suffix.lower()
+            member_suffix = Path(member_name).suffix.lower()
             db.add(_File(
                 order_id=row.id,
-                file_kind=_require_kind(kind),
+                file_kind=_require_kind(channel or kind),
                 original_name=member_name,
-                storage_path=_write_stored(f"{folder}/{index:04d}{suffix}", data, written),
+                storage_path=_write_stored(f"{folder}/{index:04d}{member_suffix}", data, written),
                 mime_type=None,
                 byte_size=len(data),
                 uploaded_by=actor,
@@ -242,10 +292,24 @@ def add_archive(
     return list_files(db, row.id)
 
 
-def upload_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> list[dict[str, Any]]:
+def upload_file(
+    db: Session,
+    order_id: int,
+    upload: UploadFile,
+    uploaded_by: str | None = None,
+    channel: str | None = None,
+) -> list[dict[str, Any]]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return add_archive(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return add_archive(
+        db,
+        order_id,
+        name,
+        content,
+        uploaded_by=uploaded_by,
+        mime_type=upload.content_type,
+        channel=channel,
+    )
 
 
 def delete_file(db: Session, file_id: int) -> list[dict[str, Any]]:
@@ -254,7 +318,7 @@ def delete_file(db: Session, file_id: int) -> list[dict[str, Any]]:
         raise NotFoundError(MISSING_FILE)
     order = load_order(db, record.order_id, lock=True)
     targets = [record]
-    if record.file_kind == ARCHIVE_KIND:
+    if str(record.storage_path or "").lower().endswith(ARCHIVE_SUFFIX):
         prefix = _package_prefix(record.storage_path)
         siblings = db.scalars(select(_File).where(_File.order_id == order.id, _File.id != record.id)).all()
         targets.extend(item for item in siblings if str(item.storage_path).startswith(prefix))

@@ -18,6 +18,7 @@ from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
+from modules.discovery.synthesis_progress import positive_rate
 from modules.discovery.synthesis_progress.constants import (
     ACTIVE_STATUSES,
     AFFINITY_RESULT_OPTIONS,
@@ -412,10 +413,12 @@ def serialize_order(row: DiscoverySynthesisOrder, supernatant: dict[str, Any] | 
 
 def serialize_orders(db: Session, rows: list[DiscoverySynthesisOrder]) -> list[dict[str, Any]]:
     summaries = supernatant_summaries(db, [row.order_no for row in rows])
-    return [
+    items = [
         serialize_order(row, summaries.get(str(row.order_no or "").strip().upper()) or _empty_supernatant())
         for row in rows
     ]
+    positive_rate.attach(db, items)
+    return items
 
 
 def mask_synthetic_corp(value: Any, *, keep_engineering_rows: bool = False) -> Any:

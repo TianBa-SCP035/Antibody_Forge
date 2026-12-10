@@ -76,10 +76,11 @@ export function listSynthesisFiles(id: number) {
   return requestClient.post('/discovery/synthesis-progress/files/list', { id }, skipGlobalErrorHandler);
 }
 
-export function uploadSynthesisFile(orderId: number, file: File) {
+export function uploadSynthesisFile(orderId: number, file: File, fileKind = '') {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
+  if (fileKind) form.append('file_kind', fileKind);
   return requestClient.post('/discovery/synthesis-progress/files/upload', form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: UPLOAD_TIMEOUT,
@@ -97,6 +98,10 @@ export function downloadSynthesisFile(id: number) {
     timeout: UPLOAD_TIMEOUT,
     responseReturn: 'body',
   } as Parameters<typeof requestClient.download>[1]);
+}
+
+export function synthesisFilePreviewUrl(id: number) {
+  return `/api/discovery/synthesis-progress/files/${id}`;
 }
 
 export function deleteDiscoverySynthesis(id: number | string) {

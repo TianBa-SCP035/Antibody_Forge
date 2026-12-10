@@ -1,12 +1,15 @@
 """发现合成与验证进度：状态机、权限认领、列表筛选与排队并发。"""
 
 import io
+import struct
 import tempfile
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from fastapi import HTTPException
 
 from sqlalchemy import event, func, select, update
 
@@ -20,7 +23,7 @@ from models.system import SysFeatureFlag
 from models.target import Target
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
-from modules.discovery.synthesis_progress import affinity_files, one_sync, routes, service
+from modules.discovery.synthesis_progress import affinity_files, one_sync, positive_rate, routes, service
 from support import DbTestCase
 
 TABLES = (Target, DiscoverySynthesisOrder, DiscoverySynthesisFile, SynthesisSupernatantWell)
@@ -1602,4 +1605,186 @@ class SynthesisAffinityFileTests(DbTestCase):
         self.assertEqual(download.codes, ("discovery.page.synthesis_progress",))
         self.assertIsNone(listing.audit)
         self.assertIsNone(download.audit)
+        upload_route = next(route for route in routes.router.routes if getattr(route, "path", "") == "/files/upload")
+        self.assertEqual(upload_route.endpoint.__name__, "upload_affinity_file")
+
+    def test_result_channels_stay_apart_from_drawer_files(self):
+        row = self._order()
+        for kind in ("flow_ppt", "flow_excel", "func_exp", "affinity_bulk", "affinity_excel"):
+            self.assertLessEqual(len(kind), 16)
+            self.assertNotIn(kind, {"abi", "fast", "table", "clc", "zip", "other"})
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(self.db, row.id, "notes.txt", b"PLAIN", uploaded_by="张三")
+                packed = affinity_files.add_archive(
+                    self.db,
+                    row.id,
+                    "exp.zip",
+                    _zip_bytes({"read.ab1": b"ABI", "sheet.xlsx": b"XLSX"}),
+                    uploaded_by="张三",
+                    channel="func_exp",
+                )
+                zip_row = next(item for item in packed if item["original_name"] == "exp.zip")
+                self.assertEqual(zip_row["file_kind"], "func_exp")
+                self.assertFalse(any(item["file_kind"] == "abi" for item in packed))
+                affinity_files.add_archive(self.db, row.id, "flow.pptx", b"PPT", channel="flow_ppt")
+                first = affinity_files.add_archive(self.db, row.id, "flow.xlsx", _result_xlsx("人结合", ["√"]), channel="flow_excel")
+                both = affinity_files.add_archive(self.db, row.id, "flow-2.xlsx", _result_xlsx("人结合", ["否"]), channel="flow_excel")
+                self.assertEqual(sum(item["file_kind"] == "flow_excel" for item in both), 2)
+                self.assertIn(next(item["id"] for item in first if item["file_kind"] == "flow_excel"), {item["id"] for item in both})
+                affinity_files.add_archive(self.db, row.id, "aff.xlsx", _result_xlsx("人的亲和力", ["positive"]), channel="affinity_excel")
+                affinity_files.add_archive(self.db, row.id, "bulk.pdf", b"%PDF", channel="affinity_bulk")
+                with self.assertRaisesRegex(ValueError, "流式PPT只收 ppt、pptx"):
+                    affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"PK", channel="flow_ppt")
+                with self.assertRaisesRegex(ValueError, "流式Excel只收 xls、xlsx"):
+                    affinity_files.add_archive(self.db, row.id, "bad.pptx", b"PPT", channel="flow_excel")
+                with self.assertRaisesRegex(ValueError, "亲和力结果只收 xls、xlsx"):
+                    affinity_files.add_archive(self.db, row.id, "bad.txt", b"TXT", channel="affinity_excel")
+                kept = affinity_files.delete_file(self.db, zip_row["id"])
+                kinds = {item["file_kind"] for item in kept}
+                self.assertIn("other", kinds)
+                self.assertNotIn("func_exp", kinds)
+                self.assertIn("flow_excel", kinds)
+        affinity = UserContext(1, "aff", "亲和力", [], ["discovery.synthesis_progress.affinity_edit"])
+        full = UserContext(2, "edit", "全部", [], ["discovery.synthesis_progress.edit"])
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(affinity, "flow_excel")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(affinity, "func_exp")
+        with self.assertRaises(HTTPException):
+            routes._require_channel_edit(affinity, "affinity_bulk")
+        routes._require_channel_edit(affinity, "affinity_excel")
+        routes._require_channel_edit(affinity, None)
+        routes._require_channel_edit(full, "flow_ppt")
+        self.assertTrue(affinity_files.requires_full_edit("func_exp"))
+        self.assertFalse(affinity_files.requires_full_edit("affinity_excel"))
+        self.assertFalse(affinity_files.requires_full_edit(None))
+
+    def test_positive_rates_use_latest_excel_and_leave_blank_when_unknown(self):
+        row = self._order()
+        flow = _result_xlsx("人结合", ["√", " ✓ ", "", "否", "✔", "☑", "✅", "  ", "√√"])
+        affinity = _result_xlsx("人的亲和力", ["Positive", "positive", "no", "", "POSITIVE", " positive "])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(self.db, row.id, "old.xlsx", _result_xlsx("人结合", ["否"]), channel="flow_excel")
+                affinity_files.add_archive(self.db, row.id, "flow.xlsx", flow, channel="flow_excel")
+                affinity_files.add_archive(self.db, row.id, "aff.xlsx", affinity, channel="affinity_excel")
+                affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"not-a-workbook", channel="affinity_excel")
+                listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
+                self.assertEqual(
+                    (listed["flow_positive_rate"], listed["affinity_positive_rate"]),
+                    ("5/7（71.4%）", ""),
+                )
+                self.assertNotIn("flow_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
+                self.assertNotIn("affinity_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
+                missing = self._order()
+                empty = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == missing.id)
+                self.assertEqual(empty["flow_positive_rate"], "")
+                self.assertEqual(empty["affinity_positive_rate"], "")
+        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "5/7（71.4%）")
+        self.assertEqual(positive_rate.rate_for_bytes(affinity, ".xlsx", "affinity_excel"), "4/5（80.0%）")
+        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合 ", ["√"]), ".xlsx", "flow_excel"), "1/1（100.0%）")
+        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("别的列", ["√"]), ".xlsx", "flow_excel"), "")
+        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合", ["", "  "]), ".xlsx", "flow_excel"), "")
+        self.assertEqual(positive_rate.rate_for_bytes(b"not-a-workbook", ".xlsx", "flow_excel"), "")
+        xls = _xls_workbook([["人结合", "备注"], ["√", "a"], ["否", "b"], ["✓", "c"]])
+        self.assertEqual(positive_rate.rate_for_bytes(xls, ".xls", "flow_excel"), "2/3（66.7%）")
+        split = "人结合".encode("utf-16le")
+        head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]
+        self.assertEqual(positive_rate._parse_sst([head, bytes([1]) + split[2:]]), ["人结合"])
+
+
+def _result_xlsx(header: str, values: list[str]) -> bytes:
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.append([header])
+    for value in values:
+        sheet.append([value])
+    output = io.BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+def _biff_record(kind: int, data: bytes = b"") -> bytes:
+    return struct.pack("<HH", kind, len(data)) + data
+
+
+def _xls_workbook(rows: list[list[str]]) -> bytes:
+    labels = b""
+    for row_index, row in enumerate(rows):
+        for col_index, text in enumerate(row):
+            encoded = text.encode("utf-16le")
+            body = struct.pack("<HHH", row_index, col_index, 0) + struct.pack("<HB", len(text), 1) + encoded
+            labels += _biff_record(0x0204, body)
+    workbook = (
+        _biff_record(0x0809, struct.pack("<HHHHII", 0x0600, 0x0005, 0x0DBB, 0x07CC, 0, 6))
+        + _biff_record(0x000A)
+        + _biff_record(0x0809, struct.pack("<HHHHII", 0x0600, 0x0010, 0x0DBB, 0x07CC, 0, 6))
+        + labels
+        + _biff_record(0x000A)
+    )
+    return _ole_workbook(workbook)
+
+
+def _ole_entry(name: str, kind: int, start: int, size: int, child: int = -1) -> bytes:
+    entry = bytearray(128)
+    encoded = (name + "\x00").encode("utf-16le")
+    entry[: len(encoded)] = encoded
+    struct.pack_into("<H", entry, 0x40, len(encoded))
+    entry[0x42] = kind
+    entry[0x43] = 1
+    struct.pack_into("<iii", entry, 0x44, -1, -1, child)
+    struct.pack_into("<I", entry, 0x74, start if start >= 0 else 0xFFFFFFFE)
+    struct.pack_into("<I", entry, 0x78, size)
+    return bytes(entry)
+
+
+def _ole_workbook(workbook: bytes) -> bytes:
+    sector = 512
+    mini = 64
+
+    def pad(data: bytes, size: int) -> bytes:
+        extra = (size - len(data) % size) % size
+        return data + b"\x00" * extra
+
+    header = bytearray(512)
+    header[:8] = bytes.fromhex("D0CF11E0A1B11AE1")
+    struct.pack_into("<HH", header, 0x18, 0x003E, 0x0003)
+    struct.pack_into("<H", header, 0x1C, 0xFFFE)
+    struct.pack_into("<HH", header, 0x1E, 9, 6)
+    struct.pack_into("<I", header, 0x2C, 1)
+    struct.pack_into("<I", header, 0x30, 1)
+    struct.pack_into("<I", header, 0x38, 4096)
+    struct.pack_into("<I", header, 0x44, 0xFFFFFFFE)
+    for index in range(109):
+        struct.pack_into("<I", header, 0x4C + index * 4, 0xFFFFFFFF)
+    struct.pack_into("<I", header, 0x4C, 0)
+    if len(workbook) < 4096:
+        mini_stream = pad(workbook, mini)
+        count = len(mini_stream) // mini
+        chain = [index + 1 for index in range(count - 1)] + [0xFFFFFFFE]
+        mini_fat = pad(b"".join(struct.pack("<I", item) for item in chain), sector)
+        directory = pad(
+            _ole_entry("Root Entry", 5, 3, len(mini_stream), child=1) + _ole_entry("Workbook", 2, 0, len(workbook)),
+            sector,
+        )
+        fat = [0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFE, 0xFFFFFFFE] + [0xFFFFFFFF] * 124
+        struct.pack_into("<II", header, 0x3C, 2, 1)
+        body = b"".join(struct.pack("<I", item) for item in fat) + directory + mini_fat + pad(mini_stream, sector)
+    else:
+        data = pad(workbook, sector)
+        count = len(data) // sector
+        fat = [0xFFFFFFFD, 0xFFFFFFFE]
+        for index in range(count):
+            fat.append(0xFFFFFFFE if index == count - 1 else 3 + index)
+        fat.extend([0xFFFFFFFF] * (128 - len(fat)))
+        directory = pad(
+            _ole_entry("Root Entry", 5, -1, 0, child=1) + _ole_entry("Workbook", 2, 2, len(workbook)),
+            sector,
+        )
+        struct.pack_into("<II", header, 0x3C, 0xFFFFFFFE, 0)
+        body = b"".join(struct.pack("<I", item) for item in fat) + directory + data
+    return bytes(header) + body
 

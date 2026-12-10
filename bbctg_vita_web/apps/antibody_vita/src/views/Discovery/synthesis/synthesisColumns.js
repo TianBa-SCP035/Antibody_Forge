@@ -557,6 +557,94 @@ export const FIELDS = defineFields({
   },
 });
 
+/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，流式结果贴在流式日期后，功能实验贴在负责人后，大体积紧跟功能实验。 */
+export const RESULT_GROUPS = Object.freeze([
+  {
+    key: 'affinity_excel_result',
+    label: '亲和力结果',
+    after: 'affinity_date',
+    width: 148,
+    manage: 'affinity',
+    slots: [
+      {
+        kind: 'affinity_excel',
+        label: '亲和力结果',
+        accept: '.xls,.xlsx',
+        hint: '只收 xls、xlsx。再传一份会一起留着，不覆盖旧文件。',
+      },
+    ],
+  },
+  {
+    key: 'flow_result',
+    label: '流式结果',
+    after: 'flow_date',
+    width: 240,
+    manage: 'full',
+    slots: [
+      {
+        kind: 'flow_ppt',
+        label: '流式PPT',
+        accept: '.ppt,.pptx',
+        hint: '只收 ppt、pptx。再传一份会一起留着，不覆盖旧文件。',
+      },
+      {
+        kind: 'flow_excel',
+        label: '流式Excel',
+        accept: '.xls,.xlsx',
+        hint: '只收 xls、xlsx。再传一份会一起留着，不覆盖旧文件。',
+      },
+    ],
+  },
+  {
+    key: 'func_exp',
+    label: '功能实验',
+    after: 'owner',
+    width: 120,
+    manage: 'full',
+    slots: [
+      {
+        kind: 'func_exp',
+        label: '功能实验',
+        accept: '',
+        directory: true,
+        hint: '可以传文件夹里的多个文件，也可以传 ppt、excel，格式不限。再传一份会一起留着，不覆盖旧文件。',
+      },
+    ],
+  },
+  {
+    key: 'affinity_bulk',
+    label: '大体积亲和力结果',
+    after: 'func_exp',
+    width: 188,
+    manage: 'full',
+    slots: [
+      {
+        kind: 'affinity_bulk',
+        label: '大体积亲和力结果',
+        accept: '',
+        hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
+      },
+    ],
+  },
+])
+export const RESULT_UPLOAD_KINDS = new Set(RESULT_GROUPS.flatMap((group) => group.slots.map((slot) => slot.kind)))
+
+/** 只读阳性率，挂在对应结果右边。值由列表接口现算，不是数据列。 */
+export const RESULT_RATES = Object.freeze([
+  {
+    key: 'affinity_positive_rate',
+    label: '亲和力阳性率',
+    after: 'affinity_excel_result',
+    width: 156,
+  },
+  {
+    key: 'flow_positive_rate',
+    label: '流式阳性率',
+    after: 'flow_result',
+    width: 156,
+  },
+])
+
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label',
   'synthetic_count', 'synthetic_date', 'arrival_date', 'affinity_date', 'flow_date', 'selection_method', 'is_rechoose',

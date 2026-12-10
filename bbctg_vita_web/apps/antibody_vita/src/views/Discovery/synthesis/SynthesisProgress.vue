@@ -463,6 +463,7 @@
           :row-class-name="workbenchRowClassName"
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
+          :anchor-columns="resultAnchorColumns"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
           @row-contextmenu="onWorkbenchRowContextMenu"
@@ -565,6 +566,22 @@
               @pairing="openPairing"
               @place="placeGroupA"
             />
+          </template>
+          <template v-for="group in resultGroups" :key="group.key" #[group.key]="{ row }">
+            <el-button
+              v-for="entry in group.slots"
+              :key="entry.kind"
+              class="list-table-action-btn"
+              type="primary"
+              plain
+              :title="entry.label"
+              @click.stop="openResultFiles(row, group)"
+            >
+              {{ group.slots.length > 1 ? entry.label : group.label }}
+            </el-button>
+          </template>
+          <template v-for="rate in resultRates" :key="rate.key" #[rate.key]="{ row }">
+            <span class="result-rate">{{ row[rate.key] || '' }}</span>
           </template>
         </WorkbenchDataTable>
 
@@ -809,6 +826,15 @@
       </template>
     </WorkbenchDrawer>
     <SynthesisPairingDialog v-model="pairingVisible" :row="pairingRow" />
+    <SynthesisResultDialog
+      v-if="resultGroup"
+      v-model="resultVisible"
+      :row="resultRow"
+      :title="resultGroup.label"
+      :slots="resultGroup.slots"
+      :can-manage="canManageResultFiles"
+      @files="onResultFiles"
+    />
     <SynthesisPlateLayoutDialog v-model="plateLayoutVisible" :row="plateLayoutRow" @refreshed="applySavedFields" />
     <ElDialog
       :model-value="Boolean(affinityArchivePreview)"
@@ -929,6 +955,7 @@ import { uniqueNames } from '#/utils/userOptions'
 import UserSelect from '#/components/UserSelect.vue'
 import SynthesisAssayStatusEditor from './SynthesisAssayStatusEditor.vue'
 import SynthesisPairingDialog from './SynthesisPairingDialog.vue'
+import SynthesisResultDialog from './SynthesisResultDialog.vue'
 import SynthesisPlateLayoutDialog from './SynthesisPlateLayoutDialog.vue'
 import SynthesisRowActions from './SynthesisRowActions.vue'
 import { hasSynthesisFocus, takeSynthesisFocus } from './synthesisFocus'
@@ -961,6 +988,9 @@ import {
   SHEET_HEADER_ALIASES,
   STATUS_FILTER_GROUPS,
   STATUS_VIEWS,
+  RESULT_GROUPS,
+  RESULT_RATES,
+  RESULT_UPLOAD_KINDS,
   SYNTHESIS_VIEW_PREFS_KEY,
   TRANSFECTION_ORDER_NO_MESSAGE,
   WORKBENCH_COLUMNS,
@@ -1109,6 +1139,7 @@ export default {
     SynthesisAssayStatusEditor,
     SynthesisPairingDialog,
     SynthesisPlateLayoutDialog,
+    SynthesisResultDialog,
     SynthesisRowActions,
     Tools,
     WorkbenchColorMark,
@@ -1183,6 +1214,9 @@ export default {
       workbenchColumns: WORKBENCH_COLUMNS,
       pairingVisible: false,
       pairingRow: null,
+      resultVisible: false,
+      resultRow: null,
+      resultKind: '',
       plateLayoutVisible: false,
       plateLayoutRow: null,
       headerMenuColumns: HEADER_MENU_COLUMNS,
@@ -1213,8 +1247,43 @@ export default {
       const row = this.editingRow
       return Boolean(row?.id) && this.canEditField(row, 'affinity_date')
     },
+    canManageResultFiles() {
+      const group = this.resultGroup
+      if (!this.resultRow?.id || !group) return false
+      if (group.manage === 'affinity') return this.canFullEdit || this.canAffinityEdit
+      return this.canFullEdit
+    },
+    resultGroups() {
+      return RESULT_GROUPS
+    },
+    resultRates() {
+      return RESULT_RATES
+    },
+    resultAnchorColumns() {
+      const groups = RESULT_GROUPS.map((group) => ({
+        key: group.key,
+        after: group.after,
+        label: group.label,
+        width: group.width,
+        className: 'result-upload-column',
+      }))
+      const rates = RESULT_RATES.map((rate) => ({
+        key: rate.key,
+        after: rate.after,
+        label: rate.label,
+        width: rate.width,
+        className: 'result-rate-column',
+      }))
+      return [...groups, ...rates]
+    },
+    resultGroup() {
+      return RESULT_GROUPS.find((group) => group.key === this.resultKind) || null
+    },
+    drawerAffinityFiles() {
+      return (this.editingRow?.files || []).filter((item) => !RESULT_UPLOAD_KINDS.has(item.file_kind))
+    },
     affinityArchiveGroups() {
-      const files = this.editingRow?.files || []
+      const files = this.drawerAffinityFiles
       return files.filter((item) => item.file_kind === 'zip').map((zip) => {
         const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
         const inner = files.filter((item) => item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix))
@@ -1222,7 +1291,7 @@ export default {
       })
     },
     affinityLooseFiles() {
-      const files = this.editingRow?.files || []
+      const files = this.drawerAffinityFiles
       const grouped = new Set()
       this.affinityArchiveGroups.forEach((group) => {
         grouped.add(group.zip.id)
@@ -1746,6 +1815,25 @@ export default {
         if (this.editingRow) this.editingRow.files = saved?.files || []
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
+      }
+    },
+    openResultFiles(row, group) {
+      if (!row?.id || !group?.key) return
+      this.resultRow = row
+      this.resultKind = group.key
+      this.resultVisible = true
+    },
+    onResultFiles(payload) {
+      const files = payload?.files || []
+      const row = this.resultRow
+      if (row) {
+        row.flow_positive_rate = payload?.flow_positive_rate || ''
+        row.affinity_positive_rate = payload?.affinity_positive_rate || ''
+      }
+      if (this.editingRow?.id && this.editingRow.id === row?.id) {
+        this.editingRow.files = files
+        this.editingRow.flow_positive_rate = row?.flow_positive_rate || ''
+        this.editingRow.affinity_positive_rate = row?.affinity_positive_rate || ''
       }
     },
     openAffinityPreview(group) {
@@ -2940,5 +3028,13 @@ html.dark .drift-adopt-btn:hover {
 }
 .affinity-file-link.is-danger {
   color: var(--el-color-danger);
+}
+:deep(.result-upload-column .cell),
+:deep(.result-rate-column .cell) {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.result-rate {
+  white-space: nowrap;
 }
 </style>

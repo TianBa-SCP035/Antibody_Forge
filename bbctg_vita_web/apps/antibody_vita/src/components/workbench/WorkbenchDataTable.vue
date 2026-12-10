@@ -43,13 +43,14 @@
         :align="col.align || 'center'"
         :class-name="[col.className, columnTextClass(columnColors[col.key])].filter(Boolean).join(' ')"
         :fixed="col.fixed"
+        :resizable="col.resizable !== false"
         :show-overflow-tooltip="col.keepLineBreaks ? false : col.showOverflowTooltip"
       >
         <template #header>
           <div
             class="wb-col-hd"
-            :class="{ 'is-movable': !isPinned(col.key), 'has-menu': Boolean(headerMenuStates?.[col.key]) }"
-            :data-col-key="col.key"
+            :class="{ 'is-movable': !isPinned(col.key) && !isAnchored(col.key), 'has-menu': Boolean(headerMenuStates?.[col.key]) }"
+            :data-col-key="isAnchored(col.key) ? undefined : col.key"
             @mousedown="onHeaderMouseDown($event, col)"
           >
             <WorkbenchHeaderLabel
@@ -371,6 +372,8 @@ export default {
     pinLast: { type: String, default: 'actions' },
     placeMissingAfter: { type: Object, default: () => ({}) },
     placeAfter: { type: Object, default: () => ({}) },
+    // 贴在某一数据列右边的操作按钮列。不进列序、显隐和本地偏好。
+    anchorColumns: { type: Array, default: () => [] },
     headerMenuStates: { type: Object, default: null },
     selectable: { type: Boolean, default: false },
   },
@@ -392,7 +395,8 @@ export default {
   computed: {
     displayColumns() {
       const hidden = new Set(this.hiddenKeys)
-      return this.orderedColumns.filter((column) => this.isPinned(column.key) || !hidden.has(column.key))
+      const columns = this.orderedColumns.filter((column) => this.isPinned(column.key) || !hidden.has(column.key))
+      return this.placeAnchorColumn(columns)
     },
   },
   created() {
@@ -514,6 +518,48 @@ export default {
     isPinned(key) {
       return key === this.pinFirst || key === this.pinLast
     },
+    isAnchored(key) {
+      return (this.anchorColumns || []).some((item) => item?.key === key)
+    },
+    placeAnchorColumn(columns) {
+      const extras = (this.anchorColumns || []).filter((item) => item?.key && item.after)
+      if (!extras.length) return columns
+      let next = columns
+      extras.forEach((extra) => {
+        if (next.some((column) => column.key === extra.key)) return
+        const column = {
+          key: extra.key,
+          label: extra.label || '',
+          width: extra.width,
+          minWidth: extra.minWidth,
+          className: extra.className || '',
+          align: extra.align || 'center',
+          resizable: false,
+          showOverflowTooltip: false,
+        }
+        const visibleAt = next.findIndex((item) => item.key === extra.after)
+        let insertAt = next.length
+        if (visibleAt >= 0) {
+          insertAt = visibleAt + 1
+        } else {
+          const anchorIndex = this.orderedColumns.findIndex((item) => item.key === extra.after)
+          if (anchorIndex >= 0) {
+            insertAt = 0
+            for (let index = anchorIndex - 1; index >= 0; index -= 1) {
+              const at = next.findIndex((item) => item.key === this.orderedColumns[index].key)
+              if (at >= 0) {
+                insertAt = at + 1
+                break
+              }
+            }
+          }
+        }
+        const copy = [...next]
+        copy.splice(insertAt, 0, column)
+        next = copy
+      })
+      return next
+    },
     // 展开区只在主表里排版。右侧固定列会再画一份，藏掉并撑到同样高，避免挡住内容、也避免下面的操作列错位。
     layoutExpandPanel() {
       if (!this.$slots.expand || this.expandLayoutLock) return
@@ -575,12 +621,12 @@ export default {
     onHeaderDragEnd(newWidth, _oldWidth, column) {
       const key = column?.columnKey
       const width = Math.round(Number(newWidth))
-      if (!key || !width) return
+      if (!key || !width || this.isAnchored(key)) return
       this.columnWidths = { ...this.columnWidths, [key]: width }
       this.columnOrder().saveWidth(key, width)
     },
     onHeaderMouseDown(event, column) {
-      if (event.button !== 0 || !event.shiftKey || this.isPinned(column.key)) return
+      if (event.button !== 0 || !event.shiftKey || this.isPinned(column.key) || this.isAnchored(column.key)) return
       if (event.target?.closest?.('button, input, textarea, .el-button')) return
       event.preventDefault()
       this.drag = { from: column.key, to: column.key }
@@ -595,7 +641,7 @@ export default {
       const byKey = new Map()
       for (const el of wrap.querySelectorAll('.wb-col-hd[data-col-key]')) {
         const key = el.getAttribute('data-col-key') || ''
-        if (!key || this.isPinned(key)) continue
+        if (!key || this.isPinned(key) || this.isAnchored(key)) continue
         const rect = el.getBoundingClientRect()
         if (rect.width <= 2) continue
         const prev = byKey.get(key)

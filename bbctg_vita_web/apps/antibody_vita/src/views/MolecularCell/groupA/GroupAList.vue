@@ -100,7 +100,16 @@
             >{{ row.source_synthesis_no }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
+        <ElTableColumn label="转染单号" min-width="148" show-overflow-tooltip>
+          <template #default="{ row }">
+            <button
+              v-if="row.transfection_order_id"
+              type="button"
+              class="list-code-text is-clickable"
+              @click.stop="openTransfection(row.transfection_order_id)"
+            >{{ row.transfection_order_id }}</button>
+          </template>
+        </ElTableColumn>
         <ElTableColumn v-if="canHandoff" label="操作" width="380" align="center" fixed="right">
           <template #default="{ row }">
             <GroupARowActions
@@ -142,7 +151,14 @@
       <template #meta>
         <p v-if="editingRow" class="drawer-header-meta">
           {{ editingRow.status }}
-          <template v-if="editingRow.transfection_order_id"> · {{ editingRow.transfection_order_id }}</template>
+          <template v-if="editingRow.transfection_order_id">
+            ·
+            <button
+              type="button"
+              class="list-code-text is-clickable"
+              @click="openTransfection(editingRow.transfection_order_id)"
+            >{{ editingRow.transfection_order_id }}</button>
+          </template>
         </p>
       </template>
       <template #field="{ field }">
@@ -206,6 +222,12 @@
           class="list-code-text is-clickable"
           @click="openSourceSynthesis(editingRow.source_synthesis_no)"
         >{{ editingRow.source_synthesis_no }}</button>
+        <button
+          v-else-if="field.key === 'transfection_order_id' && editingRow.transfection_order_id"
+          type="button"
+          class="list-code-text is-clickable"
+          @click="openTransfection(editingRow.transfection_order_id)"
+        >{{ editingRow.transfection_order_id }}</button>
         <span v-else>{{ display(field.key) }}</span>
       </template>
       <template #after-fields>
@@ -526,6 +548,11 @@ export default {
       if (!id) return
       rememberSynthesisFocus(id)
       this.$router.push({ name: 'DiscoverySynthesisProgress' })
+    },
+    openTransfection(orderNo) {
+      const id = String(orderNo || '').trim()
+      if (!id) return
+      this.$router.push({ name: 'TransfectionList', query: { order: id } })
     },
     applyOrder(order) {
       const next = { ...order, files: order.files || [] }

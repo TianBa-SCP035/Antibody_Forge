@@ -391,7 +391,7 @@ const PRIMER_HEADER_COLUMNS = Object.freeze({
   active: { type: 'enum', label: '状态', values: 'all', top: { query: 'status' } },
 });
 
-const CELL_CONFIG = Object.freeze({ height: 40 });
+const CELL_CONFIG = Object.freeze({ height: 48 });
 // 只读表格不启用 Delete/Enter，避免 vxe 清空单元格或进入编辑。
 const KEYBOARD_CONFIG = Object.freeze({
   isArrow: true,
@@ -917,8 +917,13 @@ export default {
 }
 
 .sheet-wrap :deep(.vxe-header--column) {
-  font-weight: 600;
+  font-weight: bold;
+  font-size: 14px;
   background: var(--list-table-header-bg, var(--el-fill-color-light));
+}
+
+.sheet-wrap :deep(.vxe-body--column) {
+  font-size: 14px;
 }
 
 .sheet-wrap :deep(.is-sequence) {

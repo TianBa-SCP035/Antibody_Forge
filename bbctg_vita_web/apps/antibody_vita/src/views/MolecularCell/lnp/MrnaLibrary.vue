@@ -43,9 +43,11 @@
         v-if="viewMode === 'workbench'"
         v-loading="loading"
         :data="list"
-        size="small"
+        size="large"
+        border
         stripe
         highlight-current-row
+        class="list-data-table"
         empty-text="还没有 mRNA 库存"
         @row-click="openDrawer"
       >

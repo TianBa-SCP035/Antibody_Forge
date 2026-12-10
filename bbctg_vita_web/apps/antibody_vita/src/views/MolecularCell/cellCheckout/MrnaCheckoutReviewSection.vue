@@ -4,13 +4,19 @@
       <h3 class="block-title">mRNA</h3>
       <el-button size="small" :loading="exporting" @click="exportSheet">导出表格</el-button>
     </div>
-    <el-card shadow="never" class="checkout-card">
-      <el-table v-loading="loading" :data="rows" size="small" empty-text="还没有出库申请">
+    <el-card shadow="never" class="checkout-card list-table-card">
+      <el-table v-loading="loading" :data="rows" size="large" border class="list-data-table" empty-text="还没有出库申请">
         <el-table-column prop="request_no" label="出库单号" min-width="148" />
         <el-table-column prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <el-table-column prop="batch_no" label="批号" width="100" />
         <el-table-column prop="quantity" label="出库量" width="90" />
-        <el-table-column prop="status" label="状态" width="88" />
+        <el-table-column label="状态" width="108" align="center">
+          <template #default="{ row }">
+            <el-tag class="list-status-tag" :type="statusTone(row.status)" effect="plain">
+              {{ row.status }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="applicant" label="申请人" width="100" show-overflow-tooltip />
         <el-table-column label="审核" width="160">
           <template #default="{ row }">
@@ -48,7 +54,7 @@
 </template>
 
 <script>
-import { ElButton, ElCard, ElMessage, ElPagination, ElTable, ElTableColumn } from 'element-plus'
+import { ElButton, ElCard, ElMessage, ElPagination, ElTable, ElTableColumn, ElTag } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import { exportMrnaCheckouts, fetchMrnaCheckouts, reviewMrnaCheckout } from '#/api/molecularMrna'
@@ -62,6 +68,7 @@ export default {
     ElPagination,
     ElTable,
     ElTableColumn,
+    ElTag,
   },
   data() {
     return {
@@ -76,6 +83,12 @@ export default {
     this.load()
   },
   methods: {
+    statusTone(status) {
+      if (status === '待审核') return 'primary'
+      if (status === '已通过') return 'success'
+      if (status === '已驳回') return 'danger'
+      return 'info'
+    },
     async load() {
       this.loading = true
       try {

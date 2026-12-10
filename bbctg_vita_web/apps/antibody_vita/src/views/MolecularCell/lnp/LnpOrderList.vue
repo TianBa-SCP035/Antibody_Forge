@@ -29,9 +29,11 @@
       <ElTable
         v-loading="loading"
         :data="tableRows"
-        size="small"
+        size="large"
+        border
         stripe
         highlight-current-row
+        class="list-data-table"
         empty-text="还没有 LNP 下单"
         :row-class-name="rowClassName"
         @row-click="openDrawer"
@@ -56,18 +58,16 @@
             <span class="sample-tag">示例</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="状态" min-width="188">
+        <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
           <template #default="{ row }">
-            <span v-if="row.sample">{{ row.status }}</span>
-            <div v-else class="status-cell" @click.stop>
-              <ElSelect
-                :model-value="row.status"
-                size="small"
-                class="status-select"
+            <div class="status-cell" @click.stop>
+              <WorkbenchStatusEditor
+                :value="row.status"
+                :options="statuses"
+                :type="statusTone(row.status)"
+                :editable="!row.sample"
                 @change="(value) => saveStatus(row, value)"
-              >
-                <ElOption v-for="item in statuses" :key="item" :label="item" :value="item" />
-              </ElSelect>
+              />
             </div>
           </template>
         </ElTableColumn>
@@ -155,7 +155,7 @@ import {
 
 import { notifyApiError } from '#/api/errors'
 import { fetchLnpOrders, pullLnpOrders, saveLnpOrder } from '#/api/molecularLnpOrder'
-import { WorkbenchDrawer } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 
 const EDITABLE = [
   'order_kind',
@@ -191,6 +191,7 @@ export default {
     ElTable,
     ElTableColumn,
     WorkbenchDrawer,
+    WorkbenchStatusEditor,
   },
   data() {
     return {
@@ -275,6 +276,11 @@ export default {
     },
     rowClassName({ row }) {
       return row?.sample ? 'is-sample-row' : ''
+    },
+    statusTone(status) {
+      if (status === 'mRNA制备完成') return 'success'
+      if (status && status !== '未开始' && status !== '示例') return 'primary'
+      return 'info'
     },
     async getList() {
       this.loading = true
@@ -431,8 +437,10 @@ export default {
   margin-top: 8px;
 }
 
-.status-select {
-  width: 168px;
+.list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .sample-tag {

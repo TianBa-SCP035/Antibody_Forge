@@ -47,9 +47,11 @@
       <ElTable
         v-loading="loading"
         :data="list"
-        size="small"
+        size="large"
+        border
         stripe
         highlight-current-row
+        class="list-data-table"
         empty-text="还没有 A组单"
         @row-click="openDrawer"
       >
@@ -63,7 +65,15 @@
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
         <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
-        <ElTableColumn prop="status" label="状态" width="96" />
+        <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
+          <template #default="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="statusTone(row.status)"
+              :editable="false"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
             <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
@@ -226,7 +236,7 @@ import {
   saveGroupAOrder,
   uploadGroupAFile,
 } from '#/api/molecularGroupA'
-import { WorkbenchDrawer } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadBlob } from '#/utils/file-resource'
 
@@ -278,6 +288,7 @@ export default {
     ElTableColumn,
     ElUpload,
     WorkbenchDrawer,
+    WorkbenchStatusEditor,
   },
   data() {
     return {
@@ -504,6 +515,11 @@ export default {
     isTerminalStatus(status) {
       return ['已结题', '已交转染', '结题', '已完成'].includes(status)
     },
+    statusTone(status) {
+      if (status === '进行中') return 'primary'
+      if (this.isTerminalStatus(status)) return 'success'
+      return 'info'
+    },
     isStamping(row, key) {
       return !!this.stamping[`${row?.id}:${key}`]
     },
@@ -628,6 +644,12 @@ export default {
 <style scoped>
 .stats-strip {
   grid-template-columns: repeat(3, minmax(140px, 220px));
+}
+
+.list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .header-actions,

@@ -63,7 +63,7 @@
           stripe
           fit
           highlight-current-row
-          size="small"
+          size="large"
           class="list-data-table"
           row-key="id"
           :row-class-name="workbenchRowClassName"
@@ -135,7 +135,11 @@
             <DetectionRowActions :row="row" :can-edit="canEdit" @conclude="confirmConclude" @handoff="openHandoff" />
           </template>
           <template #status="{ row }">
-            <span>{{ row.status }}</span>
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="conclusionTone(row.status)"
+              :editable="false"
+            />
             <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
           </template>
           <template #source_discovery_id="{ row }">
@@ -565,9 +569,12 @@ export default {
       return { ...this.listQuery }
     },
     progressTone(status) {
-      if (status === '检测中' || status === '已送测') return 'primary'
-      if (status === '待检测') return 'warning'
-      if (status === '检测完成' || status === '可合成') return 'success'
+      if (status === '检测中' || status === '检测完成' || status === '已送测' || status === '可合成') return 'primary'
+      return 'info'
+    },
+    conclusionTone(status) {
+      if (status === '进行中') return 'primary'
+      if (status === '结题' || status === '已结题' || status === '已合成') return 'success'
       return 'info'
     },
     kindLabel(kind) {

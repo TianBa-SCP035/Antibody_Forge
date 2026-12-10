@@ -44,9 +44,11 @@
       <ElTable
         v-loading="loading"
         :data="tableRows"
-        size="small"
+        size="large"
+        border
         stripe
         highlight-current-row
+        class="list-data-table"
         empty-text="这周还没有 LNP 需求"
         :row-class-name="rowClassName"
         @row-click="openDrawer"
@@ -81,7 +83,15 @@
         <ElTableColumn label="粒径" width="72" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.qc_particle_size) }}</template>
         </ElTableColumn>
-        <ElTableColumn prop="status" label="状态" width="88" />
+        <ElTableColumn label="状态" width="108" align="center" class-name="status-column-cell">
+          <template #default="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="statusTone(row.status)"
+              :editable="false"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="mRNA浓度" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_conc) }}</template>
         </ElTableColumn>
@@ -194,7 +204,7 @@ import {
   importLnpWeeklyQc,
   LNP_WEEKLY_CONFIRM,
 } from '#/api/molecularLnpWeekly'
-import { WorkbenchDrawer } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 
@@ -251,6 +261,7 @@ export default {
     ElTableColumn,
     ElUpload,
     WorkbenchDrawer,
+    WorkbenchStatusEditor,
   },
   data() {
     const year = new Date().getFullYear()
@@ -390,6 +401,11 @@ export default {
     },
     rowClassName({ row }) {
       return row?.sample ? 'is-sample-row' : ''
+    },
+    statusTone(status) {
+      if (status === '已确认') return 'success'
+      if (status === '待确认') return 'primary'
+      return 'info'
     },
     async getList() {
       this.loading = true
@@ -621,6 +637,12 @@ export default {
 .yield-notes {
   margin: 8px 0 0;
   padding-left: 18px;
+}
+
+.list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 :deep(.is-sample-row) {

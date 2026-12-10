@@ -24,7 +24,7 @@
         </div>
       </div>
 
-      <el-card shadow="never" class="checkout-card">
+      <el-card shadow="never" class="checkout-card list-table-card">
       <div class="table-meta">
         <span class="meta-hint">
           点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
@@ -37,6 +37,9 @@
         v-loading="loading"
         :data="requests"
         row-key="id"
+        size="large"
+        border
+        class="list-data-table"
         :expand-row-keys="expandedRowKeys"
         empty-text="暂无出库申请"
         @row-click="toggleExpand"
@@ -260,7 +263,7 @@
         <el-table-column prop="request_no" label="申请单号" width="175" />
         <el-table-column label="状态" width="90" align="center">
           <template #default="{ row }">
-            <el-tag :type="statusTone(row.status)" size="small" effect="plain">
+            <el-tag class="list-status-tag" :type="statusTone(row.status)" effect="plain">
               {{ row.status }}
             </el-tag>
           </template>
@@ -333,7 +336,7 @@ const STATUS_TABS = [
   { value: '已通过', label: '已通过' },
   { value: '已驳回', label: '已驳回' },
 ]
-const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'info' }
+const STATUS_TONES = { 待审核: 'primary', 已通过: 'success', 已驳回: 'danger' }
 
 export default {
   name: 'CellCheckoutReviewPage',

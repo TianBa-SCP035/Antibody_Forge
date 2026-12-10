@@ -99,7 +99,7 @@ onBeforeUnmount(() => {
             {{ image.original_name }}
           </button>
         </div>
-        <ElTable :data="group.items" size="small" empty-text="这一天没有记录">
+        <ElTable :data="group.items" size="large" border class="list-data-table" empty-text="这一天没有记录">
           <ElTableColumn prop="library_code" label="建库编号" min-width="140" />
           <ElTableColumn prop="fridge_location" label="库位置" min-width="160" />
           <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" />

@@ -786,6 +786,29 @@ def sees_cancelled(scopes: frozenset[str] | set[str]) -> bool:
     return "full" in scopes or {"affinity", "flow"} <= set(scopes)
 
 
+def asks_for_cancelled(data: dict[str, Any] | None, *, apply_view: bool = True) -> bool:
+    """没在状态条件里点上「已取消」时，列表默认不含取消单。排除其他状态、却没排除已取消，也算点上了。"""
+    payload = data or {}
+    if apply_view and str(payload.get("view_group") or "").strip() == "cancelled":
+        return True
+    if STATUS_CANCELLED in filter_terms(payload.get("status")):
+        return True
+    raw_filters = payload.get("field_filters")
+    if not isinstance(raw_filters, list):
+        return False
+    for item in raw_filters:
+        if not isinstance(item, dict) or str(item.get("field") or "").strip() != "status":
+            continue
+        if STATUS_CANCELLED in filter_terms(item.get("values")):
+            return True
+        if STATUS_CANCELLED in filter_terms(item.get("include")):
+            return True
+        exclude = filter_terms(item.get("exclude"))
+        if exclude and STATUS_CANCELLED not in exclude and item.get("values") is None:
+            return True
+    return False
+
+
 def _apply_list_filters(
     stmt,
     data: dict[str, Any],
@@ -795,9 +818,13 @@ def _apply_list_filters(
     db: Session | None = None,
     header_except: str | None = None,
     include_cancelled: bool = True,
+    count_cancelled: bool = False,
 ):
     filters = []
-    if not include_cancelled:
+    hide_cancelled = not include_cancelled or (
+        not count_cancelled and not asks_for_cancelled(data, apply_view=apply_view)
+    )
+    if hide_cancelled:
         filters.append(DiscoverySynthesisOrder.status != STATUS_CANCELLED)
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -1148,6 +1175,7 @@ def get_column_values(db: Session, data: dict[str, Any], *, include_cancelled: b
             db=db,
             header_except="status" if field == STATUS_BREAKDOWN_FIELD else field,
             include_cancelled=include_cancelled,
+            count_cancelled=include_cancelled and field == "status",
         ),
         id_column=DiscoverySynthesisOrder.id,
     )

@@ -277,7 +277,12 @@ export const FIELDS = defineFields({
     type: 'select',
     options: STATUS_OPTIONS,
     required: true,
-    header: { type: 'enum', values: 'all', top: { query: 'status', topOnly: ASSAY_COMBO_TERMS } },
+    header: {
+      type: 'enum',
+      values: 'all',
+      defaultUnchecked: ['已取消'],
+      top: { query: 'status', topOnly: ASSAY_COMBO_TERMS },
+    },
     list: { show: true, minWidth: 116, className: 'status-column-cell', tooltip: false },
     sheet: { width: 126 },
   },

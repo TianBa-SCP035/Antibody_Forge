@@ -507,12 +507,20 @@ export default {
       this.expanded = new Set()
       this.searchUnchecked = new Set()
       const filter = this.filter || {}
+      const preset = this.column?.defaultUnchecked || []
+      const included = new Set(filter.include || [])
       if (Array.isArray(filter.values)) {
         this.baseAll = false
         this.exceptions = new Set(filter.values)
       } else {
         this.baseAll = true
-        this.exceptions = new Set(filter.exclude || [])
+        const excluded = new Set(filter.exclude || [])
+        if (!filter.values && !filter.exclude) {
+          preset.forEach((value) => {
+            if (!included.has(value)) excluded.add(value)
+          })
+        }
+        this.exceptions = excluded
       }
       this.condOp = filter.condition?.op || ''
       this.condValue = filter.condition?.value ?? ''
@@ -652,7 +660,19 @@ export default {
         }
         return { values: checked }
       }
-      if (this.baseAll) return this.exceptions.size ? { exclude: [...this.exceptions] } : {}
+      if (this.baseAll) {
+        const preset = this.column?.defaultUnchecked || []
+        const exclude = [...this.exceptions]
+        const turnedOn = preset.filter((value) => !this.exceptions.has(value))
+        const onlyPreset = preset.length > 0
+          && exclude.length === preset.length
+          && preset.every((value) => this.exceptions.has(value))
+        if (onlyPreset) return {}
+        const state = {}
+        if (exclude.length) state.exclude = exclude
+        if (turnedOn.length) state.include = turnedOn
+        return state
+      }
       return { values: [...this.exceptions] }
     },
     buildState({ op = this.condOp, ignoreValues = false } = {}) {

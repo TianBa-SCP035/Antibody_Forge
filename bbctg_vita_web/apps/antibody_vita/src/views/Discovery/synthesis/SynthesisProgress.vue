@@ -1593,6 +1593,8 @@ export default {
         this.listQuery.status = ''
       }
       if (this.listQuery.view_group === 'cancelled') this.listQuery.view_group = ''
+    } else {
+      this.forgetRememberedCancelled()
     }
     this.loading = true
     this.loadOptions()
@@ -1618,6 +1620,40 @@ export default {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    /** 以前的筛选把已取消当成默认勾上。这一次先拿掉，之后再点上才记住。 */
+    forgetRememberedCancelled() {
+      const mark = 'discoverySynthesisCancelledOff.v1'
+      try {
+        if (localStorage.getItem(mark)) return
+      } catch {
+        return
+      }
+      this.listQuery.status = this.statusWithoutCancelled(this.listQuery.status)
+      const header = this.headerFilters?.status
+      if (header && typeof header === 'object') {
+        const next = { ...header }
+        if (Array.isArray(next.values)) {
+          next.values = next.values.filter((item) => item !== '已取消')
+          if (!next.values.length) delete next.values
+        }
+        if (Array.isArray(next.exclude) && !next.exclude.includes('已取消')) {
+          next.exclude = [...next.exclude, '已取消']
+        }
+        const kept = next.values || next.exclude?.length || next.condition || next.colors?.length || next.include?.length
+        if (kept) this.headerFilters = { ...this.headerFilters, status: next }
+        else this.dropHeaderFilter('status')
+      }
+      try {
+        localStorage.setItem(mark, '1')
+      } catch {
+        /* 记不住就下次再拿掉一次 */
+      }
+    },
+    statusWithoutCancelled(status) {
+      const terms = (Array.isArray(status) ? status : [status]).filter((item) => item && item !== '已取消')
+      if (!terms.length) return ''
+      return terms.length === 1 ? terms[0] : terms
+    },
     restoreAffinityResultColumn() {
       const mark = 'discoverySynthesisShowAffinityResult.v1'
       try {

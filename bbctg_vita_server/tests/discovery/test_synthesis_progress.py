@@ -1414,10 +1414,37 @@ class CancelledVisibilityTests(DbTestCase):
         self.assertEqual(hidden["stats"]["all"], 1)
         self.assertEqual(hidden["stats"]["cancelled"], 0)
         self.assertEqual(hidden["total"], 1)
+        forced = service.get_list(self.db, {"status": "已取消"}, include_cancelled=False)
+        self.assertEqual(forced["items"], [])
+        self.assertEqual(forced["stats"]["cancelled"], 0)
 
+        # 能看取消的人，没选「已取消」时列表、统计、导出也不含取消单
         shown = service.get_list(self.db, {})
-        self.assertCountEqual([item["target_name"] for item in shown["items"]], ["OPEN", "GONE"])
-        self.assertEqual(shown["stats"]["cancelled"], 1)
+        self.assertEqual([item["target_name"] for item in shown["items"]], ["OPEN"])
+        self.assertEqual(shown["stats"]["all"], 1)
+        self.assertEqual(shown["stats"]["cancelled"], 0)
+        self.assertEqual(shown["total"], 1)
+
+        status_values = service.get_column_values(self.db, {"field": "status"})["items"]
+        cancelled_value = next(item for item in status_values if item["value"] == "已取消")
+        self.assertEqual(cancelled_value["count"], 1)
+
+        picked = service.get_list(self.db, {"status": "已取消"})
+        self.assertEqual([item["target_name"] for item in picked["items"]], ["GONE"])
+        self.assertEqual(picked["stats"]["cancelled"], 1)
+        self.assertEqual(picked["stats"]["all"], 1)
+
+        both = service.get_list(self.db, {"field_filters": [{"field": "status", "include": ["已取消"]}]})
+        self.assertCountEqual([item["target_name"] for item in both["items"]], ["OPEN", "GONE"])
+        self.assertEqual(both["stats"]["all"], 2)
+        self.assertEqual(both["stats"]["cancelled"], 1)
+
+        with patch.object(service, "build_list_workbook", side_effect=lambda **kw: kw) as built:
+            service.export_list_workbook(self.db, {})
+            name_at = [header for header, _ in service.EXPORT_COLUMNS].index("靶点名称")
+            self.assertEqual([row[name_at] for row in built.call_args.kwargs["rows"]], ["OPEN"])
+            service.export_list_workbook(self.db, {"status": "已取消"})
+            self.assertEqual([row[name_at] for row in built.call_args.kwargs["rows"]], ["GONE"])
 
         self.assertTrue(service.sees_cancelled(frozenset({"full"})))
         self.assertTrue(service.sees_cancelled(frozenset({"affinity", "flow"})))

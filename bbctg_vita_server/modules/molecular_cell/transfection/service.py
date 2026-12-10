@@ -1148,8 +1148,39 @@ def batch_save(db: Session, items: list[dict[str, Any]], *, can_manage_remark: b
     return {"items": serialize_rows(db, rows)}
 
 
+def _reopen_group_a(db: Session, row: _O) -> None:
+    """质粒转染单删掉后，指着这张单号、还没结题的 A组退回待交接，并清空转染单号。
+
+    来源改造单、A组入库单和转染单文件都不动。结题和旧的已结题留下。PCR 不走这里。
+    """
+    if row.transfection_type != TYPE_PLASMID:
+        return
+    code = row.transfection_order_id
+    if not str(code or "").strip():
+        return
+    from modules.molecular_cell.group_a.service import (
+        LEGACY_CONCLUDED,
+        STATUS_CONCLUDED,
+        STATUS_WAIT_HANDOFF,
+    )
+
+    group = db.scalar(
+        select(MolecularGroupAOrder)
+        .where(MolecularGroupAOrder.transfection_order_id == code)
+        .limit(1)
+        .with_for_update()
+    )
+    if group is None or group.status in {STATUS_CONCLUDED, LEGACY_CONCLUDED}:
+        return
+    group.status = STATUS_WAIT_HANDOFF
+    group.transfection_order_id = None
+
+
 def delete_order(db: Session, row_id: int) -> dict[str, int]:
-    """删除工单和它的蛋白清单。本单登记的蛋白没有别的工单在用时一起删掉，仍在用的保留、不再归属本单。"""
+    """删除工单和它的蛋白清单。本单登记的蛋白没有别的工单在用时一起删掉，仍在用的保留、不再归属本单。
+
+    删的是质粒转染时，指着这张单号、还没结题的 A组退回待交接并清空转染单号。来源改造单和 A组文件不动。
+    """
     row = load_order(db, row_id, lock=True)
     synthesis_id = handed_off_to(db, row)
     if synthesis_id:
@@ -1177,6 +1208,7 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
     release_proteins(db, row.id, {item.protein_id for item in items} | owned)
     for protein in db.scalars(select(_Protein).where(_Protein.source_order_id == row.id)).all():
         protein.source_order_id = None
+    _reopen_group_a(db, row)
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()

@@ -919,6 +919,86 @@ class GroupATests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "蛋白清单不能再改"):
             service.reimport_handoff_sheet(self.db, code)
 
+    def test_deleting_plasmid_reopens_group_a_without_touching_source_or_files(self):
+        source = self._synthesis(synthesis_order_id="SYN-REOPEN", status="构建完成", order_no="CN-REOPEN")
+        order = service.handoff_from_synthesis(self.db, source.id)
+        self._attach(order["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
+        group = self.db.get(MolecularGroupAOrder, order["id"])
+        group.start_date = date(2026, 12, 1)
+        group.conclude_date = date(2026, 12, 2)
+        self.db.commit()
+        handed = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
+        self.assertEqual(handed["status"], service.STATUS_HANDED)
+        code = handed["transfection_order_id"]
+        tx = self.db.query(MolecularTransfectionOrder).filter_by(transfection_order_id=code).one()
+        file_ids = [item["id"] for item in handed["files"]]
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        source_updated = source.updated_at
+
+        transfection_service.delete_order(self.db, tx.id)
+
+        self.assertIsNone(self.db.get(MolecularTransfectionOrder, tx.id))
+        reopened = self.db.get(MolecularGroupAOrder, order["id"])
+        self.assertEqual(reopened.status, service.STATUS_WAIT_HANDOFF)
+        self.assertIsNone(reopened.transfection_order_id)
+        kept = self.db.query(MolecularGroupAFile).filter_by(order_id=order["id"]).order_by(MolecularGroupAFile.id).all()
+        self.assertEqual([item.id for item in kept], file_ids)
+        self.assertEqual(sorted(item.file_kind for item in kept), [service.KIND_INBOUND, service.KIND_TX_SHEET])
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        self.assertEqual(source.updated_at, source_updated)
+        listed = service.get_list(self.db, {"keyword": order["group_a_order_id"], "limit": 20})
+        self.assertEqual(listed["items"][0]["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertIsNone(listed["items"][0]["transfection_order_id"])
+
+        again = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
+        self.assertEqual(again["status"], service.STATUS_HANDED)
+        self.assertTrue(again["transfection_order_id"])
+        self.assertNotEqual(again["transfection_order_id"], code)
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+
+    def test_delete_leaves_concluded_group_a_and_pcr_does_not_reopen(self):
+        plasmid = transfection_service.save(self.db, {"transfection_type": transfection_service.TYPE_PLASMID})
+        legacy = transfection_service.save(self.db, {"transfection_type": transfection_service.TYPE_PLASMID})
+        concluded = MolecularGroupAOrder(
+            group_a_order_id="AGR-KEEP-CLOSED",
+            status=service.STATUS_CONCLUDED,
+            transfection_order_id=plasmid["transfection_order_id"],
+            target_codes=[],
+        )
+        old_closed = MolecularGroupAOrder(
+            group_a_order_id="AGR-KEEP-OLD",
+            status=service.LEGACY_CONCLUDED,
+            transfection_order_id=legacy["transfection_order_id"],
+            target_codes=[],
+        )
+        self.db.add_all([concluded, old_closed])
+        self.db.commit()
+        transfection_service.delete_order(self.db, plasmid["id"])
+        transfection_service.delete_order(self.db, legacy["id"])
+        self.db.refresh(concluded)
+        self.db.refresh(old_closed)
+        self.assertEqual(concluded.status, service.STATUS_CONCLUDED)
+        self.assertEqual(concluded.transfection_order_id, plasmid["transfection_order_id"])
+        self.assertEqual(old_closed.status, service.LEGACY_CONCLUDED)
+        self.assertEqual(old_closed.transfection_order_id, legacy["transfection_order_id"])
+
+        pcr = transfection_service.save(self.db, {"transfection_type": transfection_service.TYPE_PCR})
+        linked = MolecularGroupAOrder(
+            group_a_order_id="AGR-KEEP-PCR",
+            status=service.STATUS_HANDED,
+            transfection_order_id=pcr["transfection_order_id"],
+            target_codes=[],
+        )
+        self.db.add(linked)
+        self.db.commit()
+        transfection_service.delete_order(self.db, pcr["id"])
+        self.db.refresh(linked)
+        self.assertEqual(linked.status, service.STATUS_HANDED)
+        self.assertEqual(linked.transfection_order_id, pcr["transfection_order_id"])
+
 
 def _user(permissions) -> UserContext:
     return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)

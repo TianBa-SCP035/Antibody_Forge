@@ -362,8 +362,8 @@ export const FIELDS = defineFields({
     label: '亲和力日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'affinityDateRange' } },
-    list: { show: true, minWidth: 110 },
-    sheet: { width: 120 },
+    list: { show: true, minWidth: 188, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 188 },
   },
   affinity_owner: {
     label: '亲和力人员',
@@ -377,8 +377,8 @@ export const FIELDS = defineFields({
     label: '流式日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'flowDateRange' } },
-    list: { show: true, minWidth: 110 },
-    sheet: { width: 110 },
+    list: { show: true, minWidth: 188, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 188 },
   },
   owner: {
     label: '负责人',
@@ -563,12 +563,12 @@ export const FIELDS = defineFields({
   },
 });
 
-/** 列表上的结果分组，不是数据列。亲和力结果贴在亲和力日期后，原始数据贴在亲和力阳性率后，流式结果贴在流式日期后，功能实验贴在负责人后，蛋白亲和力紧跟功能实验。 */
+/** 列表上的结果分组，不是数据列。亲和力结果、流式结果收进对应日期格，不再单列。原始数据贴在亲和力阳性率后，功能实验贴在负责人后，蛋白亲和力紧跟功能实验。 */
 export const RESULT_GROUPS = Object.freeze([
   {
     key: 'affinity_excel_result',
     label: '亲和力结果',
-    pickerLabel: '亲和力结果（上传）',
+    embed: 'affinity_date',
     after: 'affinity_date',
     width: 108,
     manage: 'affinity',
@@ -586,6 +586,7 @@ export const RESULT_GROUPS = Object.freeze([
   {
     key: 'flow_result',
     label: '流式结果',
+    embed: 'flow_date',
     after: 'flow_date',
     width: 108,
     manage: 'flow',
@@ -697,24 +698,22 @@ function resultListColumn(item, className) {
   }
 }
 
-/** 工作台「显示字段」里的结果列。表头仍用 label；上传列叫亲和力结果，数据列叫亲和力总结。 */
+/** 工作台「显示字段」里的结果列。亲和力结果、流式结果不单列，跟对应日期一起出现。 */
 export const RESULT_LIST_COLUMNS = Object.freeze([
-  ...RESULT_GROUPS.map((group) => resultListColumn(group, 'result-upload-column')),
+  ...RESULT_GROUPS.filter((group) => !group.embed).map((group) => resultListColumn(group, 'result-upload-column')),
   ...RESULT_RATES.map((rate) => resultListColumn(rate, 'result-rate-column')),
 ])
 
 /**
  * 每次加载都按这个顺序贴回原位。先贴锚点，再贴靠它的列。
  * 不升偏好键：旧顺序里没有的列会补进来，并且默认显示。
- * 数据列亲和力总结改贴在上传列右边，这样日期和上传列之间不会被它挤回去。
+ * 亲和力总结贴在亲和力日期右边。上传按钮不占列。
  */
 export const RESULT_PLACE_AFTER = Object.freeze({
-  affinity_excel_result: 'affinity_date',
-  affinity_result: 'affinity_excel_result',
+  affinity_result: 'affinity_date',
   affinity_positive_rate: 'affinity_result',
   affinity_raw_data: 'affinity_positive_rate',
-  flow_result: 'flow_date',
-  flow_positive_rate: 'flow_result',
+  flow_positive_rate: 'flow_date',
   func_exp: 'owner',
   protein_affinity: 'func_exp',
 })

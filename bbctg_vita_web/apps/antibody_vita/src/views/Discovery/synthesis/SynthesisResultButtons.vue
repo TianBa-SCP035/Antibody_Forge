@@ -1,0 +1,113 @@
+<template>
+  <span v-if="group" class="synthesis-result-slot" :class="{ 'is-date': withDate }">
+    <span v-if="withDate" class="date-result-text">{{ dateText }}</span>
+    <span class="synthesis-result-buttons" @mousedown.stop @click.stop @dblclick.stop>
+    <template v-if="group.view === 'split'">
+      <el-button
+        class="list-table-action-btn"
+        :type="hasFile ? 'success' : 'primary'"
+        :plain="!hasFile"
+        :title="group.label"
+        @click="onSplit"
+      >
+        {{ hasFile ? '查看' : '待上传' }}
+      </el-button>
+    </template>
+    <template v-else-if="group.view === 'toggle'">
+      <el-button
+        v-for="entry in group.slots"
+        :key="entry.kind"
+        class="list-table-action-btn"
+        :type="fileOf(entry.kind) ? 'success' : 'primary'"
+        :plain="!fileOf(entry.kind)"
+        :title="entry.label"
+        @click="onToggle(entry)"
+      >
+        {{ fileOf(entry.kind) ? '查看' : '待上传' }}
+      </el-button>
+    </template>
+    <template v-else>
+      <el-button
+        v-for="entry in group.slots"
+        :key="entry.kind"
+        class="list-table-action-btn"
+        type="primary"
+        plain
+        :title="entry.label"
+        @click="onOpen"
+      >
+        {{ group.slots.length > 1 ? entry.label : group.label }}
+      </el-button>
+    </template>
+    </span>
+  </span>
+</template>
+
+<script>
+import { ElButton } from 'element-plus'
+
+export default {
+  name: 'SynthesisResultButtons',
+  components: { ElButton },
+  props: {
+    row: { type: Object, required: true },
+    group: { type: Object, default: null },
+    withDate: { type: Boolean, default: false },
+    date: { type: [String, Number], default: '' },
+  },
+  emits: ['split', 'toggle', 'open'],
+  computed: {
+    dateText() {
+      return this.date == null ? '' : String(this.date).trim()
+    },
+    hasFile() {
+      return (this.group?.slots || []).some((entry) => this.fileOf(entry.kind))
+    },
+  },
+  methods: {
+    fileOf(kind) {
+      return this.row?.[`${kind}_file`] || null
+    },
+    onSplit() {
+      this.$emit('split', this.row, this.group)
+    },
+    onToggle(entry) {
+      this.$emit('toggle', this.row, this.group, entry)
+    },
+    onOpen() {
+      this.$emit('open', this.row, this.group)
+    },
+  },
+}
+</script>
+
+<style scoped>
+.synthesis-result-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  max-width: 100%;
+}
+.synthesis-result-buttons {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+.synthesis-result-slot.is-date {
+  gap: 6px;
+  justify-content: center;
+  vertical-align: middle;
+}
+.date-result-text {
+  flex: none;
+  min-width: 84px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.synthesis-result-slot.is-date :deep(.el-button.list-table-action-btn) {
+  height: 26px;
+  min-width: 64px;
+  padding: 0 8px;
+}
+</style>

@@ -552,6 +552,28 @@
               @locked="notifyLocked(fieldLockReason(row, 'target_type'))"
             />
           </template>
+          <template #affinity_date="{ row }">
+            <SynthesisResultButtons
+              with-date
+              :row="row"
+              :date="row.affinity_date || ''"
+              :group="embeddedResultGroup('affinity_date')"
+              @split="openSplitResult"
+              @toggle="onToggleSlot"
+              @open="openResultFiles"
+            />
+          </template>
+          <template #flow_date="{ row }">
+            <SynthesisResultButtons
+              with-date
+              :row="row"
+              :date="row.flow_date || ''"
+              :group="embeddedResultGroup('flow_date')"
+              @split="openSplitResult"
+              @toggle="onToggleSlot"
+              @open="openResultFiles"
+            />
+          </template>
           <template #owner="{ row }">
             <OwnerChip :value="row.owner" />
           </template>
@@ -571,44 +593,14 @@
               @place="placeGroupA"
             />
           </template>
-          <template v-for="group in resultGroups" :key="group.key" #[group.key]="{ row }">
-            <template v-if="group.view === 'split'">
-              <el-button
-                class="list-table-action-btn"
-                :type="groupHasFile(row, group) ? 'success' : 'primary'"
-                :plain="!groupHasFile(row, group)"
-                :title="group.label"
-                @click.stop="openSplitResult(row, group)"
-              >
-                {{ groupHasFile(row, group) ? '查看' : '待上传' }}
-              </el-button>
-            </template>
-            <template v-else-if="group.view === 'toggle'">
-              <el-button
-                v-for="entry in group.slots"
-                :key="entry.kind"
-                class="list-table-action-btn"
-                :type="slotFile(row, entry.kind) ? 'success' : 'primary'"
-                :plain="!slotFile(row, entry.kind)"
-                :title="entry.label"
-                @click.stop="onToggleSlot(row, group, entry)"
-              >
-                {{ slotFile(row, entry.kind) ? '查看' : '待上传' }}
-              </el-button>
-            </template>
-            <template v-else>
-              <el-button
-                v-for="entry in group.slots"
-                :key="entry.kind"
-                class="list-table-action-btn"
-                type="primary"
-                plain
-                :title="entry.label"
-                @click.stop="openResultFiles(row, group)"
-              >
-                {{ group.slots.length > 1 ? entry.label : group.label }}
-              </el-button>
-            </template>
+          <template v-for="group in columnResultGroups" :key="group.key" #[group.key]="{ row }">
+            <SynthesisResultButtons
+              :row="row"
+              :group="group"
+              @split="openSplitResult"
+              @toggle="onToggleSlot"
+              @open="openResultFiles"
+            />
           </template>
           <template v-for="rate in resultRates" :key="rate.key" #[rate.key]="{ row }">
             <span class="result-rate">{{ row[rate.key] || '' }}</span>
@@ -623,6 +615,28 @@
               @change="(val) => onTargetColorChange(row, val)"
             />
             <span>{{ row.target_name || '' }}</span>
+          </template>
+          <template #cell-affinity_date="{ row }">
+            <SynthesisResultButtons
+              with-date
+              :row="row"
+              :date="row.affinity_date || ''"
+              :group="embeddedResultGroup('affinity_date')"
+              @split="openSplitResult"
+              @toggle="onToggleSlot"
+              @open="openResultFiles"
+            />
+          </template>
+          <template #cell-flow_date="{ row }">
+            <SynthesisResultButtons
+              with-date
+              :row="row"
+              :date="row.flow_date || ''"
+              :group="embeddedResultGroup('flow_date')"
+              @split="openSplitResult"
+              @toggle="onToggleSlot"
+              @open="openResultFiles"
+            />
           </template>
           <template #cell-owner="{ row }">
             <OwnerChip :value="row.owner" />
@@ -1076,6 +1090,7 @@ import UserSelect from '#/components/UserSelect.vue'
 import SynthesisAssayStatusEditor from './SynthesisAssayStatusEditor.vue'
 import OwnerChip from './OwnerChip.vue'
 import SynthesisPairingDialog from './SynthesisPairingDialog.vue'
+import SynthesisResultButtons from './SynthesisResultButtons.vue'
 import SynthesisResultDialog from './SynthesisResultDialog.vue'
 import SynthesisPlateLayoutDialog from './SynthesisPlateLayoutDialog.vue'
 import SynthesisRowActions from './SynthesisRowActions.vue'
@@ -1280,6 +1295,7 @@ export default {
     SynthesisAssayStatusEditor,
     SynthesisPairingDialog,
     SynthesisPlateLayoutDialog,
+    SynthesisResultButtons,
     SynthesisResultDialog,
     SynthesisRowActions,
     Tools,
@@ -1395,7 +1411,7 @@ export default {
     },
     columnPickerHint() {
       const rates = this.canViewPositiveRate ? '和阳性率' : ''
-      return `勾选列表里要显示的列。结果上传${rates}可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。`
+      return `勾选列表里要显示的列。亲和力日期、流式日期勾上就带上传按钮。其余结果列${rates}可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。`
     },
     canManageAffinityFiles() {
       const row = this.editingRow
@@ -1454,8 +1470,8 @@ export default {
     affinityExcelPreviewUrl() {
       return this.resultStageUrl
     },
-    resultGroups() {
-      return RESULT_GROUPS
+    columnResultGroups() {
+      return RESULT_GROUPS.filter((group) => !group.embed)
     },
     resultRates() {
       return this.canViewPositiveRate ? RESULT_RATES : []
@@ -2061,6 +2077,9 @@ export default {
       this.resultRow = row
       this.resultKind = group.key
       this.resultVisible = true
+    },
+    embeddedResultGroup(dateKey) {
+      return RESULT_GROUPS.find((group) => group.embed === dateKey) || null
     },
     slotFile(row, kind) {
       return row?.[`${kind}_file`] || null
@@ -3139,6 +3158,9 @@ export default {
       if (column?.field === 'target_type' && row?.target_type) {
         classes.push(`sheet-tone-${this.targetTypeTone(row.target_type)}`)
       }
+      if (column?.field === 'affinity_date' || column?.field === 'flow_date') {
+        classes.push('date-result-column')
+      }
       return classes.join(' ')
     },
     sheetFormatter(column) {
@@ -3531,11 +3553,22 @@ html.dark .drift-adopt-btn:hover {
 .affinity-file-link.is-danger {
   color: var(--el-color-danger);
 }
-:deep(.result-upload-column .cell) {
+:deep(.result-upload-column .cell),
+:deep(.date-result-column .cell) {
   display: flex;
   align-items: center;
+  justify-content: center;
   padding-left: 6px;
   padding-right: 6px;
+}
+.sheet-wrap :deep(.vxe-table--render-default .vxe-body--column.date-result-column.col--ellipsis > .vxe-cell),
+.sheet-wrap :deep(.vxe-table--render-default .vxe-body--column.date-result-column.col--ellipsis > .vxe-cell > .vxe-cell--wrapper) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: nowrap;
 }
 :deep(.result-rate-column .cell) {
   padding-left: 6px;

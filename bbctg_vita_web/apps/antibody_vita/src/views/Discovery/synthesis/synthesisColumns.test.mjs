@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   RESULT_GROUPS,
+  RESULT_PLACE_AFTER,
   SHEET_COLUMNS,
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
@@ -11,10 +12,27 @@ import {
 
 const column = (columns, key) => columns.find((item) => item.key === key)
 
-test('数据列叫亲和力总结，上传列仍叫亲和力结果', () => {
+test('亲和力结果和流式结果收进日期格，总结仍单独一列', () => {
   assert.equal(column(WORKBENCH_COLUMNS, 'affinity_result').label, '亲和力总结')
   assert.equal(column(SHEET_COLUMNS, 'affinity_result').label, '亲和力总结')
+  assert.equal(column(WORKBENCH_COLUMNS, 'affinity_date').label, '亲和力日期')
+  assert.equal(column(SHEET_COLUMNS, 'flow_date').label, '流式日期')
+  assert.equal(column(WORKBENCH_COLUMNS, 'affinity_excel_result'), undefined)
+  assert.equal(column(WORKBENCH_COLUMNS, 'flow_result'), undefined)
+  assert.equal(column(SHEET_COLUMNS, 'affinity_excel_result'), undefined)
+  assert.equal(column(SHEET_COLUMNS, 'flow_result'), undefined)
+  assert.equal(RESULT_GROUPS.find((group) => group.key === 'affinity_excel_result').embed, 'affinity_date')
+  assert.equal(RESULT_GROUPS.find((group) => group.key === 'flow_result').embed, 'flow_date')
   assert.equal(RESULT_GROUPS.find((group) => group.key === 'affinity_excel_result').label, '亲和力结果')
+  assert.equal(RESULT_PLACE_AFTER.affinity_result, 'affinity_date')
+  assert.equal(RESULT_PLACE_AFTER.flow_positive_rate, 'flow_date')
+  assert.equal(RESULT_PLACE_AFTER.affinity_excel_result, undefined)
+  assert.equal(RESULT_PLACE_AFTER.flow_result, undefined)
+  assert.ok(column(WORKBENCH_COLUMNS, 'affinity_positive_rate'))
+  assert.ok(column(WORKBENCH_COLUMNS, 'affinity_raw_data'))
+  assert.ok(column(WORKBENCH_COLUMNS, 'flow_positive_rate'))
+  assert.ok(column(WORKBENCH_COLUMNS, 'func_exp'))
+  assert.ok(column(WORKBENCH_COLUMNS, 'protein_affinity'))
   assert.equal(SHEET_HEADER_ALIASES['亲和力结果'], 'affinity_result')
 })
 

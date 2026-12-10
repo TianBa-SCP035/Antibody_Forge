@@ -3,11 +3,10 @@
 import re
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
-
-from fastapi.testclient import TestClient
 
 from core.errors import ConflictError, NotFoundError
 from db.session import get_db
@@ -95,7 +94,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(saved["eng_method"], "点突变")
         self.assertEqual(saved["eng_requirement"], "改CDR")
         self.assertEqual(saved["eng_parent_seq"], "QVQL")
-        self.assertEqual(saved["status"], service.STATUS_OPEN)
+        self.assertEqual(saved["status"], service.STATUS_PENDING)
         source.order_no = "CN-LATER"
         source.synthesis_code = "SC-LATER"
         source.batch_label = "批后"
@@ -125,21 +124,23 @@ class GroupATests(DbTestCase):
         self.assertEqual(created["start_date"], "2026-01-01")
         self.assertEqual(created["conclude_date"], "2026-01-02")
         self.assertNotIn("end_date", created)
-        self.assertEqual(created["status"], service.STATUS_OPEN)
+        self.assertEqual(created["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).status, service.STATUS_PENDING)
         today = today_local().isoformat()
         started = service.save(self.db, {"id": created["id"], "start_date": today})
         self.assertEqual(started["start_date"], today)
         self.assertEqual(started["conclude_date"], "2026-01-02")
-        self.assertEqual(started["status"], service.STATUS_OPEN)
+        self.assertEqual(started["status"], service.STATUS_WAIT_HANDOFF)
         stamped = service.save(self.db, {"id": created["id"], "conclude_date": today})
         self.assertEqual(stamped["start_date"], today)
         self.assertEqual(stamped["conclude_date"], today)
-        self.assertEqual(stamped["status"], service.STATUS_OPEN)
+        self.assertEqual(stamped["status"], service.STATUS_WAIT_HANDOFF)
         self.assertIsNone(stamped["transfection_order_id"])
         again = service.save(self.db, {"id": created["id"], "start_date": today, "conclude_date": today})
         self.assertEqual(again["start_date"], today)
         self.assertEqual(again["conclude_date"], today)
-        self.assertEqual(again["status"], service.STATUS_OPEN)
+        self.assertEqual(again["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).status, service.STATUS_PENDING)
         done = service.conclude(self.db, created["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
         self.assertEqual(done["start_date"], today)
@@ -186,7 +187,7 @@ class GroupATests(DbTestCase):
         self.assertIsNone(created["synthesis_code"])
         self.assertIsNone(created["batch_label"])
         self.assertIsNone(created["detection_remark"])
-        self.assertEqual(created["status"], service.STATUS_OPEN)
+        self.assertEqual(created["status"], service.STATUS_WAIT_HANDOFF)
         filled = service.save(self.db, {
             "id": created["id"],
             "source_order_no": " CN-1 ",
@@ -198,7 +199,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(filled["synthesis_code"], "SC-1")
         self.assertEqual(filled["batch_label"], "批1")
         self.assertEqual(filled["detection_remark"], "第一行\n第二行")
-        self.assertEqual(filled["status"], service.STATUS_OPEN)
+        self.assertEqual(filled["status"], service.STATUS_WAIT_HANDOFF)
         self.assertEqual(filled["start_date"], "2026-12-01")
         self.assertEqual(filled["conclude_date"], "2026-12-02")
         self.assertEqual(filled["project_code"], "P-code")
@@ -213,7 +214,7 @@ class GroupATests(DbTestCase):
         self.assertIsNone(cleared["synthesis_code"])
         self.assertIsNone(cleared["batch_label"])
         self.assertIsNone(cleared["detection_remark"])
-        self.assertEqual(cleared["status"], service.STATUS_OPEN)
+        self.assertEqual(cleared["status"], service.STATUS_WAIT_HANDOFF)
         self.assertEqual(cleared["start_date"], "2026-12-01")
         self.assertEqual(cleared["conclude_date"], "2026-12-02")
         kept = service.save(self.db, {
@@ -223,7 +224,7 @@ class GroupATests(DbTestCase):
             "batch_label": "KEEP-B",
             "detection_remark": "KEEP\n备注",
         })
-        self.assertEqual(kept["status"], service.STATUS_OPEN)
+        self.assertEqual(kept["status"], service.STATUS_WAIT_HANDOFF)
         with self.assertRaisesRegex(ValueError, "原订单号不能超过 64"):
             service.save(self.db, {"id": created["id"], "source_order_no": "x" * 65})
         self.db.rollback()
@@ -241,7 +242,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(fresh.synthesis_code, "KEEP-SC")
         self.assertEqual(fresh.batch_label, "KEEP-B")
         self.assertEqual(fresh.detection_remark, "KEEP\n备注")
-        self.assertEqual(fresh.status, service.STATUS_OPEN)
+        self.assertEqual(fresh.status, service.STATUS_PENDING)
         self.assertEqual(fresh.start_date.isoformat(), "2026-12-01")
         self.assertEqual(fresh.conclude_date.isoformat(), "2026-12-02")
         done = service.conclude(self.db, created["id"])
@@ -372,7 +373,9 @@ class GroupATests(DbTestCase):
         first = service.save(self.db, {"id": order["id"], "start_date": "2026-01-10", "mark_started": True})
         second = service.save(self.db, {"id": order["id"], "start_date": "2026-01-20", "mark_started": True})
         self.assertEqual(first["start_date"], "2026-01-10")
+        self.assertEqual(first["status"], service.STATUS_BUILDING)
         self.assertEqual(second["start_date"], "2026-01-10")
+        self.assertEqual(second["status"], service.STATUS_BUILDING)
 
         concluded = service.conclude(self.db, order["id"])
         self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
@@ -417,6 +420,141 @@ class GroupATests(DbTestCase):
         self.db.refresh(source)
         self.assertEqual(source.status, "待检测")
 
+    def test_start_and_finish_write_new_statuses_without_touching_plain_dates(self):
+        created = service.save(self.db, {"project_code": "P-FLOW"})
+        self.assertEqual(created["status"], service.STATUS_PENDING)
+        self.assertIsNone(created["start_date"])
+        today = today_local().isoformat()
+        started = service.save(self.db, {"id": created["id"], "mark_started": True})
+        self.assertEqual(started["status"], service.STATUS_BUILDING)
+        self.assertEqual(started["start_date"], today)
+        finished = service.save(self.db, {"id": created["id"], "mark_finished": True})
+        self.assertEqual(finished["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(finished["conclude_date"], today)
+        self.assertEqual(finished["start_date"], today)
+        stored = self.db.get(MolecularGroupAOrder, created["id"])
+        self.assertEqual(stored.status, service.STATUS_WAIT_HANDOFF)
+
+        closed = service.save(self.db, {"project_code": "P-CLOSED"})
+        concluded = service.conclude(self.db, closed["id"])
+        self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
+        self.assertIsNone(concluded["conclude_date"])
+        stamped = service.save(self.db, {"id": closed["id"], "mark_finished": True})
+        self.assertEqual(stamped["status"], service.STATUS_CONCLUDED)
+        self.assertEqual(stamped["conclude_date"], today)
+        stored_closed = self.db.get(MolecularGroupAOrder, closed["id"])
+        self.assertEqual(stored_closed.status, service.STATUS_CONCLUDED)
+
+    def test_legacy_statuses_display_as_new_rules_without_rewriting(self):
+        bare = MolecularGroupAOrder(group_a_order_id="AGR-LEGACY-BARE", status="进行中", target_codes=[])
+        started = MolecularGroupAOrder(
+            group_a_order_id="AGR-LEGACY-START",
+            status="进行中",
+            start_date=date(2026, 12, 1),
+            target_codes=[],
+        )
+        ended = MolecularGroupAOrder(
+            group_a_order_id="AGR-LEGACY-END",
+            status="进行中",
+            conclude_date=date(2026, 12, 2),
+            target_codes=[],
+        )
+        closed = MolecularGroupAOrder(group_a_order_id="AGR-LEGACY-CLOSED", status="已结题", target_codes=[])
+        handed = MolecularGroupAOrder(group_a_order_id="AGR-LEGACY-HANDED", status="已交转染", target_codes=[])
+        self.db.add_all([bare, started, ended, closed, handed])
+        self.db.commit()
+        for row in (bare, started, ended, closed, handed):
+            self.db.refresh(row)
+
+        listed = {
+            item["group_a_order_id"]: item
+            for item in service.get_list(self.db, {"limit": 50})["items"]
+        }
+        self.assertEqual(listed["AGR-LEGACY-BARE"]["status"], "待构建")
+        self.assertEqual(listed["AGR-LEGACY-START"]["status"], "构建中")
+        self.assertEqual(listed["AGR-LEGACY-END"]["status"], "待交接")
+        self.assertEqual(listed["AGR-LEGACY-CLOSED"]["status"], "结题")
+        self.assertEqual(listed["AGR-LEGACY-HANDED"]["status"], "已完成")
+
+        saved = service.save(self.db, {"id": bare.id, "project_code": "P-LEGACY"})
+        self.assertEqual(saved["status"], "待构建")
+        self.assertEqual(saved["project_code"], "P-LEGACY")
+        self.db.refresh(bare)
+        self.db.refresh(started)
+        self.db.refresh(ended)
+        self.db.refresh(closed)
+        self.db.refresh(handed)
+        self.assertEqual(bare.status, "进行中")
+        self.assertEqual(started.status, "进行中")
+        self.assertEqual(ended.status, "进行中")
+        self.assertEqual(closed.status, "已结题")
+        self.assertEqual(handed.status, "已交转染")
+
+        stats = service.get_list(self.db, {})["stats"]
+        self.assertEqual(stats["待构建"], 1)
+        self.assertEqual(stats["构建中"], 1)
+        self.assertEqual(stats["待交接"], 1)
+        self.assertEqual(stats["已完成"], 2)
+        pending = service.get_list(self.db, {"status": "待构建", "limit": 50})
+        self.assertEqual([item["group_a_order_id"] for item in pending["items"]], ["AGR-LEGACY-BARE"])
+        building = service.get_list(self.db, {"status": "构建中", "limit": 50})
+        self.assertEqual([item["group_a_order_id"] for item in building["items"]], ["AGR-LEGACY-START"])
+        waiting = service.get_list(self.db, {"status": "待交接", "limit": 50})
+        self.assertEqual([item["group_a_order_id"] for item in waiting["items"]], ["AGR-LEGACY-END"])
+        done = service.get_list(self.db, {"status": "已完成", "limit": 50})
+        self.assertEqual(
+            sorted(item["group_a_order_id"] for item in done["items"]),
+            ["AGR-LEGACY-CLOSED", "AGR-LEGACY-HANDED"],
+        )
+        self.assertEqual(done["stats"]["已完成"], 2)
+        self.assertEqual(done["stats"]["待构建"], 1)
+
+    def test_display_priority_is_terminal_then_dates_and_does_not_rewrite(self):
+        specs = (
+            ("AGR-PRI-DONE", "已完成", None, None, "已完成"),
+            ("AGR-PRI-HANDED", "已交转染", date(2026, 1, 1), date(2026, 1, 2), "已完成"),
+            ("AGR-PRI-CLOSED", "结题", None, date(2026, 1, 2), "结题"),
+            ("AGR-PRI-OLD", "已结题", date(2026, 1, 1), None, "结题"),
+            ("AGR-PRI-END", "待构建", None, date(2026, 1, 2), "待交接"),
+            ("AGR-PRI-BOTH", "构建中", date(2026, 1, 1), date(2026, 1, 2), "待交接"),
+            ("AGR-PRI-START", "待交接", date(2026, 1, 1), None, "构建中"),
+            ("AGR-PRI-BARE", "构建中", None, None, "待构建"),
+            ("AGR-PRI-OPEN", "进行中", None, None, "待构建"),
+        )
+        rows = []
+        for order_id, status, start_date, conclude_date, _shown in specs:
+            row = MolecularGroupAOrder(
+                group_a_order_id=order_id,
+                status=status,
+                start_date=start_date,
+                conclude_date=conclude_date,
+                target_codes=[],
+            )
+            rows.append(row)
+        self.db.add_all(rows)
+        self.db.commit()
+        listed = {
+            item["group_a_order_id"]: item
+            for item in service.get_list(self.db, {"limit": 50})["items"]
+        }
+        for order_id, status, _start, _end, shown in specs:
+            self.assertEqual(listed[order_id]["status"], shown, order_id)
+        saved = service.save(self.db, {"id": rows[4].id, "project_code": "P-PRI"})
+        self.assertEqual(saved["status"], "待交接")
+        self.db.refresh(rows[4])
+        self.assertEqual(rows[4].status, "待构建")
+        self.assertEqual(rows[4].project_code, "P-PRI")
+        stats = service.get_list(self.db, {})["stats"]
+        self.assertEqual(stats["待构建"], 2)
+        self.assertEqual(stats["构建中"], 1)
+        self.assertEqual(stats["待交接"], 2)
+        self.assertEqual(stats["已完成"], 4)
+        waiting = service.get_list(self.db, {"status": "待交接", "limit": 50})
+        self.assertEqual(
+            sorted(item["group_a_order_id"] for item in waiting["items"]),
+            ["AGR-PRI-BOTH", "AGR-PRI-END"],
+        )
+
 
 def _user(permissions) -> UserContext:
     return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)
@@ -431,7 +569,9 @@ class GroupAHttpPermissionTests(DbTestCase):
         SysFeatureFlag,
     )
 
-    def _make_client(self, permissions: set[str]) -> TestClient:
+    def _make_client(self, permissions: set[str]):
+        from fastapi.testclient import TestClient
+
         def _override_db():
             yield self.db
 
@@ -490,7 +630,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertEqual(typed_body["synthesis_code"], "S1")
         self.assertEqual(typed_body["batch_label"], "B1")
         self.assertEqual(typed_body["detection_remark"], "检测\n备注")
-        self.assertEqual(typed_body["status"], "进行中")
+        self.assertEqual(typed_body["status"], "待构建")
         self.assertEqual(typed_body["project_code"], "P1")
         blocked = page.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
         self.assertEqual(blocked.status_code, 403)

@@ -444,12 +444,16 @@ export const FIELDS = defineFields({
   library_batch_no: { ...shortText('库批次号', recent({ query: 'library_batch_no', kind: 'codes' })), list: { show: true, minWidth: 130 } },
   rna_location: location('RNA 位置'),
   cdna_location: location('cDNA 位置'),
-  library_location: location('文库位置', 'textarea'),
+  library_location: {
+    ...location('文库位置', 'textarea'),
+    list: { minWidth: 160, className: 'wb-pre-line' },
+    sheet: { minWidth: 160, wrap: true },
+  },
   fridge_location: {
     label: '库位置',
     max: 64,
-    list: { show: true, minWidth: 130 },
-    sheet: { readonly: true, minWidth: 130, lockHint: '库位置由一键入库写入' },
+    list: { show: true, minWidth: 160, keepLineBreaks: true, className: 'wb-pre-line' },
+    sheet: { readonly: true, minWidth: 160, wrap: true, lockHint: '库位置由一键入库写入' },
   },
   cdna_concentration: shortText('cDNA 浓度'),
   library_concentration: shortText('文库浓度'),
@@ -553,12 +557,31 @@ const TUBE_MATERIAL_FIELDS = [
   'library_location',
   'library_concentration',
 ]
+const CONCENTRATION_LABELS = {
+  [BUILD_POOLED_BCR]: {
+    cdna_concentration: 'cDNA 浓度 ng/ul',
+    h_primer_concentration: 'H 浓度 ng/ul',
+    k_primer_concentration: 'K 浓度 ng/ul',
+    l_primer_concentration: 'L 浓度 ng/ul',
+  },
+  [BUILD_POOLED_BARCODE]: {
+    library_concentration: '文库浓度 ng/ul',
+  },
+}
+function withoutLibraryConcentration(fields) {
+  return fields.filter((field) => (typeof field === 'string' ? field : field.key) !== 'library_concentration')
+}
+function withConcentrationLabels(columns, buildType) {
+  const labels = CONCENTRATION_LABELS[buildType]
+  if (!labels) return columns
+  return columns.map((column) => (labels[column.key] ? { ...column, label: labels[column.key] } : column))
+}
 const PROFILE_SECTIONS = {
   [BUILD_PLATE]: [
     { title: '孔板样品', fields: [{ key: 'instrument_on', rowBreak: true }, 'positive_cell_count', 'cdna_location', 'plate_nos', 'mouse_nos'] },
   ],
   [BUILD_POOLED_BCR]: [
-    { title: '混管与材料', fields: ['group_name', ...TUBE_MATERIAL_FIELDS] },
+    { title: '混管与材料', fields: ['group_name', ...withoutLibraryConcentration(TUBE_MATERIAL_FIELDS)] },
     { title: 'H / K / L 引物', fields: [PRIMER_MATRIX] },
   ],
   [BUILD_POOLED_BARCODE]: [
@@ -672,7 +695,7 @@ export function orderEditorSections(buildType, order) {
   ])
   return sections.map((section) => ({
     ...section,
-    fields: withPositiveCellCountLabel(section.fields, buildType),
+    fields: withConcentrationLabels(withPositiveCellCountLabel(section.fields, buildType), buildType),
   }))
 }
 
@@ -720,7 +743,7 @@ const PROFILE_SHEET_KEYS = {
     'group_name',
     'instrument_on',
     'positive_cell_count',
-    ...MATERIAL_SHEET_KEYS,
+    ...MATERIAL_SHEET_KEYS.filter((key) => key !== 'library_concentration'),
     ...PRIMER_ROWS.flatMap((primer) => [primer.forward.key, primer.reverse.key, primer.concentrationKey]),
   ],
   [BUILD_POOLED_BARCODE]: ['group_name', 'instrument_on', 'positive_cell_count', ...MATERIAL_SHEET_KEYS, ...INDEX_SHEET_KEYS],
@@ -837,8 +860,11 @@ export function isSheetFieldApplicable(buildType, key) {
   return COMMON_SHEET_KEYS.includes(key) || PROFILE_SHEET_KEYS[buildType].includes(key)
 }
 export function sheetColumnsForBuild(buildType) {
-  return withPositiveCellCountLabel(
-    SHEET_COLUMNS.filter((column) => isSheetFieldApplicable(buildType, column.key)),
+  return withConcentrationLabels(
+    withPositiveCellCountLabel(
+      SHEET_COLUMNS.filter((column) => isSheetFieldApplicable(buildType, column.key)),
+      buildType,
+    ),
     buildType,
   )
 }
@@ -846,10 +872,13 @@ export function sheetColumnsForBuild(buildType) {
 /** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。 */
 export function workbenchColumnsForBuild(buildType) {
   if (!buildType) return WORKBENCH_COLUMNS
-  return withPositiveCellCountLabel(
-    WORKBENCH_COLUMNS.filter((column) => column.key === 'actions' || isSheetFieldApplicable(buildType, column.key)),
+  return withConcentrationLabels(
+    withPositiveCellCountLabel(
+      WORKBENCH_COLUMNS.filter((column) => column.key === 'actions' || isSheetFieldApplicable(buildType, column.key)),
+      buildType,
+      { showOnPhage: true },
+    ),
     buildType,
-    { showOnPhage: true },
   )
 }
 

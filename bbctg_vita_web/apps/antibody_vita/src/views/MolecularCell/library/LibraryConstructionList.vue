@@ -417,7 +417,7 @@
                   <span />
                   <span class="primer-matrix-heading">正向引物</span>
                   <span class="primer-matrix-heading">反向引物</span>
-                  <span class="primer-matrix-heading">浓度</span>
+                  <span class="primer-matrix-heading">浓度 ng/ul</span>
                   <template v-for="primer in field.rows" :key="primer.chain">
                     <strong class="primer-chain">{{ primer.chain }}</strong>
                     <el-select
@@ -1632,6 +1632,13 @@ export default {
 .table-card :deep(.date-column-cell .cell) {
   padding: 4px 10px;
   overflow: hidden;
+}
+
+.table-card :deep(td.wb-pre-line .cell),
+.table-card :deep(td.wb-pre-line .wb-cell-clip) {
+  white-space: pre-line;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .inline-select,

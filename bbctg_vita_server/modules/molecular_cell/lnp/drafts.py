@@ -1,4 +1,4 @@
-"""从免疫方案和发现工作台整理下单草稿、当周清单。不写浓度，不写项目负责人。"""
+"""从免疫方案和发现工作台整理下单草稿、当周清单。不写浓度。每周清单写入方案负责人，下单草稿不写。"""
 
 from __future__ import annotations
 
@@ -25,6 +25,18 @@ def _experiment_ids(projects: list[dict[str, Any]]) -> set[str]:
 
 def _filter_exp(rows: list[dict[str, Any]], experiment_ids: set[str]) -> list[dict[str, Any]]:
     return [row for row in rows if str(row.get("experiment_id") or "").strip() in experiment_ids]
+
+
+def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
+    """同一项目编号下负责人只有一个才写入。对不上、为空、或互相不一致就空着。"""
+    names: list[str] = []
+    for project in projects:
+        text = str(project.get("owner") or "").strip()
+        if text and text not in names:
+            names.append(text)
+    if len(names) == 1:
+        return names[0]
+    return None
 
 
 def regular_drafts(
@@ -188,5 +200,6 @@ def weekly_drafts(
                 "cage_position": lnp_cage(scheme_mice, event_pairs),
                 "antigen_name": name or None,
                 "gap_note": note if amount is None else None,
+                "owner_name": _scheme_owner(bucket["projects"]),
             })
     return drafts

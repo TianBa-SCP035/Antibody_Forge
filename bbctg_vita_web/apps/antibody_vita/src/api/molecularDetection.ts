@@ -26,6 +26,10 @@ export function concludeDetectionOrder(id: number) {
   return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function deleteDetectionOrder(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function handoffDetectionPlasmid(
   id: number,
   data: { synthesis_code: string; synthetic_count: number; batch_label: string },

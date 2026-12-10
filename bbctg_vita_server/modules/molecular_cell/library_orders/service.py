@@ -1508,6 +1508,10 @@ def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str,
         ).all()
     )
     batch_keys = {record.batch_key for record in inbound_rows}
+    library_batch_pairs = {
+        (record.batch_key, str(record.library_batch_no or "").strip())
+        for record in inbound_rows
+    }
     for record in inbound_rows:
         db.delete(record)
     db.flush()
@@ -1529,6 +1533,10 @@ def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str,
         for image in images:
             files_to_remove.append(_full_path(image.storage_path))
             db.delete(image)
+    from modules.molecular_cell.library_orders.inbound import discard_unused_library_batch_images
+
+    for storage_path in discard_unused_library_batch_images(db, library_batch_pairs):
+        files_to_remove.append(_full_path(storage_path))
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()
@@ -1918,6 +1926,28 @@ EXPORT_COLUMNS = (
 )
 
 
+def export_columns_for(build_type: str | None) -> tuple[tuple[str, str], ...]:
+    """只筛一种建库类型时改浓度表头。混管 H/K/L 去掉文库浓度列，字段仍在。"""
+    if build_type == BUILD_POOLED_BCR:
+        labels = {
+            "cdna_concentration": "cDNA 浓度 ng/ul",
+            "h_primer_concentration": "H 浓度 ng/ul",
+            "k_primer_concentration": "K 浓度 ng/ul",
+            "l_primer_concentration": "L 浓度 ng/ul",
+        }
+        return tuple(
+            (labels.get(key, label), key)
+            for label, key in EXPORT_COLUMNS
+            if key != "library_concentration"
+        )
+    if build_type == BUILD_POOLED_BARCODE:
+        return tuple(
+            ("文库浓度 ng/ul" if key == "library_concentration" else label, key)
+            for label, key in EXPORT_COLUMNS
+        )
+    return EXPORT_COLUMNS
+
+
 def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = None):
     from utils.excel import build_list_workbook, cell_text
 
@@ -1926,6 +1956,9 @@ def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = N
         _apply_list_filters(select(MolecularLibraryOrder), payload, db=db, scope=scope)
         .order_by(*_list_order(payload))
     ).all()
+    type_terms = [term for term in filter_terms(payload.get("build_type")) if term != "all"]
+    single_type = type_terms[0] if len(type_terms) == 1 else None
+    columns = export_columns_for(single_type)
     table_rows = []
     for row in rows:
         item = row.to_dict()
@@ -1939,13 +1972,12 @@ def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = N
         item["index_mode"] = INDEX_MODE_LABELS.get(item["index_mode"], item["index_mode"])
         item["plate_nos"] = cell_text(item["plate_nos"], "\n")
         table_rows.append(
-            [cell_text(item.get(key)) for _, key in EXPORT_COLUMNS]
+            [cell_text(item.get(key)) for _, key in columns]
         )
-    type_terms = [term for term in filter_terms(payload.get("build_type")) if term != "all"]
-    count_label = positive_cell_count_label(type_terms[0]) if len(type_terms) == 1 else "阳性细胞数"
+    count_label = positive_cell_count_label(single_type) if single_type else "阳性细胞数"
     headers = [
         count_label if key == "positive_cell_count" else label
-        for label, key in EXPORT_COLUMNS
+        for label, key in columns
     ]
     return build_list_workbook(
         sheet_title="文库构建",

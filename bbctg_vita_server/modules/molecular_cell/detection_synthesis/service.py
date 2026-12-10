@@ -1,4 +1,4 @@
-"""检测与合成：PCR 转染点交接后建单。结题只改本单；交接在合成与验证新建常规合成。"""
+"""检测与合成：PCR 转染点交接后建单。结题只改本单；交接在合成与验证新建常规合成。删除只删本单和子表，不改转染单。"""
 
 import io
 import re
@@ -18,7 +18,16 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
-from models.molecular_cell import MolecularDetectionFile, MolecularDetectionOrder, MolecularLibraryOrder, MolecularTransfectionOrder
+from models.molecular_cell import (
+    MolecularDetectionControl,
+    MolecularDetectionElisa,
+    MolecularDetectionFacsFile,
+    MolecularDetectionFile,
+    MolecularDetectionOrder,
+    MolecularDetectionTarget,
+    MolecularLibraryOrder,
+    MolecularTransfectionOrder,
+)
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_INTERNAL
 from modules.molecular_cell.transfection.service import STATUS_CANCELLED, TYPE_PCR
@@ -345,6 +354,40 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
+
+
+def _drop_children(db: Session, order_id: int) -> list[str]:
+    """先删子表再删主表。外键是 NO ACTION，不先清会删不掉。返回要清掉的文件路径。"""
+    paths: list[str] = []
+    for model in (_File, MolecularDetectionFacsFile):
+        for item in db.scalars(select(model).where(model.order_id == order_id)):
+            if item.storage_path:
+                paths.append(item.storage_path)
+            db.delete(item)
+    for plate in db.scalars(select(MolecularDetectionElisa).where(MolecularDetectionElisa.order_id == order_id)):
+        if plate.storage_path:
+            paths.append(plate.storage_path)
+        db.delete(plate)
+    for model in (MolecularDetectionTarget, MolecularDetectionControl):
+        for item in db.scalars(select(model).where(model.order_id == order_id)):
+            db.delete(item)
+    db.flush()
+    return paths
+
+
+def delete_order(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一张检测单和它的子表。不删来源转染单，也不改转染状态。"""
+    row = load_order(db, row_id, lock=True)
+    paths = _drop_children(db, row.id)
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    for storage in paths:
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
+    return {"id": deleted_id}
 
 
 def _required_text(key: str, value: Any, label: str) -> str:

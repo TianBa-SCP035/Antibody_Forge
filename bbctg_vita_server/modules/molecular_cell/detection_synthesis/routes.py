@@ -7,14 +7,20 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require
+from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
 from modules.molecular_cell.detection_synthesis import product, service
-from modules.system.audit_routes import audit_quiet
+from modules.system.audit_routes import audit, audit_quiet, permission_action
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
 EDIT_PERMISSION = "molecular.detection_synthesis.edit"
 STATUS_PERMISSION = "molecular.detection_synthesis.status_edit"
+DELETE_ACTOR = "杨静"
+
+
+def can_delete_detection(context: UserContext) -> bool:
+    """整页编辑码，或显示名是杨静。状态码不够，也不能只靠页面码。"""
+    return context.allows(EDIT_PERMISSION) or (context.display_name or "").strip() == DELETE_ACTOR
 
 
 class ListRequest(BaseModel):
@@ -117,6 +123,17 @@ def stamp_date(data: StampRequest, db: Session = Depends(get_db)) -> dict:
 @router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="检测与合成结题")])
 def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.conclude(db, data.id))
+
+
+@router.post("/delete", dependencies=[audit(permission_action(EDIT_PERMISSION, "删除检测与合成"))])
+def delete_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    if not can_delete_detection(context):
+        raise permission_denied(EDIT_PERMISSION)
+    return success(service.delete_order(db, data.id))
 
 
 @router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, audit="检测与合成交接")])

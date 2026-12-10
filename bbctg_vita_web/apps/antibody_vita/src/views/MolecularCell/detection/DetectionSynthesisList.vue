@@ -132,7 +132,7 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
           <template #actions="{ row }">
-            <DetectionRowActions :row="row" :can-edit="canEdit" @conclude="confirmConclude" @handoff="openHandoff" />
+            <DetectionRowActions :row="row" :can-edit="canEdit" :can-delete="canDelete" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
           </template>
           <template #status="{ row }">
             <WorkbenchStatusEditor
@@ -155,7 +155,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else actions-width="248">
+        <WorkbenchSheet v-else actions-width="328">
           <template #cell-project_code="{ row }">
             <button
               type="button"
@@ -214,7 +214,7 @@
           </template>
           <template #actions="{ row }">
             <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
-            <DetectionRowActions :row="row" :can-edit="canEdit" @conclude="confirmConclude" @handoff="openHandoff" />
+            <DetectionRowActions :row="row" :can-edit="canEdit" :can-delete="canDelete" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
           </template>
         </WorkbenchSheet>
       </div>
@@ -254,8 +254,10 @@
           v-if="editingRow"
           :row="editingRow"
           :can-edit="canEdit"
+          :can-delete="canDelete"
           @conclude="confirmConclude"
           @handoff="openHandoff"
+          @delete="confirmDelete"
         />
       </template>
       <template #field="{ field }">
@@ -386,6 +388,7 @@ import { notifyApiError } from '#/api/errors'
 import {
   concludeDetectionOrder,
   deleteDetectionFile,
+  deleteDetectionOrder,
   DETECTION_EDIT,
   DETECTION_STATUS_EDIT,
   downloadDetectionFile,
@@ -496,6 +499,11 @@ export default {
   computed: {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, DETECTION_EDIT)
+    },
+    canDelete() {
+      const info = useUserStore().userInfo || {}
+      const name = String(info.realName || info.display_name || info.displayName || '').trim()
+      return this.canEdit || name === '杨静'
     },
     canEditStatus() {
       const info = useUserStore().userInfo
@@ -763,6 +771,42 @@ export default {
         this.applyOrder(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
+      }
+    },
+    async confirmDelete(row) {
+      const target = row?.id ? row : this.editingRow
+      if (!this.canDelete || !target?.id) return
+      const token = `${target.id}:delete`
+      if (this.stamping[token]) return
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${target.detection_order_id || '这一张'}？只删这一张检测单，不删来源转染单，也不改转染状态。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.stamping = { ...this.stamping, [token]: true }
+      try {
+        await deleteDetectionOrder(target.id)
+        ElMessage.success('已删除')
+        if (this.editingId === target.id) this.closeDrawer()
+        if (this.plateRow?.id === target.id) {
+          this.plateVisible = false
+          this.plateRow = null
+        }
+        if (this.productRow?.id === target.id) {
+          this.productVisible = false
+          this.productRow = null
+        }
+        this.getList({ flushEditor: false })
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
       } finally {
         const next = { ...this.stamping }
         delete next[token]

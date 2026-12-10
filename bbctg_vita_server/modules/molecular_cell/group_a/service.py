@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,10 +17,10 @@ from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import MolecularGroupAFile, MolecularGroupAOrder, MolecularTransfectionOrder
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_ENGINEERING,
-    STATUS_BUILDING,
+    STATUS_BUILDING as SOURCE_BUILDING,
     STATUS_TRANSFECTING,
     STATUS_WAIT_ASSAY,
-    STATUS_WAIT_BUILD,
+    STATUS_WAIT_BUILD as SOURCE_WAIT_BUILD,
     STATUS_WAIT_TRANSFECTION,
     SUPPLY_MODE_INTERNAL,
 )
@@ -49,11 +49,19 @@ MISSING_ROW = "A组工单不存在"
 MISSING_FILE = "策略表格不存在"
 MISSING_SYNTHESIS = "合成与验证工单不存在"
 
-STATUS_OPEN = "进行中"
-STATUS_CONCLUDED = "已结题"
-STATUS_HANDED = "已交转染"
-TERMINAL_STATUSES = frozenset({STATUS_CONCLUDED, STATUS_HANDED, "结题", "已完成"})
-STATUS_OPTIONS = (STATUS_OPEN, STATUS_CONCLUDED, STATUS_HANDED)
+STATUS_PENDING = "待构建"
+STATUS_BUILDING = "构建中"
+STATUS_WAIT_HANDOFF = "待交接"
+STATUS_CONCLUDED = "结题"
+STATUS_HANDED = "已完成"
+# 旧库存只在列表里换算，保存其它字段时不改写。
+LEGACY_OPEN = "进行中"
+LEGACY_CONCLUDED = "已结题"
+LEGACY_HANDED = "已交转染"
+TERMINAL_STATUSES = frozenset({STATUS_CONCLUDED, STATUS_HANDED, LEGACY_CONCLUDED, LEGACY_HANDED})
+ACTIONABLE_STATUSES = frozenset({STATUS_PENDING, STATUS_BUILDING, STATUS_WAIT_HANDOFF, LEGACY_OPEN})
+TILES = (STATUS_PENDING, STATUS_BUILDING, STATUS_WAIT_HANDOFF, STATUS_HANDED)
+DONE_STORED = frozenset({STATUS_CONCLUDED, STATUS_HANDED, LEGACY_CONCLUDED, LEGACY_HANDED})
 
 EDITABLE = (
     "system_order_no",
@@ -135,12 +143,31 @@ def _source_labels(db: Session, rows: list[_O]) -> dict[int, str]:
     return {item.id: item.synthesis_order_id for item in found}
 
 
+def display_status(status: str | None, start_date: Any, conclude_date: Any) -> str:
+    """列表按固定优先级显示，不写回数据库。
+
+    已交转染或已完成是已完成；已结题或结题是结题；
+    否则有结束日期是待交接，否则有开始日期是构建中，否则待构建。
+    """
+    text = str(status or "").strip()
+    if text in {STATUS_HANDED, LEGACY_HANDED}:
+        return STATUS_HANDED
+    if text in {STATUS_CONCLUDED, LEGACY_CONCLUDED}:
+        return STATUS_CONCLUDED
+    if conclude_date:
+        return STATUS_WAIT_HANDOFF
+    if start_date:
+        return STATUS_BUILDING
+    return STATUS_PENDING
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     files = _files_by_order(db, [row.id for row in rows])
     sources = _source_labels(db, rows)
     items = []
     for row in rows:
         data = row.to_dict()
+        data["status"] = display_status(row.status, row.start_date, row.conclude_date)
         data["source_synthesis_no"] = sources.get(row.source_synthesis_order_id or 0)
         data["files"] = files.get(row.id, [])
         items.append(data)
@@ -195,16 +222,44 @@ def _filters(data: dict[str, Any]) -> list[Any]:
         ))
     status = str(data.get("status") or "").strip()
     if status:
-        if status not in STATUS_OPTIONS:
-            raise ValueError("状态不正确")
-        filters.append(_O.status == status)
+        filters.append(_status_clause(status))
     return filters
+
+
+def _status_clause(status: str):
+    """顶部四格，和 display_status 同一套优先级。已完成把结题和已完成都算进去。"""
+    not_terminal = _O.status.notin_(tuple(DONE_STORED))
+    if status == STATUS_PENDING:
+        return and_(not_terminal, _O.conclude_date.is_(None), _O.start_date.is_(None))
+    if status == STATUS_BUILDING:
+        return and_(not_terminal, _O.conclude_date.is_(None), _O.start_date.is_not(None))
+    if status == STATUS_WAIT_HANDOFF:
+        return and_(not_terminal, _O.conclude_date.is_not(None))
+    if status == STATUS_HANDED:
+        return _O.status.in_(tuple(DONE_STORED))
+    raise ValueError("状态不正确")
+
+
+def _tile_key(status: str | None, start_date: Any, conclude_date: Any) -> str | None:
+    label = display_status(status, start_date, conclude_date)
+    if label in (STATUS_CONCLUDED, STATUS_HANDED):
+        return STATUS_HANDED
+    if label in TILES:
+        return label
+    return None
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
     filtered = {key: value for key, value in (data or {}).items() if key != "status"}
-    counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
-    return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+    rows = db.execute(
+        select(_O.status, _O.start_date, _O.conclude_date).where(*_filters(filtered))
+    ).all()
+    counts = {tile: 0 for tile in TILES}
+    for status, start_date, conclude_date in rows:
+        key = _tile_key(status, start_date, conclude_date)
+        if key:
+            counts[key] += 1
+    return counts
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -241,7 +296,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     if row_id is None:
         row = _O(
             group_a_order_id=_next_order_id(db),
-            status=STATUS_OPEN,
+            status=STATUS_PENDING,
             target_codes=[],
             created_by=(created_by or "").strip() or None,
         )
@@ -253,9 +308,8 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             if "start_date" in payload
             else None
         )
-        if (mark_started or (incoming_start is not None and incoming_start != row.start_date)) and (
-            row.status in TERMINAL_STATUSES or row.status != STATUS_OPEN
-        ):
+        start_changed = incoming_start is not None and incoming_start != row.start_date
+        if (mark_started or start_changed) and row.status in TERMINAL_STATUSES:
             raise ConflictError("当前状态不能再点开始")
     stamped_start = clean_field(FIELDS["start_date"], payload.pop("start_date", None)) if mark_started else None
     stamped_conclude = clean_field(FIELDS["conclude_date"], payload.pop("conclude_date", None)) if mark_finished else None
@@ -264,8 +318,14 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         row.start_date = stamped_start or today_local()
     if mark_finished and row.conclude_date is None:
         row.conclude_date = stamped_conclude or today_local()
-    if mark_started:
-        _move_source_status(db, row.source_synthesis_order_id, STATUS_BUILDING, keep=_SOURCE_LATER)
+    if mark_started and row.status not in TERMINAL_STATUSES:
+        _move_source_status(db, row.source_synthesis_order_id, SOURCE_BUILDING, keep=_SOURCE_LATER)
+        if row.conclude_date or row.status == STATUS_WAIT_HANDOFF:
+            row.status = STATUS_WAIT_HANDOFF
+        else:
+            row.status = STATUS_BUILDING
+    if mark_finished and row.status not in TERMINAL_STATUSES:
+        row.status = STATUS_WAIT_HANDOFF
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -299,7 +359,7 @@ def _move_source_status(db: Session, source_id: int | None, status: str, *, keep
 
 
 def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """改造单下成一张 A组单。仍抄备注到检测备注。来源单只把 status 改成待构建，其它字段不回写。"""
+    """改造单下成一张 A组单，A组状态为待构建。仍抄备注到检测备注。来源单只把 status 改成待构建，其它字段不回写。"""
     source = db.get(_Synthesis, synthesis_id)
     if source is None:
         raise NotFoundError(MISSING_SYNTHESIS)
@@ -326,7 +386,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
         eng_method=source.eng_method,
         eng_requirement=source.eng_requirement,
         eng_parent_seq=source.eng_parent_seq,
-        status=STATUS_OPEN,
+        status=STATUS_PENDING,
         created_by=(created_by or "").strip() or None,
     )
     db.add(row)
@@ -336,23 +396,23 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
         if is_duplicate_key(exc):
             raise ConflictError("这张改造单已经交过") from exc
         raise
-    _move_source_status(db, source.id, STATUS_WAIT_BUILD)
+    _move_source_status(db, source.id, SOURCE_WAIT_BUILD)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
 def _require_open(row: _O) -> None:
-    if row.status == STATUS_CONCLUDED:
+    if row.status in (STATUS_CONCLUDED, LEGACY_CONCLUDED):
         raise ValueError("这张 A组单已经结题")
-    if row.status == STATUS_HANDED or row.transfection_order_id:
+    if row.status in (STATUS_HANDED, LEGACY_HANDED) or row.transfection_order_id:
         raise ValueError("这张 A组单已经交过转染")
-    if row.status != STATUS_OPEN:
+    if row.status not in ACTIONABLE_STATUSES:
         raise ValueError("这张 A组单不能再交接")
 
 
 def conclude(db: Session, row_id: int) -> dict[str, Any]:
-    """直接结题：只改这张 A组单的状态，不写开始日期和结题日期，不建下游单。"""
+    """直接结题：A组状态写成结题。不写开始日期和结题日期，不建下游单，不改来源合成单。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     row.status = STATUS_CONCLUDED
@@ -362,7 +422,7 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
+    """交到质粒转染，A组状态写成已完成。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     tx = _Tx(

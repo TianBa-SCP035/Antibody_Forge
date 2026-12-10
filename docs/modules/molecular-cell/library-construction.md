@@ -65,11 +65,11 @@
 | `target_forms` | 靶点形式 | 仅 `phage_display` 使用，单选：`多穿`、`分泌`、`I型`、`II型` |
 | `source_experiment_type`、`project_goal` | 实验类型、实验目标 | 仅 `phage_display` 与 `phage_ngs` 使用；实验类型单选 `抗体发现` 或 `亲和力改造`，实验目标最长 1000 字符（保留换行） |
 | `immunization_stage` | 免疫阶段 | 仅 `peripheral_blood_bcr` 使用，最长 64 字符 |
-| `rna_location`、`cdna_location`、`library_location` | 材料与产物位置 | 最长 255 字符（`library_location` 保留换行）。`library_location` 不再把状态推进为已完成 |
-| `fridge_location` | 库位置 | 最长 64。一键入库写入，保存接口不改。编号规则同 mRNA 冰箱：4 层、每层 5 架、每架 20 格、每格 9×9，如 `1-1-1-A1`。分配时把 `3-4-4-G5` 和已有库位置、以及旧 `library_location` 里能拆出的同样式孔位都当成已占，从最靠后的下一个孔往后排，不回填前面的空孔 |
+| `rna_location`、`cdna_location`、`library_location` | 材料与产物位置 | 最长 255 字符（`library_location` 保留换行）。`library_location` 不再把状态推进为已完成。混管 H/K/L 一键入库时，已填引物的链把库位置按换行写入这一列，格式是链别加大写建库编号再加冒号和孔位，例如 `HC716:3-4-4-G6` |
+| `fridge_location` | 库位置 | 最长 64。一键入库写入，保存接口不改。编号规则同 mRNA 冰箱：4 层、每层 5 架、每架 20 格、每格 9×9，如 `1-1-1-A1`。分配时把 `3-4-4-G5` 和已有库位置、以及旧 `library_location` 里能拆出的同样式孔位都当成已占，从最靠后的下一个孔往后排，不回填前面的空孔。混管 H/K/L 分行后的整段不超过 64 字时，库位置和文库位置写成同一段；列表和 Excel 按换行显示 |
 | `library_batch_no` | 库批次号 | 已有列，七种建库类型都能手填，空着存空。页面称库批次号 |
 | `build_remark` | 建库备注 | 最长 1000，保留换行，空着存空。不写入 `remark` |
-| `cdna_concentration`、`library_concentration`、`initial_library_size`、`effective_library_size` | 浓度与库容 | 最长 64 字符，按实验员原文保存 |
+| `cdna_concentration`、`library_concentration`、`initial_library_size`、`effective_library_size` | 浓度与库容 | 最长 64 字符，按实验员原文保存。只看混管 H/K/L 时，cDNA 浓度、H 浓度、K 浓度、L 浓度表头加上 `ng/ul`，这一类型不显示文库浓度列，字段仍保留。只看混管 Barcode 时，文库浓度表头加上 `ng/ul`，列仍在 |
 | `h/k/l_forward/reverse_primer_id`、`h/k/l_forward/reverse_primer_name`、`h/k/l_primer_concentration` | H/K/L 引物与浓度 | 仅 `pooled_bcr` 使用；保存引物字典 ID、名称快照（最长 128）及浓度文本（最长 64） |
 | `index_mode`、`i7_catalog_id`、`i7_name`、`i7_sequence`、`i5_catalog_id`、`i5_name`、`i5_sequence` | Barcode 方式与 i7/i5 | 仅 `pooled_barcode`、`phage_ngs`、`peripheral_blood_bcr` 使用。`index_mode` 可选 `none`（`不加 Barcode`）、`single_i7`（`i7`）、`single_i5`（`i5`）、`dual`（`双端 i7 + i5`），切换时自动清空未启用端字段；序列最长 64 字符，仅允许 IUPAC 碱基字符（`ACGTRYSWKMBDHVN`） |
 | `qc_result`、`qc_owner`、`qc_on`、`qc_note` | 质控结果 | `qc_result` 可选 `待判定`、`通过`、`不通过`；前端选择非空 `qc_result` 时，若 `qc_owner`、`qc_on` 为空则自动补当前用户姓名与当天日期；`qc_note` 最长 1000 字符（保留换行） |
@@ -167,9 +167,9 @@
   - 建库编号、项目编号、库批次号、来源发现 ID 填单个值时按包含匹配，用逗号、顿号、空格、制表符或换行分隔多个值时按精确值匹配（单次最多 500 个）。
   - 表头筛选覆盖除 `target_codes`（靶点编号）和 `actions`（操作）外的全部列；`plate_nos` 按 JSON 数组包含匹配。
   - 右键「查询」清空全部筛选与表头条件。筛选条件、排序与页码保存在浏览器存储中，从质控详情页返回时恢复。
-- **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行各分一个新库位置写入 `fridge_location`，状态改为 `已完成`，并写一条 NGS 入库记录，入库日期是点击当天。不改 `library_location`。
+- **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行分配新库位置，状态改为 `已完成`，并写一条 NGS 入库记录，入库日期是点击当天。除混管 H/K/L 外，每行仍只分一个孔，写入 `fridge_location`，不改 `library_location`。混管 H/K/L 以已填的 H/K/L 引物为准：这条链的正向或反向引物有字才占一个孔，没填的链不占、也不写空行；顺序是 H、然后 K、然后 L。每行写成「链别 + 大写建库编号 + 冒号 + 孔位」，换行放进 `library_location`。整段不超过 64 字时 `fridge_location` 写同一段，超过则库位置只留孔位。没填任何一条链的引物时，仍只分一个孔，不改 `library_location`。列表和 Excel 的库位置、文库位置按换行显示。
 - **一键交 NGS**：`molecular.library.edit` 或 `discovery.ngs.edit`。没有新库位置的不交并说明。有库位置的走原来的交接。单细胞孔板、已取消仍不能交。同一张仍可以交多次。原来的单行「交接」也要求有新库位置；单细胞孔板交转染不看库位置。
-- **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。旧 `library_location` 里能拆出孔位的也按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。
+- **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。日期分组下面，这一次入库再按库批次号每一批一行，图只挂在这一次的这一行，不跟别的日期或另一次点击串在一起，也只能在入库当天传。看图和补传都要这次入库里有自己权限范围内的工单。没填库批次号的在这一次里合成一行。旧 `library_location` 里能拆出孔位、并且还没有 NGS 入库记录的，按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行，原有位置不按库批次号传图。已经有入库记录的不再重复放进原有位置。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。库位置格子按换行显示。
 - **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、库批次号、库位置、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。
 - **操作列（`LibraryRowActions.vue`）**：行操作列与抽屉顶部工具栏固定三个按钮（抽屉里另有「冻存出库」，见 §4.5）：
 

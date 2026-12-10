@@ -553,6 +553,121 @@ class LibraryOrderTests(DbTestCase):
         again = ngs_service.handoff_from_library(self.db, fresh["id"], created_by="张三")
         self.assertNotEqual(handed["ngs_run_id"], again["ngs_run_id"])
 
+    def test_pooled_bcr_inbound_writes_one_line_per_filled_chain(self):
+        self.assertEqual(
+            inbound.extract_well_codes("HC716:3-4-4-G6\nLC716:3-4-4-G7"),
+            ["3-4-4-G6", "3-4-4-G7"],
+        )
+        only_h = self._wait_inbound("C716")
+        service.save(self.db, {"id": only_h["id"], "h_forward_primer_name": "HF"})
+        both = self._wait_inbound("C717")
+        service.save(
+            self.db,
+            {
+                "id": both["id"],
+                "h_reverse_primer_name": "HR",
+                "l_forward_primer_name": "LF",
+                "k_primer_concentration": "1",
+            },
+        )
+        barcode = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BARCODE,
+                "library_code": "BC01",
+                "library_batch_no": "BB",
+                "rna_location": "R1",
+                "cdna_location": "C1",
+                "qc_result": "通过",
+            },
+        )
+        self.assertEqual(barcode["status"], service.STATUS_WAIT_INBOUND)
+        result = inbound.inbound_checked(self.db, [only_h["id"], both["id"], barcode["id"]])
+        by_code = {item["library_code"]: item["fridge_location"] for item in result["inbound"]}
+        self.assertEqual(by_code["C716"], "HC716:3-4-4-G6")
+        self.assertEqual(by_code["C717"], "HC717:3-4-4-G7\nLC717:3-4-4-G8")
+        self.assertFalse(any(line.startswith("K") for line in by_code["C717"].splitlines()))
+        self.assertEqual(by_code["BC01"], "3-4-4-G9")
+        h_row = self.db.get(MolecularLibraryOrder, only_h["id"])
+        self.assertEqual(h_row.library_location, "HC716:3-4-4-G6")
+        both_row = self.db.get(MolecularLibraryOrder, both["id"])
+        self.assertEqual(both_row.library_location, "HC717:3-4-4-G7\nLC717:3-4-4-G8")
+        self.assertIsNone(self.db.get(MolecularLibraryOrder, barcode["id"]).library_location)
+        nxt = self._wait_inbound("C718")
+        nxt_result = inbound.inbound_checked(self.db, [nxt["id"]])
+        self.assertEqual(nxt_result["inbound"][0]["fridge_location"], "3-4-4-H1")
+        legacy_ids = [
+            item["order_id"]
+            for group in inbound.list_records(self.db)["groups"]
+            if group["legacy"]
+            for item in group["items"]
+        ]
+        self.assertNotIn(only_h["id"], legacy_ids)
+        self.assertNotIn(both["id"], legacy_ids)
+
+    def test_inbound_images_hang_on_library_batch_row(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        first = self._wait_inbound("IMG1")
+        service.save(self.db, {"id": first["id"], "library_batch_no": "BATCH-A"})
+        second = self._wait_inbound("IMG2")
+        service.save(self.db, {"id": second["id"], "library_batch_no": "批次甲"})
+        inbound.inbound_checked(self.db, [first["id"], second["id"]])
+        listed = inbound.list_records(self.db)
+        fresh = [group for group in listed["groups"] if not group["legacy"]]
+        self.assertEqual(len(fresh), 1)
+        uploads = {row["library_batch_no"]: row for row in fresh[0]["batch_uploads"]}
+        click_key = fresh[0]["batch_key"]
+        image_key = inbound.library_batch_image_key(click_key, "BATCH-A")
+        self.assertEqual(set(uploads), {"BATCH-A", "批次甲"})
+        self.assertEqual(uploads["BATCH-A"]["batch_key"], image_key)
+        self.assertTrue(uploads["批次甲"]["batch_key"].startswith("LB#"))
+        self.assertNotEqual(uploads["BATCH-A"]["batch_key"], uploads["批次甲"]["batch_key"])
+        upload = UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                saved = inbound.upload_images(self.db, image_key, [upload])
+                name, path = inbound.image_file(self.db, saved["images"][0]["id"])
+                self.assertEqual(name, "gel.png")
+                self.assertTrue(path.is_file())
+                again = inbound.list_records(self.db)
+                group = next(item for item in again["groups"] if item.get("batch_key") == click_key)
+                rows = {row["library_batch_no"]: row for row in group["batch_uploads"]}
+                self.assertEqual([image["original_name"] for image in rows["BATCH-A"]["images"]], ["gel.png"])
+                self.assertEqual(rows["批次甲"]["images"], [])
+                self.assertEqual(group["images"], [])
+                third = self._wait_inbound("IMG3")
+                service.save(self.db, {"id": third["id"], "library_batch_no": "BATCH-A"})
+                inbound.inbound_checked(self.db, [third["id"]])
+                later = [item for item in inbound.list_records(self.db)["groups"] if not item["legacy"]]
+                other = next(item for item in later if item["batch_key"] != click_key)
+                other_rows = {row["library_batch_no"]: row for row in other["batch_uploads"]}
+                self.assertEqual(other_rows["BATCH-A"]["images"], [])
+                plate_only = frozenset({service.BUILD_PLATE})
+                self.assertEqual(
+                    [item for item in inbound.list_records(self.db, plate_only)["groups"] if not item["legacy"]],
+                    [],
+                )
+                with self.assertRaises(NotFoundError):
+                    inbound.image_file(self.db, saved["images"][0]["id"], plate_only)
+                service.delete_order(self.db, second["id"])
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    1,
+                )
+                service.delete_order(self.db, first["id"])
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    0,
+                )
+
     def test_delete_removes_inbound_rows_and_keeps_shared_batch(self):
         first = self._wait_inbound("DEL1")
         second = self._wait_inbound("DEL2")
@@ -795,6 +910,33 @@ class LibraryOrderTests(DbTestCase):
         both = headers({"build_type": [service.BUILD_PLASMA_NGS, service.BUILD_PHAGE_DISPLAY]})
         self.assertIn("阳性细胞数", both)
         self.assertNotIn("浆细胞数量", both)
+
+    def test_export_concentration_headers_follow_single_build_type(self):
+        from openpyxl import load_workbook
+
+        service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "H1"})
+        service.save(self.db, {"build_type": service.BUILD_POOLED_BARCODE, "library_code": "B1"})
+
+        def headers(payload):
+            output, _ = service.export_list_workbook(self.db, payload)
+            return [cell.value for cell in next(load_workbook(output, read_only=True).active.iter_rows(max_row=1))]
+
+        mixed = headers({})
+        self.assertIn("文库浓度", mixed)
+        self.assertIn("cDNA 浓度", mixed)
+        self.assertNotIn("cDNA 浓度 ng/ul", mixed)
+        bcr = headers({"build_type": service.BUILD_POOLED_BCR})
+        self.assertIn("cDNA 浓度 ng/ul", bcr)
+        self.assertIn("H 浓度 ng/ul", bcr)
+        self.assertIn("K 浓度 ng/ul", bcr)
+        self.assertIn("L 浓度 ng/ul", bcr)
+        self.assertNotIn("文库浓度", bcr)
+        self.assertNotIn("文库浓度 ng/ul", bcr)
+        barcode = headers({"build_type": service.BUILD_POOLED_BARCODE})
+        self.assertIn("文库浓度 ng/ul", barcode)
+        self.assertNotIn("文库浓度", barcode)
+        self.assertIn("cDNA 浓度", barcode)
+        self.assertNotIn("cDNA 浓度 ng/ul", barcode)
 
     def test_plate_numbers_are_unique(self):
         saved = service.save(

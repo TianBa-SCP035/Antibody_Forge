@@ -90,7 +90,16 @@
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="source_synthesis_no" label="来源改造单" min-width="140" show-overflow-tooltip />
+        <ElTableColumn label="来源改造单" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <button
+              v-if="row.source_synthesis_no"
+              type="button"
+              class="list-code-text is-clickable"
+              @click.stop="openSourceSynthesis(row.source_synthesis_no)"
+            >{{ row.source_synthesis_no }}</button>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip />
       </ElTable>
       <ElPagination
@@ -183,6 +192,12 @@
           clearable
           @blur="saveManual(field.key)"
         />
+        <button
+          v-else-if="field.key === 'source_synthesis_no' && editingRow.source_synthesis_no"
+          type="button"
+          class="list-code-text is-clickable"
+          @click="openSourceSynthesis(editingRow.source_synthesis_no)"
+        >{{ editingRow.source_synthesis_no }}</button>
         <span v-else>{{ display(field.key) }}</span>
       </template>
       <template #after-fields>
@@ -239,6 +254,7 @@ import {
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadBlob } from '#/utils/file-resource'
+import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFocus'
 
 const EDITABLE = [
   'system_order_no',
@@ -318,13 +334,15 @@ export default {
       return hasAccessCode(useUserStore().userInfo, GROUP_A_HANDOFF)
     },
     isOpen() {
-      return this.editingRow?.status === '进行中'
+      const status = this.editingRow?.status
+      return status === '待构建' || status === '构建中' || status === '待交接' || status === '进行中'
     },
     statusTiles() {
       return [
-        { status: '进行中', hint: '还没结题', tone: 'stat-blue' },
-        { status: '已结题', hint: '直接结题', tone: 'stat-green' },
-        { status: '已交转染', hint: '已交质粒转染', tone: 'stat-teal' },
+        { status: '待构建', hint: '还没点开始', tone: 'stat-gray' },
+        { status: '构建中', hint: '已点开始', tone: 'stat-blue' },
+        { status: '待交接', hint: '已点完成', tone: 'stat-blue' },
+        { status: '已完成', hint: '结题和已完成', tone: 'stat-green' },
       ]
     },
     editorSections() {
@@ -446,6 +464,12 @@ export default {
       this.applyOrder(row)
       this.drawerVisible = true
     },
+    openSourceSynthesis(orderNo) {
+      const id = String(orderNo || '').trim()
+      if (!id) return
+      rememberSynthesisFocus(id)
+      this.$router.push({ name: 'DiscoverySynthesisProgress' })
+    },
     applyOrder(order) {
       const next = { ...order, files: order.files || [] }
       this.editingRow = next
@@ -516,8 +540,8 @@ export default {
       return ['已结题', '已交转染', '结题', '已完成'].includes(status)
     },
     statusTone(status) {
-      if (status === '进行中') return 'primary'
-      if (this.isTerminalStatus(status)) return 'success'
+      if (status === '构建中' || status === '待交接') return 'primary'
+      if (status === '结题' || status === '已完成' || status === '已结题' || status === '已交转染') return 'success'
       return 'info'
     },
     isStamping(row, key) {
@@ -566,14 +590,14 @@ export default {
       if (!this.canHandoff || !this.editingRow || !this.isOpen) return
       const rowId = this.editingRow.id
       try {
-        await ElMessageBox.confirm('直接结题后这张 A组单标成已结题，不建下游单。', '直接结题', { type: 'warning' })
+        await ElMessageBox.confirm('直接结题后这张 A组单标成结题，不建下游单。', '直接结题', { type: 'warning' })
       } catch {
         return
       }
       try {
         const saved = await concludeGroupAOrder(rowId)
         this.syncEditingOrder(saved)
-        ElMessage.success('已结题')
+        ElMessage.success('已标成结题')
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })

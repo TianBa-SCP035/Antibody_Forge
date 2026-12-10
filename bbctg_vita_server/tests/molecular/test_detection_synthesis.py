@@ -30,6 +30,7 @@ from models.molecular_cell import (
     MolecularTransfectionProtein,
 )
 from modules.auth.permissions import PermissionRequirement, UserContext
+from modules.system.audit_routes import route_audit
 from modules.discovery.synthesis_progress.constants import STATUS_SYNTHESIZING
 from modules.molecular_cell.detection_synthesis import absorbance, product, routes, service as detection
 from modules.molecular_cell.library_orders import service as library_service
@@ -915,10 +916,103 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(concluded["remark"], "原来的备注")
         self.assertEqual(concluded["status"], detection.STATUS_CLOSED)
 
+    def test_yangjing_or_editor_can_delete_one_order_and_leave_transfection(self):
+        first = self._pcr()
+        second = self._pcr(project_code="P8")
+        row = self.db.scalar(select(MolecularDetectionOrder).where(
+            MolecularDetectionOrder.source_transfection_id == first["id"]
+        ))
+        other = self.db.scalar(select(MolecularDetectionOrder).where(
+            MolecularDetectionOrder.source_transfection_id == second["id"]
+        ))
+        self.assertIsNotNone(row)
+        self.assertIsNotNone(other)
+        source = self.db.get(MolecularTransfectionOrder, first["id"])
+        other_source = self.db.get(MolecularTransfectionOrder, second["id"])
+        self.db.refresh(source)
+        self.db.refresh(other_source)
+        before_status = source.status
+        before_updated = source.updated_at
+        other_status = other_source.status
+        other_updated = other_source.updated_at
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, row.id, "notes.txt", b"PLAIN", uploaded_by="张三")
+                facs_storage = f"/detection_synthesis/{row.detection_order_id}/facs.bin"
+                elisa_storage = f"/detection_synthesis/{row.detection_order_id}/plate.xlsx"
+                facs_path = detection._full_path(facs_storage)
+                elisa_path = detection._full_path(elisa_storage)
+                facs_path.parent.mkdir(parents=True, exist_ok=True)
+                facs_path.write_bytes(b"FACS")
+                elisa_path.write_bytes(b"ELISA")
+                self.db.add(MolecularDetectionFacsFile(
+                    order_id=row.id, original_name="facs.bin", storage_path=facs_storage, byte_size=4,
+                ))
+                self.db.add(MolecularDetectionElisa(
+                    order_id=row.id, sort_no=0, qr_code="Q1", original_name="plate.xlsx",
+                    storage_path=elisa_storage, byte_size=5,
+                ))
+                self.db.add(MolecularDetectionTarget(order_id=row.id, sort_no=0, name="靶"))
+                self.db.add(MolecularDetectionControl(order_id=row.id, sort_no=0, name="对照"))
+                self.db.commit()
+                folder = Path(temp_dir) / "uploads" / "detection_synthesis" / row.detection_order_id
+                self.assertTrue(any(path.is_file() for path in folder.rglob("*")))
+                stranger = _user({
+                    "molecular.page.detection_synthesis",
+                    "molecular.detection_synthesis.status_edit",
+                }, name="王五")
+                with self.assertRaises(HTTPException) as caught:
+                    routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, stranger)
+                self.assertEqual(caught.exception.status_code, 403)
+                lookalike = _user(set(), name="杨静静")
+                with self.assertRaises(HTTPException) as alike:
+                    routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, lookalike)
+                self.assertEqual(alike.exception.status_code, 403)
+                self.db.refresh(source)
+                self.assertEqual(source.status, before_status)
+                self.assertEqual(source.updated_at, before_updated)
+                self.assertIsNotNone(self.db.get(MolecularDetectionOrder, row.id))
+                self.assertEqual(self._child_count(MolecularDetectionFile, row.id), 1)
+                yang = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ")
+                deleted = routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, yang)
+                self.assertEqual(deleted["data"]["id"], row.id)
+                self.assertIsNone(self.db.get(MolecularDetectionOrder, row.id))
+                for model in (
+                    MolecularDetectionFile,
+                    MolecularDetectionFacsFile,
+                    MolecularDetectionElisa,
+                    MolecularDetectionTarget,
+                    MolecularDetectionControl,
+                ):
+                    self.assertEqual(self._child_count(model, row.id), 0)
+                self.db.refresh(source)
+                self.assertEqual(source.status, before_status)
+                self.assertEqual(source.updated_at, before_updated)
+                self.assertEqual([path for path in folder.rglob("*") if path.is_file()], [])
+                self.assertIsNotNone(self.db.get(MolecularDetectionOrder, other.id))
+                editor = _user({"molecular.detection_synthesis.edit"}, name="苏正凤")
+                removed = routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, editor)
+                self.assertEqual(removed["data"]["id"], other.id)
+                self.assertIsNone(self.db.get(MolecularDetectionOrder, other.id))
+                self.db.refresh(other_source)
+                self.assertEqual(other_source.status, other_status)
+                self.assertEqual(other_source.updated_at, other_updated)
+                self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), 0)
+        delete_route = next(route for route in routes.router.routes if route.path == "/delete")
+        spec = route_audit(delete_route)
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.actions[0].name, "删除检测与合成")
+        self.assertEqual(spec.actions[0].code, "molecular.detection_synthesis.edit")
 
-def _user(permissions) -> UserContext:
+    def _child_count(self, model, order_id):
+        return int(self.db.scalar(
+            select(func.count()).select_from(model).where(model.order_id == order_id)
+        ) or 0)
+
+
+def _user(permissions, *, name="测试员") -> UserContext:
     return UserContext(
-        id=2, username="tester", display_name="测试员", roles=[], permissions=list(permissions), is_superuser=False,
+        id=2, username="tester", display_name=name, roles=[], permissions=list(permissions), is_superuser=False,
     )
 
 

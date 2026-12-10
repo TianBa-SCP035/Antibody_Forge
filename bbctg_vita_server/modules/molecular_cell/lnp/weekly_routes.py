@@ -26,6 +26,11 @@ class ConfirmRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class ConfirmBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+
+
 class RemarkRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: int = Field(gt=0)
@@ -44,9 +49,17 @@ class YieldRequest(BaseModel):
     formulas: list[FormulaItem] | None = None
 
 
+def _viewer_name(user: SysUser) -> str:
+    return (user.display_name or "").strip()
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
-def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
-    return success(service.get_list(db, data.model_dump() if data else {}))
+def list_rows(
+    data: ListRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.get_list(db, data.model_dump() if data else {}, viewer=_viewer_name(current_user)))
 
 
 @router.post("/generate", dependencies=[require(PAGE_PERMISSION), audit_quiet("生成当周LNP需求", "lnp_weekly")])
@@ -104,4 +117,14 @@ def confirm_row(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.confirm(db, data.model_dump(), confirmed_by=actor_name(current_user)))
+    return success(service.confirm(db, data.model_dump(), confirmed_by=_viewer_name(current_user)))
+
+
+@router.post("/confirm-batch", dependencies=[require(CONFIRM_PERMISSION, audit="批量确认每周LNP需求")])
+def confirm_rows(
+    data: ConfirmBatchRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.confirm_batch(db, payload.get("week_start"), actor=_viewer_name(current_user)))

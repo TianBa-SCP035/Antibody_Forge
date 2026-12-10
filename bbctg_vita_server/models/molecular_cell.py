@@ -815,6 +815,7 @@ class MolecularLnpWeekly(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="待确认", comment="确认状态")
     confirmed_by: Mapped[str | None] = mapped_column(String(64), comment="确认人")
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="确认时间")
+    exported_on: Mapped[date | None] = mapped_column(Date, comment="交接单导出日期")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
     )

@@ -713,7 +713,7 @@
                     <span />
                     <span class="primer-matrix-heading">正向引物</span>
                     <span class="primer-matrix-heading">反向引物</span>
-                    <span class="primer-matrix-heading">浓度</span>
+                    <span class="primer-matrix-heading">浓度 ng/ul</span>
                     <template v-for="primer in field.rows" :key="primer.chain">
                       <strong class="primer-chain">{{ primer.chain }}</strong>
                       <el-select
@@ -1152,8 +1152,7 @@ export default {
       }
       if (this.group === BUILD_POOLED_BCR) {
         metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })
-        metrics.push({ label: 'cDNA 浓度', value: this.order.cdna_concentration || '—' })
-        metrics.push({ label: '文库浓度', value: this.order.library_concentration || '—' })
+        metrics.push({ label: 'cDNA 浓度 ng/ul', value: this.order.cdna_concentration || '—' })
       }
       if (this.group === BUILD_PLASMA_NGS) {
         metrics.push({ label: positiveCellCountLabel(this.group), value: this.order.positive_cell_count ?? '—' })

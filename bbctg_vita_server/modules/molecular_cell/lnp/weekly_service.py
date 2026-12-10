@@ -1,4 +1,4 @@
-"""每周 LNP 需求。确认前按免疫方案重算，确认后方案字段不可改。质控三列可另传。"""
+"""每周 LNP 需求。全员可见。负责人从免疫方案写入。只能确认自己负责且未确认的行。确认后方案字段不可改。"""
 
 from __future__ import annotations
 
@@ -10,19 +10,29 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from core.errors import NotFoundError
+from core.errors import ForbiddenError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
+from models.immunology import SerumImmAntigen, SerumImmProject, SerumImmStep
 from models.molecular_cell import (
     MolecularLnpWeekly,
     MolecularLnpYieldFormula,
     MolecularMrnaCheckout,
     MolecularMrnaStock,
 )
-from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity, stock_remaining, week_monday
+from modules.molecular_cell.lnp.amount import (
+    _split_ids as _split_antigen_ids,
+    date_text,
+    format_quantity,
+    is_lnp_text,
+    parse_quantity,
+    stock_remaining,
+    week_monday,
+)
 from modules.molecular_cell.lnp.drafts import weekly_drafts
 from modules.molecular_cell.lnp.library_service import (
     CHECKOUT_APPROVED,
@@ -32,12 +42,21 @@ from modules.molecular_cell.lnp.library_service import (
 )
 from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
 from modules.molecular_cell.lnp.order_service import _scheme_dicts
-from utils.clock import now_local
-from utils.excel import build_list_workbook, xlsx_response
+from utils.clock import now_local, today_local
+from utils.excel import (
+    BODY_ALIGN,
+    BODY_FONT,
+    HEADER_ALIGN,
+    HEADER_FILL,
+    HEADER_FONT,
+    THIN_BORDER,
+    auto_fit_worksheet_columns,
+    xlsx_response,
+)
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
-from utils.pagination import paginate_select
+from utils.pagination import paginate_select, parse_page_limit
 from utils.workbench_queue import lock_queue
 
 _W = MolecularLnpWeekly
@@ -48,6 +67,10 @@ _CHECKOUT_NOS_LIMIT = 2000
 STATUS_OPEN = "待确认"
 STATUS_DONE = "已确认"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
+# 显示名已核对唯一：杨静 id 42 / BJ1404，梁晓东 id 863 / BJ2300。
+CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
+SAMPLE_CONCENTRATION = "10ug/100ul"
+HANDOVER_SUFFIX = "LNP-mRNA交接单"
 MISSING_ROW = "每周需求不存在"
 REFRESH_KEYS = (
     "project_code",
@@ -90,6 +113,7 @@ _WEEKLY_LIMITS = {
     "stock_location": 2000,
     "antigen_name": 255,
     "gap_note": 255,
+    "owner_name": 64,
 }
 
 
@@ -112,7 +136,7 @@ def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> 
             row.stock_location = _clamp_weekly("stock_location", stock_location)
         else:
             setattr(row, key, _clamp_weekly(key, draft.get(key)))
-    row.owner_name = None
+    row.owner_name = _clamp_weekly("owner_name", draft.get("owner_name"))
     row.concentration = None
 
 
@@ -162,7 +186,11 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
     return {"created": created, "updated": updated, "unchanged": unchanged, "removed": removed}
 
 
-def _filters(data: dict[str, Any], monday: date) -> list[Any]:
+def sees_confirmed_only(name: str | None) -> bool:
+    return (name or "").strip() in CONFIRMED_ONLY_NAMES
+
+
+def _filters(data: dict[str, Any], monday: date, viewer: str | None = None) -> list[Any]:
     filters = [_W.week_start == monday]
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -173,38 +201,219 @@ def _filters(data: dict[str, Any], monday: date) -> list[Any]:
             like_contains(_W.antigen_name, keyword),
             like_contains(_W.lipid, keyword),
         ))
-    status = str(data.get("status") or "").strip()
-    if status:
-        if status not in STATUS_OPTIONS:
-            raise ValueError("确认状态不正确")
-        filters.append(_W.status == status)
+    if sees_confirmed_only(viewer):
+        filters.append(_W.status == STATUS_DONE)
+    else:
+        status = str(data.get("status") or "").strip()
+        if status:
+            if status not in STATUS_OPTIONS:
+                raise ValueError("确认状态不正确")
+            filters.append(_W.status == status)
     return filters
 
 
-def _stats(db: Session, data: dict[str, Any], monday: date) -> dict[str, int]:
+def _stats(db: Session, data: dict[str, Any], monday: date, viewer: str | None = None) -> dict[str, int]:
     filtered = {key: value for key, value in (data or {}).items() if key != "status"}
     counts = dict(db.execute(
-        select(_W.status, func.count()).where(*_filters(filtered, monday)).group_by(_W.status)
+        select(_W.status, func.count()).where(*_filters(filtered, monday, viewer)).group_by(_W.status)
     ).all())
     return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
 
 
-def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+def fill_blank_owners(db: Session, monday: date) -> None:
+    """未确认且负责人为空的行，按当周草稿补上。已确认的不改。对不上或负责人为空仍空着。"""
+    rows = db.scalars(select(_W).where(
+        _W.week_start == monday,
+        _W.status != STATUS_DONE,
+        or_(_W.owner_name.is_(None), _W.owner_name == ""),
+    )).all()
+    if not rows:
+        return
+    projects, mice, antigens, steps = _scheme_dicts(db)
+    drafts = {
+        _clamp_weekly("source_key", draft.get("source_key")): draft
+        for draft in weekly_drafts(projects, mice, antigens, steps, monday)
+        if draft.get("source_key")
+    }
+    changed = False
+    for row in rows:
+        draft = drafts.get(row.source_key)
+        if draft is None:
+            continue
+        owner = _clamp_weekly("owner_name", draft.get("owner_name"))
+        if not owner or (row.owner_name or "").strip():
+            continue
+        row.owner_name = owner
+        changed = True
+    if changed:
+        db.commit()
+
+
+def week_progress(db: Session, monday: date) -> dict[str, Any]:
+    """按这一周全部未确认统计，不看当前人能不能在列表里看见这些行。"""
+    grouped = db.execute(
+        select(_W.owner_name, func.count())
+        .where(_W.week_start == monday, _W.status != STATUS_DONE)
+        .group_by(_W.owner_name)
+    ).all()
+    pending: list[dict[str, Any]] = []
+    blank = 0
+    for owner, count in grouped:
+        text = str(owner or "").strip()
+        if text:
+            pending.append({"owner_name": text, "count": int(count)})
+        else:
+            blank += int(count)
+    pending.sort(key=lambda item: item["owner_name"])
+    return {
+        "all_confirmed": not pending and blank == 0,
+        "pending_owners": pending,
+        "blank_owner": blank,
+    }
+
+
+def _is_boost_stage(stage: Any) -> bool:
+    return str(stage or "").strip().startswith("冲击")
+
+
+def _blank_last(value: Any) -> tuple[int, str]:
+    text = str(value or "").strip()
+    return (1, "") if not text else (0, text)
+
+
+def _confirmed_only_sort_key(row: _W, is_boost: bool) -> tuple:
+    dose = row.dose_date or date.max
+    return (
+        0 if is_boost else 1,
+        _blank_last(row.lipid),
+        str(row.target_name or "").strip(),
+        _blank_last(row.species),
+        dose,
+        row.id or 0,
+    )
+
+
+def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
+    """冲击免看免疫步骤阶段名，阶段以「冲击」开头（冲击、冲击免疫）。不另建状态。"""
+    if not rows:
+        return set()
+    codes: set[str] = set()
+    experiment_ids: set[str] = set()
+    for row in rows:
+        code = str(row.project_code or "").strip()
+        if code:
+            codes.add(code)
+            continue
+        parts = str(row.source_key or "").split("|")
+        if len(parts) >= 2 and parts[1].startswith("exp:"):
+            experiment_ids.add(parts[1][4:].strip())
+    projects: list[SerumImmProject] = []
+    if codes:
+        projects.extend(db.scalars(
+            select(SerumImmProject).where(SerumImmProject.project_code.in_(codes))
+        ).all())
+    if experiment_ids:
+        projects.extend(db.scalars(
+            select(SerumImmProject).where(SerumImmProject.experiment_id.in_(experiment_ids))
+        ).all())
+    experiments_for_code: dict[str, set[str]] = {}
+    for project in projects:
+        experiment_id = str(project.experiment_id or "").strip()
+        code = str(project.project_code or "").strip()
+        if not experiment_id:
+            continue
+        experiment_ids.add(experiment_id)
+        if code:
+            experiments_for_code.setdefault(code, set()).add(experiment_id)
+    if not experiment_ids:
+        return set()
+    steps = db.scalars(select(SerumImmStep).where(SerumImmStep.experiment_id.in_(experiment_ids))).all()
+    antigens = db.scalars(select(SerumImmAntigen).where(SerumImmAntigen.experiment_id.in_(experiment_ids))).all()
+    antigen_by_id = {
+        (str(antigen.experiment_id or "").strip(), str(antigen.antigen_id or "").strip()): antigen
+        for antigen in antigens
+        if str(antigen.antigen_id or "").strip()
+    }
+    events: set[tuple[str, str, str]] = set()
+    for step in steps:
+        if not _is_boost_stage(step.stage_name):
+            continue
+        day = date_text(step.date_actual)
+        experiment_id = str(step.experiment_id or "").strip()
+        if not day or not experiment_id:
+            continue
+        for antigen_id in _split_antigen_ids(step.antigen_id):
+            antigen = antigen_by_id.get((experiment_id, antigen_id))
+            if antigen is None or not is_lnp_text(getattr(antigen, "antigen_type", None)):
+                continue
+            name = str(getattr(antigen, "antigen_name", None) or "").strip()
+            if name:
+                events.add((experiment_id, day, name))
+    marked: set[int] = set()
+    for row in rows:
+        day = row.dose_date.isoformat() if isinstance(row.dose_date, date) else date_text(row.dose_date)
+        name = str(row.antigen_name or "").strip()
+        if not day or not name:
+            continue
+        code = str(row.project_code or "").strip()
+        candidates = experiments_for_code.get(code, set()) if code else set()
+        if not candidates:
+            parts = str(row.source_key or "").split("|")
+            if len(parts) >= 2 and parts[1].startswith("exp:"):
+                candidates = {parts[1][4:].strip()}
+        if any((experiment_id, day, name) in events for experiment_id in candidates):
+            marked.add(row.id)
+    return marked
+
+
+def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any]) -> dict[str, Any]:
+    rows = list(db.scalars(select(_W).where(*filters)).all())
+    boost_ids = boost_row_ids(db, rows)
+    rows.sort(key=lambda row: _confirmed_only_sort_key(row, row.id in boost_ids))
+    page, limit = parse_page_limit(payload)
+    total = len(rows)
+    last_page = max(1, (total + limit - 1) // limit)
+    if page > last_page:
+        page = last_page
+    page_rows = rows[(page - 1) * limit: page * limit]
+    items = []
+    for row in page_rows:
+        item = row.to_dict()
+        if row.id in boost_ids:
+            item["boost_label"] = "冲击免"
+        items.append(item)
+    return {"items": items, "total": total, "page": page, "limit": limit}
+
+
+def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> dict[str, Any]:
     payload = data or {}
     monday = parse_week_start(payload.get("week_start"))
-    filters = _filters(payload, monday)
-    result = paginate_select(
-        db,
-        select(_W).where(*filters),
-        select(func.count()).select_from(_W).where(*filters),
-        payload,
-        order_by=(_W.dose_date.asc(), _W.id.asc()),
-        serialize_rows=lambda rows: [row.to_dict() for row in rows],
-        clamp_page=True,
-        stats=_stats(db, payload, monday),
-    )
+    fill_blank_owners(db, monday)
+    filters = _filters(payload, monday, viewer)
+    if sees_confirmed_only(viewer):
+        result = _confirmed_only_page(db, filters, payload)
+    else:
+        result = paginate_select(
+            db,
+            select(_W).where(*filters),
+            select(func.count()).select_from(_W).where(*filters),
+            payload,
+            order_by=(_W.dose_date.asc(), _W.id.asc()),
+            serialize_rows=lambda rows: [row.to_dict() for row in rows],
+            clamp_page=True,
+            stats=_stats(db, payload, monday, viewer),
+        )
+    if sees_confirmed_only(viewer):
+        result["stats"] = _stats(db, payload, monday, viewer)
+        result["progress"] = week_progress(db, monday)
     result["week_start"] = monday.isoformat()
     return result
+
+
+def _owns(row: _W, actor: str | None) -> bool:
+    owner = (row.owner_name or "").strip()
+    name = (actor or "").strip()
+    return bool(owner and name and owner == name)
 
 
 def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) -> dict[str, Any]:
@@ -216,12 +425,35 @@ def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) 
         raise NotFoundError(MISSING_ROW)
     if row.status == STATUS_DONE:
         raise ValueError("已经确认，不能再改")
+    if not _owns(row, confirmed_by):
+        raise ForbiddenError("只能确认自己负责的行")
     row.status = STATUS_DONE
     row.confirmed_by = (confirmed_by or "").strip() or None
     row.confirmed_at = now_local()
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def confirm_batch(db: Session, week_start: Any, actor: str | None = None) -> dict[str, Any]:
+    """确认当前周里负责人等于登录显示名、且还不是已确认的行。别人的行不动。"""
+    monday = parse_week_start(week_start)
+    name = (actor or "").strip()
+    if not name:
+        return {"confirmed": 0, "week_start": monday.isoformat()}
+    rows = db.scalars(
+        select(_W)
+        .where(_W.week_start == monday, _W.status != STATUS_DONE, _W.owner_name == name)
+        .order_by(_W.id.asc())
+        .with_for_update()
+    ).all()
+    now = now_local()
+    for row in rows:
+        row.status = STATUS_DONE
+        row.confirmed_by = name
+        row.confirmed_at = now
+    db.commit()
+    return {"confirmed": len(rows), "week_start": monday.isoformat()}
 
 
 def save_remark(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -268,28 +500,83 @@ _QC_LIMIT = 64
 _IMPORT_LIMIT = 2000
 
 
+def _export_ids(value: Any) -> list[int]:
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError("先勾选要导出的行")
+    ids: list[int] = []
+    for item in value:
+        row_id = parse_row_id(item)
+        if row_id is None:
+            raise ValueError("导出的行不正确")
+        if row_id not in ids:
+            ids.append(row_id)
+    if not ids:
+        raise ValueError("先勾选要导出的行")
+    return ids
+
+
+def _handover_value(row: _W, key: str, handover_on: date) -> Any:
+    if key == "concentration":
+        return SAMPLE_CONCENTRATION
+    if key == "handover_date":
+        return handover_on.isoformat()
+    value = getattr(row, key, None)
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def _handover_book(rows: list[_W], stamp: str, handover_on: date) -> BytesIO:
+    headers = [label for _key, label in EXPORT_COLUMNS] + ["交接日期"]
+    keys = [key for key, _label in EXPORT_COLUMNS] + ["handover_date"]
+    book = Workbook()
+    sheet = book.active
+    sheet.title = stamp[:31]
+    title_font = Font(name="微软雅黑", size=14, bold=True, color="303133")
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
+    title = sheet.cell(row=1, column=1, value=stamp)
+    title.font = title_font
+    title.alignment = Alignment(horizontal="left", vertical="center")
+    sheet.row_dimensions[1].height = 24
+    for col, label in enumerate(headers, start=1):
+        cell = sheet.cell(row=2, column=col, value=label)
+        cell.font = HEADER_FONT
+        cell.fill = HEADER_FILL
+        cell.alignment = HEADER_ALIGN
+        cell.border = THIN_BORDER
+    sheet.row_dimensions[2].height = 22
+    for offset, row in enumerate(rows):
+        for col, key in enumerate(keys, start=1):
+            cell = sheet.cell(row=3 + offset, column=col, value=_handover_value(row, key, handover_on) or "")
+            cell.font = BODY_FONT
+            cell.alignment = BODY_ALIGN
+            cell.border = THIN_BORDER
+            if isinstance(cell.value, str):
+                cell.number_format = "@"
+        sheet.row_dimensions[3 + offset].height = 18
+    sheet.freeze_panes = "A3"
+    auto_fit_worksheet_columns(sheet)
+    output = BytesIO()
+    book.save(output)
+    output.seek(0)
+    return output
+
+
 def export_week(db: Session, data: dict[str, Any]):
-    items: list[dict[str, Any]] = []
-    page = 1
-    while page <= 40:
-        payload = dict(data or {})
-        payload["page"] = page
-        payload["limit"] = 500
-        listed = get_list(db, payload)
-        batch = listed["items"]
-        items.extend(batch)
-        if len(items) >= int(listed.get("total") or 0) or not batch:
-            break
-        page += 1
-    headers = [label for _key, label in EXPORT_COLUMNS]
-    rows = [[item.get(key) for key, _label in EXPORT_COLUMNS] for item in items]
-    output, filename = build_list_workbook(
-        sheet_title="每周LNP需求",
-        filename_prefix="每周LNP需求",
-        headers=headers,
-        rows=rows,
-    )
-    return xlsx_response(output, filename)
+    """只导出已确认且本次勾上的行。文件生成成功后才写导出日期。"""
+    ids = _export_ids((data or {}).get("ids"))
+    chosen = db.scalars(
+        select(_W).where(_W.id.in_(ids), _W.status == STATUS_DONE).order_by(_W.dose_date.asc(), _W.id.asc()).with_for_update()
+    ).all()
+    if not chosen:
+        raise ValueError("没有可导出的已确认行")
+    handover_on = today_local()
+    stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
+    output = _handover_book(list(chosen), stamp, handover_on)
+    for row in chosen:
+        row.exported_on = handover_on
+    db.commit()
+    return xlsx_response(output, f"{stamp}.xlsx")
 
 
 def _cell_filled(value: Any) -> bool:

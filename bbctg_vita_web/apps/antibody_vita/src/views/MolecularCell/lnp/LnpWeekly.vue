@@ -4,10 +4,12 @@
       <div class="title-group">
         <h1 class="page-title">每周需求推送</h1>
         <p class="page-subtitle">正在看 {{ weekText }}。不选年份、月份、周就是当周。包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。</p>
+        <p v-if="progressText" class="confirm-progress">{{ progressText }}</p>
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" :loading="exporting" @click="exportSheet">导出</ElButton>
+        <ElButton v-if="canConfirm" size="small" type="primary" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
         <ElButton size="small" @click="openYield">得率计算</ElButton>
         <ElUpload
           accept=".xlsx"
@@ -53,7 +55,32 @@
         :row-class-name="rowClassName"
         @row-click="openDrawer"
       >
-        <ElTableColumn prop="dose_date" label="要打的日期" width="120" />
+        <ElTableColumn width="88" align="center" label="导出">
+          <template #header>
+            <ElCheckbox
+              :model-value="allExportableChecked"
+              :indeterminate="exportableIndeterminate"
+              :disabled="!exportableRows.length"
+              @change="toggleExportAll"
+              @click.stop
+            />
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.exported_on" @click.stop>已导出</span>
+            <ElCheckbox
+              v-else-if="canExportRow(row)"
+              :model-value="checkedIds.includes(row.id)"
+              @change="(checked) => toggleExportRow(row, checked)"
+              @click.stop
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="要打的日期" width="168">
+          <template #default="{ row }">
+            <span>{{ showText(row.dose_date) }}</span>
+            <span v-if="row.boost_label" class="boost-tag">冲击免</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="project_code" label="项目编号" min-width="110" />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" />
@@ -62,11 +89,8 @@
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="stock_location" label="库存位置" min-width="140" show-overflow-tooltip />
-        <ElTableColumn label="项目负责人" min-width="220" show-overflow-tooltip>
-          <template #default>
-            <span>免疫方案上的免疫实验员</span>
-            <span class="sample-tag">示例</span>
-          </template>
+        <ElTableColumn label="项目负责人" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.owner_name) }}</template>
         </ElTableColumn>
         <ElTableColumn label="浓度" min-width="168" show-overflow-tooltip>
           <template #default>
@@ -128,7 +152,7 @@
         <ElButton
           size="small"
           type="primary"
-          :disabled="!canConfirm || editingRow?.sample || editingRow?.status === '已确认'"
+          :disabled="!canConfirm || !ownsEditing || editingRow?.status === '已确认'"
           @click="confirmRow"
         >
           确认
@@ -142,11 +166,7 @@
         </p>
       </template>
       <template #field="{ field }">
-        <div v-if="field.key === 'owner_name'" class="sample-value">
-          <span>带免疫方案上的免疫实验员（方案页叫负责人）</span>
-          <span class="sample-tag">示例，还没带出</span>
-        </div>
-        <div v-else-if="field.key === 'concentration'" class="sample-value">
+        <div v-if="field.key === 'concentration'" class="sample-value">
           <span>10ug/100ul</span>
           <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
         </div>
@@ -179,6 +199,7 @@ import { Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
+  ElCheckbox,
   ElDialog,
   ElInput,
   ElMessage,
@@ -197,6 +218,7 @@ import {
   calculateLnpYield,
   checkoutLnpYield,
   confirmLnpWeekly,
+  confirmLnpWeeklyBatch,
   exportLnpWeekly,
   fetchLnpWeekly,
   fetchLnpYieldFormulas,
@@ -231,6 +253,11 @@ function weekLabel(iso) {
   return `${start.getMonth() + 1}/${start.getDate()}-${end.getMonth() + 1}/${end.getDate()}`
 }
 
+function handoverFileName() {
+  const day = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '')
+  return `${day}LNP-mRNA交接单.xlsx`
+}
+
 function weeksOverlapping(year, month) {
   const first = new Date(year, month - 1, 1)
   const last = new Date(year, month, 0)
@@ -252,6 +279,7 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElCheckbox,
     ElDialog,
     ElInput,
     ElOption,
@@ -270,8 +298,11 @@ export default {
       loading: false,
       generating: false,
       exporting: false,
+      confirming: false,
       importing: false,
       list: [],
+      checkedIds: [],
+      progress: null,
       total: 0,
       weekStart: '',
       year: null,
@@ -291,8 +322,17 @@ export default {
     }
   },
   computed: {
+    userInfo() {
+      return useUserStore().userInfo || {}
+    },
+    viewerName() {
+      return String(this.userInfo.realName || this.userInfo.display_name || this.userInfo.displayName || '').trim()
+    },
     canConfirm() {
-      return hasAccessCode(useUserStore().userInfo, LNP_WEEKLY_CONFIRM)
+      return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
+    },
+    ownsEditing() {
+      return this.ownsRow(this.editingRow)
     },
     yearOptions() {
       return this.yearChoices
@@ -306,6 +346,26 @@ export default {
     },
     generateLabel() {
       return this.pickedWeek ? '生成这周清单' : '生成当周清单'
+    },
+    exportableRows() {
+      return this.list.filter((row) => this.canExportRow(row))
+    },
+    allExportableChecked() {
+      return this.exportableRows.length > 0 && this.exportableRows.every((row) => this.checkedIds.includes(row.id))
+    },
+    exportableIndeterminate() {
+      const picked = this.exportableRows.filter((row) => this.checkedIds.includes(row.id)).length
+      return picked > 0 && picked < this.exportableRows.length
+    },
+    progressText() {
+      const progress = this.progress
+      if (!progress) return ''
+      if (progress.all_confirmed) return '都确认了'
+      const names = (progress.pending_owners || []).map((item) => item.owner_name).filter(Boolean)
+      const parts = []
+      if (names.length) parts.push(`还有未确认：${names.join('、')}`)
+      if (progress.blank_owner) parts.push('未填负责人')
+      return parts.join('。')
     },
     tableRows() {
       if (this.list.length) return this.list
@@ -342,12 +402,12 @@ export default {
             { key: 'lipid', label: '脂质' },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
+            { key: 'owner_name', label: '项目负责人', wide: true },
           ],
         },
         {
-          title: '从免疫方案带出（示例）',
+          title: '浓度（示例）',
           fields: [
-            { key: 'owner_name', label: '项目负责人', wide: true },
             { key: 'concentration', label: '浓度', wide: true },
           ],
         },
@@ -391,6 +451,23 @@ export default {
     showText(value) {
       return value == null || value === '' ? '—' : value
     },
+    ownsRow(row) {
+      if (!row || row.sample) return false
+      const owner = String(row.owner_name || '').trim()
+      return Boolean(owner) && owner === this.viewerName
+    },
+    canExportRow(row) {
+      return Boolean(row && !row.sample && row.status === '已确认' && !row.exported_on)
+    },
+    toggleExportRow(row, checked) {
+      const ids = new Set(this.checkedIds)
+      if (checked) ids.add(row.id)
+      else ids.delete(row.id)
+      this.checkedIds = [...ids]
+    },
+    toggleExportAll(checked) {
+      this.checkedIds = checked ? this.exportableRows.map((row) => row.id) : []
+    },
     statusTone(status) {
       if (status === '已确认') return 'success'
       if (status === '未确认' || status === '待确认') return 'warning'
@@ -405,7 +482,9 @@ export default {
       return payload
     },
     rowClassName({ row }) {
-      return row?.sample ? 'is-sample-row' : ''
+      if (row?.sample) return 'is-sample-row'
+      if (row?.boost_label) return 'is-boost-row'
+      return ''
     },
     async getList() {
       this.loading = true
@@ -414,6 +493,8 @@ export default {
         this.list = data?.items || []
         this.total = data?.total || 0
         this.weekStart = data?.week_start || ''
+        this.progress = data?.progress || null
+        this.checkedIds = this.list.filter((row) => this.canExportRow(row)).map((row) => row.id)
         if (this.editingRow?.sample) {
           if (this.list.length) {
             this.editingRow = null
@@ -457,10 +538,17 @@ export default {
       this.getList()
     },
     async exportSheet() {
+      const ids = this.checkedIds.filter((id) => this.list.some((row) => row.id === id && row.status === '已确认'))
+      if (!ids.length) {
+        ElMessage.warning('先勾选已确认、还没导出的行')
+        return
+      }
       this.exporting = true
       try {
-        const payload = this.weekStart ? { week_start: this.weekStart } : {}
-        await downloadListExcel(() => exportLnpWeekly(payload), '每周LNP需求.xlsx')
+        const payload = { ids }
+        if (this.weekStart) payload.week_start = this.weekStart
+        await downloadListExcel(() => exportLnpWeekly(payload), handoverFileName())
+        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '导出失败' } })
       } finally {
@@ -570,8 +658,32 @@ export default {
         this.yieldCheckingOut = false
       }
     },
+    async confirmBatch() {
+      if (!this.canConfirm || this.confirming) return
+      try {
+        await ElMessageBox.confirm('只确认你负责的、还没确认的行。别人的行不动。', '批量确认', {
+          type: 'warning',
+          confirmButtonText: '确认',
+          cancelButtonText: '取消',
+        })
+      } catch {
+        return
+      }
+      this.confirming = true
+      try {
+        const payload = this.weekStart ? { week_start: this.weekStart } : {}
+        const result = await confirmLnpWeeklyBatch(payload)
+        const count = result?.confirmed || 0
+        ElMessage.success(count ? `已确认 ${count} 行` : '没有你负责的、还没确认的行')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '确认失败' } })
+      } finally {
+        this.confirming = false
+      }
+    },
     async confirmRow() {
-      if (!this.canConfirm || !this.editingRow || this.editingRow.sample || this.editingRow.status === '已确认') return
+      if (!this.canConfirm || !this.ownsRow(this.editingRow) || this.editingRow?.status === '已确认') return
       const rowId = this.editingRow.id
       try {
         const saved = await confirmLnpWeekly(rowId)
@@ -610,6 +722,26 @@ export default {
 .list-pagination {
   justify-content: flex-end;
   margin-top: 8px;
+}
+
+.confirm-progress {
+  margin: 8px 0 0;
+}
+
+.boost-tag {
+  margin-left: 6px;
+  color: #6d28d9;
+  font-weight: 600;
+}
+
+:deep(.el-table__body tr.is-boost-row td.el-table__cell),
+:deep(.el-table--striped .el-table__body tr.is-boost-row.el-table__row--striped td.el-table__cell) {
+  background-color: #f4f0ff;
+}
+
+:deep(.el-table__body tr.is-boost-row:hover > td.el-table__cell),
+:deep(.el-table__body tr.is-boost-row.hover-row > td.el-table__cell) {
+  background-color: #ebe4ff;
 }
 
 .sample-tag {

@@ -382,11 +382,37 @@ class ReferenceDrugTests(DbTestCase):
             "ordered_at": "2026-12-09 08:00:00",
         }, ordered_by="杨静", can_edit=False)
         self.assertEqual(changed["ordered_by"], "王雅洁")
-        self.assertEqual(changed["ordered_at"], "2026-12-09 08:00:00")
+        self.assertEqual(changed["ordered_at"], created["ordered_at"])
+        self.assertNotEqual(changed["ordered_at"], "2026-12-09 08:00:00")
         self.assertEqual(changed["target_name"], "PD-1")
         again = service.save(self.db, {"id": created["id"], "ordered_by": "杨静"}, ordered_by="王雅洁")
         self.assertEqual(again["ordered_by"], "杨静")
-        self.assertEqual(again["ordered_at"], "2026-12-09 08:00:00")
+        self.assertEqual(again["ordered_at"], created["ordered_at"])
+
+    def test_ordered_at_is_written_on_create_and_kept_on_later_save(self):
+        created = service.save(self.db, {
+            "antibody_name": "锁时间",
+            "ordered_at": "2020-01-01 00:00:00",
+        }, ordered_by="杨静")
+        self.assertTrue(created["ordered_at"])
+        self.assertNotEqual(created["ordered_at"], "2020-01-01 00:00:00")
+        saved = service.save(self.db, {
+            "id": created["id"],
+            "target_name": "VISTA",
+            "ordered_at": "2026-12-09 08:00:00",
+        }, ordered_by="测试员", can_edit=False)
+        self.assertEqual(saved["target_name"], "VISTA")
+        self.assertEqual(saved["antibody_name"], "锁时间")
+        self.assertEqual(saved["ordered_by"], "杨静")
+        self.assertEqual(saved["ordered_at"], created["ordered_at"])
+        junk = service.save(self.db, {
+            "id": created["id"],
+            "antibody_name": "仍在",
+            "ordered_at": "",
+        }, ordered_by="杨静")
+        self.assertEqual(junk["antibody_name"], "仍在")
+        self.assertEqual(junk["ordered_at"], created["ordered_at"])
+        self.assertEqual(junk["status"], service.STATUS_WAITING)
 
     def test_remark_when_column_exists(self):
         limit = service._remark_limit()
@@ -551,7 +577,8 @@ class ReferenceDrugHttpTests(DbTestCase):
         })
         self.assertEqual(renamed.status_code, 200, renamed.text)
         self.assertEqual(renamed.json()["data"]["ordered_by"], "王雅洁")
-        self.assertEqual(renamed.json()["data"]["ordered_at"], "2026-12-09 08:00:00")
+        self.assertEqual(renamed.json()["data"]["ordered_at"], body["ordered_at"])
+        self.assertNotEqual(renamed.json()["data"]["ordered_at"], "2026-12-09 08:00:00")
         self.assertEqual(renamed.json()["data"]["project_level"], "加急")
         running = edit.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],

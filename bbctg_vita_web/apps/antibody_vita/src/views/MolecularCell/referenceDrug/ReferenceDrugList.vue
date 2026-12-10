@@ -101,18 +101,7 @@
         </ElTableColumn>
         <ElTableColumn label="下单时间" min-width="188">
           <template #default="{ row }">
-            <ElDatePicker
-              v-if="canEditOrder"
-              v-model="row.ordered_at"
-              class="cell-editor"
-              type="datetime"
-              value-format="YYYY-MM-DD HH:mm:ss"
-              size="small"
-              clearable
-              @click.stop
-              @change="commitCell(row, 'ordered_at')"
-            />
-            <span v-else>{{ row.ordered_at || '' }}</span>
+            <span>{{ row.ordered_at || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="合成开始时间" min-width="168">
@@ -192,7 +181,6 @@ import { Delete } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
-  ElDatePicker,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -234,7 +222,7 @@ const CELL_KEYS = [
   'project_level',
   'remark',
 ]
-const OWNER_KEYS = new Set(['ordered_by', 'ordered_at', 'remark'])
+const OWNER_KEYS = new Set(['ordered_by', 'remark'])
 const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
@@ -242,7 +230,6 @@ export default {
   components: {
     ElButton,
     ElCard,
-    ElDatePicker,
     ElInput,
     ElOption,
     ElPagination,

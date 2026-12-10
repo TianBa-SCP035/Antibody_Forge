@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import false, select, text
+from sqlalchemy import false, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -30,10 +30,17 @@ from utils.uploads import contained_path, read_limited, upload_filename
 FLOOR_CODE = "3-4-4-G5"
 _WELL = re.compile(r"(?<!\d)([1-4]-[1-5]-(?:20|1\d|[1-9])-[A-I][1-9])(?!\d)")
 _BATCH_KEY = re.compile(r"^IB-\d{6}-[A-F0-9]{6}$")
+_SAFE_DIR = re.compile(r"^[A-Za-z0-9_-]+$")
+_LIBRARY_BATCH_HASH = re.compile(r"^LB#[A-F0-9]{40}$")
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_IMAGES = 30
 _LOCK_NAME = "molecular_library_fridge"
+_CHAIN_PRIMER_FIELDS = (
+    ("H", ("h_forward_primer_id", "h_forward_primer_name", "h_reverse_primer_id", "h_reverse_primer_name")),
+    ("K", ("k_forward_primer_id", "k_forward_primer_name", "k_reverse_primer_id", "k_reverse_primer_name")),
+    ("L", ("l_forward_primer_id", "l_forward_primer_name", "l_reverse_primer_id", "l_reverse_primer_name")),
+)
 
 
 def extract_well_codes(value: Any) -> list[str]:
@@ -48,6 +55,37 @@ def extract_well_codes(value: Any) -> list[str]:
         if code not in found:
             found.append(code)
     return found
+
+
+def filled_primer_chains(row: MolecularLibraryOrder) -> list[str]:
+    """混管 H/K/L 里，这条链的正向或反向引物填了才算。浓度单独填不算。顺序固定 H、K、L。"""
+    if row.build_type != service.BUILD_POOLED_BCR:
+        return []
+    chains: list[str] = []
+    for chain, fields in _CHAIN_PRIMER_FIELDS:
+        if any(service._text_filled(getattr(row, name, None)) for name in fields):
+            chains.append(chain)
+    return chains
+
+
+def format_chain_locations(library_code: Any, chains: list[str], wells: list[str]) -> str:
+    """链别加大写建库编号，冒号后面是这一链的孔。一行一条，没有引物的链不写。"""
+    code = str(library_code or "").strip().upper()
+    return "\n".join(f"{chain}{code}:{well}" for chain, well in zip(chains, wells))
+
+
+def library_batch_image_key(inbound_batch_key: Any, library_batch_no: Any) -> str:
+    """同一次入库里的同一个库批次号共用一个键。不跟别的日期、别的点击混在一起。"""
+    click = str(inbound_batch_key or "").strip()
+    text = str(library_batch_no or "").strip()
+    raw = f"{click}\n{text}".encode()
+    return "LB#" + hashlib.sha256(raw).hexdigest()[:40].upper()
+
+
+def _image_storage_dir(batch_key: str) -> str:
+    if _SAFE_DIR.fullmatch(batch_key):
+        return batch_key
+    return hashlib.sha256(batch_key.encode()).hexdigest()[:32]
 
 
 def next_fridge_codes(occupied: set[str], count: int) -> list[str]:
@@ -102,7 +140,11 @@ def occupied_well_codes(db: Session) -> set[str]:
 
 
 def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None) -> dict[str, Any]:
-    """勾中的待入库工单各分一个新库位置，状态改为已完成，并写同一批入库记录。"""
+    """勾中的待入库工单分配库位置，状态改为已完成，并写同一批入库记录。
+
+    别的建库类型仍是一个孔。混管 H/K/L 按已填引物的链连续分孔，顺序 H、K、L，
+    写成「链别+大写建库编号:孔位」换行放进文库位置；64 字以内同样写入库位置。
+    """
     if not ids:
         raise ValueError("先勾选要入库的工单")
     if len(ids) > service.MAX_BATCH_SAVE_ITEMS:
@@ -144,17 +186,40 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
                 })
                 continue
             accepted.append(row)
-        codes = next_fridge_codes(occupied_well_codes(db), len(accepted))
+        plans: list[tuple[MolecularLibraryOrder, list[str], int]] = []
+        total = 0
+        for row in accepted:
+            chains = filled_primer_chains(row)
+            count = len(chains) if chains else 1
+            plans.append((row, chains, count))
+            total += count
+        codes = next_fridge_codes(occupied_well_codes(db), total)
         today = today_local()
         batch_key = f"IB-{now_local().strftime('%y%m%d')}-{secrets.token_hex(3).upper()}"
         inbound_rows: list[MolecularLibraryInbound] = []
-        for row, code in zip(accepted, codes):
-            row.fridge_location = code
+        cursor = 0
+        for row, chains, count in plans:
+            assigned = codes[cursor:cursor + count]
+            cursor += count
+            if chains:
+                text_location = format_chain_locations(row.library_code, chains, assigned)
+                if len(text_location) > 255:
+                    raise ValueError(f"{_label(row)} 的库位置超过 255 字，这次没有入库")
+                row.library_location = text_location
+                joined_wells = "\n".join(assigned)
+                if len(text_location) <= 64:
+                    row.fridge_location = text_location
+                elif len(joined_wells) <= 64:
+                    row.fridge_location = joined_wells
+                else:
+                    row.fridge_location = assigned[0]
+            else:
+                row.fridge_location = assigned[0]
             row.status = service.STATUS_DONE
             record = MolecularLibraryInbound(
                 order_id=row.id,
                 library_code=str(row.library_code or "").strip() or None,
-                fridge_location=code,
+                fridge_location=row.fridge_location,
                 library_batch_no=str(row.library_batch_no or "").strip() or None,
                 inbound_on=today,
                 batch_key=batch_key,
@@ -224,6 +289,70 @@ def handoff_checked(
     return {"handed": handed, "skipped": skipped}
 
 
+def _batch_upload_rows(inbound_batch_key: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """这一次入库里，每个库批次号一行。图片只挂在这一次的这一行。"""
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in items:
+        key = library_batch_image_key(inbound_batch_key, item.get("library_batch_no"))
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append({
+            "library_batch_no": str(item.get("library_batch_no") or "").strip(),
+            "batch_key": key,
+            "images": [],
+        })
+    return rows
+
+
+def _batch_no_clause(batch_no: str):
+    if batch_no:
+        return MolecularLibraryInbound.library_batch_no == batch_no
+    return or_(
+        MolecularLibraryInbound.library_batch_no.is_(None),
+        MolecularLibraryInbound.library_batch_no == "",
+    )
+
+
+def _matching_library_batch(db: Session, image_key: str) -> list[tuple[MolecularLibraryInbound, MolecularLibraryOrder]]:
+    rows = db.execute(
+        select(MolecularLibraryInbound, MolecularLibraryOrder).join(
+            MolecularLibraryOrder, MolecularLibraryOrder.id == MolecularLibraryInbound.order_id
+        )
+    ).all()
+    return [
+        (record, order)
+        for record, order in rows
+        if library_batch_image_key(record.batch_key, record.library_batch_no) == image_key
+    ]
+
+
+def discard_unused_library_batch_images(db: Session, pairs: set[tuple[str, str]]) -> list[str]:
+    """同一次入库里的这个库批次号已经没有记录时，删掉挂在这一行上的图片。"""
+    paths: list[str] = []
+    for inbound_key, batch_no in pairs:
+        remaining = db.scalar(
+            select(func.count())
+            .select_from(MolecularLibraryInbound)
+            .where(
+                MolecularLibraryInbound.batch_key == inbound_key,
+                _batch_no_clause(batch_no),
+            )
+        )
+        if remaining:
+            continue
+        images = db.scalars(
+            select(MolecularLibraryInboundImage).where(
+                MolecularLibraryInboundImage.batch_key == library_batch_image_key(inbound_key, batch_no)
+            )
+        ).all()
+        for image in images:
+            paths.append(image.storage_path)
+            db.delete(image)
+    return paths
+
+
 def _scope_where(scope: service.TypeScope) -> list:
     if scope is None:
         return []
@@ -241,6 +370,7 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
         .where(*clauses)
         .order_by(MolecularLibraryInbound.id.asc())
     ).all()
+    inbound_order_ids = {int(record.order_id) for record, _order in paired}
     batches: dict[str, dict[str, Any]] = {}
     for record, _order in paired:
         group = batches.get(record.batch_key)
@@ -261,12 +391,34 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
             "library_batch_no": record.library_batch_no or "",
             "inbound_on": record.inbound_on.isoformat() if record.inbound_on else "",
         })
+    for group in batches.values():
+        group["batch_uploads"] = _batch_upload_rows(group["batch_key"], group["items"])
     if batches:
         images = db.scalars(
             select(MolecularLibraryInboundImage)
             .where(MolecularLibraryInboundImage.batch_key.in_(list(batches)))
             .order_by(MolecularLibraryInboundImage.id.asc())
         ).all()
+        upload_keys = {
+            row["batch_key"]
+            for group in batches.values()
+            for row in group["batch_uploads"]
+        }
+        keyed_images: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        if upload_keys:
+            batch_images = db.scalars(
+                select(MolecularLibraryInboundImage)
+                .where(MolecularLibraryInboundImage.batch_key.in_(list(upload_keys)))
+                .order_by(MolecularLibraryInboundImage.id.asc())
+            ).all()
+            for image in batch_images:
+                keyed_images[image.batch_key].append({
+                    "id": image.id,
+                    "original_name": image.original_name,
+                })
+        for group in batches.values():
+            for row in group["batch_uploads"]:
+                row["images"] = keyed_images.get(row["batch_key"], [])
         for image in images:
             group = batches.get(image.batch_key)
             if group is None:
@@ -283,6 +435,8 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
         )
     ).all()
     for order in legacy_orders:
+        if int(order.id) in inbound_order_ids:
+            continue
         codes = extract_well_codes(order.library_location)
         if not codes:
             continue
@@ -303,6 +457,7 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
             "batch_key": None,
             "legacy": True,
             "images": [],
+            "batch_uploads": [],
             "items": items,
         })
     for group in groups:
@@ -342,6 +497,26 @@ def _uploads_root() -> Path:
     return Path(get_settings().repository_root) / "uploads"
 
 
+def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) -> str:
+    """按天的入库批次，或库批次号那一行。都只能在入库当天补传。"""
+    key = str(batch_key or "").strip()
+    if _BATCH_KEY.fullmatch(key):
+        return _require_batch(db, key, scope).batch_key
+    if not _LIBRARY_BATCH_HASH.fullmatch(key):
+        raise ValueError("入库批次不正确")
+    visible = [
+        (record, order)
+        for record, order in _matching_library_batch(db, key)
+        if service._in_scope(order.build_type, scope)
+    ]
+    if not visible:
+        raise NotFoundError("这批入库记录不存在")
+    today = today_local().isoformat()
+    if not any((record.inbound_on.isoformat() if record.inbound_on else "") == today for record, _order in visible):
+        raise ValueError("只能在入库当天补传图片")
+    return key
+
+
 def upload_images(
     db: Session,
     batch_key: str,
@@ -349,14 +524,14 @@ def upload_images(
     uploaded_by: str | None = None,
     scope: service.TypeScope = None,
 ) -> dict[str, Any]:
-    record = _require_batch(db, batch_key, scope)
+    storage_key = _require_image_key(db, batch_key, scope)
     if not files:
         raise ValueError("请选择图片")
     if len(files) > MAX_IMAGES:
         raise ValueError(f"一次最多上传 {MAX_IMAGES} 张图片")
     current = len(db.scalars(
         select(MolecularLibraryInboundImage.id).where(
-            MolecularLibraryInboundImage.batch_key == record.batch_key
+            MolecularLibraryInboundImage.batch_key == storage_key
         )
     ).all())
     if current + len(files) > MAX_IMAGES:
@@ -373,7 +548,7 @@ def upload_images(
             if not content:
                 raise ValueError(f"{filename}：图片是空的")
             stored_name = f"{secrets.token_hex(8)}{suffix}"
-            relative = f"library_inbound/{record.batch_key}/{stored_name}"
+            relative = f"library_inbound/{_image_storage_dir(storage_key)}/{stored_name}"
             target = _uploads_root() / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
@@ -383,7 +558,7 @@ def upload_images(
             if not stored:
                 raise ValueError(f"{filename}：图片是空的")
             image = MolecularLibraryInboundImage(
-                batch_key=record.batch_key,
+                batch_key=storage_key,
                 original_name=filename,
                 storage_path=f"/{relative}",
                 mime_type=(upload.content_type or "")[:128] or None,
@@ -403,25 +578,32 @@ def upload_images(
                 path.unlink()
         raise
     return {
-        "batch_key": record.batch_key,
+        "batch_key": storage_key,
         "images": [{"id": image.id, "original_name": image.original_name} for image in saved],
     }
 
 
+def _image_visible(db: Session, image: MolecularLibraryInboundImage, scope: service.TypeScope) -> bool:
+    if _BATCH_KEY.fullmatch(image.batch_key):
+        rows = db.scalars(
+            select(MolecularLibraryInbound).where(MolecularLibraryInbound.batch_key == image.batch_key)
+        ).all()
+        for record in rows:
+            order = db.get(MolecularLibraryOrder, record.order_id)
+            if order is not None and service._in_scope(order.build_type, scope):
+                return True
+        return False
+    if _LIBRARY_BATCH_HASH.fullmatch(image.batch_key):
+        return any(
+            service._in_scope(order.build_type, scope)
+            for _record, order in _matching_library_batch(db, image.batch_key)
+        )
+    return False
+
+
 def image_file(db: Session, image_id: int, scope: service.TypeScope = None) -> tuple[str, Path]:
     image = db.get(MolecularLibraryInboundImage, image_id)
-    if image is None:
-        raise NotFoundError("图片不存在")
-    rows = db.scalars(
-        select(MolecularLibraryInbound).where(MolecularLibraryInbound.batch_key == image.batch_key)
-    ).all()
-    visible = False
-    for record in rows:
-        order = db.get(MolecularLibraryOrder, record.order_id)
-        if order is not None and service._in_scope(order.build_type, scope):
-            visible = True
-            break
-    if not visible:
+    if image is None or not _image_visible(db, image, scope):
         raise NotFoundError("图片不存在")
     path = contained_path(_uploads_root(), image.storage_path)
     if not path.is_file():

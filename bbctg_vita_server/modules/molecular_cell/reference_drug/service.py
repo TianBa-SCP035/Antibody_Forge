@@ -87,7 +87,7 @@ PAGE_FIELDS = (
     "project_level",
 )
 TIME_FIELDS = ("synthesis_started_at", "synthesis_ended_at")
-OWNER_FIELDS = ("ordered_by", "ordered_at")
+OWNER_FIELDS = ("ordered_by",)
 ORDER_EDITORS = frozenset({"杨静", "王雅洁"})
 PROJECT_LEVELS = frozenset({"普通", "加急"})
 DATETIME_LABELS = {
@@ -226,7 +226,7 @@ def _guard(payload: dict[str, Any], actor: str | None, can_edit: bool, *, mark_t
     if (mark_time or any(key in payload for key in TIME_FIELDS)) and not can_edit:
         raise ForbiddenError("没有权限修改合成时间")
     if any(key in payload for key in OWNER_FIELDS) and _actor(actor) not in ORDER_EDITORS:
-        raise ForbiddenError("只有杨静或王雅洁能改下单人和下单时间")
+        raise ForbiddenError("只有杨静或王雅洁能改下单人")
 
 
 def _new_row(db: Session, reserved: set[str], ordered_by: str | None) -> _Row:
@@ -294,11 +294,12 @@ def save(
     """新建是等待合成，要有编辑权限。内部编号和状态不接受客户端改写。
 
     能开页面的人可以改靶点、抗体、重轻链和项目等级。合成时间要编辑权限。
-    下单人、下单时间只有杨静或王雅洁能改。备注不按人名拦。
-    请求里没带的字段保持原值。只改备注时不动下单人、下单时间、合成时间和状态。
+    下单人只有杨静或王雅洁能改。下单时间只在新建时写成当时，之后请求里带了也丢掉。
+    备注不按人名拦。请求里没带的字段保持原值。只改备注时不动下单人、下单时间、合成时间和状态。
     写入非空的合成结束时间时，状态改为已入库。
     """
     payload = dict(data or {})
+    payload.pop("ordered_at", None)
     mark_started = _is_flag(payload.pop("mark_started", False))
     mark_finished = _is_flag(payload.pop("mark_finished", False))
     row_id = parse_row_id(payload.get("id"))

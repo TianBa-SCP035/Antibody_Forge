@@ -23,12 +23,23 @@
       >
         交接
       </el-button>
+      <el-button
+        v-if="canDelete"
+        class="list-table-action-btn"
+        type="danger"
+        plain
+        :icon="Delete"
+        title="只删这一张检测单，不删来源转染单，也不改转染状态"
+        @click="$emit('delete', row)"
+      >
+        删除
+      </el-button>
     </el-button-group>
   </div>
 </template>
 
 <script>
-import { CircleCheck, CopyDocument } from '@element-plus/icons-vue'
+import { CircleCheck, CopyDocument, Delete } from '@element-plus/icons-vue'
 import { ElButton, ElButtonGroup } from 'element-plus'
 
 export default {
@@ -37,10 +48,11 @@ export default {
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
+    canDelete: { type: Boolean, default: false },
   },
-  emits: ['conclude', 'handoff'],
+  emits: ['conclude', 'handoff', 'delete'],
   setup() {
-    return { CircleCheck, CopyDocument }
+    return { CircleCheck, CopyDocument, Delete }
   },
   computed: {
     concludeTitle() {

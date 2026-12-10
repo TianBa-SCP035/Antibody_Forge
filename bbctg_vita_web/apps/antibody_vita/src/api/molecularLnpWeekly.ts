@@ -45,6 +45,10 @@ export function confirmLnpWeekly(id: number) {
   return requestClient.post(`${BASE}/confirm`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
 }
 
+export function confirmLnpWeeklyBatch(data: Record<string, unknown> = {}) {
+  return requestClient.post(`${BASE}/confirm-batch`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function fetchLnpYieldFormulas(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/yield/formulas`, data, { ...skipGlobalErrorHandler });
 }

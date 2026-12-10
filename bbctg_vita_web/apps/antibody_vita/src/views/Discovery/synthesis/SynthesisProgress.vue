@@ -832,6 +832,7 @@ import {
   workbenchHeaderMenuMixin,
   WorkbenchStatusEditor,
   WorkbenchViewToggle,
+  WORKBENCH_VIEW,
 } from '#/components/workbench'
 import {
   adoptDiscoverySynthesisSource,
@@ -869,6 +870,7 @@ import SynthesisAssayStatusEditor from './SynthesisAssayStatusEditor.vue'
 import SynthesisPairingDialog from './SynthesisPairingDialog.vue'
 import SynthesisPlateLayoutDialog from './SynthesisPlateLayoutDialog.vue'
 import SynthesisRowActions from './SynthesisRowActions.vue'
+import { hasSynthesisFocus, takeSynthesisFocus } from './synthesisFocus'
 import { openSerumProject } from '../openSerumProject'
 import {
   AFFINITY_EDIT_FIELD_KEYS,
@@ -1289,11 +1291,17 @@ export default {
     }
     this.loading = true
     this.loadOptions()
-    this.getList().finally(() => {
+    const remembered = hasSynthesisFocus()
+    const listing = remembered ? this.openRememberedSynthesis() : this.getList()
+    listing.finally(() => {
       this.listLoaded = true
     })
   },
   activated() {
+    if (hasSynthesisFocus()) {
+      this.openRememberedSynthesis()
+      return
+    }
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
@@ -1950,6 +1958,26 @@ export default {
           /* Phase 2 remote check fails silently so Phase 1 UI stays smooth */
           return null
         })
+    },
+    async openRememberedSynthesis() {
+      if (this.$route.name !== 'DiscoverySynthesisProgress') return
+      const orderId = takeSynthesisFocus()
+      if (!orderId) return
+      this.viewMode = WORKBENCH_VIEW
+      this.closeDrawer()
+      this.listQuery = { ...emptyQuery(), keyword: orderId }
+      this.syntheticDateRange = []
+      this.arrivalDateRange = []
+      this.flowDateRange = []
+      this.affinityDateRange = []
+      this.clearHeaderFilters()
+      await this.getList()
+      const row = this.list.find((item) => String(item.synthesis_order_id || '').trim() === orderId)
+      if (!row) {
+        ElMessage.warning('未找到对应的合成单')
+        return
+      }
+      if (!(this.drawerVisible && this.editingId === row.id)) this.openDrawer(row)
     },
     buildQuery() {
       const payload = { ...this.listQuery }

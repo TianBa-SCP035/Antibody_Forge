@@ -195,7 +195,24 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     return row.to_dict()
 
 
-def _scheme_dicts(db: Session) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+def _scheme_dicts(
+    db: Session,
+    *,
+    codes: set[str] | None = None,
+    experiment_ids: set[str] | None = None,
+) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
+    scoped = codes is not None or experiment_ids is not None
+    if scoped:
+        clauses = []
+        if codes:
+            clauses.append(SerumImmProject.project_code.in_(codes))
+        if experiment_ids:
+            clauses.append(SerumImmProject.experiment_id.in_(experiment_ids))
+        if not clauses:
+            return [], [], [], []
+        project_rows = db.scalars(select(SerumImmProject).where(or_(*clauses))).all()
+    else:
+        project_rows = db.scalars(select(SerumImmProject)).all()
     projects = [
         {
             "project_code": row.project_code,
@@ -203,8 +220,21 @@ def _scheme_dicts(db: Session) -> tuple[list[dict], list[dict], list[dict], list
             "target_name": row.target_name,
             "owner": row.owner,
         }
-        for row in db.scalars(select(SerumImmProject)).all()
+        for row in project_rows
     ]
+    if scoped:
+        exp_ids = {str(row.experiment_id or "").strip() for row in project_rows if str(row.experiment_id or "").strip()}
+        if not exp_ids:
+            return projects, [], [], []
+        mouse_rows = db.scalars(select(SerumImmMouse).where(SerumImmMouse.experiment_id.in_(exp_ids))).all()
+        antigen_rows = db.scalars(select(SerumImmAntigen).where(SerumImmAntigen.experiment_id.in_(exp_ids))).all()
+        step_rows = db.scalars(
+            select(SerumImmStep).where(SerumImmStep.experiment_id.in_(exp_ids)).order_by(SerumImmStep.step_id)
+        ).all()
+    else:
+        mouse_rows = db.scalars(select(SerumImmMouse)).all()
+        antigen_rows = db.scalars(select(SerumImmAntigen)).all()
+        step_rows = db.scalars(select(SerumImmStep).order_by(SerumImmStep.step_id)).all()
     mice = [
         {
             "experiment_id": row.experiment_id,
@@ -213,7 +243,7 @@ def _scheme_dicts(db: Session) -> tuple[list[dict], list[dict], list[dict], list
             "mouse_count": row.mouse_count,
             "cage_position": row.cage_position,
         }
-        for row in db.scalars(select(SerumImmMouse)).all()
+        for row in mouse_rows
     ]
     antigens = [
         {
@@ -224,7 +254,7 @@ def _scheme_dicts(db: Session) -> tuple[list[dict], list[dict], list[dict], list
             "species": row.species,
             "stock_conc": row.stock_conc,
         }
-        for row in db.scalars(select(SerumImmAntigen)).all()
+        for row in antigen_rows
     ]
     steps = [
         {
@@ -236,7 +266,7 @@ def _scheme_dicts(db: Session) -> tuple[list[dict], list[dict], list[dict], list
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }
-        for row in db.scalars(select(SerumImmStep).order_by(SerumImmStep.step_id)).all()
+        for row in step_rows
     ]
     return projects, mice, antigens, steps
 

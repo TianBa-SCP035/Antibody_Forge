@@ -27,6 +27,26 @@ def _filter_exp(rows: list[dict[str, Any]], experiment_ids: set[str]) -> list[di
     return [row for row in rows if str(row.get("experiment_id") or "").strip() in experiment_ids]
 
 
+def _index_by_exp(rows: list[dict[str, Any]]) -> dict[str, list[tuple[int, dict[str, Any]]]]:
+    indexed: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for idx, row in enumerate(rows):
+        exp_id = str(row.get("experiment_id") or "").strip()
+        if exp_id:
+            indexed.setdefault(exp_id, []).append((idx, row))
+    return indexed
+
+
+def _pick_exp(indexed: dict[str, list[tuple[int, dict[str, Any]]]], experiment_ids: set[str]) -> list[dict[str, Any]]:
+    if not experiment_ids:
+        return []
+    if len(experiment_ids) == 1:
+        only = next(iter(experiment_ids))
+        return [row for _, row in indexed.get(only, ())]
+    merged = [pair for exp_id in experiment_ids for pair in indexed.get(exp_id, ())]
+    merged.sort(key=lambda pair: pair[0])
+    return [row for _, row in merged]
+
+
 def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
     """同一项目编号下负责人只有一个才写入。对不上、为空、或互相不一致就空着。"""
     names: list[str] = []
@@ -57,13 +77,16 @@ def regular_drafts(
             continue
         bucket = grouped.setdefault(key, {"code": code, "projects": []})
         bucket["projects"].append(project)
+    mice_by_exp = _index_by_exp(mice)
+    antigens_by_exp = _index_by_exp(antigens)
+    steps_by_exp = _index_by_exp(steps)
     drafts = []
     for key, bucket in grouped.items():
         experiment_ids = _experiment_ids(bucket["projects"])
         summary = summarize_lnp(
-            _filter_exp(mice, experiment_ids),
-            _filter_exp(antigens, experiment_ids),
-            _filter_exp(steps, experiment_ids),
+            _pick_exp(mice_by_exp, experiment_ids),
+            _pick_exp(antigens_by_exp, experiment_ids),
+            _pick_exp(steps_by_exp, experiment_ids),
         )
         if summary is None:
             continue
@@ -166,12 +189,15 @@ def weekly_drafts(
             continue
         bucket = grouped.setdefault(key, {"code": code, "projects": []})
         bucket["projects"].append(project)
+    mice_by_exp = _index_by_exp(mice)
+    antigens_by_exp = _index_by_exp(antigens)
+    steps_by_exp = _index_by_exp(steps)
     drafts = []
     for key, bucket in grouped.items():
         experiment_ids = _experiment_ids(bucket["projects"])
-        scheme_mice = _filter_exp(mice, experiment_ids)
-        scheme_antigens = _filter_exp(antigens, experiment_ids)
-        scheme_steps = _filter_exp(steps, experiment_ids)
+        scheme_mice = _pick_exp(mice_by_exp, experiment_ids)
+        scheme_antigens = _pick_exp(antigens_by_exp, experiment_ids)
+        scheme_steps = _pick_exp(steps_by_exp, experiment_ids)
         pairs = lnp_pairs(scheme_steps, scheme_antigens)
         if not pairs:
             continue

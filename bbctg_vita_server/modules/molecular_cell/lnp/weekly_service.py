@@ -234,7 +234,20 @@ def fill_blank_owners(db: Session, monday: date) -> None:
     )).all()
     if not rows:
         return
-    projects, mice, antigens, steps = _scheme_dicts(db)
+    codes: set[str] = set()
+    experiment_ids: set[str] = set()
+    for row in rows:
+        code = str(row.project_code or "").strip()
+        if code:
+            codes.add(code)
+        parts = str(row.source_key or "").split("|")
+        if len(parts) >= 2 and parts[1].startswith("exp:"):
+            exp_id = parts[1][4:].strip()
+            if exp_id:
+                experiment_ids.add(exp_id)
+    projects, mice, antigens, steps = _scheme_dicts(db, codes=codes, experiment_ids=experiment_ids)
+    if not projects:
+        return
     drafts = {
         _clamp_weekly("source_key", draft.get("source_key")): draft
         for draft in weekly_drafts(projects, mice, antigens, steps, monday)

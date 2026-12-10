@@ -518,19 +518,30 @@ class LnpServiceTests(DbTestCase):
 
     def test_open_fills_blank_owner_and_leaves_confirmed_blank(self):
         self._scheme()
+        self.db.add(SerumImmProject(experiment_id="EXP-NO-CODE", project_code=None, target_name="CD3", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="EXP-NO-CODE", group_id="G1", mouse_count="4", cage_position="笼C"))
+        self.db.add(SerumImmAntigen(experiment_id="EXP-NO-CODE", antigen_id="A1", antigen_name="CD3-LNP", antigen_type="LNP", species="人"))
+        self.db.add(SerumImmStep(experiment_id="EXP-NO-CODE", group_id="G1", antigen_id="A1", antigen_dose="5", date_actual="2026-12-09"))
+        self.db.add(SerumImmProject(experiment_id="EXP-UNRELATED", project_code="P-UNRELATED", target_name="X", owner="路人"))
+        self.db.commit()
         weekly_service.generate_week(self.db, date(2026, 12, 7))
-        row = self.db.scalar(select(MolecularLnpWeekly))
+        rows = self.db.scalars(select(MolecularLnpWeekly).order_by(MolecularLnpWeekly.id.asc())).all()
+        row = next(r for r in rows if r.project_code == "P1")
+        exp_row = next(r for r in rows if "|exp:EXP-NO-CODE|" in (r.source_key or ""))
         row.owner_name = None
+        exp_row.owner_name = None
         self.db.commit()
         listed = weekly_service.get_list(self.db, {"week_start": "2026-12-07"}, viewer="李婉绮")
-        self.assertEqual(listed["items"][0]["owner_name"], "李婉绮")
+        owners_by_id = {item["id"]: item["owner_name"] for item in listed["items"]}
+        self.assertEqual(owners_by_id[row.id], "李婉绮")
+        self.assertEqual(owners_by_id[exp_row.id], "王五")
         self.assertNotIn("progress", listed)
         weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="李婉绮")
         row.owner_name = None
         self.db.commit()
         yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07"}, viewer="杨静")
         self.assertEqual(yang["total"], 1)
-        self.assertTrue(yang["progress"]["all_confirmed"])
+        self.assertFalse(yang["progress"]["all_confirmed"])
         self.db.refresh(row)
         self.assertIsNone(row.owner_name)
         self.assertEqual(row.status, "已确认")

@@ -39,10 +39,13 @@ class Handler(BaseHTTPRequestHandler):
         print("[pet-proxy]", fmt % args)
 
     def do_GET(self):
-        if self.path.startswith("/api/pet/health"):
-            self._json(200, {"ok": True, "service": "fatfish-pet-proxy"})
-            return
-        self._json(404, {"error": "not found"})
+        try:
+            if self.path.startswith("/api/pet/health"):
+                self._json(200, {"ok": True, "service": "fatfish-pet-proxy"})
+                return
+            self._json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def do_POST(self):
         try:
@@ -94,10 +97,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(result["http"], result["body"])
                 return
             self._json(404, {"error": "not found"})
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
         except Exception:
             # The exception text can echo request data; it goes to the local log, not back to the page.
             traceback.print_exc()
-            self._json(500, {"ok": False, "error": "internal error", "reply": "咕噜…我晃了一下，再说一次好不好？"})
+            try:
+                self._json(500, {"ok": False, "error": "internal error", "reply": "咕噜…我晃了一下，再说一次好不好？"})
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
 
     def _json(self, code: int, obj: dict):
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")

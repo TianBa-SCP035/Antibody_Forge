@@ -31,7 +31,12 @@ from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
 import modules.system.audit_middleware as audit_middleware
 from modules.molecular_cell.library_orders.result_upload import assembled_primer
-from modules.molecular_cell.permissions import LIBRARY_SCOPE_TYPES, LIBRARY_TYPE_PERMISSIONS
+from modules.molecular_cell.permissions import (
+    LIBRARY_SCOPE_TYPES,
+    LIBRARY_TYPE_PERMISSIONS,
+    PHAGE_NGS_SAMPLE_PERMISSION,
+    phage_ngs_sample_only,
+)
 from modules.auth.permissions import UserContext
 from modules.system.audit_context import AuditContext, reset_audit_context, set_audit_context
 from support import DbTestCase
@@ -2313,7 +2318,134 @@ class LibraryOrderTests(DbTestCase):
             service.delete_order(self.db, library["id"])
         self.assertIsNotNone(self.db.get(DiscoveryNgsRun, handed_off["id"]))
 
+    def test_phage_ngs_sample_fields_clear_on_other_build_types(self):
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "sample_batch": "B1",
+                "sample_concentration": "12.5",
+                "positive_rate": "80%",
+                "sample_qc": "合格",
+                "fragment_size_bp": "450",
+                "library_location": "盒1",
+                "library_concentration": "30",
+            },
+        )
+        self.assertEqual(saved["sample_batch"], "B1")
+        self.assertEqual(saved["sample_qc"], "合格")
+        self.assertEqual(saved["library_location"], "盒1")
+        other = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "sample_batch": "B1",
+                "positive_rate": "1%",
+            },
+        )
+        self.assertIsNone(other["sample_batch"])
+        self.assertIsNone(other["positive_rate"])
 
+    def test_phage_ngs_sample_only_returns_six_fields_and_keeps_phage_display(self):
+        scope = frozenset({service.BUILD_PHAGE_DISPLAY})
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "source_project_code": "P9",
+                "received_on": "2026-12-10",
+                "sample_batch": "S1",
+                "sample_concentration": "8",
+                "positive_rate": "70%",
+                "sample_qc": "待看",
+                "library_code": "SECRET",
+                "library_location": "隐藏位置",
+                "group_name": "分组",
+                "fragment_size_bp": "300",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(
+            set(saved),
+            {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS},
+        )
+        self.assertEqual(saved["build_type"], service.BUILD_PHAGE_NGS)
+        self.assertEqual(saved["source_project_code"], "P9")
+        self.assertEqual(saved["sample_batch"], "S1")
+        row = self.db.get(MolecularLibraryOrder, saved["id"])
+        self.assertIsNone(row.library_code)
+        self.assertIsNone(row.library_location)
+        self.assertIsNone(row.group_name)
+        self.assertEqual(row.sample_source, service.SOURCE_PHAGE_PANNING)
+        updated = service.save(
+            self.db,
+            {"id": saved["id"], "sample_qc": "通过外观", "library_code": "NOPE", "library_location": "还是隐藏"},
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(updated["sample_qc"], "通过外观")
+        self.assertNotIn("library_code", updated)
+        row = self.db.get(MolecularLibraryOrder, saved["id"])
+        self.assertIsNone(row.library_code)
+        self.assertIsNone(row.library_location)
+        display = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "library_code": "SHOW",
+                "group_name": "展示组",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(display["library_code"], "SHOW")
+        self.assertEqual(display["group_name"], "展示组")
+        self.assertIn("fragment_size_bp", display)
+        listed = service.get_list(self.db, {}, scope=scope, sample_only=True)
+        phage_rows = [item for item in listed["items"] if item["build_type"] == service.BUILD_PHAGE_NGS]
+        self.assertEqual(len(phage_rows), 1)
+        self.assertNotIn("library_location", phage_rows[0])
+        self.assertTrue(listed["phage_ngs_sample_only"])
+        options = service.get_options(self.db, scope, sample_only=True)
+        self.assertIn(service.BUILD_PHAGE_NGS, options["build_type_scope"])
+        self.assertIn(service.BUILD_PHAGE_DISPLAY, options["build_type_scope"])
+        self.assertEqual(
+            {key for _, key in service.export_columns_for(service.BUILD_PHAGE_NGS, sample_only=True)},
+            set(service.PHAGE_NGS_SAMPLE_FIELDS),
+        )
+        with self.assertRaises(ForbiddenError):
+            service.save(
+                self.db,
+                {
+                    "build_type": service.BUILD_PHAGE_NGS,
+                    "sample_source": service.SOURCE_PHAGE_PANNING,
+                },
+                scope=scope,
+            )
+        opened = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "library_code": "HIDDEN",
+                "sample_batch": "S2",
+            },
+            sample_only=True,
+        )
+        self.assertEqual(set(opened), {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS})
+        self.assertEqual(opened["sample_batch"], "S2")
+        narrowed = frozenset(set(LIBRARY_SCOPE_TYPES) - {service.BUILD_PHAGE_NGS})
+        with self.assertRaises(NotFoundError):
+            service._load_order(self.db, opened["id"], scope=narrowed)
+        visible = service.get_list(self.db, {}, scope=narrowed, sample_only=True)
+        match = [item for item in visible["items"] if item["id"] == opened["id"]]
+        self.assertEqual(len(match), 1)
+        self.assertNotIn("library_code", match[0])
 
 
 def _route_context(method: str, path: str) -> AuditContext:
@@ -2345,6 +2477,22 @@ class LibraryOrderRouteTests(unittest.TestCase):
         self.assertEqual(order_routes._type_scope(both), frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY}))
         every = _user(list(LIBRARY_TYPE_PERMISSIONS))
         self.assertEqual(order_routes._type_scope(every), frozenset())
+        sample_user = _user(["molecular.page.library", phage, PHAGE_NGS_SAMPLE_PERMISSION])
+        self.assertEqual(order_routes._type_scope(sample_user), frozenset({service.BUILD_PHAGE_DISPLAY}))
+        self.assertTrue(phage_ngs_sample_only(sample_user.permissions, False))
+        self.assertFalse(
+            phage_ngs_sample_only(
+                [*sample_user.permissions, "molecular.library.type.phage_ngs"],
+                False,
+            )
+        )
+        self.assertFalse(phage_ngs_sample_only(sample_user.permissions, True))
+        self.assertTrue(order_routes._sample_only(sample_user))
+        bare = _user(["molecular.page.library", "molecular.library.edit", PHAGE_NGS_SAMPLE_PERMISSION])
+        self.assertEqual(
+            order_routes._type_scope(bare),
+            frozenset(set(LIBRARY_SCOPE_TYPES) - {service.BUILD_PHAGE_NGS}),
+        )
 
     def test_every_library_route_applies_type_scope(self):
         def uses_scope(dependant) -> bool:

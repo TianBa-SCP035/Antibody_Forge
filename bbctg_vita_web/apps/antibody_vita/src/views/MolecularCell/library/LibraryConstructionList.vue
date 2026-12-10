@@ -279,6 +279,7 @@
         </template>
         <template #actions="{ row }">
           <LibraryRowActions
+            v-if="showOrderActions(row)"
             :row="row"
             :can-edit="canEdit"
             :can-handoff="canHandoff"
@@ -328,6 +329,7 @@
         <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <LibraryRowActions
+              v-if="showOrderActions(row)"
               :row="row"
               :can-edit="canEdit"
               :can-handoff="canHandoff"
@@ -391,6 +393,7 @@
       </template>
       <template #actions>
         <LibraryRowActions
+          v-if="showOrderActions(editingRow)"
           :row="editingRow"
           :can-edit="canEdit"
           :can-handoff="canHandoff"
@@ -614,6 +617,7 @@ import { getSerumUserName } from '#/utils/serumPermission'
 import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import {
+  BUILD_PHAGE_NGS,
   BUILD_PLASMA_NGS,
   BUILD_PLATE,
   buildTypeLabel,
@@ -629,6 +633,7 @@ import {
   libraryFieldOptions,
   optionsForBuild,
   orderEditorSections,
+  phageNgsSampleColumns,
   plateNumbersFromText,
   plateNumbersText,
   SAMPLE_SOURCE_OPTIONS,
@@ -785,6 +790,7 @@ export default {
     return {
       optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [], qc_owner: [] },
       buildTypeScope: null,
+      phageNgsSampleOnly: false,
       excelRowSelectKey: 'id',
       sheetCheckbox: true,
       selectedRows: [],
@@ -902,7 +908,9 @@ export default {
       })
     },
     workbenchColumns() {
-      return workbenchColumnsForBuild(this.activeType)
+      const columns = workbenchColumnsForBuild(this.activeType)
+      if (this.phageNgsSampleOnly && this.activeType === BUILD_PHAGE_NGS) return phageNgsSampleColumns(columns)
+      return columns
     },
     createRows() {
       return handoffRowsInScope(this.buildTypeScope)
@@ -913,11 +921,15 @@ export default {
     drawerTitle() {
       const row = this.editingRow
       if (!row) return '文库构建工单'
+      if (this.phageNgsSampleOnly && row.build_type === BUILD_PHAGE_NGS) return '噬菌体 NGS'
       return row.library_order_id || '系统工单号待生成'
     },
     drawerHeaderFacts() {
       const row = this.editingRow
       if (!row) return []
+      if (this.phageNgsSampleOnly && row.build_type === BUILD_PHAGE_NGS) {
+        return [{ key: 'type', text: '噬菌体 NGS' }]
+      }
       const targets = uniqueTargetCodes(row.target_codes)
       const targetText = [row.target_name, targets.join('、')].filter(Boolean).join(' · ')
       return [
@@ -926,7 +938,9 @@ export default {
       ]
     },
     editorSections() {
-      return orderEditorSections(typeGroup(this.editingRow?.build_type), this.editingRow)
+      return orderEditorSections(typeGroup(this.editingRow?.build_type), this.editingRow, {
+        sampleOnly: this.phageNgsSampleOnly,
+      })
     },
   },
   created() {
@@ -964,6 +978,9 @@ export default {
     },
   },
   methods: {
+    showOrderActions(row) {
+      return !(this.phageNgsSampleOnly && row?.build_type === BUILD_PHAGE_NGS)
+    },
     workbenchRowClassName({ row, rowIndex }) {
       return dateBreakRowClass({
         list: this.list,
@@ -1185,6 +1202,7 @@ export default {
       try {
         const data = await fetchLibraryOrderOptions()
         this.buildTypeScope = data?.build_type_scope ?? null
+        this.phageNgsSampleOnly = Boolean(data?.phage_ngs_sample_only)
         this.optionLists.build_type = buildTypeOptions(this.buildTypeScope)
         const people = uniqueNames(data?.people || [])
         PEOPLE_FIELDS.forEach((key) => { this.optionLists[key] = people })
@@ -1197,7 +1215,9 @@ export default {
       return sheetColumnOrderForBuild(this.activeType)
     },
     availableSheetColumns() {
-      return sheetColumnsForBuild(this.activeType)
+      const columns = sheetColumnsForBuild(this.activeType)
+      if (this.phageNgsSampleOnly && this.activeType === BUILD_PHAGE_NGS) return phageNgsSampleColumns(columns)
+      return columns
     },
     onDrawerRowSynced(row) {
       this.plateDraft = plateNumbersText(row?.plate_nos)

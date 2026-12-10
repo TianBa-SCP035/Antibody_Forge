@@ -153,6 +153,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.type.plasma_ngs` | data | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | data | 限定噬菌体展示：规则同上 |
 | `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上 |
+| `molecular.library.phage_ngs.sample` | action | 个人码，不进角色包。有这个码且没有噬菌体 NGS 类型码时，可新建噬菌体 NGS，列表、详情、Excel 和接口只返回交接日期、项目编号、样品批次、样品浓度、阳性率、质控。已有类型码的人仍看全部字段 |
 | `molecular.page.library_detail` | page | 质控详情、文件列表与下载 |
 | `molecular.library.file.manage` | action | 质检文件，以及质检结论、质检人、质检日期、质检说明 |
 | `molecular.page.primer` | page | 引物库 |

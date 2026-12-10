@@ -27,11 +27,12 @@
 | `molecular.library.type.plasma_ngs` | `data` | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | `data` | 限定噬菌体展示：规则同上 |
 | `molecular.library.type.phage_ngs` | `data` | 限定噬菌体 NGS：规则同上 |
+| `molecular.library.phage_ngs.sample` | `action` | 个人码，不进任何角色包。有这个码、又没有 `molecular.library.type.phage_ngs` 的人可以新建噬菌体 NGS；列表、详情、Excel 和接口里噬菌体 NGS 只返回交接日期、项目编号、样品批次、样品浓度、阳性率、质控。文库样品和其他字段不返回。原来能看的其他建库类型不受影响。已有噬菌体 NGS 类型码的人仍看全部字段 |
 
 **按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划范围、不放行接口，能不能改仍看上表的编辑与质检权限。
 
 - 一个都没配的人不限；配了其中几种的人只能看、改这几种（多个取并集，角色和个人覆盖合并计算）；七种都配上的人一张工单都看不到，页面仍可进。超级管理员不受限。只配类型权限点 = 只能查看这些类型；再加编辑或质检权限 = 只能在这些类型里编辑或管质检。
-- 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。
+- 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。例外：`molecular.library.phage_ngs.sample` 且没有噬菌体 NGS 类型码时，列表、保存、导出和发现交接可以多看到噬菌体 NGS，但只进出样品六项。质检文件、删除、出库、入库和交 NGS 仍按原范围；一个类型码都没配的人，这些接口也打不开噬菌体 NGS。
 - 批量质检上传先按全部工单匹配文件名再收窄，匹配到范围外工单的文件跳过并提示「建库编号 X 不在你可查看的建库类型内」，不会改挂到别的工单。
 - 测序包是多张工单共看的文件夹：包里还关联范围外工单时，不往该包追加文件（另存新包），也不能在文件夹预览里删除其中的文件；解除本工单与包的关联不受影响。
 - 发现交接查询（`/by-discovery`）只返回范围内的已有工单与建议；建议按全部已有工单计算，范围外已建过的类型不会被重复建议。
@@ -68,6 +69,10 @@
 | `rna_location`、`cdna_location`、`library_location` | 材料与产物位置 | 最长 255 字符（`library_location` 保留换行）。`library_location` 不再把状态推进为已完成。混管 H/K/L 一键入库时，已填引物的链把库位置按换行写入这一列，格式是链别加大写建库编号再加冒号和孔位，例如 `HC716:3-4-4-G6` |
 | `fridge_location` | 库位置 | 最长 64。一键入库写入，保存接口不改。编号规则同 mRNA 冰箱：4 层、每层 5 架、每架 20 格、每格 9×9，如 `1-1-1-A1`。分配时把 `3-4-4-G5` 和已有库位置、以及旧 `library_location` 里能拆出的同样式孔位都当成已占，从最靠后的下一个孔往后排，不回填前面的空孔。混管 H/K/L 分行后的整段不超过 64 字时，库位置和文库位置写成同一段；列表和 Excel 按换行显示 |
 | `library_batch_no` | 库批次号 | 已有列，七种建库类型都能手填，空着存空。页面称库批次号 |
+| `sample_batch` | 样品批次 | 仅 `phage_ngs`，可空 `VARCHAR(128)`，不回填。其他建库类型保存时清空 |
+| `sample_concentration` | 样品浓度 | 仅 `phage_ngs`，可空 `VARCHAR(64)`。界面和导出表头写「样品浓度 ng/ul」 |
+| `positive_rate` | 阳性率 | 仅 `phage_ngs`，可空 `VARCHAR(1000)`，保留换行 |
+| `sample_qc` | 质控 | 仅 `phage_ngs`，可空 `VARCHAR(1000)`，保留换行。界面名字是「质控」，不改 `qc_result`、`qc_owner`、`qc_on`、`qc_note` |
 | `build_remark` | 建库备注 | 最长 1000，保留换行，空着存空。不写入 `remark` |
 | `cdna_concentration`、`library_concentration`、`initial_library_size`、`effective_library_size` | 浓度与库容 | 最长 64 字符，按实验员原文保存。只看混管 H/K/L 时，cDNA 浓度、H 浓度、K 浓度、L 浓度表头加上 `ng/ul`，这一类型不显示文库浓度列，字段仍保留。只看混管 Barcode 时，文库浓度表头加上 `ng/ul`，列仍在 |
 | `h/k/l_forward/reverse_primer_id`、`h/k/l_forward/reverse_primer_name`、`h/k/l_primer_concentration` | H/K/L 引物与浓度 | 仅 `pooled_bcr` 使用；保存引物字典 ID、名称快照（最长 128）及浓度文本（最长 64） |
@@ -88,7 +93,7 @@
 | `peripheral_blood_bcr` | 外周血 BCR | `retro_orbital_blood`（眼眶血）、`other_blood`（其他外周血） | `blood_collected_on`、`immunization_stage`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
 | `plasma_ngs` | 浆细胞 NGS | `spleen_grind`（脾脏研磨） | `group_name`、`instrument_on`、`positive_cell_count`、`cell_type`（默认 `浆细胞`）、`rna_location`、`cdna_location`、`library_location`、`library_concentration`、`fragment_size_bp`；`sample_type` 仅限 `nano` 或 `lite` |
 | `phage_display` | 噬菌体展示 | `direct`（细胞/核酸） | `group_name`、`source_experiment_type`、`project_goal`、`instrument_on`、`positive_cell_count`（页面称全细胞数量）、`library_batch_no`、`cell_type`、`target_forms`、`rna_location`、`cdna_location`、`library_location`、`initial_library_size`、`effective_library_size` |
-| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | `group_name`、`source_experiment_type`、`project_goal`、`library_batch_no`、`library_location`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
+| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | 详情「噬菌体样品」：`group_name`、`source_experiment_type`、`project_goal`，以及 `received_on`（交接日期）、`source_project_code`（项目编号）、`sample_batch`、`sample_concentration`、`positive_rate`、`sample_qc`。后两列交接日期和项目编号只在这一栏出现，基本信息和样品交接不再重复。详情「文库样品」：`fragment_size_bp`、`library_location`、`library_concentration`。另有 `library_batch_no`、`index_mode` 及 i7/i5。建库编号仍在基本信息 |
 
 ### 2.3 引物引用与测序文件核对
 

@@ -14,17 +14,33 @@ LIBRARY_SCOPE_TYPES = {
     "phage_ngs": "噬菌体 NGS",
 }
 LIBRARY_TYPE_PERMISSIONS = {f"molecular.library.type.{build_type}": build_type for build_type in LIBRARY_SCOPE_TYPES}
+# 个人码，不进任何角色包。有这个码、又没有噬菌体 NGS 类型码的人可以新建噬菌体 NGS，
+# 但列表、详情、Excel 和接口只返回样品六项。
+PHAGE_NGS_SAMPLE_PERMISSION = "molecular.library.phage_ngs.sample"
+
+
+def phage_ngs_sample_only(permissions: Collection[str], is_superuser: bool) -> bool:
+    """可以新建噬菌体 NGS，并且看不到她后面补的字段。超级管理员和已有类型码的人看全部。"""
+    if is_superuser:
+        return False
+    return (
+        PHAGE_NGS_SAMPLE_PERMISSION in permissions
+        and "molecular.library.type.phage_ngs" not in permissions
+    )
 
 
 def library_type_scope(permissions: Collection[str], is_superuser: bool) -> frozenset[str] | None:
     """配了其中几种的人只能看、改这些类型。七种都配上返回空集，一张工单都看不到。
 
-    超级管理员和一个都没配的人不限（None）。
+    超级管理员和一个都没配的人不限（None）。有噬菌体 NGS 样品码、又一个类型码都没配的人，
+    质检、删除、出库、入库和交 NGS 看不到噬菌体 NGS；列表和保存另把这一类加回来并只进出样品六项。
     """
     if is_superuser:
         return None
     types = frozenset(build_type for code, build_type in LIBRARY_TYPE_PERMISSIONS.items() if code in permissions)
     if not types:
+        if phage_ngs_sample_only(permissions, is_superuser):
+            return frozenset(set(LIBRARY_SCOPE_TYPES) - {"phage_ngs"})
         return None
     if types == frozenset(LIBRARY_SCOPE_TYPES):
         return frozenset()
@@ -39,6 +55,10 @@ ACCESS = ModuleAccess(
         action("molecular.library.edit", "编辑文库构建工单", resource="library", action="edit",
                ui_key="molecular.library.edit_button", parent_code="molecular.page.library", sort_order=431,
                message="没有权限编辑文库构建工单"),
+        action(PHAGE_NGS_SAMPLE_PERMISSION, "新建噬菌体 NGS 并只看样品六项", resource="library",
+               action="phage_ngs_sample", ui_key="molecular.library.phage_ngs.sample_button",
+               parent_code="molecular.page.library", sort_order=432,
+               message="没有权限新建噬菌体 NGS"),
         *(
             data(code, f"限定{LIBRARY_SCOPE_TYPES[build_type]}", resource="library",
                  parent_code="molecular.page.library", sort_order=432, message="只能处理部分建库类型")

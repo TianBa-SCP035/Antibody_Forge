@@ -65,6 +65,10 @@ class MolecularLibraryOrder(Base):
     notebook_no: Mapped[str | None] = mapped_column(String(64), comment="实验记录本号")
     immunization_stage: Mapped[str | None] = mapped_column(String(64), comment="免疫阶段")
     library_batch_no: Mapped[str | None] = mapped_column(String(64), comment="建库批号")
+    sample_batch: Mapped[str | None] = mapped_column(String(128), comment="样品批次")
+    sample_concentration: Mapped[str | None] = mapped_column(String(64), comment="样品浓度")
+    positive_rate: Mapped[str | None] = mapped_column(String(1000), comment="阳性率")
+    sample_qc: Mapped[str | None] = mapped_column(String(1000), comment="样品质控")
 
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="待处理", comment="状态")
     priority: Mapped[str] = mapped_column(String(24), nullable=False, default="正常", comment="优先级")

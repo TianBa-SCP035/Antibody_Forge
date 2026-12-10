@@ -32,6 +32,7 @@ from modules.molecular_cell.library_orders.result_upload import (
     preview_extension,
 )
 from modules.molecular_cell.permissions import library_type_scope
+from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
 from modules.system.audit_routes import audit, audit_quiet, permission_action
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
@@ -52,6 +53,10 @@ NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit")
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
     return library_type_scope(context.permissions, context.is_superuser)
+
+
+def _sample_only(context: UserContext = Depends(get_user_context)) -> bool:
+    return phage_ngs_sample_only_permission(context.permissions, context.is_superuser)
 
 
 OrderFields = fields_request_model("LibraryOrderFields", service.FIELDS)
@@ -170,8 +175,9 @@ def _require_save(context: UserContext, qc_conclusion_only: bool) -> None:
 def order_options(
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_options(db, scope))
+    return success(service.get_options(db, scope, sample_only=sample_only))
 
 
 @router.get("/recorded_targets", dependencies=[require(PAGE_PERMISSION)])
@@ -189,8 +195,9 @@ def list_orders(
     data: OrderListRequest | None = None,
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_list(db, data.model_dump() if data else {}, scope))
+    return success(service.get_list(db, data.model_dump() if data else {}, scope, sample_only=sample_only))
 
 
 @router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
@@ -198,8 +205,9 @@ def order_column_values(
     data: OrderColumnValuesRequest,
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_column_values(db, data.model_dump(), scope))
+    return success(service.get_column_values(db, data.model_dump(), scope, sample_only=sample_only))
 
 
 @router.get("/by-discovery", dependencies=[require(*HANDOFF_PERMISSIONS)])
@@ -208,6 +216,7 @@ def by_discovery(
     discovery_id: str | None = Query(default=None),
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
     return success(
         service.list_by_discovery(
@@ -215,6 +224,7 @@ def by_discovery(
             discovery_id=discovery_id,
             discovery_workbench_id=discovery_workbench_id,
             scope=scope,
+            sample_only=sample_only,
         )
     )
 
@@ -234,10 +244,11 @@ def save_order(
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
     _require_save(context, data.id is not None and _is_qc_conclusion_only(payload))
-    return success(service.save(db, payload, created_by=actor_name(current_user), scope=scope))
+    return success(service.save(db, payload, created_by=actor_name(current_user), scope=scope, sample_only=sample_only))
 
 
 @router.post(
@@ -254,10 +265,11 @@ def batch_save_orders(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
     payloads = [item.model_dump(exclude_unset=True) for item in data.items]
     _require_save(context, all(_is_qc_conclusion_only(payload) for payload in payloads))
-    return success(service.batch_save(db, payloads, scope))
+    return success(service.batch_save(db, payloads, scope, sample_only=sample_only))
 
 
 @router.post("/export_list", dependencies=[require(PAGE_PERMISSION)])
@@ -265,10 +277,13 @@ def export_orders(
     data: OrderListRequest | None = None,
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> Response:
     from utils.excel import xlsx_response
 
-    output, filename = service.export_list_workbook(db, data.model_dump() if data else {}, scope)
+    output, filename = service.export_list_workbook(
+        db, data.model_dump() if data else {}, scope, sample_only=sample_only
+    )
     return xlsx_response(output, filename)
 
 
@@ -278,8 +293,17 @@ def handoff(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.handoff(db, data.model_dump(), created_by=actor_name(current_user), scope=scope))
+    return success(
+        service.handoff(
+            db,
+            data.model_dump(),
+            created_by=actor_name(current_user),
+            scope=scope,
+            sample_only=sample_only,
+        )
+    )
 
 
 @router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除文库构建工单")])

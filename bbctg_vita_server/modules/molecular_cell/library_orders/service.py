@@ -381,7 +381,21 @@ PHAGE_NGS_FIELDS = {
     "library_location",
     "library_concentration",
     "fragment_size_bp",
+    "sample_batch",
+    "sample_concentration",
+    "positive_rate",
+    "sample_qc",
 } | INDEX_FIELDS
+# 有 phage_ngs 样品权限、又没有类型码的人，噬菌体 NGS 只进出这六项。
+PHAGE_NGS_SAMPLE_FIELDS = frozenset({
+    "received_on",
+    "source_project_code",
+    "sample_batch",
+    "sample_concentration",
+    "positive_rate",
+    "sample_qc",
+})
+PHAGE_NGS_SAMPLE_PUBLIC = ("id", "build_type", *tuple(PHAGE_NGS_SAMPLE_FIELDS))
 PERIPHERAL_FIELDS = {
     "blood_collected_on",
     "immunization_stage",
@@ -516,6 +530,8 @@ BREAK_FIELDS = frozenset({
     "qc_note",
     "project_goal",
     "library_location",
+    "positive_rate",
+    "sample_qc",
 })
 
 
@@ -1074,6 +1090,105 @@ def _require_in_scope(build_type: str | None, scope: TypeScope) -> None:
         raise ForbiddenError(OUT_OF_SCOPE)
 
 
+def _query_scope(scope: TypeScope, sample_only: bool) -> TypeScope:
+    """样品权限在原范围外多看见噬菌体 NGS 这一类，字段另做裁剪。"""
+    if not sample_only or scope is None:
+        return scope
+    return frozenset(set(scope) | {BUILD_PHAGE_NGS})
+
+
+def _readable(build_type: str | None, scope: TypeScope, sample_only: bool) -> bool:
+    if _in_scope(build_type, scope):
+        return True
+    return bool(sample_only and build_type == BUILD_PHAGE_NGS)
+
+
+def _require_readable(build_type: str | None, scope: TypeScope, sample_only: bool) -> None:
+    if not _readable(build_type, scope, sample_only):
+        raise ForbiddenError(OUT_OF_SCOPE)
+
+
+def present_order(data: dict[str, Any], *, sample_only: bool) -> dict[str, Any]:
+    """噬菌体 NGS 对样品权限只留下六项和行身份，文库样品及其他字段不返回。"""
+    if not sample_only or data.get("build_type") != BUILD_PHAGE_NGS:
+        return data
+    return {key: data.get(key) for key in PHAGE_NGS_SAMPLE_PUBLIC}
+
+
+def _limit_phage_ngs_write(
+    payload: dict[str, Any],
+    *,
+    sample_only: bool,
+    existing_type: str | None,
+    creating: bool,
+) -> dict[str, Any]:
+    """样品权限写噬菌体 NGS 时只收六项。新建还要建库类型和样品来源，不能改已有单的类型。"""
+    if not sample_only:
+        return payload
+    if creating:
+        if payload.get("build_type") != BUILD_PHAGE_NGS:
+            return payload
+        allowed = PHAGE_NGS_SAMPLE_FIELDS | {"build_type", "sample_source", "id"}
+        return {key: value for key, value in payload.items() if key in allowed}
+    if existing_type != BUILD_PHAGE_NGS:
+        if payload.get("build_type") == BUILD_PHAGE_NGS:
+            return {key: value for key, value in payload.items() if key != "build_type"}
+        return payload
+    return {key: value for key, value in payload.items() if key in PHAGE_NGS_SAMPLE_FIELDS or key == "id"}
+
+
+_SAMPLE_ONLY_BLOCKING_KEYS = (
+    "library_code",
+    "library_batch_no",
+    "source_discovery_id",
+    "target_name",
+    "study_type",
+    "pm",
+    "cell_type",
+    "notebook_no",
+    "remark",
+    "group_name",
+    "mouse_nos",
+    "sample_source",
+    "sample_type",
+    "status",
+    "owner",
+    "mouse_strain",
+    "priority",
+)
+_SAMPLE_ONLY_BLOCKING_DATES = (
+    "instrument_on_start",
+    "instrument_on_end",
+    "started_at_start",
+    "started_at_end",
+    "finished_at_start",
+    "finished_at_end",
+)
+_SAMPLE_ONLY_VISIBLE_HEADER_FIELDS = PHAGE_NGS_SAMPLE_FIELDS | {"build_type"}
+
+
+def _sample_only_hides_phage_ngs(data: dict[str, Any]) -> bool:
+    """用看不见的字段筛选时，不要把噬菌体 NGS 算进结果，避免靠筛中与否反推内容。"""
+    for key in _SAMPLE_ONLY_BLOCKING_KEYS:
+        if [term for term in filter_terms(data.get(key)) if term != "all"]:
+            return True
+    for key in _SAMPLE_ONLY_BLOCKING_DATES:
+        if data.get(key):
+            return True
+    sort_field = str(data.get("sort_field") or "").strip()
+    if sort_field and sort_field not in _SAMPLE_ONLY_VISIBLE_HEADER_FIELDS:
+        return True
+    raw = data.get("field_filters")
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            field = str(item.get("field") or "").strip()
+            if field and field not in _SAMPLE_ONLY_VISIBLE_HEADER_FIELDS:
+                return True
+    return False
+
+
 def _scope_clauses(scope: TypeScope) -> list:
     if scope is None:
         return []
@@ -1142,8 +1257,11 @@ def _apply_list_filters(
     db: Session | None = None,
     header_except: str | None = None,
     scope: TypeScope = None,
+    sample_only: bool = False,
 ):
     filters = _scope_clauses(scope)
+    if sample_only and _sample_only_hides_phage_ngs(data):
+        filters.append(MolecularLibraryOrder.build_type != BUILD_PHAGE_NGS)
     for column, key, upper, label in (
         (MolecularLibraryOrder.library_code, "library_code", True, "建库编号"),
         (MolecularLibraryOrder.source_project_code, "source_project_code", False, "项目编号"),
@@ -1203,7 +1321,7 @@ def _apply_list_filters(
     return stmt.where(*filters) if filters else stmt
 
 
-def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope) -> dict[str, int]:
+def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope, sample_only: bool = False) -> dict[str, int]:
     stats = {code: 0 for code in BUILD_TYPE_ORDER}
     for sample_type in PLASMA_SAMPLE_TYPES:
         stats[f"{BUILD_PLASMA_NGS}:{sample_type}"] = 0
@@ -1219,6 +1337,7 @@ def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope) -> dict[
         filtered,
         db=db,
         scope=scope,
+        sample_only=sample_only,
     )
     for build_type, count in db.execute(stmt).all():
         number = int(count or 0)
@@ -1235,6 +1354,7 @@ def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope) -> dict[
         filtered,
         db=db,
         scope=scope,
+        sample_only=sample_only,
     )
     for sample_type, count in db.execute(plasma_stmt).all():
         key = f"{BUILD_PLASMA_NGS}:{sample_type}"
@@ -1243,7 +1363,7 @@ def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope) -> dict[
     return stats
 
 
-def get_options(db: Session, scope: TypeScope = None) -> dict[str, list[str] | None]:
+def get_options(db: Session, scope: TypeScope = None, sample_only: bool = False) -> dict[str, list[str] | bool | None]:
     people: set[str] = set()
     for column in (_L.owner, _L.pm, _L.qc_owner):
         for value in db.scalars(select(column).where(column.is_not(None)).distinct()).all():
@@ -1258,33 +1378,54 @@ def get_options(db: Session, scope: TypeScope = None) -> dict[str, list[str] | N
         "mouse_strains": list(MOUSE_STRAIN_OPTIONS),
         # 人员下拉未输入关键字时先列出文库工单中的人员，输入后再查询全部在职人员。
         "people": sorted(people),
-        "build_type_scope": _scope_payload(scope),
+        "build_type_scope": _scope_payload(_query_scope(scope, sample_only)),
+        "phage_ngs_sample_only": sample_only,
     }
 
 
-def get_list(db: Session, data: dict[str, Any], scope: TypeScope = None) -> dict[str, Any]:
+def get_list(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False) -> dict[str, Any]:
     payload = data or {}
-    stmt = _apply_list_filters(select(MolecularLibraryOrder), payload, db=db, scope=scope)
-    count_stmt = _apply_list_filters(
-        select(func.count()).select_from(MolecularLibraryOrder), payload, db=db, scope=scope
+    query_scope = _query_scope(scope, sample_only)
+    stmt = _apply_list_filters(
+        select(MolecularLibraryOrder), payload, db=db, scope=query_scope, sample_only=sample_only
     )
-    return paginate_select(
+    count_stmt = _apply_list_filters(
+        select(func.count()).select_from(MolecularLibraryOrder),
+        payload,
+        db=db,
+        scope=query_scope,
+        sample_only=sample_only,
+    )
+    result = paginate_select(
         db,
         stmt,
         count_stmt,
         payload,
         order_by=_list_order(payload),
         clamp_page=True,
-        stats=_list_stats(db, payload, scope),
+        stats=_list_stats(db, payload, query_scope, sample_only),
+        serialize_rows=lambda rows: [present_order(row.to_dict(), sample_only=sample_only) for row in rows],
     )
+    result["phage_ngs_sample_only"] = sample_only
+    return result
 
 
-def get_column_values(db: Session, data: dict[str, Any], scope: TypeScope = None) -> dict[str, Any]:
+def get_column_values(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False) -> dict[str, Any]:
+    query_scope = _query_scope(scope, sample_only)
+
+    def apply(stmt, payload, field):
+        filtered = _apply_list_filters(
+            stmt, payload, db=db, header_except=field, scope=query_scope, sample_only=sample_only
+        )
+        if sample_only and field not in _SAMPLE_ONLY_VISIBLE_HEADER_FIELDS:
+            filtered = filtered.where(MolecularLibraryOrder.build_type != BUILD_PHAGE_NGS)
+        return filtered
+
     return header_column_values(
         db,
         HEADER_COLUMNS,
         data,
-        lambda stmt, payload, field: _apply_list_filters(stmt, payload, db=db, header_except=field, scope=scope),
+        apply,
         id_column=MolecularLibraryOrder.id,
         labels=_VALUE_LABELS,
     )
@@ -1336,6 +1477,7 @@ def save(
     data: dict[str, Any],
     created_by: str | None = None,
     scope: TypeScope = None,
+    sample_only: bool = False,
 ) -> dict[str, Any]:
     payload = dict(data or {})
     expected = payload.pop("_expected", None)
@@ -1343,6 +1485,7 @@ def save(
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("工单 ID 不正确")
     if row_id is None:
+        payload = _limit_phage_ngs_write(payload, sample_only=sample_only, existing_type=None, creating=True)
         if "library_code" in payload:
             _ensure_unique_library_codes(db, [(None, payload.get("library_code"))])
         build_type = _normalize_build_type(payload.get("build_type"))
@@ -1363,24 +1506,32 @@ def save(
             .where(MolecularLibraryOrder.id == row_id)
             .with_for_update()
         )
-        if not row or not _in_scope(row.build_type, scope):
+        if not row or not _readable(row.build_type, scope, sample_only):
             raise NotFoundError(MISSING_ROW)
+        payload = _limit_phage_ngs_write(
+            payload, sample_only=sample_only, existing_type=row.build_type, creating=False
+        )
         check_expected(
-            row.to_dict(),
+            present_order(row.to_dict(), sample_only=sample_only),
             expected,
             fields=FIELDS,
         )
         if "library_code" in payload:
             _ensure_unique_library_codes(db, [(row_id, payload.get("library_code"))])
     _apply_fields(db, row, payload)
-    _require_in_scope(row.build_type, scope)
+    _require_readable(row.build_type, scope, sample_only)
     _flush_library_codes(db)
     db.commit()
     db.refresh(row)
-    return row.to_dict()
+    return present_order(row.to_dict(), sample_only=sample_only)
 
 
-def batch_save(db: Session, items: list[dict[str, Any]], scope: TypeScope = None) -> dict[str, Any]:
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    scope: TypeScope = None,
+    sample_only: bool = False,
+) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
         items,
         invalid_id_message="工单 ID 不正确",
@@ -1403,11 +1554,24 @@ def batch_save(db: Session, items: list[dict[str, Any]], scope: TypeScope = None
         row_ids,
         missing_message=MISSING_ROW,
     )
-    if any(not _in_scope(row.build_type, scope) for row in rows_by_id.values()):
+    if any(not _readable(row.build_type, scope, sample_only) for row in rows_by_id.values()):
         raise NotFoundError(MISSING_ROW)
+    payloads = [
+        (
+            row_id,
+            _limit_phage_ngs_write(
+                payload,
+                sample_only=sample_only,
+                existing_type=rows_by_id[row_id].build_type,
+                creating=False,
+            ),
+            expected,
+        )
+        for row_id, payload, expected in payloads
+    ]
     for row_id, _payload, expected in payloads:
         check_expected(
-            rows_by_id[row_id].to_dict(),
+            present_order(rows_by_id[row_id].to_dict(), sample_only=sample_only),
             expected,
             fields=FIELDS,
         )
@@ -1437,14 +1601,14 @@ def batch_save(db: Session, items: list[dict[str, Any]], scope: TypeScope = None
             _apply_fields(db, row, payload)
         except ValueError as exc:
             raise ValueError(f"{row.library_order_id}：{exc}") from exc
-        if not _in_scope(row.build_type, scope):
+        if not _readable(row.build_type, scope, sample_only):
             raise ForbiddenError(f"{row.library_order_id}：{OUT_OF_SCOPE}")
         rows.append(row)
     _flush_library_codes(db)
     db.commit()
     for row in rows:
         db.refresh(row)
-    return {"items": [row.to_dict() for row in rows]}
+    return {"items": [present_order(row.to_dict(), sample_only=sample_only) for row in rows]}
 
 
 def delete_order(db: Session, row_id: int, scope: TypeScope = None) -> dict[str, int]:
@@ -1694,6 +1858,7 @@ def list_by_discovery(
     discovery_id: str | None = None,
     discovery_workbench_id: int | None = None,
     scope: TypeScope = None,
+    sample_only: bool = False,
 ) -> dict[str, Any]:
     row = _load_discovery(
         db,
@@ -1707,14 +1872,19 @@ def list_by_discovery(
     ).all()
     return {
         "discovery": _handoff_preview(row),
-        "items": [item.to_dict() for item in items if _in_scope(item.build_type, scope)],
+        "items": [
+            present_order(item.to_dict(), sample_only=sample_only)
+            for item in items
+            if _readable(item.build_type, scope, sample_only)
+        ],
         "plasma_cell_groups": _plasma_cell_groups(db, row),
         "whole_cell_groups": _whole_cell_groups(db, row),
         # 建议按全部已有工单算，范围外已建过的类型不会被重复建议
         "suggested_items": [
-            item for item in _suggested_handoff(row, items) if _in_scope(item["build_type"], scope)
+            item for item in _suggested_handoff(row, items) if _readable(item["build_type"], scope, sample_only)
         ],
-        "build_type_scope": _scope_payload(scope),
+        "build_type_scope": _scope_payload(_query_scope(scope, sample_only)),
+        "phage_ngs_sample_only": sample_only,
     }
 
 
@@ -1831,6 +2001,7 @@ def handoff(
     data: dict[str, Any],
     created_by: str | None = None,
     scope: TypeScope = None,
+    sample_only: bool = False,
 ) -> dict[str, Any]:
     payload = data or {}
     raw_items = payload.get("items") or []
@@ -1847,7 +2018,7 @@ def handoff(
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
     for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label, _group_name in normalized:
-        _require_in_scope(build_type, scope)
+        _require_readable(build_type, scope, sample_only)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
     for build_type, sample_source, sample_type, positive_cell_count, group_label, group_name in normalized:
@@ -1889,7 +2060,7 @@ def handoff(
     _apply_discovery_status(row, [item[0] for item in normalized])
     db.commit()
     return {
-        "items": [item.to_dict() for item in created],
+        "items": [present_order(item.to_dict(), sample_only=sample_only) for item in created],
         "discovery_status": row.status,
     }
 
@@ -1924,6 +2095,10 @@ EXPORT_COLUMNS = (
     ("小鼠品系", "mouse_strain"),
     ("样品类型", "sample_type"),
     ("交接日期", "received_on"),
+    ("样品批次", "sample_batch"),
+    ("样品浓度 ng/ul", "sample_concentration"),
+    ("阳性率", "positive_rate"),
+    ("质控", "sample_qc"),
     ("上机日期", "instrument_on"),
     ("采血日期", "blood_collected_on"),
     ("免疫阶段", "immunization_stage"),
@@ -1969,8 +2144,29 @@ EXPORT_COLUMNS = (
 )
 
 
-def export_columns_for(build_type: str | None) -> tuple[tuple[str, str], ...]:
+_PHAGE_NGS_SAMPLE_EXPORT = (
+    ("交接日期", "received_on"),
+    ("项目编号", "source_project_code"),
+    ("样品批次", "sample_batch"),
+    ("样品浓度 ng/ul", "sample_concentration"),
+    ("阳性率", "positive_rate"),
+    ("质控", "sample_qc"),
+)
+_PHAGE_NGS_ONLY_EXPORT_KEYS = frozenset({
+    "sample_batch",
+    "sample_concentration",
+    "positive_rate",
+    "sample_qc",
+})
+
+
+def export_columns_for(build_type: str | None, *, sample_only: bool = False) -> tuple[tuple[str, str], ...]:
     """只筛一种建库类型时改浓度表头。混管 H/K/L 去掉文库浓度列，字段仍在。"""
+    if sample_only and build_type == BUILD_PHAGE_NGS:
+        return _PHAGE_NGS_SAMPLE_EXPORT
+    columns = EXPORT_COLUMNS
+    if build_type and build_type != BUILD_PHAGE_NGS:
+        columns = tuple(item for item in columns if item[1] not in _PHAGE_NGS_ONLY_EXPORT_KEYS)
     if build_type == BUILD_POOLED_BCR:
         labels = {
             "cdna_concentration": "cDNA 浓度 ng/ul",
@@ -1980,40 +2176,47 @@ def export_columns_for(build_type: str | None) -> tuple[tuple[str, str], ...]:
         }
         return tuple(
             (labels.get(key, label), key)
-            for label, key in EXPORT_COLUMNS
+            for label, key in columns
             if key != "library_concentration"
         )
     if build_type == BUILD_POOLED_BARCODE:
         return tuple(
             ("文库浓度 ng/ul" if key == "library_concentration" else label, key)
-            for label, key in EXPORT_COLUMNS
+            for label, key in columns
         )
-    return EXPORT_COLUMNS
+    return columns
 
 
-def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = None):
+def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False):
     from utils.excel import build_list_workbook, cell_text
 
     payload = data or {}
+    query_scope = _query_scope(scope, sample_only)
     rows = db.scalars(
-        _apply_list_filters(select(MolecularLibraryOrder), payload, db=db, scope=scope)
+        _apply_list_filters(
+            select(MolecularLibraryOrder), payload, db=db, scope=query_scope, sample_only=sample_only
+        )
         .order_by(*_list_order(payload))
     ).all()
     type_terms = [term for term in filter_terms(payload.get("build_type")) if term != "all"]
     single_type = type_terms[0] if len(type_terms) == 1 else None
-    columns = export_columns_for(single_type)
+    columns = export_columns_for(single_type, sample_only=sample_only)
     table_rows = []
     for row in rows:
-        item = row.to_dict()
-        item["build_type"] = BUILD_TYPE_LABELS.get(item["build_type"], item["build_type"])
-        item["sample_source"] = SAMPLE_SOURCE_LABELS.get(
-            item["sample_source"], item["sample_source"]
-        )
-        item["sample_type"] = SAMPLE_TYPE_LABELS.get(
-            item["sample_type"], item["sample_type"]
-        )
-        item["index_mode"] = INDEX_MODE_LABELS.get(item["index_mode"], item["index_mode"])
-        item["plate_nos"] = cell_text(item["plate_nos"], "\n")
+        item = present_order(row.to_dict(), sample_only=sample_only)
+        item["build_type"] = BUILD_TYPE_LABELS.get(item.get("build_type"), item.get("build_type"))
+        if "sample_source" in item:
+            item["sample_source"] = SAMPLE_SOURCE_LABELS.get(
+                item["sample_source"], item["sample_source"]
+            )
+        if "sample_type" in item:
+            item["sample_type"] = SAMPLE_TYPE_LABELS.get(
+                item["sample_type"], item["sample_type"]
+            )
+        if "index_mode" in item:
+            item["index_mode"] = INDEX_MODE_LABELS.get(item["index_mode"], item["index_mode"])
+        if "plate_nos" in item:
+            item["plate_nos"] = cell_text(item["plate_nos"], "\n")
         table_rows.append(
             [cell_text(item.get(key)) for _, key in columns]
         )

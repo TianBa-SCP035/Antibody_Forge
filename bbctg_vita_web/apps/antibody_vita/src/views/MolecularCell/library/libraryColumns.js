@@ -442,6 +442,25 @@ export const FIELDS = defineFields({
   notebook_no: { ...shortText('实验记录本号', recent({ query: 'notebook_no', kind: 'contains' })), list: { minWidth: 140 } },
   immunization_stage: shortText('免疫阶段', allValues('enum')),
   library_batch_no: { ...shortText('库批次号', recent({ query: 'library_batch_no', kind: 'codes' })), list: { show: true, minWidth: 130 } },
+  sample_batch: { ...shortText('样品批次'), max: 128 },
+  sample_concentration: shortText('样品浓度 ng/ul'),
+  positive_rate: {
+    label: '阳性率',
+    type: 'textarea',
+    max: 1000,
+    header: searchText(),
+    list: { minWidth: 140 },
+    sheet: { minWidth: 140 },
+  },
+  sample_qc: {
+    label: '质控',
+    type: 'textarea',
+    max: 1000,
+    header: searchText(),
+    list: { minWidth: 160 },
+    sheet: { minWidth: 160 },
+    drawer: { wide: true },
+  },
   rna_location: location('RNA 位置'),
   cdna_location: location('cDNA 位置'),
   library_location: {
@@ -629,10 +648,17 @@ const PROFILE_SECTIONS = {
         'group_name',
         'source_experiment_type',
         'project_goal',
-        'fragment_size_bp',
-        'library_location',
-        'library_concentration',
+        'received_on',
+        'source_project_code',
+        'sample_batch',
+        'sample_concentration',
+        'positive_rate',
+        'sample_qc',
       ],
+    },
+    {
+      title: '文库样品',
+      fields: ['fragment_size_bp', 'library_location', 'library_concentration'],
     },
   ],
   [BUILD_PERIPHERAL_BLOOD]: [
@@ -653,8 +679,45 @@ const PROFILE_SECTIONS = {
   ],
 }
 
-export function orderEditorSections(buildType, order) {
+export const PHAGE_NGS_SAMPLE_KEYS = [
+  'received_on',
+  'source_project_code',
+  'sample_batch',
+  'sample_concentration',
+  'positive_rate',
+  'sample_qc',
+]
+
+/** 样品权限看噬菌体 NGS 时，列表和 Excel 只留这六列。 */
+export function phageNgsSampleColumns(columns) {
+  const rank = new Map(PHAGE_NGS_SAMPLE_KEYS.map((key, index) => [key, index]))
+  return columns
+    .filter((column) => column.key === 'actions' || rank.has(column.key))
+    .map((column) => (column.key === 'actions' ? column : { ...column, defaultVisible: true }))
+    .sort((left, right) => {
+      if (left.key === 'actions') return 1
+      if (right.key === 'actions') return -1
+      return rank.get(left.key) - rank.get(right.key)
+    })
+}
+
+export function orderEditorSections(buildType, order, options = {}) {
+  if (options.sampleOnly && buildType === BUILD_PHAGE_NGS) {
+    return editorSections(FIELDS, [{ title: '噬菌体样品', fields: PHAGE_NGS_SAMPLE_KEYS }])
+  }
   const indexFields = Object.keys(INDEX_KEY_MODES).filter((key) => INDEX_KEY_MODES[key].includes(order?.index_mode))
+  const basicFields = [
+    'library_code',
+    'build_type',
+    ...(buildType === BUILD_PHAGE_NGS ? [] : ['source_project_code']),
+    'study_type',
+    'pm',
+    'notebook_no',
+    TARGET_DRAWER_FIELD,
+    'mouse_strain',
+    'sample_type',
+  ]
+  const handoffFields = buildType === BUILD_PHAGE_NGS ? ['sample_source'] : ['sample_source', 'received_on']
   const sections = editorSections(FIELDS, [
     {
       title: '工单安排',
@@ -674,19 +737,9 @@ export function orderEditorSections(buildType, order) {
     },
     {
       title: '基本信息',
-      fields: [
-        'library_code',
-        'build_type',
-        'source_project_code',
-        'study_type',
-        'pm',
-        'notebook_no',
-        TARGET_DRAWER_FIELD,
-        'mouse_strain',
-        'sample_type',
-      ],
+      fields: basicFields,
     },
-    { title: '样品交接', fields: ['sample_source', 'received_on'] },
+    { title: '样品交接', fields: handoffFields },
     ...(PROFILE_SECTIONS[buildType] || []),
     ...(BARCODE_BUILD_TYPES.has(buildType)
       ? [{ title: 'Barcode', fields: [{ key: 'index_mode', rowBreak: true }, ...indexFields] }]
@@ -778,6 +831,10 @@ const PROFILE_SHEET_KEYS = {
     'source_experiment_type',
     'project_goal',
     'library_batch_no',
+    'sample_batch',
+    'sample_concentration',
+    'positive_rate',
+    'sample_qc',
     'fragment_size_bp',
     'library_concentration',
     'library_location',
@@ -823,6 +880,10 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'source_experiment_type',
   'project_goal',
   'library_batch_no',
+  'sample_batch',
+  'sample_concentration',
+  'positive_rate',
+  'sample_qc',
   'fridge_location',
   'build_remark',
   'rna_location',
@@ -928,6 +989,10 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'source_experiment_type',
   'project_goal',
   'library_batch_no',
+  'sample_batch',
+  'sample_concentration',
+  'positive_rate',
+  'sample_qc',
   'fridge_location',
   'build_remark',
   'rna_location',

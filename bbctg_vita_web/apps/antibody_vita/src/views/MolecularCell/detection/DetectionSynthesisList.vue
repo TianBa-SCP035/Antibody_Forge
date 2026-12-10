@@ -322,14 +322,13 @@
         </div>
         <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
           <div class="file-slot-head">
-            <span>{{ group.zip.original_name }}</span>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(group.zip, true)">删除压缩包</ElButton>
-          </div>
-          <div v-for="file in group.files" :key="file.id" class="file-row">
-            <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
-              {{ kindLabel(file.file_kind) }} · {{ file.original_name }}
+            <button type="button" class="list-code-text is-clickable archive-name" @click="openArchivePreview(group)">
+              {{ group.zip.original_name }}
             </button>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
+            <span class="file-slot-actions">
+              <ElButton link type="primary" @click="downloadFile(group.zip)">下载</ElButton>
+              <ElButton v-if="canEdit" link type="danger" @click="removeFile(group.zip, true)">删除压缩包</ElButton>
+            </span>
           </div>
         </div>
         <div v-for="file in looseFiles" :key="file.id" class="file-row">
@@ -361,6 +360,25 @@
     </ElDrawer>
 
     <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEdit" />
+
+    <ElDialog
+      :model-value="Boolean(archivePreview)"
+      :title="archivePreview ? archivePreview.zip.original_name : '压缩包'"
+      width="520px"
+      append-to-body
+      @update:model-value="onArchivePreviewVisible"
+    >
+      <div v-if="archivePreview">
+        <div v-for="file in archivePreview.files" :key="file.id" class="file-row">
+          <span>{{ kindLabel(file.file_kind) }} · {{ file.original_name }}</span>
+          <span class="file-slot-actions">
+            <ElButton link type="primary" @click="downloadFile(file)">下载</ElButton>
+            <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
+          </span>
+        </div>
+        <p v-if="!archivePreview.files.length" class="plate-hint">这个压缩包里没有列出文件。</p>
+      </div>
+    </ElDialog>
 
     <ElDialog v-model="handoffVisible" title="交接" width="420px" append-to-body>
       <p class="plate-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
@@ -491,6 +509,7 @@ export default {
       plateRow: null,
       productVisible: false,
       productRow: null,
+      archivePreviewZipId: null,
       editableKeys: EDITABLE,
       dateStampKeys: DATE_STAMPS,
       progressOptions: PROGRESS_OPTIONS,
@@ -575,6 +594,19 @@ export default {
         group.files.forEach((file) => grouped.add(file.id))
       })
       return files.filter((item) => !grouped.has(item.id))
+    },
+    archivePreview() {
+      const id = this.archivePreviewZipId
+      if (id == null) return null
+      return this.archiveGroups.find((group) => group.zip.id === id) || null
+    },
+  },
+  watch: {
+    drawerVisible(open) {
+      if (!open) this.archivePreviewZipId = null
+    },
+    editingId() {
+      this.archivePreviewZipId = null
     },
   },
   created() {
@@ -927,10 +959,17 @@ export default {
       }
       try {
         const saved = await deleteDetectionFile(file.id)
+        if (wholePackage && this.archivePreviewZipId === file.id) this.archivePreviewZipId = null
         this.applyOrder(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }
+    },
+    openArchivePreview(group) {
+      this.archivePreviewZipId = group?.zip?.id ?? null
+    },
+    onArchivePreviewVisible(open) {
+      if (!open) this.archivePreviewZipId = null
     },
     async downloadFile(file) {
       try {
@@ -1005,6 +1044,20 @@ export default {
   gap: 8px;
   align-items: center;
   justify-content: space-between;
+}
+
+.file-slot-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+
+.archive-name {
+  min-width: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
 }
 
 .file-row {

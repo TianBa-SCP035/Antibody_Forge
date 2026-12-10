@@ -364,6 +364,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(tx.synthesis_code, "TX-SC")
         self.assertEqual(tx.batch_label, "TX-B")
         self.assertEqual(tx.detection_remark, "不要带去\n转染")
+        self.assertEqual(tx.priority, "加急")
         self.assertIsNone(tx.remark)
         blank_source = self._synthesis(
             synthesis_order_id="SYN-BLANK",
@@ -418,6 +419,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(tx.transfection_type, "质粒转染")
         self.assertNotEqual(tx.transfection_type, "PCR转染")
         self.assertEqual(tx.status, "待转染")
+        self.assertEqual(tx.priority, "加急")
         self.assertEqual(tx.transfection_order_id, handed["transfection_order_id"])
         self.assertEqual(tx.project_code, "P3")
         self.assertEqual(tx.target_name, "PD1")

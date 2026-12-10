@@ -48,7 +48,6 @@ from utils.model_fields import clean_field, clean_text, model_fields
 from utils.normalize import normalize_target_codes, parse_row_id
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
-from utils.workbench_queue import DEFAULT_PRIORITY
 
 _O = MolecularGroupAOrder
 _File = MolecularGroupAFile
@@ -503,7 +502,7 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染，A组状态写成已完成。入库单和转染单都要有。转染单 Excel 整份抄到转染工单的附件，不解析成蛋白清单，入库单不带过去。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。上传文件不会自动交接。"""
+    """交到质粒转染，A组状态写成已完成。入库单和转染单都要有。转染单 Excel 整份抄到转染工单的附件，不解析成蛋白清单，入库单不带过去。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。优先级写成加急。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。上传文件不会自动交接。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
     _require_sheet(db, row.id, KIND_INBOUND)
@@ -526,7 +525,7 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         detection_remark=_snapshot_remark(row.detection_remark),
         supply_mode=SUPPLY_MODE_INTERNAL,
         status=TX_PENDING,
-        priority=DEFAULT_PRIORITY,
+        priority="加急",
         plate_nos=[],
         pcr_rows=[],
         created_by=(created_by or "").strip() or None,

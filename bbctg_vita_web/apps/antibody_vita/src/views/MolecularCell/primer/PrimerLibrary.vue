@@ -37,6 +37,7 @@
             plain
             :disabled="!selectedIds.size"
             :loading="batching"
+            :class="{ 'no-permission-btn': !canManage }"
             @click="runBatch({ remove: true })"
           >
             删除
@@ -259,7 +260,7 @@
                 plain
                 :icon="Delete"
                 :loading="deletingId === row.id"
-                :class="{ 'no-permission-btn': !canEdit }"
+                :class="{ 'no-permission-btn': !canManage }"
                 @click="removeRow(row)"
               >
                 删除
@@ -357,6 +358,7 @@ import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
 import { listPageMixin } from '#/utils/listPage';
 import { listTableLockMixin } from '#/utils/listTableLock';
 import { hasAccessCode } from '#/utils/accessCode';
+import { canManageModule } from '#/utils/molecularManage';
 
 import PrimerEditorDialog from './PrimerEditorDialog.vue';
 import PrimerImportDialog from './PrimerImportDialog.vue';
@@ -509,6 +511,9 @@ export default {
     },
     canEdit() {
       return hasAccessCode(this.userStore.userInfo, PRIMER_EDIT);
+    },
+    canManage() {
+      return canManageModule(this.userStore.userInfo, 'molecular.primer.manage');
     },
     seriesCards() {
       return [
@@ -692,6 +697,11 @@ export default {
       this.selectionMode = true;
     },
     async runBatch(action) {
+      if (action.remove && !this.canManage) {
+        ElMessage.warning('您没有权限删除引物');
+        return;
+      }
+      if (!action.remove && !this.editable()) return;
       const ids = [...this.selectedIds];
       if (!ids.length) {
         ElMessage.warning('请先勾选引物');
@@ -813,7 +823,10 @@ export default {
       }
     },
     async removeRow(row) {
-      if (!this.editable()) return;
+      if (!this.canManage) {
+        ElMessage.warning('您没有权限删除引物');
+        return;
+      }
       try {
         await ElMessageBox.confirm(
           `确认删除「${row.name}」？删除后不能恢复。已被文库工单使用的引物请改用停用。`,

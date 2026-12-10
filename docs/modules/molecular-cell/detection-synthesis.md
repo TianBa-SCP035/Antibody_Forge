@@ -1,6 +1,6 @@
 # 分子与细胞 · 检测与合成
 
-> PCR 转染点交接后单独的一步。结题只结束这张检测单；交接在合成与验证新建工单，订单号用检测单号。侧栏角标是该登录人上次点进检测与合成之后新建的单数；没点开过从 0 起，0 不显示。相关：[转染与表达](./transfection.md) · [合成与验证](../discovery/synthesis-progress.md) · [发现工作台](../discovery/workbench.md)
+> PCR 转染点交接后单独的一步。结题只结束这张检测单；交接在合成与验证新建工单，订单号用检测单号。侧栏未读只给 `molecular.detection_synthesis.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。相关：[转染与表达](./transfection.md) · [合成与验证](../discovery/synthesis-progress.md) · [发现工作台](../discovery/workbench.md)
 
 ## 1. 入口与权限
 
@@ -14,12 +14,13 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果 |
-| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、送测日期、合成日期、备注、序列分析人；上传和删除测序文件；结题；交接；删除整张检测单；手填产物实验详情并上传结果。也能改进度 |
+| `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、备注、序列分析人；上传和删除测序文件；手填产物实验详情并上传结果。也能改进度 |
+| `molecular.detection_synthesis.manage` | `action` | 送测日期、合成日期、结题、交接、删除整张检测单。只登记，不进角色包，不在这里授予 |
 | `molecular.detection_synthesis.status_edit` | `action` | 只改进度 `source_status`。不进任何角色或权限包，个人特批另开。不能改其他字段，不能结题、交接、删除整张检测单、上传或删除文件 |
 
 这个状态码只登记在权限点里，不写进角色和权限包。
 
-删除整张检测单不另建权限码。有整页编辑码的人可以删；显示名是杨静的人没有这个编辑码也可以删。其他人操作列不渲染删除，接口同样拒绝。
+删除整张检测单、结题、交接和开始日期用 `molecular.detection_synthesis.manage`。总管理杨静（工号 BJ1404）也能点。编辑码不够。测序文件的删除仍用编辑码。
 
 已经有 `molecular.page.transfection` 的权限包加上页面码，已经有 `molecular.transfection.edit` 的权限包加上编辑码。
 
@@ -59,7 +60,7 @@
 结题和交接都要整页编辑码。只有状态码的人不能点。页面上的文案是「结题」和「交接」，不再放「直接结题」。删除另按下面的人放行。
 
 - **结题**：检测单 `status` 改成 `结题`。不写结题方式，不建转染单，不建合成单，不改转染单。已经是 `结题` 再点拒绝。旧的 `已结题` 不改写成 `结题`，再点也拒绝，状态和 `updated_at` 都不动。已经交接过的再点结题也拒绝。
-- **删除**：操作列在结题、交接旁边。点之前确认：只删这一张检测单，不删来源转染单，也不改转染状态。有整页编辑码，或显示名是杨静，才渲染按钮，接口按同一条放行。删掉 `molecular_detection_order` 这一行，以及它的测序文件、FACS 文件、ELISA、靶标、阳性对照。磁盘上这几份文件一并去掉。不改 `molecular_transfection_order`，也不删已经交出去的合成单。
+- **删除**：操作列在结题、交接旁边。点之前确认：只删这一张检测单，不删来源转染单，也不改转染状态。模块管理人和总管理杨静才渲染按钮。删掉 `molecular_detection_order` 这一行，以及它的测序文件、FACS 文件、ELISA、靶标、阳性对照。磁盘上这几份文件一并去掉。不改 `molecular_transfection_order`，也不删已经交出去的合成单。
 - **交接**：先弹出页面，送测转码、合成个数、工单批次必填。弹窗可以带出对应 PCR 转染单上已有的值，以提交的为准；空着或个数不是正整数就拒绝，不建单。然后在合成与验证新建一张 `常规合成`。不建质粒转染单，不调用转染的 `handoff_to_synthesis`。订单号写检测单号 `DET-`，避免和转染交接出去的 `TRF-` 撞号。从对应 PCR 转染单抄 `project_code`、`study_type`、`pm`、`target_name`、`target_codes`、`target_type`、`mouse_strain`、`priority`。供应方式用转染单上的，空着写 `内部转染`。送测转码、合成个数、工单批次用弹窗里的，不再按板号行数或 1 去兜。不因为没导入蛋白拦住。合成日期、发货日期留空。交完检测单 `status` 改成 `已合成`，结题方式 `合成质粒`，记下合成单号。不改转染单状态，不改转染单的 `updated_at`。已经交接过的再点拒绝，不建第二张。已经结题或旧的已结题也不能再交接。
 
 合成单状态仍按合成与验证现有规则推导，不另写状态。有订单号时是 `合成中`；供应方式不是合成到货、即使还没有订单号，也会是 `合成中`。这里始终写入订单号 `DET-`，所以这张单是 `合成中`。合成到货但已经有订单号时，现有推导同样是 `合成中`。
@@ -73,7 +74,7 @@
 | `POST` | `/stamp` | 编辑 | 字段 `field` 为 `test_sent_on` 或 `synthesis_on`，写成当天。已有日期再点仍写成当天，不改进度和结题状态 |
 | `POST` | `/conclude` | 编辑 | 结题，状态改成 `结题` |
 | `POST` | `/handoff_plasmid` | 编辑 | 交接。必填 `synthesis_code`、`synthetic_count`、`batch_label` |
-| `POST` | `/delete` | 编辑，或显示名是杨静 | 删除这一张检测单和子表。不删来源转染单，不改转染状态 |
+| `POST` | `/delete` | `molecular.detection_synthesis.manage` | 删除这一张检测单和子表。不删来源转染单，不改转染状态 |
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
 | `GET` | `/files/{file_id}` | 页面 | 下载测序文件 |

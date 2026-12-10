@@ -1,5 +1,5 @@
 # 分子与细胞 · 文库构建
-> 承接上游发现交接或手工创建的建库任务，记录各工艺关键数据、产物位置与内部胶图/引物质控。侧栏角标是该登录人上次点进文库构建列表之后新建的工单数，NGS入库记录单独计；没点开过从 0 起，0 不显示。文库质控不标。出库审核的角标是细胞申请和（有审核码时）mRNA 出库申请里、上次点进该页之后新建的张数。相关：[引物库](./primer-library.md) · [转染与表达](./transfection.md) · [NGS测序](../discovery/ngs.md) · [发现工作台](../discovery/workbench.md) · [项目工作台共用约定](../workbench.md)
+> 承接上游发现交接或手工创建的建库任务，记录各工艺关键数据、产物位置与内部胶图/引物质控。侧栏未读只给该模块管理人和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。文库构建、NGS入库记录、出库审核各计各的。文库质控不标。相关：[引物库](./primer-library.md) · [转染与表达](./transfection.md) · [NGS测序](../discovery/ngs.md) · [发现工作台](../discovery/workbench.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 
@@ -15,7 +15,10 @@
 |---|---|---|
 | `molecular.page.library` | `page` | 访问文库构建列表；查询列表（`/list`）、表头筛选值（`/column_values`）、已录入靶点（`/recorded_targets`）、下拉枚举（`/options`）、启用引物选项（`/catalog/options`）及导出列表（`/export_list`） |
 | `molecular.page.library_detail` | `page` | 访问文库质控详情页；查询工单质检文件与测序包（`/files/list`）、下载或在线预览文件（`/files/download`）、查询下拉枚举（`/options`）及启用引物选项（`/catalog/options`） |
-| `molecular.library.edit` | `action` | 新建、编辑、取消、删除工单（`/save`、`/batch_save`、`/delete`），发现交接查询与创建（`/by-discovery`、`/handoff`），以及冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`）；申请人可以提交申请，但候选与提交返回不下发冻存位置 |
+| `molecular.library.edit` | `action` | 新建、编辑、取消工单（`/save`、`/batch_save`），发现交接查询与创建（`/by-discovery`、`/handoff`），以及冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`）；申请人可以提交申请，但候选与提交返回不下发冻存位置。删除和交接要 `molecular.library.manage` |
+| `molecular.library.manage` | `action` | 文库构建模块管理人：删除工单、单细胞孔板交到转染、一键交 NGS。只登记，不进角色包，不在这里授予 |
+| `molecular.library_inbound.manage` | `action` | NGS入库记录模块管理人。这一页还没有开始、结束、删除、交接。只登记，不进角色包 |
+| `molecular.cell_checkout.manage` | `action` | 出库审核模块管理人。审核仍走原来的审核码。只登记，不进角色包 |
 | `molecular.page.cell_checkout` | `page` | 访问独立「出库审核」页（`/molecular-cell/cell-checkout`）的细胞块，查看出库申请与库管质控信息及图片。有 mRNA 审核码的人进同一页，只看 mRNA 块 |
 | `molecular.library.cell_checkout.review` | `action` | 库管出库审核与质控：审核冻存细胞出库申请（`/cell_checkout/review`）、保存明细质控结论/说明与上传/删除质控图片，以及发现工作台留存细胞直接出库；查看申请单及质控图片接受 `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` |
 | `molecular.library.file.manage` | `action` | 质检文件预检与上传（`/files/preflight`、`/files/upload_batch`）、文件改名/标最终/框选区域（`/files/update`）、删除文件或测序包（`/files/delete`）；更新已有工单且仅修改质检结论四字段（`qc_result`、`qc_owner`、`qc_on`、`qc_note`）时，`/save` 与 `/batch_save` 亦接受本权限 |
@@ -27,12 +30,11 @@
 | `molecular.library.type.plasma_ngs` | `data` | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | `data` | 限定噬菌体展示：规则同上 |
 | `molecular.library.type.phage_ngs` | `data` | 限定噬菌体 NGS：规则同上 |
-| `molecular.library.phage_ngs.sample` | `action` | 个人码，不进任何角色包。有这个码、又没有 `molecular.library.type.phage_ngs` 的人可以新建噬菌体 NGS；列表、详情、Excel 和接口里噬菌体 NGS 只返回交接日期、项目编号、样品批次、样品浓度、阳性率、质控。文库样品和其他字段不返回。原来能看的其他建库类型不受影响。已有噬菌体 NGS 类型码的人仍看全部字段 |
 
 **按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划范围、不放行接口，能不能改仍看上表的编辑与质检权限。
 
 - 一个都没配的人不限；配了其中几种的人只能看、改这几种（多个取并集，角色和个人覆盖合并计算）；七种都配上的人一张工单都看不到，页面仍可进。超级管理员不受限。只配类型权限点 = 只能查看这些类型；再加编辑或质检权限 = 只能在这些类型里编辑或管质检。
-- 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。例外：`molecular.library.phage_ngs.sample` 且没有噬菌体 NGS 类型码时，列表、保存、导出和发现交接可以多看到噬菌体 NGS，但只进出样品六项。质检文件、删除、出库、入库和交 NGS 仍按原范围；一个类型码都没配的人，这些接口也打不开噬菌体 NGS。
+- 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。
 - 批量质检上传先按全部工单匹配文件名再收窄，匹配到范围外工单的文件跳过并提示「建库编号 X 不在你可查看的建库类型内」，不会改挂到别的工单。
 - 测序包是多张工单共看的文件夹：包里还关联范围外工单时，不往该包追加文件（另存新包），也不能在文件夹预览里删除其中的文件；解除本工单与包的关联不受影响。
 - 发现交接查询（`/by-discovery`）只返回范围内的已有工单与建议；建议按全部已有工单计算，范围外已建过的类型不会被重复建议。
@@ -69,10 +71,6 @@
 | `rna_location`、`cdna_location`、`library_location` | 材料与产物位置 | 最长 255 字符（`library_location` 保留换行）。`library_location` 不再把状态推进为已完成。混管 H/K/L 一键入库时，已填引物的链把库位置按换行写入这一列，格式是链别加大写建库编号再加冒号和孔位，例如 `HC716:3-4-4-G6` |
 | `fridge_location` | 库位置 | 最长 64。一键入库写入，保存接口不改。编号规则同 mRNA 冰箱：4 层、每层 5 架、每架 20 格、每格 9×9，如 `1-1-1-A1`。分配时把 `3-4-4-G5` 和已有库位置、以及旧 `library_location` 里能拆出的同样式孔位都当成已占，从最靠后的下一个孔往后排，不回填前面的空孔。混管 H/K/L 分行后的整段不超过 64 字时，库位置和文库位置写成同一段；列表和 Excel 按换行显示 |
 | `library_batch_no` | 库批次号 | 已有列，七种建库类型都能手填，空着存空。页面称库批次号 |
-| `sample_batch` | 样品批次 | 仅 `phage_ngs`，可空 `VARCHAR(128)`，不回填。其他建库类型保存时清空 |
-| `sample_concentration` | 样品浓度 | 仅 `phage_ngs`，可空 `VARCHAR(64)`。界面和导出表头写「样品浓度 ng/ul」 |
-| `positive_rate` | 阳性率 | 仅 `phage_ngs`，可空 `VARCHAR(1000)`，保留换行 |
-| `sample_qc` | 质控 | 仅 `phage_ngs`，可空 `VARCHAR(1000)`，保留换行。界面名字是「质控」，不改 `qc_result`、`qc_owner`、`qc_on`、`qc_note` |
 | `build_remark` | 建库备注 | 最长 1000，保留换行，空着存空。不写入 `remark` |
 | `cdna_concentration`、`library_concentration`、`initial_library_size`、`effective_library_size` | 浓度与库容 | 最长 64 字符，按实验员原文保存。只看混管 H/K/L 时，cDNA 浓度、H 浓度、K 浓度、L 浓度表头加上 `ng/ul`，这一类型不显示文库浓度列，字段仍保留。只看混管 Barcode 时，文库浓度表头加上 `ng/ul`，列仍在 |
 | `h/k/l_forward/reverse_primer_id`、`h/k/l_forward/reverse_primer_name`、`h/k/l_primer_concentration` | H/K/L 引物与浓度 | 仅 `pooled_bcr` 使用；保存引物字典 ID、名称快照（最长 128）及浓度文本（最长 64） |
@@ -93,7 +91,7 @@
 | `peripheral_blood_bcr` | 外周血 BCR | `retro_orbital_blood`（眼眶血）、`other_blood`（其他外周血） | `blood_collected_on`、`immunization_stage`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
 | `plasma_ngs` | 浆细胞 NGS | `spleen_grind`（脾脏研磨） | `group_name`、`instrument_on`、`positive_cell_count`、`cell_type`（默认 `浆细胞`）、`rna_location`、`cdna_location`、`library_location`、`library_concentration`、`fragment_size_bp`；`sample_type` 仅限 `nano` 或 `lite` |
 | `phage_display` | 噬菌体展示 | `direct`（细胞/核酸） | `group_name`、`source_experiment_type`、`project_goal`、`instrument_on`、`positive_cell_count`（页面称全细胞数量）、`library_batch_no`、`cell_type`、`target_forms`、`rna_location`、`cdna_location`、`library_location`、`initial_library_size`、`effective_library_size` |
-| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | 详情「噬菌体样品」：`group_name`、`source_experiment_type`、`project_goal`，以及 `received_on`（交接日期）、`source_project_code`（项目编号）、`sample_batch`、`sample_concentration`、`positive_rate`、`sample_qc`。后两列交接日期和项目编号只在这一栏出现，基本信息和样品交接不再重复。详情「文库样品」：`fragment_size_bp`、`library_location`、`library_concentration`。另有 `library_batch_no`、`index_mode` 及 i7/i5。建库编号仍在基本信息 |
+| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | `group_name`、`source_experiment_type`、`project_goal`、`library_batch_no`、`library_location`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
 
 ### 2.3 引物引用与测序文件核对
 
@@ -173,7 +171,7 @@
   - 表头筛选覆盖除 `target_codes`（靶点编号）和 `actions`（操作）外的全部列；`plate_nos` 按 JSON 数组包含匹配。
   - 右键「查询」清空全部筛选与表头条件。筛选条件、排序与页码保存在浏览器存储中，从质控详情页返回时恢复。
 - **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行分配新库位置，状态改为 `已完成`，并写一条 NGS 入库记录，入库日期是点击当天。除混管 H/K/L 外，每行仍只分一个孔，写入 `fridge_location`，不改 `library_location`。混管 H/K/L 以已填的 H/K/L 引物为准：这条链的正向或反向引物有字才占一个孔，没填的链不占、也不写空行；顺序是 H、然后 K、然后 L。每行写成「链别 + 大写建库编号 + 冒号 + 孔位」，换行放进 `library_location`。整段不超过 64 字时 `fridge_location` 写同一段，超过则库位置只留孔位。没填任何一条链的引物时，仍只分一个孔，不改 `library_location`。列表和 Excel 的库位置、文库位置按换行显示。
-- **一键交 NGS**：`molecular.library.edit` 或 `discovery.ngs.edit`。没有新库位置的不交并说明。有库位置的走原来的交接。单细胞孔板、已取消仍不能交。同一张仍可以交多次。原来的单行「交接」也要求有新库位置；单细胞孔板交转染不看库位置。
+- **一键交 NGS**：`molecular.library.manage`。编辑码留在路由依赖里，处理前仍要管理人。没有新库位置的不交并说明。有库位置的走原来的交接。单细胞孔板、已取消仍不能交。同一张仍可以交多次。原来的单行「交接」也要求有新库位置；单细胞孔板交转染不看库位置。
 - **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。日期分组下面，这一次入库再按库批次号每一批一行，图只挂在这一次的这一行，不跟别的日期或另一次点击串在一起，也只能在入库当天传。看图和补传都要这次入库里有自己权限范围内的工单。没填库批次号的在这一次里合成一行。旧 `library_location` 里能拆出孔位、并且还没有 NGS 入库记录的，按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行，原有位置不按库批次号传图。已经有入库记录的不再重复放进原有位置。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。库位置格子按换行显示。
 - **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、库批次号、库位置、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。
 - **操作列（`LibraryRowActions.vue`）**：行操作列与抽屉顶部工具栏固定三个按钮（抽屉里另有「冻存出库」，见 §4.5）：
@@ -181,8 +179,8 @@
 | 按钮 | 权限 | 行为 |
 |---|---|---|
 | **质检** | `molecular.page.library_detail` | 跳转 `/molecular-cell/library-construction/result?id=<id>` |
-| **交接** | 单细胞孔板：`molecular.library.edit` 或 `molecular.transfection.edit`；其余测序类：`molecular.library.edit` 或 `discovery.ngs.edit` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后调用 `POST /api/discovery/ngs/handoff_library` 新建一条测序单，同一文库可多次交接，见 [NGS测序](../discovery/ngs.md) |
-| **删除** | `molecular.library.edit` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包，以及这条工单的入库记录；这一批没有别的工单时再删入库图片。已交接为转染或 NGS 测序工单的不能删除，存在待审核冻存细胞出库申请的不能删除 |
+| **交接** | `molecular.library.manage` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后调用 `POST /api/molecular-cell/library-orders/handoff_ngs` 交到 NGS测序，同一文库可多次交接 |
+| **删除** | `molecular.library.manage` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包，以及这条工单的入库记录；这一批没有别的工单时再删入库图片。已交接为转染或 NGS 测序工单的不能删除，存在待审核冻存细胞出库申请的不能删除 |
 
 ### 4.2 新建、Excel 批量编辑与导出
 
@@ -293,9 +291,9 @@
 | `POST` | `/api/molecular-cell/library-orders/batch_save` | `molecular.library.edit`（每条均仅改上述 4 个质检字段时也接受 `molecular.library.file.manage`） | 批量事务更新已有工单（单次最多 500 条，任一条失败整批回滚） |
 | `POST` | `/api/molecular-cell/library-orders/export_list` | `molecular.page.library` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/library-orders/handoff` | `discovery.workbench.edit` 或 `molecular.library.edit` | 从发现工作台交接批量创建建库工单并更新发现状态 |
-| `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.edit` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |
+| `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.manage` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |
 | `POST` | `/api/molecular-cell/library-orders/inbound` | `molecular.library.edit` | 勾选工单一键入库，写入库位置、已完成和 NGS 入库记录 |
-| `POST` | `/api/molecular-cell/library-orders/handoff_ngs` | `molecular.library.edit` 或 `discovery.ngs.edit` | 勾选后一键交到 NGS测序，没有库位置的跳过 |
+| `POST` | `/api/molecular-cell/library-orders/handoff_ngs` | `molecular.library.manage` | 勾选后一键交到 NGS测序，没有库位置的跳过 |
 | `POST` | `/api/molecular-cell/library-orders/inbound_records` | `molecular.page.library` | NGS 入库记录，按入库日期分界，含原有位置 |
 | `POST` | `/api/molecular-cell/library-orders/inbound_images` | `molecular.library.edit` | 入库当天给这一批补传图片 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |

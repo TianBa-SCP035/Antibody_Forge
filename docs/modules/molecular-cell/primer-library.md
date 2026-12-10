@@ -1,5 +1,5 @@
 # 分子与细胞 · 引物库
-> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。侧栏角标是该登录人上次点进引物库之后新建的条数；没点开过从 0 起，0 不显示。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
+> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。侧栏未读只给 `molecular.primer.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 
@@ -13,7 +13,8 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.primer` | `page` | 访问引物库页面；查询列表（`/list`）、表头筛选候选值（`/column_values`）、全选 ID（`/ids`）、导出 Excel（`/export`）及引物下拉选项（`/options`） |
-| `molecular.primer.edit` | `action` | 单条新增与修改（`/save`）、单条删除（`/delete`）、批量改系列/改方向/启停（`/batch_update`）、批量删除（`/batch_delete`）、Excel 批量导入（`/batch_save`） |
+| `molecular.primer.edit` | `action` | 单条新增与修改（`/save`）、批量改系列/改方向/启停（`/batch_update`）、Excel 批量导入（`/batch_save`） |
+| `molecular.primer.manage` | `action` | 单条删除和批量删除。只登记，不进角色包，不在这里授予 |
 | `molecular.page.library`、`molecular.page.library_detail` | `page` | 在文库构建列表与质控详情页调用 `GET /catalog/options` 查询启用引物 |
 
 ## 2. 数据与编号
@@ -88,7 +89,7 @@
 | `POST` | `/api/molecular-cell/library-orders/catalog/save` | `molecular.primer.edit` | 单条新增或修改引物 |
 | `POST` | `/api/molecular-cell/library-orders/catalog/ids` | `molecular.page.primer` | 按当前筛选条件返回全部匹配引物 ID（供跨页全选） |
 | `POST` | `/api/molecular-cell/library-orders/catalog/batch_update` | `molecular.primer.edit` | 按勾选 ID 批量修改系列、方向或启停状态（单次最多 5000 条） |
-| `POST` | `/api/molecular-cell/library-orders/catalog/batch_delete` | `molecular.primer.edit` | 按勾选 ID 批量删除引物（单次最多 5000 条，自动跳过已被文库工单使用的引物） |
-| `POST` | `/api/molecular-cell/library-orders/catalog/delete` | `molecular.primer.edit` | 删除单条未被文库工单使用的引物 |
+| `POST` | `/api/molecular-cell/library-orders/catalog/batch_delete` | `molecular.primer.manage` | 按勾选 ID 批量删除引物（单次最多 5000 条，自动跳过已被文库工单使用的引物） |
+| `POST` | `/api/molecular-cell/library-orders/catalog/delete` | `molecular.primer.manage` | 删除单条未被文库工单使用的引物 |
 | `POST` | `/api/molecular-cell/library-orders/catalog/batch_save` | `molecular.primer.edit` | 按名称批量导入新增或更新引物（单次最多 1000 条，单事务） |
 | `POST` | `/api/molecular-cell/library-orders/catalog/export` | `molecular.page.primer` | 按当前筛选与排序导出引物库 Excel |

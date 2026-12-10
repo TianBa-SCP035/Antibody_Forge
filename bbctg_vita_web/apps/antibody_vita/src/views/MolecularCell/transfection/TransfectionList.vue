@@ -235,7 +235,7 @@
         <template v-if="canOperateSchedule" #actions="{ row }">
           <TransfectionRowActions
             :row="row"
-            :can-edit="canEdit"
+            :can-edit="canOperateSchedule"
             @proteins="openOrderProteins"
             @conclude="handleConclude"
             @handoff="handleHandoff"
@@ -249,7 +249,7 @@
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
               :row="row"
-              :can-edit="canEdit"
+              :can-edit="canOperateSchedule"
               @proteins="openOrderProteins"
               @conclude="handleConclude"
               @handoff="handleHandoff"
@@ -296,7 +296,7 @@
       <template v-if="canOperateSchedule" #actions>
         <TransfectionRowActions
           :row="editingRow"
-          :can-edit="canEdit"
+          :can-edit="canOperateSchedule"
           @proteins="openOrderProteins"
           @conclude="handleConclude"
           @handoff="handleHandoff"
@@ -442,6 +442,7 @@ import {
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadBlob } from '#/utils/file-resource'
+import { canManageModule } from '#/utils/molecularManage'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -456,7 +457,6 @@ import {
   FIELDS,
   HANDOFF_LOCKED_KEYS,
   HEADER_MENU_COLUMNS,
-  isScheduleOperator,
   ORDER_EDITOR_SECTIONS,
   PRIORITY_PLACE_AFTER,
   SCHEDULE_DATE_KEYS,
@@ -626,7 +626,7 @@ export default {
       return hasAccessCode(useUserStore().userInfo, TRANSFECTION_EDIT)
     },
     canOperateSchedule() {
-      return isScheduleOperator(useUserStore().userInfo)
+      return canManageModule(useUserStore().userInfo, 'molecular.transfection.manage')
     },
     statusTiles() {
       return STATUS_TILES
@@ -732,12 +732,17 @@ export default {
       return SCHEDULE_DATE_KEYS.has(field?.key) && !this.canOperateSchedule
     },
     canEditField(row, key) {
-      if (SCHEDULE_DATE_KEYS.has(key) && !this.canOperateSchedule) return false
+      if (SCHEDULE_DATE_KEYS.has(key)) {
+        return this.canOperateSchedule && !this.handoffLockReason(row, key)
+      }
       if (!this.canEdit || READONLY_KEYS.has(key)) return false
       return !this.handoffLockReason(row, key)
     },
     sheetCellLockReason(row, key) {
-      if (SCHEDULE_DATE_KEYS.has(key) && !this.canOperateSchedule) return '你没有权限修改这个日期'
+      if (SCHEDULE_DATE_KEYS.has(key)) {
+        if (!this.canOperateSchedule) return '你没有权限修改这个日期'
+        return this.handoffLockReason(row, key) || ''
+      }
       if (!this.canEdit) return '你没有编辑权限'
       const handedOff = this.handoffLockReason(row, key)
       if (handedOff) return handedOff
@@ -853,9 +858,15 @@ export default {
       this.editingRow.plate_nos = plateNumbersFromText(value)
     },
     async saveRowField(row, field, { force = false } = {}) {
-      if (!this.canEdit || !row?.id) return
-      if (!this.normalizeDrawerValue(row, field)) return
+      if (!row?.id) return
       const fields = this.drawerValueKeys(field)
+      const scheduleOnly = fields.length > 0 && fields.every((key) => SCHEDULE_DATE_KEYS.has(key))
+      if (scheduleOnly) {
+        if (!this.canOperateSchedule) return
+      } else if (!this.canEdit) {
+        return
+      }
+      if (!this.normalizeDrawerValue(row, field)) return
       if (!force && this.rowFieldsUnchanged(row, fields)) return
       const saved = await this.submitRowFields(row, fields)
       if (saved && field === 'synthesis_code' && this.editingId === row.id) {
@@ -919,7 +930,7 @@ export default {
       await this.submitRowFields(row, fields)
     },
     deleteBlockReason(row) {
-      if (!this.canEdit) return '您没有删除权限'
+      if (!this.canOperateSchedule) return '您没有删除权限'
       if (row.detection_order_id) return '已交接生成下游检测单，不能删除'
       return row.synthesis_order_id ? `已交接到合成与验证 ${row.synthesis_order_id}，不能删除` : ''
     },
@@ -954,7 +965,7 @@ export default {
         ElMessage.info('这张转染工单已经结题')
         return
       }
-      if (!this.canEdit) {
+      if (!this.canOperateSchedule) {
         ElMessage.warning('您没有权限结题')
         return
       }
@@ -987,7 +998,7 @@ export default {
         ElMessage.info(`已交接到合成与验证 ${row.synthesis_order_id}`)
         return
       }
-      if (!this.canEdit) {
+      if (!this.canOperateSchedule) {
         ElMessage.warning('您没有权限交接转染工单')
         return
       }

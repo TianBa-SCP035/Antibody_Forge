@@ -6,7 +6,7 @@ import {
   type MenuUnreadCounts,
 } from '#/api/molecularMenuUnread';
 
-/** 看得见的列表。文库质控、转染表不在这里，点进去也不清文库或转染的角标。 */
+/** 看得见的列表。打开列表不清未读。数字只给该模块管理人和总管理，0 不显示。文库质控、转染表不在这里。 */
 const PATH_TO_KEY: Record<string, string> = {
   '/molecular-cell/primer-library': 'primer',
   '/molecular-cell/library-construction': 'library',

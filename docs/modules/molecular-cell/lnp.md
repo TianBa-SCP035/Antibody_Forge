@@ -10,7 +10,7 @@
 | mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 本页申请出库。审核在出库审核页的 mRNA 块，码仍是 `molecular.mrna.checkout.review` |
 | 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 杨静、梁晓东只看已确认。其他人看当周全部。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。备注和导出用页面权限，确认码不能改备注。确认码不进角色包，不给杨静、梁晓东加 |
 
-三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计；每一页是该登录人上次点进该列表之后新建的条数，没点开过从 0 起，0 不显示。杨静、梁晓东的每周需求只数已确认的。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
+三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计。未读只给 LNP 模块管理人 `molecular.lnp.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。这三页目前没有开始、结束、删除、交接，未读会一直留着，直到以后有这类操作。清其中一页不影响另外两页。杨静、梁晓东的每周需求只数已确认的。`molecular.lnp.manage` 不是 `molecular.lnp_weekly.confirm`。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
 页面码应补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。审核码、确认码不进角色包，也不在这次写进生产库。
 

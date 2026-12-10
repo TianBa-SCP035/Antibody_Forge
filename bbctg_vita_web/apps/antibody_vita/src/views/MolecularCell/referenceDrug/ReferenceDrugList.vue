@@ -106,7 +106,7 @@
         </ElTableColumn>
         <ElTableColumn label="合成开始时间" min-width="168">
           <template #default="{ row }">
-            <span v-if="canOperate && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
+            <span v-if="canManage && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
             <span v-else>{{ row.synthesis_started_at || '-' }}</span>
@@ -114,7 +114,7 @@
         </ElTableColumn>
         <ElTableColumn label="合成结束时间" min-width="168">
           <template #default="{ row }">
-            <span v-if="canOperate && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
+            <span v-if="canManage && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
               <ElButton size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
             </span>
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
@@ -133,7 +133,7 @@
           <template #default="{ row }">
             <div class="action-cell" @click.stop>
               <ElButton
-                v-if="canOperate"
+                v-if="canManage"
                 class="list-table-action-btn"
                 type="warning"
                 plain
@@ -205,6 +205,7 @@ import {
 } from '#/api/molecularReferenceDrug'
 import { WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { canManageModule } from '#/utils/molecularManage'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 
 const TEXT_COLUMNS = [
@@ -270,6 +271,9 @@ export default {
     },
     canOperate() {
       return this.canEdit && this.canEditOrder
+    },
+    canManage() {
+      return canManageModule(useUserStore().userInfo, 'molecular.reference_drug.manage')
     },
   },
   created() {
@@ -349,7 +353,7 @@ export default {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
-      if (!this.canOperate || !row?.id || row[key]) return
+      if (!this.canManage || !row?.id || row[key]) return
       if (key !== 'synthesis_started_at' && key !== 'synthesis_ended_at') return
       if (key === 'synthesis_started_at' && this.isTerminalStatus(row.status)) return
       const token = `${row.id}:${key}`
@@ -421,7 +425,7 @@ export default {
       }
     },
     async deleteRow(row) {
-      if (!this.canOperate || !row?.id) return
+      if (!this.canManage || !row?.id) return
       const token = `${row.id}:delete`
       if (this.stamping[token]) return
       try {

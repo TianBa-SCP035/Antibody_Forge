@@ -1,6 +1,6 @@
 # 分子与细胞 · A组构建
 
-> 自己新建，或从合成与验证的改造单下过来。直接结题不建下游单；交质粒转染新建一张 `质粒转染`。侧栏角标是该登录人上次点进 A组构建之后新建的单数；没点开过从 0 起，0 不显示。相关：[合成与验证](../discovery/synthesis-progress.md) · [转染与表达](./transfection.md)
+> 自己新建，或从合成与验证的改造单下过来。直接结题不建下游单；交质粒转染新建一张 `质粒转染`。侧栏未读只给 `molecular.group_a.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。相关：[合成与验证](../discovery/synthesis-progress.md) · [转染与表达](./transfection.md)
 
 ## 1. 入口与权限
 
@@ -14,10 +14,11 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.group_a` | `page` | 打开页面、查询、新建、改手填字段、上传和下载策略表格 |
-| `molecular.group_a.handoff` | `action` | 直接结题、交到质粒转染、删除这一张 A组单 |
+| `molecular.group_a.manage` | `action` | 点开始、点完成、直接结题、删除这一张、交到质粒转染。只登记，不进角色包，不在这里授予 |
+| `molecular.group_a.handoff` | `action` | 旧码。结题、删除、交质粒已改由 `molecular.group_a.manage` 控制 |
 | `molecular.group_a.place_from_synthesis` | `action` | 在合成与验证把改造单下到 A组 |
 
-能进页面的人就能新建和改手填字段。直接结题、交质粒转染、删除这一张 A组单，没有 `molecular.group_a.handoff` 会被拒绝，删除按钮也不画。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`，不认交接码。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。交接码只给杨静、王雅洁的个人特批；王雅洁另有一条页面码特批。下单码不进角色权限包，另给彭湃、闫忠泽个人特批。不新建角色，不加给 `system.*`。
+能进页面的人就能新建和改手填字段。点开始、点完成、直接结题、删除这一张、交质粒转染要 `molecular.group_a.manage`，总管理杨静（工号 BJ1404）也能点。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。管理人码只登记，不进角色包，不在这里授予。下单码不进角色权限包。不新建角色，不加给 `system.*`。
 
 ## 2. 两种下单
 
@@ -69,9 +70,9 @@
 | `POST` | `/list` | 页面 | 分页列表。`keyword` 搜内部工单号、系统订单号、项目、靶点、PM、小鼠品系、转染单号、来源改造单号；`status` 为 `待构建`、`构建中`、`待交接` 或 `已完成`。`已完成` 含 `结题` 和 `已完成`，以及旧的 `已结题`、`已交转染` |
 | `POST` | `/save` | 页面 | 新建或改手填字段。不传 `system_order_no` 就留空 |
 | `POST` | `/handoff_synthesis` | 下单 | 请求体 `synthesis_id` 为合成单主键。只要 `molecular.group_a.place_from_synthesis` |
-| `POST` | `/conclude` | 交接 | 直接结题。没有入库单则拒绝 |
-| `POST` | `/delete` | 交接 | 删除这一张 A组单和它的文件。不删来源改造单和已交出去的转染单 |
-| `POST` | `/handoff_transfection` | 交接 | 交到质粒转染。缺入库单或转染单则拒绝，并把转染单 Excel 挂到新转染工单 |
+| `POST` | `/conclude` | 模块管理人 | 直接结题。没有入库单则拒绝 |
+| `POST` | `/delete` | 模块管理人 | 删除这一张 A组单和它的文件。不删来源改造单和已交出去的转染单 |
+| `POST` | `/handoff_transfection` | 模块管理人 | 交到质粒转染。缺入库单或转染单则拒绝，并把转染单 Excel 挂到新转染工单 |
 | `POST` | `/files/upload` | 页面 | 表单字段 `order_id`、`file`，可选 `file_kind`（`入库单` 或 `转染单`；空为策略表格） |
 | `POST` | `/files/delete` | 页面 | 按文件 ID 删除这一份文件，不删 A组单 |
 | `GET` | `/files/{file_id}` | 页面 | 下载 |

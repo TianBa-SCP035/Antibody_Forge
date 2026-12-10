@@ -236,7 +236,7 @@
         </ElTableColumn>
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListStart(row)">
+            <span v-if="canManage && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListStart(row)">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
             <span v-else>{{ row.start_date || '-' }}</span>
@@ -244,7 +244,7 @@
         </ElTableColumn>
         <ElTableColumn label="结束时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.conclude_date" @mousedown.stop @click.stop="stampListFinish(row)">
+            <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampListFinish(row)">
               <ElButton size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
@@ -270,7 +270,7 @@
           <template #default="{ row }">
             <GroupBRowActions
               :row="row"
-              :can-edit="canEdit"
+              :can-edit="canManage"
               @close="handleClose"
               @delete="handleDelete"
             />
@@ -320,6 +320,7 @@ import {
 import { WorkbenchStatusEditor } from '#/components/workbench'
 import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
+import { canManageModule } from '#/utils/molecularManage'
 
 const CELL_KEYS = [
   'project_code',
@@ -385,6 +386,9 @@ export default {
     },
     canEdit() {
       return hasAccessCode(this.userInfo, GROUP_B_EDIT)
+    },
+    canManage() {
+      return canManageModule(this.userInfo, 'molecular.group_b.manage')
     },
     canEditRemark() {
       const name = String(this.userInfo.realName || this.userInfo.displayName || this.userInfo.display_name || '').trim()
@@ -470,7 +474,7 @@ export default {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampListStart(row) {
-      if (!this.canEdit || !row?.id || row.start_date || this.isTerminalStatus(row.status)) return
+      if (!this.canManage || !row?.id || row.start_date || this.isTerminalStatus(row.status)) return
       const token = `${row.id}:start_date`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
@@ -497,7 +501,7 @@ export default {
         ElMessage.warning('这是旧的已完成，不能改成结题')
         return
       }
-      if (!this.canEdit) {
+      if (!this.canManage) {
         ElMessage.warning('您没有权限结题')
         return
       }
@@ -528,7 +532,7 @@ export default {
     },
     async handleDelete(row) {
       if (!row?.id) return
-      if (!this.canEdit) {
+      if (!this.canManage) {
         ElMessage.warning('您没有权限删除工单')
         return
       }
@@ -557,7 +561,7 @@ export default {
       }
     },
     async stampListFinish(row) {
-      if (!this.canEdit || !row?.id || row.conclude_date) return
+      if (!this.canManage || !row?.id || row.conclude_date) return
       const token = `${row.id}:conclude_date`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }

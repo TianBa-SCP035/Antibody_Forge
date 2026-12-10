@@ -1,5 +1,5 @@
 # 分子与细胞 · 转染与表达
-> 记录 PCR 转染与质粒转染实验，并维护转染表（蛋白与重、轻链质粒的对应）。工单来自文库构建单细胞孔板交接或本模块自建。结题只改本单状态。点交接时：PCR 交到检测与合成，质粒交到合成与验证，状态都改成 `已完成`。PCR 与质粒转染的状态分开，见 2.3。侧栏角标是该登录人上次点进转染与表达列表之后新建的工单数；没点开过从 0 起，0 不显示。转染表不标。相关：[文库构建](./library-construction.md) · [检测与合成](./detection-synthesis.md) · [合成与验证](../discovery/synthesis-progress.md) · [项目工作台共用约定](../workbench.md)
+> 记录 PCR 转染与质粒转染实验，并维护转染表（蛋白与重、轻链质粒的对应）。工单来自文库构建单细胞孔板交接或本模块自建。结题只改本单状态。点交接时：PCR 交到检测与合成，质粒交到合成与验证，状态都改成 `已完成`。PCR 与质粒转染的状态分开，见 2.3。侧栏未读只给 `molecular.transfection.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。转染表不标。相关：[文库构建](./library-construction.md) · [检测与合成](./detection-synthesis.md) · [合成与验证](../discovery/synthesis-progress.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 
@@ -13,8 +13,9 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.transfection` | `page` | 访问转染与表达和转染表；查询、表头筛选候选值、导出、工单蛋白清单及其导出 |
-| `molecular.transfection.edit` | `action` | 新建、编辑、批量保存、删除工单；导入、删除蛋白清单；结题；PCR 交到检测与合成；质粒交到合成与验证；在文库构建交接单细胞孔板 |
-| `molecular.library.edit` | `action` | 在文库构建交接单细胞孔板（`/handoff_library`），不授予转染工单编辑权限 |
+| `molecular.transfection.edit` | `action` | 新建、编辑、批量保存；导入、删除蛋白清单 |
+| `molecular.transfection.manage` | `action` | 转染日期、完成日期、删除、结题、交接。只登记，不进角色包，不在这里授予 |
+| `molecular.library.manage` | `action` | 在文库构建把单细胞孔板交过来（`/handoff_library`）。编辑码留在依赖里，处理前仍要这个码 |
 
 文库交接还受文库构建的建库类型数据范围（`molecular.library.type.*`）约束：范围外的文库工单按「不存在」处理。
 
@@ -99,17 +100,17 @@ PCR 转染和质粒转染分开。列表上方的统计块仍是 `待转染`、`
 ### 3.1 列表与筛选
 
 - **统计块**：`待转染`、`转染中`、`已完成`、`已取消` 四块。点击切换状态筛选（同时清掉表头的状态条件）；计数不受顶部和表头状态条件影响。
-- **默认显示字段**（工作台视图，顺序同列）：项目编号（固定首列）、靶点、优先级、送测转码、转染类型、蛋白数、负责人、状态、上机日期、转染日期、完成日期。原订单编号、小鼠品系、PM、下单人、工单批次、靶点类型、合成个数、合成日期、发货日期、供应方式、课题类型、靶点编号、来源文库工单、板号、系统工单号、合成与验证单、备注在「显示字段」里打开；行操作按钮始终是「交接」，是否已交接看按钮悬停和抽屉标题下的说明。上机日期只显示，行内不能改。工作台和 Excel 的默认列序里，优先级都紧跟在靶点后面；浏览器里已经存过列序的，只把优先级挪到靶点右边，其余自定义列序保留，存储键不改。转染日期、完成日期和操作（蛋白、结题、交接、删除）只给显示名是杨静或杨征、并且有 `molecular.transfection.edit` 的人改、点。显示名不是这两人时，这两列只显示日期文字，不画日期选择器；工作台、Excel 和抽屉顶部的操作按钮都不渲染。保存接口仍只认编辑权，不按人名拒绝。
+- **默认显示字段**（工作台视图，顺序同列）：项目编号（固定首列）、靶点、优先级、送测转码、转染类型、蛋白数、负责人、状态、上机日期、转染日期、完成日期。原订单编号、小鼠品系、PM、下单人、工单批次、靶点类型、合成个数、合成日期、发货日期、供应方式、课题类型、靶点编号、来源文库工单、板号、系统工单号、合成与验证单、备注在「显示字段」里打开；行操作按钮始终是「交接」，是否已交接看按钮悬停和抽屉标题下的说明。上机日期只显示，行内不能改。工作台和 Excel 的默认列序里，优先级都紧跟在靶点后面；浏览器里已经存过列序的，只把优先级挪到靶点右边，其余自定义列序保留，存储键不改。转染日期、完成日期和操作（蛋白、结题、交接、删除）只给 `molecular.transfection.manage` 或总管理杨静（工号 BJ1404）。其他人这两列只显示日期文字；工作台、Excel 和抽屉顶部的操作按钮都不渲染。新建和其余编辑仍用 `molecular.transfection.edit`。
 - **常驻筛选**（顺序同列）：项目编号、靶点（`GET /recorded_targets`）、转染类型、蛋白名称（按清单里任一蛋白名称包含匹配）、负责人、转染日期起止、优先级。
 - **高级筛选**（齿轮）：完成日期起止、小鼠品系、PM、课题类型、来源文库工单号、系统工单号、备注。从文库构建交接后跳过来时按系统工单号筛选，并展开高级筛选栏。项目编号、来源文库工单号、系统工单号填单个值按包含匹配，用逗号、顿号、空格、制表符或换行分隔多个值时按完整编号匹配（单次最多 500 个）。
 - **高级操作栏**：显示字段、列表导出。右上角「新建」旁的「转染表」进入转染表查询页。
-- **工作台视图**：行内可改优先级、状态。转染日期、完成日期按上面的显示名限制。上机日期只读。质粒转染点行打开右侧抽屉，字段改完自动保存。`PCR转染` 点一下只在该行下方展开板号与重轻链（见 3.3），再点同一行才打开详情，展开不收起；点另一条 `PCR转染` 只换成展开那一行，详情不打开。送测转码只在失焦且值变了时查合成单，不在每打一个字时查。只对上 1 条：只填本单目前为空的靶点编号、靶点类型、合成个数、合成日期、发货日期（靶点类型仍空、合成单也没有类型时，按靶点库 `infer_target_type` 补）；已有值不覆盖。对上多条：不写入，抽屉列出单号、订单号、靶点、合成日期、发货日期，点一条才把这五项写上（这一次允许覆盖这五项；靶点名称、小鼠品系、工单批次、下单人、PM、供应方式不动）。对上 0 条：不清已有值，提示这个送测转码没有对上合成单。不用合成单的供应方式覆盖转染单。**Excel 视图**：批量粘贴调用 `/batch_save`（单次最多 500 条，任一条失败整批回滚），带「系统工单号」表头时按单号匹配；板号单元格只能写一行，多个板号在抽屉里改。粘贴改了送测转码时，只有唯一匹配才往空着的那五项填，同一行里手填的值优先；多条或零条不改这五项，也不拦下整批。上机日期列只读，粘贴改不了。
+- **工作台视图**：行内可改优先级、状态。转染日期、完成日期按模块管理人限制。上机日期只读。质粒转染点行打开右侧抽屉，字段改完自动保存。`PCR转染` 点一下只在该行下方展开板号与重轻链（见 3.3），再点同一行才打开详情，展开不收起；点另一条 `PCR转染` 只换成展开那一行，详情不打开。送测转码只在失焦且值变了时查合成单，不在每打一个字时查。只对上 1 条：只填本单目前为空的靶点编号、靶点类型、合成个数、合成日期、发货日期（靶点类型仍空、合成单也没有类型时，按靶点库 `infer_target_type` 补）；已有值不覆盖。对上多条：不写入，抽屉列出单号、订单号、靶点、合成日期、发货日期，点一条才把这五项写上（这一次允许覆盖这五项；靶点名称、小鼠品系、工单批次、下单人、PM、供应方式不动）。对上 0 条：不清已有值，提示这个送测转码没有对上合成单。不用合成单的供应方式覆盖转染单。**Excel 视图**：批量粘贴调用 `/batch_save`（单次最多 500 条，任一条失败整批回滚），带「系统工单号」表头时按单号匹配；板号单元格只能写一行，多个板号在抽屉里改。粘贴改了送测转码时，只有唯一匹配才往空着的那五项填，同一行里手填的值优先；多条或零条不改这五项，也不拦下整批。上机日期列只读，粘贴改不了。
 
 ### 3.2 新建、行操作
 
 - **新建**：右上角「新建」选择转染类型（默认 `质粒转染`），工作台视图创建后打开抽屉。
-- **行操作**（`TransfectionRowActions.vue`，行操作列与抽屉顶部）：蛋白、结题、交接、删除。只给显示名是杨静或杨征的人渲染；其他人整列按钮不出现，也不留禁用按钮。「蛋白」跳到转染表并按本单工单号筛选。
-- **结题**（行操作与抽屉顶部，和交接同一排）：PCR 和质粒都有。确认后本单状态改为 `结题`。不新建检测与合成单，不新建合成与验证单，不补日期，不撤销已经交接出去的单。已经是 `结题` 再点会拒绝。权限用 `molecular.transfection.edit`。
+- **行操作**（`TransfectionRowActions.vue`，行操作列与抽屉顶部）：蛋白、结题、交接、删除。只给转染模块管理人和总管理杨静渲染；其他人整列按钮不出现。「蛋白」跳到转染表并按本单工单号筛选。
+- **结题**（行操作与抽屉顶部，和交接同一排）：PCR 和质粒都有。确认后本单状态改为 `结题`。不新建检测与合成单，不新建合成与验证单，不补日期，不撤销已经交接出去的单。已经是 `结题` 再点会拒绝。权限用 `molecular.transfection.manage`。
 - **交接**（行操作与抽屉顶部）：按转染类型分开。PCR 交到检测与合成，质粒交到合成与验证；点下去都把状态改成 `已完成`。完成日期空着补今天，PCR 的转染日期也空就先补今天。按钮始终是「交接」。已经交过对应下游时再点不再建单。PCR 交接后不能再改转染类型、状态、转染日期、完成日期。见第 4 节。
 - **删除**：已交到合成与验证或已交接生成下游检测单的工单不能删除。删除时一并删除蛋白清单；本单登记的蛋白没有别的工单在用时从转染表删除，仍在用的保留，登记工单置空。若这张单上有 A组交来的转染单 Excel，连那一行和磁盘文件一起删。
 - **A组交来的转染单**：抽屉里蛋白清单上方，有文件才显示名字，点名字下载。列表行带 `handoff_file`（`id`、`original_name`），没有就是空。不进蛋白导入。入库单不会出现在这里。
@@ -159,12 +160,12 @@ PCR 转染和质粒转染分开。列表上方的统计块仍是 `待转染`、`
 | `POST` | `/api/molecular-cell/transfection/export_list` | `molecular.page.transfection` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/transfection/save` | `molecular.transfection.edit` | 新建（只传 `transfection_type`）或修改工单 |
 | `POST` | `/api/molecular-cell/transfection/batch_save` | `molecular.transfection.edit` | Excel 批量保存（单次最多 500 条，单事务） |
-| `POST` | `/api/molecular-cell/transfection/delete` | `molecular.transfection.edit` | 删除未交接的工单。有交接 Excel 时一并删除 |
+| `POST` | `/api/molecular-cell/transfection/delete` | `molecular.transfection.manage` | 删除未交接的工单。有交接 Excel 时一并删除 |
 | `GET` | `/api/molecular-cell/transfection/files/{file_id}` | `molecular.page.transfection` | 下载 A组交来的转染单 Excel |
-| `POST` | `/api/molecular-cell/transfection/handoff_library` | `molecular.transfection.edit` 或 `molecular.library.edit` | 文库单细胞孔板交接为 PCR 转染工单（`library_order_id`） |
-| `POST` | `/api/molecular-cell/transfection/conclude` | `molecular.transfection.edit` | 结题，只把本单状态改为 `结题` |
-| `POST` | `/api/molecular-cell/transfection/handoff_detection` | `molecular.transfection.edit` | PCR 交到检测与合成，状态改为 `已完成`，返回检测单号和最新工单行 |
-| `POST` | `/api/molecular-cell/transfection/handoff_synthesis` | `molecular.transfection.edit` | 质粒交到合成与验证，状态改为 `已完成`，返回合成单号和最新工单行。可带 `fill_reserved`（默认 false） |
+| `POST` | `/api/molecular-cell/transfection/handoff_library` | `molecular.library.manage` | 文库单细胞孔板交接为 PCR 转染工单（`library_order_id`） |
+| `POST` | `/api/molecular-cell/transfection/conclude` | `molecular.transfection.manage` | 结题，只把本单状态改为 `结题` |
+| `POST` | `/api/molecular-cell/transfection/handoff_detection` | `molecular.transfection.manage` | PCR 交到检测与合成，状态改为 `已完成`，返回检测单号和最新工单行 |
+| `POST` | `/api/molecular-cell/transfection/handoff_synthesis` | `molecular.transfection.manage` | 质粒交到合成与验证，状态改为 `已完成`，返回合成单号和最新工单行。可带 `fill_reserved`（默认 false） |
 | `GET` | `/api/molecular-cell/transfection/plate_layout?order_id=&fill_reserved=` | `molecular.page.transfection` | 质粒转染版布局预览：`mode`（`exact` / `skip` / `frozen`）、`switch_enabled`、`fill_reserved`、`hint`、`plates`（8×12，`label` 为 A1） |
 | `GET` | `/api/molecular-cell/transfection/plate_layout/export?order_id=&fill_reserved=` | `molecular.page.transfection` | 按同一规则导出质粒转染版布局 Excel，格式与合成与验证下载一致 |
 | `GET` | `/api/molecular-cell/transfection/order_proteins` | `molecular.page.transfection` | 工单蛋白清单（`order_id`），`registered_here` 表示本单登记 |

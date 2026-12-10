@@ -92,7 +92,7 @@
             <div class="date-stamp" @mousedown.stop @click.stop>
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
-                v-if="canEdit"
+                v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -106,7 +106,7 @@
             <div class="date-stamp" @mousedown.stop @click.stop>
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
-                v-if="canEdit"
+                v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -132,7 +132,7 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
           <template #actions="{ row }">
-            <DetectionRowActions :row="row" :can-edit="canEdit" :can-delete="canDelete" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
           </template>
           <template #status="{ row }">
             <WorkbenchStatusEditor
@@ -180,7 +180,7 @@
             <div class="date-stamp" @mousedown.stop @click.stop>
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
-                v-if="canEdit"
+                v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -194,7 +194,7 @@
             <div class="date-stamp" @mousedown.stop @click.stop>
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
-                v-if="canEdit"
+                v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -214,7 +214,7 @@
           </template>
           <template #actions="{ row }">
             <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
-            <DetectionRowActions :row="row" :can-edit="canEdit" :can-delete="canDelete" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
           </template>
         </WorkbenchSheet>
       </div>
@@ -253,8 +253,8 @@
         <DetectionRowActions
           v-if="editingRow"
           :row="editingRow"
-          :can-edit="canEdit"
-          :can-delete="canDelete"
+          :can-edit="canManage"
+          :can-delete="canManage"
           @conclude="confirmConclude"
           @handoff="openHandoff"
           @delete="confirmDelete"
@@ -272,7 +272,7 @@
         <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
           <span>{{ editingRow[field.key] || '—' }}</span>
           <ElButton
-            v-if="canEdit"
+            v-if="canManage"
             size="small"
             type="warning"
             :disabled="isStamping(editingRow, field.key)"
@@ -427,6 +427,7 @@ import {
   workbenchExcelMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { canManageModule } from '#/utils/molecularManage'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { downloadBlob } from '#/utils/file-resource'
@@ -519,10 +520,8 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, DETECTION_EDIT)
     },
-    canDelete() {
-      const info = useUserStore().userInfo || {}
-      const name = String(info.realName || info.display_name || info.displayName || '').trim()
-      return this.canEdit || name === '杨静'
+    canManage() {
+      return canManageModule(useUserStore().userInfo, 'molecular.detection_synthesis.manage')
     },
     canEditStatus() {
       const info = useUserStore().userInfo
@@ -791,7 +790,7 @@ export default {
     },
     async stampDate(row, field) {
       if (!DATE_STAMPS.has(field) || !row?.id) return
-      if (!this.canEdit) {
+      if (!this.canManage) {
         ElMessage.warning('您没有权限填写日期')
         return
       }
@@ -811,7 +810,7 @@ export default {
     },
     async confirmDelete(row) {
       const target = row?.id ? row : this.editingRow
-      if (!this.canDelete || !target?.id) return
+      if (!this.canManage || !target?.id) return
       const token = `${target.id}:delete`
       if (this.stamping[token]) return
       try {
@@ -856,7 +855,7 @@ export default {
         ElMessage.info('这张检测单已经交接')
         return
       }
-      if (!this.canEdit) {
+      if (!this.canManage) {
         ElMessage.warning('您没有权限结题')
         return
       }
@@ -885,7 +884,7 @@ export default {
         ElMessage.info('这张检测单已经结题')
         return
       }
-      if (!this.canEdit) {
+      if (!this.canManage) {
         ElMessage.warning('您没有权限交接')
         return
       }
@@ -899,7 +898,7 @@ export default {
     },
     async submitHandoff() {
       const target = this.handoffRow
-      if (!this.canEdit || !target?.id || this.handoffSaving) return
+      if (!this.canManage || !target?.id || this.handoffSaving) return
       const synthesisCode = String(this.handoffForm.synthesis_code || '').trim()
       const batchLabel = String(this.handoffForm.batch_label || '').trim()
       const countText = String(this.handoffForm.synthetic_count ?? '').trim()

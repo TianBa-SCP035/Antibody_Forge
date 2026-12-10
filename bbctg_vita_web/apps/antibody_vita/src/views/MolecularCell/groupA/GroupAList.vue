@@ -76,7 +76,7 @@
         </ElTableColumn>
         <ElTableColumn label="开始时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
+            <span v-if="canManage && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
               <ElButton size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
             <span v-else>{{ row.start_date || '-' }}</span>
@@ -84,7 +84,7 @@
         </ElTableColumn>
         <ElTableColumn label="结束时间" width="112">
           <template #default="{ row }">
-            <span v-if="canEdit && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
+            <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
               <ElButton size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
@@ -171,7 +171,7 @@
             rel="noopener noreferrer"
           >打开</a>
         </div>
-        <div v-else-if="canEdit && dateKeys.has(field.key)" class="date-stamp-row">
+        <div v-else-if="canManage && dateKeys.has(field.key)" class="date-stamp-row">
           <ElDatePicker
             v-model="editingRow[field.key]"
             class="field-control"
@@ -291,6 +291,7 @@ import {
 } from '#/api/molecularGroupA'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { canManageModule } from '#/utils/molecularManage'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFocus'
 
@@ -368,8 +369,11 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, GROUP_A_PAGE)
     },
+    canManage() {
+      return canManageModule(useUserStore().userInfo, 'molecular.group_a.manage')
+    },
     canHandoff() {
-      return hasAccessCode(useUserStore().userInfo, GROUP_A_HANDOFF)
+      return this.canManage
     },
     isOpen() {
       const status = this.editingRow?.status
@@ -579,7 +583,7 @@ export default {
     },
     async stampToday(key) {
       const row = this.editingRow
-      if (!this.canEdit || !row?.id || !this.stampKeys.has(key)) return
+      if (!this.canManage || !row?.id || !this.stampKeys.has(key)) return
       row[key] = this.todayText()
       await this.saveManual(key)
     },
@@ -595,7 +599,7 @@ export default {
       return !!this.stamping[`${row?.id}:${key}`]
     },
     async stampList(row, key) {
-      if (!this.canEdit || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
+      if (!this.canManage || !row?.id || !LIST_STAMP_KEYS.has(key) || row[key]) return
       if (key === 'start_date' && this.isTerminalStatus(row.status)) return
       const token = `${row.id}:${key}`
       if (this.stamping[token]) return

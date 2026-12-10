@@ -21,7 +21,7 @@ FLOW_KIND = "flow_excel"
 AFFINITY_KIND = "affinity_excel"
 FLOW_HEADER = "人"
 FLOW_HEADER_FALLBACK = "人结合"
-AFFINITY_HEADER = "人的亲和力"
+SAMPLE_ID_HEADER = "Sample ID"
 _FLOW_TICK = "√"
 _FLOW_CROSS = "×"
 _HEADER_SCAN_ROWS = 30
@@ -117,26 +117,21 @@ def _count_column(cells: dict[tuple[int, int], str], header_at: tuple[int, int],
     header_row, header_col = header_at
     positive = 0
     filled = 0
+    if kind != FLOW_KIND:
+        return positive, filled
     for (row, col), text in cells.items():
         if row <= header_row or col != header_col:
             continue
-        if kind == FLOW_KIND:
-            if text == _FLOW_TICK:
-                positive += 1
-                filled += 1
-            elif text == _FLOW_CROSS:
-                filled += 1
-            continue
-        if not text:
-            continue
-        filled += 1
-        if text.casefold() == "positive":
+        if text == _FLOW_TICK:
             positive += 1
+            filled += 1
+        elif text == _FLOW_CROSS:
+            filled += 1
     return positive, filled
 
 
 def _first_countable(sheets: list[dict[tuple[int, int], str]], header: str, kind: str) -> str | None:
-    """None 表示所有表都没有这列表头。有表头但 √/× 或有字行都是 0 时继续看后面的表。"""
+    """None 表示所有表都没有这列表头。有表头但 √ 和 × 都是 0 时继续看后面的表。"""
     saw = False
     for cells in sheets:
         found = _find_header(cells, header)
@@ -160,8 +155,43 @@ def _flow_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
 
 
 def _affinity_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
-    found = _first_countable(sheets, AFFINITY_HEADER, AFFINITY_KIND)
-    return found if found is not None else ""
+    """每张表各自找 Sample ID 列，不写死列号。各表分子、分母相加；总数是 0 就留空。"""
+    positive = 0
+    total = 0
+    for cells in sheets:
+        found = _find_header(cells, SAMPLE_ID_HEADER)
+        if found is None:
+            continue
+        sheet_positive, sheet_total = _count_sample_id(cells, found)
+        positive += sheet_positive
+        total += sheet_total
+    if not total:
+        return ""
+    return _format_rate(positive, total)
+
+
+def _count_sample_id(cells: dict[tuple[int, int], str], header_at: tuple[int, int]) -> tuple[int, int]:
+    """分母是 Sample ID 以 h/H 开头的数据行。同一行另有 positive 算一行，表头和 Sample ID 自己不算。"""
+    header_row, header_col = header_at
+    by_row: dict[int, dict[int, str]] = {}
+    for (row, col), text in cells.items():
+        if row <= header_row or not text:
+            continue
+        by_row.setdefault(row, {})[col] = text
+    positive = 0
+    total = 0
+    for cols in by_row.values():
+        sample = cols.get(header_col, "")
+        if sample[:1] not in {"h", "H"}:
+            continue
+        total += 1
+        for col, text in cols.items():
+            if col == header_col:
+                continue
+            if text.casefold() == "positive":
+                positive += 1
+                break
+    return positive, total
 
 
 def _stored_path(storage_path: str) -> Path:

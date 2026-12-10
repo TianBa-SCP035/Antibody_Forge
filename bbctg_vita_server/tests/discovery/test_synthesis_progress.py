@@ -1787,7 +1787,19 @@ class SynthesisAffinityFileTests(DbTestCase):
     def test_positive_rates_use_latest_excel_and_leave_blank_when_unknown(self):
         row = self._order()
         flow = _result_xlsx("人结合", ["√", " ✓ ", "", "否", "✔", "☑", "✅", "  ", "√√"])
-        affinity = _result_xlsx("人的亲和力", ["Positive", "positive", "no", "", "POSITIVE", " positive "])
+        affinity = _result_book([
+            ("结果", [
+                ["板", "孔", "孔位", "Sample ID", "判定"],
+                ["1", "A1", "C1", "h41BB-His", "Positive"],
+                ["2", "A2", "C2", "h2", "positive"],
+                ["3", "A3", "C3", "h3", "no"],
+                ["4", "A4", "C4", "h4", "POSITIVE"],
+                ["5", "A5", "C5", "h5", " positive "],
+                ["6", "A6", "C6", "m6", "positive"],
+                ["7", "A7", "C7", "positive", "positive"],
+                ["8", "A8", "C8", "", "positive"],
+            ]),
+        ])
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir):
                 affinity_files.add_archive(self.db, row.id, "old.xlsx", _result_xlsx("人结合", ["否"]), channel="flow_excel")
@@ -1832,15 +1844,45 @@ class SynthesisAffinityFileTests(DbTestCase):
             "2/3（66.7%）",
         )
         self.assertEqual(
+            positive_rate.rate_for_bytes(_result_xlsx("人的亲和力", ["positive", "no"]), ".xlsx", "affinity_excel"),
+            "",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(b"not-a-workbook", ".xlsx", "affinity_excel"),
+            "",
+        )
+        self.assertEqual(
             positive_rate.rate_for_bytes(
                 _result_book([
-                    ("空表", [["说明"], ["没有表头"]]),
-                    ("结果", [["人的亲和力"], ["positive"], ["no"]]),
+                    ("封面", [["说明"], ["没有表头"]]),
+                    ("第一板", [
+                        ["备注"],
+                        ["Sample ID", "结论"],
+                        ["h41BB-His", "positive"],
+                        ["m22", "positive"],
+                        [" H9-His ", "Negative"],
+                    ]),
+                    ("第二板", [
+                        ["孔", "Sample ID", "判定", "复核"],
+                        ["A1", "h3", "Positive", "positive"],
+                        ["A2", "protein", "positive", "x"],
+                        ["A3", "h4", "no", ""],
+                    ]),
                 ]),
                 ".xlsx",
                 "affinity_excel",
             ),
-            "1/2（50.0%）",
+            "2/4（50.0%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("空号", [["Sample ID", "判定"], ["m1", "positive"], ["protein", "positive"]]),
+                ]),
+                ".xlsx",
+                "affinity_excel",
+            ),
+            "",
         )
         split = "人结合".encode("utf-16le")
         head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]
@@ -1848,7 +1890,14 @@ class SynthesisAffinityFileTests(DbTestCase):
 
     def test_affinity_excel_is_stored_after_decrypt_and_points_at_latest(self):
         row = self._order()
-        plain = _result_xlsx("人的亲和力", ["positive", "no"])
+        plain = _result_book([
+            ("结果", [
+                ["序号", "孔", "备注", "Sample ID", "判定"],
+                ["1", "A1", "", "h41BB-His", "positive"],
+                ["2", "A2", "", "m22", "positive"],
+                ["3", "A3", "", "H9", "no"],
+            ]),
+        ])
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir):
                 def _rewrite(_db, path, decrypt_user_id=None):

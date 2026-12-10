@@ -91,6 +91,7 @@ TYPE_OPTIONS = (TYPE_PCR, TYPE_PLASMID)
 
 STATUS_PENDING = "待转染"
 STATUS_RUNNING = "转染中"
+STATUS_AWAIT_HANDOFF = "待交接"
 STATUS_AWAIT_TEST = "待检测"
 STATUS_TESTING = "检测中"
 STATUS_TEST_DONE = "检测完成"
@@ -110,14 +111,11 @@ PLASMID_STATUS_OPTIONS = (
     STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
+# 下拉可手选。已完成只由交接写入。旧的检测状态不再手选，表头筛选仍留在 STATUS_OPTIONS。
 PCR_STATUS_OPTIONS = (
     STATUS_PENDING,
     STATUS_RUNNING,
-    STATUS_AWAIT_TEST,
-    STATUS_TESTING,
-    STATUS_TEST_DONE,
-    STATUS_SENT,
-    STATUS_DONE,
+    STATUS_AWAIT_HANDOFF,
     STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
@@ -125,6 +123,7 @@ PCR_STATUS_OPTIONS = (
 STATUS_OPTIONS = (
     STATUS_PENDING,
     STATUS_RUNNING,
+    STATUS_AWAIT_HANDOFF,
     STATUS_AWAIT_TEST,
     STATUS_TESTING,
     STATUS_TEST_DONE,
@@ -135,11 +134,10 @@ STATUS_OPTIONS = (
     STATUS_CONCLUDED,
     STATUS_CANCELLED,
 )
-# 手选后要有完成日期；检测中、检测完成、已送测改别的字段（含改完成日期）也不回到待检测。
-PCR_DATE_REQUIRED = frozenset({
-    STATUS_AWAIT_TEST, STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT, STATUS_DONE,
+# 旧 PCR 单还可能是这四项。没改状态、也没改两个日期时保持原样，不批量改。
+PCR_LEGACY_STATUSES = frozenset({
+    STATUS_AWAIT_TEST, STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT,
 })
-PCR_ASSAY_STATUSES = frozenset({STATUS_TESTING, STATUS_TEST_DONE, STATUS_SENT})
 # 只能手选，不跟日期走，也不补日期。改别的字段（含完成日期）保持原状态。
 PLASMID_CHECKOUT_STATUSES = frozenset({STATUS_AWAIT_CHECKOUT, STATUS_CHECKED_OUT})
 
@@ -161,7 +159,7 @@ CUSTOM_FIELDS = frozenset({
 PCR_ROW_LIMITS = {"plate_no": ("板号", 64), "heavy_chain": ("重链", 128), "light_chain": ("轻链", 128)}
 MAX_PCR_ROWS = 500
 BREAK_FIELDS = frozenset({"remark", "detection_remark"})
-# 交接到合成与验证后，转染类型、状态和转染、完成日期不能再改。
+# 交接到合成与验证或检测与合成后，转染类型、状态和转染、完成日期不能再改。
 # PCR 交接把合成、发货日期原样带过去；质粒交接改用转染日期、完成日期。
 HANDOFF_LOCKED_FIELDS = ("transfection_type", "status", "transfected_on", "finished_on")
 # 送测转码对上唯一一条合成单时，只补这几项里还空着的；不改供应方式。
@@ -207,9 +205,9 @@ def _derived_plasmid_status(row: _O) -> str:
 
 
 def _derived_pcr_status(row: _O) -> str:
-    """PCR 有完成日期停在待检测，不自动已完成。已完成要手选。"""
+    """PCR 有完成日期停在待交接，不自动已完成。已完成只由交接写入。"""
     if row.finished_on:
-        return STATUS_AWAIT_TEST
+        return STATUS_AWAIT_HANDOFF
     if row.transfected_on:
         return STATUS_RUNNING
     return STATUS_PENDING
@@ -262,12 +260,14 @@ def _apply_pcr_status(
     chosen: str | None,
     *,
     finished_on_changed: bool,
+    transfected_on_changed: bool,
     was_pcr: bool,
     previous_status: str | None,
 ) -> None:
-    """PCR：完成日期推出待检测。检测中、检测完成、已送测手选后粘住；已完成只在没改完成日期时粘住。
+    """PCR：完成日期推出待交接。已完成只由交接写入，没改完成日期时粘住。
 
-    结题不补日期。再改别的字段（含完成日期）保持结题，只有再手选别的状态才离开。
+    结题不补日期。再改别的字段（含完成日期）保持结题，结题可以手选已取消。
+    已取消不跟日期走。旧的待检测、检测中、检测完成、已送测：没改状态也没改两个日期就保持。
     """
     today = today_local()
     if chosen == STATUS_PENDING:
@@ -276,7 +276,7 @@ def _apply_pcr_status(
     elif chosen == STATUS_RUNNING:
         row.transfected_on = row.transfected_on or today
         row.finished_on = None
-    elif chosen in PCR_DATE_REQUIRED:
+    elif chosen in {STATUS_AWAIT_HANDOFF, STATUS_DONE}:
         _fill_finished_dates(row)
     _check_status_dates(row)
     if chosen == STATUS_CANCELLED or (chosen is None and previous_status == STATUS_CANCELLED):
@@ -285,17 +285,20 @@ def _apply_pcr_status(
     if chosen == STATUS_CONCLUDED or (chosen is None and previous_status == STATUS_CONCLUDED):
         row.status = STATUS_CONCLUDED
         return
-    if chosen in PCR_DATE_REQUIRED:
-        row.status = chosen
+    if chosen == STATUS_DONE:
+        row.status = STATUS_DONE
+        return
+    if chosen == STATUS_AWAIT_HANDOFF:
+        row.status = STATUS_AWAIT_HANDOFF
         return
     if chosen in (STATUS_PENDING, STATUS_RUNNING):
         row.status = _derived_pcr_status(row)
         return
-    # 没改状态：检测三态只要完成日期还在就保持，避免保存备注时被完成日期推回待检测。
-    if was_pcr and previous_status in PCR_ASSAY_STATUSES and row.finished_on:
+    dates_unchanged = not finished_on_changed and not transfected_on_changed
+    if was_pcr and chosen is None and previous_status in PCR_LEGACY_STATUSES and dates_unchanged:
         row.status = previous_status
         return
-    # 旧的已完成单，以及手选已完成后没再改完成日期的，继续留在已完成。改了完成日期就按新规则到待检测。
+    # 已经是已完成、这次没改完成日期的，继续留在已完成。改了完成日期就到待交接。
     if was_pcr and previous_status == STATUS_DONE and not finished_on_changed:
         row.status = STATUS_DONE
         return
@@ -307,6 +310,7 @@ def _apply_status(
     chosen: str | None,
     *,
     finished_on_changed: bool,
+    transfected_on_changed: bool = False,
     was_pcr: bool,
     previous_status: str | None,
 ) -> None:
@@ -315,6 +319,7 @@ def _apply_status(
             row,
             chosen,
             finished_on_changed=finished_on_changed,
+            transfected_on_changed=transfected_on_changed,
             was_pcr=was_pcr,
             previous_status=previous_status,
         )
@@ -363,11 +368,12 @@ def _follow_source_synthesis_status(db: Session, row: _O, previous_status: str |
 
 
 def _mark_done_for_handoff(row: _O) -> None:
-    """点交接时改成已完成。完成日期空着按手选已完成补今天，转染日期也空就先补。"""
+    """点交接时改成已完成。完成日期空着补今天，转染日期也空就先补。PCR 下拉不能手选已完成。"""
     _apply_status(
         row,
         STATUS_DONE,
         finished_on_changed=False,
+        transfected_on_changed=False,
         was_pcr=row.transfection_type == TYPE_PCR,
         previous_status=row.status,
     )
@@ -630,7 +636,16 @@ def _apply_synthesis_autofill(db: Session, row: _O, payload: dict[str, Any], pre
         row.target_type = typed or infer_target_type(db, row.target_codes)
 
 
-def _apply_fields(row: _O, data: dict[str, Any], *, handed_off: bool) -> None:
+def _lock_label(row: _O, *, synthesis_id: str | None, detection_id: str | None) -> str | None:
+    """已交接的下游单还在时，转染类型、状态和两个日期不能再改。"""
+    if synthesis_id:
+        return "已交接到合成与验证"
+    if row.transfection_type == TYPE_PCR and detection_id:
+        return "已交接到检测与合成"
+    return None
+
+
+def _apply_fields(row: _O, data: dict[str, Any], *, lock_label: str | None) -> None:
     before = {field: getattr(row, field) for field in HANDOFF_LOCKED_FIELDS}
     if "transfection_type" in data:
         row.transfection_type = str(normalize_choice(data.get("transfection_type"), TYPE_OPTIONS, "转染类型"))
@@ -653,18 +668,29 @@ def _apply_fields(row: _O, data: dict[str, Any], *, handed_off: bool) -> None:
         if field in data and field not in CUSTOM_FIELDS:
             setattr(row, field, clean_field(spec, data[field], keep_breaks=field in BREAK_FIELDS))
     status_options = PCR_STATUS_OPTIONS if row.transfection_type == TYPE_PCR else PLASMID_STATUS_OPTIONS
-    chosen = normalize_choice(data.get("status"), status_options, "状态") if "status" in data else None
+    chosen = None
+    if "status" in data:
+        raw_status = str(data.get("status") or "").strip()
+        # 旧状态原样带回来不算手选，避免只改备注时被拒，或被完成日期推成待交接。
+        unchanged_closed = (
+            row.transfection_type == TYPE_PCR
+            and raw_status == str(before["status"] or "")
+            and raw_status not in PCR_STATUS_OPTIONS
+        )
+        if not unchanged_closed:
+            chosen = normalize_choice(data.get("status"), status_options, "状态")
     _apply_status(
         row,
         chosen,
         finished_on_changed=row.finished_on != before["finished_on"],
+        transfected_on_changed=row.transfected_on != before["transfected_on"],
         was_pcr=before["transfection_type"] == TYPE_PCR,
         previous_status=before["status"],
     )
-    if handed_off:
+    if lock_label:
         changed = [FIELDS[field].label for field in HANDOFF_LOCKED_FIELDS if getattr(row, field) != before[field]]
         if changed:
-            raise ValueError(f"已交接到合成与验证，不能再改{'、'.join(changed)}")
+            raise ValueError(f"{lock_label}，不能再改{'、'.join(changed)}")
 
 
 def _handoff_ids(db: Session, codes: list[str]) -> dict[str, str]:
@@ -976,16 +1002,17 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             created_by=(created_by or "").strip() or None,
         )
         db.add(row)
-        handed_off = False
+        lock_label = None
         previous_code = ""
         previous_status = row.status
     else:
         row = load_order(db, row_id, lock=True)
         check_expected(row.to_dict(), expected, fields=FIELDS)
-        handed_off = handed_off_to(db, row) is not None
+        detection_id = _detection_ids(db, [row.id]).get(row.id) if row.transfection_type == TYPE_PCR else None
+        lock_label = _lock_label(row, synthesis_id=handed_off_to(db, row), detection_id=detection_id)
         previous_code = _code_text(row.synthesis_code)
         previous_status = row.status
-    _apply_fields(row, payload, handed_off=handed_off)
+    _apply_fields(row, payload, lock_label=lock_label)
     _follow_source_synthesis_status(db, row, previous_status)
     if "target_codes" in payload and "target_type" not in payload:
         row.target_type = infer_target_type(db, row.target_codes)
@@ -1018,11 +1045,21 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
         check_expected(row.to_dict(), expected, fields=FIELDS)
         payloads.append((row, payload))
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows_by_id.values()])
+    pcr_ids = [row.id for row in rows_by_id.values() if row.transfection_type == TYPE_PCR]
+    detections = _detection_ids(db, pcr_ids)
     previous_codes = {row.id: _code_text(row.synthesis_code) for row, _payload in payloads}
     previous_statuses = {row.id: row.status for row, _payload in payloads}
     for row, payload in payloads:
         try:
-            _apply_fields(row, payload, handed_off=row.transfection_order_id in handoffs)
+            _apply_fields(
+                row,
+                payload,
+                lock_label=_lock_label(
+                    row,
+                    synthesis_id=handoffs.get(row.transfection_order_id),
+                    detection_id=detections.get(row.id),
+                ),
+            )
             _follow_source_synthesis_status(db, row, previous_statuses[row.id])
             if "target_codes" in payload and "target_type" not in payload:
                 row.target_type = infer_target_type(db, row.target_codes)
@@ -1138,7 +1175,8 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 def handoff_to_detection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
     """PCR 转染点交接：状态改为已完成，并建一张检测与合成单。不建合成与验证单。
 
-    已有检测单不覆盖。完成日期空着按手选已完成补今天，否则检测单建不出来。
+    已有检测单不覆盖。完成日期空着补今天，转染日期也空就先补，否则检测单建不出来。
+    交接后不能再改转染类型、状态和两个日期。
     """
     from modules.molecular_cell.detection_synthesis.service import ensure_for_transfection
 

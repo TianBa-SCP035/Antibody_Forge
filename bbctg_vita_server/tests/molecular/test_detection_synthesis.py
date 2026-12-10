@@ -130,7 +130,7 @@ class DetectionSynthesisTests(DbTestCase):
             ],
         }, created_by="张三")
         self.assertEqual(self._count(), 0)
-        self.assertEqual(order["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(order["status"], service.STATUS_AWAIT_HANDOFF)
         service.batch_save(self.db, [{"id": order["id"], "remark": "批量保存不建检测单"}])
         self.assertEqual(self._count(), 0)
         handed = service.handoff_to_detection(self.db, order["id"], created_by="张三")

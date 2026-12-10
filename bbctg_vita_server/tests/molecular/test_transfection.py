@@ -166,7 +166,22 @@ class TransfectionTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "请先填写转染日期"):
             service.save(self.db, {"id": order["id"], "status": service.STATUS_CANCELLED, "finished_on": "2026-11-12"})
 
-    def test_pcr_finished_on_waits_for_assay_and_manual_statuses_stick(self):
+    def test_pcr_finished_on_waits_for_handoff(self):
+        self.assertEqual(
+            service.PCR_STATUS_OPTIONS,
+            (
+                service.STATUS_PENDING,
+                service.STATUS_RUNNING,
+                service.STATUS_AWAIT_HANDOFF,
+                service.STATUS_CONCLUDED,
+                service.STATUS_CANCELLED,
+            ),
+        )
+        self.assertIn(service.STATUS_AWAIT_HANDOFF, service.STATUS_OPTIONS)
+        self.assertIn(service.STATUS_TESTING, service.STATUS_OPTIONS)
+        self.assertNotIn(service.STATUS_DONE, service.PCR_STATUS_OPTIONS)
+        self.assertNotIn(service.STATUS_AWAIT_HANDOFF, service.PLASMID_STATUS_OPTIONS)
+
         order = self._order(
             transfection_type=service.TYPE_PCR,
             project_code="P9",
@@ -177,58 +192,79 @@ class TransfectionTests(DbTestCase):
             transfected_on="2026-11-10",
             finished_on="2026-11-14",
         )
-        self.assertEqual(order["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(order["status"], service.STATUS_AWAIT_HANDOFF)
         saved = service.save(self.db, {"id": order["id"], "remark": "只改备注"})
-        self.assertEqual(saved["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(saved["status"], service.STATUS_AWAIT_HANDOFF)
         as_plasmid = service.save(self.db, {"id": order["id"], "transfection_type": service.TYPE_PLASMID})
         self.assertEqual(as_plasmid["status"], service.STATUS_DONE)
         back = service.save(self.db, {"id": order["id"], "transfection_type": service.TYPE_PCR})
-        self.assertEqual(back["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(back["status"], service.STATUS_AWAIT_HANDOFF)
 
         fresh = self._order(transfection_type=service.TYPE_PCR)
-        filled = service.save(self.db, {"id": fresh["id"], "status": service.STATUS_TESTING})
+        self.assertEqual(fresh["status"], service.STATUS_PENDING)
+        filled = service.save(self.db, {"id": fresh["id"], "status": service.STATUS_AWAIT_HANDOFF})
         self.assertEqual(
             (filled["status"], filled["transfected_on"], filled["finished_on"]),
-            (service.STATUS_TESTING, "2026-11-17", "2026-11-17"),
+            (service.STATUS_AWAIT_HANDOFF, "2026-11-17", "2026-11-17"),
         )
-        for status in (service.STATUS_TEST_DONE, service.STATUS_SENT, service.STATUS_DONE):
-            picked = service.save(self.db, {"id": order["id"], "status": status})
-            self.assertEqual(picked["status"], status)
-            self.assertEqual(picked["finished_on"], "2026-11-14")
-            kept = service.save(self.db, {"id": order["id"], "owner": "杨静"})
-            self.assertEqual(kept["status"], status)
+        for status in (
+            service.STATUS_AWAIT_TEST,
+            service.STATUS_TESTING,
+            service.STATUS_TEST_DONE,
+            service.STATUS_SENT,
+            service.STATUS_DONE,
+        ):
+            with self.assertRaisesRegex(ValueError, "状态不在允许的选项中"):
+                service.save(self.db, {"id": fresh["id"], "status": status})
+            self.db.rollback()
 
-        moved = service.save(self.db, {"id": order["id"], "status": service.STATUS_TESTING, "finished_on": "2026-11-15"})
-        self.assertEqual((moved["status"], moved["finished_on"]), (service.STATUS_TESTING, "2026-11-15"))
-        stuck = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-13"})
-        self.assertEqual((stuck["status"], stuck["finished_on"]), (service.STATUS_TESTING, "2026-11-13"))
-        cleared = service.save(self.db, {"id": order["id"], "finished_on": None})
-        self.assertEqual((cleared["status"], cleared["finished_on"], cleared["transfected_on"]), (
-            service.STATUS_RUNNING, None, "2026-11-10",
-        ))
+        concluded = service.save(self.db, {"id": order["id"], "status": service.STATUS_CONCLUDED})
+        self.assertEqual(
+            (concluded["status"], concluded["transfected_on"], concluded["finished_on"]),
+            (service.STATUS_CONCLUDED, "2026-11-10", "2026-11-14"),
+        )
+        noted = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-16", "remark": "结题后改日期"})
+        self.assertEqual((noted["status"], noted["finished_on"]), (service.STATUS_CONCLUDED, "2026-11-16"))
+        cancelled = service.save(self.db, {"id": order["id"], "status": service.STATUS_CANCELLED})
+        self.assertEqual(cancelled["status"], service.STATUS_CANCELLED)
+        still = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-12"})
+        self.assertEqual(still["status"], service.STATUS_CANCELLED)
 
-        done = service.save(self.db, {"id": order["id"], "status": service.STATUS_DONE, "finished_on": "2026-11-14"})
-        self.assertEqual(done["status"], service.STATUS_DONE)
-        noted = service.save(self.db, {"id": order["id"], "remark": "手选已完成"})
-        self.assertEqual(noted["status"], service.STATUS_DONE)
-        redated = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-16"})
-        self.assertEqual((redated["status"], redated["finished_on"]), (service.STATUS_AWAIT_TEST, "2026-11-16"))
+        legacy = self._order(
+            transfection_type=service.TYPE_PCR,
+            transfected_on="2026-11-10",
+            finished_on="2026-11-14",
+        )
+        row = self.db.get(MolecularTransfectionOrder, legacy["id"])
+        row.status = service.STATUS_TESTING
+        self.db.commit()
+        kept = service.save(self.db, {
+            "id": legacy["id"],
+            "remark": "旧检测中只改备注",
+            "status": service.STATUS_TESTING,
+        })
+        self.assertEqual((kept["status"], kept["finished_on"]), (service.STATUS_TESTING, "2026-11-14"))
+        shifted = service.save(self.db, {"id": legacy["id"], "transfected_on": "2026-11-11"})
+        self.assertEqual((shifted["status"], shifted["transfected_on"]), (service.STATUS_AWAIT_HANDOFF, "2026-11-11"))
+        row.status = service.STATUS_AWAIT_TEST
+        self.db.commit()
+        held = service.save(self.db, {"id": legacy["id"], "owner": "杨静"})
+        self.assertEqual(held["status"], service.STATUS_AWAIT_TEST)
+        cleared = service.save(self.db, {"id": legacy["id"], "finished_on": None})
+        self.assertEqual(
+            (cleared["status"], cleared["finished_on"], cleared["transfected_on"]),
+            (service.STATUS_RUNNING, None, "2026-11-11"),
+        )
 
-        running = service.save(self.db, {"id": order["id"], "status": service.STATUS_RUNNING})
+        running = service.save(self.db, {"id": fresh["id"], "status": service.STATUS_RUNNING})
         self.assertEqual((running["status"], running["transfected_on"], running["finished_on"]), (
-            service.STATUS_RUNNING, "2026-11-10", None,
+            service.STATUS_RUNNING, "2026-11-17", None,
         ))
-        pending = service.save(self.db, {"id": order["id"], "status": service.STATUS_PENDING})
+        pending = service.save(self.db, {"id": fresh["id"], "status": service.STATUS_PENDING})
         self.assertEqual(
             (pending["status"], pending["transfected_on"], pending["finished_on"]),
             (service.STATUS_PENDING, None, None),
         )
-        cancelled = service.save(self.db, {
-            "id": order["id"], "status": service.STATUS_CANCELLED, "transfected_on": "2026-11-10",
-        })
-        self.assertEqual(cancelled["status"], service.STATUS_CANCELLED)
-        still = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-12"})
-        self.assertEqual(still["status"], service.STATUS_CANCELLED)
 
     def test_pcr_legacy_done_stays_until_finished_on_changes(self):
         order = self._order(transfection_type=service.TYPE_PCR, transfected_on="2026-11-10")
@@ -238,8 +274,10 @@ class TransfectionTests(DbTestCase):
         self.db.commit()
         saved = service.save(self.db, {"id": order["id"], "remark": "旧单只改备注"})
         self.assertEqual((saved["status"], saved["finished_on"]), (service.STATUS_DONE, "2026-11-14"))
+        shifted = service.save(self.db, {"id": order["id"], "transfected_on": "2026-11-09"})
+        self.assertEqual((shifted["status"], shifted["finished_on"]), (service.STATUS_DONE, "2026-11-14"))
         saved = service.save(self.db, {"id": order["id"], "finished_on": "2026-11-16"})
-        self.assertEqual(saved["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(saved["status"], service.STATUS_AWAIT_HANDOFF)
 
     def test_pcr_handoff_goes_to_detection_and_marks_done(self):
         order = self._order(
@@ -260,6 +298,14 @@ class TransfectionTests(DbTestCase):
         self.assertTrue(handed["detection_order_id"].startswith("DET-"))
         self.assertEqual(handed["order"]["detection_order_id"], handed["detection_order_id"])
         self.assertIsNone(handed["order"]["synthesis_order_id"])
+        with self.assertRaisesRegex(ValueError, "已交接到检测与合成，不能再改状态"):
+            service.save(self.db, {"id": order["id"], "status": service.STATUS_AWAIT_HANDOFF})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "已交接到检测与合成，不能再改"):
+            service.save(self.db, {"id": order["id"], "finished_on": "2026-11-18"})
+        self.db.rollback()
+        noted = service.save(self.db, {"id": order["id"], "remark": "交接后改备注"})
+        self.assertEqual(noted["status"], service.STATUS_DONE)
         self.assertEqual(self.db.query(DiscoverySynthesisOrder).count(), 0)
         detection = self.db.query(MolecularDetectionOrder).one()
         self.assertEqual(detection.source_status, "待检测")
@@ -351,6 +397,9 @@ class TransfectionTests(DbTestCase):
         self.db.rollback()
         with self.assertRaisesRegex(ValueError, "状态不在允许的选项中"):
             service.save(self.db, {"id": order["id"], "status": service.STATUS_SENT})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "状态不在允许的选项中"):
+            service.save(self.db, {"id": order["id"], "status": service.STATUS_AWAIT_HANDOFF})
 
     def test_plasmid_checkout_statuses_are_manual_and_stick(self):
         bare = service.save(
@@ -1329,7 +1378,7 @@ class TransfectionTests(DbTestCase):
             "arrival_date": "2026-11-02",
             "supply_mode": "改亚型",
         })
-        self.assertEqual(dated["status"], service.STATUS_AWAIT_TEST)
+        self.assertEqual(dated["status"], service.STATUS_AWAIT_HANDOFF)
         with self.assertRaisesRegex(ValueError, "检测与合成"):
             service.handoff_to_synthesis(self.db, order["id"])
         self.db.rollback()

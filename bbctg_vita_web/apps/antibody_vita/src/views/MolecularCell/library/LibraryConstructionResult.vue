@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading" class="library-detail">
+  <div v-loading="loading" class="library-detail" :class="{ 'is-sample-only': phageNgsSampleView }">
     <section class="detail-overview">
       <header class="detail-topbar">
         <el-button text class="back-button" @click="goBack">
@@ -10,7 +10,7 @@
           <h1 class="detail-title" :title="pageTitle">{{ pageTitle }}</h1>
           <span class="detail-code" :title="detailSubtitle">{{ detailSubtitle }}</span>
         </div>
-        <div class="topbar-state">
+        <div v-if="!phageNgsSampleView" class="topbar-state">
           <WorkbenchStatusEditor
             :value="order.status"
             :options="statusOptions"
@@ -27,13 +27,13 @@
             @change="updatePriority"
           />
         </div>
-        <dl class="topbar-meta">
+        <dl v-if="!phageNgsSampleView" class="topbar-meta">
           <div v-for="item in headerMeta" :key="item.label">
             <dt>{{ item.label }}</dt>
             <dd :title="item.value">{{ item.value }}</dd>
           </div>
         </dl>
-        <div v-if="qcGaps.length" class="qc-gaps">
+        <div v-if="!phageNgsSampleView && qcGaps.length" class="qc-gaps">
           <span v-for="gap in qcGaps" :key="gap.text" :class="gap.tone" :title="gap.title"><i />{{ gap.text }}</span>
         </div>
         <span v-else class="save-hint" :class="{ 'is-readonly': !canEditQc }">
@@ -56,7 +56,7 @@
     </section>
 
     <main class="review-workspace">
-      <aside class="file-rail">
+      <aside v-if="!phageNgsSampleView" class="file-rail">
         <header class="rail-heading">
           <strong>结果文件</strong>
           <span class="rail-count">{{ files.length + packages.length }} 个</span>
@@ -156,7 +156,7 @@
         </div>
       </aside>
 
-      <section ref="viewerPanel" class="viewer-panel" :class="{ 'is-dark': showGelStage, 'is-fullscreen': isFullscreen }">
+      <section v-if="!phageNgsSampleView" ref="viewerPanel" class="viewer-panel" :class="{ 'is-dark': showGelStage, 'is-fullscreen': isFullscreen }">
         <header class="viewer-caption">
           <div class="caption-copy">
             <strong v-if="currentFile" :title="currentFile.original_name">{{ currentFile.original_name }}</strong>
@@ -570,6 +570,7 @@
         </header>
         <nav class="inspector-tabs" aria-label="工单信息分组">
           <button
+            v-if="!phageNgsSampleView"
             type="button"
             :class="{ 'is-active': activeInspector === 'summary' }"
             @click="showInspector('summary')"
@@ -578,12 +579,13 @@
           </button>
           <button
             type="button"
-            :class="{ 'is-active': activeInspector === 'sample' }"
+            :class="{ 'is-active': phageNgsSampleView || activeInspector === 'sample' }"
             @click="showInspector('sample')"
           >
             样品信息
           </button>
           <button
+            v-if="!phageNgsSampleView"
             type="button"
             :class="{ 'is-active': activeInspector === 'record' }"
             @click="showInspector('record')"
@@ -593,7 +595,7 @@
         </nav>
 
         <div class="inspector-scroll">
-          <section v-show="activeInspector === 'summary'" class="inspector-section">
+          <section v-show="!phageNgsSampleView && activeInspector === 'summary'" class="inspector-section">
             <dl class="metric-list">
               <div v-for="item in keyMetrics" :key="item.label">
                 <dt>{{ item.label }}</dt>
@@ -650,7 +652,7 @@
           </section>
 
           <el-form
-            v-show="activeInspector === 'sample' || activeInspector === 'record'"
+            v-show="phageNgsSampleView || activeInspector === 'sample' || activeInspector === 'record'"
             size="small"
             class="inspector-form"
             @submit.prevent
@@ -1020,6 +1022,7 @@ export default {
       peopleOptions: [],
       buildTypeScope: null,
       buildTypeEditScope: null,
+      phageNgsSampleOnly: false,
       editScopeReady: false,
       activeInspector: 'summary',
       order: {},
@@ -1080,10 +1083,15 @@ export default {
     canEditQc() {
       return this.canEdit || this.canManageFiles
     },
+    phageNgsSampleView() {
+      return this.phageNgsSampleOnly && this.group === BUILD_PHAGE_NGS
+    },
     pageTitle() {
+      if (this.phageNgsSampleView) return buildTypeLabel(this.order.build_type) || '噬菌体 NGS'
       return this.order.library_order_id || this.order.library_code || '文库质控'
     },
     detailSubtitle() {
+      if (this.phageNgsSampleView) return this.order.source_project_code || ''
       const targetCodes = Array.isArray(this.order.target_codes)
         ? this.order.target_codes.filter(Boolean).join('、')
         : String(this.order.target_codes || '').trim()
@@ -1120,6 +1128,12 @@ export default {
       ]
     },
     sampleFacts() {
+      if (this.phageNgsSampleView) {
+        return this.sampleSections.flatMap((section) => section.fields).map((field) => ({
+          label: field.label,
+          value: this.order[field.key] || '—',
+        }))
+      }
       return [
         { label: '项目', value: this.order.source_project_code || '—' },
         { label: '靶点', value: this.order.target_name || '—' },
@@ -1130,7 +1144,8 @@ export default {
       ]
     },
     sampleSections() {
-      const sections = orderEditorSections(this.group, this.order)
+      const sections = orderEditorSections(this.group, this.order, { sampleOnly: this.phageNgsSampleOnly })
+      if (this.phageNgsSampleView) return sections.filter((section) => section.fields.length)
       return [{
         title: '样品与来源',
         fields: [
@@ -1140,13 +1155,14 @@ export default {
       }]
     },
     recordSections() {
-      return orderEditorSections(this.group, this.order)
+      return orderEditorSections(this.group, this.order, { sampleOnly: this.phageNgsSampleOnly })
         .filter((item) => !['基本信息', '样品交接', '质控结果'].includes(item.title))
         .map((item) => item.title === '工单安排'
           ? { ...item, fields: item.fields.filter((field) => !['status', 'priority'].includes(field.key)) }
           : item)
     },
     activeFieldSections() {
+      if (this.phageNgsSampleView) return this.sampleSections
       return this.activeInspector === 'sample' ? this.sampleSections : this.recordSections
     },
     keyMetrics() {
@@ -1172,7 +1188,7 @@ export default {
         metrics.push({ label: '初始库容', value: this.order.initial_library_size || '—' })
         metrics.push({ label: '有效库容', value: this.order.effective_library_size || '—' })
       }
-      if (this.group === BUILD_PHAGE_NGS) {
+      if (this.group === BUILD_PHAGE_NGS && !this.phageNgsSampleView) {
         metrics.push({ label: '库批次号', value: this.order.library_batch_no || '—' })
         metrics.push({ label: '片段大小', value: this.order.fragment_size_bp || '—' })
       }
@@ -1237,7 +1253,7 @@ export default {
       }
       if (reads.length && !this.gelFiles.length) gaps.push({ text: '缺胶图', title: '还没有胶图', tone: 'is-warn' })
       const fieldKeys = new Set(
-        orderEditorSections(this.order.build_type, this.order)
+        orderEditorSections(this.order.build_type, this.order, { sampleOnly: this.phageNgsSampleOnly })
           .flatMap((section) => section.fields || [])
           .map((field) => field.key),
       )
@@ -1448,6 +1464,9 @@ export default {
       try {
         const data = await fetchLibraryOrderOptions()
         this.peopleOptions = Array.isArray(data?.people) ? data.people : []
+        if (data && Object.prototype.hasOwnProperty.call(data, 'phage_ngs_sample_only')) {
+          this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
+        }
         this.buildTypeScope = data?.build_type_scope ?? null
         this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
           ? data.build_type_edit_scope
@@ -1489,6 +1508,9 @@ export default {
         const keepPackageFileId = userMoved ? this.packageFocus?.file_id : startedPackageFileId
         const keepPackagePath = userMoved ? this.packagePath : startedPackagePath
         this.revokeObjectUrls()
+        if (data && Object.prototype.hasOwnProperty.call(data, 'phage_ngs_sample_only')) {
+          this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
+        }
         this.order = data?.order || {}
         this.order.primer_sequences = data?.primer_sequences || {}
         if (!Array.isArray(this.order.target_codes)) this.order.target_codes = []
@@ -3636,6 +3658,10 @@ export default {
   gap: 10px;
   min-height: 0;
   overflow: hidden;
+}
+
+.library-detail.is-sample-only .review-workspace {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .file-rail {

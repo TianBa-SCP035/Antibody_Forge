@@ -1,5 +1,5 @@
+import { createColumnOrder } from '#/components/workbench/columnOrder'
 import {
-  createColumnOrder,
   defineFields,
   editorSections,
   headerMenuColumns,
@@ -7,7 +7,7 @@ import {
   sheetColumns,
   TARGET_DRAWER_FIELD,
   workbenchColumns,
-} from '#/components/workbench'
+} from '#/components/workbench/fieldSchema'
 import { cleanFieldText } from '#/utils/fieldText'
 import { WORKBENCH_PRIORITY_OPTIONS } from '#/utils/serumProjectStatus'
 import { SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
@@ -920,20 +920,26 @@ export function isSheetFieldApplicable(buildType, key) {
   if (!PROFILE_SHEET_KEYS[buildType]) return true
   return COMMON_SHEET_KEYS.includes(key) || PROFILE_SHEET_KEYS[buildType].includes(key)
 }
-export function sheetColumnsForBuild(buildType) {
-  return withConcentrationLabels(
+
+function phageNgsSampleView(buildType, options = {}) {
+  return Boolean(options.sampleOnly) && buildType === BUILD_PHAGE_NGS
+}
+
+export function sheetColumnsForBuild(buildType, options = {}) {
+  const columns = withConcentrationLabels(
     withPositiveCellCountLabel(
       SHEET_COLUMNS.filter((column) => isSheetFieldApplicable(buildType, column.key)),
       buildType,
     ),
     buildType,
   )
+  return phageNgsSampleView(buildType, options) ? phageNgsSampleColumns(columns) : columns
 }
 
-/** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。 */
-export function workbenchColumnsForBuild(buildType) {
+/** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。样品权限看噬菌体 NGS 时只留六列。 */
+export function workbenchColumnsForBuild(buildType, options = {}) {
   if (!buildType) return WORKBENCH_COLUMNS
-  return withConcentrationLabels(
+  const columns = withConcentrationLabels(
     withPositiveCellCountLabel(
       WORKBENCH_COLUMNS.filter((column) => column.key === 'actions' || isSheetFieldApplicable(buildType, column.key)),
       buildType,
@@ -941,20 +947,26 @@ export function workbenchColumnsForBuild(buildType) {
     ),
     buildType,
   )
+  return phageNgsSampleView(buildType, options) ? phageNgsSampleColumns(columns) : columns
 }
 
 const SHEET_COLUMN_ORDERS = new Map()
 
-/** 每种建库类型单独记 Excel 列序和列宽，不写回其他类型。未选类型用原来的总列序。 */
-export function sheetColumnOrderForBuild(buildType) {
+/** 每种建库类型单独记 Excel 列序和列宽，不写回其他类型。未选类型用原来的总列序。样品权限的噬菌体 NGS 另记一套六列。 */
+export function sheetColumnOrderForBuild(buildType, options = {}) {
   if (!buildType) return SHEET_COLUMN_ORDER
-  if (!SHEET_COLUMN_ORDERS.has(buildType)) {
+  const sampleOnly = phageNgsSampleView(buildType, options)
+  const cacheKey = sampleOnly ? `${buildType}:sample` : buildType
+  if (!SHEET_COLUMN_ORDERS.has(cacheKey)) {
     SHEET_COLUMN_ORDERS.set(
-      buildType,
-      createColumnOrder(`libraryConstructionSheetColumnOrder.v6.${buildType}`, sheetColumnsForBuild(buildType)),
+      cacheKey,
+      createColumnOrder(
+        `libraryConstructionSheetColumnOrder.v6.${cacheKey}`,
+        sheetColumnsForBuild(buildType, { sampleOnly }),
+      ),
     )
   }
-  return SHEET_COLUMN_ORDERS.get(buildType)
+  return SHEET_COLUMN_ORDERS.get(cacheKey)
 }
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [

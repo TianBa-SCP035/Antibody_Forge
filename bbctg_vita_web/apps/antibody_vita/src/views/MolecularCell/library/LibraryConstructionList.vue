@@ -616,6 +616,7 @@ import { getSerumUserName } from '#/utils/serumPermission'
 import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import {
+  BUILD_PHAGE_NGS,
   BUILD_PLASMA_NGS,
   BUILD_PLATE,
   buildTypeLabel,
@@ -789,6 +790,7 @@ export default {
       buildTypeScope: null,
       buildTypeEditScope: null,
       buildTypeManageScope: [],
+      phageNgsSampleOnly: false,
       scopesReady: false,
       excelRowSelectKey: 'id',
       sheetCheckbox: true,
@@ -860,7 +862,8 @@ export default {
     },
     viewPrefsStorageKey() {
       const type = this.activeType
-      return type ? `${LIBRARY_VIEW_PREFS_KEY}.${type}` : LIBRARY_VIEW_PREFS_KEY
+      const sample = this.phageNgsSampleOnly && type === BUILD_PHAGE_NGS ? '.sample' : ''
+      return type ? `${LIBRARY_VIEW_PREFS_KEY}.${type}${sample}` : LIBRARY_VIEW_PREFS_KEY
     },
     activeStatKey() {
       const type = this.activeType
@@ -908,7 +911,7 @@ export default {
       })
     },
     workbenchColumns() {
-      return workbenchColumnsForBuild(this.activeType)
+      return workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
     },
     createRows() {
       return handoffRowsInScope(this.scopesReady ? this.buildTypeEditScope : this.buildTypeScope)
@@ -919,20 +922,29 @@ export default {
     drawerTitle() {
       const row = this.editingRow
       if (!row) return '文库构建工单'
+      if (this.phageNgsSampleOnly && typeGroup(row.build_type) === BUILD_PHAGE_NGS) {
+        return row.source_project_code || buildTypeLabel(row.build_type) || '噬菌体 NGS'
+      }
       return row.library_order_id || '系统工单号待生成'
     },
     drawerHeaderFacts() {
       const row = this.editingRow
       if (!row) return []
+      const typeText = buildTypeLabel(row.build_type) || '类型待定'
+      if (this.phageNgsSampleOnly && typeGroup(row.build_type) === BUILD_PHAGE_NGS) {
+        return [{ key: 'type', text: typeText }]
+      }
       const targets = uniqueTargetCodes(row.target_codes)
       const targetText = [row.target_name, targets.join('、')].filter(Boolean).join(' · ')
       return [
-        { key: 'type', text: buildTypeLabel(row.build_type) || '类型待定' },
+        { key: 'type', text: typeText },
         { key: 'target', text: targetText || '靶点待关联' },
       ]
     },
     editorSections() {
-      return orderEditorSections(typeGroup(this.editingRow?.build_type), this.editingRow)
+      return orderEditorSections(typeGroup(this.editingRow?.build_type), this.editingRow, {
+        sampleOnly: this.phageNgsSampleOnly,
+      })
     },
   },
   created() {
@@ -962,14 +974,27 @@ export default {
       this.consumeCreatedQuery()
     },
     'listQuery.build_type'() {
+      this.rebuildTypeSheet()
+    },
+    phageNgsSampleOnly() {
+      this.rebuildTypeSheet()
+    },
+  },
+  methods: {
+    rebuildTypeSheet() {
       this.clearSheetRange()
       this.rebuildSheetColumns()
       this.sheetColumnWidths = this.sheetColumnStore()?.loadWidths() || {}
       this.loadSheetColumnColors()
       this.sheetLayoutVersion += 1
     },
-  },
-  methods: {
+    onListLoaded(data) {
+      if (data && Object.prototype.hasOwnProperty.call(data, 'phage_ngs_sample_only')) {
+        this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
+      }
+      if (!this.$data.stats) return
+      this.stats = Object.fromEntries(Object.keys(this.stats).map((key) => [key, data?.stats?.[key] || 0]))
+    },
     workbenchRowClassName({ row, rowIndex }) {
       return dateBreakRowClass({
         list: this.list,
@@ -1214,6 +1239,9 @@ export default {
         this.buildTypeManageScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_manage_scope')
           ? data.build_type_manage_scope
           : (this.canManage ? this.buildTypeScope : [])
+        if (data && Object.prototype.hasOwnProperty.call(data, 'phage_ngs_sample_only')) {
+          this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
+        }
         this.scopesReady = true
         this.optionLists.build_type = buildTypeOptions(this.buildTypeScope)
         const people = uniqueNames(data?.people || [])
@@ -1224,10 +1252,10 @@ export default {
       }
     },
     sheetColumnStore() {
-      return sheetColumnOrderForBuild(this.activeType)
+      return sheetColumnOrderForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
     },
     availableSheetColumns() {
-      return sheetColumnsForBuild(this.activeType)
+      return sheetColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
     },
     onDrawerRowSynced(row) {
       this.plateDraft = plateNumbersText(row?.plate_nos)

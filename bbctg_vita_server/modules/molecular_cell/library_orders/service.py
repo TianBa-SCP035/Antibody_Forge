@@ -2538,8 +2538,28 @@ def _refresh_listed_sequences(
     return changed
 
 
-def list_files(db: Session, order_id: int, scope: TypeScope = None) -> dict[str, Any]:
-    order = _load_order(db, order_id, scope=scope)
+def list_files(
+    db: Session,
+    order_id: int,
+    scope: TypeScope = None,
+    *,
+    sample_only: bool = False,
+) -> dict[str, Any]:
+    if sample_only:
+        order = db.get(MolecularLibraryOrder, int(order_id))
+        if not order or not _readable(order.build_type, scope, True):
+            raise NotFoundError(MISSING_ROW)
+        # 质检文件不给样品权限的噬菌体 NGS，避免详情把裁掉的字段和胶图再打开。
+        if order.build_type == BUILD_PHAGE_NGS:
+            return {
+                "order": present_order(order.to_dict(), sample_only=True),
+                "phage_ngs_sample_only": True,
+                "primer_sequences": {},
+                "items": [],
+                "packages": [],
+            }
+    else:
+        order = _load_order(db, order_id, scope=scope)
     link_counts = (
         select(
             MolecularLibraryResultLink.file_id.label("file_id"),
@@ -2577,7 +2597,8 @@ def list_files(db: Session, order_id: int, scope: TypeScope = None) -> dict[str,
         for link, record, linked_order_count in rows
     ]
     payload = {
-        "order": order.to_dict(),
+        "order": present_order(order.to_dict(), sample_only=sample_only),
+        "phage_ngs_sample_only": sample_only,
         "primer_sequences": _configured_primers(db, order),
         "items": items,
         "packages": _sequencing_packages(db, order),

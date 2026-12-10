@@ -560,8 +560,9 @@ def file_list(
     data: FileListRequest,
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.list_files(db, data.order_id, scope))
+    return success(service.list_files(db, data.order_id, scope, sample_only=sample_only))
 
 
 @router.post("/files/upload_batch", dependencies=[require(FILE_PERMISSION, audit="批量上传文库构建结果")])

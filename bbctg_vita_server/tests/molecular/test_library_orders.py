@@ -2749,6 +2749,42 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(len(match), 1)
         self.assertNotIn("library_code", match[0])
 
+    def test_phage_ngs_sample_only_detail_returns_six_fields(self):
+        scope = frozenset({service.BUILD_PHAGE_DISPLAY})
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "source_project_code": "P9",
+                "sample_batch": "S1",
+                "library_code": "SECRET",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        detail = service.list_files(self.db, saved["id"], scope, sample_only=True)
+        self.assertTrue(detail["phage_ngs_sample_only"])
+        self.assertEqual(set(detail["order"]), {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS})
+        self.assertEqual(detail["order"]["sample_batch"], "S1")
+        self.assertEqual(detail["items"], [])
+        self.assertEqual(detail["packages"], [])
+        display = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "library_code": "SHOW",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        shown = service.list_files(self.db, display["id"], scope, sample_only=True)
+        self.assertEqual(shown["order"]["library_code"], "SHOW")
+        self.assertIn("group_name", shown["order"])
+        with self.assertRaises(NotFoundError):
+            service.list_files(self.db, saved["id"], scope)
+
 
 def _route_context(method: str, path: str) -> AuditContext:
     context = audit_middleware._build_context(method, path, {}, {"headers": []})

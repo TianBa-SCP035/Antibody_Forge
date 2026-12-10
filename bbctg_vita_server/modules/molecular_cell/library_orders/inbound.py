@@ -76,6 +76,21 @@ def format_chain_locations(library_code: Any, chains: list[str], wells: list[str
     return "\n".join(f"{chain}{code}:{well}" for chain, well in zip(chains, wells))
 
 
+_CHAIN_LINE = re.compile(r"^[HKL][^:\n]*:.+")
+
+
+def shown_inbound_location(library_location: Any, fridge_location: Any) -> str:
+    """入库记录的库位置。每一行都是 H/K/L 链孔（只有 H 的一行也算）时用文库位置，保留换行。
+
+    否则用库位置。没有这种分行时不编出 K、L。原有位置不要拿来套这个规则。
+    """
+    raw = str(library_location or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    lines = [line.strip() for line in raw.split("\n") if line.strip()]
+    if lines and all(_CHAIN_LINE.fullmatch(line) for line in lines):
+        return "\n".join(lines)
+    return str(fridge_location or "")
+
+
 def library_batch_image_key(inbound_batch_key: Any, library_batch_no: Any) -> str:
     """同一次入库里的同一个库批次号共用一个键。不跟别的日期、别的点击混在一起。"""
     click = str(inbound_batch_key or "").strip()
@@ -142,10 +157,11 @@ def occupied_well_codes(db: Session) -> set[str]:
 
 
 def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None) -> dict[str, Any]:
-    """勾中的待入库工单分配库位置，状态改为已完成，并写同一批入库记录。
+    """勾中的待入库工单分配库位置，状态保持待入库，并写同一批入库记录。
 
     别的建库类型仍是一个孔。混管 H/K/L 按已填引物的链连续分孔，顺序 H、K、L，
     写成「链别+大写建库编号:孔位」换行放进文库位置；64 字以内同样写入库位置。
+    已完成要等这一次入库里对应库批次号上传图片成功后再写。
     """
     if not ids:
         raise ValueError("先勾选要入库的工单")
@@ -217,7 +233,6 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
                     row.fridge_location = assigned[0]
             else:
                 row.fridge_location = assigned[0]
-            row.status = service.STATUS_DONE
             record = MolecularLibraryInbound(
                 order_id=row.id,
                 library_code=str(row.library_code or "").strip() or None,
@@ -376,7 +391,7 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
     ).all()
     inbound_order_ids = {int(record.order_id) for record, _order in paired}
     batches: dict[str, dict[str, Any]] = {}
-    for record, _order in paired:
+    for record, order in paired:
         group = batches.get(record.batch_key)
         if group is None:
             inbound_on = record.inbound_on.isoformat() if record.inbound_on else ""
@@ -388,10 +403,14 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
                 "items": [],
             }
             batches[record.batch_key] = group
+        library_location = order.library_location or ""
+        fridge_location = record.fridge_location or ""
         group["items"].append({
             "order_id": record.order_id,
             "library_code": record.library_code or "",
-            "fridge_location": record.fridge_location or "",
+            "fridge_location": fridge_location,
+            "library_location": library_location,
+            "location_text": shown_inbound_location(library_location, fridge_location),
             "library_batch_no": record.library_batch_no or "",
             "inbound_on": record.inbound_on.isoformat() if record.inbound_on else "",
         })
@@ -445,10 +464,13 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
         if not codes:
             continue
         day = order.finished_at.isoformat() if order.finished_at else ""
+        fridge_location = "、".join(codes)
         legacy_by_day[day].append({
             "order_id": order.id,
             "library_code": order.library_code or "",
-            "fridge_location": "、".join(codes),
+            "fridge_location": fridge_location,
+            "library_location": "",
+            "location_text": fridge_location,
             "library_batch_no": order.library_batch_no or "",
             "inbound_on": day,
         })
@@ -521,6 +543,23 @@ def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) ->
     return key
 
 
+def _complete_inbound_on_library_batch_image(db: Session, image_key: str) -> None:
+    """库批次号那一行（LB#）上传成功后，同一次点击、同一个库批次号里仍是待入库的工单改为已完成。
+
+    表头 IB- 补传不进这里。不是待入库的不动。删图片不调用这里，已完成不退回。
+    """
+    key = str(image_key or "").strip()
+    if not _LIBRARY_BATCH_HASH.fullmatch(key):
+        return
+    seen: set[int] = set()
+    for _record, order in _matching_library_batch(db, key):
+        order_id = int(order.id)
+        if order_id in seen or order.status != service.STATUS_WAIT_INBOUND:
+            continue
+        seen.add(order_id)
+        order.status = service.STATUS_DONE
+
+
 def upload_images(
     db: Session,
     batch_key: str,
@@ -572,6 +611,7 @@ def upload_images(
             )
             db.add(image)
             saved.append(image)
+        _complete_inbound_on_library_batch_image(db, storage_key)
         db.commit()
         for image in saved:
             db.refresh(image)

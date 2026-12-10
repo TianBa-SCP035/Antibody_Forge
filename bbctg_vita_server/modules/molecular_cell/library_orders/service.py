@@ -938,7 +938,7 @@ def _advance_order_status(
     *,
     status_chosen: bool = False,
 ) -> None:
-    """保存或质检时只推这一行。已完成、已取消不拉回去。已完成只由一键入库写入。"""
+    """保存或质检时只推这一行。已完成、已取消不拉回去。已完成由入库记录里对应库批次上传图片写入，状态下拉仍可手改。"""
     if row.status in {STATUS_CANCELLED, STATUS_DONE}:
         return
     if row.qc_result == QC_FAIL:

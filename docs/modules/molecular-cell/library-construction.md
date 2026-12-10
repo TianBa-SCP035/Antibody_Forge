@@ -129,7 +129,7 @@
 
 ### 3.1 状态刷新规则（`_advance_order_status`）
 
-状态有九档，在原八档上增加 `待入库`。打开列表不批量推状态，也不对旧工单一次性重算。只在保存这一行、上传质检、点一键入库时推这一行。
+状态有九档，在原八档上增加 `待入库`。打开列表不批量推状态，也不对旧工单一次性重算。只在保存这一行、上传质检时按下面的规则推这一行。一键入库不改状态。
 
 工单保存、批量保存、上传/改名/切换最终标记/删除质检文件，以及打开质控详情页重核序列状态发生变化时，按以下优先级刷新状态：
 
@@ -137,7 +137,7 @@
 2. **人工质检结论优先**：
    - `qc_result = 不通过` → `质检不通过`；
    - `qc_result = 通过` → 库批次号、建库编号和位置条件都齐了为 `待入库`，差一项为 `质检通过`。不因为 `library_location` 或 `fridge_location` 有字就变成 `已完成`。
-3. **手工状态与终态保护**：当次请求显式传入 `status`，或当前状态已为 `质检不通过` 时，不执行后面的自动推导。`已完成`、`已取消` 一开始就返回，不被自动规则拉回去。`已完成` 只由一键入库写入；状态下拉仍可以手工改成 `已完成`。
+3. **手工状态与终态保护**：当次请求显式传入 `status`，或当前状态已为 `质检不通过` 时，不执行后面的自动推导。`已完成`、`已取消` 一开始就返回，不被自动规则拉回去。`已完成` 由入库记录里对应库批次上传图片写入；状态下拉仍可以手工改成 `已完成`。
 4. **实验事实自动推导**（仅统计未被同名「最终」版本替代的文件）：
    - 已有测序文件（`.ab1`/`.abi`/`.seq`），且任一已配置引物方向在 `.seq` 中出现 `not_found` / `arm_only` / `arm_only_rc`，或所有已配置方向均匹配但存在 `<= 400` bp 的 `.seq` → `质检待确认`；
    - 胶图与测序文件均存在，且每个已配置引物方向均有匹配 `.seq`、无失败或过短 `.seq`（未配置引物的工单只需胶图与测序文件齐备）→ 与人工通过相同：条件齐了是 `待入库`，否则 `质检通过`；
@@ -170,9 +170,9 @@
   - 建库编号、项目编号、库批次号、来源发现 ID 填单个值时按包含匹配，用逗号、顿号、空格、制表符或换行分隔多个值时按精确值匹配（单次最多 500 个）。
   - 表头筛选覆盖除 `target_codes`（靶点编号）和 `actions`（操作）外的全部列；`plate_nos` 按 JSON 数组包含匹配。
   - 右键「查询」清空全部筛选与表头条件。筛选条件、排序与页码保存在浏览器存储中，从质控详情页返回时恢复。
-- **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行分配新库位置，状态改为 `已完成`，并写一条 NGS 入库记录，入库日期是点击当天。除混管 H/K/L 外，每行仍只分一个孔，写入 `fridge_location`，不改 `library_location`。混管 H/K/L 以已填的 H/K/L 引物为准：这条链的正向或反向引物有字才占一个孔，没填的链不占、也不写空行；顺序是 H、然后 K、然后 L。每行写成「链别 + 大写建库编号 + 冒号 + 孔位」，换行放进 `library_location`。整段不超过 64 字时 `fridge_location` 写同一段，超过则库位置只留孔位。没填任何一条链的引物时，仍只分一个孔，不改 `library_location`。列表和 Excel 的库位置、文库位置按换行显示。
+- **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行分配新库位置，状态仍是 `待入库`，并写一条 NGS 入库记录，入库日期是点击当天。没传图片就一直待入库。除混管 H/K/L 外，每行仍只分一个孔，写入 `fridge_location`，不改 `library_location`。混管 H/K/L 以已填的 H/K/L 引物为准：这条链的正向或反向引物有字才占一个孔，没填的链不占、也不写空行；顺序是 H、然后 K、然后 L。每行写成「链别 + 大写建库编号 + 冒号 + 孔位」，换行放进 `library_location`。整段不超过 64 字时 `fridge_location` 写同一段，超过则库位置只留孔位。没填任何一条链的引物时，仍只分一个孔，不改 `library_location`。列表和 Excel 的库位置、文库位置按换行显示。
 - **一键交 NGS**：`molecular.library.manage`。编辑码留在路由依赖里，处理前仍要管理人。没有新库位置的不交并说明。有库位置的走原来的交接。单细胞孔板、已取消仍不能交。同一张仍可以交多次。原来的单行「交接」也要求有新库位置；单细胞孔板交转染不看库位置。
-- **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。日期分组下面，这一次入库再按库批次号每一批一行，图只挂在这一次的这一行，不跟别的日期或另一次点击串在一起，也只能在入库当天传。看图和补传都要这次入库里有自己权限范围内的工单。没填库批次号的在这一次里合成一行。旧 `library_location` 里能拆出孔位、并且还没有 NGS 入库记录的，按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行，原有位置不按库批次号传图。已经有入库记录的不再重复放进原有位置。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。库位置格子按换行显示。
+- **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。日期分组下面，这一次入库再按库批次号每一批一行，图只挂在这一次的这一行，不跟别的日期或另一次点击串在一起，也只能在入库当天传。看图和补传都要这次入库里有自己权限范围内的工单。没填库批次号的在这一次里合成一行。旧 `library_location` 里能拆出孔位、并且还没有 NGS 入库记录的，按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行，原有位置不按库批次号传图。已经有入库记录的不再重复放进原有位置。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。库位置格子按换行显示。混管 H/K/L 这一列显示文库位置里的分行，没有这种分行时仍显示库位置。原有位置不改成这种分行。库批次号那一行上传图片成功后，对上的、仍是待入库的工单才改为已完成；同一次点击里另一个库批次号不动。删图片不把已完成退回待入库。当天表头补传图片不改工单状态。
 - **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、库批次号、库位置、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。
 - **操作列（`LibraryRowActions.vue`）**：行操作列与抽屉顶部工具栏固定三个按钮（抽屉里另有「冻存出库」，见 §4.5）：
 
@@ -292,10 +292,10 @@
 | `POST` | `/api/molecular-cell/library-orders/export_list` | `molecular.page.library` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/library-orders/handoff` | `discovery.workbench.edit` 或 `molecular.library.edit` | 从发现工作台交接批量创建建库工单并更新发现状态 |
 | `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.manage` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |
-| `POST` | `/api/molecular-cell/library-orders/inbound` | `molecular.library.edit` | 勾选工单一键入库，写入库位置、已完成和 NGS 入库记录 |
+| `POST` | `/api/molecular-cell/library-orders/inbound` | `molecular.library.edit` | 勾选工单一键入库，写入库位置和 NGS 入库记录，状态仍是待入库 |
 | `POST` | `/api/molecular-cell/library-orders/handoff_ngs` | `molecular.library.manage` | 勾选后一键交到 NGS测序，没有库位置的跳过 |
 | `POST` | `/api/molecular-cell/library-orders/inbound_records` | `molecular.page.library` | NGS 入库记录，按入库日期分界，含原有位置 |
-| `POST` | `/api/molecular-cell/library-orders/inbound_images` | `molecular.library.edit` | 入库当天给这一批补传图片 |
+| `POST` | `/api/molecular-cell/library-orders/inbound_images` | `molecular.library.edit` | 入库当天补传图片。库批次号那一行上传成功才把对上的待入库工单改为已完成；当天表头补传不改状态，删图片不退回 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单；申请人返回的明细不包含冻存位置，库管审核页仍可查看 |
 | `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |

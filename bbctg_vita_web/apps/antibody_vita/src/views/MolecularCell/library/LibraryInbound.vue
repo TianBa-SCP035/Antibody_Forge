@@ -132,7 +132,7 @@ onBeforeUnmount(() => {
           <ElTableColumn prop="library_code" label="建库编号" min-width="140" />
           <ElTableColumn label="库位置" min-width="180">
             <template #default="{ row }">
-              <span class="inbound-location">{{ row.fridge_location }}</span>
+              <span class="inbound-location">{{ row.location_text || row.fridge_location }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" />

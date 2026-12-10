@@ -530,7 +530,7 @@ class LibraryOrderTests(DbTestCase):
             [waiting["id"], occupied["id"], pending["id"], legacy["id"]],
         )
         self.assertEqual([item["fridge_location"] for item in result["inbound"]], ["3-4-4-G7"])
-        self.assertEqual(self.db.get(MolecularLibraryOrder, waiting["id"]).status, service.STATUS_DONE)
+        self.assertEqual(self.db.get(MolecularLibraryOrder, waiting["id"]).status, service.STATUS_WAIT_INBOUND)
         self.assertEqual(self.db.get(MolecularLibraryOrder, legacy["id"]).library_location, legacy_text)
         reasons = " ".join(item["reason"] for item in result["skipped"])
         self.assertIn("已有库位置", reasons)
@@ -609,6 +609,154 @@ class LibraryOrderTests(DbTestCase):
         ]
         self.assertNotIn(only_h["id"], legacy_ids)
         self.assertNotIn(both["id"], legacy_ids)
+
+    def test_inbound_records_show_chain_lines_not_truncated_fridge(self):
+        legacy = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": "OLDLOC2",
+                "library_location": "C371-H:3-3-5-G5",
+            },
+        )
+        only_h = self._wait_inbound("C716")
+        service.save(self.db, {"id": only_h["id"], "h_forward_primer_name": "HF"})
+        three = self._wait_inbound("C717LONGNAME12")
+        service.save(
+            self.db,
+            {
+                "id": three["id"],
+                "h_forward_primer_name": "HF",
+                "k_forward_primer_name": "KF",
+                "l_reverse_primer_name": "LR",
+            },
+        )
+        barcode = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BARCODE,
+                "library_code": "BC02",
+                "library_batch_no": "BB",
+                "rna_location": "R1",
+                "cdna_location": "C1",
+                "qc_result": "通过",
+                "library_location": "盒 A\n盒 B",
+            },
+        )
+        inbound.inbound_checked(self.db, [only_h["id"], three["id"], barcode["id"]])
+        listed = {
+            item["library_code"]: item
+            for group in inbound.list_records(self.db)["groups"]
+            if not group["legacy"]
+            for item in group["items"]
+        }
+        h_row = self.db.get(MolecularLibraryOrder, only_h["id"])
+        three_row = self.db.get(MolecularLibraryOrder, three["id"])
+        self.assertEqual(h_row.library_location, "HC716:3-4-4-G6")
+        self.assertNotIn("\n", h_row.library_location)
+        self.assertEqual(listed["C716"]["location_text"], h_row.library_location)
+        self.assertEqual(three_row.library_location.count("\n"), 2)
+        self.assertNotEqual(three_row.fridge_location, three_row.library_location)
+        self.assertEqual(listed["C717LONGNAME12"]["location_text"], three_row.library_location)
+        self.assertEqual(listed["C717LONGNAME12"]["fridge_location"], three_row.fridge_location)
+        self.assertTrue(listed["C717LONGNAME12"]["location_text"].startswith("H"))
+        self.assertIn("\nK", listed["C717LONGNAME12"]["location_text"])
+        self.assertIn("\nL", listed["C717LONGNAME12"]["location_text"])
+        self.assertEqual(listed["BC02"]["location_text"], listed["BC02"]["fridge_location"])
+        self.assertNotIn("\n", listed["BC02"]["location_text"])
+        self.assertFalse(listed["BC02"]["location_text"].startswith(("H", "K", "L")))
+        legacy_items = [
+            item
+            for group in inbound.list_records(self.db)["groups"]
+            if group["legacy"]
+            for item in group["items"]
+            if item["order_id"] == legacy["id"]
+        ]
+        self.assertEqual(len(legacy_items), 1)
+        self.assertEqual(legacy_items[0]["location_text"], "3-3-5-G5")
+        self.assertEqual(legacy_items[0]["library_location"], "")
+        self.assertNotIn("C371", legacy_items[0]["location_text"])
+
+    def test_library_batch_image_completes_only_matching_waiting_orders(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        first = self._wait_inbound("STA1")
+        service.save(self.db, {"id": first["id"], "library_batch_no": "BATCH-A"})
+        second = self._wait_inbound("STA2")
+        service.save(self.db, {"id": second["id"], "library_batch_no": "BATCH-A"})
+        held = self._wait_inbound("STA3")
+        service.save(self.db, {"id": held["id"], "library_batch_no": "BATCH-A"})
+        other = self._wait_inbound("STA4")
+        service.save(self.db, {"id": other["id"], "library_batch_no": "BATCH-B"})
+        inbound.inbound_checked(self.db, [first["id"], second["id"], held["id"], other["id"]])
+        for row_id in (first["id"], second["id"], held["id"], other["id"]):
+            self.assertEqual(
+                self.db.get(MolecularLibraryOrder, row_id).status,
+                service.STATUS_WAIT_INBOUND,
+            )
+        held_row = self.db.get(MolecularLibraryOrder, held["id"])
+        held_row.status = service.STATUS_IN_PROGRESS
+        self.db.commit()
+        listed = [group for group in inbound.list_records(self.db)["groups"] if not group["legacy"]]
+        self.assertEqual(len(listed), 1)
+        click_key = listed[0]["batch_key"]
+        uploads = {row["library_batch_no"]: row for row in listed[0]["batch_uploads"]}
+        image_key = uploads["BATCH-A"]["batch_key"]
+        other_key = uploads["BATCH-B"]["batch_key"]
+        self.assertTrue(image_key.startswith("LB#"))
+        self.assertNotEqual(image_key, other_key)
+
+        def status_of(row_id):
+            self.db.expire_all()
+            return self.db.get(MolecularLibraryOrder, row_id).status
+
+        upload = UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                bad = UploadFile(filename="note.txt", file=io.BytesIO(b"nope"))
+                with self.assertRaises(ValueError):
+                    inbound.upload_images(self.db, image_key, [upload, bad])
+                self.assertEqual(status_of(first["id"]), service.STATUS_WAIT_INBOUND)
+                self.assertEqual(status_of(second["id"]), service.STATUS_WAIT_INBOUND)
+                saved = inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))],
+                )
+                self.assertEqual(status_of(first["id"]), service.STATUS_DONE)
+                self.assertEqual(status_of(second["id"]), service.STATUS_DONE)
+                self.assertEqual(status_of(held["id"]), service.STATUS_IN_PROGRESS)
+                self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
+                image = self.db.get(MolecularLibraryInboundImage, saved["images"][0]["id"])
+                self.db.delete(image)
+                self.db.commit()
+                self.assertEqual(status_of(first["id"]), service.STATUS_DONE)
+                self.assertEqual(status_of(second["id"]), service.STATUS_DONE)
+                inbound.upload_images(
+                    self.db,
+                    click_key,
+                    [UploadFile(filename="day.png", file=io.BytesIO(b"day-bytes"))],
+                )
+                self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
+                self.assertEqual(status_of(held["id"]), service.STATUS_IN_PROGRESS)
+                later = self._wait_inbound("STA5")
+                service.save(self.db, {"id": later["id"], "library_batch_no": "BATCH-A"})
+                inbound.inbound_checked(self.db, [later["id"]])
+                self.assertEqual(status_of(later["id"]), service.STATUS_WAIT_INBOUND)
+                inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [UploadFile(filename="again.png", file=io.BytesIO(b"again-bytes"))],
+                )
+                self.assertEqual(status_of(later["id"]), service.STATUS_WAIT_INBOUND)
+                self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
 
     def test_inbound_images_hang_on_library_batch_row(self):
         import io

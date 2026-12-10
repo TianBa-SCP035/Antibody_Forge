@@ -4,7 +4,6 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
 from sqlalchemy import event, select, update
 
 from core.errors import ConflictError, ForbiddenError
@@ -492,6 +491,182 @@ class SynthesisStatusMachineTests(DbTestCase):
         self.assertEqual(row["eng_method"], "AI、NGS姐妹克隆")
         self.assertIsNone(row["owner"])
         self.assertEqual(row["pm"], "王子豪")
+
+    def test_vhh_sequence_eng_status_choices_are_limited(self):
+        self.assertTrue(service.is_vhh_sequence_eng("VHH序列改造"))
+        self.assertTrue(service.is_vhh_sequence_eng("人源化、VHH序列改造"))
+        self.assertTrue(service.is_vhh_sequence_eng("人源化；VHH序列改造"))
+        self.assertTrue(service.is_vhh_sequence_eng("人源化,前VHH序列改造后"))
+        self.assertFalse(service.is_vhh_sequence_eng("VHH亲和力"))
+        self.assertFalse(service.is_vhh_sequence_eng("Tm"))
+
+        def make(eng_type, name):
+            return service.save(
+                self.db,
+                {
+                    "order_kind": "改造",
+                    "supply_mode": "内部转染",
+                    "target_name": name,
+                    "eng_type": eng_type,
+                    "eng_method": "AI",
+                    "eng_parent_seq": "VHH1",
+                    "eng_requirement": "缩短",
+                },
+                created_by="测试员",
+            )
+
+        row = make("VHH序列改造", "CD19")
+        self.assertEqual(row["status"], "合成中")
+        self.assertIsNone(row["affinity_status"])
+        self.assertIsNone(row["flow_status"])
+
+        row = service.save(self.db, {"id": row["id"], "status": "待检测"})
+        self.assertEqual((row["status"], row["affinity_status"], row["flow_status"]), ("待检测", None, None))
+
+        row = service.save(
+            self.db,
+            {"id": row["id"], "flow_status": "流式待检测"},
+            scopes=frozenset({"flow"}),
+        )
+        self.assertEqual((row["status"], row["flow_status"], row["affinity_status"]), ("待检测", "流式待检测", None))
+
+        row = service.save(
+            self.db,
+            {"id": row["id"], "affinity_status": "亲和力不适用"},
+            scopes=frozenset({"affinity"}),
+        )
+        self.assertEqual(
+            (row["status"], row["affinity_status"], row["flow_status"]),
+            ("待检测", "亲和力不适用", "流式待检测"),
+        )
+
+        with self.assertRaises(ValueError) as done:
+            service.save(self.db, {"id": row["id"], "status": "已完成"})
+        self.assertIn("只能改为待检测", str(done.exception))
+        with self.assertRaises(ValueError) as affinity:
+            service.save(self.db, {"id": row["id"], "affinity_status": "亲和力已完成"})
+        self.assertIn("亲和力不适用", str(affinity.exception))
+        with self.assertRaises(ValueError) as flow:
+            service.save(self.db, {"id": row["id"], "flow_status": "流式已完成"})
+        self.assertIn("流式待检测", str(flow.exception))
+
+        kept = service.save(self.db, {"id": row["id"], "remark": "只改备注"})
+        self.assertEqual(kept["remark"], "只改备注")
+        self.assertEqual(
+            (kept["status"], kept["affinity_status"], kept["flow_status"]),
+            ("待检测", "亲和力不适用", "流式待检测"),
+        )
+        same = service.save(self.db, {"id": row["id"], "status": "待检测", "flow_status": "流式待检测"})
+        self.assertEqual(same["status"], "待检测")
+        self.assertEqual(same["flow_status"], "流式待检测")
+
+        done_row = make("Tm", "CD22")
+        done_row = service.save(
+            self.db,
+            {
+                "id": done_row["id"],
+                "status": "已完成",
+                "affinity_status": "亲和力已完成",
+                "flow_status": "流式不适用",
+            },
+        )
+        self.assertEqual(done_row["status"], "已完成")
+        done_row = service.save(self.db, {"id": done_row["id"], "eng_type": "Tm、VHH序列改造"})
+        self.assertEqual(done_row["status"], "已完成")
+        self.assertEqual(done_row["affinity_status"], "亲和力已完成")
+        untouched = service.save(self.db, {"id": done_row["id"], "status": "已完成", "remark": "状态没变"})
+        self.assertEqual(untouched["status"], "已完成")
+        self.assertEqual(untouched["flow_status"], "流式不适用")
+        back = service.save(self.db, {"id": done_row["id"], "status": "待检测"})
+        self.assertEqual(back["status"], "待检测")
+        self.assertEqual(back["affinity_status"], "亲和力已完成")
+        self.assertEqual(back["flow_status"], "流式不适用")
+
+        flowed_src = make("Tm", "CD20")
+        flowed_src = service.save(
+            self.db,
+            {
+                "id": flowed_src["id"],
+                "status": "已完成",
+                "affinity_status": "亲和力已完成",
+                "flow_status": "流式不适用",
+            },
+        )
+        flowed_src = service.save(self.db, {"id": flowed_src["id"], "eng_type": "亲和力；VHH序列改造"})
+        flowed = service.save(
+            self.db,
+            {"id": flowed_src["id"], "flow_status": "流式待检测"},
+            scopes=frozenset({"flow"}),
+        )
+        self.assertEqual(flowed["status"], "待检测")
+        self.assertEqual(flowed["flow_status"], "流式待检测")
+        self.assertEqual(flowed["affinity_status"], "亲和力已完成")
+
+        other = make("人源化", "CD3")
+        other = service.save(self.db, {"id": other["id"], "status": "已完成"})
+        self.assertEqual(other["status"], "已完成")
+
+        plain = make("Tm", "HER2")
+        plain = service.save(
+            self.db,
+            {
+                "id": plain["id"],
+                "status": "已完成",
+                "affinity_status": "亲和力已完成",
+                "flow_status": "流式已完成",
+            },
+        )
+        plain = service.save(self.db, {"id": plain["id"], "status": "待检测"})
+        self.assertEqual((plain["affinity_status"], plain["flow_status"]), ("亲和力待检测", "流式待检测"))
+
+        already = make("VHH序列改造", "PD1")
+        stored = self.db.get(DiscoverySynthesisOrder, already["id"])
+        stored.status = "已完成"
+        stored.affinity_status = "亲和力不适用"
+        stored.flow_status = "流式待检测"
+        self.db.commit()
+        already = service.save(self.db, {"id": already["id"], "affinity_status": "亲和力不适用"})
+        self.assertEqual(already["status"], "待检测")
+        self.assertEqual(already["affinity_status"], "亲和力不适用")
+        self.assertEqual(already["flow_status"], "流式待检测")
+        again = service.save(self.db, {"id": already["id"], "order_no": "BAO-VHH-1"})
+        self.assertEqual(again["status"], "待检测")
+        self.assertEqual(again["affinity_status"], "亲和力不适用")
+        self.assertEqual(again["flow_status"], "流式待检测")
+
+        fresh = make("VHH序列改造", "CLDN6")
+        fresh = service.save(self.db, {"id": fresh["id"], "flow_status": "流式待检测"})
+        self.assertIsNone(fresh["affinity_status"])
+        self.assertEqual(fresh["status"], "待检测")
+        fresh = service.save(self.db, {"id": fresh["id"], "order_no": "BAO-VHH-2"})
+        self.assertIsNone(fresh["affinity_status"])
+        self.assertEqual(fresh["flow_status"], "流式待检测")
+        self.assertEqual(fresh["status"], "待检测")
+
+        waiting = make("VHH序列改造", "TROP2")
+        waiting = service.save(self.db, {"id": waiting["id"], "status": "待检测"})
+        self.assertIsNone(waiting["affinity_status"])
+        self.assertIsNone(waiting["flow_status"])
+        waiting = service.save(self.db, {"id": waiting["id"], "order_no": "BAO-VHH-3"})
+        self.assertEqual(waiting["status"], "待检测")
+        self.assertIsNone(waiting["affinity_status"])
+        self.assertIsNone(waiting["flow_status"])
+        dated = service.save(self.db, {"id": waiting["id"], "affinity_date": "2026-12-01"})
+        self.assertEqual(dated["affinity_status"], "亲和力已完成")
+        self.assertIsNone(dated["flow_status"])
+
+        flow_dated = make("VHH序列改造", "CD19-flow")
+        flow_dated = service.save(self.db, {"id": flow_dated["id"], "status": "待检测"})
+        flow_dated = service.save(self.db, {"id": flow_dated["id"], "flow_date": "2026-12-02"})
+        self.assertEqual(flow_dated["flow_status"], "流式已完成")
+        self.assertIsNone(flow_dated["affinity_status"])
+
+        cleared = make("VHH序列改造", "EGFR")
+        cleared = service.save(self.db, {"id": cleared["id"], "status": "待检测"})
+        cleared = service.save(self.db, {"id": cleared["id"], "arrival_date": "2026-12-01"})
+        self.assertEqual(cleared["status"], "待检测")
+        cleared = service.save(self.db, {"id": cleared["id"], "arrival_date": None})
+        self.assertEqual(cleared["status"], "合成中")
 
 
 class SynthesisScopePermissionTests(DbTestCase):
@@ -1242,7 +1417,8 @@ class CancelledVisibilityTests(DbTestCase):
 class SynthesisProgressHttpPermissionTests(DbTestCase):
     tables = (*TABLES, SysFeatureFlag)
 
-    def _make_client(self, permissions: set[str]) -> TestClient:
+    def _make_client(self, permissions: set[str]):
+        from fastapi.testclient import TestClient
         def _override_db():
             yield self.db
 

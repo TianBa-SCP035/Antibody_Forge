@@ -183,6 +183,19 @@ def _default_affinity_status(row: DiscoverySynthesisOrder) -> str:
     return AFFINITY_STATUS_WAIT
 
 
+_VHH_ENG_MARK = "VHH序列改造"
+_VHH_ENG_SPLIT = re.compile(r"[、,，;；]")
+
+
+def is_vhh_sequence_eng(value: Any) -> bool:
+    """改造类型按顿号、逗号、分号拆开，有一项包含「VHH序列改造」。"""
+    if isinstance(value, (list, tuple)):
+        parts = [str(item or "") for item in value]
+    else:
+        parts = _VHH_ENG_SPLIT.split(str(value or ""))
+    return any(_VHH_ENG_MARK in part.strip() for part in parts if part.strip())
+
+
 def sync_derived_statuses(
     row: DiscoverySynthesisOrder, *, changed_fields: Any = (), reason_added: bool = False
 ) -> str:
@@ -207,25 +220,43 @@ def sync_derived_statuses(
         or (row.flow_status == FLOW_STATUS_COMPLETED and not ("flow_date" in changed and not row.flow_date))
     )
     external = row.supply_mode == SUPPLY_MODE_ARRIVAL
+    vhh = is_vhh_sequence_eng(row.eng_type)
     # 外送合成还没发货时，误填的检测数据删干净就退回合成阶段；内部转染 / 改亚型手动推进的阶段不动
-    if (
+    clearing_assay = (
         ("arrival_date" in changed or (external and not explicit_status and ASSAY_DATA_FIELDS & changed))
         and not has_assay_data
         and not manual_assay
-    ):
+    )
+    if clearing_assay:
         row.affinity_status = None
         row.flow_status = None
 
     if has_assay_data or row.affinity_status or row.flow_status:
         shape = assay_shape(row.target_type)
         only = effective_assay_only(row)
+        # 空着的子状态不补成待检测；已经有日期时仍按原规则写成已完成。手选的两项不要被后面的推导冲掉。
+        skip_empty_affinity_pending = (
+            vhh
+            and "affinity_status" not in changed
+            and not str(row.affinity_status or "").strip()
+            and not row.affinity_date
+            and not str(row.affinity_owner or "").strip()
+        )
+        keep_chosen_flow = vhh and "flow_status" not in changed and row.flow_status == FLOW_STATUS_WAIT
+        skip_empty_flow_pending = (
+            vhh
+            and "flow_status" not in changed
+            and not str(row.flow_status or "").strip()
+            and not row.flow_date
+        )
         if shape == "multipass":
             row.affinity_status = AFFINITY_STATUS_NOT_REQUIRED
         elif only == "流式":
             if "affinity_status" not in changed and row.affinity_status in (None, "", AFFINITY_STATUS_WAIT):
                 row.affinity_status = None
         elif row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED and "affinity_status" not in changed:
-            row.affinity_status = AFFINITY_STATUS_WAIT if has_reason else _default_affinity_status(row)
+            if not vhh:
+                row.affinity_status = AFFINITY_STATUS_WAIT if has_reason else _default_affinity_status(row)
         elif row.affinity_status == AFFINITY_STATUS_COMPLETED:
             # 带未出原因的已完成是结案（先填原因再标完成），改原因文字不影响；
             # 新填原因表示报告卡住，回到待检测；清掉日期且没有原因时按其余数据回退
@@ -234,32 +265,42 @@ def sync_derived_statuses(
                     row.affinity_status = AFFINITY_STATUS_WAIT
                 elif "affinity_date" in changed and not row.affinity_date and not has_reason:
                     row.affinity_status = _default_affinity_status(row)
-        elif has_reason:
+        elif has_reason and not skip_empty_affinity_pending:
             row.affinity_status = AFFINITY_STATUS_WAIT
-        elif row.affinity_status not in AFFINITY_STATUS_OPTIONS or (
-            "affinity_status" not in changed
-            and (
-                {"affinity_date", "report_reason"} & changed
-                or (owner_cleared and row.affinity_status == AFFINITY_STATUS_ASSAYING)
+        elif not skip_empty_affinity_pending and (
+            row.affinity_status not in AFFINITY_STATUS_OPTIONS
+            or (
+                "affinity_status" not in changed
+                and (
+                    {"affinity_date", "report_reason"} & changed
+                    or (owner_cleared and row.affinity_status == AFFINITY_STATUS_ASSAYING)
+                )
             )
         ):
             row.affinity_status = _default_affinity_status(row)
 
-        if shape == "secreted":
+        if shape == "secreted" and not keep_chosen_flow:
             row.flow_status = FLOW_STATUS_NOT_REQUIRED
         elif only == "亲和力":
-            if "flow_status" not in changed and row.flow_status in (None, "", FLOW_STATUS_WAIT):
+            if (
+                not keep_chosen_flow
+                and "flow_status" not in changed
+                and row.flow_status in (None, "", FLOW_STATUS_WAIT)
+            ):
                 row.flow_status = None
-        elif row.flow_status not in FLOW_STATUS_OPTIONS or (
-            "flow_status" not in changed
-            and ("flow_date" in changed or ("target_type" in changed and row.flow_status == FLOW_STATUS_NOT_REQUIRED))
+        elif not keep_chosen_flow and not skip_empty_flow_pending and (
+            row.flow_status not in FLOW_STATUS_OPTIONS
+            or (
+                "flow_status" not in changed
+                and ("flow_date" in changed or ("target_type" in changed and row.flow_status == FLOW_STATUS_NOT_REQUIRED))
+            )
         ):
             row.flow_status = FLOW_STATUS_COMPLETED if row.flow_date else FLOW_STATUS_WAIT
 
-        affinity_done = only == "流式" or row.affinity_status in {
-            AFFINITY_STATUS_COMPLETED,
-            AFFINITY_STATUS_NOT_REQUIRED,
-        }
+        # 手选的「亲和力不适用」不是实验做完，不能据此把整单推成已完成。多次穿膜仍按原规则。
+        affinity_done = only == "流式" or row.affinity_status == AFFINITY_STATUS_COMPLETED or (
+            row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED and not (vhh and shape != "multipass")
+        )
         flow_done = only == "亲和力" or row.flow_status in {
             FLOW_STATUS_COMPLETED,
             FLOW_STATUS_NOT_REQUIRED,
@@ -279,7 +320,10 @@ def sync_derived_statuses(
     else:
         row.affinity_status = None
         row.flow_status = None
-        if row.order_no or (row.supply_mode and row.supply_mode != SUPPLY_MODE_ARRIVAL):
+        # VHH 只把主状态写成待检测时两项都空着。之后改订单号、靶点或 One 回填不要退回合成阶段；清空验证数据仍按原规则退回。
+        if vhh and current_status in {STATUS_WAIT_ASSAY, STATUS_ASSAYING} and not clearing_assay:
+            derived = current_status
+        elif row.order_no or (row.supply_mode and row.supply_mode != SUPPLY_MODE_ARRIVAL):
             derived = STATUS_SYNTHESIZING
         else:
             derived = STATUS_WAIT_ORDER

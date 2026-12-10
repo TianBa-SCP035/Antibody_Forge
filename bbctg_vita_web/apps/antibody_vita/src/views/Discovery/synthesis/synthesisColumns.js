@@ -27,6 +27,38 @@ export const STATUS_OPTIONS = [
   '已完成',
   '已取消',
 ];
+/** VHH序列改造工单的状态下拉。不替换上面的全局主状态列表，筛选项仍用全量。 */
+export const VHH_STATUS_OPTIONS = ['待检测', '流式', '亲和力不适用'];
+const VHH_ENG_MARK = 'VHH序列改造';
+const VHH_ENG_SPLIT = /[、,，;；]/;
+
+/** 改造类型按顿号、逗号、分号拆开，有一项包含「VHH序列改造」。 */
+export function isVhhSequenceEng(value) {
+  return String(value ?? '')
+    .split(VHH_ENG_SPLIT)
+    .some((part) => part.trim().includes(VHH_ENG_MARK));
+}
+
+/**
+ * 格子上的状态文字。对得上三项才换成「流式」或「亲和力不适用」，否则仍是主状态原文。
+ * 亲和力、流式都停在待检测，是进入检测时的默认值，不把这种旧单显示成「流式」。
+ */
+export function vhhStatusText(row) {
+  const status = String(row?.status || '').trim();
+  const affinity = String(row?.affinity_status || '').trim();
+  const flow = String(row?.flow_status || '').trim();
+  const inAssay = status === '待检测' || status === '检测中';
+  if (inAssay && affinity === '亲和力不适用') return '亲和力不适用';
+  if (
+    inAssay
+    && flow === '流式待检测'
+    && affinity !== '亲和力待检测'
+    && affinity !== '亲和力检测中'
+  ) {
+    return '流式';
+  }
+  return status;
+}
 export const AFFINITY_STATUS_OPTIONS = [
   '亲和力待检测',
   '亲和力检测中',

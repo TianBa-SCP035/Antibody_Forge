@@ -496,8 +496,17 @@
             />
           </template>
           <template #status="{ row }">
+            <WorkbenchStatusEditor
+              v-if="isVhhEng(row)"
+              :value="vhhStatusLabel(row)"
+              :options="vhhStatusOptions"
+              :type="statusTone(vhhStatusLabel(row))"
+              :editable="vhhStatusEditable(row)"
+              @change="(val) => onVhhStatusChange(row, val)"
+              @locked="notifyLocked(vhhStatusLockReason(row))"
+            />
             <SynthesisAssayStatusEditor
-              v-if="assayStatusBadges(row).length"
+              v-else-if="assayStatusBadges(row).length"
               :badges="assayStatusBadges(row)"
               :editable="canEditAssayStatuses(row)"
               compact
@@ -694,8 +703,17 @@
       <template #field="{ field }">
         <div class="drawer-field-stack">
           <div class="drawer-control">
+            <WorkbenchStatusEditor
+              v-if="field.key === 'status' && isVhhEng(editingRow)"
+              :value="vhhStatusLabel(editingRow)"
+              :options="vhhStatusOptions"
+              :type="statusTone(vhhStatusLabel(editingRow))"
+              :editable="vhhStatusEditable(editingRow)"
+              @change="(val) => onVhhStatusChange(editingRow, val)"
+              @locked="notifyLocked(vhhStatusLockReason(editingRow))"
+            />
             <SynthesisAssayStatusEditor
-              v-if="field.key === 'status' && assayStatusBadges(editingRow).length"
+              v-else-if="field.key === 'status' && assayStatusBadges(editingRow).length"
               :badges="assayStatusBadges(editingRow)"
               :editable="canEditAssayStatuses(editingRow)"
               @change="(change) => updateAssayStatus(editingRow, change)"
@@ -870,6 +888,9 @@ import {
   HEADER_MENU_COLUMNS,
   isEngineeringRow,
   isTransfectionOrderNo,
+  isVhhSequenceEng,
+  VHH_STATUS_OPTIONS,
+  vhhStatusText,
   PM_EDIT_FIELD_KEYS,
   QUEUE_TERMINAL_STATUSES,
   SHEET_COLUMN_ORDER,
@@ -1041,7 +1062,15 @@ export default {
   },
   setup() {
     const userStore = useUserStore()
-    return { CopyDocument, DRAFT_ACTION_TITLE, Download, fetchSynthesisRecordedTargets, Refresh, userStore }
+    return {
+      CopyDocument,
+      DRAFT_ACTION_TITLE,
+      Download,
+      fetchSynthesisRecordedTargets,
+      Refresh,
+      userStore,
+      vhhStatusOptions: VHH_STATUS_OPTIONS,
+    }
   },
   data() {
     return {
@@ -1470,6 +1499,9 @@ export default {
       const row = this.editingRow
       if (!row) return ''
       if (field.type === 'target_codes') return '靶点编号随「靶点」自动带出，请修改靶点'
+      if (field.key === 'status' && this.isVhhEng(row)) {
+        return this.vhhStatusEditable(row) ? '' : this.vhhStatusLockReason(row)
+      }
       if (field.key === 'status' && this.assayStatusBadges(row).length) return ''
       return this.fieldLockReason(row, field.key)
     },
@@ -1569,6 +1601,9 @@ export default {
       }
     },
     async saveRowField(row, field) {
+      if (field === 'status' && this.isVhhEng(row) && VHH_STATUS_OPTIONS.includes(String(row.status || '').trim())) {
+        return this.commitVhhStatusChoice(row, String(row.status || '').trim())
+      }
       if (!row || !this.canEditField(row, field)) return
       if (!this.normalizeDrawerValue(row, field)) return
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
@@ -1598,12 +1633,85 @@ export default {
       return save({ ...payload, confirm_complete: true })
     },
     statusTone(value) {
+      if (value === '流式' || value === '亲和力不适用') return 'warning'
       if (value === '已取消') return 'info'
       if (value === '已完成') return 'success'
       if (value === '待检测' || value === '检测中') return 'warning'
       if (value === '合成中' || value === '构建中' || value === '转染中') return 'primary'
       if (value === '待构建' || value === '待转染') return 'warning'
       return 'info'
+    },
+    isVhhEng(row) {
+      return isVhhSequenceEng(row?.eng_type)
+    },
+    vhhStatusLabel(row) {
+      return vhhStatusText(row)
+    },
+    /** 三项分别看主状态、流式、亲和力的原有编辑权。已完成仍可选后两项，保存时由后端把主状态补成待检测。 */
+    canEditVhhChoice(row, choice) {
+      if (!row?.id) return false
+      const status = this.savedStatus(row)
+      if (status === '已取消') return choice === '待检测' && (this.canFullEdit || this.engCoversRow(row))
+      if (choice === '待检测') {
+        if (this.canFullEdit || this.engCoversRow(row)) return true
+        return this.canAssayMainEdit && (status === '已完成' || status === '待检测')
+      }
+      if (choice === '流式') return this.canFullEdit || this.canFlowEdit
+      if (choice === '亲和力不适用') return this.canFullEdit || this.canAffinityEdit
+      return false
+    },
+    vhhStatusEditable(row) {
+      return VHH_STATUS_OPTIONS.some((item) => this.canEditVhhChoice(row, item))
+    },
+    vhhChoiceField(choice) {
+      if (choice === '流式') return 'flow_status'
+      if (choice === '亲和力不适用') return 'affinity_status'
+      return 'status'
+    },
+    vhhStatusLockReason(row) {
+      return this.fieldLockReason(row, 'status')
+    },
+    vhhChoiceLockReason(row, choice) {
+      const field = this.vhhChoiceField(choice)
+      if (this.savedStatus(row) === '已取消' && field !== 'status') return '已取消工单不可修改实验状态'
+      return this.fieldLockReason(row, field)
+    },
+    onVhhStatusChange(row, choice) {
+      if (!VHH_STATUS_OPTIONS.includes(choice)) return
+      if (!this.canEditVhhChoice(row, choice)) {
+        this.notifyLocked(this.vhhChoiceLockReason(row, choice))
+        return
+      }
+      return this.commitVhhStatusChoice(row, choice)
+    },
+    async commitVhhStatusChoice(row, choice) {
+      const baseline = (row?.id && this.rowBaselines.get(row.id)) || {}
+      const restore = {
+        status: baseline.status ?? row.status,
+        flow_status: baseline.flow_status ?? row.flow_status,
+        affinity_status: baseline.affinity_status ?? row.affinity_status,
+      }
+      if (!this.canEditVhhChoice(row, choice)) {
+        row.status = restore.status
+        this.notifyLocked(this.vhhChoiceLockReason(row, choice))
+        return
+      }
+      const field = this.vhhChoiceField(choice)
+      if (choice === '待检测') row.status = '待检测'
+      else row.status = restore.status
+      if (choice === '流式') row.flow_status = '流式待检测'
+      if (choice === '亲和力不适用') row.affinity_status = '亲和力不适用'
+      const saved = await this.submitRowFields(row, [field], {
+        applyFields: [field, 'status'],
+        save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
+        reload: { skipRemoteCheck: true },
+      })
+      if (!saved) {
+        row.status = restore.status
+        row.flow_status = restore.flow_status
+        row.affinity_status = restore.affinity_status
+      }
+      return saved
     },
     assayStatusBadges(row) {
       if (!row || !['待检测', '检测中'].includes(String(row.status || '').trim())) return []
@@ -1679,6 +1787,7 @@ export default {
     },
     /** 主状态按行限定可选项；PM 只能在本人和无人问津之间认领负责人。 */
     fieldOptions(field, row) {
+      if (row && field.key === 'status' && this.isVhhEng(row)) return this.vhhStatusOptions
       if (row && field.key === 'status') return this.mainStatusOptions(row)
       if (row && field.key === 'owner' && !this.canFullEdit && this.canPmEdit) return this.pmOwnerChoices(row)
       return this.optionLists[field.key] ?? field.options ?? []
@@ -2241,7 +2350,25 @@ export default {
       }
       return workbenchExcelMixin.methods.sheetChoiceSelectOptions.call(this, column, row)
     },
+    expandSheetPasteFields(row, fields) {
+      if (!fields?.has?.('status') || !this.isVhhEng(row)) return
+      const choice = String(row.status || '').trim()
+      if (!VHH_STATUS_OPTIONS.includes(choice)) return
+      const baseline = (row.id && this.rowBaselines.get(row.id)) || {}
+      if (choice === '流式') {
+        row.status = baseline.status
+        row.flow_status = '流式待检测'
+        fields.delete('status')
+        fields.add('flow_status')
+      } else if (choice === '亲和力不适用') {
+        row.status = baseline.status
+        row.affinity_status = '亲和力不适用'
+        fields.delete('status')
+        fields.add('affinity_status')
+      }
+    },
     formatStatusCell({ row }) {
+      if (this.isVhhEng(row)) return this.vhhStatusLabel(row)
       const badges = this.assayStatusBadges(row)
       return badges.length
         ? badges.map((item) => item.text).join('  ')
@@ -2249,6 +2376,9 @@ export default {
     },
     sheetCellLockReason(row, key) {
       if (!row?.id) return '记录还没保存'
+      if (key === 'status' && this.isVhhEng(row)) {
+        return this.vhhStatusEditable(row) ? '' : this.vhhStatusLockReason(row)
+      }
       const fixed = this.sheetSortLockReason(row, key) || this.sheetReadonlyLockReason(key)
       return fixed || this.fieldLockReason(row, key)
     },
@@ -2258,7 +2388,8 @@ export default {
         classes.push(cellColorClass(row?.target_color))
       }
       if (column?.field === 'status') {
-        classes.push(`sheet-tone-${this.statusTone(row?.status)}`)
+        const text = this.isVhhEng(row) ? this.vhhStatusLabel(row) : row?.status
+        classes.push(`sheet-tone-${this.statusTone(text)}`)
       }
       if (column?.field === 'target_type' && row?.target_type) {
         classes.push(`sheet-tone-${this.targetTypeTone(row.target_type)}`)

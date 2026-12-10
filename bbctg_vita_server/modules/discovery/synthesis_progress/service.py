@@ -68,6 +68,7 @@ from modules.discovery.synthesis_progress.one_sync import (
     assay_shape,
     compute_drift_fields,
     effective_assay_only,
+    is_vhh_sequence_eng,
     parse_one_target,
     sync_derived_statuses,
 )
@@ -476,6 +477,51 @@ def _normalize_affinity_status(value: Any) -> str:
 
 def _normalize_flow_status(value: Any) -> str:
     return normalize_choice(value, FLOW_STATUS_OPTIONS, "流式状态")
+
+
+VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"
+VHH_FLOW_ONLY = "VHH序列改造工单的流式状态只能改为流式待检测"
+VHH_AFFINITY_ONLY = "VHH序列改造工单的亲和力状态只能改为亲和力不适用"
+_VHH_STATUS_FIELDS = frozenset({"status", "affinity_status", "flow_status"})
+
+
+def _vhh_eng_value(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> Any:
+    return payload["eng_type"] if "eng_type" in payload else row.eng_type
+
+
+def _choice_changed(row: DiscoverySynthesisOrder, payload: dict[str, Any], key: str, normalize) -> bool:
+    if key not in payload:
+        return False
+    return str(normalize(payload[key]) or "") != str(getattr(row, key) or "")
+
+
+def _reject_vhh_status_writes(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    """没改的字段不拦。改了的话，主状态只能到待检测，流式只能到流式待检测，亲和力只能到亲和力不适用。"""
+    if _choice_changed(row, payload, "status", _normalize_status):
+        if _normalize_status(payload["status"]) != STATUS_WAIT_ASSAY:
+            raise ValueError(VHH_STATUS_ONLY)
+    if _choice_changed(row, payload, "flow_status", _normalize_flow_status):
+        if _normalize_flow_status(payload["flow_status"]) != FLOW_STATUS_WAIT:
+            raise ValueError(VHH_FLOW_ONLY)
+    if _choice_changed(row, payload, "affinity_status", _normalize_affinity_status):
+        if _normalize_affinity_status(payload["affinity_status"]) != AFFINITY_STATUS_NOT_REQUIRED:
+            raise ValueError(VHH_AFFINITY_ONLY)
+
+
+def _keep_vhh_choice(
+    row: DiscoverySynthesisOrder,
+    payload: dict[str, Any],
+    previous_status: str | None,
+) -> None:
+    """选了流式或亲和力不适用、主状态还不在检测里时，补成待检测。子状态本来就是这个值也要补。"""
+    flow_chosen = "flow_status" in payload and str(row.flow_status or "") == FLOW_STATUS_WAIT
+    affinity_chosen = "affinity_status" in payload and str(row.affinity_status or "") == AFFINITY_STATUS_NOT_REQUIRED
+    if "status" not in payload and (flow_chosen or affinity_chosen) and previous_status not in {
+        STATUS_WAIT_ASSAY,
+        STATUS_ASSAYING,
+        STATUS_CANCELLED,
+    }:
+        row.status = STATUS_WAIT_ASSAY
 
 
 def _validate_assay_status_edits(
@@ -1325,9 +1371,13 @@ def save(
                 assay_keys |= FLOW_EDIT_FIELDS
             if ASSAY_SCOPES <= scopes and "status" in writable_keys - eng_keys:
                 next_status = _normalize_status(payload["status"])
+                # VHH 工单把原状态原样再存一次不算改状态，不要拦。
+                vhh_unchanged = next_status == str(row.status or "") and is_vhh_sequence_eng(
+                    _vhh_eng_value(row, payload)
+                )
                 back_to_assay = row.status == STATUS_COMPLETED and next_status == STATUS_WAIT_ASSAY
                 to_cancelled = row.status != STATUS_CANCELLED and next_status == STATUS_CANCELLED
-                if not (back_to_assay or to_cancelled):
+                if not vhh_unchanged and not (back_to_assay or to_cancelled):
                     raise ForbiddenError(ASSAY_MAIN_STATUS_MESSAGE)
                 assay_keys.add("status")
             denied = writable_keys - pm_keys - eng_keys - assay_keys
@@ -1347,16 +1397,21 @@ def save(
         previous_sort = queued_sort(row.sort_order)
         previous_priority = row.priority
 
+    vhh = (not is_new) and is_vhh_sequence_eng(_vhh_eng_value(row, payload))
+    if vhh:
+        _reject_vhh_status_writes(row, payload)
     if "affinity_status" in payload or "flow_status" in payload:
         if is_new:
             raise ValueError("请先创建工单，再修改实验状态")
         if row.status == STATUS_CANCELLED:
             raise ValueError("已取消工单不可修改实验状态")
-        if row.status == STATUS_COMPLETED and "status" not in payload:
+        # 没改子状态，或 VHH 这三项允许的写入，不按「已完成不能改实验状态」拒绝。
+        if row.status == STATUS_COMPLETED and "status" not in payload and not vhh:
             raise ValueError(COMPLETED_ASSAY_MESSAGE)
-        _validate_assay_status_edits(
-            row, payload, can_close_with_reason="full" in scopes or ASSAY_SCOPES <= scopes
-        )
+        if not vhh:
+            _validate_assay_status_edits(
+                row, payload, can_close_with_reason="full" in scopes or ASSAY_SCOPES <= scopes
+            )
 
     previous_target_type = (row.target_type or "").strip()
     previous_owner = row.owner
@@ -1381,7 +1436,11 @@ def save(
         row.target_type = _infer_target_type(db, row.target_codes)
     shape = assay_shape(row.target_type)
     only = effective_assay_only(row)
-    if "status" in payload and row.status in {STATUS_WAIT_ASSAY, STATUS_ASSAYING}:
+    vhh_choice = vhh and bool(_VHH_STATUS_FIELDS.intersection(payload))
+    if vhh_choice:
+        # 不补另一项子状态，也不让自动推导把刚写上的三项改掉。
+        _keep_vhh_choice(row, payload, previous_status)
+    elif "status" in payload and row.status in {STATUS_WAIT_ASSAY, STATUS_ASSAYING}:
         # 手动进入检测阶段时两项实验从待测开始，之后改订单号、One 回填等不会退回合成阶段；
         # 从已完成打回即重做，两项一并回到待测（不做的那项保留），日期和人员留作记录。
         # 交接指定只做一项时，被藏起的那项不补成待检测，也不写成不适用。
@@ -1400,7 +1459,7 @@ def save(
                 row.flow_status = None
         elif not row.flow_status or (reopen and row.flow_status != FLOW_STATUS_NOT_REQUIRED):
             row.flow_status = FLOW_STATUS_WAIT
-    if "status" not in payload and (is_new or AUTO_STATUS_FIELDS.intersection(payload)):
+    if not vhh_choice and "status" not in payload and (is_new or AUTO_STATUS_FIELDS.intersection(payload)):
         changed = set(payload) - {"target_type"}
         if shape != assay_shape(previous_target_type):
             # 只有要不要做亲和力或流式变了才算靶点类型变化

@@ -6,6 +6,7 @@ import secrets
 import shutil
 import string
 import tempfile
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -298,7 +299,13 @@ def save_batch(db: Session, items: list[dict[str, Any]], created_by: str | None 
     return {"items": [serialize_stock(row) for row in saved]}
 
 
-def submit_checkout(db: Session, data: dict[str, Any], applicant: str | None = None) -> dict[str, Any]:
+def submit_checkout(
+    db: Session,
+    data: dict[str, Any],
+    applicant: str | None = None,
+    *,
+    commit: bool = True,
+) -> dict[str, Any]:
     stock_id = parse_row_id(data.get("stock_id"))
     if stock_id is None:
         raise ValueError("请选择要出库的库存")
@@ -312,9 +319,12 @@ def submit_checkout(db: Session, data: dict[str, Any], applicant: str | None = N
         applicant=(applicant or "").strip() or None,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
-    return _checkout_dict(db, row)
+    if commit:
+        db.commit()
+        db.refresh(row)
+    else:
+        db.flush()
+    return _checkout_dict(db, row, {stock.id: stock})
 
 
 def format_quantity_required(value: Any, label: str) -> str:
@@ -380,8 +390,11 @@ def review_checkout(db: Session, data: dict[str, Any], reviewer: str | None = No
         raise ValueError("审核结果只能是已通过或已驳回")
     if decision == CHECKOUT_APPROVED:
         stock = load_stock(db, row.stock_id, lock=True)
-        current = parse_quantity(stock.outbound_total) or 0
-        added = parse_quantity(row.quantity) or 0
+        current = parse_quantity(stock.outbound_total) or Decimal(0)
+        added = parse_quantity(row.quantity) or Decimal(0)
+        left = stock_remaining(stock.inbound_total, stock.outbound_total)
+        if left is not None and added > left:
+            raise ValueError("当前库存余量不足，无法通过出库")
         stock.outbound_total = format_quantity(current + added)
     row.status = decision
     row.reviewer = (reviewer or "").strip()[:64] or None

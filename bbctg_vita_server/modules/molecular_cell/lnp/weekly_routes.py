@@ -76,7 +76,7 @@ def import_qc(
     return success(service.import_qc(db, content, upload_filename(file.filename), week_start))
 
 
-@router.post("/yield/formulas", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/yield/formulas", dependencies=[require(PAGE_PERMISSION), audit_quiet("查看每周LNP得率公式", "lnp_weekly")])
 def list_yield_formulas(data: YieldRequest | None = None, db: Session = Depends(get_db)) -> dict:
     payload = data.model_dump() if data else {}
     return success(service.list_formulas(db, payload.get("week_start")))

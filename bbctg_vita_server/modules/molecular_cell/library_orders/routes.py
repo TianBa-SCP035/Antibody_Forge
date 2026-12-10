@@ -615,7 +615,7 @@ def handoff_ngs_orders(
     return success(inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=scope))
 
 
-@router.post("/inbound_records", dependencies=[require(PAGE_PERMISSION)])
+@router.post("/inbound_records", dependencies=[require(PAGE_PERMISSION), audit_quiet("查看NGS入库记录", "molecular_library_order")])
 def inbound_records(
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),

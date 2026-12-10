@@ -11,6 +11,7 @@ from core.errors import NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
+    MolecularGroupAOrder,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
@@ -26,6 +27,7 @@ TODAY = date(2026, 11, 23)
 class OrderFileTests(DbTestCase):
     tables = (
         DiscoverySynthesisOrder,
+        MolecularGroupAOrder,
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
@@ -214,3 +216,32 @@ class OrderFileTests(DbTestCase):
         })
         self.assertEqual(wells[-1]["sample_name"], "Ab3")
         self.assertEqual(preview["missing"], ["Ab0"])
+
+    def test_group_a_remake_handoff_layout_and_pairs_read_back_on_source_order(self):
+        remake = self._synthesis(synthesis_order_id="SYN-261209-REM001", order_no="EXT-OLD-01")
+        trf = service.save(
+            self.db,
+            {"transfection_type": service.TYPE_PLASMID, "project_code": "P-GA", "target_name": "PD-1"},
+            created_by="杨静",
+        )
+        trf_id = trf["id"]
+        trf_no = trf["transfection_order_id"]
+        proteins.import_proteins(self.db, trf_id, [
+            {"row": 2, "protein_name": "RemakeAb1", "heavy_chain": "VH1", "light_chain": "VL1"},
+        ])
+        self.db.add(MolecularGroupAOrder(
+            group_a_order_id="AGR-261209-GA0001",
+            source_synthesis_order_id=remake.id,
+            transfection_order_id=trf_no,
+            status="已交转染",
+        ))
+        self.db.commit()
+        service.handoff_to_synthesis(self.db, trf_id, created_by="杨静")
+
+        pairs = order_files.transfection_pairs(self.db, remake.id)
+        self.assertEqual(pairs["transfection_order_id"], trf_no)
+        self.assertEqual([x["protein_name"] for x in pairs["items"]], ["RemakeAb1"])
+
+        preview = order_files.plate_layout_preview(self.db, remake.id)
+        self.assertEqual(preview["order_no"], trf_no)
+        self.assertEqual(preview["plates"][0]["wells"][0]["sample_name"], "RemakeAb1")

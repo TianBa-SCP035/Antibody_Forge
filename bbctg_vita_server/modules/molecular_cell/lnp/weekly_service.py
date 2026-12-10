@@ -22,7 +22,7 @@ from models.molecular_cell import (
     MolecularMrnaCheckout,
     MolecularMrnaStock,
 )
-from modules.molecular_cell.lnp.amount import format_quantity, stock_remaining, week_monday
+from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity, stock_remaining, week_monday
 from modules.molecular_cell.lnp.drafts import weekly_drafts
 from modules.molecular_cell.lnp.library_service import CHECKOUT_PENDING, locations_for_target, submit_checkout
 from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
@@ -711,7 +711,7 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
         need = Decimal(amount_text)
     except Exception:
         need = Decimal(0)
-    if need <= 0:
+    if not need.is_finite() or need <= 0:
         note = _note(row, "反推的 mRNA 量不是正数")
         _clear_conc(db, row)
         return 0, note
@@ -735,11 +735,26 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
         note = _note(row, "种属对不上")
         _clear_conc(db, row)
         return 0, note
+    matched_ids = [int(stock.id) for stock in matched if stock.id is not None]
+    pending_by_stock: dict[int, Decimal] = {}
+    if matched_ids:
+        for sid, qty_text in db.execute(
+            select(_C.stock_id, _C.quantity).where(
+                _C.stock_id.in_(matched_ids),
+                _C.status == CHECKOUT_PENDING,
+            )
+        ).all():
+            qty_val = parse_quantity(qty_text)
+            if sid is not None and qty_val is not None and qty_val > 0:
+                pending_by_stock[int(sid)] = pending_by_stock.get(int(sid), Decimal(0)) + qty_val
     original = need
     plans: list[dict[str, Any]] = []
     for stock in matched:
-        left = stock_remaining(stock.inbound_total, stock.outbound_total)
-        if left is None or left <= 0:
+        raw_left = stock_remaining(stock.inbound_total, stock.outbound_total)
+        if raw_left is None:
+            continue
+        left = raw_left - pending_by_stock.get(int(stock.id or 0), Decimal(0))
+        if left <= 0:
             continue
         take = left if left < need else need
         text = format_quantity(take)
@@ -760,25 +775,29 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
     nos: list[str] = []
     submitted_total = Decimal(0)
     stopped = False
-    for plan in plans:
-        projected = ",".join([*nos, "X" * 32])
-        if len(projected) > _CHECKOUT_NOS_LIMIT:
-            stopped = True
-            break
-        created = submit_checkout(
-            db,
-            {"stock_id": plan["stock_id"], "quantity": plan["quantity"]},
-            applicant=applicant,
-        )
-        nos.append(str(created["request_no"]))
-        submitted_total += Decimal(plan["quantity"])
-        _remember_checkout(db, row_id, nos, None)
-    used = len(nos)
-    conc = None
-    if used == 1:
-        raw_conc = plans[0]["conc"]
-        conc = str(raw_conc).strip() if raw_conc is not None and str(raw_conc).strip() else None
-    _remember_checkout(db, row_id, nos, conc)
+    try:
+        for plan in plans:
+            projected = ",".join([*nos, "X" * 32])
+            if len(projected) > _CHECKOUT_NOS_LIMIT:
+                stopped = True
+                break
+            created = submit_checkout(
+                db,
+                {"stock_id": plan["stock_id"], "quantity": plan["quantity"]},
+                applicant=applicant,
+                commit=False,
+            )
+            nos.append(str(created["request_no"]))
+            submitted_total += Decimal(plan["quantity"])
+        used = len(nos)
+        conc = None
+        if used == 1:
+            raw_conc = plans[0]["conc"]
+            conc = str(raw_conc).strip() if raw_conc is not None and str(raw_conc).strip() else None
+        _remember_checkout(db, row_id, nos, conc)
+    except Exception:
+        db.rollback()
+        raise
     shortfall = original - submitted_total
     reasons: list[str] = []
     if used > 1:

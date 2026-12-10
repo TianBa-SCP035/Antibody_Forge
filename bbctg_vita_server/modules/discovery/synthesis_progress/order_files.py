@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
 from models.discovery import DiscoverySynthesisOrder
-from models.molecular_cell import MolecularTransfectionOrder
+from models.molecular_cell import MolecularGroupAOrder, MolecularTransfectionOrder
 from models.supernatant import SynthesisSupernatantWell
 from modules.discovery.synthesis_progress import service
 from modules.discovery.synthesis_progress.constants import TRANSFECTION_ORDER_PREFIX
@@ -28,9 +28,29 @@ def _order(db: Session, row_id: int) -> DiscoverySynthesisOrder:
     return row
 
 
+def _remake_transfection_code(db: Session, synthesis_id: int) -> str:
+    if (
+        db.bind is not None
+        and db.bind.dialect.name == "sqlite"
+        and not sa_inspect(db.bind).has_table(MolecularGroupAOrder.__tablename__)
+    ):
+        return ""
+    code = db.scalar(
+        select(MolecularGroupAOrder.transfection_order_id)
+        .where(
+            MolecularGroupAOrder.source_synthesis_order_id == synthesis_id,
+            MolecularGroupAOrder.transfection_order_id.is_not(None),
+        )
+        .order_by(MolecularGroupAOrder.id.desc())
+    )
+    return str(code or "").strip()
+
+
 def transfection_pairs(db: Session, row_id: int) -> dict:
     row = _order(db, row_id)
     code = str(row.order_no or "").strip()
+    if not code.upper().startswith("TRF-"):
+        code = _remake_transfection_code(db, row.id)
     if not code.upper().startswith("TRF-"):
         return {"transfection_order_id": None, "items": [], "message": "这张工单不是转染交接单"}
     order = db.scalar(
@@ -187,11 +207,20 @@ def _ci_eq(db: Session, col, val):
 def _load_layout(db: Session, row_id: int):
     row = _order(db, row_id)
     order_no = str(row.order_no or "").strip()
-    if not order_no:
-        raise ValueError("请先填写订单号")
-    records = db.scalars(
-        select(SynthesisSupernatantWell).where(_ci_eq(db, SynthesisSupernatantWell.order_no, order_no))
-    ).all()
+    trf_no = "" if order_no.upper().startswith("TRF-") else _remake_transfection_code(db, row.id)
+    records = []
+    if trf_no:
+        records = db.scalars(
+            select(SynthesisSupernatantWell).where(_ci_eq(db, SynthesisSupernatantWell.order_no, trf_no))
+        ).all()
+        if records:
+            order_no = trf_no
+    if not records:
+        if not order_no:
+            raise ValueError("请先填写订单号")
+        records = db.scalars(
+            select(SynthesisSupernatantWell).where(_ci_eq(db, SynthesisSupernatantWell.order_no, order_no))
+        ).all()
     wells = sorted(
         (item for item in records if not item.not_synthesized),
         key=lambda item: (item.plate_no or "", _well_position(item)[1], _well_position(item)[0]),

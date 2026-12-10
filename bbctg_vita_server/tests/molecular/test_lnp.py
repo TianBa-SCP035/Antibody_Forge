@@ -1028,6 +1028,28 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(row.mrna_conc, "12.5")
         self.assertNotIn(checkout.request_no, row.checkout_request_nos)
 
+    def test_two_weekly_rows_do_not_double_allocate_same_stock_and_review_blocks_overdraw(self):
+        first_row = self._week(source_key="w-1", mrna_amount="5")
+        second_row = self._week(source_key="w-2", dose_date=date(2026, 12, 9), mrna_amount="5")
+        stock = self._stock(inbound_total="8", conc="10")
+        result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
+        self.assertEqual(result["created"], 2)
+        self.assertEqual(len(result["notes"]), 1)
+        self.assertIn("还差 2", result["notes"][0]["reason"])
+        checkouts = self.db.scalars(select(MolecularMrnaCheckout).order_by(MolecularMrnaCheckout.id.asc())).all()
+        self.assertEqual([c.quantity for c in checkouts], ["5", "3"])
+        self.db.refresh(first_row)
+        self.db.refresh(second_row)
+        self.assertTrue(first_row.checkout_request_nos)
+        self.assertTrue(second_row.checkout_request_nos)
+
+        extra = library_service.submit_checkout(self.db, {"stock_id": stock.id, "quantity": "6"}, applicant="实验员")
+        library_service.review_checkout(self.db, {"id": checkouts[0].id, "decision": "已通过"}, reviewer="杨静")
+        with self.assertRaisesRegex(ValueError, "库存余量不足"):
+            library_service.review_checkout(self.db, {"id": extra["id"], "decision": "已通过"}, reviewer="杨静")
+        self.db.refresh(stock)
+        self.assertEqual(stock.outbound_total, "5")
+
     def test_export_appends_mrna_columns(self):
         self._week(mrna_amount="200", mrna_conc="12.5")
         response = weekly_service.export_week(self.db, {"week_start": "2026-12-07"})

@@ -143,7 +143,15 @@
       </template>
     </WorkbenchDrawer>
 
-    <ElDialog v-model="qcBatchVisible" title="批量上传" width="480px" append-to-body>
+    <ElDialog
+      v-model="qcBatchVisible"
+      title="批量上传"
+      width="480px"
+      append-to-body
+      :close-on-click-modal="!uploading"
+      :close-on-press-escape="!uploading"
+      :show-close="!uploading"
+    >
       <div class="qc-batch">
         <ElSelect v-model="qcKind" placeholder="选择图类型" class="qc-kind">
           <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
@@ -157,11 +165,11 @@
           :on-change="onQcBatchFile"
           :on-remove="onQcBatchRemove"
         >
-          <ElButton size="small">选择图片</ElButton>
+          <ElButton size="small" :disabled="uploading">选择图片</ElButton>
         </ElUpload>
       </div>
       <template #footer>
-        <ElButton @click="qcBatchVisible = false">取消</ElButton>
+        <ElButton :disabled="uploading" @click="qcBatchVisible = false">取消</ElButton>
         <ElButton type="primary" :loading="uploading" :disabled="!qcKind || !qcBatchFiles.length" @click="submitQcBatch">
           上传
         </ElButton>
@@ -650,17 +658,23 @@ export default {
       this.qcBatchFiles = fileList
     },
     async submitQcBatch() {
-      if (!this.qcKind || !this.qcBatchFiles.length) return
+      if (!this.qcKind || !this.qcBatchFiles.length || this.uploading) return
       this.uploading = true
       let done = 0
       const missed = []
+      const queue = [...this.qcBatchFiles]
       try {
-        for (const item of this.qcBatchFiles) {
-          const raw = item.raw
-          if (!raw) continue
+        for (let idx = 0; idx < queue.length; idx += 1) {
+          const item = queue[idx]
+          const raw = item?.raw
+          if (!raw) {
+            this.qcBatchFiles = queue.slice(idx + 1)
+            continue
+          }
           const saved = await uploadMrnaQc(raw, this.qcBatchText, this.qcKind)
           ;(saved?.unmatched || []).forEach((code) => missed.push(`${raw.name}：${code}`))
           done += 1
+          this.qcBatchFiles = queue.slice(idx + 1)
         }
         this.qcBatchFiles = []
         this.qcBatchVisible = false

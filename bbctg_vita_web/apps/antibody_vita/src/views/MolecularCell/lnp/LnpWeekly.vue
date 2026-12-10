@@ -544,9 +544,10 @@ export default {
           reason: [item.lipid, item.reason].filter(Boolean).join(' '),
         }))
         this.yieldNotes = [...formulaErrors, ...(result?.failed || [])]
-        this.yieldReady = true
+        const calcCount = Number(result?.calculated || 0)
+        this.yieldReady = calcCount > 0
         const failed = this.yieldNotes.length
-        ElMessage.success(failed ? `算出 ${result?.calculated || 0} 行，${failed} 行没算成` : `算出 ${result?.calculated || 0} 行`)
+        ElMessage.success(failed ? `算出 ${calcCount} 行，${failed} 行没算成` : `算出 ${calcCount} 行`)
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '计算失败' } })
@@ -555,11 +556,12 @@ export default {
       }
     },
     async runCheckout() {
-      if (!this.weekStart || !this.yieldReady) return
+      if (!this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
       this.yieldCheckingOut = true
       try {
         const result = await checkoutLnpYield({ week_start: this.weekStart })
         this.yieldNotes = result?.notes || []
+        this.yieldReady = false
         ElMessage.success(`提出库 ${result?.created || 0} 张`)
         this.getList()
       } catch (error) {

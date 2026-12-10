@@ -14,6 +14,8 @@ from models.discovery import DiscoveryNgsRun, DiscoveryWorkbench
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
+    MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
     MolecularLibraryOrder,
     MolecularLibraryResultFile,
     MolecularLibraryResultLink,
@@ -52,6 +54,8 @@ TABLES = (
     DiscoveryNgsRun,
     MolecularCellCheckoutRequest,
     MolecularCellCheckoutItem,
+    MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
     MolecularLibraryOrder,
     MolecularPrimerIndexCatalog,
     MolecularLibraryResultPackage,

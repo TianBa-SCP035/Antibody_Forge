@@ -12,8 +12,8 @@ import {
 import { SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions';
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes';
 
-/** 列顺序、列宽等视图偏好的本地存储键，已发布不要改值 */
-export const SYNTHESIS_VIEW_PREFS_KEY = 'discoverySynthesisViewPrefs.v8';
+/** 工作台列表的列顺序、显隐和列宽。默认列变了就升版本，已保存的浏览器才会换成新默认。Excel 列序键不要跟着改。 */
+export const SYNTHESIS_VIEW_PREFS_KEY = 'discoverySynthesisViewPrefs.v9';
 
 export const STATUS_OPTIONS = [
   '待下单',
@@ -342,7 +342,7 @@ export const FIELDS = defineFields({
     label: '发货个数',
     type: 'int',
     header: { type: 'number', values: 'all' },
-    list: { show: true, minWidth: 90 },
+    list: { minWidth: 90 },
     sheet: { width: 92 },
   },
   arrival_date: {
@@ -379,7 +379,7 @@ export const FIELDS = defineFields({
     type: 'user',
     max: 64,
     header: { type: 'enum', values: 'all', top: { query: 'owner' } },
-    list: { show: true, minWidth: 96 },
+    list: { minWidth: 96 },
     sheet: { width: 100 },
   },
   selection_method: {
@@ -388,7 +388,7 @@ export const FIELDS = defineFields({
     options: SELECTION_METHOD_OPTIONS,
     max: 128,
     header: { type: 'csv', values: 'all', top: { query: 'selection_method' } },
-    list: { minWidth: 100 },
+    list: { show: true, minWidth: 100 },
     sheet: { minWidth: 115 },
   },
   is_rechoose: {
@@ -396,7 +396,7 @@ export const FIELDS = defineFields({
     type: 'select',
     options: ['是', '否'],
     header: { type: 'enum', values: 'all', top: { query: 'is_rechoose' } },
-    list: { minWidth: 90, tooltip: false },
+    list: { show: true, minWidth: 90, tooltip: false },
     sheet: { width: 96 },
   },
   batch_label: {
@@ -404,7 +404,7 @@ export const FIELDS = defineFields({
     type: 'text',
     max: 255,
     header: { type: 'text', values: 'recent', top: { query: 'batch_label', kind: 'codes' } },
-    list: { minWidth: 180 },
+    list: { show: true, minWidth: 180 },
     sheet: { minWidth: 180 },
     drawer: { wide: true },
   },
@@ -558,9 +558,9 @@ export const FIELDS = defineFields({
 });
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
-  'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'order_no',
-  'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date', 'affinity_date', 'affinity_owner', 'flow_date',
-  'owner', 'selection_method', 'is_rechoose', 'batch_label', 'remark', 'affinity_result', 'report_reason', 'flow_note',
+  'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label',
+  'synthetic_count', 'synthetic_date', 'arrival_date', 'affinity_date', 'flow_date', 'selection_method', 'is_rechoose',
+  'order_no', 'arrival_count', 'affinity_owner', 'owner', 'remark', 'affinity_result', 'report_reason', 'flow_note',
   'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'target_codes', 'project_code', 'pm', 'study_type',
   'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);

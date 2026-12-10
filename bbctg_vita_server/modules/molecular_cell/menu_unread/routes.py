@@ -6,6 +6,7 @@ from core.response import success
 from db.session import get_db
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.menu_unread import service
+from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 
@@ -22,7 +23,7 @@ def list_unread(
     return success(service.counts(db, context))
 
 
-@router.post("/view")
+@router.post("/view", dependencies=[audit_quiet("打开分子与细胞列表", "菜单已读")])
 def mark_viewed(
     data: ViewRequest,
     db: Session = Depends(get_db),

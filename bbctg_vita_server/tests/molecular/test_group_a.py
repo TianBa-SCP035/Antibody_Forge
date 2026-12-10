@@ -473,6 +473,41 @@ class GroupATests(DbTestCase):
         self.db.refresh(source)
         self.assertEqual(source.status, "待检测")
 
+    def test_finish_moves_source_to_build_done_without_rewinding(self):
+        source = self._synthesis(synthesis_order_id="SYN-FIN", order_no="CN-FIN", status="合成中")
+        order = service.handoff_from_synthesis(self.db, source.id)
+        service.save(self.db, {"id": order["id"], "mark_started": True})
+        finished = service.save(self.db, {"id": order["id"], "mark_finished": True})
+        self.db.refresh(source)
+        self.assertEqual(finished["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(source.status, "构建完成")
+        self.assertEqual(source.order_no, "CN-FIN")
+        service.save(self.db, {"id": order["id"], "mark_started": True})
+        self.db.refresh(source)
+        self.assertEqual(source.status, "构建完成")
+        for later in ("待转染", "转染中", "待检测", "检测中", "已完成", "已取消"):
+            source.status = later
+            self.db.commit()
+            again = service.save(self.db, {"id": order["id"], "mark_finished": True})
+            self.db.refresh(source)
+            self.assertEqual(again["status"], service.STATUS_WAIT_HANDOFF)
+            self.assertEqual(source.status, later)
+
+        bare = service.save(self.db, {"project_code": "P-NOSRC"})
+        self.assertEqual(
+            service.save(self.db, {"id": bare["id"], "mark_finished": True})["status"],
+            service.STATUS_WAIT_HANDOFF,
+        )
+
+        cancelled = self._synthesis(synthesis_order_id="SYN-CXL", status="已取消")
+        cancelled_order = service.handoff_from_synthesis(self.db, cancelled.id)
+        cancelled.status = "已取消"
+        self.db.commit()
+        closed = service.save(self.db, {"id": cancelled_order["id"], "mark_finished": True})
+        self.db.refresh(cancelled)
+        self.assertEqual(closed["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(cancelled.status, "已取消")
+
     def test_start_and_finish_write_new_statuses_without_touching_plain_dates(self):
         created = service.save(self.db, {"project_code": "P-FLOW"})
         self.assertEqual(created["status"], service.STATUS_PENDING)

@@ -23,7 +23,11 @@ from models.molecular_cell import (
 )
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_ENGINEERING,
+    STATUS_ASSAYING,
     STATUS_BUILDING as SOURCE_BUILDING,
+    STATUS_BUILD_DONE as SOURCE_BUILD_DONE,
+    STATUS_CANCELLED,
+    STATUS_COMPLETED,
     STATUS_TRANSFECTING,
     STATUS_WAIT_ASSAY,
     STATUS_WAIT_BUILD as SOURCE_WAIT_BUILD,
@@ -104,8 +108,22 @@ ORDER_ID_RANDOM_LEN = 6
 ORDER_ID_MAX_ATTEMPTS = 20
 ORDER_ID_ALPHABET = string.ascii_uppercase + string.digits
 ORDER_PREFIX = "AGR-"
-# 原单已经走到转染或待检测时，再点开始不能退回去。
-_SOURCE_LATER = frozenset({STATUS_WAIT_TRANSFECTION, STATUS_TRANSFECTING, STATUS_WAIT_ASSAY})
+# 原单已经是构建完成、转染或待检测时，再点开始不能退回构建中。
+_SOURCE_LATER = frozenset({
+    SOURCE_BUILD_DONE,
+    STATUS_WAIT_TRANSFECTION,
+    STATUS_TRANSFECTING,
+    STATUS_WAIT_ASSAY,
+})
+# 点结束只把还在构建阶段的来源改成构建完成，后面的状态不退回。
+_SOURCE_PAST_BUILD = frozenset({
+    STATUS_WAIT_TRANSFECTION,
+    STATUS_TRANSFECTING,
+    STATUS_WAIT_ASSAY,
+    STATUS_ASSAYING,
+    STATUS_COMPLETED,
+    STATUS_CANCELLED,
+})
 
 
 def _next_order_id(db: Session) -> str:
@@ -337,6 +355,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             row.status = STATUS_BUILDING
     if mark_finished and row.status not in TERMINAL_STATUSES:
         row.status = STATUS_WAIT_HANDOFF
+        _move_source_status(db, row.source_synthesis_order_id, SOURCE_BUILD_DONE, keep=_SOURCE_PAST_BUILD)
     if row_id is None:
         db.flush()
         remember_new(db, "group_a", row.id)

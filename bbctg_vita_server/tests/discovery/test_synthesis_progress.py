@@ -58,7 +58,7 @@ class SynthesisStatusMachineTests(DbTestCase):
             supply_mode="合成到货",
             order_no="CN-HOLD",
         )
-        for status in ("待构建", "构建中", "待转染", "转染中"):
+        for status in ("待构建", "构建中", "构建完成", "待转染", "转染中"):
             held.status = status
             held.affinity_status = "亲和力待检测"
             held.flow_status = "流式待检测"
@@ -84,7 +84,7 @@ class SynthesisStatusMachineTests(DbTestCase):
         self.assertEqual(one_sync.sync_derived_statuses(plain), "待下单")
         plain.order_no = "CN-PLAIN"
         self.assertEqual(one_sync.sync_derived_statuses(plain, changed_fields={"order_no"}), "合成中")
-        self.assertNotIn(plain.status, {"待构建", "构建中", "待转染", "转染中"})
+        self.assertNotIn(plain.status, {"待构建", "构建中", "构建完成", "待转染", "转染中"})
 
         saved = service.save(
             self.db,
@@ -98,6 +98,11 @@ class SynthesisStatusMachineTests(DbTestCase):
         self.assertEqual(again["status"], "构建中")
         self.assertEqual(again["order_no"], "CN-KEEP")
         self.assertIsNone(again["affinity_status"])
+        row.status = "构建完成"
+        self.db.commit()
+        kept = service.save(self.db, {"id": saved["id"], "order_no": "CN-DONE"})
+        self.assertEqual(kept["status"], "构建完成")
+        self.assertEqual(kept["order_no"], "CN-DONE")
 
     def test_assay_only_skips_one_side_without_marking_not_required(self):
         flow_only = DiscoverySynthesisOrder(

@@ -2035,7 +2035,7 @@ export default {
     statusTone(value) {
       if (value === '流式' || value === '亲和力不适用') return 'warning'
       if (value === '已取消') return 'info'
-      if (value === '已完成') return 'success'
+      if (value === '已完成' || value === '构建完成') return 'success'
       if (value === '待检测' || value === '检测中') return 'warning'
       if (value === '合成中' || value === '构建中' || value === '转染中') return 'primary'
       if (value === '待构建' || value === '待转染') return 'warning'

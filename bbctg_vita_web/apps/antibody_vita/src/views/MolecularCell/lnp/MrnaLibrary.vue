@@ -64,13 +64,21 @@
         <ElTableColumn prop="inbound_total" label="入库总量" width="90" />
         <ElTableColumn prop="outbound_total" label="出库总量" width="90" />
         <ElTableColumn prop="stock_total" label="库存总量" width="90" />
-        <ElTableColumn label="库存预警" width="90">
+        <ElTableColumn label="库存预警" width="100">
           <template #default="{ row }">
-            <span :class="{ 'is-alert': row.stock_alert }">{{ row.stock_alert ? '预警' : '正常' }}</span>
+            <ElTag class="list-status-tag" :type="row.stock_alert ? 'warning' : 'success'" effect="plain">
+              {{ row.stock_alert ? '预警' : '正常' }}
+            </ElTag>
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" />
+      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存">
+        <template #cell-stock_alert="{ row }">
+          <ElTag class="list-status-tag" :type="row.stock_alert ? 'warning' : 'success'" effect="plain">
+            {{ row.stock_alert ? '预警' : '正常' }}
+          </ElTag>
+        </template>
+      </WorkbenchSheet>
       <ElPagination
         v-show="total > 0"
         v-model:current-page="listQuery.page"
@@ -178,6 +186,7 @@ import {
   ElSelect,
   ElTable,
   ElTableColumn,
+  ElTag,
   ElUpload,
 } from 'element-plus'
 
@@ -219,6 +228,7 @@ export default {
     ElSelect,
     ElTable,
     ElTableColumn,
+    ElTag,
     ElDialog,
     ElUpload,
     WorkbenchDrawer,
@@ -766,8 +776,4 @@ export default {
   margin-top: 8px;
 }
 
-.is-alert {
-  color: var(--el-color-danger);
-  font-weight: 650;
-}
 </style>

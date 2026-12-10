@@ -161,6 +161,7 @@
     <ElCard shadow="never" class="list-table-card">
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchSheet
+        size="large"
         :cell-config="cellConfig"
         :keyboard-config="keyboardConfig"
         :row-class-name="rowClassName"

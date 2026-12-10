@@ -391,6 +391,11 @@ export default {
     showText(value) {
       return value == null || value === '' ? '—' : value
     },
+    statusTone(status) {
+      if (status === '已确认') return 'success'
+      if (status === '未确认' || status === '待确认') return 'warning'
+      return 'info'
+    },
     noteText(item) {
       return [item?.project_code, item?.target_name, item?.dose_date, item?.reason].filter((part) => part != null && part !== '').join(' ')
     },
@@ -401,11 +406,6 @@ export default {
     },
     rowClassName({ row }) {
       return row?.sample ? 'is-sample-row' : ''
-    },
-    statusTone(status) {
-      if (status === '已确认') return 'success'
-      if (status === '待确认') return 'primary'
-      return 'info'
     },
     async getList() {
       this.loading = true

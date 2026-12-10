@@ -278,8 +278,9 @@ export default {
       return row?.sample ? 'is-sample-row' : ''
     },
     statusTone(status) {
-      if (status === 'mRNA制备完成') return 'success'
-      if (status && status !== '未开始' && status !== '示例') return 'primary'
+      const text = String(status || '')
+      if (text.includes('完成')) return 'success'
+      if (text.includes('中')) return 'primary'
       return 'info'
     },
     async getList() {

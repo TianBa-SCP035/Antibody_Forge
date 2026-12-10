@@ -137,7 +137,7 @@
           <template #status="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
-              :type="conclusionTone(row.status)"
+              :type="statusTone(row.status)"
               :editable="false"
             />
             <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
@@ -203,6 +203,14 @@
                 开始
               </ElButton>
             </div>
+          </template>
+          <template #cell-status="{ row }">
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :type="statusTone(row.status)"
+              :editable="false"
+            />
+            <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
           </template>
           <template #actions="{ row }">
             <ElButton size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
@@ -569,12 +577,15 @@ export default {
       return { ...this.listQuery }
     },
     progressTone(status) {
-      if (status === '检测中' || status === '检测完成' || status === '已送测' || status === '可合成') return 'primary'
+      if (status === '检测中' || status === '已送测') return 'primary'
+      if (status === '待检测') return 'warning'
+      if (status === '检测完成' || status === '可合成') return 'success'
       return 'info'
     },
-    conclusionTone(status) {
+    statusTone(status) {
       if (status === '进行中') return 'primary'
-      if (status === '结题' || status === '已结题' || status === '已合成') return 'success'
+      if (status === '结题' || status === '已结题') return 'success'
+      if (status === '已合成') return 'warning'
       return 'info'
     },
     kindLabel(kind) {

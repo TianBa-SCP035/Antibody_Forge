@@ -29,6 +29,8 @@ defineOptions({ inheritAttrs: false })
 
 defineProps({
   actionsWidth: { type: [Number, String], default: 240 },
+  // 默认 small。只有引物库传 large，别的 Excel 表不要跟着放大。
+  size: { type: String, default: 'small' },
 })
 
 const host = inject('workbenchSheetHost')
@@ -92,7 +94,7 @@ function setSelectEditor(el) {
         :data="host.list"
         border
         show-overflow
-        size="small"
+        :size="size"
         :row-config="host.sheetRowConfig"
         :cell-config="host.sheetCellConfig"
         :column-config="host.sheetColumnConfig"

@@ -60,6 +60,8 @@ import { notifyApiError } from '#/api/errors'
 import { exportMrnaCheckouts, fetchMrnaCheckouts, reviewMrnaCheckout } from '#/api/molecularMrna'
 import { downloadListExcel } from '#/utils/downloadExcel'
 
+const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'info' }
+
 export default {
   name: 'MrnaCheckoutReviewSection',
   components: {
@@ -84,10 +86,7 @@ export default {
   },
   methods: {
     statusTone(status) {
-      if (status === '待审核') return 'primary'
-      if (status === '已通过') return 'success'
-      if (status === '已驳回') return 'danger'
-      return 'info'
+      return STATUS_TONES[status] || 'info'
     },
     async load() {
       this.loading = true

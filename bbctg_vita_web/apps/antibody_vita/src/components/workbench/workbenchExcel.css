@@ -1,6 +1,8 @@
 .sheet-wrap {
   --vxe-ui-font-family: var(--font-family);
   --vxe-ui-font-size-small: 14px;
+  /* vxe 表格没有 large 档。传 size=large 时补上，字号跟工作台大号表一样。默认 small 不走这里。 */
+  --vxe-ui-font-size-large: 14px;
 
   width: 100%;
   overflow: hidden;
@@ -205,3 +207,11 @@
 .sheet-wrap :deep(.sheet-tone-success) { color: var(--el-color-success); }
 .sheet-wrap :deep(.sheet-tone-danger) { color: var(--el-color-danger); }
 .sheet-wrap :deep(.sheet-tone-king) { color: var(--vita-king-text); }
+.sheet-wrap :deep(.vxe-table--render-default.size--large) {
+  font-size: var(--vxe-ui-font-size-large);
+}
+.sheet-wrap :deep(.vxe-table--render-default.size--large .vxe-header--column.is--padding > .vxe-cell),
+.sheet-wrap :deep(.vxe-table--render-default.size--large .vxe-body--column.is--padding > .vxe-cell),
+.sheet-wrap :deep(.vxe-table--render-default.size--large .vxe-footer--column.is--padding > .vxe-cell) {
+  padding: var(--vxe-ui-table-cell-padding-default);
+}

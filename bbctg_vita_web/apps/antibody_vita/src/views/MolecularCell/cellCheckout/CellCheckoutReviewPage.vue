@@ -36,10 +36,10 @@
         ref="requestTable"
         v-loading="loading"
         :data="requests"
-        row-key="id"
         size="large"
         border
         class="list-data-table"
+        row-key="id"
         :expand-row-keys="expandedRowKeys"
         empty-text="暂无出库申请"
         @row-click="toggleExpand"
@@ -336,7 +336,7 @@ const STATUS_TABS = [
   { value: '已通过', label: '已通过' },
   { value: '已驳回', label: '已驳回' },
 ]
-const STATUS_TONES = { 待审核: 'primary', 已通过: 'success', 已驳回: 'danger' }
+const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'info' }
 
 export default {
   name: 'CellCheckoutReviewPage',

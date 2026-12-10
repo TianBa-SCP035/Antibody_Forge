@@ -11,6 +11,8 @@ from fastapi import UploadFile
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from modules.molecular_cell.menu_unread.service import remember_new
+
 from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
@@ -212,6 +214,8 @@ def submit(
             remark=item["remark"],
         ))
     db.add_all(rows)
+    db.flush()
+    remember_new(db, "cell_checkout", request.id, kind="cell")
     db.commit()
     return _request_payload(request, rows, include_location=include_location)
 

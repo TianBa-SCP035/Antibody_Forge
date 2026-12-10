@@ -166,7 +166,8 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
             unchanged += 1
             continue
         clear_yield = row is not None and _yield_inputs_changed(row, draft)
-        if row is None:
+        created_now = row is None
+        if created_now:
             row = _W(source_key=skey, week_start=monday, status=STATUS_OPEN)
             db.add(row)
             existing_by_key[skey] = row
@@ -177,6 +178,10 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
         if clear_yield:
             row.mrna_amount = None
             row.mrna_conc = None
+        if created_now:
+            db.flush()
+            from modules.molecular_cell.menu_unread.service import remember_new
+            remember_new(db, "lnp_weekly", row.id)
     stale = db.scalars(select(_W).where(_W.week_start == monday, _W.status == STATUS_OPEN)).all()
     for row in stale:
         if row.source_key not in seen:

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularGroupAFile,
@@ -336,6 +337,9 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
             row.status = STATUS_BUILDING
     if mark_finished and row.status not in TERMINAL_STATUSES:
         row.status = STATUS_WAIT_HANDOFF
+    if row_id is None:
+        db.flush()
+        remember_new(db, "group_a", row.id)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -406,6 +410,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
         if is_duplicate_key(exc):
             raise ConflictError("这张改造单已经交过") from exc
         raise
+    remember_new(db, "group_a", row.id)
     _move_source_status(db, source.id, SOURCE_WAIT_BUILD)
     db.commit()
     db.refresh(row)
@@ -499,6 +504,7 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
     db.add(copied)
     db.flush()
     dest.parent.mkdir(parents=True, exist_ok=True)
+    remember_new(db, "transfection", tx.id)
     row.status = STATUS_HANDED
     row.transfection_order_id = tx.transfection_order_id
     _move_source_status(db, row.source_synthesis_order_id, STATUS_WAIT_TRANSFECTION)

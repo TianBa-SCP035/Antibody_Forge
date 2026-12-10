@@ -1195,3 +1195,22 @@ class MolecularMenuView(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="登录用户")
     module_key: Mapped[str] = mapped_column(String(32), nullable=False, comment="分子与细胞菜单")
     viewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="上次打开列表的时间")
+
+
+class MolecularMenuPending(Base):
+    __tablename__ = "molecular_menu_pending"
+    __log_label__ = "菜单未读"
+    __audit_label__ = ("module_key",)
+    __table_args__ = (
+        UniqueConstraint("module_key", "kind", "entity_id", name="uk_molecular_menu_pending_entity"),
+        Index("idx_molecular_menu_pending_open", "module_key", "cleared_at"),
+        {"comment": "分子与细胞菜单未读：新工单直到该模块管理人或总管理开始、结束、删除、交接"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    module_key: Mapped[str] = mapped_column(String(32), nullable=False, comment="分子与细胞菜单")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="order", comment="同一菜单下的单据种类")
+    entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="工单主键")
+    scope_key: Mapped[str | None] = mapped_column(String(64), comment="建库类型，用来按范围计数")
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="记成未读的时间")
+    cleared_at: Mapped[datetime | None] = mapped_column(DateTime, comment="管理人处理掉这条未读的时间")

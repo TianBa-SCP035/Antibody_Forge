@@ -7,13 +7,16 @@ from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage
 from modules.molecular_cell.primer_catalog import service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.primer"
 EDIT_PERMISSION = "molecular.primer.edit"
+MANAGE_PERMISSION = "molecular.primer.manage"
 OPTION_PERMISSIONS = (
     "molecular.page.library",
     "molecular.page.library_detail",
@@ -137,20 +140,28 @@ def primer_batch_update(
     )
 
 
-@router.post("/batch_delete", dependencies=[require(EDIT_PERMISSION, audit="批量删除引物")])
+@router.post("/batch_delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="批量删除引物")])
 def primer_batch_delete(
     data: PrimerBatchIdsRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.batch_delete(db, data.ids))
+    require_module_manage(context, "primer")
+    result = service.batch_delete(db, data.ids)
+    forget_now(db, "primer", result.pop("ids", []))
+    return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除引物")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除引物")])
 def primer_delete(
     data: PrimerDeleteRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.delete_primer(db, data.id))
+    require_module_manage(context, "primer")
+    result = service.delete_primer(db, data.id)
+    forget_now(db, "primer", [data.id])
+    return success(result)
 
 
 @router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, audit="批量导入引物")])

@@ -31,6 +31,8 @@ from modules.molecular_cell.library_orders.result_upload import (
     TRACE_EXTENSIONS,
     preview_extension,
 )
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
@@ -41,6 +43,7 @@ from utils.model_fields import fields_request_model
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.library"
 EDIT_PERMISSION = "molecular.library.edit"
+MANAGE_PERMISSION = "molecular.library.manage"
 DETAIL_PERMISSION = "molecular.page.library_detail"
 FILE_PERMISSION = "molecular.library.file.manage"
 QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
@@ -48,7 +51,7 @@ HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
 CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 CHECKOUT_VIEW_PERMISSIONS = (CHECKOUT_PAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION, PAGE_PERMISSION)
-NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit")
+NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION)
 
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -306,13 +309,17 @@ def handoff(
     )
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除文库构建工单")])
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除文库构建工单")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(service.delete_order(db, data.id, scope))
+    require_module_manage(context, "library")
+    result = service.delete_order(db, data.id, scope)
+    forget_now(db, "library", [data.id])
+    return success(result)
 
 
 @router.post(
@@ -634,9 +641,13 @@ def handoff_ngs_orders(
     data: OrderIdsRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=scope))
+    require_module_manage(context, "library")
+    result = inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=scope)
+    forget_now(db, "library", [item.get("id") for item in result.get("handed") or []])
+    return success(result)
 
 
 @router.post("/inbound_records", dependencies=[require(PAGE_PERMISSION), audit_quiet("查看NGS入库记录", "molecular_library_order")])

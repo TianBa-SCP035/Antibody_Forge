@@ -10,6 +10,8 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage, touches_manage
 from modules.molecular_cell.permissions import library_type_scope
 from modules.molecular_cell.transfection import proteins, service
 from modules.system.audit_routes import audit_quiet
@@ -20,8 +22,11 @@ from utils.model_fields import fields_request_model
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.transfection"
 EDIT_PERMISSION = "molecular.transfection.edit"
-# 文库构建页面上把单细胞孔板交接过来：有任一权限即可
-LIBRARY_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "molecular.library.edit")
+MANAGE_PERMISSION = "molecular.transfection.manage"
+LIBRARY_MANAGE_PERMISSION = "molecular.library.manage"
+# 文库构建页面上把单细胞孔板交接过来。能点的是文库模块管理人；编辑码只留在依赖里，处理前仍要管理人。
+LIBRARY_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "molecular.library.edit", LIBRARY_MANAGE_PERMISSION)
+_SCHEDULE_KEYS = ("transfected_on", "finished_on")
 
 
 def _library_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -119,23 +124,53 @@ def synthesis_match_list(data: SynthesisMatchRequest, db: Session = Depends(get_
     return success({"items": service.synthesis_matches(db, data.synthesis_code)})
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存转染工单")])
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存转染工单")])
 def save_order(
     data: OrderSaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+    payload = data.model_dump(exclude_unset=True)
+    managed = touches_manage(payload, *_SCHEDULE_KEYS)
+    if managed:
+        require_module_manage(context, "transfection")
+    elif not context.allows(EDIT_PERMISSION):
+        context.require(EDIT_PERMISSION)
+    result = service.save(db, payload, created_by=actor_name(current_user))
+    if managed:
+        forget_now(db, "transfection", [result.get("id")])
+    return success(result)
 
 
-@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, audit="批量保存转染工单")])
-def batch_save_orders(data: OrderBatchSaveRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.batch_save(db, [item.model_dump(exclude_unset=True) for item in data.items]))
+@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="批量保存转染工单")])
+def batch_save_orders(
+    data: OrderBatchSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    items = [item.model_dump(exclude_unset=True) for item in data.items]
+    managed = [item for item in items if touches_manage(item, *_SCHEDULE_KEYS)]
+    if managed:
+        require_module_manage(context, "transfection")
+    elif not context.allows(EDIT_PERMISSION):
+        context.require(EDIT_PERMISSION)
+    result = service.batch_save(db, items)
+    if managed:
+        forget_now(db, "transfection", [item.get("id") for item in managed])
+    return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除转染工单")])
-def delete_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.delete_order(db, data.id))
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除转染工单")])
+def delete_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "transfection")
+    result = service.delete_order(db, data.id)
+    forget_now(db, "transfection", [data.id])
+    return success(result)
 
 
 @router.post(
@@ -146,38 +181,55 @@ def handoff_library(
     data: LibraryHandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_library_scope),
 ) -> dict:
-    return success(
-        service.handoff_from_library(db, data.library_order_id, created_by=actor_name(current_user), scope=scope)
+    require_module_manage(context, "library")
+    result = service.handoff_from_library(
+        db, data.library_order_id, created_by=actor_name(current_user), scope=scope
     )
+    forget_now(db, "library", [data.library_order_id])
+    return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="转染工单结题")])
-def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.conclude(db, data.id))
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="转染工单结题")])
+def conclude_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "transfection")
+    result = service.conclude(db, data.id)
+    forget_now(db, "transfection", [data.id])
+    return success(result)
 
 
-@router.post("/handoff_detection", dependencies=[require(EDIT_PERMISSION, audit="交接转染工单至检测与合成")])
+@router.post("/handoff_detection", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="交接转染工单至检测与合成")])
 def handoff_detection(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.handoff_to_detection(db, data.id, created_by=actor_name(current_user)))
+    require_module_manage(context, "transfection")
+    result = service.handoff_to_detection(db, data.id, created_by=actor_name(current_user))
+    forget_now(db, "transfection", [data.id])
+    return success(result)
 
 
-@router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, audit="交接转染工单至合成与验证")])
+@router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="交接转染工单至合成与验证")])
 def handoff_synthesis(
     data: HandoffSynthesisRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(
-        service.handoff_to_synthesis(
-            db, data.id, created_by=actor_name(current_user), fill_reserved=data.fill_reserved
-        )
+    require_module_manage(context, "transfection")
+    result = service.handoff_to_synthesis(
+        db, data.id, created_by=actor_name(current_user), fill_reserved=data.fill_reserved
     )
+    forget_now(db, "transfection", [data.id])
+    return success(result)
 
 
 @router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])

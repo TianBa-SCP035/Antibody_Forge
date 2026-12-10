@@ -6,6 +6,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.molecular_cell import (
     LIBRARY_PRIMER_ID_FIELDS,
     MolecularLibraryOrder,
@@ -255,6 +256,8 @@ def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     if row is None:
         row = _new(clean)
         db.add(row)
+        db.flush()
+        remember_new(db, "primer", row.id)
     else:
         _apply(row, clean)
     db.commit()
@@ -330,14 +333,16 @@ def batch_delete(db: Session, ids: list[int]) -> dict[str, Any]:
         used_ids.update(int(value) for value in found if value)
     skipped: list[str] = []
     deleted = 0
+    deleted_ids: list[int] = []
     for row in rows:
         if int(row.id) in used_ids:
             skipped.append(row.name)
             continue
+        deleted_ids.append(int(row.id))
         db.delete(row)
         deleted += 1
     db.commit()
-    return {"deleted": deleted, "skipped": skipped}
+    return {"deleted": deleted, "skipped": skipped, "ids": deleted_ids}
 
 
 def delete_primer(db: Session, row_id: int) -> dict[str, int]:
@@ -383,6 +388,8 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, int]:
         if row is None:
             row = _new(clean)
             db.add(row)
+            db.flush()
+            remember_new(db, "primer", row.id)
             created += 1
         else:
             _apply(row, clean)

@@ -599,7 +599,11 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertIsNone(kept_hidden.start_date)
         self.assertIsNone(kept_hidden.eng_requirement)
         self.assertEqual(kept_hidden.remark, "先记着")
-        blocked = edit.post("/api/molecular-cell/group-b/save", json={
+        self.assertEqual(edit.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "mark_started": True, "start_date": "",
+        }).status_code, 403)
+        manage = self._make_client({"molecular.group_b.edit", "molecular.group_b.manage"})
+        blocked = manage.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "mark_started": True, "start_date": "",
         })
         self.assertEqual(blocked.status_code, 422, blocked.text)
@@ -610,23 +614,24 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(kept.status, "待开展")
         typed = edit.post("/api/molecular-cell/group-b/save", json={"id": body["id"], "eng_type": "合成"})
         self.assertEqual(typed.status_code, 200, typed.text)
-        started = edit.post("/api/molecular-cell/group-b/save", json={"id": body["id"], "mark_started": True})
+        started = manage.post("/api/molecular-cell/group-b/save", json={"id": body["id"], "mark_started": True})
         self.assertEqual(started.status_code, 200, started.text)
         running = started.json()["data"]
         self.assertEqual(running["status"], "质粒合成中")
         self.assertEqual(running["start_date"], today)
-        missing = edit.post("/api/molecular-cell/group-b/conclude", json={"id": 99999})
+        missing = manage.post("/api/molecular-cell/group-b/conclude", json={"id": 99999})
         self.assertNotEqual(missing.status_code, 403)
-        concluded = edit.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]})
+        self.assertEqual(edit.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]}).status_code, 403)
+        concluded = manage.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]})
         self.assertEqual(concluded.status_code, 200, concluded.text)
         done = concluded.json()["data"]
         self.assertEqual(done["status"], "已完成")
         self.assertEqual(done["conclude_date"], today)
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
-        again = edit.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]})
+        again = manage.post("/api/molecular-cell/group-b/conclude", json={"id": body["id"]})
         self.assertEqual(again.status_code, 422)
         self.assertIn("已经完成", again.json()["message"])
-        held = edit.post("/api/molecular-cell/group-b/save", json={
+        held = manage.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "mark_finished": True,
         })
         self.assertEqual(held.status_code, 200, held.text)
@@ -644,7 +649,7 @@ class GroupBHttpPermissionTests(DbTestCase):
             "id": second_id, "remark": "还在", "build_need_type": "报告细胞系",
         })
         self.assertEqual(noted.status_code, 200, noted.text)
-        finished = edit.post("/api/molecular-cell/group-b/save", json={
+        finished = manage.post("/api/molecular-cell/group-b/save", json={
             "id": second_id, "mark_finished": True, "conclude_date": "", "status": "待开展",
         })
         self.assertEqual(finished.status_code, 200, finished.text)
@@ -662,12 +667,13 @@ class GroupBHttpPermissionTests(DbTestCase):
         denied = self._make_client(set())
         page = self._make_client({"molecular.page.group_b"})
         edit = self._make_client({"molecular.group_b.edit"})
-        for client in (denied, page):
+        manage = self._make_client({"molecular.group_b.edit", "molecular.group_b.manage"})
+        for client in (denied, page, edit):
             self.assertEqual(client.post("/api/molecular-cell/group-b/close", json={"id": 1}).status_code, 403)
             self.assertEqual(client.post("/api/molecular-cell/group-b/delete", json={"id": 1}).status_code, 403)
 
         today = today_local().isoformat()
-        saved = edit.post("/api/molecular-cell/group-b/save", json={
+        saved = manage.post("/api/molecular-cell/group-b/save", json={
             "project_code": "C1",
             "conclude_date": "2026-01-02",
             "eng_requirement": "别清",
@@ -675,7 +681,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         })
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()["data"]
-        closed = edit.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
+        closed = manage.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
         self.assertEqual(closed.status_code, 200, closed.text)
         data = closed.json()["data"]
         self.assertEqual(data["status"], "结题")
@@ -683,7 +689,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(data["eng_requirement"], "别清")
         self.assertEqual(data["plasmid_destination"], "留下")
         self.assertIsNone(data["start_date"])
-        again = edit.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
+        again = manage.post("/api/molecular-cell/group-b/close", json={"id": body["id"]})
         self.assertEqual(again.status_code, 422)
         self.assertIn("已经结题", again.json()["message"])
         self.db.rollback()
@@ -691,13 +697,13 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(still.status, "结题")
         self.assertEqual(still.conclude_date.isoformat(), today)
 
-        old = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C2", "conclude_date": "2026-03-03"})
+        old = manage.post("/api/molecular-cell/group-b/save", json={"project_code": "C2", "conclude_date": "2026-03-03"})
         self.assertEqual(old.status_code, 200, old.text)
         old_id = old.json()["data"]["id"]
         row = self.db.get(MolecularGroupBOrder, old_id)
         row.status = "已完成"
         self.db.commit()
-        blocked = edit.post("/api/molecular-cell/group-b/close", json={"id": old_id})
+        blocked = manage.post("/api/molecular-cell/group-b/close", json={"id": old_id})
         self.assertEqual(blocked.status_code, 422, blocked.text)
         self.assertIn("旧的已完成", blocked.json()["message"])
         self.db.rollback()
@@ -708,14 +714,14 @@ class GroupBHttpPermissionTests(DbTestCase):
         other = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C3"})
         self.assertEqual(other.status_code, 200, other.text)
         other_id = other.json()["data"]["id"]
-        removed = edit.post("/api/molecular-cell/group-b/delete", json={"id": body["id"]})
+        removed = manage.post("/api/molecular-cell/group-b/delete", json={"id": body["id"]})
         self.assertEqual(removed.status_code, 200, removed.text)
         self.assertEqual(removed.json()["data"], {"id": body["id"]})
         self.assertIsNone(self.db.get(MolecularGroupBOrder, body["id"]))
         self.assertEqual(self.db.get(MolecularGroupBOrder, other_id).project_code, "C3")
         self.assertEqual(self.db.get(MolecularGroupBOrder, old_id).status, "已完成")
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
-        missing = edit.post("/api/molecular-cell/group-b/delete", json={"id": 99999})
+        missing = manage.post("/api/molecular-cell/group-b/delete", json={"id": 99999})
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(page.post("/api/molecular-cell/group-b/delete", json={"id": other_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularGroupBOrder, other_id))

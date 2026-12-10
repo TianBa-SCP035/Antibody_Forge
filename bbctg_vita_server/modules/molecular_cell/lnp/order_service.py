@@ -10,6 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoveryWorkbench
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
 from models.molecular_cell import MolecularLnpOrder
@@ -186,6 +187,9 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     else:
         row = load_order(db, row_id, lock=True)
     _apply_manual(row, payload)
+    if row_id is None:
+        db.flush()
+        remember_new(db, "lnp_order", row.id)
     db.commit()
     db.refresh(row)
     return row.to_dict()
@@ -311,6 +315,8 @@ def _upsert_draft(
         if existing_by_key is not None and skey:
             existing_by_key[skey] = row
         _fill_empty(row, draft)
+        db.flush()
+        remember_new(db, "lnp_order", row.id)
         return "created"
     _fill_empty(row, draft)
     return "updated"

@@ -1796,14 +1796,19 @@ class TransfectionHttpPermissionTests(DbTestCase):
             403,
         )
 
-        # 文库编辑权限仅能触发 handoff_library，不能保存或清空转染蛋白
+        # 文库编辑不能交接；文库模块管理人可以点交接，缺这张工单时不是 403
         lib_edit = self._make_client({"molecular.library.edit"})
         self.assertEqual(
             lib_edit.post("/api/molecular-cell/transfection/proteins/clear", json={"id": 1}).status_code,
             403,
         )
-        self.assertNotEqual(
+        self.assertEqual(
             lib_edit.post("/api/molecular-cell/transfection/handoff_library", json={"library_order_id": 9999}).status_code,
+            403,
+        )
+        lib_manage = self._make_client({"molecular.library.manage"})
+        self.assertNotEqual(
+            lib_manage.post("/api/molecular-cell/transfection/handoff_library", json={"library_order_id": 9999}).status_code,
             403,
         )
 

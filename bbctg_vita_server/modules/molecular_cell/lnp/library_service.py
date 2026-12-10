@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
+from modules.molecular_cell.menu_unread.service import remember_new
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularMrnaCheckout, MolecularMrnaQcImage, MolecularMrnaStock
@@ -264,6 +265,8 @@ def _write_stock(db: Session, data: dict[str, Any], created_by: str | None = Non
     except IntegrityError:
         db.rollback()
         raise ValueError("库编号不能重复") from None
+    if row_id is None:
+        remember_new(db, "mrna_library", row.id)
     return row
 
 
@@ -319,6 +322,8 @@ def submit_checkout(
         applicant=(applicant or "").strip() or None,
     )
     db.add(row)
+    db.flush()
+    remember_new(db, "cell_checkout", row.id, kind="mrna")
     if commit:
         db.commit()
         db.refresh(row)

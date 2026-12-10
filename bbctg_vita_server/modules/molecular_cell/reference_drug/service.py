@@ -15,6 +15,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ConflictError, ForbiddenError, NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularReferenceDrug
 from utils.clock import now_local
@@ -221,9 +222,17 @@ def _is_flag(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes"}
 
 
-def _guard(payload: dict[str, Any], actor: str | None, can_edit: bool, *, mark_time: bool = False) -> None:
-    """备注不在这里按人名拦，页面只给杨静、王雅洁出输入框。"""
-    if (mark_time or any(key in payload for key in TIME_FIELDS)) and not can_edit:
+def _guard(
+    payload: dict[str, Any],
+    actor: str | None,
+    can_edit: bool,
+    *,
+    mark_time: bool = False,
+    can_manage_time: bool | None = None,
+) -> None:
+    """备注不在这里按人名拦，页面只给杨静、王雅洁出输入框。合成时间只给模块管理人和总管理。"""
+    allowed_time = can_edit if can_manage_time is None else can_manage_time
+    if (mark_time or any(key in payload for key in TIME_FIELDS)) and not allowed_time:
         raise ForbiddenError("没有权限修改合成时间")
     if any(key in payload for key in OWNER_FIELDS) and _actor(actor) not in ORDER_EDITORS:
         raise ForbiddenError("只有杨静或王雅洁能改下单人")
@@ -290,10 +299,11 @@ def save(
     ordered_by: str | None = None,
     *,
     can_edit: bool = True,
+    can_manage_time: bool | None = None,
 ) -> dict[str, Any]:
     """新建是等待合成，要有编辑权限。内部编号和状态不接受客户端改写。
 
-    能开页面的人可以改靶点、抗体、重轻链和项目等级。合成时间要编辑权限。
+    能开页面的人可以改靶点、抗体、重轻链和项目等级。合成时间只给该模块管理人和总管理。
     下单人只有杨静或王雅洁能改。下单时间只在新建时写成当时，之后请求里带了也丢掉。
     备注不按人名拦。请求里没带的字段保持原值。只改备注时不动下单人、下单时间、合成时间和状态。
     写入非空的合成结束时间时，状态改为已入库。
@@ -314,7 +324,13 @@ def save(
         row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
         if row is None:
             raise NotFoundError(MISSING_ROW)
-        _guard(payload, ordered_by, can_edit, mark_time=mark_started or mark_finished)
+        _guard(
+            payload,
+            ordered_by,
+            can_edit,
+            mark_time=mark_started or mark_finished,
+            can_manage_time=can_manage_time,
+        )
         owner = True
     updates = _collect(payload, owner=owner)
     starting = mark_started or (
@@ -337,6 +353,9 @@ def save(
     for key, value in updates.items():
         setattr(row, key, value)
     _sync_status(row, mark_stored=finishing)
+    if row_id is None:
+        db.flush()
+        remember_new(db, "reference_drug", row.id)
     db.commit()
     db.refresh(row)
     return row.to_dict()
@@ -522,5 +541,7 @@ def import_workbook(
         row = _new_row(db, reserved, ordered_by)
         _apply(row, item)
         _sync_status(row)
+        db.flush()
+        remember_new(db, "reference_drug", row.id)
     db.commit()
     return {"created": len(parsed)}

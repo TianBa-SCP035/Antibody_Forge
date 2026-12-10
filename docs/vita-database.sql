@@ -1491,6 +1491,19 @@ CREATE TABLE IF NOT EXISTS molecular_menu_view (
   UNIQUE KEY uk_molecular_menu_view_user_module (user_id, module_key)
 ) COMMENT='分子与细胞菜单已读时间';
 
+CREATE TABLE IF NOT EXISTS molecular_menu_pending (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  module_key VARCHAR(32) NOT NULL COMMENT '分子与细胞菜单',
+  kind VARCHAR(16) NOT NULL DEFAULT 'order' COMMENT '同一菜单下的单据种类',
+  entity_id BIGINT NOT NULL COMMENT '工单主键',
+  scope_key VARCHAR(64) NULL COMMENT '建库类型，用来按范围计数',
+  created_at DATETIME NOT NULL COMMENT '记成未读的时间',
+  cleared_at DATETIME NULL COMMENT '管理人处理掉这条未读的时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_menu_pending_entity (module_key, kind, entity_id),
+  KEY idx_molecular_menu_pending_open (module_key, cleared_at)
+) COMMENT='分子与细胞菜单未读：新工单直到该模块管理人或总管理开始、结束、删除、交接';
+
 
 -- =============================================================================
 -- 权限包 / 角色（仅示例三档：访客、业务员、系统管理；生产环境完全自定义）

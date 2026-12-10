@@ -13,6 +13,8 @@ from fastapi import UploadFile
 from sqlalchemy import false, func, or_, select, text
 from sqlalchemy.orm import Session
 
+from modules.molecular_cell.menu_unread.service import remember_new
+
 from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
@@ -225,6 +227,8 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
                 batch_key=batch_key,
             )
             db.add(record)
+            db.flush()
+            remember_new(db, "library_inbound", record.id, scope_key=row.build_type)
             inbound_rows.append(record)
         db.commit()
         for row in accepted:

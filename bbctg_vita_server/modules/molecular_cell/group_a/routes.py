@@ -7,14 +7,18 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_a import service
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage, touches_manage
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_a"
 HANDOFF_PERMISSION = "molecular.group_a.handoff"
 PLACE_PERMISSION = "molecular.group_a.place_from_synthesis"
+MANAGE_PERMISSION = "molecular.group_a.manage"
+_MANAGE_KEYS = ("mark_started", "mark_finished")
 
 
 class ListRequest(BaseModel):
@@ -43,13 +47,23 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存A组构建", "group_a")])
+@router.post("/save", dependencies=[require(PAGE_PERMISSION, MANAGE_PERMISSION), audit_quiet("保存A组构建", "group_a")])
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+    payload = data.model_dump(exclude_unset=True)
+    managed = touches_manage(payload, *_MANAGE_KEYS)
+    if managed:
+        require_module_manage(context, "group_a")
+    elif not context.allows(PAGE_PERMISSION):
+        context.require(PAGE_PERMISSION)
+    result = service.save(db, payload, created_by=actor_name(current_user))
+    if managed:
+        forget_now(db, "group_a", [result.get("id")])
+    return success(result)
 
 
 @router.post("/handoff_synthesis", dependencies=[require(PLACE_PERMISSION, audit="改造单下到A组")])
@@ -61,23 +75,41 @@ def handoff_synthesis(
     return success(service.handoff_from_synthesis(db, data.synthesis_id, created_by=actor_name(current_user)))
 
 
-@router.post("/conclude", dependencies=[require(HANDOFF_PERMISSION, audit="A组直接结题")])
-def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.conclude(db, data.id))
+@router.post("/conclude", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="A组直接结题")])
+def conclude_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "group_a")
+    result = service.conclude(db, data.id)
+    forget_now(db, "group_a", [data.id])
+    return success(result)
 
 
-@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, audit="删除A组构建")])
-def delete_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.delete_order(db, data.id))
+@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="删除A组构建")])
+def delete_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "group_a")
+    result = service.delete_order(db, data.id)
+    forget_now(db, "group_a", [data.id])
+    return success(result)
 
 
-@router.post("/handoff_transfection", dependencies=[require(HANDOFF_PERMISSION, audit="A组交到质粒转染")])
+@router.post("/handoff_transfection", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="A组交到质粒转染")])
 def handoff_transfection(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.handoff_to_transfection(db, data.id, created_by=actor_name(current_user)))
+    require_module_manage(context, "group_a")
+    result = service.handoff_to_transfection(db, data.id, created_by=actor_name(current_user))
+    forget_now(db, "group_a", [data.id])
+    return success(result)
 
 
 @router.post("/files/upload", dependencies=[require(PAGE_PERMISSION), audit_quiet("上传A组策略表格", "group_a")])

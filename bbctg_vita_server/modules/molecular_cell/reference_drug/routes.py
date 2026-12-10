@@ -7,6 +7,8 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.reference_drug import service
 from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
@@ -14,6 +16,8 @@ from utils.uploads import read_limited, upload_filename
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.reference_drug"
 EDIT_PERMISSION = "molecular.reference_drug.edit"
+MANAGE_PERMISSION = "molecular.reference_drug.manage"
+_MANAGE_KEYS = ("mark_started", "mark_finished", "synthesis_started_at", "synthesis_ended_at")
 
 
 class ListRequest(BaseModel):
@@ -34,29 +38,53 @@ def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) ->
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, audit="保存对照药合成")])
+@router.post("/save", dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存对照药合成")])
 def save_row(
     data: SaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(
+    payload = data.model_dump(exclude_unset=True)
+    managed = touches_manage(payload, *_MANAGE_KEYS)
+    if managed:
+        require_module_manage(context, "reference_drug")
+    elif not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
+        context.require(PAGE_PERMISSION)
+    result = service.save(
         db,
-        data.model_dump(exclude_unset=True),
+        payload,
         ordered_by=actor_name(current_user),
         can_edit=context.allows(EDIT_PERMISSION),
-    ))
+        can_manage_time=can_manage(context, "reference_drug"),
+    )
+    if managed:
+        forget_now(db, "reference_drug", [result.get("id")])
+    return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="对照药结题")])
-def conclude_row(data: ConcludeRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.conclude(db, data.id))
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="对照药结题")])
+def conclude_row(
+    data: ConcludeRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "reference_drug")
+    result = service.conclude(db, data.id)
+    forget_now(db, "reference_drug", [data.id])
+    return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除对照药合成")])
-def delete_row(data: ConcludeRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.delete_row(db, data.id))
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除对照药合成")])
+def delete_row(
+    data: ConcludeRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "reference_drug")
+    result = service.delete_row(db, data.id)
+    forget_now(db, "reference_drug", [data.id])
+    return success(result)
 
 
 @router.get("/template", dependencies=[require(PAGE_PERMISSION)])

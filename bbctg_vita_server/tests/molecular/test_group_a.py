@@ -775,8 +775,16 @@ class GroupAHttpPermissionTests(DbTestCase):
             ("/delete", {"id": 99999}),
         ):
             response = handoff.post(f"/api/molecular-cell/group-a{path}", json=payload)
+            self.assertEqual(response.status_code, 403, path)
+        manage = self._make_client({"molecular.group_a.manage"})
+        for path, payload in (
+            ("/conclude", {"id": 99999}),
+            ("/handoff_transfection", {"id": 99999}),
+            ("/delete", {"id": 99999}),
+        ):
+            response = manage.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertNotEqual(response.status_code, 403, path)
-        missing_sheet = handoff.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
+        missing_sheet = manage.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
         self.assertEqual(missing_sheet.status_code, 422)
         self.assertIn("入库单", missing_sheet.json()["message"])
 

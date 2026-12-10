@@ -975,7 +975,11 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual(source.updated_at, before_updated)
                 self.assertIsNotNone(self.db.get(MolecularDetectionOrder, row.id))
                 self.assertEqual(self._child_count(MolecularDetectionFile, row.id), 1)
-                yang = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ")
+                named_only = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ")
+                with self.assertRaises(HTTPException) as named:
+                    routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, named_only)
+                self.assertEqual(named.exception.status_code, 403)
+                yang = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ", job_no="BJ1404")
                 deleted = routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, yang)
                 self.assertEqual(deleted["data"]["id"], row.id)
                 self.assertIsNone(self.db.get(MolecularDetectionOrder, row.id))
@@ -993,7 +997,11 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual([path for path in folder.rglob("*") if path.is_file()], [])
                 self.assertIsNotNone(self.db.get(MolecularDetectionOrder, other.id))
                 editor = _user({"molecular.detection_synthesis.edit"}, name="苏正凤")
-                removed = routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, editor)
+                with self.assertRaises(HTTPException) as editor_denied:
+                    routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, editor)
+                self.assertEqual(editor_denied.exception.status_code, 403)
+                manager = _user({"molecular.detection_synthesis.manage"}, name="马强强")
+                removed = routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, manager)
                 self.assertEqual(removed["data"]["id"], other.id)
                 self.assertIsNone(self.db.get(MolecularDetectionOrder, other.id))
                 self.db.refresh(other_source)
@@ -1012,9 +1020,15 @@ class DetectionSynthesisTests(DbTestCase):
         ) or 0)
 
 
-def _user(permissions, *, name="测试员") -> UserContext:
+def _user(permissions, *, name="测试员", job_no=None) -> UserContext:
     return UserContext(
-        id=2, username="tester", display_name=name, roles=[], permissions=list(permissions), is_superuser=False,
+        id=2,
+        username="tester",
+        display_name=name,
+        roles=[],
+        permissions=list(permissions),
+        is_superuser=False,
+        job_no=job_no,
     )
 
 

@@ -557,6 +557,11 @@ class ReferenceDrugHttpTests(DbTestCase):
             "id": body["id"],
             "synthesis_started_at": "2026-12-09 09:00:00",
         }).status_code, 403)
+        self.assertEqual(edit.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"],
+            "synthesis_started_at": "2026-12-09 09:00:00",
+        }).status_code, 403)
+        manage = self._client({"molecular.reference_drug.edit", "molecular.reference_drug.manage"})
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "ordered_by": "杨静",
@@ -580,20 +585,21 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(renamed.json()["data"]["ordered_at"], body["ordered_at"])
         self.assertNotEqual(renamed.json()["data"]["ordered_at"], "2026-12-09 08:00:00")
         self.assertEqual(renamed.json()["data"]["project_level"], "加急")
-        running = edit.post("/api/molecular-cell/reference-drug/save", json={
+        running = manage.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "synthesis_started_at": "2026-12-09 09:00:00",
         })
         self.assertEqual(running.status_code, 200, running.text)
         self.assertEqual(running.json()["data"]["status"], service.STATUS_RUNNING)
-        concluded = edit.post("/api/molecular-cell/reference-drug/conclude", json={"id": body["id"]})
+        self.assertEqual(edit.post("/api/molecular-cell/reference-drug/conclude", json={"id": body["id"]}).status_code, 403)
+        concluded = manage.post("/api/molecular-cell/reference-drug/conclude", json={"id": body["id"]})
         self.assertEqual(concluded.status_code, 200, concluded.text)
         self.assertEqual(concluded.json()["data"]["status"], service.STATUS_STORED)
         self.assertEqual(concluded.json()["data"]["synthesis_started_at"], "2026-12-09 09:00:00")
         self.assertIsNone(concluded.json()["data"]["synthesis_ended_at"])
         fresh = edit.post("/api/molecular-cell/reference-drug/save", json={"antibody_name": "点完成"})
         self.assertEqual(fresh.status_code, 200, fresh.text)
-        finished = edit.post("/api/molecular-cell/reference-drug/save", json={
+        finished = manage.post("/api/molecular-cell/reference-drug/save", json={
             "id": fresh.json()["data"]["id"],
             "synthesis_ended_at": "2026-12-09 12:00:00",
         })
@@ -621,7 +627,8 @@ class ReferenceDrugHttpTests(DbTestCase):
         denied = self._client(set())
         page = self._client({"molecular.page.reference_drug"})
         edit = self._client({"molecular.reference_drug.edit"})
-        for client in (denied, page):
+        manage = self._client({"molecular.reference_drug.edit", "molecular.reference_drug.manage"})
+        for client in (denied, page, edit):
             self.assertEqual(client.post("/api/molecular-cell/reference-drug/delete", json={"id": 1}).status_code, 403)
 
         first = edit.post("/api/molecular-cell/reference-drug/save", json={"antibody_name": "删我", "target_name": "PD-1"})
@@ -636,7 +643,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularReferenceDrug, first_id))
 
-        removed = edit.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
+        removed = manage.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
         self.assertEqual(removed.status_code, 200, removed.text)
         self.assertEqual(removed.json()["data"], {"id": first_id})
         self.assertIsNone(self.db.get(MolecularReferenceDrug, first_id))
@@ -645,7 +652,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(kept.project_level, "普通")
         self.assertEqual(kept.status, service.STATUS_WAITING)
         self.assertEqual(self.db.query(MolecularReferenceDrug).count(), 1)
-        missing = edit.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
+        missing = manage.post("/api/molecular-cell/reference-drug/delete", json={"id": first_id})
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/delete", json={"id": second_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularReferenceDrug, second_id))

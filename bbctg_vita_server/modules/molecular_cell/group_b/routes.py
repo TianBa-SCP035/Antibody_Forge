@@ -8,10 +8,14 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_b import service
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage, touches_manage
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_b"
 EDIT_PERMISSION = "molecular.group_b.edit"
+MANAGE_PERMISSION = "molecular.group_b.manage"
+_MANAGE_KEYS = ("mark_started", "mark_finished", "start_date", "conclude_date")
 
 
 class ListRequest(BaseModel):
@@ -34,7 +38,7 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
 
 @router.post(
     "/save",
-    dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, audit="保存B组抗原细胞系质粒构建")],
+    dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存B组抗原细胞系质粒构建")],
 )
 def save_order(
     data: SaveRequest,
@@ -43,21 +47,50 @@ def save_order(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
-    if service.needs_edit_permission(payload):
+    managed = touches_manage(payload, *_MANAGE_KEYS)
+    if managed:
+        require_module_manage(context, "group_b")
+    elif service.needs_edit_permission(payload):
         context.require(EDIT_PERMISSION)
-    return success(service.save(db, payload, created_by=actor_name(current_user)))
+    elif not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
+        context.require(PAGE_PERMISSION)
+    result = service.save(db, payload, created_by=actor_name(current_user))
+    if managed:
+        forget_now(db, "group_b", [result.get("id")])
+    return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="B组直接结题")])
-def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.conclude(db, data.id))
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="B组直接结题")])
+def conclude_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "group_b")
+    result = service.conclude(db, data.id)
+    forget_now(db, "group_b", [data.id])
+    return success(result)
 
 
-@router.post("/close", dependencies=[require(EDIT_PERMISSION, audit="B组结题")])
-def close_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.close_status(db, data.id))
+@router.post("/close", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="B组结题")])
+def close_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "group_b")
+    result = service.close_status(db, data.id)
+    forget_now(db, "group_b", [data.id])
+    return success(result)
 
 
-@router.post("/delete", dependencies=[require(EDIT_PERMISSION, audit="删除B组抗原细胞系质粒构建")])
-def delete_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.delete_order(db, data.id))
+@router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="删除B组抗原细胞系质粒构建")])
+def delete_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "group_b")
+    result = service.delete_order(db, data.id)
+    forget_now(db, "group_b", [data.id])
+    return success(result)

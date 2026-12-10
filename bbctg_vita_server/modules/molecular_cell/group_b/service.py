@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ConflictError, NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.molecular_cell import MolecularGroupBOrder
 from utils.clock import today_local
 from utils.filter_values import like_contains
@@ -279,6 +280,9 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         _mark_started(row)
     if mark_finished:
         _mark_finished(row)
+    if row_id is None:
+        db.flush()
+        remember_new(db, "group_b", row.id)
     db.commit()
     db.refresh(row)
     return row.to_dict()

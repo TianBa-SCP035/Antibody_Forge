@@ -1,37 +1,38 @@
-"""分子与细胞菜单未读：没打开过是 0，只数上次打开之后新建的单。"""
+"""分子与细胞菜单未读：只给该模块管理人和总管理，打开列表不清。"""
 
 import unittest
 from datetime import date, datetime
-from unittest.mock import patch
 
-from core.errors import ForbiddenError, NotFoundError
-from models.molecular_cell import (
-    MolecularCellCheckoutRequest,
-    MolecularDetectionOrder,
-    MolecularGroupAOrder,
-    MolecularGroupBOrder,
-    MolecularLibraryInbound,
-    MolecularLibraryOrder,
-    MolecularLnpOrder,
-    MolecularLnpWeekly,
-    MolecularMenuView,
-    MolecularMrnaCheckout,
-    MolecularMrnaStock,
-    MolecularPrimerIndexCatalog,
-    MolecularReferenceDrug,
-    MolecularTransfectionOrder,
-)
+from fastapi import HTTPException
+
+from core.errors import ForbiddenError
+
+from models.molecular_cell import MolecularLnpWeekly, MolecularMenuPending, MolecularMenuView
 from modules.auth.permissions import UserContext
 from modules.molecular_cell.menu_unread import service
+from modules.molecular_cell.module_manage import require_module_manage
 from modules.system.audit_session import _is_excluded
 from support import DbTestCase
 
-SEEN = datetime(2026, 12, 9, 12, 0, 0)
-OLD = datetime(2026, 12, 1, 8, 0, 0)
-NEW = datetime(2026, 12, 10, 8, 0, 0)
+PAGE = {
+    "primer": "molecular.page.primer",
+    "library": "molecular.page.library",
+    "group_a": "molecular.page.group_a",
+    "group_b": "molecular.page.group_b",
+    "cell_checkout": "molecular.page.cell_checkout",
+    "lnp_weekly": "molecular.page.lnp_weekly",
+}
+MANAGE = {
+    "primer": "molecular.primer.manage",
+    "library": "molecular.library.manage",
+    "group_a": "molecular.group_a.manage",
+    "group_b": "molecular.group_b.manage",
+    "cell_checkout": "molecular.cell_checkout.manage",
+    "lnp_weekly": "molecular.lnp.manage",
+}
 
 
-def user(uid, name, permissions, superuser=False):
+def user(uid, name, permissions, *, superuser=False, job_no=None):
     return UserContext(
         id=uid,
         username=f"u{uid}",
@@ -39,187 +40,105 @@ def user(uid, name, permissions, superuser=False):
         roles=[],
         permissions=list(permissions),
         is_superuser=superuser,
+        job_no=job_no,
     )
+
+
+def manager(module, uid=1, name="石兆斌"):
+    return user(uid, name, [PAGE[module], MANAGE[module]])
 
 
 class MenuUnreadTests(DbTestCase):
-    tables = (
-        MolecularMenuView,
-        MolecularPrimerIndexCatalog,
-        MolecularLibraryOrder,
-        MolecularLibraryInbound,
-        MolecularCellCheckoutRequest,
-        MolecularMrnaStock,
-        MolecularMrnaCheckout,
-        MolecularTransfectionOrder,
-        MolecularDetectionOrder,
-        MolecularGroupAOrder,
-        MolecularGroupBOrder,
-        MolecularReferenceDrug,
-        MolecularLnpOrder,
-        MolecularLnpWeekly,
-    )
+    tables = (MolecularMenuView, MolecularMenuPending, MolecularLnpWeekly)
 
-    def test_menu_view_is_not_audited(self):
-        self.assertTrue(_is_excluded(MolecularMenuView(user_id=1, module_key="library", viewed_at=SEEN)))
-        self.assertEqual(service.MENU_KEYS, tuple(service._COUNTERS))
+    def test_pending_rows_are_not_audited(self):
+        seen = datetime(2026, 12, 9, 12, 0, 0)
+        self.assertTrue(_is_excluded(MolecularMenuView(user_id=1, module_key="library", viewed_at=seen)))
+        self.assertTrue(_is_excluded(MolecularMenuPending(
+            module_key="library", kind="order", entity_id=1, created_at=seen,
+        )))
 
-    def test_first_open_ignores_history(self):
-        self._seed(OLD)
-        self._seed(NEW)
-        counts = service.counts(self.db, user(1, "周科钢", [], superuser=True))
-        self.assertEqual(set(counts), set(service.MENU_KEYS))
-        self.assertTrue(all(value == 0 for value in counts.values()))
+    def test_editor_sees_nothing_and_history_without_a_row_is_zero(self):
+        editor = user(3, "编辑", ["molecular.page.primer", "molecular.primer.edit"])
+        self.assertEqual(service.counts(self.db, editor), {})
+        self.assertEqual(service.counts(self.db, manager("primer")), {})
 
-    def test_counts_only_rows_created_after_last_view(self):
-        self._seed(OLD)
-        self._remember(1, SEEN)
-        self._seed(NEW)
-        counts = service.counts(self.db, user(1, "周科钢", [], superuser=True))
-        self.assertEqual(counts["cell_checkout"], 2, counts)
-        rest = {key: value for key, value in counts.items() if key != "cell_checkout"}
-        self.assertTrue(all(value == 1 for value in rest.values()), counts)
-
-    def test_other_user_without_a_view_stays_at_zero(self):
-        self._remember(1, SEEN)
-        self._seed(NEW)
-        mine = service.counts(self.db, user(1, "周科钢", [], superuser=True))
-        theirs = service.counts(self.db, user(2, "李婉绮", [], superuser=True))
-        self.assertEqual(mine["library"], 1)
-        self.assertEqual(theirs["library"], 0)
-
-    def test_library_scope_and_inbound_follow_build_type(self):
-        old_order = self._library("LIB-OLD", "pooled_bcr", OLD)
-        new_hkl = self._library("LIB-HKL", "pooled_bcr", NEW)
-        new_plate = self._library("LIB-PLATE", "plate_single_cell", NEW)
-        self.db.add(MolecularLibraryInbound(order_id=new_hkl.id, batch_key="b1", created_at=NEW))
-        self.db.add(MolecularLibraryInbound(order_id=new_plate.id, batch_key="b2", created_at=NEW))
-        self.db.add(MolecularLibraryInbound(order_id=old_order.id, batch_key="b0", created_at=OLD))
-        self._remember(3, SEEN)
+    def test_only_module_manager_and_yang_see_new_orders(self):
+        service.remember_new(self.db, "primer", 11)
+        service.remember_new(self.db, "group_b", 12)
         self.db.commit()
-        scoped = user(3, "于柏娴", ["molecular.page.library", "molecular.library.type.pooled_bcr"])
-        counts = service.counts(self.db, scoped)
-        self.assertEqual(counts["library"], 1)
-        self.assertEqual(counts["library_inbound"], 1)
-        empty = user(3, "于柏娴", ["molecular.page.library", *{
-            f"molecular.library.type.{build_type}"
-            for build_type in (
-                "plate_single_cell", "pooled_bcr", "pooled_barcode", "peripheral_blood_bcr",
-                "plasma_ngs", "phage_display", "phage_ngs",
-            )
-        }])
-        blocked = service.counts(self.db, empty)
-        self.assertEqual(blocked["library"], 0)
-        self.assertEqual(blocked["library_inbound"], 0)
+        primer = manager("primer")
+        self.assertEqual(service.counts(self.db, primer), {"primer": 1})
+        yang = user(42, "不是这个显示名", [PAGE["primer"], PAGE["group_b"]], job_no="BJ1404")
+        self.assertEqual(service.counts(self.db, yang), {"primer": 1, "group_b": 1})
+        boss = user(1, "周科钢", [PAGE["primer"]], superuser=True)
+        self.assertNotIn("primer", service.counts(self.db, boss))
 
-    def test_checkout_splits_cell_and_mrna(self):
-        self._remember(4, SEEN)
-        self.db.add(MolecularCellCheckoutRequest(request_no="CKO-1", created_at=NEW))
-        stock = MolecularMrnaStock(library_no="M-1", created_at=OLD)
-        self.db.add(stock)
-        self.db.flush()
-        self.db.add(MolecularMrnaCheckout(
-            request_no="MCO-1", stock_id=stock.id, quantity="1", created_at=NEW,
-        ))
+    def test_opening_the_list_does_not_clear(self):
+        service.remember_new(self.db, "primer", 11)
         self.db.commit()
-        cell = service.counts(self.db, user(4, "库管", ["molecular.page.cell_checkout"]))
-        mrna = service.counts(self.db, user(4, "杨静", ["molecular.mrna.checkout.review"]))
-        self.assertEqual(set(cell), {"cell_checkout"})
-        self.assertEqual(cell["cell_checkout"], 1)
-        self.assertEqual(mrna["cell_checkout"], 1)
-        both = service.counts(self.db, user(4, "杨静", [
-            "molecular.page.cell_checkout", "molecular.mrna.checkout.review",
-        ]))
-        self.assertEqual(both["cell_checkout"], 2)
-
-    def test_weekly_confirmed_only_names_skip_unconfirmed(self):
-        self._remember(5, SEEN)
-        self.db.add_all([
-            MolecularLnpWeekly(source_key="a", week_start=date(2026, 12, 8), status="已确认", created_at=NEW),
-            MolecularLnpWeekly(source_key="b", week_start=date(2026, 12, 8), status="待确认", created_at=NEW),
-        ])
-        self.db.commit()
-        yang = service.counts(self.db, user(5, "杨静", ["molecular.page.lnp_weekly"]))
-        other = service.counts(self.db, user(5, "李婉绮", ["molecular.page.lnp_weekly"]))
-        self.assertEqual(yang["lnp_weekly"], 1)
-        self.assertEqual(other["lnp_weekly"], 2)
-        self.assertEqual(set(yang), {"lnp_weekly"})
-
-    def test_mark_viewed_starts_at_zero_then_counts_newer_rows(self):
-        self._library("LIB-OLD", "pooled_bcr", OLD)
-        viewer = user(6, "苏正凤", ["molecular.page.library"])
-        with patch("modules.molecular_cell.menu_unread.service.now_local", return_value=SEEN):
-            opened = service.mark_viewed(self.db, viewer, "library")
-        self.assertEqual(opened["library"], 0)
-        self._library("LIB-NEW", "pooled_bcr", NEW)
-        self.assertEqual(service.counts(self.db, viewer)["library"], 1)
-        with patch("modules.molecular_cell.menu_unread.service.now_local", return_value=datetime(2026, 12, 11, 9, 0, 0)):
-            again = service.mark_viewed(self.db, viewer, " library ")
-        self.assertEqual(again["library"], 0)
-
-    def test_mark_viewed_rejects_hidden_or_forbidden_menu(self):
-        viewer = user(7, "访客", ["molecular.page.primer"])
-        with self.assertRaises(NotFoundError):
-            service.mark_viewed(self.db, viewer, "transfection_proteins")
+        viewer = manager("primer")
+        self.assertEqual(service.mark_viewed(self.db, viewer, "primer"), {"primer": 1})
+        self.assertEqual(service.counts(self.db, viewer), {"primer": 1})
+        stranger = user(9, "外人", [])
         with self.assertRaises(ForbiddenError):
-            service.mark_viewed(self.db, viewer, "library")
+            service.mark_viewed(self.db, stranger, "primer")
 
-    def _remember(self, user_id, viewed_at):
-        self.db.add_all([
-            MolecularMenuView(user_id=user_id, module_key=key, viewed_at=viewed_at)
-            for key in service.MENU_KEYS
-        ])
+    def test_one_action_clears_only_that_module_for_every_manager(self):
+        service.remember_new(self.db, "group_a", 7)
+        service.remember_new(self.db, "group_b", 8)
+        self.db.commit()
+        first = manager("group_a", 1, "王雅洁")
+        second = manager("group_a", 2, "另一位")
+        other = manager("group_b", 3, "王雅洁")
+        self.assertEqual(service.counts(self.db, first)["group_a"], 1)
+        self.assertEqual(service.counts(self.db, second)["group_a"], 1)
+        service.forget_now(self.db, "group_a", [7])
+        self.assertNotIn("group_a", service.counts(self.db, first))
+        self.assertNotIn("group_a", service.counts(self.db, second))
+        self.assertEqual(service.counts(self.db, other), {"group_b": 1})
+
+    def test_library_scope_and_checkout_kind_and_weekly_confirmed_only(self):
+        service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
+        service.remember_new(self.db, "library", 2, scope_key="pooled_bcr")
+        service.remember_new(self.db, "cell_checkout", 5, kind="cell")
+        service.remember_new(self.db, "cell_checkout", 5, kind="mrna")
+        pending = MolecularLnpWeekly(source_key="w1", week_start=date(2026, 12, 7), status="待确认")
+        done = MolecularLnpWeekly(source_key="w2", week_start=date(2026, 12, 7), status="已确认")
+        self.db.add_all([pending, done])
+        self.db.flush()
+        service.remember_new(self.db, "lnp_weekly", pending.id)
+        service.remember_new(self.db, "lnp_weekly", done.id)
         self.db.commit()
 
-    def _library(self, order_id, build_type, created_at):
-        row = MolecularLibraryOrder(
-            library_order_id=order_id,
-            build_type=build_type,
-            status="待处理",
-            priority="正常",
-            created_at=created_at,
-        )
-        self.db.add(row)
-        self.db.flush()
-        return row
+        plate = user(1, "石兆斌", [PAGE["library"], MANAGE["library"], "molecular.library.type.plate_single_cell"])
+        self.assertEqual(service.counts(self.db, plate), {"library": 1})
 
-    def _seed(self, created_at):
-        order = self._library(f"LIB-{created_at:%m%d%H}", "pooled_bcr", created_at)
-        stock = MolecularMrnaStock(library_no=f"M-{created_at:%m%d%H}", created_at=created_at)
-        self.db.add(stock)
-        self.db.flush()
-        self.db.add_all([
-            MolecularPrimerIndexCatalog(
-                name=f"P-{created_at:%m%d%H}", family="自建", short_sequence="ACGT", created_at=created_at,
-            ),
-            MolecularLibraryInbound(order_id=order.id, batch_key=f"in-{created_at:%m%d%H}", created_at=created_at),
-            MolecularCellCheckoutRequest(request_no=f"CKO-{created_at:%m%d%H}", created_at=created_at),
-            MolecularMrnaCheckout(
-                request_no=f"MCO-{created_at:%m%d%H}", stock_id=stock.id, quantity="1", created_at=created_at,
-            ),
-            MolecularTransfectionOrder(
-                transfection_order_id=f"TRF-{created_at:%m%d%H}",
-                transfection_type="PCR转染",
-                created_at=created_at,
-            ),
-            MolecularDetectionOrder(
-                detection_order_id=f"DET-{created_at:%m%d%H}",
-                source_transfection_id=order.id,
-                source_transfection_order_id=f"TRF-{created_at:%m%d%H}",
-                created_at=created_at,
-            ),
-            MolecularGroupAOrder(group_a_order_id=f"GA-{created_at:%m%d%H}", created_at=created_at),
-            MolecularGroupBOrder(group_b_order_id=f"BGB-{created_at:%m%d%H}", created_at=created_at),
-            MolecularReferenceDrug(ref_no=f"REF-{created_at:%m%d%H}", created_at=created_at),
-            MolecularLnpOrder(lnp_order_id=f"LNP-{created_at:%m%d%H}", created_at=created_at),
-            MolecularLnpWeekly(
-                source_key=f"wk-{created_at:%m%d%H}",
-                week_start=date(2026, 12, 8),
-                status="已确认",
-                created_at=created_at,
-            ),
+        checkout = manager("cell_checkout")
+        self.assertEqual(service.counts(self.db, checkout), {"cell_checkout": 1})
+        both = user(4, "李春兰", [
+            PAGE["cell_checkout"],
+            MANAGE["cell_checkout"],
+            "molecular.mrna.checkout.review",
         ])
-        self.db.commit()
+        self.assertEqual(service.counts(self.db, both)["cell_checkout"], 2)
+
+        weekly = manager("lnp_weekly", name="石兆斌")
+        self.assertEqual(service.counts(self.db, weekly)["lnp_weekly"], 2)
+        liang = manager("lnp_weekly", uid=8, name="梁晓东")
+        self.assertEqual(service.counts(self.db, liang)["lnp_weekly"], 1)
+
+    def test_require_manage_rejects_editor_and_superuser(self):
+        editor = user(3, "编辑", ["molecular.primer.edit"])
+        boss = user(1, "周科钢", ["molecular.primer.manage"], superuser=True)
+        keeper = manager("primer")
+        yang = user(42, "杨静", [], job_no="BJ1404")
+        for actor in (editor, boss):
+            with self.assertRaises(HTTPException) as caught:
+                require_module_manage(actor, "primer")
+            self.assertEqual(caught.exception.status_code, 403)
+        require_module_manage(keeper, "primer")
+        require_module_manage(yang, "group_b")
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from fastapi import UploadFile
 from PIL import Image
 from sqlalchemy import false, func, or_, select
 from sqlalchemy.exc import IntegrityError
+from modules.molecular_cell.menu_unread.service import remember_new, sync_scope
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -1521,6 +1522,10 @@ def save(
     _apply_fields(db, row, payload)
     _require_readable(row.build_type, scope, sample_only)
     _flush_library_codes(db)
+    if row_id is None:
+        remember_new(db, "library", row.id, scope_key=row.build_type)
+    else:
+        sync_scope(db, "library", row.id, row.build_type)
     db.commit()
     db.refresh(row)
     return present_order(row.to_dict(), sample_only=sample_only)
@@ -2056,6 +2061,7 @@ def handoff(
         )
         db.add(order)
         db.flush()
+        remember_new(db, "library", order.id, scope_key=order.build_type)
         created.append(order)
     _apply_discovery_status(row, [item[0] for item in normalized])
     db.commit()

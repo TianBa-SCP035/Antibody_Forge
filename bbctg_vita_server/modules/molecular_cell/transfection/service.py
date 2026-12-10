@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
@@ -1051,7 +1052,10 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     if "target_codes" in payload and "target_type" not in payload:
         row.target_type = infer_target_type(db, row.target_codes)
     _apply_synthesis_autofill(db, row, payload, previous_code)
-    if row_id is not None and any(field in payload for field in PROTEIN_SYNC_FIELDS):
+    if row_id is None:
+        db.flush()
+        remember_new(db, "transfection", row.id)
+    elif any(field in payload for field in PROTEIN_SYNC_FIELDS):
         db.flush()
         sync_protein_targets(db, order_protein_ids(db, [row.id]))
     db.commit()
@@ -1200,6 +1204,7 @@ def handoff_from_library(
         if is_duplicate_key(exc):
             raise ConflictError("这条文库工单刚被交接过，请刷新后查看") from exc
         raise
+    remember_new(db, "transfection", row.id)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]

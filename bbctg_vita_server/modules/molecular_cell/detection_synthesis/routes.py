@@ -7,20 +7,18 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.detection_synthesis import product, service
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage, touches_manage
 from modules.system.audit_routes import audit, audit_quiet, permission_action
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
 EDIT_PERMISSION = "molecular.detection_synthesis.edit"
 STATUS_PERMISSION = "molecular.detection_synthesis.status_edit"
-DELETE_ACTOR = "杨静"
-
-
-def can_delete_detection(context: UserContext) -> bool:
-    """整页编辑码，或显示名是杨静。状态码不够，也不能只靠页面码。"""
-    return context.allows(EDIT_PERMISSION) or (context.display_name or "").strip() == DELETE_ACTOR
+MANAGE_PERMISSION = "molecular.detection_synthesis.manage"
+_DATE_KEYS = ("test_sent_on", "synthesis_on")
 
 
 class ListRequest(BaseModel):
@@ -102,27 +100,50 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, audit="保存检测与合成")])
+@router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="保存检测与合成")])
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(
+    payload = data.model_dump(exclude_unset=True)
+    managed = touches_manage(payload, *_DATE_KEYS)
+    if managed:
+        require_module_manage(context, "detection_synthesis")
+    elif not context.allows(EDIT_PERMISSION, STATUS_PERMISSION):
+        context.require(EDIT_PERMISSION)
+    result = service.save(
         db,
-        data.model_dump(exclude_unset=True),
-        status_only=not context.allows(EDIT_PERMISSION),
-    ))
+        payload,
+        status_only=not context.allows(EDIT_PERMISSION) and not managed,
+    )
+    if managed:
+        forget_now(db, "detection_synthesis", [result.get("id")])
+    return success(result)
 
 
-@router.post("/stamp", dependencies=[require(EDIT_PERMISSION, audit="填写检测送测或合成日期")])
-def stamp_date(data: StampRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.stamp_date(db, data.id, data.field))
+@router.post("/stamp", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="填写检测送测或合成日期")])
+def stamp_date(
+    data: StampRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "detection_synthesis")
+    result = service.stamp_date(db, data.id, data.field)
+    forget_now(db, "detection_synthesis", [data.id])
+    return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, audit="检测与合成结题")])
-def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(service.conclude(db, data.id))
+@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="检测与合成结题")])
+def conclude_order(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "detection_synthesis")
+    result = service.conclude(db, data.id)
+    forget_now(db, "detection_synthesis", [data.id])
+    return success(result)
 
 
 @router.post("/delete", dependencies=[audit(permission_action(EDIT_PERMISSION, "删除检测与合成"))])
@@ -131,25 +152,30 @@ def delete_order(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    if not can_delete_detection(context):
-        raise permission_denied(EDIT_PERMISSION)
-    return success(service.delete_order(db, data.id))
+    require_module_manage(context, "detection_synthesis")
+    result = service.delete_order(db, data.id)
+    forget_now(db, "detection_synthesis", [data.id])
+    return success(result)
 
 
-@router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, audit="检测与合成交接")])
+@router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="检测与合成交接")])
 def handoff_plasmid(
     data: HandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.handoff_plasmid(
+    require_module_manage(context, "detection_synthesis")
+    result = service.handoff_plasmid(
         db,
         data.id,
         synthesis_code=data.synthesis_code,
         synthetic_count=data.synthetic_count,
         batch_label=data.batch_label,
         created_by=actor_name(current_user),
-    ))
+    )
+    forget_now(db, "detection_synthesis", [data.id])
+    return success(result)
 
 
 @router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测测序文件")])

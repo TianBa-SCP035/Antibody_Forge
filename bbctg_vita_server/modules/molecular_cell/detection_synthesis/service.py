@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ForbiddenError, NotFoundError
+from modules.molecular_cell.menu_unread.service import remember_new
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionControl,
@@ -248,6 +249,7 @@ def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None
         with db.begin_nested():
             db.add(created)
             db.flush()
+            remember_new(db, "detection_synthesis", created.id)
     except IntegrityError as exc:
         if not is_duplicate_key(exc):
             raise

@@ -32,6 +32,7 @@ class UserContext:
     roles: list[str]
     permissions: list[str]
     is_superuser: bool = False
+    job_no: str | None = None
 
     def allows(self, *codes: str) -> bool:
         """有任一权限码即为真。"""
@@ -58,6 +59,7 @@ def build_user_context(db: Session, user: SysUser) -> UserContext:
         roles=roles,
         permissions=permissions,
         is_superuser=user.is_superuser,
+        job_no=user.job_no,
     )
 
 

@@ -569,7 +569,18 @@
             />
           </template>
           <template v-for="group in resultGroups" :key="group.key" #[group.key]="{ row }">
-            <template v-if="group.view === 'toggle'">
+            <template v-if="group.view === 'split'">
+              <el-button
+                class="list-table-action-btn"
+                :type="groupHasFile(row, group) ? 'success' : 'primary'"
+                :plain="!groupHasFile(row, group)"
+                :title="group.label"
+                @click.stop="openSplitResult(row, group)"
+              >
+                {{ groupHasFile(row, group) ? '查看' : '待上传' }}
+              </el-button>
+            </template>
+            <template v-else-if="group.view === 'toggle'">
               <el-button
                 v-for="entry in group.slots"
                 :key="entry.kind"
@@ -878,15 +889,34 @@
         <span class="affinity-excel-stage-actions">
           <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
           <button v-if="stageBrowseAll && resultStage.entry?.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
-          <button v-if="resultStage.directory && !stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
-          <button v-if="!resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
-          <button v-if="!resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
-          <button v-if="resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
+          <button v-if="resultStage.directory && !resultStage.split && !stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
+          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
+          <button v-if="!resultStage.split && resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
           <button type="button" class="affinity-file-link" @click="closeResultStage">关闭</button>
         </span>
       </div>
-      <div class="affinity-excel-stage-body" :class="{ 'is-split': resultStage.directory }">
-        <div v-if="stageBrowseAll" class="affinity-excel-stage-files">
+      <div class="affinity-excel-stage-body" :class="{ 'is-split': resultStage.directory || resultStage.split }">
+        <div v-if="resultStage.split" class="affinity-excel-stage-files">
+          <section v-for="entry in resultStage.group.slots" :key="entry.kind" class="affinity-excel-stage-slot">
+            <div class="affinity-excel-stage-slot-head">
+              <strong>{{ entry.label }}</strong>
+              <button v-if="canUploadStage" type="button" class="affinity-file-link" @click="pickSplitFile(entry)">上传文件</button>
+            </div>
+            <div v-for="file in filesOfKind(entry.kind)" :key="file.id" class="affinity-excel-stage-file">
+              <button
+                type="button"
+                class="synthesis-result-name"
+                :class="{ 'is-active': resultStage.file?.id === file.id }"
+                @click="resultStage.file = file"
+              >{{ file.original_name }}</button>
+              <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
+              <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
+            </div>
+            <p v-if="!filesOfKind(entry.kind).length" class="synthesis-result-hint">还没有文件。</p>
+          </section>
+        </div>
+        <div v-else-if="stageBrowseAll" class="affinity-excel-stage-files">
           <div v-for="file in stageFiles" :key="file.id" class="affinity-excel-stage-file">
             <button
               type="button"
@@ -1354,7 +1384,7 @@ export default {
     resultStageTitle() {
       const stage = this.resultStage
       if (!stage) return ''
-      return stage.file?.original_name || stage.entry?.label || ''
+      return stage.file?.original_name || stage.entry?.label || (stage.split ? stage.group?.label : '') || ''
     },
     resultStageUrl() {
       const id = this.resultStage?.file?.id
@@ -2035,6 +2065,13 @@ export default {
     slotFile(row, kind) {
       return row?.[`${kind}_file`] || null
     },
+    groupHasFile(row, group) {
+      return (group?.slots || []).some((entry) => this.slotFile(row, entry.kind))
+    },
+    filesOfKind(kind) {
+      if (!kind) return []
+      return (this.resultStage?.files || []).filter((item) => item.file_kind === kind)
+    },
     canUploadGroup(group) {
       if (!group) return false
       if (group.manage === 'affinity') return this.canFullEdit || this.canAffinityEdit
@@ -2080,6 +2117,32 @@ export default {
     },
     focusResultStage() {
       this.$nextTick(() => this.$refs.resultStageEl?.focus())
+    },
+    async openSplitResult(row, group) {
+      if (!row?.id || !group?.slots?.length) return
+      if (!this.groupHasFile(row, group) && !this.canUploadGroup(group)) return
+      this.resultStage = {
+        row,
+        group,
+        entry: null,
+        split: true,
+        file: null,
+        files: [],
+        directory: false,
+      }
+      try {
+        const saved = await listSynthesisFiles(row.id)
+        this.applyResultFiles(row, saved)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结果文件加载失败' } })
+      }
+      this.focusResultStage()
+    },
+    pickSplitFile(entry) {
+      const stage = this.resultStage
+      if (!stage?.split || !stage.row?.id || !entry || !this.canUploadGroup(stage.group)) return
+      this.pendingSlot = { row: stage.row, group: stage.group, entry }
+      this.pickOfficeInput(entry)
     },
     onToggleSlot(row, group, entry) {
       if (!row?.id || !entry) return
@@ -3512,6 +3575,18 @@ html.dark .drift-adopt-btn:hover {
   padding: 12px 16px;
   overflow: auto;
   border-right: 1px solid var(--el-border-color-lighter);
+}
+.affinity-excel-stage-slot + .affinity-excel-stage-slot {
+  margin-top: 16px;
+}
+.affinity-excel-stage-slot-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.affinity-excel-stage-slot-head strong {
+  font-size: 13px;
 }
 .affinity-excel-stage-file {
   display: flex;

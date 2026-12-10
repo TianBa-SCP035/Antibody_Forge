@@ -12,6 +12,7 @@ from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
     MolecularGroupAOrder,
+    MolecularTransfectionFile,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
@@ -31,6 +32,7 @@ class OrderFileTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularTransfectionFile,
         MolecularDetectionOrder,
         SynthesisSupernatantWell,
     )

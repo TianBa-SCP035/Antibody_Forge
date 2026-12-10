@@ -69,6 +69,14 @@ export function deleteTransfectionOrder(id: number | string) {
   return requestClient.post(`${BASE}/delete`, { id }, skipGlobalErrorHandler);
 }
 
+export function downloadTransfectionFile(id: number | string) {
+  return requestClient.download(`${BASE}/files/${id}`, {
+    method: 'GET',
+    timeout: DOWNLOAD_TIMEOUT,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
+}
+
 export function handoffLibraryToTransfection(libraryOrderId: number | string) {
   return requestClient.post(
     `${BASE}/handoff_library`,

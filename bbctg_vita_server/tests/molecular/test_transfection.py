@@ -23,6 +23,7 @@ from models.molecular_cell import (
     MolecularLibraryResultLink,
     MolecularLibraryResultPackage,
     MolecularPrimerIndexCatalog,
+    MolecularTransfectionFile,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
@@ -64,6 +65,7 @@ class TransfectionTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularTransfectionFile,
         MolecularDetectionOrder,
         SynthesisSupernatantWell,
     )
@@ -1714,6 +1716,7 @@ class TransfectionHttpPermissionTests(DbTestCase):
         MolecularTransfectionOrder,
         MolecularTransfectionProtein,
         MolecularTransfectionItem,
+        MolecularTransfectionFile,
         MolecularDetectionOrder,
         DiscoverySynthesisOrder,
         SynthesisSupernatantWell,

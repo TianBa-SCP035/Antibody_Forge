@@ -1,7 +1,7 @@
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
@@ -178,6 +178,12 @@ def handoff_synthesis(
             db, data.id, created_by=actor_name(current_user), fill_reserved=data.fill_reserved
         )
     )
+
+
+@router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
+def download_handoff_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    path, name = service.file_download(db, file_id)
+    return FileResponse(path, filename=name)
 
 
 @router.get("/plate_layout", dependencies=[require(PAGE_PERMISSION)])

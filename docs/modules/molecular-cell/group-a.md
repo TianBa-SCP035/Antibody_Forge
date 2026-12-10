@@ -14,10 +14,10 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.group_a` | `page` | 打开页面、查询、新建、改手填字段、上传和下载策略表格 |
-| `molecular.group_a.handoff` | `action` | 直接结题、交到质粒转染 |
+| `molecular.group_a.handoff` | `action` | 直接结题、交到质粒转染、删除这一张 A组单 |
 | `molecular.group_a.place_from_synthesis` | `action` | 在合成与验证把改造单下到 A组 |
 
-能进页面的人就能新建和改手填字段。直接结题、交质粒转染没有 `molecular.group_a.handoff` 会被拒绝。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`，不认交接码。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。交接码只给杨静、王雅洁的个人特批；王雅洁另有一条页面码特批。下单码不进角色权限包，另给彭湃、闫忠泽个人特批。不新建角色，不加给 `system.*`。
+能进页面的人就能新建和改手填字段。直接结题、交质粒转染、删除这一张 A组单，没有 `molecular.group_a.handoff` 会被拒绝，删除按钮也不画。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`，不认交接码。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。交接码只给杨静、王雅洁的个人特批；王雅洁另有一条页面码特批。下单码不进角色权限包，另给彭湃、闫忠泽个人特批。不新建角色，不加给 `system.*`。
 
 ## 2. 两种下单
 
@@ -43,7 +43,8 @@
 项目策略地址两种：
 
 - `strategy_url`：只允许 `http` 或 `https`，页面上可点开。
-- 策略表格：`xlsx`、`xls`、`csv`。只存文件，不解析。放在现有上传目录 `uploads/group_a/` 下。
+- 策略表格：`xlsx`、`xls`、`csv`。只存文件，不解析。放在现有上传目录 `uploads/group_a/` 下。`file_kind` 留空，不当入库单。
+- 入库单、转染单：详情里另外两格，各一份，只收 `xlsx`、`xls`。`file_kind` 分别记 `入库单`、`转染单`。再传同一种就替换上一份。每种旁边有删除，只删这一份文件，不删 A组单。上传不会自动结题，也不会自动交质粒转染。
 
 ## 4. 状态和结题
 
@@ -51,8 +52,9 @@
 
 待构建、构建中、待交接，以及库里还没改掉的旧 `进行中`，可以结题或交质粒转染。结题和已完成不能再走。
 
-- **直接结题**：状态改为 `结题`，不再写 `已结题`。不写开始日期和结题日期，不建转染单，不建合成单，不改来源合成单状态。
-- **交质粒转染**：新建 `transfection_type = 质粒转染`、状态 `待转染` 的转染单。订单号用现有 `TRF-` 生成。抄项目编号、靶点、靶点编号、小鼠品系、PM，并把 A组的 `source_order_no`、`synthesis_code`、`batch_label` 写入转染单同名列，把 `detection_remark` 原样写入转染单的 `detection_remark`（空白存 NULL，有字保留换行）。不写入转染单的 `remark`。不建 PCR 转染，不写上机日期，不写来源发现 ID。交完 A组单状态改为 `已完成`，不再写 `已交转染`。`transfection_order_id` 记下转染单号；有来源改造单时，那张单的 `status` 改成 `待转染`，其它列不动。同一张只能交一次。
+- **直接结题**：必须已经有入库单 Excel，没有就点不了，接口也拒绝。不要求转染单。要点按钮才结题，上传了不自动结题。状态改为 `结题`，不再写 `已结题`。不写开始日期和结题日期，不建转染单，不建合成单，不改来源合成单状态。
+- **交质粒转染**：入库单和转染单两份都要有，缺一份点不了，接口也拒绝。要点按钮才交接。新建 `transfection_type = 质粒转染`、状态 `待转染` 的转染单。订单号用现有 `TRF-` 生成。转染单那份 Excel 整份写入 `molecular_transfection_file`（一个转染工单一行），转染抽屉可以下载；不按蛋白清单导入，不改蛋白列。入库单不带过去。抄项目编号、靶点、靶点编号、小鼠品系、PM，并把 A组的 `source_order_no`、`synthesis_code`、`batch_label` 写入转染单同名列，把 `detection_remark` 原样写入转染单的 `detection_remark`（空白存 NULL，有字保留换行）。不写入转染单的 `remark`。不建 PCR 转染，不写上机日期，不写来源发现 ID。交完 A组单状态改为 `已完成`，不再写 `已交转染`。`transfection_order_id` 记下转染单号；有来源改造单时，那张单的 `status` 改成 `待转染`，其它列不动。同一张只能交一次。
+- **删除**：抽屉里直接结题旁边。确认后只删打开的这一张 `molecular_group_a_order`，以及它的策略表格、入库单、转染单（先删文件行，再删主行，然后清磁盘）。不删来源改造单，不改来源状态。不删已经交出去的转染单，不改转染状态，已经抄过去的转染单 Excel 留在转染工单上。删掉后同一张来源改造单可以再下一次。旧单不批量改。
 
 库里的旧值这次不批量改。列表和四格按固定优先级显示，不改库存：状态是 `已交转染` 或 `已完成` 就显示已完成；是 `已结题` 或 `结题` 就显示结题；否则有结束日期显示待交接，否则有开始日期显示构建中，否则待构建。保存别的字段不会把库存状态写掉。已完成这一格把显示成结题和已完成的都算进去。
 
@@ -67,10 +69,11 @@
 | `POST` | `/list` | 页面 | 分页列表。`keyword` 搜内部工单号、系统订单号、项目、靶点、PM、小鼠品系、转染单号、来源改造单号；`status` 为 `待构建`、`构建中`、`待交接` 或 `已完成`。`已完成` 含 `结题` 和 `已完成`，以及旧的 `已结题`、`已交转染` |
 | `POST` | `/save` | 页面 | 新建或改手填字段。不传 `system_order_no` 就留空 |
 | `POST` | `/handoff_synthesis` | 下单 | 请求体 `synthesis_id` 为合成单主键。只要 `molecular.group_a.place_from_synthesis` |
-| `POST` | `/conclude` | 交接 | 直接结题 |
-| `POST` | `/handoff_transfection` | 交接 | 交到质粒转染 |
-| `POST` | `/files/upload` | 页面 | 表单字段 `order_id`、`file` |
-| `POST` | `/files/delete` | 页面 | 按文件 ID 删除 |
+| `POST` | `/conclude` | 交接 | 直接结题。没有入库单则拒绝 |
+| `POST` | `/delete` | 交接 | 删除这一张 A组单和它的文件。不删来源改造单和已交出去的转染单 |
+| `POST` | `/handoff_transfection` | 交接 | 交到质粒转染。缺入库单或转染单则拒绝，并把转染单 Excel 挂到新转染工单 |
+| `POST` | `/files/upload` | 页面 | 表单字段 `order_id`、`file`，可选 `file_kind`（`入库单` 或 `转染单`；空为策略表格） |
+| `POST` | `/files/delete` | 页面 | 按文件 ID 删除这一份文件，不删 A组单 |
 | `GET` | `/files/{file_id}` | 页面 | 下载 |
 
-保存和文件上传删除走页面权限，审计用 `audit_quiet`。下单、直接结题、交质粒转染记操作日志。
+保存和文件上传删除走页面权限，审计用 `audit_quiet`。下单、直接结题、删除、交质粒转染记操作日志。

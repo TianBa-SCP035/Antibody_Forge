@@ -14,7 +14,12 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
-from models.molecular_cell import MolecularGroupAFile, MolecularGroupAOrder, MolecularTransfectionOrder
+from models.molecular_cell import (
+    MolecularGroupAFile,
+    MolecularGroupAOrder,
+    MolecularTransfectionFile,
+    MolecularTransfectionOrder,
+)
 from modules.discovery.synthesis_progress.constants import (
     ORDER_KIND_ENGINEERING,
     STATUS_BUILDING as SOURCE_BUILDING,
@@ -44,6 +49,7 @@ _O = MolecularGroupAOrder
 _File = MolecularGroupAFile
 _Synthesis = DiscoverySynthesisOrder
 _Tx = MolecularTransfectionOrder
+_TxFile = MolecularTransfectionFile
 
 MISSING_ROW = "A组工单不存在"
 MISSING_FILE = "策略表格不存在"
@@ -84,6 +90,10 @@ EDITABLE = (
 )
 BREAK_FIELDS = frozenset({"eng_requirement", "eng_parent_seq", "detection_remark"})
 FILE_SUFFIXES = {".xlsx", ".xls", ".csv"}
+SHEET_SUFFIXES = {".xlsx", ".xls"}
+KIND_INBOUND = "入库单"
+KIND_TX_SHEET = "转染单"
+SHEET_KINDS = frozenset({KIND_INBOUND, KIND_TX_SHEET})
 
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -411,10 +421,27 @@ def _require_open(row: _O) -> None:
         raise ValueError("这张 A组单不能再交接")
 
 
+def _latest_file(db: Session, order_id: int, kind: str) -> _File | None:
+    return db.scalar(
+        select(_File)
+        .where(_File.order_id == order_id, _File.file_kind == kind)
+        .order_by(_File.id.desc())
+        .limit(1)
+    )
+
+
+def _require_sheet(db: Session, order_id: int, kind: str) -> _File:
+    record = _latest_file(db, order_id, kind)
+    if record is None:
+        raise ValueError(f"请先上传{kind}")
+    return record
+
+
 def conclude(db: Session, row_id: int) -> dict[str, Any]:
-    """直接结题：A组状态写成结题。不写开始日期和结题日期，不建下游单，不改来源合成单。"""
+    """直接结题：必须已有入库单。A组状态写成结题。不写开始日期和结题日期，不建下游单，不改来源合成单。上传文件不会自动结题。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
+    _require_sheet(db, row.id, KIND_INBOUND)
     row.status = STATUS_CONCLUDED
     db.commit()
     db.refresh(row)
@@ -422,9 +449,15 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
 
 
 def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """交到质粒转染，A组状态写成已完成。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。"""
+    """交到质粒转染，A组状态写成已完成。入库单和转染单都要有。转染单 Excel 整份抄到转染工单的附件，不解析成蛋白清单，入库单不带过去。带上原订单号、送测转码、工单批次，检测备注写进转染的检测备注，不写进转染备注。有来源改造单时把它改成待转染。不建 PCR，不写上机日期和来源发现 ID。同一张 A组单只能交一次。上传文件不会自动交接。"""
     row = load_order(db, row_id, lock=True)
     _require_open(row)
+    _require_sheet(db, row.id, KIND_INBOUND)
+    sheet = _require_sheet(db, row.id, KIND_TX_SHEET)
+    source_path = _full_path(sheet.storage_path)
+    if not source_path.is_file():
+        raise NotFoundError("转染单文件不存在")
+    content = source_path.read_bytes()
     tx = _Tx(
         transfection_order_id=next_transfection_order_id(db),
         transfection_type=TYPE_PLASMID,
@@ -451,16 +484,49 @@ def handoff_to_transfection(db: Session, row_id: int, created_by: str | None = N
         if is_duplicate_key(exc):
             raise ConflictError("转染工单号刚被占用，请再试一次") from exc
         raise
+    suffix = Path(sheet.original_name).suffix.lower() or ".xlsx"
+    relative = f"transfection/{tx.transfection_order_id}/{secrets.token_hex(8)}{suffix}"
+    storage_path = f"/{relative}"
+    dest = _full_path(storage_path)
+    copied = _TxFile(
+        order_id=tx.id,
+        original_name=sheet.original_name,
+        storage_path=storage_path,
+        mime_type=sheet.mime_type,
+        byte_size=len(content),
+        uploaded_by=(created_by or sheet.uploaded_by or "").strip() or None,
+    )
+    db.add(copied)
+    db.flush()
+    dest.parent.mkdir(parents=True, exist_ok=True)
     row.status = STATUS_HANDED
     row.transfection_order_id = tx.transfection_order_id
     _move_source_status(db, row.source_synthesis_order_id, STATUS_WAIT_TRANSFECTION)
-    db.commit()
+    try:
+        dest.write_bytes(content)
+        db.commit()
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
-def _check_suffix(filename: str) -> str:
+def _normalize_kind(file_kind: str | None) -> str | None:
+    text = str(file_kind or "").strip()
+    if not text or text == "策略":
+        return None
+    if text not in SHEET_KINDS:
+        raise ValueError("文件种类只接受入库单或转染单")
+    return text
+
+
+def _check_suffix(filename: str, kind: str | None = None) -> str:
     suffix = Path(filename).suffix.lower()
+    if kind:
+        if suffix not in SHEET_SUFFIXES:
+            raise ValueError("入库单和转染单只接受 .xlsx、.xls")
+        return suffix
     if suffix not in FILE_SUFFIXES:
         raise ValueError("策略表格只接受 .xlsx、.xls、.csv")
     return suffix
@@ -473,17 +539,23 @@ def add_file(
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
+    file_kind: str | None = None,
 ) -> dict[str, Any]:
+    kind = _normalize_kind(file_kind)
     name = upload_filename(filename)
-    suffix = _check_suffix(name)
+    suffix = _check_suffix(name, kind)
     if not content:
         raise ValueError(f"{name}：文件内容为空")
     row = load_order(db, order_id, lock=True)
+    previous = []
+    if kind:
+        previous = list(db.scalars(select(_File).where(_File.order_id == row.id, _File.file_kind == kind)))
     relative = f"group_a/{row.group_a_order_id}/{secrets.token_hex(8)}{suffix}"
     storage_path = f"/{relative}"
     path = _full_path(storage_path)
     record = _File(
         order_id=row.id,
+        file_kind=kind,
         original_name=name,
         storage_path=storage_path,
         mime_type=(mime_type or "").strip() or None,
@@ -492,6 +564,9 @@ def add_file(
     )
     db.add(record)
     db.flush()
+    old_paths = [item.storage_path for item in previous if item.storage_path]
+    for item in previous:
+        db.delete(item)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.write_bytes(content)
@@ -499,14 +574,35 @@ def add_file(
     except Exception:
         path.unlink(missing_ok=True)
         raise
+    for storage in old_paths:
+        if storage == storage_path:
+            continue
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
     db.refresh(row)
     return serialize_rows(db, [row])[0]
 
 
-def upload_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_file(
+    db: Session,
+    order_id: int,
+    upload: UploadFile,
+    uploaded_by: str | None = None,
+    file_kind: str | None = None,
+) -> dict[str, Any]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return add_file(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return add_file(
+        db,
+        order_id,
+        name,
+        content,
+        uploaded_by=uploaded_by,
+        mime_type=upload.content_type,
+        file_kind=file_kind,
+    )
 
 
 def delete_file(db: Session, file_id: int) -> dict[str, Any]:
@@ -520,6 +616,25 @@ def delete_file(db: Session, file_id: int) -> dict[str, Any]:
     path.unlink(missing_ok=True)
     db.refresh(order)
     return serialize_rows(db, [order])[0]
+
+
+def delete_order(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一张 A组单，以及它的策略表格、入库单、转染单。先删文件行再删主行，提交成功后再清磁盘。不删来源改造单，不改来源状态，不删已经交出去的转染单。"""
+    row = load_order(db, row_id, lock=True)
+    files = list(db.scalars(select(_File).where(_File.order_id == row.id)))
+    paths = [item.storage_path for item in files if item.storage_path]
+    for item in files:
+        db.delete(item)
+    db.flush()
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    for storage in paths:
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
+    return {"id": deleted_id}
 
 
 def file_download(db: Session, file_id: int) -> tuple[Path, str]:

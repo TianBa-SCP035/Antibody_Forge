@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">A组构建</h1>
-        <p class="page-subtitle">自己新建。可以直接结题，或交到质粒转染。</p>
+        <p class="page-subtitle">自己新建。有入库单后可以直接结题，入库单和转染单都有才能交到质粒转染。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -134,8 +134,9 @@
         </p>
       </template>
       <template #actions>
-        <ElButton size="small" :disabled="!canHandoff || !isOpen" @click="confirmConclude">直接结题</ElButton>
-        <ElButton size="small" type="primary" :disabled="!canHandoff || !isOpen" @click="confirmPlasmid">交质粒转染</ElButton>
+        <ElButton size="small" :disabled="!canHandoff || !isOpen || !inboundFile" @click="confirmConclude">直接结题</ElButton>
+        <ElButton v-if="canHandoff" size="small" type="danger" @click="confirmDelete">删除</ElButton>
+        <ElButton size="small" type="primary" :disabled="!canHandoff || !isOpen || !inboundFile || !transfectionSheet" @click="confirmPlasmid">交质粒转染</ElButton>
       </template>
       <template #field="{ field }">
         <ElInput
@@ -213,11 +214,47 @@
             <ElButton size="small" :loading="uploading">上传</ElButton>
           </ElUpload>
         </div>
-        <div v-for="file in editingRow?.files || []" :key="file.id" class="file-row">
+        <div v-for="file in strategyFiles" :key="file.id" class="file-row">
           <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
             {{ file.original_name }}
           </button>
           <ElButton link type="danger" @click="removeFile(file)">删除</ElButton>
+        </div>
+        <h3 class="file-title">入库单</h3>
+        <div class="file-slot-head">
+          <span>xlsx、xls，一份，再传替换</span>
+          <ElUpload
+            accept=".xlsx,.xls"
+            :show-file-list="false"
+            :disabled="uploading"
+            :http-request="(options) => uploadKind('入库单', options)"
+          >
+            <ElButton size="small" :loading="uploading">上传</ElButton>
+          </ElUpload>
+        </div>
+        <div v-if="inboundFile" class="file-row">
+          <button type="button" class="list-code-text is-clickable" @click="downloadFile(inboundFile)">
+            {{ inboundFile.original_name }}
+          </button>
+          <ElButton link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
+        </div>
+        <h3 class="file-title">转染单</h3>
+        <div class="file-slot-head">
+          <span>xlsx、xls，一份，再传替换</span>
+          <ElUpload
+            accept=".xlsx,.xls"
+            :show-file-list="false"
+            :disabled="uploading"
+            :http-request="(options) => uploadKind('转染单', options)"
+          >
+            <ElButton size="small" :loading="uploading">上传</ElButton>
+          </ElUpload>
+        </div>
+        <div v-if="transfectionSheet" class="file-row">
+          <button type="button" class="list-code-text is-clickable" @click="downloadFile(transfectionSheet)">
+            {{ transfectionSheet.original_name }}
+          </button>
+          <ElButton link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
         </div>
       </template>
     </WorkbenchDrawer>
@@ -243,6 +280,7 @@ import { notifyApiError } from '#/api/errors'
 import {
   concludeGroupAOrder,
   deleteGroupAFile,
+  deleteGroupAOrder,
   downloadGroupAFile,
   fetchGroupAList,
   GROUP_A_HANDOFF,
@@ -336,6 +374,15 @@ export default {
     isOpen() {
       const status = this.editingRow?.status
       return status === '待构建' || status === '构建中' || status === '待交接' || status === '进行中'
+    },
+    strategyFiles() {
+      return (this.editingRow?.files || []).filter((file) => !file.file_kind)
+    },
+    inboundFile() {
+      return this.sheetOf('入库单')
+    },
+    transfectionSheet() {
+      return this.sheetOf('转染单')
     },
     statusTiles() {
       return [
@@ -586,8 +633,37 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
+    sheetOf(kind) {
+      const rows = (this.editingRow?.files || []).filter((file) => file.file_kind === kind)
+      return rows.length ? rows[rows.length - 1] : null
+    },
+    async confirmDelete() {
+      if (!this.canHandoff || !this.editingRow?.id) return
+      const rowId = this.editingRow.id
+      const code = this.editingRow.group_a_order_id || '这张单'
+      try {
+        await ElMessageBox.confirm(`删除 ${code}？只删这一张 A组单。`, '删除', {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+        })
+      } catch {
+        return
+      }
+      try {
+        await deleteGroupAOrder(rowId)
+        if (this.editingRow?.id === rowId) {
+          this.drawerVisible = false
+          this.editingRow = null
+        }
+        ElMessage.success('已删除')
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      }
+    },
     async confirmConclude() {
-      if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      if (!this.canHandoff || !this.editingRow || !this.isOpen || !this.inboundFile) return
       const rowId = this.editingRow.id
       try {
         await ElMessageBox.confirm('直接结题后这张 A组单标成结题，不建下游单。', '直接结题', { type: 'warning' })
@@ -604,7 +680,7 @@ export default {
       }
     },
     async confirmPlasmid() {
-      if (!this.canHandoff || !this.editingRow || !this.isOpen) return
+      if (!this.canHandoff || !this.editingRow || !this.isOpen || !this.inboundFile || !this.transfectionSheet) return
       const rowId = this.editingRow.id
       try {
         await ElMessageBox.confirm(
@@ -625,11 +701,14 @@ export default {
       }
     },
     async uploadFile(options) {
+      await this.uploadKind('', options)
+    },
+    async uploadKind(kind, options) {
       if (!this.editingRow?.id) return
       const rowId = this.editingRow.id
       this.uploading = true
       try {
-        const saved = await uploadGroupAFile(rowId, options.file)
+        const saved = await uploadGroupAFile(rowId, options.file, kind)
         this.syncEditingOrder(saved)
         options.onSuccess?.(saved)
       } catch (error) {

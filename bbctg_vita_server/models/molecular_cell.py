@@ -423,6 +423,35 @@ class MolecularTransfectionItem(Base):
     )
 
 
+class MolecularTransfectionFile(Base):
+    __tablename__ = "molecular_transfection_file"
+    __log_label__ = "转染工单交接Excel"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        UniqueConstraint("order_id", name="uk_molecular_transfection_file_order"),
+        {"comment": "转染工单交接Excel"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    order_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_transfection_order.id"),
+        nullable=False,
+        comment="转染工单ID",
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}
+
+
 class MolecularCellCheckoutRequest(Base):
     __tablename__ = "molecular_cell_checkout_request"
     __log_label__ = "冻存细胞出库申请"
@@ -954,6 +983,9 @@ class MolecularGroupAFile(Base):
         ForeignKey("molecular_group_a_order.id"),
         nullable=False,
         comment="A组工单ID",
+    )
+    file_kind: Mapped[str | None] = mapped_column(
+        String(16), comment="文件种类：入库单、转染单；空表示原来的策略表格"
     )
     original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")

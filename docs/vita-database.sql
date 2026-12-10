@@ -1070,6 +1070,21 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_item (
     FOREIGN KEY (protein_id) REFERENCES molecular_transfection_protein (id)
 ) COMMENT='转染工单蛋白';
 
+CREATE TABLE IF NOT EXISTS molecular_transfection_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  order_id BIGINT NOT NULL COMMENT '转染工单ID',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_transfection_file_order (order_id),
+  CONSTRAINT fk_molecular_transfection_file_order
+    FOREIGN KEY (order_id) REFERENCES molecular_transfection_order (id)
+) COMMENT='转染工单交接Excel';
+
 CREATE TABLE IF NOT EXISTS molecular_detection_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   detection_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',
@@ -1223,6 +1238,7 @@ CREATE TABLE IF NOT EXISTS molecular_group_a_order (
 CREATE TABLE IF NOT EXISTS molecular_group_a_file (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   order_id BIGINT NOT NULL COMMENT 'A组工单ID',
+  file_kind VARCHAR(16) NULL COMMENT '文件种类：入库单、转染单；空表示原来的策略表格',
   original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
   storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
   mime_type VARCHAR(128) NULL COMMENT '文件MIME',

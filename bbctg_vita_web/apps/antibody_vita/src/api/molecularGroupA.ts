@@ -30,6 +30,10 @@ export function concludeGroupAOrder(id: number) {
   return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function deleteGroupAOrder(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function handoffGroupAToTransfection(id: number) {
   return requestClient.post(
     `${BASE}/handoff_transfection`,
@@ -38,10 +42,11 @@ export function handoffGroupAToTransfection(id: number) {
   );
 }
 
-export function uploadGroupAFile(orderId: number, file: File) {
+export function uploadGroupAFile(orderId: number, file: File, fileKind = '') {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
+  if (fileKind) form.append('file_kind', fileKind);
   return requestClient.post(`${BASE}/files/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: UPLOAD_TIMEOUT,

@@ -3,18 +3,21 @@
 import secrets
 import string
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularDetectionOrder,
     MolecularGroupAOrder,
     MolecularLibraryOrder,
+    MolecularTransfectionFile,
     MolecularTransfectionItem,
     MolecularTransfectionOrder,
     MolecularTransfectionProtein,
@@ -70,16 +73,19 @@ from utils.normalize import (
     parse_row_id,
 )
 from utils.pagination import paginate_select
+from utils.uploads import contained_path
 from utils.target_structure import parse_target_structure
 from utils.workbench_queue import DEFAULT_PRIORITY, PRIORITY_OPTIONS, lock_queue
 
 _O = MolecularTransfectionOrder
 _Item = MolecularTransfectionItem
 _Protein = MolecularTransfectionProtein
+_Sheet = MolecularTransfectionFile
 _Synthesis = DiscoverySynthesisOrder
 
 MISSING_ROW = "转染工单不存在"
 MISSING_LIBRARY = "文库构建工单不存在"
+MISSING_SHEET = "转染单文件不存在"
 
 ORDER_ID_RANDOM_LEN = 6
 ORDER_ID_MAX_ATTEMPTS = 20
@@ -815,17 +821,45 @@ def _detection_ids(db: Session, order_ids: list[int]) -> dict[int, str]:
     return {source_id: detection_id for source_id, detection_id in rows}
 
 
+def _uploads_root() -> Path:
+    return Path(get_settings().repository_root) / "uploads"
+
+
+def _full_path(storage_path: str) -> Path:
+    return contained_path(_uploads_root(), storage_path)
+
+
+def _handoff_files(db: Session, order_ids: list[int]) -> dict[int, dict[str, Any]]:
+    if not order_ids:
+        return {}
+    rows = db.scalars(select(_Sheet).where(_Sheet.order_id.in_(order_ids))).all()
+    return {item.order_id: {"id": item.id, "original_name": item.original_name} for item in rows}
+
+
+def file_download(db: Session, file_id: int) -> tuple[Path, str]:
+    record = db.get(_Sheet, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_SHEET)
+    path = _full_path(record.storage_path)
+    if not path.is_file():
+        raise NotFoundError(MISSING_SHEET)
+    return path, record.original_name
+
+
 def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     """列表行：工单列 + 蛋白数 + 交到合成与验证、检测与合成的单号（未交接为 None）。"""
-    counts = _protein_counts(db, [row.id for row in rows])
+    order_ids = [row.id for row in rows]
+    counts = _protein_counts(db, order_ids)
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows])
-    detections = _detection_ids(db, [row.id for row in rows])
+    detections = _detection_ids(db, order_ids)
+    sheets = _handoff_files(db, order_ids)
     return [
         {
             **row.to_dict(),
             "protein_count": counts.get(row.id, 0),
             "synthesis_order_id": handoffs.get(row.transfection_order_id),
             "detection_order_id": detections.get(row.id),
+            "handoff_file": sheets.get(row.id),
         }
         for row in rows
     ]
@@ -1093,6 +1127,11 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
         is not None
     ):
         raise ConflictError("已交接生成下游检测单，不能删除")
+    sheet = db.scalar(select(_Sheet).where(_Sheet.order_id == row.id))
+    sheet_path = sheet.storage_path if sheet is not None else None
+    if sheet is not None:
+        db.delete(sheet)
+        db.flush()
     items = db.scalars(select(_Item).where(_Item.order_id == row.id)).all()
     for item in items:
         db.delete(item)
@@ -1104,6 +1143,11 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()
+    if sheet_path:
+        try:
+            _full_path(sheet_path).unlink(missing_ok=True)
+        except ValueError:
+            pass
     return {"id": deleted_id}
 
 

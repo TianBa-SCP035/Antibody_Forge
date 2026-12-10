@@ -66,6 +66,11 @@ def conclude_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.conclude(db, data.id))
 
 
+@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, audit="删除A组构建")])
+def delete_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.delete_order(db, data.id))
+
+
 @router.post("/handoff_transfection", dependencies=[require(HANDOFF_PERMISSION, audit="A组交到质粒转染")])
 def handoff_transfection(
     data: OrderIdRequest,
@@ -79,10 +84,17 @@ def handoff_transfection(
 def upload_file(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
+    file_kind: str = Form(default=""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(service.upload_file(db, order_id, file, uploaded_by=actor_name(current_user)))
+    return success(service.upload_file(
+        db,
+        order_id,
+        file,
+        uploaded_by=actor_name(current_user),
+        file_kind=file_kind,
+    ))
 
 
 @router.post("/files/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除A组策略表格", "group_a")])

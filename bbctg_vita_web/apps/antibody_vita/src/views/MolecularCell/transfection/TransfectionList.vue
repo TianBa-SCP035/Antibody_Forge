@@ -345,6 +345,12 @@
         </div>
       </template>
       <template #after-fields>
+        <div v-if="editingRow.handoff_file" class="handoff-sheet">
+          <span class="handoff-sheet-label">转染单</span>
+          <button type="button" class="handoff-sheet-name" @click="downloadHandoffFile(editingRow.handoff_file)">
+            {{ editingRow.handoff_file.original_name }}
+          </button>
+        </div>
         <TransfectionProteinPanel
           :order-id="editingRow.id"
           :order-code="editingRow.transfection_order_id"
@@ -397,6 +403,7 @@ import {
   batchSaveTransfectionOrders,
   concludeTransfectionOrder,
   deleteTransfectionOrder,
+  downloadTransfectionFile,
   exportTransfectionList,
   fetchTransfectionColumnValues,
   fetchTransfectionList,
@@ -434,6 +441,7 @@ import {
   workbenchTargetMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -694,6 +702,15 @@ export default {
     fieldOptions(field, row) {
       if (field?.key === 'status') return this.statusOptionsFor(row)
       return this.optionLists?.[field.key] ?? field.options ?? []
+    },
+    async downloadHandoffFile(file) {
+      if (!file?.id) return
+      try {
+        const blob = await downloadTransfectionFile(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name || '转染单.xlsx')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
     },
     async initialLoad() {
       if (!await this.consumeFocusQuery()) await this.getList({ flushEditor: false })
@@ -1234,5 +1251,26 @@ export default {
 
 html.dark .drawer-header-facts .is-type {
   color: var(--el-text-color-regular);
+}
+
+.handoff-sheet {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.handoff-sheet-label {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.handoff-sheet-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 13px;
+  cursor: pointer;
 }
 </style>

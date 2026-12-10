@@ -12,7 +12,14 @@ from core.errors import ConflictError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
-from models.molecular_cell import MolecularGroupAFile, MolecularGroupAOrder, MolecularTransfectionOrder
+from models.molecular_cell import (
+    MolecularGroupAFile,
+    MolecularGroupAOrder,
+    MolecularTransfectionFile,
+    MolecularTransfectionOrder,
+    MolecularTransfectionProtein,
+)
+from modules.molecular_cell.transfection import service as transfection_service
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
@@ -30,6 +37,8 @@ class GroupATests(DbTestCase):
         MolecularGroupAOrder,
         MolecularGroupAFile,
         MolecularTransfectionOrder,
+        MolecularTransfectionFile,
+        MolecularTransfectionProtein,
     )
 
     def _synthesis(self, **fields):
@@ -45,6 +54,40 @@ class GroupATests(DbTestCase):
         self.db.commit()
         self.db.refresh(row)
         return row
+
+    def _uploads(self):
+        if getattr(self, "_upload_ready", False):
+            return
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for target in (
+            "modules.molecular_cell.group_a.service._uploads_root",
+            "modules.molecular_cell.transfection.service._uploads_root",
+        ):
+            patcher = patch(target, return_value=root)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self._upload_ready = True
+
+    def _mark_sheet(self, order_id, kind=service.KIND_INBOUND):
+        self.db.add(MolecularGroupAFile(
+            order_id=order_id,
+            file_kind=kind,
+            original_name=f"{kind}.xlsx",
+            storage_path=f"/group_a/{order_id}/{kind}.xlsx",
+            byte_size=4,
+        ))
+        self.db.commit()
+
+    def _attach(self, order_id, *kinds):
+        self._uploads()
+        saved = None
+        names = {service.KIND_INBOUND: "入库单.xlsx", service.KIND_TX_SHEET: "转染单.xls"}
+        bodies = {service.KIND_INBOUND: b"INBOUND", service.KIND_TX_SHEET: b"TXSHEET"}
+        for kind in kinds:
+            saved = service.add_file(self.db, order_id, names[kind], bodies[kind], file_kind=kind)
+        return saved
 
     def test_only_engineering_orders_hand_off_and_skip_result(self):
         self.assertNotIn("eng_result", MolecularGroupAOrder.__table__.columns)
@@ -141,6 +184,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(again["conclude_date"], today)
         self.assertEqual(again["status"], service.STATUS_WAIT_HANDOFF)
         self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).status, service.STATUS_PENDING)
+        self._mark_sheet(created["id"])
         done = service.conclude(self.db, created["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
         self.assertEqual(done["start_date"], today)
@@ -148,6 +192,7 @@ class GroupATests(DbTestCase):
         blank = service.save(self.db, {"project_code": "P-blank"})
         self.assertIsNone(blank["start_date"])
         self.assertIsNone(blank["conclude_date"])
+        self._mark_sheet(blank["id"])
         concluded = service.conclude(self.db, blank["id"])
         self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
         self.assertIsNone(concluded["start_date"])
@@ -245,6 +290,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(fresh.status, service.STATUS_PENDING)
         self.assertEqual(fresh.start_date.isoformat(), "2026-12-01")
         self.assertEqual(fresh.conclude_date.isoformat(), "2026-12-02")
+        self._mark_sheet(created["id"])
         done = service.conclude(self.db, created["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
         self.assertEqual(done["source_order_no"], "KEEP")
@@ -260,6 +306,7 @@ class GroupATests(DbTestCase):
             "batch_label": "TX-B",
             "detection_remark": "不要带去\n转染",
         })
+        self._attach(other["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
         handed = service.handoff_to_transfection(self.db, other["id"])
         self.assertEqual(handed["status"], service.STATUS_HANDED)
         self.assertEqual(handed["source_order_no"], "TX-1")
@@ -297,10 +344,12 @@ class GroupATests(DbTestCase):
     def test_conclude_does_not_create_transfection_and_plasmid_handoff_is_not_pcr(self):
         blank = service.save(self.db, {"project_code": "P2", "target_name": "CD3", "target_codes": "T1&T2", "pm": "王", "mouse_strain": "RL"})
         self.assertEqual(blank["target_codes"], ["T1", "T2"])
+        self._mark_sheet(blank["id"])
         done = service.conclude(self.db, blank["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
         self.assertIsNone(done["transfection_order_id"])
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        self._mark_sheet(blank["id"])
         with self.assertRaisesRegex(ValueError, "已经结题"):
             service.handoff_to_transfection(self.db, blank["id"])
 
@@ -318,6 +367,7 @@ class GroupATests(DbTestCase):
             eng_result="仍不抄",
         )
         order = service.handoff_from_synthesis(self.db, source.id)
+        self._attach(order["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
         handed = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
         self.assertEqual(handed["status"], service.STATUS_HANDED)
         self.assertRegex(handed["transfection_order_id"], TRF_RE)
@@ -377,6 +427,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(second["start_date"], "2026-01-10")
         self.assertEqual(second["status"], service.STATUS_BUILDING)
 
+        self._mark_sheet(order["id"])
         concluded = service.conclude(self.db, order["id"])
         self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
         with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
@@ -389,6 +440,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(echoed["project_code"], "P-ECHO")
 
         handed = service.save(self.db, {"project_code": "P-HAND"})
+        self._attach(handed["id"], service.KIND_INBOUND, service.KIND_TX_SHEET)
         service.handoff_to_transfection(self.db, handed["id"])
         with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
             service.save(self.db, {"id": handed["id"], "mark_started": True})
@@ -415,6 +467,7 @@ class GroupATests(DbTestCase):
         self.db.refresh(source)
         self.assertEqual(source.status, "待检测")
         self.assertEqual(source.order_no, "CN-ST")
+        self._mark_sheet(order["id"])
         done = service.conclude(self.db, order["id"])
         self.assertEqual(done["status"], service.STATUS_CONCLUDED)
         self.db.refresh(source)
@@ -436,6 +489,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(stored.status, service.STATUS_WAIT_HANDOFF)
 
         closed = service.save(self.db, {"project_code": "P-CLOSED"})
+        self._mark_sheet(closed["id"])
         concluded = service.conclude(self.db, closed["id"])
         self.assertEqual(concluded["status"], service.STATUS_CONCLUDED)
         self.assertIsNone(concluded["conclude_date"])
@@ -555,6 +609,76 @@ class GroupATests(DbTestCase):
             ["AGR-PRI-BOTH", "AGR-PRI-END"],
         )
 
+    def test_sheets_gate_conclude_and_handoff_and_delete_keeps_source(self):
+        bare = service.save(self.db, {"project_code": "P-BARE"})
+        with self.assertRaisesRegex(ValueError, "请先上传入库单"):
+            service.conclude(self.db, bare["id"])
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularGroupAOrder, bare["id"]).status, service.STATUS_PENDING)
+
+        self._uploads()
+        with self.assertRaisesRegex(ValueError, "xlsx"):
+            service.add_file(self.db, bare["id"], "入库.csv", b"a,b", file_kind=service.KIND_INBOUND)
+        self.db.rollback()
+        service.add_file(self.db, bare["id"], "策略.csv", b"a,b")
+        replaced = service.add_file(self.db, bare["id"], "入库单.xlsx", b"INBOUND", file_kind=service.KIND_INBOUND)
+        replaced = service.add_file(self.db, bare["id"], "入库单2.xlsx", b"IN2", file_kind=service.KIND_INBOUND)
+        inbound = [item for item in replaced["files"] if item["file_kind"] == service.KIND_INBOUND]
+        strategy = [item for item in replaced["files"] if not item["file_kind"]]
+        self.assertEqual(len(inbound), 1)
+        self.assertEqual(inbound[0]["original_name"], "入库单2.xlsx")
+        self.assertEqual(len(strategy), 1)
+        self.assertEqual(replaced["status"], service.STATUS_PENDING)
+        done = service.conclude(self.db, bare["id"])
+        self.assertEqual(done["status"], service.STATUS_CONCLUDED)
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+        source = self._synthesis(synthesis_order_id="SYN-DEL", status="合成中", order_no="CN-DEL")
+        order = service.handoff_from_synthesis(self.db, source.id)
+        only_in = service.add_file(self.db, order["id"], "只有入库.xlsx", b"INBOUND", file_kind=service.KIND_INBOUND)
+        self.assertEqual(only_in["status"], service.STATUS_PENDING)
+        with self.assertRaisesRegex(ValueError, "请先上传转染单"):
+            service.handoff_to_transfection(self.db, order["id"])
+        self.db.rollback()
+        self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        service.add_file(self.db, order["id"], "转染单.xlsx", b"TXSHEET", file_kind=service.KIND_TX_SHEET)
+        handed = service.handoff_to_transfection(self.db, order["id"], created_by="杨静")
+        self.assertEqual(handed["status"], service.STATUS_HANDED)
+        self.assertEqual(self.db.query(MolecularTransfectionProtein).count(), 0)
+        tx = self.db.query(MolecularTransfectionOrder).filter_by(transfection_order_id=handed["transfection_order_id"]).one()
+        sheet = self.db.query(MolecularTransfectionFile).one()
+        self.assertEqual(sheet.order_id, tx.id)
+        self.assertEqual(sheet.original_name, "转染单.xlsx")
+        path, name = transfection_service.file_download(self.db, sheet.id)
+        self.assertEqual(name, "转染单.xlsx")
+        self.assertEqual(path.read_bytes(), b"TXSHEET")
+        self.assertEqual(self.db.query(MolecularTransfectionFile).count(), 1)
+        group_paths = [service._full_path(item["storage_path"]) for item in handed["files"]]
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待转染")
+        source_status = source.status
+        tx_status = tx.status
+        removed = service.delete_order(self.db, order["id"])
+        self.assertEqual(removed["id"], order["id"])
+        self.assertIsNone(self.db.get(MolecularGroupAOrder, order["id"]))
+        self.assertEqual(self.db.query(MolecularGroupAFile).filter_by(order_id=order["id"]).count(), 0)
+        for group_path in group_paths:
+            self.assertFalse(group_path.exists())
+        self.db.refresh(source)
+        self.assertEqual(source.status, source_status)
+        self.assertEqual(source.order_no, "CN-DEL")
+        kept = self.db.get(MolecularTransfectionOrder, tx.id)
+        self.assertEqual(kept.status, tx_status)
+        self.assertEqual(transfection_service.file_download(self.db, sheet.id)[0].read_bytes(), b"TXSHEET")
+        old_code = order["group_a_order_id"]
+        again = service.handoff_from_synthesis(self.db, source.id)
+        self.assertNotEqual(again["group_a_order_id"], old_code)
+        self.assertEqual(again["source_synthesis_order_id"], source.id)
+        self.assertEqual(
+            self.db.query(MolecularGroupAOrder).filter_by(source_synthesis_order_id=source.id).count(),
+            1,
+        )
+
 
 def _user(permissions) -> UserContext:
     return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)
@@ -637,6 +761,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         for path, payload in (
             ("/conclude", {"id": body["id"]}),
             ("/handoff_transfection", {"id": body["id"]}),
+            ("/delete", {"id": body["id"]}),
         ):
             response = page.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertEqual(response.status_code, 403, path)
@@ -647,9 +772,13 @@ class GroupAHttpPermissionTests(DbTestCase):
         for path, payload in (
             ("/conclude", {"id": 99999}),
             ("/handoff_transfection", {"id": 99999}),
+            ("/delete", {"id": 99999}),
         ):
             response = handoff.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertNotEqual(response.status_code, 403, path)
+        missing_sheet = handoff.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
+        self.assertEqual(missing_sheet.status_code, 422)
+        self.assertIn("入库单", missing_sheet.json()["message"])
 
     def test_place_from_synthesis_rejects_other_kinds_and_a_second_time(self):
         place = self._make_client({"molecular.group_a.place_from_synthesis"})

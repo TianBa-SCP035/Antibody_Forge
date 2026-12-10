@@ -162,6 +162,35 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertEqual(self._count(DiscoveryLegacyWorkbench), 1)
         self.assertEqual(self._count(DiscoveryWorkbench), 0)
 
+    def test_wrap_columns_keep_line_breaks_without_rewriting_other_cells(self):
+        row = self._seed()
+        service.save(self.db, {"id": row.id, "corrected_plate_no": "已有（旧板），B-1"})
+        saved = service.save(self.db, {
+            "id": row.id,
+            "positive_cell_count": " 1E4\n2E4 ",
+            "plate_no": "P-A\nP-B",
+        })
+        self.assertEqual(saved["positive_cell_count"], "1E4\n2E4")
+        self.assertEqual(saved["plate_no"], "P-A\nP-B")
+        self.assertEqual(saved["corrected_plate_no"], "已有（旧板），B-1")
+        self.assertEqual(saved["target_name"], "CCR4")
+        again = service.save(self.db, {"id": row.id, "corrected_plate_no": "C-1\nC-2"})
+        self.assertEqual(again["corrected_plate_no"], "C-1\nC-2")
+        self.assertEqual(again["plate_no"], "P-A\nP-B")
+        self.assertEqual(again["positive_cell_count"], "1E4\n2E4")
+        collapsed = service.save(self.db, {"id": row.id, "pm": "宋\n盼"})
+        self.assertEqual(collapsed["pm"], "宋 盼")
+        self.assertEqual(collapsed["corrected_plate_no"], "C-1\nC-2")
+        self.assertEqual(collapsed["plate_no"], "P-A\nP-B")
+
+    def test_wrap_column_overlong_does_not_write(self):
+        row = self._seed()
+        with self.assertRaisesRegex(ValueError, "板号"):
+            service.save(self.db, {"id": row.id, "plate_no": "板\n" + "超" * 500})
+        self.db.rollback()
+        self.assertEqual(self.db.get(DiscoveryLegacyWorkbench, row.id).plate_no, "P1")
+        self.assertIsNone(self.db.get(DiscoveryLegacyWorkbench, row.id).corrected_plate_no)
+
     def test_save_rejects_overlong_value_without_writing(self):
         row = self._seed()
         with self.assertRaisesRegex(ValueError, "项目等级"):

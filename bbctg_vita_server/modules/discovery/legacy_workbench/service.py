@@ -58,6 +58,8 @@ _RUN_ON_YMD = re.compile(r"^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$")
 _RUN_ON_MDY = re.compile(r"^(\d{1,2})-(\d{1,2})-(\d{2})$")
 # 级别和源行号留在库里，保存不接收。主键也不能改，也不能凭空新建。
 LOCKED_FIELDS = frozenset({"grade", "source_row_no"})
+# 阳性细胞数、板号、校正板号保留换行。别的文本列仍压成一行。不改校正板号清洗。
+BREAK_FIELDS = frozenset({"positive_cell_count", "plate_no", "corrected_plate_no"})
 WRITABLE = model_fields(_Row, readonly=tuple(LOCKED_FIELDS))
 MISSING_ROW = "没有这条旧上机记录"
 MAX_BATCH_SAVE_ITEMS = 500
@@ -343,5 +345,5 @@ def _changes(data: dict[str, Any], row: _Row) -> dict[str, Any]:
         if field.kind == "other":
             changes[key] = clean_text(field, value, keep_breaks=True)
         else:
-            changes[key] = clean_field(field, value)
+            changes[key] = clean_field(field, value, keep_breaks=key in BREAK_FIELDS)
     return changes

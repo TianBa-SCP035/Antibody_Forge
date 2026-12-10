@@ -80,14 +80,18 @@
               v-if="isEditingCell(row, col.key)"
               v-model="editingCell.text"
               class="legacy-cell-editor"
+              :class="{ 'is-wrap': isWrapColumn(col.key) }"
+              :type="isWrapColumn(col.key) ? 'textarea' : 'text'"
+              :autosize="isWrapColumn(col.key) ? { minRows: 1, maxRows: 8 } : false"
+              :resize="isWrapColumn(col.key) ? 'none' : undefined"
               size="small"
               @blur="commitWorkbenchCell(row, col.key)"
-              @keydown="onWorkbenchCellKeydown"
+              @keydown="onWorkbenchCellKeydown($event, col.key)"
             />
             <span
               v-else
               class="legacy-cell"
-              :class="{ 'is-editable': canEdit }"
+              :class="{ 'is-editable': canEdit, 'is-wrap': isWrapColumn(col.key) }"
               @dblclick.stop="beginWorkbenchCell(row, col.key)"
             >{{ row[col.key] }}</span>
           </template>
@@ -139,6 +143,19 @@ function column(label, width, max) {
   }
 }
 
+// 这三列全文换行，编辑用多行。别的列仍是单行省略。
+function wrapColumn(label, width, max) {
+  return {
+    label,
+    type: 'textarea',
+    max,
+    list: { width, show: true },
+    sheet: { width, wrap: true, edit: 'textarea' },
+  }
+}
+
+const WRAP_KEYS = new Set(['positive_cell_count', 'plate_no', 'corrected_plate_no'])
+
 // 级别（grade）只留在库和接口里，两个视图都不显示，保存也不接收。
 const FIELDS = defineFields({
   project_level: column('项目等级', 96, 64),
@@ -158,9 +175,9 @@ const FIELDS = defineFields({
   spleen_method: column('脾脏处理方式', 120, 255),
   run_cell_provider: column('上机细胞/提供人', 130, 500),
   screening_antigen: column('筛选抗原', 120, 1000),
-  positive_cell_count: column('阳性细胞数', 110, 1000),
-  plate_no: column('板号', 110, 500),
-  corrected_plate_no: column('校正板号', 120, 500),
+  positive_cell_count: wrapColumn('阳性细胞数', 110, 1000),
+  plate_no: wrapColumn('板号', 110, 500),
+  corrected_plate_no: wrapColumn('校正板号', 120, 500),
   rna: column('RNA', 88, 255),
   cdna_stored: column('cDNA板是否已入库', 140, 64),
   pcr_stored: column('PCR板是否已入库', 130, 32),
@@ -263,6 +280,9 @@ export default {
       total: 0,
       listQuery: emptyQuery(),
       editingCell: null,
+      // 这三列要按内容撑开行高。固定行高加纵向虚拟滚动会把换行裁掉。
+      sheetCellConfig: Object.freeze({}),
+      sheetVirtualYConfig: Object.freeze({ enabled: false }),
     }
   },
   computed: {
@@ -306,10 +326,16 @@ export default {
     legacyColumnKey(column) {
       return column?.columnKey || column?.property || ''
     },
+    isWrapColumn(key) {
+      return WRAP_KEYS.has(key)
+    },
     // 空格子没有文字，span 高度是 0，双击落在格子空白处到不了文字。有编辑权限时整格都显示可写。
     legacyCellClassName({ column }) {
-      if (!this.canEdit) return ''
-      return FIELDS[this.legacyColumnKey(column)] ? 'is-legacy-editable' : ''
+      const key = this.legacyColumnKey(column)
+      const names = []
+      if (this.isWrapColumn(key)) names.push('legacy-wrap-cell')
+      if (this.canEdit && FIELDS[key]) names.push('is-legacy-editable')
+      return names.join(' ')
     },
     onWorkbenchCellDblclick(row, column, _cell, event) {
       if (event?.target?.closest?.('input, textarea, .legacy-cell-editor')) return
@@ -320,16 +346,28 @@ export default {
       if (this.isEditingCell(row, key)) return
       this.editingCell = { id: row.id, key, text: row[key] == null ? '' : String(row[key]) }
       this.$nextTick(() => {
-        this.$el.querySelector('.legacy-cell-editor input')?.focus()
-        this.$el.querySelector('.legacy-cell-editor input')?.select()
+        const editor = this.$el.querySelector('.legacy-cell-editor textarea, .legacy-cell-editor input')
+        editor?.focus()
+        if (editor && editor.tagName !== 'TEXTAREA') editor.select?.()
       })
     },
-    onWorkbenchCellKeydown(event) {
+    onWorkbenchCellKeydown(event, key) {
       if (event.key === 'Escape') {
         this.editingCell = null
         return
       }
-      if (event.key === 'Enter') event.target.blur()
+      if (event.key !== 'Enter') return
+      // 多行格的回车留在格子里。不要 preventDefault，否则插不进换行。
+      if (this.isWrapColumn(key)) {
+        if (event.ctrlKey || event.metaKey) {
+          event.preventDefault()
+          event.target.blur()
+          return
+        }
+        event.stopPropagation()
+        return
+      }
+      event.target.blur()
     },
     async commitWorkbenchCell(row, key) {
       const editing = this.editingCell
@@ -375,6 +413,49 @@ export default {
   line-height: 23px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.legacy-cell.is-wrap {
+  overflow: visible;
+  line-height: 1.4;
+  text-overflow: unset;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.legacy-workbench-page :deep(td.legacy-wrap-cell > .cell) {
+  overflow: visible;
+  line-height: 1.4;
+  text-overflow: unset;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.legacy-cell-editor.is-wrap :deep(textarea) {
+  line-height: 1.4;
+  white-space: pre-wrap;
+}
+
+.legacy-workbench-page :deep(.vxe-body--row) {
+  height: auto !important;
+}
+
+.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell) {
+  height: auto !important;
+  vertical-align: top;
+}
+
+.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell > .vxe-cell),
+.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell > .vxe-cell > .vxe-cell--wrapper) {
+  max-height: none !important;
+  height: auto !important;
+  overflow: visible !important;
+  line-height: 1.4;
+  text-overflow: clip !important;
+  white-space: pre-wrap !important;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .legacy-cell.is-editable,

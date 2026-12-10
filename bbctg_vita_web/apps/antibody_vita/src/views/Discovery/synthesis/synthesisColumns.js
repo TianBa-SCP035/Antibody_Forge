@@ -385,7 +385,7 @@ export const FIELDS = defineFields({
     type: 'user',
     max: 64,
     header: { type: 'enum', values: 'all', top: { query: 'owner' } },
-    list: { minWidth: 96 },
+    list: { minWidth: 96, className: 'status-column-cell', tooltip: false },
     sheet: { width: 100 },
   },
   selection_method: {

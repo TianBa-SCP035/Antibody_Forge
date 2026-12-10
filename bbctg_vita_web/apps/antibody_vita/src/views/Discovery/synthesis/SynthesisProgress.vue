@@ -552,6 +552,9 @@
               @locked="notifyLocked(fieldLockReason(row, 'target_type'))"
             />
           </template>
+          <template #owner="{ row }">
+            <OwnerChip :value="row.owner" />
+          </template>
           <template #actions="{ row }">
             <SynthesisRowActions
               :row="row"
@@ -620,6 +623,9 @@
               @change="(val) => onTargetColorChange(row, val)"
             />
             <span>{{ row.target_name || '' }}</span>
+          </template>
+          <template #cell-owner="{ row }">
+            <OwnerChip :value="row.owner" />
           </template>
           <template #actions="{ row }">
             <SynthesisRowActions
@@ -1077,6 +1083,7 @@ import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import UserSelect from '#/components/UserSelect.vue'
 import SynthesisAssayStatusEditor from './SynthesisAssayStatusEditor.vue'
+import OwnerChip from './OwnerChip.vue'
 import SynthesisPairingDialog from './SynthesisPairingDialog.vue'
 import SynthesisResultDialog from './SynthesisResultDialog.vue'
 import SynthesisPlateLayoutDialog from './SynthesisPlateLayoutDialog.vue'
@@ -1259,6 +1266,7 @@ export default {
     ElPopover,
     ElUpload,
     ListFilterSelect,
+    OwnerChip,
     Search,
     UserSelect,
     SynthesisAssayStatusEditor,
@@ -2945,7 +2953,7 @@ export default {
     },
     workbenchCellClassName({ row, column }) {
       if (column?.property === 'target_name') return cellColorClass(row?.target_color)
-      return column?.property === 'owner' && row?.owner === UNCLAIMED_OWNER ? 'owner-unclaimed' : ''
+      return ''
     },
     selectedSheetRowsForColor(clickedRow = null) {
       if (!this.canFullEdit || !this.isExcelMode || !this.sheetRange) return []
@@ -3119,9 +3127,6 @@ export default {
       if (column?.field === 'target_type' && row?.target_type) {
         classes.push(`sheet-tone-${this.targetTypeTone(row.target_type)}`)
       }
-      if (column?.field === 'owner' && row?.owner === UNCLAIMED_OWNER) {
-        classes.push('owner-unclaimed')
-      }
       return classes.join(' ')
     },
     sheetFormatter(column) {
@@ -3169,10 +3174,6 @@ export default {
 .table-card :deep(.el-tag.target-tone-cell) { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
 .sheet-wrap :deep(.sheet-tone-secreted) { color: #be185d; }
 .sheet-wrap :deep(.sheet-tone-cell) { color: #0f766e; }
-.table-card :deep(.owner-unclaimed .cell),
-.sheet-wrap :deep(.owner-unclaimed) {
-  color: #dd6b20;
-}
 .assay-breakdown {
   display: flex;
   flex-direction: column;
@@ -3389,11 +3390,6 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
     grid-template-columns: repeat(5, minmax(130px, 1fr));
     overflow-x: auto;
   }
-}
-
-html.dark .table-card :deep(.owner-unclaimed .cell),
-html.dark .sheet-wrap :deep(.owner-unclaimed) {
-  color: #f6ad55;
 }
 
 html.dark .table-card :deep(.el-tag.target-tone-secreted) {

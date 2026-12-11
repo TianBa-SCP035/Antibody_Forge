@@ -262,6 +262,7 @@ class SerumRoutePermissionTests(DbTestCase):
     tables = (
         SerumImmProject,
         SerumImmWorkbench,
+        SerumImmStepChoice,
         *EXPERIMENT_RELATED_MODELS,
     )
 

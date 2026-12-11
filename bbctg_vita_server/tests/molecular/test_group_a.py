@@ -287,11 +287,13 @@ class GroupATests(DbTestCase):
         self.assertEqual(ftp["strategy_url"], "ftp://files/plan")
         cloud = service.save(self.db, {"id": created["id"], "strategy_url": "  pan.example.com/share/abc  "})
         self.assertEqual(cloud["strategy_url"], "pan.example.com/share/abc")
-        script = service.save(self.db, {"id": created["id"], "strategy_url": "javascript:alert(1)"})
-        self.assertEqual(script["strategy_url"], "javascript:alert(1)")
+        for blocked in ("javascript:alert(1)", "data:text/html,hi", "vbscript:msgbox(1)"):
+            with self.assertRaisesRegex(ValueError, "javascript"):
+                service.save(self.db, {"id": created["id"], "strategy_url": blocked})
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).strategy_url, "pan.example.com/share/abc")
         with self.assertRaisesRegex(ValueError, "1000"):
             service.save(self.db, {"id": created["id"], "strategy_url": "a" * 1001})
-        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).strategy_url, "javascript:alert(1)")
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).strategy_url, "pan.example.com/share/abc")
         cleared = service.save(self.db, {"id": created["id"], "strategy_url": "  "})
         self.assertIsNone(cleared["strategy_url"])
 

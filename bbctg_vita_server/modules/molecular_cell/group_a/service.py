@@ -231,6 +231,26 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     return items
 
 
+_STRATEGY_LEADING = "".join(chr(code) for code in range(0x21))
+_FORBIDDEN_STRATEGY_PREFIXES = ("javascript:", "data:", "vbscript:")
+
+
+def _clean_strategy_url(value: Any) -> str | None:
+    """去掉首尾空白后原样保存。空存 NULL。javascript、data、vbscript 拒绝，不补协议。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    field = FIELDS["strategy_url"]
+    if field.max_length and len(text) > field.max_length:
+        raise ValueError(f"{field.label}不能超过 {field.max_length} 个字符")
+    folded = text.replace("\t", "").replace("\n", "").replace("\r", "").lstrip(_STRATEGY_LEADING).lower()
+    if folded.startswith(_FORBIDDEN_STRATEGY_PREFIXES):
+        raise ValueError("项目策略地址不能使用 javascript、data 或 vbscript")
+    return text
+
+
 def _clean_codes(value: Any) -> list[str]:
     if isinstance(value, str):
         value = value.replace("&", ",")
@@ -241,7 +261,9 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
     for key in EDITABLE:
         if key not in payload:
             continue
-        if key == "target_codes":
+        if key == "strategy_url":
+            row.strategy_url = _clean_strategy_url(payload.get(key))
+        elif key == "target_codes":
             row.target_codes = _clean_codes(payload.get(key))
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))

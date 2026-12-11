@@ -517,7 +517,7 @@ export default {
       if (!raw) return ''
       // 浏览器会先删掉制表符、换行、回车，并去掉开头的控制符和空格，再认协议。
       const scheme = raw.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u001F\u0020]+/, '')
-      if (/^javascript:/i.test(scheme)) return ''
+      if (/^(javascript|data|vbscript):/i.test(scheme)) return ''
       return raw
     },
     joinList(value) {

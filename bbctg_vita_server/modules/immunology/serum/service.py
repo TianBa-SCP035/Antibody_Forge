@@ -85,18 +85,30 @@ _STEP_CHOICE_FIELDS = {
     STEP_CHOICE_ADDITIVE: "other_component",
 }
 _STEP_CHOICE_LIMIT = 64
+_STEP_CHOICE_DASHES = frozenset({"-", "—", "–", "－"})
 
 
-def remember_step_choices(db: Session, steps: list[dict] | None) -> None:
-    """预设和这次步骤里的非空名字补进选项表。不删已有选项。"""
+def _choice_text(raw: Any) -> str:
+    text = str(raw or "").strip()
+    if not text or text in _STEP_CHOICE_DASHES:
+        return ""
+    return text[:_STEP_CHOICE_LIMIT]
+
+
+def remember_step_choices(
+    db: Session,
+    steps: list[dict] | None,
+    antigens: list[dict] | None = None,
+) -> None:
+    """预设和这次抗原、步骤里的非空名字补进选项表。不删已有选项，横线不进。"""
     pending: list[tuple[str, str]] = list(STEP_CHOICE_PRESETS)
-    for step in steps or []:
-        if not isinstance(step, dict):
+    for row in [*(steps or []), *(antigens or [])]:
+        if not isinstance(row, dict):
             continue
         for kind, field in _STEP_CHOICE_FIELDS.items():
-            text = str(step.get(field) or "").strip()
+            text = _choice_text(row.get(field))
             if text:
-                pending.append((kind, text[:_STEP_CHOICE_LIMIT]))
+                pending.append((kind, text))
     existing = {
         (row.kind, row.name)
         for row in db.scalars(select(SerumImmStepChoice)).all()
@@ -1025,7 +1037,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
         new_targets = bulk_insert(db, SerumTiterTarget, data["titer_targets"], new_eid)
         new_pcs = bulk_insert(db, SerumTiterPc, data["titer_pcs"], new_eid)
 
-    remember_step_choices(db, data.get("steps"))
+    remember_step_choices(db, data.get("steps"), data.get("antigens"))
     mouse_groups = data.get("mouse_groups", [])
     project.mouse_strain = join_strain_parts(mouse_groups, "mouse_strain") or ""
     project.mouse_strain_category = join_strain_parts(mouse_groups, "mouse_strain_category") or ""

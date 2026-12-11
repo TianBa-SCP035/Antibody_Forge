@@ -177,6 +177,9 @@ export default {
         vendor: 'BBCTG',
         adjuvant_type: '弗氏佐剂',
         adjuvant_source: '进口',
+        lnp_prep_volume: '',
+        lipid_name: '',
+        other_component: '',
       })
     },
     addPC() {
@@ -218,6 +221,9 @@ export default {
         newStep.adjuvant_name = '-'
         newStep.cpg_dose = '-'
         newStep.injection_volume = '-'
+        newStep.lnp_prep_volume = '-'
+        newStep.lipid_name = '-'
+        newStep.other_component = '-'
         newStep.route = '-'
         newStep.injection_site = '-'
       }
@@ -322,6 +328,18 @@ export default {
       this.targetAliasEdit = null
       this.handleTargetChange(this.postForm.target_codes, true)
     },
+    copyAntigenLnpFields(step, antigen) {
+      if (!step || !antigen) return
+      step.lnp_prep_volume = antigen.lnp_prep_volume ?? ''
+      step.lipid_name = antigen.lipid_name ?? ''
+      step.other_component = antigen.other_component ?? ''
+    },
+    dashStepLnpFields(step) {
+      if (!step) return
+      step.lnp_prep_volume = '-'
+      step.lipid_name = '-'
+      step.other_component = '-'
+    },
     daysBetween(targetDate, startDate) {
       return Math.round((targetDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24))
     },
@@ -424,6 +442,7 @@ export default {
         row.injection_volume = '-'
         row.route = '-'
         row.injection_site = '-'
+        this.dashStepLnpFields(row)
       } else {
         if (row.antigen_dose === '-') row.antigen_dose = ''
         if (row.adjuvant_name === '-') row.adjuvant_name = ''
@@ -437,6 +456,11 @@ export default {
           const antigen = this.postForm.antigens.find(a => String(a.antigen_id) === String(firstAntigenId))
           this.updateStepAdjuvant(row, antigen)
           this.applyAntigenRouteByType(row, antigen)
+          this.copyAntigenLnpFields(row, antigen)
+        } else {
+          if (row.lnp_prep_volume === '-') row.lnp_prep_volume = ''
+          if (row.lipid_name === '-') row.lipid_name = ''
+          if (row.other_component === '-') row.other_component = ''
         }
       }
     },
@@ -515,6 +539,7 @@ export default {
           row.injection_volume = '-'
           row.route = '-'
           row.injection_site = '-'
+          this.dashStepLnpFields(row)
         }
       } else {
         const antigenIds = Array.isArray(row.antigen_id) ? row.antigen_id : []
@@ -574,6 +599,12 @@ export default {
     isRevisionConflict(err) {
       const { backendMessage, httpStatus } = extractApiError(err)
       return httpStatus === 409 || String(backendMessage || '').includes('已被其他用户修改')
+    },
+    onAntigenLnpInput(antigenRow, field, value) {
+      if (!antigenRow) return
+      const text = value && typeof value === 'object' ? (value.target?.value ?? '') : value
+      antigenRow[field] = text ?? ''
+      this.syncStepsFromAntigenLnp(antigenRow)
     },
     onMouseRegistryConfirm({ mouse_registry, mouse_no_list }) {
       const row = this.mouseRegistryEditingRow
@@ -792,6 +823,18 @@ export default {
           : this.$refs.targetAliasInput
         input?.focus()
         input?.select()
+      })
+    },
+    syncStepsFromAntigenLnp(antigenRow) {
+      const antigenId = String(antigenRow?.antigen_id ?? '').trim()
+      if (!antigenId) return
+      ;(this.postForm.steps || []).forEach((step) => {
+        const ids = Array.isArray(step.antigen_id)
+          ? step.antigen_id.map((id) => String(id).trim()).filter(Boolean)
+          : []
+        const firstId = ids.find((id) => id !== 'N/A')
+        if (firstId !== antigenId) return
+        this.copyAntigenLnpFields(step, antigenRow)
       })
     },
     syncStepRelativeDay(row, startDate = this.parseDateOnly(this.postForm.start_date)) {

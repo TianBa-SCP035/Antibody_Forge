@@ -463,6 +463,9 @@ CREATE TABLE IF NOT EXISTS serum_imm_antigen (
   vendor VARCHAR(128) NULL COMMENT '供应商',
   adjuvant_type VARCHAR(64) NULL COMMENT '佐剂类型',
   adjuvant_source VARCHAR(128) NULL COMMENT '佐剂来源',
+  lnp_prep_volume VARCHAR(64) NULL COMMENT 'LNP定容体积',
+  lipid_name VARCHAR(64) NULL COMMENT '脂质体',
+  other_component VARCHAR(64) NULL COMMENT '其它添加组分',
   PRIMARY KEY (id),
   UNIQUE KEY uq_experiment_antigen (experiment_id, antigen_id)
 ) COMMENT='免疫抗原信息表';

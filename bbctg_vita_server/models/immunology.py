@@ -168,6 +168,9 @@ class SerumImmAntigen(Base):
     vendor: Mapped[str | None] = mapped_column(String(128))
     adjuvant_type: Mapped[str | None] = mapped_column(String(64))
     adjuvant_source: Mapped[str | None] = mapped_column(String(128))
+    lnp_prep_volume: Mapped[str | None] = mapped_column(String(64))
+    lipid_name: Mapped[str | None] = mapped_column(String(64))
+    other_component: Mapped[str | None] = mapped_column(String(64))
 
     def to_dict(self) -> dict:
         return {
@@ -183,6 +186,9 @@ class SerumImmAntigen(Base):
             "vendor": self.vendor,
             "adjuvant_type": self.adjuvant_type,
             "adjuvant_source": self.adjuvant_source,
+            "lnp_prep_volume": self.lnp_prep_volume,
+            "lipid_name": self.lipid_name,
+            "other_component": self.other_component,
         }
 
 

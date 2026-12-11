@@ -350,6 +350,42 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         self.assertEqual(listed["lipid"][:2], ["SM102", "ALC"])
         self.assertEqual(listed["additive"][:2], ["AA氨基酸", "ATP"])
 
+    def test_scheme_saves_antigen_lnp_fields_without_rewriting_steps(self):
+        created = workbench_service.save(self.db, {"target_name": "T1"})
+        detail = workbench_service.get_detail(self.db, created["id"])
+        payload = self._scheme_payload(detail)
+        payload["mouse_groups"] = [{"group_id": "G1"}]
+        payload["antigens"] = [{
+            "antigen_id": "1",
+            "antigen_name": "h-LNP",
+            "lnp_prep_volume": " 80 ul ",
+            "lipid_name": " 新脂质 ",
+            "other_component": "-",
+        }]
+        payload["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "lnp_prep_volume": "旧体积",
+            "lipid_name": "旧脂质",
+            "other_component": "旧组分",
+        }]
+        workbench_service.save_scheme(self.db, payload)
+        saved = workbench_service.get_detail(self.db, created["id"])
+        antigen = saved["antigens"][0]
+        step = saved["steps"][0]
+        self.assertEqual(antigen["lnp_prep_volume"], "80 ul")
+        self.assertEqual(antigen["lipid_name"], "新脂质")
+        self.assertEqual(antigen["other_component"], "-")
+        self.assertEqual(step["lnp_prep_volume"], "旧体积")
+        self.assertEqual(step["lipid_name"], "旧脂质")
+        self.assertEqual(step["other_component"], "旧组分")
+        listed = serum_service.step_choice_lists(self.db)
+        self.assertIn("新脂质", listed["lipid"])
+        self.assertIn("旧脂质", listed["lipid"])
+        self.assertIn("旧组分", listed["additive"])
+        self.assertNotIn("-", listed["additive"])
+
     def test_multi_options_round_trip_as_list(self):
         row = workbench_service.save(self.db, {"species_cross": ["猴", "人"], "immuno_method": "LNP，蛋白"})
         self.assertEqual(row["species_cross"], ["人", "猴"])

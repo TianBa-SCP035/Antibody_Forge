@@ -320,6 +320,25 @@
                     </el-select>
                 </template>
             </el-table-column>
+            <el-table-column label="LNP定容体积" min-width="110">
+                <template #default="{ row }">
+                    <el-input v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
+                </template>
+            </el-table-column>
+            <el-table-column label="脂质体" min-width="110">
+                <template #default="{ row }">
+                    <el-select v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
+                        <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
+                    </el-select>
+                </template>
+            </el-table-column>
+            <el-table-column label="其它添加组分" min-width="130">
+                <template #default="{ row }">
+                    <el-select v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
+                        <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
+                    </el-select>
+                </template>
+            </el-table-column>
                 <el-table-column v-if="canEdit" label="操作" width="50" align="center">
                 <template #default="{ $index }">
                     <el-icon class="delete-btn" @click="removeAntigen($index)"><Delete /></el-icon>

@@ -243,6 +243,62 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertIn("新组分", kept["additive"])
         self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 6)
 
+    def test_save_antigen_lnp_fields_without_rewriting_steps(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{
+            "antigen_id": "1",
+            "antigen_name": "h-LNP",
+            "antigen_type": "LNP",
+            "lnp_prep_volume": " 200ul ",
+            "lipid_name": " 新脂质 ",
+            "other_component": " 新组分 ",
+        }, {
+            "antigen_id": "2",
+            "antigen_name": "空白",
+            "lipid_name": "   ",
+            "other_component": "-",
+        }]
+        detail["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "lnp_prep_volume": "手填体积",
+            "lipid_name": "-",
+            "other_component": "手填组分",
+        }]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_antigen = {item["antigen_id"]: item for item in again["antigens"]}
+        self.assertEqual(by_antigen["1"]["lnp_prep_volume"], "200ul")
+        self.assertEqual(by_antigen["1"]["lipid_name"], "新脂质")
+        self.assertEqual(by_antigen["1"]["other_component"], "新组分")
+        self.assertEqual(by_antigen["2"]["lipid_name"], "")
+        self.assertEqual(by_antigen["2"]["other_component"], "-")
+        step = again["steps"][0]
+        self.assertEqual(step["lnp_prep_volume"], "手填体积")
+        self.assertEqual(step["lipid_name"], "-")
+        self.assertEqual(step["other_component"], "手填组分")
+        listed = serum.step_choice_lists(self.db)
+        self.assertIn("新脂质", listed["lipid"])
+        self.assertIn("新组分", listed["additive"])
+        self.assertIn("手填组分", listed["additive"])
+        self.assertNotIn("-", listed["lipid"])
+        self.assertNotIn("-", listed["additive"])
+        by_antigen["1"].pop("lnp_prep_volume")
+        by_antigen["1"].pop("lipid_name")
+        by_antigen["1"].pop("other_component")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        kept_antigen = next(item for item in kept["antigens"] if item["antigen_id"] == "1")
+        kept_step = kept["steps"][0]
+        self.assertEqual(kept_antigen["lnp_prep_volume"], "200ul")
+        self.assertEqual(kept_antigen["lipid_name"], "新脂质")
+        self.assertEqual(kept_antigen["other_component"], "新组分")
+        self.assertEqual(kept_step["lnp_prep_volume"], "手填体积")
+        self.assertIn("新脂质", serum.step_choice_lists(self.db)["lipid"])
+
 
 class ProjectAccessTests(unittest.TestCase):
     def test_member_matching_accepts_username_and_display_name_aliases(self):

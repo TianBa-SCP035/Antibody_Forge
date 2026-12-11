@@ -1306,4 +1306,14 @@ td.target-batch-cell .el-textarea__inner {
   white-space: pre-wrap;
   line-height: 1.4;
 }
+td.positive-cell-count-cell .cell,
+td.plate-nos-cell .cell {
+  overflow: visible;
+  text-overflow: unset;
+  white-space: pre-line;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  text-align: left;
+}
 </style>

@@ -1,5 +1,5 @@
+import { createColumnOrder } from '#/components/workbench/columnOrder'
 import {
-  createColumnOrder,
   defineFields,
   editorSections,
   headerMenuColumns,
@@ -8,7 +8,7 @@ import {
   SORT_FIELD,
   TARGET_DRAWER_FIELD,
   workbenchColumns,
-} from '#/components/workbench'
+} from '#/components/workbench/fieldSchema'
 import { SERUM_MOUSE_STRAIN_CATEGORY_OPTIONS, SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes'
 
@@ -242,7 +242,8 @@ export const FIELDS = defineFields({
     type: 'textarea',
     max: 1000,
     header: { type: 'text', values: 'recent' },
-    list: { minWidth: 110 },
+    // tooltip 关掉才不会套上单行省略号；换行由单元格样式按原文展开。
+    list: { show: true, minWidth: 160, tooltip: false, className: 'positive-cell-count-cell' },
     sheet: { minWidth: 110 },
     drawer: { sync: true },
   },
@@ -251,7 +252,7 @@ export const FIELDS = defineFields({
     type: 'textarea',
     max: 1000,
     header: { type: 'text', values: 'search', top: { query: 'plate_nos', kind: 'contains' } },
-    list: { minWidth: 140 },
+    list: { show: true, minWidth: 200, tooltip: false, className: 'plate-nos-cell' },
     sheet: { minWidth: 140 },
     drawer: { wide: true, nowrap: true },
   },
@@ -259,9 +260,10 @@ export const FIELDS = defineFields({
 
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'pm', 'project_code', 'target_name', 'mouse_strain', 'mouse_count',
-  'screening_methods', 'screening_antigen', 'prior_screening', 'target_batch_no', 'boost_antigen', 'harvest_date', 'boost_date', 'remark', 'owner',
+  'screening_methods', 'screening_antigen', 'prior_screening', 'target_batch_no', 'positive_cell_count', 'plate_nos',
+  'boost_antigen', 'harvest_date', 'boost_date', 'remark', 'owner',
   'immune_owner', 'cell_collector', 'experiment_id', 'target_codes', 'study_type', 'mouse_strain_category',
-  'cage_position', 'mouse_nos', 'serum_titer', 'immune_antigen', 'boost_cells', 'positive_cell_count', 'plate_nos',
+  'cage_position', 'mouse_nos', 'serum_titer', 'immune_antigen', 'boost_cells',
 ])
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
@@ -289,9 +291,12 @@ export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 
 // 本地存储键已发布，不要改值
 export const VIEW_PREFS_KEY = 'discoveryWorkbenchViewPrefs.v4'
-// 浏览器旧列序没有靶点批号时，插在既往筛选右边，不要甩到末尾。列表表格用同一个对象。
+// 浏览器旧列序没有靶点批号时，插在既往筛选右边；没有阳性细胞数、板号时，挨着靶点批号后面插，不要甩到末尾。
+// 列表和 Excel 共用这个对象。已在旧列序里的列不会被挪走。
 export const PLACE_MISSING_AFTER = Object.freeze({
   target_batch_no: 'prior_screening',
+  positive_cell_count: 'target_batch_no',
+  plate_nos: 'positive_cell_count',
 })
 
 export const SHEET_COLUMN_ORDER = createColumnOrder(

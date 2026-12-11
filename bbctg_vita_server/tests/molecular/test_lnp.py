@@ -322,7 +322,7 @@ class QuantityTests(unittest.TestCase):
         )
         self.assertEqual(volume_only[0]["prepared_concentration"], "100ul")
 
-    def test_handoff_project_id_only_for_one_experiment(self):
+    def test_handoff_project_id_follows_dosing_experiment(self):
         mice = [{"experiment_id": "E1", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"}]
         antigens = [{
             "experiment_id": "E1", "antigen_id": "A1", "antigen_name": "h-LNP",
@@ -346,6 +346,7 @@ class QuantityTests(unittest.TestCase):
             [{"project_code": "P1", "experiment_id": "E1", "target_name": "T"}],
             mice, antigens, steps, date(2026, 12, 7), with_handoff=True,
         )
+        self.assertEqual(len(missing), 1)
         self.assertNotIn("project_id", missing[0])
         duplicated = drafts.weekly_drafts(
             [
@@ -354,32 +355,49 @@ class QuantityTests(unittest.TestCase):
             ],
             mice, antigens, steps, date(2026, 12, 7), with_handoff=True,
         )
+        self.assertEqual(len(duplicated), 1)
         self.assertNotIn("project_id", duplicated[0])
+        projects = [
+            {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
+            {"id": 2, "project_code": "P1", "experiment_id": "E2", "target_name": "T"},
+        ]
         mixed_mice = mice + [{"experiment_id": "E2", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"}]
+        e2_antigen = {
+            "experiment_id": "E2", "antigen_id": "A1", "antigen_name": "h-LNP",
+            "antigen_type": "LNP", "species": "人",
+        }
+        sibling = drafts.weekly_drafts(
+            projects,
+            mixed_mice,
+            antigens + [e2_antigen],
+            steps + [{
+                "experiment_id": "E2", "group_id": "G1", "antigen_id": "A1",
+                "antigen_dose": "10ug", "injection_volume": "100ul", "date_actual": "2026-12-20",
+            }],
+            date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual(len(sibling), 1)
+        self.assertEqual(sibling[0]["project_id"], 1)
         mixed_steps = steps + [{
             "experiment_id": "E2", "group_id": "G1", "antigen_id": "A1",
             "antigen_dose": "10ug", "injection_volume": "100ul", "date_actual": "2026-12-08",
         }]
         same_name = drafts.weekly_drafts(
-            [
-                {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
-                {"id": 2, "project_code": "P1", "experiment_id": "E2", "target_name": "T"},
-            ],
-            mixed_mice,
-            antigens + [{
-                "experiment_id": "E2", "antigen_id": "A1", "antigen_name": "h-LNP",
-                "antigen_type": "LNP", "species": "人",
-            }],
-            mixed_steps,
+            projects, mixed_mice, antigens + [e2_antigen], mixed_steps,
             date(2026, 12, 7), with_handoff=True,
         )
-        self.assertEqual(len(same_name), 1)
-        self.assertNotIn("project_id", same_name[0])
+        weekly = drafts.weekly_drafts(
+            projects, mixed_mice, antigens + [e2_antigen], mixed_steps,
+            date(2026, 12, 7),
+        )
+        self.assertEqual(len(weekly), 1)
+        self.assertNotIn("project_id", weekly[0])
+        self.assertEqual(len(same_name), 2)
+        self.assertEqual(sorted(item["project_id"] for item in same_name), [1, 2])
+        self.assertEqual({item["source_key"] for item in same_name}, {weekly[0]["source_key"]})
+        self.assertEqual({item["single_amount"] for item in same_name}, {weekly[0]["single_amount"]})
         split = drafts.weekly_drafts(
-            [
-                {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
-                {"id": 2, "project_code": "P1", "experiment_id": "E2", "target_name": "T"},
-            ],
+            projects,
             mixed_mice,
             antigens + [{
                 "experiment_id": "E2", "antigen_id": "A1", "antigen_name": "other-LNP",
@@ -868,7 +886,7 @@ class LnpServiceTests(DbTestCase):
         self.assertNotIn("project_id", saved)
         self.assertTrue(all("project_id" not in item for item in both["items"]))
 
-    def test_handoff_list_project_id_only_when_one_serum_project(self):
+    def test_handoff_list_project_id_follows_dosing_experiment(self):
         def add(experiment_id, project_code, antigen_name, day):
             self.db.add(SerumImmProject(
                 experiment_id=experiment_id, project_code=project_code, target_name="T", owner="王五",
@@ -892,6 +910,8 @@ class LnpServiceTests(DbTestCase):
         add("E-S2", "P-SPLIT", "s2-LNP", "2026-12-08")
         self.db.commit()
         only = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-ONE"))
+        mix_a = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-A"))
+        mix_b = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-B"))
         left = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-S1"))
         right = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-S2"))
         listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
@@ -899,8 +919,25 @@ class LnpServiceTests(DbTestCase):
         for item in listed["items"]:
             grouped.setdefault(item["project_code"], []).append(item)
         self.assertEqual(grouped["P-ONE"][0]["project_id"], only.id)
-        self.assertEqual(len(grouped["P-MIX"]), 1)
-        self.assertNotIn("project_id", grouped["P-MIX"][0])
+        self.assertEqual(
+            sorted(item["project_id"] for item in grouped["P-MIX"]),
+            sorted([mix_a.id, mix_b.id]),
+        )
+        self.assertEqual({item["source_key"] for item in grouped["P-MIX"]}, {grouped["P-MIX"][0]["source_key"]})
+        self.assertEqual(
+            {item["single_amount"] for item in grouped["P-MIX"]},
+            {grouped["P-MIX"][0]["single_amount"]},
+        )
+        saved = handoff.confirm_handoff(
+            self.db, grouped["P-MIX"][0]["source_key"], "2026-12-07", actor="李婉绮",
+        )
+        self.assertNotIn("project_id", saved)
+        self.assertEqual(saved["single_amount"], grouped["P-MIX"][0]["single_amount"])
+        self.assertIsNone(saved["concentration"])
+        mix_rows = self.db.scalars(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-MIX")
+        ).all()
+        self.assertEqual(len(mix_rows), 1)
         self.assertEqual(
             sorted(item["project_id"] for item in grouped["P-SPLIT"]),
             sorted([left.id, right.id]),

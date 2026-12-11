@@ -51,28 +51,33 @@ def _pick_exp(indexed: dict[str, list[tuple[int, dict[str, Any]]]], experiment_i
     return [row for _, row in merged]
 
 
-def _event_project_id(projects: list[dict[str, Any]], event_pairs: list) -> Any:
-    """这一次给药只属于一个实验，且这个实验只对上一条血清项目时，才给出详情页 id。"""
+def _experiment_project_ids(projects: list[dict[str, Any]], event_pairs: list) -> list[Any | None]:
+    """这一次给药步骤上的每个实验号对到血清项目 id。同一项目编号下的其他实验不参与。
+
+    一个实验正好对上一条才给 id。对上多条不猜，对不上就是 None。步骤上没有实验号时返回 [None]。
+    """
     experiment_ids: list[str] = []
     for step, _antigen in event_pairs:
         experiment_id = str(step.get("experiment_id") or "").strip()
-        if experiment_id not in experiment_ids:
+        if experiment_id and experiment_id not in experiment_ids:
             experiment_ids.append(experiment_id)
-    if len(experiment_ids) != 1 or not experiment_ids[0]:
-        return None
-    only = experiment_ids[0]
-    found: list[Any] = []
+    if not experiment_ids:
+        return [None]
+    found_by_exp: dict[str, list[Any]] = {}
     for project in projects:
-        if str(project.get("experiment_id") or "").strip() != only:
+        experiment_id = str(project.get("experiment_id") or "").strip()
+        if experiment_id not in experiment_ids:
             continue
         project_id = project.get("id")
         if project_id is None or str(project_id).strip() == "":
             continue
+        found = found_by_exp.setdefault(experiment_id, [])
         if project_id not in found:
             found.append(project_id)
-    if len(found) == 1:
-        return found[0]
-    return None
+    return [
+        found_by_exp[experiment_id][0] if len(found_by_exp.get(experiment_id, [])) == 1 else None
+        for experiment_id in experiment_ids
+    ]
 
 
 def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
@@ -269,12 +274,21 @@ def weekly_drafts(
                 counted = administration_headcount(scheme_mice, event_pairs)
                 draft["mouse_count"] = format_quantity(counted) if counted is not None else None
                 draft["prepared_concentration"] = dosing_concentration(event_pairs)
-                project_id = _event_project_id(bucket["projects"], event_pairs)
-                if project_id is not None:
-                    draft["project_id"] = project_id
                 draft["lnp_prep_volume"] = prep_volume_label(event_pairs)
                 draft["adjuvant_name"] = adjuvant_label(event_pairs)
                 draft["other_component"] = filled_label(event_pairs, "other_component")
+                links = _experiment_project_ids(bucket["projects"], event_pairs)
+                # 同一天同一个抗原跨了多个实验时按实验分行，每行只带自己的血清项目。
+                # 来源键和写入每周需求的字段仍是合并后的这一份，不把 project_id 写进去。
+                if len(links) > 1 and any(link is not None for link in links):
+                    for project_id in links:
+                        row = dict(draft)
+                        if project_id is not None:
+                            row["project_id"] = project_id
+                        drafts.append(row)
+                    continue
+                if len(links) == 1 and links[0] is not None:
+                    draft["project_id"] = links[0]
             drafts.append(draft)
     return drafts
 

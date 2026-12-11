@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">免疫LNP下单中转</h1>
-        <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。抗原是 LNP、实际免疫日期在这一周的才列出。确认后才出现在每周需求推送。</p>
+        <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。只列方案里有实际日期的常规 LNP。冲击和临时单不在这页。确认后才出现在每周需求推送。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '这一周没有' }}</span>

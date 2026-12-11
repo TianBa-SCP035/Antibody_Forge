@@ -696,6 +696,10 @@ class LnpServiceTests(DbTestCase):
             experiment_id="E-B", group_id="G1", antigen_id="A1", stage_name="冲击",
             antigen_dose="3ug", injection_volume="10ul", date_actual="2026-12-08",
         ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-TEMP-1", project_code="P-TEMP", order_kind="常规",
+            target_name="临时", antigen_name="临时LNP", status="未开始", remark="提前一天",
+        ))
         kept_open = MolecularLnpWeekly(
             source_key="old-open", week_start=date(2026, 12, 7), project_code="P-OLD",
             single_amount="留", status="待确认",
@@ -713,6 +717,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(len(listed["items"]), 2)
         by_code = {item["project_code"]: item for item in listed["items"]}
         self.assertEqual(set(by_code), {"P-W", "P-L"})
+        self.assertNotIn("P-TEMP", by_code)
         self.assertEqual(by_code["P-W"]["prepared_concentration"], "10ug/100ul")
         self.assertEqual(by_code["P-W"]["mouse_count"], "10")
         self.assertEqual(by_code["P-W"]["single_amount"], "100")

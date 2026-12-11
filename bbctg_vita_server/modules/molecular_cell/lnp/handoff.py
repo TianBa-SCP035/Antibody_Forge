@@ -1,7 +1,12 @@
-"""免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。"""
+"""免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
+
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。种属只存填写的，不从方案拼。
+"""
 
 from __future__ import annotations
 
+import re
+import secrets
 from datetime import date, timedelta
 from typing import Any
 
@@ -10,11 +15,13 @@ from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError
 from models.molecular_cell import MolecularLnpWeekly
-from modules.molecular_cell.lnp.drafts import weekly_drafts
+from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
+from modules.molecular_cell.lnp.drafts import MANUAL_KINDS, is_manual_key, manual_kind, weekly_drafts
 from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
 from modules.molecular_cell.lnp.weekly_service import (
     STATUS_DONE,
+    STATUS_OPEN,
     _apply_draft,
     _clamp_weekly,
     _yield_inputs_changed,
@@ -25,6 +32,7 @@ from utils.workbench_queue import lock_queue
 
 _W = MolecularLnpWeekly
 HANDOFF_ALL = "李婉绮"
+_DEMAND = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 
 
 def week_span_label(monday: date) -> str:
@@ -72,6 +80,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
         confirmed = row is not None and row.status == STATUS_DONE
         item = {
             "source_key": skey,
+            "order_kind": "常规",
             "project_code": draft.get("project_code"),
             "target_name": draft.get("target_name"),
             "species": draft.get("species"),
@@ -92,6 +101,8 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
         if project_id is not None and str(project_id).strip() != "":
             item["project_id"] = project_id
         items.append(item)
+    for row in _manual_rows(db, monday):
+        items.append(_manual_item(row, viewer))
     return {
         "week_start": monday.isoformat(),
         "week_label": week_span_label(monday),
@@ -100,9 +111,107 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
     }
 
 
+def _demand_text(value: Any) -> str | None:
+    if value is None or str(value).strip() == "":
+        return None
+    text = str(value).strip().replace(",", "").replace("，", "")
+    if not _DEMAND.fullmatch(text):
+        raise ValueError("需求量要写成数字")
+    number = parse_quantity(text)
+    if number is None or number < 0:
+        raise ValueError("需求量要写成数字")
+    return _clamp_weekly("single_amount", format_quantity(number))
+
+
+def _manual_rows(db: Session, monday: date) -> list[_W]:
+    return list(db.scalars(
+        select(_W).where(_W.week_start == monday, _W.source_key.like("manual|%")).order_by(_W.id.asc())
+    ).all())
+
+
+def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
+    confirmed = row.status == STATUS_DONE
+    return {
+        "source_key": row.source_key,
+        "order_kind": manual_kind(row.source_key) or "常规",
+        "project_code": row.project_code,
+        "target_name": row.target_name,
+        "species": row.species,
+        "single_amount": row.single_amount,
+        "prepared_concentration": None,
+        "adjuvant_name": None,
+        "lnp_prep_volume": None,
+        "owner_name": row.owner_name,
+        "mouse_count": None,
+        "cage_position": row.cage_position,
+        "lipid": row.lipid,
+        "other_component": None,
+        "rna_kind": None,
+        "confirmed": confirmed,
+        "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
+        "manual": True,
+    }
+
+
+def add_manual(db: Session, payload: dict[str, Any] | None, actor: str | None = None) -> dict[str, Any]:
+    """手填一行。种属、靶点、笼位、需求量只存填写的。没有剂量，浓度留空。确认前不进每周列表。"""
+    data = payload or {}
+    monday = parse_week_start(data.get("week_start"))
+    kind = str(data.get("order_kind") or "").strip()
+    if kind not in MANUAL_KINDS:
+        raise ValueError("类型要选常规或冲击")
+    project_code = _clamp_weekly("project_code", data.get("project_code"))
+    if not project_code:
+        raise ValueError("先填项目编号")
+    name = (actor or "").strip()
+    if not name:
+        raise ValueError("先登录再手填")
+    amount = _demand_text(data.get("single_amount"))
+    source_key = f"manual|{monday.isoformat()}|{kind}|{secrets.token_hex(8)}"
+    lock_queue(db, _W)
+    row = _W(
+        source_key=source_key,
+        week_start=monday,
+        status=STATUS_OPEN,
+        project_code=project_code,
+        target_name=_clamp_weekly("target_name", data.get("target_name")),
+        species=_clamp_weekly("species", data.get("species")),
+        single_amount=amount,
+        cage_position=_clamp_weekly("cage_position", data.get("cage_position")),
+        owner_name=_clamp_weekly("owner_name", name),
+        concentration=None,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _manual_item(row, name)
+
+
+def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | None) -> dict[str, Any]:
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.source_key == source_key).with_for_update())
+    if row is None or row.week_start != monday:
+        raise ValueError("这一周没有这条")
+    if not allows_handoff(row.owner_name, actor):
+        raise ForbiddenError("只能确认自己负责的行")
+    if row.status == STATUS_DONE:
+        return row.to_dict()
+    row.status = STATUS_DONE
+    row.confirmed_by = (actor or "").strip() or None
+    row.confirmed_at = now_local()
+    db.flush()
+    from modules.molecular_cell.menu_unread.service import remember_new
+    remember_new(db, "lnp_weekly", row.id)
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
+
+
 def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | None = None) -> dict[str, Any]:
     monday = parse_week_start(week_start)
     wanted = _clamp_weekly("source_key", source_key)
+    if is_manual_key(wanted):
+        return _confirm_manual(db, wanted, monday, actor)
     draft = next((item for skey, item in _keyed(_drafts_for(db, monday)) if skey == wanted), None)
     if draft is None or not wanted:
         raise ValueError("这一周没有这条")

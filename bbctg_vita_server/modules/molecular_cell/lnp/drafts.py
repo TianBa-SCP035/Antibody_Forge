@@ -1,4 +1,7 @@
-"""从免疫方案和发现工作台整理下单草稿、当周清单。不写浓度。每周清单写入方案负责人，下单草稿不写。"""
+"""从免疫方案整理下单草稿、当周清单。不写浓度。每周清单写入方案负责人，下单草稿不写。
+
+冲击免不再从这里自动建单。阶段名以「冲击」开头的步骤不进常规下单草稿。
+"""
 
 from __future__ import annotations
 
@@ -80,6 +83,20 @@ def _experiment_project_ids(projects: list[dict[str, Any]], event_pairs: list) -
     ]
 
 
+MANUAL_KINDS = ("常规", "冲击")
+
+
+def is_manual_key(source_key: Any) -> bool:
+    return str(source_key or "").startswith("manual|")
+
+
+def manual_kind(source_key: Any) -> str | None:
+    parts = str(source_key or "").split("|")
+    if len(parts) >= 4 and parts[0] == "manual" and parts[2] in MANUAL_KINDS:
+        return parts[2]
+    return None
+
+
 def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
     """同一项目编号下负责人只有一个才写入。对不上、为空、或互相不一致就空着。"""
     names: list[str] = []
@@ -118,7 +135,10 @@ def regular_drafts(
         experiment_ids = _experiment_ids(bucket["projects"])
         scheme_mice = _pick_exp(mice_by_exp, experiment_ids)
         scheme_antigens = _pick_exp(antigens_by_exp, experiment_ids)
-        scheme_steps = _pick_exp(steps_by_exp, experiment_ids)
+        scheme_steps = [
+            step for step in _pick_exp(steps_by_exp, experiment_ids)
+            if not _is_boost_stage(step.get("stage_name"))
+        ]
         summary = summarize_lnp(scheme_mice, scheme_antigens, scheme_steps)
         if summary is None:
             continue

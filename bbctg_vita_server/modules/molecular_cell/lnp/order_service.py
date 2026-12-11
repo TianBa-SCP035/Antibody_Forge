@@ -12,11 +12,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from models.discovery import DiscoveryWorkbench
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
 from models.molecular_cell import MolecularLnpOrder, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
-from modules.molecular_cell.lnp.drafts import boost_drafts, project_step_labels, regular_drafts
+from modules.molecular_cell.lnp.drafts import project_step_labels, regular_drafts
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local, today_local
@@ -511,22 +510,6 @@ def _scheme_dicts(
     return projects, mice, antigens, steps
 
 
-def _discovery_dicts(db: Session) -> list[dict[str, Any]]:
-    return [
-        {
-            "discovery_id": row.discovery_id,
-            "project_code": row.project_code,
-            "experiment_id": row.experiment_id,
-            "target_name": row.target_name,
-            "mouse_count": row.mouse_count,
-            "boost_antigen": row.boost_antigen,
-            "owner": row.owner,
-            "immune_owner": row.immune_owner,
-        }
-        for row in db.scalars(select(DiscoveryWorkbench)).all()
-    ]
-
-
 _ORDER_LIMITS = {
     "source_key": 80,
     "project_code": 64,
@@ -602,10 +585,10 @@ def _upsert_draft(
 
 
 def pull_from_scheme(db: Session, created_by: str | None = None) -> dict[str, int]:
+    """只带出常规。冲击免不再从发现工作台或方案里以「冲击」开头的步骤建单。旧冲击单不删、不改种属。"""
     lock_queue(db, _O)
     projects, mice, antigens, steps = _scheme_dicts(db)
     drafts = regular_drafts(projects, mice, antigens, steps)
-    drafts.extend(boost_drafts(_discovery_dicts(db), projects, mice, antigens, steps))
     keys = {_clamp_order("source_key", draft["source_key"]) for draft in drafts if draft.get("source_key")}
     existing_by_key: dict[str, _O] = (
         {row.source_key: row for row in db.scalars(select(_O).where(_O.source_key.in_(keys))).all() if row.source_key}

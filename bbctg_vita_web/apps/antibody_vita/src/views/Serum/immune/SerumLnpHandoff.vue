@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">免疫LNP下单中转</h1>
-        <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。只列方案里有实际日期的常规 LNP。冲击和临时单不在这页。确认后才出现在每周需求推送。</p>
+        <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。方案里有实际日期的常规 LNP 列在下面。冲击免不再自动进来，在这页手填。确认后才出现在每周需求推送。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '这一周没有' }}</span>
@@ -16,6 +16,19 @@
       </ElSelect>
     </div>
 
+    <div class="manual-strip">
+      <ElSelect v-model="manual.order_kind" class="kind-pick" placeholder="类型">
+        <ElOption label="常规" value="常规" />
+        <ElOption label="冲击" value="冲击" />
+      </ElSelect>
+      <ElInput v-model="manual.project_code" class="manual-code" maxlength="64" clearable placeholder="项目编号" />
+      <ElInput v-model="manual.target_name" class="manual-target" maxlength="128" clearable placeholder="靶点" />
+      <ElInput v-model="manual.species" class="manual-species" maxlength="64" clearable placeholder="种属" />
+      <ElInput v-model="manual.single_amount" class="manual-amount" maxlength="64" clearable placeholder="需求量" />
+      <ElInput v-model="manual.cage_position" class="manual-cage" maxlength="255" clearable placeholder="笼位" />
+      <ElButton plain :loading="adding" @click="addManual">加入</ElButton>
+    </div>
+
     <ElCard shadow="never" class="list-table-card">
       <ElTable
         v-loading="loading"
@@ -26,6 +39,7 @@
         class="list-data-table"
         empty-text="这一周没有 LNP 免疫"
       >
+        <ElTableColumn prop="order_kind" label="类型" width="72" />
         <ElTableColumn label="项目号" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <span
@@ -71,6 +85,7 @@
 import {
   ElButton,
   ElCard,
+  ElInput,
   ElMessage,
   ElOption,
   ElSelect,
@@ -79,7 +94,7 @@ import {
 } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
-import { confirmSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { addSerumLnpHandoff, confirmSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
 
 function isoDate(day) {
   const month = String(day.getMonth() + 1).padStart(2, '0')
@@ -123,6 +138,7 @@ export default {
   components: {
     ElButton,
     ElCard,
+    ElInput,
     ElOption,
     ElSelect,
     ElTable,
@@ -137,6 +153,15 @@ export default {
       total: 0,
       loading: false,
       confirmingKey: '',
+      adding: false,
+      manual: {
+        order_kind: '常规',
+        project_code: '',
+        target_name: '',
+        species: '',
+        single_amount: '',
+        cage_position: '',
+      },
     }
   },
   created() {
@@ -160,6 +185,36 @@ export default {
     openProject(row) {
       if (row?.project_id == null || row.project_id === '') return
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
+    },
+    async addManual() {
+      const projectCode = String(this.manual.project_code || '').trim()
+      if (!projectCode) {
+        ElMessage.warning('先填项目编号')
+        return
+      }
+      this.adding = true
+      try {
+        await addSerumLnpHandoff({
+          week_start: this.weekStart,
+          order_kind: this.manual.order_kind,
+          project_code: projectCode,
+          target_name: this.manual.target_name,
+          species: this.manual.species,
+          single_amount: this.manual.single_amount,
+          cage_position: this.manual.cage_position,
+        })
+        this.manual.project_code = ''
+        this.manual.target_name = ''
+        this.manual.species = ''
+        this.manual.single_amount = ''
+        this.manual.cage_position = ''
+        ElMessage.success('已加入，确认后才进每周需求')
+        await this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加入失败' } })
+      } finally {
+        this.adding = false
+      }
     },
     async confirmRow(row) {
       if (!row?.can_confirm || !row.source_key) return
@@ -193,6 +248,29 @@ export default {
 
 .week-pick {
   width: 148px;
+}
+
+.manual-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.kind-pick {
+  width: 100px;
+}
+
+.manual-code,
+.manual-target,
+.manual-species,
+.manual-amount {
+  width: 140px;
+}
+
+.manual-cage {
+  width: 160px;
 }
 
 .done-text {

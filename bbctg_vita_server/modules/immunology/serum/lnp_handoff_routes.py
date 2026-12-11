@@ -25,6 +25,17 @@ class ConfirmRequest(BaseModel):
     week_start: str | None = None
 
 
+class ManualRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+    order_kind: str | None = None
+    project_code: str | None = None
+    target_name: str | None = None
+    species: str | None = None
+    single_amount: str | None = None
+    cage_position: str | None = None
+
+
 def _viewer_name(user: SysUser) -> str:
     return (user.display_name or "").strip()
 
@@ -37,6 +48,15 @@ def list_rows(
 ) -> dict:
     payload = data.model_dump() if data else {}
     return success(handoff.list_handoff(db, payload.get("week_start"), viewer=_viewer_name(current_user)))
+
+
+@router.post("/manual", dependencies=[require(PAGE_PERMISSION), audit_quiet("手填免疫LNP", "lnp_weekly")])
+def add_manual(
+    data: ManualRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(handoff.add_manual(db, data.model_dump(), actor=_viewer_name(current_user)))
 
 
 @router.post("/confirm", dependencies=[require(PAGE_PERMISSION), audit_quiet("确认免疫LNP下单", "lnp_weekly")])

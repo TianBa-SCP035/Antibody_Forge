@@ -200,6 +200,36 @@ class QuantityTests(unittest.TestCase):
         )
         self.assertIsNone(mixed[0]["owner_name"])
 
+    def test_regular_drafts_skip_boost_stage(self):
+        projects = [{"project_code": "P", "experiment_id": "E", "target_name": "T"}]
+        mice = [{"experiment_id": "E", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"}]
+        antigens = [
+            {"experiment_id": "E", "antigen_id": "A1", "antigen_name": "a-LNP", "antigen_type": "LNP", "species": "人"},
+            {"experiment_id": "E", "antigen_id": "A2", "antigen_name": "b-LNP", "antigen_type": "LNP", "species": "猴"},
+        ]
+        steps = [
+            {
+                "experiment_id": "E", "group_id": "G1", "antigen_id": "A1",
+                "antigen_dose": "1", "date_actual": "2026-12-08", "stage_name": "一免",
+            },
+            {
+                "experiment_id": "E", "group_id": "G1", "antigen_id": "A2",
+                "antigen_dose": "1", "date_actual": "2026-12-09", "stage_name": "冲击",
+            },
+        ]
+        regular = drafts.regular_drafts(projects, mice, antigens, steps)
+        self.assertEqual(len(regular), 1)
+        self.assertEqual(regular[0]["order_kind"], "常规")
+        self.assertEqual(regular[0]["species"], "人")
+        only_boost = drafts.regular_drafts(
+            projects, mice, antigens,
+            [{
+                "experiment_id": "E", "group_id": "G1", "antigen_id": "A2",
+                "antigen_dose": "1", "date_actual": "2026-12-09", "stage_name": "冲击免疫",
+            }],
+        )
+        self.assertEqual(only_boost, [])
+
     def test_antigen_ids_split_inside_one_experiment(self):
         mice = [
             {"experiment_id": "E1", "group_id": "G1", "mouse_count": "10", "cage_position": "笼1"},
@@ -503,21 +533,46 @@ class LnpServiceTests(DbTestCase):
 
     def test_pull_sums_mouse_types_and_leaves_concentration_empty(self):
         self._scheme()
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-OLD-BOOST", source_key="boost:DSC-1", order_kind="冲击",
+            project_code="P1", species="人", status="未开始",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-OLD-BLANK", source_key="boost:DSC-BLANK", order_kind="冲击",
+            project_code="P9", species=None, status="未开始",
+        ))
+        self.db.add(DiscoveryWorkbench(
+            discovery_id="DSC-NEW", project_code="P1", experiment_id="P101", target_name="VISTA",
+            mouse_count=4, boost_antigen="再来一个LNP", status="待冲击", priority="正常",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="P101", antigen_id="A3", antigen_name="monkey-LNP",
+            antigen_type="LNP", species="猴",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="P101", group_id="G1", antigen_id="A3", antigen_dose="1",
+            date_actual="2026-12-09", stage_name="冲击免疫",
+        ))
+        self.db.commit()
         result = order_service.pull_from_scheme(self.db, created_by="杨静")
-        self.assertEqual(result["created"], 2)
+        self.assertEqual(result["created"], 1)
         regular = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.order_kind == "常规"))
         self.assertEqual(regular.single_amount, "37")
         self.assertEqual(regular.immune_times, 1)
+        self.assertEqual(regular.species, "人")
         self.assertEqual(regular.cage_position, "笼A、笼B")
         self.assertIsNone(regular.concentration)
         self.assertIsNone(regular.owner_name)
         self.assertNotEqual(regular.single_amount, "9.9")
-        boost = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.order_kind == "冲击"))
-        self.assertIsNone(boost.single_amount)
-        self.assertIn("不止一个", boost.gap_note or "")
-        self.assertIsNone(boost.concentration)
-        self.assertIsNone(boost.owner_name)
-        self.assertIsNone(boost.immune_times)
+        boosts = self.db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.order_kind == "冲击")).all()
+        self.assertEqual({row.lnp_order_id for row in boosts}, {"LNP-OLD-BOOST", "LNP-OLD-BLANK"})
+        kept = next(row for row in boosts if row.lnp_order_id == "LNP-OLD-BOOST")
+        blank = next(row for row in boosts if row.lnp_order_id == "LNP-OLD-BLANK")
+        self.assertEqual(kept.species, "人")
+        self.assertIsNone(blank.species)
+        self.assertIsNone(self.db.scalar(
+            select(MolecularLnpOrder).where(MolecularLnpOrder.source_key == "boost:DSC-NEW")
+        ))
         saved = order_service.save(self.db, {
             "id": regular.id,
             "concentration": "99",
@@ -891,6 +946,148 @@ class LnpServiceTests(DbTestCase):
         self.assertNotIn("project_id", saved)
         self.assertTrue(all("project_id" not in item for item in both["items"]))
 
+    def test_manual_handoff_keeps_typed_species_until_confirm(self):
+        self.db.add(SerumImmProject(experiment_id="E-S", project_code="P-SCHEME", target_name="VISTA&PD1", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-S", group_id="G1", mouse_count="10", cage_position="方案笼"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-S", antigen_id="A1", antigen_name="h-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-S", antigen_id="A2", antigen_name="m-LNP", antigen_type="LNP", species="猴",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-S", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            adjuvant_name="ADDAVAX", lnp_prep_volume="200ul", lipid_name="ALC", rna_kind="mRNA",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-S", group_id="G1", antigen_id="A2", stage_name="冲击",
+            antigen_dose="9ug", injection_volume="50ul", date_actual="2026-12-09",
+        ))
+        kept = MolecularLnpWeekly(
+            source_key="old-done-hand", week_start=date(2026, 12, 7), project_code="P-DONE",
+            single_amount="旧量", lipid="旧脂", qc_encapsulation="包", qc_concentration="浓",
+            qc_particle_size="径", remark="注", status="已确认",
+        )
+        self.db.add(kept)
+        self.db.commit()
+        orders_before = self.db.scalar(select(MolecularLnpOrder.id))
+
+        with self.assertRaisesRegex(ValueError, "需求量要写成数字"):
+            handoff.add_manual(self.db, {
+                "week_start": "2026-12-07", "order_kind": "冲击", "project_code": "P-HAND",
+                "single_amount": "10ug",
+            }, actor="李婉绮")
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-09",
+            "order_kind": "冲击",
+            "project_code": "P-HAND",
+            "target_name": "手填靶点",
+            "species": "狗",
+            "single_amount": "12.50",
+            "cage_position": "笼手",
+        }, actor="李婉绮")
+        plain = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-PLAIN",
+            "species": "鼠",
+            "single_amount": "3",
+        }, actor="王五")
+        self.assertEqual(added["order_kind"], "冲击")
+        self.assertEqual(added["species"], "狗")
+        self.assertEqual(added["single_amount"], "12.5")
+        self.assertIsNone(added["prepared_concentration"])
+        self.assertIsNone(added["adjuvant_name"])
+        self.assertIsNone(added["lnp_prep_volume"])
+        self.assertIsNone(added["rna_kind"])
+        self.assertNotIn("project_id", added)
+        self.assertTrue(added["can_confirm"])
+        self.assertFalse(added["confirmed"])
+        self.assertIsNone(self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-HAND")))
+        self.assertEqual(orders_before, self.db.scalar(select(MolecularLnpOrder.id)))
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        by_key = {item["source_key"]: item for item in listed["items"]}
+        scheme = next(item for item in listed["items"] if item["project_code"] == "P-SCHEME")
+        manual = by_key[added["source_key"]]
+        self.assertEqual(scheme["order_kind"], "常规")
+        self.assertEqual(scheme["species"], "人")
+        self.assertEqual(scheme["prepared_concentration"], "10ug/100ul")
+        self.assertEqual(scheme["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(scheme["rna_kind"], "mRNA")
+        self.assertIn("project_id", scheme)
+        self.assertEqual(manual["species"], "狗")
+        self.assertEqual(manual["cage_position"], "笼手")
+        self.assertIsNone(manual["prepared_concentration"])
+        self.assertIsNone(manual["lipid"])
+        self.assertNotIn("project_id", manual)
+        self.assertFalse(manual["can_confirm"])
+        self.assertTrue(by_key[plain["source_key"]]["can_confirm"])
+
+        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        self.assertNotIn("P-HAND", [item["project_code"] for item in hidden["items"]])
+        self.assertTrue(hidden["progress"]["all_confirmed"])
+        self.assertEqual(hidden["progress"]["pending_owners"], [])
+        self.assertEqual(weekly_service.confirm_batch(self.db, "2026-12-07", actor="李婉绮")["confirmed"], 0)
+        pending = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"]))
+        self.assertEqual(pending.status, "待确认")
+        with self.assertRaisesRegex(ValueError, "手填的行要在免疫LNP下单中转确认"):
+            weekly_service.confirm(self.db, {"id": pending.id}, confirmed_by="李婉绮")
+        with self.assertRaisesRegex(ValueError, "只能确认自己负责的"):
+            handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="王五")
+
+        saved = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(saved["status"], "已确认")
+        self.assertEqual(saved["species"], "狗")
+        self.assertEqual(saved["single_amount"], "12.5")
+        self.assertEqual(saved["target_name"], "手填靶点")
+        self.assertEqual(saved["cage_position"], "笼手")
+        self.assertIsNone(saved["concentration"])
+        self.assertIsNone(saved["lipid"])
+        self.assertEqual(saved["confirmed_by"], "李婉绮")
+        handoff.confirm_handoff(self.db, plain["source_key"], "2026-12-07", actor="王五")
+        yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        self.assertEqual(
+            [item["project_code"] for item in yang["items"] if item["project_code"] in {"P-HAND", "P-PLAIN"}],
+            ["P-HAND", "P-PLAIN"],
+        )
+        boost_row = next(item for item in yang["items"] if item["project_code"] == "P-HAND")
+        plain_row = next(item for item in yang["items"] if item["project_code"] == "P-PLAIN")
+        self.assertEqual(boost_row["boost_label"], "冲击免")
+        self.assertEqual(boost_row["species"], "狗")
+        self.assertNotIn("boost_label", plain_row)
+        plain_view = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertTrue(all("boost_label" not in item for item in plain_view["items"]))
+
+        row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-HAND"))
+        row.single_amount = "改"
+        row.lipid = "脂"
+        row.qc_encapsulation = "包"
+        row.qc_concentration = "浓"
+        row.qc_particle_size = "径"
+        row.remark = "注"
+        self.db.commit()
+        again = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(again["species"], "狗")
+        self.assertEqual(again["single_amount"], "改")
+        self.assertEqual(again["lipid"], "脂")
+        self.assertEqual(again["qc_encapsulation"], "包")
+        self.assertEqual(again["qc_concentration"], "浓")
+        self.assertEqual(again["qc_particle_size"], "径")
+        self.assertEqual(again["remark"], "注")
+        self.db.refresh(kept)
+        self.assertEqual(kept.single_amount, "旧量")
+        self.assertEqual(kept.lipid, "旧脂")
+        self.assertEqual(kept.remark, "注")
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.db.refresh(kept)
+        self.assertEqual(row.species, "狗")
+        self.assertEqual(row.single_amount, "改")
+        self.assertEqual(row.lipid, "脂")
+        self.assertEqual(kept.single_amount, "旧量")
+
     def test_handoff_list_project_id_follows_dosing_experiment(self):
         def add(experiment_id, project_code, antigen_name, day):
             self.db.add(SerumImmProject(
@@ -1042,6 +1239,10 @@ class LnpServiceTests(DbTestCase):
         row.qc_concentration = "浓"
         row.qc_particle_size = "径"
         row.remark = "注"
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-OLD-B", source_key="boost:DSC-OLD", order_kind="冲击",
+            project_code="P-B", species="人", status="未开始",
+        ))
         self.db.commit()
         order_service.pull_from_scheme(self.db, created_by="测试")
         orders = order_service.get_list(self.db, {"limit": 50})
@@ -1056,8 +1257,15 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(order_by_code["P-N"]["lipid"])
         self.assertEqual(order_by_code["P-B"]["lnp_prep_volume"], "不进中转")
         self.assertEqual(order_by_code["P-B"]["adjuvant_name"], "冲击佐剂")
-        self.assertEqual(order_by_code["P-B"]["lipid"], "不猜")
-        self.assertEqual(order_by_code["P-B"]["other_component"], "ATP")
+        self.assertIsNone(order_by_code["P-B"]["lipid"])
+        self.assertIsNone(order_by_code["P-B"]["other_component"])
+        self.assertEqual(order_by_code["P-B"]["species"], "人")
+        self.assertEqual(order_by_code["P-B"]["order_kind"], "冲击")
+        boost_rows = self.db.scalars(
+            select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-B")
+        ).all()
+        self.assertEqual(len(boost_rows), 1)
+        self.assertEqual(boost_rows[0].species, "人")
         self.assertIsNone(order_by_code["P-TEMP"]["adjuvant_name"])
         self.assertIsNone(order_by_code["P-TEMP"]["lnp_prep_volume"])
         self.assertIsNone(order_by_code["P-TEMP"]["lipid"])
@@ -1238,8 +1446,7 @@ class LnpServiceTests(DbTestCase):
             {"source_key": f"{long_prefix}|A", "order_kind": "常规", "project_code": "P1", "target_name": "VISTA"},
             {"source_key": f"{long_prefix}|B", "order_kind": "常规", "project_code": "P1", "target_name": "PD1"},
         ]
-        with patch("modules.molecular_cell.lnp.order_service.regular_drafts", return_value=fake_order_drafts), \
-                patch("modules.molecular_cell.lnp.order_service.boost_drafts", return_value=[]):
+        with patch("modules.molecular_cell.lnp.order_service.regular_drafts", return_value=fake_order_drafts):
             pulled = order_service.pull_from_scheme(self.db, created_by="测试员")
         self.assertEqual((pulled["created"], pulled["updated"]), (1, 1))
 

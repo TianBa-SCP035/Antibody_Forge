@@ -33,7 +33,7 @@ from modules.molecular_cell.lnp.amount import (
     stock_remaining,
     week_monday,
 )
-from modules.molecular_cell.lnp.drafts import weekly_drafts
+from modules.molecular_cell.lnp.drafts import is_manual_key, manual_kind, weekly_drafts
 from modules.molecular_cell.lnp.library_service import (
     CHECKOUT_APPROVED,
     CHECKOUT_PENDING,
@@ -208,6 +208,7 @@ def fill_blank_owners(db: Session, monday: date) -> None:
     rows = db.scalars(select(_W).where(
         _W.week_start == monday,
         _W.status != STATUS_DONE,
+        ~_W.source_key.like("manual|%"),
         or_(_W.owner_name.is_(None), _W.owner_name == ""),
     )).all()
     if not rows:
@@ -249,7 +250,11 @@ def week_progress(db: Session, monday: date) -> dict[str, Any]:
     """按这一周全部未确认统计，不看当前人能不能在列表里看见这些行。"""
     grouped = db.execute(
         select(_W.owner_name, func.count())
-        .where(_W.week_start == monday, _W.status != STATUS_DONE)
+        .where(
+            _W.week_start == monday,
+            _W.status != STATUS_DONE,
+            ~_W.source_key.like("manual|%"),
+        )
         .group_by(_W.owner_name)
     ).all()
     pending: list[dict[str, Any]] = []
@@ -290,12 +295,20 @@ def _confirmed_only_sort_key(row: _W, is_boost: bool) -> tuple:
 
 
 def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
-    """冲击免看免疫步骤阶段名，阶段以「冲击」开头（冲击、冲击免疫）。不另建状态。"""
+    """冲击免看免疫步骤阶段名，阶段以「冲击」开头（冲击、冲击免疫）。中转手填的冲击同样算。不另建状态。"""
     if not rows:
         return set()
+    marked: set[int] = set()
+    scheme_rows: list[_W] = []
+    for row in rows:
+        if manual_kind(row.source_key) == "冲击":
+            if row.id is not None:
+                marked.add(row.id)
+            continue
+        scheme_rows.append(row)
     codes: set[str] = set()
     experiment_ids: set[str] = set()
-    for row in rows:
+    for row in scheme_rows:
         code = str(row.project_code or "").strip()
         if code:
             codes.add(code)
@@ -322,7 +335,7 @@ def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
         if code:
             experiments_for_code.setdefault(code, set()).add(experiment_id)
     if not experiment_ids:
-        return set()
+        return marked
     steps = db.scalars(select(SerumImmStep).where(SerumImmStep.experiment_id.in_(experiment_ids))).all()
     antigens = db.scalars(select(SerumImmAntigen).where(SerumImmAntigen.experiment_id.in_(experiment_ids))).all()
     antigen_by_id = {
@@ -345,8 +358,7 @@ def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
             name = str(getattr(antigen, "antigen_name", None) or "").strip()
             if name:
                 events.add((experiment_id, day, name))
-    marked: set[int] = set()
-    for row in rows:
+    for row in scheme_rows:
         day = row.dose_date.isoformat() if isinstance(row.dose_date, date) else date_text(row.dose_date)
         name = str(row.antigen_name or "").strip()
         if not day or not name:
@@ -438,6 +450,8 @@ def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) 
         raise NotFoundError(MISSING_ROW)
     if row.status == STATUS_DONE:
         raise ValueError("已经确认，不能再改")
+    if is_manual_key(row.source_key):
+        raise ValueError("手填的行要在免疫LNP下单中转确认")
     if not _owns(row, confirmed_by):
         raise ForbiddenError("只能确认自己负责的行")
     row.status = STATUS_DONE
@@ -456,7 +470,12 @@ def confirm_batch(db: Session, week_start: Any, actor: str | None = None) -> dic
         return {"confirmed": 0, "week_start": monday.isoformat()}
     rows = db.scalars(
         select(_W)
-        .where(_W.week_start == monday, _W.status != STATUS_DONE, _W.owner_name == name)
+        .where(
+            _W.week_start == monday,
+            _W.status != STATUS_DONE,
+            _W.owner_name == name,
+            ~_W.source_key.like("manual|%"),
+        )
         .order_by(_W.id.asc())
         .with_for_update()
     ).all()

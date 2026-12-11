@@ -11,11 +11,11 @@ from functools import partial
 from io import BytesIO
 from typing import Any
 
-from sqlalchemy import String, and_, case, cast, func, not_, or_, select
+from sqlalchemy import String, and_, case, cast, func, literal, not_, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from core.errors import ForbiddenError, NotFoundError
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from modules.discovery.synthesis_progress import affinity_files, positive_rate
@@ -1037,6 +1037,74 @@ def _apply_list_filters(
     return stmt
 
 
+_AFFINITY_EPOCH = literal("1000-01-01 00:00:00")
+
+
+def _latest_affinity_file(kind: str, column):
+    return (
+        select(func.max(column))
+        .where(
+            DiscoverySynthesisFile.order_id == DiscoverySynthesisOrder.id,
+            DiscoverySynthesisFile.file_kind == kind,
+        )
+        .correlate(DiscoverySynthesisOrder)
+        .scalar_subquery()
+    )
+
+
+def _later(left, right):
+    return case((left >= right, left), else_=right)
+
+
+def _affinity_recency_clauses():
+    """没指定列排序时：最近做了亲和力的在最前。
+
+    近不近看三样里最晚的：亲和力结果上传时间、亲和力日期、新写上日期的时刻。
+    没有日期也没传过亲和力结果的排在后面。点了列头或队列号时不走这里。
+    """
+    # 都收成 YYYY-MM-DD[ HH:MM:SS] 再比。日期列没有时刻，字符串序仍是日历先后；同一天里上传时间更长，排在日期前面。
+    upload_at = func.coalesce(
+        cast(
+            _latest_affinity_file(affinity_files.AFFINITY_RESULT_KIND, DiscoverySynthesisFile.created_at),
+            String,
+        ),
+        _AFFINITY_EPOCH,
+    )
+    touch_at = func.coalesce(
+        cast(
+            _latest_affinity_file(affinity_files.AFFINITY_TOUCH_KIND, DiscoverySynthesisFile.created_at),
+            String,
+        ),
+        _AFFINITY_EPOCH,
+    )
+    date_at = func.coalesce(cast(DiscoverySynthesisOrder.affinity_date, String), _AFFINITY_EPOCH)
+    has_date = and_(
+        DiscoverySynthesisOrder.affinity_date.is_not(None),
+        DiscoverySynthesisOrder.affinity_date != "",
+    )
+    has_result = _latest_affinity_file(
+        affinity_files.AFFINITY_RESULT_KIND, DiscoverySynthesisFile.created_at
+    ).is_not(None)
+    in_front = or_(has_date, has_result)
+    recency = _later(_later(upload_at, touch_at), date_at)
+    action_id = _later(
+        func.coalesce(
+            _latest_affinity_file(affinity_files.AFFINITY_RESULT_KIND, DiscoverySynthesisFile.id),
+            0,
+        ),
+        func.coalesce(
+            _latest_affinity_file(affinity_files.AFFINITY_TOUCH_KIND, DiscoverySynthesisFile.id),
+            0,
+        ),
+    )
+    return (
+        case((in_front, 0), else_=1),
+        case((in_front, recency), else_=None).desc(),
+        case((in_front, action_id), else_=0).desc(),
+        DiscoverySynthesisOrder.id.desc(),
+    )
+
+
 def _list_order(data: dict[str, Any] | None = None):
     payload = data or {}
     field = str(payload.get("sort_field") or "").strip()
@@ -1044,6 +1112,14 @@ def _list_order(data: dict[str, Any] | None = None):
     spec = HEADER_COLUMNS.get(field)
     if spec is not None and direction in {"asc", "desc"}:
         return header_sort_clauses(spec, direction, DiscoverySynthesisOrder.id)
+    if field == "sort_order":
+        return list_order_clauses(
+            field,
+            DiscoverySynthesisOrder.sort_order,
+            DiscoverySynthesisOrder.id,
+        )
+    if not field:
+        return _affinity_recency_clauses()
     return list_order_clauses(
         field,
         DiscoverySynthesisOrder.sort_order,
@@ -1460,6 +1536,7 @@ def save(
     previous_target_type = (row.target_type or "").strip()
     previous_owner = row.owner
     previous_status = row.status
+    previous_affinity_date = "" if is_new else str(row.affinity_date or "").strip()
     had_reason = bool(str(row.report_reason or "").strip())
     _apply_fields(row, payload)
     _touch_owner_claim(row, previous_owner)
@@ -1537,6 +1614,10 @@ def save(
         and row.status == STATUS_COMPLETED
     ):
         raise CompletionConfirmRequired(_completion_confirm_message(row, scopes))
+
+    written_affinity_date = str(row.affinity_date or "").strip()
+    if "affinity_date" in payload and written_affinity_date and written_affinity_date != previous_affinity_date:
+        affinity_files.stamp_affinity_touch(db, row)
 
     apply_queue(
         db,

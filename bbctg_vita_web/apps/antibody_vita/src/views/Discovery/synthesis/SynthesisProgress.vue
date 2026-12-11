@@ -1724,9 +1724,10 @@ export default {
     persistListFilters() {
       const key = this.listFilterStorageKey()
       if (!key) return
+      // 列头排序只在这一次打开里有效。关掉再进仍按亲和力新作在前，不把上次点的列头记下来。
       saveListFilters(key, {
         ...this.listFilterExtras(),
-        listQuery: { ...this.listQuery },
+        listQuery: { ...this.listQuery, sort_field: '', sort_dir: '' },
         headerFilters: this.headerFilters,
       })
     },
@@ -1734,7 +1735,9 @@ export default {
       const key = this.listFilterStorageKey()
       const state = key ? loadListFilters(key) : null
       if (!state) return
-      if (state.listQuery && typeof state.listQuery === 'object') Object.assign(this.listQuery, state.listQuery)
+      if (state.listQuery && typeof state.listQuery === 'object') {
+        Object.assign(this.listQuery, state.listQuery, { sort_field: '', sort_dir: '' })
+      }
       this.restoreHeaderFilters?.(state.headerFilters)
       this.restoreListFilterExtras(state)
     },

@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 from sqlalchemy import event, func, select, update
 
 from core.config import get_settings
-from core.errors import ConflictError, ForbiddenError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
@@ -986,7 +986,8 @@ class SynthesisOptionsAndListTests(DbTestCase):
         active = service.save(self.db, {"target_name": "SLC3A2", "order_no": "BAO1"}, created_by="测试员")
 
         default_list = service.get_list(self.db, {})["items"]
-        self.assertEqual([item["id"] for item in default_list], [active["id"], completed["id"]])
+        # 打开列表时，写过亲和力日期的在前；没做亲和力的仍在后面。
+        self.assertEqual([item["id"] for item in default_list], [completed["id"], active["id"]])
         queue_list = service.get_list(self.db, {"sort_field": "sort_order"})["items"]
         self.assertEqual(queue_list[0]["id"], active["id"])
         self.assertEqual(queue_list[0]["sort_order"], 1)
@@ -2200,4 +2201,92 @@ class FlowPendingListTests(DbTestCase):
         full_headers = [cell.value for cell in next(load_workbook(full_output).active.iter_rows(max_row=1))]
         self.assertIn("亲和力日期", full_headers)
         self.assertIn("负责人", full_headers)
+
+
+class AffinityRecencyOrderTests(DbTestCase):
+    """打开列表时亲和力新作在最前；没有日期也没传过结果的不插到前面。"""
+
+    tables = TABLES
+
+    def names(self, **payload):
+        data = service.get_list(self.db, {"limit": 50, **payload})
+        return [item["target_name"] for item in data["items"]]
+
+    def forget_touch(self, order_id):
+        rows = self.db.scalars(
+            select(DiscoverySynthesisFile).where(
+                DiscoverySynthesisFile.order_id == order_id,
+                DiscoverySynthesisFile.file_kind == affinity_files.AFFINITY_TOUCH_KIND,
+            )
+        ).all()
+        for row in rows:
+            self.db.delete(row)
+        self.db.commit()
+
+    def plant_excel(self, order_id, when):
+        self.db.add(
+            DiscoverySynthesisFile(
+                order_id=order_id,
+                file_kind="affinity_excel",
+                original_name="aff.xlsx",
+                storage_path=f"orders/{order_id}/aff.xlsx",
+                byte_size=4,
+                created_at=when,
+            )
+        )
+        self.db.commit()
+
+    def test_new_affinity_action_stays_in_front_until_a_newer_one(self):
+        dated_m = service.save(self.db, {"target_name": "M", "affinity_date": "2026-06-01"})
+        dated_z = service.save(self.db, {"target_name": "Z", "affinity_date": "2026-08-01"})
+        service.save(self.db, {"target_name": "A"})
+        file_only = service.save(self.db, {"target_name": "F"})
+        self.forget_touch(dated_m["id"])
+        self.forget_touch(dated_z["id"])
+        self.plant_excel(file_only["id"], datetime(2026, 1, 15, 9, 0, 0))
+        # 旧单没有补名次：按已有日期和上传时间，八月在六月前，只有结果文件的一月再往后，空白最后。
+        self.assertEqual(self.names(), ["Z", "M", "F", "A"])
+
+        self.plant_excel(dated_m["id"], datetime(2026, 12, 1, 8, 0, 0))
+        self.assertEqual(self.names(), ["M", "Z", "F", "A"])
+
+        # 新写上的日期比日历上的旧，仍排到第一；刚才那张退到第二，不掉到没做亲和力的后面。
+        service.save(self.db, {"id": dated_z["id"], "affinity_date": "2020-01-01"})
+        self.assertEqual(self.names(), ["Z", "M", "F", "A"])
+        service.save(self.db, {"id": dated_m["id"], "remark": "只改备注"})
+        self.assertEqual(self.names(), ["Z", "M", "F", "A"])
+
+        self.plant_excel(file_only["id"], datetime(2099, 1, 1, 0, 0, 0))
+        self.assertEqual(self.names(), ["F", "Z", "M", "A"])
+
+        self.assertEqual(
+            self.names(sort_field="target_name", sort_dir="asc"),
+            ["A", "F", "M", "Z"],
+        )
+        self.assertEqual(self.names(), ["F", "Z", "M", "A"])
+
+        for name in ("F", "Z", "M", "A"):
+            row = self.db.scalar(select(DiscoverySynthesisOrder).where(DiscoverySynthesisOrder.target_name == name))
+            row.flow_status = "流式待检测"
+        self.db.commit()
+        self.assertEqual(self.names(flow_pending=True), ["F", "Z", "M", "A"])
+
+        output, _filename = service.export_list_workbook(self.db, {})
+        sheet = load_workbook(output).active
+        headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
+        name_at = headers.index("靶点名称")
+        exported = [row[name_at] for row in sheet.iter_rows(min_row=2, values_only=True)]
+        self.assertEqual(exported, ["F", "Z", "M", "A"])
+
+        listed = affinity_files.list_files(self.db, dated_z["id"])
+        self.assertNotIn(affinity_files.AFFINITY_TOUCH_KIND, {item["file_kind"] for item in listed})
+        touch = self.db.scalar(
+            select(DiscoverySynthesisFile).where(
+                DiscoverySynthesisFile.order_id == dated_z["id"],
+                DiscoverySynthesisFile.file_kind == affinity_files.AFFINITY_TOUCH_KIND,
+            )
+        )
+        self.assertIsNotNone(touch)
+        with self.assertRaises(NotFoundError):
+            affinity_files.load_file(self.db, touch.id)
 

@@ -21,6 +21,7 @@ from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
+from utils.clock import now_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
 _File = DiscoverySynthesisFile
@@ -39,6 +40,9 @@ ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
 # 列表上的结果分组。和抽屉验证文件的 zip / abi / fast / table / clc / other 分开。
 AFFINITY_RESULT_KIND = "affinity_excel"
+# 新写上亲和力日期的时间。不进文件列表，不参与阳性率，也不当一份结果文件。
+AFFINITY_TOUCH_KIND = "aff_touch"
+AFFINITY_TOUCH_PATH = "affinity-touch/stamp"
 AFFINITY_RAW_KIND = "affinity_raw"
 FLOW_EXCEL_KIND = "flow_excel"
 FLOW_PPT_KIND = "flow_ppt"
@@ -361,8 +365,37 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _Order:
 
 def list_files(db: Session, order_id: int) -> list[dict[str, Any]]:
     load_order(db, order_id)
-    rows = db.scalars(select(_File).where(_File.order_id == order_id).order_by(_File.id)).all()
+    rows = db.scalars(
+        select(_File)
+        .where(_File.order_id == order_id, _File.file_kind != AFFINITY_TOUCH_KIND)
+        .order_by(_File.id)
+    ).all()
     return [item.to_dict() for item in rows]
+
+
+def stamp_affinity_touch(db: Session, row: _Order) -> None:
+    """亲和力日期这次写成了新值：记下这个时刻，列表才能把这张工单推到最前。
+
+    旧单没有这条记录，仍按已有的日期和亲和力结果上传时间排，不补历史名次。
+    """
+    db.flush()
+    order_id = int(row.id)
+    for item in db.scalars(
+        select(_File).where(_File.order_id == order_id, _File.file_kind == AFFINITY_TOUCH_KIND)
+    ).all():
+        db.delete(item)
+    db.flush()
+    db.add(
+        _File(
+            order_id=order_id,
+            file_kind=AFFINITY_TOUCH_KIND,
+            original_name="affinity-touch",
+            storage_path=AFFINITY_TOUCH_PATH,
+            byte_size=0,
+            created_at=now_local(),
+        )
+    )
+    db.flush()
 
 
 def normalize_channel(value: str | None) -> str | None:
@@ -386,7 +419,7 @@ def is_flow_result(kind: str | None) -> bool:
 
 def load_file(db: Session, file_id: int) -> _File:
     record = db.get(_File, file_id)
-    if record is None:
+    if record is None or record.file_kind == AFFINITY_TOUCH_KIND:
         raise NotFoundError(MISSING_FILE)
     return record
 
@@ -595,6 +628,8 @@ def remove_order_files(db: Session, order_id: int) -> list[str]:
 
 def unlink_stored(paths: list[str]) -> None:
     for storage in paths:
+        if str(storage or "").replace("\\", "/") == AFFINITY_TOUCH_PATH:
+            continue
         try:
             _full_path(storage).unlink(missing_ok=True)
         except ValueError:

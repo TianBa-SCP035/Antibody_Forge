@@ -9,7 +9,8 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import weekly_service as service
 from modules.molecular_cell.lnp.amount import week_monday
-from modules.molecular_cell.module_manage import can_manage
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import can_manage, require_module_manage
 from modules.system.audit_routes import audit_quiet
 from utils.clock import now_local
 from utils.uploads import read_limited, upload_filename
@@ -24,6 +25,10 @@ class ListRequest(BaseModel):
 
 
 class ConfirmRequest(BaseModel):
+    id: int = Field(gt=0)
+
+
+class IdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
@@ -118,6 +123,18 @@ def checkout_yield(
 ) -> dict:
     payload = data.model_dump() if data else {}
     return success(service.checkout_week(db, payload.get("week_start"), applicant=actor_name(current_user)))
+
+
+@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除每周LNP需求", "lnp_weekly")])
+def delete_row(
+    data: IdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "lnp_weekly")
+    result = service.delete_row(db, data.id)
+    forget_now(db, "lnp_weekly", [data.id])
+    return success(result)
 
 
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])

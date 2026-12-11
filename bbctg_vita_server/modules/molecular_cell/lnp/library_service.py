@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from modules.molecular_cell.menu_unread.service import remember_new
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularMrnaCheckout, MolecularMrnaQcImage, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import (
@@ -689,6 +689,51 @@ def qc_download(db: Session, file_id: int) -> tuple[Path, str]:
     if not path.is_file():
         raise NotFoundError(MISSING_IMAGE)
     return path, record.original_name
+
+
+def _exclusive_qc_paths(db: Session, images: list[_Q]) -> list[str]:
+    """只收没有别的质检图还在用的文件。共用文件留给别的库存和未匹配记录。"""
+    own_ids = [image.id for image in images]
+    paths: list[str] = []
+    seen: set[str] = set()
+    for image in images:
+        storage = (image.storage_path or "").strip()
+        if not storage or storage in seen:
+            continue
+        seen.add(storage)
+        shared = db.scalar(
+            select(_Q.id).where(_Q.storage_path == storage, _Q.id.not_in(own_ids)).limit(1)
+        )
+        if shared is None:
+            paths.append(storage)
+    return paths
+
+
+def delete_stock(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一条库存和它自己的质检图。有出库记录就整次拒绝，不级联删出库。"""
+    row = load_stock(db, row_id, lock=True)
+    linked = db.scalar(select(_C.id).where(_C.stock_id == row.id).limit(1))
+    if linked is not None:
+        raise ConflictError("这条库存还有出库记录，不能删除")
+    images = list(db.scalars(select(_Q).where(_Q.stock_id == row.id)))
+    paths = _exclusive_qc_paths(db, images)
+    for image in images:
+        db.delete(image)
+    if images:
+        db.flush()
+    deleted_id = int(row.id)
+    db.delete(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ConflictError("这条库存还有出库记录，不能删除") from None
+    for storage in paths:
+        try:
+            _full_path(storage).unlink(missing_ok=True)
+        except ValueError:
+            continue
+    return {"id": deleted_id}
 
 
 def locations_for_target(db: Session, target: str | None) -> str | None:

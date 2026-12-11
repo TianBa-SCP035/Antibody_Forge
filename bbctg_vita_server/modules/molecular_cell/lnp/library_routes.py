@@ -9,8 +9,10 @@ from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require, require_holder
+from modules.auth.permissions import UserContext, get_user_context, require, require_holder
 from modules.molecular_cell.lnp import library_service as service
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import require_module_manage
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
@@ -50,6 +52,10 @@ class AssignRequest(BaseModel):
     stock_id: int = Field(gt=0)
 
 
+class IdRequest(BaseModel):
+    id: int = Field(gt=0)
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_stocks(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
@@ -80,6 +86,18 @@ def save_stock(
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+
+
+@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除mRNA库库存", "mrna_library")])
+def delete_stock(
+    data: IdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "mrna_library")
+    result = service.delete_stock(db, data.id)
+    forget_now(db, "mrna_library", [data.id])
+    return success(result)
 
 
 @router.post("/save-batch", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量保存mRNA库", "mrna_library")])

@@ -22,3 +22,7 @@ export function pullLnpOrders() {
 export function stampLnpOrder(data: { id: number; action: string }) {
   return requestClient.post(`${BASE}/stamp`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
+
+export function deleteLnpOrder(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}

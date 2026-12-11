@@ -1,4 +1,4 @@
-"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
+"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示，周一刷新也不删。管理人可以单独删掉一行。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
 
 from __future__ import annotations
 
@@ -503,6 +503,17 @@ def save_remark(db: Session, data: dict[str, Any], *, can_manage_remark: bool = 
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def delete_row(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一行每周需求。待确认和已确认都能删。不改免疫步骤，也不改下单。"""
+    row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    return {"id": deleted_id}
 
 
 EXPORT_COLUMNS = (

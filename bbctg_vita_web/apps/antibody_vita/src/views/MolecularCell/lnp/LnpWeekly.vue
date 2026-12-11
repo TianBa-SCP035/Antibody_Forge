@@ -126,6 +126,23 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+          <template #default="{ row }">
+            <div v-if="row.id && !row.sample" class="action-cell" @click.stop>
+              <ElButton
+                class="list-table-action-btn mol-round-action"
+                type="danger"
+                plain
+                round
+                :icon="Delete"
+                title="删除这一行每周需求"
+                :disabled="deletingId === row.id"
+                @mousedown.stop
+                @click.stop="deleteRow(row)"
+              >删除</ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -201,7 +218,7 @@
 </template>
 
 <script>
-import { Upload } from '@element-plus/icons-vue'
+import { Delete, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElCard,
@@ -225,6 +242,7 @@ import {
   checkoutLnpYield,
   confirmLnpWeekly,
   confirmLnpWeeklyBatch,
+  deleteLnpWeekly,
   exportLnpWeekly,
   fetchLnpWeekly,
   fetchLnpYieldFormulas,
@@ -235,6 +253,7 @@ import {
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
+import { canManageModule } from '#/utils/molecularManage'
 
 function isoDate(day) {
   const month = String(day.getMonth() + 1).padStart(2, '0')
@@ -301,10 +320,12 @@ export default {
     const year = new Date().getFullYear()
     return {
       Upload,
+      Delete,
       loading: false,
       generating: false,
       exporting: false,
       confirming: false,
+      deletingId: null,
       importing: false,
       list: [],
       checkedIds: [],
@@ -336,6 +357,9 @@ export default {
     },
     canConfirm() {
       return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
+    },
+    canManage() {
+      return canManageModule(this.userInfo, 'molecular.lnp.manage')
     },
     ownsEditing() {
       return this.ownsRow(this.editingRow)
@@ -666,6 +690,33 @@ export default {
         this.yieldCheckingOut = false
       }
     },
+    async deleteRow(row) {
+      if (!this.canManage || !row?.id || row.sample || this.deletingId) return
+      const label = row.project_code || '这一行'
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${label}？只删这一行每周需求，不能恢复。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.deletingId = row.id
+      try {
+        await deleteLnpWeekly(row.id)
+        if (this.editingRow?.id === row.id) {
+          this.drawerVisible = false
+          this.editingRow = null
+        }
+        ElMessage.success('已删除')
+        await this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.deletingId = null
+      }
+    },
     async confirmBatch() {
       if (!this.canConfirm || this.confirming) return
       try {
@@ -716,6 +767,12 @@ export default {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.action-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .week-year,

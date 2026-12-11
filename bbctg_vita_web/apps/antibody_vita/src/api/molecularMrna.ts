@@ -21,6 +21,10 @@ export function saveMrnaStock(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function deleteMrnaStock(id: number) {
+  return requestClient.post(`${BASE}/delete`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function saveMrnaStockBatch(data: { items: Record<string, unknown>[] }) {
   return requestClient.post(`${BASE}/save-batch`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }

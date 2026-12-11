@@ -15,7 +15,7 @@ from openpyxl import Workbook, load_workbook
 
 from sqlalchemy import event, select, update
 
-from core.errors import ForbiddenError
+from core.errors import ConflictError, ForbiddenError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoveryWorkbench
@@ -32,6 +32,7 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_service, location, order_service, weekly_routes, weekly_service
+from modules.molecular_cell.module_manage import can_manage
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
 from modules.registry import FEATURE_INDEX
@@ -54,9 +55,15 @@ SCHEME_TABLES = (
 )
 
 
-def _user(permissions) -> UserContext:
+def _user(permissions, *, job_no=None, is_superuser=False) -> UserContext:
     return UserContext(
-        id=2, username="tester", display_name="测试员", roles=[], permissions=list(permissions), is_superuser=False,
+        id=2,
+        username="tester",
+        display_name="测试员",
+        roles=[],
+        permissions=list(permissions),
+        is_superuser=is_superuser,
+        job_no=job_no,
     )
 
 
@@ -2003,6 +2010,93 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.qc_particle_size, "径")
         self.assertEqual(row.remark, "注")
 
+    def test_delete_removes_one_row_and_keeps_neighbors(self):
+        project = SerumImmProject(experiment_id="E-ONE", project_code="P-ONE", target_name="VISTA")
+        order = MolecularLnpOrder(lnp_order_id="LNP-261211-ONE001", order_kind="常规", status="未开始", project_code="P-ONE")
+        kept_order = MolecularLnpOrder(lnp_order_id="LNP-261211-ONE002", order_kind="常规", status="线性完成", project_code="P-ONE")
+        pending = MolecularLnpWeekly(
+            source_key="2026-12-14|P-ONE|pending",
+            week_start=date(2026, 12, 14),
+            project_code="P-ONE",
+            status="待确认",
+        )
+        confirmed = MolecularLnpWeekly(
+            source_key="2026-12-14|P-ONE|done",
+            week_start=date(2026, 12, 14),
+            project_code="P-ONE",
+            status="已确认",
+        )
+        self.db.add_all([project, order, kept_order, pending, confirmed])
+        self.db.commit()
+        order_service.delete_order(self.db, order.id)
+        self.assertIsNone(self.db.get(MolecularLnpOrder, order.id))
+        self.assertEqual(self.db.get(MolecularLnpOrder, kept_order.id).status, "线性完成")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).status, "待确认")
+        self.assertEqual(self.db.get(SerumImmProject, project.id).project_code, "P-ONE")
+        weekly_service.delete_row(self.db, pending.id)
+        weekly_service.delete_row(self.db, confirmed.id)
+        self.assertIsNone(self.db.get(MolecularLnpWeekly, pending.id))
+        self.assertIsNone(self.db.get(MolecularLnpWeekly, confirmed.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
+
+        first = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "tube_count": "1", "library_no": "M201",
+        })
+        second = library_service.save(self.db, {
+            "target_name": "PD1", "batch_no": "B2", "tube_count": "1", "library_no": "M202",
+        })
+        blocked = library_service.save(self.db, {
+            "target_name": "CD19", "batch_no": "B3", "tube_count": "1", "library_no": "M203",
+        })
+        self.db.add(MolecularMrnaCheckout(
+            request_no="MCK-261211-ONE01", stock_id=blocked["id"], quantity="2", status="已通过",
+        ))
+        self.db.commit()
+        with self.assertRaisesRegex(ConflictError, "出库记录"):
+            library_service.delete_stock(self.db, blocked["id"])
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, blocked["id"]))
+        self.assertIsNotNone(self.db.scalar(
+            select(MolecularMrnaCheckout.id).where(MolecularMrnaCheckout.stock_id == blocked["id"])
+        ))
+        with tempfile.TemporaryDirectory() as folder:
+            gel = SimpleNamespace(filename="M201-M202.png", file=io.BytesIO(b"png"), content_type="image/png")
+            flow = SimpleNamespace(filename="vista.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                shared = library_service.upload_qc(self.db, gel, "", image_kind="线性胶图")
+                own = library_service.upload_qc(self.db, flow, "VISTA B1", image_kind="mRNA转染流式结果")
+                shared_path = shared["items"][0]["storage_path"]
+                own_path = next(item["storage_path"] for item in own["items"] if item["stock_id"] == first["id"])
+                library_service.delete_stock(self.db, first["id"])
+                self.assertFalse((Path(folder) / own_path.lstrip("/")).is_file())
+                self.assertTrue((Path(folder) / shared_path.lstrip("/")).is_file())
+        self.assertIsNone(self.db.get(MolecularMrnaStock, first["id"]))
+        self.assertEqual(
+            list(self.db.scalars(select(MolecularMrnaQcImage).where(MolecularMrnaQcImage.stock_id == first["id"]))),
+            [],
+        )
+        kept = list(self.db.scalars(select(MolecularMrnaQcImage).where(MolecularMrnaQcImage.stock_id == second["id"])))
+        self.assertEqual(len(kept), 1)
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, second["id"]))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, blocked["id"]))
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
+
+
+class LnpManageGateTests(unittest.TestCase):
+    def test_delete_gate_is_manager_or_total_admin(self):
+        page = _user({
+            "molecular.page.lnp_order",
+            "molecular.page.mrna_library",
+            "molecular.page.lnp_weekly",
+        })
+        superuser = _user(set(), is_superuser=True)
+        manager = _user({"molecular.lnp.manage"})
+        yang = _user(set(), job_no="BJ1404")
+        for key in ("lnp_order", "mrna_library", "lnp_weekly"):
+            self.assertFalse(can_manage(page, key))
+            self.assertFalse(can_manage(superuser, key))
+            self.assertTrue(can_manage(manager, key))
+            self.assertTrue(can_manage(yang, key))
+
 
 def _xlsx(headers, rows) -> bytes:
     book = Workbook()
@@ -2326,7 +2420,14 @@ class YieldCheckoutTests(DbTestCase):
 class LnpPermissionTests(DbTestCase):
     tables = SCHEME_TABLES
 
-    def _make_client(self, permissions: set[str], display_name: str = "测试员"):
+    def _make_client(
+        self,
+        permissions: set[str],
+        display_name: str = "测试员",
+        *,
+        job_no: str | None = None,
+        is_superuser: bool = False,
+    ):
         guard = str(getattr(sys.modules.get("sitecustomize"), "__file__", "") or "")
         if "pyguard" in guard.replace("\\", "/"):
             self.skipTest("当前沙箱不能加载 TestClient")
@@ -2336,10 +2437,12 @@ class LnpPermissionTests(DbTestCase):
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
+            return SimpleNamespace(
+                id=2, username="tester", display_name=display_name, is_superuser=is_superuser, job_no=job_no,
+            )
 
         def _override_ctx():
-            return _user(permissions)
+            return _user(permissions, job_no=job_no, is_superuser=is_superuser)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -2488,3 +2591,139 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(full.json()["data"]["items"][0]["project_code"], "P1")
         self.assertEqual(full.json()["data"]["items"][0]["status"], "已确认")
         self.assertNotIn("progress", full.json()["data"])
+
+    def test_manager_deletes_one_order_or_weekly_row_and_leaves_the_rest(self):
+        pages = {
+            "molecular.page.lnp_order",
+            "molecular.page.mrna_library",
+            "molecular.page.lnp_weekly",
+        }
+        project = SerumImmProject(experiment_id="E-DEL", project_code="P-DEL", target_name="VISTA", owner="李婉绮")
+        order = MolecularLnpOrder(lnp_order_id="LNP-261211-DEL001", order_kind="常规", status="未开始", project_code="P-DEL")
+        kept_order = MolecularLnpOrder(lnp_order_id="LNP-261211-KEEP01", order_kind="常规", status="未开始", project_code="P-DEL")
+        pending = MolecularLnpWeekly(
+            source_key="2026-12-07|P-DEL|2026-12-08|待确认",
+            week_start=date(2026, 12, 7),
+            project_code="P-DEL",
+            dose_date=date(2026, 12, 8),
+            status="待确认",
+        )
+        confirmed = MolecularLnpWeekly(
+            source_key="2026-12-07|P-DEL|2026-12-09|已确认",
+            week_start=date(2026, 12, 7),
+            project_code="P-DEL",
+            dose_date=date(2026, 12, 9),
+            status="已确认",
+        )
+        stock = MolecularMrnaStock(project_code="P-DEL", target_name="VISTA", library_no="MDEL", batch_no="B-DEL")
+        self.db.add_all([project, order, kept_order, pending, confirmed, stock])
+        self.db.commit()
+        for row in (project, order, kept_order, pending, confirmed, stock):
+            self.db.refresh(row)
+
+        page = self._make_client(pages)
+        for path, row_id in (
+            ("/api/molecular-cell/lnp-order/delete", order.id),
+            ("/api/molecular-cell/lnp-weekly/delete", pending.id),
+            ("/api/molecular-cell/mrna-library/delete", stock.id),
+        ):
+            denied = page.post(path, json={"id": row_id})
+            self.assertEqual(denied.status_code, 403, denied.text)
+            self.assertIn("管理人", denied.json()["message"])
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpWeekly, pending.id))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+
+        superuser = self._make_client(pages, is_superuser=True)
+        blocked = superuser.post("/api/molecular-cell/lnp-order/delete", json={"id": order.id})
+        self.assertEqual(blocked.status_code, 403, blocked.text)
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
+
+        manager = self._make_client(pages | {"molecular.lnp.manage"})
+        removed = manager.post("/api/molecular-cell/lnp-order/delete", json={"id": order.id})
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(removed.json()["data"]["id"], order.id)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(MolecularLnpOrder, order.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpWeekly, pending.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpWeekly, confirmed.id))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+        self.assertEqual(self.db.get(SerumImmProject, project.id).project_code, "P-DEL")
+
+        dropped_pending = manager.post("/api/molecular-cell/lnp-weekly/delete", json={"id": pending.id})
+        self.assertEqual(dropped_pending.status_code, 200, dropped_pending.text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(MolecularLnpWeekly, pending.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
+        self.assertEqual(self.db.get(MolecularLnpWeekly, confirmed.id).status, "已确认")
+
+        yang = self._make_client(pages, job_no="BJ1404")
+        dropped_confirmed = yang.post("/api/molecular-cell/lnp-weekly/delete", json={"id": confirmed.id})
+        self.assertEqual(dropped_confirmed.status_code, 200, dropped_confirmed.text)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(MolecularLnpWeekly, confirmed.id))
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+
+    def test_stock_delete_rejects_checkout_and_removes_own_qc(self):
+        pages = {"molecular.page.mrna_library"}
+        first = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "tube_count": "1", "library_no": "M101",
+        })
+        second = library_service.save(self.db, {
+            "target_name": "PD1", "batch_no": "B2", "tube_count": "1", "library_no": "M102",
+        })
+        blocked = library_service.save(self.db, {
+            "target_name": "CD19", "batch_no": "B3", "tube_count": "1", "library_no": "M103",
+        })
+        self.db.add(MolecularMrnaCheckout(
+            request_no="MCK-261211-KEEP01",
+            stock_id=blocked["id"],
+            quantity="1",
+            status="待审核",
+        ))
+        self.db.commit()
+        page = self._make_client(pages)
+        denied = page.post("/api/molecular-cell/mrna-library/delete", json={"id": first["id"]})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, first["id"]))
+
+        manager = self._make_client(pages | {"molecular.lnp.manage"})
+        refused = manager.post("/api/molecular-cell/mrna-library/delete", json={"id": blocked["id"]})
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertIn("出库记录", refused.json()["message"])
+        self.db.expire_all()
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, blocked["id"]))
+        self.assertIsNotNone(self.db.scalar(
+            select(MolecularMrnaCheckout.id).where(MolecularMrnaCheckout.stock_id == blocked["id"])
+        ))
+
+        with tempfile.TemporaryDirectory() as folder:
+            gel = SimpleNamespace(filename="M101-M102.png", file=io.BytesIO(b"png"), content_type="image/png")
+            flow = SimpleNamespace(filename="vista-flow.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                shared = library_service.upload_qc(self.db, gel, "", image_kind="线性胶图")
+                own = library_service.upload_qc(self.db, flow, "VISTA B1", image_kind="mRNA转染流式结果")
+                shared_path = shared["items"][0]["storage_path"]
+                own_path = next(item["storage_path"] for item in own["items"] if item["stock_id"] == first["id"])
+                self.assertTrue((Path(folder) / shared_path.lstrip("/")).is_file())
+                self.assertTrue((Path(folder) / own_path.lstrip("/")).is_file())
+                removed = manager.post("/api/molecular-cell/mrna-library/delete", json={"id": first["id"]})
+                self.assertEqual(removed.status_code, 200, removed.text)
+                self.assertFalse((Path(folder) / own_path.lstrip("/")).is_file())
+                self.assertTrue((Path(folder) / shared_path.lstrip("/")).is_file())
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(MolecularMrnaStock, first["id"]))
+        self.assertEqual(
+            list(self.db.scalars(select(MolecularMrnaQcImage).where(MolecularMrnaQcImage.stock_id == first["id"]))),
+            [],
+        )
+        kept_images = list(self.db.scalars(
+            select(MolecularMrnaQcImage).where(MolecularMrnaQcImage.stock_id == second["id"])
+        ))
+        self.assertEqual(len(kept_images), 1)
+        self.assertEqual(kept_images[0].storage_path, shared_path)
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, second["id"]))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, blocked["id"]))

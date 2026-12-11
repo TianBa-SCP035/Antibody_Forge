@@ -427,6 +427,15 @@ def save(
     return row.to_dict()
 
 
+def delete_order(db: Session, row_id: int) -> dict[str, int]:
+    """只删这一张下单。不删每周需求、mRNA 库存和免疫方案。"""
+    row = load_order(db, row_id, lock=True)
+    deleted_id = int(row.id)
+    db.delete(row)
+    db.commit()
+    return {"id": deleted_id}
+
+
 def _scheme_dicts(
     db: Session,
     *,

@@ -8,7 +8,8 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import order_service as service
-from modules.molecular_cell.module_manage import can_manage
+from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.module_manage import can_manage, require_module_manage
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
@@ -44,6 +45,10 @@ def save_order(
     ))
 
 
+class IdRequest(BaseModel):
+    id: int = Field(gt=0)
+
+
 class StampRequest(BaseModel):
     id: int = Field(gt=0)
     action: str
@@ -60,3 +65,15 @@ def pull_orders(
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
     return success(service.pull_from_scheme(db, created_by=actor_name(current_user)))
+
+
+@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除抗原LNP下单", "lnp_order")])
+def delete_order(
+    data: IdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    require_module_manage(context, "lnp_order")
+    result = service.delete_order(db, data.id)
+    forget_now(db, "lnp_order", [data.id])
+    return success(result)

@@ -71,8 +71,38 @@
             </ElTag>
           </template>
         </ElTableColumn>
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+          <template #default="{ row }">
+            <div class="action-cell" @click.stop>
+              <ElButton
+                class="list-table-action-btn mol-round-action"
+                type="danger"
+                plain
+                round
+                :icon="Delete"
+                title="删除这一条库存"
+                :disabled="deletingId === row.id"
+                @mousedown.stop
+                @click.stop="deleteRow(row)"
+              >删除</ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
-      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存">
+      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" :actions-width="108">
+        <template v-if="canManage" #actions="{ row }">
+          <ElButton
+            class="list-table-action-btn mol-round-action"
+            type="danger"
+            plain
+            round
+            :icon="Delete"
+            title="删除这一条库存"
+            :disabled="deletingId === row.id"
+            @mousedown.stop
+            @click.stop="deleteRow(row)"
+          >删除</ElButton>
+        </template>
         <template #cell-stock_alert="{ row }">
           <ElTag class="list-status-tag" :type="row.stock_alert ? 'warning' : 'success'" effect="plain">
             {{ row.stock_alert ? '预警' : '正常' }}
@@ -180,7 +210,7 @@
 </template>
 
 <script>
-import { Upload } from '@element-plus/icons-vue'
+import { Delete, Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
@@ -202,6 +232,7 @@ import {
 import { notifyApiError } from '#/api/errors'
 import {
   MRNA_PAGE,
+  deleteMrnaStock,
   downloadMrnaCheckoutTemplate,
   downloadMrnaStockTemplate,
   fetchMrnaQc,
@@ -218,6 +249,7 @@ import { WorkbenchDrawer, WorkbenchSheet, WorkbenchViewToggle, workbenchExcelMix
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
+import { canManageModule } from '#/utils/molecularManage'
 import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
@@ -259,11 +291,13 @@ export default {
   data() {
     return {
       Upload,
+      Delete,
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
       listTableHeight: 480,
       loading: false,
       creating: false,
+      deletingId: null,
       uploading: false,
       importingStock: false,
       importingCheckout: false,
@@ -289,6 +323,9 @@ export default {
   computed: {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, MRNA_PAGE)
+    },
+    canManage() {
+      return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
     },
     qcBatchPlaceholder() {
       if (GEL_KINDS.has(this.qcKind)) return '胶图按文件名里的库编号匹配，例如 M001-M002.png。这里的文字不参与匹配。'
@@ -588,6 +625,32 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
+    async deleteRow(row) {
+      if (!this.canManage || !row?.id || this.deletingId) return
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${row.library_no || row.target_name || '这一条'}？只删这一条库存。有出库记录时删不掉。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.deletingId = row.id
+      try {
+        await deleteMrnaStock(row.id)
+        if (this.editingRow?.id === row.id) {
+          this.drawerVisible = false
+          this.editingRow = null
+        }
+        ElMessage.success('已删除')
+        await this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.deletingId = null
+      }
+    },
     async askCheckout() {
       if (!this.editingRow?.id) return
       try {
@@ -705,6 +768,12 @@ export default {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+.action-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .qc-batch {

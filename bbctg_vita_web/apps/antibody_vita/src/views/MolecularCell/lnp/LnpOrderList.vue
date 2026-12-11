@@ -137,6 +137,23 @@
             </div>
           </template>
         </ElTableColumn>
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+          <template #default="{ row }">
+            <div class="action-cell" @click.stop>
+              <ElButton
+                class="list-table-action-btn mol-round-action"
+                type="danger"
+                plain
+                round
+                :icon="Delete"
+                title="删除这一张下单"
+                :disabled="deletingId === row.id"
+                @mousedown.stop
+                @click.stop="deleteRow(row)"
+              >删除</ElButton>
+            </div>
+          </template>
+        </ElTableColumn>
       </ElTable>
       <ElPagination
         v-show="total > 0"
@@ -257,11 +274,14 @@
 </template>
 
 <script>
+import { Delete } from '@element-plus/icons-vue'
+import { useUserStore } from '@vben/stores'
 import {
   ElButton,
   ElCard,
   ElInput,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElPagination,
   ElSelect,
@@ -270,8 +290,9 @@ import {
 } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
-import { fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
+import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
+import { canManageModule } from '#/utils/molecularManage'
 
 const EDITABLE = [
   'order_kind',
@@ -319,11 +340,15 @@ export default {
     WorkbenchDrawer,
     WorkbenchStatusEditor,
   },
+  setup() {
+    return { Delete }
+  },
   data() {
     return {
       loading: false,
       creating: false,
       pulling: false,
+      deletingId: null,
       stamping: '',
       lipidCustom: '',
       lipidOther: false,
@@ -348,6 +373,9 @@ export default {
     }
   },
   computed: {
+    canManage() {
+      return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
+    },
     lipidChoice() {
       if (this.lipidOther) return '其他'
       const lipid = String(this.editingRow?.lipid || '')
@@ -709,6 +737,32 @@ export default {
       if (!text || this.lipidPresets.includes(text)) this.lipidOther = false
       this.saveManual('lipid')
     },
+    async deleteRow(row) {
+      if (!this.canManage || !row?.id || this.deletingId) return
+      try {
+        await ElMessageBox.confirm(
+          `确认删除 ${row.lnp_order_id || '这一张'}？只删这一张下单，不能恢复。`,
+          '删除确认',
+          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.deletingId = row.id
+      try {
+        await deleteLnpOrder(row.id)
+        if (this.editingRow?.id === row.id) {
+          this.drawerVisible = false
+          this.editingRow = null
+        }
+        ElMessage.success('已删除')
+        await this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.deletingId = null
+      }
+    },
     async stamp(row, action) {
       if (!row?.id) return
       const key = `${row.id}:${action}`
@@ -772,6 +826,7 @@ export default {
   justify-content: center;
 }
 
+.action-cell,
 .stamp-cell,
 .lipid-editor {
   display: flex;

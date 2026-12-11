@@ -21,6 +21,7 @@ from models.target import Target
 from modules.discovery.synthesis_progress import affinity_files, positive_rate
 from modules.discovery.synthesis_progress.constants import (
     ACTIVE_STATUSES,
+    AFFINITY_RESULT_ALL_NEG,
     AFFINITY_RESULT_OPTIONS,
     AFFINITY_STATUS_ASSAYING,
     AFFINITY_STATUS_COMPLETED,
@@ -1057,10 +1058,10 @@ def _later(left, right):
 
 
 def _affinity_recency_clauses():
-    """没指定列排序时：最近做了亲和力的在最前。
+    """流式待检测没指定列排序时：最近做了亲和力的在最前。
 
     近不近看三样里最晚的：亲和力结果上传时间、亲和力日期、新写上日期的时刻。
-    没有日期也没传过亲和力结果的排在后面。点了列头或队列号时不走这里。
+    没有日期也没传过亲和力结果的排在后面。合成与验证的默认顺序不走这里。
     """
     # 都收成 YYYY-MM-DD[ HH:MM:SS] 再比。日期列没有时刻，字符串序仍是日历先后；同一天里上传时间更长，排在日期前面。
     upload_at = func.coalesce(
@@ -1103,6 +1104,34 @@ def _affinity_recency_clauses():
     )
 
 
+def _empty_owner_affinity_clauses():
+    """合成与验证没点列头时的默认顺序，分三档。
+
+    第一档：有亲和力日期、负责人空着、亲和力总结不是全阴。
+    第二档：有亲和力日期、负责人空着、亲和力总结是全阴。
+    第三档：其余。没有亲和力日期的一律在这里，哪怕负责人空着或结果是全阴。
+    负责人空着指 null、空串或「无人问津」。同一档按亲和力日期从新到旧，再按 id 从新到旧。
+    日期只认 NULL，不和空字符串比，避免 MySQL 1525。
+    """
+    has_date = DiscoverySynthesisOrder.affinity_date.is_not(None)
+    owner = DiscoverySynthesisOrder.owner
+    owner_empty = or_(owner.is_(None), owner == "", owner == UNCLAIMED_OWNER)
+    result = DiscoverySynthesisOrder.affinity_result
+    # 全阴只认等于「全阴」。NULL 上 `!=` 是未知，要单独算进「不是全阴」。
+    not_all_neg = or_(result.is_(None), result != AFFINITY_RESULT_ALL_NEG)
+    all_neg = result == AFFINITY_RESULT_ALL_NEG
+    tier = case(
+        (and_(has_date, owner_empty, not_all_neg), 0),
+        (and_(has_date, owner_empty, all_neg), 1),
+        else_=2,
+    )
+    return (
+        tier,
+        DiscoverySynthesisOrder.affinity_date.desc(),
+        DiscoverySynthesisOrder.id.desc(),
+    )
+
+
 def _list_order(data: dict[str, Any] | None = None):
     payload = data or {}
     field = str(payload.get("sort_field") or "").strip()
@@ -1117,7 +1146,9 @@ def _list_order(data: dict[str, Any] | None = None):
             DiscoverySynthesisOrder.id,
         )
     if not field:
-        return _affinity_recency_clauses()
+        if _flow_pending_locked(payload):
+            return _affinity_recency_clauses()
+        return _empty_owner_affinity_clauses()
     return list_order_clauses(
         field,
         DiscoverySynthesisOrder.sort_order,

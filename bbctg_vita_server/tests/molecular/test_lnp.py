@@ -198,7 +198,8 @@ class QuantityTests(unittest.TestCase):
             ],
             mice, antigens, steps, date(2026, 12, 7),
         )
-        self.assertIsNone(mixed[0]["owner_name"])
+        self.assertEqual(mixed[0]["owner_name"], "李婉绮")
+        self.assertNotIn("experiment_id", mixed[0])
 
     def test_regular_drafts_skip_boost_stage(self):
         projects = [{"project_code": "P", "experiment_id": "E", "target_name": "T"}]
@@ -437,6 +438,60 @@ class QuantityTests(unittest.TestCase):
             date(2026, 12, 7), with_handoff=True,
         )
         self.assertEqual(sorted(item["project_id"] for item in split), [1, 2])
+
+    def test_event_owner_follows_this_dosing_experiment(self):
+        mice = [
+            {"experiment_id": "E1", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"},
+            {"experiment_id": "E2", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"},
+        ]
+        antigens = [
+            {"experiment_id": "E1", "antigen_id": "A1", "antigen_name": "h-LNP", "antigen_type": "LNP", "species": "人"},
+            {"experiment_id": "E2", "antigen_id": "A1", "antigen_name": "h-LNP", "antigen_type": "LNP", "species": "人"},
+        ]
+        step = {
+            "experiment_id": "E1", "group_id": "G1", "antigen_id": "A1",
+            "antigen_dose": "10ug", "injection_volume": "100ul", "date_actual": "2026-12-08",
+        }
+        projects = [
+            {"id": 1, "project_code": "PAR2", "experiment_id": "E1", "target_name": "PAR2", "owner": "李婉绮"},
+            {"id": 2, "project_code": "PAR2", "experiment_id": "E2", "target_name": "PAR2", "owner": "田鑫"},
+        ]
+        shown = drafts.weekly_drafts(
+            projects, mice, antigens, [step], date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual(shown[0]["owner_name"], "李婉绮")
+        self.assertEqual(shown[0]["project_id"], 1)
+        self.assertNotIn("experiment_id", shown[0])
+        both_days = drafts.weekly_drafts(
+            projects, mice, antigens,
+            [step, {**step, "experiment_id": "E2", "date_actual": "2026-12-09"}],
+            date(2026, 12, 7), with_handoff=True,
+        )
+        by_id = {item["project_id"]: item["owner_name"] for item in both_days}
+        self.assertEqual(by_id, {1: "李婉绮", 2: "田鑫"})
+        same_day = drafts.weekly_drafts(
+            projects, mice, antigens,
+            [step, {**step, "experiment_id": "E2"}],
+            date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual({item["owner_name"] for item in same_day}, {None})
+        self.assertTrue(all("experiment_id" not in item for item in same_day))
+        duplicated = drafts.weekly_drafts(
+            [
+                {"id": 1, "project_code": "P1", "experiment_id": "E1", "owner": "李婉绮"},
+                {"id": 3, "project_code": "P1", "experiment_id": "E1", "owner": "王月"},
+            ],
+            mice[:1], antigens[:1], [step], date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertIsNone(duplicated[0]["owner_name"])
+        agreed = drafts.weekly_drafts(
+            [
+                {"id": 1, "project_code": "P1", "experiment_id": "E1", "owner": "李婉绮"},
+                {"id": 3, "project_code": "P1", "experiment_id": "E1", "owner": " 李婉绮 "},
+            ],
+            mice[:1], antigens[:1], [step], date(2026, 12, 7),
+        )
+        self.assertEqual(agreed[0]["owner_name"], "李婉绮")
 
     def test_prep_volume_stays_out_of_concentration(self):
         step = {"antigen_dose": "10ug", "injection_volume": "100ul", "lnp_prep_volume": "999ul", "adjuvant_name": "—"}
@@ -1298,6 +1353,7 @@ class LnpServiceTests(DbTestCase):
         weekly_service.generate_week(self.db, date(2026, 12, 7))
         self.db.refresh(row)
         self.assertEqual(row.single_amount, "100")
+        self.assertEqual(row.owner_name, "王五")
         self.assertEqual(row.qc_encapsulation, "包")
         self.assertEqual(row.remark, "注")
 

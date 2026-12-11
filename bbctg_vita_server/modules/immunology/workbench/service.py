@@ -1801,6 +1801,7 @@ def save_scheme(
         for key, model, id_field in child_specs
     }
     normalize_step_rna_kind(sanitized_children["steps"])
+    normalize_step_rna_kind(sanitized_children["antigens"])
 
     _apply_fields(row, payload, SCHEME_HEADER_FIELDS)
     _assign_temp_experiment_id(db, row)

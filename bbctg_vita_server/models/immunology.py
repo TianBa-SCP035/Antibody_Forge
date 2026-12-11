@@ -171,6 +171,7 @@ class SerumImmAntigen(Base):
     lnp_prep_volume: Mapped[str | None] = mapped_column(String(64))
     lipid_name: Mapped[str | None] = mapped_column(String(64))
     other_component: Mapped[str | None] = mapped_column(String(64))
+    rna_kind: Mapped[str | None] = mapped_column(String(64), comment="RNA种类")
 
     def to_dict(self) -> dict:
         return {
@@ -189,6 +190,7 @@ class SerumImmAntigen(Base):
             "lnp_prep_volume": self.lnp_prep_volume,
             "lipid_name": self.lipid_name,
             "other_component": self.other_component,
+            "rna_kind": self.rna_kind,
         }
 
 

@@ -56,6 +56,22 @@ _GROUP_B_PLASMID_ADD_INPLACE = text(
     "AFTER build_need_type, "
     "ALGORITHM=INPLACE, LOCK=NONE"
 )
+_ANTIGEN_RNA_KIND_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'serum_imm_antigen' "
+    "AND COLUMN_NAME = 'rna_kind'"
+)
+_ANTIGEN_RNA_KIND_ADD_INSTANT = text(
+    "ALTER TABLE serum_imm_antigen "
+    "ADD COLUMN rna_kind VARCHAR(64) NULL COMMENT 'RNA种类' AFTER other_component, "
+    "ALGORITHM=INSTANT"
+)
+_ANTIGEN_RNA_KIND_ADD_INPLACE = text(
+    "ALTER TABLE serum_imm_antigen "
+    "ADD COLUMN rna_kind VARCHAR(64) NULL COMMENT 'RNA种类' AFTER other_component, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
 
 
 def _ensure_serum_step_rna_kind() -> None:
@@ -110,6 +126,33 @@ def _ensure_group_b_inbound_plasmid_name() -> None:
                     conn.execute(_GROUP_B_PLASMID_ADD_INPLACE)
     except Exception:
         logger.exception("B组入库质粒名称加列失败")
+
+
+def _ensure_serum_antigen_rna_kind() -> None:
+    """local/test/prod 同库。缺抗原 rna_kind 时只加这一列，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("serum_antigen_rna_kind") as acquired:
+            if not acquired:
+                logger.error("免疫抗原 RNA种类加列没拿到锁")
+                return
+            try:
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_ANTIGEN_RNA_KIND_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_ANTIGEN_RNA_KIND_ADD_INSTANT)
+            except Exception:
+                logger.exception("免疫抗原 RNA种类 INSTANT 加列失败，改试 INPLACE")
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_ANTIGEN_RNA_KIND_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_ANTIGEN_RNA_KIND_ADD_INPLACE)
+    except Exception:
+        logger.exception("免疫抗原 RNA种类加列失败")
 
 
 def _uppercase_serum_target_names() -> None:
@@ -171,6 +214,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI):
         _ensure_serum_step_rna_kind()
         _ensure_group_b_inbound_plasmid_name()
+        _ensure_serum_antigen_rna_kind()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()

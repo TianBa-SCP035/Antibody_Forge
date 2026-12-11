@@ -99,7 +99,7 @@ export default {
       mouseStrainOptions: SERUM_MOUSE_STRAIN_OPTIONS,
       lipidChoices: ['SM102', 'ALC'],
       additiveChoices: ['AA氨基酸', 'ATP'],
-      rnaKindOptions: ['saRNA', 'CircRNA', 'mRNA', 'mRNA-加尾'],
+      rnaKindOptions: ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA'],
       remarkDialogVisible: false,
       currentRemark: '',
       currentRemarkRow: null,
@@ -153,6 +153,7 @@ export default {
         const data = await fetchSerumStepChoices()
         if (Array.isArray(data?.lipid) && data.lipid.length) this.lipidChoices = data.lipid
         if (Array.isArray(data?.additive) && data.additive.length) this.additiveChoices = data.additive
+        if (Array.isArray(data?.rna) && data.rna.length) this.rnaKindOptions = data.rna
       } catch {
         // 接口没回来时先用预设
       }
@@ -181,6 +182,7 @@ export default {
         lnp_prep_volume: '',
         lipid_name: '',
         other_component: '',
+        rna_kind: '',
       })
     },
     addPC() {
@@ -335,6 +337,14 @@ export default {
       step.lnp_prep_volume = antigen.lnp_prep_volume ?? ''
       step.lipid_name = antigen.lipid_name ?? ''
       step.other_component = antigen.other_component ?? ''
+      this.copyAntigenRnaKind(step, antigen)
+    },
+    copyAntigenRnaKind(step, antigen) {
+      if (!step || !antigen) return
+      if (String(step.rna_kind ?? '').trim()) return
+      const next = String(antigen.rna_kind ?? '').trim()
+      if (!next) return
+      step.rna_kind = next
     },
     dashStepLnpFields(step) {
       if (!step) return

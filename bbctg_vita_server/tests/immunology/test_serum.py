@@ -241,9 +241,9 @@ class SerumSaveConflictTests(DbTestCase):
         kept = serum.step_choice_lists(self.db)
         self.assertIn("新脂质", kept["lipid"])
         self.assertIn("新组分", kept["additive"])
-        self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 6)
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 12)
 
-    def test_save_rna_kind_only_allows_four_options(self):
+    def test_save_rna_kind_keeps_old_text_and_adds_hand_filled_choice(self):
         project = self._add_project()
         detail = serum.get_detail(self.db, project_id=project.id)
         detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
@@ -262,24 +262,37 @@ class SerumSaveConflictTests(DbTestCase):
         by_stage = {item["stage_name"]: item for item in again["steps"]}
         self.assertEqual(by_stage["一免"]["rna_kind"], "mRNA-加尾")
         self.assertIsNone(by_stage["采血"]["rna_kind"])
-        self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 4)
+        listed = serum.step_choice_lists(self.db)
+        self.assertEqual(
+            listed["rna"][:6],
+            ["mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA"],
+        )
+        self.assertIn("mRNA-加尾", listed["rna"])
+        self.assertNotIn("-", listed["rna"])
         by_stage["一免"].pop("rna_kind")
         serum.save_serum(self.db, again)
         kept = serum.get_detail(self.db, project_id=project.id)
         kept_step = next(item for item in kept["steps"] if item["stage_name"] == "一免")
         self.assertEqual(kept_step["rna_kind"], "mRNA-加尾")
         again = serum.get_detail(self.db, project_id=project.id)
-        for bad in ("mRNA加尾", "自制", "saRNA张琳"):
-            step = next(item for item in again["steps"] if item["stage_name"] == "一免")
-            step["rna_kind"] = bad
-            with self.assertRaisesRegex(ValueError, "RNA种类只能是"):
-                serum.save_serum(self.db, again)
-            self.db.rollback()
-            again = serum.get_detail(self.db, project_id=project.id)
+        step = next(item for item in again["steps"] if item["stage_name"] == "一免")
+        step["rna_kind"] = " 自制RNA "
+        serum.save_serum(self.db, again)
+        saved = serum.get_detail(self.db, project_id=project.id)
         self.assertEqual(
-            next(item for item in again["steps"] if item["stage_name"] == "一免")["rna_kind"],
-            "mRNA-加尾",
+            next(item for item in saved["steps"] if item["stage_name"] == "一免")["rna_kind"],
+            "自制RNA",
         )
+        self.assertIn("自制RNA", serum.step_choice_lists(self.db)["rna"])
+        again = serum.get_detail(self.db, project_id=project.id)
+        step = next(item for item in again["steps"] if item["stage_name"] == "一免")
+        step["rna_kind"] = "甲" * 70
+        serum.save_serum(self.db, again)
+        trimmed = serum.get_detail(self.db, project_id=project.id)
+        stored = next(item for item in trimmed["steps"] if item["stage_name"] == "一免")["rna_kind"]
+        self.assertEqual(stored, "甲" * 64)
+        self.assertIn(stored, serum.step_choice_lists(self.db)["rna"])
+        self.assertNotIn("甲" * 70, serum.step_choice_lists(self.db)["rna"])
 
     def test_save_antigen_lnp_fields_without_rewriting_steps(self):
         project = self._add_project()
@@ -336,6 +349,45 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertEqual(kept_antigen["other_component"], "新组分")
         self.assertEqual(kept_step["lnp_prep_volume"], "手填体积")
         self.assertIn("新脂质", serum.step_choice_lists(self.db)["lipid"])
+
+    def test_save_antigen_rna_kind_does_not_rewrite_filled_step(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [
+            {
+                "antigen_id": "1",
+                "antigen_name": "h-LNP",
+                "rna_kind": " mRNA加尾-3340 ",
+            },
+            {"antigen_id": "2", "antigen_name": "空白", "rna_kind": "   "},
+            {"antigen_id": "3", "antigen_name": "横线", "rna_kind": "-"},
+        ]
+        detail["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "rna_kind": "mRNA-加尾",
+        }]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_antigen = {item["antigen_id"]: item for item in again["antigens"]}
+        self.assertEqual(by_antigen["1"]["rna_kind"], "mRNA加尾-3340")
+        self.assertIsNone(by_antigen["2"]["rna_kind"])
+        self.assertEqual(by_antigen["3"]["rna_kind"], "-")
+        self.assertEqual(again["steps"][0]["rna_kind"], "mRNA-加尾")
+        listed = serum.step_choice_lists(self.db)
+        self.assertEqual(listed["rna"][:6], [
+            "mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA",
+        ])
+        self.assertIn("mRNA-加尾", listed["rna"])
+        self.assertNotIn("-", listed["rna"])
+        by_antigen["1"].pop("rna_kind")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        kept_antigen = next(item for item in kept["antigens"] if item["antigen_id"] == "1")
+        self.assertEqual(kept_antigen["rna_kind"], "mRNA加尾-3340")
+        self.assertEqual(kept["steps"][0]["rna_kind"], "mRNA-加尾")
 
 
 class ProjectAccessTests(unittest.TestCase):

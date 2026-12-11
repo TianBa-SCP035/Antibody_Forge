@@ -97,14 +97,27 @@ def manual_kind(source_key: Any) -> str | None:
     return None
 
 
-def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
-    """同一项目编号下负责人只有一个才写入。对不上、为空、或互相不一致就空着。"""
+def _event_owner(projects: list[dict[str, Any]], event_pairs: list) -> str | None:
+    """这一次给药只对上一个实验号时，用这个实验的血清项目负责人。
+
+    同一项目编号下没出现在这次给药里的实验不参与。这一次对上多个实验，
+    或这个实验对上多条负责人不同，留空。
+    """
+    experiment_ids: list[str] = []
+    for step, _antigen in event_pairs:
+        experiment_id = str(step.get("experiment_id") or "").strip()
+        if experiment_id and experiment_id not in experiment_ids:
+            experiment_ids.append(experiment_id)
+    if len(experiment_ids) != 1:
+        return None
     names: list[str] = []
     for project in projects:
+        if str(project.get("experiment_id") or "").strip() != experiment_ids[0]:
+            continue
         text = str(project.get("owner") or "").strip()
-        if text and text not in names:
+        if text not in names:
             names.append(text)
-    if len(names) == 1:
+    if len(names) == 1 and names[0]:
         return names[0]
     return None
 
@@ -296,7 +309,7 @@ def weekly_drafts(
                 "cage_position": lnp_cage(scheme_mice, event_pairs),
                 "antigen_name": name or None,
                 "gap_note": note if amount is None else None,
-                "owner_name": _scheme_owner(bucket["projects"]),
+                "owner_name": _event_owner(bucket["projects"], event_pairs),
             }
             if with_handoff:
                 counted = administration_headcount(scheme_mice, event_pairs)

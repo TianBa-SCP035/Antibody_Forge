@@ -74,34 +74,34 @@ def is_ongoing_status(status: Any) -> bool:
 
 STEP_CHOICE_LIPID = "lipid"
 STEP_CHOICE_ADDITIVE = "additive"
+STEP_CHOICE_RNA = "rna"
+RNA_KIND_PRESETS = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
 STEP_CHOICE_PRESETS = (
     (STEP_CHOICE_LIPID, "SM102"),
     (STEP_CHOICE_LIPID, "ALC"),
     (STEP_CHOICE_ADDITIVE, "AA氨基酸"),
     (STEP_CHOICE_ADDITIVE, "ATP"),
+    *((STEP_CHOICE_RNA, name) for name in RNA_KIND_PRESETS),
 )
 _STEP_CHOICE_FIELDS = {
     STEP_CHOICE_LIPID: "lipid_name",
     STEP_CHOICE_ADDITIVE: "other_component",
+    STEP_CHOICE_RNA: "rna_kind",
 }
 _STEP_CHOICE_LIMIT = 64
 _STEP_CHOICE_DASHES = frozenset({"-", "—", "–", "－"})
-RNA_KIND_OPTIONS = ("saRNA", "CircRNA", "mRNA", "mRNA-加尾")
-_RNA_KIND_ALLOWED = frozenset(RNA_KIND_OPTIONS)
 
 
-def normalize_step_rna_kind(steps: list[dict] | None) -> None:
-    """RNA种类只留四项。空着存空。不从名字猜，也不记进选项表。"""
-    for step in steps or []:
-        if not isinstance(step, dict) or "rna_kind" not in step:
+def normalize_step_rna_kind(rows: list[dict] | None) -> None:
+    """RNA种类空着存空，超 64 字截断。不拒绝手填，也不改已存的字。"""
+    for row in rows or []:
+        if not isinstance(row, dict) or "rna_kind" not in row:
             continue
-        text = str(step.get("rna_kind") or "").strip()
+        text = str(row.get("rna_kind") or "").strip()
         if not text:
-            step["rna_kind"] = None
+            row["rna_kind"] = None
             continue
-        if text not in _RNA_KIND_ALLOWED:
-            raise ValueError("RNA种类只能是 saRNA、CircRNA、mRNA、mRNA-加尾")
-        step["rna_kind"] = text
+        row["rna_kind"] = text[:_STEP_CHOICE_LIMIT]
 
 
 def _choice_text(raw: Any) -> str:
@@ -137,8 +137,8 @@ def remember_step_choices(
 
 
 def step_choice_lists(db: Session) -> dict[str, list[str]]:
-    grouped = {STEP_CHOICE_LIPID: [], STEP_CHOICE_ADDITIVE: []}
-    seen = {STEP_CHOICE_LIPID: set(), STEP_CHOICE_ADDITIVE: set()}
+    grouped = {STEP_CHOICE_LIPID: [], STEP_CHOICE_ADDITIVE: [], STEP_CHOICE_RNA: []}
+    seen = {STEP_CHOICE_LIPID: set(), STEP_CHOICE_ADDITIVE: set(), STEP_CHOICE_RNA: set()}
     for kind, name in STEP_CHOICE_PRESETS:
         grouped[kind].append(name)
         seen[kind].add(name)
@@ -1004,6 +1004,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
             raise ValueError(f"项目数据不完整：缺少 {field}")
     validate_scheme_graph(data)
     normalize_step_rna_kind(data.get("steps"))
+    normalize_step_rna_kind(data.get("antigens"))
     expected_revision = str(data.pop("project_revision", "") or "").strip()
     _normalize_project_identifiers(data)
     project_id = data.get("id")

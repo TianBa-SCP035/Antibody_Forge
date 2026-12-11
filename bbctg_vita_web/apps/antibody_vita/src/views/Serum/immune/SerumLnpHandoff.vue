@@ -53,7 +53,6 @@
         <ElTableColumn prop="target_name" label="靶点" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="免疫种属" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="single_amount" label="免疫总量" min-width="100" />
-        <ElTableColumn prop="prepared_concentration" label="定容浓度" min-width="130" show-overflow-tooltip />
         <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="owner_name" label="免疫负责人" min-width="110" show-overflow-tooltip />

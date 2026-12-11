@@ -350,12 +350,12 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         self.assertEqual(listed["lipid"][:2], ["SM102", "ALC"])
         self.assertEqual(listed["additive"][:2], ["AA氨基酸", "ATP"])
 
-    def test_scheme_saves_rna_kind_and_rejects_extra_option(self):
+    def test_scheme_saves_rna_kind_and_keeps_hand_filled_choice(self):
         created = workbench_service.save(self.db, {"target_name": "T1"})
         detail = workbench_service.get_detail(self.db, created["id"])
         payload = self._scheme_payload(detail)
         payload["mouse_groups"] = [{"group_id": "G1"}]
-        payload["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP"}]
+        payload["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP", "rna_kind": " mRNA-加尾 "}]
         payload["steps"] = [{
             "group_id": "G1",
             "stage_name": "一免",
@@ -365,14 +365,23 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         workbench_service.save_scheme(self.db, payload)
         saved = workbench_service.get_detail(self.db, created["id"])
         self.assertEqual(saved["steps"][0]["rna_kind"], "CircRNA")
+        self.assertEqual(saved["antigens"][0]["rna_kind"], "mRNA-加尾")
+        listed = serum_service.step_choice_lists(self.db)
+        self.assertEqual(listed["rna"][:6], [
+            "mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA",
+        ])
+        self.assertIn("mRNA-加尾", listed["rna"])
         detail = workbench_service.get_detail(self.db, created["id"])
-        rejected = self._scheme_payload(detail)
-        rejected["steps"][0]["rna_kind"] = "第五项"
-        with self.assertRaisesRegex(ValueError, "RNA种类只能是"):
-            workbench_service.save_scheme(self.db, rejected)
-        self.db.rollback()
+        extra = self._scheme_payload(detail)
+        extra["steps"][0]["rna_kind"] = " 第五项 "
+        extra["antigens"][0]["rna_kind"] = "-"
+        workbench_service.save_scheme(self.db, extra)
         kept = workbench_service.get_detail(self.db, created["id"])
-        self.assertEqual(kept["steps"][0]["rna_kind"], "CircRNA")
+        self.assertEqual(kept["steps"][0]["rna_kind"], "第五项")
+        self.assertEqual(kept["antigens"][0]["rna_kind"], "-")
+        listed = serum_service.step_choice_lists(self.db)
+        self.assertIn("第五项", listed["rna"])
+        self.assertNotIn("-", listed["rna"])
 
     def test_scheme_saves_antigen_lnp_fields_without_rewriting_steps(self):
         created = workbench_service.save(self.db, {"target_name": "T1"})

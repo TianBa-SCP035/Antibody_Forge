@@ -323,6 +323,13 @@
                     </el-select>
                 </template>
             </el-table-column>
+            <el-table-column label="RNA种类" min-width="140">
+                <template #default="{ row }">
+                    <el-select v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
+                        <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
+                    </el-select>
+                </template>
+            </el-table-column>
                 <el-table-column v-if="canEdit" label="操作" width="50" align="center">
                 <template #default="{ $index }">
                     <el-icon class="delete-btn" @click="removeAntigen($index)"><Delete /></el-icon>
@@ -564,7 +571,7 @@
                 </el-table-column>
                 <el-table-column label="RNA种类" min-width="130">
                      <template #default="{ row }">
-                        <el-select v-model="row.rna_kind" size="small" clearable style="width:100%">
+                        <el-select v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
                         </el-select>
                     </template>

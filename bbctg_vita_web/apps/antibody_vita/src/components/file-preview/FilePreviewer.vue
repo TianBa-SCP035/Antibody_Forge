@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
 import { fetchFileBlob } from '#/utils/file-resource'
 
+import PptSlidePreview from './PptSlidePreview.vue'
+import { readPptSlides } from './pptSlides.js'
 import {
   AFFINITY_FONT_PX,
   DEFAULT_COL_PX,
@@ -36,6 +38,7 @@ const textContent = ref('')
 const tableRows = ref([])
 const excelBook = ref(null)
 const activeExcel = ref(0)
+const pptDeck = ref(null)
 const previewNote = ref('')
 let requestVersion = 0
 let controller = null
@@ -65,6 +68,7 @@ const kind = computed(() => {
   if (['xls', 'xlsx', 'csv'].includes(ext)) return 'sheet'
   if (ext === 'pdf') return 'pdf'
   if (ext === 'docx') return 'docx'
+  if (['ppt', 'pptx'].includes(ext)) return 'ppt'
   if (['mp4', 'webm', 'ogg', 'ogv', 'mov'].includes(ext)
     || String(props.mimeType || '').startsWith('video/')) return 'video'
   return 'unsupported'
@@ -95,6 +99,7 @@ function resetPreview() {
   tableRows.value = []
   excelBook.value = null
   activeExcel.value = 0
+  pptDeck.value = null
   previewNote.value = ''
 }
 
@@ -374,7 +379,9 @@ async function loadPreview() {
       previewNote.value = text.length > limit
         ? 'DOCX 文本预览，复杂排版已简化；内容已截断'
         : 'DOCX 文本预览，复杂排版已简化'
+      return
     }
+    if (kind.value === 'ppt') pptDeck.value = readPptSlides(arrayBuffer)
   } catch (error) {
     if (error?.name === 'AbortError' || version !== requestVersion) return
     errorMessage.value = error?.message || '文件预览失败'
@@ -490,6 +497,10 @@ onBeforeUnmount(() => {
       <small v-if="previewNote">{{ previewNote }}</small>
       <pre>{{ textContent }}</pre>
     </div>
+    <PptSlidePreview v-else-if="kind === 'ppt' && pptDeck" :deck="pptDeck" />
+    <p v-else-if="kind === 'ppt' && !loading" class="preview-state">
+      该格式暂不支持直接预览，可以下载查看。
+    </p>
     <p v-else-if="!loading" class="preview-state">这个文件读不出可预览内容。</p>
   </section>
 </template>

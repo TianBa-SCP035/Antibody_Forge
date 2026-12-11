@@ -39,6 +39,7 @@ from modules.immunology.serum.service import (
 from modules.immunology.serum.service import (
     validate_scheme_graph as _validate_scheme_graph,
 )
+from modules.immunology.target_case import uppercase_target_name
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local
 from utils.filter_values import (
@@ -547,6 +548,12 @@ def _check_expected_rows(db: Session, pairs: list[tuple[SerumImmWorkbench, Any]]
         )
 
 
+def _stored_aligned_value(field: str, value: Any) -> Any:
+    if field == "target_name":
+        return uppercase_target_name(value)
+    return value
+
+
 def _apply_fields(row: SerumImmWorkbench, data: dict[str, Any], fields: list[str]) -> None:
     for field in fields:
         if field == "experiment_id" or field not in data:
@@ -587,6 +594,8 @@ def _apply_fields(row: SerumImmWorkbench, data: dict[str, Any], fields: list[str
             value = _normalize_immuno_method(value)
         elif field == "project_code":
             value = _compact_identifier(value) or None
+        elif field == "target_name":
+            value = uppercase_target_name(clean_field(FIELDS[field], value))
         else:
             value = clean_field(FIELDS[field], value, keep_breaks=field in BREAK_FIELDS)
         setattr(row, field, value)
@@ -1466,11 +1475,12 @@ def start(db: Session, workbench_id: int) -> dict[str, Any]:
                     )
                 ).all()
                 mouse_group_data = [item.to_dict() for item in mouse_groups]
+                row.target_name = uppercase_target_name(row.target_name)
                 project = SerumImmProject()
                 for field in ALIGNED_FIELDS:
                     if field == "experiment_id" or field in STRAIN_FIELDS:
                         continue
-                    setattr(project, field, getattr(row, field))
+                    setattr(project, field, _stored_aligned_value(field, getattr(row, field)))
                 if mouse_group_data:
                     project.mouse_strain = _join_strain_parts(mouse_group_data, "mouse_strain")
                     project.mouse_strain_category = _join_strain_parts(
@@ -1577,7 +1587,7 @@ def unlist(
     for field in ALIGNED_FIELDS:
         if field == "experiment_id" or field in STRAIN_FIELDS:
             continue
-        setattr(row, field, getattr(project, field))
+        setattr(row, field, _stored_aligned_value(field, getattr(project, field)))
 
     last_error: Exception | None = None
     for _ in range(TEMP_ID_MAX_ATTEMPTS):

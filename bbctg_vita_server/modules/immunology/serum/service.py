@@ -31,6 +31,7 @@ from models.immunology import (
 )
 from models.types import date_present
 from modules.immunology.project_lock import lock_experiment_owner, lock_project_by_id
+from modules.immunology.target_case import uppercase_target_name
 from modules.immunology.titer.service import (
     PENDING_BLOOD_COLLECTION_STATUS,
     _normalize_owner_names,
@@ -264,6 +265,12 @@ def _project_target_pairs():
     return select(SerumImmProject.target_name, SerumImmProject.target_codes).where(
         SerumImmProject.project_status != "deleted"
     )
+
+
+def _project_field_value(field: str, value: Any) -> Any:
+    if field == "target_name":
+        return uppercase_target_name(value)
+    return value
 
 
 def join_strain_parts(groups: list[dict[str, Any]], key: str) -> str | None:
@@ -994,7 +1001,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
         for field in PROJECT_FIELDS:
             if field in {"project_code", "experiment_id"}:
                 continue
-            setattr(project, field, data.get(field))
+            setattr(project, field, _project_field_value(field, data.get(field)))
         new_mice = incremental_update(db, SerumImmMouse, data["mouse_groups"], new_eid)
         new_antigens = incremental_update(db, SerumImmAntigen, data["antigens"], new_eid)
         new_steps = incremental_update(db, SerumImmStep, data["steps"], new_eid, id_field="step_id")
@@ -1003,7 +1010,9 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
     else:
         if not _compact_identifier(data.get("project_code")):
             raise ValueError("项目编号不能为空，无法生成实验 ID")
-        project = SerumImmProject(**{field: data.get(field) for field in PROJECT_FIELDS})
+        project = SerumImmProject(
+            **{field: _project_field_value(field, data.get(field)) for field in PROJECT_FIELDS}
+        )
 
         def assign_experiment_id(attempt: int) -> None:
             project.experiment_id = generate_next_id(db, data.get("project_code"), skip=attempt)

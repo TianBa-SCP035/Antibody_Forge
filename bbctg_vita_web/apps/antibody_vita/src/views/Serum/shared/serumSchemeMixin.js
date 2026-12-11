@@ -8,6 +8,10 @@ import { inferSerumTargetTypeFromOptions } from '#/utils/targetStructure'
 
 const MIAN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
+function uppercaseSerumTargetName(value) {
+  return String(value || '').toUpperCase()
+}
+
 export function mianNumber(stageName) {
   const name = (stageName || '').trim()
   const idx = MIAN_NUMERALS.findIndex((n) => name === `${n}免`)
@@ -291,7 +295,7 @@ export default {
       if (!customName) return
       this.postForm.target_codes = []
       this.targetDisplayNames = {}
-      this.postForm.target_name = customName
+      this.postForm.target_name = uppercaseSerumTargetName(customName)
       if (input) input.value = ''
       this.updateProjectName()
       this.$nextTick(() => this.$refs.targetSelect?.blur())
@@ -547,7 +551,7 @@ export default {
       this.targetDisplayNames = Object.fromEntries(
         selected.map((code) => [
           code,
-          this.targetDisplayNames[code] || namesByCode.get(code) || code,
+          uppercaseSerumTargetName(this.targetDisplayNames[code] || namesByCode.get(code) || code),
         ]),
       )
       this.postForm.target_name = selected

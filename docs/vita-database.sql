@@ -492,6 +492,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_step (
   adjuvant_name VARCHAR(64) NULL COMMENT '佐剂名称',
   cpg_dose VARCHAR(64) NULL COMMENT 'CpG剂量',
   injection_volume VARCHAR(64) NULL COMMENT '注射体积',
+  lnp_prep_volume VARCHAR(64) NULL COMMENT 'LNP定容体积',
   route VARCHAR(32) NULL COMMENT '给药途径',
   injection_site VARCHAR(64) NULL COMMENT '给药部位',
   day_relative VARCHAR(16) NULL COMMENT '相对天数',

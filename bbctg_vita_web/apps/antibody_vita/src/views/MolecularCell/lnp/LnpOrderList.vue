@@ -58,6 +58,8 @@
             <span class="sample-tag">示例</span>
           </template>
         </ElTableColumn>
+        <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
+        <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
           <template #default="{ row }">
             <div class="status-cell" @click.stop>
@@ -250,6 +252,8 @@ export default {
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'owner_name', label: '项目负责人', wide: true },
             { key: 'concentration', label: '浓度', wide: true },
+            { key: 'adjuvant_name', label: '佐剂' },
+            { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'gap_note', label: '说明', wide: true },
           ],
         },

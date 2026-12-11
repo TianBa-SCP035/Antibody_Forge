@@ -187,6 +187,7 @@ export default {
         adjuvant_name: '',
         cpg_dose: '20µg',
         injection_volume: '100µL',
+        lnp_prep_volume: '',
         route: 's.c.',
         injection_site: '颈部+尾根部',
         remark: ''

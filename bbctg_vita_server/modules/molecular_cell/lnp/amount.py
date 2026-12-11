@@ -232,6 +232,52 @@ def administration_headcount(
     return total
 
 
+_DASHES = set("-—－–―﹣")
+
+
+def _stripped(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _dash_only(text: str) -> bool:
+    return bool(text) and all(char in _DASHES for char in text)
+
+
+def _agreed(pairs: list[tuple[dict[str, Any], dict[str, Any]]], key: str) -> str | None:
+    """同一次这一格去掉首尾空格后只有一种写法才返回。没有步骤、或不一致，返回 None。全空返回空字符串。"""
+    if not pairs:
+        return None
+    seen: list[str] = []
+    for step, _antigen in pairs:
+        text = _stripped(step.get(key))
+        if text not in seen:
+            seen.append(text)
+    if len(seen) != 1:
+        return None
+    return seen[0]
+
+
+def prep_volume_label(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    """LNP定容体积原文。空着或不一致就留空，不换算、不补单位。"""
+    text = _agreed(pairs, "lnp_prep_volume")
+    return text or None
+
+
+def adjuvant_label(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    """对上这一步才显示。没填或只有横线显示「无」。不一致留空。不写回 adjuvant_name。"""
+    if not pairs:
+        return None
+    seen: list[str] = []
+    for step, _antigen in pairs:
+        raw = _stripped(step.get("adjuvant_name"))
+        text = "" if (not raw or _dash_only(raw)) else raw
+        if text not in seen:
+            seen.append(text)
+    if len(seen) != 1:
+        return None
+    return seen[0] or "无"
+
+
 def dosing_concentration(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
     """定容浓度：剂量和注射体积原文去空白后用斜杠拼接。同一次不一致就留空。缺一边只留有字的那边。"""
     seen: list[tuple[str, str]] = []

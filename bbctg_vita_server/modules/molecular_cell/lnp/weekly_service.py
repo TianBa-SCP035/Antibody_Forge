@@ -402,8 +402,24 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> di
     if sees_confirmed_only(viewer):
         result["stats"] = _stats(db, payload, monday, viewer)
         result["progress"] = week_progress(db, monday)
+    _attach_prep_volume(db, result.get("items") or [], monday)
     result["week_start"] = monday.isoformat()
     return result
+
+
+def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) -> None:
+    """按当周这一步带出定容体积。不写库。对不上留空。已确认行的其它列不动。"""
+    if not items:
+        return
+    projects, mice, antigens, steps = _scheme_dicts(db)
+    drafts = weekly_drafts(projects, mice, antigens, steps, monday, skip_boost=True, with_handoff=True)
+    by_key = {}
+    for draft in drafts:
+        skey = _clamp_weekly("source_key", draft.get("source_key"))
+        if skey:
+            by_key[skey] = draft.get("lnp_prep_volume")
+    for item in items:
+        item["lnp_prep_volume"] = by_key.get(item.get("source_key"))
 
 
 def _owns(row: _W, actor: str | None) -> bool:

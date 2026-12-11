@@ -381,6 +381,22 @@ class QuantityTests(unittest.TestCase):
         )
         self.assertEqual(sorted(item["project_id"] for item in split), [1, 2])
 
+    def test_prep_volume_stays_out_of_concentration(self):
+        step = {"antigen_dose": "10ug", "injection_volume": "100ul", "lnp_prep_volume": "999ul", "adjuvant_name": "—"}
+        pairs = [(step, {"antigen_name": "h-LNP"})]
+        self.assertEqual(amount.dosing_concentration(pairs), "10ug/100ul")
+        self.assertEqual(amount.prep_volume_label(pairs), "999ul")
+        self.assertEqual(amount.adjuvant_label(pairs), "无")
+        self.assertEqual(step["adjuvant_name"], "—")
+        mixed = [
+            ({"lnp_prep_volume": "1ul", "adjuvant_name": "ADDAVAX"}, {}),
+            ({"lnp_prep_volume": "2ul", "adjuvant_name": "CFA"}, {}),
+        ]
+        self.assertIsNone(amount.prep_volume_label(mixed))
+        self.assertIsNone(amount.adjuvant_label(mixed))
+        self.assertIsNone(amount.adjuvant_label([]))
+        self.assertEqual(amount.adjuvant_label([({"adjuvant_name": " ADDAVAX "}, {})]), "ADDAVAX")
+
 
 class LocationTests(unittest.TestCase):
     def test_new_batch_is_consecutive_from_the_first_well(self):
@@ -874,6 +890,119 @@ class LnpServiceTests(DbTestCase):
             sorted(item["project_id"] for item in grouped["P-SPLIT"]),
             sorted([left.id, right.id]),
         )
+
+    def test_prep_volume_and_adjuvant_display_without_rewriting_confirmed_rows(self):
+        self.db.add(SerumImmProject(experiment_id="E-V", project_code="P-V", target_name="VISTA", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-V", group_id="G1", mouse_count="10", cage_position="笼1"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-V", antigen_id="A1", antigen_name="h-LNP(SM102)",
+            antigen_type="LNP", species="人",
+        ))
+        step = SerumImmStep(
+            experiment_id="E-V", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume=" 200ul ",
+            adjuvant_name="ADDAVAX", date_actual="2026-12-08",
+        )
+        self.db.add(step)
+        self.db.add(SerumImmProject(experiment_id="E-N", project_code="P-N", target_name="空", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-N", group_id="G1", mouse_count="2", cage_position="笼空"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-N", antigen_id="A1", antigen_name="n-LNP(AA)", antigen_type="LNP", species="鼠",
+        ))
+        blank = SerumImmStep(
+            experiment_id="E-N", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="1ug", injection_volume="10ul", adjuvant_name="-", date_actual="2026-12-08",
+        )
+        self.db.add(blank)
+        self.db.add(SerumImmProject(experiment_id="E-M", project_code="P-M", target_name="混", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-M", group_id="G1", mouse_count="2"))
+        self.db.add(SerumImmMouse(experiment_id="E-M", group_id="G2", mouse_count="2"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-M", antigen_id="A1", antigen_name="m-LNP(BB)", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-M", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="1ul",
+            adjuvant_name="CFA", date_actual="2026-12-08",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-M", group_id="G2", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="2ul",
+            adjuvant_name="IFA", date_actual="2026-12-08",
+        ))
+        self.db.add(SerumImmProject(experiment_id="E-B", project_code="P-B", target_name="冲击", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-B", group_id="G1", mouse_count="3"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-B", antigen_id="A1", antigen_name="b-LNP(XX)", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-B", group_id="G1", antigen_id="A1", stage_name="冲击",
+            antigen_dose="9ug", injection_volume="50ul", lnp_prep_volume="不进中转",
+            adjuvant_name="冲击佐剂", date_actual="2026-12-09",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-TEMP-V", project_code="P-TEMP", order_kind="常规", status="未开始",
+        ))
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        by_code = {item["project_code"]: item for item in listed["items"]}
+        self.assertEqual(set(by_code), {"P-V", "P-N", "P-M"})
+        self.assertNotIn("P-B", by_code)
+        self.assertEqual(by_code["P-V"]["prepared_concentration"], "10ug/100ul")
+        self.assertEqual(by_code["P-V"]["lnp_prep_volume"], "200ul")
+        self.assertEqual(by_code["P-V"]["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(by_code["P-N"]["adjuvant_name"], "无")
+        self.assertIsNone(by_code["P-N"]["lnp_prep_volume"])
+        self.assertEqual(by_code["P-M"]["prepared_concentration"], "10ug/100ul")
+        self.assertIsNone(by_code["P-M"]["lnp_prep_volume"])
+        self.assertIsNone(by_code["P-M"]["adjuvant_name"])
+        self.db.refresh(blank)
+        self.assertEqual(blank.adjuvant_name, "-")
+
+        saved = handoff.confirm_handoff(self.db, by_code["P-V"]["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertIsNone(saved["concentration"])
+        self.assertNotIn("lnp_prep_volume", saved)
+        row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-V"))
+        row.qc_encapsulation = "包"
+        row.qc_concentration = "浓"
+        row.qc_particle_size = "径"
+        row.remark = "注"
+        self.db.commit()
+        order_service.pull_from_scheme(self.db, created_by="测试")
+        orders = order_service.get_list(self.db, {"limit": 50})
+        order_by_code = {item["project_code"]: item for item in orders["items"]}
+        self.assertEqual(order_by_code["P-V"]["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(order_by_code["P-V"]["lnp_prep_volume"], "200ul")
+        self.assertIsNone(order_by_code["P-V"]["concentration"])
+        self.assertEqual(order_by_code["P-N"]["adjuvant_name"], "无")
+        self.assertEqual(order_by_code["P-B"]["lnp_prep_volume"], "不进中转")
+        self.assertEqual(order_by_code["P-B"]["adjuvant_name"], "冲击佐剂")
+        self.assertIsNone(order_by_code["P-TEMP"]["adjuvant_name"])
+        self.assertIsNone(order_by_code["P-TEMP"]["lnp_prep_volume"])
+        stored = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-V"))
+        self.assertIsNone(stored.concentration)
+        self.assertNotIn("lnp_prep_volume", stored.to_dict())
+        self.assertNotIn("adjuvant_name", stored.to_dict())
+
+        step.lnp_prep_volume = "300ul"
+        self.db.commit()
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        shown = next(item for item in weekly["items"] if item["project_code"] == "P-V")
+        self.assertEqual(shown["lnp_prep_volume"], "300ul")
+        self.assertEqual(shown["single_amount"], "100")
+        self.db.refresh(row)
+        self.assertEqual(row.lipid, "SM102")
+        self.assertEqual(row.qc_encapsulation, "包")
+        self.assertEqual(row.qc_concentration, "浓")
+        self.assertEqual(row.qc_particle_size, "径")
+        self.assertEqual(row.remark, "注")
+        self.assertIsNone(row.concentration)
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.single_amount, "100")
+        self.assertEqual(row.qc_encapsulation, "包")
+        self.assertEqual(row.remark, "注")
 
     def test_open_fills_blank_owner_and_leaves_confirmed_blank(self):
         self._scheme()

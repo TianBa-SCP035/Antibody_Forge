@@ -8,6 +8,7 @@ from typing import Any
 from modules.molecular_cell.lnp.amount import (
     administration_amount,
     administration_headcount,
+    adjuvant_label,
     boost_amount,
     date_text,
     dosing_concentration,
@@ -17,6 +18,7 @@ from modules.molecular_cell.lnp.amount import (
     lipid_in_name,
     lnp_cage,
     lnp_pairs,
+    prep_volume_label,
     summarize_lnp,
 )
 
@@ -270,5 +272,48 @@ def weekly_drafts(
                 project_id = _event_project_id(bucket["projects"], event_pairs)
                 if project_id is not None:
                     draft["project_id"] = project_id
+                draft["lnp_prep_volume"] = prep_volume_label(event_pairs)
+                draft["adjuvant_name"] = adjuvant_label(event_pairs)
             drafts.append(draft)
     return drafts
+
+
+def project_step_labels(
+    projects: list[dict[str, Any]],
+    antigens: list[dict[str, Any]],
+    steps: list[dict[str, Any]],
+) -> dict[tuple[str, str], dict[str, str | None]]:
+    """一个项目下 LNP 步骤的佐剂和定容体积。对不上就空。没有 LNP 步骤不登记。"""
+    grouped: dict[str, dict[str, Any]] = {}
+    for project in projects:
+        code = str(project.get("project_code") or "").strip()
+        experiment_id = str(project.get("experiment_id") or "").strip()
+        if code:
+            key = f"regular:{code}"
+        elif experiment_id:
+            key = f"regular-exp:{experiment_id}"
+        else:
+            continue
+        bucket = grouped.setdefault(key, {"code": code, "projects": []})
+        bucket["projects"].append(project)
+    antigens_by_exp = _index_by_exp(antigens)
+    steps_by_exp = _index_by_exp(steps)
+    labels: dict[tuple[str, str], dict[str, str | None]] = {}
+    for bucket in grouped.values():
+        experiment_ids = _experiment_ids(bucket["projects"])
+        pairs = lnp_pairs(
+            _pick_exp(steps_by_exp, experiment_ids),
+            _pick_exp(antigens_by_exp, experiment_ids),
+        )
+        if not pairs:
+            continue
+        face = {
+            "lnp_prep_volume": prep_volume_label(pairs),
+            "adjuvant_name": adjuvant_label(pairs),
+        }
+        code = bucket["code"]
+        if code:
+            labels[("code", code)] = face
+        if len(experiment_ids) == 1:
+            labels[("exp", next(iter(experiment_ids)))] = face
+    return labels

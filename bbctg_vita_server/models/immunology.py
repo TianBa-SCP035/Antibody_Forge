@@ -226,6 +226,7 @@ class SerumImmStep(Base):
     adjuvant_name: Mapped[str | None] = mapped_column(String(64))
     cpg_dose: Mapped[str | None] = mapped_column(String(64))
     injection_volume: Mapped[str | None] = mapped_column(String(64))
+    lnp_prep_volume: Mapped[str | None] = mapped_column(String(64))
     route: Mapped[str | None] = mapped_column(String(32))
     injection_site: Mapped[str | None] = mapped_column(String(64))
     day_relative: Mapped[str | None] = mapped_column(String(16))
@@ -244,6 +245,7 @@ class SerumImmStep(Base):
             "adjuvant_name": self.adjuvant_name,
             "cpg_dose": self.cpg_dose,
             "injection_volume": self.injection_volume,
+            "lnp_prep_volume": self.lnp_prep_volume,
             "route": self.route,
             "injection_site": self.injection_site,
             "day_relative": self.day_relative,

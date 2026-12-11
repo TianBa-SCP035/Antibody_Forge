@@ -14,7 +14,7 @@ from models.discovery import DiscoveryWorkbench
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
 from models.molecular_cell import MolecularLnpOrder
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
-from modules.molecular_cell.lnp.drafts import boost_drafts, regular_drafts
+from modules.molecular_cell.lnp.drafts import boost_drafts, project_step_labels, regular_drafts
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local
@@ -157,16 +157,49 @@ def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
     return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
 
 
+def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
+    """列表上带出这一步的佐剂和定容体积。不写库，对不上留空。"""
+    codes: set[str] = set()
+    experiment_ids: set[str] = set()
+    for item in items:
+        code = str(item.get("project_code") or "").strip()
+        experiment_id = str(item.get("experiment_id") or "").strip()
+        if code:
+            codes.add(code)
+        if experiment_id:
+            experiment_ids.add(experiment_id)
+    labels = {}
+    if codes or experiment_ids:
+        projects, _mice, antigens, steps = _scheme_dicts(db, codes=codes, experiment_ids=experiment_ids)
+        labels = project_step_labels(projects, antigens, steps)
+    empty = {"lnp_prep_volume": None, "adjuvant_name": None}
+    for item in items:
+        code = str(item.get("project_code") or "").strip()
+        experiment_id = str(item.get("experiment_id") or "").strip()
+        face = labels.get(("code", code)) if code else None
+        if face is None and experiment_id:
+            face = labels.get(("exp", experiment_id))
+        chosen = face or empty
+        item["lnp_prep_volume"] = chosen["lnp_prep_volume"]
+        item["adjuvant_name"] = chosen["adjuvant_name"]
+
+
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     payload = data or {}
     filters = _filters(payload)
+
+    def serialize(rows):
+        items = [row.to_dict() for row in rows]
+        _attach_step_face(db, items)
+        return items
+
     return paginate_select(
         db,
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
         payload,
         order_by=(_O.id.desc(),),
-        serialize_rows=lambda rows: [row.to_dict() for row in rows],
+        serialize_rows=serialize,
         clamp_page=True,
         stats=_stats(db, payload),
     )
@@ -274,6 +307,8 @@ def _scheme_dicts(
             "antigen_id": row.antigen_id,
             "antigen_dose": row.antigen_dose,
             "injection_volume": row.injection_volume,
+            "lnp_prep_volume": row.lnp_prep_volume,
+            "adjuvant_name": row.adjuvant_name,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }

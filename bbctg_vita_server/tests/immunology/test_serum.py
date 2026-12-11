@@ -13,6 +13,7 @@ from main import create_app
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
+    SerumImmStep,
     SerumImmWorkbench,
     SerumTiterOrder,
 )
@@ -166,6 +167,44 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertEqual(saved["experiment_id"], "P199")
         self.assertEqual(self.db.get(SerumImmMouse, mouse.id).experiment_id, "P199")
         self.assertEqual(self.db.get(SerumTiterOrder, order.id).experiment_id, "P199")
+
+    def test_save_keeps_lnp_prep_volume_text(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP", "antigen_type": "LNP"}]
+        detail["steps"] = [
+            {
+                "group_id": "G1",
+                "stage_name": "一免",
+                "antigen_id": "1",
+                "antigen_dose": "10ug",
+                "injection_volume": "100ul",
+                "adjuvant_name": "ADDAVAX",
+                "lnp_prep_volume": " 50 ul ",
+            },
+            {
+                "group_id": "G1",
+                "stage_name": "采血",
+                "antigen_id": "1",
+                "antigen_dose": "-",
+                "injection_volume": "-",
+                "adjuvant_name": "-",
+            },
+        ]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_stage = {item["stage_name"]: item for item in again["steps"]}
+        self.assertEqual(by_stage["一免"]["lnp_prep_volume"], "50 ul")
+        self.assertEqual(by_stage["一免"]["injection_volume"], "100ul")
+        self.assertEqual(by_stage["一免"]["adjuvant_name"], "ADDAVAX")
+        self.assertIsNone(by_stage["采血"]["lnp_prep_volume"])
+        by_stage["一免"].pop("lnp_prep_volume")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        kept_step = next(item for item in kept["steps"] if item["stage_name"] == "一免")
+        self.assertEqual(kept_step["lnp_prep_volume"], "50 ul")
+        self.assertIsNone(self.db.scalar(select(SerumImmStep).where(SerumImmStep.stage_name == "采血")).lnp_prep_volume)
 
 
 class ProjectAccessTests(unittest.TestCase):

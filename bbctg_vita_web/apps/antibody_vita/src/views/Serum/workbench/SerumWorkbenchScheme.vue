@@ -558,6 +558,11 @@
                         <el-input v-model="row.injection_volume" size="small" />
                     </template>
                 </el-table-column>
+                <el-table-column label="LNP定容体积" min-width="110">
+                     <template #default="{ row }">
+                        <el-input v-model="row.lnp_prep_volume" size="small" />
+                    </template>
+                </el-table-column>
                 <el-table-column label="途径" min-width="90">
                      <template #default="{ row }">
                         <el-select v-model="row.route" size="small" filterable allow-create default-first-option style="width:100%" @change="handleRouteChange(row)">

@@ -322,6 +322,25 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         )
         self.assertEqual(saved["mouse_strain"], "BALB/c、C57")
 
+    def test_scheme_saves_lnp_prep_volume(self):
+        created = workbench_service.save(self.db, {"target_name": "T1"})
+        detail = workbench_service.get_detail(self.db, created["id"])
+        payload = self._scheme_payload(detail)
+        payload["mouse_groups"] = [{"group_id": "G1"}]
+        payload["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP"}]
+        payload["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "injection_volume": "100µL",
+            "lnp_prep_volume": " 80 ul ",
+        }]
+        workbench_service.save_scheme(self.db, payload)
+        saved = workbench_service.get_detail(self.db, created["id"])
+        step = saved["steps"][0]
+        self.assertEqual(step["lnp_prep_volume"], "80 ul")
+        self.assertEqual(step["injection_volume"], "100µL")
+
     def test_multi_options_round_trip_as_list(self):
         row = workbench_service.save(self.db, {"species_cross": ["猴", "人"], "immuno_method": "LNP，蛋白"})
         self.assertEqual(row["species_cross"], ["人", "猴"])

@@ -77,6 +77,8 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "species": draft.get("species"),
             "single_amount": draft.get("single_amount"),
             "prepared_concentration": draft.get("prepared_concentration"),
+            "adjuvant_name": draft.get("adjuvant_name"),
+            "lnp_prep_volume": draft.get("lnp_prep_volume"),
             "owner_name": draft.get("owner_name"),
             "mouse_count": draft.get("mouse_count"),
             "cage_position": draft.get("cage_position"),

@@ -98,6 +98,9 @@
             <span class="sample-tag">示例</span>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.lnp_prep_volume) }}</template>
+        </ElTableColumn>
         <ElTableColumn label="包封率" width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.qc_encapsulation) }}</template>
         </ElTableColumn>
@@ -405,6 +408,7 @@ export default {
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
             { key: 'owner_name', label: '项目负责人', wide: true },
+            { key: 'lnp_prep_volume', label: 'LNP定容体积' },
           ],
         },
         {

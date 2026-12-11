@@ -26,12 +26,7 @@
       >
         <el-table-column label="项目编号" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
-            <span
-              v-if="row.project_id != null && row.project_id !== ''"
-              class="list-code-text is-clickable"
-              @click.stop="openProject(row)"
-            >{{ row.project_code }}</span>
-            <span v-else>{{ row.project_code }}</span>
+            <span class="list-code-text is-clickable" @click.stop="openProject(row)">{{ row.project_code }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="target_name" label="靶点" min-width="100" align="center" show-overflow-tooltip />

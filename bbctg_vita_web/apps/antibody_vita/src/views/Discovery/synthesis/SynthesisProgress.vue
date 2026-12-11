@@ -552,6 +552,47 @@
               @click.stop
             />
           </template>
+          <template #flow_detect_item="{ row }">
+            <el-input
+              v-model="row.flow_detect_item"
+              :disabled="!canEditField(row, 'flow_detect_item')"
+              placeholder="检测项目"
+              @change="persistRow(row, 'flow_detect_item')"
+              @click.stop
+            />
+          </template>
+          <template #flow_tumor_line="{ row }">
+            <el-input
+              v-model="row.flow_tumor_line"
+              :disabled="!canEditField(row, 'flow_tumor_line')"
+              placeholder="肿瘤细胞系"
+              @change="persistRow(row, 'flow_tumor_line')"
+              @click.stop
+            />
+          </template>
+          <template #flow_has_cell="{ row }">
+            <span class="flow-has-cell" @click.stop>
+              <el-checkbox
+                :model-value="Boolean(row.flow_has_cell)"
+                :disabled="!canEditField(row, 'flow_has_cell')"
+                @change="(val) => persistRowValue(row, 'flow_has_cell', Boolean(val))"
+              />
+              <span v-if="row.flow_has_cell" class="flow-has-cell-yes">有</span>
+            </span>
+          </template>
+          <template #flow_plan_date="{ row }">
+            <el-date-picker
+              class="flow-plan-date"
+              :model-value="row.flow_plan_date || ''"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY-MM-DD"
+              placeholder="计划检测"
+              :disabled="!canEditField(row, 'flow_plan_date')"
+              @change="(val) => persistRowValue(row, 'flow_plan_date', val || '')"
+              @click.stop
+            />
+          </template>
           <template #target_name="{ row }">
             <WorkbenchColorMark
               :value="row.target_color"
@@ -662,6 +703,16 @@
               @change="persistRow(row, 'flow_recheck_note')"
               @click.stop
             />
+          </template>
+          <template #cell-flow_has_cell="{ row }">
+            <span v-if="flowPending" class="flow-has-cell" @click.stop>
+              <el-checkbox
+                :model-value="Boolean(row.flow_has_cell)"
+                :disabled="!canEditField(row, 'flow_has_cell')"
+                @change="(val) => persistRowValue(row, 'flow_has_cell', Boolean(val))"
+              />
+              <span v-if="row.flow_has_cell" class="flow-has-cell-yes">有</span>
+            </span>
           </template>
           <template #cell-target_name="{ row }">
             <WorkbenchColorMark
@@ -1179,6 +1230,7 @@ import {
   FIELDS,
   FLOW_EDIT_FIELD_KEYS,
   FLOW_PAGE_LIST_EXTRAS,
+  FLOW_PAGE_ONLY_KEYS,
   FLOW_PAGE_STATUS_OPTIONS,
   FLOW_PENDING_DRAWER_HIDDEN_KEYS,
   FLOW_PENDING_HIDDEN_KEYS,
@@ -1502,7 +1554,14 @@ export default {
     },
     flowPagePlaceMissing() {
       if (!this.flowPending) return {}
-      return { flow_recheck: 'status', flow_recheck_note: 'flow_recheck' }
+      return {
+        flow_recheck: 'status',
+        flow_recheck_note: 'flow_recheck',
+        flow_detect_item: 'flow_recheck_note',
+        flow_tumor_line: 'flow_detect_item',
+        flow_has_cell: 'flow_tumor_line',
+        flow_plan_date: 'flow_has_cell',
+      }
     },
     workbenchColumns() {
       const columns = columnsForRates(this.canViewPositiveRate)
@@ -1674,6 +1733,7 @@ export default {
         fields: section.fields.filter((field) => {
           const key = field.key || field
           if (hideFiles && key === 'affinity_files') return false
+          if (!this.flowPending && FLOW_PAGE_ONLY_KEYS.has(key)) return false
           return !(this.flowPending && FLOW_PENDING_DRAWER_HIDDEN_KEYS.has(key))
         }),
       })).filter((section) => section.fields.length)
@@ -1925,6 +1985,10 @@ export default {
       keys.add('flow_status')
       keys.add('flow_recheck')
       keys.add('flow_recheck_note')
+      keys.add('flow_detect_item')
+      keys.add('flow_tumor_line')
+      keys.add('flow_has_cell')
+      keys.add('flow_plan_date')
       keys.add('sort_order')
       keys.add('drift_fields')
       keys.add('has_drift')
@@ -3427,6 +3491,18 @@ export default {
   color: #b91c1c;
   background: var(--el-color-danger-light-9);
   border-color: #fca5a5;
+}
+.flow-has-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.flow-has-cell-yes {
+  color: var(--el-color-success);
+  font-weight: 600;
+}
+.flow-plan-date {
+  width: 100%;
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),

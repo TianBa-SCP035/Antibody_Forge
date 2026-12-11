@@ -2223,6 +2223,11 @@ class FlowPendingListTests(DbTestCase):
         self.assertIn("流式状态", headers)
         self.assertIn("重检", headers)
         self.assertIn("备注", headers)
+        self.assertIn("检测项目", headers)
+        self.assertIn("肿瘤细胞系", headers)
+        self.assertIn("是否有细胞", headers)
+        self.assertIn("计划检测日期", headers)
+        self.assertLess(headers.index("是否有细胞"), headers.index("计划检测日期"))
         body = list(sheet.iter_rows(min_row=2, values_only=True))
         name_at = headers.index("靶点名称")
         status_at = headers.index("流式状态")
@@ -2238,6 +2243,8 @@ class FlowPendingListTests(DbTestCase):
         self.assertIn("亲和力状态", full_headers)
         self.assertIn("负责人", full_headers)
         self.assertNotIn("重检", full_headers)
+        self.assertNotIn("检测项目", full_headers)
+        self.assertNotIn("是否有细胞", full_headers)
 
 
 class AffinityRecencyOrderTests(DbTestCase):
@@ -2437,11 +2444,11 @@ class EmptyOwnerAffinityOrderTests(DbTestCase):
 
 
 class FlowPageRulesTests(DbTestCase):
-    """流式页五态、重检勾选、PPT 完成，以及按到货日期的默认排序。"""
+    """流式页五态、重检勾选、PPT 完成，以及已完成垫底、没完成按靶点归组的默认排序。"""
 
     tables = TABLES
 
-    def _plant(self, name, flow, arrival=None, note=None):
+    def _plant(self, name, flow, arrival=None, note=None, flow_date=None):
         payload = {"target_name": name}
         if arrival:
             payload["arrival_date"] = arrival
@@ -2450,24 +2457,98 @@ class FlowPageRulesTests(DbTestCase):
         row.flow_status = flow
         if note is not None:
             row.flow_recheck_note = note
+        if flow_date is not None:
+            row.flow_date = flow_date
         self.db.commit()
         return saved
 
-    def test_arrived_unchecked_sorts_before_started_and_blank_dates(self):
-        self._plant("B", "流式待检测", "2026-03-01")
-        self._plant("A", "未检测（重检）", "2026-03-01")
-        self._plant("C", "未检测", "2026-03-02")
-        self._plant("Z", "未检测")
-        self._plant("M", "检测中", "2026-01-01")
-        self._plant("N", "流式已完成", "2026-01-02")
-        self._plant("P", "待做PPT")
+    def test_finished_rows_stay_last_and_open_rows_group_by_target(self):
+        self._plant("A", "检测中", "2026-01-01")
+        self._plant("A", "未检测", "2026-01-15", flow_date="2026-02-01")
+        self._plant("B", "未检测", "2026-03-01")
+        self._plant("B", "流式待检测", "2026-03-02")
+        self._plant("B", "需重检")
+        self._plant("Z", "待做PPT")
+        self._plant("A", "已完成", "2020-01-01")
+        self._plant("M", "流式已完成", "2020-01-02")
         self._plant("X", "流式不适用", "2026-01-01")
         data = service.get_list(self.db, {"limit": 50, "flow_pending": True})
         self.assertEqual(
-            [item["target_name"] for item in data["items"]],
-            ["A", "B", "C", "Z", "M", "N", "P"],
+            [(item["target_name"], item["flow_status"]) for item in data["items"]],
+            [
+                ("A", "检测中"),
+                ("A", "未检测"),
+                ("B", "未检测"),
+                ("B", "流式待检测"),
+                ("B", "需重检"),
+                ("Z", "待做PPT"),
+                ("A", "已完成"),
+                ("M", "流式已完成"),
+            ],
         )
         self.assertNotIn("X", {item["target_name"] for item in data["items"]})
+
+    def test_new_rows_copy_latest_flow_texts_without_backfill(self):
+        kept = service.save(self.db, {"target_name": "留下"})
+        source = service.save(self.db, {"target_name": "来源"})
+        service.save(self.db, {"id": source["id"], "flow_detect_item": "结合", "flow_tumor_line": "Raji"})
+        self._stamp(source["id"], datetime(2026, 12, 1, 10, 0, 0))
+        kept_row = self.db.get(DiscoverySynthesisOrder, kept["id"])
+        self.assertIsNone(kept_row.flow_detect_item)
+        self.assertIsNone(kept_row.flow_tumor_line)
+        copied = service.save(self.db, {"target_name": "别的靶点"})
+        self.assertEqual(copied["flow_detect_item"], "结合")
+        self.assertEqual(copied["flow_tumor_line"], "Raji")
+        self._stamp(copied["id"], datetime(2026, 12, 1, 11, 0, 0))
+        service.save(self.db, {"id": source["id"], "flow_detect_item": "新项目"})
+        self._stamp(source["id"], datetime(2026, 12, 1, 12, 0, 0))
+        later = service.save(self.db, {"target_name": "再来", "flow_detect_item": "手填"})
+        self.assertEqual(later["flow_detect_item"], "手填")
+        self.assertEqual(later["flow_tumor_line"], "Raji")
+        self._stamp(later["id"], datetime(2026, 12, 1, 12, 30, 0))
+        service.save(self.db, {"id": source["id"], "flow_tumor_line": ""})
+        self._stamp(source["id"], datetime(2026, 12, 1, 14, 0, 0))
+        after_clear = service.save(self.db, {"target_name": "清空后"})
+        self.assertEqual(after_clear["flow_detect_item"], "新项目")
+        self.assertEqual(after_clear["flow_tumor_line"], "Raji")
+        self.db.refresh(kept_row)
+        self.assertIsNone(kept_row.flow_detect_item)
+        self.assertIsNone(kept_row.flow_tumor_line)
+
+    def _stamp(self, row_id, when):
+        row = self.db.get(DiscoverySynthesisOrder, row_id)
+        row.updated_at = when
+        self.db.commit()
+
+    def test_has_cell_and_plan_date_save_and_filter(self):
+        saved = self._plant("细胞", "未检测", "2026-06-01")
+        saved = service.save(
+            self.db,
+            {"id": saved["id"], "flow_has_cell": True, "flow_plan_date": "2026-06-15"},
+        )
+        self.assertTrue(saved["flow_has_cell"])
+        self.assertEqual(saved["flow_plan_date"], "2026-06-15")
+        self._plant("无细胞", "未检测", "2026-06-02")
+        listed = service.get_list(
+            self.db,
+            {"limit": 50, "flow_pending": True, "field_filters": [{"field": "flow_has_cell", "values": ["有"]}]},
+        )
+        self.assertEqual([item["target_name"] for item in listed["items"]], ["细胞"])
+        empty = service.get_list(
+            self.db,
+            {"limit": 50, "flow_pending": True, "field_filters": [{"field": "flow_has_cell", "values": ["无"]}]},
+        )
+        self.assertEqual([item["target_name"] for item in empty["items"]], ["无细胞"])
+        output, _filename = service.export_list_workbook(self.db, {"flow_pending": True})
+        sheet = load_workbook(output).active
+        headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
+        body = list(sheet.iter_rows(min_row=2, values_only=True))
+        name_at = headers.index("靶点名称")
+        cell_at = headers.index("是否有细胞")
+        plan_at = headers.index("计划检测日期")
+        row = next(item for item in body if item[name_at] == "细胞")
+        self.assertEqual(row[cell_at], "有")
+        self.assertEqual(str(row[plan_at])[:10], "2026-06-15")
 
     def test_recheck_turns_red_state_and_keeps_the_note(self):
         saved = self._plant("重检", "未检测", "2026-04-01", note="先记着")

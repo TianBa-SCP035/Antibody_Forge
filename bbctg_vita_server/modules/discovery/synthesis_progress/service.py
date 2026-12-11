@@ -11,7 +11,7 @@ from functools import partial
 from io import BytesIO
 from typing import Any
 
-from sqlalchemy import String, and_, case, cast, func, literal, not_, or_, select
+from sqlalchemy import String, and_, case, cast, false, func, literal, not_, or_, select
 from sqlalchemy.orm import Session, object_session
 
 from core.errors import ForbiddenError, NotFoundError
@@ -33,10 +33,9 @@ from modules.discovery.synthesis_progress.constants import (
     ENG_METHOD_OPTIONS,
     ENG_TYPE_OPTIONS,
     FLOW_PAGE_DONE,
+    FLOW_PAGE_FINISHED,
     FLOW_PAGE_HELD,
     FLOW_PAGE_LIST_STATUSES,
-    FLOW_PAGE_QUEUE_STARTED,
-    FLOW_PAGE_QUEUE_WAITING,
     FLOW_PAGE_RECHECK,
     FLOW_PAGE_UNCHECKED,
     FLOW_STATUS_COMPLETED,
@@ -220,6 +219,10 @@ FLOW_EDIT_FIELDS = frozenset({
     "flow_note",
     "flow_recheck",
     "flow_recheck_note",
+    "flow_detect_item",
+    "flow_tumor_line",
+    "flow_has_cell",
+    "flow_plan_date",
 })
 
 ASSAY_EDIT_FIELDS = AFFINITY_EDIT_FIELDS | FLOW_EDIT_FIELDS
@@ -505,6 +508,51 @@ def _held_flow_status(value: Any) -> bool:
         return _normalize_flow_status(value) in FLOW_PAGE_HELD
     except ValueError:
         return False
+
+
+def _normalize_flow_has_cell(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value if value is not None else "").strip().lower()
+    if text in {"1", "true", "yes", "是", "有", "on"}:
+        return True
+    if text in {"", "0", "false", "no", "否", "无", "off"}:
+        return False
+    raise ValueError("是否有细胞只能填有或无")
+
+
+def _flow_has_cell_match(_db: Session | None, terms: list[str]):
+    flags: list[bool] = []
+    for term in terms:
+        text = str(term).strip()
+        if text == "有":
+            flags.append(True)
+        elif text == "无":
+            flags.append(False)
+    if not flags:
+        return false()
+    return DiscoverySynthesisOrder.flow_has_cell.in_(tuple(dict.fromkeys(flags)))
+
+
+def _flow_has_cell_values(db: Session, scoped, keyword: str) -> list[dict[str, Any]]:
+    counts = {False: 0, True: 0}
+    rows = db.execute(
+        scoped(
+            select(DiscoverySynthesisOrder.flow_has_cell, func.count()).group_by(
+                DiscoverySynthesisOrder.flow_has_cell
+            )
+        )
+    ).all()
+    for flag, count in rows:
+        counts[bool(flag)] += int(count)
+    text = str(keyword or "").strip()
+    items = []
+    for label, flag in (("有", True), ("无", False)):
+        if text and text not in label:
+            continue
+        if counts[flag]:
+            items.append({"value": label, "count": counts[flag]})
+    return items
 
 
 def _normalize_flow_recheck(value: Any) -> bool:
@@ -826,6 +874,13 @@ HEADER_COLUMNS = header_columns(
     supply_mode=HeaderColumn(_O.supply_mode, order=tuple(SUPPLY_MODE_OPTIONS)),
     eng_type=csv_column(_O.eng_type, tuple(ENG_TYPE_OPTIONS)),
     eng_method=csv_column(_O.eng_method, tuple(ENG_METHOD_OPTIONS)),
+    flow_has_cell=HeaderColumn(
+        _O.flow_has_cell,
+        "multi",
+        match=_flow_has_cell_match,
+        values=_flow_has_cell_values,
+        blank=false(),
+    ),
 )
 # 待测视图子弹窗的计数：在状态列取值之外再按亲和力×流式组合计数，只供取值，不参与表头筛选和排序
 STATUS_BREAKDOWN_FIELD = "status_breakdown"
@@ -1186,21 +1241,31 @@ def _empty_owner_affinity_clauses():
 
 
 def _flow_pending_order():
-    """没点列头时：已到货还没检测的按到货从早到晚，同一天再按靶点。已经进入检测的排后面，也按靶点。
+    """没点列头时：已完成永远在最后。没完成的按靶点归在一起。
 
-    没有到货日期的不插到已到货未检测前面。日期只认 NULL，不和空字符串比，也不 CAST 成 DATETIME。
+    没有流式日期的算没检测。同一靶点里，这些按发货日期从早到晚排在前面；
+    没有发货日期的不插到有发货日期的前面；已经写了流式日期但还没完成的再往后。
+    发货日期只用 arrival_date。日期只认 NULL，不和空字符串比，也不 CAST 成 DATETIME。
     """
     status = DiscoverySynthesisOrder.flow_status
-    arrived = DiscoverySynthesisOrder.arrival_date.is_not(None)
-    waiting = status.in_(FLOW_PAGE_QUEUE_WAITING)
-    started = status.in_(FLOW_PAGE_QUEUE_STARTED)
-    front = and_(arrived, waiting)
-    bucket = case((front, 0), (waiting, 1), (started, 2), else_=3)
-    arrival_key = case((front, DiscoverySynthesisOrder.arrival_date), else_=None)
+    finished = status.in_(tuple(FLOW_PAGE_FINISHED))
+    no_flow_date = DiscoverySynthesisOrder.flow_date.is_(None)
+    has_arrival = DiscoverySynthesisOrder.arrival_date.is_not(None)
+    # 0 没检测且有发货日期，1 没检测但没有发货日期，2 已写流式日期但还没完成。
+    stage = case(
+        (and_(no_flow_date, has_arrival), 0),
+        (no_flow_date, 1),
+        else_=2,
+    )
+    arrival_key = case(
+        (and_(not_(finished), no_flow_date, has_arrival), DiscoverySynthesisOrder.arrival_date),
+        else_=None,
+    )
     return (
-        bucket.asc(),
-        arrival_key.asc(),
+        case((finished, 1), else_=0).asc(),
         DiscoverySynthesisOrder.target_name.asc(),
+        stage.asc(),
+        arrival_key.asc(),
         DiscoverySynthesisOrder.id.asc(),
     )
 
@@ -1450,6 +1515,24 @@ def _is_transfection_order_no(value: Any) -> bool:
     return str(value or "").strip().upper().startswith(TRANSFECTION_ORDER_PREFIX)
 
 
+def _copy_latest_flow_texts(db: Session, payload: dict[str, Any]) -> None:
+    """新建工单带上最近一次写下的检测项目和肿瘤细胞系。已有工单不改。"""
+    for key, column in (
+        ("flow_detect_item", DiscoverySynthesisOrder.flow_detect_item),
+        ("flow_tumor_line", DiscoverySynthesisOrder.flow_tumor_line),
+    ):
+        if str(payload.get(key) or "").strip():
+            continue
+        latest = db.scalar(
+            select(column)
+            .where(column.is_not(None), column != "")
+            .order_by(DiscoverySynthesisOrder.updated_at.desc(), DiscoverySynthesisOrder.id.desc())
+            .limit(1)
+        )
+        if latest:
+            payload[key] = latest
+
+
 def _sync_flow_recheck(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
     """勾上写成未检测（重检），取消勾选回到未检测，备注不动。手选别的状态时把勾去掉。"""
     if "flow_recheck" in payload:
@@ -1480,6 +1563,8 @@ def _apply_fields(
             value = _normalize_flow_status(raw)
         elif field == "flow_recheck":
             value = _normalize_flow_recheck(raw)
+        elif field == "flow_has_cell":
+            value = _normalize_flow_has_cell(raw)
         elif field == "priority":
             value = normalize_priority(raw)
         elif field == "sort_order":
@@ -1664,6 +1749,8 @@ def save(
     previous_status = row.status
     previous_affinity_date = "" if is_new else str(row.affinity_date or "").strip()
     had_reason = bool(str(row.report_reason or "").strip())
+    if is_new:
+        _copy_latest_flow_texts(db, payload)
     _apply_fields(row, payload)
     _touch_owner_claim(row, previous_owner)
     # 只替亲和力实验员补空的亲和力人员，管理员改状态不会把自己加进去
@@ -2204,6 +2291,10 @@ def export_list_workbook(
             if item[1] == "flow_status":
                 with_flow_page.append(("重检", "flow_recheck"))
                 with_flow_page.append(("备注", "flow_recheck_note"))
+                with_flow_page.append(("检测项目", "flow_detect_item"))
+                with_flow_page.append(("肿瘤细胞系", "flow_tumor_line"))
+                with_flow_page.append(("是否有细胞", "flow_has_cell"))
+                with_flow_page.append(("计划检测日期", "flow_plan_date"))
         columns = with_flow_page
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
@@ -2216,6 +2307,8 @@ def export_list_workbook(
             value = flow_page_status_text(value)
         elif locked and field == "flow_recheck":
             value = "是" if value else ""
+        elif locked and field == "flow_has_cell":
+            value = "有" if value else ""
         masked = hide_corp and not (keep_engineering_rows and is_engineering_row(row))
         return CORP_MASK if masked and field == "synthetic_corp" and value else value
 

@@ -219,6 +219,19 @@ export const FLOW_EDIT_FIELD_KEYS = new Set([
   'flow_note',
   'flow_recheck',
   'flow_recheck_note',
+  'flow_detect_item',
+  'flow_tumor_line',
+  'flow_has_cell',
+  'flow_plan_date',
+]);
+
+export const FLOW_PAGE_ONLY_KEYS = new Set([
+  'flow_recheck',
+  'flow_recheck_note',
+  'flow_detect_item',
+  'flow_tumor_line',
+  'flow_has_cell',
+  'flow_plan_date',
 ]);
 
 /** 改造实验员只管改造 / 内部转染 / 改亚型的工单，下列字段之外都能改。 */
@@ -464,6 +477,40 @@ export const FIELDS = defineFields({
     max: 500,
     list: { show: true, minWidth: 160 },
     sheet: { minWidth: 160 },
+  },
+  flow_detect_item: {
+    label: '检测项目',
+    type: 'text',
+    max: 200,
+    header: { type: 'text', values: 'search', top: { query: 'flow_detect_item', kind: 'contains' } },
+    list: { minWidth: 140 },
+    sheet: { minWidth: 140 },
+  },
+  flow_tumor_line: {
+    label: '肿瘤细胞系',
+    type: 'text',
+    max: 200,
+    header: { type: 'text', values: 'search', top: { query: 'flow_tumor_line', kind: 'contains' } },
+    list: { minWidth: 140 },
+    sheet: { minWidth: 140 },
+  },
+  flow_has_cell: {
+    label: '是否有细胞',
+    type: 'select',
+    options: [
+      { label: '有', value: true },
+      { label: '无', value: false },
+    ],
+    header: { type: 'enum', values: 'all' },
+    list: { width: 110, minWidth: 110, align: 'center', tooltip: false },
+    sheet: { width: 110, readonly: true },
+  },
+  flow_plan_date: {
+    label: '计划检测日期',
+    type: 'date',
+    header: { type: 'date', values: 'all' },
+    list: { minWidth: 150 },
+    sheet: { width: 140 },
   },
   synthetic_corp: {
     label: '合成公司',
@@ -806,11 +853,42 @@ export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
     defaultVisible: true,
     minWidth: 160,
   },
+  {
+    key: 'flow_detect_item',
+    label: '检测项目',
+    defaultVisible: true,
+    minWidth: 140,
+  },
+  {
+    key: 'flow_tumor_line',
+    label: '肿瘤细胞系',
+    defaultVisible: true,
+    minWidth: 140,
+  },
+  {
+    key: 'flow_has_cell',
+    label: '是否有细胞',
+    defaultVisible: true,
+    width: 110,
+    minWidth: 110,
+    align: 'center',
+    showOverflowTooltip: false,
+  },
+  {
+    key: 'flow_plan_date',
+    label: '计划检测日期',
+    defaultVisible: true,
+    minWidth: 150,
+  },
 ]);
 
 export const FLOW_PAGE_SHEET_EXTRAS = Object.freeze([
   { key: 'flow_recheck', label: '重检', edit: 'readonly', width: 72 },
   { key: 'flow_recheck_note', label: '备注', edit: 'text', minWidth: 160 },
+  { key: 'flow_detect_item', label: '检测项目', edit: 'text', minWidth: 140 },
+  { key: 'flow_tumor_line', label: '肿瘤细胞系', edit: 'text', minWidth: 140 },
+  { key: 'flow_has_cell', label: '是否有细胞', edit: 'readonly', width: 110 },
+  { key: 'flow_plan_date', label: '计划检测日期', edit: 'date', width: 140 },
 ]);
 
 export function withFlowPageColumns(columns, extras) {
@@ -862,7 +940,15 @@ export const FLOW_PENDING_SHEET_COLUMNS = withFlowPageColumns(
 export const FLOW_PENDING_SHEET_COLUMN_ORDER = createColumnOrder(
   'discoveryFlowPendingSheetColumnOrder.v1',
   FLOW_PENDING_SHEET_COLUMNS,
-  { pinFirstKey: 'sort_order' },
+  {
+    pinFirstKey: 'sort_order',
+    placeMissingAfter: {
+      flow_detect_item: 'flow_recheck_note',
+      flow_tumor_line: 'flow_detect_item',
+      flow_has_cell: 'flow_tumor_line',
+      flow_plan_date: 'flow_has_cell',
+    },
+  },
 );
 
 const [QUEUE_SECTION, ...DETAIL_SECTIONS] = editorSections(FIELDS, [
@@ -889,6 +975,7 @@ const [QUEUE_SECTION, ...DETAIL_SECTIONS] = editorSections(FIELDS, [
       { key: 'affinity_files', label: '验证文件' },
       'report_reason',
       'flow_date', 'flow_note',
+      'flow_detect_item', 'flow_tumor_line', 'flow_has_cell', 'flow_plan_date',
     ],
   },
 ]);

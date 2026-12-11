@@ -1679,6 +1679,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         delete = _file_requirement("/files/delete")
         listing = _file_requirement("/files/list")
         download = _file_requirement("/files/{file_id}")
+        raw_folder = _file_requirement("/files/raw-folder/{file_id}")
         allowed = {
             "discovery.synthesis_progress.edit",
             "discovery.synthesis_progress.affinity_edit",
@@ -1690,8 +1691,10 @@ class SynthesisAffinityFileTests(DbTestCase):
         self.assertEqual(delete.audit, "删除合成验证文件")
         self.assertEqual(listing.codes, ("discovery.page.synthesis_progress",))
         self.assertEqual(download.codes, ("discovery.page.synthesis_progress",))
+        self.assertEqual(raw_folder.codes, ("discovery.page.synthesis_progress",))
         self.assertIsNone(listing.audit)
         self.assertIsNone(download.audit)
+        self.assertIsNone(raw_folder.audit)
         upload_route = next(route for route in routes.router.routes if getattr(route, "path", "") == "/files/upload")
         self.assertEqual(upload_route.endpoint.__name__, "upload_affinity_file")
 
@@ -2040,6 +2043,55 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertEqual(listed["affinity_raw_file"]["original_name"], "b.txt")
                 self.assertIsNone(listed["affinity_excel_file"])
                 self.assertEqual(listed["flow_positive_rate"], "")
+
+    def test_raw_folder_downloads_as_one_zip_and_delete_removes_that_folder(self):
+        row = self._order()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(
+                    self.db, row.id, "a.csv", b"A-csv", channel="affinity_raw", batch="ab" * 8, folder_name="Assay",
+                )
+                affinity_files.add_archive(
+                    self.db, row.id, "b.csv", b"B-csv", channel="affinity_raw", batch="ab" * 8, folder_name="Assay",
+                )
+                affinity_files.add_archive(
+                    self.db, row.id, "c.csv", b"C-csv", channel="affinity_raw", batch="cd" * 8, folder_name="Other",
+                )
+                stored = self.db.scalars(
+                    select(DiscoverySynthesisFile)
+                    .where(
+                        DiscoverySynthesisFile.order_id == row.id,
+                        DiscoverySynthesisFile.file_kind == "affinity_raw",
+                    )
+                    .order_by(DiscoverySynthesisFile.id)
+                ).all()
+                before = [(item.id, item.original_name, item.storage_path) for item in stored]
+                anchor = next(item for item in stored if item.original_name == "a.csv")
+                content, name = affinity_files.raw_folder_zip(self.db, anchor.id)
+                self.assertEqual(name, "Assay.zip")
+                with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                    self.assertEqual(set(archive.namelist()), {"a.csv", "b.csv"})
+                    self.assertEqual(archive.read("a.csv"), b"A-csv")
+                    self.assertEqual(archive.read("b.csv"), b"B-csv")
+                other = next(item for item in stored if item.original_name == "c.csv")
+                other_bytes, other_name = affinity_files.raw_folder_zip(self.db, other.id)
+                self.assertEqual(other_name, "Other.zip")
+                with zipfile.ZipFile(io.BytesIO(other_bytes)) as archive:
+                    self.assertEqual(archive.namelist(), ["c.csv"])
+                    self.assertEqual(archive.read("c.csv"), b"C-csv")
+                after = self.db.scalars(
+                    select(DiscoverySynthesisFile)
+                    .where(
+                        DiscoverySynthesisFile.order_id == row.id,
+                        DiscoverySynthesisFile.file_kind == "affinity_raw",
+                    )
+                    .order_by(DiscoverySynthesisFile.id)
+                ).all()
+                self.assertEqual([(item.id, item.original_name, item.storage_path) for item in after], before)
+                kept = affinity_files.delete_file(self.db, anchor.id)
+                names = [item["original_name"] for item in kept if item["file_kind"] == "affinity_raw"]
+                self.assertEqual(names, ["c.csv"])
+                self.assertEqual(next(item["id"] for item in kept if item["original_name"] == "c.csv"), other.id)
 
     def test_new_affinity_report_without_raw_data_only_reminds_the_uploader(self):
         row = self._order()

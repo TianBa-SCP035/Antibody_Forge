@@ -1056,7 +1056,7 @@
           <button type="button" class="affinity-file-link" @click="closeResultStage">关闭</button>
         </span>
       </div>
-      <div class="affinity-excel-stage-body" :class="{ 'is-split': resultStage.directory || resultStage.split }">
+      <div class="affinity-excel-stage-body" :class="{ 'is-split': (resultStage.directory || resultStage.split) && !rawFolderStage }">
         <div v-if="resultStage.split" class="affinity-excel-stage-files">
           <section v-for="entry in resultStage.group.slots" :key="entry.kind" class="affinity-excel-stage-slot">
             <div class="affinity-excel-stage-slot-head">
@@ -1089,24 +1089,16 @@
           </div>
           <p v-if="!stageFiles.length" class="synthesis-result-hint">还没有文件。</p>
         </div>
-        <div v-else-if="resultStage.directory" class="affinity-excel-stage-files">
-          <section v-for="folder in rawFolders" :key="folder.key">
-            <strong>{{ folder.label }}</strong>
-            <div v-for="file in folder.files" :key="file.id" class="affinity-excel-stage-file">
-              <button
-                type="button"
-                class="synthesis-result-name"
-                :class="{ 'is-active': resultStage.file?.id === file.id }"
-                @click="resultStage.file = file"
-              >{{ file.original_name }}</button>
-              <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
-              <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
-            </div>
-          </section>
+        <div v-else-if="resultStage.directory" class="affinity-excel-stage-files is-folders">
+          <div v-for="folder in rawFolders" :key="folder.key" class="affinity-excel-stage-file">
+            <span class="synthesis-raw-folder-name">{{ folder.label }}</span>
+            <button type="button" class="affinity-file-link" @click="downloadRawFolder(folder)">下载</button>
+            <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFolder(folder)">删除</button>
+          </div>
           <p v-if="!rawFolders.length" class="synthesis-result-hint">还没有文件夹。</p>
         </div>
         <FilePreviewer
-          v-if="resultStage.file"
+          v-if="resultStage.file && !rawFolderStage"
           :key="resultStage.file.id"
           class="affinity-excel-stage-view"
           :source-url="resultStageUrl"
@@ -1115,7 +1107,7 @@
           :fit-sheet="resultStage.file.file_kind === 'affinity_excel' ? 'affinity' : ''"
           height="100%"
         />
-        <p v-else class="synthesis-result-hint">点文件名在这里预览。</p>
+        <p v-else-if="!rawFolderStage" class="synthesis-result-hint">点文件名在这里预览。</p>
       </div>
     </div>
     <ElDialog
@@ -1205,6 +1197,7 @@ import {
   deleteDiscoverySynthesis,
   deleteSynthesisFile,
   downloadSynthesisFile,
+  downloadSynthesisRawFolder,
   exportDiscoverySynthesisList,
   fetchDiscoverySynthesisColumnValues,
   fetchDiscoverySynthesisList,
@@ -1641,6 +1634,10 @@ export default {
     },
     stageBrowseAll() {
       return this.resultStage?.entry?.browse === 'all'
+    },
+    rawFolderStage() {
+      const stage = this.resultStage
+      return Boolean(stage?.directory && !stage.split && stage.entry?.browse !== 'all')
     },
     stageFiles() {
       const kind = this.resultStage?.entry?.kind
@@ -2609,6 +2606,35 @@ export default {
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
       } catch (error) {
         notifyApiError(error, { messages: { default: '下载失败' } })
+      }
+    },
+    async downloadRawFolder(folder) {
+      const file = folder?.files?.[0]
+      if (!file?.id) return
+      try {
+        const blob = await downloadSynthesisRawFolder(file.id)
+        const label = folder.label || '文件夹'
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), `${label}.zip`)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
+    },
+    async removeRawFolder(folder) {
+      const file = folder?.files?.[0]
+      const row = this.resultStage?.row
+      if (!this.canUploadStage || !file?.id || !row?.id) return
+      try {
+        await ElMessageBox.confirm(`删除 ${folder.label}？`, '删除文件夹', { type: 'warning' })
+      } catch {
+        return
+      }
+      try {
+        const saved = await deleteSynthesisFile(file.id)
+        this.applyResultFiles(row, saved)
+        const kind = this.resultStage?.entry?.kind
+        if (kind && !this.slotFile(row, kind)) this.closeResultStage()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
     async saveRowField(row, field) {
@@ -4019,6 +4045,18 @@ html.dark .drift-adopt-btn:hover {
   padding: 12px 16px;
   overflow: auto;
   border-right: 1px solid var(--el-border-color-lighter);
+}
+.affinity-excel-stage-files.is-folders {
+  flex: 1;
+  width: auto;
+  border-right: 0;
+}
+.synthesis-raw-folder-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  word-break: break-all;
 }
 .affinity-excel-stage-slot + .affinity-excel-stage-slot {
   margin-top: 16px;

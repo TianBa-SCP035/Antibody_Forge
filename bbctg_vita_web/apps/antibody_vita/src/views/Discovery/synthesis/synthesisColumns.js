@@ -733,7 +733,7 @@ export const RESULT_GROUPS = Object.freeze([
         label: '原始数据',
         accept: '',
         directory: true,
-        hint: '可以传好几个文件夹，格式不限。每个文件夹另留，不覆盖。点文件名预览，旁边下载。',
+        hint: '可以传好几个文件夹，格式不限。每个文件夹另留，不覆盖。查看时一个文件夹一行，一次下载成压缩包。',
       },
     ],
   },

@@ -103,6 +103,14 @@ export function downloadSynthesisFile(id: number) {
   } as Parameters<typeof requestClient.download>[1]);
 }
 
+export function downloadSynthesisRawFolder(id: number) {
+  return requestClient.download(`/discovery/synthesis-progress/files/raw-folder/${id}`, {
+    method: 'GET',
+    timeout: UPLOAD_TIMEOUT,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
+}
+
 export function synthesisFilePreviewUrl(id: number) {
   return `/api/discovery/synthesis-progress/files/${id}`;
 }

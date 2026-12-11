@@ -1,4 +1,5 @@
 from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -427,6 +428,16 @@ def delete_affinity_file(
     order_id = record.order_id
     removed = affinity_files.delete_file(db, data.id)
     return success(_files_payload(db, order_id, removed, context))
+
+
+@router.get("/files/raw-folder/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
+def download_raw_folder(file_id: int, db: Session = Depends(get_db)) -> Response:
+    content, name = affinity_files.raw_folder_zip(db, file_id)
+    return Response(
+        content=content,
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
+    )
 
 
 @router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])

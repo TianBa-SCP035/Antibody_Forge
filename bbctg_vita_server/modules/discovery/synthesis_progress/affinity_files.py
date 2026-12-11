@@ -195,6 +195,60 @@ def _package_prefix(zip_storage: str) -> str:
     return path if path.endswith("/") else f"{path}/"
 
 
+def raw_folder_identity(storage_path: str, file_id: int) -> tuple[str, str]:
+    """同一批、同一个文件夹名算一夹。路径对不上的旧行单独成一夹。返回 (分组键, 文件夹名)。"""
+    parts = [part for part in str(storage_path or "").split("/") if part]
+    if parts and parts[0] == "synthesis_progress" and len(parts) >= 5:
+        return f"{parts[2]}/{parts[3]}", parts[3]
+    return f"file-{file_id}", "文件夹"
+
+
+def _raw_folder_mates(db: Session, record: _File) -> list[_File]:
+    key, _label = raw_folder_identity(record.storage_path, int(record.id))
+    rows = db.scalars(
+        select(_File)
+        .where(_File.order_id == record.order_id, _File.file_kind == AFFINITY_RAW_KIND)
+        .order_by(_File.id)
+    ).all()
+    return [item for item in rows if raw_folder_identity(item.storage_path, int(item.id))[0] == key]
+
+
+def _zip_member_name(original_name: str, used: set[str]) -> str:
+    name = upload_filename(original_name)
+    if name not in used:
+        used.add(name)
+        return name
+    stem = Path(name).stem
+    suffix = Path(name).suffix
+    index = 2
+    while True:
+        candidate = f"{stem} ({index}){suffix}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        index += 1
+
+
+def raw_folder_zip(db: Session, file_id: int) -> tuple[bytes, str]:
+    """把这一夹里已有的原始数据打成一个 zip。不改库里的文件行，也不落临时文件。"""
+    record = load_file(db, file_id)
+    if record.file_kind != AFFINITY_RAW_KIND:
+        raise NotFoundError(MISSING_FILE)
+    mates = _raw_folder_mates(db, record)
+    if not mates:
+        raise NotFoundError(MISSING_FILE)
+    _key, label = raw_folder_identity(record.storage_path, int(record.id))
+    buffer = io.BytesIO()
+    used: set[str] = set()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for item in mates:
+            path = _full_path(item.storage_path)
+            if not path.is_file():
+                raise NotFoundError(MISSING_FILE)
+            archive.write(path, _zip_member_name(item.original_name, used))
+    return buffer.getvalue(), f"{label}.zip"
+
+
 def _write_stored(relative: str, content: bytes, written: list[Path]) -> str:
     storage_path = f"/{relative.lstrip('/')}"
     path = _full_path(storage_path)
@@ -613,11 +667,14 @@ def delete_file(db: Session, file_id: int) -> list[dict[str, Any]]:
     if record is None:
         raise NotFoundError(MISSING_FILE)
     order = load_order(db, record.order_id, lock=True)
-    targets = [record]
-    if str(record.storage_path or "").lower().endswith(ARCHIVE_SUFFIX):
-        prefix = _package_prefix(record.storage_path)
-        siblings = db.scalars(select(_File).where(_File.order_id == order.id, _File.id != record.id)).all()
-        targets.extend(item for item in siblings if str(item.storage_path).startswith(prefix))
+    if record.file_kind == AFFINITY_RAW_KIND:
+        targets = _raw_folder_mates(db, record) or [record]
+    else:
+        targets = [record]
+        if str(record.storage_path or "").lower().endswith(ARCHIVE_SUFFIX):
+            prefix = _package_prefix(record.storage_path)
+            siblings = db.scalars(select(_File).where(_File.order_id == order.id, _File.id != record.id)).all()
+            targets.extend(item for item in siblings if str(item.storage_path).startswith(prefix))
     paths = [item.storage_path for item in targets]
     for item in targets:
         db.delete(item)

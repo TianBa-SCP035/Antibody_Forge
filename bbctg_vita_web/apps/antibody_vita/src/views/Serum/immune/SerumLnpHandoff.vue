@@ -107,6 +107,14 @@ function buildWeeks() {
 
 export default {
   name: 'SerumLnpHandoff',
+  components: {
+    ElButton,
+    ElCard,
+    ElOption,
+    ElSelect,
+    ElTable,
+    ElTableColumn,
+  },
   data() {
     const current = isoDate(mondayOf(new Date()))
     return {

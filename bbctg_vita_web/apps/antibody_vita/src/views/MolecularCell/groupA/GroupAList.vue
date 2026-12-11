@@ -201,16 +201,16 @@
             v-model="editingRow.strategy_url"
             maxlength="1000"
             clearable
-            placeholder="https://"
             @blur="saveManual('strategy_url')"
           />
           <a
-            v-if="safeUrl(editingRow.strategy_url)"
+            v-if="strategyHref(editingRow.strategy_url)"
             class="strategy-link"
-            :href="editingRow.strategy_url"
+            :href="strategyHref(editingRow.strategy_url)"
             target="_blank"
             rel="noopener noreferrer"
-          >打开</a>
+            @click.stop
+          >{{ strategyHref(editingRow.strategy_url) }}</a>
         </div>
         <div v-else-if="canManage && dateKeys.has(field.key)" class="date-stamp-row">
           <ElDatePicker
@@ -512,8 +512,13 @@ export default {
     textLimit(key) {
       return LIMITS[key] || 128
     },
-    safeUrl(value) {
-      return /^https?:\/\//i.test(String(value || '').trim())
+    strategyHref(value) {
+      const raw = String(value || '').trim()
+      if (!raw) return ''
+      // 浏览器会先删掉制表符、换行、回车，并去掉开头的控制符和空格，再认协议。
+      const scheme = raw.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u001F\u0020]+/, '')
+      if (/^javascript:/i.test(scheme)) return ''
+      return raw
     },
     joinList(value) {
       return Array.isArray(value) && value.length ? value.join('&') : '—'
@@ -909,8 +914,14 @@ export default {
   margin-top: 4px;
 }
 
+.url-field {
+  flex-direction: column;
+  align-items: stretch;
+}
+
 .url-field .el-input {
-  flex: 1;
+  flex: none;
+  width: 100%;
 }
 
 .field-control {
@@ -932,6 +943,8 @@ export default {
 .strategy-link {
   flex: none;
   font-size: 13px;
+  line-height: 1.4;
+  word-break: break-all;
 }
 
 .list-code-text.is-clickable {

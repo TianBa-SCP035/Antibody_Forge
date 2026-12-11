@@ -283,8 +283,17 @@ class GroupATests(DbTestCase):
         self.assertIsNone(filled["detection_remark"])
         linked = service.save(self.db, {"id": created["id"], "strategy_url": "https://example.com/plan"})
         self.assertEqual(linked["strategy_url"], "https://example.com/plan")
-        with self.assertRaisesRegex(ValueError, "http"):
-            service.save(self.db, {"id": created["id"], "strategy_url": "ftp://files/plan"})
+        ftp = service.save(self.db, {"id": created["id"], "strategy_url": "ftp://files/plan"})
+        self.assertEqual(ftp["strategy_url"], "ftp://files/plan")
+        cloud = service.save(self.db, {"id": created["id"], "strategy_url": "  pan.example.com/share/abc  "})
+        self.assertEqual(cloud["strategy_url"], "pan.example.com/share/abc")
+        script = service.save(self.db, {"id": created["id"], "strategy_url": "javascript:alert(1)"})
+        self.assertEqual(script["strategy_url"], "javascript:alert(1)")
+        with self.assertRaisesRegex(ValueError, "1000"):
+            service.save(self.db, {"id": created["id"], "strategy_url": "a" * 1001})
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).strategy_url, "javascript:alert(1)")
+        cleared = service.save(self.db, {"id": created["id"], "strategy_url": "  "})
+        self.assertIsNone(cleared["strategy_url"])
 
     def test_order_code_and_batch_are_hand_filled_without_changing_status(self):
         for key in ("source_order_no", "synthesis_code", "batch_label", "detection_remark"):

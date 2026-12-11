@@ -4,7 +4,6 @@ import secrets
 import string
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import UploadFile
 from sqlalchemy import and_, func, or_, select
@@ -44,7 +43,7 @@ from modules.molecular_cell.transfection.service import (
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
-from utils.model_fields import clean_field, clean_text, model_fields
+from utils.model_fields import clean_field, model_fields
 from utils.normalize import normalize_target_codes, parse_row_id
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
@@ -232,16 +231,6 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     return items
 
 
-def _clean_strategy_url(value: Any) -> str | None:
-    text = clean_text(FIELDS["strategy_url"], value)
-    if text is None:
-        return None
-    parts = urlsplit(text)
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise ValueError("项目策略地址只允许 http 或 https")
-    return text
-
-
 def _clean_codes(value: Any) -> list[str]:
     if isinstance(value, str):
         value = value.replace("&", ",")
@@ -252,9 +241,7 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
     for key in EDITABLE:
         if key not in payload:
             continue
-        if key == "strategy_url":
-            row.strategy_url = _clean_strategy_url(payload.get(key))
-        elif key == "target_codes":
+        if key == "target_codes":
             row.target_codes = _clean_codes(payload.get(key))
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))

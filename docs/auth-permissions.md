@@ -73,7 +73,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.page.detail` | page | 详情页 |
 | `serum.page.edit` | page | 编辑页 |
 | `serum.page.titer` | page | 效价数据页 |
-| `serum.page.titer_order` | page | 效价实验列表 |
+| `serum.page.titer_order` | page | 效价实验列表、阻断实验（同一权限，不另登记） |
 | `serum.page.cell` | page | 细胞及库存页 |
 | `serum.project.create` | action | 新建项目 |
 | `serum.project.edit` | action | 编辑**本人负责**项目 |
@@ -91,7 +91,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.titer_order.edit` | action | 新建/编辑效价工单（含批次信息：笼位、采血、只数、检测方法等）；对已有工单提交空载荷或未知字段也要求此权限，避免借保存接口读取工单 |
 | `serum.titer_order.delete` | action | 删除效价工单 |
 | `serum.titer_order.owner.edit` | action | 编辑效价负责人列 |
-| `serum.titer_order.record.edit` | action | 编辑检测日期、备注、效价小结、实验记录本（需为效价或免疫负责人，或 `record.edit_all`）；血清状态、检测优先级仅需本权限 |
+| `serum.titer_order.record.edit` | action | 编辑检测日期、备注、效价小结、实验记录本（需为效价或免疫负责人，或 `record.edit_all`）；血清状态、检测优先级仅需本权限。阻断勾选和阻断结论与检测记录相同，需本权限且为效价或免疫负责人，或 `record.edit_all` |
 | `serum.titer_order.record.edit_all` | action | 编辑任意工单检测记录字段（含效价小结） |
 
 ### 2.2 镁伽模块（`mega.*`）
@@ -308,6 +308,7 @@ JWT 由 `SECRET_KEY` 签名；所有业务路由默认需携带 `Authorization: 
 | 效价写 | 对应 action + 项目负责人、效价负责人或 `titer.edit_all` |
 | 效价工单（批次/删除/负责人） | 对应 `titer_order.*` action，无归属校验 |
 | 效价工单（检测记录） | 检测日期 / 备注 / 小结：`record.edit` + 负责人或 `record.edit_all`；血清状态 / 检测优先级：仅 `record.edit` |
+| 阻断实验 | 列表和详情：`serum.page.titer_order`。勾选、取消勾选、保存结论：`record.edit` + 效价或免疫负责人，或 `record.edit_all`。取消勾选不删结论 |
 | 自动更新状态 | `serum.status.auto_update` |
 
 负责人匹配：用户 `username` / `display_name`（前端下发为 `realName`）与项目 `owner` 字符串比对（含姓名首段别名）。项目审核人 `reviewer` 与项目负责人同权：上表“项目负责人”“免疫负责人”均包含审核人，但审核人不能改负责人。
@@ -408,7 +409,7 @@ flowchart LR
 | category | code | 作用 |
 |----------|------|------|
 | `menu` | `menu.atlas`、`menu.atlas.target_library` | 千鼠万抗侧栏 |
-| `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 免疫实验侧栏 |
+| `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 免疫实验侧栏。阻断实验菜单复用 `menu.serum.titer_order`，不另登记开关 |
 | `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench`、`menu.discovery.ngs`、`menu.discovery.synthesis_progress` | 抗体发现侧栏 |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |

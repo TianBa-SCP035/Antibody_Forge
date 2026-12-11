@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, DateTime, Index, Integer, JSON, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, Index, Integer, JSON, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -428,6 +428,13 @@ class SerumTiterOrder(Base):
     summary: Mapped[str | None] = mapped_column(String(500))
     remark: Mapped[str | None] = mapped_column(String(500))
     priority: Mapped[str] = mapped_column(String(64), nullable=False, default="正常")
+    blocking: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("0"),
+        comment="是否进入阻断实验",
+    )
 
     def to_dict(self) -> dict:
         raw_dates = self.test_dates if isinstance(self.test_dates, list) else []
@@ -451,6 +458,40 @@ class SerumTiterOrder(Base):
             "summary": self.summary,
             "remark": self.remark,
             "priority": self.priority,
+            "blocking": bool(self.blocking),
+        }
+
+
+class SerumBlockingConclusion(Base):
+    __tablename__ = "serum_blocking_conclusion"
+    __log_label__ = "阻断结论"
+    __audit_label__ = ("titer_order_id",)
+    __table_args__ = (
+        Index("idx_serum_blocking_conclusion_titer_order_id", "titer_order_id"),
+        {"comment": "阻断实验结论"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    titer_order_id: Mapped[str] = mapped_column(String(128), nullable=False, comment="效价工单ID")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"), comment="行序")
+    mouse_id: Mapped[str | None] = mapped_column(String(128), comment="小鼠ID")
+    concentration: Mapped[str | None] = mapped_column(String(128), comment="阻断浓度")
+    judged: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("0"),
+        comment="阻断判定，人工勾选",
+    )
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "titer_order_id": self.titer_order_id,
+            "sort_order": self.sort_order,
+            "mouse_id": self.mouse_id or "",
+            "concentration": self.concentration or "",
+            "judged": bool(self.judged),
         }
 
 

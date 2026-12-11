@@ -4,6 +4,7 @@ const SERUM_TAB_GROUP = '/serum';
 const SERUM_WORKBENCH_TAB_GROUP = '/serum/workbench';
 const SERUM_TITER_ORDER_TAB_GROUP = '/serum/titer-orders';
 const SERUM_LNP_HANDOFF_TAB_GROUP = '/serum/lnp-handoff';
+const SERUM_BLOCKING_TAB_GROUP = '/serum/blocking';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -92,6 +93,20 @@ const routes: RouteRecordRaw[] = [
           keepAlive: true,
           tabGroup: SERUM_TITER_ORDER_TAB_GROUP,
           title: '效价实验列表',
+        },
+      },
+      {
+        name: 'SerumBlocking',
+        path: '/serum/blocking',
+        component: () => import('#/views/Serum/titer/SerumBlocking.vue'),
+        meta: {
+          authority: ['serum.page.titer_order'],
+          featureCode: 'menu.serum.titer_order',
+          icon: 'lucide:shield',
+          keepAlive: true,
+          order: 21,
+          tabGroup: SERUM_BLOCKING_TAB_GROUP,
+          title: '阻断实验',
         },
       },
       {

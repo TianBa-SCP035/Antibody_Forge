@@ -33,7 +33,7 @@ from modules.auth.permissions import (
     require,
 )
 from modules.immunology.project_access import is_project_member, owner_aliases
-from modules.immunology.titer import service
+from modules.immunology.titer import blocking, service
 from modules.system.audit_routes import audit, permission_action
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 
@@ -321,6 +321,57 @@ def titer_order_save(
 ) -> dict:
     _validate_titer_order_save(db, current_user, context, data or {})
     return success(service.save_titer_order(db, data or {}))
+
+
+def _blocking_write_order(db: Session, user: SysUser, context: UserContext, order_id: object) -> SerumTiterOrder:
+    order = blocking._load_order(db, order_id)
+    project = blocking._project_for(db, order)
+    _require_titer_order_record_edit(user, context, order, project)
+    return order
+
+
+@router.post("/blocking/list", dependencies=[require("serum.page.titer_order")])
+def blocking_list(
+    data: dict | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(blocking.get_blocking_list(db, data or {}))
+
+
+@router.get("/blocking/detail", dependencies=[require("serum.page.titer_order")])
+def blocking_detail(
+    id: int = Query(...),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(blocking.get_blocking_detail(db, id))
+
+
+@router.post("/blocking/flag", dependencies=[require("serum.titer_order.record.edit", audit="勾选阻断实验")])
+def blocking_flag(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    payload = data or {}
+    if "blocking" not in payload:
+        raise ValueError("请选择是否进入阻断实验")
+    order = _blocking_write_order(db, current_user, context, payload.get("id"))
+    return success(blocking.set_blocking_flag(db, order, bool(payload.get("blocking"))))
+
+
+@router.post("/blocking/conclusions", dependencies=[require("serum.titer_order.record.edit", audit="保存阻断结论")])
+def blocking_conclusions(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    payload = data or {}
+    order = _blocking_write_order(db, current_user, context, payload.get("id"))
+    return success({
+        "items": blocking.save_blocking_conclusions(db, order, payload.get("rows")),
+    })
 
 
 @router.post("/order/delete", dependencies=[require("serum.titer_order.delete", audit="删除效价工单")])

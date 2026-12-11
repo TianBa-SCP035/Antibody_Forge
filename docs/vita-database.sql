@@ -589,10 +589,22 @@ CREATE TABLE IF NOT EXISTS serum_titer_order (
   remark VARCHAR(500) NULL COMMENT '备注',
   summary VARCHAR(500) NULL COMMENT '效价小结',
   priority VARCHAR(64) NOT NULL DEFAULT '正常' COMMENT '检测优先级',
+  blocking TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否进入阻断实验',
   PRIMARY KEY (id),
   UNIQUE KEY uk_serum_titer_order_id (titer_order_id),
   KEY idx_serum_titer_order_experiment_id (experiment_id)
 ) COMMENT='效价工单';
+
+CREATE TABLE IF NOT EXISTS serum_blocking_conclusion (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  titer_order_id VARCHAR(128) NOT NULL COMMENT '效价工单ID',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '行序',
+  mouse_id VARCHAR(128) NULL COMMENT '小鼠ID',
+  concentration VARCHAR(128) NULL COMMENT '阻断浓度',
+  judged TINYINT(1) NOT NULL DEFAULT 0 COMMENT '阻断判定，人工勾选',
+  PRIMARY KEY (id),
+  KEY idx_serum_blocking_conclusion_titer_order_id (titer_order_id)
+) COMMENT='阻断实验结论';
 
 CREATE TABLE IF NOT EXISTS discovery_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

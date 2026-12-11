@@ -307,6 +307,16 @@
           @header-click="onTableHeaderClick"
           @header-dragend="onTableHeaderDragEnd"
         >
+        <el-table-column column-key="blocking" label="阻断" width="72" align="center" fixed>
+          <template #default="{ row }">
+            <el-checkbox
+              :model-value="!!row.blocking"
+              :disabled="!canEditTiterOrderRecord(row)"
+              @click.stop
+              @change="onBlockingChange(row, $event)"
+            />
+          </template>
+        </el-table-column>
         <el-table-column column-key="project_code" prop="project_code" align="left" fixed min-width="120" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" /></template>
           <template #default="{ row }">
@@ -812,6 +822,7 @@ import {
   ElButton,
   ElButtonGroup,
   ElCard,
+  ElCheckbox,
   ElDatePicker,
   ElDialog,
   ElIcon,
@@ -832,6 +843,7 @@ import {
   fetchTiterOrderColumnValues,
   fetchTiterOrderList,
   fetchTiterOrderMeta,
+  setTiterOrderBlocking,
   fetchTiterOrderOwnerStats,
   fetchTiterOrderStats,
   exportTiterOrderList,
@@ -1389,6 +1401,7 @@ export default {
     ElButton,
     ElButtonGroup,
     ElCard,
+    ElCheckbox,
     ElDatePicker,
     ElDialog,
     ElIcon,
@@ -2940,6 +2953,22 @@ export default {
     },
     canEditTiterOrderRecord(row) {
       return canEditTiterOrderRecord(this.currentUserInfo, row);
+    },
+    onBlockingChange(row, checked) {
+      if (!this.canEditTiterOrderRecord(row)) {
+        return;
+      }
+      const previous = !!row.blocking;
+      const next = !!checked;
+      row.blocking = next;
+      setTiterOrderBlocking({ id: row.id, blocking: next })
+        .then(() => {
+          ElMessage.success(next ? '已加入阻断实验' : '已从阻断实验拿走');
+        })
+        .catch((error) => {
+          row.blocking = previous;
+          notifyApiError(error, { messages: { default: '阻断勾选保存失败' } });
+        });
     },
     canEditTiterOrderRecordOpen() {
       return hasAccessCode(this.currentUserInfo, TITER_ORDER_RECORD_EDIT);

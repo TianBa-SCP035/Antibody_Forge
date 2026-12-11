@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from db.session import get_db
 from models.immunology import (
+    SerumBlockingConclusion,
     SerumImmMouse,
     SerumImmProject,
     SerumImmStep,
@@ -27,6 +28,7 @@ class TiterStatsTests(DbTestCase):
         SerumImmMouse,
         SerumImmStep,
         SerumTiterOrder,
+        SerumBlockingConclusion,
         MegaFlowWorkOrder,
     )
 

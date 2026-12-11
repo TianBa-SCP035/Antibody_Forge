@@ -1132,9 +1132,11 @@ def get_titer_order_column_values(db: Session, data: dict[str, Any] | None) -> d
     )
 
 
-def get_titer_order_list(db: Session, data: dict[str, Any]) -> dict:
+def get_titer_order_list(db: Session, data: dict[str, Any], *, blocking_only: bool = False) -> dict:
     page, limit = parse_page_limit(data, max_limit=MAX_LIST_LIMIT)
     stmt = _apply_titer_order_list_filters(_titer_order_query(), data, db=db)
+    if blocking_only:
+        stmt = stmt.where(SerumTiterOrder.blocking.is_(True))
 
     blood_start, blood_end = _filter_date_bounds(data, "blood_collection_start", "blood_collection_end")
 
@@ -1301,6 +1303,9 @@ def delete_titer_order(db: Session, order_id: int) -> None:
     order = db.get(SerumTiterOrder, int(order_id))
     if not order:
         raise NotFoundError("效价工单不存在")
+    from modules.immunology.titer.blocking import delete_blocking_conclusions
+
+    delete_blocking_conclusions(db, order.titer_order_id)
     db.delete(order)
     db.commit()
 

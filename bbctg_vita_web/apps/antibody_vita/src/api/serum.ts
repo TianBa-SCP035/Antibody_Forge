@@ -304,6 +304,28 @@ export function deleteTiterOrder(id: number | string) {
   return requestClient.post('/serum/titer/order/delete', { id }, skipGlobalErrorHandler);
 }
 
+export function fetchBlockingList(data: Record<string, unknown>) {
+  return requestClient.post('/serum/titer/blocking/list', data);
+}
+
+export function fetchBlockingDetail(id: number | string) {
+  return requestClient.get('/serum/titer/blocking/detail', {
+    params: { id },
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function setTiterOrderBlocking(data: { id: number | string; blocking: boolean }) {
+  return requestClient.post('/serum/titer/blocking/flag', data, skipGlobalErrorHandler);
+}
+
+export function saveBlockingConclusions(data: {
+  id: number | string;
+  rows: Array<{ mouse_id?: string; concentration?: string; judged?: boolean }>;
+}) {
+  return requestClient.post('/serum/titer/blocking/conclusions', data, skipGlobalErrorHandler);
+}
+
 export interface SerumMouseGroup {
   age_weeks?: string;
   cage_position?: string;

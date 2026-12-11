@@ -13,6 +13,7 @@ from core.logging import setup_logging
 from db.session import SessionLocal, engine
 from jobs.lock import job_lock
 from jobs.registry import start_scheduler
+from modules.discovery.synthesis_progress.complete_one_order import apply_synthesis_order_complete
 from modules.immunology.target_case import apply_serum_target_name_uppercase
 from modules.system.audit import setup_audit_middleware
 from modules.system.audit_config import load_database_field_labels
@@ -75,6 +76,31 @@ def _uppercase_serum_target_names() -> None:
         logger.exception("免疫实验靶点名改大写失败")
 
 
+def _complete_synthesis_order() -> None:
+    """生产库启动时把 CN2611050004579 改成已完成。local/test/prod 同库，只在 prod 跑一次。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("synthesis_order_complete_3518") as acquired:
+            if not acquired:
+                logger.warning("合成单 CN2611050004579 改已完成跳过：锁被占用")
+                return
+            db = SessionLocal()
+            try:
+                apply_synthesis_order_complete(db)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("合成单 CN2611050004579 改已完成失败")
+            finally:
+                db.close()
+    except Exception:
+        logger.exception("合成单 CN2611050004579 改已完成失败")
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     problems = settings.runtime_problems()
@@ -87,6 +113,7 @@ def create_app() -> FastAPI:
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()
+        _complete_synthesis_order()
         if settings.should_start_scheduler:
             start_scheduler()
         yield

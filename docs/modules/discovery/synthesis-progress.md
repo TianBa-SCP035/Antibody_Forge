@@ -71,6 +71,8 @@
 | `supernatant_checked_at` | 上清补查时间 | 只读；最近一次向合成公司查询上清板布局的时间（定时补查或抽屉里手动查询都会写），见 §7 |
 | `created_by` / `created_at` / `updated_at` | 审计字段 | 创建人与创建/更新时间；序列化输出另附计算字段 `drift_fields` 与 `has_drift`，以及按订单号（不区分大小写）汇总的上清孔位 `supernatant`：`wells`（已收孔位数，含未合成）、`not_synthesized`（未合成个数）、`first_received_at`（首次接收时间） |
 
+生产进程启动时，只在 `app_env=prod` 且 MySQL，对上 `id=3518`、系统单号 `SYN-261105-9YJJ1S`、订单号 `CN2611050004579`、当前 `status=待检测`、`flow_status=已完成` 这一行，才把 `flow_status` 改成 `流式已完成`、`status` 改成 `已完成`、`sort_order` 置空，并保留原来的 `updated_at`。对不上不改、不写审计；改到只记一条系统审计（操作名「合成单改已完成」）。不重编其他工单的排队，也不改下拉和流式页五态。
+
 ## 3. 状态与流转
 
 ### 自动推导与手动修改规则（`sync_derived_statuses`）

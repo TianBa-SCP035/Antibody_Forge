@@ -21,3 +21,11 @@ test('页面自定义文案优先于后端提示', () => {
 test('5xx 不暴露后端提示，只显示通用文案', () => {
   assert.equal(resolveUserMessage(httpError(500, { code: 1, message: 'secret' })).message, '服务器异常，请联系管理员')
 })
+
+test('板号重复弹框，不走自动消失的提示', async () => {
+  globalThis.crudCalls = []
+  const { notifyApiError } = await import('./errors.ts')
+  const message = '靶点 CD122 的板号 1 已在发现旧工作台校正板号里，请重新录入正确板号'
+  notifyApiError(httpError(422, { code: 1, message, errorCode: 'plate_duplicate' }))
+  assert.deepEqual(globalThis.crudCalls, [['alert', '板号重复', message]])
+})

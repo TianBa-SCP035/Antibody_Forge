@@ -80,7 +80,7 @@
 
 工作台和 Excel 交互、列序、显示字段、表头菜单及队列规则见[共用约定](../workbench.md)。工作台行内可编辑优先级、状态、筛选方式和冲击日期。剖鼠日期只在还没填时能写，写上之后列表、Excel 和抽屉都锁住。左键行打开无模态抽屉；再次点击同一行、右键任意行或点击表外关闭。
 
-抽屉按“项目、小鼠、筛选、日程”分区。状态、优先级、负责人、排序不在详情里显示；工作台列表和 Excel 仍保留这四列，改其它字段时不会把这四格提交或清空。靶点批号在列表和 Excel 里紧挨既往筛选右边，默认就显示；浏览器里旧列序没有这一列时也插在既往筛选后面，不甩到末尾。详情抽屉放在筛选分区、板号上面。列表、详情和 Excel 里这一格都是多行输入，换行原样留下，显示按换行展开；超过 128 个字符按原规则拒绝。导出列同样在既往筛选后面。工作台视图在靶点批号后面默认再显示阳性细胞数和板号，用的就是详情里的 `positive_cell_count`、`plate_nos`，不是另存一份。浏览器旧列序没有这两列时，阳性细胞数插在靶点批号后面，板号再跟在阳性细胞数后面。格子按换行展开全文，不省略。Excel 列序仍是既往筛选、靶点批号、阳性细胞数、板号，详情抽屉字段顺序不动。冲击免抗原输入框以本行免疫抗原的各行为候选。鼠号、板号、血清效价、阳性细胞数、靶点批号、四类抗原/细胞文本和备注保留中间换行。板号、三类抗原和冲击免细胞一行一项，输入框不自动折行（长行左右滚动）；板号交接单细胞孔板建库时按行原样带过去。
+抽屉按“项目、小鼠、筛选、日程”分区。状态、优先级、负责人、排序不在详情里显示；工作台列表和 Excel 仍保留这四列，改其它字段时不会把这四格提交或清空。靶点批号在列表和 Excel 里紧挨既往筛选右边，默认就显示；浏览器里旧列序没有这一列时也插在既往筛选后面，不甩到末尾。详情抽屉放在筛选分区、板号上面。列表、详情和 Excel 里这一格都是多行输入，换行原样留下，显示按换行展开；超过 128 个字符按原规则拒绝。导出列同样在既往筛选后面。工作台视图在靶点批号后面默认再显示阳性细胞数和板号，用的就是详情里的 `positive_cell_count`、`plate_nos`，不是另存一份。浏览器旧列序没有这两列时，阳性细胞数插在靶点批号后面，板号再跟在阳性细胞数后面。格子按换行展开全文，不省略。Excel 列序仍是既往筛选、靶点批号、阳性细胞数、板号，详情抽屉字段顺序不动。冲击免抗原输入框以本行免疫抗原的各行为候选。鼠号、板号、血清效价、阳性细胞数、靶点批号、四类抗原/细胞文本和备注保留中间换行。板号、三类抗原和冲击免细胞一行一项，输入框不自动折行（长行左右滚动）；板号交接单细胞孔板建库时按行原样带过去。保存板号时对照发现工作台已有 `plate_nos` 和发现旧工作台 `corrected_plate_no`：只认板号字符串里的靶点名和板号，不看日期；BC、D、BS 夹在中间不算另一块板；B4、B3 整段当板号。空、斜杠和「板号从1开始」不参与，自己这一行原来的值不算撞上自己。撞上就拒绝这次保存，重复板号不写入。页面弹框写明靶点和已经有的板号，以及撞上的是发现工作台板号还是发现旧工作台校正板号，并写明请重新录入正确板号，点一下关掉。格子留回保存前的内容。没撞上才保存。同一批里有一行撞上，整批都不写入。
 
 操作列包括“详情、交接、冻存、删除”。详情按 `experiment_id` 查找并打开免疫实验；交接打开文库核对弹窗；冻存打开留存细胞入库（见下）；已有建库工单的安排不能删除。列表导出沿用当前全部筛选。页面没有导入入口。
 
@@ -159,8 +159,8 @@
 | GET | `/api/discovery/workbench/options` | `discovery.page.workbench` | 编辑和筛选选项 |
 | GET | `/api/discovery/workbench/recorded_targets` | `discovery.page.workbench` | 搜索本工作台已录入靶点 |
 | POST | `/api/discovery/workbench/export_list` | `discovery.page.workbench` | 按当前条件导出 |
-| POST | `/api/discovery/workbench/save` | `discovery.workbench.edit` 或 `discovery.workbench.immune_edit` | 新建或更新传入字段；免疫编辑不能改锁定字段 |
-| POST | `/api/discovery/workbench/save_batch` | `discovery.workbench.edit` 或 `discovery.workbench.immune_edit` | 单事务批量保存；字段限制同上 |
+| POST | `/api/discovery/workbench/save` | `discovery.workbench.edit` 或 `discovery.workbench.immune_edit` | 新建或更新传入字段；免疫编辑不能改锁定字段。本次改了板号且与已有板号撞上时拒绝，错误码 `plate_duplicate`，不写入 |
+| POST | `/api/discovery/workbench/save_batch` | `discovery.workbench.edit` 或 `discovery.workbench.immune_edit` | 单事务批量保存；字段限制同上。任一行板号撞上则整批拒绝，不写入 |
 | POST | `/api/discovery/workbench/delete` | `discovery.workbench.edit` 或 `discovery.workbench.immune_edit` | 删除未关联建库工单的安排 |
 | POST | `/api/discovery/workbench/reorder` | `discovery.workbench.edit` | 将 `moved_id` 放到 `target_id` 的队列位 |
 

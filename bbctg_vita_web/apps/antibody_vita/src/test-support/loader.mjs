@@ -30,6 +30,10 @@ const STUBS = {
     })
     export const ElMessageBox = {
       confirm: (text) => { log(['confirm', text]); return globalThis.crudConfirm() },
+      alert: (message, title) => {
+        log(['alert', title, message])
+        return globalThis.crudAlert ? globalThis.crudAlert() : Promise.resolve()
+      },
     }
     export const ElIcon = {}
   `,

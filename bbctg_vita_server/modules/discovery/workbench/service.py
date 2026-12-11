@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from core.errors import ForbiddenError, NotFoundError
 from models.discovery import DiscoveryWorkbench
 from models.types import date_blank, date_present
+from modules.discovery.plate_duplicate import raise_if_plate_duplicates
 from modules.discovery.workbench.constants import (
     HARVEST_VIEW_STATUSES,
     LIBRARY_VIEW_STATUSES,
@@ -611,6 +612,7 @@ def save(
     commit: bool = True,
     acquire_queue_lock: bool = True,
     full_edit: bool = True,
+    check_plates: bool = True,
 ) -> dict[str, Any]:
     payload = dict(data or {})
     payload.pop("discovery_id", None)
@@ -656,6 +658,13 @@ def save(
         previous_priority = row.priority
         if not full_edit:
             _guard_immune_fields(row, payload)
+    if check_plates and "plate_nos" in payload:
+        raise_if_plate_duplicates(db, [{
+            "source": "workbench",
+            "row_id": None if is_new else int(row.id),
+            "old_text": None if is_new else row.plate_nos,
+            "new_text": clean_field(FIELDS["plate_nos"], payload.get("plate_nos"), keep_breaks=True),
+        }])
     harvest_changed = _apply_fields(row, payload)
     _apply_status_from_dates(row, payload, harvest_changed)
     apply_queue(
@@ -711,8 +720,28 @@ def save_batch(
                 expected,
                 fields=FIELDS,
             )
+    plate_updates = []
+    for item in items:
+        if "plate_nos" not in item:
+            continue
+        row_id = parse_row_id(item.get("id"))
+        plate_updates.append({
+            "source": "workbench",
+            "row_id": row_id,
+            "old_text": rows_by_id[row_id].plate_nos if row_id is not None else None,
+            "new_text": clean_field(FIELDS["plate_nos"], item.get("plate_nos"), keep_breaks=True),
+        })
+    raise_if_plate_duplicates(db, plate_updates)
     saved_ids = [
-        int(save(db, item, created_by, commit=False, acquire_queue_lock=False, full_edit=full_edit)["id"])
+        int(save(
+            db,
+            item,
+            created_by,
+            commit=False,
+            acquire_queue_lock=False,
+            full_edit=full_edit,
+            check_plates=False,
+        )["id"])
         for item in items
     ]
     db.commit()

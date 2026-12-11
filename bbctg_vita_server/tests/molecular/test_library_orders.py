@@ -12,7 +12,7 @@ from starlette.routing import compile_path
 from api import api_routes
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 
-from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryLegacyWorkbench, DiscoveryNgsRun, DiscoveryWorkbench
 from models.target import Target
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
@@ -64,6 +64,7 @@ LIBRARY_ID_RE = re.compile(r"^LIB-\d{6}-[A-Z0-9]{6}$")
 TABLES = (
     Target,
     DiscoveryWorkbench,
+    DiscoveryLegacyWorkbench,
     DiscoveryCellBank,
     DiscoveryNgsRun,
     MolecularCellCheckoutRequest,

@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { isUnauthorizedError } from '#/utils/auth-session';
 
@@ -224,6 +224,13 @@ export function notifyApiError(
     handledErrorObjects.add(err);
   }
   const extracted = extractApiError(err);
+  if (extracted.errorCode === 'plate_duplicate' && extracted.backendMessage) {
+    void ElMessageBox.alert(extracted.backendMessage, '板号重复', {
+      type: 'warning',
+      confirmButtonText: '知道了',
+    }).catch(() => {});
+    return;
+  }
   const resolved = resolveUserMessage(err, opts);
   const level = opts?.level ?? resolved.level;
   showDedupedToast(level, resolved.message, extracted);

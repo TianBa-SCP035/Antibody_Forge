@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoveryLegacyWorkbench
 from models.system import SysOperationLog
+from modules.discovery.plate_duplicate import raise_if_plate_duplicates
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, clean_text, model_fields
@@ -264,7 +265,16 @@ def _data_rows(sheet) -> list[dict[str, Any]]:
 
 def save(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     row = _lock_row(db, _row_id(data))
-    _apply_changes(row, data)
+    changes = _changes(data, row)
+    if "corrected_plate_no" in changes:
+        raise_if_plate_duplicates(db, [{
+            "source": "legacy",
+            "row_id": int(row.id),
+            "old_text": row.corrected_plate_no,
+            "new_text": changes.get("corrected_plate_no"),
+        }])
+    for key, value in changes.items():
+        setattr(row, key, value)
     db.commit()
     db.refresh(row)
     return _present(row)
@@ -291,6 +301,17 @@ def save_batch(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
             raise
         except ValueError as exc:
             raise ValueError(f"第 {row.source_row_no} 行：{exc}") from exc
+    plate_updates = []
+    for item, (row, changes) in zip(parsed, planned):
+        if "corrected_plate_no" not in changes and "corrected_plate_no" not in item:
+            continue
+        plate_updates.append({
+            "source": "legacy",
+            "row_id": int(row.id),
+            "old_text": row.corrected_plate_no,
+            "new_text": changes.get("corrected_plate_no", row.corrected_plate_no),
+        })
+    raise_if_plate_duplicates(db, plate_updates)
     for row, changes in planned:
         for key, value in changes.items():
             setattr(row, key, value)

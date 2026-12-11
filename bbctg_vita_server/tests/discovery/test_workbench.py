@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from core.errors import ConflictError, ForbiddenError
 from db.session import get_db
 from main import create_app
-from models.discovery import DiscoveryWorkbench
+from models.discovery import DiscoveryLegacyWorkbench, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysFeatureFlag
 from models.target import Target
@@ -19,7 +19,7 @@ from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.workbench import service
 from support import DbTestCase
 
-TABLES = (DiscoveryWorkbench, Target, MolecularLibraryOrder)
+TABLES = (DiscoveryWorkbench, DiscoveryLegacyWorkbench, Target, MolecularLibraryOrder)
 DISCOVERY_ID_RE = re.compile(r"^DSC-\d{6}-[A-Z0-9]{6}$")
 FIXED_TODAY = date(2026, 11, 17)
 

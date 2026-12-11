@@ -141,6 +141,21 @@ function rowSaver(api) {
   return { vm, log }
 }
 
+test('submitRowFields 板号重复：不回填，退回抽屉', async () => {
+  globalThis.crudCalls = []
+  const message = '靶点 CD122 的板号 1 已在发现旧工作台校正板号里，请重新录入正确板号'
+  const { vm, log } = rowSaver({
+    save: async () => {
+      throw { response: { status: 422, data: { message, errorCode: 'plate_duplicate' } } }
+    },
+    errors: { save: { default: '保存失败' } },
+  })
+  assert.equal(await vm.submitRowFields({ id: 1, plate_nos: '20210210-CD122-1' }, ['plate_nos']), null)
+  assert.deepEqual(globalThis.crudCalls, [['error', '保存失败']])
+  assert.deepEqual(log[0][0], 'reload')
+  assert.deepEqual(log[1], ['revert', 1, ['plate_nos']])
+})
+
 test('submitRowFields 成功：先同步抽屉副本，按 applyFields 回填', async () => {
   const sent = []
   const { vm, log } = rowSaver({ save: async (payload) => { sent.push(payload); return { id: 1 } } })

@@ -616,7 +616,7 @@ export default {
       if (!antigenRow) return
       const text = value && typeof value === 'object' ? (value.target?.value ?? '') : value
       antigenRow[field] = text ?? ''
-      this.syncStepsFromAntigenLnp(antigenRow)
+      this.syncStepsFromAntigenLnp(antigenRow, field)
     },
     onMouseRegistryConfirm({ mouse_registry, mouse_no_list }) {
       const row = this.mouseRegistryEditingRow
@@ -837,7 +837,7 @@ export default {
         input?.select()
       })
     },
-    syncStepsFromAntigenLnp(antigenRow) {
+    syncStepsFromAntigenLnp(antigenRow, field) {
       const antigenId = String(antigenRow?.antigen_id ?? '').trim()
       if (!antigenId) return
       ;(this.postForm.steps || []).forEach((step) => {
@@ -846,6 +846,10 @@ export default {
           : []
         const firstId = ids.find((id) => id !== 'N/A')
         if (firstId !== antigenId) return
+        if (field === 'rna_kind') {
+          this.copyAntigenRnaKind(step, antigenRow)
+          return
+        }
         this.copyAntigenLnpFields(step, antigenRow)
       })
     },

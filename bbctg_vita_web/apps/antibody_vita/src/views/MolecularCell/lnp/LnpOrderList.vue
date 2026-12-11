@@ -44,7 +44,35 @@
         <ElTableColumn prop="project_level" label="项目等级" width="88" />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
-        <ElTableColumn prop="mrna_type" label="mRNA类型" min-width="148" show-overflow-tooltip />
+        <ElTableColumn label="mRNA类型" min-width="148" class-name="mrna-type-cell">
+          <template #default="{ row }">
+            <div class="mrna-cell" @click.stop>
+              <ElSelect
+                class="mrna-cell-control"
+                :model-value="listMrnaChoice(row)"
+                clearable
+                placeholder="选择mRNA类型"
+                @mousedown.capture="markMrnaSelect(row)"
+                @focus="markMrnaSelect(row)"
+                @visible-change="(visible) => onMrnaVisible(row, visible)"
+                @change="(value) => pickListMrna(row, value)"
+              >
+                <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+                <ElOption label="其他" value="其他" />
+              </ElSelect>
+              <ElInput
+                v-if="listMrnaChoice(row) === '其他'"
+                class="mrna-cell-control"
+                :model-value="listMrnaCustom(row)"
+                clearable
+                placeholder="手填mRNA类型"
+                @update:model-value="(value) => setListMrnaCustom(row, value)"
+                @blur="saveListCustomMrna(row)"
+                @clear="saveListCustomMrna(row)"
+              />
+            </div>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
@@ -55,7 +83,6 @@
         <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
-        <ElTableColumn prop="rna_kind" label="RNA种类" min-width="120" show-overflow-tooltip />
         <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
           <template #default="{ row }">
             <div class="status-cell" @click.stop>
@@ -189,19 +216,6 @@
         >
           <ElOption v-for="item in levels" :key="item" :label="item" :value="item" />
         </ElSelect>
-        <div v-else-if="field.key === 'mrna_type' && editingRow" class="lipid-editor">
-          <ElSelect :model-value="mrnaChoice" clearable placeholder="选择mRNA类型" @change="pickMrna">
-            <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
-            <ElOption label="其他" value="其他" />
-          </ElSelect>
-          <ElInput
-            v-if="mrnaChoice === '其他'"
-            v-model="mrnaCustom"
-            clearable
-            placeholder="手填mRNA类型"
-            @blur="saveCustomMrna"
-          />
-        </div>
         <div v-else-if="field.key === 'lipid' && editingRow" class="lipid-editor">
           <ElSelect :model-value="lipidChoice" clearable placeholder="选择脂质体" @change="pickLipid">
             <ElOption v-for="item in lipidPresets" :key="item" :label="item" :value="item" />
@@ -313,8 +327,13 @@ export default {
       stamping: '',
       lipidCustom: '',
       lipidOther: false,
-      mrnaCustom: '',
-      mrnaOther: false,
+      listMrnaUi: {},
+      listMrnaConfirmed: {},
+      mrnaSaveSeq: 0,
+      mrnaQueued: {},
+      mrnaDraining: {},
+      mrnaSelectOpenId: null,
+      mrnaBlurWaitingId: null,
       list: [],
       total: 0,
       listQuery: { page: 1, limit: 20, keyword: '' },
@@ -336,13 +355,6 @@ export default {
       if (this.lipidPresets.includes(lipid)) return lipid
       return '其他'
     },
-    mrnaChoice() {
-      if (this.mrnaOther) return '其他'
-      const kind = String(this.editingRow?.mrna_type || '')
-      if (!kind) return ''
-      if (this.mrnaTypes.includes(kind)) return kind
-      return '其他'
-    },
     editorSections() {
       return [
         {
@@ -356,7 +368,6 @@ export default {
             { key: 'project_code', label: '项目编号' },
             { key: 'target_name', label: '靶点' },
             { key: 'species', label: '种属' },
-            { key: 'mrna_type', label: 'mRNA类型' },
             { key: 'antigen_name', label: '抗原', wide: true },
           ],
         },
@@ -373,7 +384,6 @@ export default {
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'lipid', label: '脂质体' },
             { key: 'other_component', label: '其它添加组分' },
-            { key: 'rna_kind', label: 'RNA种类' },
             { key: 'gap_note', label: '说明', wide: true },
           ],
         },
@@ -414,6 +424,7 @@ export default {
       return 'info'
     },
     async getList() {
+      this.invalidateMrnaDrafts()
       this.loading = true
       try {
         const data = await fetchLnpOrders({ ...this.listQuery })
@@ -453,9 +464,6 @@ export default {
       const lipid = String(next.lipid || '')
       this.lipidOther = Boolean(lipid) && !this.lipidPresets.includes(lipid)
       this.lipidCustom = this.lipidOther ? lipid : ''
-      const mrna = String(next.mrna_type || '')
-      this.mrnaOther = Boolean(mrna) && !this.mrnaTypes.includes(mrna)
-      this.mrnaCustom = this.mrnaOther ? mrna : ''
       this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
       this.updateListRow(next)
     },
@@ -529,25 +537,157 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
-    pickMrna(value) {
-      if (!this.editingRow) return
-      if (value === '其他') {
-        const current = String(this.editingRow.mrna_type || '')
-        this.mrnaCustom = this.mrnaTypes.includes(current) ? '' : current
-        this.mrnaOther = true
+    invalidateMrnaDrafts() {
+      this.mrnaSaveSeq += 1
+      this.mrnaQueued = {}
+      this.mrnaDraining = {}
+      this.listMrnaUi = {}
+      this.listMrnaConfirmed = {}
+      this.mrnaSelectOpenId = null
+      this.mrnaBlurWaitingId = null
+    },
+    listMrnaChoice(row) {
+      const ui = this.listMrnaUi[row?.id]
+      if (ui?.other) return '其他'
+      const kind = String(row?.mrna_type || '')
+      if (!kind) return ''
+      if (this.mrnaTypes.includes(kind)) return kind
+      return '其他'
+    },
+    listMrnaCustom(row) {
+      const ui = this.listMrnaUi[row?.id]
+      if (ui?.other) return ui.custom ?? ''
+      const kind = String(row?.mrna_type || '')
+      if (!kind || this.mrnaTypes.includes(kind)) return ''
+      return kind
+    },
+    setListMrnaPending(id, custom) {
+      this.listMrnaUi = { ...this.listMrnaUi, [id]: { other: true, custom } }
+    },
+    clearListMrnaPending(id) {
+      if (!this.listMrnaUi[id]) return
+      const next = { ...this.listMrnaUi }
+      delete next[id]
+      this.listMrnaUi = next
+    },
+    setListMrnaCustom(row, value) {
+      if (!row?.id) return
+      this.setListMrnaPending(row.id, value ?? '')
+    },
+    rememberConfirmedMrna(row) {
+      if (!row?.id) return
+      if (Object.prototype.hasOwnProperty.call(this.listMrnaConfirmed, row.id)) return
+      this.listMrnaConfirmed = { ...this.listMrnaConfirmed, [row.id]: row.mrna_type ?? '' }
+    },
+    restoreMrnaRow(row, previous) {
+      if (!row?.id) return
+      const current = this.list.find((item) => item.id === row.id) || row
+      current.mrna_type = previous ?? ''
+      const text = String(previous ?? '')
+      if (!text || this.mrnaTypes.includes(text)) this.clearListMrnaPending(row.id)
+      else this.setListMrnaPending(row.id, text)
+    },
+    markMrnaSelect(row) {
+      if (!row?.id) return
+      this.mrnaSelectOpenId = row.id
+    },
+    onMrnaVisible(row, visible) {
+      if (!row?.id) return
+      if (visible) {
+        this.mrnaSelectOpenId = row.id
         return
       }
-      this.mrnaOther = false
-      this.mrnaCustom = ''
-      this.editingRow.mrna_type = value || ''
-      this.saveManual('mrna_type')
+      if (this.mrnaSelectOpenId === row.id) this.mrnaSelectOpenId = null
+      if (this.mrnaBlurWaitingId !== row.id) return
+      this.mrnaBlurWaitingId = null
+      if (this.listMrnaChoice(row) !== '其他') return
+      this.commitCustomMrna(row)
     },
-    saveCustomMrna() {
-      if (!this.editingRow || !this.mrnaOther) return
-      const text = String(this.mrnaCustom || '').trim()
-      this.editingRow.mrna_type = text
-      if (!text || this.mrnaTypes.includes(text)) this.mrnaOther = false
-      this.saveManual('mrna_type')
+    pickListMrna(row, value) {
+      if (!row?.id) return
+      this.mrnaBlurWaitingId = null
+      if (value === '其他') {
+        const shown = String(row.mrna_type || '')
+        const custom = this.mrnaTypes.includes(shown) ? '' : shown
+        this.setListMrnaPending(row.id, custom)
+        return
+      }
+      this.clearListMrnaPending(row.id)
+      this.enqueueMrnaSave(row, value || '')
+    },
+    saveListCustomMrna(row) {
+      if (!row?.id) return
+      setTimeout(() => {
+        if (this.mrnaSelectOpenId === row.id) {
+          this.mrnaBlurWaitingId = row.id
+          return
+        }
+        this.commitCustomMrna(row)
+      }, 0)
+    },
+    commitCustomMrna(row) {
+      if (!row?.id) return
+      const ui = this.listMrnaUi[row.id]
+      const stored = String(row.mrna_type || '')
+      const showingOther = Boolean(ui?.other) || (Boolean(stored) && !this.mrnaTypes.includes(stored))
+      if (!showingOther) return
+      const text = String((ui?.other ? ui.custom : stored) || '').trim()
+      if (!text || this.mrnaTypes.includes(text)) this.clearListMrnaPending(row.id)
+      else this.setListMrnaPending(row.id, text)
+      this.enqueueMrnaSave(row, text)
+    },
+    enqueueMrnaSave(row, value) {
+      if (!row?.id) return
+      this.rememberConfirmedMrna(row)
+      this.mrnaQueued = { ...this.mrnaQueued, [row.id]: value ?? '' }
+      this.drainMrnaSave(row.id)
+    },
+    async drainMrnaSave(id) {
+      if (this.mrnaDraining[id]) return
+      const epoch = this.mrnaSaveSeq
+      this.mrnaDraining = { ...this.mrnaDraining, [id]: true }
+      try {
+        while (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) {
+          if (this.mrnaSaveSeq !== epoch) return
+          const normalized = this.mrnaQueued[id] ?? ''
+          const queued = { ...this.mrnaQueued }
+          delete queued[id]
+          this.mrnaQueued = queued
+          const row = this.list.find((item) => item.id === id)
+          if (!row) continue
+          const previous = this.listMrnaConfirmed[id] ?? ''
+          if (String(normalized) === String(previous ?? '')) {
+            this.restoreMrnaRow(row, previous)
+            continue
+          }
+          row.mrna_type = normalized
+          try {
+            const saved = await saveLnpOrder({ id, mrna_type: normalized })
+            if (this.mrnaSaveSeq !== epoch) return
+            if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) continue
+            const savedType = saved?.mrna_type ?? ''
+            this.listMrnaConfirmed = { ...this.listMrnaConfirmed, [id]: savedType }
+            this.updateListRow(saved)
+            if (this.editingRow && !this.editingRow.sample && this.editingRow.id === id) {
+              this.syncEditingOrder(saved, 'mrna_type', normalized)
+            }
+            const fresh = this.list.find((item) => item.id === id) || row
+            this.restoreMrnaRow(fresh, savedType)
+          } catch (error) {
+            if (this.mrnaSaveSeq !== epoch) return
+            if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) continue
+            this.restoreMrnaRow(row, previous)
+            notifyApiError(error, { messages: { default: '保存失败' } })
+            break
+          }
+        }
+      } finally {
+        if (this.mrnaSaveSeq !== epoch) return
+        const draining = { ...this.mrnaDraining }
+        delete draining[id]
+        this.mrnaDraining = draining
+        if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) this.drainMrnaSave(id)
+      }
     },
     pickLipid(value) {
       if (!this.editingRow) return
@@ -581,8 +721,6 @@ export default {
           this.syncEditingOrder(saved)
           const lipid = String(saved.lipid || '')
           this.lipidCustom = this.lipidPresets.includes(lipid) ? '' : lipid
-          const mrna = String(saved.mrna_type || '')
-          this.mrnaCustom = this.mrnaTypes.includes(mrna) ? '' : mrna
         }
       } catch (error) {
         notifyApiError(error, { messages: { default: '记录日期失败' } })
@@ -640,6 +778,37 @@ export default {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+
+.mrna-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mrna-cell-control {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.list-table-card :deep(td.mrna-type-cell .cell) {
+  min-width: 0;
+}
+
+.list-table-card :deep(.mrna-cell-control.el-select),
+.list-table-card :deep(.mrna-cell-control.el-input) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.list-table-card :deep(.mrna-cell-control .el-select__wrapper),
+.list-table-card :deep(.mrna-cell-control .el-input__wrapper) {
+  width: 100%;
+  min-width: 0;
 }
 
 .stamp-done {

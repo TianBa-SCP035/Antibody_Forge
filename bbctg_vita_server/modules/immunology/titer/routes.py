@@ -374,6 +374,18 @@ def blocking_conclusions(
     })
 
 
+@router.post("/blocking/materials", dependencies=[require("serum.titer_order.record.edit", audit="保存阻断实验材料")])
+def blocking_materials(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    payload = data or {}
+    order = _blocking_write_order(db, current_user, context, payload.get("id"))
+    return success(blocking.save_blocking_materials(db, order, payload))
+
+
 @router.post("/order/delete", dependencies=[require("serum.titer_order.delete", audit="删除效价工单")])
 def titer_order_delete(
     data: dict,

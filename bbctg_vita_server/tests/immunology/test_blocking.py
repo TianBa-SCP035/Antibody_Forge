@@ -7,11 +7,16 @@ from sqlalchemy import select
 
 from db.session import get_db
 from models.immunology import (
+    SerumBlockingAntigen,
     SerumBlockingConclusion,
+    SerumBlockingPc,
+    SerumBlockingSecondary,
     SerumImmMouse,
     SerumImmProject,
     SerumImmStep,
     SerumTiterOrder,
+    SerumTiterPc,
+    SerumTiterTarget,
 )
 from models.mega_automation import MegaFlowWorkOrder
 from modules.auth.dependencies import get_current_user
@@ -54,7 +59,12 @@ class BlockingListTests(DbTestCase):
         SerumImmMouse,
         SerumImmStep,
         SerumTiterOrder,
+        SerumBlockingAntigen,
         SerumBlockingConclusion,
+        SerumBlockingPc,
+        SerumBlockingSecondary,
+        SerumTiterPc,
+        SerumTiterTarget,
         MegaFlowWorkOrder,
     )
 
@@ -146,6 +156,93 @@ class BlockingListTests(DbTestCase):
         self.assertEqual(detail["conclusions"], saved)
         self.assertEqual(detail["mouse_ids"], ["2956-2960", "A1", "A2"])
         self.assertEqual(detail["plate"]["rows"][7]["wells"][6]["name"], "样本24")
+        self.assertEqual(detail["materials"], {"antigens": [], "pcs": [], "secondaries": []})
+
+    def test_mouse_ids_sort_smallest_first_and_conclusions_follow(self):
+        self._project()
+        self.db.add(
+            SerumImmMouse(
+                experiment_id="E1",
+                mouse_registry={"mice": [
+                    {"no": "A10"},
+                    {"no": "2"},
+                    {"no": "A2"},
+                    {"no": "10"},
+                    {"no": "2956-2960"},
+                ]},
+            )
+        )
+        order = self._order("T-sort", blocking_flag=True)
+        self.db.add(
+            SerumBlockingConclusion(titer_order_id=order.titer_order_id, sort_order=0, mouse_id="A10", concentration="后")
+        )
+        self.db.add(
+            SerumBlockingConclusion(titer_order_id=order.titer_order_id, sort_order=1, mouse_id="", concentration="空")
+        )
+        self.db.add(
+            SerumBlockingConclusion(titer_order_id=order.titer_order_id, sort_order=2, mouse_id="2", concentration="先")
+        )
+        self.db.commit()
+
+        expected = ["2", "10", "2956-2960", "A2", "A10"]
+        self.assertEqual(blocking.project_mouse_ids(self.db, "E1"), expected)
+        detail = blocking.get_blocking_detail(self.db, order.id)
+        self.assertEqual([row["mouse_id"] for row in detail["conclusions"]], ["2", "A10", ""])
+        self.assertEqual(detail["plate"]["rows"][0]["wells"][0]["name"], "样本1")
+        saved = blocking.save_blocking_conclusions(
+            self.db,
+            order,
+            [
+                {"mouse_id": "A10", "concentration": "1", "judged": False},
+                {"mouse_id": "10", "concentration": "2", "judged": True},
+                {"mouse_id": "", "concentration": "空", "judged": False},
+                {"mouse_id": "2", "concentration": "3", "judged": False},
+            ],
+        )
+        self.assertEqual([row["mouse_id"] for row in saved], ["2", "10", "A10", ""])
+
+    def test_materials_stay_empty_until_saved_and_do_not_copy_titer_rows(self):
+        self._project()
+        order = self._order("T-mat", blocking_flag=True)
+        self.db.add(SerumTiterTarget(experiment_id="E1", name="不要带出", batch_no="B-old", source="旧厂家"))
+        self.db.add(SerumTiterPc(experiment_id="E1", pc_name="旧PC", catalog_batch="旧批次", source="旧来源"))
+        self.db.commit()
+
+        detail = blocking.get_blocking_detail(self.db, order.id)
+        self.assertEqual(detail["materials"], {"antigens": [], "pcs": [], "secondaries": []})
+        saved = blocking.save_blocking_materials(
+            self.db,
+            order,
+            {
+                "antigens": [{
+                    "material_name": "细胞A",
+                    "batch_no": "B1",
+                    "passage": "P2",
+                    "catalog_no": "C1",
+                    "lot_no": "L1",
+                    "amount": "10ul",
+                    "vendor": "厂家甲",
+                }],
+                "pcs": [{"pc_info": "PC1", "batch_no": "PB", "source": "来源甲"}],
+                "secondaries": [{"antibody_name": "二抗甲", "catalog_no": "H1", "dilution": "1:500"}],
+            },
+        )
+        self.assertEqual(saved["antigens"][0]["vendor"], "厂家甲")
+        self.assertEqual(saved["pcs"][0]["pc_info"], "PC1")
+        self.assertEqual(saved["secondaries"][0]["dilution"], "1:500")
+        self.assertNotIn("不要带出", str(saved))
+        blocking.set_blocking_flag(self.db, order, False)
+        self.assertEqual(
+            self.db.scalar(select(SerumBlockingAntigen.material_name).where(SerumBlockingAntigen.titer_order_id == "T-mat")),
+            "细胞A",
+        )
+        blocking.set_blocking_flag(self.db, order, True)
+        cleared = blocking.save_blocking_materials(
+            self.db,
+            order,
+            {"antigens": [], "pcs": [], "secondaries": []},
+        )
+        self.assertEqual(cleared, {"antigens": [], "pcs": [], "secondaries": []})
 
     def test_http_list_is_page_permission_and_writes_need_record_edit(self):
         self._project()
@@ -196,6 +293,17 @@ class BlockingListTests(DbTestCase):
         )
         self.assertEqual(saved.status_code, 200)
         self.assertEqual(saved.json()["data"]["items"][0]["mouse_id"], "A1")
+        materials = client.post(
+            "/api/serum/titer/blocking/materials",
+            json={
+                "id": order.id,
+                "antigens": [{"material_name": "细胞A", "vendor": "厂家甲"}],
+                "pcs": [],
+                "secondaries": [],
+            },
+        )
+        self.assertEqual(materials.status_code, 200)
+        self.assertEqual(materials.json()["data"]["antigens"][0]["material_name"], "细胞A")
         detail = client.get("/api/serum/titer/blocking/detail", params={"id": order.id})
         self.assertEqual(detail.status_code, 403)
 
@@ -203,6 +311,8 @@ class BlockingListTests(DbTestCase):
         detail = client.get("/api/serum/titer/blocking/detail", params={"id": order.id})
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json()["data"]["conclusions"][0]["judged"], True)
+        self.assertEqual(detail.json()["data"]["materials"]["antigens"][0]["material_name"], "细胞A")
+        self.assertEqual(detail.json()["data"]["materials"]["pcs"], [])
         cleared = client.post("/api/serum/titer/blocking/flag", json={"id": order.id, "blocking": False})
         self.assertEqual(cleared.status_code, 200)
         gone = client.post("/api/serum/titer/blocking/list", json={})
@@ -215,4 +325,12 @@ class BlockingListTests(DbTestCase):
                 )
             ),
             "A1",
+        )
+        self.assertEqual(
+            self.db.scalar(
+                select(SerumBlockingAntigen.material_name).where(
+                    SerumBlockingAntigen.titer_order_id == "T-HTTP"
+                )
+            ),
+            "细胞A",
         )

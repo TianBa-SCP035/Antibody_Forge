@@ -7,7 +7,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from models.immunology import SerumBlockingConclusion, SerumImmMouse, SerumImmProject, SerumTiterOrder
+from models.immunology import (
+    SerumBlockingAntigen,
+    SerumBlockingConclusion,
+    SerumBlockingPc,
+    SerumBlockingSecondary,
+    SerumImmMouse,
+    SerumImmProject,
+    SerumTiterOrder,
+)
 
 _LEGACY_SEX_PREFIX = re.compile(r"^[FM]：(.+)$")
 _LEGACY_SPLIT = re.compile(r"[，\n]+")
@@ -80,7 +88,24 @@ def project_mouse_ids(db: Session, experiment_id: str) -> list[str]:
                 continue
             seen.add(number)
             ordered.append(number)
+    ordered.sort(key=mouse_id_sort_key)
     return ordered
+
+
+def mouse_id_sort_key(value: str) -> tuple:
+    """小鼠ID从小到大：数字按数值比，A2 在 A10 前，空号排最后。"""
+    text = str(value or "").strip().casefold()
+    if not text:
+        return ((2, 0),)
+    parts: list[tuple[int, int | str]] = []
+    for part in re.split(r"(\d+)", text):
+        if not part:
+            continue
+        if part.isdigit():
+            parts.append((0, int(part)))
+        else:
+            parts.append((1, part))
+    return tuple(parts)
 
 
 def delete_blocking_conclusions(db: Session, titer_order_id: str) -> None:
@@ -92,6 +117,17 @@ def delete_blocking_conclusions(db: Session, titer_order_id: str) -> None:
     ).all()
     for row in rows:
         db.delete(row)
+
+
+def delete_blocking_records(db: Session, titer_order_id: str) -> None:
+    titer_order_id = str(titer_order_id or "").strip()
+    if not titer_order_id:
+        return
+    delete_blocking_conclusions(db, titer_order_id)
+    for model in (SerumBlockingAntigen, SerumBlockingPc, SerumBlockingSecondary):
+        owned = db.scalars(select(model).where(model.titer_order_id == titer_order_id)).all()
+        for row in owned:
+            db.delete(row)
 
 
 def _load_order(db: Session, order_id: object) -> SerumTiterOrder:
@@ -128,11 +164,12 @@ def get_blocking_list(db: Session, data: dict[str, Any] | None) -> dict:
 
 
 def _conclusion_rows(db: Session, titer_order_id: str) -> list[dict]:
-    rows = db.scalars(
+    rows = list(db.scalars(
         select(SerumBlockingConclusion)
         .where(SerumBlockingConclusion.titer_order_id == titer_order_id)
         .order_by(SerumBlockingConclusion.sort_order, SerumBlockingConclusion.id)
-    ).all()
+    ).all())
+    rows.sort(key=lambda row: (mouse_id_sort_key(row.mouse_id or ""), row.sort_order or 0, row.id or 0))
     return [row.to_dict() for row in rows]
 
 
@@ -152,13 +189,14 @@ def get_blocking_detail(db: Session, order_id: object) -> dict:
         "plate": blocking_plate(),
         "mouse_ids": project_mouse_ids(db, order.experiment_id),
         "conclusions": _conclusion_rows(db, order.titer_order_id),
+        "materials": blocking_materials(db, order.titer_order_id),
     }
 
 
-def _clean_text(value: object, label: str) -> str | None:
+def _clean_text(value: object, label: str, limit: int = _TEXT_LIMIT) -> str | None:
     text = str(value or "").strip()
-    if len(text) > _TEXT_LIMIT:
-        raise ValueError(f"{label}不能超过 {_TEXT_LIMIT} 字")
+    if len(text) > limit:
+        raise ValueError(f"{label}不能超过 {limit} 字")
     return text or None
 
 
@@ -184,6 +222,7 @@ def save_blocking_conclusions(db: Session, order: SerumTiterOrder, rows: object)
             _clean_text(row.get("concentration"), "阻断浓度"),
             _as_bool(row.get("judged")),
         ))
+    cleaned.sort(key=lambda item: mouse_id_sort_key(item[0] or ""))
     delete_blocking_conclusions(db, order.titer_order_id)
     db.flush()
     saved: list[SerumBlockingConclusion] = []
@@ -201,3 +240,91 @@ def save_blocking_conclusions(db: Session, order: SerumTiterOrder, rows: object)
     for item in saved:
         db.refresh(item)
     return [item.to_dict() for item in saved]
+
+
+_MATERIAL_TABLES = (
+    (
+        "antigens",
+        SerumBlockingAntigen,
+        (
+            ("material_name", "抗原/细胞", 255),
+            ("batch_no", "批次", 128),
+            ("passage", "代次", 64),
+            ("catalog_no", "货号", 128),
+            ("lot_no", "批号", 128),
+            ("amount", "使用量", 128),
+            ("vendor", "厂家", 128),
+        ),
+    ),
+    (
+        "pcs",
+        SerumBlockingPc,
+        (
+            ("pc_info", "PC信息", 255),
+            ("batch_no", "批次", 128),
+            ("source", "来源", 128),
+        ),
+    ),
+    (
+        "secondaries",
+        SerumBlockingSecondary,
+        (
+            ("antibody_name", "二抗", 255),
+            ("catalog_no", "货号", 128),
+            ("dilution", "稀释倍比", 128),
+        ),
+    ),
+)
+
+
+def _material_rows(db: Session, model: type, titer_order_id: str) -> list[dict]:
+    rows = db.scalars(
+        select(model)
+        .where(model.titer_order_id == titer_order_id)
+        .order_by(model.sort_order, model.id)
+    ).all()
+    return [row.to_dict() for row in rows]
+
+
+def blocking_materials(db: Session, titer_order_id: str) -> dict[str, list[dict]]:
+    return {
+        key: _material_rows(db, model, titer_order_id)
+        for key, model, _fields in _MATERIAL_TABLES
+    }
+
+
+def save_blocking_materials(db: Session, order: SerumTiterOrder, payload: object) -> dict[str, list[dict]]:
+    if not order.blocking:
+        raise NotFoundError("这张效价工单不在阻断实验里")
+    if not isinstance(payload, dict):
+        raise ValueError("实验材料格式不正确")
+    saved: dict[str, list] = {}
+    for key, model, fields in _MATERIAL_TABLES:
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            raise ValueError("实验材料格式不正确")
+        if len(rows) > _MAX_CONCLUSION_ROWS:
+            raise ValueError(f"实验材料最多 {_MAX_CONCLUSION_ROWS} 行")
+        cleaned_rows = []
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("实验材料格式不正确")
+            cleaned_rows.append({
+                name: _clean_text(row.get(name), label, limit)
+                for name, label, limit in fields
+            })
+        owned = db.scalars(select(model).where(model.titer_order_id == order.titer_order_id)).all()
+        for item in owned:
+            db.delete(item)
+        db.flush()
+        created = []
+        for index, values in enumerate(cleaned_rows):
+            item = model(titer_order_id=order.titer_order_id, sort_order=index, **values)
+            db.add(item)
+            created.append(item)
+        saved[key] = created
+    db.commit()
+    for items in saved.values():
+        for item in items:
+            db.refresh(item)
+    return {key: [item.to_dict() for item in items] for key, items in saved.items()}

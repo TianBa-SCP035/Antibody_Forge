@@ -91,7 +91,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.titer_order.edit` | action | 新建/编辑效价工单（含批次信息：笼位、采血、只数、检测方法等）；对已有工单提交空载荷或未知字段也要求此权限，避免借保存接口读取工单 |
 | `serum.titer_order.delete` | action | 删除效价工单 |
 | `serum.titer_order.owner.edit` | action | 编辑效价负责人列 |
-| `serum.titer_order.record.edit` | action | 编辑检测日期、备注、效价小结、实验记录本（需为效价或免疫负责人，或 `record.edit_all`）；血清状态、检测优先级仅需本权限。阻断勾选和阻断结论与检测记录相同，需本权限且为效价或免疫负责人，或 `record.edit_all` |
+| `serum.titer_order.record.edit` | action | 编辑检测日期、备注、效价小结、实验记录本（需为效价或免疫负责人，或 `record.edit_all`）；血清状态、检测优先级仅需本权限。阻断勾选、阻断结论和实验材料与检测记录相同，需本权限且为效价或免疫负责人，或 `record.edit_all` |
 | `serum.titer_order.record.edit_all` | action | 编辑任意工单检测记录字段（含效价小结） |
 
 ### 2.2 镁伽模块（`mega.*`）
@@ -308,7 +308,7 @@ JWT 由 `SECRET_KEY` 签名；所有业务路由默认需携带 `Authorization: 
 | 效价写 | 对应 action + 项目负责人、效价负责人或 `titer.edit_all` |
 | 效价工单（批次/删除/负责人） | 对应 `titer_order.*` action，无归属校验 |
 | 效价工单（检测记录） | 检测日期 / 备注 / 小结：`record.edit` + 负责人或 `record.edit_all`；血清状态 / 检测优先级：仅 `record.edit` |
-| 阻断实验 | 列表和详情：`serum.page.titer_order`。勾选、取消勾选、保存结论：`record.edit` + 效价或免疫负责人，或 `record.edit_all`。取消勾选不删结论 |
+| 阻断实验 | 列表和详情：`serum.page.titer_order`。勾选、取消勾选、保存结论、保存实验材料：`record.edit` + 效价或免疫负责人，或 `record.edit_all`。取消勾选不删结论和材料。列表测序与效价实验列表同一套：`discovery.workbench.edit` 或 `immune_edit` |
 | 自动更新状态 | `serum.status.auto_update` |
 
 负责人匹配：用户 `username` / `display_name`（前端下发为 `realName`）与项目 `owner` 字符串比对（含姓名首段别名）。项目审核人 `reviewer` 与项目负责人同权：上表“项目负责人”“免疫负责人”均包含审核人，但审核人不能改负责人。

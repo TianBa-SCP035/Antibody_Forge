@@ -33,7 +33,10 @@ from models.molecular_cell import (
 from models.mega_automation import MegaFlowWorkOrder, MegaFlowWorkOrderDispatch
 from models.immunology import (
     SerumAntigenCheck,
+    SerumBlockingAntigen,
     SerumBlockingConclusion,
+    SerumBlockingPc,
+    SerumBlockingSecondary,
     SerumElisaPlate,
     SerumFacsPlate,
     SerumFile,
@@ -93,7 +96,10 @@ __all__ = [
     "MegaFlowWorkOrder",
     "MegaFlowWorkOrderDispatch",
     "SerumAntigenCheck",
+    "SerumBlockingAntigen",
     "SerumBlockingConclusion",
+    "SerumBlockingPc",
+    "SerumBlockingSecondary",
     "SerumElisaPlate",
     "SerumFacsPlate",
     "SerumFile",

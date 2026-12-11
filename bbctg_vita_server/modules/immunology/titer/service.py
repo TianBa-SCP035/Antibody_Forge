@@ -1303,9 +1303,9 @@ def delete_titer_order(db: Session, order_id: int) -> None:
     order = db.get(SerumTiterOrder, int(order_id))
     if not order:
         raise NotFoundError("效价工单不存在")
-    from modules.immunology.titer.blocking import delete_blocking_conclusions
+    from modules.immunology.titer.blocking import delete_blocking_records
 
-    delete_blocking_conclusions(db, order.titer_order_id)
+    delete_blocking_records(db, order.titer_order_id)
     db.delete(order)
     db.commit()
 

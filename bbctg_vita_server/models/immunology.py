@@ -495,6 +495,89 @@ class SerumBlockingConclusion(Base):
         }
 
 
+class SerumBlockingAntigen(Base):
+    __tablename__ = "serum_blocking_antigen"
+    __log_label__ = "阻断抗原或细胞"
+    __audit_label__ = ("titer_order_id",)
+    __table_args__ = (
+        Index("idx_serum_blocking_antigen_titer_order_id", "titer_order_id"),
+        {"comment": "阻断实验抗原或细胞"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    titer_order_id: Mapped[str] = mapped_column(String(128), nullable=False, comment="效价工单ID")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"), comment="行序")
+    material_name: Mapped[str | None] = mapped_column(String(255), comment="抗原/细胞")
+    batch_no: Mapped[str | None] = mapped_column(String(128), comment="批次")
+    passage: Mapped[str | None] = mapped_column(String(64), comment="代次")
+    catalog_no: Mapped[str | None] = mapped_column(String(128), comment="货号")
+    lot_no: Mapped[str | None] = mapped_column(String(128), comment="批号")
+    amount: Mapped[str | None] = mapped_column(String(128), comment="使用量")
+    vendor: Mapped[str | None] = mapped_column(String(128), comment="厂家")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "material_name": self.material_name or "",
+            "batch_no": self.batch_no or "",
+            "passage": self.passage or "",
+            "catalog_no": self.catalog_no or "",
+            "lot_no": self.lot_no or "",
+            "amount": self.amount or "",
+            "vendor": self.vendor or "",
+        }
+
+
+class SerumBlockingPc(Base):
+    __tablename__ = "serum_blocking_pc"
+    __log_label__ = "阻断PC"
+    __audit_label__ = ("titer_order_id",)
+    __table_args__ = (
+        Index("idx_serum_blocking_pc_titer_order_id", "titer_order_id"),
+        {"comment": "阻断实验PC"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    titer_order_id: Mapped[str] = mapped_column(String(128), nullable=False, comment="效价工单ID")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"), comment="行序")
+    pc_info: Mapped[str | None] = mapped_column(String(255), comment="PC信息")
+    batch_no: Mapped[str | None] = mapped_column(String(128), comment="批次")
+    source: Mapped[str | None] = mapped_column(String(128), comment="来源")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "pc_info": self.pc_info or "",
+            "batch_no": self.batch_no or "",
+            "source": self.source or "",
+        }
+
+
+class SerumBlockingSecondary(Base):
+    __tablename__ = "serum_blocking_secondary"
+    __log_label__ = "阻断二抗"
+    __audit_label__ = ("titer_order_id",)
+    __table_args__ = (
+        Index("idx_serum_blocking_secondary_titer_order_id", "titer_order_id"),
+        {"comment": "阻断实验二抗"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    titer_order_id: Mapped[str] = mapped_column(String(128), nullable=False, comment="效价工单ID")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"), comment="行序")
+    antibody_name: Mapped[str | None] = mapped_column(String(255), comment="二抗")
+    catalog_no: Mapped[str | None] = mapped_column(String(128), comment="货号")
+    dilution: Mapped[str | None] = mapped_column(String(128), comment="稀释倍比")
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "antibody_name": self.antibody_name or "",
+            "catalog_no": self.catalog_no or "",
+            "dilution": self.dilution or "",
+        }
+
+
 class SerumImmWorkbench(Base):
     __tablename__ = "serum_imm_workbench"
     __log_label__ = "免疫工作台"

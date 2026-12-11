@@ -326,6 +326,10 @@ export function saveBlockingConclusions(data: {
   return requestClient.post('/serum/titer/blocking/conclusions', data, skipGlobalErrorHandler);
 }
 
+export function saveBlockingMaterials(data: Record<string, unknown>) {
+  return requestClient.post('/serum/titer/blocking/materials', data, skipGlobalErrorHandler);
+}
+
 export interface SerumMouseGroup {
   age_weeks?: string;
   cage_position?: string;

@@ -606,6 +606,43 @@ CREATE TABLE IF NOT EXISTS serum_blocking_conclusion (
   KEY idx_serum_blocking_conclusion_titer_order_id (titer_order_id)
 ) COMMENT='阻断实验结论';
 
+CREATE TABLE IF NOT EXISTS serum_blocking_antigen (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  titer_order_id VARCHAR(128) NOT NULL COMMENT '效价工单ID',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '行序',
+  material_name VARCHAR(255) NULL COMMENT '抗原/细胞',
+  batch_no VARCHAR(128) NULL COMMENT '批次',
+  passage VARCHAR(64) NULL COMMENT '代次',
+  catalog_no VARCHAR(128) NULL COMMENT '货号',
+  lot_no VARCHAR(128) NULL COMMENT '批号',
+  amount VARCHAR(128) NULL COMMENT '使用量',
+  vendor VARCHAR(128) NULL COMMENT '厂家',
+  PRIMARY KEY (id),
+  KEY idx_serum_blocking_antigen_titer_order_id (titer_order_id)
+) COMMENT='阻断实验抗原或细胞';
+
+CREATE TABLE IF NOT EXISTS serum_blocking_pc (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  titer_order_id VARCHAR(128) NOT NULL COMMENT '效价工单ID',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '行序',
+  pc_info VARCHAR(255) NULL COMMENT 'PC信息',
+  batch_no VARCHAR(128) NULL COMMENT '批次',
+  source VARCHAR(128) NULL COMMENT '来源',
+  PRIMARY KEY (id),
+  KEY idx_serum_blocking_pc_titer_order_id (titer_order_id)
+) COMMENT='阻断实验PC';
+
+CREATE TABLE IF NOT EXISTS serum_blocking_secondary (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  titer_order_id VARCHAR(128) NOT NULL COMMENT '效价工单ID',
+  sort_order INT NOT NULL DEFAULT 0 COMMENT '行序',
+  antibody_name VARCHAR(255) NULL COMMENT '二抗',
+  catalog_no VARCHAR(128) NULL COMMENT '货号',
+  dilution VARCHAR(128) NULL COMMENT '稀释倍比',
+  PRIMARY KEY (id),
+  KEY idx_serum_blocking_secondary_titer_order_id (titer_order_id)
+) COMMENT='阻断实验二抗';
+
 CREATE TABLE IF NOT EXISTS discovery_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   discovery_id VARCHAR(32) NOT NULL COMMENT '发现安排号',

@@ -40,6 +40,34 @@ function parseLegacyMouseTokens(str) {
   return tokens;
 }
 
+export function compareMouseId(left, right) {
+  const a = mouseIdParts(left);
+  const b = mouseIdParts(right);
+  const count = Math.max(a.length, b.length);
+  for (let index = 0; index < count; index += 1) {
+    const pa = a[index];
+    const pb = b[index];
+    if (!pa) return -1;
+    if (!pb) return 1;
+    if (pa.kind !== pb.kind) return pa.kind - pb.kind;
+    if (pa.value < pb.value) return -1;
+    if (pa.value > pb.value) return 1;
+  }
+  return 0;
+}
+
+function mouseIdParts(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return [{ kind: 2, value: 0 }];
+  return text.split(/(\d+)/).filter(Boolean).map((part) => (
+    /^\d+$/.test(part) ? { kind: 0, value: Number(part) } : { kind: 1, value: part }
+  ));
+}
+
+export function sortMiceByMouseId(mice) {
+  return [...mice].sort((a, b) => compareMouseId(a?.no, b?.no));
+}
+
 export function miceInGroup(group) {
   const registry = group?.mouse_registry?.mice;
   if (Array.isArray(registry) && registry.length) {
@@ -121,13 +149,13 @@ export function selectionKey(groupId, mouseIndex) {
   return `${groupId}::${mouseIndex}`;
 }
 
-export function buildPlateGroup(group, selectedKeys) {
+export function buildPlateGroup(group, selectedKeys, mice = null) {
   const groupId = (group.group_id || '').trim();
   if (!groupId) return null;
-  const mice = miceInGroup(group);
-  if (!mice.length) return null;
+  const listed = mice || miceInGroup(group);
+  if (!listed.length) return null;
 
-  const plateRows = layoutPlateRows(mice);
+  const plateRows = layoutPlateRows(listed);
   const cellBySlot = new Map();
   for (const row of plateRows) {
     for (const cell of row.cells) {
@@ -138,7 +166,7 @@ export function buildPlateGroup(group, selectedKeys) {
   let aliveCount = 0;
   let deadCount = 0;
   let selectedCount = 0;
-  mice.forEach((mouse, mouseIndex) => {
+  listed.forEach((mouse, mouseIndex) => {
     if (mouse.alive) {
       aliveCount += 1;
       if (selectedKeys.has(selectionKey(groupId, mouseIndex))) selectedCount += 1;

@@ -225,6 +225,7 @@ import {
   buildPlateGroup,
   miceInGroup,
   mouseSampleCode,
+  sortMiceByMouseId,
   mouseSlotsInRect,
   selectionKey,
   titerOrderIdentityFields,
@@ -250,6 +251,7 @@ export default {
     requireSelection: { type: Boolean, default: false },
     confirming: { type: Boolean, default: false },
     showConclusion: { type: Boolean, default: false },
+    sortMiceById: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'confirm'],
   data() {
@@ -286,7 +288,7 @@ export default {
     },
     plateGroups() {
       return this.mouseGroups
-        .map((group) => buildPlateGroup(group, this.selectedKeys))
+        .map((group) => buildPlateGroup(group, this.selectedKeys, this.miceOf(group)))
         .filter(Boolean);
     },
     selectionSummary() {
@@ -305,6 +307,10 @@ export default {
     this.teardownCellDragListeners();
   },
   methods: {
+    miceOf(group) {
+      const mice = miceInGroup(group);
+      return this.sortMiceById ? sortMiceByMouseId(mice) : mice;
+    },
     handleWizardOpen() {
       this.selectedKeys = new Set();
       this.resetCellDrag();
@@ -386,7 +392,7 @@ export default {
       for (const group of this.mouseGroups) {
         const groupId = (group.group_id || '').trim();
         if (!groupId) continue;
-        miceInGroup(group).forEach((mouse, mouseIndex) => {
+        this.miceOf(group).forEach((mouse, mouseIndex) => {
           if (mouse.alive) next.add(selectionKey(groupId, mouseIndex));
         });
       }
@@ -485,7 +491,7 @@ export default {
       for (const group of this.mouseGroups) {
         const groupId = (group.group_id || '').trim();
         if (!groupId) continue;
-        previousCounts.set(groupId, miceInGroup(group).length);
+        previousCounts.set(groupId, this.miceOf(group).length);
       }
       saveMouseRegistry({
         experiment_id: experimentId,
@@ -513,7 +519,7 @@ export default {
         const groupId = (group.group_id || '').trim();
         if (!groupId) continue;
         const prevCount = previousCounts.get(groupId) || 0;
-        miceInGroup(group).forEach((mouse, mouseIndex) => {
+        this.miceOf(group).forEach((mouse, mouseIndex) => {
           if (!mouse.alive) return;
           const key = selectionKey(groupId, mouseIndex);
           if (this.selectedKeys.has(key) || mouseIndex >= prevCount) {
@@ -528,7 +534,7 @@ export default {
       for (const group of this.mouseGroups) {
         const groupId = (group.group_id || '').trim();
         if (!groupId) continue;
-        const selected = miceInGroup(group)
+        const selected = this.miceOf(group)
           .filter((mouse, mouseIndex) => (
             mouse.alive && this.selectedKeys.has(selectionKey(groupId, mouseIndex))
           ))

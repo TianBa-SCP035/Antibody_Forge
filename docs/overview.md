@@ -39,6 +39,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 认证 | `/auth/login`、`/auth/yunzhijia` | `/api/auth`、`/api/user/info` | 密码 / 云之家 ticket |
 | 千鼠万抗 · 靶点库 | `/atlas/targets` | `/api/atlas/targets/list` | 本地靶点主数据分页搜索与详情浏览 |
 | 小鼠免疫 | `/serum/workbench`、`/serum/list`、`/serum/detail`、`/serum/edit` 等 | `/api/serum`、`/api/serum/workbench` | 免疫工作台（开做前准备）、实验列表、笼位、方案导出 |
+| 免疫LNP下单中转 | `/serum/lnp-handoff` | `/api/serum/lnp-handoff/*` | 免疫方案本周 LNP 给药待确认中转，确认后写入抗原 LNP 下单与每周需求（已确认）；沿用 `serum.page.detail` 与 `menu.serum.list` |
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
 | 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
 | 抗体发现 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |

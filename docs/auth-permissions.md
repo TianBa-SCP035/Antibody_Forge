@@ -70,7 +70,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.workbench.draft_edit` | action | 新建、复制及维护草稿；只能编辑/删除“草稿”，不能改状态、审核结果、是否可开展、审核人，不能开展或下架 |
 | `serum.workbench.support_edit` | action | 只编辑“小鼠后勤”和“抗原”字段，并可填写抗原活性验证；不能新增、复制、删除、开展、下架或修改其他分区 |
 | `serum.page.list` | page | 免疫实验列表 |
-| `serum.page.detail` | page | 详情页 |
+| `serum.page.detail` | page | 详情页、免疫LNP下单中转（`/serum/lnp-handoff` 列表与确认） |
 | `serum.page.edit` | page | 编辑页 |
 | `serum.page.titer` | page | 效价数据页 |
 | `serum.page.titer_order` | page | 效价实验列表、阻断实验（同一权限，不另登记） |

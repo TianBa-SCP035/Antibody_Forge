@@ -53,6 +53,7 @@ STATUS_OPTIONS = (
 )
 PLASMID_MATCH = (STATUS_BUILT, "策略构建完成")
 LEVEL_OPTIONS = ("普通", "加急")
+# 下拉六项。手填的名字不进这里，下一单仍是这六项加「其他」。
 MRNA_TYPES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
 STAMP_ACTIONS = {
     "build_start": ("build_started_on", STATUS_BUILDING),
@@ -205,6 +206,7 @@ def _maybe_plasmid(db: Session, row: _O) -> None:
     for other in others:
         if other.id == row.id or other.status not in PLASMID_MATCH:
             continue
+        # 手填按原文对。不在六项里的，对不上就不当成其中一项。
         if _text(other.mrna_type) == mrna_type and _text(other.target_name) == target and _text(other.species) == species:
             row.status = STATUS_PLASMID
             return
@@ -296,10 +298,8 @@ def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool =
                 raise ValueError("项目等级只能是普通或加急")
             row.project_level = level or None
         elif key == "mrna_type":
-            kind = str(payload.get(key) or "").strip()
-            if kind and kind not in MRNA_TYPES:
-                raise ValueError("mRNA类型不正确")
-            row.mrna_type = kind or None
+            # 六项和手填都存原文，不截断。空着存 NULL。超过列长拒绝。
+            row.mrna_type = clean_field(FIELDS["mrna_type"], payload.get(key))
         else:
             row.__setattr__(key, clean_field(FIELDS[key], payload.get(key)))
 

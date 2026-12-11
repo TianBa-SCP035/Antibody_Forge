@@ -1842,10 +1842,17 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(order_service.reverse_single_mrna("10", "ALC"))
         with self.assertRaisesRegex(ValueError, "项目等级"):
             order_service.save(self.db, {"id": saved["id"], "project_level": "特急"})
-        with self.assertRaisesRegex(ValueError, "mRNA类型"):
-            order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾"})
-        with self.assertRaisesRegex(ValueError, "mRNA类型"):
-            order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾-3340"})
+        for kind in order_service.MRNA_TYPES:
+            self.assertEqual(order_service.save(self.db, {"id": saved["id"], "mrna_type": kind})["mrna_type"], kind)
+        hand = order_service.save(self.db, {"id": saved["id"], "mrna_type": " KL02 "})
+        self.assertEqual(hand["mrna_type"], "KL02")
+        self.assertNotIn("KL02", order_service.MRNA_TYPES)
+        self.assertIsNone(order_service.save(self.db, {"id": saved["id"], "mrna_type": "  "})["mrna_type"])
+        kept = order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾"})
+        self.assertEqual(kept["mrna_type"], "mRNA-加尾")
+        self.assertNotIn(kept["mrna_type"], order_service.MRNA_TYPES)
+        with self.assertRaisesRegex(ValueError, "不能超过 32"):
+            order_service.save(self.db, {"id": saved["id"], "mrna_type": "甲" * 33})
 
     def test_stamp_dates_and_plasmid_without_project(self):
         done = order_service.save(self.db, {
@@ -1876,6 +1883,17 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(finished["status"], "构建完成")
         linear = order_service.stamp(self.db, {"id": built["id"], "action": "linear_start"})
         self.assertEqual(linear["status"], "线性中")
+        order_service.save(self.db, {
+            "mrna_type": "KL02", "target_name": "CD19", "species": "人", "status": "构建完成",
+        })
+        typed = order_service.save(self.db, {
+            "mrna_type": "KL02", "target_name": "CD19", "species": "人", "project_code": "P-KL",
+        })
+        self.assertEqual(typed["status"], "有质粒")
+        near = order_service.save(self.db, {
+            "mrna_type": "mRNA", "target_name": "CD19", "species": "人", "project_code": "P-MR",
+        })
+        self.assertEqual(near["status"], "未开始")
 
     def test_stock_link_waits_for_linear_end_and_then_covers_status(self):
         saved = order_service.save(self.db, {

@@ -189,14 +189,19 @@
         >
           <ElOption v-for="item in levels" :key="item" :label="item" :value="item" />
         </ElSelect>
-        <ElSelect
-          v-else-if="field.key === 'mrna_type' && editingRow"
-          v-model="editingRow.mrna_type"
-          clearable
-          @change="saveManual('mrna_type')"
-        >
-          <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
-        </ElSelect>
+        <div v-else-if="field.key === 'mrna_type' && editingRow" class="lipid-editor">
+          <ElSelect :model-value="mrnaChoice" clearable placeholder="选择mRNA类型" @change="pickMrna">
+            <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+            <ElOption label="其他" value="其他" />
+          </ElSelect>
+          <ElInput
+            v-if="mrnaChoice === '其他'"
+            v-model="mrnaCustom"
+            clearable
+            placeholder="手填mRNA类型"
+            @blur="saveCustomMrna"
+          />
+        </div>
         <div v-else-if="field.key === 'lipid' && editingRow" class="lipid-editor">
           <ElSelect :model-value="lipidChoice" clearable placeholder="选择脂质体" @change="pickLipid">
             <ElOption v-for="item in lipidPresets" :key="item" :label="item" :value="item" />
@@ -308,6 +313,8 @@ export default {
       stamping: '',
       lipidCustom: '',
       lipidOther: false,
+      mrnaCustom: '',
+      mrnaOther: false,
       list: [],
       total: 0,
       listQuery: { page: 1, limit: 20, keyword: '' },
@@ -327,6 +334,13 @@ export default {
       const lipid = String(this.editingRow?.lipid || '')
       if (!lipid) return ''
       if (this.lipidPresets.includes(lipid)) return lipid
+      return '其他'
+    },
+    mrnaChoice() {
+      if (this.mrnaOther) return '其他'
+      const kind = String(this.editingRow?.mrna_type || '')
+      if (!kind) return ''
+      if (this.mrnaTypes.includes(kind)) return kind
       return '其他'
     },
     editorSections() {
@@ -439,6 +453,9 @@ export default {
       const lipid = String(next.lipid || '')
       this.lipidOther = Boolean(lipid) && !this.lipidPresets.includes(lipid)
       this.lipidCustom = this.lipidOther ? lipid : ''
+      const mrna = String(next.mrna_type || '')
+      this.mrnaOther = Boolean(mrna) && !this.mrnaTypes.includes(mrna)
+      this.mrnaCustom = this.mrnaOther ? mrna : ''
       this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
       this.updateListRow(next)
     },
@@ -512,6 +529,26 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
+    pickMrna(value) {
+      if (!this.editingRow) return
+      if (value === '其他') {
+        const current = String(this.editingRow.mrna_type || '')
+        this.mrnaCustom = this.mrnaTypes.includes(current) ? '' : current
+        this.mrnaOther = true
+        return
+      }
+      this.mrnaOther = false
+      this.mrnaCustom = ''
+      this.editingRow.mrna_type = value || ''
+      this.saveManual('mrna_type')
+    },
+    saveCustomMrna() {
+      if (!this.editingRow || !this.mrnaOther) return
+      const text = String(this.mrnaCustom || '').trim()
+      this.editingRow.mrna_type = text
+      if (!text || this.mrnaTypes.includes(text)) this.mrnaOther = false
+      this.saveManual('mrna_type')
+    },
     pickLipid(value) {
       if (!this.editingRow) return
       if (value === '其他') {
@@ -544,6 +581,8 @@ export default {
           this.syncEditingOrder(saved)
           const lipid = String(saved.lipid || '')
           this.lipidCustom = this.lipidPresets.includes(lipid) ? '' : lipid
+          const mrna = String(saved.mrna_type || '')
+          this.mrnaCustom = this.mrnaTypes.includes(mrna) ? '' : mrna
         }
       } catch (error) {
         notifyApiError(error, { messages: { default: '记录日期失败' } })

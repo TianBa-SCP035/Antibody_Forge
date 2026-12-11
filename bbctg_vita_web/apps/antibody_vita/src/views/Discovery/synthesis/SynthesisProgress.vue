@@ -593,22 +593,20 @@
           </template>
           <template #assay_cell_lines="{ row }">
             <div class="assay-cell-split" @click.stop>
-              <el-input
-                v-model="row.transient_cell_line"
-                class="assay-cell-line-input"
-                maxlength="200"
-                :disabled="!canEditField(row, 'transient_cell_line')"
-                placeholder="瞬转细胞系"
-                @change="persistRow(row, 'transient_cell_line')"
-              />
-              <el-input
-                v-model="row.tumor_cell_line"
-                class="assay-cell-line-input"
-                maxlength="200"
-                :disabled="!canEditField(row, 'tumor_cell_line')"
-                placeholder="肿瘤细胞系"
-                @change="persistRow(row, 'tumor_cell_line')"
-              />
+              <button
+                type="button"
+                class="assay-cell-line-text"
+                :class="{ 'is-empty': !cellLinePreview(row.transient_cell_line) }"
+                :title="row.transient_cell_line || ''"
+                @click="openCellLineDialog(row, 'transient_cell_line')"
+              >{{ cellLinePreview(row.transient_cell_line) || '瞬转细胞系' }}</button>
+              <button
+                type="button"
+                class="assay-cell-line-text"
+                :class="{ 'is-empty': !cellLinePreview(row.tumor_cell_line) }"
+                :title="row.tumor_cell_line || ''"
+                @click="openCellLineDialog(row, 'tumor_cell_line')"
+              >{{ cellLinePreview(row.tumor_cell_line) || '肿瘤细胞系' }}</button>
             </div>
           </template>
           <template #flow_plan_date="{ row }">
@@ -668,9 +666,11 @@
               :row="row"
               :date="row.flow_date || ''"
               :group="embeddedResultGroup('flow_date')"
+              :weather="flowWeatherFor(row)"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
+              @weather="onFlowWeather(row)"
             />
           </template>
           <template #owner="{ row }">
@@ -765,15 +765,37 @@
               @open="openResultFiles"
             />
           </template>
+          <template #cell-transient_cell_line="{ row }">
+            <button
+              type="button"
+              class="assay-cell-line-text"
+              :class="{ 'is-empty': !cellLinePreview(row.transient_cell_line) }"
+              :title="row.transient_cell_line || ''"
+              @mousedown.stop
+              @click.stop="openCellLineDialog(row, 'transient_cell_line')"
+            >{{ cellLinePreview(row.transient_cell_line) || '瞬转细胞系' }}</button>
+          </template>
+          <template #cell-tumor_cell_line="{ row }">
+            <button
+              type="button"
+              class="assay-cell-line-text"
+              :class="{ 'is-empty': !cellLinePreview(row.tumor_cell_line) }"
+              :title="row.tumor_cell_line || ''"
+              @mousedown.stop
+              @click.stop="openCellLineDialog(row, 'tumor_cell_line')"
+            >{{ cellLinePreview(row.tumor_cell_line) || '肿瘤细胞系' }}</button>
+          </template>
           <template #cell-flow_date="{ row }">
             <SynthesisResultButtons
               with-date
               :row="row"
               :date="row.flow_date || ''"
               :group="embeddedResultGroup('flow_date')"
+              :weather="flowWeatherFor(row)"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
+              @weather="onFlowWeather(row)"
             />
           </template>
           <template #cell-owner="{ row }">
@@ -955,6 +977,16 @@
               @change="(change) => updateAssayStatus(editingRow, change)"
               @locked="(badge) => notifyLocked(badge.lockReason)"
             />
+            <button
+              v-else-if="field.key === 'transient_cell_line' || field.key === 'tumor_cell_line'"
+              type="button"
+              class="cell-line-open"
+              @click="openCellLineDialog(editingRow, field.key)"
+            >
+              <span class="cell-line-open-text" :class="{ 'is-empty': !cellLinePreview(editingRow[field.key]) }">
+                {{ cellLinePreview(editingRow[field.key]) || '一行一个细胞系' }}
+              </span>
+            </button>
             <el-autocomplete
               v-else-if="isCodeField(field.key)"
               v-model="editingRow[field.key]"
@@ -1023,6 +1055,24 @@
       @files="onResultFiles"
     />
     <SynthesisPlateLayoutDialog v-model="plateLayoutVisible" :row="plateLayoutRow" @refreshed="applySavedFields" />
+    <el-dialog
+      v-model="cellLineVisible"
+      :title="cellLineField === 'tumor_cell_line' ? '肿瘤细胞系' : '瞬转细胞系'"
+      width="420px"
+      append-to-body
+      @closed="cellLineRow = null"
+    >
+      <el-input
+        v-model="cellLineDraft"
+        type="textarea"
+        :autosize="{ minRows: 8, maxRows: 14 }"
+        placeholder="一行一个细胞系，可以一次粘贴多行"
+      />
+      <template #footer>
+        <el-button @click="cellLineVisible = false">取消</el-button>
+        <el-button type="primary" @click="submitCellLineDialog">确定</el-button>
+      </template>
+    </el-dialog>
     <input
       ref="officeInput"
       class="affinity-excel-picker"
@@ -1267,6 +1317,10 @@ import {
   flowPageStatusText,
   flowPageStatusTone,
   flowPositiveRateText,
+  flowAssayBadgeText,
+  flowDateWeather,
+  cellLinePreview as formatCellLinePreview,
+  normalizeCellLineText,
   withAssayCellLineColumn,
   withFlowPageColumns,
   flowPendingPlaceAfter,
@@ -1513,6 +1567,10 @@ export default {
       flowDateRange: [],
       affinityDateRange: [],
       affinityPreviewZipId: null,
+      cellLineVisible: false,
+      cellLineField: '',
+      cellLineDraft: '',
+      cellLineRow: null,
       listQuery: emptyQuery(),
       optionLists: {
         ...fieldOptionLists(FIELDS),
@@ -2637,14 +2695,14 @@ export default {
         notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
-    async saveRowField(row, field) {
+    async saveRowField(row, field, options = {}) {
       if (field === 'status' && this.isVhhEng(row) && VHH_STATUS_OPTIONS.includes(String(row.status || '').trim())) {
         return this.commitVhhStatusChoice(row, String(row.status || '').trim())
       }
       if (!row || !this.canEditField(row, field)) return
       if (!this.normalizeDrawerValue(row, field)) return
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
-      if (this.rowFieldsUnchanged(row, [field])) return
+      if (!options.force && this.rowFieldsUnchanged(row, [field])) return
       const saved = await this.submitRowFields(row, [field], {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
@@ -2781,14 +2839,14 @@ export default {
           lockReason,
         })
       }
-      const flowLabel = !hideFlow && BADGE_TEXT[row.flow_status]
-      if (flowLabel) {
+      const flowText = !hideFlow && flowAssayBadgeText(row.flow_status, solo)
+      if (flowText) {
         const lockReason = this.assayLockReason(row, 'flow_status')
         badges.push({
           key: 'flow',
           kind: '流式',
           full: row.flow_status,
-          text: `${solo ? '流式·' : '流·'}${flowLabel}`,
+          text: flowText,
           options: FLOW_BADGE_OPTIONS,
           tone: badgeTone(row.flow_status),
           editable: !lockReason,
@@ -3284,6 +3342,62 @@ export default {
     },
     canEditFlowPageStatus(row) {
       return Boolean(row?.id) && this.canEditField(row, 'flow_status')
+    },
+    cellLinePreview(value) {
+      return formatCellLinePreview(value)
+    },
+    openCellLineDialog(row, field) {
+      if (!row || (field !== 'transient_cell_line' && field !== 'tumor_cell_line')) return
+      if (!this.canEditField(row, field)) {
+        this.notifyLocked(this.fieldLockReason(row, field))
+        return
+      }
+      this.cellLineRow = row
+      this.cellLineField = field
+      this.cellLineDraft = String(row[field] || '')
+      this.cellLineVisible = true
+    },
+    async submitCellLineDialog() {
+      const row = this.cellLineRow
+      const field = this.cellLineField
+      if (!row || !field) return
+      if (!this.canEditField(row, field)) {
+        this.notifyLocked(this.fieldLockReason(row, field))
+        return
+      }
+      const text = normalizeCellLineText(this.cellLineDraft)
+      const label = field === 'tumor_cell_line' ? '肿瘤细胞系' : '瞬转细胞系'
+      if (text.length > 200) {
+        ElMessage.warning(`${label}不能超过 200 个字符`)
+        return
+      }
+      row[field] = text
+      if (!row.id) {
+        this.cellLineVisible = false
+        return
+      }
+      const saved = await this.persistRow(row, field, { force: true })
+      if (!saved) return
+      this.cellLineVisible = false
+      await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
+    },
+    flowWeatherFor(row) {
+      if (this.flowPending || !row?.id || !this.canEditField(row, 'flow_status')) return ''
+      return flowDateWeather(row)
+    },
+    onFlowWeather(row) {
+      if (!row?.id || this.flowPending) return
+      if (flowDateWeather(row) === 'rain') return
+      if (!this.canEditField(row, 'flow_status')) {
+        this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
+        return
+      }
+      row.flow_status = '流式待检测'
+      row.flow_date = ''
+      return this.submitRowFields(row, ['flow_status', 'flow_date'], {
+        save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
+        reload: { skipRemoteCheck: true },
+      })
     },
     onFlowPageStatusChange(row, value) {
       if (!FLOW_PAGE_STATUS_OPTIONS.includes(value)) return
@@ -4114,14 +4228,44 @@ html.dark .drift-adopt-btn:hover {
 .list-data-table :deep(td.assay-cell-line-column .cell) {
   min-width: 0;
 }
-.assay-cell-split :deep(.assay-cell-line-input) {
+.assay-cell-line-text {
+  display: block;
   flex: 1 1 0;
   width: 100%;
   min-width: 0;
+  height: 22px;
+  padding: 0 4px;
+  overflow: hidden;
+  color: inherit;
+  font: inherit;
+  line-height: 22px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
 }
-.assay-cell-split :deep(.el-input__wrapper) {
+.assay-cell-line-text.is-empty,
+.cell-line-open-text.is-empty {
+  color: var(--el-text-color-placeholder);
+}
+.cell-line-open {
   width: 100%;
   min-width: 0;
+  padding: 4px 8px;
+  text-align: left;
+  cursor: pointer;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+}
+.cell-line-open-text {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .affinity-excel-stage :deep(.preview-sheet td) {
   max-width: none;

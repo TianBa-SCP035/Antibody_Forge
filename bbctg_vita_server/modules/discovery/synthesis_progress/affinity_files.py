@@ -20,7 +20,14 @@ from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
-from modules.discovery.synthesis_progress.constants import FLOW_PAGE_DONE, STATUS_CANCELLED, STATUS_COMPLETED
+from modules.discovery.synthesis_progress.constants import (
+    FLOW_PAGE_DONE,
+    FLOW_PAGE_PLANNED,
+    FLOW_PAGE_UNCHECKED,
+    FLOW_STATUS_WAIT,
+    STATUS_CANCELLED,
+    STATUS_COMPLETED,
+)
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
 from utils.clock import now_local, today_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
@@ -302,6 +309,8 @@ _DATE_SOURCES = (
     ("affinity_date", frozenset({AFFINITY_RESULT_KIND})),
     ("flow_date", FLOW_RESULT_KINDS),
 )
+# 点太阳清掉日期后就是这三态且日期为空。列表和导出不再把结果文件的上传日写回去。
+_CLEARED_FLOW_STATUSES = frozenset({FLOW_STATUS_WAIT, FLOW_PAGE_UNCHECKED, FLOW_PAGE_PLANNED})
 
 
 def _file_marker(record: _File) -> dict[str, Any]:
@@ -348,11 +357,19 @@ def _latest_upload_day(files: list[_File], kinds: frozenset[str]) -> str | None:
     return None if chosen is None else chosen[2]
 
 
-def apply_upload_dates(db: Session, rows: list[_Order], *, commit: bool = False) -> None:
+def apply_upload_dates(
+    db: Session,
+    rows: list[_Order],
+    *,
+    commit: bool = False,
+    refill_cleared_flow: bool = True,
+) -> None:
     """亲和力日期、流式日期没填时，写成对应结果文件里上传时间最新的那一天。
 
     格子里的日期如果正好是这些文件里某一次的上传日，也改成最新的那一天。
     跟这些上传日都不同的手填日期不改。原始数据、功能实验、蛋白亲和力不参与。
+    列表和导出传 refill_cleared_flow=False：流式待检测、未检测、待检测且流式日期为空时不补。
+    新上传仍用默认值，按原规则补日期。
     """
     ids = [int(row.id) for row in rows if getattr(row, "id", None)]
     if not ids:
@@ -378,6 +395,13 @@ def apply_upload_dates(db: Session, rows: list[_Order], *, commit: bool = False)
                 continue
             current = str(getattr(row, field) or "").strip()
             if current == latest:
+                continue
+            if (
+                not refill_cleared_flow
+                and field == "flow_date"
+                and not current
+                and str(getattr(row, "flow_status") or "").strip() in _CLEARED_FLOW_STATUSES
+            ):
                 continue
             days = {_upload_day(item) for item in owned if item.file_kind in group}
             days.discard(None)

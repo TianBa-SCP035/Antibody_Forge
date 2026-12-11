@@ -86,6 +86,7 @@ from utils.clock import now_local
 from utils.excel import build_list_workbook
 from utils.filter_values import (
     DEFAULT_RECORDED_TARGET_LIMIT,
+    clean_field_text,
     combine_any,
     filter_terms,
     like_contains,
@@ -432,7 +433,7 @@ def serialize_order(row: DiscoverySynthesisOrder, supernatant: dict[str, Any] | 
 
 
 def serialize_orders(db: Session, rows: list[DiscoverySynthesisOrder]) -> list[dict[str, Any]]:
-    affinity_files.apply_upload_dates(db, rows, commit=True)
+    affinity_files.apply_upload_dates(db, rows, commit=True, refill_cleared_flow=False)
     summaries = supernatant_summaries(db, [row.order_no for row in rows])
     items = [
         serialize_order(row, summaries.get(str(row.order_no or "").strip().upper()) or _empty_supernatant())
@@ -1534,6 +1535,65 @@ def _sync_flow_recheck(row: DiscoverySynthesisOrder, payload: dict[str, Any]) ->
     row.flow_recheck = row.flow_status == FLOW_PAGE_RECHECK
 
 
+_CELL_LINE_FIELDS = ("transient_cell_line", "tumor_cell_line")
+
+
+def _normalize_cell_line(field: str, value: Any) -> str | None:
+    """一行一个。空行丢掉，换行拼进现有列，超过长度整次拒绝，不截断。"""
+    spec = FIELDS[field]
+    text = clean_field_text(value, keep_breaks=True)
+    joined = "\n".join(line.strip() for line in text.split("\n") if line.strip())
+    if not joined:
+        return None
+    limit = spec.max_length or 200
+    if len(joined) > limit:
+        raise ValueError(f"{spec.label}不能超过 {limit} 个字符")
+    return joined
+
+
+def _can_write_cell_line(
+    row: DiscoverySynthesisOrder,
+    field: str,
+    scopes: frozenset[str],
+    actor_person: str | None,
+) -> bool:
+    if field not in _CELL_LINE_FIELDS:
+        return False
+    if "full" in scopes:
+        return True
+    if "pm" in scopes and field in PM_EDIT_FIELDS and pm_owns_row(row, actor_person):
+        return True
+    return _eng_covers(row, scopes) and field in ENG_EDIT_FIELDS
+
+
+def _propagate_cell_line(
+    db: Session,
+    row: DiscoverySynthesisOrder,
+    payload: dict[str, Any],
+    scopes: frozenset[str],
+    actor_person: str | None,
+) -> None:
+    """这一格提交后，靶点名称整段相同的其他工单只改这一格。空靶点不互相带。改不了的跳过。"""
+    fields = [key for key in _CELL_LINE_FIELDS if key in payload]
+    if not fields:
+        return
+    target = str(row.target_name or "").strip()
+    if not target:
+        return
+    clause = DiscoverySynthesisOrder.target_name == row.target_name
+    if row.id is not None:
+        clause = and_(clause, DiscoverySynthesisOrder.id != row.id)
+    others = db.scalars(select(DiscoverySynthesisOrder).where(clause)).all()
+    for other in others:
+        for field in fields:
+            if not _can_write_cell_line(other, field, scopes, actor_person):
+                continue
+            value = getattr(row, field)
+            if getattr(other, field) == value:
+                continue
+            setattr(other, field, value)
+
+
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
     """计划检测日期和重检只动流式页。勾上重检只清计划日期；填上日期且没手选状态时写成待检测。"""
     if row.status == STATUS_CANCELLED:
@@ -1584,6 +1644,8 @@ def _apply_fields(
             value = _normalize_affinity_result(raw)
         elif field == "target_color":
             value = _normalize_target_color(raw)
+        elif field in _CELL_LINE_FIELDS:
+            value = _normalize_cell_line(field, raw)
         elif field == "is_rechoose":
             value = normalize_choice(raw, RECHOOSE_OPTIONS, "是否补挑", nullable=True)
         elif field == "target_codes":
@@ -1852,6 +1914,7 @@ def save(
         target_sort=queued_sort(payload.get("sort_order")),
         is_new=is_new,
     )
+    _propagate_cell_line(db, row, payload, scopes, actor_person)
 
     if commit:
         db.commit()
@@ -2308,7 +2371,7 @@ def export_list_workbook(
         columns = with_flow_page
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
-    affinity_files.apply_upload_dates(db, rows, commit=True)
+    affinity_files.apply_upload_dates(db, rows, commit=True, refill_cleared_flow=False)
     headers = [header for header, _ in columns]
 
     def cell(row: DiscoverySynthesisOrder, field: str) -> Any:

@@ -4,7 +4,12 @@ import test from 'node:test'
 import { createColumnOrder } from '#/components/workbench/columnOrder'
 
 import {
+  cellLinePreview,
+  flowAssayBadgeText,
+  flowDateWeather,
   FLOW_PENDING_SHEET_COLUMNS,
+  normalizeCellLineText,
+  STATUS_FILTER_GROUPS,
   RESULT_GROUPS,
   RESULT_PLACE_AFTER,
   RESULT_UPLOAD_KINDS,
@@ -130,6 +135,38 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   const sheetMerged = SHEET_COLUMN_ORDER.merge(oldSheet).map((item) => item.key)
   assert.equal(sheetMerged[sheetMerged.indexOf('remark') + 1], 'transient_cell_line')
   assert.equal(sheetMerged[sheetMerged.indexOf('transient_cell_line') + 1], 'tumor_cell_line')
+})
+
+test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {
+  for (const status of ['未检测', '流式待检测', '待检测']) {
+    assert.equal(flowAssayBadgeText(status), '流-待测')
+    assert.equal(flowAssayBadgeText(status, true), '流-待测')
+  }
+  assert.equal(flowAssayBadgeText('检测中'), '流-测中')
+  assert.equal(flowAssayBadgeText('检测中', true), '流-测中')
+  assert.equal(flowAssayBadgeText('待做PPT'), '流-PPTing')
+  assert.equal(flowAssayBadgeText('待做PPT', true), '流-PPTing')
+  assert.equal(flowAssayBadgeText('需重检'), '流-重测')
+  assert.equal(flowAssayBadgeText('未检测（重检）', true), '流-重测')
+  assert.equal(flowAssayBadgeText('已完成'), '流-完成')
+  assert.equal(flowAssayBadgeText('流式已完成', true), '流-完成')
+  assert.equal(flowAssayBadgeText('流式不适用'), '流·不做')
+  assert.equal(flowAssayBadgeText('流式不适用', true), '流式·不做')
+  assert.equal(flowAssayBadgeText(''), '')
+  const flowFilter = STATUS_FILTER_GROUPS.find((group) => group.label === '流式').options
+  assert.ok(flowFilter.includes('流式待检测'))
+  assert.ok(flowFilter.includes('流式不适用'))
+  assert.equal(flowFilter.includes('流-待测'), false)
+  assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '' }), 'rain')
+  assert.equal(flowDateWeather({ flow_status: '未检测', flow_date: null }), 'rain')
+  assert.equal(flowDateWeather({ flow_status: '待检测' }), 'rain')
+  assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '2026-01-01' }), 'sun')
+  assert.equal(flowDateWeather({ flow_status: '检测中', flow_date: '' }), 'sun')
+  assert.equal(flowDateWeather({ flow_status: '已完成', flow_date: '' }), 'sun')
+  assert.equal(flowDateWeather({ flow_status: '未检测（重检）', flow_date: '' }), 'sun')
+  assert.equal(normalizeCellLineText(' A \n\n B \r\n  '), 'A\nB')
+  assert.equal(normalizeCellLineText('   '), '')
+  assert.equal(cellLinePreview('41BB_RM_C_W_S1_202610\nCHO'), '41BB_RM_C_W_S1_202610 CHO')
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

@@ -443,15 +443,15 @@ export const FIELDS = defineFields({
   },
   transient_cell_line: {
     label: '瞬转细胞系',
-    type: 'text',
+    type: 'textarea',
     max: 200,
-    sheet: { minWidth: 140 },
+    sheet: { minWidth: 140, readonly: true },
   },
   tumor_cell_line: {
     label: '肿瘤细胞系',
-    type: 'text',
+    type: 'textarea',
     max: 200,
-    sheet: { minWidth: 140 },
+    sheet: { minWidth: 140, readonly: true },
   },
   affinity_result: {
     label: '亲和力总结',
@@ -956,6 +956,51 @@ export function withFlowPageColumns(columns, extras) {
     ...extra,
     ...columns.slice(statusAt + 1),
   ];
+}
+
+/** 合成与验证状态列流式那颗的显示文字。存库值不动，连字符整句，不换成中间点。 */
+const FLOW_ASSAY_BADGE_TEXT = Object.freeze({
+  未检测: '流-待测',
+  流式待检测: '流-待测',
+  待检测: '流-待测',
+  检测中: '流-测中',
+  待做PPT: '流-PPTing',
+  需重检: '流-重测',
+  '未检测（重检）': '流-重测',
+  已完成: '流-完成',
+  流式已完成: '流-完成',
+});
+const FLOW_RAIN_STATUSES = new Set(['流式待检测', '未检测', '待检测']);
+
+export function flowAssayBadgeText(status, solo = false) {
+  const text = String(status || '').trim();
+  if (text === '流式不适用') return solo ? '流式·不做' : '流·不做';
+  return FLOW_ASSAY_BADGE_TEXT[text] || '';
+}
+
+/** 下雨不另存：待检测这三态且流式日期是空的才是雨，否则是太阳。 */
+export function flowDateWeather(row) {
+  const status = String(row?.flow_status || '').trim();
+  const date = String(row?.flow_date ?? '').trim();
+  return !date && FLOW_RAIN_STATUSES.has(status) ? 'rain' : 'sun';
+}
+
+export const CELL_LINE_MAX_LENGTH = 200;
+
+/** 一行一个细胞系。空行丢掉，换行拼起来，不截断。 */
+export function normalizeCellLineText(value) {
+  return String(value ?? '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function cellLinePreview(value) {
+  return normalizeCellLineText(value).replace(/\n/g, ' ');
 }
 
 export function flowPageStatusText(status) {

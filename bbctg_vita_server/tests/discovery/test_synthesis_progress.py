@@ -2614,6 +2614,131 @@ class CellLineFieldTests(DbTestCase):
         with self.assertRaises(ForbiddenError):
             service.save(self.db, {"id": owned["id"], "tumor_cell_line": "x"}, scopes=frozenset({"flow"}))
 
+    def test_multiline_copies_the_same_target_cell_and_keeps_flow_filters(self):
+        mine = service.save(self.db, {"target_name": "CD19", "owner": "张赞", "pm": "张赞"})
+        other = service.save(self.db, {"target_name": "CD19", "owner": "别人", "pm": "别人"})
+        different = service.save(self.db, {"target_name": "CD20"})
+        mine_row = self.db.get(DiscoverySynthesisOrder, mine["id"])
+        other_row = self.db.get(DiscoverySynthesisOrder, other["id"])
+        different_row = self.db.get(DiscoverySynthesisOrder, different["id"])
+        mine_row.tumor_cell_line = "Raji"
+        other_row.tumor_cell_line = "K562"
+        other_row.transient_cell_line = "OLD"
+        different_row.transient_cell_line = "KEEP"
+        different_row.tumor_cell_line = "TUM"
+        self.db.commit()
+        saved = service.save(
+            self.db,
+            {"id": mine["id"], "transient_cell_line": " CHO \n\n 293 "},
+            created_by="张赞",
+            scopes=frozenset({"pm"}),
+        )
+        self.assertEqual(saved["transient_cell_line"], "CHO\n293")
+        self.assertEqual(saved["tumor_cell_line"], "Raji")
+        skipped = self.db.get(DiscoverySynthesisOrder, other["id"])
+        self.assertEqual(skipped.transient_cell_line, "OLD")
+        self.assertEqual(skipped.tumor_cell_line, "K562")
+
+        service.save(self.db, {"id": mine["id"], "transient_cell_line": "CHO\n293"})
+        copied = self.db.get(DiscoverySynthesisOrder, other["id"])
+        self.assertEqual(copied.transient_cell_line, "CHO\n293")
+        self.assertEqual(copied.tumor_cell_line, "K562")
+        untouched = self.db.get(DiscoverySynthesisOrder, different["id"])
+        self.assertEqual(untouched.transient_cell_line, "KEEP")
+        self.assertEqual(untouched.tumor_cell_line, "TUM")
+
+        service.save(self.db, {"id": mine["id"], "tumor_cell_line": "MCF7"})
+        copied = self.db.get(DiscoverySynthesisOrder, other["id"])
+        self.assertEqual(copied.tumor_cell_line, "MCF7")
+        self.assertEqual(copied.transient_cell_line, "CHO\n293")
+        mine_row = self.db.get(DiscoverySynthesisOrder, mine["id"])
+        self.assertEqual(mine_row.transient_cell_line, "CHO\n293")
+
+        empty_a = service.save(self.db, {"target_name": "  ", "tumor_cell_line": "A"})
+        empty_b = service.save(self.db, {"tumor_cell_line": "B"})
+        service.save(self.db, {"id": empty_a["id"], "tumor_cell_line": "ONLY"})
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, empty_a["id"]).tumor_cell_line, "ONLY")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, empty_b["id"]).tumor_cell_line, "B")
+
+        with self.assertRaises(ValueError):
+            service.save(self.db, {"id": mine["id"], "transient_cell_line": "x\n" + ("y" * 200)})
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, mine["id"]).transient_cell_line, "CHO\n293")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, other["id"]).transient_cell_line, "CHO\n293")
+
+        options = service.get_options(self.db)["flow_statuses"]
+        self.assertIn("流式待检测", options)
+        self.assertIn("流式不适用", options)
+        marked = service.save(self.db, {"target_name": "筛选"})
+        row = self.db.get(DiscoverySynthesisOrder, marked["id"])
+        row.status = "待检测"
+        row.flow_status = "流式不适用"
+        self.db.commit()
+        found = service.get_list(self.db, {"status": "流式不适用", "limit": 50})
+        self.assertIn(marked["id"], [item["id"] for item in found["items"]])
+        row.flow_status = "流式待检测"
+        self.db.commit()
+        found = service.get_list(self.db, {"status": "流式待检测", "limit": 50})
+        self.assertIn(marked["id"], [item["id"] for item in found["items"]])
+
+
+class FlowDateWeatherTests(DbTestCase):
+    """点太阳：同一次保存写成流式待检测并清掉日期，按日期的推导不能盖掉。"""
+
+    tables = TABLES
+
+    def test_explicit_wait_is_not_overwritten_when_the_date_is_cleared(self):
+        saved = service.save(self.db, {
+            "target_name": "太阳",
+            "arrival_date": "2026-05-01",
+            "flow_date": "2026-06-01",
+        })
+        self.assertEqual(saved["flow_status"], "流式已完成")
+        reset = service.save(self.db, {"id": saved["id"], "flow_status": "流式待检测", "flow_date": ""})
+        self.assertEqual(reset["flow_status"], "流式待检测")
+        self.assertIsNone(reset["flow_date"])
+
+        for status in ("检测中", "待做PPT", "需重检", "已完成", "未检测（重检）"):
+            held = service.save(self.db, {"id": saved["id"], "flow_status": status, "flow_date": "2026-07-01"})
+            self.assertEqual(held["flow_status"], status, status)
+            back = service.save(self.db, {"id": saved["id"], "flow_status": "流式待检测", "flow_date": ""})
+            self.assertEqual(back["flow_status"], "流式待检测", status)
+            self.assertIsNone(back["flow_date"], status)
+
+    def test_list_does_not_restore_a_cleared_flow_date_when_a_result_file_exists(self):
+        saved = service.save(self.db, {"target_name": "太阳文件", "arrival_date": "2026-05-01"})
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(
+                    self.db, row.id, "flow.xlsx", _result_xlsx("人", ["√"]), channel="flow_excel",
+                )
+                self.db.refresh(row)
+                self.assertTrue(row.flow_date)
+                cleared = service.save(self.db, {"id": row.id, "flow_status": "流式待检测", "flow_date": ""})
+                self.assertIsNone(cleared["flow_date"])
+                listed = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == row.id)
+                self.assertEqual(listed["flow_status"], "流式待检测")
+                self.assertFalse(listed["flow_date"])
+                self.db.refresh(row)
+                self.assertFalse(row.flow_date)
+
+                for status in ("未检测", "待检测"):
+                    row.flow_status = status
+                    row.flow_date = None
+                    self.db.commit()
+                    affinity_files.apply_upload_dates(self.db, [row], refill_cleared_flow=False)
+                    self.db.refresh(row)
+                    self.assertFalse(row.flow_date, status)
+                    self.assertEqual(row.flow_status, status)
+
+                row.flow_status = "检测中"
+                row.flow_date = None
+                self.db.commit()
+                affinity_files.apply_upload_dates(self.db, [row], refill_cleared_flow=False)
+                self.db.refresh(row)
+                self.assertTrue(row.flow_date)
+                self.assertEqual(row.flow_status, "检测中")
+
 
 class FlowPageRulesTests(DbTestCase):
     """流式页五态、重检勾选、PPT 完成，以及已完成垫底、没完成按靶点归组的默认排序。"""

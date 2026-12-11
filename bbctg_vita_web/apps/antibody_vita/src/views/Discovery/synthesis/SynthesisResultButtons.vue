@@ -39,23 +39,35 @@
         {{ entry.label }}
       </el-button>
     </template>
+      <button
+        v-if="weather"
+        type="button"
+        class="flow-weather"
+        :class="weather === 'rain' ? 'is-rain' : 'is-sun'"
+        :title="weather === 'rain' ? '流式待检测' : '改成流式待检测并清空流式日期'"
+        @click.stop="onWeather"
+      >
+        <el-icon><Pouring v-if="weather === 'rain'" /><Sunny v-else /></el-icon>
+      </button>
     </span>
   </span>
 </template>
 
 <script>
-import { ElButton } from 'element-plus'
+import { Pouring, Sunny } from '@element-plus/icons-vue'
+import { ElButton, ElIcon } from 'element-plus'
 
 export default {
   name: 'SynthesisResultButtons',
-  components: { ElButton },
+  components: { ElButton, ElIcon, Pouring, Sunny },
   props: {
     row: { type: Object, required: true },
     group: { type: Object, default: null },
     withDate: { type: Boolean, default: false },
     date: { type: [String, Number], default: '' },
+    weather: { type: String, default: '' },
   },
-  emits: ['split', 'toggle', 'open'],
+  emits: ['split', 'toggle', 'open', 'weather'],
   computed: {
     dateText() {
       return this.date == null ? '' : String(this.date).trim()
@@ -77,6 +89,9 @@ export default {
     onOpen() {
       this.$emit('open', this.row, this.group)
     },
+    onWeather() {
+      this.$emit('weather')
+    },
   },
 }
 </script>
@@ -89,10 +104,35 @@ export default {
   max-width: 100%;
 }
 .synthesis-result-buttons {
+  position: relative;
   display: inline-flex;
   flex: none;
   gap: 4px;
   align-items: center;
+}
+.flow-weather {
+  position: absolute;
+  top: -7px;
+  right: -6px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  color: var(--el-color-warning);
+  cursor: pointer;
+  background: var(--el-bg-color);
+  border: 0;
+  border-radius: 50%;
+  line-height: 1;
+}
+.flow-weather.is-rain {
+  color: var(--el-color-primary);
+}
+.flow-weather :deep(.el-icon) {
+  font-size: 12px;
 }
 .synthesis-result-slot.is-date {
   gap: 6px;

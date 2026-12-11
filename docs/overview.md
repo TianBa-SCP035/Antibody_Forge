@@ -59,7 +59,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · LNP-mRNA抗原制备 · 每周需求推送 | `/molecular-cell/lnp-weekly` | `/api/molecular-cell/lnp-weekly` | 当周 LNP 给药清单，确认后不可改 |
 | 效价数据 | `/serum/titer` | `/api/serum/titer` | 靶点、FACS、ELISA、附件（可选 DRM） |
 | 效价实验列表 | `/serum/titer-orders` | `/api/serum/titer/order/*` | 效价工单；「工单」→ 镁伽流式；「测序」→ 发现工作台。列表有「阻断」勾选，勾上才进阻断实验 |
-| 阻断实验 | `/serum/blocking` | `/api/serum/titer/blocking/*` | 小鼠免疫里，紧挨效价实验列表。只显示勾了阻断的效价工单。带出的小鼠按小鼠ID从小到大。取消勾选只离开列表，不删工单和已填结论。详情里 FACS、ELISA 共用一张 8×12 孔位名称板（样本 1–24，最右三列为对照），下面一份结论：小鼠ID、阻断浓度、人工阻断判定。实验材料三张表默认空，挂在这张效价工单上。列表「测序」与效价实验列表同一套，下到发现工作台。权限 `serum.page.titer_order`，菜单开关 `menu.serum.titer_order` |
+| 阻断实验 | `/serum/blocking` | `/api/serum/titer/blocking/*` | 小鼠免疫里，紧挨效价实验列表。只显示勾了阻断的效价工单。带出的小鼠按小鼠ID从小到大。取消勾选只离开列表，不删工单和已填结论。详情里 FACS、ELISA 共用一张 8×12 孔位名称板（样本 1–24，最右三列为对照），下面一份结论：小鼠ID、阻断浓度、人工阻断判定。实验材料三张表默认空，挂在这张效价工单上。列表「测序」与效价实验列表同一套，下到发现工作台。项目编号只在这张效价单的实验 ID 正好对上一条未删除免疫项目时可点，进入 `/serum/detail?id=` 该项目 id；对上零条或多条只显示文字，不按项目编号猜，也不挑第一条。点项目编号不打开阻断详情。权限 `serum.page.titer_order`，菜单开关 `menu.serum.titer_order` |
 | 镁伽流式工单 | `/mega-automation/flow-work-orders`（含 `/detail`） | `/api/mega-automation` | 铺板、校验、下发；Labillion 集成见 flow-work-order 文档 |
 | 工单数据回传 | 无前端 | `/api/order-experiment` | 设备 JSON → 落盘并记 `order_sync` |
 | 上清板布局接收 | 无独立页面，在合成与验证抽屉里预览版布局 | `/api/protein-supernatant` | 擎科、君跻推送上清板布局 → `synthesis_supernatant_well`（一孔一行）；定时任务与版布局弹窗向两家查询接口补查 |

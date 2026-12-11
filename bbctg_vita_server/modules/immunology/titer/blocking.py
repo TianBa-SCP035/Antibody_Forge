@@ -3,7 +3,7 @@
 import re
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -154,12 +154,39 @@ def set_blocking_flag(db: Session, order: SerumTiterOrder, blocking: bool) -> di
     }
 
 
+def _unique_project_ids(db: Session, experiment_ids: list[str]) -> dict[str, int]:
+    """实验 ID 正好对上一条未删除免疫项目才返回它的 id。零条或多条不猜。"""
+    ids = list(dict.fromkeys(str(value or "").strip() for value in experiment_ids if str(value or "").strip()))
+    if not ids:
+        return {}
+    found: dict[str, list[int]] = {experiment_id: [] for experiment_id in ids}
+    rows = db.execute(
+        select(SerumImmProject.experiment_id, SerumImmProject.id).where(
+            SerumImmProject.experiment_id.in_(ids),
+            or_(SerumImmProject.project_status.is_(None), SerumImmProject.project_status != "deleted"),
+        )
+    ).all()
+    for experiment_id, project_id in rows:
+        key = str(experiment_id or "").strip()
+        if key not in found or project_id is None or project_id in found[key]:
+            continue
+        found[key].append(project_id)
+    return {key: matches[0] for key, matches in found.items() if len(matches) == 1}
+
+
 def get_blocking_list(db: Session, data: dict[str, Any] | None) -> dict:
     from modules.immunology.titer.service import get_titer_order_list
 
     result = get_titer_order_list(db, data or {}, blocking_only=True)
+    linked = _unique_project_ids(db, [item.get("experiment_id") for item in result["items"]])
     for item in result["items"]:
         item["immune_operator_remark"] = ""
+        experiment_id = str(item.get("experiment_id") or "").strip()
+        project_id = linked.get(experiment_id)
+        if project_id is None:
+            item.pop("project_id", None)
+        else:
+            item["project_id"] = project_id
     return result
 
 

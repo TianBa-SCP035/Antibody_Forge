@@ -127,6 +127,21 @@ class BlockingListTests(DbTestCase):
         ).all()
         self.assertEqual([(row.mouse_id, row.concentration, row.judged) for row in kept_rows], [("M1", "1:10", True)])
 
+    def test_list_project_id_is_the_project_with_the_same_experiment_id(self):
+        self._project(experiment_id="E-other", project_code="26D177507")
+        self._project(experiment_id="E-hit", project_code="26D177507")
+        self.db.flush()
+        matched = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-hit"))
+        other = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-other"))
+        self._order("T-hit", blocking_flag=True, experiment_id="E-hit")
+        self.db.commit()
+
+        items = blocking.get_blocking_list(self.db, {})["items"]
+        self.assertEqual([item["titer_order_id"] for item in items], ["T-hit"])
+        self.assertEqual(items[0]["project_code"], "26D177507")
+        self.assertEqual(items[0]["project_id"], matched.id)
+        self.assertNotEqual(items[0]["project_id"], other.id)
+
     def test_conclusions_save_mouse_concentration_and_manual_judgment(self):
         self._project()
         self.db.add(SerumImmMouse(experiment_id="E1", mouse_no_list="2956-2960"))

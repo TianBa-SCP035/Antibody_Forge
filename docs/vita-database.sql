@@ -498,6 +498,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_step (
   lnp_prep_volume VARCHAR(64) NULL COMMENT 'LNP定容体积',
   lipid_name VARCHAR(64) NULL COMMENT '脂质体',
   other_component VARCHAR(64) NULL COMMENT '其它添加组分',
+  rna_kind VARCHAR(64) NULL COMMENT 'RNA种类',
   route VARCHAR(32) NULL COMMENT '给药途径',
   injection_site VARCHAR(64) NULL COMMENT '给药部位',
   day_relative VARCHAR(16) NULL COMMENT '相对天数',

@@ -243,6 +243,44 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertIn("新组分", kept["additive"])
         self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 6)
 
+    def test_save_rna_kind_only_allows_four_options(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP(saRNA自制)", "antigen_type": "LNP"}]
+        detail["steps"] = [
+            {
+                "group_id": "G1",
+                "stage_name": "一免",
+                "antigen_id": "1",
+                "rna_kind": " mRNA-加尾 ",
+            },
+            {"group_id": "G1", "stage_name": "采血", "antigen_id": "1", "rna_kind": ""},
+        ]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_stage = {item["stage_name"]: item for item in again["steps"]}
+        self.assertEqual(by_stage["一免"]["rna_kind"], "mRNA-加尾")
+        self.assertIsNone(by_stage["采血"]["rna_kind"])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 4)
+        by_stage["一免"].pop("rna_kind")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        kept_step = next(item for item in kept["steps"] if item["stage_name"] == "一免")
+        self.assertEqual(kept_step["rna_kind"], "mRNA-加尾")
+        again = serum.get_detail(self.db, project_id=project.id)
+        for bad in ("mRNA加尾", "自制", "saRNA张琳"):
+            step = next(item for item in again["steps"] if item["stage_name"] == "一免")
+            step["rna_kind"] = bad
+            with self.assertRaisesRegex(ValueError, "RNA种类只能是"):
+                serum.save_serum(self.db, again)
+            self.db.rollback()
+            again = serum.get_detail(self.db, project_id=project.id)
+        self.assertEqual(
+            next(item for item in again["steps"] if item["stage_name"] == "一免")["rna_kind"],
+            "mRNA-加尾",
+        )
+
     def test_save_antigen_lnp_fields_without_rewriting_steps(self):
         project = self._add_project()
         detail = serum.get_detail(self.db, project_id=project.id)

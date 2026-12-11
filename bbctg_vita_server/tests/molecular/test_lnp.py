@@ -423,6 +423,11 @@ class QuantityTests(unittest.TestCase):
         self.assertIsNone(amount.adjuvant_label(mixed))
         self.assertIsNone(amount.adjuvant_label([]))
         self.assertEqual(amount.adjuvant_label([({"adjuvant_name": " ADDAVAX "}, {})]), "ADDAVAX")
+        named = [({"rna_kind": " mRNA-加尾 ", "antigen_dose": "10ug"}, {"antigen_name": "h-LNP(saRNA)"})]
+        self.assertEqual(amount.filled_label(named, "rna_kind"), "mRNA-加尾")
+        self.assertIsNone(amount.filled_label([({"rna_kind": ""}, {"antigen_name": "saRNA"})], "rna_kind"))
+        mixed_rna = [({"rna_kind": "mRNA"}, {}), ({"rna_kind": "saRNA"}, {})]
+        self.assertIsNone(amount.filled_label(mixed_rna, "rna_kind"))
 
 
 class LocationTests(unittest.TestCase):
@@ -954,6 +959,7 @@ class LnpServiceTests(DbTestCase):
             experiment_id="E-V", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume=" 200ul ",
             adjuvant_name="ADDAVAX", lipid_name="ALC", other_component="ATP",
+            rna_kind="mRNA-加尾",
             date_actual="2026-12-08",
         )
         self.db.add(step)
@@ -977,12 +983,14 @@ class LnpServiceTests(DbTestCase):
             experiment_id="E-M", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="1ul",
             adjuvant_name="CFA", lipid_name="SM102", other_component="AA氨基酸",
+            rna_kind="mRNA",
             date_actual="2026-12-08",
         ))
         self.db.add(SerumImmStep(
             experiment_id="E-M", group_id="G2", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="2ul",
             adjuvant_name="IFA", lipid_name="ALC", other_component="ATP",
+            rna_kind="saRNA",
             date_actual="2026-12-08",
         ))
         self.db.add(SerumImmProject(experiment_id="E-B", project_code="P-B", target_name="冲击", owner="王五"))
@@ -1010,21 +1018,25 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(by_code["P-V"]["adjuvant_name"], "ADDAVAX")
         self.assertEqual(by_code["P-V"]["lipid"], "ALC")
         self.assertEqual(by_code["P-V"]["other_component"], "ATP")
+        self.assertEqual(by_code["P-V"]["rna_kind"], "mRNA-加尾")
         self.assertEqual(by_code["P-N"]["adjuvant_name"], "无")
         self.assertIsNone(by_code["P-N"]["lnp_prep_volume"])
         self.assertIsNone(by_code["P-N"]["lipid"])
         self.assertIsNone(by_code["P-N"]["other_component"])
+        self.assertIsNone(by_code["P-N"]["rna_kind"])
         self.assertEqual(by_code["P-M"]["prepared_concentration"], "10ug/100ul")
         self.assertIsNone(by_code["P-M"]["lnp_prep_volume"])
         self.assertIsNone(by_code["P-M"]["adjuvant_name"])
         self.assertIsNone(by_code["P-M"]["lipid"])
         self.assertIsNone(by_code["P-M"]["other_component"])
+        self.assertIsNone(by_code["P-M"]["rna_kind"])
         self.db.refresh(blank)
         self.assertEqual(blank.adjuvant_name, "-")
 
         saved = handoff.confirm_handoff(self.db, by_code["P-V"]["source_key"], "2026-12-07", actor="李婉绮")
         self.assertIsNone(saved["concentration"])
         self.assertNotIn("lnp_prep_volume", saved)
+        self.assertNotIn("rna_kind", saved)
         row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-V"))
         row.qc_encapsulation = "包"
         row.qc_concentration = "浓"
@@ -1038,6 +1050,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(order_by_code["P-V"]["lnp_prep_volume"], "200ul")
         self.assertEqual(order_by_code["P-V"]["lipid"], "ALC")
         self.assertEqual(order_by_code["P-V"]["other_component"], "ATP")
+        self.assertEqual(order_by_code["P-V"]["rna_kind"], "mRNA-加尾")
         self.assertIsNone(order_by_code["P-V"]["concentration"])
         self.assertEqual(order_by_code["P-N"]["adjuvant_name"], "无")
         self.assertIsNone(order_by_code["P-N"]["lipid"])
@@ -1049,12 +1062,14 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(order_by_code["P-TEMP"]["lnp_prep_volume"])
         self.assertIsNone(order_by_code["P-TEMP"]["lipid"])
         self.assertIsNone(order_by_code["P-TEMP"]["other_component"])
+        self.assertIsNone(order_by_code["P-TEMP"]["rna_kind"])
         stored = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-V"))
         self.assertIsNone(stored.concentration)
         self.assertNotIn("lnp_prep_volume", stored.to_dict())
         self.assertNotIn("adjuvant_name", stored.to_dict())
         self.assertNotIn("lipid", stored.to_dict())
         self.assertNotIn("other_component", stored.to_dict())
+        self.assertNotIn("rna_kind", stored.to_dict())
 
         step.lnp_prep_volume = "300ul"
         step.lipid_name = "改了"

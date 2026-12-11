@@ -596,6 +596,13 @@
                         </el-select>
                     </template>
                 </el-table-column>
+                <el-table-column label="RNA种类" min-width="130">
+                     <template #default="{ row }">
+                        <el-select v-model="row.rna_kind" size="small" clearable style="width:100%">
+                            <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
+                        </el-select>
+                    </template>
+                </el-table-column>
                 <el-table-column label="途径" min-width="90">
                      <template #default="{ row }">
                         <el-select v-model="row.route" size="small" filterable allow-create default-first-option style="width:100%" @change="handleRouteChange(row)">

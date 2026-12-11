@@ -350,6 +350,30 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         self.assertEqual(listed["lipid"][:2], ["SM102", "ALC"])
         self.assertEqual(listed["additive"][:2], ["AA氨基酸", "ATP"])
 
+    def test_scheme_saves_rna_kind_and_rejects_extra_option(self):
+        created = workbench_service.save(self.db, {"target_name": "T1"})
+        detail = workbench_service.get_detail(self.db, created["id"])
+        payload = self._scheme_payload(detail)
+        payload["mouse_groups"] = [{"group_id": "G1"}]
+        payload["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP"}]
+        payload["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "rna_kind": " CircRNA ",
+        }]
+        workbench_service.save_scheme(self.db, payload)
+        saved = workbench_service.get_detail(self.db, created["id"])
+        self.assertEqual(saved["steps"][0]["rna_kind"], "CircRNA")
+        detail = workbench_service.get_detail(self.db, created["id"])
+        rejected = self._scheme_payload(detail)
+        rejected["steps"][0]["rna_kind"] = "第五项"
+        with self.assertRaisesRegex(ValueError, "RNA种类只能是"):
+            workbench_service.save_scheme(self.db, rejected)
+        self.db.rollback()
+        kept = workbench_service.get_detail(self.db, created["id"])
+        self.assertEqual(kept["steps"][0]["rna_kind"], "CircRNA")
+
     def test_scheme_saves_antigen_lnp_fields_without_rewriting_steps(self):
         created = workbench_service.save(self.db, {"target_name": "T1"})
         detail = workbench_service.get_detail(self.db, created["id"])

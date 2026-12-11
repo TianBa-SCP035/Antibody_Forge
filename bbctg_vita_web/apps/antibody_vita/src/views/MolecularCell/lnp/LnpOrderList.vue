@@ -62,6 +62,7 @@
         <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
+        <ElTableColumn prop="rna_kind" label="RNA种类" min-width="120" show-overflow-tooltip />
         <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
           <template #default="{ row }">
             <div class="status-cell" @click.stop>
@@ -258,6 +259,7 @@ export default {
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'lipid', label: '脂质体' },
             { key: 'other_component', label: '其它添加组分' },
+            { key: 'rna_kind', label: 'RNA种类' },
             { key: 'gap_note', label: '说明', wide: true },
           ],
         },

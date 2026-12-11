@@ -99,6 +99,7 @@ export default {
       mouseStrainOptions: SERUM_MOUSE_STRAIN_OPTIONS,
       lipidChoices: ['SM102', 'ALC'],
       additiveChoices: ['AA氨基酸', 'ATP'],
+      rnaKindOptions: ['saRNA', 'CircRNA', 'mRNA', 'mRNA-加尾'],
       remarkDialogVisible: false,
       currentRemark: '',
       currentRemarkRow: null,
@@ -210,6 +211,7 @@ export default {
         lnp_prep_volume: '',
         lipid_name: '',
         other_component: '',
+        rna_kind: '',
         route: 's.c.',
         injection_site: '颈部+尾根部',
         remark: ''

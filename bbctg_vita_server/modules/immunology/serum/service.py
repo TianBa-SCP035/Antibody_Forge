@@ -86,6 +86,22 @@ _STEP_CHOICE_FIELDS = {
 }
 _STEP_CHOICE_LIMIT = 64
 _STEP_CHOICE_DASHES = frozenset({"-", "—", "–", "－"})
+RNA_KIND_OPTIONS = ("saRNA", "CircRNA", "mRNA", "mRNA-加尾")
+_RNA_KIND_ALLOWED = frozenset(RNA_KIND_OPTIONS)
+
+
+def normalize_step_rna_kind(steps: list[dict] | None) -> None:
+    """RNA种类只留四项。空着存空。不从名字猜，也不记进选项表。"""
+    for step in steps or []:
+        if not isinstance(step, dict) or "rna_kind" not in step:
+            continue
+        text = str(step.get("rna_kind") or "").strip()
+        if not text:
+            step["rna_kind"] = None
+            continue
+        if text not in _RNA_KIND_ALLOWED:
+            raise ValueError("RNA种类只能是 saRNA、CircRNA、mRNA、mRNA-加尾")
+        step["rna_kind"] = text
 
 
 def _choice_text(raw: Any) -> str:
@@ -987,6 +1003,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
         if field not in data or not isinstance(data[field], list):
             raise ValueError(f"项目数据不完整：缺少 {field}")
     validate_scheme_graph(data)
+    normalize_step_rna_kind(data.get("steps"))
     expected_revision = str(data.pop("project_revision", "") or "").strip()
     _normalize_project_identifiers(data)
     project_id = data.get("id")

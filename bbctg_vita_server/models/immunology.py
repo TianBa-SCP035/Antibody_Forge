@@ -235,6 +235,7 @@ class SerumImmStep(Base):
     lnp_prep_volume: Mapped[str | None] = mapped_column(String(64))
     lipid_name: Mapped[str | None] = mapped_column(String(64))
     other_component: Mapped[str | None] = mapped_column(String(64))
+    rna_kind: Mapped[str | None] = mapped_column(String(64), comment="RNA种类")
     route: Mapped[str | None] = mapped_column(String(32))
     injection_site: Mapped[str | None] = mapped_column(String(64))
     day_relative: Mapped[str | None] = mapped_column(String(16))
@@ -256,6 +257,7 @@ class SerumImmStep(Base):
             "lnp_prep_volume": self.lnp_prep_volume,
             "lipid_name": self.lipid_name,
             "other_component": self.other_component,
+            "rna_kind": self.rna_kind,
             "route": self.route,
             "injection_site": self.injection_site,
             "day_relative": self.day_relative,

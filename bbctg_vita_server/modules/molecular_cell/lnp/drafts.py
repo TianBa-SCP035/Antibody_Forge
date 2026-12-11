@@ -277,6 +277,7 @@ def weekly_drafts(
                 draft["lnp_prep_volume"] = prep_volume_label(event_pairs)
                 draft["adjuvant_name"] = adjuvant_label(event_pairs)
                 draft["other_component"] = filled_label(event_pairs, "other_component")
+                draft["rna_kind"] = filled_label(event_pairs, "rna_kind")
                 links = _experiment_project_ids(bucket["projects"], event_pairs)
                 # 同一天同一个抗原跨了多个实验时按实验分行，每行只带自己的血清项目。
                 # 来源键和写入每周需求的字段仍是合并后的这一份，不把 project_id 写进去。
@@ -327,6 +328,7 @@ def project_step_labels(
             "adjuvant_name": adjuvant_label(pairs),
             "lipid": filled_label(pairs, "lipid_name"),
             "other_component": filled_label(pairs, "other_component"),
+            "rna_kind": filled_label(pairs, "rna_kind"),
         }
         code = bucket["code"]
         if code:

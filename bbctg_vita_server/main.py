@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from api import API_PREFIX, api_router, api_routes
 from core.config import get_settings
@@ -19,6 +20,35 @@ from modules.system.audit_coverage import warn_unclassified_write_routes
 from modules.system.audit_middleware import bind_route_audit
 
 logger = logging.getLogger(__name__)
+
+_RNA_KIND_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'serum_imm_step' "
+    "AND COLUMN_NAME = 'rna_kind'"
+)
+_RNA_KIND_ADD = text(
+    "ALTER TABLE serum_imm_step "
+    "ADD COLUMN rna_kind VARCHAR(64) NULL COMMENT 'RNA种类' AFTER other_component, "
+    "ALGORITHM=INSTANT, LOCK=NONE"
+)
+
+
+def _ensure_serum_step_rna_kind() -> None:
+    """local/test/prod 同库。缺 rna_kind 时只加这一列，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    with job_lock("serum_step_rna_kind") as acquired:
+        if not acquired:
+            logger.error("免疫步骤 RNA种类加列没拿到锁")
+            return
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            if int(conn.execute(_RNA_KIND_EXISTS).scalar() or 0):
+                return
+            conn.execute(_RNA_KIND_ADD)
 
 
 def _uppercase_serum_target_names() -> None:
@@ -53,6 +83,7 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        _ensure_serum_step_rna_kind()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()

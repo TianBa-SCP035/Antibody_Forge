@@ -177,6 +177,7 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
         "adjuvant_name": None,
         "lipid": None,
         "other_component": None,
+        "rna_kind": None,
     }
     for item in items:
         code = str(item.get("project_code") or "").strip()
@@ -189,6 +190,7 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
         item["adjuvant_name"] = chosen["adjuvant_name"]
         item["lipid"] = chosen["lipid"]
         item["other_component"] = chosen["other_component"]
+        item["rna_kind"] = chosen["rna_kind"]
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -318,6 +320,7 @@ def _scheme_dicts(
             "adjuvant_name": row.adjuvant_name,
             "lipid_name": row.lipid_name,
             "other_component": row.other_component,
+            "rna_kind": row.rna_kind,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }

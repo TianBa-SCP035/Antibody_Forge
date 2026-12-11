@@ -36,6 +36,7 @@ from modules.discovery.synthesis_progress.constants import (
     FLOW_PAGE_FINISHED,
     FLOW_PAGE_HELD,
     FLOW_PAGE_LIST_STATUSES,
+    FLOW_PAGE_PLANNED,
     FLOW_PAGE_RECHECK,
     FLOW_PAGE_UNCHECKED,
     FLOW_STATUS_COMPLETED,
@@ -586,7 +587,7 @@ def _page_flow_write(payload: dict[str, Any]) -> bool:
 
 
 VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"
-VHH_FLOW_ONLY = "VHH序列改造工单的流式状态只能改为流式待检测，或未检测、检测中、需重检、待做PPT、已完成、未检测（重检）"
+VHH_FLOW_ONLY = "VHH序列改造工单的流式状态只能改为流式待检测，或未检测、待检测、检测中、需重检、待做PPT、已完成、未检测（重检）"
 _VHH_FLOW_ALLOWED = frozenset({FLOW_STATUS_WAIT, *FLOW_PAGE_HELD})
 VHH_AFFINITY_ONLY = "VHH序列改造工单的亲和力状态只能改为亲和力不适用"
 _VHH_STATUS_FIELDS = frozenset({"status", "affinity_status", "flow_status"})
@@ -1546,6 +1547,23 @@ def _sync_flow_recheck(row: DiscoverySynthesisOrder, payload: dict[str, Any]) ->
     row.flow_recheck = row.flow_status == FLOW_PAGE_RECHECK
 
 
+def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    """计划检测日期和重检只动流式页。勾上重检只清计划日期；填上日期且没手选状态时写成待检测。"""
+    if row.status == STATUS_CANCELLED:
+        return
+    if "flow_recheck" in payload and row.flow_recheck:
+        row.flow_plan_date = None
+        return
+    if "flow_plan_date" not in payload:
+        return
+    if not str(row.flow_plan_date or "").strip():
+        return
+    if "flow_status" in payload:
+        return
+    row.flow_status = FLOW_PAGE_PLANNED
+    row.flow_recheck = False
+
+
 def _apply_fields(
     row: DiscoverySynthesisOrder,
     data: dict[str, Any],
@@ -1593,6 +1611,7 @@ def _apply_fields(
         row.affinity_result = None
 
     _sync_flow_recheck(row, data)
+    _apply_flow_plan_date_rules(row, data)
 
     if row.order_no != prev_order_no:
         if _is_transfection_order_no(prev_order_no):

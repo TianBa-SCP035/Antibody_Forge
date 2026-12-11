@@ -61,17 +61,15 @@
             <slot v-else :name="'header-' + col.key" :column="col">{{ col.label }}</slot>
           </div>
         </template>
-        <template v-if="$slots[col.key]" #default="scope">
-          <slot :name="col.key" v-bind="scope" />
-        </template>
-        <template v-else #default="{ row }">
+        <template #default="scope">
+          <slot v-if="$slots[col.key]" :name="col.key" v-bind="scope" />
           <span
-            v-if="col.keepLineBreaks"
+            v-else-if="col.keepLineBreaks"
             class="wb-cell-clip"
-            @mouseenter="showBreakTip($event, row, col)"
+            @mouseenter="showBreakTip($event, scope.row, col)"
             @mouseleave="hideBreakTip"
-          >{{ cellText(row, col) }}</span>
-          <template v-else>{{ cellText(row, col) }}</template>
+          >{{ cellText(scope.row, col) }}</span>
+          <template v-else>{{ cellText(scope.row, col) }}</template>
         </template>
       </el-table-column>
     </el-table>

@@ -20,7 +20,7 @@ from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
-from modules.discovery.synthesis_progress.constants import FLOW_PAGE_DONE, STATUS_CANCELLED
+from modules.discovery.synthesis_progress.constants import FLOW_PAGE_DONE, STATUS_CANCELLED, STATUS_COMPLETED
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
 from utils.clock import now_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
@@ -528,6 +528,11 @@ def add_archive(
                 raise ValueError("已取消工单不可修改实验状态")
             row.flow_status = FLOW_PAGE_DONE
             row.flow_recheck = False
+            row.status = STATUS_COMPLETED
+            # 终态必须出队。这里不走 service.save，按同步改状态的同一条把队列号清掉并重编。
+            from modules.discovery.synthesis_progress.service import settle_queue_after_sync
+
+            settle_queue_after_sync(db)
         db.commit()
     except Exception:
         db.rollback()

@@ -2,6 +2,7 @@
   <div class="action-cell" @click.stop>
     <el-button-group>
       <el-button
+        v-if="!hideQueue"
         class="list-table-action-btn"
         type="primary"
         plain
@@ -13,6 +14,7 @@
         详情
       </el-button>
       <el-button
+        v-if="!hideQueue"
         class="list-table-action-btn"
         type="success"
         plain
@@ -49,6 +51,7 @@
         配对
       </el-button>
       <el-button
+        v-if="!hideQueue"
         class="list-table-action-btn"
         type="warning"
         plain
@@ -83,6 +86,7 @@ export default {
     cancelMode: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     disabledTitle: { type: String, default: '' },
+    hideQueue: { type: Boolean, default: false },
   },
   emits: ['detail', 'claim', 'delete', 'pairing', 'place'],
   setup() {

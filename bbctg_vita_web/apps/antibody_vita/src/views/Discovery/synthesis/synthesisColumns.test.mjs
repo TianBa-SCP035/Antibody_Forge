@@ -9,9 +9,14 @@ import {
   SHEET_COLUMNS,
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
+  FLOW_PAGE_LIST_EXTRAS,
+  FLOW_PAGE_STATUS_OPTIONS,
+  flowPageStatusTone,
   flowPendingPlaceAfter,
+  flowPositiveRateText,
   slotShownKinds,
   synthesisListRowClass,
+  withFlowPageColumns,
   withoutFlowPendingHidden,
 } from './synthesisColumns.js'
 
@@ -76,6 +81,28 @@ test('结果按钮列宽跟着收到三分之二，流式待检测拿掉亲和�
   assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).func_exp, 'is_rechoose')
   assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).flow_positive_rate, 'flow_date')
   assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).protein_affinity, undefined)
+  const lined = withFlowPageColumns(pending, FLOW_PAGE_LIST_EXTRAS)
+  const keys = lined.map((item) => item.key)
+  const shared = ['flow_plan_date', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_date', 'flow_date']
+  const at = shared.map((key) => keys.indexOf(key))
+  assert.ok(at.every((index) => index >= 0))
+  assert.deepEqual(at, [...at].sort((a, b) => a - b))
+  for (const key of ['target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_date', 'flow_date']) {
+    assert.equal(column(lined, key).label, column(WORKBENCH_COLUMNS, key).label)
+    assert.equal(column(lined, key).minWidth, column(WORKBENCH_COLUMNS, key).minWidth)
+    assert.equal(column(lined, key).width, column(WORKBENCH_COLUMNS, key).width)
+    assert.equal(column(lined, key).prop, column(WORKBENCH_COLUMNS, key).prop)
+  }
+  assert.equal(column(lined, 'batch_label').prop, 'batch_label')
+  assert.equal(column(lined, 'arrival_date').prop, 'arrival_date')
+  assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_detect_item').prop, 'flow_detect_item')
+  assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_plan_date').width, 150)
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_detect_item').wrap, true)
+  assert.deepEqual(FLOW_PAGE_STATUS_OPTIONS, ['未检测', '待检测', '检测中', '需重检', '待做PPT', '已完成'])
+  assert.equal(flowPageStatusTone('待检测'), 'flow-wait')
+  assert.equal(flowPositiveRateText('3/10（30.0%）'), '3/10（30.0%）')
+  assert.equal(flowPositiveRateText('DS'), '')
+  assert.equal(flowPositiveRateText(''), '')
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

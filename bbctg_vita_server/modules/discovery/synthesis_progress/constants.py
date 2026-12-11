@@ -61,8 +61,10 @@ FLOW_STATUS_OPTIONS = (
     FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
 )
-# 流式待检测页手选的五态。未检测（重检）只由勾选写入，不进下拉。
+# 流式待检测页手选的状态。待检测由填上计划检测日期写入，也可以手选。
+# 未检测（重检）只由勾选写入，不进下拉。这些都写在 flow_status，不改主状态。
 FLOW_PAGE_UNCHECKED = "未检测"
+FLOW_PAGE_PLANNED = "待检测"
 FLOW_PAGE_RUNNING = "检测中"
 FLOW_PAGE_NEED_RECHECK = "需重检"
 FLOW_PAGE_PPT = "待做PPT"
@@ -70,6 +72,7 @@ FLOW_PAGE_DONE = "已完成"
 FLOW_PAGE_RECHECK = "未检测（重检）"
 FLOW_PAGE_SELECTABLE = (
     FLOW_PAGE_UNCHECKED,
+    FLOW_PAGE_PLANNED,
     FLOW_PAGE_RUNNING,
     FLOW_PAGE_NEED_RECHECK,
     FLOW_PAGE_PPT,
@@ -236,6 +239,7 @@ __all__ = [
     "FLOW_PAGE_HELD",
     "FLOW_PAGE_LIST_STATUSES",
     "FLOW_PAGE_NEED_RECHECK",
+    "FLOW_PAGE_PLANNED",
     "FLOW_PAGE_PPT",
     "FLOW_PAGE_RECHECK",
     "FLOW_PAGE_RUNNING",

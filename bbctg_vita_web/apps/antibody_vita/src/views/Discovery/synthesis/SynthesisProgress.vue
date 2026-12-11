@@ -457,7 +457,7 @@
           highlight-current-row
           size="large"
           class="list-data-table"
-          :class="{ 'is-row-sortable': canDragRows }"
+          :class="{ 'is-row-sortable': canDragRows, 'is-flow-pending': flowPending }"
           style="width: 100%;"
           row-key="id"
           :row-class-name="synthesisRowClassName"
@@ -546,6 +546,7 @@
           <template #flow_recheck_note="{ row }">
             <el-input
               v-model="row.flow_recheck_note"
+              class="flow-cell-editor"
               :disabled="!canEditField(row, 'flow_recheck_note')"
               placeholder="备注"
               @change="persistRow(row, 'flow_recheck_note')"
@@ -555,6 +556,9 @@
           <template #flow_detect_item="{ row }">
             <el-input
               v-model="row.flow_detect_item"
+              class="flow-cell-editor flow-detect-text"
+              type="textarea"
+              :autosize="{ minRows: 1 }"
               :disabled="!canEditField(row, 'flow_detect_item')"
               placeholder="检测项目"
               @change="persistRow(row, 'flow_detect_item')"
@@ -564,6 +568,7 @@
           <template #flow_tumor_line="{ row }">
             <el-input
               v-model="row.flow_tumor_line"
+              class="flow-cell-editor"
               :disabled="!canEditField(row, 'flow_tumor_line')"
               placeholder="肿瘤细胞系"
               @change="persistRow(row, 'flow_tumor_line')"
@@ -582,14 +587,14 @@
           </template>
           <template #flow_plan_date="{ row }">
             <el-date-picker
-              class="flow-plan-date"
+              class="flow-cell-editor flow-plan-date"
               :model-value="row.flow_plan_date || ''"
               type="date"
               value-format="YYYY-MM-DD"
               format="YYYY-MM-DD"
               placeholder="计划检测"
               :disabled="!canEditField(row, 'flow_plan_date')"
-              @change="(val) => persistRowValue(row, 'flow_plan_date', val || '')"
+              @change="(val) => onFlowPlanDateChange(row, val)"
               @click.stop
             />
           </template>
@@ -648,6 +653,7 @@
           <template #actions="{ row }">
             <SynthesisRowActions
               :row="row"
+              :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
@@ -671,7 +677,7 @@
             />
           </template>
           <template v-for="rate in resultRates" :key="rate.key" #[rate.key]="{ row }">
-            <span class="result-rate">{{ row[rate.key] || '' }}</span>
+            <span class="result-rate">{{ rateText(row, rate) }}</span>
           </template>
         </WorkbenchDataTable>
 
@@ -750,6 +756,7 @@
           <template #actions="{ row }">
             <SynthesisRowActions
               :row="row"
+              :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
@@ -819,6 +826,7 @@
       <template #actions>
         <SynthesisRowActions
           :row="editingRow"
+          :hide-queue="flowPending"
           :disabled="!editingRow.id"
           :disabled-title="DRAFT_ACTION_TITLE"
           :can-claim="canClaimRow(editingRow)"
@@ -1239,6 +1247,7 @@ import {
   FLOW_PENDING_VIEW_PREFS_KEY,
   flowPageStatusText,
   flowPageStatusTone,
+  flowPositiveRateText,
   withFlowPageColumns,
   flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
@@ -1525,7 +1534,7 @@ export default {
     },
     pageSubtitle() {
       return this.flowPending
-        ? '专门做流式。未检测、检测中、需重检、待做PPT、已完成可以手选。流式不适用不在这一页。'
+        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。填了计划检测日期会变成待检测。流式不适用不在这一页。'
         : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
     },
     viewPrefsStorageKey() {
@@ -1550,7 +1559,8 @@ export default {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
     },
     flowPageStatusOptions() {
-      return FLOW_PAGE_STATUS_OPTIONS
+      if (this.flowPending) return FLOW_PAGE_STATUS_OPTIONS
+      return FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
     },
     flowPagePlaceMissing() {
       if (!this.flowPending) return {}
@@ -3228,13 +3238,31 @@ export default {
       row.flow_recheck = false
       return this.persistRow(row, 'flow_status')
     },
+    onFlowPlanDateChange(row, value) {
+      if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
+      const next = value || ''
+      if (next && next !== String(row.flow_plan_date || '')) {
+        row.flow_status = '待检测'
+        row.flow_recheck = false
+      }
+      return this.persistRowValue(row, 'flow_plan_date', next)
+    },
     onFlowRecheckChange(row, checked) {
       if (!row?.id || !this.canEditField(row, 'flow_recheck')) return
       const on = Boolean(checked)
       row.flow_recheck = on
-      if (on) row.flow_status = '未检测（重检）'
-      else if (row.flow_status === '未检测（重检）') row.flow_status = '未检测'
+      if (on) {
+        row.flow_status = '未检测（重检）'
+        row.flow_plan_date = ''
+      } else if (row.flow_status === '未检测（重检）') {
+        row.flow_status = '未检测'
+      }
       return this.persistRow(row, 'flow_recheck')
+    },
+    rateText(row, rate) {
+      const text = String(row?.[rate.key] ?? '').trim()
+      if (this.flowPending && rate.key === 'flow_positive_rate') return flowPositiveRateText(text)
+      return text
     },
     workbenchCellClassName({ row, column }) {
       if (column?.property === 'target_name') return cellColorClass(row?.target_color)
@@ -3500,6 +3528,32 @@ export default {
 .flow-has-cell-yes {
   color: var(--el-color-success);
   font-weight: 600;
+}
+.list-data-table.is-flow-pending :deep(.flow-cell-editor) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  --el-date-editor-width: 100%;
+}
+.list-data-table.is-flow-pending :deep(.el-date-editor.flow-plan-date) {
+  --el-date-editor-width: 100%;
+  width: 100% !important;
+  max-width: 100%;
+  min-width: 0 !important;
+}
+.list-data-table.is-flow-pending :deep(td.flow-detect-column .cell) {
+  white-space: pre-wrap;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: normal;
+}
+.flow-detect-text :deep(textarea) {
+  min-height: 22px !important;
+  line-height: 20px;
+  padding: 2px 6px;
+  resize: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .flow-plan-date {
   width: 100%;

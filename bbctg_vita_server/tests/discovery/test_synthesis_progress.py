@@ -2549,6 +2549,52 @@ class FlowPageRulesTests(DbTestCase):
         row = next(item for item in body if item[name_at] == "细胞")
         self.assertEqual(row[cell_at], "有")
         self.assertEqual(str(row[plan_at])[:10], "2026-06-15")
+        self.assertEqual(saved["flow_status"], "待检测")
+
+    def test_plan_date_sets_page_status_without_touching_the_main_status(self):
+        saved = self._plant("排期", "未检测", "2026-06-01")
+        main = saved["status"]
+        filled = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2026-06-20"})
+        self.assertEqual(filled["flow_status"], "待检测")
+        self.assertFalse(filled["flow_recheck"])
+        self.assertEqual(filled["status"], main)
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        one_sync.sync_derived_statuses(row, changed_fields={"flow_date"})
+        self.assertEqual(row.flow_status, "待检测")
+        cleared = service.save(self.db, {"id": saved["id"], "flow_plan_date": ""})
+        self.assertEqual(cleared["flow_status"], "待检测")
+        self.assertEqual(cleared["status"], main)
+        self.assertFalse(str(cleared["flow_plan_date"] or "").strip())
+        held = service.save(self.db, {"id": saved["id"], "flow_status": "检测中"})
+        self.assertEqual(held["flow_status"], "检测中")
+        self.assertEqual(held["status"], main)
+        chosen = service.save(
+            self.db,
+            {"id": saved["id"], "flow_plan_date": "2026-08-01", "flow_status": "需重检"},
+        )
+        self.assertEqual(chosen["flow_status"], "需重检")
+        self.assertEqual(chosen["flow_plan_date"], "2026-08-01")
+        self.assertEqual(chosen["status"], main)
+
+    def test_recheck_clears_only_the_plan_date(self):
+        saved = self._plant("重检日期", "未检测")
+        main = saved["status"]
+        service.save(
+            self.db,
+            {
+                "id": saved["id"],
+                "flow_detect_item": "结合",
+                "flow_tumor_line": "Raji",
+                "flow_plan_date": "2026-07-01",
+            },
+        )
+        on = service.save(self.db, {"id": saved["id"], "flow_recheck": True})
+        self.assertEqual(on["flow_status"], "未检测（重检）")
+        self.assertTrue(on["flow_recheck"])
+        self.assertFalse(str(on["flow_plan_date"] or "").strip())
+        self.assertEqual(on["flow_detect_item"], "结合")
+        self.assertEqual(on["flow_tumor_line"], "Raji")
+        self.assertEqual(on["status"], main)
 
     def test_recheck_turns_red_state_and_keeps_the_note(self):
         saved = self._plant("重检", "未检测", "2026-04-01", note="先记着")
@@ -2599,6 +2645,10 @@ class FlowPageRulesTests(DbTestCase):
             },
             created_by="测试员",
         )
+        main = saved["status"]
+        saved = service.save(self.db, {"id": saved["id"], "flow_status": "待检测"})
+        self.assertEqual(saved["flow_status"], "待检测")
+        self.assertEqual(saved["status"], main)
         saved = service.save(self.db, {"id": saved["id"], "flow_status": "待做PPT"})
         self.assertEqual(saved["flow_status"], "待做PPT")
         self.assertIsNone(saved["affinity_status"])
@@ -2612,6 +2662,10 @@ class FlowPageRulesTests(DbTestCase):
     def test_ppt_upload_completes_and_excel_does_not(self):
         waiting = self._plant("PPT", "检测中", note="留下")
         excel = self._plant("表格", "待做PPT")
+        queued = self.db.get(DiscoverySynthesisOrder, waiting["id"])
+        queued.sort_order = 4
+        self.db.commit()
+        self.assertNotEqual(waiting["status"], "已完成")
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir), patch(
                 "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
@@ -2631,12 +2685,15 @@ class FlowPageRulesTests(DbTestCase):
         self.assertEqual([item["file_kind"] for item in kept], ["flow_ppt"])
         ppt = self.db.get(DiscoverySynthesisOrder, waiting["id"])
         self.assertEqual(ppt.flow_status, "已完成")
+        self.assertEqual(ppt.status, "已完成")
+        self.assertIsNone(ppt.sort_order)
         self.assertFalse(ppt.flow_recheck)
         self.assertEqual(ppt.flow_recheck_note, "留下")
         one_sync.sync_derived_statuses(ppt, changed_fields={"flow_date"})
         self.assertEqual(ppt.flow_status, "已完成")
         book = self.db.get(DiscoverySynthesisOrder, excel["id"])
         self.assertEqual(book.flow_status, "待做PPT")
+        self.assertNotEqual(book.status, "已完成")
         legacy = self._plant("旧单", "流式待检测")
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir), patch(

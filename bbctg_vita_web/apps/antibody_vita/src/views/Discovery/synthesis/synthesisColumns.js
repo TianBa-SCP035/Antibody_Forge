@@ -835,11 +835,12 @@ export function withoutFlowPendingHidden(columns) {
   return (columns || []).filter((column) => !FLOW_PENDING_HIDDEN_KEYS.has(column.key));
 }
 
-export const FLOW_PAGE_STATUS_OPTIONS = Object.freeze(['未检测', '检测中', '需重检', '待做PPT', '已完成']);
+export const FLOW_PAGE_STATUS_OPTIONS = Object.freeze(['未检测', '待检测', '检测中', '需重检', '待做PPT', '已完成']);
 
 export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
   {
     key: 'flow_recheck',
+    prop: 'flow_recheck',
     label: '重检',
     defaultVisible: true,
     width: 72,
@@ -849,24 +850,35 @@ export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
   },
   {
     key: 'flow_recheck_note',
+    prop: 'flow_recheck_note',
     label: '备注',
     defaultVisible: true,
+    width: 160,
     minWidth: 160,
+    showOverflowTooltip: false,
   },
   {
     key: 'flow_detect_item',
+    prop: 'flow_detect_item',
     label: '检测项目',
     defaultVisible: true,
+    width: 140,
     minWidth: 140,
+    className: 'flow-detect-column',
+    showOverflowTooltip: false,
   },
   {
     key: 'flow_tumor_line',
+    prop: 'flow_tumor_line',
     label: '肿瘤细胞系',
     defaultVisible: true,
+    width: 140,
     minWidth: 140,
+    showOverflowTooltip: false,
   },
   {
     key: 'flow_has_cell',
+    prop: 'flow_has_cell',
     label: '是否有细胞',
     defaultVisible: true,
     width: 110,
@@ -876,16 +888,19 @@ export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
   },
   {
     key: 'flow_plan_date',
+    prop: 'flow_plan_date',
     label: '计划检测日期',
     defaultVisible: true,
+    width: 150,
     minWidth: 150,
+    showOverflowTooltip: false,
   },
 ]);
 
 export const FLOW_PAGE_SHEET_EXTRAS = Object.freeze([
   { key: 'flow_recheck', label: '重检', edit: 'readonly', width: 72 },
   { key: 'flow_recheck_note', label: '备注', edit: 'text', minWidth: 160 },
-  { key: 'flow_detect_item', label: '检测项目', edit: 'text', minWidth: 140 },
+  { key: 'flow_detect_item', label: '检测项目', edit: 'text', minWidth: 140, wrap: true },
   { key: 'flow_tumor_line', label: '肿瘤细胞系', edit: 'text', minWidth: 140 },
   { key: 'flow_has_cell', label: '是否有细胞', edit: 'readonly', width: 110 },
   { key: 'flow_plan_date', label: '计划检测日期', edit: 'date', width: 140 },
@@ -909,10 +924,16 @@ export function flowPageStatusText(status) {
   return text;
 }
 
+/** 流式阳性率只认算出来的「分子/分母」。别的字（例如挑选方式 DS）不进这一格。 */
+export function flowPositiveRateText(value) {
+  const text = String(value ?? '').trim();
+  return /^\d+\/\d+/.test(text) ? text : '';
+}
+
 export function flowPageStatusTone(status) {
   const text = flowPageStatusText(status);
   if (text === '未检测（重检）') return 'flow-recheck';
-  if (text === '未检测') return 'flow-wait';
+  if (text === '未检测' || text === '待检测') return 'flow-wait';
   if (text === '检测中') return 'flow-run';
   if (text === '需重检') return 'flow-need';
   if (text === '待做PPT') return 'flow-ppt';

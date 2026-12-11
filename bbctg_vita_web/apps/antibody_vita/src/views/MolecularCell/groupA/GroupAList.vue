@@ -826,8 +826,33 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.stats-strip {
-  grid-template-columns: repeat(3, minmax(140px, 220px));
+.group-a-page .stats-strip {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 768px) {
+  .group-a-page .stats-strip {
+    gap: 6px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .group-a-page .stat-tile {
+    gap: 4px;
+    padding: 8px 6px 8px 8px;
+  }
+
+  .group-a-page .stat-label {
+    font-size: 12px;
+  }
+
+  .group-a-page .stat-copy small {
+    font-size: 10px;
+    line-height: 14px;
+  }
+
+  .group-a-page .stat-value {
+    font-size: 16px;
+  }
 }
 
 .list-table-card :deep(.status-column-cell .cell) {

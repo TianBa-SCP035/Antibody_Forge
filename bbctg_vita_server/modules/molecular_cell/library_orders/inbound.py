@@ -163,7 +163,7 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
 
     别的建库类型仍是一个孔。混管 H/K/L 按已填引物的链连续分孔，顺序 H、K、L，
     写成「链别+大写建库编号:孔位」换行放进文库位置；64 字以内同样写入库位置。
-    已完成要等这一次入库里对应库批次号上传图片成功后再写。
+    待交接要等这一次入库里对应库批次号上传图片成功后再写。没传图就一直待入库。
     """
     if not ids:
         raise ValueError("先勾选要入库的工单")
@@ -547,9 +547,10 @@ def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) ->
 
 
 def _complete_inbound_on_library_batch_image(db: Session, image_key: str) -> None:
-    """库批次号那一行（LB#）上传成功后，同一次点击、同一个库批次号里仍是待入库的工单改为已完成。
+    """库批次号那一行（LB#）上传成功后，同一次点击、同一个库批次号里仍是待入库的工单改为待交接。
 
-    表头 IB- 补传不进这里。不是待入库的不动。删图片不调用这里，已完成不退回。
+    表头 IB- 补传不进这里。已取消、已完成以及其它状态不动。已经交到转染或 NGS 的不改。
+    删图片不调用这里，待交接不退回。不写成已完成。
     """
     key = str(image_key or "").strip()
     if not _LIBRARY_BATCH_HASH.fullmatch(key):
@@ -559,8 +560,10 @@ def _complete_inbound_on_library_batch_image(db: Session, image_key: str) -> Non
         order_id = int(order.id)
         if order_id in seen or order.status != service.STATUS_WAIT_INBOUND:
             continue
+        if _handoff_reason(db, order):
+            continue
         seen.add(order_id)
-        order.status = service.STATUS_DONE
+        order.status = service.STATUS_AWAIT_HANDOFF
 
 
 def upload_images(
@@ -658,7 +661,7 @@ def image_file(db: Session, image_id: int, scope: service.TypeScope = None) -> t
     return image.original_name, path
 
 
-_RESETTABLE = {service.STATUS_WAIT_INBOUND, service.STATUS_DONE}
+_RESETTABLE = {service.STATUS_WAIT_INBOUND, service.STATUS_DONE, service.STATUS_AWAIT_HANDOFF}
 
 
 def _unlink_stored(paths: list[str]) -> None:
@@ -711,7 +714,7 @@ def _handoff_reason(db: Session, order: MolecularLibraryOrder) -> str | None:
 
 def _skip_reason(db: Session, order: MolecularLibraryOrder) -> str | None:
     if order.status not in _RESETTABLE:
-        return f"{_label(order)} 现在是{order.status}，不是待入库或已完成，这次不删"
+        return f"{_label(order)} 现在是{order.status}，不是待入库、已完成或待交接，这次不删"
     return _handoff_reason(db, order)
 
 
@@ -762,7 +765,7 @@ def delete_records(
 ) -> dict[str, Any]:
     """删一整批（同一个 IB- batch_key）或其中一行入库记录。
 
-    待入库、已完成且还没交接的工单回到待入库，并清空库位置。库批次号和文库位置不动。
+    待入库、已完成、待交接且还没交接的工单回到待入库，并清空库位置。库批次号和文库位置不动。
     其它状态，或已经交到转染 / NGS 的，这一行留下并说明原因。
     这一行是该库批次号在这次入库里的最后一行时收掉库批次图片；整批都没了再收补传图。
     """

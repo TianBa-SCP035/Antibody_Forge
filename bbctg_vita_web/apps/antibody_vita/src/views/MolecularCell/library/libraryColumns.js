@@ -106,7 +106,7 @@ const INDEX_MODE_OPTIONS = [
   { value: 'dual', label: '双端 i7 + i5' },
 ]
 const TARGET_FORM_OPTIONS = ['多穿', '分泌', 'I型', 'II型']
-export const STATUS_OPTIONS = ['待处理', '建库中', '待质检', '质检待确认', '质检通过', '已完成', '质检不通过', '已取消']
+export const STATUS_OPTIONS = ['待处理', '建库中', '待质检', '质检待确认', '质检通过', '待入库', '已完成', '待交接', '质检不通过', '已取消']
 export const PRIORITY_OPTIONS = [...WORKBENCH_PRIORITY_OPTIONS]
 export const QC_RESULT_OPTIONS = ['待判定', '通过', '不通过']
 const CELL_TYPE_OPTIONS = ['全细胞', '浆细胞', '流穿液']
@@ -133,7 +133,7 @@ export function statusTone(status) {
   if (status === '已完成' || status === '质检通过') return 'success'
   if (status === '质检不通过' || status === '已取消') return 'danger'
   if (status === '建库中' || status === '待质检') return 'primary'
-  if (status === '质检待确认') return 'warning'
+  if (status === '质检待确认' || status === '待交接') return 'warning'
   return 'info'
 }
 

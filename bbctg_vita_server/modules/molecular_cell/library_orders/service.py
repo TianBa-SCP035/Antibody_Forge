@@ -158,6 +158,7 @@ STATUS_QC_HOLD = "质检待确认"
 STATUS_QC_PASS = "质检通过"
 STATUS_WAIT_INBOUND = "待入库"
 STATUS_DONE = "已完成"
+STATUS_AWAIT_HANDOFF = "待交接"
 STATUS_QC_FAIL = "质检不通过"
 STATUS_CANCELLED = "已取消"
 STATUS_OPTIONS = (
@@ -168,6 +169,7 @@ STATUS_OPTIONS = (
     STATUS_QC_PASS,
     STATUS_WAIT_INBOUND,
     STATUS_DONE,
+    STATUS_AWAIT_HANDOFF,
     STATUS_QC_FAIL,
     STATUS_CANCELLED,
 )
@@ -940,7 +942,7 @@ def _inbound_ready(row: MolecularLibraryOrder) -> bool:
 
 
 def _apply_qc_pass(row: MolecularLibraryOrder) -> None:
-    """质检通过后，批次、编号和位置都齐了才到待入库。库位置有字也不直接完成。"""
+    """质检通过后，批次、编号和位置都齐了才到待入库。库位置有字也不直接完成或待交接。"""
     row.status = STATUS_WAIT_INBOUND if _inbound_ready(row) else STATUS_QC_PASS
 
 
@@ -950,8 +952,11 @@ def _advance_order_status(
     *,
     status_chosen: bool = False,
 ) -> None:
-    """保存或质检时只推这一行。已完成、已取消不拉回去。已完成由入库记录里对应库批次上传图片写入，状态下拉仍可手改。"""
-    if row.status in {STATUS_CANCELLED, STATUS_DONE}:
+    """保存或质检时只推这一行。已完成、待交接、已取消不拉回去。
+
+    待交接由库批次号上传图片写入。一键入库和传图都不写已完成，状态下拉仍可手改。
+    """
+    if row.status in {STATUS_CANCELLED, STATUS_DONE, STATUS_AWAIT_HANDOFF}:
         return
     if row.qc_result == QC_FAIL:
         row.status = STATUS_QC_FAIL

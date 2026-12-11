@@ -86,7 +86,7 @@ async function removeInbound(payload, confirmText) {
 function removeBatch(group) {
   return removeInbound(
     { batch_key: group.batch_key },
-    `删除 ${dayLabel(group)} 这一整批入库记录？待入库或已完成的工单会回到待入库，库位置清空，可以再一键入库。`,
+    `删除 ${dayLabel(group)} 这一整批入库记录？待入库、已完成或待交接的工单会回到待入库，库位置清空，可以再一键入库。`,
   )
 }
 
@@ -94,7 +94,7 @@ function removeRow(row) {
   const label = row.library_code || row.order_id
   return removeInbound(
     { id: row.inbound_id },
-    `删除建库编号 ${label} 这一行入库记录？待入库或已完成的工单会回到待入库，库位置清空。`,
+    `删除建库编号 ${label} 这一行入库记录？待入库、已完成或待交接的工单会回到待入库，库位置清空。`,
   )
 }
 

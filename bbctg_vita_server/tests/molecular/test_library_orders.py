@@ -512,6 +512,13 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(done["status"], service.STATUS_DONE)
         kept = service.save(self.db, {"id": done["id"], "remark": "仍是已完成"})
         self.assertEqual(kept["status"], service.STATUS_DONE)
+        awaiting = service.save(self.db, {"id": kept["id"], "status": service.STATUS_AWAIT_HANDOFF})
+        self.assertEqual(awaiting["status"], service.STATUS_AWAIT_HANDOFF)
+        still_waiting = service.save(
+            self.db,
+            {"id": awaiting["id"], "qc_result": "通过", "remark": "仍是待交接"},
+        )
+        self.assertEqual(still_waiting["status"], service.STATUS_AWAIT_HANDOFF)
         noted = service.save(
             self.db,
             {"build_type": service.BUILD_PLATE, "build_remark": "甲\n乙", "library_batch_no": "B9"},
@@ -790,15 +797,15 @@ class LibraryOrderTests(DbTestCase):
                     image_key,
                     [UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))],
                 )
-                self.assertEqual(status_of(first["id"]), service.STATUS_DONE)
-                self.assertEqual(status_of(second["id"]), service.STATUS_DONE)
+                self.assertEqual(status_of(first["id"]), service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(status_of(second["id"]), service.STATUS_AWAIT_HANDOFF)
                 self.assertEqual(status_of(held["id"]), service.STATUS_IN_PROGRESS)
                 self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
                 image = self.db.get(MolecularLibraryInboundImage, saved["images"][0]["id"])
                 self.db.delete(image)
                 self.db.commit()
-                self.assertEqual(status_of(first["id"]), service.STATUS_DONE)
-                self.assertEqual(status_of(second["id"]), service.STATUS_DONE)
+                self.assertEqual(status_of(first["id"]), service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(status_of(second["id"]), service.STATUS_AWAIT_HANDOFF)
                 inbound.upload_images(
                     self.db,
                     click_key,
@@ -806,6 +813,14 @@ class LibraryOrderTests(DbTestCase):
                 )
                 self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
                 self.assertEqual(status_of(held["id"]), service.STATUS_IN_PROGRESS)
+                self.assertEqual(status_of(first["id"]), service.STATUS_AWAIT_HANDOFF)
+                ngs_service.handoff_from_library(self.db, other["id"])
+                inbound.upload_images(
+                    self.db,
+                    other_key,
+                    [UploadFile(filename="handed.png", file=io.BytesIO(b"handed-bytes"))],
+                )
+                self.assertEqual(status_of(other["id"]), service.STATUS_WAIT_INBOUND)
                 later = self._wait_inbound("STA5")
                 service.save(self.db, {"id": later["id"], "library_batch_no": "BATCH-A"})
                 inbound.inbound_checked(self.db, [later["id"]])
@@ -939,7 +954,7 @@ class LibraryOrderTests(DbTestCase):
                 inbound.upload_images(self.db, batch_key, [upload("day.png", b"png-day")])
                 self.db.expire_all()
                 opened = self.db.get(MolecularLibraryOrder, first["id"])
-                self.assertEqual(opened.status, service.STATUS_DONE)
+                self.assertEqual(opened.status, service.STATUS_AWAIT_HANDOFF)
                 kept_batch = opened.library_batch_no
                 kept_location = opened.library_location
                 second_fridge = self.db.get(MolecularLibraryOrder, second["id"]).fridge_location
@@ -970,7 +985,7 @@ class LibraryOrderTests(DbTestCase):
                     1,
                 )
                 self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).fridge_location, second_fridge)
-                self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).status, service.STATUS_DONE)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).status, service.STATUS_AWAIT_HANDOFF)
                 self.assertEqual(self.db.get(MolecularLibraryOrder, third["id"]).status, service.STATUS_WAIT_INBOUND)
                 self.assertEqual(self.db.get(MolecularLibraryOrder, third["id"]).fridge_location, later_fridge)
                 self.assertEqual(

@@ -81,3 +81,15 @@ test('噬菌体 NGS 样品权限只留样品列，噬菌体展示仍是全列', 
     false,
   )
 })
+
+test('噬菌体展示库容计算校验 0 < 连接率 <= 1 且非数字初始库容回到重算入口', async () => {
+  const { effectiveLibrarySize, hasInitialLibrarySize, initialLibrarySize } = await import('./phageDisplay.js')
+  assert.equal(hasInitialLibrarySize(''), false)
+  assert.equal(hasInitialLibrarySize('待定'), false)
+  assert.equal(hasInitialLibrarySize('1.71E+08'), true)
+  assert.deepEqual(initialLibrarySize('5', '100', '200'), { text: '2.05E+08' })
+  assert.deepEqual(effectiveLibrarySize('2.05E+08', '0.8'), { text: '1.64E+08' })
+  assert.deepEqual(effectiveLibrarySize('2.05E+08', '1'), { text: '2.05E+08' })
+  assert.ok(effectiveLibrarySize('2.05E+08', '0').error)
+  assert.ok(effectiveLibrarySize('2.05E+08', '80').error)
+})

@@ -73,8 +73,14 @@ def save_order(
     managed = touches_manage(payload, *_MANAGE_KEYS) or _touches_group_a_dates(db, payload)
     if managed:
         require_module_manage(context, "group_a")
-    if not context.allows(PAGE_PERMISSION) and not managed:
-        context.require(PAGE_PERMISSION)
+    if not context.allows(PAGE_PERMISSION):
+        manage_only = (
+            managed
+            and payload.get("id") not in (None, "")
+            and not (set(payload) - {"id", "_expected", *_MANAGE_KEYS, "start_date", "conclude_date"})
+        )
+        if not manage_only:
+            context.require(PAGE_PERMISSION)
     result = service.save(db, payload, created_by=actor_name(current_user))
     if managed:
         forget_now(db, "group_a", [result.get("id")])

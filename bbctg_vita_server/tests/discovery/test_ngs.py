@@ -292,9 +292,22 @@ class NgsTests(DbTestCase):
         )
 
         perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.plasma_ngs"})
+        from models.molecular_cell import MolecularMenuPending
+        from modules.molecular_cell.menu_unread import service as unread_service
+        MolecularMenuPending.__table__.create(self.db.get_bind(), checkfirst=True)
+        unread_service.remember_new(self.db, "library", library["id"])
+        self.db.commit()
+        self.assertEqual(
+            self.db.query(MolecularMenuPending).filter_by(module_key="library", entity_id=library["id"], cleared_at=None).count(),
+            1,
+        )
         res = client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["library_code"], "LIB-HTTP")
+        self.assertEqual(
+            self.db.query(MolecularMenuPending).filter_by(module_key="library", entity_id=library["id"], cleared_at=None).count(),
+            0,
+        )
 
         # NGS 编辑权限可保存测序单
         perms["codes"] = frozenset({"discovery.ngs.edit"})

@@ -11,6 +11,7 @@
 *.bak
 .ruff_cache/
 .pytest_cache/
+/outbox/
 
 # === 2. 后端规则 ===
 

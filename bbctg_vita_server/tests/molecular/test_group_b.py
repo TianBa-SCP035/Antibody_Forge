@@ -739,6 +739,30 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(page.post("/api/molecular-cell/group-b/delete", json={"id": other_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularGroupBOrder, other_id))
 
+        # 仅有 manage 或总管理工号但无 edit：不可趁点开始/改日期夹带新建或修改改造要求、质粒去向；无页面权也不可夹带普通列
+        manage_only = self._make_client({"molecular.group_b.manage"})
+        jing_no_edit = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
+        self.assertEqual(
+            manage_only.post("/api/molecular-cell/group-b/save", json={"mark_started": True, "project_code": "SMUGGLE"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            manage_only.post("/api/molecular-cell/group-b/save", json={"id": other_id, "mark_started": True, "eng_requirement": "偷改"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            manage_only.post("/api/molecular-cell/group-b/save", json={"id": other_id, "mark_started": True, "project_code": "偷改普通列"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            jing_no_edit.post("/api/molecular-cell/group-b/save", json={"id": other_id, "mark_started": True, "plasmid_destination": "偷改去向"}).status_code,
+            403,
+        )
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularGroupBOrder, other_id).project_code, "C3")
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, other_id).eng_requirement)
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, other_id).plasmid_destination)
+
 
 if __name__ == "__main__":
     unittest.main()

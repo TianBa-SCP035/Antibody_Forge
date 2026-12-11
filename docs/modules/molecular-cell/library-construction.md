@@ -193,7 +193,7 @@
 | 按钮 | 权限 | 行为 |
 |---|---|---|
 | **质检** | `molecular.page.library_detail` | 跳转 `/molecular-cell/library-construction/result?id=<id>` |
-| **库容计算** | `molecular.library.edit` | 只出现在噬菌体展示。弹窗临时填，不落板号和菌落数。没有初始库容时收板号 n、这一板菌落数 Aₙ、上一板菌落数 Aₙ₋₁，按 `1.1×(Aₙ+0.1×Aₙ₋₁)/2×3.1×10^(n+1)` 从左到右乘除，写成科学计数短文本进 `initial_library_size`，不写有效库容。已有初始库容时只收连接率（0.8 表示 80%），有效库容 = 初始库容 × 连接率，写入 `effective_library_size`，不改初始库容。初始库容不是数就说明，不写 |
+| **库容计算** | `molecular.library.edit` | 只出现在噬菌体展示。弹窗临时填，不落板号和菌落数。初始库容为空或不是数字时收板号 n、这一板菌落数 Aₙ、上一板菌落数 Aₙ₋₁，按 `1.1×(Aₙ+0.1×Aₙ₋₁)/2×3.1×10^(n+1)` 从左到右乘除，写成科学计数短文本进 `initial_library_size`，不写有效库容。已有可解析数字初始库容时只收连接率（0 到 1 之间的小数，不含 0，0.8 表示 80%），有效库容 = 初始库容 × 连接率，写入 `effective_library_size`，不改初始库容 |
 | **交接** | `molecular.library.manage` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后交到 NGS测序，同一文库可多次交接。噬菌体展示点交接前先核对上面九项，缺了弹框列出，不建测序单 |
 | **删除** | `molecular.library.manage` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包，以及这条工单的入库记录；这一批没有别的工单时再删入库图片。已交接为转染或 NGS 测序工单的不能删除，存在待审核冻存细胞出库申请的不能删除 |
 

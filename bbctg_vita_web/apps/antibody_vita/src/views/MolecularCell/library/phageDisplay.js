@@ -19,7 +19,7 @@ export function phageHandoffGaps(row) {
 }
 
 export function hasInitialLibrarySize(value) {
-  return String(value ?? '').trim() !== ''
+  return parseLibrarySize(value) !== null
 }
 
 export function parseLibrarySize(value) {
@@ -75,7 +75,9 @@ export function effectiveLibrarySize(initialText, rateText) {
   if (initial == null) return { error: '初始库容不是数，没法算有效库容' }
   const rateRaw = String(rateText ?? '').trim()
   if (!/^\d+(?:\.\d+)?$/.test(rateRaw)) return { error: '连接率按小数填，0.8 表示 80%' }
-  const text = formatLibrarySize(initial * Number(rateRaw))
+  const rate = Number(rateRaw)
+  if (!(rate > 0 && rate <= 1)) return { error: '连接率填 0 到 1 之间的小数（不含 0），0.8 表示 80%' }
+  const text = formatLibrarySize(initial * rate)
   if (!text) return { error: '算不出有效库容' }
   return { text }
 }

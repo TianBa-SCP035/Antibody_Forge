@@ -11,6 +11,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.ngs import service
+from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import library_manage_scope, require_module_manage
 from modules.molecular_cell.permissions import library_type_scope
 from utils.excel import xlsx_response
@@ -133,11 +134,11 @@ def handoff_library(
         if manage_scope is not None and not manage_scope:
             require_module_manage(context, "library")
         effective_scope = manage_scope
-    return success(
-        service.handoff_from_library(
-            db, data.library_order_id, created_by=actor_name(current_user), scope=effective_scope
-        )
+    result = service.handoff_from_library(
+        db, data.library_order_id, created_by=actor_name(current_user), scope=effective_scope
     )
+    forget_now(db, "library", [data.library_order_id])
+    return success(result)
 
 
 @router.post("/handoff_synthesis", dependencies=[require(EDIT_PERMISSION, audit="送NGS至合成与验证")])

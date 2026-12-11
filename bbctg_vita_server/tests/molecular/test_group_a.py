@@ -1109,6 +1109,17 @@ class GroupAHttpPermissionTests(DbTestCase):
         missing_sheet = manage.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
         self.assertEqual(missing_sheet.status_code, 422)
         self.assertIn("入库单", missing_sheet.json()["message"])
+        # 仅有 manage 但无 page：点开始/改日期不能夹带修改普通字段或新建工单
+        self.assertEqual(
+            manage.post("/api/molecular-cell/group-a/save", json={"mark_started": True, "project_code": "NEW-SMUGGLE"}).status_code,
+            403,
+        )
+        self.assertEqual(
+            manage.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "mark_started": True, "project_code": "SMUGGLE"}).status_code,
+            403,
+        )
+        self.assertEqual(manage.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "mark_started": True}).status_code, 200)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, body["id"]).project_code, "P1")
 
     def test_place_from_synthesis_rejects_other_kinds_and_a_second_time(self):
         place = self._make_client({"molecular.group_a.place_from_synthesis"})

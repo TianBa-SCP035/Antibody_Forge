@@ -573,6 +573,27 @@ def _normalize_library_code(value: Any) -> str | None:
     return text.upper() if text else None
 
 
+_PHAGE_LIBRARY_CODE_RE = re.compile(r"S\d+")
+_PHAGE_CELL_KINDS = ("全细胞", "浆细胞", "流穿液")
+_PHAGE_TARGET_FORM_BY_LABEL = {
+    "多次穿膜": "多穿",
+    "分泌型": "分泌",
+    "I型跨膜": "I型",
+    "II型跨膜": "II型",
+}
+PHAGE_HANDOFF_FIELDS = (
+    ("library_code", "建库编号"),
+    ("rna_location", "RNA位置"),
+    ("cdna_location", "cDNA位置"),
+    ("library_location", "文库位置"),
+    ("initial_library_size", "初始库容"),
+    ("effective_library_size", "有效库容"),
+    ("qc_result", "质检结论"),
+    ("qc_owner", "质检人"),
+    ("notebook_no", "实验记录本号"),
+)
+
+
 def _normalize_string_list(value: Any, label: str) -> list[str]:
     if value in (None, "", []):
         return []
@@ -745,7 +766,16 @@ def _apply_fields(db: Session, row: MolecularLibraryOrder, data: dict[str, Any])
     if "priority" in data:
         row.priority = normalize_priority(data.get("priority"))
     if "library_code" in data:
-        row.library_code = _normalize_library_code(data.get("library_code"))
+        previous_code = _normalize_library_code(row.library_code)
+        next_code = _normalize_library_code(data.get("library_code"))
+        if (
+            row.build_type == BUILD_PHAGE_DISPLAY
+            and next_code != previous_code
+            and next_code is not None
+            and not _PHAGE_LIBRARY_CODE_RE.fullmatch(next_code)
+        ):
+            raise ValueError("噬菌体展示的建库编号必须是 S 加数字，例如 S111")
+        row.library_code = next_code
     if "target_codes" in data:
         row.target_codes = _normalize_string_list(data.get("target_codes"), "靶点编号")
     if "target_forms" in data:
@@ -807,6 +837,7 @@ def _apply_fields(db: Session, row: MolecularLibraryOrder, data: dict[str, Any])
         )
     if row.id and any(field in data for field in _SEQUENCE_RECHECK_FIELDS):
         _recheck_order_sequences(db, row)
+    _stamp_phage_qc_on(row)
     _advance_order_status(
         db,
         row,
@@ -972,6 +1003,78 @@ def _apply_qc_pass(row: MolecularLibraryOrder) -> None:
     row.status = STATUS_WAIT_INBOUND if _inbound_ready(row) else STATUS_QC_PASS
 
 
+def _phage_qc_files(db: Session, order: MolecularLibraryOrder) -> tuple[bool, bool]:
+    """噬菌体展示只看胶图和 .clc。不拿 .seq 引物匹配推状态。"""
+    if not order.id:
+        return False, False
+    links = db.scalars(
+        select(MolecularLibraryResultLink).where(
+            MolecularLibraryResultLink.order_id == order.id,
+        )
+    ).all()
+    final_names = _final_names(links)
+    has_gel = False
+    has_clc = False
+    for link in links:
+        if _replaced_by_final(link, final_names):
+            continue
+        suffix = extension_of(link.original_name)
+        if suffix in GEL_EXTENSIONS:
+            has_gel = True
+        if suffix == ".clc":
+            has_clc = True
+    return has_gel, has_clc
+
+
+def _advance_phage_display_status(
+    db: Session,
+    row: MolecularLibraryOrder,
+    *,
+    status_chosen: bool,
+) -> None:
+    """只推噬菌体展示这一行。不进待入库，也不用引物读段推状态。"""
+    if row.status in {STATUS_CANCELLED, STATUS_DONE}:
+        return
+    if status_chosen and row.status == STATUS_AWAIT_HANDOFF:
+        return
+    if row.qc_result == QC_FAIL:
+        row.status = STATUS_QC_FAIL
+        return
+    if row.qc_result == QC_PASS:
+        has_gel, has_clc = _phage_qc_files(db, row)
+        ready = (
+            _text_filled(row.library_code)
+            and _text_filled(row.rna_location)
+            and _text_filled(row.cdna_location)
+            and has_gel
+            and has_clc
+        )
+        row.status = STATUS_AWAIT_HANDOFF if ready else STATUS_QC_PASS
+        return
+    if status_chosen:
+        return
+    has_gel, has_clc = _phage_qc_files(db, row)
+    if has_gel and has_clc:
+        row.status = STATUS_QC_HOLD
+        return
+    if _text_filled(row.rna_location) and _text_filled(row.cdna_location):
+        row.status = STATUS_WAIT_QC
+        return
+    if _text_filled(row.library_code):
+        row.status = STATUS_IN_PROGRESS
+        return
+    if row.status in {
+        STATUS_IN_PROGRESS,
+        STATUS_WAIT_QC,
+        STATUS_QC_HOLD,
+        STATUS_QC_PASS,
+        STATUS_WAIT_INBOUND,
+        STATUS_AWAIT_HANDOFF,
+        STATUS_QC_FAIL,
+    }:
+        row.status = STATUS_PENDING
+
+
 def _advance_order_status(
     db: Session,
     row: MolecularLibraryOrder,
@@ -981,7 +1084,11 @@ def _advance_order_status(
     """保存或质检时只推这一行。已完成、待交接、已取消不拉回去。
 
     待交接由库批次号上传图片写入。一键入库和传图都不写已完成，状态下拉仍可手改。
+    噬菌体展示另走自己的优先级，不进待入库。
     """
+    if row.build_type == BUILD_PHAGE_DISPLAY:
+        _advance_phage_display_status(db, row, status_chosen=status_chosen)
+        return
     if row.status in {STATUS_CANCELLED, STATUS_DONE, STATUS_AWAIT_HANDOFF}:
         return
     if row.qc_result == QC_FAIL:
@@ -1012,15 +1119,80 @@ def _advance_order_status(
         row.status = STATUS_IN_PROGRESS if _text_filled(row.library_code) else STATUS_PENDING
 
 
+def _stamp_phage_qc_on(row: MolecularLibraryOrder) -> None:
+    """噬菌体展示填了通过或不通过、质检日期还空，就写今天。已有日期不改，清空结论也不擦日期。"""
+    if row.build_type != BUILD_PHAGE_DISPLAY:
+        return
+    if row.qc_result in {QC_PASS, QC_FAIL} and row.qc_on is None:
+        row.qc_on = today_local()
+
+
 def _stamp_work_dates(row: MolecularLibraryOrder) -> None:
-    """位置填上才记日期，已有日期不改，清空位置也不收回。"""
+    """位置填上才记日期，已有日期不改，清空位置也不收回。噬菌体展示不因文库位置写完成时间。"""
     today = today_local()
     if row.started_at is None and (
         _text_filled(row.rna_location) or _text_filled(row.cdna_location)
     ):
         row.started_at = today
+    if row.build_type == BUILD_PHAGE_DISPLAY:
+        return
     if row.finished_at is None and _text_filled(row.library_location):
         row.finished_at = today
+
+
+def phage_handoff_missing(row: MolecularLibraryOrder) -> list[str]:
+    """噬菌体展示交 NGS 前缺的项。别的建库类型不走这里。"""
+    missing: list[str] = []
+    for field, label in PHAGE_HANDOFF_FIELDS:
+        if not _text_filled(getattr(row, field, None)):
+            missing.append(label)
+    return missing
+
+
+def _split_phage_cell_text(text: str | None) -> tuple[str | None, str | None]:
+    """「全细胞 5E8」拆开。不是这三个词开头的，类型留空、数量留原文。流穿液数量留空。"""
+    raw = str(text or "").strip()
+    if not raw:
+        return None, None
+    for kind in _PHAGE_CELL_KINDS:
+        if raw != kind and not raw.startswith(kind):
+            continue
+        rest = raw[len(kind):].strip()
+        if rest and rest[:1].isalpha():
+            break
+        if kind == "流穿液":
+            return kind, None
+        return kind, rest or None
+    return None, raw
+
+
+def _phage_cells(
+    text: str | None,
+    kind: str | None,
+    *,
+    supplied: bool,
+) -> tuple[str | None, str | None]:
+    parsed_type, parsed_count = _split_phage_cell_text(text)
+    if supplied or parsed_type:
+        cell_type, count = parsed_type, parsed_count
+    elif kind in _PHAGE_CELL_KINDS:
+        cell_type = kind
+        count = None if kind == "流穿液" else parsed_count
+    else:
+        cell_type, count = None, parsed_count
+    if count:
+        count = clean_text(FIELDS["positive_cell_count"], count, keep_breaks=True)
+    return cell_type, count
+
+
+def _infer_phage_target_form(db: Session, target_codes: Any) -> str | None:
+    """按靶点库结构标签写靶点形式。对不上的留空，不猜。"""
+    from modules.molecular_cell.transfection.service import infer_target_type
+
+    label = infer_target_type(db, target_codes)
+    if not label:
+        return None
+    return _PHAGE_TARGET_FORM_BY_LABEL.get(str(label).strip())
 
 
 def _advance_linked_orders(db: Session, links: list[MolecularLibraryResultLink]) -> None:
@@ -2091,7 +2263,7 @@ def list_by_discovery(
 
 def _validate_handoff_item(
     db: Session, row: DiscoveryWorkbench, item: dict[str, Any]
-) -> tuple[str, str, str | None, str | None, str | None, str | None]:
+) -> tuple[str, str, str | None, str | None, str | None, str | None, str | None]:
     build_type = _normalize_build_type(item.get("build_type"))
     sample_source = str(
         normalize_choice(
@@ -2146,14 +2318,17 @@ def _validate_handoff_item(
             positive_cell_count = group.cell_count
         # 冻存备注整段进分组名，去首尾空格，不按斜杠拆。没有备注不拿鼠号占位。
         group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
+    phage_cell_type = None
     if build_type == BUILD_PHAGE_DISPLAY:
         # 不复制发现台阳性细胞数。请求里已经写了全细胞数量的不覆盖。
         supplied_count = item.get("positive_cell_count")
+        supplied = supplied_count not in (None, "")
         positive_cell_count = (
             clean_text(FIELDS["positive_cell_count"], supplied_count, keep_breaks=True)
-            if supplied_count not in (None, "")
+            if supplied
             else None
         )
+        cell_kind = None
         raw_group_id = item.get("whole_cell_group_id")
         if raw_group_id not in (None, ""):
             group_id = parse_row_id(raw_group_id)
@@ -2168,6 +2343,7 @@ def _validate_handoff_item(
                 raise ValueError("全细胞交接组别不存在或不属于当前发现安排")
             if not positive_cell_count:
                 positive_cell_count = group.cell_count
+                cell_kind = group.cell_kind
             # 备注整段进分组名，不按斜杠拆，也不把备注清空。
             group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
             group_label = clean_text(FIELDS["remark"], group.remark, keep_breaks=True)
@@ -2183,12 +2359,26 @@ def _validate_handoff_item(
             ).all()
             if len(groups) == 1:
                 positive_cell_count = groups[0].cell_count
+                cell_kind = groups[0].cell_kind
+        phage_cell_type, positive_cell_count = _phage_cells(
+            positive_cell_count,
+            None if supplied else cell_kind,
+            supplied=supplied,
+        )
     if build_type == BUILD_POOLED_BCR:
         positive_cell_count, group_name = _split_pooled_bcr_tube_name(
             positive_cell_count,
             group_name,
         )
-    return build_type, sample_source, sample_type, positive_cell_count, group_label, group_name
+    return (
+        build_type,
+        sample_source,
+        sample_type,
+        positive_cell_count,
+        group_label,
+        group_name,
+        phage_cell_type,
+    )
 
 
 def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -> None:
@@ -2239,18 +2429,35 @@ def handoff(
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
     write_scope = _write_scope(scope, edit_scope, sample_only)
-    for build_type, _sample_source, _sample_type, _positive_cell_count, _group_label, _group_name in normalized:
+    for build_type, *_rest in normalized:
         _require_readable(build_type, scope, sample_only)
         _require_editable(build_type, write_scope)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
-    for build_type, sample_source, sample_type, positive_cell_count, group_label, group_name in normalized:
+    for raw, (
+        build_type,
+        sample_source,
+        sample_type,
+        positive_cell_count,
+        group_label,
+        group_name,
+        phage_cell_type,
+    ) in zip(raw_items, normalized):
         mouse_strain = _normalize_mouse_strain(row.mouse_strain)
         resolved_sample_type = sample_type or (
             None if build_type == BUILD_PHAGE_NGS else _auto_sample_type(mouse_strain)
         )
         if build_type == BUILD_PLASMA_NGS and resolved_sample_type not in (None, *PLASMA_SAMPLE_TYPES):
             resolved_sample_type = None
+        cell_type = DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None
+        target_forms = None
+        if build_type == BUILD_PHAGE_DISPLAY:
+            cell_type = phage_cell_type
+            requested_form = raw.get("target_forms")
+            if requested_form not in (None, "", []):
+                target_forms = _normalize_target_form(requested_form)
+            else:
+                target_forms = _infer_phage_target_form(db, codes)
         order = MolecularLibraryOrder(
             library_order_id=_next_library_order_id(db),
             build_type=build_type,
@@ -2268,14 +2475,14 @@ def handoff(
                 if build_type in FILLS_INSTRUMENT_ON and str(row.harvest_date or "").strip()
                 else None
             ),
-            cell_type=DEFAULT_PLASMA_CELL_TYPE if build_type == BUILD_PLASMA_NGS else None,
+            cell_type=cell_type,
             positive_cell_count=positive_cell_count,
             mouse_nos=_handoff_mouse_nos(row, build_type),
             group_name=group_name,
             remark=group_label,
             status=STATUS_PENDING,
             priority=row.priority,
-            target_forms=None,
+            target_forms=target_forms,
             plate_nos=normalize_plate_nos(row.plate_nos) if "plate_nos" in PROFILE_FIELDS[build_type] else [],
             created_by=(created_by or "").strip() or None,
         )

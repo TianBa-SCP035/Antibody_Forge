@@ -177,7 +177,7 @@ class CellCheckoutTests(DbTestCase):
         })
         phage = service.save(self.db, {
             "build_type": service.BUILD_PHAGE_DISPLAY,
-            "library_code": "KIND-W",
+            "library_code": "S180",
             "target_name": "KLK5",
         })
         tube = service.save(self.db, {
@@ -209,7 +209,7 @@ class CellCheckoutTests(DbTestCase):
         together = cell_checkout.candidates(self.db, {"order_ids": [plasma["id"], phage["id"]]})
         self.assertEqual(
             [(item["library_code"], item["cell_kind"], item["cell_count"]) for item in together["items"]],
-            [("KIND-P", "浆细胞", "4.2E8"), ("KIND-W", "全细胞", "1E9")],
+            [("KIND-P", "浆细胞", "4.2E8"), ("S180", "全细胞", "1E9")],
         )
         self.assertNotIn(flow_bank["id"], [item["cell_bank_id"] for item in together["items"]])
 

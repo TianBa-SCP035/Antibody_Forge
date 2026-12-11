@@ -49,6 +49,17 @@ class NgsTests(DbTestCase):
             "positive_cell_count": "120",
             **fields,
         }
+        if payload.get("build_type") == library_service.BUILD_PHAGE_DISPLAY:
+            payload.update({
+                "rna_location": payload.get("rna_location") or "RNA-1",
+                "cdna_location": payload.get("cdna_location") or "CDNA-1",
+                "library_location": payload.get("library_location") or "盒 A",
+                "initial_library_size": payload.get("initial_library_size") or "1.00E+08",
+                "effective_library_size": payload.get("effective_library_size") or "8.00E+07",
+                "qc_result": payload.get("qc_result") or "通过",
+                "qc_owner": payload.get("qc_owner") or "质检员",
+                "notebook_no": payload.get("notebook_no") or "NB-1",
+            })
         saved = library_service.save(self.db, payload)
         if fridge:
             row = self.db.get(MolecularLibraryOrder, saved["id"])
@@ -124,7 +135,7 @@ class NgsTests(DbTestCase):
         for build_type, sample_type, code in (
             (library_service.BUILD_POOLED_BCR, None, "LIB-BCR-NOTE"),
             (library_service.BUILD_POOLED_BARCODE, None, "LIB-BC-NOTE"),
-            (library_service.BUILD_PHAGE_DISPLAY, None, "LIB-DISP-NOTE"),
+            (library_service.BUILD_PHAGE_DISPLAY, None, "S127"),
             (library_service.BUILD_PHAGE_NGS, library_service.SAMPLE_PHAGE, "LIB-PHAGE-NOTE"),
             (library_service.BUILD_PERIPHERAL_BLOOD, None, "LIB-BLOOD-NOTE"),
         ):
@@ -145,7 +156,7 @@ class NgsTests(DbTestCase):
             (library_service.BUILD_POOLED_BCR, None, "LIB-BCR-GN"),
             (library_service.BUILD_POOLED_BARCODE, None, "LIB-BC-GN"),
             (library_service.BUILD_PLASMA_NGS, library_service.SAMPLE_LITE, "LIB-LITE-GN"),
-            (library_service.BUILD_PHAGE_DISPLAY, None, "LIB-DISP-GN"),
+            (library_service.BUILD_PHAGE_DISPLAY, None, "S148"),
             (library_service.BUILD_PHAGE_NGS, library_service.SAMPLE_PHAGE, "LIB-PHAGE-GN"),
         ):
             library = self._library(

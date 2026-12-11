@@ -1,5 +1,6 @@
 """覆盖文库工单、字段规则、流转、导出与路由权限。"""
 
+import hashlib
 import re
 import unittest
 from datetime import date, datetime
@@ -12,6 +13,7 @@ from api import api_routes
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 
 from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbench
+from models.target import Target
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
     MolecularCellCheckoutRequest,
@@ -30,7 +32,11 @@ from modules.molecular_cell.library_orders import inbound
 from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
 import modules.system.audit_middleware as audit_middleware
-from modules.molecular_cell.library_orders.result_upload import assembled_primer
+from modules.molecular_cell.library_orders.result_upload import (
+    assembled_primer,
+    library_code_stem,
+    library_codes_in_name,
+)
 from modules.molecular_cell.module_manage import library_manage_scope
 from modules.molecular_cell.permissions import (
     LIBRARY_SCOPE_TYPES,
@@ -56,6 +62,7 @@ def _read(primer, direction="F"):
 
 LIBRARY_ID_RE = re.compile(r"^LIB-\d{6}-[A-Z0-9]{6}$")
 TABLES = (
+    Target,
     DiscoveryWorkbench,
     DiscoveryCellBank,
     DiscoveryNgsRun,
@@ -216,11 +223,11 @@ class LibraryOrderTests(DbTestCase):
 
     def test_phage_manage_type_keeps_plate_visible_but_not_editable(self):
         plate = service.save(self.db, {"build_type": service.BUILD_PLATE, "library_code": "P1"})
-        phage = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "H1"})
+        phage = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "S1"})
         view = frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY})
         phage_only = frozenset({service.BUILD_PHAGE_DISPLAY})
         listed = service.get_list(self.db, {}, view)
-        self.assertEqual({item["library_code"] for item in listed["items"]}, {"P1", "H1"})
+        self.assertEqual({item["library_code"] for item in listed["items"]}, {"P1", "S1"})
         with self.assertRaisesRegex(ForbiddenError, service.EDIT_OUT_OF_SCOPE):
             service.save(
                 self.db, {"id": plate["id"], "owner": "改"}, scope=view, edit_scope=phage_only, manage_scope=phage_only,
@@ -1189,7 +1196,7 @@ class LibraryOrderTests(DbTestCase):
         self.assertIsNone(judged["finished_at"])
         finished = service.save(self.db, {"id": judged["id"], "library_location": "盒 A1"})
         self.assertIsNone(finished["started_at"])
-        self.assertEqual(finished["finished_at"], expected_date)
+        self.assertIsNone(finished["finished_at"])
         parked = service.save(
             self.db,
             {"build_type": service.BUILD_PHAGE_NGS, "library_location": "盒 B1"},
@@ -1365,7 +1372,7 @@ class LibraryOrderTests(DbTestCase):
         from openpyxl import load_workbook
 
         service.save(self.db, {"build_type": service.BUILD_PLASMA_NGS, "library_code": "PC-1"})
-        service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "WC-1"})
+        service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "S101"})
 
         def headers(payload):
             output, _ = service.export_list_workbook(self.db, payload)
@@ -1978,7 +1985,7 @@ class LibraryOrderTests(DbTestCase):
             (service.BUILD_POOLED_BARCODE, None, "BC-GN"),
             (service.BUILD_PLASMA_NGS, service.SAMPLE_NANO, "NANO-GN"),
             (service.BUILD_PLASMA_NGS, service.SAMPLE_LITE, "LITE-GN"),
-            (service.BUILD_PHAGE_DISPLAY, None, "DISP-GN"),
+            (service.BUILD_PHAGE_DISPLAY, None, "S201"),
             (service.BUILD_PHAGE_NGS, service.SAMPLE_PHAGE, "PNGS-GN"),
         )
         first_id = None
@@ -2974,13 +2981,13 @@ class LibraryOrderTests(DbTestCase):
             {
                 "build_type": service.BUILD_PHAGE_DISPLAY,
                 "sample_source": service.SOURCE_DIRECT,
-                "library_code": "SHOW",
+                "library_code": "S301",
                 "group_name": "展示组",
             },
             scope=scope,
             sample_only=True,
         )
-        self.assertEqual(display["library_code"], "SHOW")
+        self.assertEqual(display["library_code"], "S301")
         self.assertEqual(display["group_name"], "展示组")
         self.assertIn("fragment_size_bp", display)
         listed = service.get_list(self.db, {}, scope=scope, sample_only=True)
@@ -3059,13 +3066,13 @@ class LibraryOrderTests(DbTestCase):
             {
                 "build_type": service.BUILD_PHAGE_DISPLAY,
                 "sample_source": service.SOURCE_DIRECT,
-                "library_code": "SHOW",
+                "library_code": "S302",
             },
             scope=scope,
             sample_only=True,
         )
         shown = service.list_files(self.db, display["id"], scope, sample_only=True)
-        self.assertEqual(shown["order"]["library_code"], "SHOW")
+        self.assertEqual(shown["order"]["library_code"], "S302")
         self.assertIn("group_name", shown["order"])
         with self.assertRaises(NotFoundError):
             service.list_files(self.db, saved["id"], scope)
@@ -3350,6 +3357,229 @@ class LibraryOrderTests(DbTestCase):
         hidden = cell_checkout.export_requests(self.db, [second.id], include_location=False)
         hidden_header = [cell.value for cell in next(load_workbook(BytesIO(hidden.body)).active.iter_rows(max_row=1))]
         self.assertNotIn("冻存位置", hidden_header)
+
+    def _attach_named(self, order_id: int, name: str) -> None:
+        digest = hashlib.sha256(f"{order_id}:{name}".encode()).hexdigest()
+        record = MolecularLibraryResultFile(
+            storage_path=f"library_results/test/{digest}",
+            byte_size=3,
+            sha256=digest,
+        )
+        self.db.add(record)
+        self.db.flush()
+        self.db.add(MolecularLibraryResultLink(
+            file_id=record.id,
+            order_id=order_id,
+            original_name=name,
+        ))
+        self.db.commit()
+
+    def test_phage_display_status_files_and_handoff(self):
+        self.assertEqual(library_codes_in_name("HC223-1_M13F.seq"), ["C223"])
+        self.assertEqual(library_code_stem("HC223-1_M13F.seq"), "C223")
+        for filename in ("S111.png", "HS111.png", "KS111.jpg", "s111.png", "S111RM.png", "S111R.png", "S111M.jpg"):
+            self.assertEqual(library_codes_in_name(filename), ["S111"], filename)
+            self.assertEqual(library_code_stem(filename), "S111", filename)
+        self.assertEqual(library_codes_in_name("LS111.png"), [])
+        self.assertEqual(library_codes_in_name("RMS111.png"), [])
+
+        phage = service.save(self.db, {
+            "build_type": service.BUILD_PHAGE_DISPLAY,
+            "library_code": "S111",
+        })
+        pooled = service.save(self.db, {
+            "build_type": service.BUILD_POOLED_BCR,
+            "library_code": "C223",
+        })
+        preview = service.preflight_upload(self.db, [
+            "HS111.png",
+            "KS111.jpg",
+            "S111RM.png",
+            "HC223.png",
+            "LS111.png",
+        ])
+        loose = next(item for item in preview["summary"] if item["kind"] == "loose")
+        self.assertEqual(loose["matched_codes"], ["C223", "S111"])
+        self.assertTrue(any("LS111" in issue["reason"] or "没有建库编号" in issue["reason"] for issue in loose["issues"]))
+
+        self.assertEqual(phage["status"], service.STATUS_IN_PROGRESS)
+        waiting = service.save(self.db, {"id": phage["id"], "rna_location": "R1", "cdna_location": "C1"})
+        self.assertEqual(waiting["status"], service.STATUS_WAIT_QC)
+        self._attach_named(phage["id"], "S111.png")
+        self._attach_named(phage["id"], "read.seq")
+        gel_only = service.save(self.db, {"id": phage["id"], "remark": "只有胶图"})
+        self.assertEqual(gel_only["status"], service.STATUS_WAIT_QC)
+        self.assertNotEqual(gel_only["status"], service.STATUS_WAIT_INBOUND)
+        self._attach_named(phage["id"], "asm.clc")
+        held = service.save(self.db, {"id": phage["id"], "remark": "胶图和clc"})
+        self.assertEqual(held["status"], service.STATUS_QC_HOLD)
+
+        clock = patch.object(service, "today_local", return_value=date(2026, 12, 11))
+        clock.start()
+        self.addCleanup(clock.stop)
+        ngs_clock = patch.object(ngs_service, "today_local", return_value=date(2026, 12, 11))
+        ngs_clock.start()
+        self.addCleanup(ngs_clock.stop)
+        passed = service.save(self.db, {"id": phage["id"], "qc_result": "通过", "qc_owner": "杨静"})
+        self.assertEqual(passed["status"], service.STATUS_AWAIT_HANDOFF)
+        self.assertEqual(passed["qc_on"], "2026-12-11")
+        self.assertIsNone(passed["finished_at"])
+        dated = service.save(self.db, {"id": phage["id"], "qc_on": "2026-01-02"})
+        self.assertEqual(dated["qc_on"], "2026-01-02")
+        kept_date = service.save(self.db, {"id": phage["id"], "qc_result": ""})
+        self.assertEqual(kept_date["qc_on"], "2026-01-02")
+        self.assertEqual(kept_date["status"], service.STATUS_QC_HOLD)
+        located = service.save(self.db, {"id": phage["id"], "library_location": "盒 A"})
+        self.assertIsNone(located["finished_at"])
+        self.assertNotEqual(located["status"], service.STATUS_WAIT_INBOUND)
+
+        partial = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "qc_result": "通过"})
+        self.assertEqual(partial["status"], service.STATUS_QC_PASS)
+        self.assertEqual(partial["qc_on"], "2026-12-11")
+        failed = service.save(self.db, {"id": partial["id"], "qc_result": "不通过"})
+        self.assertEqual(failed["status"], service.STATUS_QC_FAIL)
+        explicit = service.save(self.db, {"id": phage["id"], "status": service.STATUS_IN_PROGRESS})
+        self.assertEqual(explicit["status"], service.STATUS_IN_PROGRESS)
+        done = service.save(self.db, {"id": phage["id"], "status": service.STATUS_DONE})
+        self.assertEqual(done["status"], service.STATUS_DONE)
+        still_done = service.save(self.db, {"id": phage["id"], "remark": "已完成不拉回", "qc_result": "不通过"})
+        self.assertEqual(still_done["status"], service.STATUS_DONE)
+        service.get_list(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY})
+        self.assertEqual(self.db.get(MolecularLibraryOrder, phage["id"]).status, service.STATUS_DONE)
+
+        legacy = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY})
+        row = self.db.get(MolecularLibraryOrder, legacy["id"])
+        row.library_code = "OLD-9"
+        self.db.commit()
+        kept_code = service.save(self.db, {"id": legacy["id"], "remark": "旧号不动"})
+        self.assertEqual(kept_code["library_code"], "OLD-9")
+        echoed = service.save(self.db, {"id": legacy["id"], "library_code": "OLD-9", "owner": "甲"})
+        self.assertEqual(echoed["library_code"], "OLD-9")
+        with self.assertRaisesRegex(ValueError, "S 加数字"):
+            service.save(self.db, {"id": legacy["id"], "library_code": "C9"})
+        renamed = service.save(self.db, {"id": legacy["id"], "library_code": "s222"})
+        self.assertEqual(renamed["library_code"], "S222")
+        self.assertEqual(pooled["library_code"], "C223")
+
+        self.db.add_all([
+            Target(external_id=701, snum="TM1", name="多穿靶", structural_properties="Multi-pass transmembrane protein", structure_feature="7"),
+            Target(external_id=702, snum="SEC1", name="分泌靶", structural_properties="Secreted"),
+            Target(external_id=703, snum="TI1", name="I型靶", structural_properties="Single-pass transmembrane protein Type I"),
+            Target(external_id=704, snum="TII1", name="II型靶", structural_properties="Single-pass transmembrane protein Type II"),
+            Target(external_id=705, snum="TIII", name="III型靶", structural_properties="Single-pass transmembrane protein Type III"),
+            Target(external_id=706, snum="IN1", name="胞内靶", structural_properties="Intracellular protein"),
+        ])
+        self.db.commit()
+        forms = {
+            "TM1": "多穿",
+            "SEC1": "分泌",
+            "TI1": "I型",
+            "TII1": "II型",
+            "TIII": None,
+            "IN1": None,
+        }
+        for code, expected in forms.items():
+            discovery = self._discovery(experiment_id=code, target_codes=[code], positive_cell_count="全细胞 5E8")
+            item = service.handoff(self.db, {
+                "discovery_workbench_id": discovery["id"],
+                "items": [{
+                    "build_type": service.BUILD_PHAGE_DISPLAY,
+                    "sample_source": service.SOURCE_DIRECT,
+                    "positive_cell_count": "全细胞 5E8",
+                }],
+            })["items"][0]
+            self.assertEqual(item["target_forms"], expected, code)
+            self.assertEqual(item["cell_type"], "全细胞")
+            self.assertEqual(item["positive_cell_count"], "5E8")
+        kept_form = self._discovery(experiment_id="KEEP", target_codes=["TM1"])
+        kept_item = service.handoff(self.db, {
+            "discovery_workbench_id": kept_form["id"],
+            "items": [{
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "target_forms": "分泌",
+                "positive_cell_count": "流穿液",
+            }],
+        })["items"][0]
+        self.assertEqual(kept_item["target_forms"], "分泌")
+        self.assertEqual(kept_item["cell_type"], "流穿液")
+        self.assertIsNone(kept_item["positive_cell_count"])
+        plasma_text = self._discovery(experiment_id="PLAS")
+        plasma_item = service.handoff(self.db, {
+            "discovery_workbench_id": plasma_text["id"],
+            "items": [{
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "positive_cell_count": "浆细胞 4.2E8",
+            }],
+        })["items"][0]
+        self.assertEqual((plasma_item["cell_type"], plasma_item["positive_cell_count"]), ("浆细胞", "4.2E8"))
+        plain = self._discovery(experiment_id="PLAIN")
+        plain_item = service.handoff(self.db, {
+            "discovery_workbench_id": plain["id"],
+            "items": [{
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "positive_cell_count": "5E8",
+            }],
+        })["items"][0]
+        self.assertIsNone(plain_item["cell_type"])
+        self.assertEqual(plain_item["positive_cell_count"], "5E8")
+        other_text = self._discovery(experiment_id="OTHER")
+        other_item = service.handoff(self.db, {
+            "discovery_workbench_id": other_text["id"],
+            "items": [{
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "positive_cell_count": "别的 9E8",
+            }],
+        })["items"][0]
+        self.assertIsNone(other_item["cell_type"])
+        self.assertEqual(other_item["positive_cell_count"], "别的 9E8")
+
+        grouped = self._discovery(experiment_id="GRP")
+        self.db.add(DiscoveryCellBank(
+            workbench_id=grouped["id"],
+            discovery_id=grouped["discovery_id"],
+            cell_kind="全细胞",
+            cell_count="1E9",
+        ))
+        self.db.commit()
+        group_item = service.handoff(self.db, {
+            "discovery_workbench_id": grouped["id"],
+            "items": [{
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+            }],
+        })["items"][0]
+        self.assertEqual(group_item["cell_type"], "全细胞")
+        self.assertEqual(group_item["positive_cell_count"], "1E9")
+
+        with self.assertRaisesRegex(ValueError, "还缺"):
+            ngs_service.handoff_from_library(self.db, renamed["id"])
+        ready = service.save(self.db, {
+            "id": renamed["id"],
+            "rna_location": "R2",
+            "cdna_location": "C2",
+            "library_location": "文库盒",
+            "initial_library_size": "1.84E+05",
+            "effective_library_size": "1.47E+05",
+            "qc_result": "通过",
+            "qc_owner": "杨静",
+            "notebook_no": "NB-9",
+        })
+        self.assertIsNone(ready["finished_at"])
+        created = ngs_service.handoff_from_library(self.db, renamed["id"], created_by="张三")
+        self.assertTrue(created["ngs_run_id"])
+        finished = self.db.get(MolecularLibraryOrder, renamed["id"])
+        self.assertEqual(finished.status, service.STATUS_DONE)
+        self.assertEqual(finished.finished_at, date(2026, 12, 11))
+        self.assertIsNone(finished.fridge_location)
+        ngs_service.handoff_from_library(self.db, renamed["id"], created_by="张三")
+        self.assertEqual(self.db.get(MolecularLibraryOrder, renamed["id"]).finished_at, date(2026, 12, 11))
+        bare = service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE9001"})
+        with self.assertRaisesRegex(ValueError, "还没有库位置"):
+            ngs_service.handoff_from_library(self.db, bare["id"])
 
 
 def _route_context(method: str, path: str) -> AuditContext:

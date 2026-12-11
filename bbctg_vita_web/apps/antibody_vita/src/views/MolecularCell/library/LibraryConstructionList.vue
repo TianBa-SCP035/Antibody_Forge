@@ -284,14 +284,16 @@
             :can-handoff="canManageRow(row)"
             :can-ngs="canManageRow(row)"
             :can-view="canViewDetail"
+            :can-fill="canEditRow(row)"
             @qc="openResult"
+            @capacity="openCapacity"
             @handoff="handleDownstreamHandoff"
             @delete="handleDelete"
           />
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="360">
+      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="460">
         <template #column="{ column }">
           <VxeColumn
             :field="column.key"
@@ -333,7 +335,9 @@
               :can-handoff="canManageRow(row)"
               :can-ngs="canManageRow(row)"
               :can-view="canViewDetail"
+              :can-fill="canEditRow(row)"
               @qc="openResult"
+              @capacity="openCapacity"
               @handoff="handleDownstreamHandoff"
               @delete="handleDelete"
             />
@@ -396,7 +400,9 @@
           :can-handoff="canManageRow(editingRow)"
           :can-ngs="canManageRow(editingRow)"
           :can-view="canViewDetail"
+          :can-fill="canEditRow(editingRow)"
           @qc="openResult"
+          @capacity="openCapacity"
           @handoff="handleDownstreamHandoff"
           @delete="handleDelete"
         />
@@ -525,6 +531,24 @@
         <el-button type="primary" :disabled="!createPick" :loading="creating" @click="confirmCreate">创建</el-button>
       </template>
     </el-dialog>
+    <el-dialog v-model="capacityVisible" title="库容计算" width="420px" append-to-body>
+      <div v-if="capacityHasInitial" class="capacity-form">
+        <div class="capacity-label">连接率（0.8 表示 80%）</div>
+        <el-input v-model="capacityForm.rate" placeholder="例如 0.8" />
+      </div>
+      <div v-else class="capacity-form">
+        <div class="capacity-label">板号</div>
+        <el-input v-model="capacityForm.plate" placeholder="例如 2" />
+        <div class="capacity-label">这一板菌落数</div>
+        <el-input v-model="capacityForm.current" placeholder="例如 100" />
+        <div class="capacity-label">上一板菌落数</div>
+        <el-input v-model="capacityForm.previous" placeholder="例如 80" />
+      </div>
+      <template #footer>
+        <el-button @click="capacityVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmCapacity">写入</el-button>
+      </template>
+    </el-dialog>
     <LibraryResultUploadDialog v-model="resultUploadVisible" @uploaded="getList" />
     <LibraryCellCheckoutDialog
       v-model="checkoutVisible"
@@ -647,6 +671,12 @@ import {
   typeGroup,
 } from './libraryColumns'
 import { filterPrimerCatalog, loadPrimerCatalog } from './primerCatalogOptions'
+import {
+  effectiveLibrarySize,
+  hasInitialLibrarySize,
+  initialLibrarySize,
+  phageHandoffGaps,
+} from './phageDisplay'
 
 const PHAGE_SAMPLE_REQUIRED = {
   received_on: '质粒交接日期',
@@ -828,6 +858,10 @@ export default {
       consumingCreated: false,
       createVisible: false,
       creating: false,
+      capacityVisible: false,
+      capacityHasInitial: false,
+      capacityRow: null,
+      capacityForm: { plate: '', current: '', previous: '', rate: '' },
       resultUploadVisible: false,
       checkoutVisible: false,
       checkoutSelection: null,
@@ -1390,12 +1424,57 @@ export default {
       }
       this.$router.push({ name: 'TransfectionList', query: { order: code } })
     },
+    async openCapacity(row) {
+      if (!this.canEditRow(row)) {
+        ElMessage.warning('您没有权限修改库容')
+        return
+      }
+      if (!await this.flushEditorForAction(row)) return
+      const fresh = this.list.find((item) => item.id === row.id) || row
+      this.capacityRow = fresh
+      this.capacityHasInitial = hasInitialLibrarySize(fresh.initial_library_size)
+      this.capacityForm = { plate: '', current: '', previous: '', rate: '' }
+      this.capacityVisible = true
+    },
+    async confirmCapacity() {
+      const row = this.capacityRow
+      if (!row) return
+      if (!this.capacityHasInitial) {
+        const result = initialLibrarySize(
+          this.capacityForm.plate,
+          this.capacityForm.current,
+          this.capacityForm.previous,
+        )
+        if (result.error) {
+          ElMessage.warning(result.error)
+          return
+        }
+        this.capacityVisible = false
+        await this.persistRowValue(row, 'initial_library_size', result.text)
+        return
+      }
+      const result = effectiveLibrarySize(row.initial_library_size, this.capacityForm.rate)
+      if (result.error) {
+        ElMessage.warning(result.error)
+        return
+      }
+      this.capacityVisible = false
+      await this.persistRowValue(row, 'effective_library_size', result.text)
+    },
     async handoffToNgs(row) {
       if (!this.canManageRow(row)) {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }
-      if (!String(row?.fridge_location || '').trim()) {
+      if (!await this.flushEditorForAction(row)) return
+      const fresh = this.list.find((item) => item.id === row.id) || row
+      if (fresh.build_type === 'phage_display') {
+        const missing = phageHandoffGaps(fresh)
+        if (missing.length) {
+          await ElMessageBox.alert(`还缺${missing.join('、')}`, '不能交接', { confirmButtonText: '知道了' })
+          return
+        }
+      } else if (!String(fresh.fridge_location || '').trim()) {
         ElMessage.warning('还没有库位置，不能交到 NGS')
         return
       }
@@ -1416,6 +1495,7 @@ export default {
         notifyApiError(error, { messages: { default: '交接失败' } })
         return
       }
+      await this.getList()
       const code = created.ngs_run_id
       if (!this.canViewNgs) {
         ElMessage.success(`已交接为测序单 ${code}`)
@@ -1504,6 +1584,7 @@ export default {
         return
       }
       this.clearOrderSelection()
+      await this.getList()
       const skipped = result?.skipped || []
       const done = result?.handed?.length || 0
       if (skipped.length) {
@@ -1686,6 +1767,17 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style src="#/components/workbench/workbenchDrawer.css"></style>
 <style scoped>
+.capacity-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.capacity-label {
+  color: var(--el-text-color-regular);
+}
+.capacity-form .capacity-label:not(:first-child) {
+  margin-top: 4px;
+}
 .remark-text {
   white-space: pre-wrap;
   word-break: break-word;

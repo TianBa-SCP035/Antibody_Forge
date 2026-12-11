@@ -23,6 +23,11 @@ ARCHIVE_FOLDERS = frozenset({"拼接结果", "去载体序列"})
 CODE_BOUNDARIES = set("-_()（）. ")
 
 LIBRARY_CODE_RE = re.compile(r"(?:[HKL])?[NLCX]\d+", re.IGNORECASE)
+# 噬菌体展示：S+数字。紧挨前面的一个 H 或 K 是链别，剥掉。L 不剥。末尾 R/M/RM 只当轻重链标记。
+PHAGE_LIBRARY_CODE_RE = re.compile(
+    r"(?<![A-Za-z0-9])([HK])?(S\d+)(?:RM|R|M)?(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 PRIMER_MARK_RE = re.compile(r"(?<![A-Z0-9])M13([FR])(?![A-Z0-9])")
 ROLE_GEL = "gel"
 ROLE_READ = "read"
@@ -174,13 +179,21 @@ def library_token_parts(token: str) -> tuple[str, str]:
 
 
 def library_codes_in_name(filename: str) -> list[str]:
-    """文件名里出现的建库编号。HC223 记成 C223，链别另看。编号前不能再紧挨着字母或数字。"""
+    """文件名里出现的建库编号。HC223 记成 C223，链别另看。编号前不能再紧挨着字母或数字。
+
+    噬菌体展示另认 S+数字：HS111、KS111、S111、S111RM 都记成 S111。只剥紧挨着的一个 H 或 K，不剥 L。
+    末尾的 R、M、RM 不当成编号。对不上链别仍按编号挂工单，不在这里拒绝。
+    """
     name = PurePosixPath(filename or "").name
     found: list[str] = []
     for match in LIBRARY_CODE_RE.finditer(name):
         if match.start() and name[match.start() - 1].isalnum():
             continue
         code, _chain = library_token_parts(match.group(0))
+        if code not in found:
+            found.append(code)
+    for match in PHAGE_LIBRARY_CODE_RE.finditer(name):
+        code = match.group(2).upper()
         if code not in found:
             found.append(code)
     return found
@@ -193,16 +206,20 @@ def leading_library_token(filename: str) -> str:
 
 
 def code_match_head(filename: str) -> str:
-    """HC223_… 去掉链字母后再和工单编号比较。"""
-    name = PurePosixPath(filename or "").name.upper()
-    if re.match(r"[HKL](?=[NLCX]\d+)", name):
-        return name[1:]
-    return name
+    """HC223_… 去掉链字母后再和工单编号比较。噬菌体 HS111、S111RM 从 S+数字开始比。"""
+    name = PurePosixPath(filename or "").name
+    phage = PHAGE_LIBRARY_CODE_RE.match(name)
+    if phage:
+        return f"{phage.group(2).upper()}{name[phage.end():].upper()}"
+    upper = name.upper()
+    if re.match(r"[HKL](?=[NLCX]\d+)", upper):
+        return upper[1:]
+    return upper
 
 
 def library_code_stem(filename: str) -> str:
-    """文件名开头的短编号，用来缩小工单查询。C766-L169_… 得到 C766。"""
-    matched = re.match(r"[NLCX]\d+", code_match_head(filename))
+    """文件名开头的短编号，用来缩小工单查询。C766-L169_… 得到 C766，S111RM 得到 S111。"""
+    matched = re.match(r"(?:S|[NLCX])\d+", code_match_head(filename))
     return matched.group(0) if matched else ""
 
 

@@ -26,10 +26,12 @@ from modules.molecular_cell.library_orders.service import (
     SAMPLE_PHAGE,
     SAMPLE_RNVM_BLOOD,
     SAMPLE_SOURCE_LABELS,
+    phage_handoff_missing,
 )
 from modules.molecular_cell.library_orders.service import STATUS_CANCELLED as LIBRARY_CANCELLED
+from modules.molecular_cell.library_orders.service import STATUS_DONE as LIBRARY_DONE
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from utils.filter_values import (
     DEFAULT_RECORDED_TARGET_LIMIT,
     code_search_clause,
@@ -453,7 +455,11 @@ def handoff_from_library(
         raise ValueError("这种建库类型不能交接到 NGS测序")
     if library.status == LIBRARY_CANCELLED:
         raise ValueError("已取消的文库工单不能交接")
-    if not str(library.fridge_location or "").strip():
+    if library.build_type == BUILD_PHAGE_DISPLAY:
+        missing = phage_handoff_missing(library)
+        if missing:
+            raise ValueError(f"还缺{'、'.join(missing)}")
+    elif not str(library.fridge_location or "").strip():
         raise ValueError("还没有库位置，不能交到 NGS")
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
@@ -477,6 +483,10 @@ def handoff_from_library(
         group_name=_handoff_group_name(library),
         created_by=(created_by or "").strip() or None,
     )
+    if library.build_type == BUILD_PHAGE_DISPLAY:
+        library.status = LIBRARY_DONE
+        if library.finished_at is None:
+            library.finished_at = today_local()
     db.add(row)
     db.commit()
     db.refresh(row)

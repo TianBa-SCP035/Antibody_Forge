@@ -14,6 +14,19 @@
         质检
       </el-button>
       <el-button
+        v-if="isPhageDisplay"
+        class="list-table-action-btn"
+        type="warning"
+        plain
+        round
+        :icon="Histogram"
+        :class="{ 'no-permission-btn': !canFill }"
+        :title="!canFill ? '您没有权限修改库容' : '按板号和菌落数算库容'"
+        @click="$emit('capacity', row)"
+      >
+        库容计算
+      </el-button>
+      <el-button
         class="list-table-action-btn"
         type="success"
         plain
@@ -42,7 +55,7 @@
 </template>
 
 <script>
-import { CopyDocument, Delete, Document } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Document, Histogram } from '@element-plus/icons-vue'
 import { ElButton, ElButtonGroup } from 'element-plus'
 
 export default {
@@ -54,14 +67,18 @@ export default {
     canHandoff: { type: Boolean, default: false },
     canNgs: { type: Boolean, default: false },
     canView: { type: Boolean, default: false },
+    canFill: { type: Boolean, default: false },
   },
-  emits: ['delete', 'handoff', 'qc'],
+  emits: ['capacity', 'delete', 'handoff', 'qc'],
   setup() {
-    return { CopyDocument, Delete, Document }
+    return { CopyDocument, Delete, Document, Histogram }
   },
   computed: {
     isPlate() {
       return this.row.build_type === 'plate_single_cell'
+    },
+    isPhageDisplay() {
+      return this.row.build_type === 'phage_display'
     },
     canHandoffThis() {
       return this.isPlate ? this.canHandoff : this.canNgs

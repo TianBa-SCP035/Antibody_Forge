@@ -284,7 +284,7 @@ def handoff_checked(
             skipped.append({"id": row_id, "library_code": "", "reason": f"工单 {row_id} 不存在或没有权限"})
             continue
         label = _label(row)
-        if not service._text_filled(row.fridge_location):
+        if row.build_type != service.BUILD_PHAGE_DISPLAY and not service._text_filled(row.fridge_location):
             skipped.append({
                 "id": row.id,
                 "library_code": row.library_code or "",

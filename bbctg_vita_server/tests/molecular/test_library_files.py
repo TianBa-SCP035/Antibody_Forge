@@ -254,7 +254,7 @@ class LibraryFileTests(DbTestCase):
 
         other = service.save(
             self.db,
-            {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "NH9875"},
+            {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "S9875"},
         )
         second = self._upload(
             "same-content.jpg",
@@ -452,7 +452,7 @@ class LibraryFileTests(DbTestCase):
         disk = self.repo / "uploads" / first_record.storage_path.lstrip("/")
         other = service.save(
             self.db,
-            {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "NH9875"},
+            {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "S9875"},
         )
         self._upload(
             "shared.png",

@@ -151,7 +151,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library_inbound.manage` | action | NGS入库记录菜单、列表、传图和删除。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
 | `molecular.cell_checkout.manage` | action | 出库审核菜单，细胞块和 mRNA 块都能看、能导出。审核按钮仍只认各自的审核码。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
 | `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |
-| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库 |
+| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |
 | `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），一个都没配的不限；七种都配上则一张工单都看不到，页面仍可进，出库审核不收窄 |
 | `molecular.library.type.pooled_bcr` | data | 限定混管 H/K/L：规则同上，多个类型权限点一起配时范围取并集 |
 | `molecular.library.type.pooled_barcode` | data | 限定混管 Barcode：规则同上 |

@@ -1,4 +1,4 @@
-"""每周 LNP 需求。全员可见。负责人从免疫方案写入。只能确认自己负责且未确认的行。确认后方案字段不可改。"""
+"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
 
 from __future__ import annotations
 
@@ -142,10 +142,11 @@ def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> 
 
 
 def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]:
+    """刷新库里已有的未确认行。不新建、不删除。已确认的行不改。阶段以「冲击」开头的步骤不写入。"""
     monday = week_start or _current_monday()
     lock_queue(db, _W)
     projects, mice, antigens, steps = _scheme_dicts(db)
-    drafts = weekly_drafts(projects, mice, antigens, steps, monday)
+    drafts = weekly_drafts(projects, mice, antigens, steps, monday, skip_boost=True)
     keys = {_clamp_weekly("source_key", draft["source_key"]) for draft in drafts if draft.get("source_key")}
     existing_by_key: dict[str, _W] = (
         {row.source_key: row for row in db.scalars(select(_W).where(_W.source_key.in_(keys))).all() if row.source_key}
@@ -153,41 +154,25 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
         else {}
     )
     created = updated = unchanged = removed = 0
-    seen: set[str] = set()
     for draft in drafts:
         skey = _clamp_weekly("source_key", draft["source_key"])
-        seen.add(skey)
         row = existing_by_key.get(skey)
         if row is None:
             row = db.scalar(select(_W).where(_W.source_key == skey))
             if row is not None:
                 existing_by_key[skey] = row
-        location = locations_for_target(db, draft.get("target_name"))
-        if row is not None and row.status == STATUS_DONE:
+        if row is None:
+            continue
+        if row.status == STATUS_DONE:
             unchanged += 1
             continue
-        clear_yield = row is not None and _yield_inputs_changed(row, draft)
-        created_now = row is None
-        if created_now:
-            row = _W(source_key=skey, week_start=monday, status=STATUS_OPEN)
-            db.add(row)
-            existing_by_key[skey] = row
-            created += 1
-        else:
-            updated += 1
+        location = locations_for_target(db, draft.get("target_name"))
+        clear_yield = _yield_inputs_changed(row, draft)
         _apply_draft(row, draft, location)
         if clear_yield:
             row.mrna_amount = None
             row.mrna_conc = None
-        if created_now:
-            db.flush()
-            from modules.molecular_cell.menu_unread.service import remember_new
-            remember_new(db, "lnp_weekly", row.id)
-    stale = db.scalars(select(_W).where(_W.week_start == monday, _W.status == STATUS_OPEN)).all()
-    for row in stale:
-        if row.source_key not in seen:
-            db.delete(row)
-            removed += 1
+        updated += 1
     db.commit()
     return {"created": created, "updated": updated, "unchanged": unchanged, "removed": removed}
 
@@ -196,8 +181,8 @@ def sees_confirmed_only(name: str | None) -> bool:
     return (name or "").strip() in CONFIRMED_ONLY_NAMES
 
 
-def _filters(data: dict[str, Any], monday: date, viewer: str | None = None) -> list[Any]:
-    filters = [_W.week_start == monday]
+def _filters(data: dict[str, Any], monday: date, _viewer: str | None = None) -> list[Any]:
+    filters = [_W.week_start == monday, _W.status == STATUS_DONE]
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
         filters.append(or_(
@@ -207,14 +192,6 @@ def _filters(data: dict[str, Any], monday: date, viewer: str | None = None) -> l
             like_contains(_W.antigen_name, keyword),
             like_contains(_W.lipid, keyword),
         ))
-    if sees_confirmed_only(viewer):
-        filters.append(_W.status == STATUS_DONE)
-    else:
-        status = str(data.get("status") or "").strip()
-        if status:
-            if status not in STATUS_OPTIONS:
-                raise ValueError("确认状态不正确")
-            filters.append(_W.status == status)
     return filters
 
 

@@ -236,7 +236,7 @@ ACCESS = ModuleAccess(
              path="/molecular-cell/lnp-weekly", icon="lucide:calendar-check", parent_code="menu.molecular_cell.lnp"),
         menu("menu.molecular_cell.reference_drug", "对照药合成", "控制对照药合成页面显示", sort_order=27,
              path="/molecular-cell/reference-drug", icon="lucide:pill", parent_code="menu.molecular_cell"),
-        job("job.lnp_weekly_push", "每周LNP需求", "每周一 9:00 从免疫方案生成当周 LNP 需求，10 点前可确认",
+        job("job.lnp_weekly_push", "每周LNP需求", "每周一 9:00 刷新已有未确认行，不新建。中转页确认后才进入每周需求",
             sort_order=230, hour=9, minute=0, schedule="weekly", weekday=0),
         menu("menu.molecular_cell.primer", "引物库", "控制引物库页面显示", sort_order=5,
              path="/molecular-cell/primer-library", icon="lucide:flask-conical", parent_code="menu.molecular_cell"),

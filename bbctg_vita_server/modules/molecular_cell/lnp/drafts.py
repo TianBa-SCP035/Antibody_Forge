@@ -7,8 +7,10 @@ from typing import Any
 
 from modules.molecular_cell.lnp.amount import (
     administration_amount,
+    administration_headcount,
     boost_amount,
     date_text,
+    dosing_concentration,
     format_quantity,
     is_lnp_text,
     join_unique,
@@ -167,12 +169,19 @@ def boost_drafts(
     return drafts
 
 
+def _is_boost_stage(stage: Any) -> bool:
+    return str(stage or "").strip().startswith("冲击")
+
+
 def weekly_drafts(
     projects: list[dict[str, Any]],
     mice: list[dict[str, Any]],
     antigens: list[dict[str, Any]],
     steps: list[dict[str, Any]],
     week_start: date,
+    *,
+    skip_boost: bool = False,
+    with_handoff: bool = False,
 ) -> list[dict[str, Any]]:
     week_end = week_start + timedelta(days=6)
     start_text = week_start.isoformat()
@@ -205,6 +214,8 @@ def weekly_drafts(
         target = join_unique([item.get("target_name") for item in bucket["projects"]], "&")
         by_event: dict[tuple[str, str], list] = {}
         for step, antigen in pairs:
+            if skip_boost and _is_boost_stage(step.get("stage_name")):
+                continue
             day = date_text(step.get("date_actual"))
             if not day or day < start_text or day > end_text:
                 continue
@@ -213,7 +224,7 @@ def weekly_drafts(
         for (day, name), event_pairs in sorted(by_event.items()):
             amount, note = administration_amount(scheme_mice, event_pairs)
             antigen = event_pairs[0][1]
-            drafts.append({
+            draft = {
                 "source_key": f"{start_text}|{key}|{day}|{name}",
                 "week_start": week_start,
                 "project_code": bucket["code"] or None,
@@ -227,5 +238,10 @@ def weekly_drafts(
                 "antigen_name": name or None,
                 "gap_note": note if amount is None else None,
                 "owner_name": _scheme_owner(bucket["projects"]),
-            })
+            }
+            if with_handoff:
+                counted = administration_headcount(scheme_mice, event_pairs)
+                draft["mouse_count"] = format_quantity(counted) if counted is not None else None
+                draft["prepared_concentration"] = dosing_concentration(event_pairs)
+            drafts.append(draft)
     return drafts

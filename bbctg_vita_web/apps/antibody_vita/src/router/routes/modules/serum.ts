@@ -3,6 +3,7 @@ import type { RouteRecordRaw } from 'vue-router';
 const SERUM_TAB_GROUP = '/serum';
 const SERUM_WORKBENCH_TAB_GROUP = '/serum/workbench';
 const SERUM_TITER_ORDER_TAB_GROUP = '/serum/titer-orders';
+const SERUM_LNP_HANDOFF_TAB_GROUP = '/serum/lnp-handoff';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -50,6 +51,20 @@ const routes: RouteRecordRaw[] = [
           order: 10,
           tabGroup: SERUM_TAB_GROUP,
           title: '免疫实验列表',
+        },
+      },
+      {
+        name: 'SerumLnpHandoff',
+        path: '/serum/lnp-handoff',
+        component: () => import('#/views/Serum/immune/SerumLnpHandoff.vue'),
+        meta: {
+          authority: ['serum.page.detail'],
+          featureCode: 'menu.serum.list',
+          icon: 'lucide:arrow-right-left',
+          keepAlive: true,
+          order: 12,
+          tabGroup: SERUM_LNP_HANDOFF_TAB_GROUP,
+          title: '免疫LNP下单中转',
         },
       },
       {

@@ -20,10 +20,12 @@ from modules.auth.permissions import (
 from modules.immunology import project_lifecycle
 from modules.immunology.project_access import is_owner_name, is_project_member
 from modules.immunology.serum import scheme_export, service
+from modules.immunology.serum.lnp_handoff_routes import router as lnp_handoff_router
 from modules.system.audit_routes import audit, audit_quiet, permission_action
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 
 router = APIRouter()
+router.include_router(lnp_handoff_router, prefix="/lnp-handoff")
 # 鼠号分组查询和明细保存允许使用免疫方案编辑或效价编辑权限。
 MOUSE_REGISTRY_PERMISSIONS = ("serum.project.edit", "serum.project.edit_all", "serum.titer.edit", "serum.titer.edit_all")
 

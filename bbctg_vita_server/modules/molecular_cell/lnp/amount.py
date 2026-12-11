@@ -178,6 +178,15 @@ def _group_mice(rows: list[dict[str, Any]]) -> tuple[Decimal | None, list[str], 
     return total, cages, None
 
 
+def _dose_groups(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> dict[tuple[str, str], set[Decimal | None]]:
+    doses_by_group: dict[tuple[str, str], set[Decimal | None]] = {}
+    for step, _antigen in pairs:
+        doses_by_group.setdefault(_scope_key(step, "group_id"), set()).add(parse_quantity(step.get("antigen_dose")))
+    return doses_by_group
+
+
 def administration_amount(
     mice: list[dict[str, Any]],
     pairs: list[tuple[dict[str, Any], dict[str, Any]]],
@@ -185,9 +194,7 @@ def administration_amount(
     """一次给药：每个鼠型只数乘这一次的剂量，再相加。同一组剂量对不上就留空。"""
     if not pairs:
         return None, "没有 LNP 给药"
-    doses_by_group: dict[tuple[str, str], set[Decimal | None]] = {}
-    for step, _antigen in pairs:
-        doses_by_group.setdefault(_scope_key(step, "group_id"), set()).add(parse_quantity(step.get("antigen_dose")))
+    doses_by_group = _dose_groups(pairs)
     mice_map = _mice_by_group(mice)
     total = Decimal(0)
     for group_id, doses in doses_by_group.items():
@@ -201,6 +208,43 @@ def administration_amount(
             return None, note or "给药只数对不上"
         total += count * next(iter(doses))
     return total, None
+
+
+def administration_headcount(
+    mice: list[dict[str, Any]],
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> Decimal | None:
+    """这一次给药已经数进单次量的鼠只数。只数或剂量对不上就留空。"""
+    if not pairs:
+        return None
+    mice_map = _mice_by_group(mice)
+    total = Decimal(0)
+    for group_id, doses in _dose_groups(pairs).items():
+        if None in doses or len(doses) != 1:
+            return None
+        rows = mice_map.get(group_id)
+        if not rows:
+            return None
+        count, _cages, note = _group_mice(rows)
+        if note or count is None:
+            return None
+        total += count
+    return total
+
+
+def dosing_concentration(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
+    """定容浓度：剂量和注射体积原文去空白后用斜杠拼接。同一次不一致就留空。缺一边只留有字的那边。"""
+    seen: list[tuple[str, str]] = []
+    for step, _antigen in pairs:
+        item = (str(step.get("antigen_dose") or "").strip(), str(step.get("injection_volume") or "").strip())
+        if item not in seen:
+            seen.append(item)
+    if len(seen) != 1:
+        return None
+    dose, volume = seen[0]
+    if dose and volume:
+        return f"{dose}/{volume}"
+    return dose or volume or None
 
 
 def lnp_cage(mice: list[dict[str, Any]], pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:

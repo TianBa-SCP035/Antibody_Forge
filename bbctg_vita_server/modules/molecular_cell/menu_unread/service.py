@@ -203,8 +203,8 @@ def _count_checkout(db: Session, context: UserContext) -> int:
     return total
 
 
-def _count_weekly(db: Session, context: UserContext) -> int:
-    from modules.molecular_cell.lnp.weekly_service import STATUS_DONE, sees_confirmed_only
+def _count_weekly(db: Session, _context: UserContext) -> int:
+    from modules.molecular_cell.lnp.weekly_service import STATUS_DONE
 
     if not _table_ready(db):
         return 0
@@ -212,6 +212,7 @@ def _count_weekly(db: Session, context: UserContext) -> int:
         MolecularMenuPending.module_key == "lnp_weekly",
         MolecularMenuPending.kind == _KIND_ORDER,
         MolecularMenuPending.cleared_at.is_(None),
+        MolecularLnpWeekly.status == STATUS_DONE,
     ]
     stmt = (
         select(func.count())
@@ -219,7 +220,5 @@ def _count_weekly(db: Session, context: UserContext) -> int:
         .join(MolecularLnpWeekly, MolecularLnpWeekly.id == MolecularMenuPending.entity_id)
         .where(*filters)
     )
-    if sees_confirmed_only(context.display_name):
-        stmt = stmt.where(MolecularLnpWeekly.status == STATUS_DONE)
     value = db.scalar(stmt)
     return int(value or 0)

@@ -134,3 +134,18 @@
 ## 7. 定时任务与外部集成
 
 `job.serum_auto_update_status` 默认每天 01:00 根据免疫步骤日期更新正式项目状态，并可创建采血节点对应的效价工单。它跳过 `结题`、`无效价处死` 和 `加免中`，不修改工作台 `plan_status`。
+
+## 8. 免疫LNP下单中转
+
+菜单在小鼠免疫下，路由 `/serum/lnp-handoff`（路由名 `SerumLnpHandoff`），标题「免疫LNP下单中转」。不新登记页面权限和菜单开关，沿用 `serum.page.detail` 和 `menu.serum.list`。样式与免疫实验列表相同：大号表、浅底表头。
+
+按自然周列出抗原是 LNP、并且 `serum_imm_step.date_actual` 落在周一到周日的给药。没有实际日期的不进。`stage_name` 以「冲击」开头的不进，也不写入每周需求。筛选写成几号到几号，例如 `12.7-12.13`，默认当周。不只限新项目。
+
+列是项目号、靶点、免疫种属、免疫总量、定容浓度、免疫负责人、免疫只数、笼位、脂质体。免疫总量是这一天这个抗原的单次量。免疫只数是这一次已经数进单次量的鼠只数，只数或剂量对不上就留空。定容浓度用步骤上的 `antigen_dose` 和 `injection_volume` 原文，去掉首尾空格后中间一个斜杠，例如 `10ug/100ul`，不换算、不补单位。同一次给药里这两格原文不一致就留空。缺一边只显示有字的那边。这一列只在中转页显示，不写入 `molecular_lnp_weekly.concentration`。不猜 mRNA 类型，不加这一列。
+
+免疫负责人只能确认负责人显示名等于自己的行。显示名是李婉绮的可以确认所有人。确认后按这份草稿写入 `molecular_lnp_weekly`，状态直接是已确认。没确认的不出现在每周需求推送，杨静、梁晓东和其他人一样。不使用、也不放宽 `molecular.lnp_weekly.confirm`。已经确认的行再点确认，不改单次免疫量、脂质、包封率、质控浓度、粒径、备注。
+
+| 方法 | 路径 | 权限 |
+|---|---|---|
+| POST | `/api/serum/lnp-handoff/list` | `serum.page.detail`。可传 `week_start`，不传就是当周 |
+| POST | `/api/serum/lnp-handoff/confirm` | `serum.page.detail`，`audit_quiet`。body 带 `source_key`，可带 `week_start` |

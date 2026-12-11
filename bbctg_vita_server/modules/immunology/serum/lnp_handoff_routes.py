@@ -1,0 +1,50 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
+
+from core.response import success
+from db.session import get_db
+from models.system import SysUser
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import require
+from modules.molecular_cell.lnp import handoff
+from modules.system.audit_routes import audit_quiet
+
+router = APIRouter()
+PAGE_PERMISSION = "serum.page.detail"
+
+
+class ListRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+
+
+class ConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_key: str
+    week_start: str | None = None
+
+
+def _viewer_name(user: SysUser) -> str:
+    return (user.display_name or "").strip()
+
+
+@router.post("/list", dependencies=[require(PAGE_PERMISSION)])
+def list_rows(
+    data: ListRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(handoff.list_handoff(db, payload.get("week_start"), viewer=_viewer_name(current_user)))
+
+
+@router.post("/confirm", dependencies=[require(PAGE_PERMISSION), audit_quiet("确认免疫LNP下单", "lnp_weekly")])
+def confirm_row(
+    data: ConfirmRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(handoff.confirm_handoff(
+        db, data.source_key, data.week_start, actor=_viewer_name(current_user),
+    ))

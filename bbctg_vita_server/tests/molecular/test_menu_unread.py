@@ -124,7 +124,7 @@ class MenuUnreadTests(DbTestCase):
         self.assertEqual(service.counts(self.db, both)["cell_checkout"], 2)
 
         weekly = manager("lnp_weekly", name="石兆斌")
-        self.assertEqual(service.counts(self.db, weekly)["lnp_weekly"], 2)
+        self.assertEqual(service.counts(self.db, weekly)["lnp_weekly"], 1)
         liang = manager("lnp_weekly", uid=8, name="梁晓东")
         self.assertEqual(service.counts(self.db, liang)["lnp_weekly"], 1)
 

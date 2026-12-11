@@ -272,6 +272,7 @@ def _scheme_dicts(
             "group_id": row.group_id,
             "antigen_id": row.antigen_id,
             "antigen_dose": row.antigen_dose,
+            "injection_volume": row.injection_volume,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }

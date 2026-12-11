@@ -3400,12 +3400,12 @@ export default {
 .sheet-wrap :deep(.sheet-tone-cell) { color: #0f766e; }
 .table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-wait) {
   color: #1d4ed8;
-  background: #eff6ff;
+  background: var(--el-color-primary-light-9);
   border-color: #93c5fd;
 }
 .table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-run) {
   color: #c2410c;
-  background: #fff7ed;
+  background: var(--el-color-warning-light-9);
   border-color: #fdba74;
 }
 .table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-need) {
@@ -3425,7 +3425,7 @@ export default {
 }
 .table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-recheck) {
   color: #b91c1c;
-  background: #fef2f2;
+  background: var(--el-color-danger-light-9);
   border-color: #fca5a5;
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */

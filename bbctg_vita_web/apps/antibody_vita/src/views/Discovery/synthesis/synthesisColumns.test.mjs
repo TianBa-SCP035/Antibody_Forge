@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { createColumnOrder } from '#/components/workbench/columnOrder'
+
 import {
   FLOW_PENDING_SHEET_COLUMNS,
   RESULT_GROUPS,
   RESULT_PLACE_AFTER,
   RESULT_UPLOAD_KINDS,
+  SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
+  withAssayCellLineColumn,
   FLOW_PAGE_LIST_EXTRAS,
   FLOW_PAGE_STATUS_OPTIONS,
   flowPageStatusTone,
@@ -103,6 +107,29 @@ test('结果按钮列宽跟着收到三分之二，流式待检测拿掉亲和�
   assert.equal(flowPositiveRateText('3/10（30.0%）'), '3/10（30.0%）')
   assert.equal(flowPositiveRateText('DS'), '')
   assert.equal(flowPositiveRateText(''), '')
+})
+
+test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边', () => {
+  const columns = withAssayCellLineColumn(WORKBENCH_COLUMNS)
+  const keys = columns.map((item) => item.key)
+  assert.equal(keys[keys.indexOf('remark') + 1], 'assay_cell_lines')
+  assert.equal(column(columns, 'assay_cell_lines').defaultVisible, true)
+  const saved = WORKBENCH_COLUMNS.map((item) => item.key)
+  const merged = createColumnOrder('cell-line-pref', columns, {
+    placeMissingAfter: { assay_cell_lines: 'remark' },
+  }).merge(saved).map((item) => item.key)
+  assert.equal(merged[merged.indexOf('remark') + 1], 'assay_cell_lines')
+
+  const sheetKeys = SHEET_COLUMNS.map((item) => item.key)
+  assert.equal(sheetKeys[sheetKeys.indexOf('remark') + 1], 'transient_cell_line')
+  assert.equal(sheetKeys[sheetKeys.indexOf('transient_cell_line') + 1], 'tumor_cell_line')
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'transient_cell_line'), undefined)
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'tumor_cell_line'), undefined)
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_tumor_line').label, '肿瘤细胞系')
+  const oldSheet = sheetKeys.filter((key) => key !== 'transient_cell_line' && key !== 'tumor_cell_line')
+  const sheetMerged = SHEET_COLUMN_ORDER.merge(oldSheet).map((item) => item.key)
+  assert.equal(sheetMerged[sheetMerged.indexOf('remark') + 1], 'transient_cell_line')
+  assert.equal(sheetMerged[sheetMerged.indexOf('transient_cell_line') + 1], 'tumor_cell_line')
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

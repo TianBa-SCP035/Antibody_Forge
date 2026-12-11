@@ -200,6 +200,8 @@ PM_EDIT_FIELDS = frozenset(
         "eng_parent_seq",
         "eng_requirement",
         "remark",
+        "transient_cell_line",
+        "tumor_cell_line",
     }
 )
 
@@ -2240,6 +2242,8 @@ EXPORT_COLUMNS = (
     ("发货个数", "arrival_count"),
     ("发货日期", "arrival_date"),
     ("检测备注", "remark"),
+    ("瞬转细胞系", "transient_cell_line"),
+    ("肿瘤细胞系", "tumor_cell_line"),
     ("亲和力状态", "affinity_status"),
     ("亲和力人员", "affinity_owner"),
     ("亲和力日期", "affinity_date"),
@@ -2271,6 +2275,8 @@ _FLOW_PENDING_EXPORT_SKIP = frozenset({
     "affinity_date",
     "affinity_result",
     "owner",
+    "transient_cell_line",
+    "tumor_cell_line",
 })
 
 

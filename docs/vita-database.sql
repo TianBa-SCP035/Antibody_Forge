@@ -855,6 +855,8 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   flow_note VARCHAR(500) NULL COMMENT '流式说明',
   report_reason VARCHAR(500) NULL COMMENT '未出原因',
   remark VARCHAR(1000) NULL COMMENT '备注',
+  transient_cell_line VARCHAR(200) NULL COMMENT '瞬转细胞系',
+  tumor_cell_line VARCHAR(200) NULL COMMENT '肿瘤细胞系',
   eng_type VARCHAR(128) NULL COMMENT '改造类型',
   eng_method VARCHAR(128) NULL COMMENT '改造方式',
   eng_parent_seq VARCHAR(500) NULL COMMENT '改造序列或母本',

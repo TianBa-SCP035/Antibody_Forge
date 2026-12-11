@@ -166,6 +166,8 @@ class DiscoverySynthesisOrder(Base):
     flow_note: Mapped[str | None] = mapped_column(String(500), comment="流式说明")
     report_reason: Mapped[str | None] = mapped_column(String(500), comment="未出原因")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
+    transient_cell_line: Mapped[str | None] = mapped_column(String(200), comment="瞬转细胞系")
+    tumor_cell_line: Mapped[str | None] = mapped_column(String(200), comment="肿瘤细胞系")
     eng_type: Mapped[str | None] = mapped_column(String(128), comment="改造类型")
     eng_method: Mapped[str | None] = mapped_column(String(128), comment="改造方式")
     eng_parent_seq: Mapped[str | None] = mapped_column(String(500), comment="改造序列或母本")
@@ -238,6 +240,8 @@ class DiscoverySynthesisOrder(Base):
             "flow_note": self.flow_note,
             "report_reason": self.report_reason,
             "remark": self.remark,
+            "transient_cell_line": self.transient_cell_line,
+            "tumor_cell_line": self.tumor_cell_line,
             "eng_type": self.eng_type,
             "eng_method": self.eng_method,
             "eng_parent_seq": self.eng_parent_seq,

@@ -585,6 +585,32 @@
               <span v-if="row.flow_has_cell" class="flow-has-cell-yes">有</span>
             </span>
           </template>
+          <template #header-assay_cell_lines>
+            <span class="assay-cell-split assay-cell-head">
+              <span>瞬转细胞系</span>
+              <span>肿瘤细胞系</span>
+            </span>
+          </template>
+          <template #assay_cell_lines="{ row }">
+            <div class="assay-cell-split" @click.stop>
+              <el-input
+                v-model="row.transient_cell_line"
+                class="assay-cell-line-input"
+                maxlength="200"
+                :disabled="!canEditField(row, 'transient_cell_line')"
+                placeholder="瞬转细胞系"
+                @change="persistRow(row, 'transient_cell_line')"
+              />
+              <el-input
+                v-model="row.tumor_cell_line"
+                class="assay-cell-line-input"
+                maxlength="200"
+                :disabled="!canEditField(row, 'tumor_cell_line')"
+                placeholder="肿瘤细胞系"
+                @change="persistRow(row, 'tumor_cell_line')"
+              />
+            </div>
+          </template>
           <template #flow_plan_date="{ row }">
             <el-date-picker
               class="flow-cell-editor flow-plan-date"
@@ -1248,6 +1274,7 @@ import {
   flowPageStatusText,
   flowPageStatusTone,
   flowPositiveRateText,
+  withAssayCellLineColumn,
   withFlowPageColumns,
   flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
@@ -1563,6 +1590,7 @@ export default {
       return FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
     },
     flowPagePlaceMissing() {
+      if (!this.flowPending) return { assay_cell_lines: 'remark' }
       return {
         flow_recheck: 'status',
         flow_recheck_note: 'flow_recheck',
@@ -1575,7 +1603,8 @@ export default {
     workbenchColumns() {
       const columns = columnsForRates(this.canViewPositiveRate)
       const visible = this.flowPending ? withoutFlowPendingHidden(columns) : columns
-      return this.flowPending ? withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS) : visible
+      const lined = this.flowPending ? withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS) : visible
+      return this.flowPending ? lined : withAssayCellLineColumn(lined)
     },
     resultPlaceAfter() {
       const place = placeAfterForRates(this.canViewPositiveRate)
@@ -4029,6 +4058,32 @@ html.dark .drift-adopt-btn:hover {
   margin: 8px 0 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.assay-cell-split {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+.assay-cell-head {
+  font-size: 12px;
+  line-height: 1.2;
+}
+.assay-cell-head > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.list-data-table :deep(td.assay-cell-line-column .cell) {
+  min-width: 0;
+}
+.assay-cell-split :deep(.assay-cell-line-input) {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+}
+.assay-cell-split :deep(.el-input__wrapper) {
+  width: 100%;
+  min-width: 0;
 }
 .affinity-excel-stage :deep(.preview-sheet td) {
   max-width: none;

@@ -203,6 +203,8 @@ export const PM_EDIT_FIELD_KEYS = new Set([
   'eng_parent_seq',
   'eng_requirement',
   'remark',
+  'transient_cell_line',
+  'tumor_cell_line',
 ]);
 
 export const AFFINITY_EDIT_FIELD_KEYS = new Set([
@@ -438,6 +440,18 @@ export const FIELDS = defineFields({
     list: { minWidth: 160 },
     sheet: { minWidth: 160 },
     drawer: { wide: true },
+  },
+  transient_cell_line: {
+    label: '瞬转细胞系',
+    type: 'text',
+    max: 200,
+    sheet: { minWidth: 140 },
+  },
+  tumor_cell_line: {
+    label: '肿瘤细胞系',
+    type: 'text',
+    max: 200,
+    sheet: { minWidth: 140 },
   },
   affinity_result: {
     label: '亲和力总结',
@@ -801,10 +815,28 @@ export const WORKBENCH_COLUMNS = [
   synthesisActions,
 ]
 
+/** 合成与验证列表：检测备注右边一列，格子里左边瞬转、右边肿瘤。流式页不加。 */
+export const ASSAY_CELL_LINE_COLUMN = Object.freeze({
+  key: 'assay_cell_lines',
+  label: '瞬转/肿瘤细胞系',
+  defaultVisible: true,
+  minWidth: 220,
+  className: 'assay-cell-line-column',
+  showOverflowTooltip: false,
+})
+
+export function withAssayCellLineColumn(columns) {
+  const list = columns || []
+  if (list.some((column) => column.key === ASSAY_CELL_LINE_COLUMN.key)) return list
+  const at = list.findIndex((column) => column.key === 'remark')
+  if (at < 0) return [...list, ASSAY_CELL_LINE_COLUMN]
+  return [...list.slice(0, at + 1), ASSAY_CELL_LINE_COLUMN, ...list.slice(at + 1)]
+}
+
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_codes', 'project_code', 'target_name', 'target_type', 'mouse_strain',
   'order_no', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date',
-  'affinity_date', 'affinity_result', 'flow_date', 'remark', 'flow_note', 'report_reason', 'selection_method',
+  'affinity_date', 'affinity_result', 'flow_date', 'remark', 'transient_cell_line', 'tumor_cell_line', 'flow_note', 'report_reason', 'selection_method',
   'is_rechoose', 'affinity_owner', 'owner', 'synthetic_corp', 'order_sender', 'order_kind', 'supply_mode', 'pm',
   'study_type', 'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);
@@ -814,6 +846,10 @@ export const SHEET_COLUMN_ORDER = createColumnOrder(
   SHEET_COLUMNS,
   {
     pinFirstKey: 'sort_order',
+    placeMissingAfter: {
+      transient_cell_line: 'remark',
+      tumor_cell_line: 'transient_cell_line',
+    },
   },
 );
 
@@ -826,6 +862,9 @@ export const FLOW_PENDING_HIDDEN_KEYS = new Set([
   'affinity_raw_data',
   'protein_affinity',
   'owner',
+  'transient_cell_line',
+  'tumor_cell_line',
+  'assay_cell_lines',
 ]);
 
 export const FLOW_PENDING_DRAWER_HIDDEN_KEYS = new Set([
@@ -982,7 +1021,7 @@ const [QUEUE_SECTION, ...DETAIL_SECTIONS] = editorSections(FIELDS, [
   },
   {
     title: '项目信息',
-    fields: ['project_code', 'mouse_strain', 'pm', 'study_type', TARGET_DRAWER_FIELD, 'target_codes', 'remark'],
+    fields: ['project_code', 'mouse_strain', 'pm', 'study_type', TARGET_DRAWER_FIELD, 'target_codes', 'remark', 'transient_cell_line', 'tumor_cell_line'],
   },
   {
     title: '合成订单',

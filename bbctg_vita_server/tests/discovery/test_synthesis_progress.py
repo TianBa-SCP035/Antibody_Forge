@@ -2486,6 +2486,14 @@ class ArrivalTargetOrderTests(DbTestCase):
             exported,
             [(item[1], item[2]) for item in expected],
         )
+        self.assertEqual(headers[headers.index("检测备注") + 1], "瞬转细胞系")
+        self.assertEqual(headers[headers.index("瞬转细胞系") + 1], "肿瘤细胞系")
+
+        flow_output, _flow_name = service.export_list_workbook(self.db, {"flow_pending": True})
+        flow_headers = [cell.value for cell in next(load_workbook(flow_output).active.iter_rows(max_row=1))]
+        self.assertNotIn("瞬转细胞系", flow_headers)
+        self.assertEqual(flow_headers[flow_headers.index("检测备注") + 1], "未出原因")
+        self.assertEqual(flow_headers.count("肿瘤细胞系"), 1)
 
     def test_mysql_order_sql_only_null_checks_arrival_date(self):
         from sqlalchemy.dialects import mysql
@@ -2513,6 +2521,46 @@ class ArrivalTargetOrderTests(DbTestCase):
         self.assertNotIn("!= ''", flow_sql)
         self.assertIn("arrival_date IS NOT NULL", flow_sql)
         self.assertNotIn(AFFINITY_RESULT_ALL_NEG, flow_sql)
+
+
+class CellLineFieldTests(DbTestCase):
+    """瞬转、肿瘤细胞系跟检测备注同一批人能改。空存 NULL，不回填旧单。"""
+
+    tables = TABLES
+
+    def test_blank_is_null_and_same_editors_as_remark(self):
+        old = service.save(self.db, {"target_name": "旧"})
+        saved = service.save(
+            self.db,
+            {"target_name": "新", "transient_cell_line": "  CHO ", "tumor_cell_line": " "},
+        )
+        self.assertEqual(saved["transient_cell_line"], "CHO")
+        self.assertIsNone(saved["tumor_cell_line"])
+        self.assertIsNone(old["transient_cell_line"])
+        self.assertIsNone(self.db.get(DiscoverySynthesisOrder, old["id"]).tumor_cell_line)
+        cleared = service.save(self.db, {"id": saved["id"], "transient_cell_line": ""})
+        self.assertIsNone(cleared["transient_cell_line"])
+        with self.assertRaises(ValueError):
+            service.save(self.db, {"id": saved["id"], "tumor_cell_line": "x" * 201})
+        self.assertIsNone(self.db.get(DiscoverySynthesisOrder, saved["id"]).tumor_cell_line)
+        later = service.save(self.db, {"target_name": "再"})
+        self.assertIsNone(later["transient_cell_line"])
+        self.assertIsNone(later["tumor_cell_line"])
+
+        pm = frozenset({"pm"})
+        owned = service.save(self.db, {"target_name": "CD9", "pm": "张赞"})
+        edited = service.save(
+            self.db,
+            {"id": owned["id"], "transient_cell_line": "293", "tumor_cell_line": "Raji"},
+            created_by="张赞",
+            scopes=pm,
+        )
+        self.assertEqual(edited["transient_cell_line"], "293")
+        self.assertEqual(edited["tumor_cell_line"], "Raji")
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": owned["id"], "transient_cell_line": "x"}, scopes=frozenset({"affinity"}))
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": owned["id"], "tumor_cell_line": "x"}, scopes=frozenset({"flow"}))
 
 
 class FlowPageRulesTests(DbTestCase):

@@ -43,7 +43,10 @@ export function filterRouteTree(
         children,
         meta: {
           ...route.meta,
-          order: state?.sort_order ?? route.meta?.order,
+          // 同一开关再挂一个入口时，排序号会把新入口拽到原入口旁边。orderPinned 只留路由自己的 order，开关仍管显隐。
+          order: route.meta?.orderPinned
+            ? route.meta?.order
+            : (state?.sort_order ?? route.meta?.order),
         },
       };
     })

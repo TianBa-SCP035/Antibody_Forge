@@ -91,7 +91,7 @@ ACCESS = ModuleAccess(
         "titer_order": "效价工单",
     },
     features=(
-        menu("menu.serum", "小鼠免疫菜单", "控制小鼠免疫模块菜单显示", sort_order=10, path="/serum",
+        menu("menu.serum", "免疫", "控制免疫模块菜单显示", sort_order=10, path="/serum",
              icon="lucide:test-tube"),
         menu("menu.serum.workbench", "免疫工作台", "控制免疫工作台菜单显示", sort_order=5, path="/serum/workbench",
              icon="lucide:layout-dashboard", parent_code="menu.serum"),

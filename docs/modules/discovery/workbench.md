@@ -4,7 +4,7 @@
 
 ## 1. 入口与权限
 
-前端路由为 `/discovery/workbench`。菜单功能开关为 `menu.discovery.workbench`。
+前端路由为 `/discovery/workbench`。菜单功能开关为 `menu.discovery.workbench`。侧栏「抗体发现」下另有「噬菌体」（`/discovery/phage`），权限和开关与发现工作台相同，页面只写还没开放。
 
 | 权限码 | 范围 |
 |---|---|

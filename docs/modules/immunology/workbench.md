@@ -139,7 +139,7 @@
 
 ## 8. 免疫LNP下单中转
 
-菜单在小鼠免疫下，路由 `/serum/lnp-handoff`（路由名 `SerumLnpHandoff`），标题「免疫LNP下单中转」。不新登记页面权限和菜单开关，沿用 `serum.page.detail` 和 `menu.serum.list`。样式与免疫实验列表相同：大号表、浅底表头。
+菜单在免疫下，路由 `/serum/lnp-handoff`（路由名 `SerumLnpHandoff`），标题「免疫LNP下单中转」。不新登记页面权限和菜单开关，沿用 `serum.page.detail` 和 `menu.serum.list`。样式与免疫实验列表相同：大号表、浅底表头。
 
 按自然周列出方案里抗原是 LNP、并且 `serum_imm_step.date_actual` 落在周一到周日的常规给药。没有实际日期的不进。`stage_name` 以「冲击」开头的不进，临时单也不进，这两类仍在现有 LNP 下单页手填，这页不改下单页，也不做备注下单。冲击步骤不写入每周需求。筛选写成几号到几号，例如 `12.7-12.13`，默认当周。不只限新项目。
 

@@ -1,13 +1,14 @@
-# 抗体发现 · 合成与验证
+# 抗体检测 · 合成与验证
 
 > 跟踪算法挑选序列的合成下单、到货，以及流式结合与亲和力初筛验证和序列改造进度。一行对应一个合成与验证批次（含常规外送合成、内部转染、改亚型及序列改造）；详细的结合/亲和力数据分析在 One 系统完成，本模块只记录进度与初筛结论。NGS测序送合成会在这里新建一条常规合成、合成到货的工单。相关：[项目工作台共用约定](../workbench.md) · [发现工作台](./workbench.md) · [NGS测序](./ngs.md) · [千鼠万抗 · 靶点库](../atlas/target-library.md) · [认证与权限](../../auth-permissions.md)
 
 ## 1. 入口与权限
 
 - **前端路由**：`/discovery/synthesis-progress`（组件 `src/views/Discovery/synthesis/SynthesisProgress.vue`；启用 `keepAlive`，切走超过 10 分钟再次进入时静默刷新）。
-- **流式待检测**：菜单在合成与验证和 NGS测序之间，路由 `/discovery/flow-pending`（路由名 `DiscoveryFlowPending`），仍是上面这个组件。权限和菜单开关不新登记，沿用 `discovery.page.synthesis_progress` 和 `menu.discovery.synthesis_progress`。列表、表头取值、统计和导出在服务端强制 `flow_status == 流式待检测`（请求体 `flow_pending: true`），这一页清不掉；不要求主状态是待检测或检测中。合成与验证不传这个条件。列表和页内 Excel 不显示亲和力日期、亲和力总结、亲和力人员、亲和力阳性率、原始数据、蛋白亲和力、负责人；流式日期、流式结果、流式阳性率、功能实验和其余列留下。上传、编辑仍按原权限。两边读写同一张 `discovery_synthesis_order`。筛选记在 `synthesisFlowPending`，列偏好 `discoveryFlowPendingViewPrefs.v1`，Excel 列序 `discoveryFlowPendingSheetColumnOrder.v1`，和合成与验证分开。导出文件名是「流式待检测」，表里同样去掉上述列。
+- **流式待检测**：菜单在抗体检测下、合成与验证旁边，路由 `/discovery/flow-pending`（路由名 `DiscoveryFlowPending`），仍是上面这个组件。权限和菜单开关不新登记，沿用 `discovery.page.synthesis_progress` 和 `menu.discovery.synthesis_progress`。列表、表头取值、统计和导出在服务端强制 `flow_status == 流式待检测`（请求体 `flow_pending: true`），这一页清不掉；不要求主状态是待检测或检测中。合成与验证不传这个条件。列表和页内 Excel 不显示亲和力日期、亲和力总结、亲和力人员、亲和力阳性率、原始数据、蛋白亲和力、负责人；流式日期、流式结果、流式阳性率、功能实验和其余列留下。上传、编辑仍按原权限。两边读写同一张 `discovery_synthesis_order`。筛选记在 `synthesisFlowPending`，列偏好 `discoveryFlowPendingViewPrefs.v1`，Excel 列序 `discoveryFlowPendingSheetColumnOrder.v1`，和合成与验证分开。导出文件名是「流式待检测」，表里同样去掉上述列。
 - **默认顺序**：没点列头、也没按队列号排时，合成与验证和流式待检测用同一套。有亲和力日期，或传过亲和力结果的工单在前；谁更近，看三样里最晚的时间：亲和力结果上传时间、亲和力日期（当天 0 点）、这次新写上亲和力日期的时刻。新上传一份亲和力结果，或新写上亲和力日期（日期本身更早也算），这张工单到第一行，原来靠前的依次往后，没有这两样的不插到前面。之后改备注、改别的格子不会把这张单再往前推。点了列头就按那一列排，关掉页面再进来仍是上面这套；队列号排序这次点了就按队列，关掉再进同样回到这套。导出没带 `sort_field` 时一样。新写上日期的时刻记在附件表一条内部记录（`file_kind = aff_touch`），不出现在文件列表，不参与阳性率，不改表结构，也不给旧单补名次。旧单仍按已有的亲和力日期和亲和力结果上传时间排。
-- **菜单功能开关**：`menu.discovery`（抗体发现）、`menu.discovery.synthesis_progress`（合成与验证，流式待检测共用）。
+- **菜单**：侧栏父级「抗体检测」不新登记开关，权限用 `discovery.page.synthesis_progress`。合成与验证和流式待检测仍共用 `menu.discovery.synthesis_progress`。关掉抗体发现的 `menu.discovery` 不会藏这两页。
+- **细胞系下单**：侧栏顶层入口，路由 `/cell-line-order`。权限沿用 `discovery.page.synthesis_progress`，不新登记菜单开关。页面只写还没开放，没有表单、保存或建表。
 - **接口前缀**：`/api/discovery/synthesis-progress`。
 - **权限控制**：多项编辑权限同时具备时取并集；超级管理员（`is_superuser`）具备除查看合成阳性率以外的全部权限。`已取消` 工单只给全部编辑（`edit`）或同时具备亲和力与流式权限的人看，其他人看不到，状态筛里也不给这一项。这两类人没在状态筛选里选「已取消」时，列表、统计和导出都不含 `status == '已取消'`；筛选项仍留着，选上才出现。浏览器里以前记住的筛选，第一次打开不把「已取消」当成已选。
 

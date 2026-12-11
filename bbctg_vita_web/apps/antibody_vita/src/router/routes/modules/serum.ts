@@ -12,7 +12,7 @@ const routes: RouteRecordRaw[] = [
       icon: 'lucide:test-tube',
       featureCode: 'menu.serum',
       order: 10,
-      title: '小鼠免疫',
+      title: '免疫',
       authority: [
         'serum.page.workbench',
         'serum.page.list',

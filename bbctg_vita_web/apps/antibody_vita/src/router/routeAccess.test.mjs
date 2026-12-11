@@ -29,8 +29,11 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/serum/titer-orders', 'serum.page.titer_order'],
     ['/serum/blocking', 'serum.page.titer_order'],
     ['/discovery/workbench', 'discovery.page.workbench'],
+    ['/discovery/phage', 'discovery.page.workbench'],
     ['/discovery/ngs', 'discovery.page.ngs'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
+    ['/discovery/flow-pending', 'discovery.page.synthesis_progress'],
+    ['/cell-line-order', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
     ['/molecular-cell/library-construction/result', 'molecular.page.library_detail'],
     ['/molecular-cell/cell-checkout', 'molecular.cell_checkout.manage'],
@@ -152,6 +155,40 @@ test('祖先路由的 authority 与子路由一并校验', () => {
   ]
   assert.equal(canAccessRoutePath('/parent/child', mockRoutes, checker(['child.view'])), false)
   assert.equal(canAccessRoutePath('/parent/child', mockRoutes, checker(['parent.view', 'child.view'])), true)
+})
+
+test('噬菌体沿用发现工作台开关，顺序钉在两个工作台后面', async () => {
+  const { filterRouteTree } = await import('./featureFilter.ts')
+  const discovery = allRoutes.find((route) => route.name === 'Discovery')
+  const filtered = filterRouteTree(
+    [discovery],
+    new Map([
+      ['menu.discovery', { code: 'menu.discovery', enabled: true, visible: true, sort_order: 15 }],
+      ['menu.discovery.workbench', { code: 'menu.discovery.workbench', enabled: true, visible: true, sort_order: 5 }],
+      ['menu.discovery.legacy_workbench', { code: 'menu.discovery.legacy_workbench', enabled: true, visible: true, sort_order: 6 }],
+      ['menu.discovery.ngs', { code: 'menu.discovery.ngs', enabled: true, visible: true, sort_order: 15 }],
+    ]),
+    false,
+  )
+  const byTitle = Object.fromEntries(filtered[0].children.map((child) => [child.meta.title, child.meta.order]))
+  assert.equal(byTitle['发现工作台'], 5)
+  assert.equal(byTitle['发现旧工作台'], 6)
+  assert.equal(byTitle['噬菌体'], 7)
+  assert.equal(filtered[0].children.find((child) => child.meta.title === 'NGS测序').meta.hideInMenu, true)
+  assert.equal(
+    canAccessRoutePath('/discovery/phage', allRoutes, checker(['discovery.page.workbench']), {
+      stateMap: new Map([
+        ['menu.discovery', { code: 'menu.discovery', enabled: true, visible: true }],
+        ['menu.discovery.workbench', { code: 'menu.discovery.workbench', enabled: false, visible: true }],
+      ]),
+      treatMissingFeatureAsHidden: false,
+    }),
+    false,
+  )
+  assert.equal(
+    canAccessRoutePath('/cell-line-order', allRoutes, checker(['discovery.page.workbench'])),
+    false,
+  )
 })
 
 test('featureCode 过滤与路由生成的过滤行为一致', () => {

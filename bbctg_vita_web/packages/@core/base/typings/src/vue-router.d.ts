@@ -122,6 +122,10 @@ interface RouteMeta {
    */
   order?: number;
   /**
+   * 为 true 时菜单排序用路由自己的 order，不用功能开关上的 sort_order。
+   */
+  orderPinned?: boolean;
+  /**
    * 菜单所携带的参数
    */
   query?: Recordable;

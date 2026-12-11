@@ -231,6 +231,38 @@ describe('generateMenus', () => {
     expect(menus).toEqual([]);
   });
 
+  it('hides a folder when every remaining child is hideInMenu', () => {
+    const routes = [
+      {
+        meta: { title: '抗体发现' },
+        name: 'Discovery',
+        path: '/discovery',
+        children: [
+          {
+            meta: { hideInMenu: true, title: 'NGS测序' },
+            name: 'DiscoveryNgs',
+            path: '/discovery/ngs',
+          },
+        ],
+      },
+      {
+        meta: { hideChildrenInMenu: true, title: '关于' },
+        name: 'about',
+        path: '/about',
+        children: [
+          {
+            meta: { title: '团队' },
+            name: 'team',
+            path: '/about/team',
+          },
+        ],
+      },
+    ] as RouteRecordRaw[];
+
+    const menus = generateMenus(routes, mockRouter as any);
+    expect(menus.map((menu) => menu.name)).toEqual(['关于']);
+  });
+
   it('uses menuTitle for the sidebar when it differs from title', () => {
     const routesWithMenuTitle = [
       {

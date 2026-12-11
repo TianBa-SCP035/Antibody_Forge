@@ -5,7 +5,7 @@
 ## 1. 入口与权限
 
 - **前端路由**：`/discovery/ngs`（`src/views/Discovery/ngs/NgsList.vue`）。
-- **菜单**：`menu.discovery`、`menu.discovery.ngs`，排在合成与验证下面。
+- **菜单**：侧栏不显示（`hideInMenu`）。路径仍是 `/discovery/ngs`，页面、数据、`discovery.page.ngs` 和开关 `menu.discovery`、`menu.discovery.ngs` 都留着。分子与细胞里的「NGS入库记录」是另一页，不跟着藏。
 - **接口前缀**：`/api/discovery/ngs`。
 
 | 权限码 | 作用 |

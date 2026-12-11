@@ -2,14 +2,13 @@ import type { RouteRecordRaw } from 'vue-router';
 
 const DISCOVERY_WORKBENCH_TAB_GROUP = '/discovery/workbench';
 const DISCOVERY_LEGACY_TAB_GROUP = '/discovery/legacy-workbench';
+const DISCOVERY_PHAGE_TAB_GROUP = '/discovery/phage';
 const DISCOVERY_NGS_TAB_GROUP = '/discovery/ngs';
-const DISCOVERY_SYNTHESIS_TAB_GROUP = '/discovery/synthesis-progress';
-const DISCOVERY_FLOW_PENDING_TAB_GROUP = '/discovery/flow-pending';
 
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      authority: ['discovery.page.workbench', 'discovery.page.legacy_workbench', 'discovery.page.ngs', 'discovery.page.synthesis_progress'],
+      authority: ['discovery.page.workbench', 'discovery.page.legacy_workbench', 'discovery.page.ngs'],
       featureCode: 'menu.discovery',
       icon: 'lucide:microscope',
       order: 15,
@@ -50,33 +49,20 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        name: 'DiscoverySynthesisProgress',
-        path: '/discovery/synthesis-progress',
-        component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
+        name: 'DiscoveryPhage',
+        path: '/discovery/phage',
+        component: () => import('#/views/common/UnopenedPage.vue'),
         meta: {
-          authority: ['discovery.page.synthesis_progress'],
-          featureCode: 'menu.discovery.synthesis_progress',
+          authority: ['discovery.page.workbench'],
+          featureCode: 'menu.discovery.workbench',
           fullPathKey: false,
-          icon: 'lucide:list-checks',
+          icon: 'lucide:atom',
           keepAlive: true,
-          order: 10,
-          tabGroup: DISCOVERY_SYNTHESIS_TAB_GROUP,
-          title: '合成与验证',
-        },
-      },
-      {
-        name: 'DiscoveryFlowPending',
-        path: '/discovery/flow-pending',
-        component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
-        meta: {
-          authority: ['discovery.page.synthesis_progress'],
-          featureCode: 'menu.discovery.synthesis_progress',
-          fullPathKey: false,
-          icon: 'lucide:waves',
-          keepAlive: true,
-          order: 12,
-          tabGroup: DISCOVERY_FLOW_PENDING_TAB_GROUP,
-          title: '流式待检测',
+          order: 7,
+          // 和发现工作台共用开关，排序号本来会写成 5，把这一页插到两个工作台中间。
+          orderPinned: true,
+          tabGroup: DISCOVERY_PHAGE_TAB_GROUP,
+          title: '噬菌体',
         },
       },
       {
@@ -87,6 +73,7 @@ const routes: RouteRecordRaw[] = [
           authority: ['discovery.page.ngs'],
           featureCode: 'menu.discovery.ngs',
           fullPathKey: false,
+          hideInMenu: true,
           icon: 'lucide:dna',
           keepAlive: true,
           order: 15,

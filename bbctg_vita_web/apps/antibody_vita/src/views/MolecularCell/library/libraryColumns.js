@@ -96,8 +96,10 @@ const SAMPLE_TYPE_OPTIONS = [
   { value: 'lite', label: 'Lite' },
   { value: 'rnvm_blood', label: 'RNVM眼眶血' },
   { value: 'phage', label: '噬菌体' },
+  { value: 'phage_plasmid', label: '噬菌体质粒' },
 ]
 const PLASMA_SAMPLE_TYPE_OPTIONS = SAMPLE_TYPE_OPTIONS.filter((item) => item.value === 'nano' || item.value === 'lite')
+const SAMPLE_TYPE_OPTIONS_WITHOUT_PHAGE_PLASMID = SAMPLE_TYPE_OPTIONS.filter((item) => item.value !== 'phage_plasmid')
 const PHAGE_EXPERIMENT_TYPE_OPTIONS = ['抗体发现', '亲和力改造']
 const INDEX_MODE_OPTIONS = [
   { value: 'none', label: '不加 Barcode' },
@@ -146,10 +148,11 @@ export function sampleTypeLabel(value) {
 export function optionsForBuild(options, buildType) {
   return options.filter((item) => !item.builds || item.builds.includes(buildType))
 }
-/** 随建库类型变化的可选项：样品来源按类型过滤，浆细胞 NGS 的样品类型只有 Nano / Lite；其余返回 null。 */
+/** 随建库类型变化的可选项：样品来源按类型过滤；浆细胞 NGS 的样品类型只有 Nano / Lite；噬菌体质粒只出现在噬菌体 NGS。其余返回 null。 */
 export function libraryFieldOptions(field, row) {
   if (field.key === 'sample_source') return optionsForBuild(SAMPLE_SOURCE_OPTIONS, row?.build_type)
   if (field.key === 'sample_type' && row?.build_type === BUILD_PLASMA_NGS) return PLASMA_SAMPLE_TYPE_OPTIONS
+  if (field.key === 'sample_type' && row?.build_type !== BUILD_PHAGE_NGS) return SAMPLE_TYPE_OPTIONS_WITHOUT_PHAGE_PLASMID
   return null
 }
 
@@ -428,6 +431,7 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 100 },
     sheet: { minWidth: 110 },
   },
+  plasmid_handoff_person: { ...shortText('质粒交接人'), list: { show: true, minWidth: 120 } },
   started_at: dateField('开始时间', allValues('date', { range: 'startedRange' })),
   finished_at: dateField('完成时间', allValues('date', { range: 'finishedRange' })),
   cell_type: {
@@ -681,19 +685,33 @@ const PROFILE_SECTIONS = {
 
 export const PHAGE_NGS_SAMPLE_KEYS = [
   'received_on',
+  'plasmid_handoff_person',
   'source_project_code',
+  'mouse_strain',
+  'target_name',
+  'study_type',
+  'pm',
+  'priority',
   'sample_batch',
   'sample_concentration',
   'positive_rate',
   'sample_qc',
 ]
+const PHAGE_NGS_SAMPLE_LABELS = {
+  received_on: '质粒交接日期',
+  sample_qc: '质控结论',
+}
 
-/** 样品权限看噬菌体 NGS 时，列表和 Excel 只留这六列。 */
+/** 样品权限看噬菌体 NGS 时，列表和 Excel 只留这些样品列。交接日期、质控只在这一视图改名。 */
 export function phageNgsSampleColumns(columns) {
   const rank = new Map(PHAGE_NGS_SAMPLE_KEYS.map((key, index) => [key, index]))
   return columns
     .filter((column) => column.key === 'actions' || rank.has(column.key))
-    .map((column) => (column.key === 'actions' ? column : { ...column, defaultVisible: true }))
+    .map((column) => {
+      if (column.key === 'actions') return column
+      const label = PHAGE_NGS_SAMPLE_LABELS[column.key]
+      return { ...column, defaultVisible: true, ...(label ? { label } : {}) }
+    })
     .sort((left, right) => {
       if (left.key === 'actions') return 1
       if (right.key === 'actions') return -1
@@ -701,9 +719,17 @@ export function phageNgsSampleColumns(columns) {
     })
 }
 
+function phageNgsSampleEditorFields() {
+  return PHAGE_NGS_SAMPLE_KEYS.map((key) => {
+    if (key === 'target_name') return TARGET_DRAWER_FIELD
+    const label = PHAGE_NGS_SAMPLE_LABELS[key]
+    return label ? { key, label } : key
+  })
+}
+
 export function orderEditorSections(buildType, order, options = {}) {
   if (options.sampleOnly && buildType === BUILD_PHAGE_NGS) {
-    return editorSections(FIELDS, [{ title: '噬菌体样品', fields: PHAGE_NGS_SAMPLE_KEYS }])
+    return editorSections(FIELDS, [{ title: '噬菌体样品', fields: phageNgsSampleEditorFields() }])
   }
   const indexFields = Object.keys(INDEX_KEY_MODES).filter((key) => INDEX_KEY_MODES[key].includes(order?.index_mode))
   const basicFields = [
@@ -726,6 +752,7 @@ export function orderEditorSections(buildType, order, options = {}) {
         'status',
         'priority',
         'owner',
+        ...(buildType === BUILD_PHAGE_NGS ? ['plasmid_handoff_person'] : []),
         'library_batch_no',
         'build_remark',
         'fridge_location',
@@ -835,6 +862,7 @@ const PROFILE_SHEET_KEYS = {
     'sample_concentration',
     'positive_rate',
     'sample_qc',
+    'plasmid_handoff_person',
     'fragment_size_bp',
     'library_concentration',
     'library_location',
@@ -867,6 +895,7 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'status',
   'priority',
   'owner',
+  'plasmid_handoff_person',
   'started_at',
   'finished_at',
   'received_on',
@@ -936,7 +965,7 @@ export function sheetColumnsForBuild(buildType, options = {}) {
   return phageNgsSampleView(buildType, options) ? phageNgsSampleColumns(columns) : columns
 }
 
-/** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。样品权限看噬菌体 NGS 时只留六列。 */
+/** 工作台列同样只留该类型有的字段；未选类型时是全部列。操作列始终保留。样品权限看噬菌体 NGS 时只留样品列。 */
 export function workbenchColumnsForBuild(buildType, options = {}) {
   if (!buildType) return WORKBENCH_COLUMNS
   const columns = withConcentrationLabels(
@@ -952,7 +981,7 @@ export function workbenchColumnsForBuild(buildType, options = {}) {
 
 const SHEET_COLUMN_ORDERS = new Map()
 
-/** 每种建库类型单独记 Excel 列序和列宽，不写回其他类型。未选类型用原来的总列序。样品权限的噬菌体 NGS 另记一套六列。 */
+/** 每种建库类型单独记 Excel 列序和列宽，不写回其他类型。未选类型用原来的总列序。样品权限的噬菌体 NGS 另记一套。 */
 export function sheetColumnOrderForBuild(buildType, options = {}) {
   if (!buildType) return SHEET_COLUMN_ORDER
   const sampleOnly = phageNgsSampleView(buildType, options)
@@ -963,6 +992,18 @@ export function sheetColumnOrderForBuild(buildType, options = {}) {
       createColumnOrder(
         `libraryConstructionSheetColumnOrder.v6.${cacheKey}`,
         sheetColumnsForBuild(buildType, { sampleOnly }),
+        {
+          placeMissingAfter: sampleOnly
+            ? {
+              plasmid_handoff_person: 'received_on',
+              mouse_strain: 'source_project_code',
+              target_name: 'mouse_strain',
+              study_type: 'target_name',
+              pm: 'study_type',
+              priority: 'pm',
+            }
+            : { plasmid_handoff_person: 'owner' },
+        },
       ),
     )
   }
@@ -977,6 +1018,7 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sample_type',
   'library_code',
   'owner',
+  'plasmid_handoff_person',
   'status',
   'priority',
   'mouse_strain',

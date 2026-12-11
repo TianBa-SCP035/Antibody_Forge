@@ -73,6 +73,7 @@ class MolecularLibraryOrder(Base):
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="待处理", comment="状态")
     priority: Mapped[str] = mapped_column(String(24), nullable=False, default="正常", comment="优先级")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
+    plasmid_handoff_person: Mapped[str | None] = mapped_column(String(64), comment="质粒交接人")
     started_at: Mapped[date | None] = mapped_column(Date, comment="工单开始日期")
     finished_at: Mapped[date | None] = mapped_column(Date, comment="工单完成日期")
 

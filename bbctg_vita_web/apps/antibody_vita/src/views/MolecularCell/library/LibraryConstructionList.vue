@@ -1594,8 +1594,16 @@ export default {
       if (key === 'i7_sequence' || key === 'i5_sequence') return this.normalizeSheetSequence(key, text)
       if (key === 'library_code') return this.coerceSheetField(key, String(text ?? '').toUpperCase(), row)
       const result = this.coerceSheetField(key, text, row)
-      if (result.reason === 'option' && ROW_OPTION_REASONS[key] && this.coerceSheetField(key, text).ok) {
-        return { ok: false, reason: ROW_OPTION_REASONS[key] }
+      if (result.reason === 'option' && this.coerceSheetField(key, text).ok) {
+        if (
+          key === 'sample_type'
+          && row?.build_type
+          && row.build_type !== BUILD_PLASMA_NGS
+          && row.build_type !== BUILD_PHAGE_NGS
+        ) {
+          return { ok: false, reason: 'phagePlasmid' }
+        }
+        if (ROW_OPTION_REASONS[key]) return { ok: false, reason: ROW_OPTION_REASONS[key] }
       }
       return result
     },
@@ -1619,6 +1627,7 @@ export default {
       if (reason === 'sequence') return `${label}只能包含 IUPAC 碱基字符`
       if (reason === 'index') return `当前 Barcode 方式不填写「${label}」`
       if (reason === 'plasma') return '浆细胞 NGS 的样品类型只能是 Nano 或 Lite'
+      if (reason === 'phagePlasmid') return '噬菌体质粒只用于噬菌体 NGS'
       if (reason === 'source') return '样品来源与当前建库类型不匹配'
       if (reason === 'inapplicable') return `当前建库类型没有「${label}」`
       return ''

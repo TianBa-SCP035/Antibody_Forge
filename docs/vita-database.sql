@@ -850,6 +850,7 @@ CREATE TABLE IF NOT EXISTS molecular_library_order (
   status VARCHAR(24) NOT NULL DEFAULT '待处理' COMMENT '状态',
   priority VARCHAR(24) NOT NULL DEFAULT '正常' COMMENT '优先级',
   owner VARCHAR(64) NULL COMMENT '负责人',
+  plasmid_handoff_person VARCHAR(64) NULL COMMENT '质粒交接人',
   started_at DATE NULL COMMENT '工单开始日期',
   finished_at DATE NULL COMMENT '工单完成日期',
   rna_location VARCHAR(255) NULL COMMENT 'RNA存放位置',

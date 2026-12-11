@@ -16,7 +16,7 @@
 | `molecular.page.library` | `page` | 访问文库构建列表；查询列表（`/list`）、表头筛选值（`/column_values`）、已录入靶点（`/recorded_targets`）、下拉枚举（`/options`）、启用引物选项（`/catalog/options`）及导出列表（`/export_list`） |
 | `molecular.page.library_detail` | `page` | 访问文库质控详情页；查询工单质检文件与测序包（`/files/list`）、下载或在线预览文件（`/files/download`）、查询下拉枚举（`/options`）及启用引物选项（`/catalog/options`） |
 | `molecular.library.edit` | `action` | 新建、编辑、取消工单（`/save`、`/batch_save`），发现交接查询与创建（`/by-discovery`、`/handoff`），冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`），以及删除 NGS 入库记录（`/inbound_delete`）；申请人可以提交申请，但候选与提交返回不下发冻存位置。删除工单和交接要 `molecular.library.manage` |
-| `molecular.library.phage_ngs.sample` | `action` | 没有 `molecular.library.type.phage_ngs` 时可以新建噬菌体 NGS。列表、Excel、抽屉和详情只进出样品六项：交接日期、项目编号、样品批次、样品浓度、阳性率、质控（另有 `id`、`build_type`）。已有噬菌体 NGS 类型码或超级管理员仍看全部。噬菌体展示和其他类型不收成这六项。不进角色包 |
+| `molecular.library.phage_ngs.sample` | `action` | 没有 `molecular.library.type.phage_ngs` 时可以新建噬菌体 NGS。列表、Excel、抽屉和详情只进出这些样品项：质粒交接日期（`received_on`）、质粒交接人、项目编号、小鼠品系、靶点、课题类型、PM、优先级、样品批次、样品浓度、阳性率、质控结论（`sample_qc`），另有 `id`、`build_type`。靶点编号 `target_codes` 随靶点保存，不单独成列。文库样品（片段大小、文库位置、文库浓度）不返回、写不进。新建没传实验类型写成 `抗体发现`，没传样品类型写成 `噬菌体质粒`，这两列不在样品页上显示。已有噬菌体 NGS 类型码或超级管理员仍看全部，表头仍是交接日期、质控，不带这两个默认。噬菌体展示和其他类型不收成这些项。不进角色包 |
 | `molecular.library.manage` | `action` | 文库构建模块管理人：删除工单、单细胞孔板交到转染、一键交 NGS。只登记，不进角色包，不在这里授予。没有下面的按类型管理人码时，能管的类型跟类型码一样：一个类型码都没有就全部能管 |
 | `molecular.library.manage_type.phage_display` | `action` | 只管理噬菌体展示。只登记这一个类型，不进角色包。有这个码的人：开始、结束、备注、删除、交接、改工单内容和质检文件、未读，都只落在噬菌体展示；编辑也只这一类。查看仍按原来的类型码，孔板还能看。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.manage` | `action` | NGS入库记录模块管理人。删除入库记录走 `molecular.library.edit`，不走这个码。这一页还没有开始、结束、交接。只登记，不进角色包 |
@@ -36,7 +36,7 @@
 **按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划查看范围、不放行接口。没有 `molecular.library.manage_type.*` 时，编辑和质检也落在同一范围。有噬菌体展示管理人码时，编辑、质检改动和管理人动作只留噬菌体展示，列表仍按类型码显示。总管理杨静（工号 BJ1404）不按这个码收窄。只有这个码、没有文库编辑码时，删除和交 NGS 仍可对噬菌体展示操作。
 
 - 一个都没配的人不限；配了其中几种的人只能看、改这几种（多个取并集，角色和个人覆盖合并计算）；七种都配上的人一张工单都看不到，页面仍可进。超级管理员不受限。只配类型权限点 = 只能查看这些类型；再加编辑或质检权限 = 只能在这些类型里编辑或管质检。
-- 有 `molecular.library.phage_ngs.sample`、又没有噬菌体 NGS 类型码的人，查看范围之外多看见噬菌体 NGS。列表、保存、导出和 `/files/list` 对这一类只返回上面六项；详情不带质检文件。噬菌体展示仍按类型码返回完整工单。用看不见的字段筛选或排序时，噬菌体 NGS 不进入结果。
+- 有 `molecular.library.phage_ngs.sample`、又没有噬菌体 NGS 类型码的人，查看范围之外多看见噬菌体 NGS。列表、保存、导出和 `/files/list` 对这一类只返回上面这些样品项；详情不带质检文件。噬菌体展示仍按类型码返回完整工单。用看不见的字段（文库样品、建库编号、样品类型等）筛选或排序时，噬菌体 NGS 不进入结果。小鼠品系、靶点、课题类型、PM、优先级可以筛。
 - 范围由路由按权限算出、不取自请求，每个文库构建接口都按它收窄：列表、统计、表头筛选值、导出、已录入靶点只含范围内类型；冻存细胞出库申请只取范围内工单，含范围外工单的出库申请单不显示、不能审核。七种都配上时工单范围是空的，申请和候选同样没有，但出库审核列出并审核全部申请单。范围外的已有工单与文件（详情、质检文件列表、下载、保存、删除、文件改名/标最终/删除、质检页上传）按「不存在」处理（404）；新建、交接或把工单改成范围外的类型返回 403。
 - 批量质检上传先按全部工单匹配文件名再收窄，匹配到范围外工单的文件跳过并提示「建库编号 X 不在你可查看的建库类型内」，不会改挂到别的工单。
 - 测序包是多张工单共看的文件夹：包里还关联范围外工单时，不往该包追加文件（另存新包），也不能在文件夹预览里删除其中的文件；解除本工单与包的关联不受影响。
@@ -59,11 +59,11 @@
 | `source_project_code`、`study_type`、`pm` | 项目快照 | 项目编号（最长 64）、课题类型（固定枚举）、PM（最长 64）；不保存来源实验号 |
 | `target_name`、`target_codes` | 靶点与靶点编号 | 关联靶点库主数据，`target_codes` 为 JSON 字符串数组 |
 | `mouse_strain` | 小鼠品系 | 支持多选预设品系或自填；固定选项按预设顺序排在前面，自填项接在后面，以顿号 `、` 拼接（最长 128 字符） |
-| `sample_type` | 样品类型 | `nano`（`Nano`）、`lite`（`Lite`）、`rnvm_blood`（`RNVM眼眶血`）、`phage`（`噬菌体`）；`plasma_ngs` 仅允许 `nano`、`lite` 或空。修改 `mouse_strain` 且未显式提交 `sample_type` 时按首个品系自动推导（见 §6） |
+| `sample_type` | 样品类型 | `nano`（`Nano`）、`lite`（`Lite`）、`rnvm_blood`（`RNVM眼眶血`）、`phage`（`噬菌体`）、`phage_plasmid`（`噬菌体质粒`）。列类型仍是 `VARCHAR(32)`。`plasma_ngs` 仅允许 `nano`、`lite` 或空，选噬菌体质粒会拒绝。噬菌体质粒只出现在噬菌体 NGS 的下拉里。修改 `mouse_strain` 且未显式提交 `sample_type` 时，除噬菌体 NGS 外按首个品系自动推导（见 §6）。噬菌体 NGS 不按品系改样品类型。旧单不回填 |
 | `build_type` | 建库类型 | 必填，7 种工艺枚举（见 §2.2）；仅 `待处理` 状态可修改，修改后自动清空不适用于新类型的专属字段及不匹配的 `sample_source` |
 | `sample_source` | 样品来源 | 按 `build_type` 校验可选范围（见 §2.2） |
 | `status`、`priority` | 状态与优先级 | 状态见 §3；优先级为 `正常`、`加急`、`非常紧急`、`吉吉国王`（新建默认 `正常`，列表默认按 `id` 倒序） |
-| `owner`、`notebook_no`、`library_batch_no` | 负责人、实验记录本号、建库批号 | 最长 64 字符；`library_batch_no` 仅噬菌体展示和噬菌体 NGS 使用 |
+| `owner`、`plasmid_handoff_person`、`notebook_no`、`library_batch_no` | 负责人、质粒交接人、实验记录本号、建库批号 | 最长 64 字符。`plasmid_handoff_person` 可空、无默认、不回填，只给噬菌体 NGS 显示和保存，其他建库类型保存时清空；样品权限可填，全量噬菌体 NGS 的列表、抽屉和导出也显示。不改 `owner` 的名字。`library_batch_no` 仅噬菌体展示和噬菌体 NGS 使用 |
 | `received_on`、`instrument_on`、`blood_collected_on`、`started_at`、`finished_at`、`qc_on` | 实验与排程日期 | `DATE`（`YYYY-MM-DD`） |
 | `positive_cell_count`、`fragment_size_bp` | 阳性细胞数、片段大小 | 自由文本（这一列最长 1000 字符，片段大小 64 字符），按实验员原文保存并保留换行；抽屉与详情页并排时两框同高。列名按建库类型：`plasma_ngs` 为浆细胞数量，`phage_display` 为全细胞数量，`pooled_bcr`、`pooled_barcode`、`plate_single_cell`、`peripheral_blood_bcr` 仍为阳性细胞数。分类型列表、抽屉、详情指标和表头用这个名字；未限定类型或多种类型混在一张表导出时，表头仍是阳性细胞数。混管 H/K/L 在交接、页面新建和保存时，新写入的阳性细胞数若含全角冒号「：」，按行拆：这一行有全角冒号就以该行第一个拆开，前段去首尾空格写入分组名（已有内容不覆盖），后段去首尾空格留在阳性细胞数；这一行没有全角冒号（只有半角冒号也算没有）则整行去首尾空格写入分组名，阳性细胞数不加这一行；空行跳过，两边各自用换行拼回。整段没有全角冒号则不拆。发现台原文不改，旧单不回填 |
 | `plate_nos` | 板号 | JSON 字符串数组；一行一个板号，行内原样保留（逗号、点号等不当分隔符），去首尾空格、空行和重复行。抽屉/详情输入框不自动折行，长行左右滚动；Excel 视图只能直接改空或单个板号的单元格，多个板号在抽屉/详情里改；导出按行写在同一单元格 |
@@ -94,7 +94,7 @@
 | `peripheral_blood_bcr` | 外周血 BCR | `retro_orbital_blood`（眼眶血）、`other_blood`（其他外周血） | `blood_collected_on`、`immunization_stage`、`positive_cell_count`、`rna_location`、`cdna_location`、`library_location`、`cdna_concentration`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
 | `plasma_ngs` | 浆细胞 NGS | `spleen_grind`（脾脏研磨） | `group_name`、`instrument_on`、`positive_cell_count`、`cell_type`（默认 `浆细胞`）、`rna_location`、`cdna_location`、`library_location`、`library_concentration`、`fragment_size_bp`；`sample_type` 仅限 `nano` 或 `lite` |
 | `phage_display` | 噬菌体展示 | `direct`（细胞/核酸） | `group_name`、`source_experiment_type`、`project_goal`、`instrument_on`、`positive_cell_count`（页面称全细胞数量）、`library_batch_no`、`cell_type`、`target_forms`、`rna_location`、`cdna_location`、`library_location`、`initial_library_size`、`effective_library_size` |
-| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | `group_name`、`source_experiment_type`、`project_goal`、`library_batch_no`、`library_location`、`library_concentration`、`fragment_size_bp`、`index_mode` 及 i7/i5 字段 |
+| `phage_ngs` | 噬菌体 NGS | `phage_display`（噬菌体展示产物）、`phage_panning`（噬菌体筛选产物） | `group_name`、`source_experiment_type`、`project_goal`、`library_batch_no`、`library_location`、`library_concentration`、`fragment_size_bp`、`plasmid_handoff_person`、`index_mode` 及 i7/i5 字段 |
 
 ### 2.3 引物引用与测序文件核对
 
@@ -176,7 +176,7 @@
 - **勾选与一键入库**：列表首列可勾选，表头勾选当前页。`molecular.library.edit` 点「一键入库」只处理勾中的行。已有库位置、或状态不是 `待入库` 的跳过并说明。成功的行分配新库位置，状态仍是 `待入库`，不写成 `已完成` 或 `待交接`，并写一条 NGS 入库记录，入库日期是点击当天。没传图片就一直待入库。除混管 H/K/L 外，每行仍只分一个孔，写入 `fridge_location`，不改 `library_location`。混管 H/K/L 以已填的 H/K/L 引物为准：这条链的正向或反向引物有字才占一个孔，没填的链不占、也不写空行；顺序是 H、然后 K、然后 L。每行写成「链别 + 大写建库编号 + 冒号 + 孔位」，换行放进 `library_location`。整段不超过 64 字时 `fridge_location` 写同一段，超过则库位置只留孔位。没填任何一条链的引物时，仍只分一个孔，不改 `library_location`。列表和 Excel 的库位置、文库位置按换行显示。
 - **一键交 NGS**：`molecular.library.manage`。编辑码留在路由依赖里，处理前仍要管理人。没有新库位置的不交并说明。有库位置的走原来的交接。单细胞孔板、已取消仍不能交。同一张仍可以交多次。原来的单行「交接」也要求有新库位置；单细胞孔板交转染不看库位置。
 - **NGS入库记录**：分子与细胞菜单、文库构建旁边，路由 `/molecular-cell/library-inbound`，权限仍是 `molecular.page.library`。按入库日期分界。同一天可以给这一批补传入库图片。日期分组下面，这一次入库再按库批次号每一批一行，图只挂在这一次的这一行，不跟别的日期或另一次点击串在一起，也只能在入库当天传。看图和补传都要这次入库里有自己权限范围内的工单。没填库批次号的在这一次里合成一行。旧 `library_location` 里能拆出孔位、并且还没有 NGS 入库记录的，按完成日期显示，标成原有位置，不写成新入库记录，也不改那些旧行，原有位置不按库批次号传图。已经有入库记录的不再重复放进原有位置。每天的明细表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。列是建库编号、库位置、库批次号、入库日期，没有状态列，不上色。库位置格子按换行显示。混管 H/K/L 这一列显示文库位置里的分行，没有这种分行时仍显示库位置。原有位置不改成这种分行。库批次号那一行上传图片成功后，对上的、仍是待入库、并且还没交到转染或 NGS 的工单才改为待交接；已取消不动，也不写成已完成。同一次点击里另一个库批次号不动。不传图就一直待入库。删图片不把待交接退回待入库。当天表头补传图片不改工单状态。有 `molecular.library.edit` 的人可以删除一整批（同一次点击的 `batch_key`）或其中一行，删之前要确认。待入库、已完成或待交接、并且还没交到转染或 NGS 的工单，删掉入库记录后回到待入库，库位置清空，库批次号和文库位置不动，可以再一键入库；孔仍从最后一个已占孔往后排，不回填空孔。已交接、已取消以及其它状态这一行不删，并说明原因。标成原有位置的不显示删除。这一行是该库批次号在这次入库里的最后一行时，收掉这一行的库批次图片；整批都删掉时，这一批的补传图和库批次图一并收掉。未读只清掉被删的入库记录。补传、上传、删除是圆角带图标的按钮，不是小方按钮。
-- **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、库批次号、库位置、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。有样品权限并选中噬菌体 NGS 时，工作台和 Excel 只留六列加操作列，抽屉只留「噬菌体样品」这一块，不留空列。换到噬菌体展示或其他类型后列恢复完整。未选类型时表格仍是全部列，噬菌体 NGS 行在裁掉的列上是空的。
+- **行内编辑与抽屉**：工作台视图默认展示项目编号、靶点、建库类型、样品来源、样品类型、建库编号、库批次号、库位置、负责人、状态、优先级、操作；单细胞孔板再默认带出可编辑的鼠号。混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS 再默认带出可编辑的分组名。行内可直接修改 `priority`、`status`、`received_on`。项目编号用列表统一的蓝色编号样式；有来源发现 ID 的工单点击编号跳回发现工作台并定位该安排（同抽屉里的来源发现 ID），手工创建的不可点。项目编号可能对应多个免疫实验，不跳免疫详情。左键点行打开右侧无遮罩抽屉（支持「上一条 / 下一条」切换，字段修改后自动保存）。有样品权限并选中噬菌体 NGS 时，工作台和 Excel 只留样品列加操作列（交接日期叫质粒交接日期，质控叫质控结论），抽屉只留「噬菌体样品」这一块，靶点用靶点库选择，不留实验类型和样品类型，不留空列。换到噬菌体展示或其他类型后列恢复完整。未选类型时表格仍是全部列，噬菌体 NGS 行在裁掉的列上是空的。
 - **操作列（`LibraryRowActions.vue`）**：行操作列与抽屉顶部工具栏固定三个圆角按钮（质检蓝色、交接绿色、删除红色，plain 带图标；抽屉里另有「冻存出库」，见 §4.5）：
 
 | 按钮 | 权限 | 行为 |
@@ -189,7 +189,7 @@
 
 - **新建工单**：点击「新建」弹窗按达普、Beacon、噬菌体、NGS 四行选择工艺（自动写入 `build_type`、`sample_source` 及浆细胞 `sample_type`）。工作台视图创建后打开该行抽屉；Excel 视图创建后刷新到第 1 页，不打开抽屉。发现安排交接浆细胞 NGS 时，弹窗会读取该安排下 `cell_kind = 浆细胞` 的冻存记录；存在一个及以上冻存组且选中浆细胞 Nano、Lite 或浆细胞直测时，显示同一张冻存信息表，列依次为冻存日期、细胞类型、备注、管数、细胞量、位置，每行可勾选，保留全选和全不选，默认全勾，可取消部分组后再提交（一组取消后不能提交）。位置只在这张表里显示，出库申请仍按库管权限隐藏冻存位置。Nano 和 Lite 按所选组分别建工单，组别写入工单备注并带出细胞量。浆细胞直测（`pooled_barcode` + `plasma_direct`）也按勾选行各建一单，备注整段写入分组名，不把冻存细胞量写入阳性细胞数。混管 H/K/L 和达普打管仍按阳性细胞数分行，不拿冻存备注填分组名。浆细胞交接把冻存备注整段写入分组名，不拆斜杠；备注仍写原来那整段。没有冻存备注时分组名留空。交接到 NGS 时，有分组名就整段写入测序单 `group_name`；分组名为空时，浆细胞仍把备注整段写入测序单分组名，不写入测序单备注。没有冻存组时不显示该块。噬菌体展示同样读取该安排下 `cell_kind = 全细胞` 的冻存记录；有一组及以上且选中噬菌体展示时，显示「按冻存组别交接全细胞」，默认全勾，按勾选组各建一单，细胞量写入 `positive_cell_count`。备注整段同时写入 `group_name` 和 `remark`，不按斜杠拆开，也不清空备注。没有全细胞组时不显示、不阻断，这一列留空。请求没带组别且只有一组全细胞时，用这一组的细胞量写入 `positive_cell_count`，不写分组名；两组及以上没选组则留空不猜；请求里已经带了全细胞数量的不覆盖。
 - **Excel 视图与批量粘贴**：
-  - 未限定 `build_type` 时展示全部 58 个业务列，每行不适用于自身 `build_type` 或 `index_mode` 的单元格锁定只读；选中单一建库类型后仅展示公共列与该类型适用列。鼠号只出现在单细胞孔板。分组名只出现在混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS。
+  - 未限定 `build_type` 时展示全部 59 个业务列，每行不适用于自身 `build_type` 或 `index_mode` 的单元格锁定只读；选中单一建库类型后仅展示公共列与该类型适用列。鼠号只出现在单细胞孔板。分组名只出现在混管 H/K/L、混管 Barcode、浆细胞 NGS、噬菌体展示、噬菌体 NGS。质粒交接人只出现在噬菌体 NGS。
   - 列表导出的表头与 Excel 视图列名完全一致。粘贴内容带「系统工单号」表头时按单号匹配当前页工单（含不存在或重复单号则整批拒绝）；不带该表头时从当前选中单元格起粘贴。只读或不适用单元格若粘贴值与现值相同则忽略，不同则整批拒绝。校验通过后调用 `POST /batch_save` 单事务保存（单次最多 500 条）。
 - **建库编号拖拽填充**：Excel 视图下选中单个 `library_code` 单元格，上下拖动右下角填充柄，按种子编号末尾数字等宽递增填充（如 `C098` → `C099`、`C100`）；若目标行已有编号则先弹窗确认覆盖，确认后调用 `POST /batch_save` 整批保存。
 
@@ -209,7 +209,7 @@
   - **测序包双栏浏览器**：左侧按包内相对路径逐级浏览目录，右侧预览选中文件并标注「已关联」或「仅保存」。
   - **序列与峰图预览（`SeqReadPreview.vue`、`AbiTracePreview.vue`）**：显示读段方向胶囊（`正向/反向 · i5 端/i7 端`，`i5` 端直接命中为正向、反补命中为反向，`i7` 端相反）与碱基数（`<= 400 bp` 标红）。打开时按核对结果自动填入搜索串并高亮定位（完全匹配填整段期待串，`arm_only` 填 `左臂......右臂`，反补命中自动开启「反补」状态按钮）；点击方向胶囊循环切换「完整引物 → 两侧同源臂 → 左臂 → 右臂」，搜索框用 `.` 或 `。` 分隔两段时按成对区间查找。峰图无自身核对结果时沿用同包同名 `.seq` 的核对状态。
   - **通用预览（`FilePreviewer.vue`）**：支持图片、文本（`.seq`/`.txt`/`.fa`/`.fasta`/`.md`/`.log`）、表格（`.xls`/`.xlsx`/`.csv`；xlsx 保留各 sheet、空格子，以及单元格图片和浮动图片）、`.pdf`、`.docx`、视频（`.mp4`/`.webm`/`.ogg`/`.ogv`/`.mov`）在线预览，其余格式下载查看。
-- **右侧工单检查器**：分「质检判读」「样品信息」「建库记录」三个标签页；修改 `qc_result`、`qc_owner`、`qc_on`、`qc_note` 需 `molecular.library.edit` 或 `molecular.library.file.manage`，修改其余字段需 `molecular.library.edit`。下拉、日期、人员、靶点改完即存。备注、质检说明、板号、引物浓度，以及同页其他只在失焦保存的文本，离开输入框时保存；点到页面空白（含不抢焦点的区域）、切换这三个页签、返回列表、换工单或离开页面时，先让正在输入的框失焦，再把和基线不同的文本补存，并等这次保存结束。不逐字提交。输入法组字还没上屏时不把半截字存下去，已经敲定的部分仍按基线补存。没改过的字段不重复提交。样品权限打开噬菌体 NGS 时，页头不显示状态、优先级、建库编号和负责人，左侧文件轨和预览台不出现，检查器只留「噬菌体样品」六项。噬菌体展示详情仍是完整页。
+- **右侧工单检查器**：分「质检判读」「样品信息」「建库记录」三个标签页；修改 `qc_result`、`qc_owner`、`qc_on`、`qc_note` 需 `molecular.library.edit` 或 `molecular.library.file.manage`，修改其余字段需 `molecular.library.edit`。下拉、日期、人员、靶点改完即存。备注、质检说明、板号、引物浓度，以及同页其他只在失焦保存的文本，离开输入框时保存；点到页面空白（含不抢焦点的区域）、切换这三个页签、返回列表、换工单或离开页面时，先让正在输入的框失焦，再把和基线不同的文本补存，并等这次保存结束。不逐字提交。输入法组字还没上屏时不把半截字存下去，已经敲定的部分仍按基线补存。没改过的字段不重复提交。样品权限打开噬菌体 NGS 时，页头不显示状态、优先级、建库编号和负责人，左侧文件轨和预览台不出现，检查器只留「噬菌体样品」这些项（交接日期叫质粒交接日期，质控叫质控结论），不显示实验类型和样品类型。噬菌体展示详情仍是完整页。
 
 ### 4.5 冻存细胞出库与审核
 
@@ -268,7 +268,7 @@
   - 发现安排已填 `screening_methods` 时仅开放对应行（`Beacon+达普打板` 需同时标 `达普` 与 `Beacon`），未填时四行均可选。当对应 `build_type` 尚无非取消工单时：同时含 `Beacon` 与 `达普` 预选 `Beacon+达普打板`，仅含 `Beacon` 预选 `Beacon` 单细胞孔板，含 `噬菌体` 预选 `噬菌体展示`，其余不预选。
 - **字段携带与品系推导样品类型**：
   - 新工单写入 `source_discovery_id = discovery_id`，并携带发现安排的 `project_code → source_project_code`、`study_type`、`target_name`、`target_codes`、`pm`、`mouse_strain`、`priority`；不复制发现台负责人和归类鼠型。
-  - **首个品系推导 `sample_type`**（交接与工单编辑共用）：`mouse_strain` 按预设品系在前、自填在后以顿号拼接；未显式指定 `sample_type` 时，仅根据拼接后的**第一个**品系推导：
+  - **首个品系推导 `sample_type`**（交接与工单编辑共用，噬菌体 NGS 除外）：`mouse_strain` 按预设品系在前、自填在后以顿号拼接；未显式指定 `sample_type` 时，仅根据拼接后的**第一个**品系推导。噬菌体 NGS 不按品系改样品类型，发现台交接也不给它带这个默认。样品权限新建噬菌体 NGS 时，没传实验类型写成 `抗体发现`，没传样品类型写成 `phage_plasmid`（噬菌体质粒）；全量新建不写这两个默认。
     - `RL`、`RLB/C`、`RLSJL`、`RLKO`、`RLCKO`、`RLDF` → `lite`（`Lite`）；
     - `RN`、`RNKO`、`RNVR`、`RNVM`、`RNVMKO`、`RNDF` → `nano`（`Nano`）；
     - 其余品系（如 `RM`、`RMB/C`、`RMSJL`、`RMKO`、`RMCKO` 及自填项）不自动推导或覆盖已有 `sample_type`。手动修改 `sample_type` 不会反向改动 `mouse_strain`。

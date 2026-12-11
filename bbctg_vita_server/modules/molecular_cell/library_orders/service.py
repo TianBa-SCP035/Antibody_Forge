@@ -231,11 +231,13 @@ SAMPLE_NANO = "nano"
 SAMPLE_LITE = "lite"
 SAMPLE_RNVM_BLOOD = "rnvm_blood"
 SAMPLE_PHAGE = "phage"
+SAMPLE_PHAGE_PLASMID = "phage_plasmid"
 SAMPLE_TYPE_LABELS = {
     SAMPLE_NANO: "Nano",
     SAMPLE_LITE: "Lite",
     SAMPLE_RNVM_BLOOD: "RNVM眼眶血",
     SAMPLE_PHAGE: "噬菌体",
+    SAMPLE_PHAGE_PLASMID: "噬菌体质粒",
 }
 AUTO_SAMPLE_TYPES = {
     "RL": SAMPLE_LITE,
@@ -392,17 +394,27 @@ PHAGE_NGS_FIELDS = {
     "sample_concentration",
     "positive_rate",
     "sample_qc",
+    "plasmid_handoff_person",
 } | INDEX_FIELDS
-# 有 phage_ngs 样品权限、又没有类型码的人，噬菌体 NGS 只进出这六项。
-PHAGE_NGS_SAMPLE_FIELDS = frozenset({
+# 有 phage_ngs 样品权限、又没有类型码的人，噬菌体 NGS 只进出这些样品项。
+# 实验类型和样品类型不在这一列里，新建时由服务端补默认。靶点编号随靶点保存，不单独成列。
+PHAGE_NGS_SAMPLE_FIELD_ORDER = (
     "received_on",
+    "plasmid_handoff_person",
     "source_project_code",
+    "mouse_strain",
+    "target_name",
+    "study_type",
+    "pm",
+    "priority",
     "sample_batch",
     "sample_concentration",
     "positive_rate",
     "sample_qc",
-})
-PHAGE_NGS_SAMPLE_PUBLIC = ("id", "build_type", *tuple(PHAGE_NGS_SAMPLE_FIELDS))
+)
+PHAGE_NGS_SAMPLE_FIELDS = frozenset(PHAGE_NGS_SAMPLE_FIELD_ORDER)
+PHAGE_NGS_SAMPLE_CARRY = frozenset({"target_codes"})
+PHAGE_NGS_SAMPLE_PUBLIC = ("id", "build_type", *PHAGE_NGS_SAMPLE_FIELD_ORDER, *tuple(PHAGE_NGS_SAMPLE_CARRY))
 PERIPHERAL_FIELDS = {
     "blood_collected_on",
     "immunization_stage",
@@ -742,7 +754,7 @@ def _apply_fields(db: Session, row: MolecularLibraryOrder, data: dict[str, Any])
             "样品类型",
             nullable=True,
         )
-    elif "mouse_strain" in data:
+    elif "mouse_strain" in data and row.build_type != BUILD_PHAGE_NGS:
         auto_type = _auto_sample_type(row.mouse_strain)
         if auto_type:
             row.sample_type = auto_type
@@ -1113,7 +1125,7 @@ def _resolve_scope(scope: TypeScope, override: TypeScope | object) -> TypeScope:
 
 
 def _write_scope(scope: TypeScope, edit_scope: TypeScope | object, sample_only: bool) -> TypeScope:
-    """样品权限写噬菌体 NGS 时，编辑范围在原范围外多这一类，字段仍只收六项。"""
+    """样品权限写噬菌体 NGS 时，编辑范围在原范围外多这一类，字段仍只收样品项。"""
     return _query_scope(_resolve_scope(scope, edit_scope), sample_only)
 
 
@@ -1155,7 +1167,7 @@ def _require_readable(build_type: str | None, scope: TypeScope, sample_only: boo
 
 
 def present_order(data: dict[str, Any], *, sample_only: bool) -> dict[str, Any]:
-    """噬菌体 NGS 对样品权限只留下六项和行身份，文库样品及其他字段不返回。"""
+    """噬菌体 NGS 对样品权限只留下样品项、靶点编号和行身份，文库样品及其他字段不返回。"""
     if not sample_only or data.get("build_type") != BUILD_PHAGE_NGS:
         return data
     return {key: data.get(key) for key in PHAGE_NGS_SAMPLE_PUBLIC}
@@ -1168,28 +1180,51 @@ def _limit_phage_ngs_write(
     existing_type: str | None,
     creating: bool,
 ) -> dict[str, Any]:
-    """样品权限写噬菌体 NGS 时只收六项。新建还要建库类型和样品来源，不能改已有单的类型。"""
+    """样品权限写噬菌体 NGS 时只收样品项。新建还要建库类型和样品来源，不能改已有单的类型。"""
     if not sample_only:
         return payload
     if creating:
         if payload.get("build_type") != BUILD_PHAGE_NGS:
             return payload
-        allowed = PHAGE_NGS_SAMPLE_FIELDS | {"build_type", "sample_source", "id"}
+        allowed = PHAGE_NGS_SAMPLE_FIELDS | PHAGE_NGS_SAMPLE_CARRY | {
+            "build_type",
+            "sample_source",
+            "id",
+            "source_experiment_type",
+            "sample_type",
+        }
         return {key: value for key, value in payload.items() if key in allowed}
     if existing_type != BUILD_PHAGE_NGS:
         if payload.get("build_type") == BUILD_PHAGE_NGS:
             return {key: value for key, value in payload.items() if key != "build_type"}
         return payload
-    return {key: value for key, value in payload.items() if key in PHAGE_NGS_SAMPLE_FIELDS or key == "id"}
+    return {
+        key: value
+        for key, value in payload.items()
+        if key in PHAGE_NGS_SAMPLE_FIELDS or key in PHAGE_NGS_SAMPLE_CARRY or key == "id"
+    }
+
+
+def _fill_phage_ngs_sample_defaults(
+    payload: dict[str, Any],
+    *,
+    sample_only: bool,
+    creating: bool,
+) -> dict[str, Any]:
+    """样品权限新建噬菌体 NGS：裁剪之后再补默认，不依赖页面把这两列画出来。全量新建不补。"""
+    if not sample_only or not creating or payload.get("build_type") != BUILD_PHAGE_NGS:
+        return payload
+    if not str(payload.get("source_experiment_type") or "").strip():
+        payload["source_experiment_type"] = "抗体发现"
+    if not str(payload.get("sample_type") or "").strip():
+        payload["sample_type"] = SAMPLE_PHAGE_PLASMID
+    return payload
 
 
 _SAMPLE_ONLY_BLOCKING_KEYS = (
     "library_code",
     "library_batch_no",
     "source_discovery_id",
-    "target_name",
-    "study_type",
-    "pm",
     "cell_type",
     "notebook_no",
     "remark",
@@ -1199,8 +1234,6 @@ _SAMPLE_ONLY_BLOCKING_KEYS = (
     "sample_type",
     "status",
     "owner",
-    "mouse_strain",
-    "priority",
 )
 _SAMPLE_ONLY_BLOCKING_DATES = (
     "instrument_on_start",
@@ -1550,6 +1583,7 @@ def save(
         raise ValueError("工单 ID 不正确")
     if row_id is None:
         payload = _limit_phage_ngs_write(payload, sample_only=sample_only, existing_type=None, creating=True)
+        payload = _fill_phage_ngs_sample_defaults(payload, sample_only=sample_only, creating=True)
         if "library_code" in payload:
             _ensure_unique_library_codes(db, [(None, payload.get("library_code"))])
         build_type = _normalize_build_type(payload.get("build_type"))
@@ -2148,7 +2182,9 @@ def handoff(
     created: list[MolecularLibraryOrder] = []
     for build_type, sample_source, sample_type, positive_cell_count, group_label, group_name in normalized:
         mouse_strain = _normalize_mouse_strain(row.mouse_strain)
-        resolved_sample_type = sample_type or _auto_sample_type(mouse_strain)
+        resolved_sample_type = sample_type or (
+            None if build_type == BUILD_PHAGE_NGS else _auto_sample_type(mouse_strain)
+        )
         if build_type == BUILD_PLASMA_NGS and resolved_sample_type not in (None, *PLASMA_SAMPLE_TYPES):
             resolved_sample_type = None
         order = MolecularLibraryOrder(
@@ -2236,6 +2272,7 @@ EXPORT_COLUMNS = (
     ("状态", "status"),
     ("优先级", "priority"),
     ("负责人", "owner"),
+    ("质粒交接人", "plasmid_handoff_person"),
     ("开始时间", "started_at"),
     ("完成时间", "finished_at"),
     ("RNA 位置", "rna_location"),
@@ -2270,19 +2307,29 @@ EXPORT_COLUMNS = (
 )
 
 
-_PHAGE_NGS_SAMPLE_EXPORT = (
-    ("交接日期", "received_on"),
-    ("项目编号", "source_project_code"),
-    ("样品批次", "sample_batch"),
-    ("样品浓度 ng/ul", "sample_concentration"),
-    ("阳性率", "positive_rate"),
-    ("质控", "sample_qc"),
+_PHAGE_NGS_SAMPLE_EXPORT_LABELS = {
+    "received_on": "质粒交接日期",
+    "plasmid_handoff_person": "质粒交接人",
+    "source_project_code": "项目编号",
+    "mouse_strain": "小鼠品系",
+    "target_name": "靶点",
+    "study_type": "课题类型",
+    "pm": "PM",
+    "priority": "优先级",
+    "sample_batch": "样品批次",
+    "sample_concentration": "样品浓度 ng/ul",
+    "positive_rate": "阳性率",
+    "sample_qc": "质控结论",
+}
+_PHAGE_NGS_SAMPLE_EXPORT = tuple(
+    (_PHAGE_NGS_SAMPLE_EXPORT_LABELS[key], key) for key in PHAGE_NGS_SAMPLE_FIELD_ORDER
 )
 _PHAGE_NGS_ONLY_EXPORT_KEYS = frozenset({
     "sample_batch",
     "sample_concentration",
     "positive_rate",
     "sample_qc",
+    "plasmid_handoff_person",
 })
 
 

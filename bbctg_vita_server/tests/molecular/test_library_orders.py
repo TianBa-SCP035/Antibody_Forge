@@ -1550,6 +1550,14 @@ class LibraryOrderTests(DbTestCase):
                     "sample_type": service.SAMPLE_PHAGE,
                 },
             )
+        with self.assertRaisesRegex(ValueError, "Nano 或 Lite"):
+            service.save(
+                self.db,
+                {
+                    "build_type": service.BUILD_PLASMA_NGS,
+                    "sample_type": service.SAMPLE_PHAGE_PLASMID,
+                },
+            )
 
     def test_plasma_stats_split_by_sample_type(self):
         service.save(
@@ -2906,7 +2914,7 @@ class LibraryOrderTests(DbTestCase):
         )
         self.assertEqual(
             set(saved),
-            {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS},
+            {"id", "build_type", "target_codes", *service.PHAGE_NGS_SAMPLE_FIELDS},
         )
         self.assertEqual(saved["build_type"], service.BUILD_PHAGE_NGS)
         self.assertEqual(saved["source_project_code"], "P9")
@@ -2972,7 +2980,7 @@ class LibraryOrderTests(DbTestCase):
             },
             sample_only=True,
         )
-        self.assertEqual(set(opened), {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS})
+        self.assertEqual(set(opened), {"id", "build_type", "target_codes", *service.PHAGE_NGS_SAMPLE_FIELDS})
         self.assertEqual(opened["sample_batch"], "S2")
         narrowed = frozenset(set(LIBRARY_SCOPE_TYPES) - {service.BUILD_PHAGE_NGS})
         with self.assertRaises(NotFoundError):
@@ -2998,7 +3006,7 @@ class LibraryOrderTests(DbTestCase):
         )
         detail = service.list_files(self.db, saved["id"], scope, sample_only=True)
         self.assertTrue(detail["phage_ngs_sample_only"])
-        self.assertEqual(set(detail["order"]), {"id", "build_type", *service.PHAGE_NGS_SAMPLE_FIELDS})
+        self.assertEqual(set(detail["order"]), {"id", "build_type", "target_codes", *service.PHAGE_NGS_SAMPLE_FIELDS})
         self.assertEqual(detail["order"]["sample_batch"], "S1")
         self.assertEqual(detail["items"], [])
         self.assertEqual(detail["packages"], [])
@@ -3017,6 +3025,133 @@ class LibraryOrderTests(DbTestCase):
         self.assertIn("group_name", shown["order"])
         with self.assertRaises(NotFoundError):
             service.list_files(self.db, saved["id"], scope)
+
+    def test_phage_ngs_sample_defaults_and_plasmid_handoff_person(self):
+        scope = frozenset({service.BUILD_PHAGE_DISPLAY})
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "pm": "王五",
+                "target_name": "PD-1",
+                "target_codes": ["T9"],
+                "mouse_strain": "RN",
+                "study_type": "抗体发现",
+                "priority": "加急",
+                "plasmid_handoff_person": "赵六",
+                "fragment_size_bp": "400",
+                "library_location": "隐藏位置",
+                "library_concentration": "9",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(saved["target_name"], "PD-1")
+        self.assertEqual(saved["target_codes"], ["T9"])
+        self.assertEqual(saved["mouse_strain"], "RN")
+        self.assertEqual(saved["pm"], "王五")
+        self.assertEqual(saved["study_type"], "抗体发现")
+        self.assertEqual(saved["priority"], "加急")
+        self.assertEqual(saved["plasmid_handoff_person"], "赵六")
+        for hidden in (
+            "fragment_size_bp",
+            "library_location",
+            "library_concentration",
+            "source_experiment_type",
+            "sample_type",
+            "library_code",
+        ):
+            self.assertNotIn(hidden, saved)
+        row = self.db.get(MolecularLibraryOrder, saved["id"])
+        self.assertEqual(row.source_experiment_type, "抗体发现")
+        self.assertEqual(row.sample_type, service.SAMPLE_PHAGE_PLASMID)
+        self.assertIsNone(row.fragment_size_bp)
+        self.assertIsNone(row.library_location)
+        self.assertIsNone(row.library_concentration)
+        listed = service.get_list(
+            self.db,
+            {
+                "pm": "王五",
+                "target_name": "PD-1",
+                "mouse_strain": "RN",
+                "study_type": "抗体发现",
+                "priority": "加急",
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual([item["id"] for item in listed["items"]], [saved["id"]])
+        hidden_list = service.get_list(
+            self.db,
+            {"library_code": "SECRET"},
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(hidden_list["items"], [])
+        detail = service.list_files(self.db, saved["id"], scope, sample_only=True)
+        self.assertNotIn("library_location", detail["order"])
+        self.assertNotIn("fragment_size_bp", detail["order"])
+        typed = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+                "source_experiment_type": "亲和力改造",
+                "sample_type": service.SAMPLE_PHAGE,
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        typed_row = self.db.get(MolecularLibraryOrder, typed["id"])
+        self.assertEqual(typed_row.source_experiment_type, "亲和力改造")
+        self.assertEqual(typed_row.sample_type, service.SAMPLE_PHAGE)
+        full = service.save(
+            self.db,
+            {"build_type": service.BUILD_PHAGE_NGS, "mouse_strain": "RN"},
+        )
+        self.assertIsNone(full["source_experiment_type"])
+        self.assertIsNone(full["sample_type"])
+        self.assertIn("plasmid_handoff_person", full)
+        kept = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "plasmid_handoff_person": "李四",
+                "sample_type": service.SAMPLE_PHAGE_PLASMID,
+            },
+        )
+        self.assertEqual(kept["plasmid_handoff_person"], "李四")
+        self.assertEqual(kept["sample_type"], service.SAMPLE_PHAGE_PLASMID)
+        other = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_DISPLAY,
+                "sample_source": service.SOURCE_DIRECT,
+                "plasmid_handoff_person": "张三",
+            },
+        )
+        self.assertIsNone(other["plasmid_handoff_person"])
+        switched = service.save(self.db, {"id": kept["id"], "build_type": service.BUILD_PLATE})
+        self.assertIsNone(switched["plasmid_handoff_person"])
+        sample_labels = {
+            key: label
+            for label, key in service.export_columns_for(service.BUILD_PHAGE_NGS, sample_only=True)
+        }
+        self.assertEqual(sample_labels["received_on"], "质粒交接日期")
+        self.assertEqual(sample_labels["sample_qc"], "质控结论")
+        self.assertNotIn("fragment_size_bp", sample_labels)
+        self.assertNotIn("target_codes", sample_labels)
+        full_labels = {
+            key: label for label, key in service.export_columns_for(service.BUILD_PHAGE_NGS)
+        }
+        self.assertEqual(full_labels["received_on"], "交接日期")
+        self.assertEqual(full_labels["sample_qc"], "质控")
+        self.assertEqual(full_labels["plasmid_handoff_person"], "质粒交接人")
+        plate_labels = {key: label for label, key in service.export_columns_for(service.BUILD_PLATE)}
+        self.assertNotIn("plasmid_handoff_person", plate_labels)
+        self.assertNotIn("sample_qc", plate_labels)
+        self.assertEqual(plate_labels["received_on"], "交接日期")
 
 
 def _route_context(method: str, path: str) -> AuditContext:

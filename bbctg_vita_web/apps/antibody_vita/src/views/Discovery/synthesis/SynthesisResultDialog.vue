@@ -33,8 +33,8 @@
                 </el-button>
               </div>
             </div>
-            <p v-if="!filesOf(entry.kind).length && !loading" class="synthesis-result-hint">还没有文件。</p>
-            <div v-for="file in filesOf(entry.kind)" :key="file.id" class="synthesis-result-row">
+            <p v-if="!filesOf(entry).length && !loading" class="synthesis-result-hint">还没有文件。</p>
+            <div v-for="file in filesOf(entry)" :key="file.id" class="synthesis-result-row">
               <button
                 type="button"
                 class="synthesis-result-name"
@@ -99,6 +99,7 @@ import {
 } from '#/api/discoverySynthesis'
 import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob } from '#/utils/file-resource'
+import { slotShownKinds } from './synthesisColumns.js'
 
 export default {
   name: 'SynthesisResultDialog',
@@ -142,8 +143,9 @@ export default {
     },
   },
   methods: {
-    filesOf(kind) {
-      return this.files.filter((item) => item.file_kind === kind)
+    filesOf(entry) {
+      const kinds = new Set(slotShownKinds(entry))
+      return this.files.filter((item) => kinds.has(item.file_kind))
     },
     previewUrl(file) {
       return synthesisFilePreviewUrl(file.id)

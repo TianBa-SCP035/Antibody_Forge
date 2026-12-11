@@ -36,7 +36,7 @@
         :title="entry.label"
         @click="onOpen"
       >
-        {{ group.slots.length > 1 ? entry.label : group.label }}
+        {{ entry.label }}
       </el-button>
     </template>
     </span>

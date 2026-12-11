@@ -630,20 +630,16 @@ export const RESULT_GROUPS = Object.freeze([
     key: 'protein_affinity',
     label: '蛋白亲和力',
     after: 'func_exp',
-    width: 236,
+    width: 140,
     manage: 'full',
     slots: [
       {
         kind: 'affinity_bulk',
-        label: '大体积亲和力',
+        label: '大小表',
         accept: '',
         hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
-      },
-      {
-        kind: 'affinity_small',
-        label: '小体积亲和力',
-        accept: '',
-        hint: '格式不限。再传一份会一起留着，不覆盖旧文件。',
+        // 新上传仍记 affinity_bulk。show 把旧的小体积一起列出来，不改库。
+        show: ['affinity_bulk', 'affinity_small'],
       },
     ],
   },
@@ -665,7 +661,16 @@ export const RESULT_GROUPS = Object.freeze([
     ],
   },
 ])
-export const RESULT_UPLOAD_KINDS = new Set(RESULT_GROUPS.flatMap((group) => group.slots.map((slot) => slot.kind)))
+/** 这一口要列出来的 file_kind。没写 show 时就是上传用的 kind。 */
+export function slotShownKinds(slot) {
+  if (!slot) return []
+  if (Array.isArray(slot.show) && slot.show.length) return slot.show
+  return slot.kind ? [slot.kind] : []
+}
+
+export const RESULT_UPLOAD_KINDS = new Set(
+  RESULT_GROUPS.flatMap((group) => group.slots.flatMap((slot) => slotShownKinds(slot))),
+)
 
 /** 只读阳性率，挂在对应结果右边。值由列表接口现算，不是数据列。 */
 export const RESULT_RATES = Object.freeze([

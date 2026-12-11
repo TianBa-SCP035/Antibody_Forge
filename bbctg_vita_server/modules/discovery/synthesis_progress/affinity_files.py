@@ -290,7 +290,7 @@ def apply_upload_dates(db: Session, rows: list[_Order], *, commit: bool = False)
     """亲和力日期、流式日期没填时，写成对应结果文件里上传时间最新的那一天。
 
     格子里的日期如果正好是这些文件里某一次的上传日，也改成最新的那一天。
-    跟这些上传日都不同的手填日期不改。原始数据、功能实验、大小体积亲和力不参与。
+    跟这些上传日都不同的手填日期不改。原始数据、功能实验、蛋白亲和力不参与。
     """
     ids = [int(row.id) for row in rows if getattr(row, "id", None)]
     if not ids:
@@ -375,7 +375,7 @@ def normalize_channel(value: str | None) -> str | None:
 
 
 def requires_full_edit(kind: str | None) -> bool:
-    """功能实验、蛋白亲和力（大体积、小体积）只有全部编辑能上传和删除。"""
+    """功能实验、蛋白亲和力大小表只有全部编辑能上传和删除。新文件记 affinity_bulk，旧的 affinity_small 仍走同一权限。"""
     return str(kind or "") in FULL_EDIT_KINDS
 
 

@@ -313,6 +313,74 @@ class QuantityTests(unittest.TestCase):
         )
         self.assertEqual(volume_only[0]["prepared_concentration"], "100ul")
 
+    def test_handoff_project_id_only_for_one_experiment(self):
+        mice = [{"experiment_id": "E1", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"}]
+        antigens = [{
+            "experiment_id": "E1", "antigen_id": "A1", "antigen_name": "h-LNP",
+            "antigen_type": "LNP", "species": "人",
+        }]
+        steps = [{
+            "experiment_id": "E1", "group_id": "G1", "antigen_id": "A1",
+            "antigen_dose": "10ug", "injection_volume": "100ul", "date_actual": "2026-12-08",
+        }]
+        shown = drafts.weekly_drafts(
+            [{"id": 9, "project_code": "P1", "experiment_id": "E1", "target_name": "T", "owner": "王五"}],
+            mice, antigens, steps, date(2026, 12, 7), skip_boost=True, with_handoff=True,
+        )
+        self.assertEqual(shown[0]["project_id"], 9)
+        plain = drafts.weekly_drafts(
+            [{"id": 9, "project_code": "P1", "experiment_id": "E1", "target_name": "T"}],
+            mice, antigens, steps, date(2026, 12, 7),
+        )
+        self.assertNotIn("project_id", plain[0])
+        missing = drafts.weekly_drafts(
+            [{"project_code": "P1", "experiment_id": "E1", "target_name": "T"}],
+            mice, antigens, steps, date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertNotIn("project_id", missing[0])
+        duplicated = drafts.weekly_drafts(
+            [
+                {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
+                {"id": 2, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
+            ],
+            mice, antigens, steps, date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertNotIn("project_id", duplicated[0])
+        mixed_mice = mice + [{"experiment_id": "E2", "group_id": "G1", "mouse_count": "4", "cage_position": "笼"}]
+        mixed_steps = steps + [{
+            "experiment_id": "E2", "group_id": "G1", "antigen_id": "A1",
+            "antigen_dose": "10ug", "injection_volume": "100ul", "date_actual": "2026-12-08",
+        }]
+        same_name = drafts.weekly_drafts(
+            [
+                {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
+                {"id": 2, "project_code": "P1", "experiment_id": "E2", "target_name": "T"},
+            ],
+            mixed_mice,
+            antigens + [{
+                "experiment_id": "E2", "antigen_id": "A1", "antigen_name": "h-LNP",
+                "antigen_type": "LNP", "species": "人",
+            }],
+            mixed_steps,
+            date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual(len(same_name), 1)
+        self.assertNotIn("project_id", same_name[0])
+        split = drafts.weekly_drafts(
+            [
+                {"id": 1, "project_code": "P1", "experiment_id": "E1", "target_name": "T"},
+                {"id": 2, "project_code": "P1", "experiment_id": "E2", "target_name": "T"},
+            ],
+            mixed_mice,
+            antigens + [{
+                "experiment_id": "E2", "antigen_id": "A1", "antigen_name": "other-LNP",
+                "antigen_type": "LNP", "species": "人",
+            }],
+            mixed_steps,
+            date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual(sorted(item["project_id"] for item in split), [1, 2])
+
 
 class LocationTests(unittest.TestCase):
     def test_new_batch_is_consecutive_from_the_first_well(self):
@@ -766,6 +834,46 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(pushed["concentration"])
         both = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         self.assertEqual({item["project_code"] for item in both["items"]}, {"P-W", "P-L", "P-DONE"})
+        self.assertNotIn("project_id", saved)
+        self.assertTrue(all("project_id" not in item for item in both["items"]))
+
+    def test_handoff_list_project_id_only_when_one_serum_project(self):
+        def add(experiment_id, project_code, antigen_name, day):
+            self.db.add(SerumImmProject(
+                experiment_id=experiment_id, project_code=project_code, target_name="T", owner="王五",
+            ))
+            self.db.add(SerumImmMouse(
+                experiment_id=experiment_id, group_id="G1", mouse_count="4", cage_position="笼",
+            ))
+            self.db.add(SerumImmAntigen(
+                experiment_id=experiment_id, antigen_id="A1", antigen_name=antigen_name,
+                antigen_type="LNP", species="人",
+            ))
+            self.db.add(SerumImmStep(
+                experiment_id=experiment_id, group_id="G1", antigen_id="A1", stage_name="一免",
+                antigen_dose="10ug", injection_volume="100ul", date_actual=day,
+            ))
+
+        add("E-ONE", "P-ONE", "one-LNP", "2026-12-08")
+        add("E-A", "P-MIX", "mix-LNP", "2026-12-08")
+        add("E-B", "P-MIX", "mix-LNP", "2026-12-08")
+        add("E-S1", "P-SPLIT", "s1-LNP", "2026-12-08")
+        add("E-S2", "P-SPLIT", "s2-LNP", "2026-12-08")
+        self.db.commit()
+        only = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-ONE"))
+        left = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-S1"))
+        right = self.db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == "E-S2"))
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        grouped: dict[str, list] = {}
+        for item in listed["items"]:
+            grouped.setdefault(item["project_code"], []).append(item)
+        self.assertEqual(grouped["P-ONE"][0]["project_id"], only.id)
+        self.assertEqual(len(grouped["P-MIX"]), 1)
+        self.assertNotIn("project_id", grouped["P-MIX"][0])
+        self.assertEqual(
+            sorted(item["project_id"] for item in grouped["P-SPLIT"]),
+            sorted([left.id, right.id]),
+        )
 
     def test_open_fills_blank_owner_and_leaves_confirmed_blank(self):
         self._scheme()

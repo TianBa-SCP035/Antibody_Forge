@@ -224,6 +224,7 @@ def _scheme_dicts(
         project_rows = db.scalars(select(SerumImmProject)).all()
     projects = [
         {
+            "id": row.id,
             "project_code": row.project_code,
             "experiment_id": row.experiment_id,
             "target_name": row.target_name,

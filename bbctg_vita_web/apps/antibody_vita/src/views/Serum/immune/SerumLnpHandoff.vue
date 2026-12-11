@@ -26,7 +26,16 @@
         class="list-data-table"
         empty-text="这一周没有 LNP 免疫"
       >
-        <ElTableColumn prop="project_code" label="项目号" min-width="120" show-overflow-tooltip />
+        <ElTableColumn label="项目号" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span
+              v-if="row.project_id != null && row.project_id !== ''"
+              class="list-code-text is-clickable"
+              @click="openProject(row)"
+            >{{ row.project_code }}</span>
+            <span v-else>{{ row.project_code }}</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="target_name" label="靶点" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="免疫种属" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="single_amount" label="免疫总量" min-width="100" />
@@ -143,6 +152,10 @@ export default {
       } finally {
         this.loading = false
       }
+    },
+    openProject(row) {
+      if (row?.project_id == null || row.project_id === '') return
+      this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
     async confirmRow(row) {
       if (!row?.can_confirm || !row.source_key) return

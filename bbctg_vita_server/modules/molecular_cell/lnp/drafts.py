@@ -49,6 +49,30 @@ def _pick_exp(indexed: dict[str, list[tuple[int, dict[str, Any]]]], experiment_i
     return [row for _, row in merged]
 
 
+def _event_project_id(projects: list[dict[str, Any]], event_pairs: list) -> Any:
+    """这一次给药只属于一个实验，且这个实验只对上一条血清项目时，才给出详情页 id。"""
+    experiment_ids: list[str] = []
+    for step, _antigen in event_pairs:
+        experiment_id = str(step.get("experiment_id") or "").strip()
+        if experiment_id not in experiment_ids:
+            experiment_ids.append(experiment_id)
+    if len(experiment_ids) != 1 or not experiment_ids[0]:
+        return None
+    only = experiment_ids[0]
+    found: list[Any] = []
+    for project in projects:
+        if str(project.get("experiment_id") or "").strip() != only:
+            continue
+        project_id = project.get("id")
+        if project_id is None or str(project_id).strip() == "":
+            continue
+        if project_id not in found:
+            found.append(project_id)
+    if len(found) == 1:
+        return found[0]
+    return None
+
+
 def _scheme_owner(projects: list[dict[str, Any]]) -> str | None:
     """同一项目编号下负责人只有一个才写入。对不上、为空、或互相不一致就空着。"""
     names: list[str] = []
@@ -243,5 +267,8 @@ def weekly_drafts(
                 counted = administration_headcount(scheme_mice, event_pairs)
                 draft["mouse_count"] = format_quantity(counted) if counted is not None else None
                 draft["prepared_concentration"] = dosing_concentration(event_pairs)
+                project_id = _event_project_id(bucket["projects"], event_pairs)
+                if project_id is not None:
+                    draft["project_id"] = project_id
             drafts.append(draft)
     return drafts

@@ -70,7 +70,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
     for skey, draft in keyed:
         row = existing.get(skey)
         confirmed = row is not None and row.status == STATUS_DONE
-        items.append({
+        item = {
             "source_key": skey,
             "project_code": draft.get("project_code"),
             "target_name": draft.get("target_name"),
@@ -83,7 +83,11 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "lipid": draft.get("lipid"),
             "confirmed": confirmed,
             "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
-        })
+        }
+        project_id = draft.get("project_id")
+        if project_id is not None and str(project_id).strip() != "":
+            item["project_id"] = project_id
+        items.append(item)
     return {
         "week_start": monday.isoformat(),
         "week_label": week_span_label(monday),

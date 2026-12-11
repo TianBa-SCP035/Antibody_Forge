@@ -54,7 +54,7 @@ STATUS_OPTIONS = (
 )
 PLASMID_MATCH = (STATUS_BUILT, "策略构建完成")
 LEVEL_OPTIONS = ("普通", "加急")
-MRNA_TYPES = ("mRNA", "mRNA加尾", "mRNA-3340", "CircRNA", "saRNA")
+MRNA_TYPES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
 STAMP_ACTIONS = {
     "build_start": ("build_started_on", STATUS_BUILDING),
     "build_finish": ("build_finished_on", STATUS_BUILT),

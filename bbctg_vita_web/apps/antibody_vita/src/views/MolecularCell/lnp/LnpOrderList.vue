@@ -44,7 +44,7 @@
         <ElTableColumn prop="project_level" label="项目等级" width="88" />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
-        <ElTableColumn prop="mrna_type" label="mRNA类型" width="120" show-overflow-tooltip />
+        <ElTableColumn prop="mrna_type" label="mRNA类型" min-width="148" show-overflow-tooltip />
         <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
@@ -283,7 +283,7 @@ const STATUSES = [
   'mRNA制备完成',
 ]
 const LEVELS = ['普通', '加急']
-const MRNA_TYPES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'CircRNA', 'saRNA']
+const MRNA_TYPES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA']
 const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 
 export default {

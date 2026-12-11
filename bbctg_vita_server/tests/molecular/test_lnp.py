@@ -1559,6 +1559,8 @@ class LnpServiceTests(DbTestCase):
         })
         self.assertEqual(saved["project_level"], "加急")
         self.assertEqual(saved["mrna_type"], "mRNA-3340")
+        tailed = order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA加尾-3340"})
+        self.assertEqual(tailed["mrna_type"], "mRNA加尾-3340")
         self.assertEqual(saved["lipid"], "SM102")
         self.assertEqual(saved["other_component"], "ATP")
         self.assertIsNone(saved["owner_name"])
@@ -1579,6 +1581,8 @@ class LnpServiceTests(DbTestCase):
             order_service.save(self.db, {"id": saved["id"], "project_level": "特急"})
         with self.assertRaisesRegex(ValueError, "mRNA类型"):
             order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾"})
+        with self.assertRaisesRegex(ValueError, "mRNA类型"):
+            order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾-3340"})
 
     def test_stamp_dates_and_plasmid_without_project(self):
         done = order_service.save(self.db, {

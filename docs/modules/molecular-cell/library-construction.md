@@ -21,8 +21,8 @@
 | `molecular.library.manage_type.phage_display` | `action` | 只管理噬菌体展示。只登记这一个类型，不进角色包。有这个码的人：开始、结束、备注、删除、交接和未读只落在噬菌体展示；查看、普通工单内容修改和质检文件仍按原来的类型码（例如同时有孔板类型码和 `molecular.library.edit` 时仍可改单细胞孔板的普通内容，但不能做孔板的管理操作）。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.manage` | `action` | NGS入库记录菜单、列表、传图和删除（工号 BJ1404 也可进，超级管理员不自动放行）。只登记，不进角色包 |
 | `molecular.cell_checkout.manage` | `action` | 出库审核菜单与两块列表查看、勾选导出（审核按钮仍走各自的审核码；工号 BJ1404 也可进）。只登记，不进角色包 |
-| `molecular.page.cell_checkout` | `page` | 访问独立「出库审核」页（`/molecular-cell/cell-checkout`）的细胞块，查看出库申请与库管质控信息及图片。有 mRNA 审核码的人进同一页，只看 mRNA 块 |
-| `molecular.library.cell_checkout.review` | `action` | 库管出库审核与质控：审核冻存细胞出库申请（`/cell_checkout/review`）、保存明细质控结论/说明与上传/删除质控图片，以及发现工作台留存细胞直接出库；查看申请单及质控图片接受 `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` |
+| `molecular.page.cell_checkout` | `page` | 不再打开出库审核菜单或列表。细胞块要出库管理人码、细胞审核码或工号 BJ1404；mRNA 审核码进同一页，页面上只看 mRNA 块，但可以读细胞出库列表、导出和质控图 |
+| `molecular.library.cell_checkout.review` | `action` | 库管出库审核与质控：审核冻存细胞出库申请（`/cell_checkout/review`）、保存明细质控结论/说明与上传/删除质控图片，以及发现工作台留存细胞直接出库。列表、导出和质控图下载还接受 `molecular.cell_checkout.manage`、`molecular.mrna.checkout.review` 或工号 BJ1404；冻存位置只给这个审核码 |
 | `molecular.library.file.manage` | `action` | 质检文件预检与上传（`/files/preflight`、`/files/upload_batch`）、文件改名/标最终/框选区域（`/files/update`）、删除文件或测序包（`/files/delete`）；更新已有工单且仅修改质检结论四字段（`qc_result`、`qc_owner`、`qc_on`、`qc_note`）时，`/save` 与 `/batch_save` 亦接受本权限 |
 | `discovery.workbench.edit` | `action` | 在发现工作台查询已交接工单并发起交接创建（`/by-discovery`、`/handoff`） |
 | `molecular.library.type.plate_single_cell` | `data` | 限定单细胞孔板：见下方「按建库类型限定数据范围」 |
@@ -216,7 +216,7 @@
 冻存细胞是发现工作台「冻存」登记的留存细胞（`discovery_cell_bank`，见 [发现工作台](../discovery/workbench.md)），文库工单按 `source_discovery_id` 找到对应发现安排的冻存记录。可出库 = 未出库、且不在待审核申请单里。`plasma_ngs` 只列出 `cell_kind = 浆细胞`，`phage_display` 只列出 `cell_kind = 全细胞`，其余建库类型仍列出全部未出库细胞。同一发现安排对应多张工单时，一条冻存记录只出现一次，每张工单只贡献自己类型对应的细胞，重叠的记在先选中的那张工单上。
 
 - **申请**（`LibraryCellCheckoutDialog.vue`）：抽屉顶部「冻存出库」只取本工单（需 `molecular.library.edit`，且只在有来源发现 ID 的工单上显示）；页头「一键出库」要求已填「建库编号」筛选，按当前全部筛选条件（不分页，最多 500 张工单）取工单。弹窗列出可出库记录并默认全选，可取消勾选；提交后整批生成一张申请单（`CKO-yyMMdd-XXXXXX`），申请人取当前用户、申请日期取当天、数量为冻存记录条数。提交时任一记录已出库或已在审核中，整批拒绝并刷新。
-- **审核与库管质控**（独立页面 `/molecular-cell/cell-checkout`，`CellCheckoutReviewPage.vue`）：菜单和列表不认 `molecular.page.cell_checkout`、`molecular.page.library`，超级管理员不放行。文库构建页头「出库审核」在有出库管理人码、细胞审核码、mRNA 审核码，或工号是 BJ1404 时显示。这一页分成两块：出库管理人、mRNA 审核码或工号 BJ1404 才显示「mRNA」；出库管理人、细胞审核码或工号 BJ1404 才显示「细胞」。通过和驳回仍只认各自的审核码。两块都在申请单上打钩，导出只含勾中的申请单，一张表，单和单之间空一行，没勾先提示。细胞导出跟能看细胞块的人一致，mRNA 导出跟能看 mRNA 块的人一致，不给只有页面码的人。细胞块主表是大号表、有边框。申请单状态是彩色标签：待审核橙色，已通过绿色，已驳回灰色。展开明细里的小表仍是小号。细胞块按 `全部`、`待审核`（默认）、`已通过`、`已驳回` 列出申请单（最近 200 张），展示申请单号、状态、申请人、申请日期、明细条数、审核人、审核时间、审核备注；点击或展开行查看明细（建库编号、靶点、上机日期、鼠型、样品来源、细胞类型、细胞数、管数、冻存位置、备注及库管质控；其中**冻存位置仅对拥有 `molecular.library.cell_checkout.review` 的人展示、下发和导出**）。展开后、明细表上方是「整批质控图」：申请单 `qc_images` 最多 1 张，可上传、粘贴、替换、删除（再上传换掉旧图），落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/batch/{request_id}/`，权限与明细质控图相同。合格/不合格仍只按每条明细勾，申请单没有结论字段。明细上的图不删、仍最多 12 张，上传入口文案是「本条另附图」，不是必填；已经传过的还能看。明细图落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/{item_id}/`。没有审核码的人只读展示整批图和明细质控。操作列按钮放在一行。
+- **审核与库管质控**（独立页面 `/molecular-cell/cell-checkout`，`CellCheckoutReviewPage.vue`）：菜单和列表不认 `molecular.page.cell_checkout`、`molecular.page.library`，超级管理员不放行。文库构建页头「出库审核」在有出库管理人码、细胞审核码、mRNA 审核码，或工号是 BJ1404 时显示。这一页分成两块：出库管理人、mRNA 审核码或工号 BJ1404 才显示「mRNA」；出库管理人、细胞审核码或工号 BJ1404 才显示「细胞」。通过和驳回仍只认各自的审核码。两块都在申请单上打钩，导出只含勾中的申请单，一张表，单和单之间空一行，没勾先提示。细胞列表、导出和质控图下载接受出库管理人码、细胞审核码、mRNA 审核码或工号 BJ1404，超级管理员不放行；通过、驳回、保存质控、上传和删除质控图仍只认细胞审核码。mRNA 导出跟能看 mRNA 块的人一致，不给只有页面码的人。细胞块主表是大号表、有边框。申请单状态是彩色标签：待审核橙色，已通过绿色，已驳回灰色。展开明细里的小表仍是小号。细胞块按 `全部`、`待审核`（默认）、`已通过`、`已驳回` 列出申请单（最近 200 张），展示申请单号、状态、申请人、申请日期、明细条数、审核人、审核时间、审核备注；点击或展开行查看明细（建库编号、靶点、上机日期、鼠型、样品来源、细胞类型、细胞数、管数、冻存位置、备注及库管质控；其中**冻存位置仅对拥有 `molecular.library.cell_checkout.review` 的人展示、下发和导出**）。展开后、明细表上方是「整批质控图」：申请单 `qc_images` 最多 1 张，可上传、粘贴、替换、删除（再上传换掉旧图），落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/batch/{request_id}/`，权限与明细质控图相同。合格/不合格仍只按每条明细勾，申请单没有结论字段。明细上的图不删、仍最多 12 张，上传入口文案是「本条另附图」，不是必填；已经传过的还能看。明细图落盘于 `{REPOSITORY_ROOT}/uploads/cell_checkout_qc/{item_id}/`。没有审核码的人只读展示整批图和明细质控。操作列按钮放在一行。
 - **通过**：审核前会校验申请明细对应的冻存记录仍存在且未出库；任一记录已出库或已删除，整张申请单保持待审核并拒绝通过。校验通过后写出库人 = 申请人、出库日期 = 审核当天；**驳回**可填原因（最长 500 字），记录回到可出库。只能审核 `待审核` 的申请单。
 - 冻存记录在待审核申请单里时，发现工作台冻存弹窗的出库人显示「审核中」，不能直接出库或删除；且发现工作台的直接出库同样仅限拥有 `molecular.library.cell_checkout.review` 的库管操作。
 
@@ -302,16 +302,16 @@
 | `POST` | `/api/molecular-cell/library-orders/inbound_delete` | `molecular.library_inbound.manage` 或工号 BJ1404。超级管理员不放行 | 删除一整批或一行入库记录。待入库、已完成或待交接且未交接的工单回到待入库并清空库位置（混管 H/K/L 一键入库自动写入的分链 `library_location` 一并清空，不回落成原有位置）；已交接或已取消不删 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单；申请人返回的明细不包含冻存位置，库管审核页仍可查看 |
-| `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.cell_checkout.manage`、`molecular.library.cell_checkout.review` 或工号 BJ1404。超级管理员不放行 | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |
+| `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.cell_checkout.manage`、`molecular.library.cell_checkout.review`、`molecular.mrna.checkout.review` 或工号 BJ1404。超级管理员不放行 | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表）。冻存位置只在有细胞审核码时下发 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/export` | 与列表相同 | 只导出勾中的申请单，一张表，单和单之间空一行。冻存位置列只在有细胞审核码时带上 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/review` | `molecular.library.cell_checkout.review`。超级管理员不放行 | `id`、`approve`、`note`：通过（写出库）或驳回 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc` | `molecular.library.cell_checkout.review` | 保存单条出库明细的库管质控结论（`合格`/`不合格`/清空）与说明 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images` | `molecular.library.cell_checkout.review` | 上传单条出库明细的另附图（最多 12 张，不是必填） |
 | `DELETE` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}` | `molecular.library.cell_checkout.review` | 删除单条出库明细的指定质控图片 |
-| `GET` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 读取出库明细的质控图片供预览 |
+| `GET` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}` | 与列表相同 | 读取出库明细的质控图片供预览 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images` | `molecular.library.cell_checkout.review` | 上传申请单整批质控图（只留 1 张，再上传替换旧图） |
 | `DELETE` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images/{file_name}` | `molecular.library.cell_checkout.review` | 删除申请单整批质控图 |
-| `GET` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images/{file_name}` | `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` | 读取申请单整批质控图供预览 |
+| `GET` | `/api/molecular-cell/library-orders/cell_checkout/requests/{request_id}/qc_images/{file_name}` | 与列表相同 | 读取申请单整批质控图供预览 |
 | `POST` | `/api/molecular-cell/library-orders/files/list` | `molecular.page.library_detail` | 查询指定 `order_id` 的工单信息、已配置引物序列、质检文件及测序包（打开时自动按最新规则重核序列） |
 | `POST` | `/api/molecular-cell/library-orders/files/upload_batch` | `molecular.library.file.manage` | 批量上传文件或测序包（`order_id` 可选：传则挂当前工单，不传则按预检跨工单关联） |
 | `POST` | `/api/molecular-cell/library-orders/files/preflight` | `molecular.library.file.manage` | 列表批量上传前的无状态路径与建库编号预检 |

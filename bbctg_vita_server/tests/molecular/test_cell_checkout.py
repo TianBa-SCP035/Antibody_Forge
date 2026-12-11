@@ -418,3 +418,119 @@ class CellCheckoutTests(DbTestCase):
         )
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])
+
+    def test_mrna_review_can_list_cell_checkout_but_not_review(self):
+        from openpyxl import load_workbook
+
+        order, banks = self._order_with_cells("C404", {"cell_kind": "脾细胞", "box_location": "C3-03"})
+        request = cell_checkout.submit(
+            self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
+        )
+        item_id = request["items"][0]["id"]
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="库管", full_name="库管")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="库管",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        list_url = "/api/molecular-cell/library-orders/cell_checkout/list"
+        review_url = "/api/molecular-cell/library-orders/cell_checkout/review"
+
+        for codes in (frozenset(), frozenset({"molecular.page.cell_checkout"}), frozenset({"molecular.page.library"})):
+            perms["codes"] = codes
+            self.assertEqual(client.get(list_url).status_code, 403)
+            self.assertEqual(client.post(list_url, json={}).status_code, 403)
+            self.assertEqual(client.post(review_url, json={"id": request["id"], "approve": True}).status_code, 403)
+
+        perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        uploaded = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images",
+            files={"file": ("qc.png", PNG, "image/png")},
+        )
+        self.assertEqual(uploaded.status_code, 200)
+        file_name = uploaded.json()["data"]["qc_images"][0]["file"]
+        batch = client.post(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images",
+            files={"file": ("batch.png", PNG, "image/png")},
+        )
+        self.assertEqual(batch.status_code, 200)
+        batch_name = batch.json()["data"]["qc_images"][0]["file"]
+
+        perms["codes"] = frozenset({"molecular.mrna.checkout.review"})
+        listed = client.get(list_url)
+        self.assertEqual(listed.status_code, 200)
+        row = next(item for item in listed.json()["data"]["items"] if item["id"] == request["id"])
+        self.assertIsNone(row["items"][0]["box_location"])
+        posted = client.post(list_url, json={"status": "待审核"})
+        self.assertEqual(posted.status_code, 200)
+        self.assertIsNone(
+            next(item for item in posted.json()["data"]["items"] if item["id"] == request["id"])["items"][0]["box_location"]
+        )
+        exported = client.post(
+            "/api/molecular-cell/library-orders/cell_checkout/export",
+            json={"ids": [request["id"]]},
+        )
+        self.assertEqual(exported.status_code, 200)
+        header = [cell.value for cell in next(load_workbook(BytesIO(exported.content)).active.iter_rows(max_row=1))]
+        self.assertNotIn("冻存位置", header)
+        image = client.get(
+            f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}"
+        )
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image.content[:8], PNG[:8])
+        batch_image = client.get(
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
+        )
+        self.assertEqual(batch_image.status_code, 200)
+        self.assertEqual(
+            client.post(review_url, json={"id": request["id"], "approve": True}).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post(
+                f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc",
+                json={"qc_result": "合格", "qc_note": "不该写成"},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.post(
+                f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images",
+                files={"file": ("extra.png", PNG, "image/png")},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.delete(
+                f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            client.delete(
+                f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
+            ).status_code,
+            403,
+        )
+        stored = self.db.get(MolecularCellCheckoutRequest, request["id"])
+        self.assertEqual(stored.status, "待审核")
+        self.assertIsNone(self.db.get(MolecularCellCheckoutItem, item_id).qc_result)

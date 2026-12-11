@@ -44,6 +44,16 @@ def save_order(
     ))
 
 
+class StampRequest(BaseModel):
+    id: int = Field(gt=0)
+    action: str
+
+
+@router.post("/stamp", dependencies=[require(PAGE_PERMISSION), audit_quiet("记录抗原LNP构建或线性日期", "lnp_order")])
+def stamp_order(data: StampRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.stamp(db, data.model_dump()))
+
+
 @router.post("/pull", dependencies=[require(PAGE_PERMISSION), audit_quiet("从免疫方案带出LNP下单", "lnp_order")])
 def pull_orders(
     db: Session = Depends(get_db),

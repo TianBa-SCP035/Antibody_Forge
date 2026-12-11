@@ -87,6 +87,7 @@
         <ElTableColumn prop="single_amount" label="单次免疫量" width="110" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="stock_location" label="库存位置" min-width="140" show-overflow-tooltip />
         <ElTableColumn label="项目负责人" min-width="120" show-overflow-tooltip>
@@ -405,6 +406,7 @@ export default {
             { key: 'single_amount', label: '单次免疫量' },
             { key: 'immune_times', label: '免疫次数' },
             { key: 'lipid', label: '脂质' },
+            { key: 'other_component', label: '其它添加组分' },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
             { key: 'owner_name', label: '项目负责人', wide: true },

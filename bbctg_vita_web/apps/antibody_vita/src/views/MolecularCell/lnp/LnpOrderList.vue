@@ -3,10 +3,10 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
-        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人是示例，还没从方案写入。</p>
+        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人没有真值就空着。构建和线性点一次记当天，之后不能改。</p>
       </div>
       <div class="header-actions">
-        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
+        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据' }}</span>
         <ElButton class="mol-round-action" round size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
         <ElButton class="mol-round-action" round size="small" type="primary" :loading="creating" @click="createOrder">手建</ElButton>
       </div>
@@ -28,7 +28,7 @@
     <ElCard shadow="never" class="list-table-card">
       <ElTable
         v-loading="loading"
-        :data="tableRows"
+        :data="list"
         size="large"
         border
         stripe
@@ -41,23 +41,16 @@
         <ElTableColumn prop="lnp_order_id" label="下单号" min-width="148" />
         <ElTableColumn prop="order_kind" label="类型" width="72" />
         <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="project_level" label="项目等级" width="88" />
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
+        <ElTableColumn prop="mrna_type" label="mRNA类型" width="120" show-overflow-tooltip />
         <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
+        <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
-        <ElTableColumn label="项目负责人" min-width="220" show-overflow-tooltip>
-          <template #default>
-            <span>免疫方案上的免疫实验员</span>
-            <span class="sample-tag">示例</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="浓度" min-width="168" show-overflow-tooltip>
-          <template #default>
-            <span>10ug/100ul</span>
-            <span class="sample-tag">示例</span>
-          </template>
-        </ElTableColumn>
+        <ElTableColumn prop="owner_name" label="项目负责人" min-width="120" show-overflow-tooltip />
+        <ElTableColumn prop="concentration" label="浓度" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
@@ -70,9 +63,50 @@
                 :value="row.status"
                 :options="statuses"
                 :type="statusTone(row.status)"
-                :editable="!row.sample"
                 @change="(value) => saveStatus(row, value)"
               />
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="构建线性" min-width="280">
+          <template #default="{ row }">
+            <div class="stamp-cell" @click.stop>
+              <ElButton
+                v-if="!row.build_started_on"
+                class="list-table-action-btn"
+                size="small"
+                plain
+                :disabled="isStamping(row, 'build_start')"
+                @click="stamp(row, 'build_start')"
+              >构建开始</ElButton>
+              <span v-else class="stamp-done">构建开始 {{ row.build_started_on }}</span>
+              <ElButton
+                v-if="!row.build_finished_on"
+                class="list-table-action-btn"
+                size="small"
+                plain
+                :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
+                @click="stamp(row, 'build_finish')"
+              >构建结束</ElButton>
+              <span v-else class="stamp-done">构建结束 {{ row.build_finished_on }}</span>
+              <ElButton
+                v-if="!row.linear_started_on"
+                class="list-table-action-btn"
+                size="small"
+                plain
+                :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
+                @click="stamp(row, 'linear_start')"
+              >线性开始</ElButton>
+              <span v-else class="stamp-done">线性开始 {{ row.linear_started_on }}</span>
+              <ElButton
+                v-if="!row.linear_finished_on"
+                class="list-table-action-btn"
+                size="small"
+                plain
+                :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
+                @click="stamp(row, 'linear_finish')"
+              >线性结束</ElButton>
+              <span v-else class="stamp-done">线性结束 {{ row.linear_finished_on }}</span>
             </div>
           </template>
         </ElTableColumn>
@@ -109,15 +143,73 @@
         </p>
       </template>
       <template #field="{ field }">
-        <div v-if="field.key === 'owner_name'" class="sample-value">
-          <span>带免疫方案上的免疫实验员（方案页叫负责人）</span>
-          <span class="sample-tag">示例，还没带出</span>
+        <div v-if="field.key === 'progress' && editingRow" class="stamp-cell">
+          <ElButton
+            v-if="!editingRow.build_started_on"
+            class="list-table-action-btn"
+            size="small"
+            plain
+            :disabled="isStamping(editingRow, 'build_start')"
+            @click="stamp(editingRow, 'build_start')"
+          >构建开始</ElButton>
+          <span v-else class="stamp-done">构建开始 {{ editingRow.build_started_on }}</span>
+          <ElButton
+            v-if="!editingRow.build_finished_on"
+            class="list-table-action-btn"
+            size="small"
+            plain
+            :disabled="!editingRow.build_started_on || isStamping(editingRow, 'build_finish')"
+            @click="stamp(editingRow, 'build_finish')"
+          >构建结束</ElButton>
+          <span v-else class="stamp-done">构建结束 {{ editingRow.build_finished_on }}</span>
+          <ElButton
+            v-if="!editingRow.linear_started_on"
+            class="list-table-action-btn"
+            size="small"
+            plain
+            :disabled="linearStartBlocked(editingRow) || isStamping(editingRow, 'linear_start')"
+            @click="stamp(editingRow, 'linear_start')"
+          >线性开始</ElButton>
+          <span v-else class="stamp-done">线性开始 {{ editingRow.linear_started_on }}</span>
+          <ElButton
+            v-if="!editingRow.linear_finished_on"
+            class="list-table-action-btn"
+            size="small"
+            plain
+            :disabled="!editingRow.linear_started_on || isStamping(editingRow, 'linear_finish')"
+            @click="stamp(editingRow, 'linear_finish')"
+          >线性结束</ElButton>
+          <span v-else class="stamp-done">线性结束 {{ editingRow.linear_finished_on }}</span>
         </div>
-        <div v-else-if="field.key === 'concentration'" class="sample-value">
-          <span>10ug/100ul</span>
-          <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
+        <ElSelect
+          v-else-if="field.key === 'project_level' && editingRow"
+          v-model="editingRow.project_level"
+          clearable
+          @change="saveManual('project_level')"
+        >
+          <ElOption v-for="item in levels" :key="item" :label="item" :value="item" />
+        </ElSelect>
+        <ElSelect
+          v-else-if="field.key === 'mrna_type' && editingRow"
+          v-model="editingRow.mrna_type"
+          clearable
+          @change="saveManual('mrna_type')"
+        >
+          <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+        </ElSelect>
+        <div v-else-if="field.key === 'lipid' && editingRow" class="lipid-editor">
+          <ElSelect :model-value="lipidChoice" clearable placeholder="选择脂质体" @change="pickLipid">
+            <ElOption v-for="item in lipidPresets" :key="item" :label="item" :value="item" />
+            <ElOption label="其他" value="其他" />
+          </ElSelect>
+          <ElInput
+            v-if="lipidChoice === '其他'"
+            v-model="lipidCustom"
+            clearable
+            placeholder="手填脂质体名称"
+            @blur="saveCustomLipid"
+          />
         </div>
-        <span v-else-if="editingRow?.sample">{{ display(field.key) }}</span>
         <ElSelect
           v-else-if="field.key === 'status' && editingRow"
           v-model="editingRow.status"
@@ -159,7 +251,7 @@ import {
 } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
-import { fetchLnpOrders, pullLnpOrders, saveLnpOrder } from '#/api/molecularLnpOrder'
+import { fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 
 const EDITABLE = [
@@ -167,9 +259,13 @@ const EDITABLE = [
   'project_code',
   'target_name',
   'species',
+  'project_level',
+  'mrna_type',
   'single_amount',
   'immune_times',
   'cage_position',
+  'lipid',
+  'other_component',
   'status',
   'antigen_name',
   'gap_note',
@@ -178,11 +274,17 @@ const STATUSES = [
   '未开始',
   '策略构建中',
   '策略构建完成',
+  '构建中',
+  '构建完成',
+  '有质粒',
   '线性中',
   '线性完成',
   'mRNA部分制备完成',
   'mRNA制备完成',
 ]
+const LEVELS = ['普通', '加急']
+const MRNA_TYPES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'CircRNA', 'saRNA']
+const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 
 export default {
   name: 'LnpOrderList',
@@ -203,6 +305,9 @@ export default {
       loading: false,
       creating: false,
       pulling: false,
+      stamping: '',
+      lipidCustom: '',
+      lipidOther: false,
       list: [],
       total: 0,
       listQuery: { page: 1, limit: 20, keyword: '' },
@@ -211,27 +316,18 @@ export default {
       manualSnapshot: {},
       editableKeys: new Set(EDITABLE),
       statuses: STATUSES,
+      levels: LEVELS,
+      mrnaTypes: MRNA_TYPES,
+      lipidPresets: LIPID_PRESETS,
     }
   },
   computed: {
-    tableRows() {
-      if (this.list.length) return this.list
-      return [
-        {
-          sample: true,
-          lnp_order_id: '示例行',
-          order_kind: '—',
-          project_code: '—',
-          target_name: '—',
-          species: '—',
-          single_amount: '—',
-          immune_times: '—',
-          cage_position: '—',
-          antigen_name: '—',
-          status: '示例',
-          gap_note: '没有下单时用来看版式，不会入库',
-        },
-      ]
+    lipidChoice() {
+      if (this.lipidOther) return '其他'
+      const lipid = String(this.editingRow?.lipid || '')
+      if (!lipid) return ''
+      if (this.lipidPresets.includes(lipid)) return lipid
+      return '其他'
     },
     editorSections() {
       return [
@@ -240,10 +336,13 @@ export default {
           fields: [
             { key: 'lnp_order_id', label: '下单号' },
             { key: 'order_kind', label: '类型' },
+            { key: 'project_level', label: '项目等级' },
             { key: 'status', label: '状态' },
+            { key: 'progress', label: '构建线性', wide: true },
             { key: 'project_code', label: '项目编号' },
             { key: 'target_name', label: '靶点' },
             { key: 'species', label: '种属' },
+            { key: 'mrna_type', label: 'mRNA类型' },
             { key: 'antigen_name', label: '抗原', wide: true },
           ],
         },
@@ -252,9 +351,10 @@ export default {
           fields: [
             { key: 'single_amount', label: '单次LNP需求量' },
             { key: 'immune_times', label: '免疫次数' },
+            { key: 'mrna_total', label: 'mRNA需求总量' },
             { key: 'cage_position', label: '笼位', wide: true },
-            { key: 'owner_name', label: '项目负责人', wide: true },
-            { key: 'concentration', label: '浓度', wide: true },
+            { key: 'owner_name', label: '项目负责人' },
+            { key: 'concentration', label: '浓度' },
             { key: 'adjuvant_name', label: '佐剂' },
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'lipid', label: '脂质体' },
@@ -284,8 +384,14 @@ export default {
       const value = this.editingRow?.[key]
       return value == null || value === '' ? '—' : value
     },
-    rowClassName({ row }) {
-      return row?.sample ? 'is-sample-row' : ''
+    rowClassName() {
+      return ''
+    },
+    linearStartBlocked(row) {
+      return Boolean(row?.build_started_on && !row?.build_finished_on)
+    },
+    isStamping(row, action) {
+      return this.stamping === `${row?.id}:${action}`
     },
     statusTone(status) {
       const text = String(status || '')
@@ -299,12 +405,7 @@ export default {
         const data = await fetchLnpOrders({ ...this.listQuery })
         this.list = data?.items || []
         this.total = data?.total || 0
-        if (this.editingRow?.sample) {
-          if (this.list.length) {
-            this.editingRow = null
-            this.drawerVisible = false
-          }
-        } else if (this.editingRow?.id) {
+        if (this.editingRow?.id) {
           const fresh = this.list.find((item) => item.id === this.editingRow.id)
           if (fresh) this.syncEditingOrder(fresh)
         }
@@ -335,10 +436,11 @@ export default {
     applyOrder(order) {
       const next = { ...order }
       this.editingRow = next
-      if (!next.sample) {
-        this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
-        this.updateListRow(next)
-      }
+      const lipid = String(next.lipid || '')
+      this.lipidOther = Boolean(lipid) && !this.lipidPresets.includes(lipid)
+      this.lipidCustom = this.lipidOther ? lipid : ''
+      this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
+      this.updateListRow(next)
     },
     syncEditingOrder(order, savedKey = null, sentValue = undefined) {
       this.updateListRow(order)
@@ -395,7 +497,7 @@ export default {
     },
     async saveManual(key) {
       const row = this.editingRow
-      if (!row?.id || row.sample || !this.editableKeys.has(key)) return
+      if (!row?.id || !this.editableKeys.has(key)) return
       const rowId = row.id
       const prevSnap = this.manualSnapshot[key] ?? ''
       const value = row[key] ?? ''
@@ -410,8 +512,47 @@ export default {
         notifyApiError(error, { messages: { default: '保存失败' } })
       }
     },
+    pickLipid(value) {
+      if (!this.editingRow) return
+      if (value === '其他') {
+        const current = String(this.editingRow.lipid || '')
+        this.lipidCustom = this.lipidPresets.includes(current) ? '' : current
+        this.lipidOther = true
+        return
+      }
+      this.lipidOther = false
+      this.lipidCustom = ''
+      this.editingRow.lipid = value || ''
+      this.saveManual('lipid')
+    },
+    saveCustomLipid() {
+      if (!this.editingRow || !this.lipidOther) return
+      const text = String(this.lipidCustom || '').trim()
+      this.editingRow.lipid = text
+      if (!text || this.lipidPresets.includes(text)) this.lipidOther = false
+      this.saveManual('lipid')
+    },
+    async stamp(row, action) {
+      if (!row?.id) return
+      const key = `${row.id}:${action}`
+      if (this.stamping === key) return
+      this.stamping = key
+      try {
+        const saved = await stampLnpOrder({ id: row.id, action })
+        this.updateListRow(saved)
+        if (this.editingRow && this.editingRow.id === row.id) {
+          this.syncEditingOrder(saved)
+          const lipid = String(saved.lipid || '')
+          this.lipidCustom = this.lipidPresets.includes(lipid) ? '' : lipid
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '记录日期失败' } })
+      } finally {
+        if (this.stamping === key) this.stamping = ''
+      }
+    },
     async saveStatus(row, value) {
-      if (!row?.id || row.sample) return
+      if (!row?.id) return
       const previous = row.status
       if (String(value) === String(previous)) return
       row.status = value
@@ -454,19 +595,16 @@ export default {
   justify-content: center;
 }
 
-.sample-tag {
-  margin-left: 6px;
-  color: var(--el-text-color-secondary);
-}
-
-.sample-value {
+.stamp-cell,
+.lipid-editor {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  align-items: baseline;
+  align-items: center;
 }
 
-:deep(.is-sample-row) {
-  --el-table-tr-bg-color: var(--el-fill-color-lighter);
+.stamp-done {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

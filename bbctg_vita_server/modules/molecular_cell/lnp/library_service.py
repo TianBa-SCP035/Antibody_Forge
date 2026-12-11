@@ -278,9 +278,16 @@ def _commit_stock(db: Session) -> None:
         raise ValueError("库编号不能重复") from None
 
 
+def _sync_lnp_prep(db: Session) -> None:
+    from modules.molecular_cell.lnp.order_service import _sync_prep_statuses
+
+    _sync_prep_statuses(db)
+
+
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     row = _write_stock(db, data, created_by)
     _commit_stock(db)
+    _sync_lnp_prep(db)
     db.refresh(row)
     return serialize_stock(row)
 
@@ -294,6 +301,7 @@ def save_batch(db: Session, items: list[dict[str, Any]], created_by: str | None 
         for item in items:
             saved.append(_write_stock(db, item or {}, created_by))
         _commit_stock(db)
+        _sync_lnp_prep(db)
     except Exception:
         db.rollback()
         raise

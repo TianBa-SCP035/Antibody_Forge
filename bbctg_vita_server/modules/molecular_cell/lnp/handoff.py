@@ -12,7 +12,7 @@ from core.errors import ForbiddenError
 from models.molecular_cell import MolecularLnpWeekly
 from modules.molecular_cell.lnp.drafts import weekly_drafts
 from modules.molecular_cell.lnp.library_service import locations_for_target
-from modules.molecular_cell.lnp.order_service import _scheme_dicts
+from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
 from modules.molecular_cell.lnp.weekly_service import (
     STATUS_DONE,
     _apply_draft,
@@ -118,6 +118,8 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
         db.add(row)
     clear_yield = not created and _yield_inputs_changed(row, draft)
     _apply_draft(row, draft, locations_for_target(db, draft.get("target_name")))
+    if created:
+        copy_weekly_lipid(db, row)
     if clear_yield:
         row.mrna_amount = None
         row.mrna_conc = None

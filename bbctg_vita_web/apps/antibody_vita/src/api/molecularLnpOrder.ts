@@ -18,3 +18,7 @@ export function saveLnpOrder(data: Record<string, unknown>) {
 export function pullLnpOrders() {
   return requestClient.post(`${BASE}/pull`, {}, { timeout: 20000, ...skipGlobalErrorHandler });
 }
+
+export function stampLnpOrder(data: { id: number; action: string }) {
+  return requestClient.post(`${BASE}/stamp`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}

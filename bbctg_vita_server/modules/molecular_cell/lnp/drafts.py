@@ -116,19 +116,21 @@ def regular_drafts(
     drafts = []
     for key, bucket in grouped.items():
         experiment_ids = _experiment_ids(bucket["projects"])
-        summary = summarize_lnp(
-            _pick_exp(mice_by_exp, experiment_ids),
-            _pick_exp(antigens_by_exp, experiment_ids),
-            _pick_exp(steps_by_exp, experiment_ids),
-        )
+        scheme_mice = _pick_exp(mice_by_exp, experiment_ids)
+        scheme_antigens = _pick_exp(antigens_by_exp, experiment_ids)
+        scheme_steps = _pick_exp(steps_by_exp, experiment_ids)
+        summary = summarize_lnp(scheme_mice, scheme_antigens, scheme_steps)
         if summary is None:
             continue
+        pairs = lnp_pairs(scheme_steps, scheme_antigens)
         drafts.append({
             "source_key": key,
             "order_kind": "常规",
             "project_code": bucket["code"] or None,
             "experiment_id": next(iter(experiment_ids)) if len(experiment_ids) == 1 else None,
             "target_name": join_unique([item.get("target_name") for item in bucket["projects"]], "&"),
+            "lipid": filled_label(pairs, "lipid_name"),
+            "other_component": filled_label(pairs, "other_component"),
             **summary,
         })
     return drafts
@@ -172,6 +174,7 @@ def boost_drafts(
         project_code = str(discovery.get("project_code") or "").strip() or None
         experiment_id = str(discovery.get("experiment_id") or "").strip() or None
         scheme = _scheme_for(discovery, projects, mice, antigens, steps)
+        lipid = other_component = None
         if scheme is None:
             amount, gap, species, cage = None, "对不上免疫方案里的 LNP 给药剂量", None, None
             if not project_code and not experiment_id:
@@ -183,6 +186,9 @@ def boost_drafts(
                 discovery.get("mouse_count"), scheme_mice, scheme_antigens, scheme_steps,
             )
             target = target or (str(discovery.get("target_name") or "").strip() or None)
+            pairs = lnp_pairs(scheme_steps, scheme_antigens)
+            lipid = filled_label(pairs, "lipid_name")
+            other_component = filled_label(pairs, "other_component")
         drafts.append({
             "source_key": f"boost:{discovery_id}",
             "order_kind": "冲击",
@@ -192,6 +198,8 @@ def boost_drafts(
             "species": species,
             "single_amount": amount,
             "immune_times": None,
+            "lipid": lipid,
+            "other_component": other_component,
             "cage_position": cage,
             "antigen_name": str(discovery.get("boost_antigen") or "").strip() or None,
             "gap_note": gap,

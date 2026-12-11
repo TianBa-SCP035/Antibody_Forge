@@ -1065,10 +1065,12 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(order_by_code["P-TEMP"]["rna_kind"])
         stored = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-V"))
         self.assertIsNone(stored.concentration)
+        self.assertIsNone(stored.project_level)
+        self.assertIsNone(stored.mrna_type)
         self.assertNotIn("lnp_prep_volume", stored.to_dict())
         self.assertNotIn("adjuvant_name", stored.to_dict())
-        self.assertNotIn("lipid", stored.to_dict())
-        self.assertNotIn("other_component", stored.to_dict())
+        self.assertEqual(stored.lipid, "ALC")
+        self.assertEqual(stored.other_component, "ATP")
         self.assertNotIn("rna_kind", stored.to_dict())
 
         step.lnp_prep_volume = "300ul"
@@ -1542,6 +1544,179 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.mrna_amount, "8")
         self.assertEqual(row.mrna_conc, "2")
         self.assertEqual(row.single_amount, "37")
+
+    def test_level_type_lipid_and_reverse_total(self):
+        saved = order_service.save(self.db, {
+            "project_level": "加急",
+            "mrna_type": "mRNA-3340",
+            "lipid": " SM102 ",
+            "other_component": "ATP",
+            "single_amount": "100",
+            "immune_times": 2,
+            "project_code": "P-NEW",
+            "target_name": "VISTA",
+            "species": "人",
+        })
+        self.assertEqual(saved["project_level"], "加急")
+        self.assertEqual(saved["mrna_type"], "mRNA-3340")
+        self.assertEqual(saved["lipid"], "SM102")
+        self.assertEqual(saved["other_component"], "ATP")
+        self.assertIsNone(saved["owner_name"])
+        self.assertIsNone(saved["concentration"])
+        single = order_service.reverse_single_mrna("100", "SM102")
+        alc = order_service.reverse_single_mrna("100", "ALC")
+        self.assertIsNotNone(single)
+        self.assertGreater(single, 32)
+        self.assertNotEqual(single, alc)
+        self.assertEqual(saved["mrna_total"], order_service.mrna_total_text("100", 2, "SM102"))
+        custom = order_service.save(self.db, {"id": saved["id"], "lipid": "Z9"})
+        self.assertEqual(custom["lipid"], "Z9")
+        self.assertEqual(custom["mrna_total"], order_service.mrna_total_text("100", 2, "SM102"))
+        blank = order_service.save(self.db, {"id": saved["id"], "lipid": "", "immune_times": None})
+        self.assertIsNone(blank["mrna_total"])
+        self.assertIsNone(order_service.reverse_single_mrna("10", "ALC"))
+        with self.assertRaisesRegex(ValueError, "项目等级"):
+            order_service.save(self.db, {"id": saved["id"], "project_level": "特急"})
+        with self.assertRaisesRegex(ValueError, "mRNA类型"):
+            order_service.save(self.db, {"id": saved["id"], "mrna_type": "mRNA-加尾"})
+
+    def test_stamp_dates_and_plasmid_without_project(self):
+        done = order_service.save(self.db, {
+            "mrna_type": "CircRNA", "target_name": "PD-1", "species": "鼠",
+            "project_code": "OLD", "status": "策略构建完成",
+        })
+        fresh = order_service.save(self.db, {
+            "mrna_type": "CircRNA", "target_name": "PD-1", "species": "鼠", "project_code": "NEW",
+        })
+        self.assertEqual(fresh["status"], "有质粒")
+        self.assertNotEqual(fresh["project_code"], done["project_code"])
+        missed = order_service.save(self.db, {
+            "mrna_type": "saRNA", "target_name": "PD-1", "species": "鼠",
+        })
+        self.assertEqual(missed["status"], "未开始")
+        started = order_service.stamp(self.db, {"id": missed["id"], "action": "linear_start"})
+        self.assertEqual(started["status"], "线性中")
+        self.assertEqual(started["linear_started_on"], today_local().isoformat())
+        with self.assertRaisesRegex(ValueError, "不能再改"):
+            order_service.stamp(self.db, {"id": missed["id"], "action": "linear_start"})
+        built = order_service.save(self.db, {"project_code": "B1"})
+        order_service.stamp(self.db, {"id": built["id"], "action": "build_start"})
+        with self.assertRaisesRegex(ValueError, "构建还没结束"):
+            order_service.stamp(self.db, {"id": built["id"], "action": "linear_start"})
+        with self.assertRaisesRegex(ValueError, "要先点构建开始"):
+            order_service.stamp(self.db, {"id": missed["id"], "action": "build_finish"})
+        finished = order_service.stamp(self.db, {"id": built["id"], "action": "build_finish"})
+        self.assertEqual(finished["status"], "构建完成")
+        linear = order_service.stamp(self.db, {"id": built["id"], "action": "linear_start"})
+        self.assertEqual(linear["status"], "线性中")
+
+    def test_stock_link_waits_for_linear_end_and_then_covers_status(self):
+        saved = order_service.save(self.db, {
+            "project_code": "P-ST",
+            "target_name": "VISTA",
+            "species": "人",
+            "lipid": "SM102",
+            "single_amount": "100",
+            "immune_times": 1,
+            "mrna_type": "mRNA",
+        })
+        demand = saved["mrna_total"]
+        self.assertTrue(demand)
+        stock = MolecularMrnaStock(
+            project_code=" P-ST ", target_name="VISTA", species="人",
+            batch_no="B1", inbound_total="1",
+        )
+        self.db.add(stock)
+        self.db.commit()
+        building = order_service.stamp(self.db, {"id": saved["id"], "action": "build_start"})
+        self.assertEqual(building["status"], "构建中")
+        listed = order_service.get_list(self.db, {"limit": 20})
+        self.assertEqual(listed["items"][0]["status"], "构建中")
+        order_service.stamp(self.db, {"id": saved["id"], "action": "build_finish"})
+        order_service.stamp(self.db, {"id": saved["id"], "action": "linear_start"})
+        done = order_service.stamp(self.db, {"id": saved["id"], "action": "linear_finish"})
+        self.assertEqual(done["linear_finished_on"], today_local().isoformat())
+        self.assertEqual(done["status"], "mRNA部分制备完成")
+        library_service.save(self.db, {"id": stock.id, "inbound_total": demand})
+        row = self.db.get(MolecularLnpOrder, saved["id"])
+        self.assertEqual(row.status, "mRNA制备完成")
+        library_service.save(self.db, {"id": stock.id, "inbound_total": "1"})
+        self.db.refresh(row)
+        self.assertEqual(row.status, "mRNA制备完成")
+        mixed = order_service.save(self.db, {
+            "project_code": "P-MIX", "target_name": "KLK5", "species": "人",
+            "lipid": "SM102", "single_amount": "100", "immune_times": 1,
+        })
+        self.db.add(MolecularMrnaStock(
+            project_code="P-MIX", target_name="KLK5", species="人",
+            batch_no="M1", inbound_total="1",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-MIX", target_name="KLK5", species="人",
+            batch_no="M2", inbound_total="不是数字",
+        ))
+        self.db.commit()
+        order_service.stamp(self.db, {"id": mixed["id"], "action": "linear_start"})
+        held = order_service.stamp(self.db, {"id": mixed["id"], "action": "linear_finish"})
+        self.assertEqual(held["status"], "线性完成")
+        blanked = order_service.save(self.db, {
+            "project_code": "P-BLANK", "target_name": "CD19", "species": "人",
+            "lipid": "SM102", "single_amount": "100", "immune_times": 1,
+        })
+        self.db.add(MolecularMrnaStock(
+            project_code="P-BLANK", target_name="CD19", species="人",
+            batch_no="E1", inbound_total="",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-BLANK", target_name="CD19", species="人",
+            batch_no="E2", inbound_total="1",
+        ))
+        self.db.commit()
+        order_service.stamp(self.db, {"id": blanked["id"], "action": "linear_start"})
+        partial = order_service.stamp(self.db, {"id": blanked["id"], "action": "linear_finish"})
+        self.assertEqual(partial["status"], "mRNA部分制备完成")
+        library_service.save(self.db, {"id": self.db.scalar(
+            select(MolecularMrnaStock).where(MolecularMrnaStock.batch_no == "E2")
+        ).id, "inbound_total": blanked["mrna_total"]})
+        finished = self.db.get(MolecularLnpOrder, blanked["id"])
+        self.assertEqual(finished.status, "mRNA制备完成")
+        later = order_service.stamp(self.db, {"id": blanked["id"], "action": "build_start"})
+        self.assertEqual(later["status"], "mRNA制备完成")
+        self.assertEqual(later["build_started_on"], today_local().isoformat())
+        bare = order_service.save(self.db, {
+            "project_code": "P-NO", "target_name": "VISTA", "species": "人",
+            "lipid": "ALC", "single_amount": "100", "immune_times": 1, "status": "线性完成",
+        })
+        self.assertEqual(bare["status"], "线性完成")
+
+    def test_weekly_new_row_copies_order_lipid_and_shows_component(self):
+        self._scheme()
+        order_service.save(self.db, {
+            "project_code": "P1", "target_name": "VISTA", "species": "人",
+            "lipid": "Z1", "other_component": "ATP",
+        })
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        saved = handoff.confirm_handoff(self.db, listed["items"][0]["source_key"], "2026-12-07", actor="李婉绮")
+        row = self.db.get(MolecularLnpWeekly, saved["id"])
+        self.assertEqual(row.lipid, "Z1")
+        row.qc_encapsulation = "包"
+        row.qc_particle_size = "径"
+        row.remark = "注"
+        self.db.commit()
+        order = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P1"))
+        order.lipid = "Z2"
+        order.other_component = "AA氨基酸"
+        self.db.commit()
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 20}, viewer="别人")
+        shown = weekly["items"][0]
+        self.assertEqual(shown["lipid"], "Z2")
+        self.assertEqual(shown["other_component"], "AA氨基酸")
+        self.db.refresh(row)
+        self.assertEqual(row.lipid, "Z1")
+        self.assertEqual(row.single_amount, "37")
+        self.assertEqual(row.qc_encapsulation, "包")
+        self.assertEqual(row.qc_particle_size, "径")
+        self.assertEqual(row.remark, "注")
 
 
 def _xlsx(headers, rows) -> bytes:

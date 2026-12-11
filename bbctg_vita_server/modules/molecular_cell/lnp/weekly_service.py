@@ -41,7 +41,7 @@ from modules.molecular_cell.lnp.library_service import (
     submit_checkout,
 )
 from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
-from modules.molecular_cell.lnp.order_service import _scheme_dicts
+from modules.molecular_cell.lnp.order_service import _scheme_dicts, attach_order_components
 from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local, today_local
 from utils.excel import (
@@ -403,6 +403,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> di
         result["stats"] = _stats(db, payload, monday, viewer)
         result["progress"] = week_progress(db, monday)
     _attach_prep_volume(db, result.get("items") or [], monday)
+    attach_order_components(db, result.get("items") or [])
     result["week_start"] = monday.isoformat()
     return result
 
@@ -493,6 +494,7 @@ EXPORT_COLUMNS = (
     ("single_amount", "单次免疫量"),
     ("immune_times", "免疫次数"),
     ("lipid", "脂质"),
+    ("other_component", "其它添加组分"),
     ("cage_position", "笼位"),
     ("stock_location", "库存位置"),
     ("owner_name", "项目负责人"),
@@ -529,18 +531,20 @@ def _export_ids(value: Any) -> list[int]:
     return ids
 
 
-def _handover_value(row: _W, key: str, handover_on: date) -> Any:
+def _handover_value(item: dict[str, Any], key: str, handover_on: date) -> Any:
     if key == "concentration":
         return SAMPLE_CONCENTRATION
     if key == "handover_date":
         return handover_on.isoformat()
-    value = getattr(row, key, None)
+    value = item.get(key)
+    if isinstance(value, datetime):
+        return value.date().isoformat()
     if isinstance(value, date):
         return value.isoformat()
     return value
 
 
-def _handover_book(rows: list[_W], stamp: str, handover_on: date) -> BytesIO:
+def _handover_book(items: list[dict[str, Any]], stamp: str, handover_on: date) -> BytesIO:
     headers = [label for _key, label in EXPORT_COLUMNS] + ["交接日期"]
     keys = [key for key, _label in EXPORT_COLUMNS] + ["handover_date"]
     book = Workbook()
@@ -559,7 +563,7 @@ def _handover_book(rows: list[_W], stamp: str, handover_on: date) -> BytesIO:
         cell.alignment = HEADER_ALIGN
         cell.border = THIN_BORDER
     sheet.row_dimensions[2].height = 22
-    for offset, row in enumerate(rows):
+    for offset, row in enumerate(items):
         for col, key in enumerate(keys, start=1):
             cell = sheet.cell(row=3 + offset, column=col, value=_handover_value(row, key, handover_on) or "")
             cell.font = BODY_FONT
@@ -586,7 +590,9 @@ def export_week(db: Session, data: dict[str, Any]):
         raise ValueError("没有可导出的已确认行")
     handover_on = today_local()
     stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
-    output = _handover_book(list(chosen), stamp, handover_on)
+    items = [row.to_dict() for row in chosen]
+    attach_order_components(db, items)
+    output = _handover_book(items, stamp, handover_on)
     for row in chosen:
         row.exported_on = handover_on
     db.commit()

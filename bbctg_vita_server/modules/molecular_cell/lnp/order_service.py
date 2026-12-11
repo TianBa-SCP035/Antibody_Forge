@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import secrets
 import string
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -12,12 +14,12 @@ from sqlalchemy.orm import Session
 from core.errors import NotFoundError
 from models.discovery import DiscoveryWorkbench
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
-from models.molecular_cell import MolecularLnpOrder
+from models.molecular_cell import MolecularLnpOrder, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
 from modules.molecular_cell.lnp.drafts import boost_drafts, project_step_labels, regular_drafts
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from utils.filter_values import like_contains
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
@@ -29,15 +31,38 @@ MISSING_ROW = "LNP 下单不存在"
 ORDER_PREFIX = "LNP-"
 ALPHABET = string.ascii_uppercase + string.digits
 
+STATUS_NOT_STARTED = "未开始"
+STATUS_BUILDING = "构建中"
+STATUS_BUILT = "构建完成"
+STATUS_PLASMID = "有质粒"
+STATUS_LINEAR = "线性中"
+STATUS_LINEAR_DONE = "线性完成"
+STATUS_PARTIAL = "mRNA部分制备完成"
+STATUS_PREP_DONE = "mRNA制备完成"
+# 旧单上的名字留着。新点的按钮写构建中、构建完成。
 STATUS_OPTIONS = (
-    "未开始",
+    STATUS_NOT_STARTED,
     "策略构建中",
     "策略构建完成",
-    "线性中",
-    "线性完成",
-    "mRNA部分制备完成",
-    "mRNA制备完成",
+    STATUS_BUILDING,
+    STATUS_BUILT,
+    STATUS_PLASMID,
+    STATUS_LINEAR,
+    STATUS_LINEAR_DONE,
+    STATUS_PARTIAL,
+    STATUS_PREP_DONE,
 )
+PLASMID_MATCH = (STATUS_BUILT, "策略构建完成")
+LEVEL_OPTIONS = ("普通", "加急")
+MRNA_TYPES = ("mRNA", "mRNA加尾", "mRNA-3340", "CircRNA", "saRNA")
+STAMP_ACTIONS = {
+    "build_start": ("build_started_on", STATUS_BUILDING),
+    "build_finish": ("build_finished_on", STATUS_BUILT),
+    "linear_start": ("linear_started_on", STATUS_LINEAR),
+    "linear_finish": ("linear_finished_on", STATUS_LINEAR_DONE),
+}
+# x = A/160 - 0.2 在 A = 960/11 处取到极小。极小值右侧，LNP 需求越大，反推的 mRNA 越大。
+_A_MIN = 960 / 11
 KIND_OPTIONS = ("常规", "冲击")
 EDITABLE = (
     "order_kind",
@@ -45,9 +70,13 @@ EDITABLE = (
     "experiment_id",
     "target_name",
     "species",
+    "project_level",
+    "mrna_type",
     "single_amount",
     "immune_times",
     "cage_position",
+    "lipid",
+    "other_component",
     "status",
     "antigen_name",
     "gap_note",
@@ -100,6 +129,146 @@ def _quantity_text(value: Any, label: str) -> str | None:
     return format_quantity(number)
 
 
+def _lnp_side(amount: float) -> float:
+    """按原式算 (x * x^0.7) / (x * x^(4/3)) * A。x = A/160 - 0.2，A 必须大于 32。"""
+    x = amount / 160 - 0.2
+    return (x * (x ** 0.7)) / (x * (x ** (4 / 3))) * amount
+
+
+def reverse_single_mrna(single_amount: Any, lipid: Any) -> Decimal | None:
+    """单次 LNP 需求量 B 反推单次 mRNA 质量 A。解不出正数就空。脂质体整段等于 ALC 时 k=0.5，其余 k=0.4。"""
+    lipid_text = str(lipid or "").strip()
+    if not lipid_text:
+        return None
+    base = parse_quantity(single_amount)
+    if base is None:
+        return None
+    scale = 0.5 if lipid_text == "ALC" else 0.4
+    target = float(base + 10)
+    floor = _lnp_side(_A_MIN) * scale
+    if target < floor - 1e-6:
+        return None
+    lo = _A_MIN
+    hi = max(_A_MIN * 2, 200.0)
+    for _ in range(40):
+        if _lnp_side(hi) * scale >= target or hi > 1e12:
+            break
+        hi *= 2
+    else:
+        return None
+    if _lnp_side(hi) * scale < target:
+        return None
+    if abs(_lnp_side(lo) * scale - target) <= 1e-4:
+        solved = lo
+    else:
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if _lnp_side(mid) * scale < target:
+                lo = mid
+            else:
+                hi = mid
+        solved = (lo + hi) / 2
+    if not math.isfinite(solved) or solved <= 32:
+        return None
+    return Decimal(str(solved)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+
+
+def mrna_total_text(single_amount: Any, immune_times: Any, lipid: Any) -> str | None:
+    """单次 mRNA 质量乘免疫次数。次数空、单次量不是数字、脂质体空或反推不出，就空。"""
+    if immune_times is None:
+        return None
+    single = reverse_single_mrna(single_amount, lipid)
+    if single is None:
+        return None
+    return format_quantity(single * Decimal(int(immune_times)))
+
+
+def _assign_mrna_total(row: _O) -> None:
+    row.mrna_total = mrna_total_text(row.single_amount, row.immune_times, row.lipid)
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _maybe_plasmid(db: Session, row: _O) -> None:
+    """新单还是未开始时，同类型、同靶点、同种属已有构建完成，就直接有质粒。不比项目号。"""
+    if row.status != STATUS_NOT_STARTED:
+        return
+    if row.build_started_on or row.build_finished_on or row.linear_started_on or row.linear_finished_on:
+        return
+    mrna_type = _text(row.mrna_type)
+    target = _text(row.target_name)
+    species = _text(row.species)
+    if not mrna_type or not target or not species:
+        return
+    others = db.scalars(select(_O).where(_O.id != row.id)).all() if row.id else db.scalars(select(_O)).all()
+    for other in others:
+        if other.id == row.id or other.status not in PLASMID_MATCH:
+            continue
+        if _text(other.mrna_type) == mrna_type and _text(other.target_name) == target and _text(other.species) == species:
+            row.status = STATUS_PLASMID
+            return
+
+
+def _stock_totals(db: Session) -> dict[tuple[str, str, str], Decimal | None]:
+    """空的入库总量跳过。去掉空白后仍不是数字的，这一组当算不出来。"""
+    totals: dict[tuple[str, str, str], Decimal | None] = {}
+    broken: set[tuple[str, str, str]] = set()
+    for stock in db.scalars(select(MolecularMrnaStock)).all():
+        key = (_text(stock.project_code), _text(stock.target_name), _text(stock.species))
+        raw = str(stock.inbound_total or "").strip()
+        if not raw:
+            continue
+        number = parse_quantity(stock.inbound_total)
+        if number is None:
+            broken.add(key)
+            totals[key] = None
+            continue
+        if key in broken:
+            continue
+        current = totals.get(key)
+        totals[key] = (current or Decimal(0)) + number
+    for key in broken:
+        totals[key] = None
+    return totals
+
+
+def _apply_stock_status(row: _O, totals: dict[tuple[str, str, str], Decimal | None]) -> bool:
+    """点过线性结束才比库存。比出来的制备状态盖掉前面的状态。对不上或算不出不改。制备完成不退回。"""
+    if row.linear_finished_on is None or row.status == STATUS_PREP_DONE:
+        return False
+    demand = parse_quantity(row.mrna_total)
+    if demand is None:
+        return False
+    key = (_text(row.project_code), _text(row.target_name), _text(row.species))
+    if not all(key) or key not in totals:
+        return False
+    inbound = totals[key]
+    if inbound is None:
+        return False
+    status = STATUS_PREP_DONE if inbound >= demand else STATUS_PARTIAL
+    if row.status == status:
+        return False
+    row.status = status
+    return True
+
+
+def _sync_prep_statuses(db: Session) -> None:
+    rows = db.scalars(
+        select(_O).where(_O.linear_finished_on.is_not(None), _O.status != STATUS_PREP_DONE)
+    ).all()
+    if not rows:
+        return
+    totals = _stock_totals(db)
+    changed = False
+    for row in rows:
+        if _apply_stock_status(row, totals):
+            changed = True
+    if changed:
+        db.commit()
+
+
 def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool = True) -> None:
     if "remark" in payload:
         cleaned = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
@@ -122,6 +291,16 @@ def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool =
             row.single_amount = _quantity_text(payload.get(key), "单次LNP需求量")
         elif key == "immune_times":
             row.immune_times = clean_field(FIELDS["immune_times"], payload.get(key))
+        elif key == "project_level":
+            level = str(payload.get(key) or "").strip()
+            if level and level not in LEVEL_OPTIONS:
+                raise ValueError("项目等级只能是普通或加急")
+            row.project_level = level or None
+        elif key == "mrna_type":
+            kind = str(payload.get(key) or "").strip()
+            if kind and kind not in MRNA_TYPES:
+                raise ValueError("mRNA类型不正确")
+            row.mrna_type = kind or None
         else:
             row.__setattr__(key, clean_field(FIELDS[key], payload.get(key)))
 
@@ -188,12 +367,11 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
         chosen = face or empty
         item["lnp_prep_volume"] = chosen["lnp_prep_volume"]
         item["adjuvant_name"] = chosen["adjuvant_name"]
-        item["lipid"] = chosen["lipid"]
-        item["other_component"] = chosen["other_component"]
         item["rna_kind"] = chosen["rna_kind"]
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    _sync_prep_statuses(db)
     payload = data or {}
     filters = _filters(payload)
 
@@ -238,6 +416,10 @@ def save(
     else:
         row = load_order(db, row_id, lock=True)
     _apply_manual(row, payload, can_manage_remark=can_manage_remark)
+    _assign_mrna_total(row)
+    if row.status == STATUS_NOT_STARTED:
+        _maybe_plasmid(db, row)
+    _apply_stock_status(row, _stock_totals(db))
     if row_id is None:
         db.flush()
         remember_new(db, "lnp_order", row.id)
@@ -353,6 +535,8 @@ _ORDER_LIMITS = {
     "species": 64,
     "single_amount": 64,
     "cage_position": 255,
+    "lipid": 64,
+    "other_component": 64,
     "source_discovery_id": 32,
     "antigen_name": 255,
     "gap_note": 255,
@@ -375,6 +559,9 @@ def _fill_empty(row: _O, draft: dict[str, Any]) -> None:
     if _blank(row.single_amount):
         row.single_amount = _clamp_order("single_amount", draft.get("single_amount"))
         row.gap_note = _clamp_order("gap_note", draft.get("gap_note"))
+    for key in ("lipid", "other_component"):
+        if _blank(getattr(row, key)) and not _blank(draft.get(key)):
+            setattr(row, key, _clamp_order(key, draft.get(key)))
 
 
 def _upsert_draft(
@@ -403,10 +590,14 @@ def _upsert_draft(
         if existing_by_key is not None and skey:
             existing_by_key[skey] = row
         _fill_empty(row, draft)
+        _assign_mrna_total(row)
+        _maybe_plasmid(db, row)
         db.flush()
         remember_new(db, "lnp_order", row.id)
         return "created"
     _fill_empty(row, draft)
+    _assign_mrna_total(row)
+    _apply_stock_status(row, _stock_totals(db))
     return "updated"
 
 
@@ -433,3 +624,80 @@ def pull_from_scheme(db: Session, created_by: str | None = None) -> dict[str, in
             updated += 1
     db.commit()
     return {"created": created, "updated": updated}
+
+
+def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    """点一次把当天写进对应日期，之后不能改。线性结束之后再按库存盖状态。"""
+    payload = data or {}
+    action = str(payload.get("action") or "").strip()
+    if action not in STAMP_ACTIONS:
+        raise ValueError("动作不正确")
+    row_id = parse_row_id(payload.get("id"))
+    if row_id is None:
+        raise ValueError("工单 ID 不正确")
+    row = load_order(db, row_id, lock=True)
+    field, status = STAMP_ACTIONS[action]
+    if getattr(row, field) is not None:
+        raise ValueError("这个日期已经记过，不能再改")
+    if action == "build_finish" and row.build_started_on is None:
+        raise ValueError("要先点构建开始")
+    if action == "linear_start" and row.build_started_on is not None and row.build_finished_on is None:
+        raise ValueError("构建还没结束，不能点线性开始")
+    if action == "linear_finish" and row.linear_started_on is None:
+        raise ValueError("要先点线性开始")
+    kept_done = row.status == STATUS_PREP_DONE
+    setattr(row, field, today_local())
+    if not kept_done:
+        row.status = status
+    _assign_mrna_total(row)
+    _apply_stock_status(row, _stock_totals(db))
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
+
+
+def _choose_order(rows: list[_O], target_name: Any, species: Any) -> _O | None:
+    if not rows:
+        return None
+    regular = [row for row in rows if row.order_kind == "常规"] or list(rows)
+    target = _text(target_name)
+    species_text = _text(species)
+    matched = [
+        row for row in regular
+        if _text(row.target_name) == target and _text(row.species) == species_text
+    ]
+    return max(matched or regular, key=lambda row: row.id or 0)
+
+
+def copy_weekly_lipid(db: Session, row: Any) -> None:
+    """新写入的每周行，下单上脂质体有字就抄过来。没有下单或脂质体空着，就留方案原来的。"""
+    code = _text(getattr(row, "project_code", None))
+    if not code:
+        return
+    orders = db.scalars(select(_O).where(_O.project_code == code)).all()
+    chosen = _choose_order(orders, getattr(row, "target_name", None), getattr(row, "species", None))
+    if chosen is None:
+        return
+    lipid = _text(chosen.lipid)
+    if lipid:
+        row.lipid = lipid[:128]
+
+
+def attach_order_components(db: Session, items: list[dict[str, Any]]) -> None:
+    """每周列表的脂质体和其它添加组分以下单表为准。下单脂质体空着时，脂质仍显示每周行原来的。"""
+    if not items:
+        return
+    codes = {_text(item.get("project_code")) for item in items}
+    codes.discard("")
+    grouped: dict[str, list[_O]] = {}
+    if codes:
+        for row in db.scalars(select(_O).where(_O.project_code.in_(codes))).all():
+            grouped.setdefault(_text(row.project_code), []).append(row)
+    for item in items:
+        chosen = _choose_order(grouped.get(_text(item.get("project_code"))) or [], item.get("target_name"), item.get("species"))
+        if chosen is None:
+            item["other_component"] = None
+            continue
+        item["other_component"] = chosen.other_component
+        if _text(chosen.lipid):
+            item["lipid"] = chosen.lipid

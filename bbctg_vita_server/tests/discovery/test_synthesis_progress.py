@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from openpyxl import load_workbook
 
 from sqlalchemy import event, func, select, update
 
@@ -2126,4 +2127,77 @@ def _ole_workbook(workbook: bytes) -> bytes:
         struct.pack_into("<II", header, 0x3C, 0xFFFFFFFE, 0)
         body = b"".join(struct.pack("<I", item) for item in fat) + directory + data
     return bytes(header) + body
+
+
+class FlowPendingListTests(DbTestCase):
+    """流式待检测页在服务端锁 flow_status，不走「只看待检测/检测中」那条旧筛选。"""
+
+    tables = TABLES
+
+    def setUp(self):
+        super().setUp()
+        self._plant("锁内合成中", "合成中", "流式待检测")
+        self._plant("锁内待检测", "待检测", "流式待检测")
+        self._plant("流式已完成", "待检测", "流式已完成")
+        self._plant("流式不适用", "待检测", "流式不适用")
+        self.db.commit()
+
+    def _plant(self, name, status, flow):
+        saved = service.save(self.db, {"target_name": name})
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = status
+        row.flow_status = flow
+        return row
+
+    def names(self, **payload):
+        data = service.get_list(self.db, {"limit": 50, **payload})
+        return {item["target_name"] for item in data["items"]}, data
+
+    def test_lock_keeps_only_flow_wait_and_ignores_main_status(self):
+        locked_names, locked = self.names(flow_pending=True)
+        self.assertEqual(locked_names, {"锁内合成中", "锁内待检测"})
+        self.assertEqual(locked["total"], 2)
+        self.assertEqual(locked["stats"]["all"], 2)
+
+        old_names, _old = self.names(flow_status="流式待检测")
+        self.assertEqual(old_names, {"锁内待检测"})
+
+        fought_names, fought = self.names(flow_pending=True, status="流式已完成")
+        self.assertEqual(fought_names, set())
+        self.assertEqual(fought["total"], 0)
+
+        header_names, _header = self.names(
+            flow_pending=True,
+            field_filters=[{"field": "status", "values": ["流式已完成"]}],
+        )
+        self.assertEqual(header_names, set())
+
+        plain_names, plain = self.names(flow_pending=False)
+        self.assertEqual(plain_names, {"锁内合成中", "锁内待检测", "流式已完成", "流式不适用"})
+        self.assertEqual(plain["total"], 4)
+
+        values = service.get_column_values(self.db, {"field": "target_name", "flow_pending": True})
+        self.assertEqual({item["value"] for item in values["items"]}, {"锁内合成中", "锁内待检测"})
+
+    def test_export_uses_the_same_lock_and_drops_affinity_columns(self):
+        output, filename = service.export_list_workbook(self.db, {"flow_pending": True})
+        self.assertIn("流式待检测", filename)
+        sheet = load_workbook(output).active
+        headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
+        self.assertNotIn("亲和力日期", headers)
+        self.assertNotIn("亲和力总结", headers)
+        self.assertNotIn("亲和力人员", headers)
+        self.assertNotIn("亲和力状态", headers)
+        self.assertNotIn("负责人", headers)
+        self.assertIn("流式日期", headers)
+        self.assertIn("流式状态", headers)
+        body = list(sheet.iter_rows(min_row=2, values_only=True))
+        name_at = headers.index("靶点名称")
+        self.assertEqual({row[name_at] for row in body}, {"锁内合成中", "锁内待检测"})
+
+        full_output, full_name = service.export_list_workbook(self.db, {})
+        self.assertIn("合成与验证", full_name)
+        full_headers = [cell.value for cell in next(load_workbook(full_output).active.iter_rows(max_row=1))]
+        self.assertIn("亲和力日期", full_headers)
+        self.assertIn("负责人", full_headers)
 

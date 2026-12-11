@@ -105,9 +105,21 @@ export default {
   line-height: 1.2;
   white-space: nowrap;
 }
+/* 只缩这一处结果蓝框，不改全局 list-table-action-btn。高度、字号、左右内边距、最小宽都是原来的三分之二。 */
+.synthesis-result-buttons :deep(.el-button.list-table-action-btn) {
+  height: 21px;
+  min-height: 21px;
+  min-width: 40px;
+  padding: 0 7px;
+  font-size: 9px;
+  line-height: 1;
+}
 .synthesis-result-slot.is-date :deep(.el-button.list-table-action-btn) {
-  height: 26px;
-  min-width: 64px;
-  padding: 0 8px;
+  height: 17px;
+  min-height: 17px;
+  min-width: 43px;
+  padding: 0 5px;
+  font-size: 9px;
+  line-height: 1;
 }
 </style>

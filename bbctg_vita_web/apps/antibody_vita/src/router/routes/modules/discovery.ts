@@ -4,6 +4,7 @@ const DISCOVERY_WORKBENCH_TAB_GROUP = '/discovery/workbench';
 const DISCOVERY_LEGACY_TAB_GROUP = '/discovery/legacy-workbench';
 const DISCOVERY_NGS_TAB_GROUP = '/discovery/ngs';
 const DISCOVERY_SYNTHESIS_TAB_GROUP = '/discovery/synthesis-progress';
+const DISCOVERY_FLOW_PENDING_TAB_GROUP = '/discovery/flow-pending';
 
 const routes: RouteRecordRaw[] = [
   {
@@ -61,6 +62,21 @@ const routes: RouteRecordRaw[] = [
           order: 10,
           tabGroup: DISCOVERY_SYNTHESIS_TAB_GROUP,
           title: '合成与验证',
+        },
+      },
+      {
+        name: 'DiscoveryFlowPending',
+        path: '/discovery/flow-pending',
+        component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
+        meta: {
+          authority: ['discovery.page.synthesis_progress'],
+          featureCode: 'menu.discovery.synthesis_progress',
+          fullPathKey: false,
+          icon: 'lucide:waves',
+          keepAlive: true,
+          order: 12,
+          tabGroup: DISCOVERY_FLOW_PENDING_TAB_GROUP,
+          title: '流式待检测',
         },
       },
       {

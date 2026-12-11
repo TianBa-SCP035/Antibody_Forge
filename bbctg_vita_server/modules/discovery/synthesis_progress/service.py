@@ -809,6 +809,14 @@ def asks_for_cancelled(data: dict[str, Any] | None, *, apply_view: bool = True) 
     return False
 
 
+def _flow_pending_locked(data: dict[str, Any] | None) -> bool:
+    """流式待检测页的锁。只认明确的真值，合成与验证的普通列表不带这个条件。"""
+    value = (data or {}).get("flow_pending")
+    if value is True or value == 1:
+        return True
+    return isinstance(value, str) and value.strip().lower() in {"1", "true", "yes"}
+
+
 def _apply_list_filters(
     stmt,
     data: dict[str, Any],
@@ -1020,6 +1028,9 @@ def _apply_list_filters(
             filters.append(_unassigned_clause())
         elif quick_filter == "has_drift":
             filters.append(_has_drift_clause(db))
+
+    if _flow_pending_locked(data):
+        filters.append(DiscoverySynthesisOrder.flow_status == FLOW_STATUS_WAIT)
 
     if filters:
         return stmt.where(*filters)
@@ -1950,6 +1961,15 @@ EXPORT_COLUMNS = (
     ("改造结果", "eng_result"),
 )
 
+# 流式待检测导出不带亲和力列和负责人。流式列和其他列留下。
+_FLOW_PENDING_EXPORT_SKIP = frozenset({
+    "affinity_status",
+    "affinity_owner",
+    "affinity_date",
+    "affinity_result",
+    "owner",
+})
+
 
 def export_list_workbook(
     db: Session,
@@ -1960,20 +1980,26 @@ def export_list_workbook(
     include_cancelled: bool = True,
 ) -> tuple[BytesIO, str]:
     payload = data or {}
+    locked = _flow_pending_locked(payload)
+    columns = [
+        item for item in EXPORT_COLUMNS
+        if not (locked and item[1] in _FLOW_PENDING_EXPORT_SKIP)
+    ]
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
     affinity_files.apply_upload_dates(db, rows, commit=True)
-    headers = [header for header, _ in EXPORT_COLUMNS]
+    headers = [header for header, _ in columns]
 
     def cell(row: DiscoverySynthesisOrder, field: str) -> Any:
         value = getattr(row, field)
         masked = hide_corp and not (keep_engineering_rows and is_engineering_row(row))
         return CORP_MASK if masked and field == "synthetic_corp" and value else value
 
-    body = [[cell(row, field) for _, field in EXPORT_COLUMNS] for row in rows]
+    body = [[cell(row, field) for _, field in columns] for row in rows]
+    title = "流式待检测" if locked else "合成与验证"
     return build_list_workbook(
-        sheet_title="合成与验证",
-        filename_prefix="合成与验证",
+        sheet_title=title,
+        filename_prefix=title,
         headers=headers,
         rows=body,
     )

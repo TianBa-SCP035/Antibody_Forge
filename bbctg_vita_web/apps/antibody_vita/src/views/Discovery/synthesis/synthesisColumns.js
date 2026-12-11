@@ -362,8 +362,9 @@ export const FIELDS = defineFields({
     label: '亲和力日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'affinityDateRange' } },
-    list: { show: true, minWidth: 188, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 188 },
+    // 日期格按钮最小宽 64→43，列最小宽跟着少 21。
+    list: { show: true, minWidth: 167, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 167 },
   },
   affinity_owner: {
     label: '亲和力人员',
@@ -377,8 +378,8 @@ export const FIELDS = defineFields({
     label: '流式日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'flowDateRange' } },
-    list: { show: true, minWidth: 188, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 188 },
+    list: { show: true, minWidth: 167, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 167 },
   },
   owner: {
     label: '负责人',
@@ -570,7 +571,7 @@ export const RESULT_GROUPS = Object.freeze([
     label: '亲和力结果',
     embed: 'affinity_date',
     after: 'affinity_date',
-    width: 108,
+    width: 88,
     manage: 'affinity',
     view: 'toggle',
     slots: [
@@ -588,7 +589,7 @@ export const RESULT_GROUPS = Object.freeze([
     label: '流式结果',
     embed: 'flow_date',
     after: 'flow_date',
-    width: 108,
+    width: 88,
     manage: 'flow',
     view: 'split',
     slots: [
@@ -612,7 +613,7 @@ export const RESULT_GROUPS = Object.freeze([
     key: 'func_exp',
     label: '功能实验',
     after: 'owner',
-    width: 108,
+    width: 88,
     manage: 'full',
     view: 'toggle',
     slots: [
@@ -630,7 +631,7 @@ export const RESULT_GROUPS = Object.freeze([
     key: 'protein_affinity',
     label: '蛋白亲和力',
     after: 'func_exp',
-    width: 140,
+    width: 120,
     manage: 'full',
     slots: [
       {
@@ -647,7 +648,7 @@ export const RESULT_GROUPS = Object.freeze([
     key: 'affinity_raw_data',
     label: '原始数据',
     after: 'affinity_positive_rate',
-    width: 108,
+    width: 88,
     manage: 'affinity',
     view: 'toggle',
     slots: [
@@ -749,6 +750,44 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
 export const SHEET_COLUMN_ORDER = createColumnOrder(
   'discoverySynthesisSheetColumnOrder.v13',
   SHEET_COLUMNS,
+  { pinFirstKey: 'sort_order' },
+);
+
+/** 流式待检测页拿掉的列。亲和力结果按钮嵌在亲和力日期里，跟着日期一起消失。 */
+export const FLOW_PENDING_HIDDEN_KEYS = new Set([
+  'affinity_date',
+  'affinity_owner',
+  'affinity_result',
+  'affinity_positive_rate',
+  'affinity_raw_data',
+  'protein_affinity',
+  'owner',
+]);
+
+export const FLOW_PENDING_DRAWER_HIDDEN_KEYS = new Set([
+  ...FLOW_PENDING_HIDDEN_KEYS,
+  'affinity_files',
+]);
+
+export function withoutFlowPendingHidden(columns) {
+  return (columns || []).filter((column) => !FLOW_PENDING_HIDDEN_KEYS.has(column.key));
+}
+
+/** 负责人被拿掉后，功能实验改贴在是否补挑右边。 */
+export function flowPendingPlaceAfter(placeAfter) {
+  const place = {};
+  for (const [key, anchor] of Object.entries(placeAfter || {})) {
+    if (FLOW_PENDING_HIDDEN_KEYS.has(key)) continue;
+    place[key] = FLOW_PENDING_HIDDEN_KEYS.has(anchor) ? 'is_rechoose' : anchor;
+  }
+  return place;
+}
+
+export const FLOW_PENDING_VIEW_PREFS_KEY = 'discoveryFlowPendingViewPrefs.v1';
+export const FLOW_PENDING_SHEET_COLUMNS = withoutFlowPendingHidden(SHEET_COLUMNS);
+export const FLOW_PENDING_SHEET_COLUMN_ORDER = createColumnOrder(
+  'discoveryFlowPendingSheetColumnOrder.v1',
+  FLOW_PENDING_SHEET_COLUMNS,
   { pinFirstKey: 'sort_order' },
 );
 

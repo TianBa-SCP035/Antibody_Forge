@@ -57,6 +57,7 @@
         @change="handleFilter"
       />
       <el-date-picker
+        v-if="!flowPending"
         v-model="affinityDateRange"
         type="daterange"
         range-separator="至"
@@ -151,7 +152,7 @@
         @keyup.enter="handleFilter"
         @clear="handleFilter"
       />
-      <div class="ops-user-select">
+      <div v-if="!flowPending" class="ops-user-select">
         <UserSelect
           v-model="listQuery.affinity_owner"
           multi-gesture
@@ -204,10 +205,8 @@
       <header class="console-header">
         <div class="console-brand">
           <div class="title-copy">
-            <h1 class="page-title">合成与验证</h1>
-            <p class="page-subtitle">
-              跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。
-            </p>
+            <h1 class="page-title">{{ pageTitle }}</h1>
+            <p class="page-subtitle">{{ pageSubtitle }}</p>
           </div>
         </div>
         <div class="console-actions">
@@ -370,7 +369,7 @@
           >
             <el-option v-for="item in optionLists.mouse_strain" :key="item" :label="item" :value="item" />
           </ListFilterSelect>
-          <div class="filter-select">
+          <div v-if="!flowPending" class="filter-select">
             <UserSelect
               v-model="listQuery.owner"
               multi-gesture
@@ -382,6 +381,7 @@
             />
           </div>
           <ListFilterSelect
+            v-if="!flowPending"
             v-model="listQuery.affinity_result"
             v-bind="headerTop('affinity_result', '亲和力总结')"
             clearable
@@ -1079,7 +1079,9 @@ import { GROUP_A_PLACE, handoffGroupAFromSynthesis } from '#/api/molecularGroupA
 import { skipGlobalErrorHandler } from '#/api/request'
 import { SERUM_PAGE_DETAIL } from '#/api/serum'
 import { hasAccessCode } from '#/utils/accessCode'
+import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { listPageMixin } from '#/utils/listPage'
+import { loadListFilters, saveListFilters } from '#/utils/listFilterStorage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { copyToClipboard } from '#/utils/clipboard'
 import { downloadBlob } from '#/utils/file-resource'
@@ -1110,6 +1112,12 @@ import {
   ENGINEERING_REQUIRED_FIELDS,
   FIELDS,
   FLOW_EDIT_FIELD_KEYS,
+  FLOW_PENDING_DRAWER_HIDDEN_KEYS,
+  FLOW_PENDING_HIDDEN_KEYS,
+  FLOW_PENDING_SHEET_COLUMN_ORDER,
+  FLOW_PENDING_SHEET_COLUMNS,
+  FLOW_PENDING_VIEW_PREFS_KEY,
+  flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
   HEADER_MENU_COLUMNS,
   isEngineeringRow,
@@ -1131,6 +1139,7 @@ import {
   synthesisListRowClass,
   SYNTHESIS_VIEW_PREFS_KEY,
   TRANSFECTION_ORDER_NO_MESSAGE,
+  withoutFlowPendingHidden,
   WORKBENCH_COLUMNS,
 } from './synthesisColumns'
 
@@ -1327,7 +1336,6 @@ export default {
   },
   data() {
     return {
-      viewPrefsStorageKey: SYNTHESIS_VIEW_PREFS_KEY,
       loading: false,
       placingGroupA: false,
       syncingNow: false,
@@ -1385,6 +1393,20 @@ export default {
     }
   },
   computed: {
+    flowPending() {
+      return this.$route?.name === 'DiscoveryFlowPending'
+    },
+    pageTitle() {
+      return this.flowPending ? '流式待检测' : '合成与验证'
+    },
+    pageSubtitle() {
+      return this.flowPending
+        ? '只列出流式状态是流式待检测的工单。筛选、编辑和上传跟合成与验证一样。'
+        : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
+    },
+    viewPrefsStorageKey() {
+      return this.flowPending ? FLOW_PENDING_VIEW_PREFS_KEY : SYNTHESIS_VIEW_PREFS_KEY
+    },
     canFullEdit() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_EDIT)
     },
@@ -1404,12 +1426,18 @@ export default {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
     },
     workbenchColumns() {
-      return columnsForRates(this.canViewPositiveRate)
+      const columns = columnsForRates(this.canViewPositiveRate)
+      return this.flowPending ? withoutFlowPendingHidden(columns) : columns
     },
     resultPlaceAfter() {
-      return placeAfterForRates(this.canViewPositiveRate)
+      const place = placeAfterForRates(this.canViewPositiveRate)
+      return this.flowPending ? flowPendingPlaceAfter(place) : place
     },
     columnPickerHint() {
+      if (this.flowPending) {
+        const rate = this.canViewPositiveRate ? '和流式阳性率' : ''
+        return `勾选列表里要显示的列。流式日期勾上就带上传按钮。功能实验${rate}可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。`
+      }
       const rates = this.canViewPositiveRate ? '和阳性率' : ''
       return `勾选列表里要显示的列。亲和力日期、流式日期勾上就带上传按钮。其余结果列${rates}可以单独关掉，不进 Excel。拖动可调序，序号和操作固定，贴在原列旁的结果列不能拖走。点圆点切换字体颜色，只对自己生效。`
     },
@@ -1471,10 +1499,12 @@ export default {
       return this.resultStageUrl
     },
     columnResultGroups() {
-      return RESULT_GROUPS.filter((group) => !group.embed)
+      return RESULT_GROUPS.filter((group) => !group.embed && !(this.flowPending && FLOW_PENDING_HIDDEN_KEYS.has(group.key)))
     },
     resultRates() {
-      return this.canViewPositiveRate ? RESULT_RATES : []
+      const rates = this.canViewPositiveRate ? RESULT_RATES : []
+      if (!this.flowPending) return rates
+      return rates.filter((rate) => !FLOW_PENDING_HIDDEN_KEYS.has(rate.key))
     },
     resultGroup() {
       return RESULT_GROUPS.find((group) => group.key === this.resultKind) || null
@@ -1511,11 +1541,14 @@ export default {
       return this.canFullEdit || this.canAssayMainEdit
     },
     statusFilterGroups() {
-      if (this.canSeeCancelled) return STATUS_FILTER_GROUPS
-      return STATUS_FILTER_GROUPS.map((group) => ({
-        ...group,
-        options: group.options.filter((item) => item !== '已取消'),
-      }))
+      let groups = this.canSeeCancelled
+        ? STATUS_FILTER_GROUPS
+        : STATUS_FILTER_GROUPS.map((group) => ({
+          ...group,
+          options: group.options.filter((item) => item !== '已取消'),
+        }))
+      if (this.flowPending) groups = groups.filter((group) => group.label !== '流式')
+      return groups
     },
     canEdit() {
       return this.canFullEdit || this.canPmEdit || this.canEngEdit || this.canAffinityEdit || this.canFlowEdit
@@ -1555,11 +1588,15 @@ export default {
     },
     editorSections() {
       const sections = this.editingRow?.order_kind === '改造' ? ENGINEERING_EDITOR_SECTIONS : EDITOR_SECTIONS
-      if (this.drawerAffinityFiles.length) return sections
+      const hideFiles = !this.drawerAffinityFiles.length
       return sections.map((section) => ({
         ...section,
-        fields: section.fields.filter((field) => field.key !== 'affinity_files'),
-      }))
+        fields: section.fields.filter((field) => {
+          const key = field.key || field
+          if (hideFiles && key === 'affinity_files') return false
+          return !(this.flowPending && FLOW_PENDING_DRAWER_HIDDEN_KEYS.has(key))
+        }),
+      })).filter((section) => section.fields.length)
     },
     isDraftEditing() {
       return Boolean(this.draftRow && this.editingRow === this.draftRow)
@@ -1639,6 +1676,7 @@ export default {
     },
   },
   created() {
+    if (this.flowPending) this.rebuildSheetColumns()
     if (!this.canFullEdit) {
       this.headerMenuColumns = Object.freeze(
         Object.fromEntries(Object.entries(HEADER_MENU_COLUMNS).filter(([key]) => key !== 'synthetic_corp')),
@@ -1658,7 +1696,7 @@ export default {
     }
     this.loading = true
     this.loadOptions()
-    const remembered = hasSynthesisFocus()
+    const remembered = hasSynthesisFocus() && !this.flowPending
     const listing = remembered ? this.openRememberedSynthesis() : this.getList()
     listing.finally(() => {
       this.listLoaded = true
@@ -1673,13 +1711,57 @@ export default {
     },
   },
   activated() {
-    if (hasSynthesisFocus()) {
+    if (hasSynthesisFocus() && !this.flowPending) {
       this.openRememberedSynthesis()
       return
     }
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    listFilterStorageKey() {
+      return this.flowPending ? 'synthesisFlowPending' : 'synthesisProgress'
+    },
+    persistListFilters() {
+      const key = this.listFilterStorageKey()
+      if (!key) return
+      saveListFilters(key, {
+        ...this.listFilterExtras(),
+        listQuery: { ...this.listQuery },
+        headerFilters: this.headerFilters,
+      })
+    },
+    restoreListFilters() {
+      const key = this.listFilterStorageKey()
+      const state = key ? loadListFilters(key) : null
+      if (!state) return
+      if (state.listQuery && typeof state.listQuery === 'object') Object.assign(this.listQuery, state.listQuery)
+      this.restoreHeaderFilters?.(state.headerFilters)
+      this.restoreListFilterExtras(state)
+    },
+    sheetColumnStore() {
+      if (this.flowPending) return FLOW_PENDING_SHEET_COLUMN_ORDER
+      return this.$options.workbenchSheet?.order || null
+    },
+    availableSheetColumns() {
+      if (this.flowPending) return FLOW_PENDING_SHEET_COLUMNS
+      return this.$options.workbenchSheet?.columns || null
+    },
+    /** 流式待检测页不能改成别的流式状态。流式待检测本身留着，只是再收窄。 */
+    isBlockedFlowTerm(value) {
+      const text = String(value || '').trim()
+      if (!text) return false
+      if (FLOW_STATUS_OPTIONS.includes(text)) return text !== '流式待检测'
+      return text.includes('且') && !text.includes('流式待检测')
+    },
+    async handleListExport() {
+      const api = this.$options.workbenchApi
+      const name = this.flowPending ? '流式待检测' : api.exportName
+      try {
+        await downloadListExcel(() => api.export(this.buildQuery()), `${name}_${excelTimestamp()}.xlsx`)
+      } catch (error) {
+        notifyApiError(error, { messages: api.errors?.export || { default: '列表导出失败' } })
+      }
+    },
     /** 以前的筛选把已取消当成默认勾上。这一次先拿掉，之后再点上才记住。 */
     forgetRememberedCancelled() {
       const mark = 'discoverySynthesisCancelledOff.v1'
@@ -2740,6 +2822,7 @@ export default {
       }
       const fieldFilters = this.headerFilterPayload()
       if (fieldFilters.length) payload.field_filters = fieldFilters
+      if (this.flowPending) payload.flow_pending = true
       return payload
     },
     async loadOptions() {
@@ -2816,6 +2899,7 @@ export default {
       return { 'is-pending': !this.assayBreakdownCounts, 'is-zero': !this.assayCount(value) }
     },
     pickAssayBreakdown(value, append = false) {
+      if (this.flowPending && this.isBlockedFlowTerm(value)) return
       const terms = this.statusTerms
       const picked = terms.includes(value)
       let next = !value || (picked && terms.length === 1) ? [] : [value]

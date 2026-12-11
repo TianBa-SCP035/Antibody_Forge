@@ -57,6 +57,8 @@ class SynthesisListRequest(BaseModel):
         | None
     ) = None
     quick_filter: Literal["unassigned", "has_drift"] | None = None
+    # 流式待检测页锁死 flow_status。合成与验证不传，传 false 也不锁。
+    flow_pending: bool = False
 
 
 class SynthesisColumnValuesRequest(SynthesisListRequest):

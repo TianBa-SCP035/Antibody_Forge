@@ -2,14 +2,17 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  FLOW_PENDING_SHEET_COLUMNS,
   RESULT_GROUPS,
   RESULT_PLACE_AFTER,
   RESULT_UPLOAD_KINDS,
   SHEET_COLUMNS,
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
+  flowPendingPlaceAfter,
   slotShownKinds,
   synthesisListRowClass,
+  withoutFlowPendingHidden,
 } from './synthesisColumns.js'
 
 const column = (columns, key) => columns.find((item) => item.key === key)
@@ -53,6 +56,26 @@ test('蛋白亲和力只留一个大小表，旧的两种文件仍算这一口',
   assert.ok(RESULT_UPLOAD_KINDS.has('affinity_small'))
   assert.equal(RESULT_GROUPS.find((item) => item.key === 'flow_result').slots.length, 2)
   assert.equal(RESULT_GROUPS.find((item) => item.key === 'func_exp').slots.length, 1)
+})
+
+test('结果按钮列宽跟着收到三分之二，流式待检测拿掉亲和力和负责人', () => {
+  assert.equal(column(WORKBENCH_COLUMNS, 'flow_date').minWidth, 167)
+  assert.equal(column(SHEET_COLUMNS, 'affinity_date').width, 167)
+  assert.equal(column(WORKBENCH_COLUMNS, 'func_exp').width, 88)
+  assert.equal(column(WORKBENCH_COLUMNS, 'protein_affinity').width, 120)
+  assert.equal(column(WORKBENCH_COLUMNS, 'affinity_raw_data').width, 88)
+  const pending = withoutFlowPendingHidden(WORKBENCH_COLUMNS)
+  for (const key of ['affinity_date', 'affinity_result', 'affinity_owner', 'affinity_positive_rate', 'affinity_raw_data', 'protein_affinity', 'owner']) {
+    assert.equal(column(pending, key), undefined)
+  }
+  assert.ok(column(pending, 'flow_date'))
+  assert.ok(column(pending, 'flow_positive_rate'))
+  assert.ok(column(pending, 'func_exp'))
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'owner'), undefined)
+  assert.ok(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_date'))
+  assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).func_exp, 'is_rechoose')
+  assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).flow_positive_rate, 'flow_date')
+  assert.equal(flowPendingPlaceAfter(RESULT_PLACE_AFTER).protein_affinity, undefined)
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

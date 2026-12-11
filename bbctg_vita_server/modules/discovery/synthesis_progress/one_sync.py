@@ -19,6 +19,7 @@ from modules.discovery.synthesis_progress.constants import (
     AFFINITY_STATUS_WAIT,
     DRIFT_COMPARE_FIELDS,
     DRIFT_FIELD_LABELS,
+    FLOW_PAGE_HELD,
     FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
     FLOW_STATUS_OPTIONS,
@@ -197,7 +198,11 @@ def is_vhh_sequence_eng(value: Any) -> bool:
 
 
 def sync_derived_statuses(
-    row: DiscoverySynthesisOrder, *, changed_fields: Any = (), reason_added: bool = False
+    row: DiscoverySynthesisOrder,
+    *,
+    changed_fields: Any = (),
+    reason_added: bool = False,
+    preserve_flow_status: bool = False,
 ) -> str:
     """Derive the two assay states and the aggregate workflow state; cancelled rows keep their status."""
     changed = set(changed_fields)
@@ -229,7 +234,8 @@ def sync_derived_statuses(
     )
     if clearing_assay:
         row.affinity_status = None
-        row.flow_status = None
+        if not preserve_flow_status:
+            row.flow_status = None
 
     if has_assay_data or row.affinity_status or row.flow_status:
         shape = assay_shape(row.target_type)
@@ -279,7 +285,9 @@ def sync_derived_statuses(
         ):
             row.affinity_status = _default_affinity_status(row)
 
-        if shape == "secreted" and not keep_chosen_flow:
+        if preserve_flow_status:
+            pass
+        elif shape == "secreted" and not keep_chosen_flow and row.flow_status not in FLOW_PAGE_HELD:
             row.flow_status = FLOW_STATUS_NOT_REQUIRED
         elif only == "亲和力":
             if (
@@ -288,11 +296,19 @@ def sync_derived_statuses(
                 and row.flow_status in (None, "", FLOW_STATUS_WAIT)
             ):
                 row.flow_status = None
-        elif not keep_chosen_flow and not skip_empty_flow_pending and (
-            row.flow_status not in FLOW_STATUS_OPTIONS
-            or (
-                "flow_status" not in changed
-                and ("flow_date" in changed or ("target_type" in changed and row.flow_status == FLOW_STATUS_NOT_REQUIRED))
+        elif (
+            not keep_chosen_flow
+            and not skip_empty_flow_pending
+            and row.flow_status not in FLOW_PAGE_HELD
+            and (
+                row.flow_status not in FLOW_STATUS_OPTIONS
+                or (
+                    "flow_status" not in changed
+                    and (
+                        "flow_date" in changed
+                        or ("target_type" in changed and row.flow_status == FLOW_STATUS_NOT_REQUIRED)
+                    )
+                )
             )
         ):
             row.flow_status = FLOW_STATUS_COMPLETED if row.flow_date else FLOW_STATUS_WAIT

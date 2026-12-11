@@ -217,6 +217,8 @@ export const FLOW_EDIT_FIELD_KEYS = new Set([
   'flow_status',
   'flow_date',
   'flow_note',
+  'flow_recheck',
+  'flow_recheck_note',
 ]);
 
 /** 改造实验员只管改造 / 内部转染 / 改亚型的工单，下列字段之外都能改。 */
@@ -449,6 +451,19 @@ export const FIELDS = defineFields({
     list: { minWidth: 170 },
     sheet: { minWidth: 170 },
     drawer: { wide: true },
+  },
+  flow_recheck: {
+    label: '重检',
+    type: 'text',
+    list: { show: true, width: 72, minWidth: 72, align: 'center', tooltip: false },
+    sheet: { width: 72, readonly: true },
+  },
+  flow_recheck_note: {
+    label: '备注',
+    type: 'textarea',
+    max: 500,
+    list: { show: true, minWidth: 160 },
+    sheet: { minWidth: 160 },
   },
   synthetic_corp: {
     label: '合成公司',
@@ -773,6 +788,60 @@ export function withoutFlowPendingHidden(columns) {
   return (columns || []).filter((column) => !FLOW_PENDING_HIDDEN_KEYS.has(column.key));
 }
 
+export const FLOW_PAGE_STATUS_OPTIONS = Object.freeze(['未检测', '检测中', '需重检', '待做PPT', '已完成']);
+
+export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
+  {
+    key: 'flow_recheck',
+    label: '重检',
+    defaultVisible: true,
+    width: 72,
+    minWidth: 72,
+    align: 'center',
+    showOverflowTooltip: false,
+  },
+  {
+    key: 'flow_recheck_note',
+    label: '备注',
+    defaultVisible: true,
+    minWidth: 160,
+  },
+]);
+
+export const FLOW_PAGE_SHEET_EXTRAS = Object.freeze([
+  { key: 'flow_recheck', label: '重检', edit: 'readonly', width: 72 },
+  { key: 'flow_recheck_note', label: '备注', edit: 'text', minWidth: 160 },
+]);
+
+export function withFlowPageColumns(columns, extras) {
+  const statusAt = (columns || []).findIndex((column) => column.key === 'status');
+  const extra = extras || [];
+  if (statusAt < 0) return [...(columns || []), ...extra];
+  return [
+    ...columns.slice(0, statusAt + 1),
+    ...extra,
+    ...columns.slice(statusAt + 1),
+  ];
+}
+
+export function flowPageStatusText(status) {
+  const text = String(status || '').trim();
+  if (text === '流式待检测') return '未检测';
+  if (text === '流式已完成') return '已完成';
+  return text;
+}
+
+export function flowPageStatusTone(status) {
+  const text = flowPageStatusText(status);
+  if (text === '未检测（重检）') return 'flow-recheck';
+  if (text === '未检测') return 'flow-wait';
+  if (text === '检测中') return 'flow-run';
+  if (text === '需重检') return 'flow-need';
+  if (text === '待做PPT') return 'flow-ppt';
+  if (text === '已完成') return 'flow-done';
+  return 'info';
+}
+
 /** 负责人被拿掉后，功能实验改贴在是否补挑右边。 */
 export function flowPendingPlaceAfter(placeAfter) {
   const place = {};
@@ -784,7 +853,12 @@ export function flowPendingPlaceAfter(placeAfter) {
 }
 
 export const FLOW_PENDING_VIEW_PREFS_KEY = 'discoveryFlowPendingViewPrefs.v1';
-export const FLOW_PENDING_SHEET_COLUMNS = withoutFlowPendingHidden(SHEET_COLUMNS);
+export const FLOW_PENDING_SHEET_COLUMNS = withFlowPageColumns(
+  withoutFlowPendingHidden(SHEET_COLUMNS).map((column) => (
+    column.key === 'status' ? { ...column, edit: 'readonly' } : column
+  )),
+  FLOW_PAGE_SHEET_EXTRAS,
+);
 export const FLOW_PENDING_SHEET_COLUMN_ORDER = createColumnOrder(
   'discoveryFlowPendingSheetColumnOrder.v1',
   FLOW_PENDING_SHEET_COLUMNS,

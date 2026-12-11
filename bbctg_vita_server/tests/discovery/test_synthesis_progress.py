@@ -2157,7 +2157,7 @@ def _ole_workbook(workbook: bytes) -> bytes:
 
 
 class FlowPendingListTests(DbTestCase):
-    """流式待检测页在服务端锁 flow_status，不走「只看待检测/检测中」那条旧筛选。"""
+    """流式待检测页只出流式相关状态，流式不适用不进，不走「只看待检测/检测中」那条旧筛选。"""
 
     tables = TABLES
 
@@ -2180,31 +2180,34 @@ class FlowPendingListTests(DbTestCase):
         data = service.get_list(self.db, {"limit": 50, **payload})
         return {item["target_name"] for item in data["items"]}, data
 
-    def test_lock_keeps_only_flow_wait_and_ignores_main_status(self):
+    def test_lock_keeps_flow_work_and_drops_not_applicable(self):
         locked_names, locked = self.names(flow_pending=True)
-        self.assertEqual(locked_names, {"锁内合成中", "锁内待检测"})
-        self.assertEqual(locked["total"], 2)
-        self.assertEqual(locked["stats"]["all"], 2)
+        self.assertEqual(locked_names, {"锁内合成中", "锁内待检测", "流式已完成"})
+        self.assertEqual(locked["total"], 3)
+        self.assertEqual(locked["stats"]["all"], 3)
+        locked_by_name = {item["target_name"]: item for item in locked["items"]}
+        self.assertEqual(locked_by_name["锁内待检测"]["affinity_status"], None)
+        self.assertIn("affinity_status", locked_by_name["锁内待检测"])
 
         old_names, _old = self.names(flow_status="流式待检测")
         self.assertEqual(old_names, {"锁内待检测"})
 
         fought_names, fought = self.names(flow_pending=True, status="流式已完成")
-        self.assertEqual(fought_names, set())
-        self.assertEqual(fought["total"], 0)
+        self.assertEqual(fought_names, {"流式已完成"})
+        self.assertEqual(fought["total"], 1)
 
         header_names, _header = self.names(
             flow_pending=True,
             field_filters=[{"field": "status", "values": ["流式已完成"]}],
         )
-        self.assertEqual(header_names, set())
+        self.assertEqual(header_names, {"流式已完成"})
 
         plain_names, plain = self.names(flow_pending=False)
         self.assertEqual(plain_names, {"锁内合成中", "锁内待检测", "流式已完成", "流式不适用"})
         self.assertEqual(plain["total"], 4)
 
         values = service.get_column_values(self.db, {"field": "target_name", "flow_pending": True})
-        self.assertEqual({item["value"] for item in values["items"]}, {"锁内合成中", "锁内待检测"})
+        self.assertEqual({item["value"] for item in values["items"]}, {"锁内合成中", "锁内待检测", "流式已完成"})
 
     def test_export_uses_the_same_lock_and_drops_affinity_columns(self):
         output, filename = service.export_list_workbook(self.db, {"flow_pending": True})
@@ -2218,15 +2221,23 @@ class FlowPendingListTests(DbTestCase):
         self.assertNotIn("负责人", headers)
         self.assertIn("流式日期", headers)
         self.assertIn("流式状态", headers)
+        self.assertIn("重检", headers)
+        self.assertIn("备注", headers)
         body = list(sheet.iter_rows(min_row=2, values_only=True))
         name_at = headers.index("靶点名称")
-        self.assertEqual({row[name_at] for row in body}, {"锁内合成中", "锁内待检测"})
+        status_at = headers.index("流式状态")
+        self.assertEqual({row[name_at] for row in body}, {"锁内合成中", "锁内待检测", "流式已完成"})
+        shown = {row[name_at]: row[status_at] for row in body}
+        self.assertEqual(shown["锁内待检测"], "未检测")
+        self.assertEqual(shown["流式已完成"], "已完成")
 
         full_output, full_name = service.export_list_workbook(self.db, {})
         self.assertIn("合成与验证", full_name)
         full_headers = [cell.value for cell in next(load_workbook(full_output).active.iter_rows(max_row=1))]
         self.assertIn("亲和力日期", full_headers)
+        self.assertIn("亲和力状态", full_headers)
         self.assertIn("负责人", full_headers)
+        self.assertNotIn("重检", full_headers)
 
 
 class AffinityRecencyOrderTests(DbTestCase):
@@ -2308,12 +2319,12 @@ class AffinityRecencyOrderTests(DbTestCase):
             row = self.db.scalar(select(DiscoverySynthesisOrder).where(DiscoverySynthesisOrder.target_name == name))
             row.flow_status = "流式待检测"
         self.db.commit()
-        self.assertEqual(self.names(flow_pending=True), ["F", "Z", "M", "A"])
+        self.assertEqual(self.names(flow_pending=True), ["A", "F", "M", "Z"])
         self.assertEqual(
             self.names(flow_pending=True, sort_field="target_name", sort_dir="asc"),
             ["A", "F", "M", "Z"],
         )
-        self.assertEqual(self.names(flow_pending=True), ["F", "Z", "M", "A"])
+        self.assertEqual(self.names(flow_pending=True), ["A", "F", "M", "Z"])
 
         output, _filename = service.export_list_workbook(self.db, {})
         sheet = load_workbook(output).active
@@ -2327,7 +2338,7 @@ class AffinityRecencyOrderTests(DbTestCase):
         flow_headers = [cell.value for cell in next(flow_sheet.iter_rows(max_row=1))]
         flow_name_at = flow_headers.index("靶点名称")
         flow_exported = [row[flow_name_at] for row in flow_sheet.iter_rows(min_row=2, values_only=True)]
-        self.assertEqual(flow_exported, ["F", "Z", "M", "A"])
+        self.assertEqual(flow_exported, ["A", "F", "M", "Z"])
 
         listed = affinity_files.list_files(self.db, dated_z["id"])
         self.assertNotIn(affinity_files.AFFINITY_TOUCH_KIND, {item["file_kind"] for item in listed})
@@ -2417,6 +2428,193 @@ class EmptyOwnerAffinityOrderTests(DbTestCase):
             .compile(dialect=mysql.dialect(), compile_kwargs={"literal_binds": True})
         )
         self.assertNotIn("affinity_date !=", flow_sql)
-        self.assertIn("1000-01-01", flow_sql)
+        self.assertNotIn("1000-01-01", flow_sql)
+        self.assertNotIn("CAST", flow_sql)
+        self.assertNotIn("!= ''", flow_sql)
+        self.assertIn("arrival_date IS NOT NULL", flow_sql)
         self.assertNotIn(AFFINITY_RESULT_ALL_NEG, flow_sql)
+
+
+
+class FlowPageRulesTests(DbTestCase):
+    """流式页五态、重检勾选、PPT 完成，以及按到货日期的默认排序。"""
+
+    tables = TABLES
+
+    def _plant(self, name, flow, arrival=None, note=None):
+        payload = {"target_name": name}
+        if arrival:
+            payload["arrival_date"] = arrival
+        saved = service.save(self.db, payload)
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.flow_status = flow
+        if note is not None:
+            row.flow_recheck_note = note
+        self.db.commit()
+        return saved
+
+    def test_arrived_unchecked_sorts_before_started_and_blank_dates(self):
+        self._plant("B", "流式待检测", "2026-03-01")
+        self._plant("A", "未检测（重检）", "2026-03-01")
+        self._plant("C", "未检测", "2026-03-02")
+        self._plant("Z", "未检测")
+        self._plant("M", "检测中", "2026-01-01")
+        self._plant("N", "流式已完成", "2026-01-02")
+        self._plant("P", "待做PPT")
+        self._plant("X", "流式不适用", "2026-01-01")
+        data = service.get_list(self.db, {"limit": 50, "flow_pending": True})
+        self.assertEqual(
+            [item["target_name"] for item in data["items"]],
+            ["A", "B", "C", "Z", "M", "N", "P"],
+        )
+        self.assertNotIn("X", {item["target_name"] for item in data["items"]})
+
+    def test_recheck_turns_red_state_and_keeps_the_note(self):
+        saved = self._plant("重检", "未检测", "2026-04-01", note="先记着")
+        on = service.save(self.db, {"id": saved["id"], "flow_recheck": True})
+        self.assertEqual(on["flow_status"], "未检测（重检）")
+        self.assertTrue(on["flow_recheck"])
+        self.assertEqual(on["flow_recheck_note"], "先记着")
+        off = service.save(self.db, {"id": saved["id"], "flow_recheck": False})
+        self.assertEqual(off["flow_status"], "未检测")
+        self.assertFalse(off["flow_recheck"])
+        self.assertEqual(off["flow_recheck_note"], "先记着")
+        moved = service.save(self.db, {"id": saved["id"], "flow_status": "需重检"})
+        self.assertEqual(moved["flow_status"], "需重检")
+        self.assertFalse(moved["flow_recheck"])
+        self.assertEqual(moved["flow_recheck_note"], "先记着")
+
+    def test_running_and_ppt_do_not_follow_the_flow_date(self):
+        running = self._plant("进行", "检测中")
+        ppt = self._plant("做表", "待做PPT")
+        need = self._plant("重做", "需重检")
+        running = service.save(self.db, {"id": running["id"], "flow_date": "2026-05-01"})
+        ppt = service.save(self.db, {"id": ppt["id"], "flow_date": "2026-05-02"})
+        need = service.save(self.db, {"id": need["id"], "flow_date": "2026-05-03"})
+        self.assertEqual(running["flow_status"], "检测中")
+        self.assertEqual(ppt["flow_status"], "待做PPT")
+        self.assertEqual(need["flow_status"], "需重检")
+        row = self.db.get(DiscoverySynthesisOrder, running["id"])
+        one_sync.sync_derived_statuses(row, changed_fields={"flow_date"})
+        self.assertEqual(row.flow_status, "检测中")
+        secreted = self._plant("分泌", "待做PPT")
+        secreted_row = self.db.get(DiscoverySynthesisOrder, secreted["id"])
+        secreted_row.target_type = "分泌型"
+        secreted_row.flow_date = "2026-05-04"
+        one_sync.sync_derived_statuses(secreted_row, changed_fields={"flow_date", "target_type"})
+        self.assertEqual(secreted_row.flow_status, "待做PPT")
+
+    def test_vhh_can_use_the_new_flow_statuses(self):
+        saved = service.save(
+            self.db,
+            {
+                "order_kind": "改造",
+                "supply_mode": "内部转染",
+                "target_name": "VHH流式",
+                "eng_type": "VHH序列改造",
+                "eng_method": "AI",
+                "eng_parent_seq": "VHH1",
+                "eng_requirement": "缩短",
+            },
+            created_by="测试员",
+        )
+        saved = service.save(self.db, {"id": saved["id"], "flow_status": "待做PPT"})
+        self.assertEqual(saved["flow_status"], "待做PPT")
+        self.assertIsNone(saved["affinity_status"])
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": saved["id"], "flow_status": "流式已完成"})
+        self.assertIn("流式待检测", str(blocked.exception))
+        with self.assertRaises(ValueError) as affinity:
+            service.save(self.db, {"id": saved["id"], "affinity_status": "亲和力已完成"})
+        self.assertIn("亲和力不适用", str(affinity.exception))
+
+    def test_ppt_upload_completes_and_excel_does_not(self):
+        waiting = self._plant("PPT", "检测中", note="留下")
+        excel = self._plant("表格", "待做PPT")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch(
+                "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                return_value=False,
+            ), patch(
+                "modules.discovery.synthesis_progress.affinity_files.office_still_encrypted",
+                return_value=False,
+            ):
+                affinity_files.add_archive(
+                    self.db,
+                    excel["id"],
+                    "judge.xlsx",
+                    _result_xlsx("人结合", ["√"]),
+                    channel="flow_excel",
+                )
+                kept = affinity_files.add_archive(self.db, waiting["id"], "deck.pptx", b"PPT", channel="flow_ppt")
+        self.assertEqual([item["file_kind"] for item in kept], ["flow_ppt"])
+        ppt = self.db.get(DiscoverySynthesisOrder, waiting["id"])
+        self.assertEqual(ppt.flow_status, "已完成")
+        self.assertFalse(ppt.flow_recheck)
+        self.assertEqual(ppt.flow_recheck_note, "留下")
+        one_sync.sync_derived_statuses(ppt, changed_fields={"flow_date"})
+        self.assertEqual(ppt.flow_status, "已完成")
+        book = self.db.get(DiscoverySynthesisOrder, excel["id"])
+        self.assertEqual(book.flow_status, "待做PPT")
+        legacy = self._plant("旧单", "流式待检测")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch(
+                "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                return_value=False,
+            ), patch(
+                "modules.discovery.synthesis_progress.affinity_files.office_still_encrypted",
+                return_value=False,
+            ):
+                affinity_files.add_archive(
+                    self.db,
+                    legacy["id"],
+                    "judge.xlsx",
+                    _result_xlsx("人结合", ["√"]),
+                    channel="flow_excel",
+                )
+        legacy_row = self.db.get(DiscoverySynthesisOrder, legacy["id"])
+        self.assertEqual(legacy_row.flow_status, "流式待检测")
+        service.get_list(self.db, {"flow_pending": True})
+        self.db.refresh(legacy_row)
+        self.assertEqual(legacy_row.flow_status, "流式待检测")
+
+    def test_cancelled_order_cannot_recheck_or_finish_by_ppt(self):
+        saved = self._plant("取消", "未检测", note="留下")
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = "已取消"
+        self.db.commit()
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": saved["id"], "flow_recheck": True})
+        self.assertIn("已取消", str(blocked.exception))
+        kept = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        self.assertEqual(kept.flow_status, "未检测")
+        self.assertEqual(kept.flow_recheck_note, "留下")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch(
+                "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                return_value=False,
+            ), patch(
+                "modules.discovery.synthesis_progress.affinity_files.office_still_encrypted",
+                return_value=False,
+            ):
+                with self.assertRaises(ValueError) as uploaded:
+                    affinity_files.add_archive(self.db, saved["id"], "deck.pptx", b"PPT", channel="flow_ppt")
+        self.assertIn("已取消", str(uploaded.exception))
+        self.db.refresh(kept)
+        self.assertEqual(kept.flow_status, "未检测")
+
+    def test_main_list_keeps_affinity_progress(self):
+        saved = self._plant("主表", "未检测", "2026-06-01")
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = "待检测"
+        row.affinity_status = "亲和力已完成"
+        self.db.commit()
+        main = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == saved["id"])
+        self.assertEqual(main["affinity_status"], "亲和力已完成")
+        flow = next(
+            item for item in service.get_list(self.db, {"flow_pending": True})["items"] if item["id"] == saved["id"]
+        )
+        self.assertEqual(flow["affinity_status"], "亲和力已完成")
+        _output, filename = service.export_list_workbook(self.db, {"flow_pending": True})
+        self.assertIn("流式待检测", filename)
 

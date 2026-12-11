@@ -32,6 +32,14 @@ from modules.discovery.synthesis_progress.constants import (
     DRIFT_COMPARE_FIELDS,
     ENG_METHOD_OPTIONS,
     ENG_TYPE_OPTIONS,
+    FLOW_PAGE_DONE,
+    FLOW_PAGE_HELD,
+    FLOW_PAGE_LIST_STATUSES,
+    FLOW_PAGE_QUEUE_STARTED,
+    FLOW_PAGE_QUEUE_WAITING,
+    FLOW_PAGE_RECHECK,
+    FLOW_PAGE_UNCHECKED,
+    FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
     FLOW_STATUS_OPTIONS,
     FLOW_STATUS_WAIT,
@@ -206,7 +214,13 @@ AFFINITY_EDIT_FIELDS = frozenset(
     }
 )
 
-FLOW_EDIT_FIELDS = frozenset({"flow_status", "flow_date", "flow_note"})
+FLOW_EDIT_FIELDS = frozenset({
+    "flow_status",
+    "flow_date",
+    "flow_note",
+    "flow_recheck",
+    "flow_recheck_note",
+})
 
 ASSAY_EDIT_FIELDS = AFFINITY_EDIT_FIELDS | FLOW_EDIT_FIELDS
 # 改造实验员只能改改造 / 内部转染 / 改亚型的工单，字段上除检测、负责人和靶点底色外都能改
@@ -461,6 +475,7 @@ def without_corp_query(data: dict[str, Any] | None) -> dict[str, Any]:
 
 BREAK_FIELDS = frozenset({
     "flow_note",
+    "flow_recheck_note",
     "report_reason",
     "remark",
     "eng_parent_seq",
@@ -482,11 +497,49 @@ def _normalize_affinity_status(value: Any) -> str:
 
 
 def _normalize_flow_status(value: Any) -> str:
-    return normalize_choice(value, FLOW_STATUS_OPTIONS, "流式状态")
+    return normalize_choice(value, (*FLOW_STATUS_OPTIONS, *FLOW_PAGE_HELD), "流式状态")
+
+
+def _held_flow_status(value: Any) -> bool:
+    try:
+        return _normalize_flow_status(value) in FLOW_PAGE_HELD
+    except ValueError:
+        return False
+
+
+def _normalize_flow_recheck(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value if value is not None else "").strip().lower()
+    if text in {"1", "true", "yes", "是", "on"}:
+        return True
+    if text in {"", "0", "false", "no", "否", "off"}:
+        return False
+    raise ValueError("流式重检勾选只能填是或否")
+
+
+def flow_page_status_text(value: Any) -> str:
+    """这一页上旧值只改显示：流式待检测看成未检测，流式已完成看成已完成。"""
+    text = str(value or "").strip()
+    if text == FLOW_STATUS_WAIT:
+        return FLOW_PAGE_UNCHECKED
+    if text == FLOW_STATUS_COMPLETED:
+        return FLOW_PAGE_DONE
+    return text
+
+
+def _page_flow_write(payload: dict[str, Any]) -> bool:
+    """流式页手改五态或勾重检。不拿它放行亲和力，也不改主状态。"""
+    if "affinity_status" in payload:
+        return False
+    if "flow_recheck" in payload:
+        return True
+    return "flow_status" in payload and _held_flow_status(payload.get("flow_status"))
 
 
 VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"
-VHH_FLOW_ONLY = "VHH序列改造工单的流式状态只能改为流式待检测"
+VHH_FLOW_ONLY = "VHH序列改造工单的流式状态只能改为流式待检测，或未检测、检测中、需重检、待做PPT、已完成、未检测（重检）"
+_VHH_FLOW_ALLOWED = frozenset({FLOW_STATUS_WAIT, *FLOW_PAGE_HELD})
 VHH_AFFINITY_ONLY = "VHH序列改造工单的亲和力状态只能改为亲和力不适用"
 _VHH_STATUS_FIELDS = frozenset({"status", "affinity_status", "flow_status"})
 
@@ -502,12 +555,12 @@ def _choice_changed(row: DiscoverySynthesisOrder, payload: dict[str, Any], key: 
 
 
 def _reject_vhh_status_writes(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """没改的字段不拦。改了的话，主状态只能到待检测，流式只能到流式待检测，亲和力只能到亲和力不适用。"""
+    """没改的字段不拦。改了的话，主状态只能到待检测，流式可到流式待检测或流式页五态，亲和力只能到亲和力不适用。"""
     if _choice_changed(row, payload, "status", _normalize_status):
         if _normalize_status(payload["status"]) != STATUS_WAIT_ASSAY:
             raise ValueError(VHH_STATUS_ONLY)
     if _choice_changed(row, payload, "flow_status", _normalize_flow_status):
-        if _normalize_flow_status(payload["flow_status"]) != FLOW_STATUS_WAIT:
+        if _normalize_flow_status(payload["flow_status"]) not in _VHH_FLOW_ALLOWED:
             raise ValueError(VHH_FLOW_ONLY)
     if _choice_changed(row, payload, "affinity_status", _normalize_affinity_status):
         if _normalize_affinity_status(payload["affinity_status"]) != AFFINITY_STATUS_NOT_REQUIRED:
@@ -1031,7 +1084,7 @@ def _apply_list_filters(
             filters.append(_has_drift_clause(db))
 
     if _flow_pending_locked(data):
-        filters.append(DiscoverySynthesisOrder.flow_status == FLOW_STATUS_WAIT)
+        filters.append(DiscoverySynthesisOrder.flow_status.in_(tuple(FLOW_PAGE_LIST_STATUSES)))
 
     if filters:
         return stmt.where(*filters)
@@ -1132,6 +1185,26 @@ def _empty_owner_affinity_clauses():
     )
 
 
+def _flow_pending_order():
+    """没点列头时：已到货还没检测的按到货从早到晚，同一天再按靶点。已经进入检测的排后面，也按靶点。
+
+    没有到货日期的不插到已到货未检测前面。日期只认 NULL，不和空字符串比，也不 CAST 成 DATETIME。
+    """
+    status = DiscoverySynthesisOrder.flow_status
+    arrived = DiscoverySynthesisOrder.arrival_date.is_not(None)
+    waiting = status.in_(FLOW_PAGE_QUEUE_WAITING)
+    started = status.in_(FLOW_PAGE_QUEUE_STARTED)
+    front = and_(arrived, waiting)
+    bucket = case((front, 0), (waiting, 1), (started, 2), else_=3)
+    arrival_key = case((front, DiscoverySynthesisOrder.arrival_date), else_=None)
+    return (
+        bucket.asc(),
+        arrival_key.asc(),
+        DiscoverySynthesisOrder.target_name.asc(),
+        DiscoverySynthesisOrder.id.asc(),
+    )
+
+
 def _list_order(data: dict[str, Any] | None = None):
     payload = data or {}
     field = str(payload.get("sort_field") or "").strip()
@@ -1147,7 +1220,7 @@ def _list_order(data: dict[str, Any] | None = None):
         )
     if not field:
         if _flow_pending_locked(payload):
-            return _affinity_recency_clauses()
+            return _flow_pending_order()
         return _empty_owner_affinity_clauses()
     return list_order_clauses(
         field,
@@ -1377,6 +1450,19 @@ def _is_transfection_order_no(value: Any) -> bool:
     return str(value or "").strip().upper().startswith(TRANSFECTION_ORDER_PREFIX)
 
 
+def _sync_flow_recheck(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    """勾上写成未检测（重检），取消勾选回到未检测，备注不动。手选别的状态时把勾去掉。"""
+    if "flow_recheck" in payload:
+        if row.flow_recheck:
+            row.flow_status = FLOW_PAGE_RECHECK
+        elif row.flow_status == FLOW_PAGE_RECHECK:
+            row.flow_status = FLOW_PAGE_UNCHECKED
+        return
+    if "flow_status" not in payload:
+        return
+    row.flow_recheck = row.flow_status == FLOW_PAGE_RECHECK
+
+
 def _apply_fields(
     row: DiscoverySynthesisOrder,
     data: dict[str, Any],
@@ -1392,6 +1478,8 @@ def _apply_fields(
             value = _normalize_affinity_status(raw)
         elif field == "flow_status":
             value = _normalize_flow_status(raw)
+        elif field == "flow_recheck":
+            value = _normalize_flow_recheck(raw)
         elif field == "priority":
             value = normalize_priority(raw)
         elif field == "sort_order":
@@ -1418,6 +1506,8 @@ def _apply_fields(
 
     if "affinity_date" in data and not row.affinity_date and "affinity_result" not in data:
         row.affinity_result = None
+
+    _sync_flow_recheck(row, data)
 
     if row.order_no != prev_order_no:
         if _is_transfection_order_no(prev_order_no):
@@ -1555,12 +1645,19 @@ def save(
         if row.status == STATUS_CANCELLED:
             raise ValueError("已取消工单不可修改实验状态")
         # 没改子状态，或 VHH 这三项允许的写入，不按「已完成不能改实验状态」拒绝。
-        if row.status == STATUS_COMPLETED and "status" not in payload and not vhh:
+        if (
+            row.status == STATUS_COMPLETED
+            and "status" not in payload
+            and not vhh
+            and not _page_flow_write(payload)
+        ):
             raise ValueError(COMPLETED_ASSAY_MESSAGE)
         if not vhh:
             _validate_assay_status_edits(
                 row, payload, can_close_with_reason="full" in scopes or ASSAY_SCOPES <= scopes
             )
+    if not is_new and row.status == STATUS_CANCELLED and "flow_recheck" in payload:
+        raise ValueError("已取消工单不可修改实验状态")
 
     previous_target_type = (row.target_type or "").strip()
     previous_owner = row.owner
@@ -1609,7 +1706,12 @@ def save(
                 row.flow_status = None
         elif not row.flow_status or (reopen and row.flow_status != FLOW_STATUS_NOT_REQUIRED):
             row.flow_status = FLOW_STATUS_WAIT
-    if not vhh_choice and "status" not in payload and (is_new or AUTO_STATUS_FIELDS.intersection(payload)):
+    if (
+        not vhh_choice
+        and not _page_flow_write(payload)
+        and "status" not in payload
+        and (is_new or AUTO_STATUS_FIELDS.intersection(payload))
+    ):
         changed = set(payload) - {"target_type"}
         if shape != assay_shape(previous_target_type):
             # 只有要不要做亲和力或流式变了才算靶点类型变化
@@ -2095,6 +2197,14 @@ def export_list_workbook(
         item for item in EXPORT_COLUMNS
         if not (locked and item[1] in _FLOW_PENDING_EXPORT_SKIP)
     ]
+    if locked:
+        with_flow_page: list[tuple[str, str]] = []
+        for item in columns:
+            with_flow_page.append(item)
+            if item[1] == "flow_status":
+                with_flow_page.append(("重检", "flow_recheck"))
+                with_flow_page.append(("备注", "flow_recheck_note"))
+        columns = with_flow_page
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
     affinity_files.apply_upload_dates(db, rows, commit=True)
@@ -2102,6 +2212,10 @@ def export_list_workbook(
 
     def cell(row: DiscoverySynthesisOrder, field: str) -> Any:
         value = getattr(row, field)
+        if locked and field == "flow_status":
+            value = flow_page_status_text(value)
+        elif locked and field == "flow_recheck":
+            value = "是" if value else ""
         masked = hide_corp and not (keep_engineering_rows and is_engineering_row(row))
         return CORP_MASK if masked and field == "synthetic_corp" and value else value
 

@@ -20,6 +20,7 @@ from core.config import get_settings
 from core.errors import NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
+from modules.discovery.synthesis_progress.constants import FLOW_PAGE_DONE, STATUS_CANCELLED
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
 from utils.clock import now_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
@@ -328,7 +329,7 @@ def apply_upload_dates(db: Session, rows: list[_Order], *, commit: bool = False)
             setattr(row, field, latest)
             touched.add(field)
         if touched:
-            sync_derived_statuses(row, changed_fields=touched)
+            sync_derived_statuses(row, changed_fields=touched, preserve_flow_status=True)
             changed = True
     if changed:
         db.flush()
@@ -522,6 +523,11 @@ def add_archive(
             ))
         db.flush()
         apply_upload_dates(db, [row])
+        if channel == FLOW_PPT_KIND:
+            if row.status == STATUS_CANCELLED:
+                raise ValueError("已取消工单不可修改实验状态")
+            row.flow_status = FLOW_PAGE_DONE
+            row.flow_recheck = False
         db.commit()
     except Exception:
         db.rollback()

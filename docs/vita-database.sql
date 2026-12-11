@@ -825,6 +825,8 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   affinity_owner VARCHAR(64) NULL COMMENT '亲和力人员',
   flow_date DATE NULL COMMENT '流式日期',
   flow_status VARCHAR(32) NULL COMMENT '流式检测状态',
+  flow_recheck TINYINT(1) NOT NULL DEFAULT 0 COMMENT '流式重检勾选',
+  flow_recheck_note VARCHAR(500) NULL COMMENT '流式重检备注',
   assay_only VARCHAR(16) NULL COMMENT '交接指定只检测流式或只检测亲和力',
   affinity_date DATE NULL COMMENT '亲和力日期',
   affinity_result VARCHAR(32) NULL COMMENT '亲和力结果',

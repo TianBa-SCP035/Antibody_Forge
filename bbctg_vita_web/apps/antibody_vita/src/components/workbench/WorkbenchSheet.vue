@@ -13,7 +13,7 @@
  * - range-overlay：选区遮罩里的附加内容（如填充柄）。
  * 其余属性（header-cell-style、row-class-name、empty-text、事件等）透传给 vxe-table，可覆盖默认配置。
  */
-import { inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { inject, onBeforeUnmount, onMounted, ref, useSlots } from 'vue'
 import { ElOption } from 'element-plus'
 import { VxeInput, VxeSelect } from 'vxe-pc-ui'
 import { VxeColumn, VxeTable } from 'vxe-table'
@@ -34,6 +34,13 @@ defineProps({
 })
 
 const host = inject('workbenchSheetHost')
+const slots = useSlots()
+
+function usesPassedCellSlot(column) {
+  if (!column?.key || !slots[`cell-${column.key}`]) return false
+  if (typeof host?.usesSheetCellSlot === 'function' && !host.usesSheetCellSlot(column)) return false
+  return true
+}
 const wrap = ref(null)
 const stage = ref(null)
 const table = ref(null)
@@ -129,7 +136,7 @@ function setSelectEditor(el) {
               <template v-if="host.headerMenuStates?.[column.key]" #header>
                 <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
               </template>
-              <template v-if="$slots[`cell-${column.key}`]" #default="{ row }">
+              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
                 <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
               <template #edit="{ row }">
@@ -169,7 +176,7 @@ function setSelectEditor(el) {
               <template v-if="host.headerMenuStates?.[column.key]" #header>
                 <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
               </template>
-              <template v-if="$slots[`cell-${column.key}`]" #default="{ row }">
+              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
                 <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
               <template #edit="{ row }">
@@ -209,7 +216,7 @@ function setSelectEditor(el) {
               <template v-if="host.headerMenuStates?.[column.key]" #header>
                 <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
               </template>
-              <template v-if="$slots[`cell-${column.key}`]" #default="{ row }">
+              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
                 <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
               <template #edit="{ row }">
@@ -259,7 +266,7 @@ function setSelectEditor(el) {
               <template v-if="host.headerMenuStates?.[column.key]" #header>
                 <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
               </template>
-              <template v-if="$slots[`cell-${column.key}`]" #default="{ row }">
+              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
                 <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
             </VxeColumn>

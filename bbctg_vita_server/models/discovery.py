@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -145,6 +145,10 @@ class DiscoverySynthesisOrder(Base):
     affinity_owner: Mapped[str | None] = mapped_column(String(64), comment="亲和力人员")
     flow_date: Mapped[str | None] = mapped_column(DateString, comment="流式日期")
     flow_status: Mapped[str | None] = mapped_column(String(32), comment="流式检测状态")
+    flow_recheck: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0"), comment="流式重检勾选"
+    )
+    flow_recheck_note: Mapped[str | None] = mapped_column(String(500), comment="流式重检备注")
     assay_only: Mapped[str | None] = mapped_column(
         String(16), comment="交接指定只检测流式或只检测亲和力"
     )
@@ -213,6 +217,8 @@ class DiscoverySynthesisOrder(Base):
             "affinity_owner": self.affinity_owner,
             "flow_date": self.flow_date,
             "flow_status": self.flow_status,
+            "flow_recheck": bool(self.flow_recheck),
+            "flow_recheck_note": self.flow_recheck_note,
             "assay_only": self.assay_only,
             "affinity_date": self.affinity_date,
             "affinity_result": self.affinity_result,

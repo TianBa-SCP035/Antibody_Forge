@@ -464,6 +464,7 @@
           :cell-class-name="workbenchCellClassName"
           :header-menu-states="headerMenuStates"
           :place-after="resultPlaceAfter"
+          :place-missing-after="flowPagePlaceMissing"
           :picker-hint="columnPickerHint"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
@@ -499,7 +500,16 @@
           </template>
           <template #status="{ row }">
             <WorkbenchStatusEditor
-              v-if="isVhhEng(row)"
+              v-if="flowPending"
+              :value="flowPageStatusText(row.flow_status)"
+              :options="flowPageStatusOptions"
+              :type="flowPageStatusTone(row.flow_status)"
+              :editable="canEditFlowPageStatus(row)"
+              @change="(val) => onFlowPageStatusChange(row, val)"
+              @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
+            />
+            <WorkbenchStatusEditor
+              v-else-if="isVhhEng(row)"
               :value="vhhStatusLabel(row)"
               :options="vhhStatusOptions"
               :type="statusTone(vhhStatusLabel(row))"
@@ -523,6 +533,23 @@
               :editable="canEditField(row, 'status')"
               @change="(val) => persistRowValue(row, 'status', val)"
               @locked="notifyLocked(fieldLockReason(row, 'status'))"
+            />
+          </template>
+          <template #flow_recheck="{ row }">
+            <el-checkbox
+              :model-value="Boolean(row.flow_recheck)"
+              :disabled="!canEditField(row, 'flow_recheck')"
+              @change="(val) => onFlowRecheckChange(row, val)"
+              @click.stop
+            />
+          </template>
+          <template #flow_recheck_note="{ row }">
+            <el-input
+              v-model="row.flow_recheck_note"
+              :disabled="!canEditField(row, 'flow_recheck_note')"
+              placeholder="备注"
+              @change="persistRow(row, 'flow_recheck_note')"
+              @click.stop
             />
           </template>
           <template #target_name="{ row }">
@@ -608,6 +635,34 @@
         </WorkbenchDataTable>
 
         <WorkbenchSheet v-else :row-class-name="synthesisRowClassName">
+          <template #cell-status="{ row }">
+            <WorkbenchStatusEditor
+              :value="flowPageStatusText(row.flow_status)"
+              :options="flowPageStatusOptions"
+              :type="flowPageStatusTone(row.flow_status)"
+              :editable="canEditFlowPageStatus(row)"
+              @change="(val) => onFlowPageStatusChange(row, val)"
+              @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
+            />
+          </template>
+          <template #cell-flow_recheck="{ row }">
+            <el-checkbox
+              v-if="flowPending"
+              :model-value="Boolean(row.flow_recheck)"
+              :disabled="!canEditField(row, 'flow_recheck')"
+              @change="(val) => onFlowRecheckChange(row, val)"
+              @click.stop
+            />
+          </template>
+          <template #cell-flow_recheck_note="{ row }">
+            <el-input
+              v-if="flowPending"
+              v-model="row.flow_recheck_note"
+              :disabled="!canEditField(row, 'flow_recheck_note')"
+              @change="persistRow(row, 'flow_recheck_note')"
+              @click.stop
+            />
+          </template>
           <template #cell-target_name="{ row }">
             <WorkbenchColorMark
               :value="row.target_color"
@@ -791,7 +846,16 @@
         <div v-else class="drawer-field-stack">
           <div class="drawer-control">
             <WorkbenchStatusEditor
-              v-if="field.key === 'status' && isVhhEng(editingRow)"
+              v-if="field.key === 'status' && flowPending"
+              :value="flowPageStatusText(editingRow.flow_status)"
+              :options="flowPageStatusOptions"
+              :type="flowPageStatusTone(editingRow.flow_status)"
+              :editable="canEditFlowPageStatus(editingRow)"
+              @change="(val) => onFlowPageStatusChange(editingRow, val)"
+              @locked="notifyLocked(fieldLockReason(editingRow, 'flow_status'))"
+            />
+            <WorkbenchStatusEditor
+              v-else-if="field.key === 'status' && isVhhEng(editingRow)"
               :value="vhhStatusLabel(editingRow)"
               :options="vhhStatusOptions"
               :type="statusTone(vhhStatusLabel(editingRow))"
@@ -1113,11 +1177,16 @@ import {
   ENGINEERING_REQUIRED_FIELDS,
   FIELDS,
   FLOW_EDIT_FIELD_KEYS,
+  FLOW_PAGE_LIST_EXTRAS,
+  FLOW_PAGE_STATUS_OPTIONS,
   FLOW_PENDING_DRAWER_HIDDEN_KEYS,
   FLOW_PENDING_HIDDEN_KEYS,
   FLOW_PENDING_SHEET_COLUMN_ORDER,
   FLOW_PENDING_SHEET_COLUMNS,
   FLOW_PENDING_VIEW_PREFS_KEY,
+  flowPageStatusText,
+  flowPageStatusTone,
+  withFlowPageColumns,
   flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
   HEADER_MENU_COLUMNS,
@@ -1402,7 +1471,7 @@ export default {
     },
     pageSubtitle() {
       return this.flowPending
-        ? '只列出流式状态是流式待检测的工单。筛选、编辑和上传跟合成与验证一样。'
+        ? '专门做流式。未检测、检测中、需重检、待做PPT、已完成可以手选。流式不适用不在这一页。'
         : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
     },
     viewPrefsStorageKey() {
@@ -1426,9 +1495,17 @@ export default {
     canViewPositiveRate() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
     },
+    flowPageStatusOptions() {
+      return FLOW_PAGE_STATUS_OPTIONS
+    },
+    flowPagePlaceMissing() {
+      if (!this.flowPending) return {}
+      return { flow_recheck: 'status', flow_recheck_note: 'flow_recheck' }
+    },
     workbenchColumns() {
       const columns = columnsForRates(this.canViewPositiveRate)
-      return this.flowPending ? withoutFlowPendingHidden(columns) : columns
+      const visible = this.flowPending ? withoutFlowPendingHidden(columns) : columns
+      return this.flowPending ? withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS) : visible
     },
     resultPlaceAfter() {
       const place = placeAfterForRates(this.canViewPositiveRate)
@@ -1750,12 +1827,8 @@ export default {
       if (this.flowPending) return FLOW_PENDING_SHEET_COLUMNS
       return this.$options.workbenchSheet?.columns || null
     },
-    /** 流式待检测页不能改成别的流式状态。流式待检测本身留着，只是再收窄。 */
-    isBlockedFlowTerm(value) {
-      const text = String(value || '').trim()
-      if (!text) return false
-      if (FLOW_STATUS_OPTIONS.includes(text)) return text !== '流式待检测'
-      return text.includes('且') && !text.includes('流式待检测')
+    usesSheetCellSlot(column) {
+      return column?.key !== 'status' || this.flowPending
     },
     async handleListExport() {
       const api = this.$options.workbenchApi
@@ -1848,6 +1921,8 @@ export default {
       keys.add('affinity_status')
       keys.add('affinity_owner')
       keys.add('flow_status')
+      keys.add('flow_recheck')
+      keys.add('flow_recheck_note')
       keys.add('sort_order')
       keys.add('drift_fields')
       keys.add('has_drift')
@@ -1932,7 +2007,9 @@ export default {
       if (fieldKey === 'sort_order' && this.isQueueTerminalRow(row)) {
         return false
       }
-      if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) return false
+      if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
+        if (!(this.flowPending && fieldKey === 'flow_status')) return false
+      }
       if (this.canFullEdit) return true
       if (!ENG_LOCKED_FIELD_KEYS.has(fieldKey) && this.engCoversRow(row)) return true
       if (this.canPmEdit && PM_EDIT_FIELD_KEYS.has(fieldKey)) {
@@ -2541,6 +2618,7 @@ export default {
       return saved
     },
     assayStatusBadges(row) {
+      if (this.flowPending) return []
       if (!row || !['待检测', '检测中'].includes(String(row.status || '').trim())) return []
       const targetType = String(row.target_type || '').trim()
       const flowSkip = targetType === '分泌型'
@@ -2903,7 +2981,6 @@ export default {
       return { 'is-pending': !this.assayBreakdownCounts, 'is-zero': !this.assayCount(value) }
     },
     pickAssayBreakdown(value, append = false) {
-      if (this.flowPending && this.isBlockedFlowTerm(value)) return
       const terms = this.statusTerms
       const picked = terms.includes(value)
       let next = !value || (picked && terms.length === 1) ? [] : [value]
@@ -3068,7 +3145,30 @@ export default {
       return list
     },
     synthesisRowClassName({ row }) {
-      return synthesisListRowClass(row, this.editingId)
+      const base = synthesisListRowClass(row, this.editingId)
+      if (this.flowPending && row?.flow_recheck) return `${base} is-synthesis-row-red`.trim()
+      return base
+    },
+    canEditFlowPageStatus(row) {
+      return Boolean(row?.id) && this.canEditField(row, 'flow_status')
+    },
+    onFlowPageStatusChange(row, value) {
+      if (!FLOW_PAGE_STATUS_OPTIONS.includes(value)) return
+      if (!this.canEditFlowPageStatus(row)) {
+        this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
+        return
+      }
+      row.flow_status = value
+      row.flow_recheck = false
+      return this.persistRow(row, 'flow_status')
+    },
+    onFlowRecheckChange(row, checked) {
+      if (!row?.id || !this.canEditField(row, 'flow_recheck')) return
+      const on = Boolean(checked)
+      row.flow_recheck = on
+      if (on) row.flow_status = '未检测（重检）'
+      else if (row.flow_status === '未检测（重检）') row.flow_status = '未检测'
+      return this.persistRow(row, 'flow_recheck')
     },
     workbenchCellClassName({ row, column }) {
       if (column?.property === 'target_name') return cellColorClass(row?.target_color)
@@ -3296,6 +3396,36 @@ export default {
 .table-card :deep(.el-tag.target-tone-cell) { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
 .sheet-wrap :deep(.sheet-tone-secreted) { color: #be185d; }
 .sheet-wrap :deep(.sheet-tone-cell) { color: #0f766e; }
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-wait) {
+  color: #1d4ed8;
+  background: #eff6ff;
+  border-color: #93c5fd;
+}
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-run) {
+  color: #c2410c;
+  background: #fff7ed;
+  border-color: #fdba74;
+}
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-need) {
+  color: #a16207;
+  background: #fefce8;
+  border-color: #facc15;
+}
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-ppt) {
+  color: #3f6212;
+  background: #f7fee7;
+  border-color: #bef264;
+}
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-done) {
+  color: #14532d;
+  background: #dcfce7;
+  border-color: #166534;
+}
+.table-card :deep(.el-tag.workbench-status-tag.status-tone-flow-recheck) {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fca5a5;
+}
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),
 .table-card :deep(tr.is-synthesis-row-red > td .cell),

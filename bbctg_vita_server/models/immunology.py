@@ -36,6 +36,9 @@ class SerumImmProject(Base):
     elisa_plate_count: Mapped[int | None] = mapped_column(Integer)
     project_status: Mapped[str | None] = mapped_column(String(64))
     remark: Mapped[str | None] = mapped_column(String(255))
+    measure_blocking: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="否", server_default=text("'否'"), comment="是否测阻断实验",
+    )
     mouse_strain: Mapped[str | None] = mapped_column(String(128))
     mouse_strain_category: Mapped[str | None] = mapped_column(String(128))
     prep_status: Mapped[str | None] = mapped_column(String(16))
@@ -63,6 +66,7 @@ class SerumImmProject(Base):
             "elisa_plate_count": self.elisa_plate_count,
             "project_status": self.project_status,
             "remark": self.remark,
+            "measure_blocking": "是" if str(self.measure_blocking or "").strip() == "是" else "否",
             "mouse_strain": self.mouse_strain,
             "mouse_strain_category": self.mouse_strain_category,
             "prep_status": self.prep_status,
@@ -464,6 +468,10 @@ class SerumTiterOrder(Base):
         server_default=text("0"),
         comment="是否进入阻断实验",
     )
+    blocking_sample_ids: Mapped[list | None] = mapped_column(
+        JSON,
+        comment="阻断板样本位小鼠ID，按小鼠ID顺序",
+    )
 
     def to_dict(self) -> dict:
         raw_dates = self.test_dates if isinstance(self.test_dates, list) else []
@@ -634,6 +642,9 @@ class SerumImmWorkbench(Base):
     facs_plate_count: Mapped[int | None] = mapped_column(Integer, comment="FACS板数")
     elisa_plate_count: Mapped[int | None] = mapped_column(Integer, comment="ELISA板数")
     remark: Mapped[str | None] = mapped_column(String(255), comment="备注")
+    measure_blocking: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="否", server_default=text("'否'"), comment="是否测阻断实验",
+    )
     mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="确切鼠型")
     mouse_strain_category: Mapped[str | None] = mapped_column(String(128), comment="归类鼠型")
     sort_order: Mapped[int | None] = mapped_column(Integer, comment="排序值")
@@ -696,6 +707,7 @@ class SerumImmWorkbench(Base):
             "facs_plate_count": self.facs_plate_count,
             "elisa_plate_count": self.elisa_plate_count,
             "remark": self.remark,
+            "measure_blocking": "是" if str(self.measure_blocking or "").strip() == "是" else "否",
             "mouse_strain": self.mouse_strain,
             "mouse_strain_category": self.mouse_strain_category,
             "sort_order": self.sort_order,

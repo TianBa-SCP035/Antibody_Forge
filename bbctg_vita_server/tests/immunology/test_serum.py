@@ -170,6 +170,22 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertEqual(self.db.get(SerumImmMouse, mouse.id).experiment_id, "P199")
         self.assertEqual(self.db.get(SerumTiterOrder, order.id).experiment_id, "P199")
 
+    def test_save_measure_blocking_defaults_no_and_keeps_yes(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        self.assertEqual(detail["measure_blocking"], "否")
+        detail["measure_blocking"] = "是"
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        self.assertEqual(again["measure_blocking"], "是")
+        again.pop("measure_blocking")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        self.assertEqual(kept["measure_blocking"], "是")
+        kept["measure_blocking"] = "其它"
+        with self.assertRaises(ValueError):
+            serum.save_serum(self.db, kept)
+
     def test_save_keeps_lnp_prep_volume_text(self):
         project = self._add_project()
         detail = serum.get_detail(self.db, project_id=project.id)

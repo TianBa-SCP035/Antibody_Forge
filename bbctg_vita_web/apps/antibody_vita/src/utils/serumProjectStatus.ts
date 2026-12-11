@@ -17,6 +17,11 @@ export const TITER_SERUM_STATUS_OPTIONS = [
   '已销毁',
 ] as const;
 
+/** 效价已经测完，和后端 TITER_SERUM_STATUS_POST_TEST 同一套。 */
+export const TITER_TESTED_SERUM_STATUSES = TITER_SERUM_STATUS_OPTIONS.slice(
+  TITER_SERUM_STATUS_OPTIONS.indexOf('已检测'),
+);
+
 /** 检测优先级，从低到高。建单默认「正常」。 */
 export const TITER_PRIORITY_OPTIONS = ['正常', '加急', '非常紧急', '吉吉国王'] as const;
 

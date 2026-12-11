@@ -211,7 +211,15 @@
               </el-input>
             </el-form-item>
           </el-col>
-          <el-col :span="16">
+          <el-col :span="8">
+            <el-form-item label="是否测阻断实验" label-width="140px">
+              <el-select v-model="postForm.measure_blocking" style="width:100%" :disabled="!canEdit">
+                <el-option label="是" value="是" />
+                <el-option label="否" value="否" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
             <el-form-item label="实验备注">
               <el-input v-model="postForm.remark" :disabled="!canEdit" />
             </el-form-item>
@@ -903,6 +911,7 @@ const SCHEME_HEADER_FIELDS = [
   'facs_plate_count',
   'elisa_plate_count',
   'remark',
+  'measure_blocking',
 ]
 const SCHEME_CHILD_FIELDS = [
   'mouse_groups',
@@ -932,6 +941,7 @@ function createEmptySchemeForm() {
     facs_plate_count: null,
     elisa_plate_count: null,
     immunization_interval: '',
+    measure_blocking: '否',
     remark: '',
     mouse_strain: '',
     mouse_strain_category: '',
@@ -1150,6 +1160,7 @@ export default {
         this.postForm = {
           ...createEmptySchemeForm(),
           ...detail,
+          measure_blocking: detail.measure_blocking === '是' ? '是' : '否',
           target_codes: targetCodes,
           mouse_groups: detail.mouse_groups || [],
           antigens: detail.antigens || [],

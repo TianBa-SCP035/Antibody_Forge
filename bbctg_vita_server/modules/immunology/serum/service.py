@@ -184,6 +184,7 @@ PROJECT_FIELDS = (
     "elisa_plate_count",
     "project_status",
     "remark",
+    "measure_blocking",
 )
 
 PROJECT_CHILD_FIELDS = (
@@ -997,6 +998,15 @@ def validate_scheme_graph(payload: dict[str, Any]) -> None:
             raise ValueError("免疫步骤引用了不存在的抗原")
 
 
+def _coerce_measure_blocking(value: object) -> str:
+    text = str(value if value is not None else "").strip()
+    if text in {"", "否"}:
+        return "否"
+    if text == "是":
+        return "是"
+    raise ValueError("是否测阻断实验只能填写“是”或“否”")
+
+
 def save_serum(db: Session, data: dict[str, Any]) -> dict:
     data = dict(data or {})
     for field in PROJECT_CHILD_FIELDS:
@@ -1028,6 +1038,10 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
         )
         data["project_code"] = project.project_code
         data["experiment_id"] = new_eid
+        if "measure_blocking" in data:
+            data["measure_blocking"] = _coerce_measure_blocking(data.get("measure_blocking"))
+        else:
+            data["measure_blocking"] = "是" if str(project.measure_blocking or "").strip() == "是" else "否"
         for field in PROJECT_FIELDS:
             if field in {"project_code", "experiment_id"}:
                 continue
@@ -1040,6 +1054,10 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
     else:
         if not _compact_identifier(data.get("project_code")):
             raise ValueError("项目编号不能为空，无法生成实验 ID")
+        if "measure_blocking" in data:
+            data["measure_blocking"] = _coerce_measure_blocking(data.get("measure_blocking"))
+        else:
+            data["measure_blocking"] = "否"
         project = SerumImmProject(
             **{field: _project_field_value(field, data.get(field)) for field in PROJECT_FIELDS}
         )

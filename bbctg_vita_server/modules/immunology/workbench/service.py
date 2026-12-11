@@ -95,7 +95,7 @@ REVIEW_STATUS_OPTIONS = ("未审", "已通过", "驳回")
 DEFAULT_MOUSE_STATUS = "未定"
 MOUSE_STATUS_OPTIONS = ("未定", "扩繁中", "可运", "在途", "已到")
 MOUSE_REGION_OPTIONS = ("北京", "海门", "客户")
-REQUIRED_YES_NO_DEFAULTS = {"antigen_ready": "否", "can_start": "否"}
+REQUIRED_YES_NO_DEFAULTS = {"antigen_ready": "否", "can_start": "否", "measure_blocking": "否"}
 SPECIES_CROSS_OPTIONS = ("人", "猴", "鼠", "狗", "猫", "空白")
 IMMUNO_METHOD_OPTIONS = ("蛋白", "DNA", "LNP", "细胞", "混合")
 DEFAULT_PROJECT_STATUS = "规划中"
@@ -121,6 +121,7 @@ ALIGNED_FIELDS = [
     "facs_plate_count",
     "elisa_plate_count",
     "remark",
+    "measure_blocking",
     "mouse_strain",
     "mouse_strain_category",
     "reviewer",
@@ -162,7 +163,7 @@ SUPPORT_EDIT_FIELDS = frozenset(
 BREAK_FIELDS = frozenset({"remark", "mouse_remark", "antigen_remark", "project_purpose"})
 
 YES_NO_FIELDS = frozenset(
-    {"can_start", "antigen_ready", "lnp_ordered", "mouse_expand_requested"}
+    {"can_start", "antigen_ready", "lnp_ordered", "mouse_expand_requested", "measure_blocking"}
 )
 READONLY_RESPONSE_KEYS = frozenset(
     {
@@ -203,6 +204,7 @@ COPY_HEADER_FIELDS = [
     "facs_plate_count",
     "elisa_plate_count",
     "remark",
+    "measure_blocking",
     "mouse_strain",
     "mouse_strain_category",
     "species_cross",

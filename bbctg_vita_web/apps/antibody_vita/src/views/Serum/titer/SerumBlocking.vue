@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">阻断实验</h1>
-        <p class="page-subtitle">只显示效价实验列表里勾了阻断的工单。点一行看板、结论和实验材料；测序下到发现工作台。</p>
+        <p class="page-subtitle">只显示免疫方案选了测阻断、并且已经选鼠确定的效价工单。点一行看板、结论和实验材料；测序下到发现工作台。</p>
       </div>
       <div class="header-actions">
         <span v-if="!detail" class="total-count text-secondary">共 {{ total }} 条</span>
@@ -21,7 +21,7 @@
         size="large"
         class="list-data-table blocking-list"
         style="width: 100%"
-        empty-text="还没有勾选阻断的效价工单"
+        empty-text="还没有选鼠确定的阻断实验"
         @row-click="openDetail"
       >
         <el-table-column label="项目编号" min-width="120" show-overflow-tooltip>

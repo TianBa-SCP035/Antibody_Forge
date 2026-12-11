@@ -324,6 +324,15 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         )
         self.assertEqual(saved["mouse_strain"], "BALB/c、C57")
 
+    def test_scheme_saves_measure_blocking(self):
+        created = workbench_service.save(self.db, {"target_name": "T1"})
+        self.assertEqual(created["measure_blocking"], "否")
+        detail = workbench_service.get_detail(self.db, created["id"])
+        payload = self._scheme_payload(detail)
+        payload["measure_blocking"] = "是"
+        saved = workbench_service.save_scheme(self.db, payload)
+        self.assertEqual(saved["measure_blocking"], "是")
+
     def test_scheme_saves_lnp_prep_volume(self):
         created = workbench_service.save(self.db, {"target_name": "T1"})
         detail = workbench_service.get_detail(self.db, created["id"])

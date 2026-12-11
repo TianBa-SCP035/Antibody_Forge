@@ -788,6 +788,7 @@ def _order_to_list_item(
             "immune_owner": project.owner or "",
             "reviewer": project.reviewer or "",
             "immune_status": project.project_status or "",
+            "measure_blocking": "是" if str(project.measure_blocking or "").strip() == "是" else "否",
             "blood_collections": _blood_collections_payload(blood_dates),
             "following": {
                 "cage_position": order.cage_position is None,
@@ -1136,7 +1137,10 @@ def get_titer_order_list(db: Session, data: dict[str, Any], *, blocking_only: bo
     page, limit = parse_page_limit(data, max_limit=MAX_LIST_LIMIT)
     stmt = _apply_titer_order_list_filters(_titer_order_query(), data, db=db)
     if blocking_only:
-        stmt = stmt.where(SerumTiterOrder.blocking.is_(True))
+        stmt = stmt.where(
+            SerumImmProject.measure_blocking == "是",
+            SerumTiterOrder.blocking_sample_ids.is_not(None),
+        )
 
     blood_start, blood_end = _filter_date_bounds(data, "blood_collection_start", "blood_collection_end")
 

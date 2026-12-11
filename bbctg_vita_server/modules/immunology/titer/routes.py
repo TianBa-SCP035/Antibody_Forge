@@ -360,6 +360,18 @@ def blocking_flag(
     return success(blocking.set_blocking_flag(db, order, bool(payload.get("blocking"))))
 
 
+@router.post("/blocking/samples", dependencies=[require("serum.titer_order.record.edit", audit="确定阻断样本小鼠")])
+def blocking_samples(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    payload = data or {}
+    order = _blocking_write_order(db, current_user, context, payload.get("id"))
+    return success(blocking.assign_blocking_samples(db, order, payload.get("mouse_ids")))
+
+
 @router.post("/blocking/conclusions", dependencies=[require("serum.titer_order.record.edit", audit="保存阻断结论")])
 def blocking_conclusions(
     data: dict,

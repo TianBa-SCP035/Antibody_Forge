@@ -358,6 +358,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_project (
   elisa_plate_count INT NULL COMMENT 'ELISA板数',
   project_status VARCHAR(64) NULL COMMENT '项目状态',
   remark VARCHAR(255) NULL COMMENT '备注',
+  measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验',
   mouse_strain VARCHAR(128) NULL COMMENT '确切鼠型',
   mouse_strain_category VARCHAR(128) NULL COMMENT '归类鼠型',
   prep_status VARCHAR(16) NULL COMMENT '制备状态',
@@ -384,6 +385,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_workbench (
   facs_plate_count INT NULL COMMENT 'FACS板数',
   elisa_plate_count INT NULL COMMENT 'ELISA板数',
   remark VARCHAR(255) NULL COMMENT '备注',
+  measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验',
   mouse_strain VARCHAR(128) NULL COMMENT '确切鼠型',
   mouse_strain_category VARCHAR(128) NULL COMMENT '归类鼠型',
   sort_order INT NULL COMMENT '排序值',
@@ -606,6 +608,7 @@ CREATE TABLE IF NOT EXISTS serum_titer_order (
   summary VARCHAR(500) NULL COMMENT '效价小结',
   priority VARCHAR(64) NOT NULL DEFAULT '正常' COMMENT '检测优先级',
   blocking TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否进入阻断实验',
+  blocking_sample_ids JSON NULL COMMENT '阻断板样本位小鼠ID，按小鼠ID顺序',
   PRIMARY KEY (id),
   UNIQUE KEY uk_serum_titer_order_id (titer_order_id),
   KEY idx_serum_titer_order_experiment_id (experiment_id)

@@ -323,6 +323,10 @@ export function setTiterOrderBlocking(data: { id: number | string; blocking: boo
   return requestClient.post('/serum/titer/blocking/flag', data, skipGlobalErrorHandler);
 }
 
+export function assignBlockingSamples(data: { id: number | string; mouse_ids: string[] }) {
+  return requestClient.post('/serum/titer/blocking/samples', data, skipGlobalErrorHandler);
+}
+
 export function saveBlockingConclusions(data: {
   id: number | string;
   rows: Array<{ mouse_id?: string; concentration?: string; judged?: boolean }>;

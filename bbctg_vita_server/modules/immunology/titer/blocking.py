@@ -1,4 +1,4 @@
-"""阻断实验：勾选效价工单后进入列表，板位只展示名称，结论挂在原工单上。"""
+"""阻断实验：方案选了测阻断，并且选鼠确定后才进列表。板位写小鼠ID，结论挂在原工单上。"""
 
 import re
 from typing import Any
@@ -22,16 +22,19 @@ _LEGACY_SPLIT = re.compile(r"[，\n]+")
 _DILUTIONS = ("1:10倍", "1:50倍", "1:250倍")
 _MAX_CONCLUSION_ROWS = 100
 _TEXT_LIMIT = 128
+_SAMPLE_COUNT = 24
 
 
-def blocking_plate() -> dict[str, Any]:
-    """8 行 12 列。前三组是样本 1–24，最右三列是对照，不补样本 25。"""
+def blocking_plate(sample_ids: list[str] | None = None) -> dict[str, Any]:
+    """8 行 12 列。前三组是样本位，按小鼠ID顺序填写，空位留空。最右三列是对照。"""
+    names = [str(item).strip() for item in (sample_ids or []) if str(item or "").strip()]
+    slots = [names[index] if index < len(names) else "" for index in range(_SAMPLE_COUNT)]
     columns = [{"dilution": dilution} for _group in range(4) for dilution in _DILUTIONS]
     rows = []
     for row_index in range(8):
         wells: list[dict[str, str]] = []
         for group in range(3):
-            name = f"样本{group * 8 + row_index + 1}"
+            name = slots[group * 8 + row_index]
             wells.extend({"name": name, "dilution": dilution} for dilution in _DILUTIONS)
         if row_index < 5:
             wells.extend({"name": "", "dilution": dilution} for dilution in _DILUTIONS)
@@ -143,6 +146,32 @@ def _project_for(db: Session, order: SerumTiterOrder) -> SerumImmProject | None:
     return db.scalar(select(SerumImmProject).where(SerumImmProject.experiment_id == order.experiment_id))
 
 
+def _measures_blocking(project: SerumImmProject | None) -> bool:
+    return str(getattr(project, "measure_blocking", "") or "").strip() == "是"
+
+
+def _sample_ids(order: SerumTiterOrder) -> list[str] | None:
+    raw = order.blocking_sample_ids
+    if not isinstance(raw, list):
+        return None
+    return [str(item).strip() for item in raw if str(item or "").strip()]
+
+
+def _in_blocking_list(order: SerumTiterOrder, project: SerumImmProject | None) -> bool:
+    if project is None or str(project.project_status or "").strip() == "deleted":
+        return False
+    if not _measures_blocking(project):
+        return False
+    return isinstance(order.blocking_sample_ids, list)
+
+
+def _require_in_list(db: Session, order: SerumTiterOrder) -> SerumImmProject:
+    project = _project_for(db, order)
+    if not _in_blocking_list(order, project) or project is None:
+        raise NotFoundError("这张效价工单不在阻断实验里")
+    return project
+
+
 def set_blocking_flag(db: Session, order: SerumTiterOrder, blocking: bool) -> dict:
     order.blocking = bool(blocking)
     db.commit()
@@ -200,20 +229,56 @@ def _conclusion_rows(db: Session, titer_order_id: str) -> list[dict]:
     return [row.to_dict() for row in rows]
 
 
+def assign_blocking_samples(db: Session, order: SerumTiterOrder, mouse_ids: object) -> dict:
+    """选鼠确定后按小鼠ID顺序写入样本位，并进入阻断列表。"""
+    from modules.immunology.titer.service import TITER_SERUM_STATUS_POST_TEST
+
+    project = _project_for(db, order)
+    if not project or str(project.project_status or "").strip() == "deleted":
+        raise NotFoundError("这张效价工单不在阻断实验里")
+    if not _measures_blocking(project):
+        raise ValueError("免疫方案没有选择测阻断实验")
+    if str(order.serum_status or "").strip() not in TITER_SERUM_STATUS_POST_TEST:
+        raise ValueError("效价还没测完，不能做阻断实验")
+    if not isinstance(mouse_ids, list):
+        raise ValueError("小鼠ID格式不正确")
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in mouse_ids:
+        text = str(item or "").strip()
+        if not text or text in seen:
+            continue
+        if len(text) > _TEXT_LIMIT:
+            raise ValueError(f"小鼠ID不能超过 {_TEXT_LIMIT} 字")
+        seen.add(text)
+        cleaned.append(text)
+    if not cleaned:
+        raise ValueError("请至少选择一只小鼠")
+    if len(cleaned) > _SAMPLE_COUNT:
+        raise ValueError(f"阻断样本最多 {_SAMPLE_COUNT} 只")
+    cleaned.sort(key=mouse_id_sort_key)
+    order.blocking_sample_ids = cleaned
+    db.commit()
+    db.refresh(order)
+    return {
+        "id": order.id,
+        "titer_order_id": order.titer_order_id,
+        "blocking_sample_ids": cleaned,
+        "plate": blocking_plate(cleaned),
+    }
+
+
 def get_blocking_detail(db: Session, order_id: object) -> dict:
     from modules.immunology.titer.service import _enrich_order_rows
 
     order = _load_order(db, order_id)
-    if not order.blocking:
-        raise NotFoundError("这张效价工单不在阻断实验里")
-    project = _project_for(db, order)
-    if not project or project.project_status == "deleted":
-        raise NotFoundError("这张效价工单不在阻断实验里")
+    project = _require_in_list(db, order)
     item = _enrich_order_rows(db, [(order, project)])[0]
     item["immune_operator_remark"] = ""
+    sample_ids = _sample_ids(order) or []
     return {
         "order": item,
-        "plate": blocking_plate(),
+        "plate": blocking_plate(sample_ids),
         "mouse_ids": project_mouse_ids(db, order.experiment_id),
         "conclusions": _conclusion_rows(db, order.titer_order_id),
         "materials": blocking_materials(db, order.titer_order_id),
@@ -234,8 +299,7 @@ def _as_bool(value: object) -> bool:
 
 
 def save_blocking_conclusions(db: Session, order: SerumTiterOrder, rows: object) -> list[dict]:
-    if not order.blocking:
-        raise NotFoundError("这张效价工单不在阻断实验里")
+    _require_in_list(db, order)
     if not isinstance(rows, list):
         raise ValueError("结论格式不正确")
     if len(rows) > _MAX_CONCLUSION_ROWS:
@@ -321,8 +385,7 @@ def blocking_materials(db: Session, titer_order_id: str) -> dict[str, list[dict]
 
 
 def save_blocking_materials(db: Session, order: SerumTiterOrder, payload: object) -> dict[str, list[dict]]:
-    if not order.blocking:
-        raise NotFoundError("这张效价工单不在阻断实验里")
+    _require_in_list(db, order)
     if not isinstance(payload, dict):
         raise ValueError("实验材料格式不正确")
     saved: dict[str, list] = {}

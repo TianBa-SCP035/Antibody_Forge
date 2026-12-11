@@ -307,14 +307,10 @@
           @header-click="onTableHeaderClick"
           @header-dragend="onTableHeaderDragEnd"
         >
-        <el-table-column column-key="blocking" label="阻断" width="72" align="center" fixed>
+        <el-table-column column-key="measure_blocking" label="是否测阻断" width="110" align="center" fixed>
           <template #default="{ row }">
-            <el-checkbox
-              :model-value="!!row.blocking"
-              :disabled="!canEditTiterOrderRecord(row)"
-              @click.stop
-              @change="onBlockingChange(row, $event)"
-            />
+            <span v-if="row.measure_blocking === '是'" class="measure-blocking-yes">是</span>
+            <span v-else>否</span>
           </template>
         </el-table-column>
         <el-table-column column-key="project_code" prop="project_code" align="left" fixed min-width="120" show-overflow-tooltip>
@@ -653,7 +649,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="240" align="center">
+        <el-table-column label="操作" fixed="right" width="360" align="center">
           <template #default="{ row }">
             <el-button-group>
               <el-button
@@ -679,6 +675,15 @@
                 @click="goTiterAudit(row)"
               >
                 数据
+              </el-button>
+              <el-button
+                v-if="showBlockingEntry(row)"
+                class="list-table-action-btn"
+                type="danger"
+                plain
+                @click="goBlocking(row)"
+              >
+                阻断实验
               </el-button>
             </el-button-group>
           </template>
@@ -744,6 +749,18 @@
       :confirming="discoverySubmitting"
       show-conclusion
       @confirm="onDiscoveryWizardConfirm"
+    />
+
+    <TiterMouseSelectWizard
+      v-model="blockingWizardVisible"
+      :titer-order="blockingOrder"
+      title="阻断实验工单"
+      subtitle="勾选要做阻断的鼠，确定后按小鼠ID写入样本位"
+      footer-hint="至少选择一只小鼠"
+      :require-selection="true"
+      :confirming="blockingSubmitting"
+      show-conclusion
+      @confirm="onBlockingWizardConfirm"
     />
 
     <el-dialog
@@ -822,7 +839,6 @@ import {
   ElButton,
   ElButtonGroup,
   ElCard,
-  ElCheckbox,
   ElDatePicker,
   ElDialog,
   ElIcon,
@@ -842,8 +858,8 @@ import { skipGlobalErrorHandler } from '#/api/request';
 import {
   fetchTiterOrderColumnValues,
   fetchTiterOrderList,
+  assignBlockingSamples,
   fetchTiterOrderMeta,
-  setTiterOrderBlocking,
   fetchTiterOrderOwnerStats,
   fetchTiterOrderStats,
   exportTiterOrderList,
@@ -870,7 +886,7 @@ import {
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
 import { listPageMixin } from '#/utils/listPage';
 import { listTableLockMixin } from '#/utils/listTableLock';
-import { getSerumTiterStatusTagType, getTiterPriorityTone, mergeTiterSerumStatusOptions, TITER_PRIORITY_OPTIONS, TITER_SERUM_STATUS_OPTIONS } from '#/utils/serumProjectStatus';
+import { getSerumTiterStatusTagType, getTiterPriorityTone, mergeTiterSerumStatusOptions, TITER_PRIORITY_OPTIONS, TITER_SERUM_STATUS_OPTIONS, TITER_TESTED_SERUM_STATUSES } from '#/utils/serumProjectStatus';
 import { FLOW_WORK_ORDER_STATUS_OPTIONS, orderStatusTagType } from '#/utils/megaFlowWorkOrderStatus';
 import { hasAccessCode } from '#/utils/accessCode';
 import {
@@ -1401,7 +1417,6 @@ export default {
     ElButton,
     ElButtonGroup,
     ElCard,
-    ElCheckbox,
     ElDatePicker,
     ElDialog,
     ElIcon,
@@ -1492,6 +1507,9 @@ export default {
       discoveryWizardVisible: false,
       discoverySubmitting: false,
       sequencingOrder: null,
+      blockingWizardVisible: false,
+      blockingSubmitting: false,
+      blockingOrder: null,
       showAdvancedOps: false,
       dialogEditOrder: null,
       list: [],
@@ -2954,21 +2972,43 @@ export default {
     canEditTiterOrderRecord(row) {
       return canEditTiterOrderRecord(this.currentUserInfo, row);
     },
-    onBlockingChange(row, checked) {
+    showBlockingEntry(row) {
+      return row?.measure_blocking === '是' && TITER_TESTED_SERUM_STATUSES.includes(row?.serum_status);
+    },
+    goBlocking(row) {
+      if (!this.showBlockingEntry(row)) return;
       if (!this.canEditTiterOrderRecord(row)) {
+        ElMessage.warning('您没有权限编辑此工单');
         return;
       }
-      const previous = !!row.blocking;
-      const next = !!checked;
-      row.blocking = next;
-      setTiterOrderBlocking({ id: row.id, blocking: next })
-        .then(() => {
-          ElMessage.success(next ? '已加入阻断实验' : '已从阻断实验拿走');
-        })
-        .catch((error) => {
-          row.blocking = previous;
-          notifyApiError(error, { messages: { default: '阻断勾选保存失败' } });
-        });
+      if (!row?.experiment_id) {
+        ElMessage.warning('缺少实验号');
+        return;
+      }
+      this.blockingOrder = row;
+      this.blockingWizardVisible = true;
+    },
+    async onBlockingWizardConfirm(selection) {
+      if (this.blockingSubmitting) return;
+      const id = this.blockingOrder?.id;
+      if (id == null) return;
+      const mouseIds = [];
+      for (const group of selection?.groups || []) {
+        for (const no of group.selected_mouse_nos || []) {
+          const text = String(no || '').trim();
+          if (text) mouseIds.push(text);
+        }
+      }
+      this.blockingSubmitting = true;
+      try {
+        await assignBlockingSamples({ id, mouse_ids: mouseIds });
+        this.blockingWizardVisible = false;
+        ElMessage.success('已写入阻断实验');
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '阻断实验保存失败' } });
+      } finally {
+        this.blockingSubmitting = false;
+      }
     },
     canEditTiterOrderRecordOpen() {
       return hasAccessCode(this.currentUserInfo, TITER_ORDER_RECORD_EDIT);
@@ -3124,6 +3164,11 @@ export default {
   min-height: 100%;
   padding: var(--list-page-padding);
   background: var(--list-page-bg);
+}
+
+.measure-blocking-yes {
+  color: var(--el-color-danger);
+  font-weight: 600;
 }
 
 .stats-strip {

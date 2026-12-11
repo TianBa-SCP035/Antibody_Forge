@@ -215,6 +215,82 @@ def _ensure_serum_antigen_rna_kind() -> None:
         logger.exception("免疫抗原 RNA种类加列失败")
 
 
+_BLOCKING_COLUMNS_EXIST = text(
+    "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND ("
+    "(TABLE_NAME = 'serum_imm_project' AND COLUMN_NAME = 'measure_blocking') "
+    "OR (TABLE_NAME = 'serum_imm_workbench' AND COLUMN_NAME = 'measure_blocking') "
+    "OR (TABLE_NAME = 'serum_titer_order' AND COLUMN_NAME = 'blocking_sample_ids')"
+    ")"
+)
+_PROJECT_BLOCKING_ADD_INSTANT = text(
+    "ALTER TABLE serum_imm_project "
+    "ADD COLUMN measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验' "
+    "AFTER remark, ALGORITHM=INSTANT"
+)
+_PROJECT_BLOCKING_ADD_INPLACE = text(
+    "ALTER TABLE serum_imm_project "
+    "ADD COLUMN measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验' "
+    "AFTER remark, ALGORITHM=INPLACE, LOCK=NONE"
+)
+_WORKBENCH_BLOCKING_ADD_INSTANT = text(
+    "ALTER TABLE serum_imm_workbench "
+    "ADD COLUMN measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验' "
+    "AFTER remark, ALGORITHM=INSTANT"
+)
+_WORKBENCH_BLOCKING_ADD_INPLACE = text(
+    "ALTER TABLE serum_imm_workbench "
+    "ADD COLUMN measure_blocking VARCHAR(8) NOT NULL DEFAULT '否' COMMENT '是否测阻断实验' "
+    "AFTER remark, ALGORITHM=INPLACE, LOCK=NONE"
+)
+_TITER_BLOCKING_SAMPLES_ADD_INSTANT = text(
+    "ALTER TABLE serum_titer_order "
+    "ADD COLUMN blocking_sample_ids JSON NULL COMMENT '阻断板样本位小鼠ID，按小鼠ID顺序' "
+    "AFTER blocking, ALGORITHM=INSTANT"
+)
+_TITER_BLOCKING_SAMPLES_ADD_INPLACE = text(
+    "ALTER TABLE serum_titer_order "
+    "ADD COLUMN blocking_sample_ids JSON NULL COMMENT '阻断板样本位小鼠ID，按小鼠ID顺序' "
+    "AFTER blocking, ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _add_blocking_columns(*, inplace: bool) -> None:
+    project_sql = _PROJECT_BLOCKING_ADD_INPLACE if inplace else _PROJECT_BLOCKING_ADD_INSTANT
+    workbench_sql = _WORKBENCH_BLOCKING_ADD_INPLACE if inplace else _WORKBENCH_BLOCKING_ADD_INSTANT
+    samples_sql = _TITER_BLOCKING_SAMPLES_ADD_INPLACE if inplace else _TITER_BLOCKING_SAMPLES_ADD_INSTANT
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        found = {(row[0], row[1]) for row in conn.execute(_BLOCKING_COLUMNS_EXIST)}
+        if ("serum_imm_project", "measure_blocking") not in found:
+            conn.execute(project_sql)
+        if ("serum_imm_workbench", "measure_blocking") not in found:
+            conn.execute(workbench_sql)
+        if ("serum_titer_order", "blocking_sample_ids") not in found:
+            conn.execute(samples_sql)
+
+
+def _ensure_blocking_columns() -> None:
+    """local/test/prod 同库。缺列时补是否测阻断和样本位，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("blocking_measure_columns") as acquired:
+            if not acquired:
+                logger.error("阻断实验加列没拿到锁")
+                return
+            try:
+                _add_blocking_columns(inplace=False)
+            except Exception:
+                logger.exception("阻断实验 INSTANT 加列失败，改试 INPLACE")
+                _add_blocking_columns(inplace=True)
+    except Exception:
+        logger.exception("阻断实验加列失败")
+
+
 def _uppercase_serum_target_names() -> None:
     """生产库启动时把已有小写靶点名改成大写。local/test/prod 同库，只在 prod 跑一次。"""
     if "pytest" in sys.modules:
@@ -272,6 +348,7 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        _ensure_blocking_columns()
         _ensure_serum_step_rna_kind()
         _ensure_synthesis_cell_lines()
         _ensure_group_b_inbound_plasmid_name()

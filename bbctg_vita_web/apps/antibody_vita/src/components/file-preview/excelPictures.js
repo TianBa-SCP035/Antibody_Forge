@@ -338,6 +338,66 @@ function along(sizes, origin, index, offsetEmu, fallback) {
   return px
 }
 
+export const AFFINITY_SHEET_NAME = '亲和力'
+export const AFFINITY_FONT_PX = 16
+export const AFFINITY_TEXT_SCALE = 1.35
+export const AFFINITY_ROW_PX = 40
+export const AFFINITY_CELL_PAD = 2
+const AFFINITY_CELL_CHROME = 3
+const AFFINITY_CHART_MAX_PX = 240
+
+export function useAffinitySheetLayout(fitSheet, sheetName) {
+  return fitSheet === 'affinity' && sheetName === AFFINITY_SHEET_NAME
+}
+
+export function anchorInOneCell(anchor) {
+  return anchor?.toCol != null
+    && anchor?.toRow != null
+    && anchor.fromCol === anchor.toCol
+    && anchor.fromRow === anchor.toRow
+}
+
+export function affinityChartWidth(anchor) {
+  const width = Math.abs((anchor?.toColOff || 0) - (anchor?.fromColOff || 0)) || anchor?.extX || 0
+  const height = Math.abs((anchor?.toRowOff || 0) - (anchor?.fromRowOff || 0)) || anchor?.extY || 0
+  const inner = Math.max(1, AFFINITY_ROW_PX - AFFINITY_CELL_CHROME - AFFINITY_CELL_PAD * 2)
+  if (!width || !height) return inner
+  return Math.min(AFFINITY_CHART_MAX_PX, Math.max(inner, Math.round(inner * (width / height))))
+}
+
+export function layoutAffinityPictures(anchors, colWidths, rowHeights, originCol, originRow) {
+  const widths = colWidths.map((item) => item)
+  const heights = rowHeights.map(() => AFFINITY_ROW_PX)
+  const cellAnchors = []
+  const floatAnchors = []
+  const chartWidths = new Map()
+  ;(anchors || []).forEach((anchor) => {
+    if (!anchorInOneCell(anchor)) {
+      floatAnchors.push(anchor)
+      return
+    }
+    const colAt = anchor.fromCol - originCol
+    const rowAt = anchor.fromRow - originRow
+    if (colAt < 0 || rowAt < 0 || colAt >= widths.length || rowAt >= heights.length) {
+      floatAnchors.push(anchor)
+      return
+    }
+    const key = `${anchor.fromRow},${anchor.fromCol}`
+    if (cellAnchors.some((item) => `${item.row},${item.col}` === key)) {
+      floatAnchors.push(anchor)
+      return
+    }
+    chartWidths.set(colAt, Math.max(chartWidths.get(colAt) || 0, affinityChartWidth(anchor)))
+    cellAnchors.push({ row: anchor.fromRow, col: anchor.fromCol, anchor })
+  })
+  for (let index = 0; index < widths.length; index += 1) {
+    widths[index] = chartWidths.has(index)
+      ? chartWidths.get(index)
+      : Math.round(widths[index] * AFFINITY_TEXT_SCALE)
+  }
+  return { colWidths: widths, rowHeights: heights, cellAnchors, floatAnchors }
+}
+
 export function anchorBox(anchor, colWidths, rowHeights, originCol, originRow) {
   const left = along(colWidths, originCol, anchor.fromCol, anchor.fromColOff, DEFAULT_COL_PX)
   const top = along(rowHeights, originRow, anchor.fromRow, anchor.fromRowOff, DEFAULT_ROW_PX)

@@ -4,13 +4,16 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { fetchFileBlob } from '#/utils/file-resource'
 
 import {
+  AFFINITY_FONT_PX,
   DEFAULT_COL_PX,
   DEFAULT_ROW_PX,
   GUTTER_PX,
   anchorBox,
   decodeAddress,
   dispimgId,
+  layoutAffinityPictures,
   readExcelPictures,
+  useAffinitySheetLayout,
 } from './excelPictures.js'
 
 const props = defineProps({
@@ -20,6 +23,7 @@ const props = defineProps({
   height: { type: String, default: '100%' },
   maxRows: { type: Number, default: 200 },
   maxCols: { type: Number, default: 24 },
+  fitSheet: { type: String, default: '' },
 })
 
 const emit = defineEmits(['loading-change'])
@@ -120,6 +124,15 @@ function cssColor(color) {
   return ''
 }
 
+function affinityTextStyle(style) {
+  return {
+    ...(style || {}),
+    fontSize: `${AFFINITY_FONT_PX}px`,
+    textAlign: 'center',
+    verticalAlign: 'middle',
+  }
+}
+
 function cellCss(cell) {
   const style = cell?.s
   if (!style || typeof style !== 'object') return null
@@ -181,7 +194,7 @@ function sheetBounds(XLSX, sheet, points) {
   return range
 }
 
-function buildSheetGrid(XLSX, sheet, sheetPictures, bucket) {
+function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false) {
   const anchors = sheetPictures?.anchors || []
   const cellImages = sheetPictures?.cellImages || {}
   const placed = sheetPictures?.cells || {}
@@ -195,7 +208,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket) {
     if (anchor.toRow != null) points.push({ r: anchor.toRow, c: anchor.toCol })
   })
   const range = sheetBounds(XLSX, sheet, points)
-  if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX }
+  if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false }
   const span = new Map()
   const skip = new Set()
   ;(sheet['!merges'] || []).forEach((merge) => {
@@ -218,10 +231,29 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket) {
     const meta = sheet['!cols']?.[col]
     colWidths.push(meta?.wpx || (meta?.wch ? Math.round(meta.wch * 8 + 12) : DEFAULT_COL_PX))
   }
+  const baseHeights = []
+  for (let row = range.s.r; row <= range.e.r; row += 1) {
+    const meta = sheet['!rows']?.[row]
+    baseHeights.push(meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : DEFAULT_ROW_PX))
+  }
+  let usedHeights = baseHeights
+  let floatAnchors = anchors
+  const pictureAt = new Map()
+  if (fitAffinity) {
+    const laid = layoutAffinityPictures(anchors, colWidths, baseHeights, range.s.c, range.s.r)
+    colWidths.splice(0, colWidths.length, ...laid.colWidths)
+    usedHeights = laid.rowHeights
+    floatAnchors = laid.floatAnchors
+    laid.cellAnchors.forEach((item) => {
+      pictureAt.set(`${item.row},${item.col}`, item.anchor)
+    })
+  }
   const rows = []
   for (let row = range.s.r; row <= range.e.r; row += 1) {
     const meta = sheet['!rows']?.[row]
-    let height = meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null)
+    let height = fitAffinity
+      ? usedHeights[row - range.s.r]
+      : (meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null))
     const cells = []
     let hasCellImage = false
     for (let col = range.s.c; col <= range.e.c; col += 1) {
@@ -231,26 +263,32 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket) {
       const address = XLSX.utils.encode_cell({ r: row, c: col })
       const imageId = dispimgId(cell?.f) || dispimgId(cell?.v) || dispimgId(cell?.w)
       const embedded = (imageId ? cellImages[imageId] : null) || placed[address]
-      const image = embedded ? excelObjectUrl(embedded.bytes, embedded.mime, bucket) : ''
+      const text = cellText(cell)
+      const anchored = pictureAt.get(`${row},${col}`)
+      const shown = fitAffinity
+        ? (text ? null : (embedded || anchored))
+        : (embedded || anchored)
+      const image = shown ? excelObjectUrl(shown.bytes, shown.mime, bucket) : ''
       if (image) hasCellImage = true
+      const style = cellCss(cell)
       cells.push({
-        text: image ? '' : cellText(cell),
+        text: image ? '' : text,
         image,
-        style: cellCss(cell),
+        style: fitAffinity ? affinityTextStyle(style) : style,
         rowspan: merged?.rowspan || 1,
         colspan: merged?.colspan || 1,
       })
     }
-    if (hasCellImage) height = Math.max(height || DEFAULT_ROW_PX, 96)
+    if (hasCellImage && !fitAffinity) height = Math.max(height || DEFAULT_ROW_PX, 96)
     rows.push({ number: row + 1, height, cells })
   }
   const rowHeights = rows.map((row) => row.height || DEFAULT_ROW_PX)
-  const images = anchors.map((anchor) => ({
+  const images = floatAnchors.map((anchor) => ({
     url: excelObjectUrl(anchor.bytes, anchor.mime, bucket),
     ...anchorBox(anchor, colWidths, rowHeights, range.s.c, range.s.r),
   }))
   const width = GUTTER_PX + colWidths.reduce((sum, item) => sum + item, 0)
-  return { letters, colWidths, rows, images, width }
+  return { letters, colWidths, rows, images, width, affinity: fitAffinity }
 }
 
 const activeExcelSheet = computed(() => excelBook.value?.sheets?.[activeExcel.value] || null)
@@ -305,7 +343,13 @@ async function loadPreview() {
       try {
         book = {
           names,
-          sheets: names.map((name) => buildSheetGrid(XLSX, workbook.Sheets[name] || {}, pictures.bySheet[name], bucket)),
+          sheets: names.map((name) => buildSheetGrid(
+            XLSX,
+            workbook.Sheets[name] || {},
+            pictures.bySheet[name],
+            bucket,
+            useAffinitySheetLayout(props.fitSheet, name),
+          )),
         }
         if (version !== requestVersion) return
         excelUrls = bucket
@@ -343,7 +387,7 @@ async function loadPreview() {
 }
 
 watch(
-  () => [props.sourceUrl, props.fileName, props.mimeType],
+  () => [props.sourceUrl, props.fileName, props.mimeType, props.fitSheet],
   loadPreview,
   { immediate: true },
 )
@@ -409,7 +453,11 @@ onBeforeUnmount(() => {
                 :colspan="cell.colspan"
                 :style="{ ...cell.style, height: `${row.height || DEFAULT_ROW_PX}px` }"
               >
-                <div class="preview-excel-cell" :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }">
+                <div
+                  class="preview-excel-cell"
+                  :class="{ 'is-fit': activeExcelSheet.affinity }"
+                  :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }"
+                >
                   <img v-if="cell.image" class="preview-excel-cell-image" :src="cell.image" alt="" />
                   <template v-else>{{ cell.text }}</template>
                 </div>
@@ -576,6 +624,31 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+.preview-excel td:has(.preview-excel-cell.is-fit) {
+  padding: 0;
+}
+
+.preview-excel-cell.is-fit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 2px;
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.preview-excel-cell.is-fit .preview-excel-cell-image {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center;
 }
 
 .preview-excel table {

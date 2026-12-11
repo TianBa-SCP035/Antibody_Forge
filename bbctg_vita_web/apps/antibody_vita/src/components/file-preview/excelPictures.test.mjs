@@ -3,7 +3,17 @@ import test from 'node:test'
 
 import { strToU8, zipSync } from 'fflate'
 
-import { anchorBox, dispimgId, readExcelPictures } from './excelPictures.js'
+import {
+  AFFINITY_FONT_PX,
+  AFFINITY_ROW_PX,
+  AFFINITY_TEXT_SCALE,
+  affinityChartWidth,
+  anchorBox,
+  dispimgId,
+  layoutAffinityPictures,
+  readExcelPictures,
+  useAffinitySheetLayout,
+} from './excelPictures.js'
 
 const PNG = Uint8Array.from(Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -130,4 +140,51 @@ test('单元格公式里的图片编号和锚点像素', () => {
     extY: 0,
   }, [72, 72, 72, 72], [22, 22, 22, 22, 22, 22, 22], 0, 0)
   assert.deepEqual(box, { left: 108, top: 66, width: 144, height: 88 })
+})
+
+test('只有亲和力结果里的亲和力表才放大', () => {
+  assert.equal(useAffinitySheetLayout('affinity', '亲和力'), true)
+  assert.equal(useAffinitySheetLayout('affinity', 'Sample information'), false)
+  assert.equal(useAffinitySheetLayout('', '亲和力'), false)
+  assert.equal(AFFINITY_FONT_PX, 16)
+})
+
+test('亲和力表单格图锁进格子且不把行拉高', () => {
+  const anchor = {
+    fromCol: 7,
+    fromColOff: 19050,
+    fromRow: 1,
+    fromRowOff: 19050,
+    toCol: 7,
+    toColOff: 2572106,
+    toRow: 1,
+    toRowOff: 1600421,
+    extX: 0,
+    extY: 0,
+  }
+  const laid = layoutAffinityPictures([anchor], Array(9).fill(80), [40, 170], 0, 0)
+  assert.equal(laid.floatAnchors.length, 0)
+  assert.equal(laid.cellAnchors.length, 1)
+  assert.equal(laid.cellAnchors[0].col, 7)
+  assert.equal(laid.cellAnchors[0].row, 1)
+  assert.equal(laid.colWidths[7], affinityChartWidth(anchor))
+  assert.ok(laid.colWidths[7] < 80)
+  assert.equal(laid.colWidths[0], Math.round(80 * AFFINITY_TEXT_SCALE))
+  assert.equal(laid.rowHeights[1], AFFINITY_ROW_PX)
+  assert.equal(laid.rowHeights[0], AFFINITY_ROW_PX)
+  assert.ok(laid.rowHeights[1] < 170)
+  const spanned = layoutAffinityPictures([{
+    fromCol: 1,
+    fromColOff: 0,
+    fromRow: 2,
+    fromRowOff: 0,
+    toCol: 3,
+    toColOff: 0,
+    toRow: 6,
+    toRowOff: 0,
+    extX: 0,
+    extY: 0,
+  }], [72, 72, 72, 72], [22, 22, 22, 22, 22, 22, 22], 0, 0)
+  assert.equal(spanned.cellAnchors.length, 0)
+  assert.equal(spanned.floatAnchors.length, 1)
 })

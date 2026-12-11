@@ -963,6 +963,7 @@
           :source-url="resultStageUrl"
           :file-name="resultStage.file.original_name"
           :mime-type="resultStage.file.mime_type || ''"
+          :fit-sheet="resultStage.file.file_kind === 'affinity_excel' ? 'affinity' : ''"
           height="100%"
         />
         <p v-else class="synthesis-result-hint">点文件名在这里预览。</p>

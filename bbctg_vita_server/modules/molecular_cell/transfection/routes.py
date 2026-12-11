@@ -130,6 +130,12 @@ def synthesis_match_list(data: SynthesisMatchRequest, db: Session = Depends(get_
     return success({"items": service.synthesis_matches(db, data.synthesis_code)})
 
 
+def _manage_fields_only(payload: dict) -> bool:
+    if payload.get("id") in (None, ""):
+        return False
+    return (set(payload) - {"id", "_expected"}) <= {*_SCHEDULE_KEYS, "remark"}
+
+
 @router.post("/save", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存转染工单")])
 def save_order(
     data: OrderSaveRequest,
@@ -139,16 +145,17 @@ def save_order(
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
     managed = touches_manage(payload, *_SCHEDULE_KEYS)
+    manages = can_manage(context, "transfection")
     if managed:
         require_module_manage(context, "transfection")
-    elif not context.allows(EDIT_PERMISSION):
-        if not (remark_only_payload(payload) and can_manage(context, "transfection")):
+    if not context.allows(EDIT_PERMISSION):
+        if not ((_manage_fields_only(payload) or remark_only_payload(payload)) and manages):
             context.require(EDIT_PERMISSION)
     result = service.save(
         db,
         payload,
         created_by=actor_name(current_user),
-        can_manage_remark=can_manage(context, "transfection"),
+        can_manage_remark=manages,
     )
     if managed:
         forget_now(db, "transfection", [result.get("id")])
@@ -163,13 +170,14 @@ def batch_save_orders(
 ) -> dict:
     items = [item.model_dump(exclude_unset=True) for item in data.items]
     managed = [item for item in items if touches_manage(item, *_SCHEDULE_KEYS)]
+    manages = can_manage(context, "transfection")
     if managed:
         require_module_manage(context, "transfection")
-    elif not context.allows(EDIT_PERMISSION):
-        remark_only = bool(items) and all(remark_only_payload(item) for item in items)
-        if not (remark_only and can_manage(context, "transfection")):
+    if not context.allows(EDIT_PERMISSION):
+        only_manage_fields = bool(items) and all(_manage_fields_only(item) for item in items)
+        if not (only_manage_fields and manages):
             context.require(EDIT_PERMISSION)
-    result = service.batch_save(db, items, can_manage_remark=can_manage(context, "transfection"))
+    result = service.batch_save(db, items, can_manage_remark=manages)
     if managed:
         forget_now(db, "transfection", [item.get("id") for item in managed])
     return success(result)

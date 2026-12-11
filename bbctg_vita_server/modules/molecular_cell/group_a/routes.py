@@ -47,6 +47,21 @@ def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) 
     return success(service.get_list(db, data.model_dump() if data else {}))
 
 
+def _touches_group_a_dates(db: Session, payload: dict) -> bool:
+    if not any(k in payload for k in ("start_date", "conclude_date")):
+        return False
+    row_id = service.parse_row_id(payload.get("id"))
+    existing = db.get(service._O, row_id) if row_id is not None else None
+    for key in ("start_date", "conclude_date"):
+        if key not in payload:
+            continue
+        cleaned = service.clean_field(service.FIELDS[key], payload.get(key))
+        current = getattr(existing, key, None) if existing is not None else None
+        if cleaned != current:
+            return True
+    return False
+
+
 @router.post("/save", dependencies=[require(PAGE_PERMISSION, MANAGE_PERMISSION), audit_quiet("保存A组构建", "group_a")])
 def save_order(
     data: SaveRequest,
@@ -55,10 +70,10 @@ def save_order(
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     payload = data.model_dump(exclude_unset=True)
-    managed = touches_manage(payload, *_MANAGE_KEYS)
+    managed = touches_manage(payload, *_MANAGE_KEYS) or _touches_group_a_dates(db, payload)
     if managed:
         require_module_manage(context, "group_a")
-    elif not context.allows(PAGE_PERMISSION):
+    if not context.allows(PAGE_PERMISSION) and not managed:
         context.require(PAGE_PERMISSION)
     result = service.save(db, payload, created_by=actor_name(current_user))
     if managed:

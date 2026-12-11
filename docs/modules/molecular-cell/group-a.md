@@ -18,7 +18,7 @@
 | `molecular.group_a.handoff` | `action` | 旧码。结题、删除、交质粒已改由 `molecular.group_a.manage` 控制 |
 | `molecular.group_a.place_from_synthesis` | `action` | 在合成与验证把改造单下到 A组 |
 
-能进页面的人就能新建和改手填字段。点开始、点完成、直接结题、删除这一张、交质粒转染要 `molecular.group_a.manage`，总管理杨静（工号 BJ1404）也能点。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。管理人码只登记，不进角色包，不在这里授予。下单码不进角色权限包。不新建角色，不加给 `system.*`。
+能进页面的人就能新建和改手填字段。点开始、点完成、修改开始日期或结题日期、直接结题、删除这一张、交质粒转染要 `molecular.group_a.manage`，总管理杨静（工号 BJ1404）也能点。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。管理人码只登记，不进角色包，不在这里授予。下单码不进角色权限包。不新建角色，不加给 `system.*`。
 
 ## 2. 两种下单
 

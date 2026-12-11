@@ -110,15 +110,16 @@ def save_order(
     managed = touches_manage(payload, *_DATE_KEYS)
     manages = can_manage(context, "detection_synthesis")
     remark_only = remark_only_payload(payload)
+    manage_fields_only = bool(payload.get("id")) and (set(payload) - {"id"}) <= {*_DATE_KEYS, "remark"}
     if managed:
         require_module_manage(context, "detection_synthesis")
-    elif not context.allows(EDIT_PERMISSION, STATUS_PERMISSION):
-        if not (remark_only and manages):
+    if not context.allows(EDIT_PERMISSION, STATUS_PERMISSION):
+        if not ((manage_fields_only or remark_only) and manages):
             context.require(EDIT_PERMISSION)
     result = service.save(
         db,
         payload,
-        status_only=not context.allows(EDIT_PERMISSION) and not managed and not (remark_only and manages),
+        status_only=not context.allows(EDIT_PERMISSION) and not ((manage_fields_only or remark_only) and manages),
         can_manage_remark=manages,
     )
     if managed:

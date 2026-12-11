@@ -1076,6 +1076,8 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertEqual(typed_body["detection_remark"], "检测\n备注")
         self.assertEqual(typed_body["status"], "待构建")
         self.assertEqual(typed_body["project_code"], "P1")
+        date_denied = page.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "start_date": "2026-12-11"})
+        self.assertEqual(date_denied.status_code, 403)
         blocked = page.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
         self.assertEqual(blocked.status_code, 403)
         for path, payload in (

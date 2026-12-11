@@ -11,6 +11,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.ngs import service
+from modules.molecular_cell.module_manage import library_manage_scope, require_module_manage
 from modules.molecular_cell.permissions import library_type_scope
 from utils.excel import xlsx_response
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
@@ -19,7 +20,12 @@ from utils.model_fields import fields_request_model
 router = APIRouter()
 PAGE_PERMISSION = "discovery.page.ngs"
 EDIT_PERMISSION = "discovery.ngs.edit"
-LIBRARY_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "molecular.library.edit")
+LIBRARY_HANDOFF_PERMISSIONS = (
+    EDIT_PERMISSION,
+    "molecular.library.edit",
+    "molecular.library.manage",
+    "molecular.library.manage_type.phage_display",
+)
 
 
 def _library_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
@@ -117,10 +123,20 @@ def handoff_library(
     data: LibraryHandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_library_scope),
 ) -> dict:
+    if context.allows(EDIT_PERMISSION):
+        effective_scope = scope
+    else:
+        manage_scope = library_manage_scope(context)
+        if manage_scope is not None and not manage_scope:
+            require_module_manage(context, "library")
+        effective_scope = manage_scope
     return success(
-        service.handoff_from_library(db, data.library_order_id, created_by=actor_name(current_user), scope=scope)
+        service.handoff_from_library(
+            db, data.library_order_id, created_by=actor_name(current_user), scope=effective_scope
+        )
     )
 
 

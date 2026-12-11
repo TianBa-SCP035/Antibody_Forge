@@ -1208,6 +1208,16 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
     release_proteins(db, row.id, {item.protein_id for item in items} | owned)
     for protein in db.scalars(select(_Protein).where(_Protein.source_order_id == row.id)).all():
         protein.source_order_id = None
+    if row.transfection_type == TYPE_PLASMID and str(row.transfection_order_id or "").strip():
+        from models.supernatant import SynthesisSupernatantWell
+        from modules.molecular_cell.transfection.plate_layout import _case_keys
+
+        for well in db.scalars(
+            select(SynthesisSupernatantWell).where(
+                SynthesisSupernatantWell.order_no.in_(_case_keys(row.transfection_order_id))
+            )
+        ).all():
+            db.delete(well)
     _reopen_group_a(db, row)
     deleted_id = int(row.id)
     db.delete(row)

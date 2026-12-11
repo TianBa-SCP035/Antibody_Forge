@@ -1004,6 +1004,34 @@ class LibraryOrderTests(DbTestCase):
                 self.assertEqual(reopened.library_batch_no, "KEEP-1")
                 self.assertEqual(reopened.library_location, "备注位置")
 
+    def test_delete_inbound_row_clears_auto_pooled_bcr_chain_location(self):
+        pooled = self._wait_inbound("C718")
+        service.save(
+            self.db,
+            {
+                "id": pooled["id"],
+                "h_forward_primer_name": "HF",
+                "k_forward_primer_name": "KF",
+            },
+        )
+        inbound.inbound_checked(self.db, [pooled["id"]])
+        rec = self.db.query(MolecularLibraryInbound).filter_by(order_id=pooled["id"]).one()
+        self.db.expire_all()
+        self.assertTrue(self.db.get(MolecularLibraryOrder, pooled["id"]).library_location)
+        inbound.delete_records(self.db, inbound_id=rec.id)
+        self.db.expire_all()
+        reopened = self.db.get(MolecularLibraryOrder, pooled["id"])
+        self.assertEqual(reopened.status, service.STATUS_WAIT_INBOUND)
+        self.assertIsNone(reopened.fridge_location)
+        self.assertIsNone(reopened.library_location)
+        legacy_codes = [
+            item["library_code"]
+            for group in inbound.list_records(self.db)["groups"]
+            if group["legacy"]
+            for item in group["items"]
+        ]
+        self.assertNotIn("C718", legacy_codes)
+
     def test_delete_inbound_batch_only_removes_that_key_and_skips_blocked(self):
         import io
         import tempfile
@@ -3408,7 +3436,10 @@ class LibraryOrderRouteTests(unittest.TestCase):
             order_routes._type_scope(both),
             frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY}),
         )
-        self.assertEqual(library_edit_scope(both.permissions, False), frozenset({service.BUILD_PHAGE_DISPLAY}))
+        self.assertEqual(
+            library_edit_scope(both.permissions, False),
+            frozenset({service.BUILD_PLATE, service.BUILD_PHAGE_DISPLAY}),
+        )
         self.assertEqual(library_manage_scope(both), frozenset({service.BUILD_PHAGE_DISPLAY}))
         shi = _user(["molecular.page.library", broad])
         self.assertIsNone(library_edit_scope(shi.permissions, False))

@@ -148,7 +148,7 @@ def _first_countable(sheets: list[dict[tuple[int, int], str]], header: str, kind
 
 def _flow_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
     person = _first_countable(sheets, FLOW_HEADER, FLOW_KIND)
-    if person is not None:
+    if person:
         return person
     combined = _first_countable(sheets, FLOW_HEADER_FALLBACK, FLOW_KIND)
     return combined if combined is not None else ""

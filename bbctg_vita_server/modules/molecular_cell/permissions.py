@@ -15,7 +15,7 @@ LIBRARY_SCOPE_TYPES = {
 }
 LIBRARY_TYPE_PERMISSIONS = {f"molecular.library.type.{build_type}": build_type for build_type in LIBRARY_SCOPE_TYPES}
 # 按建库类型的管理人码。目前只登记噬菌体展示。不进角色包。
-# 有这个码的人：管理人动作、未读和编辑只落在对应类型；查看仍按上面的类型码。
+# 有这个码的人：管理人动作与未读只落在对应类型；查看和普通内容编辑仍按上面的类型码。
 # 一个都没有的人维持原样：library.manage 的管理范围跟类型码走。
 LIBRARY_MANAGE_TYPE_PERMISSIONS = {
     "molecular.library.manage_type.phage_display": "phage_display",
@@ -53,23 +53,11 @@ def library_edit_scope(
     is_superuser: bool,
     job_no: str | None = None,
 ) -> frozenset[str] | None:
-    """编辑范围。有按类型管理人码时只编辑这些类型（还要落在能查看的类型里）；否则跟查看范围一样。
-
-    总管理不按这个码收窄，仍跟查看范围走。超级管理员不收窄。
-    """
-    from modules.molecular_cell.module_manage import TOTAL_ADMIN_JOB_NO
-
+    """普通工单内容与质检编辑范围。按可查看的建库类型码走，不因按类型管理人码收窄（管理人动作另走 library_manage_scope）。"""
+    del job_no
     if is_superuser:
         return None
-    view = library_type_scope(permissions, False)
-    if (job_no or "").strip() == TOTAL_ADMIN_JOB_NO:
-        return view
-    manage = library_manage_types(permissions, False)
-    if manage is None:
-        return view
-    if view is None:
-        return manage
-    return manage & view
+    return library_type_scope(permissions, False)
 
 
 def library_type_scope(permissions: Collection[str], is_superuser: bool) -> frozenset[str] | None:

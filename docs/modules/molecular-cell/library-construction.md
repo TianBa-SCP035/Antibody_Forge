@@ -18,9 +18,9 @@
 | `molecular.library.edit` | `action` | 新建、编辑、取消工单（`/save`、`/batch_save`），发现交接查询与创建（`/by-discovery`、`/handoff`），冻存细胞出库申请（`/cell_checkout/candidates`、`/cell_checkout/submit`），以及文库一键入库（`/inbound`）。申请人可以提交申请，但候选与提交返回不下发冻存位置。删除工单和交接要 `molecular.library.manage`。NGS 入库记录的列表、传图和删除不认这个码 |
 | `molecular.library.phage_ngs.sample` | `action` | 没有 `molecular.library.type.phage_ngs` 时可以新建噬菌体 NGS。列表、Excel、抽屉和详情只进出这些样品项：质粒交接日期（`received_on`）、质粒交接人、项目编号、小鼠品系、靶点、课题类型、PM、优先级、样品批次、样品浓度、阳性率、质控结论（`sample_qc`），另有 `id`、`build_type`。靶点编号 `target_codes` 随靶点保存，不单独成列。文库样品（片段大小、文库位置、文库浓度）不返回、写不进。新建没传实验类型写成 `抗体发现`，没传样品类型写成 `噬菌体质粒`，这两列不在样品页上显示。样品权限下这 12 格必填：一次只提交当前这一格时，这一格有内容就只更新这一格，别的格空着不拒绝，没提交的已有内容不清空；这一格是空的或只有空白则拒绝并提示这一格。已有工单一次改多格，只拒绝这次提交里空着的格子。新建一次把整张提交上来时，12 格有空的不能建成，并提示缺哪些。全量页不强制。已有噬菌体 NGS 类型码或超级管理员仍看全部，表头仍是交接日期、质控，不带这两个默认。噬菌体展示和其他类型不收成这些项。不进角色包 |
 | `molecular.library.manage` | `action` | 文库构建模块管理人：删除工单、单细胞孔板交到转染、一键交 NGS。只登记，不进角色包，不在这里授予。没有下面的按类型管理人码时，能管的类型跟类型码一样：一个类型码都没有就全部能管 |
-| `molecular.library.manage_type.phage_display` | `action` | 只管理噬菌体展示。只登记这一个类型，不进角色包。有这个码的人：开始、结束、备注、删除、交接、改工单内容和质检文件、未读，都只落在噬菌体展示；编辑也只这一类。查看仍按原来的类型码，孔板还能看。总管理杨静不按这个码收窄 |
-| `molecular.library_inbound.manage` | `action` | NGS入库记录模块管理人。删除入库记录走 `molecular.library.edit`，不走这个码。这一页还没有开始、结束、交接。只登记，不进角色包 |
-| `molecular.cell_checkout.manage` | `action` | 出库审核模块管理人。审核仍走原来的审核码。只登记，不进角色包 |
+| `molecular.library.manage_type.phage_display` | `action` | 只管理噬菌体展示。只登记这一个类型，不进角色包。有这个码的人：开始、结束、备注、删除、交接和未读只落在噬菌体展示；查看、普通工单内容修改和质检文件仍按原来的类型码（例如同时有孔板类型码和 `molecular.library.edit` 时仍可改单细胞孔板的普通内容，但不能做孔板的管理操作）。总管理杨静不按这个码收窄 |
+| `molecular.library_inbound.manage` | `action` | NGS入库记录菜单、列表、传图和删除（工号 BJ1404 也可进，超级管理员不自动放行）。只登记，不进角色包 |
+| `molecular.cell_checkout.manage` | `action` | 出库审核菜单与两块列表查看、勾选导出（审核按钮仍走各自的审核码；工号 BJ1404 也可进）。只登记，不进角色包 |
 | `molecular.page.cell_checkout` | `page` | 访问独立「出库审核」页（`/molecular-cell/cell-checkout`）的细胞块，查看出库申请与库管质控信息及图片。有 mRNA 审核码的人进同一页，只看 mRNA 块 |
 | `molecular.library.cell_checkout.review` | `action` | 库管出库审核与质控：审核冻存细胞出库申请（`/cell_checkout/review`）、保存明细质控结论/说明与上传/删除质控图片，以及发现工作台留存细胞直接出库；查看申请单及质控图片接受 `molecular.page.cell_checkout`、`molecular.library.cell_checkout.review` 或 `molecular.page.library` |
 | `molecular.library.file.manage` | `action` | 质检文件预检与上传（`/files/preflight`、`/files/upload_batch`）、文件改名/标最终/框选区域（`/files/update`）、删除文件或测序包（`/files/delete`）；更新已有工单且仅修改质检结论四字段（`qc_result`、`qc_owner`、`qc_on`、`qc_note`）时，`/save` 与 `/batch_save` 亦接受本权限 |
@@ -33,7 +33,7 @@
 | `molecular.library.type.phage_display` | `data` | 限定噬菌体展示：规则同上 |
 | `molecular.library.type.phage_ngs` | `data` | 限定噬菌体 NGS：规则同上 |
 
-**按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划查看范围、不放行接口。没有 `molecular.library.manage_type.*` 时，编辑和质检也落在同一范围。有噬菌体展示管理人码时，编辑、质检改动和管理人动作只留噬菌体展示，列表仍按类型码显示。总管理杨静（工号 BJ1404）不按这个码收窄。只有这个码、没有文库编辑码时，删除和交 NGS 仍可对噬菌体展示操作。
+**按建库类型限定数据范围**：七种建库类型各对应一个 `molecular.library.type.<build_type>`，登记在 `modules/molecular_cell/permissions.py` 的 `LIBRARY_SCOPE_TYPES`，名称与建库类型标签一致。类型权限点只划查看范围、不放行接口。普通工单编辑和质检文件范围跟查看类型码一致；有噬菌体展示管理人码时，管理人动作（删除、交接、备注、未读）只留噬菌体展示，不影响其它已授权类型的普通内容编辑。总管理杨静（工号 BJ1404）不按这个码收窄。只有这个码、没有文库编辑码时，删除和交 NGS 仍可对噬菌体展示操作。
 
 - 一个都没配的人不限；配了其中几种的人只能看、改这几种（多个取并集，角色和个人覆盖合并计算）；七种都配上的人一张工单都看不到，页面仍可进。超级管理员不受限。只配类型权限点 = 只能查看这些类型；再加编辑或质检权限 = 只能在这些类型里编辑或管质检。
 - 有 `molecular.library.phage_ngs.sample`、又没有噬菌体 NGS 类型码的人，查看范围之外多看见噬菌体 NGS。列表、保存、导出和 `/files/list` 对这一类只返回上面这些样品项；详情不带质检文件。噬菌体展示仍按类型码返回完整工单。用看不见的字段（文库样品、建库编号、样品类型等）筛选或排序时，噬菌体 NGS 不进入结果。小鼠品系、靶点、课题类型、PM、优先级可以筛。
@@ -299,7 +299,7 @@
 | `POST` | `/api/molecular-cell/library-orders/handoff_ngs` | `molecular.library.manage` | 勾选后一键交到 NGS测序，没有库位置的跳过 |
 | `POST` | `/api/molecular-cell/library-orders/inbound_records` | `molecular.library_inbound.manage` 或工号 BJ1404。超级管理员不放行 | NGS 入库记录，按入库日期分界，含原有位置 |
 | `POST` | `/api/molecular-cell/library-orders/inbound_images` | `molecular.library_inbound.manage` 或工号 BJ1404。超级管理员不放行 | 上传入库图片，不限当天。库批次号那一行上传成功才把对上的、还没交接的待入库工单改为待交接；删图片不退回 |
-| `POST` | `/api/molecular-cell/library-orders/inbound_delete` | `molecular.library_inbound.manage` 或工号 BJ1404。超级管理员不放行 | 删除一整批或一行入库记录。待入库、已完成或待交接且未交接的工单回到待入库并清空库位置；已交接或已取消不删 |
+| `POST` | `/api/molecular-cell/library-orders/inbound_delete` | `molecular.library_inbound.manage` 或工号 BJ1404。超级管理员不放行 | 删除一整批或一行入库记录。待入库、已完成或待交接且未交接的工单回到待入库并清空库位置（混管 H/K/L 一键入库自动写入的分链 `library_location` 一并清空，不回落成原有位置）；已交接或已取消不删 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单；申请人返回的明细不包含冻存位置，库管审核页仍可查看 |
 | `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.cell_checkout.manage`、`molecular.library.cell_checkout.review` 或工号 BJ1404。超级管理员不放行 | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表） |

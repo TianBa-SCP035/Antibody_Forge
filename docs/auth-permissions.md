@@ -144,9 +144,10 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | 权限码 | 类型 | 说明 |
 |--------|------|------|
 | `molecular.page.library` | page | 文库构建列表与字典查询 |
-| `molecular.library.edit` | action | 两页的工单编辑：保存、取消、Excel、手工新增；申请冻存细胞出库。删除和交接要 `molecular.library.manage` |
-| `molecular.library.manage` | action | 文库构建模块管理人：删除、把单细胞孔板交到转染、一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
-| `molecular.library.manage_type.phage_display` | action | 只管理、只编辑噬菌体展示。不进角色包。查看仍按类型码。总管理杨静不按这个码收窄。没有文库编辑码时，删除和交 NGS 仍放行，类型再按这个码收窄。别的建库类型先不做这个码 |
+| `molecular.library.edit` | action | 文库工单新建、保存、取消、Excel、一键入库及申请冻存细胞出库。删除和交接要 `molecular.library.manage`（或按类型的管理人码） |
+| `molecular.library.phage_ngs.sample` | action | 无 `molecular.library.type.phage_ngs` 时可新建噬菌体 NGS，并只读写样品 12 项（逐格必填，新建默认抗体发现与噬菌体质粒）。不进角色包 |
+| `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
+| `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注与未读仅落在噬菌体展示）。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.manage` | action | NGS入库记录菜单、列表、传图和删除。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
 | `molecular.cell_checkout.manage` | action | 出库审核菜单，细胞块和 mRNA 块都能看、能导出。审核按钮仍只认各自的审核码。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
 | `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |

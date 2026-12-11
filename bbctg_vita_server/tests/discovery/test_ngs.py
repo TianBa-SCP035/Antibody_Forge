@@ -267,14 +267,20 @@ class NgsTests(DbTestCase):
             403,
         )
 
-        # 文库编辑人员受建库类型范围限制：范围外返回 404，范围内允许交接
-        perms["codes"] = frozenset({"molecular.library.edit", "molecular.library.type.phage_ngs"})
+        # 仅文库普通编辑不能从文库单行交 NGS；文库管理人受建库类型范围限制：范围外返回 404，范围内允许交接
+        perms["codes"] = frozenset({"molecular.library.edit", "molecular.library.type.plasma_ngs"})
+        self.assertEqual(
+            client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
+            403,
+        )
+
+        perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.phage_ngs"})
         self.assertEqual(
             client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
             404,
         )
 
-        perms["codes"] = frozenset({"molecular.library.edit", "molecular.library.type.plasma_ngs"})
+        perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.plasma_ngs"})
         res = client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["library_code"], "LIB-HTTP")

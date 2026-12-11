@@ -539,7 +539,11 @@ def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) ->
     return key
 
 
-def _complete_inbound_on_library_batch_image(db: Session, image_key: str) -> None:
+def _complete_inbound_on_library_batch_image(
+    db: Session,
+    image_key: str,
+    scope: service.TypeScope = None,
+) -> None:
     """库批次号那一行（LB#）上传成功后，同一次点击、同一个库批次号里仍是待入库的工单改为待交接。
 
     表头 IB- 补传不进这里。已取消、已完成以及其它状态不动。已经交到转染或 NGS 的不改。
@@ -550,6 +554,8 @@ def _complete_inbound_on_library_batch_image(db: Session, image_key: str) -> Non
         return
     seen: set[int] = set()
     for _record, order in _matching_library_batch(db, key):
+        if not service._in_scope(order.build_type, scope):
+            continue
         order_id = int(order.id)
         if order_id in seen or order.status != service.STATUS_WAIT_INBOUND:
             continue
@@ -610,7 +616,7 @@ def upload_images(
             )
             db.add(image)
             saved.append(image)
-        _complete_inbound_on_library_batch_image(db, storage_key)
+        _complete_inbound_on_library_batch_image(db, storage_key, scope=scope)
         db.commit()
         for image in saved:
             db.refresh(image)
@@ -792,6 +798,7 @@ def delete_records(
     deleted_ids: list[int] = []
     deleted: list[dict[str, Any]] = []
     reset_orders: dict[int, MolecularLibraryOrder] = {}
+    clear_auto_library_loc_ids: set[int] = set()
     for record, order in deleting:
         pairs.add((record.batch_key, str(record.library_batch_no or "").strip()))
         touched_batches.add(record.batch_key)
@@ -801,11 +808,22 @@ def delete_records(
             "order_id": order.id,
             "library_code": order.library_code or "",
         })
+        rec_wells = set(extract_well_codes(record.fridge_location))
+        ord_wells = set(extract_well_codes(order.library_location))
+        if (
+            order.build_type == service.BUILD_POOLED_BCR
+            and rec_wells
+            and shown_inbound_location(order.library_location, "") != ""
+            and rec_wells.issubset(ord_wells)
+        ):
+            clear_auto_library_loc_ids.add(int(order.id))
         reset_orders[int(order.id)] = order
         db.delete(record)
     for order in reset_orders.values():
         order.status = service.STATUS_WAIT_INBOUND
         order.fridge_location = None
+        if int(order.id) in clear_auto_library_loc_ids:
+            order.library_location = None
     try:
         db.flush()
         paths = discard_unused_library_batch_images(db, pairs)

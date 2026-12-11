@@ -22,7 +22,7 @@ _EDIT_ONLY_KEYS = ("eng_requirement", "plasmid_destination")
 def _manage_or_remark_only(payload: dict) -> bool:
     if payload.get("id") in (None, ""):
         return False
-    return not (set(payload) - {"id", "_expected", *_MANAGE_KEYS, "remark"})
+    return not (set(payload) - {"id", "_expected", *_MANAGE_KEYS, "remark", "inbound_plasmid_name"})
 
 
 class ListRequest(BaseModel):

@@ -38,6 +38,24 @@ _RNA_KIND_ADD_INPLACE = text(
     "ADD COLUMN rna_kind VARCHAR(64) NULL COMMENT 'RNA种类' AFTER other_component, "
     "ALGORITHM=INPLACE, LOCK=NONE"
 )
+_GROUP_B_PLASMID_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_group_b_order' "
+    "AND COLUMN_NAME = 'inbound_plasmid_name'"
+)
+_GROUP_B_PLASMID_ADD_INSTANT = text(
+    "ALTER TABLE molecular_group_b_order "
+    "ADD COLUMN inbound_plasmid_name VARCHAR(255) NULL COMMENT '入库质粒名称' "
+    "AFTER build_need_type, "
+    "ALGORITHM=INSTANT"
+)
+_GROUP_B_PLASMID_ADD_INPLACE = text(
+    "ALTER TABLE molecular_group_b_order "
+    "ADD COLUMN inbound_plasmid_name VARCHAR(255) NULL COMMENT '入库质粒名称' "
+    "AFTER build_need_type, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
 
 
 def _ensure_serum_step_rna_kind() -> None:
@@ -65,6 +83,33 @@ def _ensure_serum_step_rna_kind() -> None:
                     conn.execute(_RNA_KIND_ADD_INPLACE)
     except Exception:
         logger.exception("免疫步骤 RNA种类加列失败")
+
+
+def _ensure_group_b_inbound_plasmid_name() -> None:
+    """local/test/prod 同库。缺 inbound_plasmid_name 时只加这一列，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("group_b_inbound_plasmid_name") as acquired:
+            if not acquired:
+                logger.error("B组入库质粒名称加列没拿到锁")
+                return
+            try:
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_GROUP_B_PLASMID_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_GROUP_B_PLASMID_ADD_INSTANT)
+            except Exception:
+                logger.exception("B组入库质粒名称 INSTANT 加列失败，改试 INPLACE")
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_GROUP_B_PLASMID_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_GROUP_B_PLASMID_ADD_INPLACE)
+    except Exception:
+        logger.exception("B组入库质粒名称加列失败")
 
 
 def _uppercase_serum_target_names() -> None:
@@ -125,6 +170,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         _ensure_serum_step_rna_kind()
+        _ensure_group_b_inbound_plasmid_name()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()

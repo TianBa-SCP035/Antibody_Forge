@@ -1339,6 +1339,7 @@ CREATE TABLE IF NOT EXISTS molecular_group_b_order (
   eng_requirement VARCHAR(1000) NULL COMMENT '具体改造要求',
   plasmid_destination VARCHAR(255) NULL COMMENT '质粒去向',
   build_need_type VARCHAR(32) NULL COMMENT '质粒构建需求类型',
+  inbound_plasmid_name VARCHAR(255) NULL COMMENT '入库质粒名称',
   remark VARCHAR(1000) NULL COMMENT '备注',
   start_date DATE NULL COMMENT '开始日期',
   conclude_date DATE NULL COMMENT '结题日期',

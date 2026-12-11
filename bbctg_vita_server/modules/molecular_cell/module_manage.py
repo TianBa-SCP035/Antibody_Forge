@@ -86,12 +86,12 @@ def require_module_manage(context: UserContext, module_key: str) -> None:
     raise permission_denied(code)
 
 
-def reject_remark_change(allowed: bool, current, cleaned) -> None:
-    """清洗后的备注和库里一样不算改。真改了才要该模块管理人和总管理。"""
+def reject_remark_change(allowed: bool, current, cleaned, *, message: str = REMARK_DENIED) -> None:
+    """清洗后和库里一样不算改。真改了才要该模块管理人和总管理。"""
     if cleaned == current:
         return
     if not allowed:
-        raise ForbiddenError(REMARK_DENIED)
+        raise ForbiddenError(message)
 
 
 def remark_only_payload(payload: dict | None) -> bool:

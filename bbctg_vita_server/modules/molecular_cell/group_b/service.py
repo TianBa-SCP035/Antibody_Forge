@@ -62,6 +62,7 @@ EDITABLE = (
     "eng_requirement",
     "plasmid_destination",
     "build_need_type",
+    "inbound_plasmid_name",
     "remark",
     "start_date",
     "conclude_date",
@@ -173,6 +174,22 @@ def _guard_remark(row: _O, payload: dict[str, Any], *, can_manage_remark: bool) 
     reject_remark_change(can_manage_remark, row.remark, new_value)
 
 
+def _guard_inbound_plasmid_name(row: _O, payload: dict[str, Any], *, can_manage_remark: bool) -> None:
+    """入库质粒名称和备注同一套。单行，不保留换行，超长按质粒去向拒绝。"""
+    if "inbound_plasmid_name" not in payload:
+        return
+    new_value = clean_field(FIELDS["inbound_plasmid_name"], payload.get("inbound_plasmid_name"))
+    if new_value == row.inbound_plasmid_name:
+        payload.pop("inbound_plasmid_name")
+        return
+    reject_remark_change(
+        can_manage_remark,
+        row.inbound_plasmid_name,
+        new_value,
+        message="没有权限修改入库质粒名称",
+    )
+
+
 def needs_edit_permission(payload: dict[str, Any] | None) -> bool:
     """新建、点开始、点完成，以及具体改造要求、质粒去向、开始日期、结束日期，仍要编辑权限。"""
     data = payload or {}
@@ -270,16 +287,10 @@ def save(
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
-        incoming_start = (
-            clean_field(FIELDS["start_date"], payload.get("start_date"))
-            if "start_date" in payload
-            else None
-        )
-        if row.status in TERMINAL_STATUSES and (
-            mark_started or (incoming_start is not None and incoming_start != row.start_date)
-        ):
-            raise ConflictError("当前状态不能再点开始")
+        if row.status in TERMINAL_STATUSES:
+            raise ConflictError("下单完成后不能再改")
     _guard_remark(row, payload, can_manage_remark=can_manage_remark)
+    _guard_inbound_plasmid_name(row, payload, can_manage_remark=can_manage_remark)
     _apply_fields(row, payload)
     if mark_started:
         _mark_started(row)
@@ -296,6 +307,8 @@ def save(
 def conclude(db: Session, row_id: int) -> dict[str, Any]:
     """直接结题：状态改为已完成。结题日期空着就填今天。不建下游单。"""
     row = load_order(db, row_id, lock=True)
+    if row.status == STATUS_CLOSED:
+        raise ConflictError("下单完成后不能再改")
     if row.status == STATUS_DONE:
         raise ValueError("这张单已经完成")
     row.status = STATUS_DONE
@@ -323,6 +336,8 @@ def close_status(db: Session, row_id: int) -> dict[str, Any]:
 def delete_order(db: Session, row_id: int) -> dict[str, int]:
     """只删这一张 B组单。不删别的表，不建下游。"""
     row = load_order(db, row_id, lock=True)
+    if row.status in TERMINAL_STATUSES:
+        raise ConflictError("下单完成后不能再改")
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()

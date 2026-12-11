@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">B组抗原细胞系质粒构建</h1>
-        <p class="page-subtitle">手工新建。格子里直接改。点开始按改造类型开工，点完成写成当天并结题，点结题把结束日期改成当天。</p>
+        <p class="page-subtitle">手工新建。格子里直接改。点开始按改造类型开工，点完成写成当天并结题，点结题把结束日期改成当天。结题和已完成之后这一行不能再改。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
@@ -59,7 +59,7 @@
         <ElTableColumn label="项目号" min-width="140">
           <template #default="{ row }">
             <ElInput
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.project_code"
               class="cell-control"
               size="small"
@@ -75,7 +75,7 @@
         <ElTableColumn label="项目等级" width="120">
           <template #default="{ row }">
             <ElSelect
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.project_level"
               class="cell-control"
               size="small"
@@ -93,7 +93,7 @@
         <ElTableColumn label="靶点名称" min-width="140">
           <template #default="{ row }">
             <ElInput
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.target_name"
               class="cell-control"
               size="small"
@@ -109,7 +109,7 @@
         <ElTableColumn label="下单人" min-width="120">
           <template #default="{ row }">
             <ElInput
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.ordered_by"
               class="cell-control"
               size="small"
@@ -125,7 +125,7 @@
         <ElTableColumn label="下单日期" width="150">
           <template #default="{ row }">
             <ElDatePicker
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.order_date"
               class="cell-control"
               size="small"
@@ -141,7 +141,7 @@
         <ElTableColumn label="改造类型" min-width="120">
           <template #default="{ row }">
             <ElSelect
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.eng_type"
               class="cell-control"
               size="small"
@@ -159,7 +159,7 @@
         <ElTableColumn label="具体改造要求" min-width="180">
           <template #default="{ row }">
             <ElInput
-              v-if="canEdit"
+              v-if="openDetail(row)"
               v-model="row.eng_requirement"
               class="cell-control"
               size="small"
@@ -175,7 +175,7 @@
         <ElTableColumn label="质粒去向" min-width="160">
           <template #default="{ row }">
             <ElInput
-              v-if="canEdit"
+              v-if="openDetail(row)"
               v-model="row.plasmid_destination"
               class="cell-control"
               size="small"
@@ -191,7 +191,7 @@
         <ElTableColumn label="质粒构建需求类型" min-width="160">
           <template #default="{ row }">
             <ElSelect
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.build_need_type"
               class="cell-control"
               size="small"
@@ -210,7 +210,7 @@
         <ElTableColumn label="标签" width="110">
           <template #default="{ row }">
             <ElSelect
-              v-if="canEditCells"
+              v-if="openCell(row)"
               v-model="row.need_tag"
               class="cell-control"
               size="small"
@@ -244,16 +244,32 @@
         </ElTableColumn>
         <ElTableColumn label="结束时间" width="112">
           <template #default="{ row }">
-            <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampListFinish(row)">
+            <span v-if="canManage && !row.conclude_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListFinish(row)">
               <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="入库质粒名称" min-width="160">
+          <template #default="{ row }">
+            <ElInput
+              v-if="openRemark(row)"
+              v-model="row.inbound_plasmid_name"
+              class="cell-control"
+              size="small"
+              maxlength="255"
+              clearable
+              @click.stop
+              @blur="saveCell(row, 'inbound_plasmid_name')"
+              @clear="saveCell(row, 'inbound_plasmid_name')"
+            />
+            <span v-else>{{ row.inbound_plasmid_name || '' }}</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="备注" min-width="180">
           <template #default="{ row }">
             <ElInput
-              v-if="canEditRemark"
+              v-if="openRemark(row)"
               v-model="row.remark"
               class="cell-control"
               size="small"
@@ -269,6 +285,7 @@
         <ElTableColumn label="操作" width="240" fixed="right" align="center">
           <template #default="{ row }">
             <GroupBRowActions
+              v-if="!isTerminalStatus(row.status)"
               :row="row"
               :can-edit="canManage"
               @close="handleClose"
@@ -333,6 +350,7 @@ const CELL_KEYS = [
   'plasmid_destination',
   'build_need_type',
   'need_tag',
+  'inbound_plasmid_name',
   'remark',
 ]
 const TEXT_KEYS = [
@@ -345,6 +363,7 @@ const TEXT_KEYS = [
   'plasmid_destination',
   'build_need_type',
   'need_tag',
+  'inbound_plasmid_name',
   'remark',
 ]
 const EDIT_ONLY_KEYS = new Set(['eng_requirement', 'plasmid_destination'])
@@ -463,6 +482,15 @@ export default {
     isTerminalStatus(status) {
       return status === '结题' || status === '已完成'
     },
+    openCell(row) {
+      return this.canEditCells && !this.isTerminalStatus(row && row.status)
+    },
+    openDetail(row) {
+      return this.canEdit && !this.isTerminalStatus(row && row.status)
+    },
+    openRemark(row) {
+      return this.canEditRemark && !this.isTerminalStatus(row && row.status)
+    },
     statusTone(status) {
       if (status === '质粒构建中' || status === '质粒合成中') return 'primary'
       if (status === '结题' || status === '已完成') return 'success'
@@ -559,7 +587,7 @@ export default {
       }
     },
     async stampListFinish(row) {
-      if (!this.canManage || !row?.id || row.conclude_date) return
+      if (!this.canManage || !row?.id || row.conclude_date || this.isTerminalStatus(row.status)) return
       const token = `${row.id}:conclude_date`
       if (this.stamping[token]) return
       this.stamping = { ...this.stamping, [token]: true }
@@ -609,8 +637,8 @@ export default {
       this.$nextTick(() => this.commitCell(row, key))
     },
     async commitCell(row, key) {
-      if (!row?.id) return
-      const allowed = key === 'remark'
+      if (!row?.id || this.isTerminalStatus(row.status)) return
+      const allowed = key === 'remark' || key === 'inbound_plasmid_name'
         ? this.canEditRemark
         : EDIT_ONLY_KEYS.has(key)
           ? this.canEdit

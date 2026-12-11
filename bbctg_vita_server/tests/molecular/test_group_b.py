@@ -199,16 +199,16 @@ class GroupBTests(DbTestCase):
 
         closed_row = service.save(self.db, {"project_code": "P-CLOSED", "eng_type": "改造"})
         service.close_status(self.db, closed_row["id"])
-        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
             service.save(self.db, {"id": closed_row["id"], "mark_started": True})
         self.db.rollback()
-        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
             service.save(self.db, {"id": closed_row["id"], "start_date": "2026-12-09"})
         self.db.rollback()
 
         done_row = service.save(self.db, {"project_code": "P-DONE", "eng_type": "合成"})
         service.conclude(self.db, done_row["id"])
-        with self.assertRaisesRegex(ConflictError, "当前状态不能再点开始"):
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
             service.save(self.db, {"id": done_row["id"], "mark_started": True})
         self.db.rollback()
         self.assertEqual(service.load_order(self.db, done_row["id"]).status, service.STATUS_DONE)
@@ -262,9 +262,12 @@ class GroupBTests(DbTestCase):
         self.assertEqual(finished["eng_requirement"], "别清")
         self.assertEqual(finished["plasmid_destination"], "留下")
         self.assertEqual(finished["build_need_type"], "稳转细胞系")
-        again = service.save(self.db, {"id": created["id"], "mark_finished": True})
-        self.assertEqual(again["conclude_date"], today)
-        self.assertEqual(again["status"], service.STATUS_CLOSED)
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+            service.save(self.db, {"id": created["id"], "mark_finished": True})
+        self.db.rollback()
+        locked = service.load_order(self.db, created["id"])
+        self.assertEqual(locked.conclude_date.isoformat(), today)
+        self.assertEqual(locked.status, service.STATUS_CLOSED)
         listed = service.get_list(self.db, {"status": service.STATUS_CLOSED})
         self.assertEqual(listed["total"], 1)
         self.assertEqual(listed["items"][0]["status"], service.STATUS_CLOSED)
@@ -275,19 +278,113 @@ class GroupBTests(DbTestCase):
         dated = service.save(self.db, {"project_code": "P6", "conclude_date": "2026-02-02"})
         done = service.conclude(self.db, dated["id"])
         self.assertEqual(done["status"], service.STATUS_DONE)
-        held = service.save(self.db, {"id": dated["id"], "mark_finished": True})
-        self.assertEqual(held["status"], service.STATUS_DONE)
-        self.assertEqual(held["conclude_date"], "2026-02-02")
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+            service.save(self.db, {"id": dated["id"], "mark_finished": True})
+        self.db.rollback()
+        held = service.load_order(self.db, dated["id"])
+        self.assertEqual(held.status, service.STATUS_DONE)
+        self.assertEqual(held.conclude_date.isoformat(), "2026-02-02")
 
         empty_done = service.save(self.db, {"project_code": "P5"})
         row = service.load_order(self.db, empty_done["id"])
         row.status = service.STATUS_DONE
         row.conclude_date = None
         self.db.commit()
-        filled = service.save(self.db, {"id": empty_done["id"], "mark_finished": True})
-        self.assertEqual(filled["status"], service.STATUS_DONE)
-        self.assertEqual(filled["conclude_date"], today)
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+            service.save(self.db, {"id": empty_done["id"], "mark_finished": True})
+        self.db.rollback()
+        filled = service.load_order(self.db, empty_done["id"])
+        self.assertEqual(filled.status, service.STATUS_DONE)
+        self.assertIsNone(filled.conclude_date)
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+
+    def test_inbound_plasmid_name_truncates_like_destination_and_locks_after_finish(self):
+        created = service.save(self.db, {"project_code": "P-IN", "eng_type": "改造"}, created_by="张三")
+        self.assertIsNone(created["inbound_plasmid_name"])
+        untouched = service.save(self.db, {"id": created["id"], "project_code": "P-IN2"})
+        self.assertEqual(untouched["project_code"], "P-IN2")
+        self.assertIsNone(untouched["inbound_plasmid_name"])
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改入库质粒名称"):
+            service.save(
+                self.db,
+                {"id": created["id"], "inbound_plasmid_name": "pUC"},
+                can_manage_remark=False,
+            )
+        self.db.rollback()
+        self.assertIsNone(service.load_order(self.db, created["id"]).inbound_plasmid_name)
+        saved = service.save(
+            self.db,
+            {"id": created["id"], "inbound_plasmid_name": " pUC\n19 "},
+            can_manage_remark=True,
+        )
+        self.assertEqual(saved["inbound_plasmid_name"], "pUC 19")
+        same = service.save(self.db, {
+            "id": created["id"],
+            "inbound_plasmid_name": "pUC\n19",
+            "target_name": "CD19",
+        }, can_manage_remark=False)
+        self.assertEqual(same["inbound_plasmid_name"], "pUC 19")
+        self.assertEqual(same["target_name"], "CD19")
+        long_ok = service.save(
+            self.db,
+            {"id": created["id"], "inbound_plasmid_name": "字" * 255},
+            can_manage_remark=True,
+        )
+        self.assertEqual(len(long_ok["inbound_plasmid_name"]), 255)
+        with self.assertRaisesRegex(ValueError, "255"):
+            service.save(
+                self.db,
+                {"id": created["id"], "inbound_plasmid_name": "字" * 256},
+                can_manage_remark=True,
+            )
+        self.db.rollback()
+        self.assertEqual(len(service.load_order(self.db, created["id"]).inbound_plasmid_name), 255)
+        started = service.save(self.db, {"id": created["id"], "mark_started": True})
+        self.assertEqual(started["status"], service.STATUS_BUILDING)
+        edited = service.save(self.db, {
+            "id": created["id"],
+            "project_code": "仍可改",
+            "inbound_plasmid_name": "留下",
+        }, can_manage_remark=True)
+        self.assertEqual(edited["status"], service.STATUS_BUILDING)
+        self.assertEqual(edited["project_code"], "仍可改")
+        self.assertEqual(edited["inbound_plasmid_name"], "留下")
+        finished = service.save(self.db, {"id": created["id"], "mark_finished": True})
+        self.assertEqual(finished["status"], service.STATUS_CLOSED)
+        self.assertEqual(finished["inbound_plasmid_name"], "留下")
+        for payload in (
+            {"inbound_plasmid_name": "改不了"},
+            {"remark": "改不了"},
+            {"project_code": "改不了"},
+            {"mark_finished": True},
+            {"mark_started": True},
+        ):
+            with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+                service.save(self.db, {"id": created["id"], **payload}, can_manage_remark=True)
+            self.db.rollback()
+        row = service.load_order(self.db, created["id"])
+        self.assertEqual(row.inbound_plasmid_name, "留下")
+        self.assertIsNone(row.remark)
+        self.assertEqual(row.project_code, "仍可改")
+        self.assertEqual(row.status, service.STATUS_CLOSED)
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+            service.delete_order(self.db, created["id"])
+        self.db.rollback()
+        with self.assertRaisesRegex(ConflictError, "下单完成后不能再改"):
+            service.conclude(self.db, created["id"])
+        self.db.rollback()
+        self.assertEqual(service.load_order(self.db, created["id"]).status, service.STATUS_CLOSED)
+
+        synth = service.save(self.db, {"project_code": "P-SYN", "eng_type": "合成"}, created_by="张三")
+        running = service.save(self.db, {"id": synth["id"], "mark_started": True})
+        self.assertEqual(running["status"], service.STATUS_SYNTHESIZING)
+        moved = service.save(
+            self.db,
+            {"id": synth["id"], "inbound_plasmid_name": "线性"},
+            can_manage_remark=True,
+        )
+        self.assertEqual(moved["status"], service.STATUS_SYNTHESIZING)
+        self.assertEqual(moved["inbound_plasmid_name"], "线性")
 
     def test_list_tiles_group_running_and_finished(self):
         pending = service.save(self.db, {"project_code": "P-pend"})
@@ -561,6 +658,19 @@ class GroupBHttpPermissionTests(DbTestCase):
         })
         self.assertEqual(managed_note.status_code, 200, managed_note.text)
         self.assertEqual(managed_note.json()["data"]["remark"], "先记着")
+        blocked_name = named.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "inbound_plasmid_name": "偷改",
+        })
+        self.assertEqual(blocked_name.status_code, 403, blocked_name.text)
+        self.assertIn("没有权限修改入库质粒名称", blocked_name.json()["message"])
+        self.db.rollback()
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, body["id"]).inbound_plasmid_name)
+        self.assertEqual(self.db.get(MolecularGroupBOrder, body["id"]).remark, "先记着")
+        named_plasmid = manager.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "inbound_plasmid_name": "pUC19", "remark": "先记着",
+        })
+        self.assertEqual(named_plasmid.status_code, 200, named_plasmid.text)
+        self.assertEqual(named_plasmid.json()["data"]["inbound_plasmid_name"], "pUC19")
         jing = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
         filled = jing.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
@@ -647,9 +757,12 @@ class GroupBHttpPermissionTests(DbTestCase):
         held = manage.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "mark_finished": True,
         })
-        self.assertEqual(held.status_code, 200, held.text)
-        self.assertEqual(held.json()["data"]["status"], "已完成")
-        self.assertEqual(held.json()["data"]["conclude_date"], today)
+        self.assertEqual(held.status_code, 409, held.text)
+        self.assertIn("下单完成后不能再改", held.json()["message"])
+        self.db.rollback()
+        held_row = self.db.get(MolecularGroupBOrder, body["id"])
+        self.assertEqual(held_row.status, "已完成")
+        self.assertEqual(held_row.conclude_date.isoformat(), today)
 
         second = edit.post("/api/molecular-cell/group-b/save", json={
             "project_code": "P2",
@@ -662,6 +775,21 @@ class GroupBHttpPermissionTests(DbTestCase):
             "id": second_id, "remark": "还在", "build_need_type": "报告细胞系",
         })
         self.assertEqual(noted.status_code, 200, noted.text)
+        plasmid = manage.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id, "inbound_plasmid_name": " pUC\n19 ",
+        })
+        self.assertEqual(plasmid.status_code, 200, plasmid.text)
+        self.assertEqual(plasmid.json()["data"]["inbound_plasmid_name"], "pUC 19")
+        same_name = edit.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id, "inbound_plasmid_name": "pUC 19",
+        })
+        self.assertEqual(same_name.status_code, 200, same_name.text)
+        stolen = edit.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id, "inbound_plasmid_name": "别的",
+        })
+        self.assertEqual(stolen.status_code, 403, stolen.text)
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularGroupBOrder, second_id).inbound_plasmid_name, "pUC 19")
         finished = manage.post("/api/molecular-cell/group-b/save", json={
             "id": second_id, "mark_finished": True, "conclude_date": "", "status": "待开展",
         })
@@ -674,7 +802,22 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(closed["eng_requirement"], "别清")
         self.assertEqual(closed["plasmid_destination"], "留下")
         self.assertEqual(closed["build_need_type"], "报告细胞系")
+        self.assertEqual(closed["inbound_plasmid_name"], "pUC 19")
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
+        locked_row = manage.post("/api/molecular-cell/group-b/save", json={
+            "id": second_id,
+            "inbound_plasmid_name": "改不了",
+            "remark": "改不了",
+            "project_code": "改不了",
+        })
+        self.assertEqual(locked_row.status_code, 409, locked_row.text)
+        self.assertIn("下单完成后不能再改", locked_row.json()["message"])
+        self.db.rollback()
+        still_second = self.db.get(MolecularGroupBOrder, second_id)
+        self.assertEqual(still_second.inbound_plasmid_name, "pUC 19")
+        self.assertEqual(still_second.remark, "还在")
+        self.assertEqual(still_second.project_code, "P2")
+        self.assertEqual(still_second.status, "结题")
 
     def test_close_and_delete_require_edit(self):
         denied = self._make_client(set())
@@ -727,10 +870,17 @@ class GroupBHttpPermissionTests(DbTestCase):
         other = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C3"})
         self.assertEqual(other.status_code, 200, other.text)
         other_id = other.json()["data"]["id"]
-        removed = manage.post("/api/molecular-cell/group-b/delete", json={"id": body["id"]})
+        pending = edit.post("/api/molecular-cell/group-b/save", json={"project_code": "C4"})
+        self.assertEqual(pending.status_code, 200, pending.text)
+        pending_id = pending.json()["data"]["id"]
+        self.assertEqual(manage.post("/api/molecular-cell/group-b/delete", json={"id": body["id"]}).status_code, 409)
+        self.assertEqual(self.db.get(MolecularGroupBOrder, body["id"]).status, "结题")
+        self.assertEqual(manage.post("/api/molecular-cell/group-b/delete", json={"id": old_id}).status_code, 409)
+        self.assertEqual(self.db.get(MolecularGroupBOrder, old_id).status, "已完成")
+        removed = manage.post("/api/molecular-cell/group-b/delete", json={"id": pending_id})
         self.assertEqual(removed.status_code, 200, removed.text)
-        self.assertEqual(removed.json()["data"], {"id": body["id"]})
-        self.assertIsNone(self.db.get(MolecularGroupBOrder, body["id"]))
+        self.assertEqual(removed.json()["data"], {"id": pending_id})
+        self.assertIsNone(self.db.get(MolecularGroupBOrder, pending_id))
         self.assertEqual(self.db.get(MolecularGroupBOrder, other_id).project_code, "C3")
         self.assertEqual(self.db.get(MolecularGroupBOrder, old_id).status, "已完成")
         self.assertEqual(self.db.query(MolecularTransfectionOrder).count(), 0)
@@ -762,6 +912,27 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(self.db.get(MolecularGroupBOrder, other_id).project_code, "C3")
         self.assertIsNone(self.db.get(MolecularGroupBOrder, other_id).eng_requirement)
         self.assertIsNone(self.db.get(MolecularGroupBOrder, other_id).plasmid_destination)
+        only_name = manage_only.post("/api/molecular-cell/group-b/save", json={
+            "id": other_id, "inbound_plasmid_name": "只改名称",
+        })
+        self.assertEqual(only_name.status_code, 200, only_name.text)
+        self.assertEqual(only_name.json()["data"]["inbound_plasmid_name"], "只改名称")
+        self.assertEqual(only_name.json()["data"]["project_code"], "C3")
+        together = jing_no_edit.post("/api/molecular-cell/group-b/save", json={
+            "id": other_id, "inbound_plasmid_name": "和备注", "remark": "一起",
+        })
+        self.assertEqual(together.status_code, 200, together.text)
+        self.assertEqual(together.json()["data"]["inbound_plasmid_name"], "和备注")
+        self.assertEqual(together.json()["data"]["remark"], "一起")
+        smuggle_name = manage_only.post("/api/molecular-cell/group-b/save", json={
+            "id": other_id, "inbound_plasmid_name": "再改", "project_code": "偷",
+        })
+        self.assertEqual(smuggle_name.status_code, 403, smuggle_name.text)
+        self.db.expire_all()
+        kept_name = self.db.get(MolecularGroupBOrder, other_id)
+        self.assertEqual(kept_name.inbound_plasmid_name, "和备注")
+        self.assertEqual(kept_name.remark, "一起")
+        self.assertEqual(kept_name.project_code, "C3")
 
 
 if __name__ == "__main__":

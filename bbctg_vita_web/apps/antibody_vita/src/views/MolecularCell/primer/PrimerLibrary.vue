@@ -162,6 +162,7 @@
     <ElCard shadow="never" class="list-table-card">
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchSheet
+        actions-width="360"
         size="large"
         :cell-config="cellConfig"
         :keyboard-config="keyboardConfig"

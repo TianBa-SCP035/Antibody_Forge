@@ -133,6 +133,15 @@ export function fetchCellCheckoutRequests(status = '') {
   });
 }
 
+export function exportCellCheckoutRequests(data: { ids: number[] }) {
+  return requestClient.download('/molecular-cell/library-orders/cell_checkout/export', {
+    data,
+    method: 'POST',
+    timeout: DOWNLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
 export function reviewCellCheckout(data: { id: number; approve: boolean; note?: string }) {
   return requestClient.post('/molecular-cell/library-orders/cell_checkout/review', data, {
     timeout: SAVE_TIMEOUT,

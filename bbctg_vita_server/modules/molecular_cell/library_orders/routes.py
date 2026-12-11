@@ -25,6 +25,7 @@ from modules.auth.permissions import (
     get_user_context,
     permission_denied,
     require,
+    require_holder,
 )
 from modules.molecular_cell.library_orders import cell_checkout, inbound, service
 from modules.molecular_cell.library_orders.result_upload import (
@@ -51,7 +52,9 @@ QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
 HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
 CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
-CHECKOUT_VIEW_PERMISSIONS = (CHECKOUT_PAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION, PAGE_PERMISSION)
+CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
+INBOUND_MANAGE_PERMISSION = "molecular.library_inbound.manage"
+CHECKOUT_HOLDER_PERMISSIONS = (CHECKOUT_MANAGE_PERMISSION, CHECKOUT_REVIEW_PERMISSION)
 NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION)
 
 
@@ -423,7 +426,7 @@ def cell_checkout_submit(
     )
 
 
-@router.get("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])
+@router.get("/cell_checkout/list", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
 def cell_checkout_list_get(
     status: str | None = Query(default=None, max_length=16),
     db: Session = Depends(get_db),
@@ -435,12 +438,12 @@ def cell_checkout_list_get(
             db,
             {"status": status},
             scope,
-            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
         )
     )
 
 
-@router.post("/cell_checkout/list", dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)])
+@router.post("/cell_checkout/list", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
 def cell_checkout_list(
     data: CellCheckoutListRequest | None = None,
     db: Session = Depends(get_db),
@@ -452,12 +455,32 @@ def cell_checkout_list(
             db,
             data.model_dump() if data else {},
             scope,
-            include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
         )
     )
 
 
-@router.post("/cell_checkout/review", dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="审核冻存细胞出库")])
+class CellCheckoutExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] = Field(default_factory=list, max_length=cell_checkout.MAX_REQUESTS)
+
+
+@router.post("/cell_checkout/export", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
+def cell_checkout_export(
+    data: CellCheckoutExportRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_type_scope),
+):
+    return cell_checkout.export_requests(
+        db,
+        data.ids,
+        scope,
+        include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+    )
+
+
+@router.post("/cell_checkout/review", dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="审核冻存细胞出库")])
 def cell_checkout_review(
     data: CellCheckoutReviewRequest,
     db: Session = Depends(get_db),
@@ -469,7 +492,7 @@ def cell_checkout_review(
 
 @router.post(
     "/cell_checkout/items/{item_id}/qc",
-    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="保存出库细胞质控")],
+    dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="保存出库细胞质控")],
 )
 def cell_checkout_item_qc(
     item_id: int,
@@ -482,7 +505,7 @@ def cell_checkout_item_qc(
 
 @router.post(
     "/cell_checkout/items/{item_id}/qc_images",
-    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="上传出库细胞质控图片")],
+    dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="上传出库细胞质控图片")],
 )
 def cell_checkout_item_qc_image_upload(
     item_id: int,
@@ -495,7 +518,7 @@ def cell_checkout_item_qc_image_upload(
 
 @router.delete(
     "/cell_checkout/items/{item_id}/qc_images/{file_name}",
-    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="删除出库细胞质控图片")],
+    dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="删除出库细胞质控图片")],
 )
 def cell_checkout_item_qc_image_delete(
     item_id: int,
@@ -508,7 +531,7 @@ def cell_checkout_item_qc_image_delete(
 
 @router.get(
     "/cell_checkout/items/{item_id}/qc_images/{file_name}",
-    dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)],
+    dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)],
 )
 def cell_checkout_item_qc_image_get(
     item_id: int,
@@ -522,7 +545,7 @@ def cell_checkout_item_qc_image_get(
 
 @router.post(
     "/cell_checkout/requests/{request_id}/qc_images",
-    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="上传出库整批质控图片")],
+    dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="上传出库整批质控图片")],
 )
 def cell_checkout_request_qc_image_upload(
     request_id: int,
@@ -535,7 +558,7 @@ def cell_checkout_request_qc_image_upload(
 
 @router.delete(
     "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
-    dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="删除出库整批质控图片")],
+    dependencies=[require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="删除出库整批质控图片")],
 )
 def cell_checkout_request_qc_image_delete(
     request_id: int,
@@ -548,7 +571,7 @@ def cell_checkout_request_qc_image_delete(
 
 @router.get(
     "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
-    dependencies=[require(*CHECKOUT_VIEW_PERMISSIONS)],
+    dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)],
 )
 def cell_checkout_request_qc_image_get(
     request_id: int,
@@ -725,7 +748,13 @@ def handoff_ngs_orders(
     return success(result)
 
 
-@router.post("/inbound_records", dependencies=[require(PAGE_PERMISSION), audit_quiet("查看NGS入库记录", "molecular_library_order")])
+@router.post(
+    "/inbound_records",
+    dependencies=[
+        require_holder(INBOUND_MANAGE_PERMISSION),
+        audit_quiet("查看NGS入库记录", "molecular_library_order"),
+    ],
+)
 def inbound_records(
     db: Session = Depends(get_db),
     scope: service.TypeScope = Depends(_type_scope),
@@ -733,7 +762,7 @@ def inbound_records(
     return success(inbound.list_records(db, scope))
 
 
-@router.post("/inbound_images", dependencies=[require(EDIT_PERMISSION, audit="上传NGS入库图片")])
+@router.post("/inbound_images", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="上传NGS入库图片")])
 def upload_inbound_images(
     batch_key: str = Form(),
     files: list[UploadFile] = File(),
@@ -754,7 +783,7 @@ def upload_inbound_images(
     )
 
 
-@router.post("/inbound_delete", dependencies=[require(EDIT_PERMISSION, audit="删除NGS入库记录")])
+@router.post("/inbound_delete", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="删除NGS入库记录")])
 def delete_inbound_records(
     data: InboundDeleteRequest,
     db: Session = Depends(get_db),
@@ -772,7 +801,7 @@ def delete_inbound_records(
     )
 
 
-@router.get("/inbound_images/{image_id}", dependencies=[require(PAGE_PERMISSION)])
+@router.get("/inbound_images/{image_id}", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION)])
 def download_inbound_image(
     image_id: int,
     db: Session = Depends(get_db),

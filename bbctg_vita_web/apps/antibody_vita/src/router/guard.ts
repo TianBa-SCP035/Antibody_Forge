@@ -12,6 +12,8 @@ import {
   resolveUserStartPath,
 } from '#/views/Home/home-data';
 
+import { routeAccessRoles } from '#/utils/molecularManage';
+
 import { generateAccess } from './access';
 import { syncMolecularMenuUnread } from './molecular-menu-unread';
 
@@ -117,11 +119,7 @@ function setupAccessGuard(router: Router) {
         };
       }
     }
-    const userRoles = [
-      ...(userInfo.roles ?? []),
-      ...((userInfo as any).accessCodes ?? []),
-      ...accessStore.accessCodes,
-    ];
+    const userRoles = routeAccessRoles(userInfo, accessStore.accessCodes);
 
     const { accessibleMenus, accessibleRoutes } = await generateAccess({
       roles: userRoles,

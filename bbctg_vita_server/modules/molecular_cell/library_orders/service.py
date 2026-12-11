@@ -414,6 +414,20 @@ PHAGE_NGS_SAMPLE_FIELD_ORDER = (
 )
 PHAGE_NGS_SAMPLE_FIELDS = frozenset(PHAGE_NGS_SAMPLE_FIELD_ORDER)
 PHAGE_NGS_SAMPLE_CARRY = frozenset({"target_codes"})
+PHAGE_NGS_SAMPLE_REQUIRED = (
+    ("received_on", "质粒交接日期"),
+    ("plasmid_handoff_person", "质粒交接人"),
+    ("source_project_code", "项目编号"),
+    ("mouse_strain", "小鼠品系"),
+    ("target_name", "靶点"),
+    ("study_type", "课题类型"),
+    ("pm", "PM"),
+    ("priority", "优先级"),
+    ("sample_batch", "样品批次"),
+    ("sample_concentration", "样品浓度"),
+    ("positive_rate", "阳性率"),
+    ("sample_qc", "质控结论"),
+)
 PHAGE_NGS_SAMPLE_PUBLIC = ("id", "build_type", *PHAGE_NGS_SAMPLE_FIELD_ORDER, *tuple(PHAGE_NGS_SAMPLE_CARRY))
 PERIPHERAL_FIELDS = {
     "blood_collected_on",
@@ -1205,6 +1219,44 @@ def _limit_phage_ngs_write(
     }
 
 
+def _sample_value_filled(value: Any) -> bool:
+    return bool(str(value or "").strip())
+
+
+def _guard_phage_ngs_sample_payload(
+    payload: dict[str, Any],
+    *,
+    sample_only: bool,
+    build_type: str | None,
+    existing: MolecularLibraryOrder | None = None,
+) -> None:
+    """样品权限的噬菌体 NGS：只拦这次提交里空着的必填格。
+
+    已有工单即使一次改多格，也只拒绝这次为空的格子，库里别的空着不拦。
+    新建一次带上两格及以上，12 格有空的不能建成。没带这 12 格的新建可以先建成再逐格填。
+    全量页不走这里。空值在写入前拒绝，库里已有的内容不动。
+    """
+    if not sample_only or build_type != BUILD_PHAGE_NGS:
+        return
+    present = [(key, label) for key, label in PHAGE_NGS_SAMPLE_REQUIRED if key in payload]
+    if not present:
+        return
+    if existing is not None or len(present) == 1:
+        missing = [label for key, label in present if not _sample_value_filled(payload.get(key))]
+        if len(missing) == 1:
+            raise ValueError(f"请填写{missing[0]}")
+        if missing:
+            raise ValueError("请填写" + "、".join(missing))
+        return
+    missing = [
+        label
+        for key, label in PHAGE_NGS_SAMPLE_REQUIRED
+        if not _sample_value_filled(payload.get(key))
+    ]
+    if missing:
+        raise ValueError("请填写" + "、".join(missing))
+
+
 def _fill_phage_ngs_sample_defaults(
     payload: dict[str, Any],
     *,
@@ -1624,6 +1676,12 @@ def save(
             row.build_type, manage_scope=manage_scope, can_manage_remark=can_manage_remark
         ),
     )
+    _guard_phage_ngs_sample_payload(
+        payload,
+        sample_only=sample_only,
+        build_type=row.build_type,
+        existing=None if row_id is None else row,
+    )
     _apply_fields(db, row, payload)
     _require_readable(row.build_type, scope, sample_only)
     _require_editable(row.build_type, write_scope)
@@ -1723,6 +1781,12 @@ def batch_save(
             ),
         )
         try:
+            _guard_phage_ngs_sample_payload(
+                payload,
+                sample_only=sample_only,
+                build_type=row.build_type,
+                existing=row,
+            )
             _apply_fields(db, row, payload)
         except ValueError as exc:
             raise ValueError(f"{row.library_order_id}：{exc}") from exc

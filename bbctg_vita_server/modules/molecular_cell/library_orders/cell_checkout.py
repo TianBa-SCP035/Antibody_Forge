@@ -20,6 +20,7 @@ from models.discovery import DiscoveryCellBank, DiscoveryWorkbench
 from models.molecular_cell import MolecularCellCheckoutItem, MolecularCellCheckoutRequest, MolecularLibraryOrder
 from modules.molecular_cell.library_orders import service
 from utils.clock import now_local, today_local
+from utils.excel import build_list_workbook, xlsx_response
 from utils.normalize import parse_date
 from utils.uploads import contained_path, read_limited, upload_filename
 
@@ -259,6 +260,105 @@ def list_requests(
             for row in requests
         ]
     }
+
+
+def _export_ids(raw: Any) -> list[int]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("请先勾选申请单")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for value in raw:
+        if isinstance(value, bool):
+            raise ValueError("请先勾选申请单")
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("请先勾选申请单") from exc
+        if number <= 0:
+            raise ValueError("请先勾选申请单")
+        if number not in seen:
+            seen.add(number)
+            ids.append(number)
+    if len(ids) > MAX_REQUESTS:
+        raise ValueError(f"一次最多导出 {MAX_REQUESTS} 张申请单")
+    return ids
+
+
+_EXPORT_REQUEST_FIELDS = (
+    ("request_no", "申请单号"),
+    ("status", "状态"),
+    ("applicant", "申请人"),
+    ("applied_on", "申请日期"),
+    ("item_count", "明细条数"),
+    ("reviewer", "审核人"),
+    ("reviewed_at", "审核时间"),
+    ("review_note", "审核备注"),
+)
+_EXPORT_ITEM_FIELDS = (
+    ("library_code", "建库编号"),
+    ("target_name", "靶点"),
+    ("instrument_on", "上机日期"),
+    ("mouse_strain", "鼠型"),
+    ("sample_source", "样品来源"),
+    ("cell_kind", "细胞类型"),
+    ("cell_count", "细胞数"),
+    ("tube_count", "管数"),
+)
+_EXPORT_LOCATION = ("box_location", "冻存位置")
+_EXPORT_ITEM_TAIL = (
+    ("remark", "备注"),
+    ("qc_result", "库管质控"),
+    ("qc_note", "质控说明"),
+)
+
+
+def export_requests(
+    db: Session,
+    ids: Any,
+    scope: service.TypeScope = None,
+    *,
+    include_location: bool = False,
+) -> Any:
+    """只导出勾中的申请单。一张申请单的明细都写出，单和单之间空一行。"""
+    wanted = _export_ids(ids)
+    rows = db.scalars(
+        select(MolecularCellCheckoutRequest).where(
+            MolecularCellCheckoutRequest.id.in_(wanted),
+            *_scope_filters(scope),
+        )
+    ).all()
+    by_id = {int(row.id): row for row in rows}
+    if any(item not in by_id for item in wanted):
+        raise ValueError("勾选的出库申请不存在")
+    item_fields = list(_EXPORT_ITEM_FIELDS)
+    if include_location:
+        item_fields.append(_EXPORT_LOCATION)
+    item_fields.extend(_EXPORT_ITEM_TAIL)
+    headers = [label for _key, label in (*_EXPORT_REQUEST_FIELDS, *item_fields)]
+    sheet_rows: list[list[Any]] = []
+    for index, request_id in enumerate(wanted):
+        if index:
+            sheet_rows.append([])
+        request = by_id[request_id]
+        items = db.scalars(
+            select(MolecularCellCheckoutItem)
+            .where(MolecularCellCheckoutItem.request_id == request.id)
+            .order_by(MolecularCellCheckoutItem.id)
+        ).all()
+        payload = _request_payload(request, items, include_location=include_location)
+        details = payload["items"] or [{}]
+        for detail in details:
+            sheet_rows.append(
+                [payload.get(key) for key, _label in _EXPORT_REQUEST_FIELDS]
+                + [detail.get(key) for key, _label in item_fields]
+            )
+    output, filename = build_list_workbook(
+        sheet_title="细胞出库审核",
+        filename_prefix="细胞出库审核",
+        headers=headers,
+        rows=sheet_rows,
+    )
+    return xlsx_response(output, filename)
 
 
 def review(

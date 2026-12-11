@@ -4,7 +4,7 @@
       <h2 class="page-title">出库审核</h2>
     </div>
 
-    <MrnaCheckoutReviewSection v-if="canReviewMrna" ref="mrnaSection" />
+    <MrnaCheckoutReviewSection v-if="canSeeMrna" ref="mrnaSection" :can-review="canReviewMrna" />
 
     <section v-if="canSeeCell" class="checkout-block">
       <div class="block-head">
@@ -20,6 +20,7 @@
               {{ tab.label }}
             </el-radio-button>
           </el-radio-group>
+          <el-button :loading="exporting" @click="exportSelected">导出</el-button>
           <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
         </div>
       </div>
@@ -43,8 +44,10 @@
         :expand-row-keys="expandedRowKeys"
         empty-text="暂无出库申请"
         @row-click="toggleExpand"
+        @selection-change="onSelectionChange"
         @expand-change="onExpandChange"
       >
+        <el-table-column type="selection" width="48" align="center" reserve-selection />
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div class="expand-panel" @click.stop>
@@ -274,7 +277,7 @@
         <el-table-column prop="reviewer" label="审核人" width="100" show-overflow-tooltip />
         <el-table-column prop="reviewed_at" label="审核时间" width="160" />
         <el-table-column prop="review_note" label="审核备注" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" width="140" align="center">
+        <el-table-column label="操作" width="220" align="center">
           <template #default="{ row }">
             <div class="row-actions" @click.stop>
               <el-button link type="primary" @click="toggleExpand(row)">
@@ -313,11 +316,11 @@ import {
 import { notifyApiError } from '#/api/errors'
 import {
   cellCheckoutItemQcImageUrl,
+  exportCellCheckoutRequests,
   cellCheckoutRequestQcImageUrl,
   deleteCellCheckoutItemQcImage,
   deleteCellCheckoutRequestQcImage,
   fetchCellCheckoutRequests,
-  LIBRARY_CHECKOUT_PAGE,
   LIBRARY_CHECKOUT_REVIEW,
   reviewCellCheckout,
   saveCellCheckoutItemQc,
@@ -326,6 +329,8 @@ import {
 } from '#/api/molecularLibrary'
 import { MRNA_REVIEW } from '#/api/molecularMrna'
 import { hasAccessCode } from '#/utils/accessCode'
+import { downloadListExcel } from '#/utils/downloadExcel'
+import { canHold } from '#/utils/molecularManage'
 import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
 import { fetchFileBlob } from '#/utils/file-resource'
@@ -360,6 +365,8 @@ export default {
       statusTabs: STATUS_TABS,
       status: '待审核',
       loading: false,
+      exporting: false,
+      selectedRequests: [],
       requests: [],
       expandedRowKeys: [],
       reviewNotes: {},
@@ -379,7 +386,10 @@ export default {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
     canSeeCell() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_PAGE, LIBRARY_CHECKOUT_REVIEW)
+      return canHold(useUserStore().userInfo, 'molecular.cell_checkout.manage', LIBRARY_CHECKOUT_REVIEW)
+    },
+    canSeeMrna() {
+      return canHold(useUserStore().userInfo, 'molecular.cell_checkout.manage', MRNA_REVIEW)
     },
     canReviewMrna() {
       return hasAccessCode(useUserStore().userInfo, MRNA_REVIEW)
@@ -431,7 +441,23 @@ export default {
       }
       return null
     },
-    toggleExpand(row) {
+    onSelectionChange(rows) {
+      this.selectedRequests = rows || []
+    },
+    exportSelected() {
+      const ids = this.selectedRequests.map((row) => row.id)
+      if (!ids.length) {
+        ElMessage.warning('请先勾选申请单')
+        return
+      }
+      if (this.exporting) return
+      this.exporting = true
+      downloadListExcel(() => exportCellCheckoutRequests({ ids }), '细胞出库审核.xlsx').finally(() => {
+        this.exporting = false
+      })
+    },
+    toggleExpand(row, column) {
+      if (column?.type === 'selection') return
       const idx = this.expandedRowKeys.indexOf(row.id)
       if (idx >= 0) {
         this.expandedRowKeys = this.expandedRowKeys.filter((id) => id !== row.id)
@@ -886,9 +912,11 @@ export default {
 
 .row-actions {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  white-space: nowrap;
 }
 
 .qc-cell {

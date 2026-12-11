@@ -181,7 +181,16 @@ html body .is-list-table-locked.is-list-table-locked {
   font-size: var(--list-filter-button-font-size);
 }
 
-/* 分子与细胞操作列：一组按钮两端圆角。不要套到血清、发现。 */
+/* 分子与细胞操作列：一组按钮两端圆角，整行不换行。不要套到血清、发现。 */
+.mol-round-actions.el-button-group,
+.sheet-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
 .mol-round-actions.el-button-group > .el-button:first-child {
   border-top-left-radius: 20px;
   border-bottom-left-radius: 20px;

@@ -45,7 +45,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
-| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。有对应权限才显示那一块 |
+| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码或工号 BJ1404 才看见。超级管理员不放行 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；点靶点手填产物详情；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |

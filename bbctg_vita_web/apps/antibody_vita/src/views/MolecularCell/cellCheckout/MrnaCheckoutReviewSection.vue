@@ -5,7 +5,17 @@
       <el-button size="small" :loading="exporting" @click="exportSheet">导出表格</el-button>
     </div>
     <el-card shadow="never" class="checkout-card list-table-card">
-      <el-table v-loading="loading" :data="rows" size="large" border class="list-data-table" empty-text="还没有出库申请">
+      <el-table
+        v-loading="loading"
+        :data="rows"
+        row-key="id"
+        size="large"
+        border
+        class="list-data-table"
+        empty-text="还没有出库申请"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="48" align="center" reserve-selection />
         <el-table-column prop="request_no" label="出库单号" min-width="148" />
         <el-table-column prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <el-table-column prop="batch_no" label="批号" width="100" />
@@ -20,21 +30,21 @@
         <el-table-column prop="applicant" label="申请人" width="100" show-overflow-tooltip />
         <el-table-column label="审核" width="160">
           <template #default="{ row }">
-            <el-button
-              v-if="row.status === '待审核'"
-              size="small"
-              type="primary"
-              @click="review(row, '已通过')"
-            >
-              通过
-            </el-button>
-            <el-button
-              v-if="row.status === '待审核'"
-              size="small"
-              @click="review(row, '已驳回')"
-            >
-              驳回
-            </el-button>
+            <div v-if="canReview && row.status === '待审核'" class="row-actions">
+              <el-button
+                size="small"
+                type="primary"
+                @click="review(row, '已通过')"
+              >
+                通过
+              </el-button>
+              <el-button
+                size="small"
+                @click="review(row, '已驳回')"
+              >
+                驳回
+              </el-button>
+            </div>
           </template>
         </el-table-column>
       </el-table>
@@ -64,6 +74,9 @@ const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'i
 
 export default {
   name: 'MrnaCheckoutReviewSection',
+  props: {
+    canReview: { type: Boolean, default: false },
+  },
   components: {
     ElButton,
     ElCard,
@@ -76,6 +89,7 @@ export default {
     return {
       loading: false,
       exporting: false,
+      selected: [],
       rows: [],
       total: 0,
       query: { page: 1, limit: 50 },
@@ -113,10 +127,18 @@ export default {
         notifyApiError(error, { messages: { default: '审核失败' } })
       }
     },
+    onSelectionChange(rows) {
+      this.selected = rows || []
+    },
     exportSheet() {
+      const ids = this.selected.map((row) => row.id)
+      if (!ids.length) {
+        ElMessage.warning('请先勾选申请单')
+        return
+      }
       if (this.exporting) return
       this.exporting = true
-      downloadListExcel(() => exportMrnaCheckouts({}), 'mRNA出库审核.xlsx')
+      downloadListExcel(() => exportMrnaCheckouts({ ids }), 'mRNA出库审核.xlsx')
         .catch((error) => {
           notifyApiError(error, { messages: { default: '导出失败' } })
         })

@@ -266,7 +266,7 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="180" fixed="right" align="center">
+        <ElTableColumn label="操作" width="240" fixed="right" align="center">
           <template #default="{ row }">
             <GroupBRowActions
               :row="row"

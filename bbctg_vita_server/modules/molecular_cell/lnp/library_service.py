@@ -411,22 +411,41 @@ def review_checkout(db: Session, data: dict[str, Any], reviewer: str | None = No
     return _checkout_dict(db, row)
 
 
+def _selected_checkout_ids(raw: Any) -> list[int]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("请先勾选申请单")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for value in raw:
+        if isinstance(value, bool):
+            raise ValueError("请先勾选申请单")
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("请先勾选申请单") from exc
+        if number <= 0:
+            raise ValueError("请先勾选申请单")
+        if number not in seen:
+            seen.add(number)
+            ids.append(number)
+    if len(ids) > 200:
+        raise ValueError("一次最多导出 200 张申请单")
+    return ids
+
+
 def export_checkouts(db: Session, data: dict[str, Any]):
-    items = []
-    page = 1
-    while page <= 40:
-        payload = dict(data or {})
-        payload["page"] = page
-        payload["limit"] = 500
-        listed = list_checkouts(db, payload)
-        batch = listed["items"]
-        items.extend(batch)
-        if len(items) >= int(listed.get("total") or 0) or not batch:
-            break
-        page += 1
+    wanted = _selected_checkout_ids((data or {}).get("ids"))
+    rows_found = db.scalars(select(_C).where(_C.id.in_(wanted))).all()
+    by_id = {int(row.id): row for row in rows_found}
+    if any(item not in by_id for item in wanted):
+        raise ValueError("勾选的出库申请不存在")
+    items = _serialize_checkouts(db, [by_id[item] for item in wanted])
     headers = ["出库单号", "靶点名称", "批号", "出库量", "状态", "申请人", "审核人", "审核意见", "库位置"]
-    rows = [
-        [
+    rows: list[list[Any]] = []
+    for index, item in enumerate(items):
+        if index:
+            rows.append([])
+        rows.append([
             item.get("request_no"),
             item.get("target_name"),
             item.get("batch_no"),
@@ -436,9 +455,7 @@ def export_checkouts(db: Session, data: dict[str, Any]):
             item.get("reviewer"),
             item.get("review_note"),
             item.get("location_text"),
-        ]
-        for item in items
-    ]
+        ])
     output, filename = build_list_workbook(sheet_title="mRNA出库审核", filename_prefix="mRNA出库审核", headers=headers, rows=rows)
     return xlsx_response(output, filename)
 

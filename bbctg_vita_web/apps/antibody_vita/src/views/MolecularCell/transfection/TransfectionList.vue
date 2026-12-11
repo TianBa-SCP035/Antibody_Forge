@@ -244,7 +244,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else actions-width="360">
+      <WorkbenchSheet v-else actions-width="440">
         <template v-if="canOperateSchedule" #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
@@ -637,7 +637,7 @@ export default {
         ? WORKBENCH_COLUMNS
         : WORKBENCH_COLUMNS.filter((column) => column.key !== 'actions')
       return columns.map((column) => (
-        column.key === 'actions' ? { ...column, width: 360 } : column
+        column.key === 'actions' ? { ...column, width: 440 } : column
       ))
     },
     editorSections() {

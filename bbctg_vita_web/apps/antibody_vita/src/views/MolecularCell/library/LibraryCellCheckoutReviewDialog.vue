@@ -43,7 +43,7 @@
       <el-table-column prop="reviewer" label="审核人" width="90" show-overflow-tooltip />
       <el-table-column prop="reviewed_at" label="审核时间" width="150" />
       <el-table-column prop="review_note" label="审核意见" min-width="120" show-overflow-tooltip />
-      <el-table-column v-if="canReview" label="操作" width="110" align="center">
+      <el-table-column v-if="canReview" label="操作" width="160" align="center">
         <template #default="{ row }">
           <template v-if="row.status === '待审核'">
             <el-button link type="primary" @click="approve(row)">通过</el-button>

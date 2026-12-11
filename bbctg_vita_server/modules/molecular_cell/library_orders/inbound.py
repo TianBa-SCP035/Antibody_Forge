@@ -477,7 +477,6 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
             "library_batch_no": order.library_batch_no or "",
             "inbound_on": day,
         })
-    today = today_local().isoformat()
     groups = list(batches.values())
     for day, items in legacy_by_day.items():
         items.sort(key=lambda item: (item["library_code"], item["order_id"]))
@@ -490,7 +489,7 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
             "items": items,
         })
     for group in groups:
-        group["can_upload"] = (not group["legacy"]) and group["inbound_on"] == today
+        group["can_upload"] = not group["legacy"]
     dated = [group for group in groups if group["inbound_on"]]
     undated = [group for group in groups if not group["inbound_on"]]
     dated.sort(key=lambda group: (1 if group["legacy"] else 0, group["batch_key"] or ""))
@@ -516,9 +515,6 @@ def _require_batch(db: Session, batch_key: str, scope: service.TypeScope) -> Mol
             break
     if not visible:
         raise NotFoundError("这批入库记录不存在")
-    inbound_on = rows[0].inbound_on.isoformat() if rows[0].inbound_on else ""
-    if inbound_on != today_local().isoformat():
-        raise ValueError("只能在入库当天补传图片")
     return rows[0]
 
 
@@ -527,7 +523,7 @@ def _uploads_root() -> Path:
 
 
 def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) -> str:
-    """按天的入库批次，或库批次号那一行。都只能在入库当天补传。"""
+    """按天的入库批次，或库批次号那一行。不限入库日期。"""
     key = str(batch_key or "").strip()
     if _BATCH_KEY.fullmatch(key):
         return _require_batch(db, key, scope).batch_key
@@ -540,9 +536,6 @@ def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) ->
     ]
     if not visible:
         raise NotFoundError("这批入库记录不存在")
-    today = today_local().isoformat()
-    if not any((record.inbound_on.isoformat() if record.inbound_on else "") == today for record, _order in visible):
-        raise ValueError("只能在入库当天补传图片")
     return key
 
 

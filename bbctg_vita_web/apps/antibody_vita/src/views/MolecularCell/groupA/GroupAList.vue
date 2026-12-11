@@ -120,7 +120,7 @@
             >{{ row.transfection_order_id }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canHandoff" label="操作" width="248" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="360" align="center" fixed="right">
           <template #default="{ row }">
             <GroupARowActions
               :row="row"

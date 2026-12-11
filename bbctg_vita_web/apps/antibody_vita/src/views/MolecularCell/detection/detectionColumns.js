@@ -138,5 +138,5 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1'
   placeMissingAfter: PLACE_MISSING_AFTER,
 })
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS).map((column) => (
-  column.key === 'actions' ? { ...column, width: 252 } : column
+  column.key === 'actions' ? { ...column, width: 360 } : column
 ))

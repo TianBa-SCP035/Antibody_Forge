@@ -844,7 +844,7 @@ class LnpServiceTests(DbTestCase):
         checkout = self.db.scalar(select(MolecularMrnaCheckout))
         self.assertEqual(checkout.status, "待审核")
         self.assertEqual(checkout.quantity, "3")
-        exported = library_service.export_checkouts(self.db, {})
+        exported = library_service.export_checkouts(self.db, {"ids": [checkout.id]})
         book = load_workbook(io.BytesIO(exported.body))
         header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
         self.assertEqual(header[-1], "库位置")
@@ -1367,9 +1367,8 @@ class LnpPermissionTests(DbTestCase):
             "id": checkout.json()["data"]["id"], "decision": "已通过",
         })
         self.assertEqual(blocked.status_code, 403)
-        exported = page.post("/api/molecular-cell/mrna-library/export", json={})
-        self.assertEqual(exported.status_code, 200, exported.text)
-        self.assertIn("spreadsheet", exported.headers["content-type"])
+        exported = page.post("/api/molecular-cell/mrna-library/export", json={"ids": [checkout.json()["data"]["id"]]})
+        self.assertEqual(exported.status_code, 403, exported.text)
 
         weekly = MolecularLnpWeekly(
             source_key="2026-12-07|P1|2026-12-08|LNP",
@@ -1416,7 +1415,10 @@ class LnpPermissionTests(DbTestCase):
         listed = reviewer.post("/api/molecular-cell/mrna-library/checkout/list", json={})
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertGreaterEqual(listed.json()["data"]["total"], 1)
-        exported_by_reviewer = reviewer.post("/api/molecular-cell/mrna-library/export", json={})
+        exported_by_reviewer = reviewer.post(
+            "/api/molecular-cell/mrna-library/export",
+            json={"ids": [checkout.json()["data"]["id"]]},
+        )
         self.assertEqual(exported_by_reviewer.status_code, 200, exported_by_reviewer.text)
         self.assertEqual(reviewer.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 403)
         self.assertEqual(

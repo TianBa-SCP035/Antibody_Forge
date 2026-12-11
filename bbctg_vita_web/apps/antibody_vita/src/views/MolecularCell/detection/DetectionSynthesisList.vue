@@ -159,7 +159,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else actions-width="328">
+        <WorkbenchSheet v-else actions-width="480">
           <template #cell-project_code="{ row }">
             <button
               type="button"
@@ -221,8 +221,10 @@
             <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
           </template>
           <template #actions="{ row }">
-            <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
-            <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <div class="sheet-actions" @mousedown.stop @click.stop>
+              <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+              <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            </div>
           </template>
         </WorkbenchSheet>
       </div>

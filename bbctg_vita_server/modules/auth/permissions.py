@@ -89,12 +89,24 @@ class PermissionRequirement:
     """路由依赖：有任一权限码即放行，否则按第一个权限码的文案返回 403。
 
     audit 是这个接口的操作日志名称，记在第一个能产生日志的权限码上。
+    holder_only 时超级管理员不因全码放行。include_total_admin 时总管理工号 BJ1404 仍放行。
     """
 
     codes: tuple[str, ...]
     audit: str | None = None
+    holder_only: bool = False
+    include_total_admin: bool = True
 
     def __call__(self, context: UserContext = Depends(get_user_context)) -> None:
+        if self.holder_only:
+            from modules.molecular_cell.module_manage import is_total_admin
+
+            held = (self.include_total_admin and is_total_admin(context)) or (
+                not context.is_superuser and not set(self.codes).isdisjoint(context.permissions)
+            )
+            if not held:
+                raise permission_denied(self.codes[0])
+            return
         if not context.allows(*self.codes):
             raise permission_denied(self.codes[0])
 
@@ -112,6 +124,18 @@ def require(*codes: str, audit: str | None = None) -> params.Depends:
     if audit and not any(PERMISSIONS[code].auditable for code in codes):
         raise ValueError(f"页面、查看类权限不产生操作日志，不能写 audit：{codes}")
     return Depends(PermissionRequirement(tuple(codes), audit))
+
+
+def require_holder(*codes: str, audit: str | None = None, include_total_admin: bool = True) -> params.Depends:
+    """有任一权限码才放行。超级管理员不放行。include_total_admin 时工号 BJ1404 也放行。"""
+    if not codes:
+        raise ValueError("require_holder() 至少要一个权限码")
+    unknown = [code for code in codes if code not in PERMISSIONS]
+    if unknown:
+        raise ValueError(f"未登记的权限码：{unknown}")
+    if audit and not any(PERMISSIONS[code].auditable for code in codes):
+        raise ValueError(f"页面、查看类权限不产生操作日志，不能写 audit：{codes}")
+    return Depends(PermissionRequirement(tuple(codes), audit, True, include_total_admin))
 
 
 def _get_user_role_codes(db: Session, user_id: int) -> list[str]:

@@ -97,7 +97,7 @@
         >
           一键交NGS
         </el-button>
-        <el-button @click="openInboundRecords">NGS入库记录</el-button>
+        <el-button v-if="canOpenInboundRecords" @click="openInboundRecords">NGS入库记录</el-button>
         <el-button
           :icon="Box"
           :class="{ 'no-permission-btn': !canEdit }"
@@ -291,7 +291,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName">
+      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="360">
         <template #column="{ column }">
           <VxeColumn
             :field="column.key"
@@ -566,7 +566,6 @@ import {
   inboundLibraryOrders,
   saveLibraryOrder,
   fetchLibraryRecordedTargets,
-  LIBRARY_CHECKOUT_PAGE,
   LIBRARY_CHECKOUT_REVIEW,
   LIBRARY_CREATED_KEY,
   LIBRARY_EDIT,
@@ -611,7 +610,8 @@ import LibraryRowActions from './LibraryRowActions.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canManageModule } from '#/utils/molecularManage'
+import { canHold, canManageModule } from '#/utils/molecularManage'
+import { MRNA_REVIEW } from '#/api/molecularMrna'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { getSerumUserName } from '#/utils/serumPermission'
 import { applyOptionLists } from '#/utils/optionLists'
@@ -647,6 +647,21 @@ import {
   typeGroup,
 } from './libraryColumns'
 import { filterPrimerCatalog, loadPrimerCatalog } from './primerCatalogOptions'
+
+const PHAGE_SAMPLE_REQUIRED = {
+  received_on: '质粒交接日期',
+  plasmid_handoff_person: '质粒交接人',
+  source_project_code: '项目编号',
+  mouse_strain: '小鼠品系',
+  target_name: '靶点',
+  study_type: '课题类型',
+  pm: 'PM',
+  priority: '优先级',
+  sample_batch: '样品批次',
+  sample_concentration: '样品浓度',
+  positive_rate: '阳性率',
+  sample_qc: '质控结论',
+}
 
 function emptyQuery() {
   return {
@@ -855,8 +870,16 @@ export default {
     canManageFiles() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
     },
+    canOpenInboundRecords() {
+      return canManageModule(useUserStore().userInfo, 'molecular.library_inbound.manage')
+    },
     canOpenCheckoutReview() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_PAGE, LIBRARY_CHECKOUT_REVIEW)
+      return canHold(
+        useUserStore().userInfo,
+        'molecular.cell_checkout.manage',
+        LIBRARY_CHECKOUT_REVIEW,
+        MRNA_REVIEW,
+      )
     },
     activeType() {
       return this.listQuery.build_type || ''
@@ -1261,10 +1284,34 @@ export default {
     onDrawerRowSynced(row) {
       this.plateDraft = plateNumbersText(row?.plate_nos)
     },
+    sampleCellBlock(row, field) {
+      if (!this.phageNgsSampleOnly || row?.build_type !== BUILD_PHAGE_NGS) return ''
+      const keys = this.drawerValueKeys(field).filter((key) => PHAGE_SAMPLE_REQUIRED[key])
+      if (keys.length !== 1) return ''
+      if (String(row[keys[0]] ?? '').trim()) return ''
+      return `请填写${PHAGE_SAMPLE_REQUIRED[keys[0]]}`
+    },
+    restoreSampleCell(row, field) {
+      const baseline = this.rowBaselines?.get(row.id)
+      this.drawerValueKeys(field).forEach((key) => {
+        if (!baseline || !(key in baseline)) return
+        const previous = baseline[key]
+        row[key] = previous
+        const listRow = this.list.find((item) => item.id === row.id)
+        if (listRow && listRow !== row) listRow[key] = previous
+        if (this.editingRow?.id === row.id && this.editingRow !== row) this.editingRow[key] = previous
+      })
+    },
     async saveRowField(row, field, { force = false } = {}) {
       if (!row?.id) return
       if (field === 'remark' ? !this.canManageRow(row) : !this.canEditRow(row)) return
       if (!this.normalizeDrawerValue(row, field)) return
+      const blocked = this.sampleCellBlock(row, field)
+      if (blocked) {
+        this.restoreSampleCell(row, field)
+        ElMessage.warning(blocked)
+        return
+      }
       const valueKeys = this.drawerValueKeys(field)
       if (!force && this.rowFieldsUnchanged(row, valueKeys)) return
       const qcFields = field === 'qc_result'

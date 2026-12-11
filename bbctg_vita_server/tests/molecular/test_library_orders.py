@@ -2898,8 +2898,14 @@ class LibraryOrderTests(DbTestCase):
             {
                 "build_type": service.BUILD_PHAGE_NGS,
                 "sample_source": service.SOURCE_PHAGE_PANNING,
-                "source_project_code": "P9",
                 "received_on": "2026-12-10",
+                "plasmid_handoff_person": "赵六",
+                "source_project_code": "P9",
+                "mouse_strain": "RN",
+                "target_name": "PD-1",
+                "study_type": "抗体发现",
+                "pm": "王五",
+                "priority": "正常",
                 "sample_batch": "S1",
                 "sample_concentration": "8",
                 "positive_rate": "70%",
@@ -2997,8 +3003,18 @@ class LibraryOrderTests(DbTestCase):
             {
                 "build_type": service.BUILD_PHAGE_NGS,
                 "sample_source": service.SOURCE_PHAGE_PANNING,
+                "received_on": "2026-12-10",
+                "plasmid_handoff_person": "赵六",
                 "source_project_code": "P9",
+                "mouse_strain": "RN",
+                "target_name": "PD-1",
+                "study_type": "抗体发现",
+                "pm": "王五",
+                "priority": "正常",
                 "sample_batch": "S1",
+                "sample_concentration": "8",
+                "positive_rate": "70%",
+                "sample_qc": "待看",
                 "library_code": "SECRET",
             },
             scope=scope,
@@ -3033,13 +3049,19 @@ class LibraryOrderTests(DbTestCase):
             {
                 "build_type": service.BUILD_PHAGE_NGS,
                 "sample_source": service.SOURCE_PHAGE_PANNING,
-                "pm": "王五",
+                "received_on": "2026-12-10",
+                "plasmid_handoff_person": "赵六",
+                "source_project_code": "P-1",
+                "mouse_strain": "RN",
                 "target_name": "PD-1",
                 "target_codes": ["T9"],
-                "mouse_strain": "RN",
                 "study_type": "抗体发现",
+                "pm": "王五",
                 "priority": "加急",
-                "plasmid_handoff_person": "赵六",
+                "sample_batch": "B1",
+                "sample_concentration": "1",
+                "positive_rate": "10%",
+                "sample_qc": "合格",
                 "fragment_size_bp": "400",
                 "library_location": "隐藏位置",
                 "library_concentration": "9",
@@ -3153,6 +3175,154 @@ class LibraryOrderTests(DbTestCase):
         self.assertNotIn("sample_qc", plate_labels)
         self.assertEqual(plate_labels["received_on"], "交接日期")
 
+    def test_phage_ngs_sample_saves_one_cell_and_rejects_a_blank_cell(self):
+        scope = frozenset({service.BUILD_PHAGE_DISPLAY})
+        shell = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_PHAGE_NGS,
+                "sample_source": service.SOURCE_PHAGE_PANNING,
+            },
+            scope=scope,
+            sample_only=True,
+        )
+        one = service.save(
+            self.db,
+            {"id": shell["id"], "pm": "王五"},
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(one["pm"], "王五")
+        both = service.save(
+            self.db,
+            {"id": shell["id"], "pm": "王五", "target_name": "PD-1"},
+            scope=scope,
+            sample_only=True,
+        )
+        self.assertEqual(both["target_name"], "PD-1")
+        row = self.db.get(MolecularLibraryOrder, shell["id"])
+        self.assertEqual(row.pm, "王五")
+        self.assertIsNone(row.received_on)
+        self.assertEqual(row.priority, service.DEFAULT_PRIORITY)
+        with self.assertRaises(ValueError) as blank:
+            service.save(self.db, {"id": shell["id"], "pm": "  "}, scope=scope, sample_only=True)
+        self.assertIn("请填写PM", str(blank.exception))
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularLibraryOrder, shell["id"]).pm, "王五")
+        with self.assertRaises(ValueError) as cleared:
+            service.save(self.db, {"id": shell["id"], "priority": " "}, scope=scope, sample_only=True)
+        self.assertIn("请填写优先级", str(cleared.exception))
+        self.assertEqual(self.db.get(MolecularLibraryOrder, shell["id"]).priority, service.DEFAULT_PRIORITY)
+        with self.assertRaises(ValueError) as missing:
+            service.save(
+                self.db,
+                {
+                    "build_type": service.BUILD_PHAGE_NGS,
+                    "sample_source": service.SOURCE_PHAGE_PANNING,
+                    "pm": "王五",
+                    "target_name": "PD-1",
+                },
+                scope=scope,
+                sample_only=True,
+            )
+        message = str(missing.exception)
+        self.assertIn("质粒交接日期", message)
+        self.assertIn("样品批次", message)
+        full = service.save(self.db, {"build_type": service.BUILD_PHAGE_NGS, "mouse_strain": "RN"})
+        self.assertEqual(full["mouse_strain"], "RN")
+        self.assertIsNone(full["source_experiment_type"])
+
+    def test_library_batch_image_upload_is_not_limited_to_inbound_day(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        waiting = self._wait_inbound("OLD1")
+        service.save(self.db, {"id": waiting["id"], "library_batch_no": "BATCH-OLD"})
+        other = self._wait_inbound("OLD2")
+        service.save(self.db, {"id": other["id"], "library_batch_no": "BATCH-KEEP"})
+        result = inbound.inbound_checked(self.db, [waiting["id"], other["id"]])
+        for record in self.db.query(MolecularLibraryInbound).filter_by(batch_key=result["batch_key"]):
+            record.inbound_on = date(2026, 12, 10)
+        self.db.commit()
+        listed = next(
+            group for group in inbound.list_records(self.db)["groups"] if group.get("batch_key") == result["batch_key"]
+        )
+        self.assertTrue(listed["can_upload"])
+        image_key = inbound.library_batch_image_key(result["batch_key"], "BATCH-OLD")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [UploadFile(filename="old.png", file=io.BytesIO(b"png-old"))],
+                )
+                inbound.upload_images(
+                    self.db,
+                    result["batch_key"],
+                    [UploadFile(filename="head.png", file=io.BytesIO(b"png-head"))],
+                )
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularLibraryOrder, waiting["id"]).status, service.STATUS_AWAIT_HANDOFF)
+        self.assertEqual(self.db.get(MolecularLibraryOrder, other["id"]).status, service.STATUS_WAIT_INBOUND)
+
+    def test_cell_checkout_export_writes_selected_requests_with_a_blank_line(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        from modules.molecular_cell.library_orders import cell_checkout
+
+        first = MolecularCellCheckoutRequest(
+            request_no="CKO-A", status="待审核", applicant="甲", applied_on=date(2026, 12, 1), item_count=2,
+        )
+        second = MolecularCellCheckoutRequest(
+            request_no="CKO-B", status="待审核", applicant="乙", applied_on=date(2026, 12, 2), item_count=1,
+        )
+        skipped = MolecularCellCheckoutRequest(
+            request_no="CKO-C", status="待审核", applicant="丙", applied_on=date(2026, 12, 3), item_count=1,
+        )
+        self.db.add_all([first, second, skipped])
+        self.db.flush()
+        self.db.add_all([
+            MolecularCellCheckoutItem(
+                request_id=first.id, cell_bank_id=1, library_code="A1", target_name="PD1", box_location="盒1",
+            ),
+            MolecularCellCheckoutItem(
+                request_id=first.id, cell_bank_id=2, library_code="A2", target_name="PD1",
+            ),
+            MolecularCellCheckoutItem(
+                request_id=second.id, cell_bank_id=3, library_code="B1", target_name="CD3", box_location="盒2",
+            ),
+            MolecularCellCheckoutItem(
+                request_id=skipped.id, cell_bank_id=4, library_code="C1", target_name="XX",
+            ),
+        ])
+        self.db.commit()
+        with self.assertRaises(ValueError) as empty:
+            cell_checkout.export_requests(self.db, [])
+        self.assertIn("请先勾选申请单", str(empty.exception))
+        exported = cell_checkout.export_requests(self.db, [first.id, second.id], include_location=True)
+        book = load_workbook(BytesIO(exported.body))
+        values = [tuple(row) for row in book.active.iter_rows(values_only=True)]
+        self.assertEqual(len(book.sheetnames), 1)
+        self.assertIn("冻存位置", values[0])
+        self.assertEqual(values[1][0], "CKO-A")
+        self.assertEqual(values[1][8], "A1")
+        self.assertEqual(values[2][0], "CKO-A")
+        self.assertEqual(values[2][8], "A2")
+        self.assertTrue(all(cell is None for cell in values[3]))
+        self.assertEqual(values[4][0], "CKO-B")
+        self.assertNotIn("CKO-C", [row[0] for row in values])
+        hidden = cell_checkout.export_requests(self.db, [second.id], include_location=False)
+        hidden_header = [cell.value for cell in next(load_workbook(BytesIO(hidden.body)).active.iter_rows(max_row=1))]
+        self.assertNotIn("冻存位置", hidden_header)
+
 
 def _route_context(method: str, path: str) -> AuditContext:
     context = audit_middleware._build_context(method, path, {}, {"headers": []})
@@ -3168,6 +3338,43 @@ def _user(permissions, superuser=False) -> UserContext:
 
 
 class LibraryOrderRouteTests(unittest.TestCase):
+    def test_holder_pages_skip_superuser_and_allow_total_admin(self):
+        from modules.auth.permissions import PermissionRequirement
+
+        requirement = PermissionRequirement(("molecular.library_inbound.manage",), holder_only=True)
+        with self.assertRaises(HTTPException):
+            requirement(UserContext(
+                id=1, username="root", display_name="超管", roles=[],
+                permissions=["molecular.library_inbound.manage"], is_superuser=True,
+            ))
+        requirement(UserContext(
+            id=1, username="yang", display_name="杨静", roles=[],
+            permissions=[], is_superuser=False, job_no="BJ1404",
+        ))
+        with self.assertRaises(HTTPException):
+            requirement(UserContext(
+                id=1, username="page", display_name="页面", roles=[],
+                permissions=["molecular.page.library"], is_superuser=False,
+            ))
+        requirement(UserContext(
+            id=1, username="holder", display_name="管理人", roles=[],
+            permissions=["molecular.library_inbound.manage"], is_superuser=False,
+        ))
+        review = PermissionRequirement(
+            ("molecular.library.cell_checkout.review",),
+            holder_only=True,
+            include_total_admin=False,
+        )
+        with self.assertRaises(HTTPException):
+            review(UserContext(
+                id=1, username="yang", display_name="杨静", roles=[],
+                permissions=[], is_superuser=False, job_no="BJ1404",
+            ))
+        review(UserContext(
+            id=1, username="reviewer", display_name="审核", roles=[],
+            permissions=["molecular.library.cell_checkout.review"], is_superuser=False,
+        ))
+
     def test_type_permissions_map_to_build_types(self):
         self.assertEqual(set(LIBRARY_TYPE_PERMISSIONS.values()), set(service.BUILD_TYPE_ORDER))
         self.assertEqual(LIBRARY_SCOPE_TYPES, service.BUILD_TYPE_LABELS)
@@ -3354,7 +3561,7 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
         viewer = self._make_client({"molecular.page.library"})
         self.assertEqual(viewer.get("/api/molecular-cell/library-orders/options").status_code, 200)
         self.assertEqual(viewer.post("/api/molecular-cell/library-orders/list", json={}).status_code, 200)
-        self.assertEqual(viewer.get("/api/molecular-cell/library-orders/cell_checkout/list").status_code, 200)
+        self.assertEqual(viewer.get("/api/molecular-cell/library-orders/cell_checkout/list").status_code, 403)
         self.assertEqual(viewer.post("/api/molecular-cell/library-orders/save", json={"target_name": "CD3"}).status_code, 403)
         self.assertEqual(viewer.post("/api/molecular-cell/library-orders/delete", json={"id": 1}).status_code, 403)
         self.assertEqual(

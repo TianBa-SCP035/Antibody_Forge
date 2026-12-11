@@ -129,7 +129,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="112" align="center">
+        <ElTableColumn label="操作" width="140" align="center">
           <template #default="{ row }">
             <div class="action-cell" @click.stop>
               <ElButton

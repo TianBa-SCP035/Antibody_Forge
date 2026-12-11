@@ -1076,4 +1076,4 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'group_name',
   'mouse_nos',
   'remark',
-])
+]).map((column) => (column.key === 'actions' ? { ...column, width: 360 } : column))

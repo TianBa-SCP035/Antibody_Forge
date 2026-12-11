@@ -9,13 +9,14 @@ from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import require, require_holder
 from modules.molecular_cell.lnp import library_service as service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.mrna_library"
 REVIEW_PERMISSION = "molecular.mrna.checkout.review"
+CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
 
 
 class ListRequest(BaseModel):
@@ -91,7 +92,10 @@ def save_stocks(
     return success(service.save_batch(db, payloads, created_by=actor_name(current_user)))
 
 
-@router.post("/checkout/list", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])
+@router.post(
+    "/checkout/list",
+    dependencies=[require_holder(PAGE_PERMISSION, REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)],
+)
 def list_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.list_checkouts(db, data.model_dump() if data else {}))
 
@@ -123,7 +127,10 @@ def submit_checkout(
     return success(service.submit_checkout(db, data.model_dump(), applicant=actor_name(current_user)))
 
 
-@router.post("/checkout/review", dependencies=[require(REVIEW_PERMISSION, audit="mRNA库出库审核")])
+@router.post(
+    "/checkout/review",
+    dependencies=[require_holder(REVIEW_PERMISSION, include_total_admin=False, audit="mRNA库出库审核")],
+)
 def review_checkout(
     data: ReviewRequest,
     db: Session = Depends(get_db),
@@ -132,7 +139,7 @@ def review_checkout(
     return success(service.review_checkout(db, data.model_dump(), reviewer=actor_name(current_user)))
 
 
-@router.post("/export", dependencies=[require(PAGE_PERMISSION, REVIEW_PERMISSION)])
+@router.post("/export", dependencies=[require_holder(REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)])
 def export_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)):
     return service.export_checkouts(db, data.model_dump() if data else {})
 

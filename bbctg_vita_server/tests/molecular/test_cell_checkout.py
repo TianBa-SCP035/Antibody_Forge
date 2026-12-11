@@ -343,14 +343,10 @@ class CellCheckoutTests(DbTestCase):
             "B2-02",
         )
 
-        # 仅有出库审核页查看权限：可查列表，不可写质控/传图
+        # 只有出库页面码不能看列表，也不能写质控
         perms["codes"] = frozenset({"molecular.page.cell_checkout"})
         res = client.get("/api/molecular-cell/library-orders/cell_checkout/list")
-        self.assertEqual(res.status_code, 200)
-        listed = res.json()["data"]["items"]
-        self.assertEqual(len(listed), 2)
-        original_request = next(row for row in listed if row["id"] == request["id"])
-        self.assertIsNone(original_request["items"][0]["box_location"])
+        self.assertEqual(res.status_code, 403)
 
         res = client.post(
             f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc",
@@ -384,17 +380,12 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(res.status_code, 200)
         file_name = res.json()["data"]["qc_images"][0]["file"]
 
-        # 页面查看权限也可读取质控图片，但列表不返回冻存位置
+        # 只有出库页面码不能读质控图片
         perms["codes"] = frozenset({"molecular.page.cell_checkout"})
         res = client.post("/api/molecular-cell/library-orders/cell_checkout/list", json={})
-        self.assertEqual(res.status_code, 200)
-        listed = res.json()["data"]["items"]
-        original_request = next(row for row in listed if row["id"] == request["id"])
-        self.assertIsNone(original_request["items"][0]["box_location"])
-
+        self.assertEqual(res.status_code, 403)
         res = client.get(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.content[:8], PNG[:8])
+        self.assertEqual(res.status_code, 403)
 
         # 页面查看权限不可删除图片，库管权限可查看冻存位置并删除图片
         res = client.delete(f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}")

@@ -9,9 +9,11 @@ const routes: RouteRecordRaw[] = [
       authority: [
         'molecular.page.library',
         'molecular.page.library_detail',
-        'molecular.page.cell_checkout',
+        'molecular.library_inbound.manage',
+        'molecular.cell_checkout.manage',
         'molecular.library.cell_checkout.review',
         'molecular.mrna.checkout.review',
+        'job.BJ1404',
         'molecular.page.primer',
         'molecular.page.transfection',
         'molecular.page.detection_synthesis',
@@ -78,7 +80,7 @@ const routes: RouteRecordRaw[] = [
         path: '/molecular-cell/library-inbound',
         component: () => import('#/views/MolecularCell/library/LibraryInbound.vue'),
         meta: {
-          authority: ['molecular.page.library'],
+          authority: ['molecular.library_inbound.manage', 'job.BJ1404'],
           featureCode: 'menu.molecular_cell.library_inbound',
           icon: 'lucide:warehouse',
           keepAlive: true,
@@ -92,9 +94,10 @@ const routes: RouteRecordRaw[] = [
         component: () => import('#/views/MolecularCell/cellCheckout/CellCheckoutReviewPage.vue'),
         meta: {
           authority: [
-            'molecular.page.cell_checkout',
+            'molecular.cell_checkout.manage',
             'molecular.library.cell_checkout.review',
             'molecular.mrna.checkout.review',
+            'job.BJ1404',
           ],
           featureCode: 'menu.molecular_cell.cell_checkout',
           icon: 'lucide:stamp',

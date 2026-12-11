@@ -32,7 +32,8 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
     ['/molecular-cell/library-construction/result', 'molecular.page.library_detail'],
-    ['/molecular-cell/cell-checkout', 'molecular.page.cell_checkout'],
+    ['/molecular-cell/cell-checkout', 'molecular.cell_checkout.manage'],
+    ['/molecular-cell/library-inbound', 'molecular.library_inbound.manage'],
     ['/molecular-cell/primer-library', 'molecular.page.primer'],
     ['/molecular-cell/transfection', 'molecular.page.transfection'],
     ['/molecular-cell/transfection/proteins', 'molecular.page.transfection'],
@@ -55,6 +56,46 @@ test('跨模块入口允许对应的动作权限进入目标页', () => {
       '/molecular-cell/cell-checkout',
       allRoutes,
       checker(['molecular.library.cell_checkout.review']),
+    ),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/cell-checkout',
+      allRoutes,
+      checker(['molecular.mrna.checkout.review']),
+    ),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/cell-checkout',
+      allRoutes,
+      checker(['job.BJ1404']),
+    ),
+    true,
+  )
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/cell-checkout',
+      allRoutes,
+      checker(['molecular.page.cell_checkout']),
+    ),
+    false,
+  )
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/library-inbound',
+      allRoutes,
+      checker(['molecular.page.library']),
+    ),
+    false,
+  )
+  assert.equal(
+    canAccessRoutePath(
+      '/molecular-cell/library-inbound',
+      allRoutes,
+      checker(['job.BJ1404']),
     ),
     true,
   )

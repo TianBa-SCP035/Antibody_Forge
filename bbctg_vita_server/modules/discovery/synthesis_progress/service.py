@@ -1078,10 +1078,8 @@ def _affinity_recency_clauses():
         _AFFINITY_EPOCH,
     )
     date_at = func.coalesce(cast(DiscoverySynthesisOrder.affinity_date, String), _AFFINITY_EPOCH)
-    has_date = and_(
-        DiscoverySynthesisOrder.affinity_date.is_not(None),
-        DiscoverySynthesisOrder.affinity_date != "",
-    )
+    # 日期列和空字符串比，MySQL 会报 Incorrect DATE value。空白只认 NULL。
+    has_date = DiscoverySynthesisOrder.affinity_date.is_not(None)
     has_result = _latest_affinity_file(
         affinity_files.AFFINITY_RESULT_KIND, DiscoverySynthesisFile.created_at
     ).is_not(None)

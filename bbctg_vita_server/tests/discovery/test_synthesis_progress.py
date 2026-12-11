@@ -1575,6 +1575,26 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
         self.assertEqual(via_service["affinity_positive_rate"], "")
         self.assertEqual(via_service["flow_positive_rate"], "")
 
+    def test_empty_affinity_date_list_returns_200(self):
+        saved = service.save(self.db, {"target_name": "空白亲和力日期"}, created_by="测试员")
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        self.assertIsNone(row.affinity_date)
+        viewer = self._make_client({"discovery.page.synthesis_progress"})
+        response = viewer.post("/api/discovery/synthesis-progress/list", json={})
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["data"]["items"]
+        self.assertEqual([item["target_name"] for item in items], ["空白亲和力日期"])
+        self.assertFalse(items[0]["affinity_date"])
+
+        from sqlalchemy.dialects import mysql
+
+        sql = str(
+            select(DiscoverySynthesisOrder.id)
+            .order_by(*service._affinity_recency_clauses())
+            .compile(dialect=mysql.dialect(), compile_kwargs={"literal_binds": True})
+        )
+        self.assertNotIn("affinity_date !=", sql)
+
 
 def _zip_bytes(members: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()

@@ -812,7 +812,9 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
 export const SHEET_COLUMN_ORDER = createColumnOrder(
   'discoverySynthesisSheetColumnOrder.v13',
   SHEET_COLUMNS,
-  { pinFirstKey: 'sort_order' },
+  {
+    pinFirstKey: 'sort_order',
+  },
 );
 
 /** 流式待检测页拿掉的列。亲和力结果按钮嵌在亲和力日期里，跟着日期一起消失。 */

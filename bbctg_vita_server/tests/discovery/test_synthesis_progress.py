@@ -25,12 +25,7 @@ from models.target import Target
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
 from modules.discovery.synthesis_progress import affinity_files, one_sync, positive_rate, routes, service
-from modules.discovery.synthesis_progress.constants import (
-    AFFINITY_RESULT_ALL_NEG,
-    AFFINITY_RESULT_FEW,
-    AFFINITY_RESULT_NORMAL,
-    UNCLAIMED_OWNER,
-)
+from modules.discovery.synthesis_progress.constants import AFFINITY_RESULT_ALL_NEG
 from support import DbTestCase
 
 TABLES = (Target, DiscoverySynthesisOrder, DiscoverySynthesisFile, SynthesisSupernatantWell)
@@ -2326,7 +2321,7 @@ class FlowPendingListTests(DbTestCase):
 
 
 class AffinityRecencyOrderTests(DbTestCase):
-    """流式待检测仍按亲和力新作时间排。合成列表默认不再看上传时间和新写日期。"""
+    """近作时间仍按上传和新写日期排。合成列表默认改按发货日期和靶点，不看这份时间。"""
 
     tables = TABLES
 
@@ -2372,33 +2367,32 @@ class AffinityRecencyOrderTests(DbTestCase):
         self.forget_touch(dated_m["id"])
         self.forget_touch(dated_z["id"])
         self.plant_excel(file_only["id"], datetime(2026, 1, 15, 9, 0, 0))
-        # 近作时间：八月在六月前，只有结果文件的一月再往后，空白最后。合成列表这时也是这个顺序：两张有日期的在第一档。
+        # 近作时间：八月在六月前，只有结果文件的一月再往后，空白最后。合成列表不看这个，这几张都没有发货日期，按靶点名称。
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["Z", "M", "F", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
 
         self.plant_excel(dated_m["id"], datetime(2026, 12, 1, 8, 0, 0))
         self.assertEqual(self.recency_names(), ["M", "Z", "F", "A"])
-        self.assertEqual(self.names(), ["Z", "M", "F", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
 
         # 新写上的日期比日历上的旧，近作时间仍把这张排到第一。
-        # 上面打开过列表，F 原来空着的亲和力日期被收成结果上传日 2026-01-15，合成列表按这个日期排。
+        # 上面打开过列表，F 原来空着的亲和力日期被收成结果上传日。合成列表仍按靶点名称，不按这个日期。
         service.save(self.db, {"id": dated_z["id"], "affinity_date": "2020-01-01"})
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["M", "F", "Z", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
         service.save(self.db, {"id": dated_m["id"], "remark": "只改备注"})
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["M", "F", "Z", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
 
         self.plant_excel(file_only["id"], datetime(2099, 1, 1, 0, 0, 0))
         self.assertEqual(self.recency_names(), ["F", "Z", "M", "A"])
-        # 这次查询仍看见 F 的 2026-01-15；查完才把日期收成 2099-01-01。
-        self.assertEqual(self.names(), ["M", "F", "Z", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
 
         self.assertEqual(
             self.names(sort_field="target_name", sort_dir="asc"),
             ["A", "F", "M", "Z"],
         )
-        self.assertEqual(self.names(), ["F", "M", "Z", "A"])
+        self.assertEqual(self.names(), ["A", "F", "M", "Z"])
 
         for name in ("F", "Z", "M", "A"):
             row = self.db.scalar(select(DiscoverySynthesisOrder).where(DiscoverySynthesisOrder.target_name == name))
@@ -2416,7 +2410,7 @@ class AffinityRecencyOrderTests(DbTestCase):
         headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
         name_at = headers.index("靶点名称")
         exported = [row[name_at] for row in sheet.iter_rows(min_row=2, values_only=True)]
-        self.assertEqual(exported, ["F", "M", "Z", "A"])
+        self.assertEqual(exported, ["A", "F", "M", "Z"])
 
         flow_output, _flow_name = service.export_list_workbook(self.db, {"flow_pending": True})
         flow_sheet = load_workbook(flow_output).active
@@ -2438,61 +2432,62 @@ class AffinityRecencyOrderTests(DbTestCase):
             affinity_files.load_file(self.db, touch.id)
 
 
-class EmptyOwnerAffinityOrderTests(DbTestCase):
-    """合成与验证默认顺序：空负责人且有亲和力日期的非全阴在最前，全阴其次。"""
+class ArrivalTargetOrderTests(DbTestCase):
+    """合成与验证默认顺序：有发货日期的在前，没有的在后；同一边按靶点名称，再按 id。"""
 
     tables = TABLES
 
-    def names(self, **payload):
+    def rows(self, **payload):
         data = service.get_list(self.db, {"limit": 50, **payload})
-        return [item["target_name"] for item in data["items"]]
+        return [(item["id"], item["target_name"], bool(item["arrival_date"])) for item in data["items"]]
 
-    def plant(self, name, *, date=None, owner=None, result=None):
-        payload = {"target_name": name}
-        if date:
-            payload["affinity_date"] = date
-        saved = service.save(self.db, payload)
-        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
-        row.owner = owner
-        row.affinity_result = result
-        if not date:
-            row.affinity_date = None
-        self.db.commit()
-        return row
+    def plant(self, name, arrival=None):
+        payload = {}
+        if name is not None:
+            payload["target_name"] = name
+        if arrival:
+            payload["arrival_date"] = arrival
+        return service.save(self.db, payload)
 
-    def test_three_tiers_then_newer_date_then_newer_id(self):
-        self.plant("T1-空-1201-early", date="2026-12-01", owner=None, result=AFFINITY_RESULT_NORMAL)
-        self.plant("T1-空串-1101", date="2026-11-01", owner="", result=AFFINITY_RESULT_FEW)
-        self.plant("T1-无人问津-1201-late", date="2026-12-01", owner=UNCLAIMED_OWNER, result=None)
-        self.plant("T2-空串-0601-全阴", date="2026-06-01", owner="", result=AFFINITY_RESULT_ALL_NEG)
-        self.plant("T2-无人问津-0801-全阴", date="2026-08-01", owner=UNCLAIMED_OWNER, result=AFFINITY_RESULT_ALL_NEG)
-        self.plant("T2-空-1201-全阴-late", date="2026-12-01", owner=None, result=AFFINITY_RESULT_ALL_NEG)
-        self.plant("T3-有人-全阴-0901", date="2026-09-01", owner="纪鑫", result=AFFINITY_RESULT_ALL_NEG)
-        self.plant("T3-有人-1202", date="2026-12-02", owner="纪鑫", result=None)
-        self.plant("T3-无日期-空负责人", owner=UNCLAIMED_OWNER, result=None)
-        self.plant("T3-无日期-有人", owner="纪鑫", result=AFFINITY_RESULT_NORMAL)
-        self.plant("T3-无日期-全阴-late", owner=None, result=AFFINITY_RESULT_ALL_NEG)
-
+    def test_arrived_rows_lead_then_target_name_then_id(self):
+        none_arr = self.plant(None, "2026-06-01")["id"]
+        m_arr = self.plant("M", "2026-02-01")["id"]
+        a_none = self.plant("A")["id"]
+        a_arr_early = self.plant("A", "2026-12-01")["id"]
+        z_none = self.plant("Z")["id"]
+        a_arr_late = self.plant("A", "2026-01-01")["id"]
+        m_none = self.plant("M")["id"]
         expected = [
-            "T1-无人问津-1201-late",
-            "T1-空-1201-early",
-            "T1-空串-1101",
-            "T2-空-1201-全阴-late",
-            "T2-无人问津-0801-全阴",
-            "T2-空串-0601-全阴",
-            "T3-有人-1202",
-            "T3-有人-全阴-0901",
-            "T3-无日期-全阴-late",
-            "T3-无日期-有人",
-            "T3-无日期-空负责人",
+            (none_arr, None, True),
+            (a_arr_early, "A", True),
+            (a_arr_late, "A", True),
+            (m_arr, "M", True),
+            (a_none, "A", False),
+            (m_none, "M", False),
+            (z_none, "Z", False),
         ]
-        self.assertEqual(self.names(), expected)
+        self.assertLess(a_arr_early, a_arr_late)
+        self.assertEqual(self.rows(), expected)
 
-        by_name = self.names(sort_field="target_name", sort_dir="asc")
-        self.assertEqual(by_name, sorted(expected))
-        self.assertEqual(self.names(), expected)
+        by_name = service.get_list(self.db, {"limit": 50, "sort_field": "target_name", "sort_dir": "desc"})
+        self.assertEqual(by_name["items"][0]["target_name"], "Z")
+        self.assertEqual(self.rows(), expected)
 
-    def test_mysql_order_sql_does_not_compare_affinity_date_to_blank(self):
+        output, _filename = service.export_list_workbook(self.db, {})
+        sheet = load_workbook(output).active
+        headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
+        name_at = headers.index("靶点名称")
+        date_at = headers.index("发货日期")
+        exported = [
+            (row[name_at], bool(row[date_at]))
+            for row in sheet.iter_rows(min_row=2, values_only=True)
+        ]
+        self.assertEqual(
+            exported,
+            [(item[1], item[2]) for item in expected],
+        )
+
+    def test_mysql_order_sql_only_null_checks_arrival_date(self):
         from sqlalchemy.dialects import mysql
 
         sql = str(
@@ -2500,12 +2495,12 @@ class EmptyOwnerAffinityOrderTests(DbTestCase):
             .order_by(*service._list_order({}))
             .compile(dialect=mysql.dialect(), compile_kwargs={"literal_binds": True})
         )
-        self.assertNotIn("affinity_date !=", sql)
-        self.assertNotIn("affinity_date <>", sql)
+        self.assertIn("arrival_date IS NOT NULL", sql)
+        self.assertIn("target_name", sql)
+        self.assertNotIn("CAST", sql)
         self.assertNotIn("!= ''", sql)
-        self.assertIn("IS NOT NULL", sql)
-        self.assertIn(AFFINITY_RESULT_ALL_NEG, sql)
-        self.assertIn(UNCLAIMED_OWNER, sql)
+        self.assertNotIn("affinity_date", sql)
+        self.assertNotIn(AFFINITY_RESULT_ALL_NEG, sql)
 
         flow_sql = str(
             select(DiscoverySynthesisOrder.id)
@@ -2518,7 +2513,6 @@ class EmptyOwnerAffinityOrderTests(DbTestCase):
         self.assertNotIn("!= ''", flow_sql)
         self.assertIn("arrival_date IS NOT NULL", flow_sql)
         self.assertNotIn(AFFINITY_RESULT_ALL_NEG, flow_sql)
-
 
 
 class FlowPageRulesTests(DbTestCase):

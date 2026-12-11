@@ -1563,7 +1563,6 @@ export default {
       return FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
     },
     flowPagePlaceMissing() {
-      if (!this.flowPending) return {}
       return {
         flow_recheck: 'status',
         flow_recheck_note: 'flow_recheck',

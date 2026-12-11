@@ -21,7 +21,6 @@ from models.target import Target
 from modules.discovery.synthesis_progress import affinity_files, positive_rate
 from modules.discovery.synthesis_progress.constants import (
     ACTIVE_STATUSES,
-    AFFINITY_RESULT_ALL_NEG,
     AFFINITY_RESULT_OPTIONS,
     AFFINITY_STATUS_ASSAYING,
     AFFINITY_STATUS_COMPLETED,
@@ -1213,31 +1212,17 @@ def _affinity_recency_clauses():
     )
 
 
-def _empty_owner_affinity_clauses():
-    """合成与验证没点列头时的默认顺序，分三档。
+def _arrival_target_order():
+    """合成与验证没点列头时：有发货日期的在前，没有的在后。
 
-    第一档：有亲和力日期、负责人空着、亲和力总结不是全阴。
-    第二档：有亲和力日期、负责人空着、亲和力总结是全阴。
-    第三档：其余。没有亲和力日期的一律在这里，哪怕负责人空着或结果是全阴。
-    负责人空着指 null、空串或「无人问津」。同一档按亲和力日期从新到旧，再按 id 从新到旧。
-    日期只认 NULL，不和空字符串比，避免 MySQL 1525。
+    同一边按靶点名称从小到大，再按 id 从小到大。
+    发货日期只用 arrival_date。日期只认 NULL，不和空字符串比，也不 CAST。
     """
-    has_date = DiscoverySynthesisOrder.affinity_date.is_not(None)
-    owner = DiscoverySynthesisOrder.owner
-    owner_empty = or_(owner.is_(None), owner == "", owner == UNCLAIMED_OWNER)
-    result = DiscoverySynthesisOrder.affinity_result
-    # 全阴只认等于「全阴」。NULL 上 `!=` 是未知，要单独算进「不是全阴」。
-    not_all_neg = or_(result.is_(None), result != AFFINITY_RESULT_ALL_NEG)
-    all_neg = result == AFFINITY_RESULT_ALL_NEG
-    tier = case(
-        (and_(has_date, owner_empty, not_all_neg), 0),
-        (and_(has_date, owner_empty, all_neg), 1),
-        else_=2,
-    )
+    has_arrival = DiscoverySynthesisOrder.arrival_date.is_not(None)
     return (
-        tier,
-        DiscoverySynthesisOrder.affinity_date.desc(),
-        DiscoverySynthesisOrder.id.desc(),
+        case((has_arrival, 0), else_=1),
+        DiscoverySynthesisOrder.target_name.asc(),
+        DiscoverySynthesisOrder.id.asc(),
     )
 
 
@@ -1287,7 +1272,7 @@ def _list_order(data: dict[str, Any] | None = None):
     if not field:
         if _flow_pending_locked(payload):
             return _flow_pending_order()
-        return _empty_owner_affinity_clauses()
+        return _arrival_target_order()
     return list_order_clauses(
         field,
         DiscoverySynthesisOrder.sort_order,

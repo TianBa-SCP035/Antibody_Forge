@@ -101,6 +101,66 @@ def _ensure_serum_step_rna_kind() -> None:
         logger.exception("免疫步骤 RNA种类加列失败")
 
 
+_CELL_LINE_EXISTS = text(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'discovery_synthesis_order' "
+    "AND COLUMN_NAME IN ('transient_cell_line', 'tumor_cell_line')"
+)
+_TRANSIENT_CELL_LINE_ADD_INSTANT = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN transient_cell_line VARCHAR(200) NULL COMMENT '瞬转细胞系' AFTER remark, "
+    "ALGORITHM=INSTANT"
+)
+_TRANSIENT_CELL_LINE_ADD_INPLACE = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN transient_cell_line VARCHAR(200) NULL COMMENT '瞬转细胞系' AFTER remark, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+_TUMOR_CELL_LINE_ADD_INSTANT = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN tumor_cell_line VARCHAR(200) NULL COMMENT '肿瘤细胞系' AFTER transient_cell_line, "
+    "ALGORITHM=INSTANT"
+)
+_TUMOR_CELL_LINE_ADD_INPLACE = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN tumor_cell_line VARCHAR(200) NULL COMMENT '肿瘤细胞系' AFTER transient_cell_line, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _add_synthesis_cell_line_columns(*, inplace: bool) -> None:
+    transient_sql = _TRANSIENT_CELL_LINE_ADD_INPLACE if inplace else _TRANSIENT_CELL_LINE_ADD_INSTANT
+    tumor_sql = _TUMOR_CELL_LINE_ADD_INPLACE if inplace else _TUMOR_CELL_LINE_ADD_INSTANT
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        found = {row[0] for row in conn.execute(_CELL_LINE_EXISTS)}
+        if "transient_cell_line" not in found:
+            conn.execute(transient_sql)
+        if "tumor_cell_line" not in found:
+            conn.execute(tumor_sql)
+
+
+def _ensure_synthesis_cell_lines() -> None:
+    """local/test/prod 同库。缺列时只加瞬转、肿瘤细胞系，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("synthesis_cell_lines") as acquired:
+            if not acquired:
+                logger.error("合成单细胞系加列没拿到锁")
+                return
+            try:
+                _add_synthesis_cell_line_columns(inplace=False)
+            except Exception:
+                logger.exception("合成单细胞系 INSTANT 加列失败，改试 INPLACE")
+                _add_synthesis_cell_line_columns(inplace=True)
+    except Exception:
+        logger.exception("合成单细胞系加列失败")
+
+
 def _ensure_group_b_inbound_plasmid_name() -> None:
     """local/test/prod 同库。缺 inbound_plasmid_name 时只加这一列，已有则跳过。"""
     if "pytest" in sys.modules:
@@ -213,6 +273,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         _ensure_serum_step_rna_kind()
+        _ensure_synthesis_cell_lines()
         _ensure_group_b_inbound_plasmid_name()
         _ensure_serum_antigen_rna_kind()
         load_database_field_labels(engine)

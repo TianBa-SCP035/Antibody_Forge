@@ -4,7 +4,7 @@ import io
 import struct
 import tempfile
 import zipfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -2045,6 +2045,84 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertEqual(listed["affinity_raw_file"]["original_name"], "b.txt")
                 self.assertIsNone(listed["affinity_excel_file"])
                 self.assertEqual(listed["flow_positive_rate"], "")
+
+    def test_new_affinity_report_without_raw_data_only_reminds_the_uploader(self):
+        row = self._order()
+        book = _result_xlsx("Sample ID", ["h1"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                saved = affinity_files.add_archive(
+                    self.db, row.id, "aff.xlsx", book, uploaded_by="谢名姣", channel="affinity_excel",
+                )
+                self.assertTrue(any(
+                    item["file_kind"] == "affinity_excel" and item["original_name"] == "aff.xlsx"
+                    for item in saved
+                ))
+                payload = affinity_files.with_raw_data_notice(
+                    {"files": saved}, self.db, row.id, "affinity_excel",
+                )
+                self.assertEqual(payload["raw_data_notice"], affinity_files.RAW_DATA_NOTICE)
+                kept = self.db.scalar(
+                    select(func.count())
+                    .select_from(DiscoverySynthesisFile)
+                    .where(
+                        DiscoverySynthesisFile.order_id == row.id,
+                        DiscoverySynthesisFile.file_kind == "affinity_excel",
+                    )
+                )
+                self.assertEqual(int(kept or 0), 1)
+                affinity_files.add_archive(
+                    self.db,
+                    row.id,
+                    "raw.txt",
+                    b"R",
+                    channel="affinity_raw",
+                    batch="ab" * 8,
+                    folder_name="原始",
+                )
+                quiet = affinity_files.with_raw_data_notice(
+                    {"files": saved}, self.db, row.id, "affinity_excel",
+                )
+                self.assertNotIn("raw_data_notice", quiet)
+                self.assertIsNone(affinity_files.affinity_report_raw_notice(self.db, row.id, "flow_excel"))
+                self.assertIsNone(affinity_files.affinity_report_raw_notice(self.db, row.id, None))
+
+        old = self._order()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                affinity_files.add_archive(
+                    self.db, old.id, "old.xlsx", book, uploaded_by="旧人", channel="affinity_excel",
+                )
+                record = self.db.scalar(
+                    select(DiscoverySynthesisFile).where(
+                        DiscoverySynthesisFile.order_id == old.id,
+                        DiscoverySynthesisFile.file_kind == "affinity_excel",
+                    )
+                )
+                record.created_at = datetime(2026, 12, 10, 18, 0, 0)
+                self.db.commit()
+                listed_files = affinity_files.list_files(self.db, old.id)
+                self.assertTrue(listed_files)
+                self.assertTrue(all("raw_data_notice" not in item for item in listed_files))
+                edited = service.save(self.db, {"id": old.id, "remark": "只改备注"}, created_by="测试员")
+                self.assertNotIn("raw_data_notice", edited)
+                self.assertEqual(edited["remark"], "只改备注")
+                self.db.refresh(record)
+                self.assertEqual(record.created_at, datetime(2026, 12, 10, 18, 0, 0))
+                before = affinity_files.with_raw_data_notice(
+                    {}, self.db, old.id, "affinity_excel", on=date(2026, 12, 10),
+                )
+                self.assertNotIn("raw_data_notice", before)
+                again = affinity_files.add_archive(
+                    self.db, old.id, "new.xlsx", book, uploaded_by="谢名姣", channel="affinity_excel",
+                )
+                reminded = affinity_files.with_raw_data_notice(
+                    {"files": again}, self.db, old.id, "affinity_excel", on=date(2026, 12, 11),
+                )
+                self.assertEqual(reminded["raw_data_notice"], affinity_files.RAW_DATA_NOTICE)
+                names = {item["original_name"] for item in again}
+                self.assertIn("old.xlsx", names)
+                self.assertIn("new.xlsx", names)
 
 
 def _result_xlsx(header: str, values: list[str]) -> bytes:

@@ -409,7 +409,8 @@ def upload_affinity_file(
         batch=batch,
         folder_name=folder_name,
     )
-    return success(_files_payload(db, order_id, saved, context))
+    payload = _files_payload(db, order_id, saved, context)
+    return success(affinity_files.with_raw_data_notice(payload, db, order_id, channel))
 
 
 @router.post(

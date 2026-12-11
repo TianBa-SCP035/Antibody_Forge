@@ -2476,6 +2476,9 @@ export default {
       try {
         const saved = await uploadSynthesisFile(row.id, file, entry.kind)
         this.applyResultFiles(row, saved)
+        if (entry.kind === 'affinity_excel' && saved?.raw_data_notice) {
+          ElMessage.warning(saved.raw_data_notice)
+        }
         const latest = this.slotFile(row, entry.kind)
         const browseAll = entry.browse === 'all'
         if (!this.resultStage) {

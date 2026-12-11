@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import zipfile
 import zlib
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -22,7 +22,7 @@ from integrations.drm_service import decrypt_upload_file_if_available, office_st
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from modules.discovery.synthesis_progress.constants import FLOW_PAGE_DONE, STATUS_CANCELLED, STATUS_COMPLETED
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
-from utils.clock import now_local
+from utils.clock import now_local, today_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
 _File = DiscoverySynthesisFile
@@ -45,6 +45,9 @@ AFFINITY_RESULT_KIND = "affinity_excel"
 AFFINITY_TOUCH_KIND = "aff_touch"
 AFFINITY_TOUCH_PATH = "affinity-touch/stamp"
 AFFINITY_RAW_KIND = "affinity_raw"
+# 这一天起，新上传亲和力报告且同单还没有原始数据时，只在当次响应里提醒上传人。不写库、不拦保存。
+RAW_DATA_REMIND_FROM = date(2026, 12, 11)
+RAW_DATA_NOTICE = "亲和力报告已保存，这张单还没有原始数据，请补传。"
 FLOW_EXCEL_KIND = "flow_excel"
 FLOW_PPT_KIND = "flow_ppt"
 FUNC_EXP_KIND = "func_exp"
@@ -540,6 +543,45 @@ def add_archive(
             path.unlink(missing_ok=True)
         raise
     return list_files(db, row.id)
+
+
+def affinity_report_raw_notice(
+    db: Session,
+    order_id: int,
+    channel: str | None,
+    *,
+    on: date | None = None,
+) -> str | None:
+    """新上传的亲和力报告若同单还没有原始数据，返回给当次上传人的提醒。
+
+    2026-12-11 之前不提醒。不看历史报告，也不把提醒写进工单。
+    """
+    if channel != AFFINITY_RESULT_KIND:
+        return None
+    if (on or today_local()) < RAW_DATA_REMIND_FROM:
+        return None
+    found = db.scalar(
+        select(_File.id)
+        .where(_File.order_id == order_id, _File.file_kind == AFFINITY_RAW_KIND)
+        .limit(1)
+    )
+    if found:
+        return None
+    return RAW_DATA_NOTICE
+
+
+def with_raw_data_notice(
+    payload: dict[str, Any],
+    db: Session,
+    order_id: int,
+    channel: str | None,
+    *,
+    on: date | None = None,
+) -> dict[str, Any]:
+    notice = affinity_report_raw_notice(db, order_id, channel, on=on)
+    if notice:
+        payload["raw_data_notice"] = notice
+    return payload
 
 
 def upload_file(

@@ -46,6 +46,7 @@
         <ElTableColumn prop="mouse_count" label="免疫只数" width="96" />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn label="操作" width="96" align="center">
           <template #default="{ row }">
             <ElButton

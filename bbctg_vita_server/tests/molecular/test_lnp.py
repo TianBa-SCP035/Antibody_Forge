@@ -174,7 +174,16 @@ class QuantityTests(unittest.TestCase):
         weekly = drafts.weekly_drafts(projects, mice, antigens, steps, date(2026, 12, 7))
         self.assertEqual(len(weekly), 1)
         self.assertEqual(weekly[0]["single_amount"], "37")
-        self.assertEqual(weekly[0]["lipid"], "SM102+AA")
+        self.assertIsNone(weekly[0]["lipid"])
+        for step in steps:
+            if step["antigen_id"] == "A1" and step["date_actual"] == "2026-12-08":
+                step["lipid_name"] = "ALC"
+                step["other_component"] = "ATP"
+        handed = drafts.weekly_drafts(
+            projects, mice, antigens, steps, date(2026, 12, 7), with_handoff=True,
+        )
+        self.assertEqual(handed[0]["lipid"], "ALC")
+        self.assertEqual(handed[0]["other_component"], "ATP")
         self.assertNotIn("concentration", weekly[0])
         self.assertEqual(weekly[0]["owner_name"], "李婉绮")
         blank_owner = drafts.weekly_drafts(
@@ -448,10 +457,12 @@ class LnpServiceTests(DbTestCase):
             experiment_id="P101", antigen_id="A2", antigen_name="蛋白X", antigen_type="蛋白", species="鼠",
         ))
         self.db.add(SerumImmStep(
-            experiment_id="P101", group_id="G1", antigen_id="A1", antigen_dose="2.5", date_actual="2026-12-08",
+            experiment_id="P101", group_id="G1", antigen_id="A1", antigen_dose="2.5",
+            date_actual="2026-12-08", lipid_name="SM102+AA",
         ))
         self.db.add(SerumImmStep(
-            experiment_id="P101", group_id="G2", antigen_id="A1", antigen_dose="3", date_actual="2026-12-08",
+            experiment_id="P101", group_id="G2", antigen_id="A1", antigen_dose="3",
+            date_actual="2026-12-08", lipid_name="SM102+AA",
         ))
         self.db.add(SerumImmStep(
             experiment_id="P101", group_id="G3", antigen_id="A2", antigen_dose="9", date_actual="2026-12-08",
@@ -753,6 +764,7 @@ class LnpServiceTests(DbTestCase):
         self.db.add(SerumImmStep(
             experiment_id="E-W", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            lipid_name="ALC", other_component="ATP",
         ))
         self.db.add(SerumImmStep(
             experiment_id="E-W", group_id="G1", antigen_id="A1", stage_name="冲击免疫",
@@ -806,7 +818,10 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(by_code["P-W"]["mouse_count"], "10")
         self.assertEqual(by_code["P-W"]["single_amount"], "100")
         self.assertEqual(by_code["P-W"]["species"], "人")
-        self.assertEqual(by_code["P-W"]["lipid"], "SM102")
+        self.assertEqual(by_code["P-W"]["lipid"], "ALC")
+        self.assertEqual(by_code["P-W"]["other_component"], "ATP")
+        self.assertIsNone(by_code["P-L"]["lipid"])
+        self.assertIsNone(by_code["P-L"]["other_component"])
         self.assertEqual(by_code["P-W"]["cage_position"], "笼1")
         self.assertEqual(by_code["P-W"]["owner_name"], "王五")
         self.assertTrue(by_code["P-W"]["can_confirm"])
@@ -901,7 +916,8 @@ class LnpServiceTests(DbTestCase):
         step = SerumImmStep(
             experiment_id="E-V", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume=" 200ul ",
-            adjuvant_name="ADDAVAX", date_actual="2026-12-08",
+            adjuvant_name="ADDAVAX", lipid_name="ALC", other_component="ATP",
+            date_actual="2026-12-08",
         )
         self.db.add(step)
         self.db.add(SerumImmProject(experiment_id="E-N", project_code="P-N", target_name="空", owner="王五"))
@@ -923,12 +939,14 @@ class LnpServiceTests(DbTestCase):
         self.db.add(SerumImmStep(
             experiment_id="E-M", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="1ul",
-            adjuvant_name="CFA", date_actual="2026-12-08",
+            adjuvant_name="CFA", lipid_name="SM102", other_component="AA氨基酸",
+            date_actual="2026-12-08",
         ))
         self.db.add(SerumImmStep(
             experiment_id="E-M", group_id="G2", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume="2ul",
-            adjuvant_name="IFA", date_actual="2026-12-08",
+            adjuvant_name="IFA", lipid_name="ALC", other_component="ATP",
+            date_actual="2026-12-08",
         ))
         self.db.add(SerumImmProject(experiment_id="E-B", project_code="P-B", target_name="冲击", owner="王五"))
         self.db.add(SerumImmMouse(experiment_id="E-B", group_id="G1", mouse_count="3"))
@@ -938,7 +956,8 @@ class LnpServiceTests(DbTestCase):
         self.db.add(SerumImmStep(
             experiment_id="E-B", group_id="G1", antigen_id="A1", stage_name="冲击",
             antigen_dose="9ug", injection_volume="50ul", lnp_prep_volume="不进中转",
-            adjuvant_name="冲击佐剂", date_actual="2026-12-09",
+            adjuvant_name="冲击佐剂", lipid_name="不猜", other_component="ATP",
+            date_actual="2026-12-09",
         ))
         self.db.add(MolecularLnpOrder(
             lnp_order_id="LNP-TEMP-V", project_code="P-TEMP", order_kind="常规", status="未开始",
@@ -952,11 +971,17 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(by_code["P-V"]["prepared_concentration"], "10ug/100ul")
         self.assertEqual(by_code["P-V"]["lnp_prep_volume"], "200ul")
         self.assertEqual(by_code["P-V"]["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(by_code["P-V"]["lipid"], "ALC")
+        self.assertEqual(by_code["P-V"]["other_component"], "ATP")
         self.assertEqual(by_code["P-N"]["adjuvant_name"], "无")
         self.assertIsNone(by_code["P-N"]["lnp_prep_volume"])
+        self.assertIsNone(by_code["P-N"]["lipid"])
+        self.assertIsNone(by_code["P-N"]["other_component"])
         self.assertEqual(by_code["P-M"]["prepared_concentration"], "10ug/100ul")
         self.assertIsNone(by_code["P-M"]["lnp_prep_volume"])
         self.assertIsNone(by_code["P-M"]["adjuvant_name"])
+        self.assertIsNone(by_code["P-M"]["lipid"])
+        self.assertIsNone(by_code["P-M"]["other_component"])
         self.db.refresh(blank)
         self.assertEqual(blank.adjuvant_name, "-")
 
@@ -974,25 +999,35 @@ class LnpServiceTests(DbTestCase):
         order_by_code = {item["project_code"]: item for item in orders["items"]}
         self.assertEqual(order_by_code["P-V"]["adjuvant_name"], "ADDAVAX")
         self.assertEqual(order_by_code["P-V"]["lnp_prep_volume"], "200ul")
+        self.assertEqual(order_by_code["P-V"]["lipid"], "ALC")
+        self.assertEqual(order_by_code["P-V"]["other_component"], "ATP")
         self.assertIsNone(order_by_code["P-V"]["concentration"])
         self.assertEqual(order_by_code["P-N"]["adjuvant_name"], "无")
+        self.assertIsNone(order_by_code["P-N"]["lipid"])
         self.assertEqual(order_by_code["P-B"]["lnp_prep_volume"], "不进中转")
         self.assertEqual(order_by_code["P-B"]["adjuvant_name"], "冲击佐剂")
+        self.assertEqual(order_by_code["P-B"]["lipid"], "不猜")
+        self.assertEqual(order_by_code["P-B"]["other_component"], "ATP")
         self.assertIsNone(order_by_code["P-TEMP"]["adjuvant_name"])
         self.assertIsNone(order_by_code["P-TEMP"]["lnp_prep_volume"])
+        self.assertIsNone(order_by_code["P-TEMP"]["lipid"])
+        self.assertIsNone(order_by_code["P-TEMP"]["other_component"])
         stored = self.db.scalar(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == "P-V"))
         self.assertIsNone(stored.concentration)
         self.assertNotIn("lnp_prep_volume", stored.to_dict())
         self.assertNotIn("adjuvant_name", stored.to_dict())
+        self.assertNotIn("lipid", stored.to_dict())
+        self.assertNotIn("other_component", stored.to_dict())
 
         step.lnp_prep_volume = "300ul"
+        step.lipid_name = "改了"
         self.db.commit()
         weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         shown = next(item for item in weekly["items"] if item["project_code"] == "P-V")
         self.assertEqual(shown["lnp_prep_volume"], "300ul")
         self.assertEqual(shown["single_amount"], "100")
         self.db.refresh(row)
-        self.assertEqual(row.lipid, "SM102")
+        self.assertEqual(row.lipid, "ALC")
         self.assertEqual(row.qc_encapsulation, "包")
         self.assertEqual(row.qc_concentration, "浓")
         self.assertEqual(row.qc_particle_size, "径")

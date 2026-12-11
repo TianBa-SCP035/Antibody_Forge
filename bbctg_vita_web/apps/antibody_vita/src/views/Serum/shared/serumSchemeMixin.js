@@ -1,5 +1,6 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { extractApiError } from '#/api/errors'
+import { fetchSerumStepChoices } from '#/api/serum'
 import { fetchCatalogTargetOptions } from '#/api/options'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { SERUM_MOUSE_STRAIN_CATEGORY_OPTIONS, SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
@@ -92,6 +93,8 @@ export default {
       targetOptions: [],
       mouseStrainCategoryOptions: SERUM_MOUSE_STRAIN_CATEGORY_OPTIONS,
       mouseStrainOptions: SERUM_MOUSE_STRAIN_OPTIONS,
+      lipidChoices: ['SM102', 'ALC'],
+      additiveChoices: ['AA氨基酸', 'ATP'],
       remarkDialogVisible: false,
       currentRemark: '',
       currentRemarkRow: null,
@@ -127,6 +130,7 @@ export default {
   created() {
     this.initRequest = createLatestRequest()
     this.targetRequest = createLatestRequest()
+    this.loadStepChoices()
   },
   deactivated() {
     this.onTargetDropdownVisible(false)
@@ -139,6 +143,15 @@ export default {
     this.targetRequest.cancel()
   },
   methods: {
+    async loadStepChoices() {
+      try {
+        const data = await fetchSerumStepChoices()
+        if (Array.isArray(data?.lipid) && data.lipid.length) this.lipidChoices = data.lipid
+        if (Array.isArray(data?.additive) && data.additive.length) this.additiveChoices = data.additive
+      } catch {
+        // 接口没回来时先用预设
+      }
+    },
     addDays(date, days) {
       const targetDate = new Date(date)
       targetDate.setDate(date.getDate() + days)
@@ -188,6 +201,8 @@ export default {
         cpg_dose: '20µg',
         injection_volume: '100µL',
         lnp_prep_volume: '',
+        lipid_name: '',
+        other_component: '',
         route: 's.c.',
         injection_site: '颈部+尾根部',
         remark: ''

@@ -23,6 +23,7 @@ from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
     SerumImmStep,
+    SerumImmStepChoice,
     SerumImmWorkbench,
     SerumTiterOrder,
     SerumTiterPc,
@@ -68,6 +69,59 @@ ONGOING_FIXED_STATUSES = frozenset({"加免中"})
 def is_ongoing_status(status: Any) -> bool:
     text = str(status or "")
     return text in ONGOING_FIXED_STATUSES or any(mark in text for mark in ONGOING_STATUS_MARKS)
+
+
+STEP_CHOICE_LIPID = "lipid"
+STEP_CHOICE_ADDITIVE = "additive"
+STEP_CHOICE_PRESETS = (
+    (STEP_CHOICE_LIPID, "SM102"),
+    (STEP_CHOICE_LIPID, "ALC"),
+    (STEP_CHOICE_ADDITIVE, "AA氨基酸"),
+    (STEP_CHOICE_ADDITIVE, "ATP"),
+)
+_STEP_CHOICE_FIELDS = {
+    STEP_CHOICE_LIPID: "lipid_name",
+    STEP_CHOICE_ADDITIVE: "other_component",
+}
+_STEP_CHOICE_LIMIT = 64
+
+
+def remember_step_choices(db: Session, steps: list[dict] | None) -> None:
+    """预设和这次步骤里的非空名字补进选项表。不删已有选项。"""
+    pending: list[tuple[str, str]] = list(STEP_CHOICE_PRESETS)
+    for step in steps or []:
+        if not isinstance(step, dict):
+            continue
+        for kind, field in _STEP_CHOICE_FIELDS.items():
+            text = str(step.get(field) or "").strip()
+            if text:
+                pending.append((kind, text[:_STEP_CHOICE_LIMIT]))
+    existing = {
+        (row.kind, row.name)
+        for row in db.scalars(select(SerumImmStepChoice)).all()
+    }
+    for kind, name in pending:
+        if (kind, name) in existing:
+            continue
+        db.add(SerumImmStepChoice(kind=kind, name=name))
+        existing.add((kind, name))
+
+
+def step_choice_lists(db: Session) -> dict[str, list[str]]:
+    grouped = {STEP_CHOICE_LIPID: [], STEP_CHOICE_ADDITIVE: []}
+    seen = {STEP_CHOICE_LIPID: set(), STEP_CHOICE_ADDITIVE: set()}
+    for kind, name in STEP_CHOICE_PRESETS:
+        grouped[kind].append(name)
+        seen[kind].add(name)
+    rows = db.scalars(select(SerumImmStepChoice).order_by(SerumImmStepChoice.id.asc())).all()
+    for row in rows:
+        kind = str(row.kind or "")
+        name = str(row.name or "").strip()
+        if kind not in grouped or not name or name in seen[kind]:
+            continue
+        grouped[kind].append(name)
+        seen[kind].add(name)
+    return grouped
 
 
 EXPERIMENT_CHILD_MODELS = (
@@ -962,6 +1016,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
         new_targets = bulk_insert(db, SerumTiterTarget, data["titer_targets"], new_eid)
         new_pcs = bulk_insert(db, SerumTiterPc, data["titer_pcs"], new_eid)
 
+    remember_step_choices(db, data.get("steps"))
     mouse_groups = data.get("mouse_groups", [])
     project.mouse_strain = join_strain_parts(mouse_groups, "mouse_strain") or ""
     project.mouse_strain_category = join_strain_parts(mouse_groups, "mouse_strain_category") or ""

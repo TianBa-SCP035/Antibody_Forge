@@ -563,6 +563,20 @@
                         <el-input v-model="row.lnp_prep_volume" size="small" />
                     </template>
                 </el-table-column>
+                <el-table-column label="脂质体" min-width="110">
+                     <template #default="{ row }">
+                        <el-select v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%">
+                            <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
+                        </el-select>
+                    </template>
+                </el-table-column>
+                <el-table-column label="其它添加组分" min-width="130">
+                     <template #default="{ row }">
+                        <el-select v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%">
+                            <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
+                        </el-select>
+                    </template>
+                </el-table-column>
                 <el-table-column label="途径" min-width="90">
                      <template #default="{ row }">
                         <el-select v-model="row.route" size="small" filterable allow-create default-first-option style="width:100%" @change="handleRouteChange(row)">
@@ -1409,6 +1423,7 @@ export default {
           lastResponse = response
           if (this.formRevision > this.savedRevision) this.saveQueued = true
         }
+        await this.loadStepChoices()
         return lastResponse
       })()
 

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from core.errors import ConflictError
 from db.session import get_db
@@ -14,6 +14,7 @@ from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
     SerumImmStep,
+    SerumImmStepChoice,
     SerumImmWorkbench,
     SerumTiterOrder,
 )
@@ -119,6 +120,7 @@ class SerumSaveConflictTests(DbTestCase):
     tables = (
         SerumImmProject,
         SerumImmWorkbench,
+        SerumImmStepChoice,
         *EXPERIMENT_RELATED_MODELS,
     )
 
@@ -205,6 +207,41 @@ class SerumSaveConflictTests(DbTestCase):
         kept_step = next(item for item in kept["steps"] if item["stage_name"] == "一免")
         self.assertEqual(kept_step["lnp_prep_volume"], "50 ul")
         self.assertIsNone(self.db.scalar(select(SerumImmStep).where(SerumImmStep.stage_name == "采血")).lnp_prep_volume)
+
+    def test_save_keeps_hand_filled_lipid_and_adds_choice(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{"antigen_id": "1", "antigen_name": "h-LNP(SM102)", "antigen_type": "LNP"}]
+        detail["steps"] = [
+            {
+                "group_id": "G1",
+                "stage_name": "一免",
+                "antigen_id": "1",
+                "lipid_name": " 新脂质 ",
+                "other_component": " 新组分 ",
+            },
+            {"group_id": "G1", "stage_name": "采血", "antigen_id": "1"},
+        ]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_stage = {item["stage_name"]: item for item in again["steps"]}
+        self.assertEqual(by_stage["一免"]["lipid_name"], "新脂质")
+        self.assertEqual(by_stage["一免"]["other_component"], "新组分")
+        self.assertIsNone(by_stage["采血"]["lipid_name"])
+        self.assertIsNone(by_stage["采血"]["other_component"])
+        listed = serum.step_choice_lists(self.db)
+        self.assertEqual(listed["lipid"][:2], ["SM102", "ALC"])
+        self.assertIn("新脂质", listed["lipid"])
+        self.assertEqual(listed["additive"][:2], ["AA氨基酸", "ATP"])
+        self.assertIn("新组分", listed["additive"])
+        by_stage["一免"]["lipid_name"] = ""
+        by_stage["一免"]["other_component"] = ""
+        serum.save_serum(self.db, again)
+        kept = serum.step_choice_lists(self.db)
+        self.assertIn("新脂质", kept["lipid"])
+        self.assertIn("新组分", kept["additive"])
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(SerumImmStepChoice)), 6)
 
 
 class ProjectAccessTests(unittest.TestCase):

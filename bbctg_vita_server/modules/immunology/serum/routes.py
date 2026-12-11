@@ -133,6 +133,14 @@ def delete(
     return success({"action": action, "message": message})
 
 
+@router.get(
+    "/step_choices",
+    dependencies=[require("serum.page.edit", "serum.page.detail", "serum.page.workbench")],
+)
+def step_choices(db: Session = Depends(get_db)) -> dict:
+    return success(service.step_choice_lists(db))
+
+
 @router.get("/filter_options", dependencies=[require("serum.page.list")])
 def filter_options(
     db: Session = Depends(get_db),

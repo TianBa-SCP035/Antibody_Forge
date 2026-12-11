@@ -83,6 +83,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "mouse_count": draft.get("mouse_count"),
             "cage_position": draft.get("cage_position"),
             "lipid": draft.get("lipid"),
+            "other_component": draft.get("other_component"),
             "confirmed": confirmed,
             "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
         }

@@ -10,6 +10,7 @@ from main import create_app
 from models.immunology import (
     SerumImmMouse,
     SerumImmProject,
+    SerumImmStepChoice,
     SerumImmWorkbench,
 )
 from models.system import SysFeatureFlag
@@ -27,6 +28,7 @@ class WorkbenchTestCase(DbTestCase):
     tables = (
         SerumImmProject,
         SerumImmWorkbench,
+        SerumImmStepChoice,
         *EXPERIMENT_RELATED_MODELS,
         Target,
     )
@@ -334,12 +336,19 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
             "antigen_id": "1",
             "injection_volume": "100µL",
             "lnp_prep_volume": " 80 ul ",
+            "lipid_name": " SM102 ",
+            "other_component": " ATP ",
         }]
         workbench_service.save_scheme(self.db, payload)
         saved = workbench_service.get_detail(self.db, created["id"])
         step = saved["steps"][0]
         self.assertEqual(step["lnp_prep_volume"], "80 ul")
         self.assertEqual(step["injection_volume"], "100µL")
+        self.assertEqual(step["lipid_name"], "SM102")
+        self.assertEqual(step["other_component"], "ATP")
+        listed = serum_service.step_choice_lists(self.db)
+        self.assertEqual(listed["lipid"][:2], ["SM102", "ALC"])
+        self.assertEqual(listed["additive"][:2], ["AA氨基酸", "ATP"])
 
     def test_multi_options_round_trip_as_list(self):
         row = workbench_service.save(self.db, {"species_cross": ["猴", "人"], "immuno_method": "LNP，蛋白"})

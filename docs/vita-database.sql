@@ -493,6 +493,8 @@ CREATE TABLE IF NOT EXISTS serum_imm_step (
   cpg_dose VARCHAR(64) NULL COMMENT 'CpG剂量',
   injection_volume VARCHAR(64) NULL COMMENT '注射体积',
   lnp_prep_volume VARCHAR(64) NULL COMMENT 'LNP定容体积',
+  lipid_name VARCHAR(64) NULL COMMENT '脂质体',
+  other_component VARCHAR(64) NULL COMMENT '其它添加组分',
   route VARCHAR(32) NULL COMMENT '给药途径',
   injection_site VARCHAR(64) NULL COMMENT '给药部位',
   day_relative VARCHAR(16) NULL COMMENT '相对天数',
@@ -501,6 +503,14 @@ CREATE TABLE IF NOT EXISTS serum_imm_step (
   PRIMARY KEY (step_id),
   KEY idx_serum_imm_step_experiment_id (experiment_id)
 ) COMMENT='免疫实验步骤表';
+
+CREATE TABLE IF NOT EXISTS serum_imm_step_choice (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  kind VARCHAR(32) NOT NULL COMMENT '选项种类',
+  name VARCHAR(64) NOT NULL COMMENT '选项名称',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_serum_imm_step_choice_kind_name (kind, name)
+) COMMENT='免疫步骤下拉选项';
 
 CREATE TABLE IF NOT EXISTS serum_titer_pc (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

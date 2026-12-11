@@ -29,6 +29,7 @@ from modules.immunology.serum.service import (
     EXPERIMENT_RELATED_MODELS,
     TERMINAL_PROJECT_STATUSES,
     generate_next_id,
+    remember_step_choices,
     rename_experiment_related_records,
     update_project_identifiers,
 )
@@ -1817,6 +1818,7 @@ def save_scheme(
     new_pcs = _replace_owned_children(
         db, SerumTiterPc, sanitized_children["titer_pcs"], experiment_id
     )
+    remember_step_choices(db, sanitized_children["steps"])
     scheme_groups = sanitized_children["mouse_groups"]
     if len(scheme_groups) == 1:
         row.mouse_strain = str(scheme_groups[0].get("mouse_strain") or "").strip() or None

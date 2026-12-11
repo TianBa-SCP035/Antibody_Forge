@@ -12,10 +12,10 @@ from modules.molecular_cell.lnp.amount import (
     boost_amount,
     date_text,
     dosing_concentration,
+    filled_label,
     format_quantity,
     is_lnp_text,
     join_unique,
-    lipid_in_name,
     lnp_cage,
     lnp_pairs,
     prep_volume_label,
@@ -259,7 +259,7 @@ def weekly_drafts(
                 "species": str(antigen.get("species") or "").strip() or summary.get("species"),
                 "single_amount": format_quantity(amount) if amount is not None else None,
                 "immune_times": summary.get("immune_times"),
-                "lipid": lipid_in_name(name),
+                "lipid": filled_label(event_pairs, "lipid_name"),
                 "cage_position": lnp_cage(scheme_mice, event_pairs),
                 "antigen_name": name or None,
                 "gap_note": note if amount is None else None,
@@ -274,6 +274,7 @@ def weekly_drafts(
                     draft["project_id"] = project_id
                 draft["lnp_prep_volume"] = prep_volume_label(event_pairs)
                 draft["adjuvant_name"] = adjuvant_label(event_pairs)
+                draft["other_component"] = filled_label(event_pairs, "other_component")
             drafts.append(draft)
     return drafts
 
@@ -310,6 +311,8 @@ def project_step_labels(
         face = {
             "lnp_prep_volume": prep_volume_label(pairs),
             "adjuvant_name": adjuvant_label(pairs),
+            "lipid": filled_label(pairs, "lipid_name"),
+            "other_component": filled_label(pairs, "other_component"),
         }
         code = bucket["code"]
         if code:

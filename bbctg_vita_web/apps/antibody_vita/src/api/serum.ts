@@ -59,6 +59,10 @@ export function fetchSerumColumnValues(data: any, config?: PostConfig) {
   });
 }
 
+export function fetchSerumStepChoices(config?: RequestConfig) {
+  return requestClient.get<{ lipid: string[]; additive: string[] }>('/serum/step_choices', config);
+}
+
 export function fetchDetail(id: any, config?: RequestConfig) {
   return requestClient.get('/serum/detail', {
     params: { id },

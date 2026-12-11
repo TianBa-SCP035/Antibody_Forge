@@ -172,7 +172,12 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
     if codes or experiment_ids:
         projects, _mice, antigens, steps = _scheme_dicts(db, codes=codes, experiment_ids=experiment_ids)
         labels = project_step_labels(projects, antigens, steps)
-    empty = {"lnp_prep_volume": None, "adjuvant_name": None}
+    empty = {
+        "lnp_prep_volume": None,
+        "adjuvant_name": None,
+        "lipid": None,
+        "other_component": None,
+    }
     for item in items:
         code = str(item.get("project_code") or "").strip()
         experiment_id = str(item.get("experiment_id") or "").strip()
@@ -182,6 +187,8 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
         chosen = face or empty
         item["lnp_prep_volume"] = chosen["lnp_prep_volume"]
         item["adjuvant_name"] = chosen["adjuvant_name"]
+        item["lipid"] = chosen["lipid"]
+        item["other_component"] = chosen["other_component"]
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -309,6 +316,8 @@ def _scheme_dicts(
             "injection_volume": row.injection_volume,
             "lnp_prep_volume": row.lnp_prep_volume,
             "adjuvant_name": row.adjuvant_name,
+            "lipid_name": row.lipid_name,
+            "other_component": row.other_component,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }

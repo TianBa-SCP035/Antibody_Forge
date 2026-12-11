@@ -17,7 +17,7 @@ def is_lnp_text(value: Any) -> bool:
 
 
 def lipid_in_name(name: Any) -> str | None:
-    """抗原名括号里的脂质，例如 hMLCmRNA-LNP(SM102+AA) → SM102+AA。"""
+    """旧的抗原名括号解析。中转、下单和每周不再用它填脂质体。"""
     text = str(name or "").strip()
     if not is_lnp_text(text):
         return None
@@ -257,10 +257,15 @@ def _agreed(pairs: list[tuple[dict[str, Any], dict[str, Any]]], key: str) -> str
     return seen[0]
 
 
+def filled_label(pairs: list[tuple[dict[str, Any], dict[str, Any]]], key: str) -> str | None:
+    """这一格原文。空着或不一致就留空，不换算、不补单位。"""
+    text = _agreed(pairs, key)
+    return text or None
+
+
 def prep_volume_label(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:
     """LNP定容体积原文。空着或不一致就留空，不换算、不补单位。"""
-    text = _agreed(pairs, "lnp_prep_volume")
-    return text or None
+    return filled_label(pairs, "lnp_prep_volume")
 
 
 def adjuvant_label(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> str | None:

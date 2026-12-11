@@ -227,6 +227,8 @@ class SerumImmStep(Base):
     cpg_dose: Mapped[str | None] = mapped_column(String(64))
     injection_volume: Mapped[str | None] = mapped_column(String(64))
     lnp_prep_volume: Mapped[str | None] = mapped_column(String(64))
+    lipid_name: Mapped[str | None] = mapped_column(String(64))
+    other_component: Mapped[str | None] = mapped_column(String(64))
     route: Mapped[str | None] = mapped_column(String(32))
     injection_site: Mapped[str | None] = mapped_column(String(64))
     day_relative: Mapped[str | None] = mapped_column(String(16))
@@ -246,12 +248,27 @@ class SerumImmStep(Base):
             "cpg_dose": self.cpg_dose,
             "injection_volume": self.injection_volume,
             "lnp_prep_volume": self.lnp_prep_volume,
+            "lipid_name": self.lipid_name,
+            "other_component": self.other_component,
             "route": self.route,
             "injection_site": self.injection_site,
             "day_relative": self.day_relative,
             "date_actual": self.date_actual,
             "remark": self.remark,
         }
+
+
+class SerumImmStepChoice(Base):
+    __tablename__ = "serum_imm_step_choice"
+    __log_label__ = "免疫项目"
+    __audit_label__ = ("kind", "name")
+    __table_args__ = (
+        UniqueConstraint("kind", "name", name="uk_serum_imm_step_choice_kind_name"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
 class SerumTiterPc(Base):

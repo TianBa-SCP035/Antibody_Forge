@@ -31,7 +31,7 @@ _RNA_KIND_EXISTS = text(
 _RNA_KIND_ADD = text(
     "ALTER TABLE serum_imm_step "
     "ADD COLUMN rna_kind VARCHAR(64) NULL COMMENT 'RNA种类' AFTER other_component, "
-    "ALGORITHM=INSTANT, LOCK=NONE"
+    "ALGORITHM=INSTANT"
 )
 
 

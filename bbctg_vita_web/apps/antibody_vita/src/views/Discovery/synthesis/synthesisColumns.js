@@ -1060,6 +1060,22 @@ export function flowPlanDateToneClass(status) {
   return tone ? `flow-plan-tone-${tone}` : '';
 }
 
+/** td 上要同时有列类和色类，只回色类时浅底选择器对不上。 */
+export function flowPlanDateCellClass(status) {
+  return ['flow-plan-column', flowPlanDateToneClass(status)].filter(Boolean).join(' ');
+}
+
+/** 计划检测日期统一成 YYYY-MM-DD。空值返回空串，格子才显示占位。 */
+export function flowPlanDateText(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const month = String(value.getMonth() + 1).padStart(2, '0');
+    const day = String(value.getDate()).padStart(2, '0');
+    return `${value.getFullYear()}-${month}-${day}`;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? '').trim());
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
+}
+
 /** 有流式日期才是太阳。点过并记了 flow_redetect、日期又空着，才是乌云。 */
 export function flowDateWeather(row) {
   const date = String(row?.flow_date ?? '').trim();

@@ -630,17 +630,24 @@
             </div>
           </template>
           <template #flow_plan_date="{ row }">
-            <el-date-picker
-              class="flow-cell-editor flow-plan-date"
-              :model-value="row.flow_plan_date || ''"
-              type="date"
-              value-format="YYYY-MM-DD"
-              format="YYYY-MM-DD"
-              placeholder="计划检测"
-              :disabled="!canEditField(row, 'flow_plan_date')"
-              @change="(val) => onFlowPlanDateChange(row, val)"
-              @click.stop
-            />
+            <div class="flow-plan-date-cell" :class="flowPlanCellTone(row)" @click.stop>
+              <el-date-picker
+                class="flow-cell-editor flow-plan-date"
+                :class="flowPlanCellTone(row)"
+                :model-value="flowPlanCellText(row)"
+                type="date"
+                value-format="YYYY-MM-DD"
+                format="YYYY-MM-DD"
+                placeholder="计划检测"
+                :disabled="!canEditField(row, 'flow_plan_date')"
+                @update:model-value="(val) => onFlowPlanDateChange(row, val)"
+                @change="(val) => onFlowPlanDateChange(row, val)"
+              />
+              <span
+                class="flow-plan-date-text"
+                :class="{ 'is-empty': !flowPlanCellText(row) }"
+              >{{ flowPlanCellText(row) || '计划检测' }}</span>
+            </div>
           </template>
           <template #target_name="{ row }">
             <WorkbenchColorMark
@@ -1340,6 +1347,8 @@ import {
   flowPositiveRateText,
   flowAssayBadgeText,
   flowDateWeather,
+  flowPlanDateCellClass,
+  flowPlanDateText,
   flowPlanDateToneClass,
   targetNameTone,
   cellLinePreview as formatCellLinePreview,
@@ -1597,6 +1606,7 @@ export default {
       cellLineField: '',
       cellLineDraft: '',
       cellLineRow: null,
+      planDateHold: null,
       listQuery: emptyQuery(),
       optionLists: {
         ...fieldOptionLists(FIELDS),
@@ -3481,9 +3491,24 @@ export default {
       row.flow_recheck = false
       return this.persistRow(row, 'flow_status')
     },
-    onFlowPlanDateChange(row, value) {
+    flowPlanCellTone(row) {
+      return flowPlanDateToneClass(row?.flow_status)
+    },
+    flowPlanCellText(row) {
+      return flowPlanDateText(row?.flow_plan_date)
+    },
+    async onFlowPlanDateChange(row, value) {
       if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
-      return this.persistRowValue(row, 'flow_plan_date', value || '')
+      const text = flowPlanDateText(value)
+      const held = this.planDateHold
+      if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
+      row.flow_plan_date = text
+      if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
+      const saved = await this.persistRow(row, 'flow_plan_date')
+      if (!saved) return saved
+      const kept = flowPlanDateText(saved.flow_plan_date)
+      row.flow_plan_date = kept || text
+      return saved
     },
     onFlowRecheckChange(row, checked) {
       if (!row?.id || !this.canEditField(row, 'flow_recheck')) return
@@ -3505,7 +3530,7 @@ export default {
     workbenchCellClassName({ row, column }) {
       const key = column?.property || column?.columnKey || ''
       if (key === 'target_name') return cellColorClass(targetNameTone(row))
-      if (key === 'flow_plan_date') return flowPlanDateToneClass(row?.flow_status)
+      if (key === 'flow_plan_date') return flowPlanDateCellClass(row?.flow_status)
       return ''
     },
     selectedSheetRowsForColor(clickedRow = null) {
@@ -3687,9 +3712,7 @@ export default {
         classes.push('cell-line-sheet')
       }
       if (column?.field === 'flow_plan_date') {
-        classes.push('flow-plan-column')
-        const tone = flowPlanDateToneClass(row?.flow_status)
-        if (tone) classes.push(tone)
+        classes.push(flowPlanDateCellClass(row?.flow_status))
       }
       return classes.join(' ')
     },
@@ -3808,44 +3831,60 @@ export default {
   max-width: 100%;
   min-width: 0;
 }
+.flow-plan-date-cell {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+}
+.flow-plan-date-cell.flow-plan-tone-blue,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-blue),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-blue) {
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-blue),
+.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-input__wrapper) {
   background-color: #dbeafe !important; /* theme-ok：未检测、待检测、流式待检测和空状态浅蓝 */
 }
+.flow-plan-date-cell.flow-plan-tone-green,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-green),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-green) {
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-green),
+.flow-plan-date-cell.flow-plan-tone-green :deep(.el-input__wrapper) {
   background-color: #dcfce7 !important;
 }
+.flow-plan-date-cell.flow-plan-tone-purple,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-purple),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-purple) {
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-purple),
+.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-input__wrapper) {
   background-color: #f3e8ff !important;
 }
-.list-data-table :deep(td.flow-plan-column .cell),
-.list-data-table :deep(td.flow-plan-column .el-input__inner),
-.list-data-table :deep(td.flow-plan-column .el-input__prefix),
-.list-data-table :deep(td.flow-plan-column .el-input__suffix),
+.flow-plan-date-cell :deep(.el-input__wrapper) {
+  box-shadow: none;
+}
+.flow-plan-date-cell :deep(.el-input__prefix) {
+  display: none;
+}
+.flow-plan-date-cell :deep(.el-input__inner),
+.flow-plan-date-cell :deep(.el-input__inner::placeholder) {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.flow-plan-date-text {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 22px 0 8px;
+  pointer-events: none;
+  color: #14532d;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.flow-plan-date-text.is-empty {
+  color: var(--el-text-color-placeholder);
+}
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: #14532d;
-}
-.list-data-table :deep(td.flow-plan-column .el-input__wrapper) {
-  background: transparent;
-  box-shadow: none;
-}
-.table-card :deep(td.flow-plan-column .flow-plan-date) {
-  --el-input-text-color: #14532d;
-  --el-input-icon-color: #14532d;
-}
-.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner) {
-  color: #14532d;
-  -webkit-text-fill-color: #14532d;
-}
-.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner::placeholder) {
-  color: var(--el-text-color-placeholder);
-  -webkit-text-fill-color: var(--el-text-color-placeholder);
-}
-.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__wrapper) {
-  background: transparent;
-  box-shadow: none;
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),

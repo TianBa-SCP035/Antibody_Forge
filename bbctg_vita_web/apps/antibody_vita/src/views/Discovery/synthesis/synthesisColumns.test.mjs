@@ -7,6 +7,8 @@ import {
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
+  flowPlanDateCellClass,
+  flowPlanDateText,
   flowPlanDateToneClass,
   synthesisPlanFlowStatus,
   targetNameTone,
@@ -168,6 +170,13 @@ test('计划检测日期按流式状态分浅底', () => {
   }
   assert.equal(flowPlanDateToneClass('未检测（重检）'), '')
   assert.equal(flowPlanDateToneClass('流式不适用'), '')
+  assert.equal(flowPlanDateCellClass('需重检'), 'flow-plan-column flow-plan-tone-purple')
+  assert.equal(flowPlanDateCellClass(''), 'flow-plan-column flow-plan-tone-blue')
+  assert.equal(flowPlanDateText('2026-12-20'), '2026-12-20')
+  assert.equal(flowPlanDateText('2026-12-20T00:00:00'), '2026-12-20')
+  assert.equal(flowPlanDateText(new Date(2026, 11, 20)), '2026-12-20')
+  assert.equal(flowPlanDateText(''), '')
+  assert.equal(flowPlanDateText(null), '')
 })
 
 test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {

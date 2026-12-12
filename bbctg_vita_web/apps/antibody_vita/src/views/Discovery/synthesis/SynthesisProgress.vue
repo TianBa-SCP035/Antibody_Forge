@@ -1340,6 +1340,7 @@ import {
   flowPositiveRateText,
   flowAssayBadgeText,
   flowDateWeather,
+  flowPlanDateToneClass,
   targetNameTone,
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
@@ -3502,7 +3503,9 @@ export default {
       return text
     },
     workbenchCellClassName({ row, column }) {
-      if (column?.property === 'target_name') return cellColorClass(targetNameTone(row))
+      const key = column?.property || column?.columnKey || ''
+      if (key === 'target_name') return cellColorClass(targetNameTone(row))
+      if (key === 'flow_plan_date') return flowPlanDateToneClass(row?.flow_status)
       return ''
     },
     selectedSheetRowsForColor(clickedRow = null) {
@@ -3683,8 +3686,10 @@ export default {
       if (column?.field === 'transient_cell_line' || column?.field === 'tumor_cell_line') {
         classes.push('cell-line-sheet')
       }
-      if (!this.flowPending && column?.field === 'flow_plan_date') {
+      if (column?.field === 'flow_plan_date') {
         classes.push('flow-plan-column')
+        const tone = flowPlanDateToneClass(row?.flow_status)
+        if (tone) classes.push(tone)
       }
       return classes.join(' ')
     },
@@ -3803,29 +3808,36 @@ export default {
   max-width: 100%;
   min-width: 0;
 }
-.list-data-table :deep(td.flow-plan-column) {
-  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
+.table-card :deep(td.flow-plan-column.flow-plan-tone-blue),
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-blue) {
+  background-color: #dbeafe !important; /* theme-ok：未检测、待检测、流式待检测和空状态浅蓝 */
+}
+.table-card :deep(td.flow-plan-column.flow-plan-tone-green),
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-green) {
+  background-color: #dcfce7 !important;
+}
+.table-card :deep(td.flow-plan-column.flow-plan-tone-purple),
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-purple) {
+  background-color: #f3e8ff !important;
 }
 .list-data-table :deep(td.flow-plan-column .cell),
 .list-data-table :deep(td.flow-plan-column .el-input__inner),
 .list-data-table :deep(td.flow-plan-column .el-input__prefix),
-.list-data-table :deep(td.flow-plan-column .el-input__suffix) {
-  color: var(--el-color-white);
+.list-data-table :deep(td.flow-plan-column .el-input__suffix),
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
+  color: #14532d;
 }
 .list-data-table :deep(td.flow-plan-column .el-input__wrapper) {
   background: transparent;
   box-shadow: none;
 }
-.table-card :deep(.list-data-table .el-table__body tr td.flow-plan-column) {
-  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
-}
 .table-card :deep(td.flow-plan-column .flow-plan-date) {
-  --el-input-text-color: var(--el-color-white);
-  --el-input-icon-color: var(--el-color-white);
+  --el-input-text-color: #14532d;
+  --el-input-icon-color: #14532d;
 }
 .table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner) {
-  color: var(--el-color-white);
-  -webkit-text-fill-color: var(--el-color-white);
+  color: #14532d;
+  -webkit-text-fill-color: #14532d;
 }
 .table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner::placeholder) {
   color: var(--el-text-color-placeholder);
@@ -3834,10 +3846,6 @@ export default {
 .table-card :deep(td.flow-plan-column .flow-plan-date .el-input__wrapper) {
   background: transparent;
   box-shadow: none;
-}
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
-  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
-  color: var(--el-color-white);
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),

@@ -7,6 +7,7 @@ import {
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
+  flowPlanDateToneClass,
   synthesisPlanFlowStatus,
   targetNameTone,
   FLOW_PENDING_SHEET_COLUMNS,
@@ -153,6 +154,20 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   assert.ok(column(planned, 'flow_plan_date').minWidth >= 180)
   assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_plan_date').label, '计划检测日期')
   assert.equal(plannedKeys.filter((key) => key === 'flow_plan_date').length, 1)
+})
+
+test('计划检测日期按流式状态分浅底', () => {
+  for (const status of ['', null, undefined, '未检测', '待检测', '流式待检测']) {
+    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-blue')
+  }
+  for (const status of ['检测中', '待做PPT']) {
+    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-green')
+  }
+  for (const status of ['已完成', '流式已完成', '需重检', '  需重检  ']) {
+    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-purple')
+  }
+  assert.equal(flowPlanDateToneClass('未检测（重检）'), '')
+  assert.equal(flowPlanDateToneClass('流式不适用'), '')
 })
 
 test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {

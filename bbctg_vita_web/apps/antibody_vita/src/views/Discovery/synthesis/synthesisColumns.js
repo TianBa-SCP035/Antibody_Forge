@@ -1042,6 +1042,24 @@ export function flowAssayBadgeText(status, solo = false) {
   return FLOW_ASSAY_BADGE_TEXT[text] || '';
 }
 
+/** 计划检测日期格子底色，只看流式状态。空状态算浅蓝。没点名的状态不上色。 */
+const FLOW_PLAN_DATE_TONE = Object.freeze({
+  未检测: 'blue',
+  待检测: 'blue',
+  流式待检测: 'blue',
+  检测中: 'green',
+  待做PPT: 'green',
+  已完成: 'purple',
+  流式已完成: 'purple',
+  需重检: 'purple',
+});
+
+export function flowPlanDateToneClass(status) {
+  const text = String(status ?? '').trim();
+  const tone = text ? FLOW_PLAN_DATE_TONE[text] : 'blue';
+  return tone ? `flow-plan-tone-${tone}` : '';
+}
+
 /** 有流式日期才是太阳。点过并记了 flow_redetect、日期又空着，才是乌云。 */
 export function flowDateWeather(row) {
   const date = String(row?.flow_date ?? '').trim();

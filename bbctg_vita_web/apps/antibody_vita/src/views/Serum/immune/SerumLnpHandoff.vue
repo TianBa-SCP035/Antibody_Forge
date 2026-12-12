@@ -6,41 +6,68 @@
         <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。方案里有实际日期的常规 LNP 列在下面。冲击免不再自动进来，在这页手填。确认后才出现在每周需求推送。</p>
       </div>
       <div class="header-actions">
-        <span class="total-count">{{ total ? `共 ${total} 条` : '这一周没有' }}</span>
+        <span class="total-count">{{ countLabel }}</span>
       </div>
     </div>
 
     <div class="filter-strip">
-      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" @change="getList">
+      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
-    </div>
-
-    <div class="manual-strip">
-      <ElSelect v-model="manual.order_kind" class="kind-pick" placeholder="类型">
-        <ElOption label="常规" value="常规" />
-        <ElOption label="冲击" value="冲击" />
-      </ElSelect>
-      <ElInput v-model="manual.project_code" class="manual-code" maxlength="64" clearable placeholder="项目编号" />
-      <ElInput v-model="manual.target_name" class="manual-target" maxlength="128" clearable placeholder="靶点" />
-      <ElInput v-model="manual.species" class="manual-species" maxlength="64" clearable placeholder="种属" />
-      <ElInput v-model="manual.single_amount" class="manual-amount" maxlength="64" clearable placeholder="需求量" />
-      <ElInput v-model="manual.cage_position" class="manual-cage" maxlength="255" clearable placeholder="笼位" />
-      <ElButton plain :loading="adding" @click="addManual">加入</ElButton>
+      <ElButton plain @click="manualOpen = true">加入</ElButton>
+      <ElButton
+        plain
+        type="primary"
+        :disabled="confirming || !visibleSelectedCount"
+        :loading="confirming && !confirmingKey"
+        @click="confirmSelected"
+      >
+        确认所选
+      </ElButton>
+      <ElButton plain :loading="exporting" @click="exportVisible">导出</ElButton>
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
     </div>
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
         v-loading="loading"
-        :data="rows"
+        :data="displayRows"
         size="large"
         border
         stripe
         class="list-data-table"
-        empty-text="这一周没有 LNP 免疫"
+        :empty-text="tableEmptyText"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
       >
-        <ElTableColumn prop="order_kind" label="类型" width="72" />
-        <ElTableColumn label="项目号" min-width="120" show-overflow-tooltip>
+        <ElTableColumn v-if="showSelectColumn" width="46" align="center">
+          <template #header>
+            <ElCheckbox
+              v-if="confirmableRows.length"
+              :model-value="allConfirmableChecked"
+              :indeterminate="someConfirmableChecked"
+              @change="toggleAllConfirmable"
+              @click.stop
+            />
+          </template>
+          <template #default="{ row }">
+            <ElCheckbox
+              v-if="row.can_confirm && row.source_key"
+              :model-value="selectedKeys.includes(row.source_key)"
+              @change="(checked) => toggleRow(row, checked)"
+              @click.stop
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="88">
+          <template #header>
+            <WorkbenchHeaderLabel label="类型" v-bind="headerMenuStates.order_kind" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="project_code" label="项目号" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
+          </template>
           <template #default="{ row }">
             <span
               v-if="row.project_id != null && row.project_id !== ''"
@@ -50,17 +77,61 @@
             <span v-else>{{ row.project_code }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="target_name" label="靶点" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="species" label="免疫种属" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="single_amount" label="免疫总量" min-width="100" />
-        <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="owner_name" label="免疫负责人" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="mouse_count" label="免疫只数" width="96" />
-        <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
-        <ElTableColumn prop="rna_kind" label="RNA种类" min-width="120" show-overflow-tooltip />
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="species" prop="species" label="免疫种属" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="免疫种属" v-bind="headerMenuStates.species" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="single_amount" prop="single_amount" label="免疫总量" min-width="110">
+          <template #header>
+            <WorkbenchHeaderLabel label="免疫总量" v-bind="headerMenuStates.single_amount" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="adjuvant_name" prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="佐剂" v-bind="headerMenuStates.adjuvant_name" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="lnp_prep_volume" prop="lnp_prep_volume" label="LNP定容体积" min-width="130" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="LNP定容体积" v-bind="headerMenuStates.lnp_prep_volume" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="owner_name" prop="owner_name" label="免疫负责人" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="免疫负责人" v-bind="headerMenuStates.owner_name" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="mouse_count" prop="mouse_count" label="免疫只数" width="110">
+          <template #header>
+            <WorkbenchHeaderLabel label="免疫只数" v-bind="headerMenuStates.mouse_count" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="cage_position" prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="笼位" v-bind="headerMenuStates.cage_position" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="lipid" prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="脂质体" v-bind="headerMenuStates.lipid" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="other_component" prop="other_component" label="其它添加组分" min-width="140" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="其它添加组分" v-bind="headerMenuStates.other_component" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="rna_kind" prop="rna_kind" label="RNA种类" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="RNA种类" v-bind="headerMenuStates.rna_kind" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="操作" width="96" align="center">
           <template #default="{ row }">
             <ElButton
@@ -68,6 +139,7 @@
               size="small"
               plain
               :loading="confirmingKey === row.source_key"
+              :disabled="confirming && confirmingKey !== row.source_key"
               @click="confirmRow(row)"
             >
               确认
@@ -77,6 +149,49 @@
         </ElTableColumn>
       </ElTable>
     </ElCard>
+
+    <ElDialog
+      v-model="manualOpen"
+      title="加入项目"
+      width="440px"
+      append-to-body
+    >
+      <div class="manual-fields">
+        <label class="manual-field">
+          <span>类型</span>
+          <ElSelect v-model="manual.order_kind" placeholder="类型">
+            <ElOption label="常规" value="常规" />
+            <ElOption label="冲击" value="冲击" />
+          </ElSelect>
+        </label>
+        <label class="manual-field">
+          <span>项目编号</span>
+          <ElInput v-model="manual.project_code" maxlength="64" clearable placeholder="项目编号" />
+        </label>
+        <label class="manual-field">
+          <span>靶点</span>
+          <ElInput v-model="manual.target_name" maxlength="128" clearable placeholder="靶点" />
+        </label>
+        <label class="manual-field">
+          <span>种属</span>
+          <ElInput v-model="manual.species" maxlength="64" clearable placeholder="种属" />
+        </label>
+        <label class="manual-field">
+          <span>需求量</span>
+          <ElInput v-model="manual.single_amount" maxlength="64" clearable placeholder="需求量" />
+        </label>
+        <label class="manual-field">
+          <span>笼位</span>
+          <ElInput v-model="manual.cage_position" maxlength="255" clearable placeholder="笼位" />
+        </label>
+      </div>
+      <template #footer>
+        <ElButton @click="manualOpen = false">取消</ElButton>
+        <ElButton type="primary" :loading="adding" @click="addManual">确定</ElButton>
+      </template>
+    </ElDialog>
+
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
 
@@ -84,6 +199,8 @@
 import {
   ElButton,
   ElCard,
+  ElCheckbox,
+  ElDialog,
   ElInput,
   ElMessage,
   ElOption,
@@ -92,8 +209,43 @@ import {
   ElTableColumn,
 } from 'element-plus'
 
-import { notifyApiError } from '#/api/errors'
-import { addSerumLnpHandoff, confirmSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { notifyApiError, resolveUserMessage } from '#/api/errors'
+import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
+import { listPageMixin } from '#/utils/listPage'
+import {
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
+
+const HEADER_COLUMNS = Object.freeze({
+  order_kind: { type: 'enum', label: '类型', values: 'all' },
+  project_code: { type: 'enum', label: '项目号', values: 'all' },
+  target_name: { type: 'enum', label: '靶点', values: 'all' },
+  species: { type: 'enum', label: '免疫种属', values: 'all' },
+  single_amount: { type: 'enum', label: '免疫总量', values: 'all' },
+  adjuvant_name: { type: 'enum', label: '佐剂', values: 'all' },
+  lnp_prep_volume: { type: 'enum', label: 'LNP定容体积', values: 'all' },
+  owner_name: { type: 'enum', label: '免疫负责人', values: 'all' },
+  mouse_count: { type: 'enum', label: '免疫只数', values: 'all' },
+  cage_position: { type: 'enum', label: '笼位', values: 'all' },
+  lipid: { type: 'enum', label: '脂质体', values: 'all' },
+  other_component: { type: 'enum', label: '其它添加组分', values: 'all' },
+  rna_kind: { type: 'enum', label: 'RNA种类', values: 'all' },
+})
+
+function emptyManual() {
+  return {
+    order_kind: '常规',
+    project_code: '',
+    target_name: '',
+    species: '',
+    single_amount: '',
+    cage_position: '',
+  }
+}
 
 function isoDate(day) {
   const month = String(day.getMonth() + 1).padStart(2, '0')
@@ -107,6 +259,14 @@ function mondayOf(day) {
   const delta = dow === 0 ? -6 : 1 - dow
   date.setDate(date.getDate() + delta)
   return date
+}
+
+function mondayKey(iso) {
+  const [year, month, day] = String(iso || '').slice(0, 10).split('-').map(Number)
+  if (!year || !month || !day) return ''
+  const date = new Date(year, month - 1, day)
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return ''
+  return isoDate(mondayOf(date))
 }
 
 function weekLabel(iso) {
@@ -132,16 +292,49 @@ function buildWeeks() {
   return weeks
 }
 
+function cellText(row, key) {
+  const raw = row?.[key]
+  if (raw == null) return ''
+  return String(raw).trim()
+}
+
+function rowMatchesFilters(row, filters) {
+  for (const [key, state] of Object.entries(filters || {})) {
+    if (!state) continue
+    const text = cellText(row, key)
+    if (Array.isArray(state.values) && !state.values.map((item) => String(item)).includes(text)) return false
+    if (Array.isArray(state.exclude) && state.exclude.map((item) => String(item)).includes(text)) return false
+    const op = state.condition?.op
+    if (op === 'blank' && text !== '') return false
+    if (op === 'not_blank' && text === '') return false
+  }
+  return true
+}
+
+function rowTag(row) {
+  const code = String(row?.project_code || '').trim() || '未填项目号'
+  const target = String(row?.target_name || '').trim()
+  const kind = String(row?.order_kind || '').trim()
+  return [code, target, kind].filter(Boolean).join(' / ')
+}
+
 export default {
   name: 'SerumLnpHandoff',
+  mixins: [listPageMixin, workbenchHeaderMenuMixin],
+  listFilterKey: 'serumLnpHandoff',
   components: {
     ElButton,
     ElCard,
+    ElCheckbox,
+    ElDialog,
     ElInput,
     ElOption,
     ElSelect,
     ElTable,
     ElTableColumn,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
   },
   data() {
     const current = isoDate(mondayOf(new Date()))
@@ -151,30 +344,153 @@ export default {
       rows: [],
       total: 0,
       loading: false,
+      confirming: false,
       confirmingKey: '',
       adding: false,
-      manual: {
-        order_kind: '常规',
-        project_code: '',
-        target_name: '',
-        species: '',
-        single_amount: '',
-        cage_position: '',
-      },
+      exporting: false,
+      manualOpen: false,
+      manual: emptyManual(),
+      selectedKeys: [],
+      listQuery: { sort_field: '', sort_dir: '', page: 1 },
     }
+  },
+  computed: {
+    headerMenuColumns() {
+      return HEADER_COLUMNS
+    },
+    displayRows() {
+      const filters = this.headerFilters || {}
+      const list = this.rows.filter((row) => rowMatchesFilters(row, filters))
+      const field = this.listQuery?.sort_field
+      if (!field || !HEADER_COLUMNS[field]) return list
+      const dir = this.listQuery.sort_dir === 'desc' ? -1 : 1
+      return list.slice().sort((a, b) => {
+        const left = cellText(a, field)
+        const right = cellText(b, field)
+        if (left === right) return 0
+        if (left === '') return 1
+        if (right === '') return -1
+        return left.localeCompare(right, 'zh', { numeric: true }) * dir
+      })
+    },
+    confirmableRows() {
+      return this.displayRows.filter((row) => row.can_confirm && row.source_key)
+    },
+    visibleSelectedCount() {
+      const picked = new Set(this.selectedKeys)
+      return this.confirmableRows.filter((row) => picked.has(row.source_key)).length
+    },
+    showSelectColumn() {
+      return this.rows.some((row) => row.can_confirm && row.source_key)
+    },
+    allConfirmableChecked() {
+      return this.confirmableRows.length > 0 && this.visibleSelectedCount === this.confirmableRows.length
+    },
+    someConfirmableChecked() {
+      return this.visibleSelectedCount > 0 && !this.allConfirmableChecked
+    },
+    countLabel() {
+      if (!this.total) return '这一周没有'
+      if (this.headerFilterCount) return `筛出 ${this.displayRows.length} 条`
+      return `共 ${this.total} 条`
+    },
+    tableEmptyText() {
+      if (this.rows.length && !this.displayRows.length) return '没有符合筛选的行'
+      return '这一周没有 LNP 免疫'
+    },
+  },
+  watch: {
+    rows() {
+      this.pruneSelection()
+    },
   },
   created() {
     this.getList()
   },
   methods: {
     weekLabel,
+    listFilterExtras() {
+      return { weekStart: this.weekStart }
+    },
+    restoreListFilterExtras(state) {
+      const week = mondayKey(state?.weekStart)
+      if (!week) return
+      this.weekStart = week
+      if (!this.weeks.some((item) => item.start === week)) {
+        this.weeks = [...this.weeks, { start: week, label: weekLabel(week) }]
+          .sort((a, b) => a.start.localeCompare(b.start))
+      }
+    },
+    buildQuery() {
+      return { week_start: this.weekStart }
+    },
+    fetchHeaderValues(query) {
+      const field = query?.field
+      const filters = { ...(this.headerFilters || {}) }
+      if (field) delete filters[field]
+      const counts = new Map()
+      for (const row of this.rows) {
+        if (!rowMatchesFilters(row, filters)) continue
+        const value = cellText(row, field)
+        counts.set(value, (counts.get(value) || 0) + 1)
+      }
+      if (!counts.has('')) counts.set('', 0)
+      const items = [...counts.entries()].map(([value, count]) => ({ value, count }))
+      items.sort((a, b) => {
+        if (a.value === b.value) return 0
+        if (a.value === '') return -1
+        if (b.value === '') return 1
+        return String(a.value).localeCompare(String(b.value), 'zh', { numeric: true })
+      })
+      return { items, truncated: false }
+    },
+    reloadAfterHeaderChange() {
+      this.closeHeaderMenu()
+    },
+    onWeekChange() {
+      this.clearHeaderFilters()
+      this.listQuery.sort_field = ''
+      this.listQuery.sort_dir = ''
+      this.selectedKeys = []
+      this.getList()
+    },
+    pruneSelection() {
+      const allowed = new Set(
+        this.rows.filter((row) => row.can_confirm && row.source_key).map((row) => row.source_key),
+      )
+      const next = this.selectedKeys.filter((key) => allowed.has(key))
+      if (next.length !== this.selectedKeys.length) this.selectedKeys = next
+    },
+    toggleRow(row, checked) {
+      if (!row?.can_confirm || !row.source_key || this.confirming) return
+      if (checked) {
+        if (!this.selectedKeys.includes(row.source_key)) {
+          this.selectedKeys = [...this.selectedKeys, row.source_key]
+        }
+        return
+      }
+      this.selectedKeys = this.selectedKeys.filter((key) => key !== row.source_key)
+    },
+    toggleAllConfirmable(checked) {
+      if (this.confirming) return
+      const keys = this.confirmableRows.map((row) => row.source_key)
+      if (!checked) {
+        const drop = new Set(keys)
+        this.selectedKeys = this.selectedKeys.filter((key) => !drop.has(key))
+        return
+      }
+      this.selectedKeys = [...new Set([...this.selectedKeys, ...keys])]
+    },
     async getList() {
+      const asked = mondayKey(this.weekStart) || isoDate(mondayOf(new Date()))
+      this.weekStart = asked
       this.loading = true
       try {
-        const data = await fetchSerumLnpHandoff({ week_start: this.weekStart })
+        const data = await fetchSerumLnpHandoff({ week_start: asked })
         this.rows = data?.items || []
         this.total = data?.total || 0
-        if (data?.week_start) this.weekStart = data.week_start
+        const echoed = mondayKey(data?.week_start)
+        if (echoed && echoed === asked) this.weekStart = echoed
       } catch (error) {
         notifyApiError(error, { messages: { default: '列表加载失败' } })
       } finally {
@@ -202,11 +518,8 @@ export default {
           single_amount: this.manual.single_amount,
           cage_position: this.manual.cage_position,
         })
-        this.manual.project_code = ''
-        this.manual.target_name = ''
-        this.manual.species = ''
-        this.manual.single_amount = ''
-        this.manual.cage_position = ''
+        this.manual = emptyManual()
+        this.manualOpen = false
         ElMessage.success('已加入，确认后才进每周需求')
         await this.getList()
       } catch (error) {
@@ -215,21 +528,69 @@ export default {
         this.adding = false
       }
     },
-    async confirmRow(row) {
-      if (!row?.can_confirm || !row.source_key) return
-      this.confirmingKey = row.source_key
+    async exportVisible() {
+      const sourceKeys = this.displayRows.map((row) => row.source_key).filter(Boolean)
+      if (!sourceKeys.length) {
+        ElMessage.warning('没有可导出的行')
+        return
+      }
+      if (this.exporting) return
+      this.exporting = true
       try {
-        await confirmSerumLnpHandoff({
-          source_key: row.source_key,
-          week_start: this.weekStart,
-        })
-        ElMessage.success('已确认')
-        await this.getList()
+        await downloadListExcel(
+          () => exportSerumLnpHandoff({
+            week_start: this.weekStart,
+            source_keys: sourceKeys,
+          }),
+          `免疫LNP下单中转_${excelTimestamp()}.xlsx`,
+        )
       } catch (error) {
-        notifyApiError(error, { messages: { default: '确认失败' } })
+        notifyApiError(error, { messages: { default: '导出失败' } })
       } finally {
+        this.exporting = false
+      }
+    },
+    confirmRow(row) {
+      return this.confirmRows([row])
+    },
+    confirmSelected() {
+      const picked = new Set(this.selectedKeys)
+      return this.confirmRows(this.confirmableRows.filter((row) => picked.has(row.source_key)))
+    },
+    async confirmRows(list) {
+      const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
+      if (!targets.length || this.confirming) return
+      this.confirming = true
+      this.confirmingKey = targets.length === 1 ? targets[0].source_key : ''
+      const failed = []
+      try {
+        for (const row of targets) {
+          try {
+            await confirmSerumLnpHandoff({
+              source_key: row.source_key,
+              week_start: this.weekStart,
+            })
+          } catch (error) {
+            const detail = resolveUserMessage(error, { fallback: '确认失败' }).message
+            failed.push(`${rowTag(row)}：${detail}`)
+          }
+        }
+        await this.getList()
+      } finally {
+        this.confirming = false
         this.confirmingKey = ''
       }
+      if (failed.length) {
+        const head = failed.length === 1 ? '这一条没确认成' : '这几条没确认成'
+        ElMessage({
+          type: 'error',
+          showClose: true,
+          duration: 8000,
+          message: `${head}：${failed.join('；')}`,
+        })
+        return
+      }
+      ElMessage.success(targets.length > 1 ? `已确认 ${targets.length} 条` : '已确认')
     },
   },
 }
@@ -245,31 +606,31 @@ export default {
   align-items: center;
 }
 
+.filter-strip {
+  margin-bottom: 12px;
+}
+
 .week-pick {
   width: 148px;
 }
 
-.manual-strip {
+.manual-fields {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 12px;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.kind-pick {
-  width: 100px;
+.manual-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
 }
 
-.manual-code,
-.manual-target,
-.manual-species,
-.manual-amount {
-  width: 140px;
-}
-
-.manual-cage {
-  width: 160px;
+.manual-field :deep(.el-select),
+.manual-field :deep(.el-input) {
+  width: 100%;
 }
 
 .done-text {

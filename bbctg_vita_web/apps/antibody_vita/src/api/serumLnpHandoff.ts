@@ -13,3 +13,12 @@ export function confirmSerumLnpHandoff(data: Record<string, unknown>) {
 export function addSerumLnpHandoff(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/manual`, data, skipGlobalErrorHandler);
 }
+
+export function exportSerumLnpHandoff(data: Record<string, unknown>) {
+  return requestClient.download(`${BASE}/export`, {
+    data,
+    method: 'POST',
+    timeout: 120_000,
+    responseReturn: 'body',
+  } as Parameters<typeof requestClient.download>[1]);
+}

@@ -9,6 +9,7 @@ from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import require
 from modules.molecular_cell.lnp import handoff
 from modules.system.audit_routes import audit_quiet
+from utils.excel import xlsx_response
 
 router = APIRouter()
 PAGE_PERMISSION = "serum.page.detail"
@@ -23,6 +24,12 @@ class ConfirmRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     source_key: str
     week_start: str | None = None
+
+
+class ExportRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+    source_keys: list[str] | None = None
 
 
 class ManualRequest(BaseModel):
@@ -68,3 +75,13 @@ def confirm_row(
     return success(handoff.confirm_handoff(
         db, data.source_key, data.week_start, actor=_viewer_name(current_user),
     ))
+
+
+@router.post("/export", dependencies=[require(PAGE_PERMISSION)])
+def export_rows(
+    data: ExportRequest | None = None,
+    db: Session = Depends(get_db),
+):
+    payload = data.model_dump() if data else {}
+    output, filename = handoff.export_handoff(db, payload.get("week_start"), payload.get("source_keys"))
+    return xlsx_response(output, filename)

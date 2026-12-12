@@ -38,6 +38,7 @@ from modules.molecular_cell.lnp.location import allocate_locations
 from modules.registry import FEATURE_INDEX
 from support import DbTestCase
 from utils.clock import today_local
+from utils.excel import excel_value
 
 SCHEME_TABLES = (
     SerumImmProject,
@@ -1169,6 +1170,65 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.single_amount, "改")
         self.assertEqual(row.lipid, "脂")
         self.assertEqual(kept.single_amount, "旧量")
+
+    def test_export_handoff_writes_filtered_rows_in_given_order(self):
+        self.db.add(SerumImmProject(experiment_id="E-EX1", project_code="P-EX1", target_name="PD1", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-EX1", group_id="G1", mouse_count="2", cage_position="笼甲"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-EX1", antigen_id="A1", antigen_name="a-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-EX1", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            adjuvant_name="ADDAVAX", lnp_prep_volume="200ul", lipid_name="ALC",
+            other_component="ATP", rna_kind="mRNA",
+        ))
+        self.db.add(SerumImmProject(experiment_id="E-EX2", project_code="P-EX2", target_name="CD19", owner="李婉绮"))
+        self.db.add(SerumImmMouse(experiment_id="E-EX2", group_id="G1", mouse_count="4", cage_position="笼乙"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-EX2", antigen_id="A1", antigen_name="b-LNP", antigen_type="LNP", species="鼠",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-EX2", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="2ug", injection_volume="50ul", date_actual="2026-12-10",
+            lipid_name="SM102", rna_kind="CircRNA",
+        ))
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        by_code = {item["project_code"]: item for item in listed["items"]}
+        self.assertEqual(set(by_code), {"P-EX1", "P-EX2"})
+        second = by_code["P-EX2"]
+        first = by_code["P-EX1"]
+        output, filename = handoff.export_handoff(self.db, "2026-12-07", [
+            second["source_key"], "not-this-week", second["source_key"], first["source_key"],
+        ])
+        self.assertTrue(filename.startswith("免疫LNP下单中转_"))
+        self.assertTrue(filename.endswith(".xlsx"))
+        sheet = load_workbook(output).active
+        headers = [cell.value for cell in sheet[1]]
+        self.assertEqual(headers, [
+            "类型", "项目号", "靶点", "免疫种属", "免疫总量", "佐剂", "LNP定容体积",
+            "免疫负责人", "免疫只数", "笼位", "脂质体", "其它添加组分", "RNA种类",
+        ])
+        self.assertNotIn("操作", headers)
+        self.assertEqual(sheet.max_row, 3)
+        fields = [
+            "order_kind", "project_code", "target_name", "species", "single_amount", "adjuvant_name",
+            "lnp_prep_volume", "owner_name", "mouse_count", "cage_position", "lipid", "other_component", "rna_kind",
+        ]
+        for row_index, item in enumerate((second, first), start=2):
+            for col_index, field in enumerate(fields, start=1):
+                got = sheet.cell(row=row_index, column=col_index).value
+                self.assertEqual("" if got is None else got, excel_value(item.get(field)))
+        flat = [cell.value for row in sheet.iter_rows() for cell in row]
+        self.assertNotIn("E-EX1", flat)
+        self.assertNotIn("E-EX2", flat)
+        self.assertNotIn(first.get("project_id"), flat)
+        with self.assertRaisesRegex(ValueError, "没有可导出的行"):
+            handoff.export_handoff(self.db, "2026-12-07", [])
+        with self.assertRaisesRegex(ValueError, "没有可导出的行"):
+            handoff.export_handoff(self.db, "2026-12-07", ["not-this-week"])
 
     def test_handoff_list_project_id_follows_dosing_experiment(self):
         def add(experiment_id, project_code, antigen_name, day):

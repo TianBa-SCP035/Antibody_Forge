@@ -251,3 +251,49 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+_EXPORT_COLUMNS = (
+    ("order_kind", "类型"),
+    ("project_code", "项目号"),
+    ("target_name", "靶点"),
+    ("species", "免疫种属"),
+    ("single_amount", "免疫总量"),
+    ("adjuvant_name", "佐剂"),
+    ("lnp_prep_volume", "LNP定容体积"),
+    ("owner_name", "免疫负责人"),
+    ("mouse_count", "免疫只数"),
+    ("cage_position", "笼位"),
+    ("lipid", "脂质体"),
+    ("other_component", "其它添加组分"),
+    ("rna_kind", "RNA种类"),
+)
+
+
+def export_handoff(db: Session, week_start: Any, source_keys: Any):
+    """只导出这一周、调用方筛完后还留在列表上的行。顺序跟传入的键。不含操作列和实验 ID。"""
+    from utils.excel import build_list_workbook
+
+    listed = list_handoff(db, week_start)
+    by_key = {
+        item["source_key"]: item
+        for item in listed["items"]
+        if item.get("source_key")
+    }
+    chosen: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for raw in source_keys or []:
+        key = str(raw or "").strip()
+        if not key or key in seen or key not in by_key:
+            continue
+        seen.add(key)
+        chosen.append(by_key[key])
+    if not chosen:
+        raise ValueError("没有可导出的行")
+    rows = [[item.get(field) for field, _label in _EXPORT_COLUMNS] for item in chosen]
+    return build_list_workbook(
+        sheet_title="免疫LNP下单中转",
+        filename_prefix="免疫LNP下单中转",
+        headers=[label for _field, label in _EXPORT_COLUMNS],
+        rows=rows,
+    )

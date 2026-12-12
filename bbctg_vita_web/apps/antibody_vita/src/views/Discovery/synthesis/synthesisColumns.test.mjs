@@ -23,6 +23,7 @@ import {
   WORKBENCH_COLUMNS,
   withAssayCellLineColumn,
   FLOW_PAGE_LIST_EXTRAS,
+  HEADER_MENU_COLUMNS,
   FLOW_PAGE_STATUS_OPTIONS,
   flowPageStatusTone,
   flowPendingPlaceAfter,
@@ -109,7 +110,8 @@ test('结果按钮列宽跟着收到三分之二，流式待检测拿掉亲和�
   assert.equal(column(lined, 'batch_label').prop, 'batch_label')
   assert.equal(column(lined, 'arrival_date').prop, 'arrival_date')
   assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_detect_item').prop, 'flow_detect_item')
-  assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_plan_date').width, 150)
+  assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_plan_date').width, 180)
+  assert.equal(column(FLOW_PAGE_LIST_EXTRAS, 'flow_plan_date').minWidth, 180)
   assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_detect_item').wrap, true)
   assert.deepEqual(FLOW_PAGE_STATUS_OPTIONS, ['未检测', '待检测', '检测中', '需重检', '待做PPT', '已完成'])
   assert.equal(flowPageStatusTone('待检测'), 'flow-wait')
@@ -132,8 +134,11 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   const sheetKeys = SHEET_COLUMNS.map((item) => item.key)
   assert.equal(sheetKeys[sheetKeys.indexOf('remark') + 1], 'transient_cell_line')
   assert.equal(sheetKeys[sheetKeys.indexOf('transient_cell_line') + 1], 'tumor_cell_line')
-  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'transient_cell_line'), undefined)
-  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'tumor_cell_line'), undefined)
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'transient_cell_line').label, '瞬转细胞系')
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'tumor_cell_line').label, '肿瘤细胞系')
+  assert.equal(HEADER_MENU_COLUMNS.transient_cell_line.type, 'text')
+  assert.equal(HEADER_MENU_COLUMNS.tumor_cell_line.type, 'text')
+  assert.equal(HEADER_MENU_COLUMNS.flow_plan_date.type, 'date')
   assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_tumor_line').label, '肿瘤细胞系')
   const oldSheet = sheetKeys.filter((key) => key !== 'transient_cell_line' && key !== 'tumor_cell_line')
   const sheetMerged = SHEET_COLUMN_ORDER.merge(oldSheet).map((item) => item.key)
@@ -145,6 +150,7 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   const planned = withSynthesisPlanDate(withAssayCellLineColumn(WORKBENCH_COLUMNS), 'assay_cell_lines')
   const plannedKeys = planned.map((item) => item.key)
   assert.equal(plannedKeys[plannedKeys.indexOf('assay_cell_lines') + 1], 'flow_plan_date')
+  assert.ok(column(planned, 'flow_plan_date').minWidth >= 180)
   assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_plan_date').label, '计划检测日期')
   assert.equal(plannedKeys.filter((key) => key === 'flow_plan_date').length, 1)
 })

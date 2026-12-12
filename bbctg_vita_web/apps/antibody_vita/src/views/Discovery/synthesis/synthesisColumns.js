@@ -454,12 +454,14 @@ export const FIELDS = defineFields({
     label: '瞬转细胞系',
     type: 'textarea',
     max: 200,
+    header: { type: 'text', values: 'search', label: '瞬转细胞系' },
     sheet: { minWidth: 140, readonly: true },
   },
   tumor_cell_line: {
     label: '肿瘤细胞系',
     type: 'textarea',
     max: 200,
+    header: { type: 'text', values: 'search', label: '肿瘤细胞系' },
     sheet: { minWidth: 140, readonly: true },
   },
   affinity_result: {
@@ -852,7 +854,8 @@ function synthesisPlanDateColumn(sheet) {
     defaultVisible: true,
     className: 'flow-plan-column',
     showOverflowTooltip: false,
-    minWidth: 110,
+    width: 180,
+    minWidth: 180,
   }
 }
 
@@ -897,8 +900,6 @@ export const FLOW_PENDING_HIDDEN_KEYS = new Set([
   'affinity_raw_data',
   'protein_affinity',
   'owner',
-  'transient_cell_line',
-  'tumor_cell_line',
   'assay_cell_lines',
 ]);
 
@@ -967,8 +968,9 @@ export const FLOW_PAGE_LIST_EXTRAS = Object.freeze([
     prop: 'flow_plan_date',
     label: '计划检测日期',
     defaultVisible: true,
-    width: 150,
-    minWidth: 150,
+    width: 180,
+    minWidth: 180,
+    className: 'flow-plan-column',
     showOverflowTooltip: false,
   },
 ]);
@@ -979,8 +981,36 @@ export const FLOW_PAGE_SHEET_EXTRAS = Object.freeze([
   { key: 'flow_detect_item', label: '检测项目', edit: 'text', minWidth: 140, wrap: true },
   { key: 'flow_tumor_line', label: '肿瘤细胞系', edit: 'text', minWidth: 140 },
   { key: 'flow_has_cell', label: '是否有细胞', edit: 'readonly', width: 110 },
-  { key: 'flow_plan_date', label: '计划检测日期', edit: 'date', width: 140 },
+  { key: 'flow_plan_date', label: '计划检测日期', edit: 'date', width: 180 },
 ]);
+
+export const FLOW_ASSAY_CELL_LINE_COLUMNS = Object.freeze([
+  {
+    key: 'transient_cell_line',
+    label: '瞬转细胞系',
+    defaultVisible: true,
+    minWidth: 140,
+    showOverflowTooltip: false,
+    keepLineBreaks: true,
+  },
+  {
+    key: 'tumor_cell_line',
+    label: '肿瘤细胞系',
+    defaultVisible: true,
+    minWidth: 140,
+    showOverflowTooltip: false,
+    keepLineBreaks: true,
+  },
+]);
+
+/** 流式待检测把瞬转、肿瘤细胞系分成两列，表头各自筛选。合并列仍只在合成与验证。 */
+export function withFlowAssayCellLines(columns) {
+  const list = columns || [];
+  if (list.some((column) => column.key === 'transient_cell_line')) return list;
+  const at = list.findIndex((column) => column.key === 'remark');
+  if (at < 0) return [...list, ...FLOW_ASSAY_CELL_LINE_COLUMNS];
+  return [...list.slice(0, at + 1), ...FLOW_ASSAY_CELL_LINE_COLUMNS, ...list.slice(at + 1)];
+}
 
 export function withFlowPageColumns(columns, extras) {
   const statusAt = (columns || []).findIndex((column) => column.key === 'status');
@@ -1105,6 +1135,8 @@ export const FLOW_PENDING_SHEET_COLUMN_ORDER = createColumnOrder(
   {
     pinFirstKey: 'sort_order',
     placeMissingAfter: {
+      transient_cell_line: 'remark',
+      tumor_cell_line: 'transient_cell_line',
       flow_detect_item: 'flow_recheck_note',
       flow_tumor_line: 'flow_detect_item',
       flow_has_cell: 'flow_tumor_line',

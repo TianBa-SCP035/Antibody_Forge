@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { fetchFileBlob } from '#/utils/file-resource'
 
@@ -7,12 +7,15 @@ import PptSlidePreview from './PptSlidePreview.vue'
 import { readPptSlides } from './pptSlides.js'
 import {
   AFFINITY_FONT_PX,
+  AFFINITY_RESULT_HEADER,
   DEFAULT_COL_PX,
   DEFAULT_ROW_PX,
   GUTTER_PX,
+  affinityResultChoices,
   anchorBox,
   decodeAddress,
   dispimgId,
+  filterAffinityResultRows,
   layoutAffinityPictures,
   readExcelPictures,
   useAffinitySheetLayout,
@@ -38,6 +41,8 @@ const textContent = ref('')
 const tableRows = ref([])
 const excelBook = ref(null)
 const activeExcel = ref(0)
+const resultPicked = ref([])
+const resultMenuOpen = ref(false)
 const pptDeck = ref(null)
 const previewNote = ref('')
 let requestVersion = 0
@@ -213,7 +218,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
     if (anchor.toRow != null) points.push({ r: anchor.toRow, c: anchor.toCol })
   })
   const range = sheetBounds(XLSX, sheet, points)
-  if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false }
+  if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false, resultCol: null, resultHeaderRow: null }
   const span = new Map()
   const skip = new Set()
   ;(sheet['!merges'] || []).forEach((merge) => {
@@ -254,6 +259,8 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
     })
   }
   const rows = []
+  let resultCol = null
+  let resultHeaderRow = null
   for (let row = range.s.r; row <= range.e.r; row += 1) {
     const meta = sheet['!rows']?.[row]
     let height = fitAffinity
@@ -276,9 +283,20 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
       const image = shown ? excelObjectUrl(shown.bytes, shown.mime, bucket) : ''
       if (image) hasCellImage = true
       const style = cellCss(cell)
+      const shownText = image ? '' : text
+      const resultHeader = fitAffinity
+        && resultCol == null
+        && !image
+        && String(shownText || '').trim() === AFFINITY_RESULT_HEADER
+      if (resultHeader) {
+        resultCol = col
+        resultHeaderRow = row + 1
+      }
       cells.push({
-        text: image ? '' : text,
+        text: shownText,
         image,
+        col,
+        resultHeader,
         style: fitAffinity ? affinityTextStyle(style) : style,
         rowspan: merged?.rowspan || 1,
         colspan: merged?.colspan || 1,
@@ -293,10 +311,44 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
     ...anchorBox(anchor, colWidths, rowHeights, range.s.c, range.s.r),
   }))
   const width = GUTTER_PX + colWidths.reduce((sum, item) => sum + item, 0)
-  return { letters, colWidths, rows, images, width, affinity: fitAffinity }
+  return { letters, colWidths, rows, images, width, affinity: fitAffinity, resultCol, resultHeaderRow }
 }
 
 const activeExcelSheet = computed(() => excelBook.value?.sheets?.[activeExcel.value] || null)
+
+const shownExcelRows = computed(() => {
+  const sheet = activeExcelSheet.value
+  if (!sheet?.rows) return []
+  return filterAffinityResultRows(sheet.rows, sheet.resultCol, sheet.resultHeaderRow, resultPicked.value)
+})
+
+const resultChoices = computed(() => {
+  const sheet = activeExcelSheet.value
+  if (!sheet?.affinity) return []
+  return affinityResultChoices(sheet.rows, sheet.resultCol, sheet.resultHeaderRow)
+})
+
+function toggleResultChoice(text) {
+  const next = new Set(resultPicked.value)
+  if (next.has(text)) next.delete(text)
+  else next.add(text)
+  resultPicked.value = [...next]
+}
+
+function onResultMenuOutside(event) {
+  if (!resultMenuOpen.value) return
+  if (event.target?.closest?.('.preview-excel-result-head')) return
+  resultMenuOpen.value = false
+}
+
+watch([activeExcel, excelBook], () => {
+  resultPicked.value = []
+  resultMenuOpen.value = false
+})
+
+onMounted(() => {
+  document.addEventListener('click', onResultMenuOutside)
+})
 
 async function loadPreview() {
   const version = ++requestVersion
@@ -402,6 +454,7 @@ watch(
 onBeforeUnmount(() => {
   requestVersion += 1
   controller?.abort()
+  document.removeEventListener('click', onResultMenuOutside)
   clearObjectUrl()
   revokeExcelUrls()
 })
@@ -451,7 +504,7 @@ onBeforeUnmount(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in activeExcelSheet.rows" :key="row.number" :style="row.height ? { height: `${row.height}px` } : null">
+            <tr v-for="row in shownExcelRows" :key="row.number" :style="row.height ? { height: `${row.height}px` } : null">
               <th>{{ row.number }}</th>
               <td
                 v-for="(cell, index) in row.cells"
@@ -465,7 +518,29 @@ onBeforeUnmount(() => {
                   :class="{ 'is-fit': activeExcelSheet.affinity }"
                   :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }"
                 >
-                  <img v-if="cell.image" class="preview-excel-cell-image" :src="cell.image" alt="" />
+                  <div v-if="cell.resultHeader" class="preview-excel-result-head">
+                    <button
+                      type="button"
+                      class="preview-excel-result-filter"
+                      :class="{ 'is-on': resultPicked.length }"
+                      @click.stop="resultMenuOpen = !resultMenuOpen"
+                    >
+                      <span>{{ cell.text }}</span>
+                      <i class="preview-excel-result-caret" />
+                    </button>
+                    <div v-if="resultMenuOpen" class="preview-excel-result-menu" @click.stop>
+                      <button type="button" class="preview-excel-result-all" @click="resultPicked = []">全部</button>
+                      <label v-for="(choice, choiceIndex) in resultChoices" :key="`${choiceIndex}:${choice}`">
+                        <input
+                          type="checkbox"
+                          :checked="resultPicked.includes(choice)"
+                          @change="toggleResultChoice(choice)"
+                        />
+                        <span>{{ choice || '（空白）' }}</span>
+                      </label>
+                    </div>
+                  </div>
+                  <img v-else-if="cell.image" class="preview-excel-cell-image" :src="cell.image" alt="" />
                   <template v-else>{{ cell.text }}</template>
                 </div>
               </td>
@@ -651,6 +726,77 @@ onBeforeUnmount(() => {
   font-size: 16px;
   line-height: 1.25;
   text-align: center;
+}
+
+.preview-excel td:has(.preview-excel-result-head),
+.preview-excel-cell:has(.preview-excel-result-head) {
+  overflow: visible;
+}
+
+.preview-excel-result-head {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.preview-excel-result-filter {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.preview-excel-result-filter.is-on {
+  color: var(--el-color-primary);
+  font-weight: 650;
+}
+
+.preview-excel-result-caret {
+  width: 0;
+  height: 0;
+  border-top: 5px solid currentcolor;
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+}
+
+.preview-excel-result-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 140px;
+  max-height: 240px;
+  padding: 8px;
+  overflow: auto;
+  text-align: left;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  box-shadow: var(--el-box-shadow-light);
+}
+
+.preview-excel-result-menu label,
+.preview-excel-result-all {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
 }
 
 .preview-excel-cell.is-fit .preview-excel-cell-image {

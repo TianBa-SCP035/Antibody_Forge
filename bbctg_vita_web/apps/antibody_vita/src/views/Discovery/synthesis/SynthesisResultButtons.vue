@@ -122,13 +122,13 @@ export default {
 .flow-weather {
   position: absolute;
   top: 0;
-  right: 0;
+  right: -4px;
   z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 21px;
+  height: 21px;
   padding: 0;
   color: var(--el-color-warning-dark-2);
   cursor: pointer;
@@ -144,7 +144,7 @@ export default {
   box-shadow: 0 0 0 2px var(--el-text-color-primary);
 }
 .flow-weather :deep(.el-icon) {
-  font-size: 22px;
+  font-size: 16px;
 }
 .synthesis-result-slot.is-date {
   gap: 6px;

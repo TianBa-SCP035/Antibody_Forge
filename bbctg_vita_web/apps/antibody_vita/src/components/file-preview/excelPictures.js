@@ -342,9 +342,12 @@ export const AFFINITY_SHEET_NAME = '亲和力'
 export const AFFINITY_FONT_PX = 16
 export const AFFINITY_TEXT_SCALE = 1.35
 export const AFFINITY_ROW_PX = 40
+export const AFFINITY_CHART_ROW_PX = 240
+export const AFFINITY_CHART_MIN_PX = 420
 export const AFFINITY_CELL_PAD = 2
 const AFFINITY_CELL_CHROME = 3
-const AFFINITY_CHART_MAX_PX = 240
+const AFFINITY_CHART_MAX_PX = 640
+export const AFFINITY_RESULT_HEADER = 'Result'
 
 export function useAffinitySheetLayout(fitSheet, sheetName) {
   return fitSheet === 'affinity' && sheetName === AFFINITY_SHEET_NAME
@@ -360,9 +363,10 @@ export function anchorInOneCell(anchor) {
 export function affinityChartWidth(anchor) {
   const width = Math.abs((anchor?.toColOff || 0) - (anchor?.fromColOff || 0)) || anchor?.extX || 0
   const height = Math.abs((anchor?.toRowOff || 0) - (anchor?.fromRowOff || 0)) || anchor?.extY || 0
-  const inner = Math.max(1, AFFINITY_ROW_PX - AFFINITY_CELL_CHROME - AFFINITY_CELL_PAD * 2)
-  if (!width || !height) return inner
-  return Math.min(AFFINITY_CHART_MAX_PX, Math.max(inner, Math.round(inner * (width / height))))
+  const inner = Math.max(1, AFFINITY_CHART_ROW_PX - AFFINITY_CELL_CHROME - AFFINITY_CELL_PAD * 2)
+  if (!width || !height) return AFFINITY_CHART_MIN_PX
+  const fitted = Math.round(inner * (width / height))
+  return Math.max(AFFINITY_CHART_MIN_PX, Math.min(AFFINITY_CHART_MAX_PX, fitted))
 }
 
 export function layoutAffinityPictures(anchors, colWidths, rowHeights, originCol, originRow) {
@@ -371,6 +375,7 @@ export function layoutAffinityPictures(anchors, colWidths, rowHeights, originCol
   const cellAnchors = []
   const floatAnchors = []
   const chartWidths = new Map()
+  const chartRows = new Set()
   ;(anchors || []).forEach((anchor) => {
     if (!anchorInOneCell(anchor)) {
       floatAnchors.push(anchor)
@@ -388,6 +393,7 @@ export function layoutAffinityPictures(anchors, colWidths, rowHeights, originCol
       return
     }
     chartWidths.set(colAt, Math.max(chartWidths.get(colAt) || 0, affinityChartWidth(anchor)))
+    chartRows.add(rowAt)
     cellAnchors.push({ row: anchor.fromRow, col: anchor.fromCol, anchor })
   })
   for (let index = 0; index < widths.length; index += 1) {
@@ -395,7 +401,37 @@ export function layoutAffinityPictures(anchors, colWidths, rowHeights, originCol
       ? chartWidths.get(index)
       : Math.round(widths[index] * AFFINITY_TEXT_SCALE)
   }
+  chartRows.forEach((rowAt) => {
+    heights[rowAt] = AFFINITY_CHART_ROW_PX
+  })
   return { colWidths: widths, rowHeights: heights, cellAnchors, floatAnchors }
+}
+
+/** 亲和力结果表只筛 Result 列。picked 为空表示全看，命中用格子里的原文。 */
+export function filterAffinityResultRows(rows, resultCol, headerRow, picked) {
+  const list = rows || []
+  if (resultCol == null || !picked?.length) return list
+  const want = new Set(picked)
+  return list.filter((row) => {
+    if (row.number <= headerRow) return true
+    const cell = (row.cells || []).find((item) => item.col === resultCol)
+    return want.has(String(cell?.text ?? ''))
+  })
+}
+
+export function affinityResultChoices(rows, resultCol, headerRow) {
+  if (resultCol == null) return []
+  const seen = []
+  const have = new Set()
+  ;(rows || []).forEach((row) => {
+    if (row.number <= headerRow) return
+    const cell = (row.cells || []).find((item) => item.col === resultCol)
+    const text = String(cell?.text ?? '')
+    if (have.has(text)) return
+    have.add(text)
+    seen.push(text)
+  })
+  return seen
 }
 
 export function anchorBox(anchor, colWidths, rowHeights, originCol, originRow) {

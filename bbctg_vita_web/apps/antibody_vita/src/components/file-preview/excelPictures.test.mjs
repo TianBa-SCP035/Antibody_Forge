@@ -7,7 +7,11 @@ import {
   AFFINITY_FONT_PX,
   AFFINITY_ROW_PX,
   AFFINITY_TEXT_SCALE,
+  AFFINITY_CHART_MIN_PX,
+  AFFINITY_CHART_ROW_PX,
   affinityChartWidth,
+  affinityResultChoices,
+  filterAffinityResultRows,
   anchorBox,
   dispimgId,
   layoutAffinityPictures,
@@ -149,7 +153,7 @@ test('只有亲和力结果里的亲和力表才放大', () => {
   assert.equal(AFFINITY_FONT_PX, 16)
 })
 
-test('亲和力表单格图锁进格子且不把行拉高', () => {
+test('亲和力表单格图放大到能看清曲线，文字列不跟着撑开', () => {
   const anchor = {
     fromCol: 7,
     fromColOff: 19050,
@@ -168,11 +172,11 @@ test('亲和力表单格图锁进格子且不把行拉高', () => {
   assert.equal(laid.cellAnchors[0].col, 7)
   assert.equal(laid.cellAnchors[0].row, 1)
   assert.equal(laid.colWidths[7], affinityChartWidth(anchor))
-  assert.ok(laid.colWidths[7] < 80)
+  assert.ok(laid.colWidths[7] >= AFFINITY_CHART_MIN_PX)
   assert.equal(laid.colWidths[0], Math.round(80 * AFFINITY_TEXT_SCALE))
-  assert.equal(laid.rowHeights[1], AFFINITY_ROW_PX)
+  assert.equal(laid.rowHeights[1], AFFINITY_CHART_ROW_PX)
   assert.equal(laid.rowHeights[0], AFFINITY_ROW_PX)
-  assert.ok(laid.rowHeights[1] < 170)
+  assert.ok(laid.rowHeights[1] > 170)
   const spanned = layoutAffinityPictures([{
     fromCol: 1,
     fromColOff: 0,
@@ -187,4 +191,17 @@ test('亲和力表单格图锁进格子且不把行拉高', () => {
   }], [72, 72, 72, 72], [22, 22, 22, 22, 22, 22, 22], 0, 0)
   assert.equal(spanned.cellAnchors.length, 0)
   assert.equal(spanned.floatAnchors.length, 1)
+})
+
+test('Result 列按格子原文筛选，别的字对不上', () => {
+  const rows = [
+    { number: 1, cells: [{ col: 0, text: 'Ligand Name' }, { col: 8, text: 'Result' }] },
+    { number: 2, cells: [{ col: 8, text: 'Negative' }] },
+    { number: 3, cells: [{ col: 8, text: 'Positive' }] },
+    { number: 4, cells: [{ col: 8, text: 'Negative' }] },
+  ]
+  assert.deepEqual(affinityResultChoices(rows, 8, 1), ['Negative', 'Positive'])
+  assert.equal(filterAffinityResultRows(rows, 8, 1, []).length, 4)
+  assert.deepEqual(filterAffinityResultRows(rows, 8, 1, ['Negative']).map((row) => row.number), [1, 2, 4])
+  assert.deepEqual(filterAffinityResultRows(rows, 8, 1, ['negative']).map((row) => row.number), [1])
 })

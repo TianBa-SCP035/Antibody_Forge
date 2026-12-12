@@ -19,6 +19,7 @@ from modules.discovery.synthesis_progress.constants import (
     AFFINITY_STATUS_WAIT,
     DRIFT_COMPARE_FIELDS,
     DRIFT_FIELD_LABELS,
+    FLOW_PAGE_DONE,
     FLOW_PAGE_HELD,
     FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
@@ -317,10 +318,13 @@ def sync_derived_statuses(
         affinity_done = only == "流式" or row.affinity_status == AFFINITY_STATUS_COMPLETED or (
             row.affinity_status == AFFINITY_STATUS_NOT_REQUIRED and not (vhh and shape != "multipass")
         )
+        flow_date_done = (
+            row.flow_status == FLOW_PAGE_DONE and bool(str(row.flow_date or "").strip())
+        )
         flow_done = only == "亲和力" or row.flow_status in {
             FLOW_STATUS_COMPLETED,
             FLOW_STATUS_NOT_REQUIRED,
-        }
+        } or flow_date_done
         if affinity_done and flow_done:
             # 外送合成没录发货日期时，填实验日期不自动完成：多半是发货前误填，完成后实验员自己打不回；
             # 补上发货日期即完成，手动标子状态照常完成
@@ -329,6 +333,7 @@ def sync_derived_statuses(
         elif (
             row.affinity_status in {AFFINITY_STATUS_ASSAYING, AFFINITY_STATUS_COMPLETED}
             or row.flow_status == FLOW_STATUS_COMPLETED
+            or flow_date_done
         ):
             derived = STATUS_ASSAYING
         else:

@@ -1430,6 +1430,27 @@ def _list_stats(db: Session, payload: dict[str, Any], *, include_cancelled: bool
     }
 
 
+def _advance_passed_plan_dates(db: Session) -> None:
+    """还是检测中、没有流式日期、计划日早于今天的，改成待做PPT。已取消和已有流式日期的不动。"""
+    today = date.today().isoformat()
+    db.execute(
+        update(DiscoverySynthesisOrder)
+        .where(
+            DiscoverySynthesisOrder.status != STATUS_CANCELLED,
+            DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
+            DiscoverySynthesisOrder.flow_plan_date.is_not(None),
+            DiscoverySynthesisOrder.flow_plan_date != "",
+            DiscoverySynthesisOrder.flow_plan_date < today,
+            or_(
+                DiscoverySynthesisOrder.flow_date.is_(None),
+                DiscoverySynthesisOrder.flow_date == "",
+            ),
+        )
+        .values(flow_status=FLOW_PAGE_PPT, updated_at=datetime.now())
+    )
+    db.expire_all()
+
+
 def get_list(db: Session, data: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, Any]:
     _advance_passed_plan_dates(db)
     payload = data or {}
@@ -1639,40 +1660,32 @@ def _propagate_cell_line(
             setattr(other, field, value)
 
 
-def _advance_passed_plan_dates(db: Session) -> None:
-    """规划日当天过完，且流式状态还是检测中的，写成待做PPT。已取消和别的状态不动。日期只认 NULL。"""
-    today = date.today().isoformat()
-    plan = DiscoverySynthesisOrder.flow_plan_date
-    result = db.execute(
-        update(DiscoverySynthesisOrder)
-        .where(
-            DiscoverySynthesisOrder.status != STATUS_CANCELLED,
-            DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
-            plan.is_not(None),
-            plan < today,
-        )
-        .values(flow_status=FLOW_PAGE_PPT)
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount:
-        db.commit()
-
-
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """流式页：勾上重检只清计划日期；只填日期、没手选状态时写成待检测。
-    合成与验证页会同时写上 flow_status（检测中或待做PPT），这里不覆盖手选值。"""
+    """勾上重检只清计划日期。没手选状态时，改计划日期或流式日期按五态写 flow_status。
+    有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
+    计划日是今天或以后是检测中；两个日期都空、又不是需重检是未检测。手选的 flow_status 不覆盖。"""
     if row.status == STATUS_CANCELLED:
         return
     if "flow_recheck" in payload and row.flow_recheck:
         row.flow_plan_date = None
         return
-    if "flow_plan_date" not in payload:
-        return
-    if not str(row.flow_plan_date or "").strip():
-        return
     if "flow_status" in payload:
         return
-    row.flow_status = FLOW_PAGE_PLANNED
+    if "flow_plan_date" not in payload and "flow_date" not in payload:
+        return
+    flow_date = str(row.flow_date or "").strip()
+    plan = str(row.flow_plan_date or "").strip()[:10]
+    if flow_date:
+        row.flow_status = FLOW_PAGE_DONE
+        row.flow_recheck = False
+        return
+    if plan:
+        row.flow_status = FLOW_PAGE_PPT if plan < date.today().isoformat() else FLOW_PAGE_RUNNING
+        row.flow_recheck = False
+        return
+    if str(row.flow_status or "") == FLOW_PAGE_NEED_RECHECK:
+        return
+    row.flow_status = FLOW_PAGE_UNCHECKED
     row.flow_recheck = False
 
 

@@ -587,8 +587,28 @@
           </template>
           <template #header-assay_cell_lines>
             <span class="assay-cell-split assay-cell-head">
-              <span>瞬转细胞系</span>
-              <span>肿瘤细胞系</span>
+              <button
+                type="button"
+                class="assay-cell-head-filter"
+                @mousedown.stop
+                @click.stop="openHeaderMenu('transient_cell_line', $event.currentTarget)"
+              >
+                <WorkbenchHeaderLabel
+                  label="瞬转细胞系"
+                  v-bind="headerMenuStates.transient_cell_line || {}"
+                />
+              </button>
+              <button
+                type="button"
+                class="assay-cell-head-filter"
+                @mousedown.stop
+                @click.stop="openHeaderMenu('tumor_cell_line', $event.currentTarget)"
+              >
+                <WorkbenchHeaderLabel
+                  label="肿瘤细胞系"
+                  v-bind="headerMenuStates.tumor_cell_line || {}"
+                />
+              </button>
             </span>
           </template>
           <template #assay_cell_lines="{ row }">
@@ -1224,6 +1244,7 @@ import {
   WorkbenchDrawer,
   WorkbenchDrawerField,
   WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   WorkbenchPriorityCell,
   WorkbenchSheet,
@@ -1319,12 +1340,12 @@ import {
   flowPositiveRateText,
   flowAssayBadgeText,
   flowDateWeather,
-  synthesisPlanFlowStatus,
   targetNameTone,
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
   withAssayCellLineColumn,
   withSynthesisPlanDate,
+  withFlowAssayCellLines,
   withFlowPageColumns,
   flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
@@ -1523,6 +1544,7 @@ export default {
     WorkbenchDrawer,
     WorkbenchDrawerField,
     WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     WorkbenchPriorityCell,
     WorkbenchSheet,
@@ -1615,7 +1637,7 @@ export default {
     },
     pageSubtitle() {
       return this.flowPending
-        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。填了计划检测日期会变成待检测。流式不适用不在这一页。'
+        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。有流式日期是已完成；没流式日期时，计划日早于今天是待做PPT，今天或以后是检测中。流式不适用不在这一页。'
         : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
     },
     viewPrefsStorageKey() {
@@ -1646,6 +1668,8 @@ export default {
     flowPagePlaceMissing() {
       if (!this.flowPending) return { assay_cell_lines: 'remark', flow_plan_date: 'assay_cell_lines' }
       return {
+        transient_cell_line: 'remark',
+        tumor_cell_line: 'transient_cell_line',
         flow_recheck: 'status',
         flow_recheck_note: 'flow_recheck',
         flow_detect_item: 'flow_recheck_note',
@@ -1667,7 +1691,9 @@ export default {
     workbenchColumns() {
       const columns = columnsForRates(this.canViewPositiveRate)
       const visible = this.flowPending ? withoutFlowPendingHidden(columns) : columns
-      const lined = this.flowPending ? withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS) : visible
+      const lined = this.flowPending
+        ? withFlowAssayCellLines(withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS))
+        : visible
       const linedReady = this.flowPending ? lined : withAssayCellLineColumn(lined)
       const ready = this.flowPending ? linedReady : withSynthesisPlanDate(linedReady, 'assay_cell_lines')
       if (this.flowPending) return ready
@@ -2723,14 +2749,6 @@ export default {
       if (!this.normalizeDrawerValue(row, field)) return
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
       const fields = [field]
-      if (!this.flowPending && field === 'flow_plan_date') {
-        const status = synthesisPlanFlowStatus(row.flow_plan_date)
-        if (status) {
-          row.flow_status = status
-          row.flow_recheck = false
-          fields.push('flow_status', 'flow_recheck')
-        }
-      }
       if (!options.force && this.rowFieldsUnchanged(row, fields)) return
       const saved = await this.submitRowFields(row, fields, {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
@@ -3442,7 +3460,7 @@ export default {
         return
       }
       row.flow_redetect = true
-      row.flow_status = '流式待检测'
+      row.flow_status = '需重检'
       row.flow_date = ''
       row.flow_plan_date = ''
       return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_plan_date', 'flow_redetect'], {
@@ -3462,12 +3480,7 @@ export default {
     },
     onFlowPlanDateChange(row, value) {
       if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
-      const next = value || ''
-      if (next && next !== String(row.flow_plan_date || '')) {
-        row.flow_status = '待检测'
-        row.flow_recheck = false
-      }
-      return this.persistRowValue(row, 'flow_plan_date', next)
+      return this.persistRowValue(row, 'flow_plan_date', value || '')
     },
     onFlowRecheckChange(row, checked) {
       if (!row?.id || !this.canEditField(row, 'flow_recheck')) return
@@ -3619,15 +3632,6 @@ export default {
       return workbenchExcelMixin.methods.sheetChoiceSelectOptions.call(this, column, row)
     },
     expandSheetPasteFields(row, fields) {
-      if (!this.flowPending && fields?.has?.('flow_plan_date') && !fields.has('flow_status')) {
-        const status = synthesisPlanFlowStatus(row.flow_plan_date)
-        if (status) {
-          row.flow_status = status
-          row.flow_recheck = false
-          fields.add('flow_status')
-          fields.add('flow_recheck')
-        }
-      }
       if (!fields?.has?.('status') || !this.isVhhEng(row)) return
       const choice = String(row.status || '').trim()
       if (!VHH_STATUS_OPTIONS.includes(choice)) return
@@ -4303,12 +4307,31 @@ html.dark .drift-adopt-btn:hover {
   gap: 4px;
 }
 .assay-cell-head {
+  overflow: visible;
   font-size: 12px;
   line-height: 1.2;
 }
-.assay-cell-head > span {
-  flex: 1 1 0;
-  min-width: 0;
+.assay-cell-head-filter {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: max-content;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.assay-cell-head-filter:hover :deep(.wb-hf-caret),
+.assay-cell-head-filter.is-open :deep(.wb-hf-caret) {
+  opacity: 1;
+}
+.list-data-table :deep(th.assay-cell-line-column .cell),
+.list-data-table :deep(th.flow-plan-column .cell) {
+  overflow: visible;
+  text-overflow: clip;
 }
 .list-data-table :deep(td.assay-cell-line-column .cell) {
   width: max-content;
@@ -4373,5 +4396,13 @@ html.dark .drift-adopt-btn:hover {
   max-width: none;
   font-size: 13px;
   white-space: nowrap;
+}
+.affinity-excel-stage :deep(.preview-excel-cell.is-fit .preview-excel-cell-image) {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
+  object-position: center;
 }
 </style>

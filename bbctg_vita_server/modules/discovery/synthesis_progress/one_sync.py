@@ -21,6 +21,7 @@ from modules.discovery.synthesis_progress.constants import (
     DRIFT_FIELD_LABELS,
     FLOW_PAGE_DONE,
     FLOW_PAGE_HELD,
+    FLOW_PAGE_NEED_RECHECK,
     FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
     FLOW_STATUS_OPTIONS,
@@ -235,7 +236,8 @@ def sync_derived_statuses(
     )
     if clearing_assay:
         row.affinity_status = None
-        if not preserve_flow_status:
+        # 需重检只因手选别的流式状态才离开。清空流式日期不能在这里把它抹掉。
+        if not preserve_flow_status and str(row.flow_status or "") != FLOW_PAGE_NEED_RECHECK:
             row.flow_status = None
 
     if has_assay_data or row.affinity_status or row.flow_status:

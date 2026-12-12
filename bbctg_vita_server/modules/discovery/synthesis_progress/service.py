@@ -599,7 +599,7 @@ def flow_page_status_text(value: Any) -> str:
 
 
 def _page_flow_write(payload: dict[str, Any]) -> bool:
-    """流式页手改五态或勾重检。不拿它放行亲和力，也不改主状态。"""
+    """流式页手改五态、勾重检，或合成页点太阳写需重检。不拿它放行亲和力，也不改主状态。"""
     if "affinity_status" in payload:
         return False
     if "flow_recheck" in payload:
@@ -1658,8 +1658,9 @@ def _propagate_cell_line(
 
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
     """勾上重检只清计划日期。没手选状态时，改计划日期或流式日期按五态写 flow_status。
-    有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
-    计划日是今天或以后是检测中；两个日期都空、又不是需重检是未检测。手选的 flow_status 不覆盖。"""
+    已经是需重检时不按日期改走，只有手选别的 flow_status 才离开。
+    其余：有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
+    计划日是今天或以后是检测中；两个日期都空是未检测。手选的 flow_status 不覆盖。"""
     if row.status == STATUS_CANCELLED:
         return
     if "flow_recheck" in payload and row.flow_recheck:
@@ -1668,6 +1669,8 @@ def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str,
     if "flow_status" in payload:
         return
     if "flow_plan_date" not in payload and "flow_date" not in payload:
+        return
+    if str(row.flow_status or "") == FLOW_PAGE_NEED_RECHECK:
         return
     flow_date = str(row.flow_date or "").strip()
     plan = str(row.flow_plan_date or "").strip()[:10]
@@ -1678,8 +1681,6 @@ def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str,
     if plan:
         row.flow_status = FLOW_PAGE_PPT if plan < date.today().isoformat() else FLOW_PAGE_RUNNING
         row.flow_recheck = False
-        return
-    if str(row.flow_status or "") == FLOW_PAGE_NEED_RECHECK:
         return
     row.flow_status = FLOW_PAGE_UNCHECKED
     row.flow_recheck = False

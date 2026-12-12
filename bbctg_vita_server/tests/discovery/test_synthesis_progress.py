@@ -2959,7 +2959,8 @@ class FlowPageRulesTests(DbTestCase):
         need = service.save(self.db, {"id": need["id"], "flow_date": "2026-05-03"})
         self.assertEqual(running["flow_status"], "已完成")
         self.assertEqual(ppt["flow_status"], "已完成")
-        self.assertEqual(need["flow_status"], "已完成")
+        self.assertEqual(need["flow_status"], "需重检")
+        self.assertEqual(need["flow_date"], "2026-05-03")
         row = self.db.get(DiscoverySynthesisOrder, running["id"])
         one_sync.sync_derived_statuses(row, changed_fields={"flow_date"})
         self.assertEqual(row.flow_status, "已完成")
@@ -3097,7 +3098,7 @@ class FlowPageRulesTests(DbTestCase):
 
 
 class SynthesisFlowSunPlanTests(DbTestCase):
-    """合成页太阳记 flow_redetect。有流式日期是已完成；没流式日期时计划日过了是待做PPT，今天或以后是检测中。"""
+    """合成页太阳记 flow_redetect。需重检优先，改日期不离开。其余有流式日期是已完成；没流式日期时计划日过了是待做PPT，今天或以后是检测中。"""
 
     tables = TABLES
 
@@ -3120,8 +3121,63 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         self.assertFalse(str(marked["flow_plan_date"] or "").strip())
         self.assertTrue(marked["flow_redetect"])
         again = service.save(self.db, {"id": saved["id"], "flow_date": "2026-08-01"})
-        self.assertEqual(again["flow_status"], "已完成")
+        self.assertEqual(again["flow_status"], "需重检")
+        self.assertEqual(again["flow_date"], "2026-08-01")
         self.assertIsNone(again["flow_redetect"])
+        planned = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
+        self.assertEqual(planned["flow_status"], "需重检")
+        self.assertEqual(planned["flow_plan_date"], "2099-06-20")
+        left = service.save(self.db, {"id": saved["id"], "flow_status": "检测中"})
+        self.assertEqual(left["flow_status"], "检测中")
+
+    def test_clearing_flow_date_keeps_need_recheck_without_arrival(self):
+        saved = service.save(self.db, {
+            "target_name": "空日期仍重检",
+            "supply_mode": "合成到货",
+        })
+        marked = service.save(self.db, {
+            "id": saved["id"],
+            "flow_status": "需重检",
+            "flow_date": "2026-06-01",
+        })
+        self.assertEqual(marked["flow_status"], "需重检")
+        cleared = service.save(self.db, {"id": saved["id"], "flow_date": ""})
+        self.assertEqual(cleared["flow_status"], "需重检")
+        self.assertIsNone(cleared["flow_date"])
+
+    def test_completed_order_sun_keeps_main_status(self):
+        saved = service.save(self.db, {
+            "target_name": "完成重检",
+            "arrival_date": "2026-05-01",
+            "flow_date": "2026-06-01",
+            "flow_plan_date": "2026-06-02",
+            "affinity_date": "2026-06-03",
+        })
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = "已完成"
+        row.affinity_status = "亲和力已完成"
+        row.flow_status = "已完成"
+        self.db.commit()
+        marked = service.save(self.db, {
+            "id": saved["id"],
+            "flow_status": "需重检",
+            "flow_date": "",
+            "flow_plan_date": "",
+            "flow_redetect": True,
+        })
+        self.assertEqual(marked["status"], "已完成")
+        self.assertEqual(marked["flow_status"], "需重检")
+        self.assertIsNone(marked["flow_date"])
+        self.assertFalse(str(marked["flow_plan_date"] or "").strip())
+        self.assertTrue(marked["flow_redetect"])
+        self.assertEqual(marked["affinity_status"], "亲和力已完成")
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": saved["id"], "affinity_status": "亲和力待检测"})
+        self.assertIn("打回待检测", str(blocked.exception))
+        kept = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        self.assertEqual(kept.status, "已完成")
+        self.assertEqual(kept.flow_status, "需重检")
+        self.assertEqual(kept.affinity_status, "亲和力已完成")
 
     def test_plan_date_page_rule_and_passed_day(self):
         saved = service.save(self.db, {"target_name": "排期", "arrival_date": "2026-05-01"})

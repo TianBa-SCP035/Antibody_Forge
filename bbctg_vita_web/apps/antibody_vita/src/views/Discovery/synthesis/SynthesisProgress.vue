@@ -1637,7 +1637,7 @@ export default {
     },
     pageSubtitle() {
       return this.flowPending
-        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。有流式日期是已完成；没流式日期时，计划日早于今天是待做PPT，今天或以后是检测中。流式不适用不在这一页。'
+        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。需重检优先，改日期不离开。其余有流式日期是已完成；没流式日期时，计划日早于今天是待做PPT，今天或以后是检测中。流式不适用不在这一页。'
         : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
     },
     viewPrefsStorageKey() {
@@ -2203,7 +2203,7 @@ export default {
     engCoversRow(row) {
       return this.canEngEdit && isEngineeringRow((row?.id && this.rowBaselines.get(row.id)) || row)
     },
-    canEditField(row, fieldKey) {
+    canEditField(row, fieldKey, options) {
       if (row && !row.id) return this.canSetOnCreate(fieldKey, row)
       if (fieldKey === 'synthesis_order_id' || fieldKey === 'order_sender') {
         return false
@@ -2213,7 +2213,9 @@ export default {
         return false
       }
       if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
-        if (!(this.flowPending && fieldKey === 'flow_status')) return false
+        const flowPageStatus = this.flowPending && fieldKey === 'flow_status'
+        const sunOnCompleted = Boolean(options?.allowCompletedFlowRedetect) && fieldKey === 'flow_status'
+        if (!flowPageStatus && !sunOnCompleted) return false
       }
       if (this.canFullEdit) return true
       if (!ENG_LOCKED_FIELD_KEYS.has(fieldKey) && this.engCoversRow(row)) return true
@@ -3446,7 +3448,7 @@ export default {
     async onFlowWeather(row) {
       if (!row?.id || this.flowPending) return
       if (flowDateWeather(row) !== 'sun') return
-      if (!this.canEditField(row, 'flow_status')) {
+      if (!this.canEditField(row, 'flow_status', { allowCompletedFlowRedetect: true })) {
         this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
         return
       }
@@ -3802,7 +3804,7 @@ export default {
   min-width: 0;
 }
 .list-data-table :deep(td.flow-plan-column) {
-  background: var(--el-text-color-primary);
+  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
 }
 .list-data-table :deep(td.flow-plan-column .cell),
 .list-data-table :deep(td.flow-plan-column .el-input__inner),
@@ -3814,8 +3816,27 @@ export default {
   background: transparent;
   box-shadow: none;
 }
+.table-card :deep(.list-data-table .el-table__body tr td.flow-plan-column) {
+  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
+}
+.table-card :deep(td.flow-plan-column .flow-plan-date) {
+  --el-input-text-color: var(--el-color-white);
+  --el-input-icon-color: var(--el-color-white);
+}
+.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner) {
+  color: var(--el-color-white);
+  -webkit-text-fill-color: var(--el-color-white);
+}
+.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__inner::placeholder) {
+  color: var(--el-text-color-placeholder);
+  -webkit-text-fill-color: var(--el-text-color-placeholder);
+}
+.table-card :deep(td.flow-plan-column .flow-plan-date .el-input__wrapper) {
+  background: transparent;
+  box-shadow: none;
+}
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
-  background: var(--el-text-color-primary);
+  background: #303133; /* theme-ok：暗色主题里 --el-text-color-primary 会变浅，白字要固定深底 */
   color: var(--el-color-white);
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */

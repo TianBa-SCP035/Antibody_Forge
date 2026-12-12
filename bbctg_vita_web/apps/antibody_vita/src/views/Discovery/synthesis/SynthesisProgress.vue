@@ -3826,40 +3826,75 @@ export default {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.flow-plan-date {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
+.table-card :deep(td.flow-plan-column) {
+  position: relative;
+  padding: 0 !important;
+  vertical-align: middle;
+}
+.table-card :deep(td.flow-plan-column > .cell) {
+  position: static;
+  height: 100%;
+  padding: 0 !important;
+  overflow: visible;
+  line-height: normal;
 }
 .flow-plan-date-cell {
-  position: relative;
-  width: 100%;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
   min-width: 0;
-  min-height: 28px;
+  height: auto;
 }
 .flow-plan-date-cell.flow-plan-tone-blue,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-blue),
+.table-card :deep(td.flow-plan-column.flow-plan-tone-blue > .cell),
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-blue),
-.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-input__wrapper) {
+.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-input__wrapper),
+.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-date-editor) {
   background-color: #dbeafe !important; /* theme-ok：未检测、待检测、流式待检测和空状态浅蓝 */
 }
 .flow-plan-date-cell.flow-plan-tone-green,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-green),
+.table-card :deep(td.flow-plan-column.flow-plan-tone-green > .cell),
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-green),
-.flow-plan-date-cell.flow-plan-tone-green :deep(.el-input__wrapper) {
+.flow-plan-date-cell.flow-plan-tone-green :deep(.el-input__wrapper),
+.flow-plan-date-cell.flow-plan-tone-green :deep(.el-date-editor) {
   background-color: #dcfce7 !important;
 }
 .flow-plan-date-cell.flow-plan-tone-purple,
 .table-card :deep(td.flow-plan-column.flow-plan-tone-purple),
+.table-card :deep(td.flow-plan-column.flow-plan-tone-purple > .cell),
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-purple),
-.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-input__wrapper) {
+.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-input__wrapper),
+.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-date-editor) {
   background-color: #f3e8ff !important;
 }
+.flow-plan-date-cell :deep(.flow-plan-date) {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  max-width: none;
+  height: 100% !important;
+  margin: 0;
+}
+.flow-plan-date-cell :deep(.el-input),
 .flow-plan-date-cell :deep(.el-input__wrapper) {
-  box-shadow: none;
+  width: 100%;
+  height: 100%;
+  box-shadow: none !important;
 }
 .flow-plan-date-cell :deep(.el-input__prefix) {
   display: none;
+}
+.flow-plan-date-cell :deep(.el-input__suffix) {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  background: transparent;
+  transform: translateY(-50%);
 }
 .flow-plan-date-cell :deep(.el-input__inner),
 .flow-plan-date-cell :deep(.el-input__inner::placeholder) {
@@ -3867,13 +3902,14 @@ export default {
   -webkit-text-fill-color: transparent;
 }
 .flow-plan-date-text {
-  position: absolute;
+  position: relative;
   z-index: 2;
-  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 22px 0 8px;
+  width: 100%;
+  height: 100%;
+  padding: 0;
   pointer-events: none;
   color: #14532d;
   font-size: 13px;
@@ -3885,6 +3921,13 @@ export default {
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: #14532d;
+}
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column .vxe-cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 !important;
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),

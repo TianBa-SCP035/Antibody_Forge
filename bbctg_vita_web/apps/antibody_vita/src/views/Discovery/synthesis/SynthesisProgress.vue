@@ -2250,9 +2250,10 @@ export default {
     isCompletedRow(row) {
       return this.savedStatus(row) === '已完成'
     },
-    /** 有流式日期且不是需重检：计划日期锁住，先点太阳才能再改。 */
+    /** 需重检才能改计划日期。已完成还没点太阳，或流式已有日期且不是重检，都锁住。 */
     flowPlanDateLocked(row) {
       if (String(row?.flow_status || '').trim() === '需重检') return false
+      if (String(row?.status || '').trim() === '已完成') return true
       return Boolean(String(row?.flow_date || '').trim())
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
@@ -2299,7 +2300,7 @@ export default {
       if (key === 'order_no' && isTransfectionOrderNo(row.order_no)) return TRANSFECTION_ORDER_NO_MESSAGE
       if (key === 'sort_order' && this.isQueueTerminalRow(row)) return '已结束的记录不在队列里，不能改排序'
       if (key === 'flow_plan_date' && this.flowPlanDateLocked(row)) {
-        return '流式已完成，计划检测日期不能修改；请先点太阳重新检测'
+        return '计划检测日期不能修改；请先点太阳重新检测'
       }
       if (!row.id && DRAFT_LOCKED_FIELD_KEYS.has(key)) return `工单保存后才能填写「${label}」`
       if (!this.canEdit) return '你没有编辑合成与验证的权限'
@@ -3467,11 +3468,11 @@ export default {
       await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
     },
     flowWeatherFor(row) {
-      if (this.flowPending || !row?.id) return ''
+      if (!row?.id) return ''
       return flowDateWeather(row)
     },
     async onFlowWeather(row) {
-      if (!row?.id || this.flowPending) return
+      if (!row?.id) return
       if (flowDateWeather(row) !== 'sun') return
       if (!this.canEditField(row, 'flow_status', { allowCompletedFlowRedetect: true })) {
         this.notifyLocked(this.fieldLockReason(row, 'flow_status'))

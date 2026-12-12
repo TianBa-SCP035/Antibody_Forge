@@ -623,9 +623,11 @@ def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
 
 
 def _flow_plan_date_locked(row: DiscoverySynthesisOrder) -> bool:
-    """有流式日期且不是需重检时，计划检测日期不能改。"""
+    """需重检才能改计划日期。已完成还没点太阳，或已有流式日期且不是重检，都不能改。"""
     if str(row.flow_status or "").strip() == FLOW_PAGE_NEED_RECHECK:
         return False
+    if str(row.status or "").strip() == STATUS_COMPLETED:
+        return True
     return bool(str(row.flow_date or "").strip())
 
 
@@ -638,7 +640,7 @@ def _reject_locked_flow_plan_date(row: DiscoverySynthesisOrder, payload: dict[st
     old = str(row.flow_plan_date or "").strip()[:10]
     if new == old:
         return
-    raise ValueError("流式已完成，计划检测日期不能修改；请先点太阳重新检测")
+    raise ValueError("计划检测日期不能修改；请先点太阳重新检测")
 
 
 VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"

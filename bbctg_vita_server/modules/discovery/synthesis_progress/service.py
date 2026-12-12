@@ -599,12 +599,46 @@ def flow_page_status_text(value: Any) -> str:
 
 
 def _page_flow_write(payload: dict[str, Any]) -> bool:
-    """流式页手改五态、勾重检，或合成页点太阳写需重检。不拿它放行亲和力，也不改主状态。"""
+    """流式页手改五态、勾重检，或合成页点太阳写需重检。不拿它放行亲和力。"""
     if "affinity_status" in payload:
         return False
     if "flow_recheck" in payload:
         return True
     return "flow_status" in payload and _held_flow_status(payload.get("flow_status"))
+
+
+def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
+    """合成页点太阳：写成需重检、勾上重检标记，并清掉流式日期。"""
+    if str(payload.get("flow_status") or "").strip() != FLOW_PAGE_NEED_RECHECK:
+        return False
+    if "flow_redetect" not in payload:
+        return False
+    try:
+        marked = _normalize_flow_redetect(payload.get("flow_redetect"))
+    except ValueError:
+        return False
+    if not marked:
+        return False
+    return not str(payload.get("flow_date") or "").strip()
+
+
+def _flow_plan_date_locked(row: DiscoverySynthesisOrder) -> bool:
+    """有流式日期且不是需重检时，计划检测日期不能改。"""
+    if str(row.flow_status or "").strip() == FLOW_PAGE_NEED_RECHECK:
+        return False
+    return bool(str(row.flow_date or "").strip())
+
+
+def _reject_locked_flow_plan_date(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    if "flow_plan_date" not in payload or not _flow_plan_date_locked(row):
+        return
+    if str(payload.get("flow_status") or "").strip() == FLOW_PAGE_NEED_RECHECK:
+        return
+    new = str(payload.get("flow_plan_date") or "").strip()[:10]
+    old = str(row.flow_plan_date or "").strip()[:10]
+    if new == old:
+        return
+    raise ValueError("流式已完成，计划检测日期不能修改；请先点太阳重新检测")
 
 
 VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"
@@ -1658,7 +1692,7 @@ def _propagate_cell_line(
 
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
     """勾上重检只清计划日期。没手选状态时，改计划日期或流式日期按五态写 flow_status。
-    已经是需重检时不按日期改走，只有手选别的 flow_status 才离开。
+    已经是需重检时，只改计划日期不离开；写入非空流式日期才离开，写成已完成。
     其余：有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
     计划日是今天或以后是检测中；两个日期都空是未检测。手选的 flow_status 不覆盖。"""
     if row.status == STATUS_CANCELLED:
@@ -1671,6 +1705,9 @@ def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str,
     if "flow_plan_date" not in payload and "flow_date" not in payload:
         return
     if str(row.flow_status or "") == FLOW_PAGE_NEED_RECHECK:
+        if "flow_date" in payload and str(row.flow_date or "").strip():
+            row.flow_status = FLOW_PAGE_DONE
+            row.flow_recheck = False
         return
     flow_date = str(row.flow_date or "").strip()
     plan = str(row.flow_plan_date or "").strip()[:10]
@@ -1899,7 +1936,12 @@ def save(
     had_reason = bool(str(row.report_reason or "").strip())
     if is_new:
         _copy_latest_flow_texts(db, payload)
+    else:
+        _reject_locked_flow_plan_date(row, payload)
     _apply_fields(row, payload)
+    # 点太阳离开已完成，写成检测中，这样两颗状态才露出来。不走打回待检测，亲和力保持原值。
+    if not is_new and previous_status == STATUS_COMPLETED and _sun_redetect_payload(payload):
+        row.status = STATUS_ASSAYING
     _touch_owner_claim(row, previous_owner)
     # 只替亲和力实验员补空的亲和力人员，管理员改状态不会把自己加进去
     if (

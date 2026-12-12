@@ -819,7 +819,10 @@ const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);
 
-const synthesisActions = SYNTHESIS_WORKBENCH_COLUMNS[SYNTHESIS_WORKBENCH_COLUMNS.length - 1]
+const synthesisActions = Object.freeze({
+  ...SYNTHESIS_WORKBENCH_COLUMNS[SYNTHESIS_WORKBENCH_COLUMNS.length - 1],
+  width: 180,
+})
 export const WORKBENCH_COLUMNS = [
   ...SYNTHESIS_WORKBENCH_COLUMNS.slice(0, -1),
   ...RESULT_LIST_COLUMNS,
@@ -1042,27 +1045,30 @@ export function flowAssayBadgeText(status, solo = false) {
   return FLOW_ASSAY_BADGE_TEXT[text] || '';
 }
 
-/** 计划检测日期格子底色，只看流式状态。空状态算浅蓝。没点名的状态不上色。 */
-const FLOW_PLAN_DATE_TONE = Object.freeze({
-  未检测: 'blue',
-  待检测: 'blue',
-  流式待检测: 'blue',
-  检测中: 'green',
-  待做PPT: 'green',
-  已完成: 'purple',
-  流式已完成: 'purple',
-  需重检: 'purple',
+const AFFINITY_ASSAY_BADGE_LABEL = Object.freeze({
+  亲和力待检测: '待测',
+  亲和力检测中: '测中',
+  亲和力已完成: '完成',
+  亲和力不适用: '不做',
 });
 
-export function flowPlanDateToneClass(status) {
-  const text = String(status ?? '').trim();
-  const tone = text ? FLOW_PLAN_DATE_TONE[text] : 'blue';
-  return tone ? `flow-plan-tone-${tone}` : '';
+/** 合成与验证亲和力那颗。需重检且亲和力已完成时写全「亲和力完成」，不缩成「亲·完成」。 */
+export function affinityAssayBadgeText(status, solo = false, flowStatus = '') {
+  const full = String(status || '').trim();
+  const label = AFFINITY_ASSAY_BADGE_LABEL[full];
+  if (!label) return '';
+  if (String(flowStatus || '').trim() === '需重检' && full === '亲和力已完成') return '亲和力完成';
+  return `${solo ? '亲和力·' : '亲·'}${label}`;
 }
 
-/** td 上要同时有列类和色类，只回色类时浅底选择器对不上。 */
-export function flowPlanDateCellClass(status) {
-  return ['flow-plan-column', flowPlanDateToneClass(status)].filter(Boolean).join(' ');
+/** 计划检测日期不上色。参数留着，调用处不用改。 */
+export function flowPlanDateToneClass(_status) {
+  return '';
+}
+
+/** 这一列只要列类，不再加底色类。 */
+export function flowPlanDateCellClass(_status) {
+  return 'flow-plan-column';
 }
 
 /** 计划检测日期统一成 YYYY-MM-DD。空值返回空串，格子才显示占位。 */
@@ -1126,6 +1132,7 @@ export function flowPageStatusText(status) {
   const text = String(status || '').trim();
   if (text === '流式待检测') return '未检测';
   if (text === '流式已完成') return '已完成';
+  if (text === '需重检') return '流-重测';
   return text;
 }
 
@@ -1136,6 +1143,8 @@ export function flowPositiveRateText(value) {
 }
 
 export function flowPageStatusTone(status) {
+  const raw = String(status || '').trim();
+  if (raw === '需重检') return 'flow-need';
   const text = flowPageStatusText(status);
   if (text === '未检测（重检）') return 'flow-recheck';
   if (text === '未检测' || text === '待检测') return 'flow-wait';

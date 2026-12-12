@@ -734,7 +734,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else :row-class-name="synthesisRowClassName">
+        <WorkbenchSheet v-else :actions-width="180" :row-class-name="synthesisRowClassName">
           <template #cell-status="{ row }">
             <WorkbenchStatusEditor
               :value="flowPageStatusText(row.flow_status)"
@@ -1345,6 +1345,7 @@ import {
   flowPageStatusText,
   flowPageStatusTone,
   flowPositiveRateText,
+  affinityAssayBadgeText,
   flowAssayBadgeText,
   flowDateWeather,
   flowPlanDateCellClass,
@@ -1673,8 +1674,10 @@ export default {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
     },
     flowPageStatusOptions() {
-      if (this.flowPending) return FLOW_PAGE_STATUS_OPTIONS
-      return FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
+      const options = this.flowPending
+        ? FLOW_PAGE_STATUS_OPTIONS
+        : FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
+      return options.map((item) => (item === '需重检' ? '流-重测' : item))
     },
     flowPagePlaceMissing() {
       if (!this.flowPending) return { assay_cell_lines: 'remark', flow_plan_date: 'assay_cell_lines' }
@@ -2223,6 +2226,7 @@ export default {
       if (fieldKey === 'sort_order' && this.isQueueTerminalRow(row)) {
         return false
       }
+      if (fieldKey === 'flow_plan_date' && row?.id && this.flowPlanDateLocked(row)) return false
       if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
         const flowPageStatus = this.flowPending && fieldKey === 'flow_status'
         const sunOnCompleted = Boolean(options?.allowCompletedFlowRedetect) && fieldKey === 'flow_status'
@@ -2245,6 +2249,11 @@ export default {
     },
     isCompletedRow(row) {
       return this.savedStatus(row) === '已完成'
+    },
+    /** 有流式日期且不是需重检：计划日期锁住，先点太阳才能再改。 */
+    flowPlanDateLocked(row) {
+      if (String(row?.flow_status || '').trim() === '需重检') return false
+      return Boolean(String(row?.flow_date || '').trim())
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
     mainStatusOptions(row) {
@@ -2289,6 +2298,9 @@ export default {
       if (key === 'synthesis_order_id' || key === 'order_sender') return `「${label}」由系统自动生成，不能修改`
       if (key === 'order_no' && isTransfectionOrderNo(row.order_no)) return TRANSFECTION_ORDER_NO_MESSAGE
       if (key === 'sort_order' && this.isQueueTerminalRow(row)) return '已结束的记录不在队列里，不能改排序'
+      if (key === 'flow_plan_date' && this.flowPlanDateLocked(row)) {
+        return '流式已完成，计划检测日期不能修改；请先点太阳重新检测'
+      }
       if (!row.id && DRAFT_LOCKED_FIELD_KEYS.has(key)) return `工单保存后才能填写「${label}」`
       if (!this.canEdit) return '你没有编辑合成与验证的权限'
       if (ASSAY_STATUS_KEYS.has(key) && this.isCompletedRow(row)) return COMPLETED_ASSAY_MESSAGE
@@ -2870,7 +2882,9 @@ export default {
     },
     assayStatusBadges(row) {
       if (this.flowPending) return []
-      if (!row || !['待检测', '检测中'].includes(String(row.status || '').trim())) return []
+      const mainStatus = String(row?.status || '').trim()
+      const flowNeedsRedo = String(row?.flow_status || '').trim() === '需重检'
+      if (!row || (!['待检测', '检测中'].includes(mainStatus) && !flowNeedsRedo)) return []
       const targetType = String(row.target_type || '').trim()
       const flowSkip = targetType === '分泌型'
       const affinitySkip = targetType === '多次穿膜'
@@ -2892,7 +2906,7 @@ export default {
           key: 'affinity',
           kind: '亲和力',
           full: row.affinity_status,
-          text: `${solo ? '亲和力·' : '亲·'}${affLabel}`,
+          text: affinityAssayBadgeText(row.affinity_status, solo, row.flow_status),
           options,
           tone: badgeTone(row.affinity_status),
           editable: !lockReason,
@@ -3476,18 +3490,20 @@ export default {
       row.flow_status = '需重检'
       row.flow_date = ''
       row.flow_plan_date = ''
+      if (String(row.status || '').trim() === '已完成') row.status = '检测中'
       return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_plan_date', 'flow_redetect'], {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
       })
     },
     onFlowPageStatusChange(row, value) {
-      if (!FLOW_PAGE_STATUS_OPTIONS.includes(value)) return
+      const stored = value === '流-重测' ? '需重检' : value
+      if (!FLOW_PAGE_STATUS_OPTIONS.includes(stored)) return
       if (!this.canEditFlowPageStatus(row)) {
         this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
         return
       }
-      row.flow_status = value
+      row.flow_status = stored
       row.flow_recheck = false
       return this.persistRow(row, 'flow_status')
     },
@@ -3848,30 +3864,6 @@ export default {
   min-width: 0;
   height: auto;
 }
-.flow-plan-date-cell.flow-plan-tone-blue,
-.table-card :deep(td.flow-plan-column.flow-plan-tone-blue),
-.table-card :deep(td.flow-plan-column.flow-plan-tone-blue > .cell),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-blue),
-.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-input__wrapper),
-.flow-plan-date-cell.flow-plan-tone-blue :deep(.el-date-editor) {
-  background-color: #dbeafe !important; /* theme-ok：未检测、待检测、流式待检测和空状态浅蓝 */
-}
-.flow-plan-date-cell.flow-plan-tone-green,
-.table-card :deep(td.flow-plan-column.flow-plan-tone-green),
-.table-card :deep(td.flow-plan-column.flow-plan-tone-green > .cell),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-green),
-.flow-plan-date-cell.flow-plan-tone-green :deep(.el-input__wrapper),
-.flow-plan-date-cell.flow-plan-tone-green :deep(.el-date-editor) {
-  background-color: #dcfce7 !important;
-}
-.flow-plan-date-cell.flow-plan-tone-purple,
-.table-card :deep(td.flow-plan-column.flow-plan-tone-purple),
-.table-card :deep(td.flow-plan-column.flow-plan-tone-purple > .cell),
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.flow-plan-tone-purple),
-.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-input__wrapper),
-.flow-plan-date-cell.flow-plan-tone-purple :deep(.el-date-editor) {
-  background-color: #f3e8ff !important;
-}
 .flow-plan-date-cell :deep(.flow-plan-date) {
   position: absolute;
   inset: 0;
@@ -3911,7 +3903,7 @@ export default {
   height: 100%;
   padding: 0;
   pointer-events: none;
-  color: #14532d;
+  color: var(--el-text-color-primary);
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
@@ -3920,7 +3912,7 @@ export default {
   color: var(--el-text-color-placeholder);
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
-  color: #14532d;
+  color: var(--el-text-color-primary);
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column .vxe-cell) {
   display: flex;

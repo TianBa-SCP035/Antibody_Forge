@@ -2959,8 +2959,9 @@ class FlowPageRulesTests(DbTestCase):
         need = service.save(self.db, {"id": need["id"], "flow_date": "2026-05-03"})
         self.assertEqual(running["flow_status"], "已完成")
         self.assertEqual(ppt["flow_status"], "已完成")
-        self.assertEqual(need["flow_status"], "需重检")
+        self.assertEqual(need["flow_status"], "已完成")
         self.assertEqual(need["flow_date"], "2026-05-03")
+        self.assertNotEqual(need["status"], "已完成")
         row = self.db.get(DiscoverySynthesisOrder, running["id"])
         one_sync.sync_derived_statuses(row, changed_fields={"flow_date"})
         self.assertEqual(row.flow_status, "已完成")
@@ -3004,6 +3005,7 @@ class FlowPageRulesTests(DbTestCase):
         excel = self._plant("表格", "待做PPT")
         queued = self.db.get(DiscoverySynthesisOrder, waiting["id"])
         queued.sort_order = 4
+        queued.affinity_status = "亲和力已完成"
         self.db.commit()
         self.assertNotEqual(waiting["status"], "已完成")
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -3034,6 +3036,22 @@ class FlowPageRulesTests(DbTestCase):
         book = self.db.get(DiscoverySynthesisOrder, excel["id"])
         self.assertEqual(book.flow_status, "待做PPT")
         self.assertNotEqual(book.status, "已完成")
+        open_affinity = self._plant("亲和力未完", "需重检")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch(
+                "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
+                return_value=False,
+            ), patch(
+                "modules.discovery.synthesis_progress.affinity_files.office_still_encrypted",
+                return_value=False,
+            ):
+                affinity_files.add_archive(
+                    self.db, open_affinity["id"], "again.pptx", b"PPT", channel="flow_ppt",
+                )
+        opened = self.db.get(DiscoverySynthesisOrder, open_affinity["id"])
+        self.assertEqual(opened.flow_status, "已完成")
+        self.assertNotEqual(opened.status, "已完成")
+        self.assertTrue(opened.flow_date)
         legacy = self._plant("旧单", "流式待检测")
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir), patch(
@@ -3098,7 +3116,7 @@ class FlowPageRulesTests(DbTestCase):
 
 
 class SynthesisFlowSunPlanTests(DbTestCase):
-    """合成页太阳记 flow_redetect。需重检优先，改日期不离开。其余有流式日期是已完成；没流式日期时计划日过了是待做PPT，今天或以后是检测中。"""
+    """合成页太阳记 flow_redetect。需重检时改计划日期不离开；新的流式日期离开并写成已完成。有流式日期且不是需重检时计划日期不能改。"""
 
     tables = TABLES
 
@@ -3120,13 +3138,19 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         self.assertIsNone(marked["flow_date"])
         self.assertFalse(str(marked["flow_plan_date"] or "").strip())
         self.assertTrue(marked["flow_redetect"])
-        again = service.save(self.db, {"id": saved["id"], "flow_date": "2026-08-01"})
-        self.assertEqual(again["flow_status"], "需重检")
-        self.assertEqual(again["flow_date"], "2026-08-01")
-        self.assertIsNone(again["flow_redetect"])
+        self.assertNotEqual(marked["status"], "已完成")
         planned = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
         self.assertEqual(planned["flow_status"], "需重检")
         self.assertEqual(planned["flow_plan_date"], "2099-06-20")
+        self.assertNotEqual(planned["status"], "已完成")
+        again = service.save(self.db, {"id": saved["id"], "flow_date": "2026-08-01"})
+        self.assertEqual(again["flow_status"], "已完成")
+        self.assertEqual(again["flow_date"], "2026-08-01")
+        self.assertIsNone(again["flow_redetect"])
+        self.assertNotEqual(again["status"], "已完成")
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-07-01"})
+        self.assertIn("计划检测日期不能修改", str(blocked.exception))
         left = service.save(self.db, {"id": saved["id"], "flow_status": "检测中"})
         self.assertEqual(left["flow_status"], "检测中")
 
@@ -3145,7 +3169,7 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         self.assertEqual(cleared["flow_status"], "需重检")
         self.assertIsNone(cleared["flow_date"])
 
-    def test_completed_order_sun_keeps_main_status(self):
+    def test_completed_order_sun_becomes_assaying(self):
         saved = service.save(self.db, {
             "target_name": "完成重检",
             "arrival_date": "2026-05-01",
@@ -3165,19 +3189,25 @@ class SynthesisFlowSunPlanTests(DbTestCase):
             "flow_plan_date": "",
             "flow_redetect": True,
         })
-        self.assertEqual(marked["status"], "已完成")
+        self.assertEqual(marked["status"], "检测中")
         self.assertEqual(marked["flow_status"], "需重检")
         self.assertIsNone(marked["flow_date"])
         self.assertFalse(str(marked["flow_plan_date"] or "").strip())
         self.assertTrue(marked["flow_redetect"])
         self.assertEqual(marked["affinity_status"], "亲和力已完成")
+        planned = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
+        self.assertEqual(planned["status"], "检测中")
+        self.assertEqual(planned["flow_status"], "需重检")
+        self.assertEqual(planned["affinity_status"], "亲和力已完成")
+        self.assertEqual(planned["flow_plan_date"], "2099-06-20")
+        finished = service.save(self.db, {"id": saved["id"], "flow_date": "2026-08-01"})
+        self.assertEqual(finished["flow_status"], "已完成")
+        self.assertEqual(finished["status"], "已完成")
+        self.assertEqual(finished["affinity_status"], "亲和力已完成")
+        self.assertIsNone(finished["flow_redetect"])
         with self.assertRaises(ValueError) as blocked:
-            service.save(self.db, {"id": saved["id"], "affinity_status": "亲和力待检测"})
-        self.assertIn("打回待检测", str(blocked.exception))
-        kept = self.db.get(DiscoverySynthesisOrder, saved["id"])
-        self.assertEqual(kept.status, "已完成")
-        self.assertEqual(kept.flow_status, "需重检")
-        self.assertEqual(kept.affinity_status, "亲和力已完成")
+            service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-07-01"})
+        self.assertIn("计划检测日期不能修改", str(blocked.exception))
 
     def test_plan_date_page_rule_and_passed_day(self):
         saved = service.save(self.db, {"target_name": "排期", "arrival_date": "2026-05-01"})

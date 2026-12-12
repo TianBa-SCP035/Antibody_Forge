@@ -4,6 +4,7 @@ import test from 'node:test'
 import { createColumnOrder } from '#/components/workbench/columnOrder'
 
 import {
+  affinityAssayBadgeText,
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
@@ -28,6 +29,7 @@ import {
   FLOW_PAGE_LIST_EXTRAS,
   HEADER_MENU_COLUMNS,
   FLOW_PAGE_STATUS_OPTIONS,
+  flowPageStatusText,
   flowPageStatusTone,
   flowPendingPlaceAfter,
   flowPositiveRateText,
@@ -158,20 +160,12 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   assert.equal(plannedKeys.filter((key) => key === 'flow_plan_date').length, 1)
 })
 
-test('计划检测日期按流式状态分浅底', () => {
-  for (const status of ['', null, undefined, '未检测', '待检测', '流式待检测']) {
-    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-blue')
+test('计划检测日期白底，不再按状态铺色', () => {
+  for (const status of ['', null, undefined, '未检测', '待检测', '流式待检测', '检测中', '待做PPT', '已完成', '流式已完成', '需重检']) {
+    assert.equal(flowPlanDateToneClass(status), '')
+    assert.equal(flowPlanDateCellClass(status), 'flow-plan-column')
   }
-  for (const status of ['检测中', '待做PPT']) {
-    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-green')
-  }
-  for (const status of ['已完成', '流式已完成', '需重检', '  需重检  ']) {
-    assert.equal(flowPlanDateToneClass(status), 'flow-plan-tone-purple')
-  }
-  assert.equal(flowPlanDateToneClass('未检测（重检）'), '')
-  assert.equal(flowPlanDateToneClass('流式不适用'), '')
-  assert.equal(flowPlanDateCellClass('需重检'), 'flow-plan-column flow-plan-tone-purple')
-  assert.equal(flowPlanDateCellClass(''), 'flow-plan-column flow-plan-tone-blue')
+  assert.equal(column(WORKBENCH_COLUMNS, 'actions').width, 180)
   assert.equal(flowPlanDateText('2026-12-20'), '2026-12-20')
   assert.equal(flowPlanDateText('2026-12-20T00:00:00'), '2026-12-20')
   assert.equal(flowPlanDateText(new Date(2026, 11, 20)), '2026-12-20')
@@ -189,6 +183,12 @@ test('合成与验证流式标签用五句连字符，不适用仍是流·不做
   assert.equal(flowAssayBadgeText('待做PPT'), '流-PPTing')
   assert.equal(flowAssayBadgeText('待做PPT', true), '流-PPTing')
   assert.equal(flowAssayBadgeText('需重检'), '流-重测')
+  assert.equal(affinityAssayBadgeText('亲和力已完成', false, '需重检'), '亲和力完成')
+  assert.equal(affinityAssayBadgeText('亲和力已完成', true, '需重检'), '亲和力完成')
+  assert.equal(affinityAssayBadgeText('亲和力已完成'), '亲·完成')
+  assert.equal(affinityAssayBadgeText('亲和力已完成', true), '亲和力·完成')
+  assert.equal(flowPageStatusText('需重检'), '流-重测')
+  assert.equal(flowPageStatusTone('需重检'), 'flow-need')
   assert.equal(flowAssayBadgeText('未检测（重检）', true), '流-重测')
   assert.equal(flowAssayBadgeText('已完成'), '流-完成')
   assert.equal(flowAssayBadgeText('流式已完成', true), '流-完成')

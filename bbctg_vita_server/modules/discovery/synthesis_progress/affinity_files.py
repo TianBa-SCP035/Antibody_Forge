@@ -22,6 +22,7 @@ from integrations.drm_service import decrypt_upload_file_if_available, office_st
 from models.discovery import DiscoverySynthesisFile, DiscoverySynthesisOrder
 from modules.discovery.synthesis_progress.constants import (
     FLOW_PAGE_DONE,
+    FLOW_PAGE_NEED_RECHECK,
     FLOW_PAGE_PLANNED,
     FLOW_PAGE_UNCHECKED,
     FLOW_STATUS_WAIT,
@@ -309,8 +310,13 @@ _DATE_SOURCES = (
     ("affinity_date", frozenset({AFFINITY_RESULT_KIND})),
     ("flow_date", FLOW_RESULT_KINDS),
 )
-# 点太阳清掉日期后就是这三态且日期为空。列表和导出不再把结果文件的上传日写回去。
-_CLEARED_FLOW_STATUSES = frozenset({FLOW_STATUS_WAIT, FLOW_PAGE_UNCHECKED, FLOW_PAGE_PLANNED})
+# 点太阳清掉日期后就是这些状态且日期为空。列表和导出不再把结果文件的上传日写回去。
+_CLEARED_FLOW_STATUSES = frozenset({
+    FLOW_STATUS_WAIT,
+    FLOW_PAGE_UNCHECKED,
+    FLOW_PAGE_PLANNED,
+    FLOW_PAGE_NEED_RECHECK,
+})
 
 
 def _file_marker(record: _File) -> dict[str, Any]:
@@ -609,11 +615,14 @@ def add_archive(
                 raise ValueError("已取消工单不可修改实验状态")
             row.flow_status = FLOW_PAGE_DONE
             row.flow_recheck = False
-            row.status = STATUS_COMPLETED
-            # 终态必须出队。这里不走 service.save，按同步改状态的同一条把队列号清掉并重编。
-            from modules.discovery.synthesis_progress.service import settle_queue_after_sync
+            # 有了新的流式日期就离开需重检。亲和力已完成时主状态才变成已完成；还没完成则不要写成已完成。
+            if row.status != STATUS_COMPLETED:
+                sync_derived_statuses(row, changed_fields={"flow_date", "flow_status"})
+            if row.status == STATUS_COMPLETED:
+                # 终态必须出队。这里不走 service.save，按同步改状态的同一条把队列号清掉并重编。
+                from modules.discovery.synthesis_progress.service import settle_queue_after_sync
 
-            settle_queue_after_sync(db)
+                settle_queue_after_sync(db)
         db.commit()
     except Exception:
         db.rollback()

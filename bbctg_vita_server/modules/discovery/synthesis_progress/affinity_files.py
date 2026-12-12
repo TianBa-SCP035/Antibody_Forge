@@ -29,7 +29,7 @@ from modules.discovery.synthesis_progress.constants import (
     STATUS_CANCELLED,
     STATUS_COMPLETED,
 )
-from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
+from modules.discovery.synthesis_progress.one_sync import assay_shape, sync_derived_statuses
 from utils.clock import now_local, today_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
 
@@ -402,6 +402,8 @@ def apply_upload_dates(
             current = str(getattr(row, field) or "").strip()
             if current == latest:
                 continue
+            if field == "flow_date" and assay_shape(getattr(row, "target_type", None)) == "secreted":
+                continue
             if (
                 not refill_cleared_flow
                 and field == "flow_date"
@@ -610,7 +612,7 @@ def add_archive(
             ))
         db.flush()
         apply_upload_dates(db, [row])
-        if channel == FLOW_PPT_KIND:
+        if channel == FLOW_PPT_KIND and assay_shape(row.target_type) != "secreted":
             if row.status == STATUS_CANCELLED:
                 raise ValueError("已取消工单不可修改实验状态")
             row.flow_status = FLOW_PAGE_DONE

@@ -1082,12 +1082,15 @@ export function flowPlanDateText(value) {
   return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
 }
 
-/** 分泌型不做流式，不画太阳也不画乌云。有流式日期是太阳。主状态已完成、还没有流式日期，也画太阳，方便历史单点重检。点过并记了 flow_redetect、日期又空着，才是乌云。 */
+export function isSecretedTarget(row) {
+  return String(row?.target_type ?? '').trim() === '分泌型';
+}
+
+/** 只有主状态已完成、且不是分泌型，才画太阳；没有流式日期也画。有日期但主状态不是已完成的不画。点过太阳、日期空着，画乌云。分泌型不画。 */
 export function flowDateWeather(row) {
-  if (String(row?.target_type ?? '').trim() === '分泌型') return '';
+  if (isSecretedTarget(row)) return '';
   const date = String(row?.flow_date ?? '').trim();
   if (row?.flow_redetect && !date) return 'cloud';
-  if (date) return 'sun';
   if (String(row?.status ?? '').trim() === '已完成') return 'sun';
   return '';
 }
@@ -1136,6 +1139,20 @@ export function flowPageStatusText(status) {
   if (text === '流式已完成') return '已完成';
   if (text === '需重检') return '流-重测';
   return text;
+}
+
+/** 流式页状态。分泌型不把流式已完成显示成「已完成」。 */
+export function flowPageShownStatus(row) {
+  const text = flowPageStatusText(row?.flow_status);
+  if (isSecretedTarget(row) && text === '已完成') return '';
+  return text;
+}
+
+/** 合成页主状态标签。分泌型已完成不显示「已完成」，改由亲和力胶囊表示。 */
+export function mainStatusShown(row) {
+  const status = String(row?.status ?? '').trim();
+  if (isSecretedTarget(row) && status === '已完成') return '';
+  return status;
 }
 
 /** 流式阳性率只认算出来的「分子/分母」。别的字（例如挑选方式 DS）不进这一格。 */

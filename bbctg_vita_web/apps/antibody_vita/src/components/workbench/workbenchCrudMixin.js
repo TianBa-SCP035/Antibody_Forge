@@ -16,7 +16,7 @@ import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
  * - reorder(movedId, targetId)：拖行排队（workbenchQueueSortMixin 用）。
  * - errors：{ load, remove, export, save }，各环节失败时交给 notifyApiError 的 messages，不写用通用文案。
  * 钩子：onListLoaded(data, options) 列表回来后（默认填 stats）；deleteBlockReason(row) 不能删的原因；deleteConfirmText(row) 删除确认文案。
- * 逐字段保存（saveRowField）的提交走 submitRowFields：成功回填，失败提示、静默刷新并退回抽屉副本。
+ * 逐字段保存（saveRowField）的提交走 submitRowFields：成功回填，失败提示、静默刷新并退回抽屉副本。skipReload 时失败不刷新列表，由调用方把格子改回去。
  * 依赖 listPageMixin、workbenchDrawerMixin、workbenchExcelMixin；页面提供 list、total、loading、listQuery、buildQuery。
  * 列表行原样使用接口返回值：数组、默认值等由后端序列化保证，前端不再补形。
  */
@@ -106,6 +106,7 @@ export default {
         messages = api.errors?.save || { default: '保存失败' },
         applyFields = fields,
         reload = {},
+        skipReload = false,
       } = options
       if (this.editingId === row.id && this.editingRow && row !== this.editingRow) {
         fields.flatMap((key) => this.drawerValueKeys(key)).forEach((key) => {
@@ -117,11 +118,16 @@ export default {
         saved = await save(this.rowSavePayload(row, fields))
       } catch (error) {
         notifyApiError(error, { messages })
-        if (isUnauthorizedError(error)) return null
+        if (isUnauthorizedError(error)) {
+          options.unauthorized = true
+          return null
+        }
       }
       if (!saved) {
-        await this.getList({ flushEditor: false, silent: true, ...reload })
-        this.revertDrawerFields(row.id, fields)
+        if (!skipReload) {
+          await this.getList({ flushEditor: false, silent: true, ...reload })
+          this.revertDrawerFields(row.id, fields)
+        }
         return null
       }
       this.applySavedFields(saved, applyFields)

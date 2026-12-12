@@ -8,6 +8,8 @@ import {
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
+  flowPageShownStatus,
+  mainStatusShown,
   flowPlanDateCellClass,
   flowPlanDateText,
   flowPlanDateToneClass,
@@ -199,16 +201,25 @@ test('合成与验证流式标签用五句连字符，不适用仍是流·不做
   assert.deepEqual(flowFilter, ['流-待测', '流-测中', '流-PPTing', '流-重测', '流-完成', '流·不做'])
   assert.equal(flowFilter.includes('流式待检测'), false)
   assert.equal(flowFilter.includes('流式不适用'), false)
-  assert.equal(flowDateWeather({ flow_date: '2026-01-01' }), 'sun')
-  assert.equal(flowDateWeather({ flow_redetect: true, flow_date: '2026-01-01' }), 'sun')
+  assert.equal(flowDateWeather({ flow_date: '2026-01-01' }), '')
+  assert.equal(flowDateWeather({ flow_date: '2026-01-01', status: '检测中' }), '')
+  assert.equal(flowDateWeather({ flow_redetect: true, flow_date: '2026-01-01', status: '已完成' }), 'sun')
   assert.equal(flowDateWeather({ flow_redetect: true, flow_date: '' }), 'cloud')
   assert.equal(flowDateWeather({ status: '已完成', target_type: 'I型跨膜', flow_date: '' }), 'sun')
+  assert.equal(flowDateWeather({ status: '已完成', flow_date: '2026-01-01' }), 'sun')
   assert.equal(flowDateWeather({ status: '已完成', flow_date: '' }), 'sun')
   assert.equal(flowDateWeather({ status: '已完成', target_type: '分泌型', flow_date: '' }), '')
   assert.equal(flowDateWeather({ status: '已完成', target_type: '分泌型', flow_date: '2026-01-01' }), '')
   assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '' }), '')
-  assert.equal(flowDateWeather({ flow_status: '检测中' }), '')
+  assert.equal(flowDateWeather({ flow_status: '检测中', flow_date: '2026-01-01' }), '')
   assert.equal(flowDateWeather({ flow_recheck: true }), '')
+  assert.equal(mainStatusShown({ status: '已完成', target_type: '分泌型' }), '')
+  assert.equal(mainStatusShown({ status: '已完成', target_type: 'I型跨膜' }), '已完成')
+  assert.equal(mainStatusShown({ status: '检测中', target_type: '分泌型' }), '检测中')
+  assert.equal(flowPageShownStatus({ flow_status: '已完成', target_type: '分泌型' }), '')
+  assert.equal(flowPageShownStatus({ flow_status: '流式已完成', target_type: '分泌型' }), '')
+  assert.equal(flowPageShownStatus({ flow_status: '已完成', target_type: 'I型跨膜' }), '已完成')
+  assert.equal(flowPageShownStatus({ flow_status: '需重检', target_type: '分泌型' }), '流-重测')
   assert.equal(synthesisPlanFlowStatus('2099-01-01', '2026-12-11'), '检测中')
   assert.equal(synthesisPlanFlowStatus('2026-12-11', '2026-12-11'), '检测中')
   assert.equal(synthesisPlanFlowStatus('2020-01-01', '2026-12-11'), '待做PPT')

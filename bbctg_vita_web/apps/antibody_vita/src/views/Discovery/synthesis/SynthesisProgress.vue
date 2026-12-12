@@ -501,9 +501,9 @@
           <template #status="{ row }">
             <WorkbenchStatusEditor
               v-if="flowPending"
-              :value="flowPageStatusText(row.flow_status)"
+              :value="flowPageShownStatus(row)"
               :options="flowPageStatusOptions"
-              :type="flowPageStatusTone(row.flow_status)"
+              :type="flowPageShownStatus(row) ? flowPageStatusTone(row.flow_status) : 'info'"
               :editable="canEditFlowPageStatus(row)"
               @change="(val) => onFlowPageStatusChange(row, val)"
               @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
@@ -517,6 +517,15 @@
               @change="(val) => onVhhStatusChange(row, val)"
               @locked="notifyLocked(vhhStatusLockReason(row))"
             />
+            <WorkbenchStatusEditor
+              v-else-if="secretedDoneCanReopen(row)"
+              :value="secretedDoneLabel(row)"
+              :options="statusOptionsForRow(row)"
+              type="info"
+              :editable="canEditField(row, 'status')"
+              @change="(val) => persistRowValue(row, 'status', val)"
+              @locked="notifyLocked(fieldLockReason(row, 'status'))"
+            />
             <SynthesisAssayStatusEditor
               v-else-if="assayStatusBadges(row).length"
               :badges="assayStatusBadges(row)"
@@ -527,9 +536,9 @@
             />
             <WorkbenchStatusEditor
               v-else
-              :value="row.status"
-              :options="mainStatusOptions(row)"
-              :type="statusTone(row.status)"
+              :value="mainStatusShown(row)"
+              :options="statusOptionsForRow(row)"
+              :type="isSecretedTarget(row) && row.status === '已完成' ? 'info' : statusTone(row.status)"
               :editable="canEditField(row, 'status')"
               @change="(val) => persistRowValue(row, 'status', val)"
               @locked="notifyLocked(fieldLockReason(row, 'status'))"
@@ -737,9 +746,9 @@
         <WorkbenchSheet v-else :actions-width="180" :row-class-name="synthesisRowClassName">
           <template #cell-status="{ row }">
             <WorkbenchStatusEditor
-              :value="flowPageStatusText(row.flow_status)"
+              :value="flowPageShownStatus(row)"
               :options="flowPageStatusOptions"
-              :type="flowPageStatusTone(row.flow_status)"
+              :type="flowPageShownStatus(row) ? flowPageStatusTone(row.flow_status) : 'info'"
               :editable="canEditFlowPageStatus(row)"
               @change="(val) => onFlowPageStatusChange(row, val)"
               @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
@@ -981,9 +990,9 @@
           <div class="drawer-control">
             <WorkbenchStatusEditor
               v-if="field.key === 'status' && flowPending"
-              :value="flowPageStatusText(editingRow.flow_status)"
+              :value="flowPageShownStatus(editingRow)"
               :options="flowPageStatusOptions"
-              :type="flowPageStatusTone(editingRow.flow_status)"
+              :type="flowPageShownStatus(editingRow) ? flowPageStatusTone(editingRow.flow_status) : 'info'"
               :editable="canEditFlowPageStatus(editingRow)"
               @change="(val) => onFlowPageStatusChange(editingRow, val)"
               @locked="notifyLocked(fieldLockReason(editingRow, 'flow_status'))"
@@ -997,12 +1006,30 @@
               @change="(val) => onVhhStatusChange(editingRow, val)"
               @locked="notifyLocked(vhhStatusLockReason(editingRow))"
             />
+            <WorkbenchStatusEditor
+              v-else-if="field.key === 'status' && secretedDoneCanReopen(editingRow)"
+              :value="secretedDoneLabel(editingRow)"
+              :options="statusOptionsForRow(editingRow)"
+              type="info"
+              :editable="canEditField(editingRow, 'status')"
+              @change="(val) => persistRowValue(editingRow, 'status', val)"
+              @locked="notifyLocked(fieldLockReason(editingRow, 'status'))"
+            />
             <SynthesisAssayStatusEditor
               v-else-if="field.key === 'status' && assayStatusBadges(editingRow).length"
               :badges="assayStatusBadges(editingRow)"
               :editable="canEditAssayStatuses(editingRow)"
               @change="(change) => updateAssayStatus(editingRow, change)"
               @locked="(badge) => notifyLocked(badge.lockReason)"
+            />
+            <WorkbenchStatusEditor
+              v-else-if="field.key === 'status' && isSecretedTarget(editingRow) && editingRow.status === '已完成'"
+              :value="mainStatusShown(editingRow)"
+              :options="statusOptionsForRow(editingRow)"
+              type="info"
+              :editable="canEditField(editingRow, 'status')"
+              @change="(val) => persistRowValue(editingRow, 'status', val)"
+              @locked="notifyLocked(fieldLockReason(editingRow, 'status'))"
             />
             <button
               v-else-if="field.key === 'transient_cell_line' || field.key === 'tumor_cell_line'"
@@ -1342,8 +1369,10 @@ import {
   FLOW_PENDING_SHEET_COLUMN_ORDER,
   FLOW_PENDING_SHEET_COLUMNS,
   FLOW_PENDING_VIEW_PREFS_KEY,
-  flowPageStatusText,
+  flowPageShownStatus,
   flowPageStatusTone,
+  isSecretedTarget,
+  mainStatusShown,
   flowPositiveRateText,
   affinityAssayBadgeText,
   flowAssayBadgeText,
@@ -2227,6 +2256,7 @@ export default {
         return false
       }
       if (fieldKey === 'flow_plan_date' && row?.id && this.flowPlanDateLocked(row)) return false
+      if (fieldKey === 'flow_date' && isSecretedTarget(row)) return false
       if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
         const flowPageStatus = this.flowPending && fieldKey === 'flow_status'
         const sunOnCompleted = Boolean(options?.allowCompletedFlowRedetect) && fieldKey === 'flow_status'
@@ -2255,6 +2285,22 @@ export default {
       if (String(row?.flow_status || '').trim() === '需重检') return false
       if (String(row?.status || '').trim() === '已完成') return true
       return Boolean(String(row?.flow_date || '').trim())
+    },
+    /** 分泌型已完成仍可打回或取消，格子和选项都不出现「已完成」。 */
+    secretedDoneCanReopen(row) {
+      return isSecretedTarget(row)
+        && String(row?.status || '').trim() === '已完成'
+        && this.canEditField(row, 'status')
+    },
+    secretedDoneLabel(row) {
+      return this.assayStatusBadges(row).map((item) => item.text).filter(Boolean).join(' ')
+    },
+    statusOptionsForRow(row) {
+      const options = this.mainStatusOptions(row)
+      if (isSecretedTarget(row) && String(row?.status || '').trim() === '已完成') {
+        return options.filter((item) => item !== '已完成')
+      }
+      return options
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
     mainStatusOptions(row) {
@@ -2295,6 +2341,7 @@ export default {
     },
     fieldLockReason(row, key) {
       if (!row || this.canEditField(row, key)) return ''
+      if (key === 'flow_date' && isSecretedTarget(row)) return '分泌型靶点不需要流式实验'
       const label = FIELD_LABELS[key] || '该字段'
       if (key === 'synthesis_order_id' || key === 'order_sender') return `「${label}」由系统自动生成，不能修改`
       if (key === 'order_no' && isTransfectionOrderNo(row.order_no)) return TRANSFECTION_ORDER_NO_MESSAGE
@@ -2776,10 +2823,20 @@ export default {
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
       const fields = [field]
       if (!options.force && this.rowFieldsUnchanged(row, fields)) return
-      const saved = await this.submitRowFields(row, fields, {
+      const planDate = field === 'flow_plan_date'
+      const submittedPlan = planDate ? flowPlanDateText(row.flow_plan_date) : ''
+      const submitOptions = {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
-      })
+        skipReload: planDate,
+      }
+      const saved = await this.submitRowFields(row, fields, submitOptions)
+      if (!saved && planDate && !submitOptions.unauthorized && flowPlanDateText(row.flow_plan_date) === submittedPlan) {
+        const baseline = this.rowBaselines.get(row.id)
+        const restored = baseline && 'flow_plan_date' in baseline ? baseline.flow_plan_date : null
+        row.flow_plan_date = restored
+        if (this.editingId === row.id && this.editingRow) this.editingRow.flow_plan_date = restored
+      }
       if (saved && (field === 'order_no' || field === 'synthesis_code' || field === 'batch_label')) {
         this.scheduleRemoteCheck([saved], { triggerFields: [field] })
       }
@@ -2885,7 +2942,8 @@ export default {
       if (this.flowPending) return []
       const mainStatus = String(row?.status || '').trim()
       const flowNeedsRedo = String(row?.flow_status || '').trim() === '需重检'
-      if (!row || (!['待检测', '检测中'].includes(mainStatus) && !flowNeedsRedo)) return []
+      const secretedDone = isSecretedTarget(row) && mainStatus === '已完成'
+      if (!row || (!['待检测', '检测中'].includes(mainStatus) && !flowNeedsRedo && !secretedDone)) return []
       const targetType = String(row.target_type || '').trim()
       const flowSkip = targetType === '分泌型'
       const affinitySkip = targetType === '多次穿膜'
@@ -3519,9 +3577,11 @@ export default {
       const text = flowPlanDateText(value)
       const held = this.planDateHold
       if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
+      if (text === flowPlanDateText(row.flow_plan_date)) return
       row.flow_plan_date = text
       if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
       const saved = await this.persistRow(row, 'flow_plan_date')
+      if (flowPlanDateText(row.flow_plan_date) !== text) return saved
       if (!saved) return saved
       const kept = flowPlanDateText(saved.flow_plan_date)
       row.flow_plan_date = kept || text
@@ -3700,7 +3760,7 @@ export default {
       const badges = this.assayStatusBadges(row)
       return badges.length
         ? badges.map((item) => item.text).join('  ')
-        : row.status
+        : mainStatusShown(row)
     },
     sheetCellLockReason(row, key) {
       if (!row?.id) return '记录还没保存'

@@ -311,6 +311,14 @@ class SynthesisStatusMachineTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "分泌型靶点不需要流式实验"):
             service.save(self.db, {"id": row["id"], "target_type": "分泌型", "flow_status": "流式待检测"})
 
+    def test_secreted_does_not_take_a_flow_date(self):
+        row = service.save(self.db, {"target_name": "IL2", "target_type": "分泌型", "order_no": "SEC-1"})
+        with self.assertRaisesRegex(ValueError, "分泌型靶点不需要流式实验"):
+            service.save(self.db, {"id": row["id"], "flow_date": "2026-04-01"})
+        kept = service.save(self.db, {"id": row["id"], "remark": "不写流式日期"})
+        self.assertFalse(str(kept.get("flow_date") or "").strip())
+        self.assertEqual(kept["remark"], "不写流式日期")
+
     def test_multipass_skips_affinity_and_completes_when_flow_finishes(self):
         row = service.save(
             self.db,

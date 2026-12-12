@@ -1439,12 +1439,8 @@ def _advance_passed_plan_dates(db: Session) -> None:
             DiscoverySynthesisOrder.status != STATUS_CANCELLED,
             DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
             DiscoverySynthesisOrder.flow_plan_date.is_not(None),
-            DiscoverySynthesisOrder.flow_plan_date != "",
             DiscoverySynthesisOrder.flow_plan_date < today,
-            or_(
-                DiscoverySynthesisOrder.flow_date.is_(None),
-                DiscoverySynthesisOrder.flow_date == "",
-            ),
+            DiscoverySynthesisOrder.flow_date.is_(None),
         )
         .values(flow_status=FLOW_PAGE_PPT, updated_at=datetime.now())
     )

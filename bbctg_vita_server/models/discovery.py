@@ -155,6 +155,9 @@ class DiscoverySynthesisOrder(Base):
         Boolean, nullable=False, default=False, server_default=text("0"), comment="是否有细胞"
     )
     flow_plan_date: Mapped[str | None] = mapped_column(DateString, comment="计划检测日期")
+    flow_redetect: Mapped[bool | None] = mapped_column(
+        Boolean, nullable=True, comment="点过太阳要求重新检测"
+    )
     assay_only: Mapped[str | None] = mapped_column(
         String(16), comment="交接指定只检测流式或只检测亲和力"
     )
@@ -231,6 +234,7 @@ class DiscoverySynthesisOrder(Base):
             "flow_tumor_line": self.flow_tumor_line,
             "flow_has_cell": bool(self.flow_has_cell),
             "flow_plan_date": self.flow_plan_date,
+            "flow_redetect": True if self.flow_redetect else None,
             "assay_only": self.assay_only,
             "affinity_date": self.affinity_date,
             "affinity_result": self.affinity_result,

@@ -849,6 +849,7 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   flow_tumor_line VARCHAR(200) NULL COMMENT '肿瘤细胞系',
   flow_has_cell TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否有细胞',
   flow_plan_date DATE NULL COMMENT '计划检测日期',
+  flow_redetect TINYINT(1) NULL COMMENT '点过太阳要求重新检测',
   assay_only VARCHAR(16) NULL COMMENT '交接指定只检测流式或只检测亲和力',
   affinity_date DATE NULL COMMENT '亲和力日期',
   affinity_result VARCHAR(32) NULL COMMENT '亲和力结果',

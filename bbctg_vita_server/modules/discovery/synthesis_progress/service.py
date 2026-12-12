@@ -6,12 +6,12 @@ import secrets
 import string
 from collections import Counter, defaultdict
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import partial
 from io import BytesIO
 from typing import Any
 
-from sqlalchemy import String, and_, case, cast, false, func, literal, not_, or_, select
+from sqlalchemy import String, and_, case, cast, false, func, literal, not_, or_, select, update
 from sqlalchemy.orm import Session, object_session
 
 from core.errors import ForbiddenError, NotFoundError
@@ -35,8 +35,11 @@ from modules.discovery.synthesis_progress.constants import (
     FLOW_PAGE_FINISHED,
     FLOW_PAGE_HELD,
     FLOW_PAGE_LIST_STATUSES,
+    FLOW_PAGE_NEED_RECHECK,
     FLOW_PAGE_PLANNED,
+    FLOW_PAGE_PPT,
     FLOW_PAGE_RECHECK,
+    FLOW_PAGE_RUNNING,
     FLOW_PAGE_UNCHECKED,
     FLOW_STATUS_COMPLETED,
     FLOW_STATUS_NOT_REQUIRED,
@@ -226,6 +229,7 @@ FLOW_EDIT_FIELDS = frozenset({
     "flow_tumor_line",
     "flow_has_cell",
     "flow_plan_date",
+    "flow_redetect",
 })
 
 ASSAY_EDIT_FIELDS = AFFINITY_EDIT_FIELDS | FLOW_EDIT_FIELDS
@@ -558,6 +562,21 @@ def _flow_has_cell_values(db: Session, scoped, keyword: str) -> list[dict[str, A
     return items
 
 
+def _normalize_flow_redetect(value: Any) -> bool | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text in {"", "null", "none"}:
+        return None
+    if text in {"1", "true", "yes", "是", "on"}:
+        return True
+    if text in {"0", "false", "no", "否", "off"}:
+        return False
+    raise ValueError("重新检测标记只能填是或否")
+
+
 def _normalize_flow_recheck(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -716,6 +735,17 @@ ASSAY_COMBO_TERMS = {
     for flow in FLOW_STATUS_OPTIONS
 }
 
+# 表头和顶部筛选用显示文案。存库值不动，点标签写回也不用这五句。
+_FLOW_FILTER_LABELS = (
+    ("流-待测", (FLOW_PAGE_UNCHECKED, FLOW_STATUS_WAIT, FLOW_PAGE_PLANNED)),
+    ("流-测中", (FLOW_PAGE_RUNNING,)),
+    ("流-PPTing", (FLOW_PAGE_PPT,)),
+    ("流-重测", (FLOW_PAGE_NEED_RECHECK, FLOW_PAGE_RECHECK)),
+    ("流-完成", (FLOW_PAGE_DONE, FLOW_STATUS_COMPLETED)),
+    ("流·不做", (FLOW_STATUS_NOT_REQUIRED,)),
+)
+_FLOW_FILTER_TO_STORED = {label: stored for label, stored in _FLOW_FILTER_LABELS}
+
 
 def _status_terms_clause(raw_terms: list[str]):
     """主状态之间取或；检测子状态只看待检测/检测中的行，亲和力与流式同时选时两者都要满足。
@@ -731,6 +761,8 @@ def _status_terms_clause(raw_terms: list[str]):
             main_vals.append(val)
         elif val in AFFINITY_STATUS_OPTIONS:
             aff_vals.append(val)
+        elif val in _FLOW_FILTER_TO_STORED:
+            flow_vals.extend(_FLOW_FILTER_TO_STORED[val])
         elif val in FLOW_STATUS_OPTIONS:
             flow_vals.append(val)
         elif val in ASSAY_COMBO_TERMS:
@@ -836,19 +868,30 @@ def _status_values(db: Session, scoped, keyword: str, *, combos: bool) -> list[d
         DiscoverySynthesisOrder.flow_status,
     )
     counts: Counter[str] = Counter()
+    flow_counts: Counter[str] = Counter()
     for status, affinity, flow, count in db.execute(scoped(select(*columns, func.count()).group_by(*columns))).all():
         counts[status] += count
         if status in (STATUS_WAIT_ASSAY, STATUS_ASSAYING):
             counts[affinity] += count
-            counts[flow] += count
+            flow_counts[str(flow or "")] += count
             counts[_assay_combo_term(affinity, flow)] += count
-    values = (*STATUS_OPTIONS, *AFFINITY_STATUS_OPTIONS, *FLOW_STATUS_OPTIONS, *(ASSAY_COMBO_TERMS if combos else ()))
     text = keyword.lower()
-    return [
+    items = [
         {"value": value, "count": counts[value]}
-        for value in values
+        for value in (*STATUS_OPTIONS, *AFFINITY_STATUS_OPTIONS)
         if counts.get(value) and (not text or text in value.lower())
     ]
+    for label, stored in _FLOW_FILTER_LABELS:
+        total = sum(flow_counts[item] for item in stored)
+        if total and (not text or text in label.lower()):
+            items.append({"value": label, "count": total})
+    if combos:
+        items.extend(
+            {"value": value, "count": counts[value]}
+            for value in ASSAY_COMBO_TERMS
+            if counts.get(value) and (not text or text in value.lower())
+        )
+    return items
 
 
 _O = DiscoverySynthesisOrder
@@ -1388,6 +1431,7 @@ def _list_stats(db: Session, payload: dict[str, Any], *, include_cancelled: bool
 
 
 def get_list(db: Session, data: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, Any]:
+    _advance_passed_plan_dates(db)
     payload = data or {}
     stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
     count_stmt = _apply_list_filters(
@@ -1408,6 +1452,7 @@ def get_list(db: Session, data: dict[str, Any], *, include_cancelled: bool = Tru
 
 
 def get_column_values(db: Session, data: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, Any]:
+    _advance_passed_plan_dates(db)
     return header_column_values(
         db,
         VALUE_COLUMNS,
@@ -1573,14 +1618,14 @@ def _propagate_cell_line(
     scopes: frozenset[str],
     actor_person: str | None,
 ) -> None:
-    """这一格提交后，靶点名称整段相同的其他工单只改这一格。空靶点不互相带。改不了的跳过。"""
+    """这一格提交后，靶点名称去掉首尾空白后相同的其他工单只改这一格。空靶点不互相带。改不了的跳过。"""
     fields = [key for key in _CELL_LINE_FIELDS if key in payload]
     if not fields:
         return
     target = str(row.target_name or "").strip()
     if not target:
         return
-    clause = DiscoverySynthesisOrder.target_name == row.target_name
+    clause = func.trim(DiscoverySynthesisOrder.target_name) == target
     if row.id is not None:
         clause = and_(clause, DiscoverySynthesisOrder.id != row.id)
     others = db.scalars(select(DiscoverySynthesisOrder).where(clause)).all()
@@ -1594,8 +1639,28 @@ def _propagate_cell_line(
             setattr(other, field, value)
 
 
+def _advance_passed_plan_dates(db: Session) -> None:
+    """规划日当天过完，且流式状态还是检测中的，写成待做PPT。已取消和别的状态不动。日期只认 NULL。"""
+    today = date.today().isoformat()
+    plan = DiscoverySynthesisOrder.flow_plan_date
+    result = db.execute(
+        update(DiscoverySynthesisOrder)
+        .where(
+            DiscoverySynthesisOrder.status != STATUS_CANCELLED,
+            DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
+            plan.is_not(None),
+            plan < today,
+        )
+        .values(flow_status=FLOW_PAGE_PPT)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount:
+        db.commit()
+
+
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """计划检测日期和重检只动流式页。勾上重检只清计划日期；填上日期且没手选状态时写成待检测。"""
+    """流式页：勾上重检只清计划日期；只填日期、没手选状态时写成待检测。
+    合成与验证页会同时写上 flow_status（检测中或待做PPT），这里不覆盖手选值。"""
     if row.status == STATUS_CANCELLED:
         return
     if "flow_recheck" in payload and row.flow_recheck:
@@ -1628,6 +1693,8 @@ def _apply_fields(
             value = _normalize_flow_status(raw)
         elif field == "flow_recheck":
             value = _normalize_flow_recheck(raw)
+        elif field == "flow_redetect":
+            value = _normalize_flow_redetect(raw)
         elif field == "flow_has_cell":
             value = _normalize_flow_has_cell(raw)
         elif field == "priority":
@@ -1655,6 +1722,9 @@ def _apply_fields(
         else:
             value = clean_field(spec, raw, keep_breaks=field in BREAK_FIELDS)
         setattr(row, field, value)
+
+    if "flow_date" in data and str(row.flow_date or "").strip() and "flow_redetect" not in data:
+        row.flow_redetect = None
 
     if "affinity_date" in data and not row.affinity_date and "affinity_result" not in data:
         row.affinity_result = None
@@ -2307,6 +2377,7 @@ EXPORT_COLUMNS = (
     ("检测备注", "remark"),
     ("瞬转细胞系", "transient_cell_line"),
     ("肿瘤细胞系", "tumor_cell_line"),
+    ("计划检测日期", "flow_plan_date"),
     ("亲和力状态", "affinity_status"),
     ("亲和力人员", "affinity_owner"),
     ("亲和力日期", "affinity_date"),
@@ -2351,11 +2422,12 @@ def export_list_workbook(
     keep_engineering_rows: bool = False,
     include_cancelled: bool = True,
 ) -> tuple[BytesIO, str]:
+    _advance_passed_plan_dates(db)
     payload = data or {}
     locked = _flow_pending_locked(payload)
     columns = [
         item for item in EXPORT_COLUMNS
-        if not (locked and item[1] in _FLOW_PENDING_EXPORT_SKIP)
+        if not (locked and (item[1] in _FLOW_PENDING_EXPORT_SKIP or item[1] == "flow_plan_date"))
     ]
     if locked:
         with_flow_page: list[tuple[str, str]] = []

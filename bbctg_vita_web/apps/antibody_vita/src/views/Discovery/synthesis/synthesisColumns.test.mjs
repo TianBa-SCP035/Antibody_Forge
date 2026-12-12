@@ -7,6 +7,8 @@ import {
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
+  synthesisPlanFlowStatus,
+  targetNameTone,
   FLOW_PENDING_SHEET_COLUMNS,
   normalizeCellLineText,
   STATUS_FILTER_GROUPS,
@@ -15,6 +17,8 @@ import {
   RESULT_UPLOAD_KINDS,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
+  SYNTHESIS_SHEET_COLUMNS,
+  withSynthesisPlanDate,
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
   withAssayCellLineColumn,
@@ -135,6 +139,14 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   const sheetMerged = SHEET_COLUMN_ORDER.merge(oldSheet).map((item) => item.key)
   assert.equal(sheetMerged[sheetMerged.indexOf('remark') + 1], 'transient_cell_line')
   assert.equal(sheetMerged[sheetMerged.indexOf('transient_cell_line') + 1], 'tumor_cell_line')
+  assert.equal(sheetMerged[sheetMerged.indexOf('tumor_cell_line') + 1], 'flow_plan_date')
+  const synthesisSheet = SYNTHESIS_SHEET_COLUMNS.map((item) => item.key)
+  assert.equal(synthesisSheet[synthesisSheet.indexOf('tumor_cell_line') + 1], 'flow_plan_date')
+  const planned = withSynthesisPlanDate(withAssayCellLineColumn(WORKBENCH_COLUMNS), 'assay_cell_lines')
+  const plannedKeys = planned.map((item) => item.key)
+  assert.equal(plannedKeys[plannedKeys.indexOf('assay_cell_lines') + 1], 'flow_plan_date')
+  assert.equal(column(FLOW_PENDING_SHEET_COLUMNS, 'flow_plan_date').label, '计划检测日期')
+  assert.equal(plannedKeys.filter((key) => key === 'flow_plan_date').length, 1)
 })
 
 test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {
@@ -154,19 +166,26 @@ test('合成与验证流式标签用五句连字符，不适用仍是流·不做
   assert.equal(flowAssayBadgeText('流式不适用', true), '流式·不做')
   assert.equal(flowAssayBadgeText(''), '')
   const flowFilter = STATUS_FILTER_GROUPS.find((group) => group.label === '流式').options
-  assert.ok(flowFilter.includes('流式待检测'))
-  assert.ok(flowFilter.includes('流式不适用'))
-  assert.equal(flowFilter.includes('流-待测'), false)
-  assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '' }), 'rain')
-  assert.equal(flowDateWeather({ flow_status: '未检测', flow_date: null }), 'rain')
-  assert.equal(flowDateWeather({ flow_status: '待检测' }), 'rain')
-  assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '2026-01-01' }), 'sun')
-  assert.equal(flowDateWeather({ flow_status: '检测中', flow_date: '' }), 'sun')
-  assert.equal(flowDateWeather({ flow_status: '已完成', flow_date: '' }), 'sun')
-  assert.equal(flowDateWeather({ flow_status: '未检测（重检）', flow_date: '' }), 'sun')
+  assert.deepEqual(flowFilter, ['流-待测', '流-测中', '流-PPTing', '流-重测', '流-完成', '流·不做'])
+  assert.equal(flowFilter.includes('流式待检测'), false)
+  assert.equal(flowFilter.includes('流式不适用'), false)
+  assert.equal(flowDateWeather({ flow_date: '2026-01-01' }), 'sun')
+  assert.equal(flowDateWeather({ flow_redetect: true, flow_date: '2026-01-01' }), 'sun')
+  assert.equal(flowDateWeather({ flow_redetect: true, flow_date: '' }), 'cloud')
+  assert.equal(flowDateWeather({ flow_status: '流式待检测', flow_date: '' }), '')
+  assert.equal(flowDateWeather({ flow_status: '检测中' }), '')
+  assert.equal(flowDateWeather({ flow_recheck: true }), '')
+  assert.equal(synthesisPlanFlowStatus('2099-01-01', '2026-12-11'), '检测中')
+  assert.equal(synthesisPlanFlowStatus('2026-12-11', '2026-12-11'), '检测中')
+  assert.equal(synthesisPlanFlowStatus('2020-01-01', '2026-12-11'), '待做PPT')
+  assert.equal(synthesisPlanFlowStatus('  ', '2026-12-11'), '')
+  assert.equal(targetNameTone({ tumor_cell_line: ' Raji ', target_color: 'red' }), 'yellow')
+  assert.equal(targetNameTone({ tumor_cell_line: ' \n ', transient_cell_line: 'CHO', target_color: 'red' }), 'red')
+  assert.equal(targetNameTone({ transient_cell_line: 'CHO' }), '')
   assert.equal(normalizeCellLineText(' A \n\n B \r\n  '), 'A\nB')
   assert.equal(normalizeCellLineText('   '), '')
-  assert.equal(cellLinePreview('41BB_RM_C_W_S1_202610\nCHO'), '41BB_RM_C_W_S1_202610 CHO')
+  assert.equal(cellLinePreview('41BB_RM_C_W_S1_202610\nCHO'), '41BB_RM_C_W_S1_202610\nCHO')
+  assert.equal(cellLinePreview('A\n\nB\nC\nD'), 'A\nB\nC\nD')
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

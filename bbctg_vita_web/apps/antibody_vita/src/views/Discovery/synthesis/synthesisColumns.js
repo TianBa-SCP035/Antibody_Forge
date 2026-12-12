@@ -76,10 +76,19 @@ export const assayComboTerm = (affinity, flow) => `${affinity}且${flow}`;
 const ASSAY_COMBO_TERMS = AFFINITY_STATUS_OPTIONS.flatMap((affinity) =>
   FLOW_STATUS_OPTIONS.map((flow) => assayComboTerm(affinity, flow)),
 );
+/** 表头和顶部状态筛选的流式项。只改筛选项文字，点标签写回仍用 FLOW_STATUS_OPTIONS。 */
+export const FLOW_FILTER_OPTIONS = [
+  '流-待测',
+  '流-测中',
+  '流-PPTing',
+  '流-重测',
+  '流-完成',
+  '流·不做',
+];
 export const STATUS_FILTER_GROUPS = [
   { label: '主状态', options: STATUS_OPTIONS },
   { label: '亲和力', options: AFFINITY_STATUS_OPTIONS },
-  { label: '流式', options: FLOW_STATUS_OPTIONS },
+  { label: '流式', options: FLOW_FILTER_OPTIONS },
 ];
 const TARGET_TYPE_OPTIONS = [
   '分泌型',
@@ -833,6 +842,30 @@ export function withAssayCellLineColumn(columns) {
   return [...list.slice(0, at + 1), ASSAY_CELL_LINE_COLUMN, ...list.slice(at + 1)]
 }
 
+function synthesisPlanDateColumn(sheet) {
+  const source = sheet
+    ? sheetColumns(FIELDS, ['flow_plan_date'])[0]
+    : workbenchColumns(FIELDS, ['flow_plan_date']).find((column) => column.key === 'flow_plan_date')
+  return {
+    ...source,
+    label: '计划检测日期',
+    defaultVisible: true,
+    className: 'flow-plan-column',
+    showOverflowTooltip: false,
+    minWidth: 110,
+  }
+}
+
+/** 合成与验证把已有的计划检测日期接到细胞系后面。流式页自己的那列不从这里加。 */
+export function withSynthesisPlanDate(columns, afterKey) {
+  const list = columns || []
+  if (list.some((column) => column.key === 'flow_plan_date')) return list
+  const column = synthesisPlanDateColumn(afterKey === 'tumor_cell_line')
+  const at = list.findIndex((item) => item.key === afterKey)
+  if (at < 0) return [...list, column]
+  return [...list.slice(0, at + 1), column, ...list.slice(at + 1)]
+}
+
 export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_codes', 'project_code', 'target_name', 'target_type', 'mouse_strain',
   'order_no', 'synthesis_code', 'batch_label', 'synthetic_count', 'synthetic_date', 'arrival_count', 'arrival_date',
@@ -841,14 +874,16 @@ export const SHEET_COLUMNS = sheetColumns(FIELDS, [
   'study_type', 'eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result',
 ]);
 
+export const SYNTHESIS_SHEET_COLUMNS = withSynthesisPlanDate(SHEET_COLUMNS, 'tumor_cell_line')
 export const SHEET_COLUMN_ORDER = createColumnOrder(
   'discoverySynthesisSheetColumnOrder.v13',
-  SHEET_COLUMNS,
+  SYNTHESIS_SHEET_COLUMNS,
   {
     pinFirstKey: 'sort_order',
     placeMissingAfter: {
       transient_cell_line: 'remark',
       tumor_cell_line: 'transient_cell_line',
+      flow_plan_date: 'tumor_cell_line',
     },
   },
 );
@@ -970,7 +1005,6 @@ const FLOW_ASSAY_BADGE_TEXT = Object.freeze({
   已完成: '流-完成',
   流式已完成: '流-完成',
 });
-const FLOW_RAIN_STATUSES = new Set(['流式待检测', '未检测', '待检测']);
 
 export function flowAssayBadgeText(status, solo = false) {
   const text = String(status || '').trim();
@@ -978,11 +1012,32 @@ export function flowAssayBadgeText(status, solo = false) {
   return FLOW_ASSAY_BADGE_TEXT[text] || '';
 }
 
-/** 下雨不另存：待检测这三态且流式日期是空的才是雨，否则是太阳。 */
+/** 有流式日期才是太阳。点过并记了 flow_redetect、日期又空着，才是乌云。 */
 export function flowDateWeather(row) {
-  const status = String(row?.flow_status || '').trim();
   const date = String(row?.flow_date ?? '').trim();
-  return !date && FLOW_RAIN_STATUSES.has(status) ? 'rain' : 'sun';
+  if (row?.flow_redetect && !date) return 'cloud';
+  if (date) return 'sun';
+  return '';
+}
+
+export function synthesisPlanFlowStatus(value, today = '') {
+  const text = String(value || '').trim().slice(0, 10);
+  if (!text) return '';
+  const stamp = today || localTodayStamp();
+  return text < stamp ? '待做PPT' : '检测中';
+}
+
+function localTodayStamp() {
+  const today = new Date();
+  const month = String(today.getMonth() + 1).padStart(2, '0');
+  const day = String(today.getDate()).padStart(2, '0');
+  return `${today.getFullYear()}-${month}-${day}`;
+}
+
+/** 肿瘤细胞系有内容时靶点名称铺黄。只看这一格，瞬转细胞系不算。 */
+export function targetNameTone(row) {
+  if (normalizeCellLineText(row?.tumor_cell_line)) return 'yellow';
+  return String(row?.target_color || '').trim();
 }
 
 export const CELL_LINE_MAX_LENGTH = 200;
@@ -1000,7 +1055,7 @@ export function normalizeCellLineText(value) {
 }
 
 export function cellLinePreview(value) {
-  return normalizeCellLineText(value).replace(/\n/g, ' ');
+  return normalizeCellLineText(value);
 }
 
 export function flowPageStatusText(status) {

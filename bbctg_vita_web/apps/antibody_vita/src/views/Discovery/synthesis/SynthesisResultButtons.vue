@@ -1,7 +1,13 @@
 <template>
   <span v-if="group" class="synthesis-result-slot" :class="{ 'is-date': withDate }">
     <span v-if="withDate" class="date-result-text">{{ dateText }}</span>
-    <span class="synthesis-result-buttons" @mousedown.stop @click.stop @dblclick.stop>
+    <span
+      class="synthesis-result-buttons"
+      :class="{ 'has-weather': weather }"
+      @mousedown.stop
+      @click.stop
+      @dblclick.stop
+    >
     <template v-if="group.view === 'split'">
       <el-button
         class="list-table-action-btn"
@@ -43,23 +49,23 @@
         v-if="weather"
         type="button"
         class="flow-weather"
-        :class="weather === 'rain' ? 'is-rain' : 'is-sun'"
-        :title="weather === 'rain' ? '流式待检测' : '改成流式待检测并清空流式日期'"
+        :class="weather === 'cloud' ? 'is-cloud' : 'is-sun'"
+        :title="weather === 'cloud' ? '已要求重新检测' : '重新检测'"
         @click.stop="onWeather"
       >
-        <el-icon><Pouring v-if="weather === 'rain'" /><Sunny v-else /></el-icon>
+        <el-icon><Cloudy v-if="weather === 'cloud'" /><Sunny v-else /></el-icon>
       </button>
     </span>
   </span>
 </template>
 
 <script>
-import { Pouring, Sunny } from '@element-plus/icons-vue'
+import { Cloudy, Sunny } from '@element-plus/icons-vue'
 import { ElButton, ElIcon } from 'element-plus'
 
 export default {
   name: 'SynthesisResultButtons',
-  components: { ElButton, ElIcon, Pouring, Sunny },
+  components: { ElButton, ElIcon, Cloudy, Sunny },
   props: {
     row: { type: Object, required: true },
     group: { type: Object, default: null },
@@ -110,29 +116,35 @@ export default {
   gap: 4px;
   align-items: center;
 }
+.synthesis-result-buttons.has-weather {
+  padding: 16px 16px 0 0;
+}
 .flow-weather {
   position: absolute;
-  top: -7px;
-  right: -6px;
-  z-index: 3;
+  top: 0;
+  right: 0;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
+  width: 28px;
+  height: 28px;
   padding: 0;
-  color: var(--el-color-warning);
+  color: var(--el-color-warning-dark-2);
   cursor: pointer;
-  background: var(--el-bg-color);
+  background: var(--el-color-warning-light-7);
   border: 0;
   border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--el-color-warning);
   line-height: 1;
 }
-.flow-weather.is-rain {
-  color: var(--el-color-primary);
+.flow-weather.is-cloud {
+  color: var(--el-color-white);
+  background: var(--el-text-color-secondary);
+  box-shadow: 0 0 0 2px var(--el-text-color-primary);
 }
 .flow-weather :deep(.el-icon) {
-  font-size: 12px;
+  font-size: 22px;
 }
 .synthesis-result-slot.is-date {
   gap: 6px;

@@ -1319,9 +1319,12 @@ import {
   flowPositiveRateText,
   flowAssayBadgeText,
   flowDateWeather,
+  synthesisPlanFlowStatus,
+  targetNameTone,
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
   withAssayCellLineColumn,
+  withSynthesisPlanDate,
   withFlowPageColumns,
   flowPendingPlaceAfter,
   FLOW_STATUS_OPTIONS,
@@ -1641,7 +1644,7 @@ export default {
       return FLOW_PAGE_STATUS_OPTIONS.filter((item) => item !== '待检测')
     },
     flowPagePlaceMissing() {
-      if (!this.flowPending) return { assay_cell_lines: 'remark' }
+      if (!this.flowPending) return { assay_cell_lines: 'remark', flow_plan_date: 'assay_cell_lines' }
       return {
         flow_recheck: 'status',
         flow_recheck_note: 'flow_recheck',
@@ -1651,11 +1654,27 @@ export default {
         flow_plan_date: 'flow_has_cell',
       }
     },
+    assayCellLineMinWidth() {
+      let need = 220
+      for (const row of this.list || []) {
+        need = Math.max(
+          need,
+          this.cellLineSidePx(row?.transient_cell_line) + this.cellLineSidePx(row?.tumor_cell_line) + 12,
+        )
+      }
+      return need
+    },
     workbenchColumns() {
       const columns = columnsForRates(this.canViewPositiveRate)
       const visible = this.flowPending ? withoutFlowPendingHidden(columns) : columns
       const lined = this.flowPending ? withFlowPageColumns(visible, FLOW_PAGE_LIST_EXTRAS) : visible
-      return this.flowPending ? lined : withAssayCellLineColumn(lined)
+      const linedReady = this.flowPending ? lined : withAssayCellLineColumn(lined)
+      const ready = this.flowPending ? linedReady : withSynthesisPlanDate(linedReady, 'assay_cell_lines')
+      if (this.flowPending) return ready
+      const minWidth = this.assayCellLineMinWidth
+      return ready.map((column) => (
+        column.key === 'assay_cell_lines' ? { ...column, minWidth } : column
+      ))
     },
     resultPlaceAfter() {
       const place = placeAfterForRates(this.canViewPositiveRate)
@@ -1826,7 +1845,7 @@ export default {
         fields: section.fields.filter((field) => {
           const key = field.key || field
           if (hideFiles && key === 'affinity_files') return false
-          if (!this.flowPending && FLOW_PAGE_ONLY_KEYS.has(key)) return false
+          if (!this.flowPending && key !== 'flow_plan_date' && FLOW_PAGE_ONLY_KEYS.has(key)) return false
           return !(this.flowPending && FLOW_PENDING_DRAWER_HIDDEN_KEYS.has(key))
         }),
       })).filter((section) => section.fields.length)
@@ -1980,7 +1999,7 @@ export default {
     },
     availableSheetColumns() {
       if (this.flowPending) return FLOW_PENDING_SHEET_COLUMNS
-      return this.$options.workbenchSheet?.columns || null
+      return withSynthesisPlanDate(this.$options.workbenchSheet?.columns || [], 'tumor_cell_line')
     },
     usesSheetCellSlot(column) {
       return column?.key !== 'status' || this.flowPending
@@ -2082,6 +2101,7 @@ export default {
       keys.add('flow_tumor_line')
       keys.add('flow_has_cell')
       keys.add('flow_plan_date')
+      keys.add('flow_redetect')
       keys.add('sort_order')
       keys.add('drift_fields')
       keys.add('has_drift')
@@ -2702,8 +2722,17 @@ export default {
       if (!row || !this.canEditField(row, field)) return
       if (!this.normalizeDrawerValue(row, field)) return
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
-      if (!options.force && this.rowFieldsUnchanged(row, [field])) return
-      const saved = await this.submitRowFields(row, [field], {
+      const fields = [field]
+      if (!this.flowPending && field === 'flow_plan_date') {
+        const status = synthesisPlanFlowStatus(row.flow_plan_date)
+        if (status) {
+          row.flow_status = status
+          row.flow_recheck = false
+          fields.push('flow_status', 'flow_recheck')
+        }
+      }
+      if (!options.force && this.rowFieldsUnchanged(row, fields)) return
+      const saved = await this.submitRowFields(row, fields, {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
       })
@@ -3346,6 +3375,17 @@ export default {
     cellLinePreview(value) {
       return formatCellLinePreview(value)
     },
+    cellLineSidePx(value) {
+      const text = formatCellLinePreview(value)
+      if (!text) return 88
+      let widest = 88
+      for (const line of text.split('\n')) {
+        let px = 12
+        for (const ch of line) px += ch.charCodeAt(0) > 255 ? 12 : 7
+        widest = Math.max(widest, px)
+      }
+      return widest
+    },
     openCellLineDialog(row, field) {
       if (!row || (field !== 'transient_cell_line' && field !== 'tumor_cell_line')) return
       if (!this.canEditField(row, field)) {
@@ -3382,19 +3422,30 @@ export default {
       await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
     },
     flowWeatherFor(row) {
-      if (this.flowPending || !row?.id || !this.canEditField(row, 'flow_status')) return ''
+      if (this.flowPending || !row?.id) return ''
       return flowDateWeather(row)
     },
-    onFlowWeather(row) {
+    async onFlowWeather(row) {
       if (!row?.id || this.flowPending) return
-      if (flowDateWeather(row) === 'rain') return
+      if (flowDateWeather(row) !== 'sun') return
       if (!this.canEditField(row, 'flow_status')) {
         this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
         return
       }
+      try {
+        await ElMessageBox.confirm('是不是要重新检测？', '重新检测', {
+          type: 'warning',
+          confirmButtonText: '确定',
+          cancelButtonText: '取消',
+        })
+      } catch {
+        return
+      }
+      row.flow_redetect = true
       row.flow_status = '流式待检测'
       row.flow_date = ''
-      return this.submitRowFields(row, ['flow_status', 'flow_date'], {
+      row.flow_plan_date = ''
+      return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_plan_date', 'flow_redetect'], {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
       })
@@ -3436,7 +3487,7 @@ export default {
       return text
     },
     workbenchCellClassName({ row, column }) {
-      if (column?.property === 'target_name') return cellColorClass(row?.target_color)
+      if (column?.property === 'target_name') return cellColorClass(targetNameTone(row))
       return ''
     },
     selectedSheetRowsForColor(clickedRow = null) {
@@ -3568,6 +3619,15 @@ export default {
       return workbenchExcelMixin.methods.sheetChoiceSelectOptions.call(this, column, row)
     },
     expandSheetPasteFields(row, fields) {
+      if (!this.flowPending && fields?.has?.('flow_plan_date') && !fields.has('flow_status')) {
+        const status = synthesisPlanFlowStatus(row.flow_plan_date)
+        if (status) {
+          row.flow_status = status
+          row.flow_recheck = false
+          fields.add('flow_status')
+          fields.add('flow_recheck')
+        }
+      }
       if (!fields?.has?.('status') || !this.isVhhEng(row)) return
       const choice = String(row.status || '').trim()
       if (!VHH_STATUS_OPTIONS.includes(choice)) return
@@ -3602,7 +3662,7 @@ export default {
     sheetCellClassName({ row, column }) {
       const classes = []
       if (column?.field === 'target_name') {
-        classes.push(cellColorClass(row?.target_color))
+        classes.push(cellColorClass(targetNameTone(row)))
       }
       if (column?.field === 'status') {
         const text = this.isVhhEng(row) ? this.vhhStatusLabel(row) : row?.status
@@ -3613,6 +3673,12 @@ export default {
       }
       if (column?.field === 'affinity_date' || column?.field === 'flow_date') {
         classes.push('date-result-column')
+      }
+      if (column?.field === 'transient_cell_line' || column?.field === 'tumor_cell_line') {
+        classes.push('cell-line-sheet')
+      }
+      if (!this.flowPending && column?.field === 'flow_plan_date') {
+        classes.push('flow-plan-column')
       }
       return classes.join(' ')
     },
@@ -3728,6 +3794,25 @@ export default {
 }
 .flow-plan-date {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.list-data-table :deep(td.flow-plan-column) {
+  background: var(--el-text-color-primary);
+}
+.list-data-table :deep(td.flow-plan-column .cell),
+.list-data-table :deep(td.flow-plan-column .el-input__inner),
+.list-data-table :deep(td.flow-plan-column .el-input__prefix),
+.list-data-table :deep(td.flow-plan-column .el-input__suffix) {
+  color: var(--el-color-white);
+}
+.list-data-table :deep(td.flow-plan-column .el-input__wrapper) {
+  background: transparent;
+  box-shadow: none;
+}
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
+  background: var(--el-text-color-primary);
+  color: var(--el-color-white);
 }
 /* 全阴整行红字，已取消整行蓝字。只改字色，靶点底色标记不动。 */
 .table-card :deep(tr.is-synthesis-row-red > td),
@@ -4226,22 +4311,27 @@ html.dark .drift-adopt-btn:hover {
   min-width: 0;
 }
 .list-data-table :deep(td.assay-cell-line-column .cell) {
-  min-width: 0;
+  width: max-content;
+  max-width: none;
+  overflow: visible;
+  line-height: normal;
+  text-overflow: clip;
+  white-space: normal;
 }
 .assay-cell-line-text {
   display: block;
-  flex: 1 1 0;
-  width: 100%;
-  min-width: 0;
-  height: 22px;
-  padding: 0 4px;
-  overflow: hidden;
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: none;
+  height: auto;
+  padding: 2px 6px;
+  overflow: visible;
   color: inherit;
-  font: inherit;
-  line-height: 22px;
+  font-size: 12px;
+  line-height: 1.35;
   text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-overflow: clip;
+  white-space: pre;
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--el-border-color);
@@ -4263,9 +4353,21 @@ html.dark .drift-adopt-btn:hover {
 }
 .cell-line-open-text {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  font-size: 12px;
+  line-height: 1.35;
+  text-overflow: clip;
+  white-space: pre-line;
+}
+.sheet-wrap :deep(.vxe-body--column.cell-line-sheet) {
+  height: auto !important;
+}
+.sheet-wrap :deep(.vxe-body--column.cell-line-sheet > .vxe-cell),
+.sheet-wrap :deep(.vxe-body--column.cell-line-sheet > .vxe-cell > .vxe-cell--wrapper) {
+  height: auto !important;
+  max-height: none !important;
+  overflow: visible !important;
+  white-space: pre !important;
 }
 .affinity-excel-stage :deep(.preview-sheet td) {
   max-width: none;

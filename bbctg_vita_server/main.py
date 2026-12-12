@@ -140,6 +140,53 @@ def _add_synthesis_cell_line_columns(*, inplace: bool) -> None:
             conn.execute(tumor_sql)
 
 
+_FLOW_REDETECT_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'discovery_synthesis_order' "
+    "AND COLUMN_NAME = 'flow_redetect'"
+)
+_FLOW_REDETECT_ADD_INSTANT = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN flow_redetect TINYINT(1) NULL COMMENT '点过太阳要求重新检测' "
+    "AFTER flow_plan_date, "
+    "ALGORITHM=INSTANT"
+)
+_FLOW_REDETECT_ADD_INPLACE = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN flow_redetect TINYINT(1) NULL COMMENT '点过太阳要求重新检测' "
+    "AFTER flow_plan_date, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _ensure_flow_redetect() -> None:
+    """缺 flow_redetect 时只加这一列。旧行留空，不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("synthesis_flow_redetect") as acquired:
+            if not acquired:
+                logger.error("合成单重新检测标记加列没拿到锁")
+                return
+            try:
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_FLOW_REDETECT_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_FLOW_REDETECT_ADD_INSTANT)
+            except Exception:
+                logger.exception("合成单重新检测标记 INSTANT 加列失败，改试 INPLACE")
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_FLOW_REDETECT_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_FLOW_REDETECT_ADD_INPLACE)
+    except Exception:
+        logger.exception("合成单重新检测标记加列失败")
+
+
 def _ensure_synthesis_cell_lines() -> None:
     """local/test/prod 同库。缺列时只加瞬转、肿瘤细胞系，已有则跳过。"""
     if "pytest" in sys.modules:
@@ -351,6 +398,7 @@ def create_app() -> FastAPI:
         _ensure_blocking_columns()
         _ensure_serum_step_rna_kind()
         _ensure_synthesis_cell_lines()
+        _ensure_flow_redetect()
         _ensure_group_b_inbound_plasmid_name()
         _ensure_serum_antigen_rna_kind()
         load_database_field_labels(engine)

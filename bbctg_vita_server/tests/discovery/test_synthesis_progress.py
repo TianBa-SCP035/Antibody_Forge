@@ -1168,7 +1168,7 @@ class SynthesisHeaderFilterTests(DbTestCase):
         listed = [(item["value"], item["count"]) for item in self.values("status")["items"]]
         self.assertEqual(listed, [
             ("待下单", 1), ("合成中", 2), ("待检测", 1), ("检测中", 1), ("已完成", 2),
-            ("亲和力待检测", 1), ("亲和力已完成", 1), ("流式待检测", 2),
+            ("亲和力待检测", 1), ("亲和力已完成", 1), ("流-待测", 2),
         ])
         # 已完成行的子状态不计入，也不被子状态筛中
         self.assertEqual(self.codes({"field": "status", "values": ["亲和力已完成"]}), ["S005"])
@@ -1179,6 +1179,8 @@ class SynthesisHeaderFilterTests(DbTestCase):
             ["S001", "S002", "S003", "S004", "S007"],
         )
         self.assertEqual(self.codes(status="亲和力待检测"), ["S006"])
+        self.assertEqual(self.codes(status="流-待测"), ["S005", "S006"])
+        self.assertEqual(self.codes({"field": "status", "values": ["流-待测"]}), ["S005", "S006"])
 
         # 组合项两项都要满足，多个组合之间取或；状态列取值不列组合，子弹窗的取值才列
         self.assertEqual(self.codes(status="亲和力已完成且流式待检测"), ["S005"])
@@ -2540,6 +2542,7 @@ class ArrivalTargetOrderTests(DbTestCase):
         )
         self.assertEqual(headers[headers.index("检测备注") + 1], "瞬转细胞系")
         self.assertEqual(headers[headers.index("瞬转细胞系") + 1], "肿瘤细胞系")
+        self.assertEqual(headers[headers.index("肿瘤细胞系") + 1], "计划检测日期")
 
         flow_output, _flow_name = service.export_list_workbook(self.db, {"flow_pending": True})
         flow_headers = [cell.value for cell in next(load_workbook(flow_output).active.iter_rows(max_row=1))]
@@ -2679,6 +2682,27 @@ class CellLineFieldTests(DbTestCase):
         self.db.commit()
         found = service.get_list(self.db, {"status": "流式待检测", "limit": 50})
         self.assertIn(marked["id"], [item["id"] for item in found["items"]])
+
+    def test_trimmed_target_copies_finished_rows_and_skips_other_targets(self):
+        mine = service.save(self.db, {"target_name": "CD19"})
+        done = service.save(self.db, {"target_name": "CD19"})
+        cancelled = service.save(self.db, {"target_name": "CD19"})
+        other = service.save(self.db, {"target_name": "CD20"})
+        done_row = self.db.get(DiscoverySynthesisOrder, done["id"])
+        done_row.target_name = "CD19 "
+        done_row.status = "已完成"
+        done_row.transient_cell_line = "KEEP"
+        cancelled_row = self.db.get(DiscoverySynthesisOrder, cancelled["id"])
+        cancelled_row.target_name = " CD19"
+        cancelled_row.status = "已取消"
+        self.db.commit()
+        service.save(self.db, {"id": mine["id"], "tumor_cell_line": "Raji"})
+        done_row = self.db.get(DiscoverySynthesisOrder, done["id"])
+        cancelled_row = self.db.get(DiscoverySynthesisOrder, cancelled["id"])
+        self.assertEqual(done_row.tumor_cell_line, "Raji")
+        self.assertEqual(done_row.transient_cell_line, "KEEP")
+        self.assertEqual(cancelled_row.tumor_cell_line, "Raji")
+        self.assertIsNone(self.db.get(DiscoverySynthesisOrder, other["id"]).tumor_cell_line)
 
 
 class FlowDateWeatherTests(DbTestCase):
@@ -3052,4 +3076,74 @@ class FlowPageRulesTests(DbTestCase):
         self.assertEqual(flow["affinity_status"], "亲和力已完成")
         _output, filename = service.export_list_workbook(self.db, {"flow_pending": True})
         self.assertIn("流式待检测", filename)
+
+
+class SynthesisFlowSunPlanTests(DbTestCase):
+    """合成页太阳记 flow_redetect。规划日过完只把检测中改成待做PPT，流式页只填日期仍是待检测。"""
+
+    tables = TABLES
+
+    def test_sun_mark_stays_until_a_new_flow_date(self):
+        saved = service.save(self.db, {
+            "target_name": "乌云",
+            "arrival_date": "2026-05-01",
+            "flow_date": "2026-06-01",
+            "flow_plan_date": "2026-06-02",
+        })
+        marked = service.save(self.db, {
+            "id": saved["id"],
+            "flow_status": "流式待检测",
+            "flow_date": "",
+            "flow_plan_date": "",
+            "flow_redetect": True,
+        })
+        self.assertEqual(marked["flow_status"], "流式待检测")
+        self.assertIsNone(marked["flow_date"])
+        self.assertFalse(str(marked["flow_plan_date"] or "").strip())
+        self.assertTrue(marked["flow_redetect"])
+        again = service.save(self.db, {"id": saved["id"], "flow_date": "2026-08-01"})
+        self.assertIsNone(again["flow_redetect"])
+
+    def test_plan_date_page_rule_and_passed_day(self):
+        saved = service.save(self.db, {"target_name": "排期", "arrival_date": "2026-05-01"})
+        page = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
+        self.assertEqual(page["flow_status"], "待检测")
+        chosen = service.save(self.db, {
+            "id": saved["id"],
+            "flow_plan_date": "2099-06-21",
+            "flow_status": "检测中",
+        })
+        self.assertEqual(chosen["flow_status"], "检测中")
+        self.assertEqual(chosen["flow_plan_date"], "2099-06-21")
+        cleared = service.save(self.db, {"id": saved["id"], "flow_plan_date": ""})
+        self.assertEqual(cleared["flow_status"], "检测中")
+
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.flow_status = "检测中"
+        row.flow_plan_date = "2020-01-02"
+        row.status = "待检测"
+        held = service.save(self.db, {"target_name": "还在测", "arrival_date": "2026-05-01"})
+        held_row = self.db.get(DiscoverySynthesisOrder, held["id"])
+        held_row.flow_status = "检测中"
+        held_row.flow_plan_date = date.today().isoformat()
+        held_row.status = "待检测"
+        waiting = service.save(self.db, {"target_name": "待测", "arrival_date": "2026-05-01"})
+        waiting_row = self.db.get(DiscoverySynthesisOrder, waiting["id"])
+        waiting_row.flow_status = "待检测"
+        waiting_row.flow_plan_date = "2020-01-03"
+        waiting_row.status = "待检测"
+        cancelled = service.save(self.db, {"target_name": "取消", "arrival_date": "2026-05-01"})
+        cancelled_row = self.db.get(DiscoverySynthesisOrder, cancelled["id"])
+        cancelled_row.status = "已取消"
+        cancelled_row.flow_status = "检测中"
+        cancelled_row.flow_plan_date = "2020-01-04"
+        self.db.commit()
+        self.db.expire_all()
+
+        listed = {item["id"]: item for item in service.get_list(self.db, {"limit": 50, "status": "已取消"})["items"]}
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, saved["id"]).flow_status, "待做PPT")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, held["id"]).flow_status, "检测中")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, waiting["id"]).flow_status, "待检测")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, cancelled["id"]).flow_status, "检测中")
+        self.assertEqual(listed[cancelled["id"]]["flow_status"], "检测中")
 

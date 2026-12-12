@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -89,8 +89,12 @@ REFRESH_KEYS = (
 
 
 def _current_monday() -> date:
+    """周一到周五是今天所在自然周，周六、周日是下一自然周。返回该周周一。"""
     today = now_local().date()
-    return week_monday(today)
+    monday = week_monday(today)
+    if today.weekday() >= 5:
+        return monday + timedelta(days=7)
+    return monday
 
 
 def parse_week_start(value: Any) -> date:

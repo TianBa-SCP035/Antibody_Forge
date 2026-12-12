@@ -8,11 +8,9 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import weekly_service as service
-from modules.molecular_cell.lnp.amount import week_monday
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage
 from modules.system.audit_routes import audit_quiet
-from utils.clock import now_local
 from utils.uploads import read_limited, upload_filename
 
 router = APIRouter()
@@ -71,7 +69,7 @@ def list_rows(
 @router.post("/generate", dependencies=[require(PAGE_PERMISSION), audit_quiet("生成当周LNP需求", "lnp_weekly")])
 def generate_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     payload = data.model_dump() if data else {}
-    week = service.parse_week_start(payload.get("week_start")) if payload.get("week_start") else week_monday(now_local().date())
+    week = service.parse_week_start(payload.get("week_start"))
     return success(service.generate_week(db, week))
 
 

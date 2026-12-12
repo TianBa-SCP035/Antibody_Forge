@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">每周需求推送</h1>
-        <p class="page-subtitle">正在看 {{ weekText }}。不选年份、月份、周就是当周。包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。</p>
+        <p class="page-subtitle">正在看 {{ weekText }}。打开时年份、月份、周落在默认周，周一到周五是本周，周六、周日是下一周。三个都清空后也是这一周。改了年月周就按所选的周查。包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。</p>
         <p v-if="progressText" class="confirm-progress">{{ progressText }}</p>
       </div>
       <div class="header-actions">
@@ -269,6 +269,13 @@ function mondayOf(day) {
   return date
 }
 
+function defaultWeekMonday(day) {
+  const monday = mondayOf(day)
+  const dow = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getDay()
+  if (dow === 0 || dow === 6) monday.setDate(monday.getDate() + 7)
+  return monday
+}
+
 function weekLabel(iso) {
   if (!iso) return '当周'
   const [year, month, day] = String(iso).slice(0, 10).split('-').map(Number)
@@ -317,7 +324,13 @@ export default {
     WorkbenchStatusEditor,
   },
   data() {
-    const year = new Date().getFullYear()
+    const today = new Date()
+    const monday = defaultWeekMonday(today)
+    const year = today.getFullYear()
+    const mondayYear = monday.getFullYear()
+    const yearChoices = [year - 1, year, year + 1]
+    if (!yearChoices.includes(mondayYear)) yearChoices.push(mondayYear)
+    yearChoices.sort((left, right) => left - right)
     return {
       Upload,
       Delete,
@@ -331,11 +344,11 @@ export default {
       checkedIds: [],
       progress: null,
       total: 0,
-      weekStart: '',
-      year: null,
-      month: null,
-      pickedWeek: '',
-      yearChoices: [year - 1, year, year + 1],
+      weekStart: isoDate(monday),
+      year: mondayYear,
+      month: monday.getMonth() + 1,
+      pickedWeek: isoDate(monday),
+      yearChoices,
       listQuery: { page: 1, limit: 100 },
       drawerVisible: false,
       editingRow: null,

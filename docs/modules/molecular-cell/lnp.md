@@ -63,7 +63,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 
 ## 4. 每周需求
 
-页上有年份、月份、周。周是自然周，周一到周日，选项写成几号到几号，例如 `12/7-12/13`。三个都不选就看当周。选了某周就按该周的 `week_start` 查。过完的周留着，可以再选出来看，不删历史周。
+页上有年份、月份、周。周是自然周，周一到周日，选项写成几号到几号，例如 `12/14-12/20`。打开页面时三个下拉直接落在默认周，不留空。默认周：周一到周五是今天所在自然周，周六、周日是下一自然周。服务端按北京时间；页面用浏览器当天，国内和北京时间是同一天。月份用这一周周一所在的月，跨月时选项里才有这一周。`week_start` 仍是该周周一。三个都清空后不传 `week_start`，和默认周同一条规则。改了年份、月份或周，就按所选周查。给药日期归到哪一周仍是自然周，不因周六日往前跳。已入库的行不回填。免疫 LNP 中转的周选择仍是今天所在自然周，不跟这里走。过完的周留着，可以再选出来看，不删历史周。
 
 只收抗原是 LNP、并且 `serum_imm_step.date_actual` 落在这一周（周一到周日）的给药。没有实际日期的步骤不进这张清单。单次免疫量按这一天、这个抗原下的鼠型加总。免疫次数用方案里 LNP 给药的次数。新写入的每周行，如果同一项目的下单已经存了脂质体，就抄下单的脂质体；下单还没有或脂质体空着，仍用这一步手填的 `lipid_name`，没填就空，不从抗原名括号里猜。已经确认的行不改单次免疫量、包封率、质控浓度、粒径、备注，也不改写库里的脂质。列表和导出另显示其它添加组分，并在下单脂质体有字时改显示下单上的脂质体，以下单表为准。笼位只取这一次给药里抗原是 LNP 的组。能按靶点名称带出 mRNA 库的库存位置。
 
@@ -116,8 +116,8 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet`。可带 `image_kind` |
 | POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |
 | GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面。详情里打开这一张 |
-| POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是当周。所有人只返回已确认。杨静、梁晓东带 `progress`，其他人不带。顺手把未确认且负责人为空的行补上，补完也不在列表里 |
-| POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是默认周：周一到周五本自然周，周六、周日下一自然周。所有人只返回已确认。杨静、梁晓东带 `progress`，其他人不带。顺手把未确认且负责人为空的行补上，补完也不在列表里 |
+| POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet`。不传 `week_start` 时和列表同一条默认周 |
 | POST | `/api/molecular-cell/lnp-weekly/export` | 页面。 body 带 `ids`，只导出其中已确认的行。成功后写 `exported_on` |
 | POST | `/api/molecular-cell/lnp-weekly/qc/import` | 页面，`audit_quiet`。四列对上才写质控，有问题整份不写 |
 | POST | `/api/molecular-cell/lnp-weekly/remark` | 页面能进接口，`audit_quiet`。只认 `id` 和 `remark`。真改备注要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404） |
@@ -126,6 +126,6 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面，`audit_quiet`。按项目编号和种属续批申请出库，不扣库存 |
 | POST | `/api/molecular-cell/lnp-weekly/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。待确认和已确认都能删，只删这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认。只能确认负责人是自己的未确认行 |
-| POST | `/api/molecular-cell/lnp-weekly/confirm-batch` | 批量确认当前周里自己负责且未确认的行。可传 `week_start`，不传就是当周 |
+| POST | `/api/molecular-cell/lnp-weekly/confirm-batch` | 批量确认当前周里自己负责且未确认的行。可传 `week_start`，不传就是上面的默认周 |
 
 表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`、`molecular_lnp_yield_formula`。语句在 `docs/vita-database.sql`。库存有 `project_code` 和 `library_no`。每周需求多 `mrna_amount`、`mrna_conc`、`checkout_request_nos`，另有可空日期 `exported_on`（交接单导出日期）。得率公式单独一张表。质检图另有 `image_kind`。`exported_on` 跟这批代码一起上，不提前改生产库。

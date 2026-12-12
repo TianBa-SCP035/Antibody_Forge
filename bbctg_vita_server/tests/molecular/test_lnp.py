@@ -4,7 +4,7 @@ import io
 import sys
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, datetime
 from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
@@ -520,6 +520,26 @@ class QuantityTests(unittest.TestCase):
         self.assertIsNone(amount.filled_label([({"rna_kind": ""}, {"antigen_name": "saRNA"})], "rna_kind"))
         mixed_rna = [({"rna_kind": "mRNA"}, {}), ({"rna_kind": "saRNA"}, {})]
         self.assertIsNone(amount.filled_label(mixed_rna, "rna_kind"))
+
+    def test_default_week_rolls_to_next_monday_on_weekend(self):
+        cases = (
+            (date(2026, 12, 12), date(2026, 12, 14)),
+            (date(2026, 12, 13), date(2026, 12, 14)),
+            (date(2026, 12, 14), date(2026, 12, 14)),
+            (date(2026, 12, 18), date(2026, 12, 14)),
+            (date(2026, 12, 19), date(2026, 12, 21)),
+        )
+        for today, monday in cases:
+            clock = datetime(today.year, today.month, today.day, 10, 0)
+            with self.subTest(today=today.isoformat()):
+                with patch("modules.molecular_cell.lnp.weekly_service.now_local", return_value=clock):
+                    self.assertEqual(weekly_service._current_monday(), monday)
+                    self.assertEqual(weekly_service.parse_week_start(None), monday)
+                    self.assertEqual(weekly_service.parse_week_start(""), monday)
+                    self.assertEqual(weekly_service.parse_week_start("   "), monday)
+        self.assertEqual(amount.week_monday(date(2026, 12, 12)), date(2026, 12, 7))
+        self.assertEqual(weekly_service.parse_week_start("2026-12-12"), date(2026, 12, 7))
+        self.assertEqual(weekly_service.parse_week_start("2026-12-19"), date(2026, 12, 14))
 
 
 class LocationTests(unittest.TestCase):
@@ -1481,6 +1501,29 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(config["weekday"], 0)
         self.assertEqual(config["hour"], 9)
         self.assertEqual(config["minute"], 0)
+
+    def test_list_and_generate_open_next_week_on_saturday_handoff_stays(self):
+        clock = datetime(2026, 12, 12, 15, 37)
+        with (
+            patch("modules.molecular_cell.lnp.weekly_service.now_local", return_value=clock),
+            patch("modules.molecular_cell.lnp.handoff.now_local", return_value=clock),
+        ):
+            listed = weekly_service.get_list(self.db, {})
+            pinned = weekly_service.get_list(self.db, {"week_start": "2026-12-07"})
+            transferred = handoff.list_handoff(self.db, None, viewer="王五")
+            with patch("modules.molecular_cell.lnp.weekly_service.weekly_drafts", return_value=[]) as drafted:
+                made = weekly_routes.generate_rows(None, self.db)
+                explicit = weekly_routes.generate_rows(
+                    weekly_routes.ListRequest.model_validate({"week_start": "2026-12-12"}),
+                    self.db,
+                )
+        self.assertEqual(listed["week_start"], "2026-12-14")
+        self.assertEqual(pinned["week_start"], "2026-12-07")
+        self.assertEqual([call.args[4] for call in drafted.call_args_list], [date(2026, 12, 14), date(2026, 12, 7)])
+        self.assertEqual(made["code"], 0)
+        self.assertEqual(explicit["code"], 0)
+        self.assertEqual(transferred["week_start"], "2026-12-07")
+        self.assertEqual(transferred["week_label"], "12.7-12.13")
 
     def test_list_checkouts_prefetches_stocks_without_n_plus_one(self):
         stocks = [

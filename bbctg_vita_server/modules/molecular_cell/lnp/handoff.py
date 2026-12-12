@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError
 from models.molecular_cell import MolecularLnpWeekly
-from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
+from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity, week_monday
 from modules.molecular_cell.lnp.drafts import MANUAL_KINDS, is_manual_key, manual_kind, weekly_drafts
 from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
@@ -38,6 +38,14 @@ _DEMAND = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
 def week_span_label(monday: date) -> str:
     end = monday + timedelta(days=6)
     return f"{monday.month}.{monday.day}-{end.month}.{end.day}"
+
+
+def _handoff_monday(value: Any) -> date:
+    """中转仍按今天所在自然周。不传周起始时，周六、周日不切到下一周。"""
+    text = str(value or "").strip()
+    if not text:
+        return week_monday(now_local().date())
+    return parse_week_start(text)
 
 
 def allows_handoff(owner_name: Any, actor: str | None) -> bool:
@@ -67,7 +75,7 @@ def _keyed(drafts: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
 
 
 def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dict[str, Any]:
-    monday = parse_week_start(week_start)
+    monday = _handoff_monday(week_start)
     keyed = _keyed(_drafts_for(db, monday))
     keys = [skey for skey, _draft in keyed]
     existing = {
@@ -156,7 +164,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
 def add_manual(db: Session, payload: dict[str, Any] | None, actor: str | None = None) -> dict[str, Any]:
     """手填一行。种属、靶点、笼位、需求量只存填写的。没有剂量，浓度留空。确认前不进每周列表。"""
     data = payload or {}
-    monday = parse_week_start(data.get("week_start"))
+    monday = _handoff_monday(data.get("week_start"))
     kind = str(data.get("order_kind") or "").strip()
     if kind not in MANUAL_KINDS:
         raise ValueError("类型要选常规或冲击")
@@ -208,7 +216,7 @@ def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | Non
 
 
 def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | None = None) -> dict[str, Any]:
-    monday = parse_week_start(week_start)
+    monday = _handoff_monday(week_start)
     wanted = _clamp_weekly("source_key", source_key)
     if is_manual_key(wanted):
         return _confirm_manual(db, wanted, monday, actor)

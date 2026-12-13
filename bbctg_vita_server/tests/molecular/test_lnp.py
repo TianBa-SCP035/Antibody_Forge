@@ -1042,6 +1042,7 @@ class LnpServiceTests(DbTestCase):
             experiment_id="E-S", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
             adjuvant_name="ADDAVAX", lnp_prep_volume="200ul", lipid_name="ALC", rna_kind="mRNA",
+            segment_choice="（1-100）",
         ))
         self.db.add(SerumImmStep(
             experiment_id="E-S", group_id="G1", antigen_id="A2", stage_name="冲击",
@@ -1084,6 +1085,7 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(added["adjuvant_name"])
         self.assertIsNone(added["lnp_prep_volume"])
         self.assertIsNone(added["rna_kind"])
+        self.assertIsNone(added["segment_choice"])
         self.assertNotIn("project_id", added)
         self.assertTrue(added["can_confirm"])
         self.assertFalse(added["confirmed"])
@@ -1099,11 +1101,13 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(scheme["prepared_concentration"], "10ug/100ul")
         self.assertEqual(scheme["adjuvant_name"], "ADDAVAX")
         self.assertEqual(scheme["rna_kind"], "mRNA")
+        self.assertEqual(scheme["segment_choice"], "（1-100）")
         self.assertIn("project_id", scheme)
         self.assertEqual(manual["species"], "狗")
         self.assertEqual(manual["cage_position"], "笼手")
         self.assertIsNone(manual["prepared_concentration"])
         self.assertIsNone(manual["lipid"])
+        self.assertIsNone(manual["segment_choice"])
         self.assertNotIn("project_id", manual)
         self.assertFalse(manual["can_confirm"])
         self.assertTrue(by_key[plain["source_key"]]["can_confirm"])
@@ -1209,13 +1213,14 @@ class LnpServiceTests(DbTestCase):
         headers = [cell.value for cell in sheet[1]]
         self.assertEqual(headers, [
             "类型", "项目号", "靶点", "免疫种属", "免疫总量", "佐剂", "LNP定容体积",
-            "免疫负责人", "免疫只数", "笼位", "脂质体", "其它添加组分", "RNA种类",
+            "免疫负责人", "免疫只数", "笼位", "脂质体", "其它添加组分", "RNA种类", "区段选择",
         ])
         self.assertNotIn("操作", headers)
         self.assertEqual(sheet.max_row, 3)
         fields = [
             "order_kind", "project_code", "target_name", "species", "single_amount", "adjuvant_name",
             "lnp_prep_volume", "owner_name", "mouse_count", "cage_position", "lipid", "other_component", "rna_kind",
+            "segment_choice",
         ]
         for row_index, item in enumerate((second, first), start=2):
             for col_index, field in enumerate(fields, start=1):
@@ -1298,7 +1303,7 @@ class LnpServiceTests(DbTestCase):
             experiment_id="E-V", group_id="G1", antigen_id="A1", stage_name="一免",
             antigen_dose="10ug", injection_volume="100ul", lnp_prep_volume=" 200ul ",
             adjuvant_name="ADDAVAX", lipid_name="ALC", other_component="ATP",
-            rna_kind="mRNA-加尾",
+            rna_kind="mRNA-加尾", segment_choice=" （1-100） ",
             date_actual="2026-12-08",
         )
         self.db.add(step)
@@ -1358,11 +1363,13 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(by_code["P-V"]["lipid"], "ALC")
         self.assertEqual(by_code["P-V"]["other_component"], "ATP")
         self.assertEqual(by_code["P-V"]["rna_kind"], "mRNA-加尾")
+        self.assertEqual(by_code["P-V"]["segment_choice"], "（1-100）")
         self.assertEqual(by_code["P-N"]["adjuvant_name"], "无")
         self.assertIsNone(by_code["P-N"]["lnp_prep_volume"])
         self.assertIsNone(by_code["P-N"]["lipid"])
         self.assertIsNone(by_code["P-N"]["other_component"])
         self.assertIsNone(by_code["P-N"]["rna_kind"])
+        self.assertIsNone(by_code["P-N"]["segment_choice"])
         self.assertEqual(by_code["P-M"]["prepared_concentration"], "10ug/100ul")
         self.assertIsNone(by_code["P-M"]["lnp_prep_volume"])
         self.assertIsNone(by_code["P-M"]["adjuvant_name"])
@@ -1376,6 +1383,7 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(saved["concentration"])
         self.assertNotIn("lnp_prep_volume", saved)
         self.assertNotIn("rna_kind", saved)
+        self.assertNotIn("segment_choice", saved)
         row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-V"))
         row.qc_encapsulation = "包"
         row.qc_concentration = "浓"
@@ -1394,6 +1402,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(order_by_code["P-V"]["lipid"], "ALC")
         self.assertEqual(order_by_code["P-V"]["other_component"], "ATP")
         self.assertEqual(order_by_code["P-V"]["rna_kind"], "mRNA-加尾")
+        self.assertNotIn("segment_choice", order_by_code["P-V"])
         self.assertIsNone(order_by_code["P-V"]["concentration"])
         self.assertEqual(order_by_code["P-N"]["adjuvant_name"], "无")
         self.assertIsNone(order_by_code["P-N"]["lipid"])
@@ -1425,10 +1434,12 @@ class LnpServiceTests(DbTestCase):
 
         step.lnp_prep_volume = "300ul"
         step.lipid_name = "改了"
+        step.segment_choice = "（200-300）"
         self.db.commit()
         weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         shown = next(item for item in weekly["items"] if item["project_code"] == "P-V")
         self.assertEqual(shown["lnp_prep_volume"], "300ul")
+        self.assertEqual(shown["segment_choice"], "（200-300）")
         self.assertEqual(shown["single_amount"], "100")
         self.db.refresh(row)
         self.assertEqual(row.lipid, "ALC")

@@ -176,6 +176,7 @@ class SerumImmAntigen(Base):
     lipid_name: Mapped[str | None] = mapped_column(String(64))
     other_component: Mapped[str | None] = mapped_column(String(64))
     rna_kind: Mapped[str | None] = mapped_column(String(64), comment="RNA种类")
+    segment_choice: Mapped[str | None] = mapped_column(String(64), comment="区段选择")
 
     def to_dict(self) -> dict:
         return {
@@ -195,6 +196,7 @@ class SerumImmAntigen(Base):
             "lipid_name": self.lipid_name,
             "other_component": self.other_component,
             "rna_kind": self.rna_kind,
+            "segment_choice": self.segment_choice,
         }
 
 
@@ -242,6 +244,7 @@ class SerumImmStep(Base):
     lipid_name: Mapped[str | None] = mapped_column(String(64))
     other_component: Mapped[str | None] = mapped_column(String(64))
     rna_kind: Mapped[str | None] = mapped_column(String(64), comment="RNA种类")
+    segment_choice: Mapped[str | None] = mapped_column(String(64), comment="区段选择")
     route: Mapped[str | None] = mapped_column(String(32))
     injection_site: Mapped[str | None] = mapped_column(String(64))
     day_relative: Mapped[str | None] = mapped_column(String(16))
@@ -264,6 +267,7 @@ class SerumImmStep(Base):
             "lipid_name": self.lipid_name,
             "other_component": self.other_component,
             "rna_kind": self.rna_kind,
+            "segment_choice": self.segment_choice,
             "route": self.route,
             "injection_site": self.injection_site,
             "day_relative": self.day_relative,

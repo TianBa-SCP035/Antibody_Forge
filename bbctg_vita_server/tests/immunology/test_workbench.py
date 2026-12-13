@@ -392,6 +392,30 @@ class ImmunologyWorkbenchRulesTests(WorkbenchTestCase):
         self.assertIn("第五项", listed["rna"])
         self.assertNotIn("-", listed["rna"])
 
+    def test_scheme_saves_segment_choice_without_guessing(self):
+        created = workbench_service.save(self.db, {"target_name": "T1"})
+        detail = workbench_service.get_detail(self.db, created["id"])
+        payload = self._scheme_payload(detail)
+        payload["mouse_groups"] = [{"group_id": "G1"}]
+        payload["antigens"] = [{
+            "antigen_id": "1",
+            "antigen_name": "h-LNP",
+            "segment_choice": " （1-100） ",
+        }]
+        payload["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "segment_choice": " 手填区段 ",
+        }]
+        workbench_service.save_scheme(self.db, payload)
+        saved = workbench_service.get_detail(self.db, created["id"])
+        self.assertEqual(saved["antigens"][0]["segment_choice"], "（1-100）")
+        self.assertEqual(saved["steps"][0]["segment_choice"], "手填区段")
+        listed = serum_service.step_choice_lists(self.db)
+        self.assertNotIn("（1-100）", listed["rna"])
+        self.assertNotIn("手填区段", listed["lipid"])
+
     def test_scheme_saves_antigen_lnp_fields_without_rewriting_steps(self):
         created = workbench_service.save(self.db, {"target_name": "T1"})
         detail = workbench_service.get_detail(self.db, created["id"])

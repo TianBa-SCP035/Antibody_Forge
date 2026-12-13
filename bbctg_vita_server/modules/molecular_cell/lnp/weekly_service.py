@@ -425,7 +425,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> di
 
 
 def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) -> None:
-    """按当周这一步带出定容体积。不写库。对不上留空。已确认行的其它列不动。"""
+    """按当周这一步带出定容体积和区段选择。不写库。对不上留空。已确认行的其它列不动。"""
     if not items:
         return
     projects, mice, antigens, steps = _scheme_dicts(db)
@@ -434,9 +434,15 @@ def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) 
     for draft in drafts:
         skey = _clamp_weekly("source_key", draft.get("source_key"))
         if skey:
-            by_key[skey] = draft.get("lnp_prep_volume")
+            by_key[skey] = draft
     for item in items:
-        item["lnp_prep_volume"] = by_key.get(item.get("source_key"))
+        draft = by_key.get(item.get("source_key"))
+        if draft is None:
+            item["lnp_prep_volume"] = None
+            item["segment_choice"] = None
+            continue
+        item["lnp_prep_volume"] = draft.get("lnp_prep_volume")
+        item["segment_choice"] = draft.get("segment_choice")
 
 
 def _owns(row: _W, actor: str | None) -> bool:

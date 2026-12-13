@@ -469,6 +469,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_antigen (
   lipid_name VARCHAR(64) NULL COMMENT '脂质体',
   other_component VARCHAR(64) NULL COMMENT '其它添加组分',
   rna_kind VARCHAR(64) NULL COMMENT 'RNA种类',
+  segment_choice VARCHAR(64) NULL COMMENT '区段选择',
   PRIMARY KEY (id),
   UNIQUE KEY uq_experiment_antigen (experiment_id, antigen_id)
 ) COMMENT='免疫抗原信息表';
@@ -502,6 +503,7 @@ CREATE TABLE IF NOT EXISTS serum_imm_step (
   lipid_name VARCHAR(64) NULL COMMENT '脂质体',
   other_component VARCHAR(64) NULL COMMENT '其它添加组分',
   rna_kind VARCHAR(64) NULL COMMENT 'RNA种类',
+  segment_choice VARCHAR(64) NULL COMMENT '区段选择',
   route VARCHAR(32) NULL COMMENT '给药途径',
   injection_site VARCHAR(64) NULL COMMENT '给药部位',
   day_relative VARCHAR(16) NULL COMMENT '相对天数',

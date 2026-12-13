@@ -5,6 +5,7 @@ import { fetchCatalogTargetOptions } from '#/api/options'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { SERUM_MOUSE_STRAIN_CATEGORY_OPTIONS, SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
 import { inferSerumTargetTypeFromOptions } from '#/utils/targetStructure'
+import { schemeHasLnpAntigen } from './antigenLnpColumns'
 
 const MIAN_NUMERALS = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十']
 
@@ -132,6 +133,11 @@ export default {
       deep: true,
     },
   },
+  computed: {
+    showAntigenLnpColumns() {
+      return schemeHasLnpAntigen(this.postForm?.antigens)
+    },
+  },
   created() {
     this.initRequest = createLatestRequest()
     this.targetRequest = createLatestRequest()
@@ -183,6 +189,7 @@ export default {
         lipid_name: '',
         other_component: '',
         rna_kind: '',
+        segment_choice: '',
       })
     },
     addPC() {
@@ -214,6 +221,7 @@ export default {
         lipid_name: '',
         other_component: '',
         rna_kind: '',
+        segment_choice: '',
         route: 's.c.',
         injection_site: '颈部+尾根部',
         remark: ''
@@ -228,6 +236,7 @@ export default {
         newStep.lnp_prep_volume = '-'
         newStep.lipid_name = '-'
         newStep.other_component = '-'
+        newStep.segment_choice = '-'
         newStep.route = '-'
         newStep.injection_site = '-'
       }
@@ -337,6 +346,7 @@ export default {
       step.lnp_prep_volume = antigen.lnp_prep_volume ?? ''
       step.lipid_name = antigen.lipid_name ?? ''
       step.other_component = antigen.other_component ?? ''
+      step.segment_choice = antigen.segment_choice ?? ''
       this.copyAntigenRnaKind(step, antigen)
     },
     copyAntigenRnaKind(step, antigen) {
@@ -351,6 +361,7 @@ export default {
       step.lnp_prep_volume = '-'
       step.lipid_name = '-'
       step.other_component = '-'
+      step.segment_choice = '-'
     },
     daysBetween(targetDate, startDate) {
       return Math.round((targetDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24))
@@ -473,6 +484,7 @@ export default {
           if (row.lnp_prep_volume === '-') row.lnp_prep_volume = ''
           if (row.lipid_name === '-') row.lipid_name = ''
           if (row.other_component === '-') row.other_component = ''
+          if (row.segment_choice === '-') row.segment_choice = ''
         }
       }
     },

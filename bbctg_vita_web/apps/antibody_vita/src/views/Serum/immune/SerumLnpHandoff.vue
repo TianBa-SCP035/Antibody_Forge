@@ -132,6 +132,11 @@
             <WorkbenchHeaderLabel label="RNA种类" v-bind="headerMenuStates.rna_kind" />
           </template>
         </ElTableColumn>
+        <ElTableColumn column-key="segment_choice" prop="segment_choice" label="区段选择" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="操作" width="96" align="center">
           <template #default="{ row }">
             <ElButton
@@ -234,6 +239,7 @@ const HEADER_COLUMNS = Object.freeze({
   lipid: { type: 'enum', label: '脂质体', values: 'all' },
   other_component: { type: 'enum', label: '其它添加组分', values: 'all' },
   rna_kind: { type: 'enum', label: 'RNA种类', values: 'all' },
+  segment_choice: { type: 'enum', label: '区段选择', values: 'all' },
 })
 
 function emptyManual() {

@@ -511,6 +511,7 @@ def _scheme_dicts(
             "lipid_name": row.lipid_name,
             "other_component": row.other_component,
             "rna_kind": row.rna_kind,
+            "segment_choice": row.segment_choice,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
         }

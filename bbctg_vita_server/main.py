@@ -235,6 +235,66 @@ def _ensure_group_b_inbound_plasmid_name() -> None:
         logger.exception("B组入库质粒名称加列失败")
 
 
+_SEGMENT_CHOICE_EXISTS = text(
+    "SELECT TABLE_NAME FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME IN ('serum_imm_antigen', 'serum_imm_step') "
+    "AND COLUMN_NAME = 'segment_choice'"
+)
+_ANTIGEN_SEGMENT_ADD_INSTANT = text(
+    "ALTER TABLE serum_imm_antigen "
+    "ADD COLUMN segment_choice VARCHAR(64) NULL COMMENT '区段选择' AFTER rna_kind, "
+    "ALGORITHM=INSTANT"
+)
+_ANTIGEN_SEGMENT_ADD_INPLACE = text(
+    "ALTER TABLE serum_imm_antigen "
+    "ADD COLUMN segment_choice VARCHAR(64) NULL COMMENT '区段选择' AFTER rna_kind, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+_STEP_SEGMENT_ADD_INSTANT = text(
+    "ALTER TABLE serum_imm_step "
+    "ADD COLUMN segment_choice VARCHAR(64) NULL COMMENT '区段选择' AFTER rna_kind, "
+    "ALGORITHM=INSTANT"
+)
+_STEP_SEGMENT_ADD_INPLACE = text(
+    "ALTER TABLE serum_imm_step "
+    "ADD COLUMN segment_choice VARCHAR(64) NULL COMMENT '区段选择' AFTER rna_kind, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _add_segment_choice_columns(*, inplace: bool) -> None:
+    antigen_sql = _ANTIGEN_SEGMENT_ADD_INPLACE if inplace else _ANTIGEN_SEGMENT_ADD_INSTANT
+    step_sql = _STEP_SEGMENT_ADD_INPLACE if inplace else _STEP_SEGMENT_ADD_INSTANT
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        found = {row[0] for row in conn.execute(_SEGMENT_CHOICE_EXISTS)}
+        if "serum_imm_antigen" not in found:
+            conn.execute(antigen_sql)
+        if "serum_imm_step" not in found:
+            conn.execute(step_sql)
+
+
+def _ensure_serum_segment_choice() -> None:
+    """local/test/prod 同库。抗原和步骤缺区段选择时各加一列，已有则跳过。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("serum_segment_choice") as acquired:
+            if not acquired:
+                logger.error("免疫区段选择加列没拿到锁")
+                return
+            try:
+                _add_segment_choice_columns(inplace=False)
+            except Exception:
+                logger.exception("免疫区段选择 INSTANT 加列失败，改试 INPLACE")
+                _add_segment_choice_columns(inplace=True)
+    except Exception:
+        logger.exception("免疫区段选择加列失败")
+
+
 def _ensure_serum_antigen_rna_kind() -> None:
     """local/test/prod 同库。缺抗原 rna_kind 时只加这一列，已有则跳过。"""
     if "pytest" in sys.modules:
@@ -401,6 +461,7 @@ def create_app() -> FastAPI:
         _ensure_flow_redetect()
         _ensure_group_b_inbound_plasmid_name()
         _ensure_serum_antigen_rna_kind()
+        _ensure_serum_segment_choice()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()

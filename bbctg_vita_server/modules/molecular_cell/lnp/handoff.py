@@ -102,6 +102,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "lipid": draft.get("lipid"),
             "other_component": draft.get("other_component"),
             "rna_kind": draft.get("rna_kind"),
+            "segment_choice": draft.get("segment_choice"),
             "confirmed": confirmed,
             "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
         }
@@ -155,6 +156,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "lipid": row.lipid,
         "other_component": None,
         "rna_kind": None,
+        "segment_choice": None,
         "confirmed": confirmed,
         "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
         "manual": True,
@@ -267,6 +269,7 @@ _EXPORT_COLUMNS = (
     ("lipid", "脂质体"),
     ("other_component", "其它添加组分"),
     ("rna_kind", "RNA种类"),
+    ("segment_choice", "区段选择"),
 )
 
 

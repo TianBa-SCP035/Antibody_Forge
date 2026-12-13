@@ -405,6 +405,66 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertEqual(kept_antigen["rna_kind"], "mRNA加尾-3340")
         self.assertEqual(kept["steps"][0]["rna_kind"], "mRNA-加尾")
 
+    def test_save_segment_choice_keeps_text_and_does_not_guess(self):
+        project = self._add_project()
+        detail = serum.get_detail(self.db, project_id=project.id)
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{
+            "antigen_id": "1",
+            "antigen_name": "h-LNP",
+            "antigen_type": "LNP",
+            "segment_choice": " （1-100） ",
+        }, {
+            "antigen_id": "2",
+            "antigen_name": "空白",
+            "segment_choice": "   ",
+        }]
+        detail["steps"] = [{
+            "group_id": "G1",
+            "stage_name": "一免",
+            "antigen_id": "1",
+            "segment_choice": "手填区段",
+        }]
+        serum.save_serum(self.db, detail)
+        again = serum.get_detail(self.db, project_id=project.id)
+        by_antigen = {item["antigen_id"]: item for item in again["antigens"]}
+        self.assertEqual(by_antigen["1"]["segment_choice"], "（1-100）")
+        self.assertIsNone(by_antigen["2"]["segment_choice"])
+        self.assertEqual(again["steps"][0]["segment_choice"], "手填区段")
+        by_antigen["1"].pop("segment_choice")
+        serum.save_serum(self.db, again)
+        kept = serum.get_detail(self.db, project_id=project.id)
+        kept_antigen = next(item for item in kept["antigens"] if item["antigen_id"] == "1")
+        self.assertEqual(kept_antigen["segment_choice"], "（1-100）")
+        self.assertEqual(kept["steps"][0]["segment_choice"], "手填区段")
+        long_row = next(item for item in kept["antigens"] if item["antigen_id"] == "1")
+        long_row["segment_choice"] = "区" * 70
+        serum.save_serum(self.db, kept)
+        trimmed = serum.get_detail(self.db, project_id=project.id)
+        stored = next(item for item in trimmed["antigens"] if item["antigen_id"] == "1")["segment_choice"]
+        self.assertEqual(stored, "区" * 64)
+
+
+class SegmentColumnSqlTests(unittest.TestCase):
+    def test_instant_add_does_not_set_lock(self):
+        from main import (
+            _ANTIGEN_SEGMENT_ADD_INPLACE,
+            _ANTIGEN_SEGMENT_ADD_INSTANT,
+            _STEP_SEGMENT_ADD_INPLACE,
+            _STEP_SEGMENT_ADD_INSTANT,
+        )
+
+        pairs = (
+            (_ANTIGEN_SEGMENT_ADD_INSTANT, _ANTIGEN_SEGMENT_ADD_INPLACE),
+            (_STEP_SEGMENT_ADD_INSTANT, _STEP_SEGMENT_ADD_INPLACE),
+        )
+        for instant, inplace in pairs:
+            self.assertIn("ALGORITHM=INSTANT", instant.text)
+            self.assertNotIn("LOCK", instant.text)
+            self.assertIn("ALGORITHM=INPLACE", inplace.text)
+            self.assertIn("LOCK=NONE", inplace.text)
+            self.assertNotIn("ALGORITHM=INSTANT", inplace.text)
+
 
 class ProjectAccessTests(unittest.TestCase):
     def test_member_matching_accepts_username_and_display_name_aliases(self):

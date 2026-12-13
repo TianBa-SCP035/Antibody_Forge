@@ -312,30 +312,35 @@
                     </el-select>
                 </template>
             </el-table-column>
-            <el-table-column label="LNP定容体积" min-width="110">
+            <el-table-column v-if="showAntigenLnpColumns" label="LNP定容体积" min-width="110">
                 <template #default="{ row }">
-                    <el-input v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
+                    <el-input v-if="row.antigen_type === 'LNP'" v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
                 </template>
             </el-table-column>
-            <el-table-column label="脂质体" min-width="110">
+            <el-table-column v-if="showAntigenLnpColumns" label="脂质体" min-width="110">
                 <template #default="{ row }">
-                    <el-select v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
+                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
                         <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
                     </el-select>
                 </template>
             </el-table-column>
-            <el-table-column label="其它添加组分" min-width="130">
+            <el-table-column v-if="showAntigenLnpColumns" label="其它添加组分" min-width="130">
                 <template #default="{ row }">
-                    <el-select v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
+                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
                         <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
                     </el-select>
                 </template>
             </el-table-column>
-            <el-table-column label="RNA种类" min-width="140">
+            <el-table-column v-if="showAntigenLnpColumns" label="RNA种类" min-width="140">
                 <template #default="{ row }">
-                    <el-select v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
+                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
                         <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
                     </el-select>
+                </template>
+            </el-table-column>
+            <el-table-column v-if="showAntigenLnpColumns" label="区段选择" min-width="120">
+                <template #default="{ row }">
+                    <el-input v-if="row.antigen_type === 'LNP'" v-model="row.segment_choice" size="small" @input="onAntigenLnpInput(row, 'segment_choice', $event)" />
                 </template>
             </el-table-column>
                 <el-table-column v-if="canEdit" label="操作" width="50" align="center">

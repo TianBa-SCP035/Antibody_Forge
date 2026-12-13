@@ -29,6 +29,7 @@ from modules.immunology.serum.service import (
     EXPERIMENT_RELATED_MODELS,
     TERMINAL_PROJECT_STATUSES,
     generate_next_id,
+    normalize_segment_choice,
     normalize_step_rna_kind,
     remember_step_choices,
     rename_experiment_related_records,
@@ -1804,6 +1805,8 @@ def save_scheme(
     }
     normalize_step_rna_kind(sanitized_children["steps"])
     normalize_step_rna_kind(sanitized_children["antigens"])
+    normalize_segment_choice(sanitized_children["steps"])
+    normalize_segment_choice(sanitized_children["antigens"])
 
     _apply_fields(row, payload, SCHEME_HEADER_FIELDS)
     _assign_temp_experiment_id(db, row)

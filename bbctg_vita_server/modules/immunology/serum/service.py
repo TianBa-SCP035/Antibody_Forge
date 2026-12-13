@@ -104,6 +104,15 @@ def normalize_step_rna_kind(rows: list[dict] | None) -> None:
         row["rna_kind"] = text[:_STEP_CHOICE_LIMIT]
 
 
+def normalize_segment_choice(rows: list[dict] | None) -> None:
+    """区段选择原文保存。空着存空，不猜默认区段。超过 64 个字截断。没传这格不改。"""
+    for row in rows or []:
+        if not isinstance(row, dict) or "segment_choice" not in row:
+            continue
+        text = str(row.get("segment_choice") or "").strip()
+        row["segment_choice"] = text[:_STEP_CHOICE_LIMIT] or None
+
+
 def _choice_text(raw: Any) -> str:
     text = str(raw or "").strip()
     if not text or text in _STEP_CHOICE_DASHES:
@@ -1015,6 +1024,8 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
     validate_scheme_graph(data)
     normalize_step_rna_kind(data.get("steps"))
     normalize_step_rna_kind(data.get("antigens"))
+    normalize_segment_choice(data.get("steps"))
+    normalize_segment_choice(data.get("antigens"))
     expected_revision = str(data.pop("project_revision", "") or "").strip()
     _normalize_project_identifiers(data)
     project_id = data.get("id")

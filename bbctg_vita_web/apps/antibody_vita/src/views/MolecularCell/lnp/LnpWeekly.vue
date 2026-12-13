@@ -101,7 +101,7 @@
           </template>
         </ElTableColumn>
         <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
-          <template #default="{ row }">{{ showText(row.lnp_prep_volume) }}</template>
+          <template #default="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
         </ElTableColumn>
         <ElTableColumn label="包封率" width="80" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.qc_encapsulation) }}</template>
@@ -255,6 +255,7 @@ import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { canManageModule } from '#/utils/molecularManage'
+import { showPrepVolume } from './prepVolumeText.js'
 
 function isoDate(day) {
   const month = String(day.getMonth() + 1).padStart(2, '0')
@@ -491,8 +492,10 @@ export default {
     this.getList()
   },
   methods: {
+    showPrepVolume,
     display(key) {
       const value = this.editingRow?.[key]
+      if (key === 'lnp_prep_volume') return showPrepVolume(value)
       return value == null || value === '' ? '—' : value
     },
     showText(value) {

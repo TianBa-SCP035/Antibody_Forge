@@ -3794,7 +3794,10 @@ export default {
   padding: var(--list-page-padding);
   background-color: var(--list-page-bg);
 }
-/* 合成与验证列表：鼠标停在行上不加深。点中行仍走 highlight-current-row。流式待检测不改。 */
+/* 合成与验证列表：鼠标停在行上不加深。点中行也保持白底，不铺 current-row 蓝。流式待检测不改。 */
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending)) {
+  --el-table-current-row-bg-color: var(--el-table-tr-bg-color);
+}
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr:hover > td.el-table__cell),
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.hover-row > td.el-table__cell) {
   background-color: var(--el-table-tr-bg-color);
@@ -3803,12 +3806,16 @@ export default {
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.el-table__row--striped.hover-row > td.el-table__cell) {
   background-color: var(--el-fill-color-lighter);
 }
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row > td.el-table__cell),
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row:hover > td.el-table__cell),
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row.hover-row > td.el-table__cell) {
-  background-color: var(--el-table-current-row-bg-color);
+  background-color: var(--el-table-tr-bg-color);
 }
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr:hover > td[class*="wb-cell-color-"]),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.hover-row > td[class*="wb-cell-color-"]) {
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.hover-row > td[class*="wb-cell-color-"]),
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row > td[class*="wb-cell-color-"]),
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row:hover > td[class*="wb-cell-color-"]),
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row.hover-row > td[class*="wb-cell-color-"]) {
   background-color: var(--wb-cell-bg) !important;
 }
 .lifecycle-nav {

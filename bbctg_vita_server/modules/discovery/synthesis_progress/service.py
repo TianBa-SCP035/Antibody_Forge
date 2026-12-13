@@ -626,14 +626,15 @@ def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
 
 
 def _flow_plan_date_locked(row: DiscoverySynthesisOrder) -> bool:
-    """不是需重检时锁计划日期：有流式日期，或主状态已完成且靶点不是分泌型。"""
-    if str(row.flow_status or "").strip() == FLOW_PAGE_NEED_RECHECK:
+    """待做PPT、需重检可改。流式已完成，或主状态已完成且不是这两类，不能改。其它状态有流式日期也不能改。"""
+    flow = str(row.flow_status or "").strip()
+    if flow in {FLOW_PAGE_NEED_RECHECK, FLOW_PAGE_PPT}:
         return False
-    if str(row.flow_date or "").strip():
+    if flow == FLOW_STATUS_COMPLETED:
         return True
-    status = str(row.status or "").strip()
-    target_type = str(row.target_type or "").strip()
-    return status == STATUS_COMPLETED and target_type != "分泌型"
+    if str(row.status or "").strip() == STATUS_COMPLETED:
+        return True
+    return bool(str(row.flow_date or "").strip())
 
 
 def _reject_locked_flow_plan_date(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:

@@ -10,6 +10,7 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDateLocked,
   flowPlanDateText,
   flowPlanDateToneClass,
   synthesisPlanFlowStatus,
@@ -161,10 +162,23 @@ test('细胞系列插在检测备注后面，旧列偏好也贴在备注右边',
   assert.equal(plannedKeys.filter((key) => key === 'flow_plan_date').length, 1)
 })
 
-test('计划检测日期白底，不再按状态铺色', () => {
-  for (const status of ['', null, undefined, '未检测', '待检测', '流式待检测', '检测中', '待做PPT', '已完成', '流式已完成', '需重检']) {
-    assert.equal(flowPlanDateToneClass(status), '')
-    assert.equal(flowPlanDateCellClass(status), 'flow-plan-column')
+test('计划检测日期待做PPT淡绿可改，完成淡蓝锁住', () => {
+  assert.equal(flowPlanDateToneClass({ flow_status: '待做PPT', status: '已完成' }), 'is-plan-ppt')
+  assert.equal(flowPlanDateLocked({ flow_status: '待做PPT', status: '已完成', target_type: 'I型跨膜' }), false)
+  assert.equal(flowPlanDateCellClass({ flow_status: '待做PPT', status: '已完成' }), 'flow-plan-column is-plan-ppt')
+  assert.equal(flowPlanDateToneClass({ flow_status: '流式已完成', status: '检测中' }), 'is-plan-done')
+  assert.equal(flowPlanDateLocked({ flow_status: '流式已完成', status: '检测中' }), true)
+  assert.equal(flowPlanDateToneClass({ flow_status: '未检测', status: '已完成', target_type: '分泌型' }), 'is-plan-done')
+  assert.equal(flowPlanDateLocked({ flow_status: '未检测', status: '已完成', target_type: '分泌型' }), true)
+  assert.equal(flowPlanDateToneClass({ flow_status: '需重检', status: '已完成' }), '')
+  assert.equal(flowPlanDateLocked({ flow_status: '需重检', status: '已完成', flow_date: '2026-01-01' }), false)
+  assert.equal(flowPlanDateToneClass({ flow_status: '已完成', status: '检测中' }), '')
+  assert.equal(flowPlanDateToneClass({ flow_status: '检测中', status: '检测中' }), '')
+  assert.equal(flowPlanDateLocked({ flow_status: '检测中', status: '检测中', flow_date: '2026-01-01' }), true)
+  assert.equal(flowPlanDateLocked({ flow_status: '检测中', status: '待检测' }), false)
+  assert.equal(flowPlanDateCellClass({ flow_status: '检测中' }, { colored: false }), 'flow-plan-column')
+  for (const flow of ['', '未检测', '待检测', '流式待检测', '检测中', '已完成', '需重检']) {
+    assert.equal(flowPlanDateToneClass({ flow_status: flow, status: '检测中' }), '')
   }
   assert.equal(column(WORKBENCH_COLUMNS, 'actions').width, 180)
   assert.equal(flowPlanDateText('2026-12-20'), '2026-12-20')

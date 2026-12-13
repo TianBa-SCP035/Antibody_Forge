@@ -1066,14 +1066,28 @@ export function affinityAssayBadgeText(status, solo = false, flowStatus = '') {
   return `${solo ? '亲和力·' : '亲·'}${label}`;
 }
 
-/** 计划检测日期不上色。参数留着，调用处不用改。 */
-export function flowPlanDateToneClass(_status) {
+/** 待做PPT 淡绿。完成淡蓝：流式已完成，或主状态已完成且流式不是待做PPT、也不是需重检。其它状态不上色。 */
+export function flowPlanDateToneClass(row) {
+  const flow = String(row?.flow_status ?? '').trim();
+  if (flow === '待做PPT') return 'is-plan-ppt';
+  if (flow === '需重检') return '';
+  if (flow === '流式已完成' || String(row?.status ?? '').trim() === '已完成') return 'is-plan-done';
   return '';
 }
 
-/** 这一列只要列类，不再加底色类。 */
-export function flowPlanDateCellClass(_status) {
-  return 'flow-plan-column';
+/** 列类。colored 为假时只留列类，流式待检测页不用底色。 */
+export function flowPlanDateCellClass(row, { colored = true } = {}) {
+  const tone = colored ? flowPlanDateToneClass(row) : '';
+  return tone ? `flow-plan-column ${tone}` : 'flow-plan-column';
+}
+
+/** 待做PPT、需重检可改。完成不能改。其它状态有流式日期也不能改。 */
+export function flowPlanDateLocked(row) {
+  const flow = String(row?.flow_status ?? '').trim();
+  if (flow === '需重检' || flow === '待做PPT') return false;
+  if (flow === '流式已完成') return true;
+  if (String(row?.status ?? '').trim() === '已完成') return true;
+  return Boolean(String(row?.flow_date ?? '').trim());
 }
 
 /** 计划检测日期不能选今天以前。今天可以。不改已经写上的值。 */

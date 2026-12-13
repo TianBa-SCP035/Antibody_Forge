@@ -1353,6 +1353,7 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDateLocked as isFlowPlanDateLocked,
   flowPlanDateText,
   flowPlanDateToneClass,
   targetNameTone,
@@ -2260,13 +2261,9 @@ export default {
     isCompletedRow(row) {
       return this.savedStatus(row) === '已完成'
     },
-    /** 不是需重检时锁计划日期：有流式日期，或主状态已完成且靶点不是分泌型。 */
+    /** 待做PPT、需重检可改。完成不能改。其它状态有流式日期也不能改。 */
     flowPlanDateLocked(row) {
-      if (String(row?.flow_status || '').trim() === '需重检') return false
-      if (String(row?.flow_date || '').trim()) return true
-      const status = String(row?.status || '').trim()
-      const targetType = String(row?.target_type || '').trim()
-      return status === '已完成' && targetType !== '分泌型'
+      return isFlowPlanDateLocked(row)
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
     mainStatusOptions(row) {
@@ -3540,7 +3537,8 @@ export default {
       return this.persistRow(row, 'flow_status')
     },
     flowPlanCellTone(row) {
-      return flowPlanDateToneClass(row?.flow_status)
+      if (this.flowPending) return ''
+      return flowPlanDateToneClass(row)
     },
     flowPlanCellText(row) {
       return flowPlanDateText(row?.flow_plan_date)
@@ -3579,7 +3577,7 @@ export default {
     workbenchCellClassName({ row, column }) {
       const key = column?.property || column?.columnKey || ''
       if (key === 'target_name') return cellColorClass(targetNameTone(row))
-      if (key === 'flow_plan_date') return flowPlanDateCellClass(row?.flow_status)
+      if (key === 'flow_plan_date') return flowPlanDateCellClass(row, { colored: !this.flowPending })
       return ''
     },
     selectedSheetRowsForColor(clickedRow = null) {
@@ -3761,7 +3759,7 @@ export default {
         classes.push('cell-line-sheet')
       }
       if (column?.field === 'flow_plan_date') {
-        classes.push(flowPlanDateCellClass(row?.flow_status))
+        classes.push(flowPlanDateCellClass(row, { colored: !this.flowPending }))
       }
       return classes.join(' ')
     },
@@ -3967,6 +3965,24 @@ export default {
 }
 .flow-plan-date-text.is-empty {
   color: var(--el-text-color-placeholder);
+}
+.flow-plan-date-cell.is-plan-ppt,
+.flow-plan-date-cell.is-plan-ppt :deep(.el-input__wrapper) {
+  background-color: #dcfce7 !important; /* theme-ok */
+}
+.flow-plan-date-cell.is-plan-done,
+.flow-plan-date-cell.is-plan-done :deep(.el-input__wrapper) {
+  background-color: #dbeafe !important; /* theme-ok */
+}
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-ppt),
+.sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-ppt),
+.sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-ppt) {
+  background-color: #dcfce7 !important; /* theme-ok */
+}
+.sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-done),
+.sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-done),
+.sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-done) {
+  background-color: #dbeafe !important; /* theme-ok */
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: var(--el-text-color-primary);

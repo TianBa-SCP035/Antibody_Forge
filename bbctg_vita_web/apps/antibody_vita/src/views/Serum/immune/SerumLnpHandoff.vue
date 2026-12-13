@@ -44,19 +44,19 @@
         @header-click="onTableHeaderClick"
         @row-click="onManualRow"
       >
-        <ElTableColumn v-if="showSelectColumn" width="46" align="center">
+        <ElTableColumn width="46" align="center">
           <template #header>
             <ElCheckbox
-              v-if="confirmableRows.length"
-              :model-value="allConfirmableChecked"
-              :indeterminate="someConfirmableChecked"
-              @change="toggleAllConfirmable"
+              v-if="selectableRows.length"
+              :model-value="allRowsChecked"
+              :indeterminate="someRowsChecked"
+              @change="toggleAllRows"
               @click.stop
             />
           </template>
           <template #default="{ row }">
             <ElCheckbox
-              v-if="row.can_confirm && row.source_key"
+              v-if="row.source_key"
               :model-value="selectedKeys.includes(row.source_key)"
               @change="(checked) => toggleRow(row, checked)"
               @click.stop
@@ -439,18 +439,21 @@ export default {
     confirmableRows() {
       return this.displayRows.filter((row) => row.can_confirm && row.source_key)
     },
+    selectableRows() {
+      return this.displayRows.filter((row) => row.source_key)
+    },
     visibleSelectedCount() {
       const picked = new Set(this.selectedKeys)
       return this.confirmableRows.filter((row) => picked.has(row.source_key)).length
     },
-    showSelectColumn() {
-      return this.rows.some((row) => row.can_confirm && row.source_key)
+    allRowsChecked() {
+      const picked = new Set(this.selectedKeys)
+      return this.selectableRows.length > 0 && this.selectableRows.every((row) => picked.has(row.source_key))
     },
-    allConfirmableChecked() {
-      return this.confirmableRows.length > 0 && this.visibleSelectedCount === this.confirmableRows.length
-    },
-    someConfirmableChecked() {
-      return this.visibleSelectedCount > 0 && !this.allConfirmableChecked
+    someRowsChecked() {
+      if (this.allRowsChecked) return false
+      const picked = new Set(this.selectedKeys)
+      return this.selectableRows.some((row) => picked.has(row.source_key))
     },
     countLabel() {
       if (!this.total) return '这一周没有'
@@ -544,13 +547,13 @@ export default {
     },
     pruneSelection() {
       const allowed = new Set(
-        this.rows.filter((row) => row.can_confirm && row.source_key).map((row) => row.source_key),
+        this.rows.filter((row) => row.source_key).map((row) => row.source_key),
       )
       const next = this.selectedKeys.filter((key) => allowed.has(key))
       if (next.length !== this.selectedKeys.length) this.selectedKeys = next
     },
     toggleRow(row, checked) {
-      if (!row?.can_confirm || !row.source_key || this.confirming) return
+      if (!row?.source_key || this.confirming) return
       if (checked) {
         if (!this.selectedKeys.includes(row.source_key)) {
           this.selectedKeys = [...this.selectedKeys, row.source_key]
@@ -559,9 +562,9 @@ export default {
       }
       this.selectedKeys = this.selectedKeys.filter((key) => key !== row.source_key)
     },
-    toggleAllConfirmable(checked) {
+    toggleAllRows(checked) {
       if (this.confirming) return
-      const keys = this.confirmableRows.map((row) => row.source_key)
+      const keys = this.selectableRows.map((row) => row.source_key)
       if (!checked) {
         const drop = new Set(keys)
         this.selectedKeys = this.selectedKeys.filter((key) => !drop.has(key))
@@ -633,9 +636,12 @@ export default {
       }
     },
     async exportVisible() {
-      const sourceKeys = this.displayRows.map((row) => row.source_key).filter(Boolean)
+      const picked = new Set(this.selectedKeys)
+      const sourceKeys = this.displayRows
+        .map((row) => row.source_key)
+        .filter((key) => key && picked.has(key))
       if (!sourceKeys.length) {
-        ElMessage.warning('没有可导出的行')
+        ElMessage.warning(this.displayRows.some((row) => row.source_key) ? '先勾选要导出的行' : '没有可导出的行')
         return
       }
       if (this.exporting) return

@@ -94,12 +94,6 @@
         <ElTableColumn label="项目负责人" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.owner_name) }}</template>
         </ElTableColumn>
-        <ElTableColumn label="浓度" min-width="168" show-overflow-tooltip>
-          <template #default>
-            <span>10ug/100ul</span>
-            <span class="sample-tag">示例</span>
-          </template>
-        </ElTableColumn>
         <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
         </ElTableColumn>
@@ -202,11 +196,7 @@
         </p>
       </template>
       <template #field="{ field }">
-        <div v-if="field.key === 'concentration'" class="sample-value">
-          <span>10ug/100ul</span>
-          <span class="sample-tag">剂量/注射体积原文拼接，不换算</span>
-        </div>
-        <span v-else-if="blankKeys.has(field.key)">{{ display(field.key) }}</span>
+        <span v-if="blankKeys.has(field.key)">{{ display(field.key) }}</span>
         <span v-else>{{ display(field.key) }}</span>
       </template>
     </WorkbenchDrawer>
@@ -471,12 +461,6 @@ export default {
             { key: 'stock_location', label: '库存位置', wide: true },
             { key: 'owner_name', label: '项目负责人', wide: true },
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
-          ],
-        },
-        {
-          title: '浓度（示例）',
-          fields: [
-            { key: 'concentration', label: '浓度', wide: true },
           ],
         },
         {
@@ -878,13 +862,6 @@ export default {
 .sample-tag {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
-}
-
-.sample-value {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: baseline;
 }
 
 .yield-row {

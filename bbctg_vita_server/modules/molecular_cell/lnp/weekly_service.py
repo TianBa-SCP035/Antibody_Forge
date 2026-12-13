@@ -72,7 +72,6 @@ STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
 CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
 # 驳回只认工号，各一条在职账号。不新建权限码，也不看 molecular.lnp.manage。
 REJECT_JOB_NOS = frozenset({"BJ1404", "BJ2300", "BJ1308"})
-SAMPLE_CONCENTRATION = "10ug/100ul"
 HANDOVER_SUFFIX = "LNP-mRNA交接单"
 MISSING_ROW = "每周需求不存在"
 REFRESH_KEYS = (
@@ -567,7 +566,6 @@ EXPORT_COLUMNS = (
     ("cage_position", "笼位"),
     ("stock_location", "库存位置"),
     ("owner_name", "项目负责人"),
-    ("concentration", "浓度"),
     ("qc_encapsulation", "包封率"),
     ("qc_concentration", "质控浓度"),
     ("qc_particle_size", "粒径"),
@@ -601,8 +599,6 @@ def _export_ids(value: Any) -> list[int]:
 
 
 def _handover_value(item: dict[str, Any], key: str, handover_on: date) -> Any:
-    if key == "concentration":
-        return SAMPLE_CONCENTRATION
     if key == "handover_date":
         return handover_on.isoformat()
     value = item.get(key)

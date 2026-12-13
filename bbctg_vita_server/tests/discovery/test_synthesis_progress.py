@@ -3116,7 +3116,7 @@ class FlowPageRulesTests(DbTestCase):
 
 
 class SynthesisFlowSunPlanTests(DbTestCase):
-    """合成页太阳记 flow_redetect。需重检时改计划日期不离开；新的流式日期离开并写成已完成。有流式日期且不是需重检时计划日期不能改。"""
+    """合成页太阳记 flow_redetect。需重检时改计划日期不离开；新的流式日期离开并写成已完成。有流式日期且不是需重检时计划日期不能改。已完成且不是分泌型、没有流式日期、也不是需重检时，计划日期同样不能改。"""
 
     tables = TABLES
 
@@ -3209,6 +3209,56 @@ class SynthesisFlowSunPlanTests(DbTestCase):
             service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-07-01"})
         self.assertIn("计划检测日期不能修改", str(blocked.exception))
 
+    def test_completed_non_secretory_without_flow_date_locks_plan_date(self):
+        saved = service.save(self.db, {
+            "target_name": "完成无日期",
+            "arrival_date": "2026-05-01",
+            "target_type": "I型跨膜",
+        })
+        row = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        row.status = "已完成"
+        row.target_type = "I型跨膜"
+        row.flow_date = None
+        row.flow_plan_date = None
+        row.flow_status = "未检测"
+        self.db.commit()
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
+        self.assertIn("计划检测日期不能修改", str(blocked.exception))
+        kept = self.db.get(DiscoverySynthesisOrder, saved["id"])
+        self.assertEqual(kept.status, "已完成")
+        self.assertFalse(str(kept.flow_plan_date or "").strip())
+
+        secreted = service.save(self.db, {
+            "target_name": "分泌完成",
+            "arrival_date": "2026-05-01",
+            "target_type": "分泌型",
+        })
+        secreted_row = self.db.get(DiscoverySynthesisOrder, secreted["id"])
+        secreted_row.status = "已完成"
+        secreted_row.target_type = "分泌型"
+        secreted_row.flow_date = None
+        secreted_row.flow_plan_date = None
+        self.db.commit()
+        opened = service.save(self.db, {"id": secreted["id"], "flow_plan_date": "2099-06-21"})
+        self.assertEqual(opened["flow_plan_date"], "2099-06-21")
+        self.assertEqual(opened["status"], "已完成")
+
+        marked = service.save(self.db, {
+            "id": saved["id"],
+            "flow_status": "需重检",
+            "flow_date": "",
+            "flow_plan_date": "",
+            "flow_redetect": True,
+        })
+        self.assertEqual(marked["status"], "检测中")
+        self.assertEqual(marked["flow_status"], "需重检")
+        self.assertTrue(marked["flow_redetect"])
+        planned = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-08-01"})
+        self.assertEqual(planned["flow_plan_date"], "2099-08-01")
+        self.assertEqual(planned["flow_status"], "需重检")
+        self.assertEqual(planned["status"], "检测中")
+
     def test_plan_date_page_rule_and_passed_day(self):
         saved = service.save(self.db, {"target_name": "排期", "arrival_date": "2026-05-01"})
         page = service.save(self.db, {"id": saved["id"], "flow_plan_date": "2099-06-20"})
@@ -3281,9 +3331,13 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         finished_row = self.db.get(DiscoverySynthesisOrder, finished["id"])
         finished_row.status = "已完成"
         finished_row.flow_status = "未检测"
+        finished_row.target_type = "I型跨膜"
         self.db.commit()
-        edited = service.save(self.db, {"id": finished["id"], "flow_plan_date": "2099-01-01"})
-        self.assertEqual(edited["status"], "已完成")
-        self.assertEqual(edited["flow_status"], "检测中")
-        self.assertEqual(edited["flow_plan_date"], "2099-01-01")
+        with self.assertRaises(ValueError) as blocked:
+            service.save(self.db, {"id": finished["id"], "flow_plan_date": "2099-01-01"})
+        self.assertIn("计划检测日期不能修改", str(blocked.exception))
+        kept = self.db.get(DiscoverySynthesisOrder, finished["id"])
+        self.assertEqual(kept.status, "已完成")
+        self.assertEqual(kept.flow_status, "未检测")
+        self.assertFalse(str(kept.flow_plan_date or "").strip())
 

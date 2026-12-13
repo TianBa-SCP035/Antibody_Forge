@@ -2250,10 +2250,13 @@ export default {
     isCompletedRow(row) {
       return this.savedStatus(row) === '已完成'
     },
-    /** 有流式日期且不是需重检：计划日期锁住，先点太阳才能再改。 */
+    /** 不是需重检时锁计划日期：有流式日期，或主状态已完成且靶点不是分泌型。 */
     flowPlanDateLocked(row) {
       if (String(row?.flow_status || '').trim() === '需重检') return false
-      return Boolean(String(row?.flow_date || '').trim())
+      if (String(row?.flow_date || '').trim()) return true
+      const status = String(row?.status || '').trim()
+      const targetType = String(row?.target_type || '').trim()
+      return status === '已完成' && targetType !== '分泌型'
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
     mainStatusOptions(row) {

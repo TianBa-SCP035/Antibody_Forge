@@ -1082,11 +1082,16 @@ export function flowPlanDateText(value) {
   return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
 }
 
-/** 有流式日期才是太阳。点过并记了 flow_redetect、日期又空着，才是乌云。 */
+/** 有流式日期是太阳。点过并记了 flow_redetect、日期又空着，是乌云。
+ *  主状态已完成且靶点不是分泌型时，没日期也画太阳。分泌型不因此多画。
+ */
 export function flowDateWeather(row) {
   const date = String(row?.flow_date ?? '').trim();
   if (row?.flow_redetect && !date) return 'cloud';
   if (date) return 'sun';
+  const status = String(row?.status ?? '').trim();
+  const targetType = String(row?.target_type ?? '').trim();
+  if (status === '已完成' && targetType !== '分泌型') return 'sun';
   return '';
 }
 

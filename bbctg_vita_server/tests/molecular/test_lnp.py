@@ -271,6 +271,82 @@ class QuantityTests(unittest.TestCase):
         self.assertEqual({item["single_amount"] for item in weekly}, {"8"})
         self.assertEqual({item["owner_name"] for item in weekly}, {None})
 
+    def test_same_immunization_two_antigens_split_into_two_rows(self):
+        projects = [{
+            "id": 7, "project_code": "P", "experiment_id": "E", "target_name": "T", "owner": "李婉绮",
+        }]
+        mice = [
+            {"experiment_id": "E", "group_id": "G1", "mouse_count": "10", "cage_position": "笼1"},
+            {"experiment_id": "E", "group_id": "G2", "mouse_count": "4", "cage_position": "笼2"},
+        ]
+        antigens = [
+            {"experiment_id": "E", "antigen_id": "1", "antigen_name": "A-LNP", "antigen_type": "LNP", "species": "人"},
+            {"experiment_id": "E", "antigen_id": "2", "antigen_name": "B-LNP", "antigen_type": "LNP", "species": "猴"},
+        ]
+        together = [{
+            "experiment_id": "E", "group_id": "G1", "antigen_id": "1,2",
+            "antigen_dose": "2", "date_actual": "2026-12-08", "stage_name": "一免",
+            "lipid_name": "ALC", "segment_choice": "S1",
+        }]
+        regular = drafts.regular_drafts(projects, mice, antigens, together)
+        self.assertEqual(sorted(item["antigen_name"] for item in regular), ["A-LNP", "B-LNP"])
+        self.assertEqual(
+            sorted(item["source_key"] for item in regular),
+            ["regular:P|A-LNP", "regular:P|B-LNP"],
+        )
+        self.assertEqual({item["single_amount"] for item in regular}, {"20"})
+        self.assertEqual({item["species"] for item in regular}, {"人", "猴"})
+        self.assertTrue(all("segment_choice" not in item for item in regular))
+        weekly = drafts.weekly_drafts(projects, mice, antigens, together, date(2026, 12, 7))
+        handed = drafts.weekly_drafts(
+            projects, mice, antigens, together, date(2026, 12, 7), skip_boost=True, with_handoff=True,
+        )
+        self.assertEqual(len(weekly), 2)
+        self.assertEqual(len(handed), 2)
+        self.assertEqual({item["mouse_count"] for item in handed}, {"10"})
+        self.assertEqual({item["single_amount"] for item in weekly}, {"20"})
+        self.assertEqual({item["segment_choice"] for item in handed}, {"S1"})
+        split_steps = [
+            {
+                "experiment_id": "E", "group_id": "G1", "antigen_id": "1",
+                "antigen_dose": "2", "date_actual": "2026-12-08", "lipid_name": "ALC",
+                "lnp_prep_volume": "1ul",
+            },
+            {
+                "experiment_id": "E", "group_id": "G2", "antigen_id": "2",
+                "antigen_dose": "3", "date_actual": "2026-12-08", "lipid_name": "SM102",
+                "lnp_prep_volume": "2ul",
+            },
+        ]
+        split = {item["antigen_name"]: item for item in drafts.regular_drafts(projects, mice, antigens, split_steps)}
+        self.assertEqual(split["A-LNP"]["single_amount"], "20")
+        self.assertEqual(split["B-LNP"]["single_amount"], "12")
+        self.assertEqual(split["A-LNP"]["cage_position"], "笼1")
+        self.assertEqual(split["B-LNP"]["cage_position"], "笼2")
+        self.assertEqual(split["A-LNP"]["lipid"], "ALC")
+        self.assertEqual(split["B-LNP"]["lipid"], "SM102")
+        labels = drafts.project_step_labels(projects, antigens, split_steps)
+        self.assertIsNone(labels[("code", "P")]["lnp_prep_volume"])
+        self.assertEqual(labels[("code-antigen", "P", "A-LNP")]["lnp_prep_volume"], "1ul")
+        self.assertEqual(labels[("code-antigen", "P", "B-LNP")]["lnp_prep_volume"], "2ul")
+        same = drafts.regular_drafts(
+            projects, mice[:1], antigens[:1],
+            [
+                {
+                    "experiment_id": "E", "group_id": "G1", "antigen_id": "1",
+                    "antigen_dose": "2", "date_actual": "2026-12-08", "lipid_name": "ALC",
+                },
+                {
+                    "experiment_id": "E", "group_id": "G1", "antigen_id": "1",
+                    "antigen_dose": "2", "date_actual": "2026-12-15", "lipid_name": "SM102",
+                },
+            ],
+        )
+        self.assertEqual(len(same), 1)
+        self.assertEqual(same[0]["source_key"], "regular:P")
+        self.assertEqual(same[0]["antigen_name"], "A-LNP")
+        self.assertIsNone(same[0]["lipid"])
+
     def test_same_group_adds_every_strain_and_skips_placeholder(self):
         mice = [
             {"group_id": "G1", "mouse_strain": "RN", "mouse_count": "5", "cage_position": "笼A"},
@@ -665,6 +741,100 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(saved["concentration"])
         self.assertIsNone(saved["owner_name"])
         self.assertEqual(saved["single_amount"], "40")
+
+    def test_pull_splits_two_antigens_and_leaves_stored_source_keys(self):
+        self.db.add(SerumImmProject(
+            experiment_id="E-TWO", project_code="P-TWO", target_name="CD3", owner="李婉绮",
+        ))
+        self.db.add(SerumImmMouse(experiment_id="E-TWO", group_id="G1", mouse_count="10", cage_position="笼1"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-TWO", antigen_id="1", antigen_name="A-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-TWO", antigen_id="2", antigen_name="B-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-TWO", group_id="G1", antigen_id="1,2", antigen_dose="2",
+            date_actual="2026-12-08", stage_name="一免", lipid_name="ALC",
+        ))
+        old = MolecularLnpOrder(
+            lnp_order_id="LNP-OLD-MERGED", source_key="regular:P-TWO", order_kind="常规",
+            project_code="P-TWO", target_name="CD3", antigen_name="A-LNP、B-LNP",
+            single_amount="旧", species="人、猴", status="未开始",
+        )
+        kept = MolecularLnpWeekly(
+            source_key="2026-12-07|P-TWO|2026-12-08|A-LNP",
+            week_start=date(2026, 12, 7),
+            project_code="P-TWO",
+            target_name="CD3",
+            species="人",
+            antigen_name="A-LNP",
+            single_amount="旧量",
+            lipid="旧脂",
+            status="已确认",
+            qc_encapsulation="包",
+            remark="注",
+        )
+        other = MolecularLnpWeekly(
+            source_key="2026-12-07|P-TWO|2026-12-08|B-LNP",
+            week_start=date(2026, 12, 7),
+            project_code="P-TWO",
+            target_name="CD3",
+            species="人",
+            antigen_name="B-LNP",
+            single_amount="另一旧量",
+            lipid="另一旧脂",
+            status="已确认",
+        )
+        self.db.add_all([old, kept, other])
+        self.db.commit()
+        result = order_service.pull_from_scheme(self.db, created_by="测试")
+        self.assertEqual((result["created"], result["updated"]), (2, 0))
+        self.db.refresh(old)
+        self.assertEqual(old.source_key, "regular:P-TWO")
+        self.assertEqual(old.antigen_name, "A-LNP、B-LNP")
+        self.assertEqual(old.single_amount, "旧")
+        created = self.db.scalars(
+            select(MolecularLnpOrder).where(
+                MolecularLnpOrder.project_code == "P-TWO",
+                MolecularLnpOrder.id != old.id,
+            )
+        ).all()
+        by_name = {row.antigen_name: row for row in created}
+        self.assertEqual(sorted(by_name), ["A-LNP", "B-LNP"])
+        self.assertEqual(by_name["A-LNP"].source_key, "regular:P-TWO|A-LNP")
+        self.assertEqual(by_name["B-LNP"].source_key, "regular:P-TWO|B-LNP")
+        self.assertEqual({row.single_amount for row in created}, {"20"})
+        by_name["A-LNP"].lipid = "ALC"
+        by_name["A-LNP"].other_component = "ATP"
+        by_name["B-LNP"].lipid = "SM102"
+        by_name["B-LNP"].other_component = "AA氨基酸"
+        self.db.commit()
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(kept)
+        self.db.refresh(other)
+        self.assertEqual(kept.source_key, "2026-12-07|P-TWO|2026-12-08|A-LNP")
+        self.assertEqual(kept.single_amount, "旧量")
+        self.assertEqual(kept.lipid, "旧脂")
+        self.assertEqual(kept.status, "已确认")
+        self.assertEqual(kept.qc_encapsulation, "包")
+        self.assertEqual(kept.remark, "注")
+        self.assertEqual(other.single_amount, "另一旧量")
+        self.assertEqual(other.lipid, "另一旧脂")
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        rows = [item for item in listed["items"] if item["project_code"] == "P-TWO"]
+        self.assertEqual(sorted(item["source_key"] for item in rows), [
+            "2026-12-07|P-TWO|2026-12-08|A-LNP",
+            "2026-12-07|P-TWO|2026-12-08|B-LNP",
+        ])
+        self.assertEqual({item["single_amount"] for item in rows}, {"20"})
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 20}, viewer="别人")
+        shown = {item["antigen_name"]: item for item in weekly["items"] if item["project_code"] == "P-TWO"}
+        self.assertEqual(shown["A-LNP"]["lipid"], "ALC")
+        self.assertEqual(shown["A-LNP"]["other_component"], "ATP")
+        self.assertEqual(shown["B-LNP"]["lipid"], "SM102")
+        self.assertEqual(shown["B-LNP"]["other_component"], "AA氨基酸")
+        self.assertEqual(shown["A-LNP"]["single_amount"], "旧量")
 
     def test_remarks_keep_breaks_reject_overlong_and_survive_refresh(self):
         created = order_service.save(self.db, {"project_code": "P9", "remark": "甲\n乙"})

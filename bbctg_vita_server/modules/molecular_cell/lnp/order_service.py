@@ -360,7 +360,12 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
     for item in items:
         code = str(item.get("project_code") or "").strip()
         experiment_id = str(item.get("experiment_id") or "").strip()
-        face = labels.get(("code", code)) if code else None
+        antigen_name = str(item.get("antigen_name") or "").strip()
+        face = labels.get(("code-antigen", code, antigen_name)) if code and antigen_name else None
+        if face is None and code:
+            face = labels.get(("code", code))
+        if face is None and experiment_id and antigen_name:
+            face = labels.get(("exp-antigen", experiment_id, antigen_name))
         if face is None and experiment_id:
             face = labels.get(("exp", experiment_id))
         chosen = face or empty
@@ -649,7 +654,7 @@ def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     return row.to_dict()
 
 
-def _choose_order(rows: list[_O], target_name: Any, species: Any) -> _O | None:
+def _choose_order(rows: list[_O], target_name: Any, species: Any, antigen_name: Any = None) -> _O | None:
     if not rows:
         return None
     regular = [row for row in rows if row.order_kind == "常规"] or list(rows)
@@ -659,7 +664,13 @@ def _choose_order(rows: list[_O], target_name: Any, species: Any) -> _O | None:
         row for row in regular
         if _text(row.target_name) == target and _text(row.species) == species_text
     ]
-    return max(matched or regular, key=lambda row: row.id or 0)
+    pool = matched or regular
+    wanted = _text(antigen_name)
+    if wanted:
+        named = [row for row in pool if _text(row.antigen_name) == wanted]
+        if named:
+            pool = named
+    return max(pool, key=lambda row: row.id or 0)
 
 
 def copy_weekly_lipid(db: Session, row: Any) -> None:
@@ -668,7 +679,9 @@ def copy_weekly_lipid(db: Session, row: Any) -> None:
     if not code:
         return
     orders = db.scalars(select(_O).where(_O.project_code == code)).all()
-    chosen = _choose_order(orders, getattr(row, "target_name", None), getattr(row, "species", None))
+    chosen = _choose_order(
+        orders, getattr(row, "target_name", None), getattr(row, "species", None), getattr(row, "antigen_name", None),
+    )
     if chosen is None:
         return
     lipid = _text(chosen.lipid)
@@ -687,7 +700,12 @@ def attach_order_components(db: Session, items: list[dict[str, Any]]) -> None:
         for row in db.scalars(select(_O).where(_O.project_code.in_(codes))).all():
             grouped.setdefault(_text(row.project_code), []).append(row)
     for item in items:
-        chosen = _choose_order(grouped.get(_text(item.get("project_code"))) or [], item.get("target_name"), item.get("species"))
+        chosen = _choose_order(
+            grouped.get(_text(item.get("project_code"))) or [],
+            item.get("target_name"),
+            item.get("species"),
+            item.get("antigen_name"),
+        )
         if chosen is None:
             item["other_component"] = None
             continue

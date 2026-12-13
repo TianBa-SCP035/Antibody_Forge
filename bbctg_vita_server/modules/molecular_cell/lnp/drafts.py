@@ -97,6 +97,29 @@ def manual_kind(source_key: Any) -> str | None:
     return None
 
 
+def _antigen_name(antigen: dict[str, Any]) -> str:
+    return str(antigen.get("antigen_name") or "").strip()
+
+
+def _pairs_by_antigen_name(
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]],
+) -> dict[str, list[tuple[dict[str, Any], dict[str, Any]]]]:
+    grouped: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
+    for step, antigen in pairs:
+        grouped.setdefault(_antigen_name(antigen), []).append((step, antigen))
+    return grouped
+
+
+def _step_face(pairs: list[tuple[dict[str, Any], dict[str, Any]]]) -> dict[str, str | None]:
+    return {
+        "lnp_prep_volume": prep_volume_label(pairs),
+        "adjuvant_name": adjuvant_label(pairs),
+        "lipid": filled_label(pairs, "lipid_name"),
+        "other_component": filled_label(pairs, "other_component"),
+        "rna_kind": filled_label(pairs, "rna_kind"),
+    }
+
+
 def _event_owner(projects: list[dict[str, Any]], event_pairs: list) -> str | None:
     """这一次给药只对上一个实验号时，用这个实验的血清项目负责人。
 
@@ -152,20 +175,30 @@ def regular_drafts(
             step for step in _pick_exp(steps_by_exp, experiment_ids)
             if not _is_boost_stage(step.get("stage_name"))
         ]
-        summary = summarize_lnp(scheme_mice, scheme_antigens, scheme_steps)
-        if summary is None:
-            continue
         pairs = lnp_pairs(scheme_steps, scheme_antigens)
-        drafts.append({
-            "source_key": key,
-            "order_kind": "常规",
-            "project_code": bucket["code"] or None,
-            "experiment_id": next(iter(experiment_ids)) if len(experiment_ids) == 1 else None,
-            "target_name": join_unique([item.get("target_name") for item in bucket["projects"]], "&"),
-            "lipid": filled_label(pairs, "lipid_name"),
-            "other_component": filled_label(pairs, "other_component"),
-            **summary,
-        })
+        if not pairs:
+            continue
+        by_name = _pairs_by_antigen_name(pairs)
+        # 只有一种抗原名时沿用原来的来源键，已经落库的单还能对上。两种及以上才把抗原名接上，避免再并回一张。
+        split = len(by_name) > 1
+        target = join_unique([item.get("target_name") for item in bucket["projects"]], "&")
+        experiment_id = next(iter(experiment_ids)) if len(experiment_ids) == 1 else None
+        for name in sorted(by_name):
+            antigen_pairs = by_name[name]
+            named = [item for item in scheme_antigens if _antigen_name(item) == name]
+            summary = summarize_lnp(scheme_mice, named, scheme_steps)
+            if summary is None:
+                continue
+            drafts.append({
+                "source_key": f"{key}|{name}" if split else key,
+                "order_kind": "常规",
+                "project_code": bucket["code"] or None,
+                "experiment_id": experiment_id,
+                "target_name": target,
+                "lipid": filled_label(antigen_pairs, "lipid_name"),
+                "other_component": filled_label(antigen_pairs, "other_component"),
+                **summary,
+            })
     return drafts
 
 
@@ -356,7 +389,7 @@ def project_step_labels(
         bucket["projects"].append(project)
     antigens_by_exp = _index_by_exp(antigens)
     steps_by_exp = _index_by_exp(steps)
-    labels: dict[tuple[str, str], dict[str, str | None]] = {}
+    labels: dict[tuple, dict[str, str | None]] = {}
     for bucket in grouped.values():
         experiment_ids = _experiment_ids(bucket["projects"])
         pairs = lnp_pairs(
@@ -365,16 +398,17 @@ def project_step_labels(
         )
         if not pairs:
             continue
-        face = {
-            "lnp_prep_volume": prep_volume_label(pairs),
-            "adjuvant_name": adjuvant_label(pairs),
-            "lipid": filled_label(pairs, "lipid_name"),
-            "other_component": filled_label(pairs, "other_component"),
-            "rna_kind": filled_label(pairs, "rna_kind"),
-        }
+        face = _step_face(pairs)
         code = bucket["code"]
         if code:
             labels[("code", code)] = face
-        if len(experiment_ids) == 1:
-            labels[("exp", next(iter(experiment_ids)))] = face
+        only_experiment = next(iter(experiment_ids)) if len(experiment_ids) == 1 else None
+        if only_experiment:
+            labels[("exp", only_experiment)] = face
+        for name, antigen_pairs in _pairs_by_antigen_name(pairs).items():
+            named = _step_face(antigen_pairs)
+            if code:
+                labels[("code-antigen", code, name)] = named
+            if only_experiment:
+                labels[("exp-antigen", only_experiment, name)] = named
     return labels

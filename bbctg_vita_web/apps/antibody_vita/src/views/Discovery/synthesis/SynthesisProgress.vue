@@ -452,7 +452,7 @@
           :columns="workbenchColumns"
           :data="list"
           border
-          stripe
+          :stripe="flowPending"
           fit
           highlight-current-row
           size="large"

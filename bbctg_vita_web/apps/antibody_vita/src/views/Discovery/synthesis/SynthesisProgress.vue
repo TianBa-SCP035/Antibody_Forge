@@ -640,6 +640,7 @@
                 format="YYYY-MM-DD"
                 placeholder="计划检测"
                 :disabled="!canEditField(row, 'flow_plan_date')"
+                :disabled-date="flowPlanDateDisabled"
                 @update:model-value="(val) => onFlowPlanDateChange(row, val)"
                 @change="(val) => onFlowPlanDateChange(row, val)"
               />
@@ -1351,6 +1352,7 @@ import {
   flowAssayBadgeText,
   flowDateWeather,
   flowPlanDateCellClass,
+  flowPlanDateDisabled,
   flowPlanDateText,
   flowPlanDateToneClass,
   targetNameTone,
@@ -1499,6 +1501,8 @@ function emptyQuery() {
     sort_dir: '',
   }
 }
+
+let flowPlanSheetEditRender = null
 
 export default {
   name: 'DiscoverySynthesisProgress',
@@ -2333,6 +2337,25 @@ export default {
       }
       if (key === 'target_type') return '靶点类型只有全部编辑权限可以修改'
       return `你没有修改「${label}」的权限`
+    },
+    drawerFieldBind(field) {
+      const bind = workbenchDrawerMixin.methods.drawerFieldBind.call(this, field)
+      if (field?.key === 'flow_plan_date') bind.disabledDate = flowPlanDateDisabled
+      return bind
+    },
+    sheetEditRender(column) {
+      const render = workbenchExcelMixin.methods.sheetEditRender.call(this, column)
+      if (column?.key !== 'flow_plan_date' || !render?.props) return render
+      if (!flowPlanSheetEditRender) {
+        flowPlanSheetEditRender = Object.freeze({
+          name: render.name,
+          props: Object.freeze({
+            ...render.props,
+            disabledMethod: (params) => flowPlanDateDisabled(params instanceof Date ? params : params?.date),
+          }),
+        })
+      }
+      return flowPlanSheetEditRender
     },
     drawerLockReason(field) {
       const row = this.editingRow
@@ -3522,6 +3545,7 @@ export default {
     flowPlanCellText(row) {
       return flowPlanDateText(row?.flow_plan_date)
     },
+    flowPlanDateDisabled,
     async onFlowPlanDateChange(row, value) {
       if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
       const text = flowPlanDateText(value)

@@ -37,6 +37,7 @@ const props = defineProps({
   filterable: { type: Boolean, default: false },
   allowCreate: { type: Boolean, default: false },
   targetName: { type: String, default: '' },
+  disabledDate: { type: Function, default: undefined },
 })
 
 const emit = defineEmits(['input', 'change', 'blur', 'target-change'])
@@ -73,6 +74,7 @@ function blurOnEnter(event) {
     placeholder="选择日期"
     style="width: 100%;"
     :disabled="disabled"
+    :disabled-date="disabledDate"
     :title="title || undefined"
     @update:model-value="emit('input', $event)"
     @change="emit('change', $event)"

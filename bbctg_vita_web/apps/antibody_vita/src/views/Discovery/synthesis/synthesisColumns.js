@@ -1076,6 +1076,14 @@ export function flowPlanDateCellClass(_status) {
   return 'flow-plan-column';
 }
 
+/** 计划检测日期不能选今天以前。今天可以。不改已经写上的值。 */
+export function flowPlanDateDisabled(date, today = new Date()) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return false;
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  return day < start;
+}
+
 /** 计划检测日期统一成 YYYY-MM-DD。空值返回空串，格子才显示占位。 */
 export function flowPlanDateText(value) {
   if (value instanceof Date && !Number.isNaN(value.getTime())) {

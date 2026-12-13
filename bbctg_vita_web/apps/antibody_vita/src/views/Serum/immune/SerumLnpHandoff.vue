@@ -14,7 +14,7 @@
       <ElSelect v-model="weekStart" class="week-pick" placeholder="周" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
-      <ElButton plain @click="manualOpen = true">加入</ElButton>
+      <ElButton plain @click="openManual">加入</ElButton>
       <ElButton
         plain
         type="primary"
@@ -40,7 +40,9 @@
         class="list-data-table"
         :empty-text="tableEmptyText"
         :header-cell-class-name="headerCellClassName"
+        :row-class-name="manualRowClass"
         @header-click="onTableHeaderClick"
+        @row-click="onManualRow"
       >
         <ElTableColumn v-if="showSelectColumn" width="46" align="center">
           <template #header>
@@ -74,7 +76,7 @@
             <span
               v-if="row.project_id != null && row.project_id !== ''"
               class="list-code-text is-clickable"
-              @click="openProject(row)"
+              @click.stop="openProject(row)"
             >{{ row.project_code }}</span>
             <span v-else>{{ row.project_code }}</span>
           </template>
@@ -147,7 +149,7 @@
               plain
               :loading="confirmingKey === row.source_key"
               :disabled="confirming && confirmingKey !== row.source_key"
-              @click="confirmRow(row)"
+              @click.stop="confirmRow(row)"
             >
               确认
             </ElButton>
@@ -160,8 +162,8 @@
 
     <ElDialog
       v-model="manualOpen"
-      title="加入项目"
-      width="440px"
+      :title="manualSourceKey ? '修改项目' : '加入项目'"
+      width="480px"
       append-to-body
     >
       <div class="manual-fields">
@@ -173,24 +175,56 @@
           </ElSelect>
         </label>
         <label class="manual-field">
-          <span>项目编号</span>
-          <ElInput v-model="manual.project_code" maxlength="64" clearable placeholder="项目编号" />
+          <span>项目号</span>
+          <ElInput v-model="manual.project_code" maxlength="64" clearable placeholder="项目号" />
         </label>
         <label class="manual-field">
           <span>靶点</span>
           <ElInput v-model="manual.target_name" maxlength="128" clearable placeholder="靶点" />
         </label>
         <label class="manual-field">
-          <span>种属</span>
-          <ElInput v-model="manual.species" maxlength="64" clearable placeholder="种属" />
+          <span>免疫种属</span>
+          <ElInput v-model="manual.species" maxlength="64" clearable placeholder="免疫种属" />
         </label>
         <label class="manual-field">
-          <span>需求量</span>
-          <ElInput v-model="manual.single_amount" maxlength="64" clearable placeholder="需求量" />
+          <span>免疫总量</span>
+          <ElInput v-model="manual.single_amount" maxlength="64" clearable placeholder="免疫总量" />
+        </label>
+        <label class="manual-field">
+          <span>佐剂</span>
+          <ElInput v-model="manual.adjuvant_name" maxlength="64" clearable placeholder="佐剂" />
+        </label>
+        <label class="manual-field">
+          <span>LNP定容体积</span>
+          <ElInput v-model="manual.lnp_prep_volume" maxlength="64" clearable placeholder="LNP定容体积" />
+        </label>
+        <label class="manual-field">
+          <span>免疫负责人</span>
+          <ElInput v-model="manual.owner_name" maxlength="64" clearable placeholder="免疫负责人" />
+        </label>
+        <label class="manual-field">
+          <span>免疫只数</span>
+          <ElInput v-model="manual.mouse_count" maxlength="64" clearable placeholder="免疫只数" />
         </label>
         <label class="manual-field">
           <span>笼位</span>
           <ElInput v-model="manual.cage_position" maxlength="255" clearable placeholder="笼位" />
+        </label>
+        <label class="manual-field">
+          <span>脂质体</span>
+          <ElInput v-model="manual.lipid" maxlength="128" clearable placeholder="脂质体" />
+        </label>
+        <label class="manual-field">
+          <span>其它添加组分</span>
+          <ElInput v-model="manual.other_component" maxlength="64" clearable placeholder="其它添加组分" />
+        </label>
+        <label class="manual-field">
+          <span>RNA种类</span>
+          <ElInput v-model="manual.rna_kind" maxlength="64" clearable placeholder="RNA种类" />
+        </label>
+        <label class="manual-field">
+          <span>区段选择</span>
+          <ElInput v-model="manual.segment_choice" maxlength="64" clearable placeholder="区段选择" />
         </label>
       </div>
       <template #footer>
@@ -252,8 +286,26 @@ function emptyManual() {
     target_name: '',
     species: '',
     single_amount: '',
+    adjuvant_name: '',
+    lnp_prep_volume: '',
+    owner_name: '',
+    mouse_count: '',
     cage_position: '',
+    lipid: '',
+    other_component: '',
+    rna_kind: '',
+    segment_choice: '',
   }
+}
+
+function manualFromRow(row) {
+  const next = emptyManual()
+  for (const key of Object.keys(next)) {
+    if (row?.[key] == null) continue
+    next[key] = String(row[key])
+  }
+  if (next.order_kind !== '常规' && next.order_kind !== '冲击') next.order_kind = '常规'
+  return next
 }
 
 function isoDate(day) {
@@ -358,6 +410,7 @@ export default {
       adding: false,
       exporting: false,
       manualOpen: false,
+      manualSourceKey: '',
       manual: emptyManual(),
       selectedKeys: [],
       listQuery: { sort_field: '', sort_dir: '', page: 1 },
@@ -536,29 +589,45 @@ export default {
       if (row?.project_id == null || row.project_id === '') return
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
+    manualRowClass({ row }) {
+      return row?.manual ? 'is-manual-row' : ''
+    },
+    openManual() {
+      this.manualSourceKey = ''
+      this.manual = emptyManual()
+      this.manualOpen = true
+    },
+    onManualRow(row, _column, event) {
+      if (!row?.manual || !row.source_key) return
+      const target = event?.target
+      if (target && typeof target.closest === 'function' && target.closest('button, a, .el-checkbox')) return
+      this.manualSourceKey = row.source_key
+      this.manual = manualFromRow(row)
+      this.manualOpen = true
+    },
     async addManual() {
       const projectCode = String(this.manual.project_code || '').trim()
       if (!projectCode) {
-        ElMessage.warning('先填项目编号')
+        ElMessage.warning('先填项目号')
         return
       }
+      const editing = Boolean(this.manualSourceKey)
       this.adding = true
       try {
-        await addSerumLnpHandoff({
+        const payload = {
           week_start: this.weekStart,
-          order_kind: this.manual.order_kind,
+          ...this.manual,
           project_code: projectCode,
-          target_name: this.manual.target_name,
-          species: this.manual.species,
-          single_amount: this.manual.single_amount,
-          cage_position: this.manual.cage_position,
-        })
+        }
+        if (editing) payload.source_key = this.manualSourceKey
+        await addSerumLnpHandoff(payload)
+        this.manualSourceKey = ''
         this.manual = emptyManual()
         this.manualOpen = false
-        ElMessage.success('已加入，确认后才进每周需求')
+        ElMessage.success(editing ? '已改' : '已加入，确认后才进每周需求')
         await this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '加入失败' } })
+        notifyApiError(error, { messages: { default: editing ? '修改失败' : '加入失败' } })
       } finally {
         this.adding = false
       }
@@ -689,6 +758,12 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+:deep(.is-manual-row) {
+  cursor: pointer;
 }
 
 .manual-field {

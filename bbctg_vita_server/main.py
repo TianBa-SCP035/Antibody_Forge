@@ -447,6 +447,59 @@ def _complete_synthesis_order() -> None:
         logger.exception("合成单 CN2611050004579 改已完成失败")
 
 
+_WEEKLY_MANUAL_COLUMNS = (
+    ("adjuvant_name", "VARCHAR(64) NULL COMMENT '佐剂'", "cage_position"),
+    ("lnp_prep_volume", "VARCHAR(64) NULL COMMENT 'LNP定容体积'", "adjuvant_name"),
+    ("mouse_count", "VARCHAR(64) NULL COMMENT '免疫只数'", "lnp_prep_volume"),
+    ("other_component", "VARCHAR(64) NULL COMMENT '其它添加组分'", "mouse_count"),
+    ("rna_kind", "VARCHAR(64) NULL COMMENT 'RNA种类'", "other_component"),
+    ("segment_choice", "VARCHAR(64) NULL COMMENT '区段选择'", "rna_kind"),
+)
+_WEEKLY_MANUAL_EXISTS = text(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_lnp_weekly' "
+    "AND COLUMN_NAME IN ("
+    "'adjuvant_name', 'lnp_prep_volume', 'mouse_count', "
+    "'other_component', 'rna_kind', 'segment_choice'"
+    ")"
+)
+
+
+def _add_weekly_manual_columns(*, inplace: bool) -> None:
+    algo = "ALGORITHM=INPLACE, LOCK=NONE" if inplace else "ALGORITHM=INSTANT"
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        found = {row[0] for row in conn.execute(_WEEKLY_MANUAL_EXISTS)}
+        for name, spec, after in _WEEKLY_MANUAL_COLUMNS:
+            if name in found:
+                continue
+            conn.execute(text(
+                f"ALTER TABLE molecular_lnp_weekly ADD COLUMN {name} {spec} AFTER {after}, {algo}"
+            ))
+            found.add(name)
+
+
+def _ensure_weekly_manual_columns() -> None:
+    """local/test/prod 同库。手填中转要存的列缺了才加，已有则跳过。旧行不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("lnp_weekly_manual_columns") as acquired:
+            if not acquired:
+                logger.error("每周需求手填列加列没拿到锁")
+                return
+            try:
+                _add_weekly_manual_columns(inplace=False)
+            except Exception:
+                logger.exception("每周需求手填列 INSTANT 加列失败，改试 INPLACE")
+                _add_weekly_manual_columns(inplace=True)
+    except Exception:
+        logger.exception("每周需求手填列加列失败")
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     problems = settings.runtime_problems()
@@ -462,6 +515,7 @@ def create_app() -> FastAPI:
         _ensure_group_b_inbound_plasmid_name()
         _ensure_serum_antigen_rna_kind()
         _ensure_serum_segment_choice()
+        _ensure_weekly_manual_columns()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         _uppercase_serum_target_names()

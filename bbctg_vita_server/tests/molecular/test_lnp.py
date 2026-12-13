@@ -1228,7 +1228,7 @@ class LnpServiceTests(DbTestCase):
         self.db.commit()
         orders_before = self.db.scalar(select(MolecularLnpOrder.id))
 
-        with self.assertRaisesRegex(ValueError, "需求量要写成数字"):
+        with self.assertRaisesRegex(ValueError, "免疫总量要写成数字"):
             handoff.add_manual(self.db, {
                 "week_start": "2026-12-07", "order_kind": "冲击", "project_code": "P-HAND",
                 "single_amount": "10ug",
@@ -1345,6 +1345,159 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.single_amount, "改")
         self.assertEqual(row.lipid, "脂")
         self.assertEqual(kept.single_amount, "旧量")
+
+    def test_manual_form_saves_header_fields_and_scheme_rows_cannot_be_edited(self):
+        self.db.add(SerumImmProject(experiment_id="E-S", project_code="P-SCHEME", target_name="VISTA", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-S", group_id="G1", mouse_count="10", cage_position="方案笼"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-S", antigen_id="A1", antigen_name="h-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-S", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            adjuvant_name="ADDAVAX", lnp_prep_volume="200ul", lipid_name="ALC",
+            other_component="ATP", rna_kind="mRNA", segment_choice="（1-100）",
+        ))
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        scheme = next(item for item in listed["items"] if item["project_code"] == "P-SCHEME")
+        with self.assertRaisesRegex(ValueError, "系统带出的行不能改"):
+            handoff.add_manual(self.db, {
+                "source_key": scheme["source_key"],
+                "week_start": "2026-12-07",
+                "order_kind": "常规",
+                "project_code": "P-SCHEME",
+                "segment_choice": "不该写上",
+            }, actor="李婉绮")
+
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-HAND",
+            "target_name": " 手填靶点 ",
+            "species": "狗",
+            "single_amount": "8",
+            "adjuvant_name": " ADDAVAX ",
+            "lnp_prep_volume": " 200ul ",
+            "owner_name": "",
+            "mouse_count": " 6 ",
+            "cage_position": "笼手",
+            "lipid": " SM102 ",
+            "other_component": " ATP ",
+            "rna_kind": " mRNA ",
+            "segment_choice": " （1-100） ",
+        }, actor="王五")
+        omitted = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-OLD",
+        }, actor="王五")
+        self.assertEqual(omitted["owner_name"], "王五")
+        self.assertEqual(added["order_kind"], "常规")
+        self.assertEqual(added["target_name"], "手填靶点")
+        self.assertEqual(added["species"], "狗")
+        self.assertEqual(added["single_amount"], "8")
+        self.assertEqual(added["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(added["lnp_prep_volume"], "200ul")
+        self.assertIsNone(added["owner_name"])
+        self.assertEqual(added["mouse_count"], "6")
+        self.assertEqual(added["cage_position"], "笼手")
+        self.assertEqual(added["lipid"], "SM102")
+        self.assertEqual(added["other_component"], "ATP")
+        self.assertEqual(added["rna_kind"], "mRNA")
+        self.assertEqual(added["segment_choice"], "（1-100）")
+        self.assertIsNone(added["prepared_concentration"])
+        self.assertFalse(added["can_confirm"])
+        self.assertTrue(added["manual"])
+        self.assertNotIn("project_id", added)
+
+        again = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        by_key = {item["source_key"]: item for item in again["items"]}
+        manual = by_key[added["source_key"]]
+        scheme_again = by_key[scheme["source_key"]]
+        self.assertEqual(manual["segment_choice"], "（1-100）")
+        self.assertEqual(manual["mouse_count"], "6")
+        self.assertTrue(manual["can_confirm"])
+        self.assertEqual(scheme_again["segment_choice"], "（1-100）")
+        self.assertEqual(scheme_again["adjuvant_name"], "ADDAVAX")
+        self.assertEqual(scheme_again["lnp_prep_volume"], "200ul")
+        self.assertNotIn("manual", scheme_again)
+
+        row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"]))
+        row.concentration = "保持"
+        row.remark = "注"
+        row.qc_encapsulation = "包"
+        self.db.commit()
+        edited = handoff.add_manual(self.db, {
+            "source_key": added["source_key"],
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-HAND2",
+            "target_name": "改靶点",
+            "species": "鼠",
+            "single_amount": "",
+            "adjuvant_name": "",
+            "lnp_prep_volume": "1ul",
+            "owner_name": "韩馨雨",
+            "mouse_count": "",
+            "cage_position": "笼改",
+            "lipid": "ALC",
+            "other_component": "",
+            "rna_kind": "CircRNA",
+            "segment_choice": "   ",
+        }, actor="李婉绮")
+        self.assertEqual(edited["order_kind"], "冲击")
+        self.assertEqual(edited["project_code"], "P-HAND2")
+        self.assertEqual(edited["target_name"], "改靶点")
+        self.assertEqual(edited["species"], "鼠")
+        self.assertIsNone(edited["single_amount"])
+        self.assertIsNone(edited["adjuvant_name"])
+        self.assertEqual(edited["lnp_prep_volume"], "1ul")
+        self.assertEqual(edited["owner_name"], "韩馨雨")
+        self.assertIsNone(edited["mouse_count"])
+        self.assertEqual(edited["cage_position"], "笼改")
+        self.assertEqual(edited["lipid"], "ALC")
+        self.assertIsNone(edited["other_component"])
+        self.assertEqual(edited["rna_kind"], "CircRNA")
+        self.assertIsNone(edited["segment_choice"])
+        self.assertFalse(edited["confirmed"])
+        self.db.refresh(row)
+        self.assertEqual(row.status, "待确认")
+        self.assertEqual(row.concentration, "保持")
+        self.assertEqual(row.remark, "注")
+        self.assertEqual(row.qc_encapsulation, "包")
+        self.assertTrue(row.source_key.startswith("manual|2026-12-07|冲击|"))
+
+        saved = handoff.confirm_handoff(self.db, edited["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(saved["status"], "已确认")
+        self.assertEqual(saved["lnp_prep_volume"], "1ul")
+        self.assertEqual(saved["lipid"], "ALC")
+        self.assertEqual(saved["rna_kind"], "CircRNA")
+        self.assertIsNone(saved["segment_choice"])
+        self.assertEqual(saved["confirmed_by"], "李婉绮")
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        shown = next(item for item in weekly["items"] if item["project_code"] == "P-HAND2")
+        self.assertIsNone(shown["lnp_prep_volume"])
+        self.assertIsNone(shown["segment_choice"])
+        self.assertEqual(shown["lipid"], "ALC")
+        kept = handoff.add_manual(self.db, {
+            "source_key": edited["source_key"],
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-HAND2",
+            "owner_name": "韩馨雨",
+            "lnp_prep_volume": "1ul",
+            "lipid": "ALC",
+            "rna_kind": "CircRNA",
+        }, actor="王五")
+        self.assertTrue(kept["confirmed"])
+        self.assertEqual(kept["lnp_prep_volume"], "1ul")
+        self.db.refresh(row)
+        self.assertEqual(row.status, "已确认")
+        self.assertEqual(row.confirmed_by, "李婉绮")
+        self.assertEqual(row.concentration, "保持")
+        self.assertEqual(row.remark, "注")
 
     def test_export_handoff_writes_filtered_rows_in_given_order(self):
         self.db.add(SerumImmProject(experiment_id="E-EX1", project_code="P-EX1", target_name="PD1", owner="王五"))
@@ -1552,9 +1705,12 @@ class LnpServiceTests(DbTestCase):
 
         saved = handoff.confirm_handoff(self.db, by_code["P-V"]["source_key"], "2026-12-07", actor="李婉绮")
         self.assertIsNone(saved["concentration"])
-        self.assertNotIn("lnp_prep_volume", saved)
-        self.assertNotIn("rna_kind", saved)
-        self.assertNotIn("segment_choice", saved)
+        self.assertIsNone(saved.get("lnp_prep_volume"))
+        self.assertIsNone(saved.get("rna_kind"))
+        self.assertIsNone(saved.get("segment_choice"))
+        self.assertIsNone(saved.get("adjuvant_name"))
+        self.assertIsNone(saved.get("mouse_count"))
+        self.assertIsNone(saved.get("other_component"))
         row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-V"))
         row.qc_encapsulation = "包"
         row.qc_concentration = "浓"
@@ -1614,6 +1770,9 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(shown["single_amount"], "100")
         self.db.refresh(row)
         self.assertEqual(row.lipid, "ALC")
+        self.assertIsNone(row.lnp_prep_volume)
+        self.assertIsNone(row.segment_choice)
+        self.assertIsNone(row.adjuvant_name)
         self.assertEqual(row.qc_encapsulation, "包")
         self.assertEqual(row.qc_concentration, "浓")
         self.assertEqual(row.qc_particle_size, "径")

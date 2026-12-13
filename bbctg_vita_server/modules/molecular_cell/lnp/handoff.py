@@ -1,6 +1,6 @@
 """免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
 
-手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。种属只存填写的，不从方案拼。
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。点手填行可以再改，方案带出的行不能改。
 """
 
 from __future__ import annotations
@@ -125,10 +125,10 @@ def _demand_text(value: Any) -> str | None:
         return None
     text = str(value).strip().replace(",", "").replace("，", "")
     if not _DEMAND.fullmatch(text):
-        raise ValueError("需求量要写成数字")
+        raise ValueError("免疫总量要写成数字")
     number = parse_quantity(text)
     if number is None or number < 0:
-        raise ValueError("需求量要写成数字")
+        raise ValueError("免疫总量要写成数字")
     return _clamp_weekly("single_amount", format_quantity(number))
 
 
@@ -148,53 +148,120 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "species": row.species,
         "single_amount": row.single_amount,
         "prepared_concentration": None,
-        "adjuvant_name": None,
-        "lnp_prep_volume": None,
+        "adjuvant_name": row.adjuvant_name,
+        "lnp_prep_volume": row.lnp_prep_volume,
         "owner_name": row.owner_name,
-        "mouse_count": None,
+        "mouse_count": row.mouse_count,
         "cage_position": row.cage_position,
         "lipid": row.lipid,
-        "other_component": None,
-        "rna_kind": None,
-        "segment_choice": None,
+        "other_component": row.other_component,
+        "rna_kind": row.rna_kind,
+        "segment_choice": row.segment_choice,
         "confirmed": confirmed,
         "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
         "manual": True,
     }
 
 
-def add_manual(db: Session, payload: dict[str, Any] | None, actor: str | None = None) -> dict[str, Any]:
-    """手填一行。种属、靶点、笼位、需求量只存填写的。没有剂量，浓度留空。确认前不进每周列表。"""
-    data = payload or {}
-    monday = _handoff_monday(data.get("week_start"))
-    kind = str(data.get("order_kind") or "").strip()
+_MANUAL_TEXT = (
+    "target_name",
+    "species",
+    "cage_position",
+    "lipid",
+    "adjuvant_name",
+    "lnp_prep_volume",
+    "mouse_count",
+    "other_component",
+    "rna_kind",
+    "segment_choice",
+)
+
+
+def _manual_kind(value: Any) -> str:
+    kind = str(value or "").strip()
     if kind not in MANUAL_KINDS:
         raise ValueError("类型要选常规或冲击")
+    return kind
+
+
+def _retag_manual_key(source_key: str, kind: str) -> str:
+    parts = str(source_key or "").split("|")
+    if len(parts) < 4 or parts[0] != "manual":
+        raise ValueError("系统带出的行不能改")
+    parts[2] = kind
+    return "|".join(parts)
+
+
+def _manual_fields(data: dict[str, Any], actor: str | None, *, creating: bool) -> dict[str, Any]:
     project_code = _clamp_weekly("project_code", data.get("project_code"))
     if not project_code:
-        raise ValueError("先填项目编号")
+        raise ValueError("先填项目号")
     name = (actor or "").strip()
     if not name:
         raise ValueError("先登录再手填")
-    amount = _demand_text(data.get("single_amount"))
+    fields = {"project_code": project_code}
+    if creating or "single_amount" in data:
+        fields["single_amount"] = _demand_text(data.get("single_amount"))
+    for key in _MANUAL_TEXT:
+        if creating or key in data:
+            fields[key] = _clamp_weekly(key, data.get(key))
+    if "owner_name" in data:
+        fields["owner_name"] = _clamp_weekly("owner_name", data.get("owner_name"))
+    elif creating:
+        fields["owner_name"] = _clamp_weekly("owner_name", name)
+    return fields
+
+
+def _apply_manual_fields(row: _W, fields: dict[str, Any]) -> None:
+    for key, value in fields.items():
+        setattr(row, key, value)
+
+
+def add_manual(db: Session, payload: dict[str, Any] | None, actor: str | None = None) -> dict[str, Any]:
+    """手填一行，或按 source_key 改已有手填行。空着就空，不从方案猜。没有剂量，浓度留空。"""
+    data = payload or {}
+    source_key = _clamp_weekly("source_key", data.get("source_key"))
+    if source_key:
+        return _update_manual(db, data, source_key, actor)
+    monday = _handoff_monday(data.get("week_start"))
+    kind = _manual_kind(data.get("order_kind"))
+    fields = _manual_fields(data, actor, creating=True)
     source_key = f"manual|{monday.isoformat()}|{kind}|{secrets.token_hex(8)}"
     lock_queue(db, _W)
     row = _W(
         source_key=source_key,
         week_start=monday,
         status=STATUS_OPEN,
-        project_code=project_code,
-        target_name=_clamp_weekly("target_name", data.get("target_name")),
-        species=_clamp_weekly("species", data.get("species")),
-        single_amount=amount,
-        cage_position=_clamp_weekly("cage_position", data.get("cage_position")),
-        owner_name=_clamp_weekly("owner_name", name),
         concentration=None,
     )
+    _apply_manual_fields(row, fields)
     db.add(row)
     db.commit()
     db.refresh(row)
-    return _manual_item(row, name)
+    return _manual_item(row, (actor or "").strip())
+
+
+def _update_manual(db: Session, data: dict[str, Any], source_key: str, actor: str | None) -> dict[str, Any]:
+    """只改手填行上的表单字段。不改确认状态，也不改方案带出的行。"""
+    if not is_manual_key(source_key):
+        raise ValueError("系统带出的行不能改")
+    monday = _handoff_monday(data.get("week_start"))
+    kind = _manual_kind(data.get("order_kind"))
+    fields = _manual_fields(data, actor, creating=False)
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.source_key == source_key).with_for_update())
+    if row is None or row.week_start != monday or not is_manual_key(row.source_key):
+        raise ValueError("这一周没有这条")
+    new_key = _retag_manual_key(row.source_key, kind)
+    if new_key != row.source_key:
+        taken = db.scalar(select(_W.id).where(_W.source_key == new_key))
+        if taken is not None:
+            raise ValueError("类型没改成")
+        row.source_key = new_key
+    _apply_manual_fields(row, fields)
+    db.commit()
+    db.refresh(row)
+    return _manual_item(row, (actor or "").strip())
 
 
 def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | None) -> dict[str, Any]:

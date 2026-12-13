@@ -35,12 +35,21 @@ class ExportRequest(BaseModel):
 class ManualRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     week_start: str | None = None
+    source_key: str | None = None
     order_kind: str | None = None
     project_code: str | None = None
     target_name: str | None = None
     species: str | None = None
     single_amount: str | None = None
+    adjuvant_name: str | None = None
+    lnp_prep_volume: str | None = None
+    owner_name: str | None = None
+    mouse_count: str | None = None
     cage_position: str | None = None
+    lipid: str | None = None
+    other_component: str | None = None
+    rna_kind: str | None = None
+    segment_choice: str | None = None
 
 
 def _viewer_name(user: SysUser) -> str:
@@ -63,7 +72,9 @@ def add_manual(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(handoff.add_manual(db, data.model_dump(), actor=_viewer_name(current_user)))
+    return success(handoff.add_manual(
+        db, data.model_dump(exclude_unset=True), actor=_viewer_name(current_user),
+    ))
 
 
 @router.post("/confirm", dependencies=[require(PAGE_PERMISSION), audit_quiet("确认免疫LNP下单", "lnp_weekly")])

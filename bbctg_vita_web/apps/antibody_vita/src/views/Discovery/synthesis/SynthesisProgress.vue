@@ -3968,21 +3968,21 @@ export default {
 }
 .flow-plan-date-cell.is-plan-ppt,
 .flow-plan-date-cell.is-plan-ppt :deep(.el-input__wrapper) {
-  background-color: #f4fbf6 !important; /* theme-ok */
+  background-color: #f8fdfb !important; /* theme-ok */
 }
 .flow-plan-date-cell.is-plan-done,
 .flow-plan-date-cell.is-plan-done :deep(.el-input__wrapper) {
-  background-color: #f5f9fe !important; /* theme-ok */
+  background-color: #f9fcfe !important; /* theme-ok */
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-ppt),
 .sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-ppt),
 .sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-ppt) {
-  background-color: #f4fbf6 !important; /* theme-ok */
+  background-color: #f8fdfb !important; /* theme-ok */
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-done),
 .sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-done),
 .sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-done) {
-  background-color: #f5f9fe !important; /* theme-ok */
+  background-color: #f9fcfe !important; /* theme-ok */
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: var(--el-text-color-primary);

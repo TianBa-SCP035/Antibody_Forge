@@ -9,6 +9,7 @@ import {
   flowAssayBadgeText,
   flowDateWeather,
   flowPlanDateCellClass,
+  flowPlanDateDisabled,
   flowPlanDateText,
   flowPlanDateToneClass,
   synthesisPlanFlowStatus,
@@ -171,6 +172,15 @@ test('计划检测日期白底，不再按状态铺色', () => {
   assert.equal(flowPlanDateText(new Date(2026, 11, 20)), '2026-12-20')
   assert.equal(flowPlanDateText(''), '')
   assert.equal(flowPlanDateText(null), '')
+  const afternoon = new Date(2026, 11, 13, 18, 40, 0)
+  assert.equal(flowPlanDateDisabled(new Date(2026, 11, 13, 0, 0, 0), afternoon), false)
+  assert.equal(flowPlanDateDisabled(new Date(2026, 11, 13, 23, 0, 0), afternoon), false)
+  assert.equal(flowPlanDateDisabled('2026-12-13', afternoon), false)
+  assert.equal(flowPlanDateDisabled('2026-12-14', afternoon), false)
+  assert.equal(flowPlanDateDisabled('2026-12-12', afternoon), true)
+  assert.equal(flowPlanDateDisabled(new Date(2026, 11, 12, 23, 59, 0), afternoon), true)
+  assert.equal(flowPlanDateDisabled('', afternoon), false)
+  assert.equal(flowPlanDateDisabled(null, afternoon), false)
 })
 
 test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {

@@ -1107,11 +1107,19 @@ export function synthesisPlanFlowStatus(value, today = '') {
   return text < stamp ? '待做PPT' : '检测中';
 }
 
-function localTodayStamp() {
-  const today = new Date();
+function localTodayStamp(now = new Date()) {
+  const today = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const month = String(today.getMonth() + 1).padStart(2, '0');
   const day = String(today.getDate()).padStart(2, '0');
   return `${today.getFullYear()}-${month}-${day}`;
+}
+
+/** 日历上今天之前不可新选。按本地年月日比，今天全天可选；空值不算禁。 */
+export function flowPlanDateDisabled(value, now = new Date()) {
+  const text = flowPlanDateText(value);
+  if (!text) return false;
+  const today = typeof now === 'string' ? flowPlanDateText(now) : localTodayStamp(now);
+  return Boolean(today) && text < today;
 }
 
 /** 肿瘤细胞系有内容时靶点名称铺黄。只看这一格，瞬转细胞系不算。 */

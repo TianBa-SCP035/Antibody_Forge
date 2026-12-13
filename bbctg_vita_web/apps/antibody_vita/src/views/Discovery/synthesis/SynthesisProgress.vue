@@ -640,6 +640,7 @@
                 format="YYYY-MM-DD"
                 placeholder="计划检测"
                 :disabled="!canEditField(row, 'flow_plan_date')"
+                :disabled-date="flowPlanDateDisabled"
                 @update:model-value="(val) => onFlowPlanDateChange(row, val)"
                 @change="(val) => onFlowPlanDateChange(row, val)"
               />
@@ -1351,6 +1352,7 @@ import {
   flowAssayBadgeText,
   flowDateWeather,
   flowPlanDateCellClass,
+  flowPlanDateDisabled,
   flowPlanDateText,
   flowPlanDateToneClass,
   targetNameTone,
@@ -1500,6 +1502,23 @@ function emptyQuery() {
   }
 }
 
+const FLOW_PLAN_DATE_SHEET_EDITOR = Object.freeze({
+  name: 'VxeInput',
+  props: {
+    className: 'sheet-grid-editor sheet-date-editor',
+    clearable: false,
+    editable: true,
+    labelFormat: 'yyyy-MM-dd',
+    placeholder: 'YYYY-MM-DD',
+    type: 'date',
+    valueFormat: 'yyyy-MM-dd',
+    disabledMethod(params) {
+      const date = params instanceof Date ? params : params?.date
+      return flowPlanDateDisabled(date)
+    },
+  },
+})
+
 export default {
   name: 'DiscoverySynthesisProgress',
   mixins: [
@@ -1610,6 +1629,8 @@ export default {
       cellLineDraft: '',
       cellLineRow: null,
       planDateHold: null,
+      planDateShown: {},
+      planDateSaving: {},
       listQuery: emptyQuery(),
       optionLists: {
         ...fieldOptionLists(FIELDS),
@@ -3499,6 +3520,7 @@ export default {
       row.flow_status = '需重检'
       row.flow_date = ''
       row.flow_plan_date = ''
+      this.dropPlanDatePreview(row.id)
       if (String(row.status || '').trim() === '已完成') row.status = '检测中'
       return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_plan_date', 'flow_redetect'], {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
@@ -3519,21 +3541,66 @@ export default {
     flowPlanCellTone(row) {
       return flowPlanDateToneClass(row?.flow_status)
     },
+    flowPlanDateDisabled,
     flowPlanCellText(row) {
+      const id = row?.id
+      if (id != null && this.planDateShown && Object.prototype.hasOwnProperty.call(this.planDateShown, id)) {
+        return this.planDateShown[id]
+      }
       return flowPlanDateText(row?.flow_plan_date)
     },
-    async onFlowPlanDateChange(row, value) {
+    dropPlanDatePreview(id) {
+      if (id == null) return
+      if (this.planDateShown && Object.prototype.hasOwnProperty.call(this.planDateShown, id)) {
+        const shown = { ...this.planDateShown }
+        delete shown[id]
+        this.planDateShown = shown
+      }
+      if (this.planDateSaving && Object.prototype.hasOwnProperty.call(this.planDateSaving, id)) {
+        const saving = { ...this.planDateSaving }
+        delete saving[id]
+        this.planDateSaving = saving
+      }
+      if (this.planDateHold?.id === id) this.planDateHold = null
+    },
+    onFlowPlanDateChange(row, value) {
       if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
       const text = flowPlanDateText(value)
+      const saving = this.planDateSaving[row.id]
+      if (saving && saving.text === text) return
       const held = this.planDateHold
       if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
+      const previous = saving ? saving.previous : flowPlanDateText(row.flow_plan_date)
+      if (!saving && text === previous) return
       row.flow_plan_date = text
+      this.planDateShown = { ...this.planDateShown, [row.id]: text }
       if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
-      const saved = await this.persistRow(row, 'flow_plan_date')
-      if (!saved) return saved
-      const kept = flowPlanDateText(saved.flow_plan_date)
-      row.flow_plan_date = kept || text
-      return saved
+      else if (this.planDateHold?.id === row.id) this.planDateHold = null
+      this.planDateSaving = { ...this.planDateSaving, [row.id]: { text, previous } }
+      const token = text
+      const rowId = row.id
+      Promise.resolve()
+        .then(() => this.persistRow(row, 'flow_plan_date'))
+        .catch(() => null)
+        .then((saved) => {
+          const current = this.planDateSaving[rowId]
+          if (!current || current.text !== token) return
+          const live = this.list.find((item) => item.id === rowId) || row
+          if (saved) {
+            live.flow_plan_date = flowPlanDateText(saved.flow_plan_date) || token
+          } else if (saved === null) {
+            const backed = flowPlanDateText(this.rowBaselines.get(rowId)?.flow_plan_date)
+            live.flow_plan_date = backed || current.previous
+          }
+          const nextSaving = { ...this.planDateSaving }
+          delete nextSaving[rowId]
+          this.planDateSaving = nextSaving
+          if (this.planDateShown[rowId] === token) {
+            const shown = { ...this.planDateShown }
+            delete shown[rowId]
+            this.planDateShown = shown
+          }
+        })
     },
     onFlowRecheckChange(row, checked) {
       if (!row?.id || !this.canEditField(row, 'flow_recheck')) return
@@ -3542,6 +3609,7 @@ export default {
       if (on) {
         row.flow_status = '未检测（重检）'
         row.flow_plan_date = ''
+        this.dropPlanDatePreview(row.id)
       } else if (row.flow_status === '未检测（重检）') {
         row.flow_status = '未检测'
       }
@@ -3679,6 +3747,25 @@ export default {
     },
     formatCodesText(value) {
       return uniqueTargetCodes(value).join(',')
+    },
+    drawerFieldBind(field) {
+      const bound = workbenchDrawerMixin.methods.drawerFieldBind.call(this, field)
+      if (field?.key !== 'flow_plan_date') return bound
+      return { ...bound, disabledDate: flowPlanDateDisabled }
+    },
+    sheetEditRender(column) {
+      if (column?.key !== 'flow_plan_date') {
+        return workbenchExcelMixin.methods.sheetEditRender.call(this, column)
+      }
+      return FLOW_PLAN_DATE_SHEET_EDITOR
+    },
+    finishSheetEdit(context) {
+      const key = context?.column?.field
+      const row = context?.row
+      if (key === 'flow_plan_date' && row?.flow_plan_date instanceof Date && !this.isSheetCellLocked(row, key)) {
+        row.flow_plan_date = flowPlanDateText(row.flow_plan_date)
+      }
+      return workbenchExcelMixin.methods.finishSheetEdit.call(this, context)
     },
     sheetChoiceSelectOptions(column, row) {
       if (column?.key === 'owner' && !this.canFullEdit && this.canPmEdit) {

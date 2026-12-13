@@ -1,4 +1,5 @@
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from core.module_spec import ModuleAccess, action, data, job, menu, page
 
@@ -23,6 +24,86 @@ LIBRARY_MANAGE_TYPE_PERMISSIONS = {
 # 个人码，不进任何角色包。有这个码、又没有噬菌体 NGS 类型码的人可以新建噬菌体 NGS，
 # 但列表、详情、Excel 和接口只返回样品六项。
 PHAGE_NGS_SAMPLE_PERMISSION = "molecular.library.phage_ngs.sample"
+# 混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 写死工号。
+# 不登记可授权码。文库页面、编辑、library.manage 和任何类型码都不会把这四类放开。
+CLOSED_LIBRARY_SLICES = ("pooled_bcr", "pooled_barcode", "plasma_nano", "plasma_lite")
+CLOSED_LIBRARY_VIEW_JOBS = frozenset({"BJ1404", "BJ1405", "BJ1113", "BJ1275"})
+CLOSED_LIBRARY_EDIT_JOBS = frozenset({"BJ1404", "BJ1405"})
+
+
+@dataclass(frozen=True)
+class ClosedLibraryAccess:
+    """写死工号算出来的查看/编辑切片。超级管理员不走这个对象。"""
+
+    view: frozenset[str]
+    edit: frozenset[str]
+
+
+def closed_library_access(
+    permissions: Collection[str],
+    is_superuser: bool,
+    job_no: str | None = None,
+) -> ClosedLibraryAccess | None:
+    """None 表示不收窄（仅超级管理员）。权限码不参与；名单外的人查看和编辑都是空集。"""
+    del permissions
+    if is_superuser:
+        return None
+    job = (job_no or "").strip()
+    keys = frozenset(CLOSED_LIBRARY_SLICES)
+    view = keys if job in CLOSED_LIBRARY_VIEW_JOBS else frozenset()
+    edit = keys if job in CLOSED_LIBRARY_EDIT_JOBS else frozenset()
+    return ClosedLibraryAccess(view=view, edit=edit)
+
+
+def closed_library_slice(build_type: str | None, sample_type: str | None) -> str | None:
+    """工单落在哪一片。浆细胞以外的样品类型返回 plasma_other；不是这四类返回 None。"""
+    if build_type == "pooled_bcr":
+        return "pooled_bcr"
+    if build_type == "pooled_barcode":
+        return "pooled_barcode"
+    if build_type != "plasma_ngs":
+        return None
+    text = str(sample_type or "").strip()
+    if text == "nano":
+        return "plasma_nano"
+    if text == "lite":
+        return "plasma_lite"
+    return "plasma_other"
+
+
+def _closed_slice_allowed(allowed: frozenset[str], build_type: str | None, sample_type: str | None) -> bool:
+    key = closed_library_slice(build_type, sample_type)
+    if key is None:
+        return True
+    if key == "plasma_other":
+        return "plasma_nano" in allowed and "plasma_lite" in allowed
+    return key in allowed
+
+
+def closed_library_can_view(
+    access: ClosedLibraryAccess | None,
+    build_type: str | None,
+    sample_type: str | None,
+) -> bool:
+    if access is None:
+        return True
+    key = closed_library_slice(build_type, sample_type)
+    if key is None:
+        return True
+    # 样品类型空着或不是 Nano/Lite 的，只有两个负责人能看。
+    if key == "plasma_other":
+        return "plasma_nano" in access.edit and "plasma_lite" in access.edit
+    return key in access.view
+
+
+def closed_library_can_edit(
+    access: ClosedLibraryAccess | None,
+    build_type: str | None,
+    sample_type: str | None,
+) -> bool:
+    if access is None:
+        return True
+    return _closed_slice_allowed(access.edit, build_type, sample_type)
 
 
 def phage_ngs_sample_only(permissions: Collection[str], is_superuser: bool) -> bool:

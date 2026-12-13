@@ -158,7 +158,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.type.peripheral_blood_bcr` | data | 限定外周血 BCR：规则同上 |
 | `molecular.library.type.plasma_ngs` | data | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | data | 限定噬菌体展示：规则同上 |
-| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上 |
+| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 不靠这些类型码放开，按工号写死：BJ1404、BJ1405 可改，BJ1113、BJ1275 只看 |
 | `molecular.page.library_detail` | page | 质控详情、文件列表与下载 |
 | `molecular.library.file.manage` | action | 质检文件，以及质检结论、质检人、质检日期、质检说明 |
 | `molecular.page.primer` | page | 引物库 |

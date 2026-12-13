@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import false, func, or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from modules.molecular_cell.menu_unread.service import forget_now, remember_new
@@ -158,6 +158,7 @@ def occupied_well_codes(db: Session) -> set[str]:
     return codes
 
 
+@service.using_closed
 def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None) -> dict[str, Any]:
     """勾中的待入库工单分配库位置，状态保持待入库，并写同一批入库记录。
 
@@ -187,7 +188,7 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
         accepted: list[MolecularLibraryOrder] = []
         for row_id in unique_ids:
             row = by_id.get(row_id)
-            if row is None or not service._in_scope(row.build_type if row else None, scope):
+            if not service.order_matches_scope(row, scope, write=True):
                 skipped.append({"id": row_id, "library_code": "", "reason": f"工单 {row_id} 不存在或没有权限"})
                 continue
             label = _label(row)
@@ -265,6 +266,7 @@ def inbound_checked(db: Session, ids: list[int], scope: service.TypeScope = None
         _unlock_fridge(db, held)
 
 
+@service.using_closed
 def handoff_checked(
     db: Session,
     ids: list[int],
@@ -280,7 +282,7 @@ def handoff_checked(
     skipped: list[dict[str, Any]] = []
     for row_id in dict.fromkeys(int(item) for item in ids):
         row = db.get(MolecularLibraryOrder, row_id)
-        if row is None or not service._in_scope(row.build_type, scope):
+        if not service.order_matches_scope(row, scope, write=True):
             skipped.append({"id": row_id, "library_code": "", "reason": f"工单 {row_id} 不存在或没有权限"})
             continue
         label = _label(row)
@@ -375,13 +377,10 @@ def discard_unused_library_batch_images(db: Session, pairs: set[tuple[str, str]]
 
 
 def _scope_where(scope: service.TypeScope) -> list:
-    if scope is None:
-        return []
-    if not scope:
-        return [false()]
-    return [MolecularLibraryOrder.build_type.in_(scope)]
+    return service._scope_clauses(scope)
 
 
+@service.using_closed
 def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]:
     """新入库记录按批次列出；旧文库位置里能拆出孔位的按完成日期标成原有位置，不写新记录。"""
     clauses = _scope_where(scope)
@@ -510,7 +509,7 @@ def _require_batch(db: Session, batch_key: str, scope: service.TypeScope) -> Mol
     visible = False
     for record in rows:
         order = db.get(MolecularLibraryOrder, record.order_id)
-        if order is not None and service._in_scope(order.build_type, scope):
+        if service.order_matches_scope(order, scope, write=True):
             visible = True
             break
     if not visible:
@@ -532,7 +531,7 @@ def _require_image_key(db: Session, batch_key: str, scope: service.TypeScope) ->
     visible = [
         (record, order)
         for record, order in _matching_library_batch(db, key)
-        if service._in_scope(order.build_type, scope)
+        if service.order_matches_scope(order, scope, write=True)
     ]
     if not visible:
         raise NotFoundError("这批入库记录不存在")
@@ -554,7 +553,7 @@ def _complete_inbound_on_library_batch_image(
         return
     seen: set[int] = set()
     for _record, order in _matching_library_batch(db, key):
-        if not service._in_scope(order.build_type, scope):
+        if not service.order_matches_scope(order, scope, write=True):
             continue
         order_id = int(order.id)
         if order_id in seen or order.status != service.STATUS_WAIT_INBOUND:
@@ -565,6 +564,7 @@ def _complete_inbound_on_library_batch_image(
         order.status = service.STATUS_AWAIT_HANDOFF
 
 
+@service.using_closed
 def upload_images(
     db: Session,
     batch_key: str,
@@ -639,17 +639,18 @@ def _image_visible(db: Session, image: MolecularLibraryInboundImage, scope: serv
         ).all()
         for record in rows:
             order = db.get(MolecularLibraryOrder, record.order_id)
-            if order is not None and service._in_scope(order.build_type, scope):
+            if service.order_matches_scope(order, scope):
                 return True
         return False
     if _LIBRARY_BATCH_HASH.fullmatch(image.batch_key):
         return any(
-            service._in_scope(order.build_type, scope)
+            service.order_matches_scope(order, scope)
             for _record, order in _matching_library_batch(db, image.batch_key)
         )
     return False
 
 
+@service.using_closed
 def image_file(db: Session, image_id: int, scope: service.TypeScope = None) -> tuple[str, Path]:
     image = db.get(MolecularLibraryInboundImage, image_id)
     if image is None or not _image_visible(db, image, scope):
@@ -733,7 +734,7 @@ def _records_to_delete(
         if record is None:
             raise NotFoundError("这条入库记录不存在")
         order = db.get(MolecularLibraryOrder, record.order_id)
-        if order is None or not service._in_scope(order.build_type, scope):
+        if not service.order_matches_scope(order, scope, write=True):
             raise NotFoundError("这条入库记录不存在")
         return [record]
     if not _BATCH_KEY.fullmatch(chosen_key):
@@ -748,13 +749,14 @@ def _records_to_delete(
     visible: list[MolecularLibraryInbound] = []
     for record in rows:
         order = db.get(MolecularLibraryOrder, record.order_id)
-        if order is not None and service._in_scope(order.build_type, scope):
+        if service.order_matches_scope(order, scope, write=True):
             visible.append(record)
     if not visible:
         raise NotFoundError("这批入库记录不存在")
     return visible
 
 
+@service.using_closed
 def delete_records(
     db: Session,
     *,

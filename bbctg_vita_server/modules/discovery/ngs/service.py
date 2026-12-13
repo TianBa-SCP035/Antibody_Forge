@@ -27,6 +27,7 @@ from modules.molecular_cell.library_orders.service import (
     SAMPLE_RNVM_BLOOD,
     SAMPLE_SOURCE_LABELS,
     phage_handoff_missing,
+    require_closed_library_write,
 )
 from modules.molecular_cell.library_orders.service import STATUS_CANCELLED as LIBRARY_CANCELLED
 from modules.molecular_cell.library_orders.service import STATUS_DONE as LIBRARY_DONE
@@ -449,6 +450,7 @@ def handoff_from_library(
     library = db.get(MolecularLibraryOrder, library_row_id)
     if library is None or (scope is not None and library.build_type not in scope):
         raise NotFoundError(MISSING_LIBRARY)
+    require_closed_library_write(library, missing=MISSING_LIBRARY)
     if library.build_type == BUILD_PLATE:
         raise ValueError("单细胞孔板请交接到转染与表达")
     if library.build_type not in NGS_BUILD_TYPES:

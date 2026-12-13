@@ -4,17 +4,26 @@ import re
 import secrets
 import shutil
 import string
+from contextlib import contextmanager
+from contextvars import ContextVar, Token
 from datetime import datetime
+from functools import wraps
 from io import BytesIO
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from fastapi import UploadFile
 from PIL import Image
-from sqlalchemy import false, func, or_, select
+from sqlalchemy import and_, false, func, not_, or_, select
 from sqlalchemy.exc import IntegrityError
 from modules.molecular_cell.menu_unread.service import remember_new, sync_scope
 from modules.molecular_cell.module_manage import reject_remark_change
+from modules.molecular_cell.permissions import (
+    ClosedLibraryAccess,
+    closed_library_access,
+    closed_library_can_edit,
+    closed_library_can_view,
+)
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -145,6 +154,69 @@ _SCOPE_UNSET = object()
 # 当前用户可见的建库类型：由路由按建库类型权限点算出，不取自请求；None 表示不限。
 # 查看和修改共用这一个范围：范围外的已有工单按不存在处理，建成或改成范围外的类型按无权限拒绝。
 TypeScope = frozenset[str] | None
+# 未绑定时不收窄，已有测试和发现台交接以外的直接调用保持原样。
+# None 是超级管理员：这四类不收窄。ClosedLibraryAccess 才按查看/编辑集合收。
+_CLOSED_UNBOUND = object()
+_closed_access: ContextVar[object] = ContextVar("library_closed_access", default=_CLOSED_UNBOUND)
+
+
+def bind_closed_library(access: ClosedLibraryAccess | None) -> Token:
+    return _closed_access.set(access)
+
+
+def reset_closed_library(token: Token) -> None:
+    _closed_access.reset(token)
+
+
+@contextmanager
+def bound_closed_library(permissions, is_superuser: bool, job_no: str | None):
+    """按工号绑上这四类的范围。给文库页以外的交接入口用。"""
+    token = bind_closed_library(closed_library_access(permissions, is_superuser, job_no))
+    try:
+        yield
+    finally:
+        reset_closed_library(token)
+
+
+def using_closed(fn):
+    """路由把 closed= 传进来时，在同一次调用里收窄。不传则保持原样，发现台交接不传。"""
+
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        if "closed" not in kwargs:
+            return fn(*args, **kwargs)
+        token = bind_closed_library(kwargs.pop("closed"))
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            reset_closed_library(token)
+
+    return wrapped
+
+
+def _closed_bound() -> ClosedLibraryAccess | None:
+    """未绑定返回一个不会用到的哨兵之外的 None，并用布尔区分。调用方先看 _closed_is_unbound。"""
+    current = _closed_access.get()
+    if current is _CLOSED_UNBOUND or current is None:
+        return None
+    return current  # type: ignore[return-value]
+
+
+def _closed_is_unbound() -> bool:
+    return _closed_access.get() is _CLOSED_UNBOUND
+
+
+def _closed_view_ok(build_type: str | None, sample_type: str | None = None) -> bool:
+    if _closed_is_unbound():
+        return True
+    return closed_library_can_view(_closed_bound(), build_type, sample_type)
+
+
+def _closed_edit_ok(build_type: str | None, sample_type: str | None = None) -> bool:
+    if _closed_is_unbound():
+        return True
+    return closed_library_can_edit(_closed_bound(), build_type, sample_type)
+
 
 LIBRARY_ID_PREFIX = "LIB"
 LIBRARY_ID_RANDOM_LEN = 6
@@ -1297,12 +1369,29 @@ def _append_date_range(filters: list, column, data: dict[str, Any], start_key: s
         filters.append(column <= end)
 
 
-def _in_scope(build_type: str | None, scope: TypeScope) -> bool:
+def _type_in_scope(build_type: str | None, scope: TypeScope) -> bool:
     return scope is None or build_type in scope
 
 
-def _require_in_scope(build_type: str | None, scope: TypeScope) -> None:
-    if not _in_scope(build_type, scope):
+def _in_scope(build_type: str | None, scope: TypeScope, sample_type: str | None = None) -> bool:
+    return _type_in_scope(build_type, scope) and _closed_view_ok(build_type, sample_type)
+
+
+def order_matches_scope(order, scope: TypeScope, *, write: bool = False) -> bool:
+    """列表和按 id 打开看查看权；保存、删除、交接、质检和入库写入再要编辑权。"""
+    if order is None:
+        return False
+    sample_type = getattr(order, "sample_type", None)
+    build_type = getattr(order, "build_type", None)
+    if not _in_scope(build_type, scope, sample_type):
+        return False
+    if write and not _closed_edit_ok(build_type, sample_type):
+        return False
+    return True
+
+
+def _require_in_scope(build_type: str | None, scope: TypeScope, sample_type: str | None = None) -> None:
+    if not _in_scope(build_type, scope, sample_type):
         raise ForbiddenError(OUT_OF_SCOPE)
 
 
@@ -1315,8 +1404,22 @@ def _write_scope(scope: TypeScope, edit_scope: TypeScope | object, sample_only: 
     return _query_scope(_resolve_scope(scope, edit_scope), sample_only)
 
 
-def _require_editable(build_type: str | None, edit_scope: TypeScope) -> None:
-    if not _in_scope(build_type, edit_scope):
+def _require_editable(
+    build_type: str | None,
+    edit_scope: TypeScope,
+    sample_type: str | None = None,
+) -> None:
+    if not _type_in_scope(build_type, edit_scope) or not _closed_edit_ok(build_type, sample_type):
+        raise ForbiddenError(EDIT_OUT_OF_SCOPE)
+
+
+def require_closed_library_write(order, *, missing: str) -> None:
+    """单行交接。未绑定时不收窄。看不见按不存在，只看不能改按无权限。"""
+    build_type = getattr(order, "build_type", None)
+    sample_type = getattr(order, "sample_type", None)
+    if not _closed_view_ok(build_type, sample_type):
+        raise NotFoundError(missing)
+    if not _closed_edit_ok(build_type, sample_type):
         raise ForbiddenError(EDIT_OUT_OF_SCOPE)
 
 
@@ -1341,14 +1444,24 @@ def _query_scope(scope: TypeScope, sample_only: bool) -> TypeScope:
     return frozenset(set(scope) | {BUILD_PHAGE_NGS})
 
 
-def _readable(build_type: str | None, scope: TypeScope, sample_only: bool) -> bool:
-    if _in_scope(build_type, scope):
+def _readable(
+    build_type: str | None,
+    scope: TypeScope,
+    sample_only: bool,
+    sample_type: str | None = None,
+) -> bool:
+    if _in_scope(build_type, scope, sample_type):
         return True
     return bool(sample_only and build_type == BUILD_PHAGE_NGS)
 
 
-def _require_readable(build_type: str | None, scope: TypeScope, sample_only: bool) -> None:
-    if not _readable(build_type, scope, sample_only):
+def _require_readable(
+    build_type: str | None,
+    scope: TypeScope,
+    sample_only: bool,
+    sample_type: str | None = None,
+) -> None:
+    if not _readable(build_type, scope, sample_only, sample_type):
         raise ForbiddenError(OUT_OF_SCOPE)
 
 
@@ -1492,12 +1605,94 @@ def _sample_only_hides_phage_ngs(data: dict[str, Any]) -> bool:
     return False
 
 
+def _closed_visible_clause():
+    """能看见的工单。未绑定或这四类都能看时不额外加条件。"""
+    if _closed_is_unbound() or _closed_bound() is None:
+        return None
+    access = _closed_bound()
+    assert access is not None
+    hidden = []
+    if "pooled_bcr" not in access.view:
+        hidden.append(MolecularLibraryOrder.build_type == BUILD_POOLED_BCR)
+    if "pooled_barcode" not in access.view:
+        hidden.append(MolecularLibraryOrder.build_type == BUILD_POOLED_BARCODE)
+    nano = and_(
+        MolecularLibraryOrder.build_type == BUILD_PLASMA_NGS,
+        MolecularLibraryOrder.sample_type == SAMPLE_NANO,
+    )
+    lite = and_(
+        MolecularLibraryOrder.build_type == BUILD_PLASMA_NGS,
+        MolecularLibraryOrder.sample_type == SAMPLE_LITE,
+    )
+    other = and_(
+        MolecularLibraryOrder.build_type == BUILD_PLASMA_NGS,
+        or_(
+            MolecularLibraryOrder.sample_type.is_(None),
+            MolecularLibraryOrder.sample_type.not_in((SAMPLE_NANO, SAMPLE_LITE)),
+        ),
+    )
+    if "plasma_nano" not in access.view:
+        hidden.append(nano)
+    if "plasma_lite" not in access.view:
+        hidden.append(lite)
+    # 空样品类型或不是 Nano/Lite 的，只给两个负责人，不给只看的人。
+    if not ("plasma_nano" in access.edit and "plasma_lite" in access.edit):
+        hidden.append(other)
+    if not hidden:
+        return None
+    return not_(or_(*hidden))
+
+
+def closed_checkout_exclusion():
+    """出库申请里只要有一张来源工单属于看不见的这四类，整张申请不列出来。"""
+    visible = _closed_visible_clause()
+    if visible is None:
+        return None
+    outside = (
+        select(MolecularCellCheckoutItem.request_id)
+        .join(MolecularLibraryOrder, MolecularLibraryOrder.id == MolecularCellCheckoutItem.library_order_id)
+        .where(not_(visible))
+    )
+    return MolecularCellCheckoutRequest.id.not_in(outside)
+
+
 def _scope_clauses(scope: TypeScope) -> list:
+    clauses = []
     if scope is None:
-        return []
-    if not scope:
-        return [false()]
-    return [MolecularLibraryOrder.build_type.in_(scope)]
+        pass
+    elif not scope:
+        clauses.append(false())
+    else:
+        clauses.append(MolecularLibraryOrder.build_type.in_(scope))
+    closed = _closed_visible_clause()
+    if closed is not None:
+        clauses.append(closed)
+    return clauses
+
+
+def _narrow_closed_types(scope: TypeScope, *, edit: bool) -> list[str] | None:
+    """选项里的建库类型。默认关闭、这个人完全看不到的类型从统计块拿掉；都能看时仍返回原来的 null。"""
+    payload = _scope_payload(scope)
+    if _closed_is_unbound() or _closed_bound() is None:
+        return payload
+    access = _closed_bound()
+    assert access is not None
+    allowed = access.edit if edit else access.view
+    base = list(BUILD_TYPE_ORDER) if payload is None else list(payload)
+
+    def keep(build_type: str) -> bool:
+        if build_type == BUILD_POOLED_BCR:
+            return "pooled_bcr" in allowed
+        if build_type == BUILD_POOLED_BARCODE:
+            return "pooled_barcode" in allowed
+        if build_type == BUILD_PLASMA_NGS:
+            return "plasma_nano" in allowed or "plasma_lite" in allowed
+        return True
+
+    narrowed = [build_type for build_type in base if keep(build_type)]
+    if payload is None and narrowed == list(BUILD_TYPE_ORDER):
+        return None
+    return narrowed
 
 
 def _scope_payload(scope: TypeScope) -> list[str] | None:
@@ -1509,6 +1704,7 @@ def _library_target_pairs():
     return select(MolecularLibraryOrder.target_name, MolecularLibraryOrder.target_codes)
 
 
+@using_closed
 def search_recorded_targets(
     db: Session,
     keyword: str = "",
@@ -1666,6 +1862,7 @@ def _list_stats(db: Session, payload: dict[str, Any], scope: TypeScope, sample_o
     return stats
 
 
+@using_closed
 def get_options(
     db: Session,
     scope: TypeScope = None,
@@ -1690,15 +1887,16 @@ def get_options(
         "mouse_strains": list(MOUSE_STRAIN_OPTIONS),
         # 人员下拉未输入关键字时先列出文库工单中的人员，输入后再查询全部在职人员。
         "people": sorted(people),
-        "build_type_scope": _scope_payload(view_scope),
-        "build_type_edit_scope": _scope_payload(_query_scope(edit_base, sample_only)),
+        "build_type_scope": _narrow_closed_types(view_scope, edit=False),
+        "build_type_edit_scope": _narrow_closed_types(_query_scope(edit_base, sample_only), edit=True),
         "phage_ngs_sample_only": sample_only,
     }
     if manage_scope is not _SCOPE_UNSET:
-        result["build_type_manage_scope"] = _scope_payload(manage_scope)  # type: ignore[arg-type]
+        result["build_type_manage_scope"] = _narrow_closed_types(manage_scope, edit=True)  # type: ignore[arg-type]
     return result
 
 
+@using_closed
 def get_list(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False) -> dict[str, Any]:
     payload = data or {}
     query_scope = _query_scope(scope, sample_only)
@@ -1726,6 +1924,7 @@ def get_list(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_
     return result
 
 
+@using_closed
 def get_column_values(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False) -> dict[str, Any]:
     query_scope = _query_scope(scope, sample_only)
 
@@ -1788,6 +1987,7 @@ def _flush_library_codes(db: Session) -> None:
         raise
 
 
+@using_closed
 def save(
     db: Session,
     data: dict[str, Any],
@@ -1828,9 +2028,9 @@ def save(
             .where(MolecularLibraryOrder.id == row_id)
             .with_for_update()
         )
-        if not row or not _readable(row.build_type, scope, sample_only):
+        if not row or not _readable(row.build_type, scope, sample_only, row.sample_type):
             raise NotFoundError(MISSING_ROW)
-        _require_editable(row.build_type, write_scope)
+        _require_editable(row.build_type, write_scope, row.sample_type)
         payload = _limit_phage_ngs_write(
             payload, sample_only=sample_only, existing_type=row.build_type, creating=False
         )
@@ -1855,8 +2055,8 @@ def save(
         existing=None if row_id is None else row,
     )
     _apply_fields(db, row, payload)
-    _require_readable(row.build_type, scope, sample_only)
-    _require_editable(row.build_type, write_scope)
+    _require_readable(row.build_type, scope, sample_only, row.sample_type)
+    _require_editable(row.build_type, write_scope, row.sample_type)
     _flush_library_codes(db)
     if row_id is None:
         remember_new(db, "library", row.id, scope_key=row.build_type)
@@ -1867,6 +2067,7 @@ def save(
     return present_order(row.to_dict(), sample_only=sample_only)
 
 
+@using_closed
 def batch_save(
     db: Session,
     items: list[dict[str, Any]],
@@ -1900,9 +2101,12 @@ def batch_save(
         row_ids,
         missing_message=MISSING_ROW,
     )
-    if any(not _readable(row.build_type, scope, sample_only) for row in rows_by_id.values()):
+    if any(not _readable(row.build_type, scope, sample_only, row.sample_type) for row in rows_by_id.values()):
         raise NotFoundError(MISSING_ROW)
-    if any(not _in_scope(row.build_type, write_scope) for row in rows_by_id.values()):
+    if any(
+        not _type_in_scope(row.build_type, write_scope) or not _closed_edit_ok(row.build_type, row.sample_type)
+        for row in rows_by_id.values()
+    ):
         raise ForbiddenError(EDIT_OUT_OF_SCOPE)
     payloads = [
         (
@@ -1962,9 +2166,9 @@ def batch_save(
             _apply_fields(db, row, payload)
         except ValueError as exc:
             raise ValueError(f"{row.library_order_id}：{exc}") from exc
-        if not _readable(row.build_type, scope, sample_only):
+        if not _readable(row.build_type, scope, sample_only, row.sample_type):
             raise ForbiddenError(f"{row.library_order_id}：{OUT_OF_SCOPE}")
-        if not _in_scope(row.build_type, write_scope):
+        if not _type_in_scope(row.build_type, write_scope) or not _closed_edit_ok(row.build_type, row.sample_type):
             raise ForbiddenError(f"{row.library_order_id}：{EDIT_OUT_OF_SCOPE}")
         rows.append(row)
     _flush_library_codes(db)
@@ -1974,6 +2178,7 @@ def batch_save(
     return {"items": [present_order(row.to_dict(), sample_only=sample_only) for row in rows]}
 
 
+@using_closed
 def delete_order(
     db: Session,
     row_id: int,
@@ -1981,6 +2186,7 @@ def delete_order(
     manage_scope: TypeScope | object = _SCOPE_UNSET,
 ) -> dict[str, int]:
     row = _load_order(db, row_id, scope=scope)
+    _require_editable(row.build_type, scope, row.sample_type)
     _require_managed(row.build_type, manage_scope)
     transfection_id = db.scalar(
         select(MolecularTransfectionOrder.transfection_order_id).where(
@@ -2247,7 +2453,7 @@ def list_by_discovery(
         "items": [
             present_order(item.to_dict(), sample_only=sample_only)
             for item in items
-            if _readable(item.build_type, scope, sample_only)
+            if _readable(item.build_type, scope, sample_only, item.sample_type)
         ],
         "plasma_cell_groups": _plasma_cell_groups(db, row),
         "whole_cell_groups": _whole_cell_groups(db, row),
@@ -2429,9 +2635,9 @@ def handoff(
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
     write_scope = _write_scope(scope, edit_scope, sample_only)
-    for build_type, *_rest in normalized:
-        _require_readable(build_type, scope, sample_only)
-        _require_editable(build_type, write_scope)
+    for build_type, _sample_source, sample_type, *_rest in normalized:
+        _require_readable(build_type, scope, sample_only, sample_type)
+        _require_editable(build_type, write_scope, sample_type)
     codes = row.target_codes if isinstance(row.target_codes, list) else []
     created: list[MolecularLibraryOrder] = []
     for raw, (
@@ -2631,6 +2837,7 @@ def export_columns_for(build_type: str | None, *, sample_only: bool = False) -> 
     return columns
 
 
+@using_closed
 def export_list_workbook(db: Session, data: dict[str, Any], scope: TypeScope = None, sample_only: bool = False):
     from utils.excel import build_list_workbook, cell_text
 
@@ -2708,7 +2915,7 @@ def _load_order(
         if for_update
         else db.get(MolecularLibraryOrder, int(order_id))
     )
-    if not row or not _in_scope(row.build_type, scope):
+    if not row or not _in_scope(row.build_type, scope, row.sample_type):
         raise NotFoundError(MISSING_ROW)
     return row
 
@@ -2861,6 +3068,7 @@ def _refresh_listed_sequences(
     return changed
 
 
+@using_closed
 def list_files(
     db: Session,
     order_id: int,
@@ -2870,7 +3078,7 @@ def list_files(
 ) -> dict[str, Any]:
     if sample_only:
         order = db.get(MolecularLibraryOrder, int(order_id))
-        if not order or not _readable(order.build_type, scope, True):
+        if not order or not _readable(order.build_type, scope, True, order.sample_type):
             raise NotFoundError(MISSING_ROW)
         # 质检文件不给样品权限的噬菌体 NGS，避免详情把裁掉的字段和胶图再打开。
         if order.build_type == BUILD_PHAGE_NGS:
@@ -3249,10 +3457,14 @@ def _scope_targets(
     scope: TypeScope,
 ) -> tuple[list[MolecularLibraryOrder], str]:
     """批量入口先按全部工单匹配再收窄：先收窄会把范围外工单的文件误判成别的编号或无主文件。"""
-    allowed = [target for target in targets if _in_scope(target.build_type, scope)]
-    if targets and not allowed:
+    viewable = [target for target in targets if _in_scope(target.build_type, scope, target.sample_type)]
+    allowed = [target for target in viewable if _closed_edit_ok(target.build_type, target.sample_type)]
+    if targets and not viewable:
         codes = "、".join(dict.fromkeys(str(target.library_code or "").strip().upper() for target in targets))
         return [], f"建库编号 {codes} 不在你可查看的建库类型内"
+    if viewable and not allowed:
+        codes = "、".join(dict.fromkeys(str(target.library_code or "").strip().upper() for target in viewable))
+        return [], f"建库编号 {codes} 只能查看，不能改"
     return allowed, reason
 
 
@@ -3340,6 +3552,7 @@ def _preflight_targets(
     )
 
 
+@using_closed
 def preflight_upload(
     db: Session,
     relative_paths: list[str],
@@ -3835,6 +4048,7 @@ def _store_loose(
     return links, "", new_count
 
 
+@using_closed
 def upload_batch(
     db: Session,
     files: list[UploadFile],
@@ -3878,6 +4092,8 @@ def upload_batch(
         })
 
     current_order = _load_order(db, order_id, for_update=True, scope=scope) if order_id else None
+    if current_order is not None:
+        _require_editable(current_order.build_type, scope, current_order.sample_type)
     paths = [entry["path"] for entry in prepared]
     path_plan = plan_upload_paths(paths)
     grouped = {
@@ -4070,6 +4286,7 @@ def _recheck_order_sequences(
         _recheck_link_sequence(link, record, order, primers)
 
 
+@using_closed
 def update_file_link(
     db: Session,
     link_id: int,
@@ -4078,6 +4295,7 @@ def update_file_link(
     scope: TypeScope = None,
 ) -> dict[str, Any]:
     order = _load_order(db, order_id, scope=scope)
+    _require_editable(order.build_type, scope, order.sample_type)
     link = db.get(MolecularLibraryResultLink, int(link_id))
     if not link or link.order_id != order.id:
         raise NotFoundError(MISSING_FILE)
@@ -4131,6 +4349,7 @@ def _finish_file_delete(
     return path is not None and _remove_file_if_exists(path)
 
 
+@using_closed
 def delete_file(
     db: Session,
     link_id: int,
@@ -4140,6 +4359,10 @@ def delete_file(
     link = _scoped_link(db, link_id, scope)
     if order_id and link.order_id != int(order_id):
         raise NotFoundError(MISSING_FILE)
+    linked_order = db.get(MolecularLibraryOrder, link.order_id)
+    if linked_order is None:
+        raise NotFoundError(MISSING_FILE)
+    _require_editable(linked_order.build_type, scope, linked_order.sample_type)
     record = db.get(MolecularLibraryResultFile, link.file_id)
     in_package = bool(record and record.package_id)
     affected_order = db.get(MolecularLibraryOrder, link.order_id)
@@ -4155,9 +4378,11 @@ def delete_file(
     }
 
 
+@using_closed
 def delete_stored_file(db: Session, order_id: int, file_id: int, scope: TypeScope = None) -> dict[str, Any]:
     """文件夹预览里删除：取消所有工单关联，并删除磁盘文件。"""
     order = _load_order(db, order_id, scope=scope)
+    _require_editable(order.build_type, scope, order.sample_type)
     record = db.get(MolecularLibraryResultFile, int(file_id))
     if not record or not record.package_id:
         raise NotFoundError(MISSING_FILE)
@@ -4198,8 +4423,10 @@ def delete_stored_file(db: Session, order_id: int, file_id: int, scope: TypeScop
     }
 
 
+@using_closed
 def delete_package(db: Session, order_id: int, package_id: int, scope: TypeScope = None) -> dict[str, Any]:
     order = _load_order(db, order_id, scope=scope)
+    _require_editable(order.build_type, scope, order.sample_type)
     package = db.get(MolecularLibraryResultPackage, int(package_id))
     if not package:
         raise NotFoundError(MISSING_FILE)
@@ -4267,17 +4494,47 @@ def _package_build_types(db: Session, package_id: int) -> set[str | None]:
     ).all())
 
 
+def _package_orders(db: Session, package_id: int) -> list[MolecularLibraryOrder]:
+    owner = select(MolecularLibraryResultPackage.owner_order_id).where(MolecularLibraryResultPackage.id == package_id)
+    linked = (
+        select(MolecularLibraryResultLink.order_id)
+        .join(MolecularLibraryResultFile, MolecularLibraryResultFile.id == MolecularLibraryResultLink.file_id)
+        .where(MolecularLibraryResultFile.package_id == package_id)
+    )
+    return list(db.scalars(
+        select(MolecularLibraryOrder).where(or_(
+            MolecularLibraryOrder.id.in_(owner),
+            MolecularLibraryOrder.id.in_(linked),
+        ))
+    ).all())
+
+
 def _package_visible(db: Session, package_id: int, scope: TypeScope) -> bool:
-    return scope is None or any(_in_scope(build_type, scope) for build_type in _package_build_types(db, package_id))
+    if _closed_is_unbound():
+        return scope is None or any(_type_in_scope(build_type, scope) for build_type in _package_build_types(db, package_id))
+    orders = _package_orders(db, package_id)
+    if not orders:
+        return scope is None
+    return any(_in_scope(order.build_type, scope, order.sample_type) for order in orders)
 
 
 def _package_within_scope(db: Session, package_id: int, scope: TypeScope) -> bool:
     """测序包是多张工单共看的文件夹，改动包内容（追加、删除文件）要求这些工单都在范围内。"""
-    return scope is None or bool(scope) and all(
-        _in_scope(build_type, scope) for build_type in _package_build_types(db, package_id)
+    if _closed_is_unbound():
+        return scope is None or bool(scope) and all(
+            _type_in_scope(build_type, scope) for build_type in _package_build_types(db, package_id)
+        )
+    orders = _package_orders(db, package_id)
+    if scope is not None and not scope:
+        return False
+    return all(
+        _in_scope(order.build_type, scope, order.sample_type)
+        and _closed_edit_ok(order.build_type, order.sample_type)
+        for order in orders
     )
 
 
+@using_closed
 def get_stored_file(db: Session, file_id: int, scope: TypeScope = None) -> tuple[str, Path]:
     record = db.get(MolecularLibraryResultFile, int(file_id))
     if not record or record.package_id is None or not _package_visible(db, record.package_id, scope):
@@ -4292,11 +4549,12 @@ def get_stored_file(db: Session, file_id: int, scope: TypeScope = None) -> tuple
 def _scoped_link(db: Session, link_id: int, scope: TypeScope) -> MolecularLibraryResultLink:
     link = db.get(MolecularLibraryResultLink, int(link_id))
     order = db.get(MolecularLibraryOrder, link.order_id) if link else None
-    if not order or not _in_scope(order.build_type, scope):
+    if not order or not _in_scope(order.build_type, scope, order.sample_type):
         raise NotFoundError(MISSING_FILE)
     return link
 
 
+@using_closed
 def get_download_record(
     db: Session,
     link_id: int,

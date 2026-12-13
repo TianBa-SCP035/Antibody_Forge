@@ -284,13 +284,16 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(self.db.get(MolecularCellCheckoutRequest, request_id).qc_images or [], [])
 
     def test_qc_and_list_http_permissions(self):
-        order, banks = self._order_with_cells("C402", {"cell_kind": "脾细胞", "box_location": "A1-01"})
+        # 孔板不在四类闭库里，这条只测出库审核权限，不靠工号放行。
+        order, banks = self._order_with_cells(
+            "C402", {"cell_kind": "脾细胞", "box_location": "A1-01"}, build_type=service.BUILD_PLATE,
+        )
         request = cell_checkout.submit(
             self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
         )
         item_id = request["items"][0]["id"]
         candidate_order, candidate_banks = self._order_with_cells(
-            "C403", {"cell_kind": "淋巴结", "box_location": "B2-02"}
+            "C403", {"cell_kind": "淋巴结", "box_location": "B2-02"}, build_type=service.BUILD_PLATE,
         )
 
         perms = {"codes": frozenset()}
@@ -422,7 +425,10 @@ class CellCheckoutTests(DbTestCase):
     def test_mrna_review_can_list_cell_checkout_but_not_review(self):
         from openpyxl import load_workbook
 
-        order, banks = self._order_with_cells("C404", {"cell_kind": "脾细胞", "box_location": "C3-03"})
+        # 孔板不在四类闭库里，这条只测 mRNA 审核人能看不能审。
+        order, banks = self._order_with_cells(
+            "C404", {"cell_kind": "脾细胞", "box_location": "C3-03"}, build_type=service.BUILD_PLATE,
+        )
         request = cell_checkout.submit(
             self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
         )

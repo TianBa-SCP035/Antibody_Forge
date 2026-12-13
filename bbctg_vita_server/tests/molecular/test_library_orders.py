@@ -39,10 +39,14 @@ from modules.molecular_cell.library_orders.result_upload import (
 )
 from modules.molecular_cell.module_manage import library_manage_scope
 from modules.molecular_cell.permissions import (
+    CLOSED_LIBRARY_SLICES,
     LIBRARY_SCOPE_TYPES,
     LIBRARY_TYPE_PERMISSIONS,
     PHAGE_NGS_SAMPLE_PERMISSION,
+    ClosedLibraryAccess,
+    closed_library_access,
     library_edit_scope,
+    library_type_scope,
     phage_ngs_sample_only,
 )
 from modules.auth.permissions import PermissionRequirement, UserContext
@@ -3581,6 +3585,142 @@ class LibraryOrderTests(DbTestCase):
         bare = service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE9001"})
         with self.assertRaisesRegex(ValueError, "还没有库位置"):
             ngs_service.handoff_from_library(self.db, bare["id"])
+
+    def test_closed_library_types_stay_with_four_people(self):
+        plate = service.save(self.db, {"build_type": service.BUILD_PLATE, "library_code": "PLATE1"})
+        phage = service.save(self.db, {"build_type": service.BUILD_PHAGE_DISPLAY, "library_code": "S9001"})
+        bcr = service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "HKL1"})
+        barcode = service.save(self.db, {"build_type": service.BUILD_POOLED_BARCODE, "library_code": "BC1"})
+        nano = service.save(self.db, {
+            "build_type": service.BUILD_PLASMA_NGS,
+            "sample_type": service.SAMPLE_NANO,
+            "library_code": "NANO1",
+        })
+        lite = service.save(self.db, {
+            "build_type": service.BUILD_PLASMA_NGS,
+            "sample_type": service.SAMPLE_LITE,
+            "library_code": "LITE1",
+        })
+        blank = service.save(self.db, {"build_type": service.BUILD_PLASMA_NGS, "library_code": "BLANK1"})
+        closed = {bcr["library_code"], barcode["library_code"], nano["library_code"], lite["library_code"]}
+        open_codes = {plate["library_code"], phage["library_code"]}
+        page = "molecular.page.library"
+        edit = "molecular.library.edit"
+
+        def listed(access, scope=None):
+            token = service.bind_closed_library(access)
+            try:
+                rows = service.get_list(self.db, {}, scope)["items"]
+                return {item["library_code"] for item in rows}
+            finally:
+                service.reset_closed_library(token)
+
+        stranger = closed_library_access([page, edit], False, "BJ1127")
+        self.assertIsNotNone(stranger)
+        self.assertEqual(listed(stranger) & closed, set())
+        self.assertTrue(open_codes <= listed(stranger))
+        token = service.bind_closed_library(stranger)
+        try:
+            with self.assertRaises(NotFoundError):
+                service._load_order(self.db, bcr["id"])
+        finally:
+            service.reset_closed_library(token)
+
+        ji_perms = [page, edit, "molecular.library.manage"]
+        ji = closed_library_access(ji_perms, False, "BJ1113")
+        self.assertEqual(closed, listed(ji) & closed)
+        self.assertTrue(open_codes <= listed(ji))
+        self.assertIsNone(library_type_scope(ji_perms, False))
+        token = service.bind_closed_library(ji)
+        try:
+            changed = service.save(self.db, {"id": plate["id"], "owner": "纪鑫改"})
+            self.assertEqual(changed["owner"], "纪鑫改")
+            with self.assertRaises(ForbiddenError):
+                service.save(self.db, {"id": bcr["id"], "owner": "纪鑫改"})
+            self.db.rollback()
+            with self.assertRaises(ForbiddenError):
+                service.delete_order(self.db, bcr["id"], manage_scope=None)
+            self.db.rollback()
+            with self.assertRaises(ForbiddenError):
+                ngs_service.handoff_from_library(self.db, bcr["id"])
+            self.db.rollback()
+            options = service.get_options(self.db, None, edit_scope=None, manage_scope=None)
+            self.assertNotIn(blank["library_code"], listed(ji))
+        finally:
+            service.reset_closed_library(token)
+        self.assertEqual(ji.view, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(ji.edit, frozenset())
+        self.assertIsNone(options["build_type_scope"])
+        for build_type in (service.BUILD_POOLED_BCR, service.BUILD_POOLED_BARCODE, service.BUILD_PLASMA_NGS):
+            self.assertNotIn(build_type, options["build_type_edit_scope"])
+            self.assertNotIn(build_type, options["build_type_manage_scope"])
+        self.assertIn(service.BUILD_PLATE, options["build_type_edit_scope"])
+        self.assertIn(service.BUILD_PLATE, options["build_type_manage_scope"])
+
+        yang = closed_library_access([page, edit], False, "BJ1404")
+        shi = closed_library_access([page, edit, "molecular.library.manage"], False, "BJ1405")
+        self.assertEqual(yang.edit, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(shi.edit, yang.edit)
+        token = service.bind_closed_library(yang)
+        try:
+            edited = service.save(self.db, {"id": bcr["id"], "owner": "杨静改"})
+            self.assertEqual(edited["owner"], "杨静改")
+            self.assertIn(bcr["library_code"], listed(yang))
+            self.assertIn(blank["library_code"], listed(yang))
+            boss_options = service.get_options(self.db, None, edit_scope=None, manage_scope=None)
+        finally:
+            service.reset_closed_library(token)
+        self.assertIsNone(boss_options["build_type_edit_scope"])
+        self.assertIsNone(boss_options["build_type_manage_scope"])
+
+        nano_only = ClosedLibraryAccess(view=frozenset({"plasma_nano"}), edit=frozenset())
+        lite_only = ClosedLibraryAccess(view=frozenset({"plasma_lite"}), edit=frozenset())
+        nano_codes = listed(nano_only)
+        lite_codes = listed(lite_only)
+        self.assertIn(nano["library_code"], nano_codes)
+        self.assertNotIn(lite["library_code"], nano_codes)
+        self.assertIn(lite["library_code"], lite_codes)
+        self.assertNotIn(nano["library_code"], lite_codes)
+        self.assertTrue(nano_codes.isdisjoint({bcr["library_code"], barcode["library_code"], blank["library_code"]}))
+        self.assertIn(plate["library_code"], nano_codes)
+
+        keeper = closed_library_access(
+            [page, edit, "molecular.library.manage"],
+            False,
+            "BJ9999",
+        )
+        self.assertEqual(keeper.view, frozenset())
+        self.assertEqual(keeper.edit, frozenset())
+        self.assertEqual(listed(keeper) & closed, set())
+        self.assertNotIn(blank["library_code"], listed(keeper))
+        self.assertTrue(open_codes <= listed(keeper))
+        token = service.bind_closed_library(keeper)
+        try:
+            with self.assertRaises(NotFoundError):
+                service.delete_order(self.db, bcr["id"], manage_scope=None)
+            self.db.rollback()
+            with self.assertRaises(NotFoundError):
+                ngs_service.handoff_from_library(self.db, bcr["id"])
+            self.db.rollback()
+            with self.assertRaises(NotFoundError):
+                service.save(self.db, {"id": bcr["id"], "owner": "外人改"})
+            self.db.rollback()
+            with self.assertRaises(ForbiddenError):
+                service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "NOPE1"})
+            self.db.rollback()
+        finally:
+            service.reset_closed_library(token)
+
+        plate_code = "molecular.library.type.plate_single_cell"
+        plate_perms = [page, edit, plate_code]
+        plate_user = closed_library_access(plate_perms, False, "NB123")
+        plate_scope = library_type_scope(plate_perms, False)
+        self.assertEqual(plate_scope, frozenset({service.BUILD_PLATE}))
+        plate_codes = listed(plate_user, plate_scope)
+        self.assertEqual(plate_codes, {plate["library_code"]})
+
+        self.assertIsNone(closed_library_access(plate_perms, True, "BJ1113"))
+        self.assertTrue(closed <= listed(None))
 
 
 def _route_context(method: str, path: str) -> AuditContext:

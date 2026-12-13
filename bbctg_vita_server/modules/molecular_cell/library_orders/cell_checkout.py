@@ -125,6 +125,7 @@ def _order_accepts_bank(order: MolecularLibraryOrder, bank: DiscoveryCellBank) -
     return True
 
 
+@service.using_closed
 def candidates(
     db: Session,
     data: dict[str, Any],
@@ -171,6 +172,7 @@ def _request_payload(
     return {**request.to_dict(), "items": rows}
 
 
+@service.using_closed
 def submit(
     db: Session,
     data: dict[str, Any],
@@ -222,17 +224,25 @@ def submit(
 
 
 def _scope_filters(scope: service.TypeScope) -> list:
-    """含范围外建库类型工单的申请单按不存在处理。空范围是工单一张不给看，审核仍看全部申请。"""
-    if not scope:
-        return []
-    outside = (
-        select(MolecularCellCheckoutItem.request_id)
-        .join(MolecularLibraryOrder, MolecularLibraryOrder.id == MolecularCellCheckoutItem.library_order_id)
-        .where(MolecularLibraryOrder.build_type.not_in(scope))
-    )
-    return [MolecularCellCheckoutRequest.id.not_in(outside)]
+    """含范围外建库类型工单的申请单按不存在处理。空范围是工单一张不给看，审核仍看全部申请。
+
+    混管 H/K/L、混管 Barcode、浆细胞 Nano/Lite 另算：来源工单属于这四类、这个人又不能看的，申请不列出来。
+    """
+    filters = []
+    if scope:
+        outside = (
+            select(MolecularCellCheckoutItem.request_id)
+            .join(MolecularLibraryOrder, MolecularLibraryOrder.id == MolecularCellCheckoutItem.library_order_id)
+            .where(MolecularLibraryOrder.build_type.not_in(scope))
+        )
+        filters.append(MolecularCellCheckoutRequest.id.not_in(outside))
+    closed = service.closed_checkout_exclusion()
+    if closed is not None:
+        filters.append(closed)
+    return filters
 
 
+@service.using_closed
 def list_requests(
     db: Session,
     data: dict[str, Any],
@@ -312,6 +322,7 @@ _EXPORT_ITEM_TAIL = (
 )
 
 
+@service.using_closed
 def export_requests(
     db: Session,
     ids: Any,
@@ -361,6 +372,7 @@ def export_requests(
     return xlsx_response(output, filename)
 
 
+@service.using_closed
 def review(
     db: Session,
     request_id: int,
@@ -481,6 +493,7 @@ def _get_item(db: Session, item_id: int, scope: service.TypeScope = None) -> Mol
     return item
 
 
+@service.using_closed
 def save_item_qc(
     db: Session,
     item_id: int,
@@ -501,6 +514,7 @@ def save_item_qc(
     return item.to_dict()
 
 
+@service.using_closed
 def add_item_qc_image(
     db: Session,
     item_id: int,
@@ -517,6 +531,7 @@ def add_item_qc_image(
     return {"item_id": item.id, "qc_images": _qc_image_items(item.qc_images)}
 
 
+@service.using_closed
 def remove_item_qc_image(
     db: Session,
     item_id: int,
@@ -534,6 +549,7 @@ def remove_item_qc_image(
     return {"item_id": item.id, "qc_images": _qc_image_items(item.qc_images)}
 
 
+@service.using_closed
 def get_item_qc_image(
     db: Session,
     item_id: int,
@@ -553,6 +569,7 @@ def get_item_qc_image(
     return path, matched["name"]
 
 
+@service.using_closed
 def add_request_qc_image(
     db: Session,
     request_id: int,
@@ -571,6 +588,7 @@ def add_request_qc_image(
     return {"request_id": request.id, "qc_images": _qc_image_items(request.qc_images)}
 
 
+@service.using_closed
 def remove_request_qc_image(
     db: Session,
     request_id: int,
@@ -588,6 +606,7 @@ def remove_request_qc_image(
     return {"request_id": request.id, "qc_images": _qc_image_items(request.qc_images)}
 
 
+@service.using_closed
 def get_request_qc_image(
     db: Session,
     request_id: int,

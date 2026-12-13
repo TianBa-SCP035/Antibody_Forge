@@ -34,7 +34,7 @@ from modules.molecular_cell.library_orders.result_upload import (
 )
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import library_manage_scope, remark_only_payload, require_module_manage
-from modules.molecular_cell.permissions import library_edit_scope, library_type_scope
+from modules.molecular_cell.permissions import closed_library_access, library_edit_scope, library_type_scope
 from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
 from modules.system.audit_routes import audit, audit_quiet, permission_action
@@ -65,6 +65,13 @@ NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISS
 
 def _type_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
     return library_type_scope(context.permissions, context.is_superuser)
+
+
+def _closed(context: UserContext | None = None):
+    # 单测直接调路由函数时不会注入用户，保持未绑定、不额外收窄。
+    if not isinstance(context, UserContext):
+        return None
+    return closed_library_access(context.permissions, context.is_superuser, context.job_no)
 
 
 def _edit_scope(context: UserContext) -> service.TypeScope:
@@ -221,6 +228,7 @@ def order_options(
         sample_only=sample_only,
         edit_scope=_edit_scope(context),
         manage_scope=library_manage_scope(context),
+        closed=_closed(context),
     ))
 
 
@@ -229,29 +237,36 @@ def recorded_targets(
     keyword: str = Query(default="", max_length=128),
     limit: int = Query(default=DEFAULT_RECORDED_TARGET_LIMIT, ge=1, le=MAX_RECORDED_TARGET_LIMIT),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success({"items": service.search_recorded_targets(db, keyword, limit, scope)})
+    return success({"items": service.search_recorded_targets(db, keyword, limit, scope, closed=_closed(context))})
 
 
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_orders(
     data: OrderListRequest | None = None,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_list(db, data.model_dump() if data else {}, scope, sample_only=sample_only))
+    return success(service.get_list(
+        db, data.model_dump() if data else {}, scope, sample_only=sample_only, closed=_closed(context),
+    ))
 
 
 @router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
 def order_column_values(
     data: OrderColumnValuesRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.get_column_values(db, data.model_dump(), scope, sample_only=sample_only))
+    return success(service.get_column_values(
+        db, data.model_dump(), scope, sample_only=sample_only, closed=_closed(context),
+    ))
 
 
 @router.get("/by-discovery", dependencies=[require(*HANDOFF_PERMISSIONS)])
@@ -307,6 +322,7 @@ def save_order(
         can_manage_remark=_manages_library(context),
         edit_scope=_edit_scope(context),
         manage_scope=library_manage_scope(context),
+        closed=_closed(context),
     ))
 
 
@@ -340,6 +356,7 @@ def batch_save_orders(
         can_manage_remark=_manages_library(context),
         edit_scope=_edit_scope(context),
         manage_scope=library_manage_scope(context),
+        closed=_closed(context),
     ))
 
 
@@ -347,13 +364,14 @@ def batch_save_orders(
 def export_orders(
     data: OrderListRequest | None = None,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> Response:
     from utils.excel import xlsx_response
 
     output, filename = service.export_list_workbook(
-        db, data.model_dump() if data else {}, scope, sample_only=sample_only
+        db, data.model_dump() if data else {}, scope, sample_only=sample_only, closed=_closed(context),
     )
     return xlsx_response(output, filename)
 
@@ -387,7 +405,7 @@ def delete_order(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     manage_scope = _require_library_manager(context)
-    result = service.delete_order(db, data.id, scope, manage_scope=manage_scope)
+    result = service.delete_order(db, data.id, scope, manage_scope=manage_scope, closed=_closed(context))
     forget_now(db, "library", [data.id])
     return success(result)
 
@@ -408,6 +426,7 @@ def cell_checkout_candidates(
             data.model_dump(),
             scope,
             include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            closed=_closed(context),
         )
     )
 
@@ -427,6 +446,7 @@ def cell_checkout_submit(
             actor_name(current_user),
             scope,
             include_location=context.is_superuser or CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            closed=_closed(context),
         )
     )
 
@@ -444,6 +464,7 @@ def cell_checkout_list_get(
             {"status": status},
             scope,
             include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            closed=_closed(context),
         )
     )
 
@@ -461,6 +482,7 @@ def cell_checkout_list(
             data.model_dump() if data else {},
             scope,
             include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            closed=_closed(context),
         )
     )
 
@@ -482,6 +504,7 @@ def cell_checkout_export(
         data.ids,
         scope,
         include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        closed=_closed(context),
     )
 
 
@@ -490,9 +513,12 @@ def cell_checkout_review(
     data: CellCheckoutReviewRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.review(db, data.id, data.approve, actor_name(current_user), data.note, scope))
+    return success(cell_checkout.review(
+        db, data.id, data.approve, actor_name(current_user), data.note, scope, closed=_closed(context),
+    ))
 
 
 @router.post(
@@ -503,9 +529,12 @@ def cell_checkout_item_qc(
     item_id: int,
     data: CellCheckoutItemQcRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.save_item_qc(db, item_id, data.qc_result, data.qc_note, scope))
+    return success(cell_checkout.save_item_qc(
+        db, item_id, data.qc_result, data.qc_note, scope, closed=_closed(context),
+    ))
 
 
 @router.post(
@@ -516,9 +545,10 @@ def cell_checkout_item_qc_image_upload(
     item_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope))
+    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope, closed=_closed(context)))
 
 
 @router.delete(
@@ -529,9 +559,10 @@ def cell_checkout_item_qc_image_delete(
     item_id: int,
     file_name: str,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope))
+    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope, closed=_closed(context)))
 
 
 @router.get(
@@ -542,9 +573,10 @@ def cell_checkout_item_qc_image_get(
     item_id: int,
     file_name: str,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> FileResponse:
-    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope)
+    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope, closed=_closed(context))
     return FileResponse(path, filename=name)
 
 
@@ -556,9 +588,10 @@ def cell_checkout_request_qc_image_upload(
     request_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope))
+    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope, closed=_closed(context)))
 
 
 @router.delete(
@@ -569,9 +602,10 @@ def cell_checkout_request_qc_image_delete(
     request_id: int,
     file_name: str,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope))
+    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope, closed=_closed(context)))
 
 
 @router.get(
@@ -582,9 +616,10 @@ def cell_checkout_request_qc_image_get(
     request_id: int,
     file_name: str,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> FileResponse:
-    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope)
+    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope, closed=_closed(context))
     return FileResponse(path, filename=name)
 
 
@@ -592,10 +627,13 @@ def cell_checkout_request_qc_image_get(
 def file_list(
     data: FileListRequest,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
     sample_only: bool = Depends(_sample_only),
 ) -> dict:
-    return success(service.list_files(db, data.order_id, scope, sample_only=sample_only))
+    return success(service.list_files(
+        db, data.order_id, scope, sample_only=sample_only, closed=_closed(context),
+    ))
 
 
 @router.post("/files/upload_batch", dependencies=[require(FILE_PERMISSION, audit="批量上传文库构建结果")])
@@ -617,6 +655,7 @@ def file_upload_batch(
             actor_name(current_user),
             order_id,
             _edit_scope(context),
+            closed=_closed(context),
         )
     )
 
@@ -632,7 +671,7 @@ def file_preflight(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     del scope
-    return success(service.preflight_upload(db, data.paths, _edit_scope(context)))
+    return success(service.preflight_upload(db, data.paths, _edit_scope(context), closed=_closed(context)))
 
 
 @router.post("/files/delete", dependencies=[require(FILE_PERMISSION, audit="删除文库构建结果文件")])
@@ -648,15 +687,15 @@ def file_delete(
         raise HTTPException(status_code=422, detail="请指定工单")
     if data.package_id:
         return success(
-            service.delete_package(db, data.order_id, data.package_id, write_scope)
+            service.delete_package(db, data.order_id, data.package_id, write_scope, closed=_closed(context))
         )
     if data.file_id:
         return success(
-            service.delete_stored_file(db, data.order_id, data.file_id, write_scope)
+            service.delete_stored_file(db, data.order_id, data.file_id, write_scope, closed=_closed(context))
         )
     if not data.link_id:
         raise HTTPException(status_code=422, detail="请选择要删除的文件")
-    return success(service.delete_file(db, data.link_id, data.order_id, write_scope))
+    return success(service.delete_file(db, data.link_id, data.order_id, write_scope, closed=_closed(context)))
 
 
 @router.post("/files/update", dependencies=[require(FILE_PERMISSION, audit="更新文库构建结果文件标记")])
@@ -675,6 +714,7 @@ def file_update(
             data.order_id,
             payload,
             _edit_scope(context),
+            closed=_closed(context),
         )
     )
 
@@ -689,12 +729,13 @@ def file_download(
     w: int = Query(default=400, ge=32, le=1600),
     h: int = Query(default=400, ge=32, le=1600),
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ):
     if file_id:
-        original_name, file_path = service.get_stored_file(db, file_id, scope)
+        original_name, file_path = service.get_stored_file(db, file_id, scope, closed=_closed(context))
     elif id:
-        record, file_path = service.get_download_record(db, id, scope)
+        record, file_path = service.get_download_record(db, id, scope, closed=_closed(context))
         original_name = record.original_name
     else:
         raise ValueError("缺少文件")
@@ -735,7 +776,7 @@ def inbound_orders(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     del scope
-    return success(inbound.inbound_checked(db, data.ids, _edit_scope(context)))
+    return success(inbound.inbound_checked(db, data.ids, _edit_scope(context), closed=_closed(context)))
 
 
 @router.post("/handoff_ngs", dependencies=[require(*NGS_HANDOFF_PERMISSIONS, audit="文库一键交NGS")])
@@ -748,7 +789,9 @@ def handoff_ngs_orders(
 ) -> dict:
     del scope
     manage_scope = _require_library_manager(context)
-    result = inbound.handoff_checked(db, data.ids, created_by=actor_name(current_user), scope=manage_scope)
+    result = inbound.handoff_checked(
+        db, data.ids, created_by=actor_name(current_user), scope=manage_scope, closed=_closed(context),
+    )
     forget_now(db, "library", [item.get("id") for item in result.get("handed") or []])
     return success(result)
 
@@ -762,9 +805,10 @@ def handoff_ngs_orders(
 )
 def inbound_records(
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(inbound.list_records(db, scope))
+    return success(inbound.list_records(db, scope, closed=_closed(context)))
 
 
 @router.post("/inbound_images", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="上传NGS入库图片")])
@@ -784,6 +828,7 @@ def upload_inbound_images(
             files,
             uploaded_by=actor_name(current_user),
             scope=_edit_scope(context),
+            closed=_closed(context),
         )
     )
 
@@ -802,6 +847,7 @@ def delete_inbound_records(
             batch_key=data.batch_key,
             inbound_id=data.id,
             scope=_edit_scope(context),
+            closed=_closed(context),
         )
     )
 
@@ -810,9 +856,10 @@ def delete_inbound_records(
 def download_inbound_image(
     image_id: int,
     db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ):
-    original_name, file_path = inbound.image_file(db, image_id, scope)
+    original_name, file_path = inbound.image_file(db, image_id, scope, closed=_closed(context))
     return FileResponse(
         file_path,
         filename=original_name,

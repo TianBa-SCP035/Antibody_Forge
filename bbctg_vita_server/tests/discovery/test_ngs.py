@@ -235,6 +235,7 @@ class NgsTests(DbTestCase):
     def test_http_permissions_and_library_scope(self):
         library = self._library(library_code="LIB-HTTP")
         perms = {"codes": frozenset()}
+        job = {"no": None}
 
         def _override_db():
             yield self.db
@@ -250,6 +251,7 @@ class NgsTests(DbTestCase):
                 roles=[],
                 permissions=list(perms["codes"]),
                 is_superuser=False,
+                job_no=job["no"],
             )
 
         app.dependency_overrides[get_db] = _override_db
@@ -292,6 +294,17 @@ class NgsTests(DbTestCase):
         )
 
         perms["codes"] = frozenset({"molecular.library.manage", "molecular.library.type.plasma_ngs"})
+        # 浆细胞 Nano 不认管理人码和类型码。没有四个工号按不存在；纪鑫只能看，不能交。
+        self.assertEqual(
+            client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
+            404,
+        )
+        job["no"] = "BJ1113"
+        self.assertEqual(
+            client.post("/api/discovery/ngs/handoff_library", json={"library_order_id": library["id"]}).status_code,
+            403,
+        )
+        job["no"] = "BJ1404"
         from models.molecular_cell import MolecularMenuPending
         from modules.molecular_cell.menu_unread import service as unread_service
         MolecularMenuPending.__table__.create(self.db.get_bind(), checkfirst=True)

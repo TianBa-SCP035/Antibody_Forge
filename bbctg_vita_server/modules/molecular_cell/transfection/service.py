@@ -39,7 +39,7 @@ from modules.discovery.synthesis_progress.constants import (
 )
 from modules.discovery.synthesis_progress.one_sync import assign_handoff_assay, sync_derived_statuses
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
-from modules.molecular_cell.library_orders.service import BUILD_PLATE
+from modules.molecular_cell.library_orders.service import BUILD_PLATE, require_closed_library_write
 from modules.molecular_cell.library_orders.service import STATUS_CANCELLED as LIBRARY_CANCELLED
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local, today_local
@@ -1244,6 +1244,7 @@ def handoff_from_library(
     library = db.get(MolecularLibraryOrder, library_row_id)
     if library is None or (scope is not None and library.build_type not in scope):
         raise NotFoundError(MISSING_LIBRARY)
+    require_closed_library_write(library, missing=MISSING_LIBRARY)
     if library.build_type != BUILD_PLATE:
         raise ValueError("只有单细胞孔板工单可以交接到转染与表达")
     if library.status == LIBRARY_CANCELLED:

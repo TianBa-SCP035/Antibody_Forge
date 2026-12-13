@@ -1087,12 +1087,6 @@ export function flowPlanDateText(value) {
   return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
 }
 
-/** 日历点下的值。和当前一样返回 null，避免同一次操作存两遍；空串是清除。 */
-export function flowPlanDatePick(value, current) {
-  const text = flowPlanDateText(value);
-  return text === flowPlanDateText(current) ? null : text;
-}
-
 /** 有流式日期是太阳。点过并记了 flow_redetect、日期又空着，是乌云。
  *  主状态已完成且靶点不是分泌型时，没日期也画太阳。分泌型不因此多画。
  */
@@ -1113,19 +1107,11 @@ export function synthesisPlanFlowStatus(value, today = '') {
   return text < stamp ? '待做PPT' : '检测中';
 }
 
-function localTodayStamp(now = new Date()) {
-  const today = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+function localTodayStamp() {
+  const today = new Date();
   const month = String(today.getMonth() + 1).padStart(2, '0');
   const day = String(today.getDate()).padStart(2, '0');
   return `${today.getFullYear()}-${month}-${day}`;
-}
-
-/** 日历上今天之前不可新选。按本地年月日比，今天全天可选；空值不算禁。 */
-export function flowPlanDateDisabled(value, now = new Date()) {
-  const text = flowPlanDateText(value);
-  if (!text) return false;
-  const today = typeof now === 'string' ? flowPlanDateText(now) : localTodayStamp(now);
-  return Boolean(today) && text < today;
 }
 
 /** 肿瘤细胞系有内容时靶点名称铺黄。只看这一格，瞬转细胞系不算。 */

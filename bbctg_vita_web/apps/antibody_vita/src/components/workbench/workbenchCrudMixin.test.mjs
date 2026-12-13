@@ -178,17 +178,9 @@ test('submitRowFields 失败：报错、静默重载并还原抽屉字段', asyn
 
 test('submitRowFields 登录失效：不重载、不还原抽屉字段', async () => {
   const { vm, log } = rowSaver({ save: async () => { throw Object.assign(new Error('x'), { status: 401 }) } })
-  assert.equal(await vm.submitRowFields({ id: 1, owner: '新' }, ['owner']), false)
+  assert.equal(await vm.submitRowFields({ id: 1, owner: '新' }, ['owner']), null)
   assert.deepEqual(log, [])
   assert.deepEqual(vm.editingRow, { id: 1, owner: '新', remark: '旧' })
-})
-
-test('submitRowFields skipReload：失败不刷新整表，仍退回抽屉', async () => {
-  globalThis.crudCalls = []
-  const { vm, log } = rowSaver({ save: async () => { throw new Error('x') }, errors: { save: { default: '存不上' } } })
-  assert.equal(await vm.submitRowFields({ id: 1, owner: '新' }, ['owner'], { skipReload: true }), null)
-  assert.deepEqual(globalThis.crudCalls, [['error', '存不上']])
-  assert.deepEqual(log, [['revert', 1, ['owner']]])
 })
 
 test('handleListExport 用当前查询和 exportName 命名', async () => {

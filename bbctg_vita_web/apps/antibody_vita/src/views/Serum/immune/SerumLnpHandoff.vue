@@ -28,10 +28,12 @@
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
     </div>
 
-    <ElCard shadow="never" class="list-table-card">
+    <ElCard shadow="never" class="list-table-card handoff-table-card">
+      <div ref="listTableBody" class="handoff-table-body">
       <ElTable
         v-loading="loading"
         :data="displayRows"
+        :height="tableHeight"
         size="large"
         border
         stripe
@@ -153,6 +155,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      </div>
     </ElCard>
 
     <ElDialog
@@ -358,6 +361,7 @@ export default {
       manual: emptyManual(),
       selectedKeys: [],
       listQuery: { sort_field: '', sort_dir: '', page: 1 },
+      tableHeight: undefined,
     }
   },
   computed: {
@@ -413,7 +417,32 @@ export default {
   created() {
     this.getList()
   },
+  mounted() {
+    this.bindTableHeight()
+  },
+  activated() {
+    this.$nextTick(() => this.syncTableHeight())
+  },
+  beforeUnmount() {
+    this._tableHeightObserver?.disconnect()
+    this._tableHeightObserver = null
+  },
   methods: {
+    bindTableHeight() {
+      this.syncTableHeight()
+      const body = this.$refs.listTableBody
+      if (typeof ResizeObserver === 'undefined' || !(body instanceof HTMLElement)) return
+      this._tableHeightObserver = new ResizeObserver(() => {
+        this.syncTableHeight()
+      })
+      this._tableHeightObserver.observe(body)
+    },
+    syncTableHeight() {
+      const body = this.$refs.listTableBody
+      if (!(body instanceof HTMLElement)) return
+      const height = Math.floor(body.clientHeight)
+      if (height > 0 && height !== this.tableHeight) this.tableHeight = height
+    },
     weekLabel,
     listFilterExtras() {
       return { weekStart: this.weekStart }
@@ -604,6 +633,42 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.lnp-handoff-page {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: var(--vben-content-height, calc(100dvh - var(--vben-header-height, 90px)));
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lnp-handoff-page > .page-header-band,
+.lnp-handoff-page > .filter-strip {
+  flex: none;
+}
+
+.handoff-table-card {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.handoff-table-card :deep(.el-card__body) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.handoff-table-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .header-actions,
 .filter-strip {
   display: flex;

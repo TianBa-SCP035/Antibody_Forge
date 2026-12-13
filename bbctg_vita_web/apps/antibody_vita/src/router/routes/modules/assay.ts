@@ -39,6 +39,7 @@ const routes: RouteRecordRaw[] = [
           authority: ['discovery.page.synthesis_progress'],
           featureCode: 'menu.discovery.synthesis_progress',
           fullPathKey: false,
+          hideInMenu: true,
           icon: 'lucide:waves',
           keepAlive: true,
           order: 12,

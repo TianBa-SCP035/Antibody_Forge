@@ -71,7 +71,7 @@ ACCESS = ModuleAccess(
         menu("menu.discovery.legacy_workbench", "发现旧工作台", "控制发现旧工作台菜单显示", sort_order=6,
              path="/discovery/legacy-workbench", icon="lucide:archive", parent_code="menu.discovery"),
         menu("menu.discovery.synthesis_progress", "合成与验证",
-             "控制抗体检测下的合成与验证和流式待检测，不随抗体发现总开关隐藏", sort_order=10,
+             "控制抗体检测下的合成与验证。流式待检测不进侧栏，开关仍管这一页，不随抗体发现总开关隐藏", sort_order=10,
              path="/discovery/synthesis-progress", icon="lucide:list-checks", parent_code="menu.discovery"),
         menu("menu.discovery.ngs", "NGS测序", "控制 NGS 测序页能否打开，侧栏不显示", sort_order=15,
              path="/discovery/ngs", icon="lucide:dna", parent_code="menu.discovery"),

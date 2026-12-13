@@ -412,7 +412,7 @@ flowchart LR
 | `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 免疫侧栏。阻断实验菜单复用 `menu.serum.titer_order`，不另登记开关 |
 | `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现侧栏。噬菌体入口沿用发现工作台的权限和 `menu.discovery.workbench`，页面只写还没开放 |
 | `menu` | `menu.discovery.ngs` | 只控制 `/discovery/ngs` 能否打开。侧栏不显示。分子与细胞的 NGS 入库记录不归这个开关 |
-| `menu` | `menu.discovery.synthesis_progress` | 抗体检测下的合成与验证和流式待检测。不随 `menu.discovery` 隐藏。细胞系下单沿用 `discovery.page.synthesis_progress`，不另登记开关 |
+| `menu` | `menu.discovery.synthesis_progress` | 抗体检测下侧栏只显示合成与验证。流式待检测不进侧栏，开关仍管这一页。不随 `menu.discovery` 隐藏。细胞系下单沿用 `discovery.page.synthesis_progress`，不另登记开关 |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |

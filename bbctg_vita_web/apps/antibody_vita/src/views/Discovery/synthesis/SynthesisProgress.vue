@@ -3883,10 +3883,15 @@ export default {
   min-width: 0;
   --el-date-editor-width: 100%;
 }
+.list-data-table :deep(.el-table__header),
+.list-data-table :deep(.el-table__body) {
+  table-layout: fixed;
+}
+.list-data-table :deep(td.flow-plan-column .el-date-editor),
 .list-data-table.is-flow-pending :deep(.el-date-editor.flow-plan-date) {
   --el-date-editor-width: 100%;
   width: 100% !important;
-  max-width: 100%;
+  max-width: 100% !important;
   min-width: 0 !important;
 }
 .list-data-table.is-flow-pending :deep(td.flow-detect-column .cell) {
@@ -3912,7 +3917,7 @@ export default {
   position: static;
   height: 100%;
   padding: 0 !important;
-  overflow: visible;
+  overflow: hidden;
   line-height: normal;
 }
 .flow-plan-date-cell {
@@ -3921,21 +3926,28 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: auto;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
-  height: auto;
+  height: 100%;
+  overflow: hidden;
+  --el-date-editor-width: 100%;
 }
 .flow-plan-date-cell :deep(.flow-plan-date) {
   position: absolute;
   inset: 0;
   width: 100% !important;
-  max-width: none;
+  max-width: 100% !important;
+  min-width: 0 !important;
   height: 100% !important;
   margin: 0;
+  --el-date-editor-width: 100%;
 }
 .flow-plan-date-cell :deep(.el-input),
 .flow-plan-date-cell :deep(.el-input__wrapper) {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   box-shadow: none !important;
 }
@@ -3949,20 +3961,28 @@ export default {
   background: transparent;
   transform: translateY(-50%);
 }
+.flow-plan-date-cell :deep(.el-input__inner) {
+  width: 100%;
+  min-width: 0;
+}
 .flow-plan-date-cell :deep(.el-input__inner),
 .flow-plan-date-cell :deep(.el-input__inner::placeholder) {
   color: transparent;
   -webkit-text-fill-color: transparent;
 }
 .flow-plan-date-text {
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   height: 100%;
   padding: 0;
+  overflow: hidden;
   pointer-events: none;
   color: var(--el-text-color-primary);
   font-size: 13px;
@@ -4471,16 +4491,19 @@ html.dark .drift-adopt-btn:hover {
   gap: 4px;
 }
 .assay-cell-head {
-  overflow: visible;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
   font-size: 12px;
   line-height: 1.2;
 }
 .assay-cell-head-filter {
   display: inline-flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
-  min-width: max-content;
+  min-width: 0;
+  max-width: 100%;
   padding: 0;
   color: inherit;
   font: inherit;
@@ -4494,12 +4517,13 @@ html.dark .drift-adopt-btn:hover {
 }
 .list-data-table :deep(th.assay-cell-line-column .cell),
 .list-data-table :deep(th.flow-plan-column .cell) {
-  overflow: visible;
+  overflow: hidden;
   text-overflow: clip;
 }
 .list-data-table :deep(td.assay-cell-line-column .cell) {
-  width: max-content;
-  max-width: none;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   overflow: visible;
   line-height: normal;
   text-overflow: clip;
@@ -4507,9 +4531,10 @@ html.dark .drift-adopt-btn:hover {
 }
 .assay-cell-line-text {
   display: block;
-  flex: 0 0 auto;
-  width: max-content;
-  max-width: none;
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
   height: auto;
   padding: 2px 6px;
   overflow: visible;
@@ -4518,7 +4543,7 @@ html.dark .drift-adopt-btn:hover {
   line-height: 1.35;
   text-align: left;
   text-overflow: clip;
-  white-space: pre;
+  white-space: pre-wrap;
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--el-border-color);

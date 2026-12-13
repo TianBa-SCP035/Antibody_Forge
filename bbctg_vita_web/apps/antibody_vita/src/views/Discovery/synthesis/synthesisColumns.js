@@ -236,6 +236,11 @@ export const FLOW_EDIT_FIELD_KEYS = new Set([
   'flow_plan_date',
 ]);
 
+export const CELL_LINE_EDIT_FIELD_KEYS = new Set([
+  'transient_cell_line',
+  'tumor_cell_line',
+]);
+
 export const FLOW_PAGE_ONLY_KEYS = new Set([
   'flow_recheck',
   'flow_recheck_note',

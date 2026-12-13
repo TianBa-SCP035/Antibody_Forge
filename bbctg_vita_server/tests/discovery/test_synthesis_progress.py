@@ -2579,7 +2579,7 @@ class ArrivalTargetOrderTests(DbTestCase):
 
 
 class CellLineFieldTests(DbTestCase):
-    """瞬转、肿瘤细胞系跟检测备注同一批人能改。空存 NULL，不回填旧单。"""
+    """瞬转、肿瘤细胞系：全部编辑、归属本人的 PM、改造类工单上的改造实验员，以及 cell_line 能改。flow 不能。空存 NULL。"""
 
     tables = TABLES
 
@@ -2616,6 +2616,36 @@ class CellLineFieldTests(DbTestCase):
             service.save(self.db, {"id": owned["id"], "transient_cell_line": "x"}, scopes=frozenset({"affinity"}))
         with self.assertRaises(ForbiddenError):
             service.save(self.db, {"id": owned["id"], "tumor_cell_line": "x"}, scopes=frozenset({"flow"}))
+
+    def test_cell_line_scope_writes_any_row_and_keeps_flow_out(self):
+        mine = service.save(self.db, {"target_name": "CD19", "owner": "别人", "pm": "别人"})
+        same = service.save(self.db, {"target_name": "CD19", "owner": "张赞"})
+        scope = frozenset({"cell_line"})
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"target_name": "新", "transient_cell_line": "CHO"}, scopes=scope)
+        edited = service.save(
+            self.db,
+            {"id": mine["id"], "transient_cell_line": "  CHO ", "tumor_cell_line": "Raji"},
+            created_by="齐明珠",
+            scopes=scope,
+        )
+        self.assertEqual(edited["transient_cell_line"], "CHO")
+        self.assertEqual(edited["tumor_cell_line"], "Raji")
+        copied = self.db.get(DiscoverySynthesisOrder, same["id"])
+        self.assertEqual(copied.transient_cell_line, "CHO")
+        self.assertEqual(copied.tumor_cell_line, "Raji")
+        cleared = service.save(self.db, {"id": mine["id"], "transient_cell_line": ""}, scopes=scope)
+        self.assertIsNone(cleared["transient_cell_line"])
+        self.assertEqual(cleared["tumor_cell_line"], "Raji")
+        self.assertIsNone(self.db.get(DiscoverySynthesisOrder, same["id"]).transient_cell_line)
+        with self.assertRaises(ValueError):
+            service.save(self.db, {"id": mine["id"], "tumor_cell_line": "x" * 201}, scopes=scope)
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, mine["id"]).tumor_cell_line, "Raji")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, same["id"]).tumor_cell_line, "Raji")
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": mine["id"], "remark": "不许"}, scopes=scope)
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": mine["id"], "tumor_cell_line": "K562"}, scopes=frozenset({"flow"}))
 
     def test_multiline_copies_the_same_target_cell_and_keeps_flow_filters(self):
         mine = service.save(self.db, {"target_name": "CD19", "owner": "张赞", "pm": "张赞"})

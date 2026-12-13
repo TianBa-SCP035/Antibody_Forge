@@ -232,6 +232,8 @@ FLOW_EDIT_FIELDS = frozenset({
     "flow_redetect",
 })
 
+CELL_LINE_EDIT_FIELDS = frozenset({"transient_cell_line", "tumor_cell_line"})
+
 ASSAY_EDIT_FIELDS = AFFINITY_EDIT_FIELDS | FLOW_EDIT_FIELDS
 # 改造实验员只能改改造 / 内部转染 / 改亚型的工单，字段上除检测、负责人和靶点底色外都能改
 ENG_EDIT_FIELDS = frozenset(FIELDS) - ASSAY_EDIT_FIELDS - {"owner", "target_color"}
@@ -242,6 +244,7 @@ SCOPE_EDIT_FIELDS = {
     "eng": ENG_EDIT_FIELDS,
     "affinity": AFFINITY_EDIT_FIELDS,
     "flow": FLOW_EDIT_FIELDS,
+    "cell_line": CELL_LINE_EDIT_FIELDS,
 }
 # 同时有亲和力和流式权限的实验员：可把已完成的工单打回待检测，可把未取消的工单改为已取消
 ASSAY_SCOPES = frozenset({"affinity", "flow"})
@@ -1659,7 +1662,7 @@ def _can_write_cell_line(
 ) -> bool:
     if field not in _CELL_LINE_FIELDS:
         return False
-    if "full" in scopes:
+    if "full" in scopes or "cell_line" in scopes:
         return True
     if "pm" in scopes and field in PM_EDIT_FIELDS and pm_owns_row(row, actor_person):
         return True
@@ -1882,6 +1885,7 @@ def save(
                 assay_keys |= AFFINITY_EDIT_FIELDS
             if "flow" in scopes:
                 assay_keys |= FLOW_EDIT_FIELDS
+            cell_line_keys = writable_keys & CELL_LINE_EDIT_FIELDS if "cell_line" in scopes else set()
             if ASSAY_SCOPES <= scopes and "status" in writable_keys - eng_keys:
                 next_status = _normalize_status(payload["status"])
                 # VHH 工单把原状态原样再存一次不算改状态，不要拦。
@@ -1893,7 +1897,7 @@ def save(
                 if not vhh_unchanged and not (back_to_assay or to_cancelled):
                     raise ForbiddenError(ASSAY_MAIN_STATUS_MESSAGE)
                 assay_keys.add("status")
-            denied = writable_keys - pm_keys - eng_keys - assay_keys
+            denied = writable_keys - pm_keys - eng_keys - assay_keys - cell_line_keys
             if denied:
                 pm_denied = "pm" in scopes and denied <= PM_EDIT_FIELDS
                 raise ForbiddenError(pm_ownership_message(row) if pm_denied else ENG_ROW_MESSAGE)
@@ -2526,6 +2530,7 @@ def export_list_workbook(
 __all__ = [
     "AFFINITY_EDIT_FIELDS",
     "CompletionConfirmRequired",
+    "CELL_LINE_EDIT_FIELDS",
     "FLOW_EDIT_FIELDS",
     "MISSING_ROW",
     "PM_EDIT_FIELDS",

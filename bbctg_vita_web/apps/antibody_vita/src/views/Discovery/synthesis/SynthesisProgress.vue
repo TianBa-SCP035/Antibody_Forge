@@ -1291,6 +1291,7 @@ import {
   SYNTHESIS_AFFINITY_EDIT,
   SYNTHESIS_EDIT,
   SYNTHESIS_ENG_EDIT,
+  SYNTHESIS_CELL_LINE_EDIT,
   SYNTHESIS_FLOW_EDIT,
   SYNTHESIS_PM_EDIT,
   SYNTHESIS_VIEW_POSITIVE_RATE,
@@ -1333,6 +1334,7 @@ import {
   ENGINEERING_EDITOR_SECTIONS,
   ENGINEERING_REQUIRED_FIELDS,
   FIELDS,
+  CELL_LINE_EDIT_FIELD_KEYS,
   FLOW_EDIT_FIELD_KEYS,
   FLOW_PAGE_LIST_EXTRAS,
   FLOW_PAGE_ONLY_KEYS,
@@ -1670,6 +1672,9 @@ export default {
     canFlowEdit() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_FLOW_EDIT)
     },
+    canCellLineEdit() {
+      return hasAccessCode(this.userStore.userInfo, SYNTHESIS_CELL_LINE_EDIT)
+    },
     canViewPositiveRate() {
       return hasAccessCode(this.userStore.userInfo, SYNTHESIS_VIEW_POSITIVE_RATE)
     },
@@ -1842,7 +1847,7 @@ export default {
       return groups
     },
     canEdit() {
-      return this.canFullEdit || this.canPmEdit || this.canEngEdit || this.canAffinityEdit || this.canFlowEdit
+      return this.canFullEdit || this.canPmEdit || this.canEngEdit || this.canAffinityEdit || this.canFlowEdit || this.canCellLineEdit
     },
     canCreate() {
       return this.canFullEdit || this.canPmEdit || this.canEngEdit
@@ -2238,6 +2243,7 @@ export default {
         if (fieldKey === 'owner') return this.pmOwnerChoices(row).length > 0
         if (this.pmOwnsRow(row)) return true
       }
+      if (this.canCellLineEdit && CELL_LINE_EDIT_FIELD_KEYS.has(fieldKey)) return true
       if (this.canAffinityEdit && AFFINITY_EDIT_FIELD_KEYS.has(fieldKey)) return true
       if (this.canFlowEdit && FLOW_EDIT_FIELD_KEYS.has(fieldKey)) return true
       if (fieldKey === 'status' && this.canAssayMainEdit) return this.savedStatus(row) !== '已取消'

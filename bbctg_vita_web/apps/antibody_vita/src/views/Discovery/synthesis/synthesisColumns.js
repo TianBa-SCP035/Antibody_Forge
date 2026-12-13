@@ -1087,6 +1087,12 @@ export function flowPlanDateText(value) {
   return match ? `${match[1]}-${match[2]}-${match[3]}` : '';
 }
 
+/** 日历点下的值。和当前一样返回 null，避免同一次操作存两遍；空串是清除。 */
+export function flowPlanDatePick(value, current) {
+  const text = flowPlanDateText(value);
+  return text === flowPlanDateText(current) ? null : text;
+}
+
 /** 有流式日期是太阳。点过并记了 flow_redetect、日期又空着，是乌云。
  *  主状态已完成且靶点不是分泌型时，没日期也画太阳。分泌型不因此多画。
  */

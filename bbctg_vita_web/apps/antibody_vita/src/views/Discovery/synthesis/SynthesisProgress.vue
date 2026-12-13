@@ -630,24 +630,13 @@
             </div>
           </template>
           <template #flow_plan_date="{ row }">
-            <div class="flow-plan-date-cell" :class="flowPlanCellTone(row)" @click.stop>
-              <el-date-picker
-                class="flow-cell-editor flow-plan-date"
-                :class="flowPlanCellTone(row)"
-                :model-value="flowPlanCellText(row)"
-                type="date"
-                value-format="YYYY-MM-DD"
-                format="YYYY-MM-DD"
-                placeholder="计划检测"
-                :disabled="!canEditField(row, 'flow_plan_date')"
-                :disabled-date="flowPlanDateDisabled"
-                @update:model-value="(val) => onFlowPlanDateChange(row, val)"
-                @change="(val) => onFlowPlanDateChange(row, val)"
-              />
-              <span
+            <div class="flow-plan-date-cell" @mousedown.stop @click.stop>
+              <button
+                type="button"
                 class="flow-plan-date-text"
                 :class="{ 'is-empty': !flowPlanCellText(row) }"
-              >{{ flowPlanCellText(row) || '计划检测' }}</span>
+                @click="openFlowPlanDate(row, $event.currentTarget)"
+              >{{ flowPlanCellText(row) || '计划检测' }}</button>
             </div>
           </template>
           <template #target_name="{ row }">
@@ -812,6 +801,15 @@
               @mousedown.stop
               @click.stop="openCellLineDialog(row, 'tumor_cell_line')"
             >{{ cellLinePreview(row.tumor_cell_line) || '肿瘤细胞系' }}</button>
+          </template>
+          <template #cell-flow_plan_date="{ row }">
+            <button
+              type="button"
+              class="flow-plan-date-text"
+              :class="{ 'is-empty': !flowPlanCellText(row) }"
+              @mousedown.stop
+              @click.stop="openFlowPlanDate(row, $event.currentTarget)"
+            >{{ flowPlanCellText(row) || '计划检测' }}</button>
           </template>
           <template #cell-flow_date="{ row }">
             <SynthesisResultButtons
@@ -1015,6 +1013,13 @@
                 {{ cellLinePreview(editingRow[field.key]) || '一行一个细胞系' }}
               </span>
             </button>
+            <button
+              v-else-if="field.key === 'flow_plan_date'"
+              type="button"
+              class="flow-plan-date-text is-drawer"
+              :class="{ 'is-empty': !flowPlanCellText(editingRow) }"
+              @click.stop="openFlowPlanDate(editingRow, $event.currentTarget)"
+            >{{ flowPlanCellText(editingRow) || '计划检测' }}</button>
             <el-autocomplete
               v-else-if="isCodeField(field.key)"
               v-model="editingRow[field.key]"
@@ -1101,6 +1106,27 @@
         <el-button type="primary" @click="submitCellLineDialog">确定</el-button>
       </template>
     </el-dialog>
+    <ElPopover
+      v-if="planDateAnchor"
+      :visible="planDateOpen"
+      :virtual-ref="planDateAnchor"
+      virtual-triggering
+      trigger="click"
+      placement="bottom-start"
+      width="auto"
+      :show-arrow="false"
+      persistent
+      popper-class="flow-plan-date-popper"
+    >
+      <ElDatePickerPanel
+        :model-value="planDateDraft || undefined"
+        type="date"
+        value-format="YYYY-MM-DD"
+        :disabled-date="flowPlanDateDisabled"
+        @update:model-value="commitFlowPlanDate"
+      />
+      <button type="button" class="flow-plan-date-clear" @click="commitFlowPlanDate('', 'clear')">清除</button>
+    </ElPopover>
     <input
       ref="officeInput"
       class="affinity-excel-picker"
@@ -1227,6 +1253,7 @@ import {
   ElCard,
   ElCheckbox,
   ElDatePicker,
+  ElDatePickerPanel,
   ElDialog,
   ElIcon,
   ElInput,
@@ -1353,8 +1380,8 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDatePick,
   flowPlanDateText,
-  flowPlanDateToneClass,
   targetNameTone,
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
@@ -1502,23 +1529,6 @@ function emptyQuery() {
   }
 }
 
-const FLOW_PLAN_DATE_SHEET_EDITOR = Object.freeze({
-  name: 'VxeInput',
-  props: {
-    className: 'sheet-grid-editor sheet-date-editor',
-    clearable: false,
-    editable: true,
-    labelFormat: 'yyyy-MM-dd',
-    placeholder: 'YYYY-MM-DD',
-    type: 'date',
-    valueFormat: 'yyyy-MM-dd',
-    disabledMethod(params) {
-      const date = params instanceof Date ? params : params?.date
-      return flowPlanDateDisabled(date)
-    },
-  },
-})
-
 export default {
   name: 'DiscoverySynthesisProgress',
   mixins: [
@@ -1553,6 +1563,7 @@ export default {
     ElCard,
     ElCheckbox,
     ElDatePicker,
+    ElDatePickerPanel,
     ElDialog,
     ElIcon,
     ElInput,
@@ -1628,9 +1639,13 @@ export default {
       cellLineField: '',
       cellLineDraft: '',
       cellLineRow: null,
-      planDateHold: null,
       planDateShown: {},
       planDateSaving: {},
+      planDateOpen: false,
+      planDateAnchor: null,
+      planDateRowId: null,
+      planDateDraft: '',
+      planDateOpenedAt: 0,
       listQuery: emptyQuery(),
       optionLists: {
         ...fieldOptionLists(FIELDS),
@@ -2021,7 +2036,15 @@ export default {
     })
   },
   mounted() {
+    this.bindPlanDateOutside()
     this.$nextTick(() => this.restoreAffinityResultColumn())
+  },
+  beforeUnmount() {
+    this.unbindPlanDateOutside()
+  },
+  deactivated() {
+    this.planDateOpen = false
+    this.unbindPlanDateOutside()
   },
   watch: {
     viewMode() {
@@ -2029,6 +2052,7 @@ export default {
     },
   },
   activated() {
+    this.bindPlanDateOutside()
     if (hasSynthesisFocus() && !this.flowPending) {
       this.openRememberedSynthesis()
       return
@@ -2808,6 +2832,7 @@ export default {
       const saved = await this.submitRowFields(row, fields, {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
+        skipReload: field === 'flow_plan_date',
       })
       if (saved && (field === 'order_no' || field === 'synthesis_code' || field === 'batch_label')) {
         this.scheduleRemoteCheck([saved], { triggerFields: [field] })
@@ -3538,9 +3563,6 @@ export default {
       row.flow_recheck = false
       return this.persistRow(row, 'flow_status')
     },
-    flowPlanCellTone(row) {
-      return flowPlanDateToneClass(row?.flow_status)
-    },
     flowPlanDateDisabled,
     flowPlanCellText(row) {
       const id = row?.id
@@ -3551,6 +3573,7 @@ export default {
     },
     dropPlanDatePreview(id) {
       if (id == null) return
+      if (this.planDateRowId === id) this.planDateOpen = false
       if (this.planDateShown && Object.prototype.hasOwnProperty.call(this.planDateShown, id)) {
         const shown = { ...this.planDateShown }
         delete shown[id]
@@ -3561,36 +3584,94 @@ export default {
         delete saving[id]
         this.planDateSaving = saving
       }
-      if (this.planDateHold?.id === id) this.planDateHold = null
+    },
+    bindPlanDateOutside() {
+      if (this.planDateOutsideBound) return
+      document.addEventListener('mousedown', this.onPlanDateOutside, true)
+      this.planDateOutsideBound = true
+    },
+    unbindPlanDateOutside() {
+      if (!this.planDateOutsideBound) return
+      document.removeEventListener('mousedown', this.onPlanDateOutside, true)
+      this.planDateOutsideBound = false
+    },
+    onPlanDateOutside(event) {
+      if (!this.planDateOpen) return
+      const target = event.target
+      if (target instanceof Element && (
+        target.closest('.flow-plan-date-popper')
+        || target.closest('.flow-plan-date-text')
+      )) return
+      this.planDateOpen = false
+    },
+    openFlowPlanDate(row, anchor) {
+      if (!row?.id) return
+      if (!this.canEditField(row, 'flow_plan_date')) {
+        this.notifyLocked(this.fieldLockReason(row, 'flow_plan_date'))
+        return
+      }
+      if (this.planDateOpen && this.planDateRowId === row.id) {
+        if (Date.now() - this.planDateOpenedAt < 350) return
+        this.planDateOpen = false
+        return
+      }
+      this.planDateRowId = row.id
+      this.planDateDraft = this.flowPlanCellText(row)
+      this.planDateAnchor = anchor
+      this.planDateOpenedAt = Date.now()
+      this.planDateOpen = false
+      this.$nextTick(() => {
+        if (this.planDateRowId === row.id) this.planDateOpen = true
+      })
+    },
+    commitFlowPlanDate(value, source) {
+      const raw = value && typeof value.toDate === 'function' ? value.toDate() : value
+      const text = source === 'clear' ? '' : flowPlanDateText(raw)
+      if (!text && source !== 'clear') return
+      if (text && text === this.planDateDraft && Date.now() - this.planDateOpenedAt < 250) return
+      const id = this.planDateRowId
+      this.planDateOpen = false
+      const row = (this.editingRow?.id === id && this.editingRow)
+        || this.list.find((item) => item.id === id)
+      if (!row) return
+      this.onFlowPlanDateChange(row, text)
+    },
+    writeFlowPlanDate(row, stored) {
+      const listed = this.list.find((item) => item.id === row.id)
+      if (listed) listed.flow_plan_date = stored
+      if (row !== listed) row.flow_plan_date = stored
+      if (this.editingRow?.id === row.id && this.editingRow !== listed) {
+        this.editingRow.flow_plan_date = stored
+      }
     },
     onFlowPlanDateChange(row, value) {
       if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
-      const text = flowPlanDateText(value)
       const saving = this.planDateSaving[row.id]
-      if (saving && saving.text === text) return
-      const held = this.planDateHold
-      if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
-      const previous = saving ? saving.previous : flowPlanDateText(row.flow_plan_date)
-      if (!saving && text === previous) return
-      row.flow_plan_date = text
+      const current = saving
+        ? saving.text
+        : this.flowPlanCellText(row)
+      const text = flowPlanDatePick(value, current)
+      if (text === null) return
+      if (text && flowPlanDateDisabled(text)) return
+      const stored = text || null
+      this.writeFlowPlanDate(row, stored)
       this.planDateShown = { ...this.planDateShown, [row.id]: text }
-      if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
-      else if (this.planDateHold?.id === row.id) this.planDateHold = null
-      this.planDateSaving = { ...this.planDateSaving, [row.id]: { text, previous } }
+      this.planDateSaving = { ...this.planDateSaving, [row.id]: { text } }
       const token = text
       const rowId = row.id
+      const target = this.editingRow?.id === row.id ? this.editingRow : row
       Promise.resolve()
-        .then(() => this.persistRow(row, 'flow_plan_date'))
+        .then(() => this.persistRow(target, 'flow_plan_date'))
         .catch(() => null)
         .then((saved) => {
-          const current = this.planDateSaving[rowId]
-          if (!current || current.text !== token) return
-          const live = this.list.find((item) => item.id === rowId) || row
+          const pending = this.planDateSaving[rowId]
+          if (!pending || pending.text !== token) return
           if (saved) {
-            live.flow_plan_date = flowPlanDateText(saved.flow_plan_date) || token
+            const next = 'flow_plan_date' in saved ? flowPlanDateText(saved.flow_plan_date) : token
+            this.writeFlowPlanDate(row, next || null)
           } else if (saved === null) {
-            const backed = flowPlanDateText(this.rowBaselines.get(rowId)?.flow_plan_date)
-            live.flow_plan_date = backed || current.previous
+            const backed = this.rowBaselines.get(rowId)?.flow_plan_date ?? null
+            this.writeFlowPlanDate(row, backed)
           }
           const nextSaving = { ...this.planDateSaving }
           delete nextSaving[rowId]
@@ -3753,11 +3834,29 @@ export default {
       if (field?.key !== 'flow_plan_date') return bound
       return { ...bound, disabledDate: flowPlanDateDisabled }
     },
-    sheetEditRender(column) {
-      if (column?.key !== 'flow_plan_date') {
-        return workbenchExcelMixin.methods.sheetEditRender.call(this, column)
+    onSheetDblClickCapture(event) {
+      const hit = this.hitSheetCell?.(event.target)
+      if (hit?.field === 'flow_plan_date') {
+        this.sheetEditSource = ''
+        return
       }
-      return FLOW_PLAN_DATE_SHEET_EDITOR
+      return workbenchExcelMixin.methods.onSheetDblClickCapture.call(this, event)
+    },
+    startSheetTextEdit(event, mode, text = '') {
+      if (this.pasteAnchor?.colKey === 'flow_plan_date') {
+        event.preventDefault?.()
+        event.stopPropagation?.()
+        return undefined
+      }
+      return workbenchExcelMixin.methods.startSheetTextEdit.call(this, event, mode, text)
+    },
+    sheetBeforeEdit(params) {
+      if (params?.column?.field === 'flow_plan_date') {
+        this.sheetEditSource = ''
+        this.sheetBatchEdit = null
+        return false
+      }
+      return workbenchExcelMixin.methods.sheetBeforeEdit.call(this, params)
     },
     finishSheetEdit(context) {
       const key = context?.column?.field
@@ -3918,12 +4017,6 @@ export default {
   min-width: 0;
   --el-date-editor-width: 100%;
 }
-.list-data-table.is-flow-pending :deep(.el-date-editor.flow-plan-date) {
-  --el-date-editor-width: 100%;
-  width: 100% !important;
-  max-width: 100%;
-  min-width: 0 !important;
-}
 .list-data-table.is-flow-pending :deep(td.flow-detect-column .cell) {
   white-space: pre-wrap;
   overflow: visible;
@@ -3959,53 +4052,56 @@ export default {
   width: auto;
   min-width: 0;
   height: auto;
-}
-.flow-plan-date-cell :deep(.flow-plan-date) {
-  position: absolute;
-  inset: 0;
-  width: 100% !important;
-  max-width: none;
-  height: 100% !important;
-  margin: 0;
-}
-.flow-plan-date-cell :deep(.el-input),
-.flow-plan-date-cell :deep(.el-input__wrapper) {
-  width: 100%;
-  height: 100%;
-  box-shadow: none !important;
-}
-.flow-plan-date-cell :deep(.el-input__prefix) {
-  display: none;
-}
-.flow-plan-date-cell :deep(.el-input__suffix) {
-  position: absolute;
-  top: 50%;
-  right: 2px;
   background: transparent;
-  transform: translateY(-50%);
-}
-.flow-plan-date-cell :deep(.el-input__inner),
-.flow-plan-date-cell :deep(.el-input__inner::placeholder) {
-  color: transparent;
-  -webkit-text-fill-color: transparent;
 }
 .flow-plan-date-text {
-  position: relative;
-  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
   height: 100%;
-  padding: 0;
-  pointer-events: none;
+  margin: 0;
+  padding: 0 4px;
   color: var(--el-text-color-primary);
+  font: inherit;
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.flow-plan-date-cell .flow-plan-date-text {
+  position: absolute;
+  inset: 0;
 }
 .flow-plan-date-text.is-empty {
   color: var(--el-text-color-placeholder);
+}
+.flow-plan-date-text.is-drawer {
+  position: static;
+  height: 32px;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--el-border-radius-base);
+}
+:global(.flow-plan-date-popper.el-popper) {
+  z-index: 5000 !important;
+  padding: 0;
+  background: var(--el-bg-color-overlay);
+}
+:global(.flow-plan-date-clear) {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 8px 0;
+  color: var(--el-color-primary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: var(--el-text-color-primary);

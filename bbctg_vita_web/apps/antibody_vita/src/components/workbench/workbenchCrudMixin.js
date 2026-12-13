@@ -97,7 +97,8 @@ export default {
     /**
      * 提交一行的这些字段。save 返回空值表示取消（如确认框点了取消），按失败处理。
      * 表格里改的正是抽屉打开的那一行时，先把值同步到抽屉副本。
-     * 登录失效时不刷新、不退回，抽屉里的值留到重新登录后由兜底补存提交。
+     * 登录失效时返回 false，不刷新、不退回，抽屉里的值留到重新登录后由兜底补存提交。
+     * 其它失败返回 null。skipReload 时不拉整表，调用方自己把列表这一格改回去。
      */
     async submitRowFields(row, fields, options = {}) {
       const api = this.$options.workbenchApi
@@ -106,6 +107,7 @@ export default {
         messages = api.errors?.save || { default: '保存失败' },
         applyFields = fields,
         reload = {},
+        skipReload = false,
       } = options
       if (this.editingId === row.id && this.editingRow && row !== this.editingRow) {
         fields.flatMap((key) => this.drawerValueKeys(key)).forEach((key) => {
@@ -117,10 +119,10 @@ export default {
         saved = await save(this.rowSavePayload(row, fields))
       } catch (error) {
         notifyApiError(error, { messages })
-        if (isUnauthorizedError(error)) return null
+        if (isUnauthorizedError(error)) return false
       }
       if (!saved) {
-        await this.getList({ flushEditor: false, silent: true, ...reload })
+        if (!skipReload) await this.getList({ flushEditor: false, silent: true, ...reload })
         this.revertDrawerFields(row.id, fields)
         return null
       }

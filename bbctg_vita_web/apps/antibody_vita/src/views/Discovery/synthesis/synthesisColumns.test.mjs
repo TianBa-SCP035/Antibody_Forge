@@ -10,6 +10,7 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDatePick,
   flowPlanDateText,
   flowPlanDateToneClass,
   synthesisPlanFlowStatus,
@@ -181,6 +182,12 @@ test('计划检测日期白底，不再按状态铺色', () => {
   assert.equal(flowPlanDateDisabled(new Date(2026, 11, 12, 23, 59, 0), afternoon), true)
   assert.equal(flowPlanDateDisabled('', afternoon), false)
   assert.equal(flowPlanDateDisabled(null, afternoon), false)
+  assert.equal(flowPlanDatePick('2026-12-20', ''), '2026-12-20')
+  assert.equal(flowPlanDatePick(new Date(2026, 11, 20), '2026-12-01'), '2026-12-20')
+  assert.equal(flowPlanDatePick('2026-12-20', '2026-12-20'), null)
+  assert.equal(flowPlanDatePick('', '2026-12-20'), '')
+  assert.equal(flowPlanDatePick(null, ''), null)
+  assert.equal(flowPlanDatePick('2026-12-12', '2026-12-12'), null)
 })
 
 test('合成与验证流式标签用五句连字符，不适用仍是流·不做', () => {

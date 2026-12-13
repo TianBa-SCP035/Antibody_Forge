@@ -139,6 +139,15 @@ def delete_row(data: IdRequest, db: Session = Depends(get_db)) -> dict:
     return success(result)
 
 
+@router.post("/reject", dependencies=[require(PAGE_PERMISSION), audit_quiet("驳回每周LNP需求", "lnp_weekly")])
+def reject_row(
+    data: IdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(service.reject_row(db, data.id, job_no=context.job_no))
+
+
 @router.post("/confirm", dependencies=[require(CONFIRM_PERMISSION, audit="确认每周LNP需求")])
 def confirm_row(
     data: ConfirmRequest,

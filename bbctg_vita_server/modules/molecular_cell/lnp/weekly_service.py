@@ -1,4 +1,4 @@
-"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示，周一刷新也不删。管理人可以单独删掉一行。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
+"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示，周一刷新也不删。管理人可以单独删掉一行。杨静、梁晓东、李婉绮可以把已确认驳回成待确认，行不删。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
 
 from __future__ import annotations
 
@@ -70,6 +70,8 @@ STATUS_DONE = "已确认"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
 # 显示名已核对唯一：杨静 id 42 / BJ1404，梁晓东 id 863 / BJ2300。
 CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
+# 驳回只认工号，各一条在职账号。不新建权限码，也不看 molecular.lnp.manage。
+REJECT_JOB_NOS = frozenset({"BJ1404", "BJ2300", "BJ1308"})
 SAMPLE_CONCENTRATION = "10ug/100ul"
 HANDOVER_SUFFIX = "LNP-mRNA交接单"
 MISSING_ROW = "每周需求不存在"
@@ -530,6 +532,27 @@ def delete_row(db: Session, row_id: int) -> dict[str, int]:
     db.delete(row)
     db.commit()
     return {"id": deleted_id}
+
+
+def can_reject_weekly(job_no: str | None) -> bool:
+    return (job_no or "").strip() in REJECT_JOB_NOS
+
+
+def reject_row(db: Session, row_id: int, *, job_no: str | None = None) -> dict[str, Any]:
+    """已确认改回待确认。确认人和确认时间清掉。不删行，不另起一行，其它列不动。"""
+    if not can_reject_weekly(job_no):
+        raise ForbiddenError("没有权限驳回每周需求")
+    row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
+    if row is None:
+        raise NotFoundError(MISSING_ROW)
+    if row.status != STATUS_DONE:
+        raise ValueError("还没确认，不用驳回")
+    row.status = STATUS_OPEN
+    row.confirmed_by = None
+    row.confirmed_at = None
+    db.commit()
+    db.refresh(row)
+    return row.to_dict()
 
 
 EXPORT_COLUMNS = (

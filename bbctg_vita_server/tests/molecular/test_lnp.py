@@ -1014,6 +1014,98 @@ class LnpServiceTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "不能再改"):
             weekly_service.confirm(self.db, {"id": row.id})
 
+    def test_reject_reopens_the_same_row_for_handoff(self):
+        self._scheme()
+        saved = handoff.confirm_handoff(self.db, P1_WEEK_KEY, "2026-12-07", actor="李婉绮")
+        row = self.db.get(MolecularLnpWeekly, saved["id"])
+        row.qc_encapsulation = "1"
+        row.qc_concentration = "2"
+        row.qc_particle_size = "3"
+        row.remark = "备注"
+        row.concentration = "留着"
+        row.exported_on = date(2026, 12, 13)
+        neighbor = MolecularLnpWeekly(
+            source_key="2026-12-07|P9|keep",
+            week_start=date(2026, 12, 7),
+            project_code="P9",
+            dose_date=date(2026, 12, 9),
+            status="已确认",
+            confirmed_by="别人",
+            confirmed_at=datetime(2026, 12, 13, 8, 0, 0),
+            concentration="邻",
+        )
+        pending = MolecularLnpWeekly(
+            source_key="2026-12-07|P8|open",
+            week_start=date(2026, 12, 7),
+            project_code="P8",
+            status="待确认",
+            concentration="待",
+        )
+        self.db.add_all([neighbor, pending])
+        self.db.commit()
+        row_id = row.id
+        with self.assertRaises(ForbiddenError):
+            weekly_service.reject_row(self.db, row_id, job_no="BJ0289")
+        self.db.refresh(row)
+        self.assertEqual(row.status, "已确认")
+        rejected = weekly_service.reject_row(self.db, row_id, job_no="BJ1308")
+        self.assertEqual(rejected["id"], row_id)
+        self.assertEqual(rejected["status"], "待确认")
+        self.assertIsNone(rejected["confirmed_by"])
+        self.assertIsNone(rejected["confirmed_at"])
+        self.assertEqual(rejected["concentration"], "留着")
+        self.assertEqual(rejected["qc_concentration"], "2")
+        self.db.refresh(row)
+        self.assertEqual(row.qc_encapsulation, "1")
+        self.assertEqual(row.qc_particle_size, "3")
+        self.assertEqual(row.remark, "备注")
+        self.assertEqual(row.exported_on, date(2026, 12, 13))
+        self.assertEqual(row.single_amount, "37")
+        same = list(self.db.scalars(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == P1_WEEK_KEY)))
+        self.assertEqual([item.id for item in same], [row_id])
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        item = next(entry for entry in listed["items"] if entry["source_key"] == P1_WEEK_KEY)
+        self.assertFalse(item["confirmed"])
+        self.assertTrue(item["can_confirm"])
+        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertEqual([entry["project_code"] for entry in hidden["items"]], ["P9"])
+        self.db.refresh(neighbor)
+        self.assertEqual(neighbor.status, "已确认")
+        self.assertEqual(neighbor.confirmed_by, "别人")
+        self.assertEqual(neighbor.concentration, "邻")
+        with self.assertRaisesRegex(ValueError, "不用驳回"):
+            weekly_service.reject_row(self.db, pending.id, job_no="BJ1404")
+        self.db.refresh(pending)
+        self.assertEqual(pending.status, "待确认")
+        self.assertEqual(pending.concentration, "待")
+        again = handoff.confirm_handoff(self.db, P1_WEEK_KEY, "2026-12-07", actor="李婉绮")
+        self.assertEqual(again["id"], row_id)
+        self.assertEqual(again["status"], "已确认")
+        self.assertEqual(again["confirmed_by"], "李婉绮")
+        self.assertIsNotNone(again["confirmed_at"])
+        reopened = list(self.db.scalars(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == P1_WEEK_KEY)))
+        self.assertEqual([item.id for item in reopened], [row_id])
+        self.db.refresh(row)
+        self.assertEqual(row.qc_encapsulation, "1")
+        self.assertEqual(row.remark, "备注")
+        self.assertEqual(row.exported_on, date(2026, 12, 13))
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-MAN",
+            "single_amount": "3",
+        }, actor="李婉绮")
+        manual = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        weekly_service.reject_row(self.db, manual["id"], job_no="BJ2300")
+        manual_again = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(manual_again["id"], manual["id"])
+        self.assertEqual(manual_again["status"], "已确认")
+        self.assertEqual(manual_again["project_code"], "P-MAN")
+        manuals = list(self.db.scalars(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"])
+        ))
+        self.assertEqual(len(manuals), 1)
+
     def test_weekly_list_shows_everyone_and_confirm_only_own_rows(self):
         self._scheme()
         own = _seed_open_weekly(self.db)
@@ -2541,6 +2633,15 @@ class LnpManageGateTests(unittest.TestCase):
             self.assertTrue(can_manage(manager, key))
             self.assertTrue(can_manage(yang, key))
 
+    def test_reject_gate_is_three_job_numbers(self):
+        self.assertTrue(weekly_service.can_reject_weekly("BJ1404"))
+        self.assertTrue(weekly_service.can_reject_weekly(" BJ2300 "))
+        self.assertTrue(weekly_service.can_reject_weekly("BJ1308"))
+        self.assertFalse(weekly_service.can_reject_weekly(None))
+        self.assertFalse(weekly_service.can_reject_weekly(""))
+        self.assertFalse(weekly_service.can_reject_weekly("BJ0289"))
+        self.assertFalse(can_manage(_user(set(), job_no="BJ1308"), "lnp_weekly"))
+
 
 def _xlsx(headers, rows) -> bytes:
     book = Workbook()
@@ -3035,6 +3136,91 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(full.json()["data"]["items"][0]["project_code"], "P1")
         self.assertEqual(full.json()["data"]["items"][0]["status"], "已确认")
         self.assertNotIn("progress", full.json()["data"])
+
+    def test_reject_is_three_people_and_keeps_the_row(self):
+        pages = {"molecular.page.lnp_weekly"}
+        kept = MolecularLnpWeekly(
+            source_key="2026-12-07|P-KEEP|done",
+            week_start=date(2026, 12, 7),
+            project_code="P-KEEP",
+            status="已确认",
+            confirmed_by="别人",
+            confirmed_at=datetime(2026, 12, 13, 8, 0, 0),
+            concentration="邻",
+        )
+        targets = []
+        for code in ("P-Y", "P-L", "P-W"):
+            row = MolecularLnpWeekly(
+                source_key=f"2026-12-07|{code}|done",
+                week_start=date(2026, 12, 7),
+                project_code=code,
+                status="已确认",
+                confirmed_by="实验员",
+                confirmed_at=datetime(2026, 12, 13, 9, 0, 0),
+                concentration="10",
+                qc_concentration="8",
+                single_amount="12",
+            )
+            targets.append(row)
+        pending = MolecularLnpWeekly(
+            source_key="2026-12-07|P-OPEN|open",
+            week_start=date(2026, 12, 7),
+            project_code="P-OPEN",
+            status="待确认",
+            concentration="待",
+        )
+        self.db.add_all([kept, pending, *targets])
+        self.db.commit()
+        for row in (kept, pending, *targets):
+            self.db.refresh(row)
+
+        page = self._make_client(pages)
+        denied = page.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        self.assertEqual(denied.status_code, 403, denied.text)
+        self.assertIn("没有权限驳回", denied.json()["message"])
+        manager = self._make_client(pages | {"molecular.lnp.manage"}, job_no="BJ0289")
+        denied_manager = manager.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        self.assertEqual(denied_manager.status_code, 403, denied_manager.text)
+        weekly_manager = self._make_client(pages | {"molecular.lnp_weekly.manage"}, job_no="BJ9999")
+        denied_weekly = weekly_manager.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        self.assertEqual(denied_weekly.status_code, 403, denied_weekly.text)
+        superuser = self._make_client(pages, is_superuser=True, job_no="BJ0001")
+        denied_super = superuser.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[0].id})
+        self.assertEqual(denied_super.status_code, 403, denied_super.text)
+        no_page = self._make_client(set(), job_no="BJ1308")
+        self.assertEqual(no_page.post("/api/molecular-cell/lnp-weekly/reject", json={"id": targets[2].id}).status_code, 403)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularLnpWeekly, targets[0].id).status, "已确认")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, targets[0].id).concentration, "10")
+
+        for job_no, row in (("BJ1404", targets[0]), ("BJ2300", targets[1]), ("BJ1308", targets[2])):
+            client = self._make_client(pages, job_no=job_no)
+            rejected = client.post("/api/molecular-cell/lnp-weekly/reject", json={"id": row.id})
+            self.assertEqual(rejected.status_code, 200, rejected.text)
+            body = rejected.json()["data"]
+            self.assertEqual(body["id"], row.id)
+            self.assertEqual(body["status"], "待确认")
+            self.assertIsNone(body["confirmed_by"])
+            self.assertIsNone(body["confirmed_at"])
+            self.assertEqual(body["concentration"], "10")
+            self.assertEqual(body["qc_concentration"], "8")
+            self.assertEqual(body["single_amount"], "12")
+        li = self._make_client(pages, job_no="BJ1308")
+        still_there = li.post("/api/molecular-cell/lnp-weekly/delete", json={"id": targets[2].id})
+        self.assertEqual(still_there.status_code, 403, still_there.text)
+        early = li.post("/api/molecular-cell/lnp-weekly/reject", json={"id": pending.id})
+        self.assertEqual(early.status_code, 422, early.text)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularLnpWeekly, targets[2].id).status, "待确认")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).status, "待确认")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).concentration, "待")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, kept.id).status, "已确认")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, kept.id).confirmed_by, "别人")
+        self.assertEqual(self.db.get(MolecularLnpWeekly, kept.id).concentration, "邻")
+        self.assertEqual(
+            list(self.db.scalars(select(MolecularLnpWeekly.id).where(MolecularLnpWeekly.project_code == "P-W"))),
+            [targets[2].id],
+        )
 
     def test_manager_deletes_one_order_or_weekly_row_and_leaves_the_rest(self):
         pages = {

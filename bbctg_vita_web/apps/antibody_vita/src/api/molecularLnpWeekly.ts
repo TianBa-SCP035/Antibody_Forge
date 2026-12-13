@@ -49,6 +49,10 @@ export function deleteLnpWeekly(id: number) {
   return requestClient.post(`${BASE}/delete`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
 }
 
+export function rejectLnpWeekly(id: number) {
+  return requestClient.post(`${BASE}/reject`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
+}
+
 export function confirmLnpWeeklyBatch(data: Record<string, unknown> = {}) {
   return requestClient.post(`${BASE}/confirm-batch`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }

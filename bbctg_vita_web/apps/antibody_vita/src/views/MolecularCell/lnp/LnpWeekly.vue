@@ -127,10 +127,22 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 196 : 108" align="center">
           <template #default="{ row }">
             <div v-if="row.id && !row.sample" class="action-cell" @click.stop>
               <ElButton
+                v-if="canReject"
+                class="list-table-action-btn mol-round-action"
+                type="warning"
+                plain
+                round
+                title="驳回为待确认，行不删"
+                :disabled="rejectingId === row.id"
+                @mousedown.stop
+                @click.stop="rejectRow(row)"
+              >驳回</ElButton>
+              <ElButton
+                v-if="canManage"
                 class="list-table-action-btn mol-round-action"
                 type="danger"
                 plain
@@ -249,6 +261,7 @@ import {
   fetchLnpYieldFormulas,
   generateLnpWeekly,
   importLnpWeeklyQc,
+  rejectLnpWeekly,
   LNP_WEEKLY_CONFIRM,
 } from '#/api/molecularLnpWeekly'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
@@ -286,6 +299,8 @@ function weekLabel(iso) {
   const end = new Date(year, month - 1, day + 6)
   return `${start.getMonth() + 1}/${start.getDate()}-${end.getMonth() + 1}/${end.getDate()}`
 }
+
+const WEEKLY_REJECT_JOBS = new Set(['BJ1404', 'BJ2300', 'BJ1308'])
 
 function handoverFileName() {
   const day = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '')
@@ -341,6 +356,7 @@ export default {
       exporting: false,
       confirming: false,
       deletingId: null,
+      rejectingId: null,
       importing: false,
       list: [],
       checkedIds: [],
@@ -375,6 +391,10 @@ export default {
     },
     canManage() {
       return canHold(this.userInfo, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage')
+    },
+    canReject() {
+      const job = String(this.userInfo.jobNo || this.userInfo.job_no || '').trim()
+      return WEEKLY_REJECT_JOBS.has(job)
     },
     ownsEditing() {
       return this.ownsRow(this.editingRow)
@@ -735,6 +755,33 @@ export default {
         this.deletingId = null
       }
     },
+    async rejectRow(row) {
+      if (!this.canReject || !row?.id || row.sample || this.rejectingId) return
+      const label = row.project_code || '这一行'
+      try {
+        await ElMessageBox.confirm(
+          `确认驳回 ${label}？这一行改回待确认，中转可以再确认。行不删。`,
+          '驳回确认',
+          { type: 'warning', confirmButtonText: '驳回', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.rejectingId = row.id
+      try {
+        await rejectLnpWeekly(row.id)
+        if (this.editingRow?.id === row.id) {
+          this.drawerVisible = false
+          this.editingRow = null
+        }
+        ElMessage.success('已驳回，中转可以再确认')
+        await this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '驳回失败' } })
+      } finally {
+        this.rejectingId = null
+      }
+    },
     async confirmBatch() {
       if (!this.canConfirm || this.confirming) return
       try {
@@ -791,6 +838,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
 }
 
 .week-year,

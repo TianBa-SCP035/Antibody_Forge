@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import unquote
 
+from fastapi import HTTPException
 from openpyxl import Workbook, load_workbook
 
 from sqlalchemy import event, select, update
@@ -30,12 +31,12 @@ from models.molecular_cell import (
 )
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
-from modules.auth.permissions import UserContext, get_user_context
+from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
 from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_service, location, order_service, weekly_routes, weekly_service
 from modules.molecular_cell.module_manage import can_manage
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
-from modules.registry import FEATURE_INDEX
+from modules.registry import FEATURE_INDEX, PERMISSIONS
 from support import DbTestCase
 from utils.clock import today_local
 from utils.excel import excel_value
@@ -2950,6 +2951,100 @@ class LnpPermissionTests(DbTestCase):
         self.assertIsNone(self.db.get(MolecularLnpWeekly, confirmed.id))
         self.assertIsNotNone(self.db.get(MolecularLnpOrder, kept_order.id))
         self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+
+    def test_weekly_manage_code_only_opens_weekly_delete(self):
+        registered = PERMISSIONS["molecular.lnp_weekly.manage"]
+        self.assertEqual(registered.name, "每周需求推送管理人")
+        self.assertEqual(registered.parent_code, "molecular.page.lnp_weekly")
+        delete_route = next(route for route in weekly_routes.router.routes if route.path == "/delete")
+        holders = [
+            dep.dependency for dep in delete_route.dependencies
+            if isinstance(dep.dependency, PermissionRequirement) and dep.dependency.holder_only
+        ]
+        self.assertEqual(len(holders), 1)
+        self.assertEqual(holders[0].codes, ("molecular.lnp.manage", "molecular.lnp_weekly.manage"))
+        self.assertTrue(holders[0].include_total_admin)
+
+        holder = holders[0]
+        holder(_user({"molecular.lnp_weekly.manage"}))
+        holder(_user({"molecular.lnp.manage"}))
+        holder(_user(set(), job_no="BJ1404"))
+        for blocked in (
+            _user({"molecular.page.lnp_weekly"}),
+            _user({"molecular.lnp_weekly.manage"}, is_superuser=True),
+            _user({"molecular.lnp.manage"}, is_superuser=True),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                holder(blocked)
+            self.assertEqual(caught.exception.status_code, 403)
+
+        weekly_only = _user({"molecular.lnp_weekly.manage"})
+        self.assertFalse(can_manage(weekly_only, "lnp_weekly"))
+        self.assertFalse(can_manage(weekly_only, "lnp_order"))
+        self.assertFalse(can_manage(weekly_only, "mrna_library"))
+        shared = _user({"molecular.lnp.manage"})
+        self.assertTrue(can_manage(shared, "lnp_weekly"))
+        self.assertTrue(can_manage(shared, "lnp_order"))
+        self.assertTrue(can_manage(shared, "mrna_library"))
+
+    def test_weekly_manage_code_deletes_only_the_weekly_row(self):
+        pages = {
+            "molecular.page.lnp_order",
+            "molecular.page.mrna_library",
+            "molecular.page.lnp_weekly",
+        }
+        order = MolecularLnpOrder(lnp_order_id="LNP-261213-WK001", order_kind="常规", status="未开始", project_code="P-WK")
+        pending = MolecularLnpWeekly(
+            source_key="2026-12-14|P-WK|2026-12-15|待确认",
+            week_start=date(2026, 12, 14),
+            project_code="P-WK",
+            dose_date=date(2026, 12, 15),
+            status="待确认",
+            remark="原备注",
+        )
+        kept = MolecularLnpWeekly(
+            source_key="2026-12-14|P-WK|2026-12-16|已确认",
+            week_start=date(2026, 12, 14),
+            project_code="P-WK",
+            dose_date=date(2026, 12, 16),
+            status="已确认",
+        )
+        stock = MolecularMrnaStock(project_code="P-WK", target_name="VISTA", library_no="MWK", batch_no="B-WK")
+        self.db.add_all([order, pending, kept, stock])
+        self.db.commit()
+        for row in (order, pending, kept, stock):
+            self.db.refresh(row)
+
+        weekly_only = self._make_client(pages | {"molecular.lnp_weekly.manage"})
+        for path, row_id in (
+            ("/api/molecular-cell/lnp-order/delete", order.id),
+            ("/api/molecular-cell/mrna-library/delete", stock.id),
+        ):
+            denied = weekly_only.post(path, json={"id": row_id})
+            self.assertEqual(denied.status_code, 403, denied.text)
+            self.assertIn("管理人", denied.json()["message"])
+        remarked = weekly_only.post("/api/molecular-cell/lnp-weekly/remark", json={
+            "id": pending.id, "remark": "改备注",
+        })
+        self.assertEqual(remarked.status_code, 403, remarked.text)
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularLnpWeekly, pending.id).remark, "原备注")
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+
+        dropped = weekly_only.post("/api/molecular-cell/lnp-weekly/delete", json={"id": pending.id})
+        self.assertEqual(dropped.status_code, 200, dropped.text)
+        self.assertEqual(dropped.json()["data"]["id"], pending.id)
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(MolecularLnpWeekly, pending.id))
+        self.assertEqual(self.db.get(MolecularLnpWeekly, kept.id).status, "已确认")
+        self.assertIsNotNone(self.db.get(MolecularLnpOrder, order.id))
+        self.assertIsNotNone(self.db.get(MolecularMrnaStock, stock.id))
+
+        superuser = self._make_client(pages | {"molecular.lnp_weekly.manage"}, is_superuser=True)
+        blocked = superuser.post("/api/molecular-cell/lnp-weekly/delete", json={"id": kept.id})
+        self.assertEqual(blocked.status_code, 403, blocked.text)
+        self.assertIsNotNone(self.db.get(MolecularLnpWeekly, kept.id))
 
     def test_stock_delete_rejects_checkout_and_removes_own_qc(self):
         pages = {"molecular.page.mrna_library"}

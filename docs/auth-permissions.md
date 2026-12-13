@@ -181,7 +181,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行；列表里改靶点、抗体、重轻链和项目等级 |
 | `molecular.reference_drug.edit` | action | 下单、按模板上传。只进 molecular_admin。下单人、下单时间只认显示名杨静、王雅洁。备注接口不按人名拦，页面上只有这两人能改 |
 | `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
-| `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。这三页还没有开始、结束、删除、交接。不进角色包，不授予 |
+| `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。这三页还没有开始、结束、交接。下单和 mRNA 库的删除只认这个码。每周删除还认 `molecular.lnp_weekly.manage`。不进角色包，不授予 |
+| `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。只删每周需求这一行，同时仍认 `molecular.lnp.manage`。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图。出库审核不在这一页 |
 | `molecular.mrna.checkout.review` | action | 审核 mRNA 出库，并进入出库审核页的 mRNA 块（列出、导出、通过、驳回）。也能打开细胞出库列表、导出和下载质控图，不能审核细胞，也不能改质控或看到冻存位置。不进角色权限包。没有这个码不显示 mRNA 块 |

@@ -6,16 +6,18 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require
+from modules.auth.permissions import UserContext, get_user_context, require, require_holder
 from modules.molecular_cell.lnp import weekly_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, require_module_manage
+from modules.molecular_cell.module_manage import can_manage
 from modules.system.audit_routes import audit_quiet
 from utils.uploads import read_limited, upload_filename
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_weekly"
 CONFIRM_PERMISSION = "molecular.lnp_weekly.confirm"
+# 只放行每周删除。备注和未读仍只认 molecular.lnp.manage。不进角色包。
+WEEKLY_MANAGE = "molecular.lnp_weekly.manage"
 
 
 class ListRequest(BaseModel):
@@ -123,13 +125,15 @@ def checkout_yield(
     return success(service.checkout_week(db, payload.get("week_start"), applicant=actor_name(current_user)))
 
 
-@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除每周LNP需求", "lnp_weekly")])
-def delete_row(
-    data: IdRequest,
-    db: Session = Depends(get_db),
-    context: UserContext = Depends(get_user_context),
-) -> dict:
-    require_module_manage(context, "lnp_weekly")
+@router.post(
+    "/delete",
+    dependencies=[
+        require(PAGE_PERMISSION),
+        require_holder("molecular.lnp.manage", WEEKLY_MANAGE),
+        audit_quiet("删除每周LNP需求", "lnp_weekly"),
+    ],
+)
+def delete_row(data: IdRequest, db: Session = Depends(get_db)) -> dict:
     result = service.delete_row(db, data.id)
     forget_now(db, "lnp_weekly", [data.id])
     return success(result)

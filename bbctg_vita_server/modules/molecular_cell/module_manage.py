@@ -16,6 +16,7 @@ REMARK_DENIED = "没有权限修改备注"
 TOTAL_ADMIN_JOB_NO = "BJ1404"
 
 # 菜单键 → 该模块的管理人码。LNP 三页共用一个码。
+# 每周删除另认 molecular.lnp_weekly.manage，不写进这张表，备注和未读仍只认上面这一条。
 MANAGE_CODE = {
     "primer": "molecular.primer.manage",
     "library": "molecular.library.manage",

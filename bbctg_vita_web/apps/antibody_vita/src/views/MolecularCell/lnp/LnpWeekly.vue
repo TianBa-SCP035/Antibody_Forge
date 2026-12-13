@@ -254,7 +254,7 @@ import {
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
-import { canManageModule } from '#/utils/molecularManage'
+import { canHold } from '#/utils/molecularManage'
 import { showPrepVolume } from './prepVolumeText.js'
 
 function isoDate(day) {
@@ -374,7 +374,7 @@ export default {
       return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
     },
     canManage() {
-      return canManageModule(this.userInfo, 'molecular.lnp.manage')
+      return canHold(this.userInfo, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage')
     },
     ownsEditing() {
       return this.ownsRow(this.editingRow)

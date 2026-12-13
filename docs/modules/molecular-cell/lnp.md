@@ -8,9 +8,9 @@
 |---|---|---|---|
 | 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 查询、手建、从免疫方案带出都用页面权限。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。只删这一张下单 |
 | mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 本页申请出库。审核在出库审核页的 mRNA 块，码仍是 `molecular.mrna.checkout.review`。这个码也能读细胞出库列表、导出和质控图，不能审核细胞。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。有出库记录时整次拒绝 |
-| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 所有人只看已确认。未确认的旧行不显示，周一刷新也不删。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。导出用页面权限。备注只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，确认码和页面权限都不能改备注。页面上没有备注输入框，接口会拒绝。确认码不进角色包，不给杨静、梁晓东加。删除同样只给这个管理人码或总管理，待确认和已确认都能删，只删这一行 |
+| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 所有人只看已确认。未确认的旧行不显示，周一刷新也不删。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。导出用页面权限。备注只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，确认码和页面权限都不能改备注。页面上没有备注输入框，接口会拒绝。确认码不进角色包，不给杨静、梁晓东加。删除给 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。`molecular.lnp_weekly.manage` 只登记，不进角色包，不管下单和 mRNA 库，也不能改备注。待确认和已确认都能删，只删这一行 |
 
-三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计。未读只给 LNP 模块管理人 `molecular.lnp.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。删除只给这个管理人码或总管理，超级管理员不算。点之前要确认，只删当前这一行，并清掉这一行的未读；另外两页不动。还没有开始、结束、交接。每周需求未读只数已确认的，待确认旧行不进角标。`molecular.lnp.manage` 不是 `molecular.lnp_weekly.confirm`。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库和删除走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
+三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计。未读只给 LNP 模块管理人 `molecular.lnp.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。`molecular.lnp_weekly.manage` 不进未读。下单和 mRNA 库的删除只给 `molecular.lnp.manage` 或总管理。每周需求的删除同时认 `molecular.lnp_weekly.manage`。超级管理员不算。点之前要确认，只删当前这一行，并清掉这一行的未读；另外两页不动。还没有开始、结束、交接。每周需求未读只数已确认的，待确认旧行不进角标。`molecular.lnp.manage` 不是 `molecular.lnp_weekly.confirm`。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库和删除走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
 页面码应补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。审核码、确认码不进角色包，也不在这次写进生产库。
 
@@ -69,7 +69,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 
 每周清单是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。状态标签点不开：已确认绿色，未确认和待确认橙色，其余灰色（含示例行的「示例」）。年份、月份、周的筛选仍在。
 
-列表只出状态为已确认的行，杨静、梁晓东和其他人一样。这两个显示名在库里各只有一条（杨静 id 42、工号 BJ1404；梁晓东 id 863、工号 BJ2300）。未确认的不显示。周一刷新和重新生成都不删除未确认行。列表上的删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，只有页面权限的人看不见。点之前确认。接口对待确认和已确认都能删，只删 `molecular_lnp_weekly` 这一行，不改周一刷新、中转页、下单和免疫步骤。其他人的排序仍是要打的日期、再按 id。
+列表只出状态为已确认的行，杨静、梁晓东和其他人一样。这两个显示名在库里各只有一条（杨静 id 42、工号 BJ1404；梁晓东 id 863、工号 BJ2300）。未确认的不显示。周一刷新和重新生成都不删除未确认行。列表上的删除给 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，只有页面权限的人看不见。点之前确认。接口对待确认和已确认都能删，只删 `molecular_lnp_weekly` 这一行，不改周一刷新、中转页、下单和免疫步骤。这个新码不能删下单和 mRNA 库，也不能改每周备注。其他人的排序仍是要打的日期、再按 id。
 
 杨静和梁晓东这张已确认列表另排：冲击免在最前，行上标「冲击免」，底色和其他行分开。然后相同脂质放一起，再按相同靶点、相同种属。脂质用这一行已有的 `lipid`。新确认的来自方案步骤手填，已经确认的不改写。冲击免不新建状态。方案行看对应免疫步骤的 `stage_name` 是否以「冲击」开头，例如「冲击」「冲击免疫」。中转页手填并已确认的冲击同样标「冲击免」，不靠方案阶段名，种属用填写的。没有脂质的排在这一档（冲击免或普通）的后面；同一脂质、同一靶点里没有种属的排在该组后面。其他人的列表不标冲击免，也不换这个顺序。
 
@@ -124,7 +124,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/lnp-weekly/yield/formulas` | 页面。当前周的脂质，加上已存但不在本周的公式 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/calculate` | 页面，`audit_quiet`。可带公式一并保存，再反推这一周的 mRNA 量 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面，`audit_quiet`。按项目编号和种属续批申请出库，不扣库存 |
-| POST | `/api/molecular-cell/lnp-weekly/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。待确认和已确认都能删，只删这一行 |
+| POST | `/api/molecular-cell/lnp-weekly/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404）。待确认和已确认都能删，只删这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认。只能确认负责人是自己的未确认行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm-batch` | 批量确认当前周里自己负责且未确认的行。可传 `week_start`，不传就是上面的默认周 |
 

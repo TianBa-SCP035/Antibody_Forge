@@ -501,9 +501,9 @@
           <template #status="{ row }">
             <WorkbenchStatusEditor
               v-if="flowPending"
-              :value="flowPageShownStatus(row)"
+              :value="flowPageStatusText(row.flow_status)"
               :options="flowPageStatusOptions"
-              :type="flowPageShownStatus(row) ? flowPageStatusTone(row.flow_status) : 'info'"
+              :type="flowPageStatusTone(row.flow_status)"
               :editable="canEditFlowPageStatus(row)"
               @change="(val) => onFlowPageStatusChange(row, val)"
               @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
@@ -517,15 +517,6 @@
               @change="(val) => onVhhStatusChange(row, val)"
               @locked="notifyLocked(vhhStatusLockReason(row))"
             />
-            <WorkbenchStatusEditor
-              v-else-if="secretedDoneCanReopen(row)"
-              :value="secretedDoneLabel(row)"
-              :options="statusOptionsForRow(row)"
-              type="info"
-              :editable="canEditField(row, 'status')"
-              @change="(val) => persistRowValue(row, 'status', val)"
-              @locked="notifyLocked(fieldLockReason(row, 'status'))"
-            />
             <SynthesisAssayStatusEditor
               v-else-if="assayStatusBadges(row).length"
               :badges="assayStatusBadges(row)"
@@ -536,9 +527,9 @@
             />
             <WorkbenchStatusEditor
               v-else
-              :value="mainStatusShown(row)"
-              :options="statusOptionsForRow(row)"
-              :type="isSecretedTarget(row) && row.status === '已完成' ? 'info' : statusTone(row.status)"
+              :value="row.status"
+              :options="mainStatusOptions(row)"
+              :type="statusTone(row.status)"
               :editable="canEditField(row, 'status')"
               @change="(val) => persistRowValue(row, 'status', val)"
               @locked="notifyLocked(fieldLockReason(row, 'status'))"
@@ -746,9 +737,9 @@
         <WorkbenchSheet v-else :actions-width="180" :row-class-name="synthesisRowClassName">
           <template #cell-status="{ row }">
             <WorkbenchStatusEditor
-              :value="flowPageShownStatus(row)"
+              :value="flowPageStatusText(row.flow_status)"
               :options="flowPageStatusOptions"
-              :type="flowPageShownStatus(row) ? flowPageStatusTone(row.flow_status) : 'info'"
+              :type="flowPageStatusTone(row.flow_status)"
               :editable="canEditFlowPageStatus(row)"
               @change="(val) => onFlowPageStatusChange(row, val)"
               @locked="notifyLocked(fieldLockReason(row, 'flow_status'))"
@@ -990,9 +981,9 @@
           <div class="drawer-control">
             <WorkbenchStatusEditor
               v-if="field.key === 'status' && flowPending"
-              :value="flowPageShownStatus(editingRow)"
+              :value="flowPageStatusText(editingRow.flow_status)"
               :options="flowPageStatusOptions"
-              :type="flowPageShownStatus(editingRow) ? flowPageStatusTone(editingRow.flow_status) : 'info'"
+              :type="flowPageStatusTone(editingRow.flow_status)"
               :editable="canEditFlowPageStatus(editingRow)"
               @change="(val) => onFlowPageStatusChange(editingRow, val)"
               @locked="notifyLocked(fieldLockReason(editingRow, 'flow_status'))"
@@ -1006,30 +997,12 @@
               @change="(val) => onVhhStatusChange(editingRow, val)"
               @locked="notifyLocked(vhhStatusLockReason(editingRow))"
             />
-            <WorkbenchStatusEditor
-              v-else-if="field.key === 'status' && secretedDoneCanReopen(editingRow)"
-              :value="secretedDoneLabel(editingRow)"
-              :options="statusOptionsForRow(editingRow)"
-              type="info"
-              :editable="canEditField(editingRow, 'status')"
-              @change="(val) => persistRowValue(editingRow, 'status', val)"
-              @locked="notifyLocked(fieldLockReason(editingRow, 'status'))"
-            />
             <SynthesisAssayStatusEditor
               v-else-if="field.key === 'status' && assayStatusBadges(editingRow).length"
               :badges="assayStatusBadges(editingRow)"
               :editable="canEditAssayStatuses(editingRow)"
               @change="(change) => updateAssayStatus(editingRow, change)"
               @locked="(badge) => notifyLocked(badge.lockReason)"
-            />
-            <WorkbenchStatusEditor
-              v-else-if="field.key === 'status' && isSecretedTarget(editingRow) && editingRow.status === '已完成'"
-              :value="mainStatusShown(editingRow)"
-              :options="statusOptionsForRow(editingRow)"
-              type="info"
-              :editable="canEditField(editingRow, 'status')"
-              @change="(val) => persistRowValue(editingRow, 'status', val)"
-              @locked="notifyLocked(fieldLockReason(editingRow, 'status'))"
             />
             <button
               v-else-if="field.key === 'transient_cell_line' || field.key === 'tumor_cell_line'"
@@ -1369,10 +1342,8 @@ import {
   FLOW_PENDING_SHEET_COLUMN_ORDER,
   FLOW_PENDING_SHEET_COLUMNS,
   FLOW_PENDING_VIEW_PREFS_KEY,
-  flowPageShownStatus,
+  flowPageStatusText,
   flowPageStatusTone,
-  isSecretedTarget,
-  mainStatusShown,
   flowPositiveRateText,
   affinityAssayBadgeText,
   flowAssayBadgeText,
@@ -2256,7 +2227,6 @@ export default {
         return false
       }
       if (fieldKey === 'flow_plan_date' && row?.id && this.flowPlanDateLocked(row)) return false
-      if (fieldKey === 'flow_date' && isSecretedTarget(row)) return false
       if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
         const flowPageStatus = this.flowPending && fieldKey === 'flow_status'
         const sunOnCompleted = Boolean(options?.allowCompletedFlowRedetect) && fieldKey === 'flow_status'
@@ -2280,27 +2250,10 @@ export default {
     isCompletedRow(row) {
       return this.savedStatus(row) === '已完成'
     },
-    /** 需重检才能改计划日期。已完成还没点太阳，或流式已有日期且不是重检，都锁住。 */
+    /** 有流式日期且不是需重检：计划日期锁住，先点太阳才能再改。 */
     flowPlanDateLocked(row) {
       if (String(row?.flow_status || '').trim() === '需重检') return false
-      if (String(row?.status || '').trim() === '已完成') return true
       return Boolean(String(row?.flow_date || '').trim())
-    },
-    /** 分泌型已完成仍可打回或取消，格子和选项都不出现「已完成」。 */
-    secretedDoneCanReopen(row) {
-      return isSecretedTarget(row)
-        && String(row?.status || '').trim() === '已完成'
-        && this.canEditField(row, 'status')
-    },
-    secretedDoneLabel(row) {
-      return this.assayStatusBadges(row).map((item) => item.text).filter(Boolean).join(' ')
-    },
-    statusOptionsForRow(row) {
-      const options = this.mainStatusOptions(row)
-      if (isSecretedTarget(row) && String(row?.status || '').trim() === '已完成') {
-        return options.filter((item) => item !== '已完成')
-      }
-      return options
     },
     /** 双权限实验员：已完成可打回待检测，未取消的都可改为已取消。 */
     mainStatusOptions(row) {
@@ -2341,13 +2294,12 @@ export default {
     },
     fieldLockReason(row, key) {
       if (!row || this.canEditField(row, key)) return ''
-      if (key === 'flow_date' && isSecretedTarget(row)) return '分泌型靶点不需要流式实验'
       const label = FIELD_LABELS[key] || '该字段'
       if (key === 'synthesis_order_id' || key === 'order_sender') return `「${label}」由系统自动生成，不能修改`
       if (key === 'order_no' && isTransfectionOrderNo(row.order_no)) return TRANSFECTION_ORDER_NO_MESSAGE
       if (key === 'sort_order' && this.isQueueTerminalRow(row)) return '已结束的记录不在队列里，不能改排序'
       if (key === 'flow_plan_date' && this.flowPlanDateLocked(row)) {
-        return '计划检测日期不能修改；请先点太阳重新检测'
+        return '流式已完成，计划检测日期不能修改；请先点太阳重新检测'
       }
       if (!row.id && DRAFT_LOCKED_FIELD_KEYS.has(key)) return `工单保存后才能填写「${label}」`
       if (!this.canEdit) return '你没有编辑合成与验证的权限'
@@ -2823,20 +2775,10 @@ export default {
       if (!row.id) return row === this.draftRow ? this.commitDraft() : undefined
       const fields = [field]
       if (!options.force && this.rowFieldsUnchanged(row, fields)) return
-      const planDate = field === 'flow_plan_date'
-      const submittedPlan = planDate ? flowPlanDateText(row.flow_plan_date) : ''
-      const submitOptions = {
+      const saved = await this.submitRowFields(row, fields, {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
-        skipReload: planDate,
-      }
-      const saved = await this.submitRowFields(row, fields, submitOptions)
-      if (!saved && planDate && !submitOptions.unauthorized && flowPlanDateText(row.flow_plan_date) === submittedPlan) {
-        const baseline = this.rowBaselines.get(row.id)
-        const restored = baseline && 'flow_plan_date' in baseline ? baseline.flow_plan_date : null
-        row.flow_plan_date = restored
-        if (this.editingId === row.id && this.editingRow) this.editingRow.flow_plan_date = restored
-      }
+      })
       if (saved && (field === 'order_no' || field === 'synthesis_code' || field === 'batch_label')) {
         this.scheduleRemoteCheck([saved], { triggerFields: [field] })
       }
@@ -2942,8 +2884,7 @@ export default {
       if (this.flowPending) return []
       const mainStatus = String(row?.status || '').trim()
       const flowNeedsRedo = String(row?.flow_status || '').trim() === '需重检'
-      const secretedDone = isSecretedTarget(row) && mainStatus === '已完成'
-      if (!row || (!['待检测', '检测中'].includes(mainStatus) && !flowNeedsRedo && !secretedDone)) return []
+      if (!row || (!['待检测', '检测中'].includes(mainStatus) && !flowNeedsRedo)) return []
       const targetType = String(row.target_type || '').trim()
       const flowSkip = targetType === '分泌型'
       const affinitySkip = targetType === '多次穿膜'
@@ -3526,11 +3467,11 @@ export default {
       await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
     },
     flowWeatherFor(row) {
-      if (!row?.id) return ''
+      if (this.flowPending || !row?.id) return ''
       return flowDateWeather(row)
     },
     async onFlowWeather(row) {
-      if (!row?.id) return
+      if (!row?.id || this.flowPending) return
       if (flowDateWeather(row) !== 'sun') return
       if (!this.canEditField(row, 'flow_status', { allowCompletedFlowRedetect: true })) {
         this.notifyLocked(this.fieldLockReason(row, 'flow_status'))
@@ -3577,11 +3518,9 @@ export default {
       const text = flowPlanDateText(value)
       const held = this.planDateHold
       if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
-      if (text === flowPlanDateText(row.flow_plan_date)) return
       row.flow_plan_date = text
       if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
       const saved = await this.persistRow(row, 'flow_plan_date')
-      if (flowPlanDateText(row.flow_plan_date) !== text) return saved
       if (!saved) return saved
       const kept = flowPlanDateText(saved.flow_plan_date)
       row.flow_plan_date = kept || text
@@ -3760,7 +3699,7 @@ export default {
       const badges = this.assayStatusBadges(row)
       return badges.length
         ? badges.map((item) => item.text).join('  ')
-        : mainStatusShown(row)
+        : row.status
     },
     sheetCellLockReason(row, key) {
       if (!row?.id) return '记录还没保存'
@@ -3883,15 +3822,10 @@ export default {
   min-width: 0;
   --el-date-editor-width: 100%;
 }
-.list-data-table :deep(.el-table__header),
-.list-data-table :deep(.el-table__body) {
-  table-layout: fixed;
-}
-.list-data-table :deep(td.flow-plan-column .el-date-editor),
 .list-data-table.is-flow-pending :deep(.el-date-editor.flow-plan-date) {
   --el-date-editor-width: 100%;
   width: 100% !important;
-  max-width: 100% !important;
+  max-width: 100%;
   min-width: 0 !important;
 }
 .list-data-table.is-flow-pending :deep(td.flow-detect-column .cell) {
@@ -3917,7 +3851,7 @@ export default {
   position: static;
   height: 100%;
   padding: 0 !important;
-  overflow: hidden;
+  overflow: visible;
   line-height: normal;
 }
 .flow-plan-date-cell {
@@ -3926,28 +3860,21 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 100%;
-  max-width: 100%;
+  width: auto;
   min-width: 0;
-  height: 100%;
-  overflow: hidden;
-  --el-date-editor-width: 100%;
+  height: auto;
 }
 .flow-plan-date-cell :deep(.flow-plan-date) {
   position: absolute;
   inset: 0;
   width: 100% !important;
-  max-width: 100% !important;
-  min-width: 0 !important;
+  max-width: none;
   height: 100% !important;
   margin: 0;
-  --el-date-editor-width: 100%;
 }
 .flow-plan-date-cell :deep(.el-input),
 .flow-plan-date-cell :deep(.el-input__wrapper) {
   width: 100%;
-  max-width: 100%;
-  min-width: 0;
   height: 100%;
   box-shadow: none !important;
 }
@@ -3961,28 +3888,20 @@ export default {
   background: transparent;
   transform: translateY(-50%);
 }
-.flow-plan-date-cell :deep(.el-input__inner) {
-  width: 100%;
-  min-width: 0;
-}
 .flow-plan-date-cell :deep(.el-input__inner),
 .flow-plan-date-cell :deep(.el-input__inner::placeholder) {
   color: transparent;
   -webkit-text-fill-color: transparent;
 }
 .flow-plan-date-text {
-  position: absolute;
-  inset: 0;
+  position: relative;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
-  max-width: 100%;
-  min-width: 0;
   height: 100%;
   padding: 0;
-  overflow: hidden;
   pointer-events: none;
   color: var(--el-text-color-primary);
   font-size: 13px;
@@ -4491,19 +4410,16 @@ html.dark .drift-adopt-btn:hover {
   gap: 4px;
 }
 .assay-cell-head {
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
+  overflow: visible;
   font-size: 12px;
   line-height: 1.2;
 }
 .assay-cell-head-filter {
   display: inline-flex;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
-  min-width: 0;
-  max-width: 100%;
+  min-width: max-content;
   padding: 0;
   color: inherit;
   font: inherit;
@@ -4517,13 +4433,12 @@ html.dark .drift-adopt-btn:hover {
 }
 .list-data-table :deep(th.assay-cell-line-column .cell),
 .list-data-table :deep(th.flow-plan-column .cell) {
-  overflow: hidden;
+  overflow: visible;
   text-overflow: clip;
 }
 .list-data-table :deep(td.assay-cell-line-column .cell) {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
+  width: max-content;
+  max-width: none;
   overflow: visible;
   line-height: normal;
   text-overflow: clip;
@@ -4531,10 +4446,9 @@ html.dark .drift-adopt-btn:hover {
 }
 .assay-cell-line-text {
   display: block;
-  flex: 1 1 0;
-  width: auto;
-  min-width: 0;
-  max-width: 100%;
+  flex: 0 0 auto;
+  width: max-content;
+  max-width: none;
   height: auto;
   padding: 2px 6px;
   overflow: visible;
@@ -4543,7 +4457,7 @@ html.dark .drift-adopt-btn:hover {
   line-height: 1.35;
   text-align: left;
   text-overflow: clip;
-  white-space: pre-wrap;
+  white-space: pre;
   cursor: pointer;
   background: transparent;
   border: 1px solid var(--el-border-color);

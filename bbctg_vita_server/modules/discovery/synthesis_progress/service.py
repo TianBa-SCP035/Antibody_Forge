@@ -623,21 +623,10 @@ def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
 
 
 def _flow_plan_date_locked(row: DiscoverySynthesisOrder) -> bool:
-    """需重检才能改计划日期。已完成还没点太阳，或已有流式日期且不是重检，都不能改。"""
+    """有流式日期且不是需重检时，计划检测日期不能改。"""
     if str(row.flow_status or "").strip() == FLOW_PAGE_NEED_RECHECK:
         return False
-    if str(row.status or "").strip() == STATUS_COMPLETED:
-        return True
     return bool(str(row.flow_date or "").strip())
-
-
-def _reject_secreted_flow_date(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
-    """分泌型不写流式日期。清空仍允许，已有的日期不在这里改掉。"""
-    if "flow_date" not in payload or not str(payload.get("flow_date") or "").strip():
-        return
-    target = payload["target_type"] if "target_type" in payload else row.target_type
-    if assay_shape(target) == "secreted":
-        raise ValueError("分泌型靶点不需要流式实验")
 
 
 def _reject_locked_flow_plan_date(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
@@ -649,7 +638,7 @@ def _reject_locked_flow_plan_date(row: DiscoverySynthesisOrder, payload: dict[st
     old = str(row.flow_plan_date or "").strip()[:10]
     if new == old:
         return
-    raise ValueError("计划检测日期不能修改；请先点太阳重新检测")
+    raise ValueError("流式已完成，计划检测日期不能修改；请先点太阳重新检测")
 
 
 VHH_STATUS_ONLY = "VHH序列改造工单的状态只能改为待检测"
@@ -1949,7 +1938,6 @@ def save(
         _copy_latest_flow_texts(db, payload)
     else:
         _reject_locked_flow_plan_date(row, payload)
-    _reject_secreted_flow_date(row, payload)
     _apply_fields(row, payload)
     # 点太阳离开已完成，写成检测中，这样两颗状态才露出来。不走打回待检测，亲和力保持原值。
     if not is_new and previous_status == STATUS_COMPLETED and _sun_redetect_payload(payload):

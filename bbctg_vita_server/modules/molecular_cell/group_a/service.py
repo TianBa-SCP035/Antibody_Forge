@@ -430,7 +430,11 @@ def _move_source_status(db: Session, source_id: int | None, status: str, *, keep
 
 
 def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | None = None) -> dict[str, Any]:
-    """改造单下成一张 A组单，A组状态为待构建。仍抄备注到检测备注。来源单只把 status 改成待构建，其它字段不回写。"""
+    """改造单下成一张 A组单，A组状态为待构建。仍抄备注到检测备注。
+
+    原订单号先抄进 source_order_no，再把生成的内部工单号写回来源单 order_no。
+    来源单 status 改成待构建。已经下过的不回填。手填新建不走这里。
+    """
     source = db.get(_Synthesis, synthesis_id)
     if source is None:
         raise NotFoundError(MISSING_SYNTHESIS)
@@ -468,6 +472,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
             raise ConflictError("这张改造单已经交过") from exc
         raise
     remember_new(db, "group_a", row.id)
+    source.order_no = row.group_a_order_id
     _move_source_status(db, source.id, SOURCE_WAIT_BUILD)
     db.commit()
     db.refresh(row)

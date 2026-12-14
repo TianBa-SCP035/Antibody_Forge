@@ -1073,14 +1073,14 @@ def _volume_term(qty: Decimal, conc: Any) -> str:
 def _volume_text(parts: list[dict[str, Any]]) -> str | None:
     if not parts:
         return None
-    terms = [_volume_term(part["qty"], part.get("conc")) for part in parts]
-    if len(parts) == 1:
-        return terms[0] or None
-    if not any(terms):
+    terms = [term for term in (_volume_term(part["qty"], part.get("conc")) for part in parts) if term]
+    if not terms:
         return None
+    if len(terms) == 1:
+        return terms[0]
     total = Decimal(0)
     for term in terms:
-        parsed = parse_quantity(term) if term else None
+        parsed = parse_quantity(term)
         if parsed is not None:
             total += parsed
     shown = "+".join(terms) + "=" + format_quantity(total)

@@ -3167,7 +3167,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(row.mrna_conc, "5")
         self.assertEqual(row.mrna_volume, "3")
 
-    def test_multi_batch_volume_leaves_a_blank_term(self):
+    def test_multi_batch_volume_drops_a_blank_term(self):
         row = self._week(status="已确认", mrna_amount="15", segment_choice="S1")
         self._stock(batch_no="1", conc="5", inbound_total="10")
         self._stock(batch_no="2", conc="不是数字", inbound_total="20")
@@ -3175,8 +3175,16 @@ class YieldCheckoutTests(DbTestCase):
         weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         self.db.refresh(row)
         self.assertEqual(row.mrna_conc, "5+不是数字")
-        self.assertEqual(row.mrna_volume, "2+=2")
+        self.assertEqual(row.mrna_volume, "2")
         self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
+        mixed = self._week(source_key="week-mixed", status="已确认", mrna_amount="30", segment_choice="S9")
+        self._stock(project_code="P1", segment="S9", batch_no="1", conc="5", inbound_total="10")
+        self._stock(project_code="P1", segment="S9", batch_no="2", conc="", inbound_total="10")
+        self._stock(project_code="P1", segment="S9", batch_no="3", conc="4", inbound_total="100")
+        weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.db.refresh(mixed)
+        self.assertEqual(mixed.mrna_conc, "5++4")
+        self.assertEqual(mixed.mrna_volume, "2+2.5=4.5")
 
     def test_type_mismatch_only_when_an_order_lines_up(self):
         row = self._week(

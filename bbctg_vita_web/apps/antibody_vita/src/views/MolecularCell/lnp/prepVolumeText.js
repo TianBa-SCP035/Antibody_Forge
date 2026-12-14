@@ -4,7 +4,7 @@ function isDash(text) {
   return text.length > 0 && [...text].every((char) => DASHES.has(char))
 }
 
-/** 每周页 LNP定容体积只改显示。空和横线仍是空；已带 ug/ul 的保持；纯数字/数字才补单位。 */
+/** 每周页和下单列表、详情的 LNP定容体积只改显示。空和横线仍是空；已带 ug/ul 的保持；纯数字/数字才补单位。 */
 export function showPrepVolume(value) {
   if (value == null) return '—'
   const text = String(value)

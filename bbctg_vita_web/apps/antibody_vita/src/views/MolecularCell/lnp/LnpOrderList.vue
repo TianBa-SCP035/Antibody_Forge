@@ -79,7 +79,9 @@
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="owner_name" label="项目负责人" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
+        <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
+        </ElTableColumn>
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
@@ -317,6 +319,7 @@ import { notifyApiError } from '#/api/errors'
 import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { canManageModule } from '#/utils/molecularManage'
+import { showPrepVolume } from './prepVolumeText.js'
 
 const EDITABLE = [
   'order_kind',
@@ -456,8 +459,10 @@ export default {
     this.getList()
   },
   methods: {
+    showPrepVolume,
     display(key) {
       const value = this.editingRow?.[key]
+      if (key === 'lnp_prep_volume') return showPrepVolume(value)
       return value == null || value === '' ? '—' : value
     },
     rowClassName() {

@@ -40,8 +40,36 @@
       </div>
     </template>
     <template #field="{ field }">
+      <div v-if="field.key === 'hand_fill_row'" class="hand-fill-row">
+        <div v-for="item in handFillFields" :key="item.key" class="hand-fill-item">
+          <span class="hand-fill-label">{{ item.label }}</span>
+          <div class="hand-fill-control">
+            <div v-if="dateStampKeys.has(item.key)" class="date-stamp">
+              <span>{{ order[item.key] || '—' }}</span>
+              <ElButton
+                v-if="canManage"
+                size="small"
+                type="warning"
+                round
+                :disabled="isStamping(item.key)"
+                @click="stampDate(item.key)"
+              >
+                开始
+              </ElButton>
+            </div>
+            <ElInput
+              v-else-if="canEditField(item.key)"
+              v-model="order[item.key]"
+              maxlength="64"
+              clearable
+              @blur="persistField(item.key)"
+            />
+            <span v-else>{{ display(item.key) }}</span>
+          </div>
+        </div>
+      </div>
       <ElSelect
-        v-if="field.key === 'source_status' && canEditField(field.key)"
+        v-else-if="field.key === 'source_status' && canEditField(field.key)"
         :model-value="order.source_status"
         @change="(value) => persistValue('source_status', value)"
       >
@@ -206,9 +234,11 @@ const HEADLINE_KEYS = [
   'pm',
 ]
 const HEADLINE_KEY_SET = new Set(HEADLINE_KEYS)
+const HAND_FILL_KEYS = ['species', 'synthesis_subtype', 'project_abbr', 'test_sent_on', 'synthesis_on']
+const HAND_FILL_KEY_SET = new Set(HAND_FILL_KEYS)
 
-function sourceSectionFields() {
-  const section = DETECTION_DRAWER_SECTIONS.find((item) => item.title === '来源')
+function sectionFields(title) {
+  const section = DETECTION_DRAWER_SECTIONS.find((item) => item.title === title)
   return section?.fields || []
 }
 
@@ -250,15 +280,28 @@ export default {
   },
   computed: {
     headlineFields() {
-      const byKey = new Map(sourceSectionFields().map((field) => [field.key, field]))
+      const byKey = new Map(sectionFields('来源').map((field) => [field.key, field]))
       return HEADLINE_KEYS.map((key) => byKey.get(key)).filter(Boolean)
+    },
+    handFillFields() {
+      const byKey = new Map(sectionFields('手填').map((field) => [field.key, field]))
+      return HAND_FILL_KEYS.map((key) => byKey.get(key)).filter(Boolean)
     },
     sections() {
       return DETECTION_DRAWER_SECTIONS.map((section) => {
-        if (section.title !== '来源') return section
+        if (section.title === '来源') {
+          return {
+            ...section,
+            fields: section.fields.filter((field) => !HEADLINE_KEY_SET.has(field.key)),
+          }
+        }
+        if (section.title !== '手填') return section
         return {
           ...section,
-          fields: section.fields.filter((field) => !HEADLINE_KEY_SET.has(field.key)),
+          fields: [
+            { key: 'hand_fill_row', label: '', labelWidth: '0px', wide: true },
+            ...section.fields.filter((field) => !HAND_FILL_KEY_SET.has(field.key)),
+          ],
         }
       })
     },
@@ -549,6 +592,9 @@ export default {
   max-width: none !important;
   height: 100% !important;
 }
+.el-drawer.detection-order-fullscreen .el-form-item[data-field-key='hand_fill_row'] .el-form-item__content {
+  margin-left: 0 !important;
+}
 </style>
 
 <style scoped>
@@ -584,6 +630,33 @@ export default {
   font-size: 13px;
   line-height: 24px;
   overflow-wrap: anywhere;
+}
+.hand-fill-row {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+}
+.hand-fill-item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+.hand-fill-label {
+  flex: none;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.hand-fill-control {
+  flex: 1;
+  min-width: 0;
+}
+.hand-fill-control :deep(.el-input) {
+  width: 100%;
 }
 .date-stamp {
   display: flex;

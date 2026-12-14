@@ -227,7 +227,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :actions-width="canOperateSchedule ? 336 : 152">
+      <WorkbenchSheet v-else :actions-width="canOperateSchedule ? 352 : 152">
         <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
@@ -609,7 +609,7 @@ export default {
       return STATUS_TILES
     },
     workbenchColumns() {
-      const width = this.canOperateSchedule ? 272 : 152
+      const width = this.canOperateSchedule ? 288 : 152
       return WORKBENCH_COLUMNS.map((column) => (
         column.key === 'actions' ? { ...column, width } : column
       ))

@@ -129,7 +129,7 @@
       <template #actions>
         <el-button v-if="hasSecondaryFilters" @click="resetFilters">重置全部筛选</el-button>
         <el-button v-if="!isExcelMode" @click="openColumnPicker">显示字段</el-button>
-        <el-button :icon="Download" @click="handleListExport">列表导出</el-button>
+        <el-button type="warning" :icon="Download" @click="handleListExport">列表导出</el-button>
       </template>
     </AdvancedOpsBar>
 

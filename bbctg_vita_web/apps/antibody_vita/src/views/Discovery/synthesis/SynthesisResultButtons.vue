@@ -11,7 +11,7 @@
     <template v-if="group.view === 'split'">
       <el-button
         class="list-table-action-btn"
-        :type="hasFile ? 'primary' : 'info'"
+        :type="hasFile ? 'success' : 'primary'"
         plain
         :title="group.label"
         @click="onSplit"
@@ -24,7 +24,7 @@
         v-for="entry in group.slots"
         :key="entry.kind"
         class="list-table-action-btn"
-        :type="fileOf(entry.kind) ? 'primary' : 'info'"
+        :type="fileOf(entry.kind) ? 'success' : 'primary'"
         plain
         :title="entry.label"
         @click="onToggle(entry)"

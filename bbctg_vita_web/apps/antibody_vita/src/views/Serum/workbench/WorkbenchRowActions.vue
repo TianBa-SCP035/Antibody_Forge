@@ -13,6 +13,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
+      type="success"
       plain
       :icon="CopyDocument"
       :class="{ 'no-permission-btn': !canCopy }"
@@ -23,7 +24,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      :type="row.aligned_locked ? 'default' : 'danger'"
+      type="warning"
       plain
       :icon="row.aligned_locked ? Bottom : Delete"
       :class="{ 'no-permission-btn': !(row.aligned_locked ? canUnlist : canDelete) }"

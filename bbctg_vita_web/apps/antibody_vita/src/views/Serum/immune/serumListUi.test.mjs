@@ -25,6 +25,23 @@ test('记录列表使用统一操作组，输入和人员选择只在当前单�
   for (const [, attrs] of editors) assert.match(attrs, /v-if="[^"]*editingField === '\w+' && editingRowId === row.id"/)
 })
 
+test('免疫列表保留原版三色行操作和实色工具按钮', () => {
+  const { template } = compilePage('SerumList.vue')
+  const buttons = [...template.matchAll(/<el-button\b([^>]*)>\s*([^<]+?)\s*<\/el-button>/g)]
+  const styles = Object.fromEntries(buttons.map(([, attrs, text]) => [
+    text.trim(), [attrs.match(/\btype="(\w+)"/)?.[1], /\bplain\b/.test(attrs)],
+  ]))
+  assert.deepEqual(styles['详情'], ['primary', true])
+  assert.deepEqual(styles['方案'], ['success', true])
+  assert.deepEqual(styles['数据'], ['warning', true])
+  assert.deepEqual(styles['查询'], ['primary', false])
+  assert.deepEqual(styles['新建'], ['success', false])
+  assert.deepEqual(styles['更新状态'], ['danger', false])
+  assert.deepEqual(styles['小鼠导出'], ['warning', false])
+  assert.deepEqual(styles['列表导出'], ['warning', false])
+  assert.match(template, /label="操作"[^>]*width="240"[^>]*fixed="right"/)
+})
+
 test('中转列表只分页显示；跨页勾选、筛选后计数和末页回退不依赖接口', () => {
   const { template, scriptAst, script } = compilePage('SerumLnpHandoff.vue')
   assert.match(template, /<WorkbenchTableCard[^>]+:total="displayRows.length"/)

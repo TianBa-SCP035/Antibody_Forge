@@ -42,8 +42,6 @@
   /* 工作台正文、行操作、辅助文字；不依赖嵌套控件的 size 继承。 */
   --list-table-font-size: 14px;
   --list-caption-font-size: 12px;
-  --list-action-height: 28px;
-  --list-action-padding-x: 8px;
   --list-table-header-bg: var(--el-fill-color-light);
   --list-table-header-color: var(--el-text-color-regular);
   --list-table-header-weight: bold;
@@ -181,17 +179,13 @@ html body .is-list-table-locked.is-list-table-locked {
   opacity: 0 !important;
 }
 
-/* 操作列独立于 32px 筛选控件；两个汉字带图标约 61px。 */
+/* 操作列按钮：高度/字号与筛选条按钮同一套 token；左右 padding 更紧 */
 .el-button.list-table-action-btn {
-  height: var(--list-action-height);
-  min-width: 0;
-  padding: 0 var(--list-action-padding-x);
+  height: var(--list-filter-control-height);
+  min-width: 60px;
+  padding: 0 10px;
   font-size: var(--list-filter-button-font-size);
   white-space: nowrap;
-}
-
-.el-button.list-table-action-btn .el-icon + span {
-  margin-left: var(--list-filter-button-icon-gap);
 }
 
 .el-button.list-table-action-btn:focus-visible {

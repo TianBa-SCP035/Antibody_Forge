@@ -79,6 +79,7 @@ test('项目编号左首固定，是否测阻断紧跟血清状态，右侧只�
   assert.equal(columns.at(-1).fixed, 'right')
   assert.equal(columns.at(-1).width, '240')
   assert.match(html, /id="actions".*工单.*测序.*数据/)
+  assert.deepEqual(['工单', '测序', '数据'].map(label => controls.get(label).type), ['primary', 'warning', 'success'])
   assert.match(controls.get('更多操作')['aria-label'], /DEMO.*更多操作/)
 })
 

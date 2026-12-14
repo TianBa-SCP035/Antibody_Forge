@@ -63,6 +63,7 @@ test('检测、入库、每周需求、引物库使用普通列表按钮，不�
 test('文库操作仅在需要时插入库容计算，逐项禁用并保留悬停提示', () => {
   const basic = renderActions('library/Library', { canView: true, canHandoffThis: true })
   assert.deepEqual(basic.map((button) => button.children.trim()), ['质检', '交接', '删除'])
+  assert.deepEqual(basic.map((button) => button.props.type), ['primary', 'success', 'warning'])
   assert.deepEqual(basic.map((button) => button.props.disabled), [false, false, true])
   const extra = renderActions('library/Library', { isPhageDisplay: true, canEdit: true })
   assert.deepEqual(extra.map((button) => button.children.trim()), ['质检', '库容计算', '交接', '删除'])
@@ -98,7 +99,7 @@ test('转染操作列始终固定，切换详情或跳到转染表前必须保�
     .filter(node => ['workbenchColumns', 'openRecordDetail', 'openProteinLibrary', 'openOrderProteins'].includes(node.key.name))
     .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
   const actions = runInNewContext(`({${selected}})`, { WORKBENCH_COLUMNS: workbenchColumns({}, []) })
-  for (const [canOperateSchedule, width] of [[false, 152], [true, 272]]) {
+  for (const [canOperateSchedule, width] of [[false, 152], [true, 288]]) {
     const column = actions.workbenchColumns.call({ canOperateSchedule }).at(-1)
     assert.equal(column.key, 'actions')
     assert.equal(column.fixed, 'right')

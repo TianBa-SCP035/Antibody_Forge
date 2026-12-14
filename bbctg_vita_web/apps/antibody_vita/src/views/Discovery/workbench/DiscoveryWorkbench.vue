@@ -433,7 +433,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="232">
+      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="288">
         <template #cell-prior_screening="{ row }">
           <DiscoveryPriorScreeningCell
             :row="row"
@@ -826,7 +826,7 @@ export default {
       editorSections: EDITOR_SECTIONS,
       statusViews: STATUS_VIEWS,
       workbenchColumns: WORKBENCH_COLUMNS.map((column) => (
-        column.key === 'actions' ? { ...column, width: 232 } : column
+        column.key === 'actions' ? { ...column, width: 288 } : column
       )),
       cellBankVisible: false,
       cellBankRow: null,

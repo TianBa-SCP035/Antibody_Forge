@@ -14,7 +14,7 @@
     <el-button
       v-if="isPhageDisplay"
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="Histogram"
       :disabled="!canFill"
@@ -36,7 +36,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       :disabled="!canEdit"

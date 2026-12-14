@@ -1,5 +1,5 @@
 <template>
-  <WorkbenchRowActionGroup compact>
+  <WorkbenchRowActionGroup>
     <el-button
       class="list-table-action-btn"
       type="primary"
@@ -22,7 +22,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="Box"
       title="留存细胞冻存入库"
@@ -32,7 +32,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       :disabled="!canEdit"

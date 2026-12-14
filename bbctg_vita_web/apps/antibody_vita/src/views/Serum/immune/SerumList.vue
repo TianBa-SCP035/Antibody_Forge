@@ -39,7 +39,7 @@
         >
           细胞库存查询
         </el-button>
-        <el-button :icon="Download" @click="handleListExport">
+        <el-button type="warning" :icon="Download" @click="handleListExport">
           列表导出
         </el-button>
       </template>
@@ -153,8 +153,7 @@
                   <el-button class="list-filter-action-button" type="primary" :icon="Search" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="resetFilters">查询</el-button>
                   <el-button
                     class="list-filter-action-button"
-                    plain
-                    type="primary"
+                    type="success"
                     :class="{'no-permission-btn': !canCreateProject()}"
                     :icon="Plus"
                     :title="!canCreateProject() ? '您没有权限新建项目' : ''"
@@ -256,6 +255,7 @@
                 <div class="list-filter-actions">
                   <el-button
                     class="list-filter-action-button"
+                    type="danger"
                     :class="{'no-permission-btn': !canAutoUpdateStatus()}"
                     :icon="Refresh"
                     :title="!canAutoUpdateStatus() ? '您没有权限自动更新状态' : ''"
@@ -265,6 +265,7 @@
                   </el-button>
                   <el-button
                     class="list-filter-action-button"
+                    type="warning"
                     :class="{'no-permission-btn': !canExportMouse()}"
                     :icon="Download"
                     :title="!canExportMouse() ? '您没有权限导出小鼠免疫数据' : '左键导出小鼠免疫数据，右键切换笼位和实验备注'"
@@ -424,7 +425,7 @@
             <template #header><WorkbenchHeaderLabel label="开始日期" v-bind="headerMenuStates.start_date" /></template>
         </el-table-column>
         
-        <el-table-column column-key="project_status" prop="project_status" align="center" width="110" class-name="status-column-cell">
+        <el-table-column column-key="project_status" prop="project_status" align="center" width="100" class-name="status-column-cell">
             <template #header><WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.project_status" /></template>
             <template #default="{ row }">
               <SerumProjectStatusEditor
@@ -436,7 +437,7 @@
             </template>
         </el-table-column>
 
-        <el-table-column label="操作" align="center" width="220" fixed="right" class-name="action-column-cell">
+        <el-table-column label="操作" align="center" width="240" fixed="right">
             <template #default="{ row }">
                 <WorkbenchRowActionGroup>
                     <el-button
@@ -452,6 +453,7 @@
                     </el-button>
                     <el-button
                         class="list-table-action-btn"
+                        type="success"
                         plain
                         :icon="Edit"
                         :class="{'no-permission-btn': !canOpenEdit(row)}"
@@ -461,6 +463,7 @@
                     </el-button>
                     <el-button
                         class="list-table-action-btn"
+                        type="warning"
                         plain
                         :icon="TrendCharts"
                         :class="{'no-permission-btn': !canEditTiter(row)}"
@@ -1502,8 +1505,7 @@ export default {
 .filter-wrapper .list-filter-actions {
     flex-wrap: wrap;
 }
-.app-container :deep(.status-column-cell .cell),
-.app-container :deep(.action-column-cell .cell) {
+.app-container :deep(.status-column-cell .cell) {
     padding-left: 5px;
     padding-right: 5px;
 }
@@ -1589,7 +1591,7 @@ export default {
 
 .panel-group {
   margin-top: 0px;
-  margin-bottom: 0;
+  margin-bottom: 20px;
 }
 .card-panel-col {
   margin-bottom: var(--list-page-gap);
@@ -1616,7 +1618,9 @@ export default {
     box-shadow: 0 15px 30px rgba(0,0,0,0.1);
 }
 .active-card {
-    box-shadow: inset 0 0 0 1px var(--el-text-color-primary), var(--list-surface-shadow);
+    border: 2px solid var(--el-text-color-primary);
+    transform: scale(1.02);
+    box-shadow: 0 10px 20px rgba(0,0,0,0.2);
 }
 
 .card-panel-icon-wrapper {

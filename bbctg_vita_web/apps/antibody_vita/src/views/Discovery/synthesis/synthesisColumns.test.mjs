@@ -178,9 +178,9 @@ test('操作列按单行实际动作数留宽，专属视图仅保留记录入�
   const pairing = { id: 1, order_no: 'trf-1' }
   const extra = { id: 2, order_kind: '改造' }
   assert.equal(synthesisActionWidth([], true, false), 88)
-  assert.equal(synthesisActionWidth([extra], false, false), 180)
-  assert.equal(synthesisActionWidth([extra, pairing], false, true), 234)
-  assert.equal(synthesisActionWidth([{ ...extra, ...pairing }], true, true), 196)
+  assert.equal(synthesisActionWidth([extra], false, false), 220)
+  assert.equal(synthesisActionWidth([extra, pairing], false, true), 286)
+  assert.equal(synthesisActionWidth([{ ...extra, ...pairing }], true, true), 220)
 })
 
 test('日期与可读附件按钮同格，两种视图保留足够空间', () => {

@@ -1,5 +1,5 @@
 <template>
-  <WorkbenchRowActionGroup compact>
+  <WorkbenchRowActionGroup>
     <el-button
       v-if="hideQueue && showRecord"
       class="list-table-action-btn"
@@ -37,7 +37,7 @@
     <el-button
       v-if="showPlace"
       class="list-table-action-btn"
-      type="success"
+      type="primary"
       plain
       :icon="Promotion"
       :disabled="disabled"
@@ -49,7 +49,7 @@
     <el-button
       v-if="showPairing"
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="Connection"
       :disabled="disabled"
@@ -61,7 +61,7 @@
     <el-button
       v-if="!hideQueue"
       class="list-table-action-btn"
-      :type="cancelMode ? 'warning' : 'danger'"
+      type="warning"
       plain
       :icon="cancelMode ? CircleClose : Delete"
       :disabled="disabled || !canDelete"

@@ -260,7 +260,7 @@
               </ElButton>
               <ElButton
                 class="list-table-action-btn"
-                type="danger"
+                type="warning"
                 plain
                 :icon="Delete"
                 :loading="deletingId === row.id"

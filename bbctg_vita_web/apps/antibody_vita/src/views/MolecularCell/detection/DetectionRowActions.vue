@@ -2,7 +2,7 @@
   <WorkbenchRowActionGroup @mousedown.stop>
     <el-button
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="CircleCheck"
       :disabled="!canEdit"
@@ -25,7 +25,7 @@
     <el-button
       v-if="canDelete"
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       title="只删这一张检测单，不删来源转染单，也不改转染状态"

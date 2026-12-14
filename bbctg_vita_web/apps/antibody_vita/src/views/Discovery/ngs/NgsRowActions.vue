@@ -13,7 +13,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       :disabled="!canEdit"

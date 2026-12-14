@@ -26,7 +26,7 @@ test('工作台和 Excel 独立渲染，与抽屉共用操作组', () => {
   }
 })
 
-test('两种行状态均只有第一个操作为主色，只有删除使用危险色', async () => {
+test('工作台两种行状态均沿用蓝、绿、橙三色操作组', async () => {
   const render = compile(templateOf('WorkbenchRowActions.vue'))
   for (const locked of [false, true]) {
     const buttons = []
@@ -47,8 +47,8 @@ test('两种行状态均只有第一个操作为主色，只有删除使用危�
     await renderToString(app)
     assert.deepEqual(buttons, [
       [locked ? '详情' : '方案', 'primary'],
-      ['复制', 'default'],
-      locked ? ['下架', 'default'] : ['删除', 'danger'],
+      ['复制', 'success'],
+      [locked ? '下架' : '删除', 'warning'],
     ])
   }
 })

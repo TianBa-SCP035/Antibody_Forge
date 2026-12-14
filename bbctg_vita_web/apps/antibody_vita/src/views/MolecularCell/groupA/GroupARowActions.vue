@@ -2,7 +2,7 @@
   <WorkbenchRowActionGroup @mousedown.stop>
     <el-button
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="Clock"
       :disabled="!canConclude"
@@ -24,7 +24,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       title="只删这一张 A组单"

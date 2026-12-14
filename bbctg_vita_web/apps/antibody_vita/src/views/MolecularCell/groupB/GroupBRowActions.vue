@@ -2,7 +2,7 @@
   <WorkbenchRowActionGroup>
     <el-button
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="CircleCheck"
       :disabled="!canEdit"
@@ -13,7 +13,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       :disabled="!canEdit"

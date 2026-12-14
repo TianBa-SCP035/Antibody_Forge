@@ -871,7 +871,7 @@ export function synthesisActionWidth(rows, flowPending, canPlace) {
   const extra = rows.reduce((max, row) => Math.max(
     max, Number(showPairingButton(row)) + Number(showGroupAPlaceButton(row, canPlace)),
   ), 0);
-  return (flowPending ? 88 : 180) + extra * 54;
+  return (flowPending ? 88 : 220) + extra * 66;
 }
 
 const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [

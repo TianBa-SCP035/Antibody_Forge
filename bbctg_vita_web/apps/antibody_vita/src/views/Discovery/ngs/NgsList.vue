@@ -171,7 +171,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else :actions-width="canEdit ? 232 : 88">
+        <WorkbenchSheet v-else :actions-width="canEdit ? 248 : 88">
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
               <el-button class="list-table-action-btn" type="primary" plain @click="openSheetDetail(row)">详情</el-button>
@@ -428,7 +428,7 @@ export default {
     },
     workbenchColumns() {
       return WORKBENCH_COLUMNS.map((column) => (
-        column.key === 'actions' ? { ...column, width: this.canEdit ? 176 : 88 } : column
+        column.key === 'actions' ? { ...column, width: this.canEdit ? 184 : 88 } : column
       ))
     },
     editorSections() {

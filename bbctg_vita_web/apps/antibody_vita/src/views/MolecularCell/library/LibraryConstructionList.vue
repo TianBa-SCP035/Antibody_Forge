@@ -962,7 +962,7 @@ export default {
       })
     },
     actionsWidth() {
-      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 300 : 212
+      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 332 : 240
     },
     workbenchColumns() {
       const columns = workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })

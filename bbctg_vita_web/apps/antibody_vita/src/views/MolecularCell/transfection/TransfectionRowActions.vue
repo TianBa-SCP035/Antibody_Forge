@@ -12,7 +12,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      :type="showDetail ? 'info' : 'primary'"
+      type="primary"
       plain
       :icon="Tickets"
       :disabled="!row.transfection_order_id"
@@ -24,7 +24,7 @@
     <el-button
       v-if="canEdit"
       class="list-table-action-btn"
-      type="info"
+      type="primary"
       plain
       :icon="CircleCheck"
       :title="concludeTitle"
@@ -46,7 +46,7 @@
     <el-button
       v-if="canEdit"
       class="list-table-action-btn"
-      type="danger"
+      type="warning"
       plain
       :icon="Delete"
       @click="$emit('delete', row)"

@@ -690,7 +690,7 @@
               </el-button>
               <el-button
                 class="list-table-action-btn"
-                type="success"
+                type="warning"
                 plain
                 :icon="DataAnalysis"
                 :disabled="!canSendToDiscovery || !row.experiment_id"
@@ -701,7 +701,7 @@
               </el-button>
               <el-button
                 class="list-table-action-btn"
-                type="info"
+                type="success"
                 plain
                 :icon="TrendCharts"
                 :disabled="!canViewTiterPage || !canEditTiter(row)"
@@ -3229,7 +3229,7 @@ export default {
 
 .table-card :deep(.blocking-column .cell),
 .table-card :deep(.titer-actions .cell) {
-  padding-inline: 8px;
+  padding-inline: 4px;
 }
 
 .blocking-state {
@@ -3242,6 +3242,7 @@ export default {
 .list-table-action-btn.more-actions {
   width: 32px;
   min-width: 32px;
+  padding: 0;
 }
 
 .stats-strip {

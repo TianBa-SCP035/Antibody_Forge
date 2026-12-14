@@ -77,6 +77,117 @@ class PrimerPlateTests(DbTestCase):
         self.assertEqual(result["skipped"], ["ON-PLATE"])
         self.assertIsNotNone(self.db.get(MolecularPrimerIndexCatalog, used["id"]))
 
+    def _grid(self, columns):
+        header = [""]
+        header.extend(name for name, _wells in columns)
+        rows = [header]
+        for label in plates.WELL_LABELS:
+            row = [label]
+            for _name, wells in columns:
+                row.append(wells.get(label, ""))
+            rows.append(row)
+        return rows
+
+    def _filled(self, plate_id):
+        detail = plates.get_plate(self.db, plate_id)
+        return {
+            f"{well['row']}{well['col']}": well["primer_name"]
+            for well in detail["wells"]
+            if well["primer_name"]
+        }
+
+    def test_import_sheet_creates_and_overwrites(self):
+        primer_a = self._primer("UDP-A", "AAAA")
+        primer_b = self._primer("UDP-B", "CCCC")
+        plate = plates.save_plate(self.db, {"name": "板1"})
+        plates.set_wells(self.db, plate["id"], [
+            {"row": "A", "col": 1, "primer_name": primer_a["name"]},
+            {"row": "B", "col": 12, "primer_name": primer_b["name"]},
+        ])
+        kept = plates.save_plate(self.db, {"name": "留着"})
+        plates.set_wells(self.db, kept["id"], [
+            {"row": "D", "col": 4, "primer_name": primer_a["name"]},
+        ])
+        grid = self._grid([
+            ("板1", {"C3": primer_b["name"]}),
+            (" 板2 ", {"A1": f" {primer_a['name']} ", "H12": primer_b["name"]}),
+        ])
+        grid[0][0] = "孔位"
+        result = plates.import_plate_sheet(self.db, grid)
+        self.assertEqual(result["created"], 1)
+        self.assertEqual(result["updated"], 1)
+        names = [item["name"] for item in plates.list_plates(self.db)["items"]]
+        self.assertEqual(names, ["板1", "板2", "留着"])
+        self.assertEqual(self._filled(plate["id"]), {"C3": primer_b["name"]})
+        created = next(item for item in result["items"] if item["name"] == "板2")
+        self.assertEqual(self._filled(created["id"]), {
+            "A1": primer_a["name"],
+            "H12": primer_b["name"],
+        })
+        self.assertEqual(self._filled(kept["id"]), {"D4": primer_a["name"]})
+        self.assertEqual(len(plates.get_plate(self.db, created["id"])["wells"]), 96)
+
+    def test_import_sheet_rejects_duplicate_plate_names(self):
+        primer = self._primer()
+        plate = plates.save_plate(self.db, {"name": "板1"})
+        plates.set_wells(self.db, plate["id"], [
+            {"row": "A", "col": 1, "primer_name": primer["name"]},
+        ])
+        grid = self._grid([
+            ("板1", {"B2": primer["name"]}),
+            ("板1", {"C3": primer["name"]}),
+        ])
+        with self.assertRaisesRegex(ValueError, "板名重复：板1"):
+            plates.import_plate_sheet(self.db, grid)
+        self.assertEqual(self._filled(plate["id"]), {"A1": primer["name"]})
+        self.assertEqual(
+            [item["name"] for item in plates.list_plates(self.db)["items"]],
+            ["板1"],
+        )
+
+    def test_import_sheet_rejects_well_layout(self):
+        primer = self._primer()
+        plate = plates.save_plate(self.db, {"name": "板1"})
+        plates.set_wells(self.db, plate["id"], [
+            {"row": "A", "col": 1, "primer_name": primer["name"]},
+        ])
+        short = self._grid([("板1", {"A2": primer["name"]})])
+        short.pop()
+        with self.assertRaisesRegex(ValueError, "缺了 H12"):
+            plates.import_plate_sheet(self.db, short)
+        swapped = self._grid([("板1", {"A2": primer["name"]})])
+        swapped[1][0], swapped[2][0] = swapped[2][0], swapped[1][0]
+        with self.assertRaisesRegex(ValueError, "应为 A1"):
+            plates.import_plate_sheet(self.db, swapped)
+        extra = self._grid([("板1", {"A2": primer["name"]})])
+        extra.append(["I1", primer["name"]])
+        with self.assertRaisesRegex(ValueError, "多了 I1"):
+            plates.import_plate_sheet(self.db, extra)
+        nameless = self._grid([("", {"A1": primer["name"]})])
+        with self.assertRaisesRegex(ValueError, "第 2 列有引物名"):
+            plates.import_plate_sheet(self.db, nameless)
+        self.assertEqual(self._filled(plate["id"]), {"A1": primer["name"]})
+        self.assertEqual(plates.list_plates(self.db)["items"][0]["filled"], 1)
+
+    def test_import_sheet_rejects_unknown_primer(self):
+        primer = self._primer("KEEP-F")
+        other = self._primer("OTHER-F", "CCCC")
+        plate = plates.save_plate(self.db, {"name": "板1"})
+        plates.set_wells(self.db, plate["id"], [
+            {"row": "A", "col": 1, "primer_name": primer["name"]},
+        ])
+        grid = self._grid([
+            ("板1", {"A1": other["name"]}),
+            ("板2", {"A1": "没有这根"}),
+        ])
+        with self.assertRaisesRegex(ValueError, r"板2 的 A1「没有这根」"):
+            plates.import_plate_sheet(self.db, grid)
+        self.assertEqual(self._filled(plate["id"]), {"A1": primer["name"]})
+        self.assertEqual(
+            [item["name"] for item in plates.list_plates(self.db)["items"]],
+            ["板1"],
+        )
+
 
 class PrimerPlateApplyTests(DbTestCase):
     tables = PrimerPlateTests.tables

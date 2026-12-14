@@ -114,6 +114,15 @@ class PlateWellsRequest(BaseModel):
     wells: list[PlateWellItem] = Field(min_length=1, max_length=96)
 
 
+class PlateImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rows: list[list[str | int | float | None]] = Field(
+        min_length=1,
+        max_length=plates.MAX_IMPORT_ROWS,
+    )
+
+
 @router.get("/options", dependencies=[require(*OPTION_PERMISSIONS)])
 def primer_options(
     query: str | None = Query(default=None),
@@ -248,3 +257,8 @@ def primer_plate_delete(data: PlateIdRequest, db: Session = Depends(get_db)) -> 
 def primer_plate_wells(data: PlateWellsRequest, db: Session = Depends(get_db)) -> dict:
     wells = [item.model_dump() for item in data.wells]
     return success(plates.set_wells(db, data.id, wells))
+
+
+@router.post("/plates/import", dependencies=[require(EDIT_PERMISSION, audit="批量上传引物板")])
+def primer_plate_import(data: PlateImportRequest, db: Session = Depends(get_db)) -> dict:
+    return success(plates.import_plate_sheet(db, data.rows))

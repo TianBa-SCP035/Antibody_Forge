@@ -13,7 +13,7 @@
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
 | `molecular.page.primer` | `page` | 访问引物库页面；查询列表（`/list`）、表头筛选候选值（`/column_values`）、全选 ID（`/ids`）、导出 Excel（`/export`）及引物下拉选项（`/options`） |
-| `molecular.primer.edit` | `action` | 单条新增与修改（`/save`）、批量改系列/改方向/启停（`/batch_update`）、Excel 批量导入（`/batch_save`） |
+| `molecular.primer.edit` | `action` | 单条新增与修改（`/save`）、批量改系列/改方向/启停（`/batch_update`）、Excel 批量导入（`/batch_save`）、引物板批量上传（`/plates/import`） |
 | `molecular.primer.manage` | `action` | 单条删除和批量删除。只登记，不进角色包，不在这里授予 |
 | `molecular.page.library`、`molecular.page.library_detail` | `page` | 在文库构建列表与质控详情页调用 `GET /catalog/options` 查询启用引物 |
 
@@ -41,7 +41,9 @@
 
 ### 2.1 引物板
 
-表：`molecular_primer_plate`（板名唯一）、`molecular_primer_plate_well`（同一块板的行+列唯一）。规格固定 8 行 `A`–`H`、12 列 `1`–`12`，不能改成别的规格。一块板一个名字，名字由使用人自定，例如 `板1`、`板2`。孔只存引物字典 ID，空孔不落行；打开时按 96 孔返回，空孔没有引物名。引物名必须是 `molecular_primer_index_catalog` 里已有的名称，不新建引物。不新造权限码：查看沿用 `molecular.page.primer`（文库构建列表和质控页也能读，方便按孔选），新建、改名、删板、改孔沿用 `molecular.primer.edit`。
+表：`molecular_primer_plate`（板名唯一）、`molecular_primer_plate_well`（同一块板的行+列唯一）。规格固定 8 行 `A`–`H`、12 列 `1`–`12`，不能改成别的规格。一块板一个名字，名字由使用人自定，例如 `板1`、`板2`。孔只存引物字典 ID，空孔不落行；打开时按 96 孔返回，空孔没有引物名。引物名必须是 `molecular_primer_index_catalog` 里已有的名称，不新建引物。不新造权限码：查看沿用 `molecular.page.primer`（文库构建列表和质控页也能读，方便按孔选），新建、改名、删板、改孔、批量上传沿用 `molecular.primer.edit`。
+
+批量上传读第一张工作表。第 1 行从第 2 列起是板名，第 1 列第 1 格可空；第 1 列从第 2 行起必须是 `A1`、`A2`…`A12`、`B1`…`H12` 共 96 行。交叉格是该孔引物名，空格子表示这个孔没有名字。库里没有这块板名就新建一块 8×12；已有同名板按这张表覆盖整块孔（有字写入，空格子清掉）。同一张表板名重复、孔名缺了多了或顺序不对、引物名对不上引物库（与单孔保存同一套：去掉首尾空白后按名称精确匹配），整张表不写入。不回填旧板，也不改文库构建里按孔选引物。一次最多 100 块板。
 
 ## 3. 页面操作
 
@@ -73,6 +75,8 @@
 ### 3.4 引物板
 
 页头「引物板」打开弹窗。左边按板名列出已有板，可新建、改名、删除整块板（只删板和孔，不删引物库）。右边是 8×12 孔。点一个孔，从引物库已有名称里选一个，或清空。板名只用来认出是哪块板。
+
+弹窗上方有「批量上传」和「下载模板」。模板是空表：第 1 列 96 个孔名，第 2 列表头空着填板名，多块板往右加列。上传失败时说明原因，不改已有板。
 
 ### 3.5 导入与导出
 
@@ -107,3 +111,4 @@
 | `POST` | `/api/molecular-cell/library-orders/catalog/plates/save` | `molecular.primer.edit` | 新建或改板名 |
 | `POST` | `/api/molecular-cell/library-orders/catalog/plates/delete` | `molecular.primer.edit` | 删除整块板及其孔 |
 | `POST` | `/api/molecular-cell/library-orders/catalog/plates/wells` | `molecular.primer.edit` | 改指定孔的引物名。空名字清空该孔。名字必须已在引物库 |
+| `POST` | `/api/molecular-cell/library-orders/catalog/plates/import` | `molecular.primer.edit` | 按模板批量新建或覆盖引物板。校验失败整表不写 |

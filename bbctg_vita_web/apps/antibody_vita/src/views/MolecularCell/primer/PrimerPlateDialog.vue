@@ -1,5 +1,17 @@
 <template>
   <ElDialog v-model="visible" title="引物板" width="980px" append-to-body @open="loadPlates">
+    <div class="plate-tools">
+      <ElButton :disabled="!canEdit" :loading="uploading" @click="pickUpload">批量上传</ElButton>
+      <ElButton :disabled="uploading" @click="downloadTemplate">下载模板</ElButton>
+      <p class="plate-hint">第 1 行从第 2 列起填板名，多块板往右加列。第 1 列是 A1 到 H12，空格子会清掉该孔。</p>
+      <input
+        ref="fileInput"
+        class="plate-file"
+        type="file"
+        accept=".xlsx,.xls"
+        @change="onUploadFile"
+      />
+    </div>
     <div class="plate-layout">
       <aside class="plate-list">
         <div class="plate-create">
@@ -63,11 +75,12 @@ import {
   ElSelect,
 } from 'element-plus'
 
-import { notifyApiError } from '#/api/errors'
+import { notifyApiError, resolveUserMessage } from '#/api/errors'
 import {
   deletePrimerPlate,
   fetchPrimerPlate,
   fetchPrimerPlates,
+  importPrimerPlates,
   savePrimerPlate,
   savePrimerPlateWells,
 } from '#/api/primerCatalog'
@@ -93,6 +106,8 @@ const newName = ref('')
 const rename = ref('')
 const saving = ref(false)
 const savingWell = ref(false)
+const uploading = ref(false)
+const fileInput = ref(null)
 const wellVisible = ref(false)
 const wellTarget = ref(null)
 const wellPrimer = ref('')
@@ -208,6 +223,108 @@ function onEditWell(well) {
   wellVisible.value = true
 }
 
+function pickUpload() {
+  if (!props.canEdit || uploading.value) {
+    if (!props.canEdit) ElMessage.warning('您没有权限编辑引物库')
+    return
+  }
+  fileInput.value?.click()
+}
+
+function cellText(value) {
+  if (value == null) return ''
+  return String(value).trim()
+}
+
+function localError(message) {
+  const error = new Error(message)
+  error.localSheet = true
+  return error
+}
+
+async function readPlateSheet(file) {
+  const lower = String(file.name || '').toLowerCase()
+  if (!lower.endsWith('.xlsx') && !lower.endsWith('.xls')) {
+    throw localError('请上传 Excel 文件')
+  }
+  let matrix = []
+  try {
+    const XLSX = await import('xlsx')
+    const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' })
+    const sheetName = workbook.SheetNames[0]
+    if (!sheetName) throw localError('文件里没有表')
+    const raw = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+      header: 1,
+      defval: '',
+      raw: false,
+    })
+    matrix = Array.isArray(raw) ? raw : []
+  } catch (error) {
+    if (error && error.localSheet) throw error
+    throw localError('文件解析失败')
+  }
+  const rows = matrix.map((row) => (Array.isArray(row) ? row : []).map((cell) => cellText(cell)))
+  if (!rows.length) throw localError('文件里没有内容')
+  if (rows.length > 1000) {
+    throw localError('孔名行数不对。模板从第 2 行起是 A1 到 H12，共 96 行。')
+  }
+  return rows
+}
+
+function importSummary(result) {
+  const parts = []
+  if (result.created) parts.push(`新建 ${result.created} 块`)
+  if (result.updated) parts.push(`覆盖 ${result.updated} 块`)
+  return parts.length ? parts.join('，') : '已按表写入'
+}
+
+async function onUploadFile(event) {
+  const input = event?.target
+  const file = input?.files?.[0]
+  if (input) input.value = ''
+  if (!file || uploading.value) return
+  if (!props.canEdit) {
+    ElMessage.warning('您没有权限编辑引物库')
+    return
+  }
+  uploading.value = true
+  try {
+    const rows = await readPlateSheet(file)
+    const result = await importPrimerPlates(rows)
+    const first = result?.items?.[0]
+    if (first?.id) currentId.value = first.id
+    await loadPlates()
+    ElMessage.success(importSummary(result || {}))
+  } catch (error) {
+    const message = error?.localSheet
+      ? error.message
+      : resolveUserMessage(error, { messages: { default: '批量上传失败' } }).message
+    await ElMessageBox.alert(message, '批量上传', {
+      type: 'warning',
+      confirmButtonText: '知道了',
+    })
+  } finally {
+    uploading.value = false
+  }
+}
+
+async function downloadTemplate() {
+  try {
+    const XLSX = await import('xlsx')
+    const rows = [['', '']]
+    for (const row of 'ABCDEFGH') {
+      for (let col = 1; col <= 12; col += 1) rows.push([`${row}${col}`, ''])
+    }
+    const sheet = XLSX.utils.aoa_to_sheet(rows)
+    sheet['!cols'] = [{ wch: 8 }, { wch: 18 }]
+    const book = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(book, sheet, '引物板')
+    XLSX.writeFile(book, '引物板模板.xlsx')
+  } catch (error) {
+    notifyApiError(error, { messages: { default: '下载模板失败' } })
+  }
+}
+
 async function saveWell() {
   if (!props.canEdit || !detail.value || !wellTarget.value) return
   savingWell.value = true
@@ -234,6 +351,20 @@ async function saveWell() {
 </script>
 
 <style scoped>
+.plate-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.plate-tools .plate-hint {
+  flex: 1 1 280px;
+  margin: 0;
+}
+.plate-file {
+  display: none;
+}
 .plate-layout {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);

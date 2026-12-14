@@ -167,6 +167,17 @@ export function savePrimerPlateWells(data: {
   });
 }
 
+export function importPrimerPlates(rows: Array<Array<string | number | null>>) {
+  return requestClient.post<{
+    created: number;
+    updated: number;
+    items: Array<{ id: number; name: string }>;
+  }>(`${BASE}/plates/import`, { rows }, {
+    timeout: 120_000,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function exportPrimerCatalog(data: PrimerListQuery) {
   return requestClient.download(`${BASE}/export`, {
     data,

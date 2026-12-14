@@ -476,6 +476,7 @@ export default {
     },
     statusTone(status) {
       const text = String(status || '')
+      if (text === '有质粒') return 'warning'
       if (text.includes('完成')) return 'success'
       if (text.includes('中')) return 'primary'
       return 'info'

@@ -20,6 +20,10 @@ export function fetchDiscoveryWorkbenchRecordedTargets(keyword = '') {
   return fetchRecordedTargets('/discovery/workbench/recorded_targets', keyword);
 }
 
+export function fetchDiscoveryPlateDetections(plateNo: string) {
+  return requestClient.post('/discovery/workbench/plate_detections', { plate_no: plateNo }, skipGlobalErrorHandler);
+}
+
 export function fetchDiscoveryWorkbenchList(data: any, config?: PostConfig) {
   return requestClient.post('/discovery/workbench/list', data, {
     ...skipGlobalErrorHandler,

@@ -316,3 +316,62 @@ export const SHEET_HEADER_ALIASES = Object.freeze({
   小鼠只数: 'mouse_count',
   品系: 'mouse_strain',
 })
+
+const PLATE_VIEW_SKIP = new Set(['', '/', '板号从1开始'])
+const PLATE_DATE_PREFIX = /^[0-9]+-/
+const PLATE_TAIL_LETTER = /-([A-Za-z][0-9]+)$/
+const PLATE_TAIL_DIGITS = /-([0-9]+)$/
+const PLATE_SHORT_TAIL = /^([A-Za-z][0-9]+|[0-9]+)$/
+
+function compactPlateLine(line) {
+  return String(line || '').replace(/ /g, '').replace(/，/g, ',').replace(/、/g, ',').replace(/\./g, ',')
+}
+
+function splitDatedPlate(token) {
+  const date = (String(token).match(PLATE_DATE_PREFIX) || [''])[0]
+  const bare = date ? token.slice(date.length) : token
+  const tail = bare.match(PLATE_TAIL_LETTER) || bare.match(PLATE_TAIL_DIGITS)
+  if (!tail) return null
+  const plateTail = tail[1]
+  const prefix = bare.slice(0, bare.length - plateTail.length)
+  if (!prefix.endsWith('-') || prefix === '-') return null
+  return {
+    date,
+    prefix,
+    text: `${date}${prefix}${plateTail}`,
+    plate: `${prefix}${plateTail}`,
+  }
+}
+
+function expandPlateLine(line) {
+  const tokens = compactPlateLine(line).split(',').filter(Boolean)
+  if (!tokens.length) return []
+  const first = splitDatedPlate(tokens[0])
+  if (!first) return []
+  const blocks = [{ text: first.text, plate: first.plate }]
+  for (const token of tokens.slice(1)) {
+    if (PLATE_SHORT_TAIL.test(token)) {
+      blocks.push({ text: `${first.date}${first.prefix}${token}`, plate: `${first.prefix}${token}` })
+      continue
+    }
+    const next = splitDatedPlate(token)
+    if (next) blocks.push({ text: next.text, plate: next.plate })
+  }
+  return blocks
+}
+
+/** 工作台板号格里每一块具体板号。空、斜杠、「板号从1开始」只留原文，没有查看用的 plate。 */
+export function plateViewBlocks(value) {
+  const blocks = []
+  for (const raw of String(value ?? '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trim()
+    if (!line) continue
+    if (PLATE_VIEW_SKIP.has(compactPlateLine(line))) {
+      blocks.push({ text: line, plate: '' })
+      continue
+    }
+    const expanded = expandPlateLine(line)
+    blocks.push(...(expanded.length ? expanded : [{ text: line, plate: '' }]))
+  }
+  return blocks
+}

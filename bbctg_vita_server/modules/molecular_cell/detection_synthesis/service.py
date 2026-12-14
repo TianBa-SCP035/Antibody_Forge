@@ -1,6 +1,7 @@
 """检测与合成：PCR 转染点交接后建单。结题只改本单；交接在合成与验证新建常规合成。删除只删本单和子表，不改转染单。"""
 
 import io
+import json
 import re
 import secrets
 import string
@@ -117,6 +118,55 @@ def _plate_numbers(rows: Any) -> list[str]:
         if text and text not in seen:
             seen.append(text)
     return seen
+
+
+_PLATE_SKIP = frozenset({"", "/", "板号从1开始"})
+_PLATE_DATE = re.compile(r"^[0-9]+-")
+
+
+def _stored_plates(value: Any) -> list[str]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item or "").strip()]
+
+
+def plate_match_keys(value: Any) -> set[str]:
+    """一块板的对照键：原文，以及去掉开头日期后的那一段。大小写折叠，不拆逗号，不做子串。"""
+    text = str(value or "").strip()
+    if not text or text in _PLATE_SKIP or len(text) > 200:
+        return set()
+    keys = {text.casefold()}
+    stripped = _PLATE_DATE.sub("", text, count=1).strip()
+    if stripped and stripped not in _PLATE_SKIP and stripped != text:
+        keys.add(stripped.casefold())
+    return keys
+
+
+def orders_for_plate(db: Session, plate: Any) -> list[dict[str, Any]]:
+    """按一块板精确对上检测单。只回单号和靶点，不回整份列表，也不带出别的板号。"""
+    wanted = plate_match_keys(plate)
+    if not wanted:
+        return []
+    rows = db.scalars(select(_O).order_by(_O.id)).all()
+    found: list[dict[str, Any]] = []
+    for row in rows:
+        held: set[str] = set()
+        for item in _stored_plates(row.plate_nos):
+            held |= plate_match_keys(item)
+        if not held & wanted:
+            continue
+        found.append({
+            "id": row.id,
+            "detection_order_id": row.detection_order_id,
+            "target_name": row.target_name or "",
+            "project_code": row.project_code or "",
+        })
+    return found
 
 
 def _uploads_root() -> Path:

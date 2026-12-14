@@ -1032,6 +1032,66 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(spec.actions[0].name, "删除检测与合成")
         self.assertEqual(spec.actions[0].code, "molecular.detection_synthesis.edit")
 
+    def test_orders_for_plate_matches_one_block_and_hides_the_list(self):
+        self.db.add_all([
+            MolecularDetectionOrder(
+                detection_order_id="DET-PLATE-1",
+                source_transfection_id=901,
+                source_transfection_order_id="TRF-PLATE-1",
+                target_name="IL36R",
+                project_code="P1",
+                plate_nos=["IL36R-BC-20", "IL36R-BC-21"],
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET-PLATE-2",
+                source_transfection_id=902,
+                source_transfection_order_id="TRF-PLATE-2",
+                target_name="C1q",
+                project_code="P2",
+                plate_nos=["C1Q-BC-6"],
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET-PLATE-3",
+                source_transfection_id=903,
+                source_transfection_order_id="TRF-PLATE-3",
+                target_name="IL36R",
+                project_code="P3",
+                plate_nos=["IL36R-BC-20"],
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+        ])
+        self.db.commit()
+        dated = detection.orders_for_plate(self.db, "20261122-IL36R-BC-20")
+        self.assertEqual([item["detection_order_id"] for item in dated], ["DET-PLATE-1", "DET-PLATE-3"])
+        self.assertEqual(set(dated[0]), {"id", "detection_order_id", "target_name", "project_code"})
+        self.assertEqual(detection.orders_for_plate(self.db, "C1q-BC-6")[0]["target_name"], "C1q")
+        self.assertEqual(detection.orders_for_plate(self.db, "IL36R-BC-2"), [])
+        self.assertEqual(detection.orders_for_plate(self.db, "20261122-IL36R-BC-20,21"), [])
+        self.assertEqual(detection.orders_for_plate(self.db, "/"), [])
+        self.assertEqual(detection.orders_for_plate(self.db, "板号从1开始"), [])
+
+    def test_plate_lookup_stays_on_workbench_page(self):
+        from modules.discovery.workbench import routes as workbench_routes
+
+        plate_route = next(route for route in workbench_routes.router.routes if route.path == "/plate_detections")
+        requirement = next(
+            dep.dependency for dep in plate_route.dependencies if isinstance(dep.dependency, PermissionRequirement)
+        )
+        self.assertEqual(requirement.codes, ("discovery.page.workbench",))
+        self.assertEqual(
+            _requirement("/product").codes,
+            ("molecular.page.detection_synthesis", "discovery.page.workbench"),
+        )
+        self.assertEqual(_requirement("/list").codes, ("molecular.page.detection_synthesis",))
+        self.assertNotIn("discovery.page.workbench", _requirement("/product/save").codes)
+        for path in ("/product/elisa/{plate_id}/file", "/product/facs/{file_id}"):
+            self.assertIn("discovery.page.workbench", _requirement(path).codes)
+
     def _child_count(self, model, order_id):
         return int(self.db.scalar(
             select(func.count()).select_from(model).where(model.order_id == order_id)

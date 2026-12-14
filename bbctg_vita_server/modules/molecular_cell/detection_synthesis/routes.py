@@ -15,6 +15,7 @@ from modules.system.audit_routes import audit, audit_quiet, permission_action
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.detection_synthesis"
+WORKBENCH_PAGE = "discovery.page.workbench"
 EDIT_PERMISSION = "molecular.detection_synthesis.edit"
 STATUS_PERMISSION = "molecular.detection_synthesis.status_edit"
 MANAGE_PERMISSION = "molecular.detection_synthesis.manage"
@@ -204,7 +205,7 @@ def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
     return FileResponse(path, filename=name)
 
 
-@router.post("/product", dependencies=[require(PAGE_PERMISSION), audit_quiet("查询检测产物详情", "detection_synthesis")])
+@router.post("/product", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE), audit_quiet("查询检测产物详情", "detection_synthesis")])
 def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.get_product(db, data.id))
 
@@ -229,7 +230,7 @@ def clear_elisa(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.clear_elisa_file(db, data.id))
 
 
-@router.get("/product/elisa/{plate_id}/file", dependencies=[require(PAGE_PERMISSION)])
+@router.get("/product/elisa/{plate_id}/file", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
 def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> FileResponse:
     path, name = product.elisa_download(db, plate_id)
     return FileResponse(path, filename=name)
@@ -250,7 +251,7 @@ def delete_facs(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.delete_facs(db, data.id))
 
 
-@router.get("/product/facs/{file_id}", dependencies=[require(PAGE_PERMISSION)])
+@router.get("/product/facs/{file_id}", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
 def download_facs(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
     path, name = product.facs_download(db, file_id)
     return FileResponse(path, filename=name)

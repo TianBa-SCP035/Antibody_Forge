@@ -398,6 +398,20 @@
             @change="persistRow(row, 'boost_date')"
           />
         </template>
+        <template #plate_nos="{ row }">
+          <div class="plate-nos-blocks">
+            <div v-for="(block, index) in plateBlocks(row.plate_nos)" :key="`${row.id}-${index}`" class="plate-nos-block">
+              <span class="plate-nos-text">{{ block.text }}</span>
+              <button
+                v-if="block.plate"
+                type="button"
+                class="plate-nos-view"
+                @click.stop="openPlateProduct(block.plate)"
+                @mousedown.stop
+              >查看</button>
+            </div>
+          </div>
+        </template>
         <template #actions="{ row }">
           <DiscoveryRowActions
             :row="row"
@@ -530,6 +544,25 @@
       :can-edit="canEdit"
       :can-checkout="canCheckoutCellBank"
     />
+    <el-dialog
+      v-model="plateChoiceVisible"
+      class="plate-choice-dialog"
+      title="这张板对上多张检测单"
+      width="420px"
+      append-to-body
+    >
+      <p class="plate-choice-hint">选一张打开产物实验详情。</p>
+      <button
+        v-for="item in plateChoices"
+        :key="item.id"
+        type="button"
+        class="plate-choice-item"
+        @click="choosePlateDetection(item)"
+      >
+        {{ item.detection_order_id }} · {{ item.target_name || '无靶点' }}
+      </button>
+    </el-dialog>
+    <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEditDetection" />
   </div>
 </template>
 
@@ -543,6 +576,7 @@ import {
   ElButton,
   ElCard,
   ElDatePicker,
+  ElDialog,
   ElIcon,
   ElInput,
   ElMessage,
@@ -597,6 +631,7 @@ import {
   DISCOVERY_WORKBENCH_EDIT,
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
   fetchDiscoveryWorkbenchRecordedTargets,
+  fetchDiscoveryPlateDetections,
 } from '#/api/discoveryWorkbench'
 import { SERUM_PAGE_DETAIL } from '#/api/serum'
 import { LIBRARY_CHECKOUT_REVIEW, LIBRARY_HANDOFF } from '#/api/molecularLibrary'
@@ -606,6 +641,8 @@ import { uniqueNames } from '#/utils/userOptions'
 import ListFilterSelect from '#/components/ListFilterSelect.vue'
 import UserSelect from '#/components/UserSelect.vue'
 import { dateBreakRowClass } from '#/components/workbench/dateBreakRowClass'
+import DetectionProductDrawer from '#/views/MolecularCell/detection/DetectionProductDrawer.vue'
+import { DETECTION_EDIT } from '#/api/molecularDetection'
 import DiscoveryCellBankDialog from './DiscoveryCellBankDialog.vue'
 import DiscoveryRowActions from './DiscoveryRowActions.vue'
 import { hasDiscoveryFocus, takeDiscoveryFocus } from './discoveryFocus'
@@ -621,6 +658,7 @@ import {
   SHEET_HEADER_ALIASES,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
+  plateViewBlocks,
 } from './discoveryColumns'
 
 const QUEUE_TERMINAL_STATUSES = ['已完成', '已取消']
@@ -716,6 +754,7 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER, aliases: SHEET_HEADER_ALIASES },
   components: {
     AdvancedOpsBar,
+    DetectionProductDrawer,
     DiscoveryCellBankDialog,
     DiscoveryRowActions,
     DiscoveryPriorScreeningCell,
@@ -723,6 +762,7 @@ export default {
     ElButton,
     ElCard,
     ElDatePicker,
+    ElDialog,
     ElIcon,
     ElInput,
     ElOption,
@@ -787,6 +827,11 @@ export default {
       consumingCreated: false,
       handoffVisible: false,
       handoffRow: null,
+      productVisible: false,
+      productRow: null,
+      plateChoiceVisible: false,
+      plateChoices: [],
+      plateLookupSeq: 0,
     }
   },
   computed: {
@@ -795,6 +840,9 @@ export default {
     },
     canEdit() {
       return this.canFullEdit || hasAccessCode(this.userStore.userInfo, DISCOVERY_WORKBENCH_IMMUNE_EDIT)
+    },
+    canEditDetection() {
+      return hasAccessCode(this.userStore.userInfo, DETECTION_EDIT)
     },
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, ...LIBRARY_HANDOFF)
@@ -1202,6 +1250,45 @@ export default {
     onLibraryHandoffCreated() {
       this.getList({ flushEditor: false })
     },
+    plateBlocks(value) {
+      return plateViewBlocks(value)
+    },
+    async openPlateProduct(plate) {
+      const seq = (this.plateLookupSeq || 0) + 1
+      this.plateLookupSeq = seq
+      try {
+        const data = await fetchDiscoveryPlateDetections(plate)
+        if (seq !== this.plateLookupSeq) return
+        const items = Array.isArray(data?.items) ? data.items : []
+        if (!items.length) {
+          ElMessage.warning('没有这张板的检测单')
+          return
+        }
+        if (items.length === 1) {
+          this.showDetectionProduct(items[0])
+          return
+        }
+        this.plateChoices = items
+        this.plateChoiceVisible = true
+      } catch (error) {
+        if (seq !== this.plateLookupSeq) return
+        notifyApiError(error, { messages: { default: '查询检测单失败' } })
+      }
+    },
+    choosePlateDetection(item) {
+      this.plateChoiceVisible = false
+      this.showDetectionProduct(item)
+    },
+    showDetectionProduct(item) {
+      if (!item?.id) return
+      this.productRow = {
+        id: item.id,
+        detection_order_id: item.detection_order_id,
+        target_name: item.target_name,
+        project_code: item.project_code,
+      }
+      this.productVisible = true
+    },
     deleteConfirmText(row) {
       return `确认删除安排 ${row.project_code || row.target_name || `#${row.id}`}？删除后不可恢复。`
     },
@@ -1315,5 +1402,55 @@ td.plate-nos-cell .cell {
   overflow-wrap: anywhere;
   line-height: 1.4;
   text-align: left;
+}
+.plate-nos-blocks {
+  white-space: normal;
+}
+.plate-nos-block {
+  position: relative;
+  min-height: 22px;
+  padding-right: 36px;
+  text-align: left;
+}
+.plate-nos-text {
+  display: block;
+  line-height: 1.4;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.plate-nos-view {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+</style>
+
+<style>
+.plate-choice-dialog .plate-choice-hint {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+}
+.plate-choice-dialog .plate-choice-item {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--el-text-color-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.plate-choice-dialog .plate-choice-item:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
 }
 </style>

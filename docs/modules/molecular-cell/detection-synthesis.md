@@ -13,7 +13,7 @@
 
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
-| `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果 |
+| `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果。发现工作台页面码也能看这一张产物详情和下载 ELISA / FACS，不能打开检测列表 |
 | `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、序列分析人；上传和删除测序文件；手填产物实验详情并上传结果。也能改进度。备注不在这里 |
 | `molecular.detection_synthesis.manage` | `action` | 送测日期、合成日期、备注、结题、交接、删除整张检测单。只登记，不进角色包，不在这里授予。总管理杨静（工号 BJ1404）同样能改备注，超级管理员不算 |
 | `molecular.detection_synthesis.status_edit` | `action` | 只改进度 `source_status`。不进任何角色或权限包，个人特批另开。不能改其他字段，不能结题、交接、删除整张检测单、上传或删除文件 |
@@ -45,7 +45,7 @@
 - **ELISA**：多板用页签。每板手填二维码编号、免疫阶段、八行稀释度。新建板的稀释度先写成 100、500、2500、12500、62500、312500、1562500，最后一行空着，可以改。上传 Excel（xlsx、xls、csv）后按表里的吸光度做 8×12 预览，空孔留空。认不出吸光度时文件仍保存，可以下载原文件。不生成二维码。表 `molecular_detection_elisa`。
 - **FACS**：上传结果文件后查看和下载。图片可在页里看，其他文件下载。不排效价那种板。表 `molecular_detection_facs_file`。接受 xlsx、xls、csv、png、jpg、jpeg、gif、webp、pdf、tif、tiff、fcs。
 
-保存靶标和阳性对照时按当前表格整表重写。ELISA 板按编号保留，去掉的板连同 Excel 一起删。有编辑权限的人才能改，只读的人可以打开和下载。
+保存靶标和阳性对照时按当前表格整表重写。ELISA 板按编号保留，去掉的板连同 Excel 一起删。有编辑权限的人才能改，只读的人可以打开和下载。发现工作台板号上的「查看」打开的是同一张抽屉：没有检测与合成编辑权时只读。
 
 ## 4. 手填和文件
 
@@ -78,11 +78,11 @@
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
 | `GET` | `/files/{file_id}` | 页面 | 下载测序文件 |
-| `POST` | `/product` | 页面 | 当前检测单的产物实验详情 |
+| `POST` | `/product` | 页面，或发现工作台页面 | 当前检测单的产物实验详情 |
 | `POST` | `/product/save` | 编辑 | 保存靶标、阳性对照和 ELISA 板信息 |
 | `POST` | `/product/elisa/upload` | 编辑 | 表单字段 `plate_id`、`file` |
 | `POST` | `/product/elisa/clear` | 编辑 | 去掉某一板的 Excel，板还在 |
-| `GET` | `/product/elisa/{plate_id}/file` | 页面 | 下载 ELISA Excel |
+| `GET` | `/product/elisa/{plate_id}/file` | 页面，或发现工作台页面 | 下载 ELISA Excel |
 | `POST` | `/product/facs/upload` | 编辑 | 表单字段 `order_id`、`file` |
 | `POST` | `/product/facs/delete` | 编辑 | 删除一个 FACS 结果文件 |
-| `GET` | `/product/facs/{file_id}` | 页面 | 下载 FACS 结果 |
+| `GET` | `/product/facs/{file_id}` | 页面，或发现工作台页面 | 下载 FACS 结果 |

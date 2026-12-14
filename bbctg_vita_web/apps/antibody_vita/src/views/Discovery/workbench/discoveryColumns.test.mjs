@@ -9,6 +9,7 @@ import {
   SHEET_COLUMNS,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
+  plateViewBlocks,
 } from './discoveryColumns.js'
 
 function keys(columns) {
@@ -70,4 +71,22 @@ test('Excel 仍是既往筛选、靶点批号、阳性细胞数、板号，详�
     'target_batch_no',
     'plate_nos',
   ])
+})
+
+test('板号格按一块板拆开，空板和占位没有查看键', () => {
+  assert.deepEqual(plateViewBlocks('20261123-ACVR2A&ACVR2B-D-32,33'), [
+    { text: '20261123-ACVR2A&ACVR2B-D-32', plate: 'ACVR2A&ACVR2B-D-32' },
+    { text: '20261123-ACVR2A&ACVR2B-D-33', plate: 'ACVR2A&ACVR2B-D-33' },
+  ])
+  assert.deepEqual(plateViewBlocks('20261122-IL36R-BC-20'), [
+    { text: '20261122-IL36R-BC-20', plate: 'IL36R-BC-20' },
+  ])
+  assert.deepEqual(plateViewBlocks('20231208-CD3-B4,B3\n/\n板号从1开始'), [
+    { text: '20231208-CD3-B4', plate: 'CD3-B4' },
+    { text: '20231208-CD3-B3', plate: 'CD3-B3' },
+    { text: '/', plate: '' },
+    { text: '板号从1开始', plate: '' },
+  ])
+  assert.deepEqual(plateViewBlocks('20200101-Xen-PL1'), [{ text: '20200101-Xen-PL1', plate: '' }])
+  assert.deepEqual(plateViewBlocks(''), [])
 })

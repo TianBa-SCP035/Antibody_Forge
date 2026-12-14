@@ -10,7 +10,9 @@ from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
+from modules.system.audit_routes import audit_quiet
 from modules.discovery.workbench import cell_bank, prior_screening, service
+from modules.molecular_cell.detection_synthesis.service import orders_for_plate
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
 
@@ -56,6 +58,11 @@ class WorkbenchReorderRequest(BaseModel):
     target_id: int = Field(gt=0)
 
 
+class PlateDetectionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plate_no: str = Field(min_length=1, max_length=200)
+
+
 class PriorScreeningRemoveRequest(BaseModel):
     id: int = Field(gt=0)
     file: str = ""
@@ -80,6 +87,15 @@ class CellBankSaveRequest(BaseModel):
     frozen_on: str | None = None
     operator: str | None = None
     remark: str | None = None
+
+
+@router.post(
+    "/plate_detections",
+    dependencies=[require(WORKBENCH_VIEW_PERMISSION), audit_quiet("按板号查询检测单", "discovery_workbench")],
+)
+def plate_detections(data: PlateDetectionRequest, db: Session = Depends(get_db)) -> dict:
+    """按一块板号对检测单。不返回检测列表。"""
+    return success({"items": orders_for_plate(db, data.plate_no)})
 
 
 @router.post("/list", dependencies=[require(WORKBENCH_VIEW_PERMISSION)])

@@ -25,7 +25,9 @@ from modules.molecular_cell.lnp.weekly_service import (
     _apply_draft,
     _clamp_weekly,
     _yield_inputs_changed,
+    attach_type_mismatch,
     parse_week_start,
+    push_yield,
 )
 from utils.clock import now_local
 from utils.workbench_queue import lock_queue
@@ -103,6 +105,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "other_component": draft.get("other_component"),
             "rna_kind": draft.get("rna_kind"),
             "segment_choice": draft.get("segment_choice"),
+            "antigen_name": draft.get("antigen_name"),
             "confirmed": confirmed,
             "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
         }
@@ -112,6 +115,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
         items.append(item)
     for row in _manual_rows(db, monday):
         items.append(_manual_item(row, viewer))
+    attach_type_mismatch(db, items)
     return {
         "week_start": monday.isoformat(),
         "week_label": week_span_label(monday),
@@ -157,6 +161,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "other_component": row.other_component,
         "rna_kind": row.rna_kind,
         "segment_choice": row.segment_choice,
+        "antigen_name": row.antigen_name,
         "confirmed": confirmed,
         "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
         "manual": True,
@@ -276,6 +281,7 @@ def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | Non
     row.status = STATUS_DONE
     row.confirmed_by = (actor or "").strip() or None
     row.confirmed_at = now_local()
+    push_yield(db, row)
     db.flush()
     from modules.molecular_cell.menu_unread.service import remember_new
     remember_new(db, "lnp_weekly", row.id)
@@ -309,10 +315,14 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
     if clear_yield:
         row.mrna_amount = None
         row.mrna_conc = None
+        row.mrna_volume = None
+    row.rna_kind = _clamp_weekly("rna_kind", draft.get("rna_kind"))
+    row.segment_choice = _clamp_weekly("segment_choice", draft.get("segment_choice"))
     name = (actor or "").strip()
     row.status = STATUS_DONE
     row.confirmed_by = name or None
     row.confirmed_at = now_local()
+    push_yield(db, row)
     if created:
         db.flush()
         from modules.molecular_cell.menu_unread.service import remember_new

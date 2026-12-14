@@ -475,6 +475,82 @@ def _add_weekly_manual_columns(*, inplace: bool) -> None:
             found.add(name)
 
 
+_MRNA_SEGMENT_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_mrna_stock' "
+    "AND COLUMN_NAME = 'segment'"
+)
+_MRNA_SEGMENT_ADD_INSTANT = text(
+    "ALTER TABLE molecular_mrna_stock "
+    "ADD COLUMN segment VARCHAR(64) NULL COMMENT '区段' AFTER species, "
+    "ALGORITHM=INSTANT"
+)
+_MRNA_SEGMENT_ADD_INPLACE = text(
+    "ALTER TABLE molecular_mrna_stock "
+    "ADD COLUMN segment VARCHAR(64) NULL COMMENT '区段' AFTER species, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+_WEEKLY_VOLUME_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_lnp_weekly' "
+    "AND COLUMN_NAME = 'mrna_volume'"
+)
+_WEEKLY_VOLUME_ADD_INSTANT = text(
+    "ALTER TABLE molecular_lnp_weekly "
+    "ADD COLUMN mrna_volume VARCHAR(255) NULL COMMENT 'mRNA体积，按批出库量除以浓度' "
+    "AFTER mrna_conc, "
+    "ALGORITHM=INSTANT"
+)
+_WEEKLY_VOLUME_ADD_INPLACE = text(
+    "ALTER TABLE molecular_lnp_weekly "
+    "ADD COLUMN mrna_volume VARCHAR(255) NULL COMMENT 'mRNA体积，按批出库量除以浓度' "
+    "AFTER mrna_conc, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _add_missing_column(exists_sql, add_sql) -> None:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if int(conn.execute(exists_sql).scalar() or 0):
+            return
+        conn.execute(add_sql)
+
+
+def _ensure_one_column(exists_sql, instant_sql, inplace_sql, label: str) -> None:
+    try:
+        _add_missing_column(exists_sql, instant_sql)
+    except Exception:
+        logger.exception("%s INSTANT 加列失败，改试 INPLACE", label)
+        try:
+            _add_missing_column(exists_sql, inplace_sql)
+        except Exception:
+            logger.exception("%s 加列失败", label)
+
+
+def _ensure_mrna_segment_and_weekly_volume() -> None:
+    """local/test/prod 同库。库存区段和每周体积缺了才加，已有则跳过。旧行不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("mrna_segment_weekly_volume") as acquired:
+            if not acquired:
+                logger.error("mRNA区段和每周体积加列没拿到锁")
+                return
+            _ensure_one_column(
+                _MRNA_SEGMENT_EXISTS, _MRNA_SEGMENT_ADD_INSTANT, _MRNA_SEGMENT_ADD_INPLACE, "mRNA库区段",
+            )
+            _ensure_one_column(
+                _WEEKLY_VOLUME_EXISTS, _WEEKLY_VOLUME_ADD_INSTANT, _WEEKLY_VOLUME_ADD_INPLACE, "每周mRNA体积",
+            )
+    except Exception:
+        logger.exception("mRNA区段或每周体积加列失败")
+
+
 def _ensure_weekly_manual_columns() -> None:
     """local/test/prod 同库。手填中转要存的列缺了才加，已有则跳过。旧行不回填。"""
     if "pytest" in sys.modules:
@@ -573,6 +649,7 @@ def create_app() -> FastAPI:
         _ensure_serum_antigen_rna_kind()
         _ensure_serum_segment_choice()
         _ensure_weekly_manual_columns()
+        _ensure_mrna_segment_and_weekly_volume()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         if settings.should_start_scheduler:

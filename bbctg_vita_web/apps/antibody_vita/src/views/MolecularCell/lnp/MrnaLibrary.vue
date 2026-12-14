@@ -25,7 +25,7 @@
         v-model="listQuery.keyword"
         class="filter-keyword"
         clearable
-        placeholder="项目编号、库编号、靶点、种属、批号"
+        placeholder="项目编号、库编号、靶点、种属、区段、批号"
         @keyup.enter="handleFilter"
         @clear="handleFilter"
       />
@@ -55,6 +55,7 @@
         <ElTableColumn prop="library_no" label="库编号" width="110" show-overflow-tooltip />
         <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" />
+        <ElTableColumn prop="segment" label="区段" width="100" show-overflow-tooltip />
         <ElTableColumn prop="batch_no" label="批号" width="100" />
         <ElTableColumn prop="location_text" label="库存位置" min-width="160" show-overflow-tooltip />
         <ElTableColumn prop="order_qty" label="下单量" width="90" />
@@ -255,7 +256,7 @@ import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_E
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
-const EDITABLE = ['project_code', 'library_no', 'target_name', 'species', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
+const EDITABLE = ['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
 
 export default {
   name: 'MrnaLibrary',
@@ -340,6 +341,7 @@ export default {
             { key: 'library_no', label: '库编号' },
             { key: 'target_name', label: '靶点名称' },
             { key: 'species', label: '种属' },
+            { key: 'segment', label: '区段' },
             { key: 'batch_no', label: '批号' },
             { key: 'order_qty', label: '下单量' },
             { key: 'conc', label: '入库浓度' },

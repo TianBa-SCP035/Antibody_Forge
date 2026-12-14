@@ -29,6 +29,12 @@ export const FIELDS = defineFields({
     list: { show: true, width: 80 },
     sheet: { width: 80 },
   },
+  segment: {
+    label: '区段',
+    max: 64,
+    list: { show: true, width: 100 },
+    sheet: { width: 100 },
+  },
   batch_no: {
     label: '批号',
     max: 64,
@@ -87,6 +93,7 @@ const SHEET_KEYS = [
   'library_no',
   'target_name',
   'species',
+  'segment',
   'batch_no',
   'location_text',
   'order_qty',
@@ -104,6 +111,7 @@ export const SHEET_EDITABLE = new Set([
   'library_no',
   'target_name',
   'species',
+  'segment',
   'batch_no',
   'location_text',
   'order_qty',

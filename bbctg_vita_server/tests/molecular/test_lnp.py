@@ -1846,8 +1846,8 @@ class LnpServiceTests(DbTestCase):
         saved = handoff.confirm_handoff(self.db, by_code["P-V"]["source_key"], "2026-12-07", actor="李婉绮")
         self.assertIsNone(saved["concentration"])
         self.assertIsNone(saved.get("lnp_prep_volume"))
-        self.assertIsNone(saved.get("rna_kind"))
-        self.assertIsNone(saved.get("segment_choice"))
+        self.assertEqual(saved.get("rna_kind"), "mRNA-加尾")
+        self.assertEqual(saved.get("segment_choice"), "（1-100）")
         self.assertIsNone(saved.get("adjuvant_name"))
         self.assertIsNone(saved.get("mouse_count"))
         self.assertIsNone(saved.get("other_component"))
@@ -1902,16 +1902,26 @@ class LnpServiceTests(DbTestCase):
         step.lnp_prep_volume = "300ul"
         step.lipid_name = "改了"
         step.segment_choice = "（200-300）"
+        self.db.add(MolecularMrnaStock(
+            project_code="P-V", target_name="VISTA", species="人", batch_no="old",
+            segment="（1-100）", conc="3", inbound_total="100", outbound_total="0",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-V", target_name="VISTA", species="人", batch_no="new",
+            segment="（200-300）", conc="7", inbound_total="100", outbound_total="0",
+        ))
         self.db.commit()
         weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         shown = next(item for item in weekly["items"] if item["project_code"] == "P-V")
         self.assertEqual(shown["lnp_prep_volume"], "300ul")
         self.assertEqual(shown["segment_choice"], "（200-300）")
+        self.assertEqual(shown["mrna_conc"], "7")
         self.assertEqual(shown["single_amount"], "100")
         self.db.refresh(row)
         self.assertEqual(row.lipid, "ALC")
         self.assertIsNone(row.lnp_prep_volume)
-        self.assertIsNone(row.segment_choice)
+        self.assertEqual(row.segment_choice, "（1-100）")
+        self.assertEqual(row.mrna_conc, "7")
         self.assertIsNone(row.adjuvant_name)
         self.assertEqual(row.qc_encapsulation, "包")
         self.assertEqual(row.qc_concentration, "浓")
@@ -2899,6 +2909,7 @@ class YieldCheckoutTests(DbTestCase):
             "single_amount": "10",
             "lipid": "SM102",
             "antigen_name": "hMLCmRNA-LNP(OTHER)",
+            "segment_choice": "S1",
             "status": "待确认",
             "mrna_amount": "20",
         }
@@ -2915,6 +2926,7 @@ class YieldCheckoutTests(DbTestCase):
             "target_name": "VISTA",
             "species": "人",
             "batch_no": "B1",
+            "segment": "S1",
             "conc": "12.5",
             "inbound_total": "100",
             "outbound_total": "0",
@@ -2941,13 +2953,14 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(headers[0], "项目编号")
 
     def test_calculate_uses_the_row_lipid_and_leaves_other_rows(self):
-        good = self._week(mrna_amount=None)
+        good = self._week(single_amount="100", mrna_amount=None)
         bad = self._week(
             source_key="week-2",
             project_code="P2",
             target_name="PD1",
             dose_date=date(2026, 12, 9),
             lipid="没有公式",
+            single_amount="10",
             mrna_amount="旧值",
             mrna_conc="旧浓度",
         )
@@ -2978,9 +2991,11 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(good)
         self.db.refresh(bad)
         self.db.refresh(other_week)
-        self.assertEqual(good.mrna_amount, "200")
+        expected = amount.format_quantity(order_service.reverse_single_mrna("100", "SM102"))
+        self.assertEqual(good.mrna_amount, expected)
+        self.assertNotEqual(good.mrna_amount, "2000")
         self.assertIsNone(bad.mrna_amount)
-        self.assertIsNone(bad.mrna_conc)
+        self.assertEqual(bad.mrna_conc, "旧浓度")
         self.assertEqual(other_week.mrna_amount, "留着")
         self.assertEqual(other_week.mrna_conc, "留着")
         listed = weekly_service.list_formulas(self.db, "2026-12-07")
@@ -2997,11 +3012,11 @@ class YieldCheckoutTests(DbTestCase):
         self._stock(project_code="P9", batch_no="别的项目", conc="nope", inbound_total="100")
         result = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静")
         self.assertEqual(result["created"], 3)
-        self.assertIn("用了 3 批", result["notes"][0]["reason"])
-        self.assertIn("浓度空着", result["notes"][0]["reason"])
+        self.assertEqual(result["notes"], [])
         self.db.refresh(row)
         self.assertEqual(row.mrna_amount, "12")
-        self.assertIsNone(row.mrna_conc)
+        self.assertEqual(row.mrna_conc, "from-10+from-2+empty")
+        self.assertIsNone(row.mrna_volume)
         self.db.refresh(first)
         self.db.refresh(second)
         self.db.refresh(empty)
@@ -3071,7 +3086,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
         for row in (blank_project, blank_species, missing, wrong_species):
             self.db.refresh(row)
-            self.assertIsNone(row.mrna_conc)
+            self.assertEqual(row.mrna_conc, "旧")
 
     def test_rejected_request_can_be_submitted_again_and_approval_deducts(self):
         row = self._week(mrna_amount="4")
@@ -3109,7 +3124,8 @@ class YieldCheckoutTests(DbTestCase):
         cks = self.db.scalars(select(MolecularMrnaCheckout).order_by(MolecularMrnaCheckout.id.asc())).all()
         self.assertEqual([c.quantity for c in cks], ["30", "30"])
         self.assertEqual(row.checkout_request_nos, f"{cks[0].request_no},{cks[1].request_no}")
-        self.assertIsNone(row.mrna_conc)
+        self.assertEqual(row.mrna_conc, "1.2+1.5")
+        self.assertEqual(row.mrna_volume, "25+20=45")
         library_service.review_checkout(self.db, {"id": cks[1].id, "decision": "已通过"}, reviewer="杨静")
         r3 = weekly_service.checkout_week(self.db, "2026-12-07", applicant="实验员")
         self.assertEqual(r3["created"], 0)
@@ -3137,6 +3153,63 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(stock)
         self.assertEqual(stock.outbound_total, "5")
 
+    def test_open_page_writes_conc_and_volume_without_checkout(self):
+        row = self._week(status="已确认", mrna_amount="15", segment_choice="（1-100）")
+        self._stock(segment="（1-100）", conc="5", inbound_total="100", batch_no="1")
+        self._stock(segment="", conc="9", inbound_total="100", batch_no="0")
+        self._stock(segment="（1-100）", target_name="别的靶点", conc="8", inbound_total="100", batch_no="2")
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        item = next(entry for entry in listed["items"] if entry["id"] == row.id)
+        self.assertEqual(item["mrna_conc"], "5")
+        self.assertEqual(item["mrna_volume"], "3")
+        self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_conc, "5")
+        self.assertEqual(row.mrna_volume, "3")
+
+    def test_multi_batch_volume_leaves_a_blank_term(self):
+        row = self._week(status="已确认", mrna_amount="15", segment_choice="S1")
+        self._stock(batch_no="1", conc="5", inbound_total="10")
+        self._stock(batch_no="2", conc="不是数字", inbound_total="20")
+        self._stock(batch_no="3", segment="S2", conc="5", inbound_total="100")
+        weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.db.refresh(row)
+        self.assertEqual(row.mrna_conc, "5+不是数字")
+        self.assertEqual(row.mrna_volume, "2+=2")
+        self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
+
+    def test_type_mismatch_only_when_an_order_lines_up(self):
+        row = self._week(
+            status="已确认", rna_kind="mRNA", antigen_name="抗原",
+        )
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-MATCH", project_code="P1", order_kind="常规", status="未开始",
+            target_name="VISTA", species="人", antigen_name="抗原", mrna_type="CircRNA",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-OTHER", project_code="P9", order_kind="常规", status="未开始",
+            target_name="VISTA", species="人", antigen_name="抗原", mrna_type="mRNA",
+        ))
+        self.db.commit()
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        shown = next(entry for entry in listed["items"] if entry["id"] == row.id)
+        self.assertTrue(shown["type_mismatch"])
+        self.assertEqual(shown["rna_kind"], "mRNA")
+        orders = order_service.get_list(self.db, {"limit": 50})
+        by_no = {item["lnp_order_id"]: item for item in orders["items"]}
+        self.assertTrue(by_no["LNP-MATCH"]["type_mismatch"])
+        self.assertFalse(by_no["LNP-OTHER"]["type_mismatch"])
+        same = order_service.save(self.db, {"id": by_no["LNP-MATCH"]["id"], "mrna_type": "mRNA"})
+        self.assertFalse(same["type_mismatch"])
+
+    def test_stock_segment_is_saved_as_typed(self):
+        saved = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B9", "segment": " （1-100） ",
+        })
+        self.assertEqual(saved["segment"], "（1-100）")
+        cleared = library_service.save(self.db, {"id": saved["id"], "segment": "   "})
+        self.assertIsNone(cleared["segment"])
+
     def test_export_appends_mrna_columns(self):
         confirmed = self._week(status="已确认", mrna_amount="200", mrna_conc="12.5", owner_name="李婉绮")
         pending = self._week(source_key="pending", project_code="P2", status="待确认", owner_name="李婉绮")
@@ -3158,7 +3231,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(book.active.title, stamp)
         self.assertEqual(book.active["A1"].value, stamp)
         header = [cell.value for cell in next(book.active.iter_rows(min_row=2, max_row=2))]
-        self.assertEqual(header[-3:], ["mRNA浓度", "mRNA量", "交接日期"])
+        self.assertEqual(header[-5:], ["mRNA浓度", "mRNA量", "mRNA体积", "mRNA类型", "交接日期"])
         self.assertNotIn("浓度", header)
         self.assertIn("质控浓度", header)
         values = next(book.active.iter_rows(min_row=3, max_row=3, values_only=True))
@@ -3174,6 +3247,27 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(confirmed.exported_on, today_local())
         self.assertEqual(pending.status, "待确认")
         self.assertIsNone(pending.exported_on)
+
+
+class MrnaColumnSqlTests(unittest.TestCase):
+    def test_instant_add_does_not_set_lock(self):
+        from main import (
+            _MRNA_SEGMENT_ADD_INPLACE,
+            _MRNA_SEGMENT_ADD_INSTANT,
+            _WEEKLY_VOLUME_ADD_INPLACE,
+            _WEEKLY_VOLUME_ADD_INSTANT,
+        )
+
+        pairs = (
+            (_MRNA_SEGMENT_ADD_INSTANT, _MRNA_SEGMENT_ADD_INPLACE),
+            (_WEEKLY_VOLUME_ADD_INSTANT, _WEEKLY_VOLUME_ADD_INPLACE),
+        )
+        for instant, inplace in pairs:
+            self.assertIn("ALGORITHM=INSTANT", instant.text)
+            self.assertNotIn("LOCK", instant.text)
+            self.assertIn("ALGORITHM=INPLACE", inplace.text)
+            self.assertIn("LOCK=NONE", inplace.text)
+            self.assertNotIn("ALGORITHM=INSTANT", inplace.text)
 
 
 class LnpPermissionTests(DbTestCase):

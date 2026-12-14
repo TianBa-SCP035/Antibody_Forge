@@ -70,6 +70,7 @@
                 @blur="saveListCustomMrna(row)"
                 @clear="saveListCustomMrna(row)"
               />
+              <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
             </div>
           </template>
         </ElTableColumn>
@@ -286,6 +287,7 @@
             @blur="saveListCustomMrna(editingRow)"
             @clear="saveListCustomMrna(editingRow)"
           />
+          <span v-if="editingRow.type_mismatch" class="type-mismatch">不一致</span>
         </div>
         <ElInput
           v-else-if="editingRow && editableKeys.has(field.key)"
@@ -871,6 +873,11 @@ export default {
   gap: 4px;
   width: 100%;
   min-width: 0;
+}
+
+.type-mismatch {
+  color: #c45656;
+  font-size: 12px;
 }
 
 .mrna-cell-control {

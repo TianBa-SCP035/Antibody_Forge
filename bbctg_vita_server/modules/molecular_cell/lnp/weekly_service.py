@@ -19,6 +19,7 @@ from core.errors import ForbiddenError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.immunology import SerumImmAntigen, SerumImmProject, SerumImmStep
 from models.molecular_cell import (
+    MolecularLnpOrder,
     MolecularLnpWeekly,
     MolecularLnpYieldFormula,
     MolecularMrnaCheckout,
@@ -40,8 +41,13 @@ from modules.molecular_cell.lnp.library_service import (
     locations_for_target,
     submit_checkout,
 )
-from modules.molecular_cell.lnp.yield_formula import FormulaError, parse_lnp_amount, require_invertible, reverse_mrna
-from modules.molecular_cell.lnp.order_service import _scheme_dicts, attach_order_components
+from modules.molecular_cell.lnp.yield_formula import FormulaError, require_invertible
+from modules.molecular_cell.lnp.order_service import (
+    _choose_order,
+    _scheme_dicts,
+    attach_order_components,
+    reverse_single_mrna,
+)
 from modules.molecular_cell.module_manage import reject_remark_change
 from utils.clock import now_local, today_local
 from utils.excel import (
@@ -183,6 +189,7 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
         if clear_yield:
             row.mrna_amount = None
             row.mrna_conc = None
+            row.mrna_volume = None
         updated += 1
     db.commit()
     return {"created": created, "updated": updated, "unchanged": unchanged, "removed": removed}
@@ -423,6 +430,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> di
     payload = data or {}
     monday = parse_week_start(payload.get("week_start"))
     fill_blank_owners(db, monday)
+    refresh_week_yield(db, monday)
     filters = _filters(payload, monday, viewer)
     if sees_confirmed_only(viewer):
         result = _confirmed_only_page(db, filters, payload)
@@ -442,6 +450,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> di
         result["progress"] = week_progress(db, monday)
     _attach_prep_volume(db, result.get("items") or [], monday)
     attach_order_components(db, result.get("items") or [])
+    attach_type_mismatch(db, result.get("items") or [])
     result["week_start"] = monday.isoformat()
     return result
 
@@ -587,6 +596,8 @@ EXPORT_COLUMNS = (
     ("status", "状态"),
     ("mrna_conc", "mRNA浓度"),
     ("mrna_amount", "mRNA量"),
+    ("mrna_volume", "mRNA体积"),
+    ("rna_kind", "mRNA类型"),
 )
 QC_COLUMNS = (
     ("qc_encapsulation", "包封率"),
@@ -670,8 +681,13 @@ def export_week(db: Session, data: dict[str, Any]):
         raise ValueError("没有可导出的已确认行")
     handover_on = today_local()
     stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
+    drafts = _draft_map(db, chosen[0].week_start)
+    stocks = list(db.scalars(select(_S)).all())
+    for row in chosen:
+        _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
     items = [row.to_dict() for row in chosen]
     attach_order_components(db, items)
+    attach_type_mismatch(db, items)
     output = _handover_book(items, stamp, handover_on)
     for row in chosen:
         row.exported_on = handover_on
@@ -970,55 +986,28 @@ def save_formulas(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _reverse_row(row: _W, formulas: dict[str, str]) -> tuple[str | None, str | None]:
-    lipid = str(row.lipid or "").strip()
-    if not lipid:
-        return None, "脂质空着"
-    formula = formulas.get(lipid)
-    if not formula:
-        return None, "没有这个脂质的公式"
-    lnp = parse_lnp_amount(row.single_amount)
-    if lnp is None:
-        return None, "单次免疫量算不出来"
-    try:
-        return reverse_mrna(formula, lnp), None
-    except FormulaError as exc:
-        return None, str(exc)
-
-
 def calculate_week(db: Session, week_start: Any, formulas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """只算这一周。某一行或某一条公式反推不了就这一行留空，不让整周失败。"""
+    """只算这一周。mRNA 量走单次反推，不用脂质公式表覆盖。解不出的行留空，不让整周失败。"""
     monday = parse_week_start(week_start)
     saved = save_formulas(db, formulas) if formulas is not None else {"formula_errors": []}
-    rejected = {item["lipid"]: item["reason"] for item in saved.get("formula_errors") or []}
     lock_queue(db, _W)
-    formulas = {
-        str(row.lipid or "").strip(): row.formula
-        for row in db.scalars(select(_F)).all()
-        if str(row.lipid or "").strip()
-    }
-    rows = db.scalars(
+    rows = list(db.scalars(
         select(_W).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
-    ).all()
+    ).all())
+    drafts = _draft_map(db, monday)
+    stocks = list(db.scalars(select(_S)).all())
     calculated = 0
     failed: list[dict[str, Any]] = []
     for row in rows:
-        lipid = str(row.lipid or "").strip()
-        if lipid in rejected:
+        _fill_scheme_labels(row, drafts.get(row.source_key))
+        solved = reverse_single_mrna(row.single_amount, row.lipid)
+        if solved is None:
             row.mrna_amount = None
-            row.mrna_conc = None
-            failed.append(_note(row, rejected[lipid]))
-            continue
-        amount, reason = _reverse_row(row, formulas)
-        if reason:
-            row.mrna_amount = None
-            row.mrna_conc = None
-            failed.append(_note(row, reason))
-            continue
-        if row.mrna_amount != amount:
-            row.mrna_conc = None
-        row.mrna_amount = amount
-        calculated += 1
+            failed.append(_note(row, "反推不了"))
+        else:
+            row.mrna_amount = format_quantity(solved)
+            calculated += 1
+        _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
     db.commit()
     return {
         "week_start": monday.isoformat(),
@@ -1028,9 +1017,233 @@ def calculate_week(db: Session, week_start: Any, formulas: list[dict[str, Any]] 
     }
 
 
-def _clear_conc(db: Session, row: _W) -> None:
-    row.mrna_conc = None
-    db.commit()
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _draft_map(db: Session, monday: date) -> dict[str, dict[str, Any]]:
+    projects, mice, antigens, steps = _scheme_dicts(db)
+    drafts = weekly_drafts(projects, mice, antigens, steps, monday, skip_boost=True, with_handoff=True)
+    by_key: dict[str, dict[str, Any]] = {}
+    for draft in drafts:
+        skey = _clamp_weekly("source_key", draft.get("source_key"))
+        if skey:
+            by_key[skey] = draft
+    return by_key
+
+
+def _fill_scheme_labels(row: _W, draft: dict[str, Any] | None) -> bool:
+    """方案行上还空着的 RNA 种类和区段，用这一步原文补上。手填行不动。已有字不覆盖。"""
+    if draft is None or is_manual_key(row.source_key):
+        return False
+    changed = False
+    if not _text(row.segment_choice):
+        segment = _clamp_weekly("segment_choice", draft.get("segment_choice"))
+        if segment:
+            row.segment_choice = segment
+            changed = True
+    if not _text(row.rna_kind):
+        kind = _clamp_weekly("rna_kind", draft.get("rna_kind"))
+        if kind:
+            row.rna_kind = kind
+            changed = True
+    return changed
+
+
+def _conc_text(parts: list[dict[str, Any]]) -> str | None:
+    if not parts:
+        return None
+    if len(parts) == 1:
+        text = _text(parts[0].get("conc"))
+        return text[:64] or None
+    joined = "+".join(_text(part.get("conc")) for part in parts)
+    return joined[:64] or None
+
+
+def _volume_term(qty: Decimal, conc: Any) -> str:
+    number = parse_quantity(conc)
+    if number is None or number <= 0:
+        return ""
+    try:
+        return format_quantity(qty / number)
+    except Exception:
+        return ""
+
+
+def _volume_text(parts: list[dict[str, Any]]) -> str | None:
+    if not parts:
+        return None
+    terms = [_volume_term(part["qty"], part.get("conc")) for part in parts]
+    if len(parts) == 1:
+        return terms[0] or None
+    if not any(terms):
+        return None
+    total = Decimal(0)
+    for term in terms:
+        parsed = parse_quantity(term) if term else None
+        if parsed is not None:
+            total += parsed
+    shown = "+".join(terms) + "=" + format_quantity(total)
+    return shown[:255]
+
+
+def _assign_plan_fields(row: _W, parts: list[dict[str, Any]]) -> bool:
+    """对上批次就写浓度和体积。对不上不改手填浓度。没有可算的体积就留空。"""
+    changed = False
+    if parts:
+        conc = _conc_text(parts)
+        if row.mrna_conc != conc:
+            row.mrna_conc = conc
+            changed = True
+    volume = _volume_text(parts)
+    if row.mrna_volume != volume:
+        row.mrna_volume = volume
+        changed = True
+    return changed
+
+
+def _own_checkout_qty(db: Session, row: _W) -> dict[int, Decimal]:
+    nos = [part.strip() for part in str(row.checkout_request_nos or "").split(",") if part.strip()]
+    if not nos:
+        return {}
+    owned: dict[int, Decimal] = {}
+    for sid, qty_text in db.execute(
+        select(_C.stock_id, _C.quantity).where(
+            _C.request_no.in_(nos),
+            _C.status.in_((CHECKOUT_PENDING, CHECKOUT_APPROVED)),
+        )
+    ).all():
+        qty = parse_quantity(qty_text)
+        if sid is not None and qty is not None and qty > 0:
+            owned[int(sid)] = owned.get(int(sid), Decimal(0)) + qty
+    return owned
+
+
+def _pending_by_stock(db: Session, stock_ids: list[int]) -> dict[int, Decimal]:
+    pending: dict[int, Decimal] = {}
+    if not stock_ids:
+        return pending
+    for sid, qty_text in db.execute(
+        select(_C.stock_id, _C.quantity).where(
+            _C.stock_id.in_(stock_ids),
+            _C.status == CHECKOUT_PENDING,
+        )
+    ).all():
+        qty = parse_quantity(qty_text)
+        if sid is not None and qty is not None and qty > 0:
+            pending[int(sid)] = pending.get(int(sid), Decimal(0)) + qty
+    return pending
+
+
+def _plan_parts(db: Session, row: _W, matched: list[_S]) -> list[dict[str, Any]]:
+    """按批号从前往后分这一行的 mRNA 量。靠前的不够就整批算上，剩下用后面的批。把自己已有的出库加回，避免打开页面把体积算没。"""
+    need = parse_quantity(row.mrna_amount)
+    if need is None or not need.is_finite() or need <= 0 or not matched:
+        return []
+    stock_ids = [int(stock.id) for stock in matched if stock.id is not None]
+    pending = _pending_by_stock(db, stock_ids)
+    owned = _own_checkout_qty(db, row)
+    parts: list[dict[str, Any]] = []
+    for stock in matched:
+        raw_left = stock_remaining(stock.inbound_total, stock.outbound_total)
+        if raw_left is None:
+            continue
+        sid = int(stock.id or 0)
+        left = raw_left - pending.get(sid, Decimal(0)) + owned.get(sid, Decimal(0))
+        if left <= 0:
+            continue
+        take = left if left < need else need
+        text = format_quantity(take)
+        try:
+            submitted = Decimal(text)
+        except Exception:
+            continue
+        if submitted <= 0:
+            continue
+        parts.append({"qty": submitted, "conc": stock.conc, "stock_id": stock.id})
+        need -= submitted
+        if need <= 0:
+            break
+    return parts
+
+
+def refresh_week_yield(db: Session, monday: date) -> None:
+    """打开每周页时，给已确认行补区段和 RNA 种类，并按库存写出浓度和体积。不扣库存。"""
+    rows = list(db.scalars(
+        select(_W).where(_W.week_start == monday, _W.status == STATUS_DONE)
+    ).all())
+    if not rows:
+        return
+    drafts = _draft_map(db, monday)
+    stocks = list(db.scalars(select(_S)).all())
+    changed = False
+    for row in rows:
+        if _fill_scheme_labels(row, drafts.get(row.source_key)):
+            changed = True
+        if _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts))):
+            changed = True
+    if changed:
+        db.commit()
+
+
+def push_yield(db: Session, row: _W) -> None:
+    """中转确认推进每周后写 mRNA 量和对应的浓度、体积。不提出库。"""
+    solved = reverse_single_mrna(row.single_amount, row.lipid)
+    row.mrna_amount = format_quantity(solved) if solved is not None else None
+    stocks = list(db.scalars(select(_S)).all())
+    _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks)))
+
+
+def attach_type_mismatch(db: Session, items: list[dict[str, Any]]) -> None:
+    """对上下单且 RNA 种类和 mRNA 类型原文不同时标不一致。没有对上的下单不标。"""
+    if not items:
+        return
+    codes = {_text(item.get("project_code")) for item in items}
+    codes.discard("")
+    grouped: dict[str, list[MolecularLnpOrder]] = {}
+    if codes:
+        for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code.in_(codes))).all():
+            grouped.setdefault(_text(order.project_code), []).append(order)
+    for item in items:
+        chosen = _choose_order(
+            grouped.get(_text(item.get("project_code"))) or [],
+            item.get("target_name"),
+            item.get("species"),
+            item.get("antigen_name"),
+        )
+        item["type_mismatch"] = bool(
+            chosen is not None and _text(item.get("rna_kind")) != _text(chosen.mrna_type)
+        )
+
+
+def attach_order_type_mismatch(db: Session, items: list[dict[str, Any]]) -> None:
+    """下单页：已确认的每周行对上这张单，且类型原文不同，才标不一致。"""
+    if not items:
+        return
+    codes = {_text(item.get("project_code")) for item in items}
+    codes.discard("")
+    if not codes:
+        for item in items:
+            item["type_mismatch"] = False
+        return
+    grouped: dict[str, list[MolecularLnpOrder]] = {}
+    for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code.in_(codes))).all():
+        grouped.setdefault(_text(order.project_code), []).append(order)
+    bad_ids: set[int] = set()
+    weeklies = db.scalars(
+        select(_W).where(_W.project_code.in_(codes), _W.status == STATUS_DONE)
+    ).all()
+    for weekly in weeklies:
+        chosen = _choose_order(
+            grouped.get(_text(weekly.project_code)) or [],
+            weekly.target_name,
+            weekly.species,
+            weekly.antigen_name,
+        )
+        if chosen is not None and chosen.id is not None and _text(weekly.rna_kind) != _text(chosen.mrna_type):
+            bad_ids.add(int(chosen.id))
+    for item in items:
+        item["type_mismatch"] = item.get("id") in bad_ids
 
 
 def _pending_nos(db: Session, row: _W) -> list[str]:
@@ -1058,51 +1271,112 @@ def _approved_checkout_state(db: Session, row: _W) -> tuple[list[str], Decimal]:
     return ordered_nos, total_qty
 
 
+def _approved_parts(db: Session, approved_nos: list[str]) -> list[dict[str, Any]]:
+    if not approved_nos:
+        return []
+    found: dict[str, tuple[Any, Any]] = {}
+    for req_no, qty_text, stock_id in db.execute(
+        select(_C.request_no, _C.quantity, _C.stock_id).where(
+            _C.request_no.in_(approved_nos),
+            _C.status == CHECKOUT_APPROVED,
+        )
+    ).all():
+        found[str(req_no)] = (qty_text, stock_id)
+    parts: list[dict[str, Any]] = []
+    for number in approved_nos:
+        pair = found.get(number)
+        if pair is None:
+            continue
+        qty = parse_quantity(pair[0])
+        if qty is None or qty <= 0:
+            continue
+        stock = db.get(_S, pair[1]) if pair[1] is not None else None
+        parts.append({"qty": qty, "conc": stock.conc if stock is not None else None})
+    return parts
+
+
 def _batch_sort_key(stock: _S) -> tuple[bool, str, int]:
     batch = str(stock.batch_no or "").strip()
     return (batch == "", batch, int(stock.id or 0))
 
 
-def _match_stocks(stocks: list[_S], project: str, species: str) -> tuple[bool, list[_S]]:
-    project_hit = False
-    matched: list[_S] = []
-    for stock in stocks:
-        if str(stock.project_code or "").strip() != project:
-            continue
-        project_hit = True
-        if str(stock.species or "").strip() == species:
-            matched.append(stock)
+def _match_stocks(
+    stocks: list[_S], project: str, target: str, species: str, segment: str,
+) -> tuple[str | None, list[_S]]:
+    """项目编号、靶点、种属、区段四项同时相等才算对上。库存区段空着不算。"""
+    project_rows = [stock for stock in stocks if _text(stock.project_code) == project]
+    if not project_rows:
+        return "库存没有这个项目编号", []
+    if not target:
+        return "靶点对不上", []
+    target_rows = [stock for stock in project_rows if _text(stock.target_name) == target]
+    if not target_rows:
+        return "靶点对不上", []
+    if not species:
+        return "种属对不上", []
+    species_rows = [stock for stock in target_rows if _text(stock.species) == species]
+    if not species_rows:
+        return "种属对不上", []
+    if not segment:
+        return "区段对不上", []
+    matched = [stock for stock in species_rows if _text(stock.segment) == segment]
+    if not matched:
+        return "区段对不上", []
     matched.sort(key=_batch_sort_key)
-    return project_hit, matched
+    return None, matched
 
 
-def _remember_checkout(db: Session, row_id: int, nos: list[str], conc: str | None) -> None:
+def _segment_text(row: _W, drafts: dict[str, dict[str, Any]] | None = None) -> str:
+    """方案行用这一步现在的区段，和每周页盖上去的显示一致。手填行用库里的原文。"""
+    draft = (drafts or {}).get(row.source_key)
+    if draft is not None and not is_manual_key(row.source_key):
+        live = _text(draft.get("segment_choice"))
+        if live:
+            return live
+    return _text(row.segment_choice)
+
+
+def _matched_for(row: _W, stocks: list[_S], drafts: dict[str, dict[str, Any]] | None = None) -> list[_S]:
+    project = _text(row.project_code)
+    target = _text(row.target_name)
+    species = _text(row.species)
+    segment = _segment_text(row, drafts)
+    if not project or not target or not species or not segment:
+        return []
+    _reason, matched = _match_stocks(stocks, project, target, species, segment)
+    return matched
+
+
+def _remember_checkout(db: Session, row_id: int, nos: list[str], parts: list[dict[str, Any]]) -> None:
     row = db.get(_W, row_id)
     if row is None:
         raise NotFoundError(MISSING_ROW)
     row.checkout_request_nos = ",".join(nos) if nos else None
-    row.mrna_conc = conc if conc else None
+    _assign_plan_fields(row, parts)
     db.commit()
 
 
 def checkout_week(db: Session, week_start: Any, applicant: str | None = None) -> dict[str, Any]:
-    """按项目编号和种属整段对库存，同种属按批号文本从前往后续。申请时不扣库存。"""
+    """按项目编号、靶点、种属、区段对库存，按批号文本从前往后续。申请时不扣库存。"""
     monday = parse_week_start(week_start)
     lock_queue(db, _W)
+    drafts = _draft_map(db, monday)
     row_ids = list(db.scalars(
         select(_W.id).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
     ).all())
     created = 0
     notes: list[dict[str, Any]] = []
     for row_id in row_ids:
-        count, note = _checkout_row(db, int(row_id), applicant)
+        count, note = _checkout_row(db, int(row_id), applicant, drafts)
         created += count
         if note:
             notes.append(note)
     return {"week_start": monday.isoformat(), "created": created, "notes": notes}
 
 
-def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int, dict[str, Any] | None]:
+def _checkout_row(
+    db: Session, row_id: int, applicant: str | None, drafts: dict[str, dict[str, Any]] | None = None,
+) -> tuple[int, dict[str, Any] | None]:
     row = db.get(_W, row_id)
     if row is None:
         return 0, None
@@ -1111,42 +1385,34 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
         return 0, _note(row, "已经有待审核：" + "、".join(pending))
     amount_text = str(row.mrna_amount or "").strip()
     if not amount_text:
-        note = _note(row, "没有反推出 mRNA 量")
-        _clear_conc(db, row)
-        return 0, note
+        return 0, _note(row, "没有反推出 mRNA 量")
     try:
         need = Decimal(amount_text)
     except Exception:
         need = Decimal(0)
     if not need.is_finite() or need <= 0:
-        note = _note(row, "反推的 mRNA 量不是正数")
-        _clear_conc(db, row)
-        return 0, note
+        return 0, _note(row, "反推的 mRNA 量不是正数")
     approved_nos, approved_qty = _approved_checkout_state(db, row)
     if approved_qty >= need:
         return 0, _note(row, "已经有已通过出库：" + "、".join(approved_nos))
     if approved_qty > 0:
         need -= approved_qty
-    project = str(row.project_code or "").strip()
+    project = _text(row.project_code)
     if not project:
-        note = _note(row, "项目编号空着")
-        _clear_conc(db, row)
-        return 0, note
-    species = str(row.species or "").strip()
+        return 0, _note(row, "项目编号空着")
+    target = _text(row.target_name)
+    if not target:
+        return 0, _note(row, "靶点空着")
+    species = _text(row.species)
     if not species:
-        note = _note(row, "种属空着")
-        _clear_conc(db, row)
-        return 0, note
+        return 0, _note(row, "种属空着")
+    segment = _segment_text(row, drafts)
+    if not segment:
+        return 0, _note(row, "区段空着")
     stocks = list(db.scalars(select(_S)).all())
-    project_hit, matched = _match_stocks(stocks, project, species)
-    if not project_hit:
-        note = _note(row, "库存没有这个项目编号")
-        _clear_conc(db, row)
-        return 0, note
-    if not matched:
-        note = _note(row, "种属对不上")
-        _clear_conc(db, row)
-        return 0, note
+    reason, matched = _match_stocks(stocks, project, target, species, segment)
+    if reason:
+        return 0, _note(row, reason)
     matched_ids = [int(stock.id) for stock in matched if stock.id is not None]
     pending_by_stock: dict[int, Decimal] = {}
     if matched_ids:
@@ -1181,9 +1447,7 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
         if need <= 0:
             break
     if not plans:
-        note = _note(row, f"库存不够，还差 {format_quantity(original)}")
-        _clear_conc(db, row)
-        return 0, note
+        return 0, _note(row, f"库存不够，还差 {format_quantity(original)}")
     nos: list[str] = []
     submitted_total = Decimal(0)
     stopped = False
@@ -1203,19 +1467,16 @@ def _checkout_row(db: Session, row_id: int, applicant: str | None) -> tuple[int,
             submitted_total += Decimal(plan["quantity"])
         used = len(nos)
         combined_nos = [*approved_nos, *nos]
-        total_batches = len(combined_nos)
-        conc = None
-        if total_batches == 1 and used == 1:
-            raw_conc = plans[0]["conc"]
-            conc = str(raw_conc).strip() if raw_conc is not None and str(raw_conc).strip() else None
-        _remember_checkout(db, row_id, combined_nos, conc)
+        used_plans = plans[:used]
+        parts = _approved_parts(db, approved_nos) + [
+            {"qty": Decimal(plan["quantity"]), "conc": plan["conc"]} for plan in used_plans
+        ]
+        _remember_checkout(db, row_id, combined_nos, parts)
     except Exception:
         db.rollback()
         raise
     shortfall = original - submitted_total
     reasons: list[str] = []
-    if total_batches > 1:
-        reasons.append(f"用了 {total_batches} 批，浓度空着")
     if shortfall > 0:
         reasons.append(f"还差 {format_quantity(shortfall)}")
     if stopped:

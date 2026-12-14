@@ -89,6 +89,12 @@
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn prop="segment_choice" label="区段选择" min-width="120" show-overflow-tooltip />
+        <ElTableColumn label="mRNA类型" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ showText(row.rna_kind) }}</span>
+            <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="stock_location" label="库存位置" min-width="140" show-overflow-tooltip />
         <ElTableColumn label="项目负责人" min-width="120" show-overflow-tooltip>
@@ -115,8 +121,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="mRNA浓度" width="100" show-overflow-tooltip>
+        <ElTableColumn label="mRNA浓度" width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_conc) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="mRNA体积" min-width="120" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.mrna_volume) }}</template>
         </ElTableColumn>
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
@@ -196,13 +205,15 @@
         </p>
       </template>
       <template #field="{ field }">
-        <span v-if="blankKeys.has(field.key)">{{ display(field.key) }}</span>
-        <span v-else>{{ display(field.key) }}</span>
+        <span>
+          {{ display(field.key) }}
+          <span v-if="field.key === 'rna_kind' && editingRow?.type_mismatch" class="type-mismatch">不一致</span>
+        </span>
       </template>
     </WorkbenchDrawer>
 
     <ElDialog v-model="yieldVisible" title="得率计算" width="640px" append-to-body>
-      <p class="page-subtitle">正向公式用 mRNA 表示 mRNA 量，算出来是 LNP 量。例如 mRNA*0.05。只算当前这一周，算完可以一键出库。</p>
+      <p class="page-subtitle">公式仍可保存在这里。这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。算完可以一键出库。</p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
         <ElInput v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
@@ -366,7 +377,6 @@ export default {
       yieldReady: false,
       yieldRows: [],
       yieldNotes: [],
-      blankKeys: new Set(['qc_encapsulation', 'qc_concentration', 'qc_particle_size']),
     }
   },
   computed: {
@@ -463,6 +473,7 @@ export default {
             { key: 'lipid', label: '脂质' },
             { key: 'other_component', label: '其它添加组分' },
             { key: 'segment_choice', label: '区段选择' },
+            { key: 'rna_kind', label: 'mRNA类型' },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
             { key: 'owner_name', label: '项目负责人', wide: true },
@@ -482,6 +493,7 @@ export default {
           fields: [
             { key: 'mrna_amount', label: 'mRNA量' },
             { key: 'mrna_conc', label: 'mRNA浓度' },
+            { key: 'mrna_volume', label: 'mRNA体积' },
             { key: 'checkout_request_nos', label: '出库单号', wide: true },
           ],
         },
@@ -853,6 +865,12 @@ export default {
   margin-left: 6px;
   color: #6d28d9;
   font-weight: 600;
+}
+
+.type-mismatch {
+  margin-left: 4px;
+  color: #c45656;
+  font-size: 12px;
 }
 
 :deep(.el-table__body tr.is-boost-row td.el-table__cell),

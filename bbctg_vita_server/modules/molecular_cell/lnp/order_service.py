@@ -465,6 +465,8 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     def serialize(rows):
         items = [row.to_dict() for row in rows]
         _attach_step_face(db, items)
+        from modules.molecular_cell.lnp.weekly_service import attach_order_type_mismatch
+        attach_order_type_mismatch(db, items)
         return items
 
     return paginate_select(
@@ -512,7 +514,10 @@ def save(
         remember_new(db, "lnp_order", row.id)
     db.commit()
     db.refresh(row)
-    return row.to_dict()
+    data = row.to_dict()
+    from modules.molecular_cell.lnp.weekly_service import attach_order_type_mismatch
+    attach_order_type_mismatch(db, [data])
+    return data
 
 
 def delete_order(db: Session, row_id: int) -> dict[str, int]:

@@ -62,7 +62,7 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".ti
 STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
-EDITABLE = ("project_code", "library_no", "target_name", "species", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
+EDITABLE = ("project_code", "library_no", "target_name", "species", "segment", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
 ))
@@ -218,6 +218,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
             like_contains(_S.library_no, keyword),
             like_contains(_S.target_name, keyword),
             like_contains(_S.species, keyword),
+            like_contains(_S.segment, keyword),
             like_contains(_S.batch_no, keyword),
         ))
     alert_only = str(payload.get("alert") or "").strip() in {"1", "true", "预警"}

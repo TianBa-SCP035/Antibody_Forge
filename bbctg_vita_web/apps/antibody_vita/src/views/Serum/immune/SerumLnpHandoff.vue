@@ -245,6 +245,7 @@ import {
   ElDialog,
   ElInput,
   ElMessage,
+  ElMessageBox,
   ElOption,
   ElSelect,
   ElTable,
@@ -673,6 +674,13 @@ export default {
       this.confirming = true
       this.confirmingKey = targets.length === 1 ? targets[0].source_key : ''
       const failed = []
+      if (targets.some((row) => row.type_mismatch)) {
+        try {
+          await ElMessageBox.alert('不一致', 'mRNA类型', { confirmButtonText: '继续确认' })
+        } catch {
+          // 关掉提示也继续确认，不拦保存
+        }
+      }
       try {
         for (const row of targets) {
           try {

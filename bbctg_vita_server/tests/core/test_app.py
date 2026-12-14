@@ -1,7 +1,9 @@
 """基础设施：模块注册表完整性、运行配置自检、上传路径、全局异常处理与请求日志脱敏。"""
 
+import ast
 import io
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,6 +33,17 @@ from core.module_spec import ModuleAccess, feature, page
 from db.session import get_db
 from jobs.registry import SCHEDULED_JOBS
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
+
+
+class StartupSQLTests(unittest.TestCase):
+    def test_instant_ddl_uses_default_lock(self):
+        # pytest 不执行生产启动 DDL。按合并后的字符串检查，避免误伤单独的 INPLACE 回退语句。
+        source = (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(source)):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
+                continue
+            if re.search(r"\bALGORITHM\s*=\s*INSTANT\b", node.value, re.I):
+                self.assertNotRegex(node.value, r"(?i)\bLOCK\s*=\s*(NONE|SHARED|EXCLUSIVE)\b", f"main.py:{node.lineno}")
 
 
 class ModuleRegistryTests(unittest.TestCase):

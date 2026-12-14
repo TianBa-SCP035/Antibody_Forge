@@ -81,6 +81,7 @@ pnpm run lint:components
 
 | 位置 | 用途 |
 |------|------|
+| `models/types.py` | `DateString` 日期列用 `is_(None)`、`is_not(None)` 判空。兼容旧文本列用 `date_blank`、`date_present`；与空串作等于、不等于比较时也走这两个表达式，不让 MySQL 把空串转换为日期。 |
 | `utils/normalize.py` | 文本、日期、非负整数、靶点编号、板号（`normalize_plate_nos`，一行一个）、多值拼接、状态、优先级的清洗 |
 | `utils/workbench_queue.py` | 优先级常量（`PRIORITY_ORDER` 队列顺序从高到低；`PRIORITY_OPTIONS` 下拉顺序从低到高）、队列锁与重编号；`QueueSpec` 描述一个队列，入队、出队、改号、拖行共用 |
 | `utils/pagination.py` | `parse_page_limit`、`paginate_select`：列表分页（上限 500），返回 `{ items, total, page, limit }` |

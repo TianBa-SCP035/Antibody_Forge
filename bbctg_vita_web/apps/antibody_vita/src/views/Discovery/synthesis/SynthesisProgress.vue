@@ -1126,8 +1126,7 @@
         <strong>{{ resultStageTitle }}</strong>
         <span class="affinity-excel-stage-actions">
           <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
-          <button v-if="stageBrowseAll && resultStage.entry?.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
-          <button v-if="resultStage.directory && !resultStage.split && !stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder">上传文件夹</button>
+          <button v-if="resultStage.entry?.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder(resultStage)">上传文件夹</button>
           <button v-if="!resultStage.split && !resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
           <button v-if="!resultStage.split && !resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
           <button v-if="!resultStage.split && resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
@@ -1637,6 +1636,7 @@ export default {
       resultKind: '',
       resultStage: null,
       pendingSlot: null,
+      pendingFolder: null,
       plateLayoutVisible: false,
       plateLayoutRow: null,
       headerMenuColumns: HEADER_MENU_COLUMNS,
@@ -2596,9 +2596,9 @@ export default {
         this.openResultStage(row, group, entry)
         return
       }
+      if (entry.directory) return this.pickRawFolder({ row, group, entry })
       this.pendingSlot = { row, group, entry }
-      if (entry.directory) this.pickRawFolder()
-      else this.pickOfficeInput(entry)
+      this.pickOfficeInput(entry)
     },
     pickOfficeInput(entry) {
       const input = this.$refs.officeInput
@@ -2637,9 +2637,10 @@ export default {
       this.pendingSlot = stage
       this.pickOfficeInput(stage.entry)
     },
-    pickRawFolder() {
+    pickRawFolder(stage) {
       const input = this.$refs.rawFolderInput
-      if (!input) return
+      if (!input || !stage?.entry?.directory) return
+      this.pendingFolder = { row: stage.row, group: stage.group, entry: stage.entry }
       input.value = ''
       input.click()
     },
@@ -2684,9 +2685,10 @@ export default {
     async onRawFolderPicked(event) {
       const picked = [...(event.target.files || [])]
       event.target.value = ''
-      const stage = this.resultStage?.entry ? this.resultStage : this.pendingSlot
+      const stage = this.pendingFolder
+      this.pendingFolder = null
       const row = stage?.row
-      if (!row?.id || !stage?.entry || !this.canUploadGroup(stage.group) || !picked.length) return
+      if (!row?.id || !stage.entry?.directory || !this.canUploadGroup(stage.group) || !picked.length) return
       const kind = stage.entry.kind
       const batch = [...crypto.getRandomValues(new Uint8Array(8))].map((item) => item.toString(16).padStart(2, '0')).join('')
       const folderName = String(picked.find((file) => file.webkitRelativePath)?.webkitRelativePath || '').split('/')[0] || '文件夹'

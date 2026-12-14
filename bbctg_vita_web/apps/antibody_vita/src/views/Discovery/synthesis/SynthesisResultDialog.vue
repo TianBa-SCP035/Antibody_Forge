@@ -24,6 +24,7 @@
                   multiple
                   :disabled="uploading || !row?.id"
                   :accept="entry.accept || undefined"
+                  :before-upload="(file) => checkFormat(file, entry)"
                   :http-request="(options) => upload(options, entry.kind)"
                 >
                   <el-button size="small" type="primary" :loading="uploading">上传文件</el-button>
@@ -87,7 +88,7 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElMessageBox, ElUpload } from 'element-plus'
+import { ElButton, ElDialog, ElMessage, ElMessageBox, ElUpload } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import {
@@ -176,13 +177,19 @@ export default {
       })
       if (this.previewFile && !files.some((item) => item.id === this.previewFile.id)) this.previewFile = null
     },
+    checkFormat(file, entry) {
+      if (!entry.accept || entry.accept.split(',').some((suffix) => file.name.toLowerCase().endsWith(suffix))) return true
+      ElMessage.warning({ message: entry.hint, grouping: true })
+      return false
+    },
     upload(options, kind) {
-      if (!this.canManage || !this.row?.id || !kind) return Promise.resolve()
+      const rowId = this.row?.id
+      if (!this.canManage || !rowId || !kind) return Promise.resolve()
       this.pendingUploads += 1
       this.uploading = true
       const task = this.uploadChain.then(async () => {
-        const saved = await uploadSynthesisFile(this.row.id, options.file, kind)
-        this.applyFiles(saved)
+        const saved = await uploadSynthesisFile(rowId, options.file, kind)
+        if (this.row?.id === rowId) this.applyFiles(saved)
         options.onSuccess?.(saved)
       }).catch((error) => {
         options.onError?.(error)
@@ -202,7 +209,8 @@ export default {
       const picked = [...(event.target.files || [])]
       event.target.value = ''
       const kind = this.directoryKind
-      if (!this.canManage || !this.row?.id || !kind || !picked.length) return
+      const rowId = this.row?.id
+      if (!this.canManage || !rowId || !picked.length || !this.slots.some((slot) => slot.kind === kind && slot.directory)) return
       this.uploading = true
       let failed = 0
       let lastError = null
@@ -210,8 +218,8 @@ export default {
         for (const file of picked) {
           if (!file.size) continue
           try {
-            const saved = await uploadSynthesisFile(this.row.id, file, kind)
-            this.applyFiles(saved)
+            const saved = await uploadSynthesisFile(rowId, file, kind)
+            if (this.row?.id === rowId) this.applyFiles(saved)
           } catch (error) {
             failed += 1
             lastError = error

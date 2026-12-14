@@ -257,17 +257,20 @@
       <template #after-fields>
         <section class="file-block">
           <h3 class="file-title">项目策略表格</h3>
-          <div class="file-slot-head">
-            <span class="file-hint">xlsx、xls、csv，只存文件</span>
-            <ElUpload
-              accept=".xlsx,.xls,.csv"
-              :show-file-list="false"
-              :disabled="uploading"
-              :http-request="uploadFile"
-            >
+          <ElUpload
+            class="strategy-upload"
+            drag
+            accept=".xlsx,.xls,.csv"
+            :show-file-list="false"
+            :disabled="uploading"
+            :before-upload="checkStrategyFile"
+            :http-request="uploadFile"
+          >
+            <div class="file-slot-head">
+              <span class="file-hint">拖动 xlsx、xls 或 csv 文件到这里，只存文件</span>
               <ElButton size="small" :loading="uploading">上传</ElButton>
-            </ElUpload>
-          </div>
+            </div>
+          </ElUpload>
           <div v-for="file in strategyFiles" :key="file.id" class="file-row">
             <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
               {{ file.original_name }}
@@ -786,6 +789,11 @@ export default {
         notifyApiError(error, { messages: { default: '交接失败' } })
       }
     },
+    checkStrategyFile(file) {
+      if (/\.(xlsx?|csv)$/i.test(file.name)) return true
+      ElMessage.warning('项目策略表格只收 xlsx、xls 或 csv 文件')
+      return false
+    },
     async uploadFile(options) {
       await this.uploadKind('', options)
     },
@@ -908,6 +916,10 @@ export default {
 .file-slot-head,
 .file-row {
   justify-content: space-between;
+}
+
+.strategy-upload :deep(.el-upload-dragger) {
+  padding: 8px 12px;
 }
 
 .file-row {

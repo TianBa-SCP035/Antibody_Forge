@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import String, event, select, text, update
+from sqlalchemy.dialects import mysql
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from core.errors import ConflictError, _validation_error
@@ -100,6 +101,20 @@ class DateColumnTests(DbTestCase):
         self.assertEqual(self._ids(date_present(DiscoveryWorkbench.harvest_date)), ["D1", "D2"])
         self.assertEqual(self._ids(date_blank(DiscoveryWorkbench.harvest_date)), ["D3"])
         self.assertIsInstance(DateString().coerce_compared_value("eq", ""), String)
+
+    def test_empty_string_date_comparisons_are_mysql_safe(self):
+        self._row("D1", harvest_date="2026-01-05")
+        self._row("D2")
+        self.db.commit()
+        self.assertEqual(self._ids(DiscoveryWorkbench.harvest_date == ""), ["D2"])
+        self.assertEqual(self._ids(DiscoveryWorkbench.harvest_date != ""), ["D1"])
+        for column in (DiscoverySynthesisOrder.affinity_date, DiscoverySynthesisOrder.flow_plan_date,
+                       DiscoverySynthesisOrder.flow_date):
+            for predicate, expected in ((column == "", date_blank(column)), (column != "", date_present(column))):
+                with self.subTest(column=column.key):
+                    sql = str(predicate.compile(dialect=mysql.dialect(), compile_kwargs={"literal_binds": True}))
+                    self.assertNotRegex(sql, rf"\.{column.key} (?:=|!=|<>) ''")
+                    self.assertTrue(predicate.compare(expected))
 
     def test_bind_rejects_invalid_value_written_without_orm(self):
         with self.assertRaises(StatementError) as ctx:

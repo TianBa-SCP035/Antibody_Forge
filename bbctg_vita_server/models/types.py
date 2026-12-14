@@ -2,6 +2,7 @@ from typing import Any
 
 from sqlalchemy import Date, String, and_, cast, event, or_
 from sqlalchemy.orm import Mapper
+from sqlalchemy.sql import operators
 from sqlalchemy.types import TypeDecorator
 
 from utils.normalize import normalize_date, parse_date
@@ -11,11 +12,21 @@ class DateString(TypeDecorator):
     """数据库按日期存，Python 侧读写都是 "YYYY-MM-DD" 字符串。
 
     赋值时统一格式并拒绝非法日期，保证内存对象与数据库一致；VARCHAR 列的已有值原样返回。
-    和字符串比较（>=、LIKE、== ""）时按字符串绑定参数，VARCHAR 和 DATE 列都能用。
+    空串判空兼容旧 VARCHAR；其余字符串比较仍按字符串绑定参数。
     """
 
     impl = Date
     cache_ok = True
+
+    class comparator_factory(TypeDecorator.Comparator):
+        def operate(self, op, *other, **kwargs):
+            # MySQL 严格模式不允许 DATE 直接和空字符串比较。
+            if len(other) == 1 and isinstance(other[0], str) and other[0] == "":
+                if op is operators.eq:
+                    return date_blank(self.expr)
+                if op is operators.ne:
+                    return date_present(self.expr)
+            return super().operate(op, *other, **kwargs)
 
     def process_bind_param(self, value: Any, dialect: Any):
         return parse_date(value)

@@ -32,6 +32,7 @@ from modules.discovery.synthesis_progress.constants import (
 from modules.discovery.synthesis_progress.one_sync import sync_derived_statuses
 from utils.clock import now_local, today_local
 from utils.uploads import contained_path, read_limited, safe_path_part, upload_filename
+from utils.workbench_queue import lock_queue
 
 _File = DiscoverySynthesisFile
 _Order = DiscoverySynthesisOrder
@@ -566,6 +567,9 @@ def add_archive(
     is_archive = channel is None and suffix == ARCHIVE_SUFFIX
     members = _archive_members(content) if is_archive else []
     outer_kind = channel or (ARCHIVE_KIND if is_archive else _kind_for_name(name))
+    if channel == FLOW_PPT_KIND:
+        # 可能触发队列重排，和批量保存一样先按主键锁队列，再锁单行。
+        lock_queue(db, _Order)
     row = load_order(db, order_id, lock=True)
     actor = (uploaded_by or "").strip() or None
     order_part = safe_path_part(row.synthesis_order_id, "工单号")
@@ -622,7 +626,7 @@ def add_archive(
                 # 终态必须出队。这里不走 service.save，按同步改状态的同一条把队列号清掉并重编。
                 from modules.discovery.synthesis_progress.service import settle_queue_after_sync
 
-                settle_queue_after_sync(db)
+                settle_queue_after_sync(db, queue_locked=True)
         db.commit()
     except Exception:
         db.rollback()

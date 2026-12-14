@@ -3035,6 +3035,15 @@ class FlowPageRulesTests(DbTestCase):
         queued.affinity_status = "亲和力已完成"
         self.db.commit()
         self.assertNotEqual(waiting["status"], "已完成")
+        locks = []
+
+        def record_lock(state):
+            stmt = state.statement
+            if state.is_select and getattr(stmt, "_for_update_arg", None) is not None:
+                locks.append("queue" if stmt.whereclause is None else "row")
+
+        event.listen(self.db, "do_orm_execute", record_lock)
+        self.addCleanup(event.remove, self.db, "do_orm_execute", record_lock)
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir), patch(
                 "modules.discovery.synthesis_progress.affinity_files.decrypt_upload_file_if_available",
@@ -3050,7 +3059,10 @@ class FlowPageRulesTests(DbTestCase):
                     _result_xlsx("人结合", ["√"]),
                     channel="flow_excel",
                 )
+                self.assertEqual(locks, ["row"])
+                locks.clear()
                 kept = affinity_files.add_archive(self.db, waiting["id"], "deck.pptx", b"PPT", channel="flow_ppt")
+                self.assertEqual(locks, ["queue", "row"])
         self.assertEqual([item["file_kind"] for item in kept], ["flow_ppt"])
         ppt = self.db.get(DiscoverySynthesisOrder, waiting["id"])
         self.assertEqual(ppt.flow_status, "已完成")

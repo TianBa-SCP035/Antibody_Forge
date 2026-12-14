@@ -1383,9 +1383,10 @@ QUEUE_SPEC = QueueSpec(
 )
 
 
-def settle_queue_after_sync(db: Session) -> None:
+def settle_queue_after_sync(db: Session, *, queue_locked: bool = False) -> None:
     """外部同步可能把行改成终态：在队列锁内让终态出队并重编，与同步改动同一次提交。"""
-    lock_workbench_queue(db, DiscoverySynthesisOrder)
+    if not queue_locked:
+        lock_workbench_queue(db, DiscoverySynthesisOrder)
     db.flush()
     for row in db.scalars(
         select(DiscoverySynthesisOrder).where(

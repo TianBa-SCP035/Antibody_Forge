@@ -4,10 +4,15 @@ import unittest
 from datetime import date, datetime
 
 from fastapi import HTTPException
+from sqlalchemy import func, select
 
 from core.errors import ForbiddenError
-
-from models.molecular_cell import MolecularLnpWeekly, MolecularMenuPending, MolecularMenuView
+from models.molecular_cell import (
+    MolecularLibraryInbound,
+    MolecularLnpWeekly,
+    MolecularMenuPending,
+    MolecularMenuView,
+)
 from modules.auth.permissions import UserContext
 from modules.molecular_cell.menu_unread import service
 from modules.molecular_cell.module_manage import require_module_manage
@@ -49,7 +54,7 @@ def manager(module, uid=1, name="石兆斌"):
 
 
 class MenuUnreadTests(DbTestCase):
-    tables = (MolecularMenuView, MolecularMenuPending, MolecularLnpWeekly)
+    tables = (MolecularMenuView, MolecularMenuPending, MolecularLnpWeekly, MolecularLibraryInbound)
 
     def test_pending_rows_are_not_audited(self):
         seen = datetime(2026, 12, 9, 12, 0, 0)
@@ -149,6 +154,72 @@ class MenuUnreadTests(DbTestCase):
             "molecular.library.type.phage_display",
         ])
         self.assertNotIn("library", service.counts(self.db, editor))
+
+    def test_library_inbound_unread_counts_one_per_batch(self):
+        keeper = user(1, "石兆斌", [
+            PAGE["library"],
+            MANAGE["library"],
+            "molecular.library_inbound.manage",
+        ])
+
+        def inbound(order_id, batch_key, code):
+            row = MolecularLibraryInbound(
+                order_id=order_id,
+                library_code=code,
+                batch_key=batch_key,
+                inbound_on=date(2026, 12, 10),
+            )
+            self.db.add(row)
+            self.db.flush()
+            return row
+
+        same_a = inbound(1, "IB-261210-FEF62D", "C1277")
+        same_b = inbound(2, "IB-261210-FEF62D", "C1275")
+        service.remember_new(self.db, "library_inbound", same_a.id, scope_key="pooled_bcr")
+        service.remember_new(self.db, "library_inbound", same_b.id, scope_key="pooled_barcode")
+        service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
+        service.remember_new(self.db, "library", 2, scope_key="pooled_bcr")
+        self.db.commit()
+
+        counts = service.counts(self.db, keeper)
+        self.assertEqual(counts["library_inbound"], 1)
+        self.assertEqual(counts["library"], 2)
+        self.assertEqual(self._open_inbound_rows(), 2)
+
+        other = inbound(3, "IB-261211-AAAAAA", "C1278")
+        service.remember_new(self.db, "library_inbound", other.id, scope_key="pooled_bcr")
+        self.db.commit()
+        counts = service.counts(self.db, keeper)
+        self.assertEqual(counts["library_inbound"], 2)
+        self.assertEqual(counts["library"], 2)
+
+        blank_a = inbound(4, "", "C1279")
+        blank_b = inbound(5, "   ", "C1280")
+        service.remember_new(self.db, "library_inbound", blank_a.id)
+        service.remember_new(self.db, "library_inbound", blank_b.id)
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 4)
+
+        service.forget_now(self.db, "library_inbound", [same_a.id])
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 4)
+        self.assertEqual(service.counts(self.db, keeper)["library"], 2)
+        service.forget_now(self.db, "library_inbound", [same_b.id])
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 3)
+        self.assertEqual(self._open_inbound_rows(), 3)
+        self.assertEqual(
+            self.db.scalar(select(func.count()).select_from(MolecularMenuPending).where(
+                MolecularMenuPending.module_key == "library_inbound",
+            )),
+            5,
+        )
+
+    def _open_inbound_rows(self):
+        return self.db.scalar(
+            select(func.count()).select_from(MolecularMenuPending).where(
+                MolecularMenuPending.module_key == "library_inbound",
+                MolecularMenuPending.cleared_at.is_(None),
+            )
+        )
 
     def test_require_manage_rejects_editor_and_superuser(self):
         editor = user(3, "编辑", ["molecular.primer.edit"])

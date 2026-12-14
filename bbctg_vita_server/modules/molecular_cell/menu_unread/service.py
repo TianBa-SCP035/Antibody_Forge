@@ -3,16 +3,17 @@
 只给该模块管理人和总管理（杨静，工号 BJ1404）显示。编辑和查看是 0。
 打开列表不清零。该模块管理人或总管理做了开始、结束、删除、交接，
 这一张工单才从这些人和杨静的未读里减 1，别的模块不动。
+NGS入库记录按同一次点击的 batch_key 计，同一批算 1；空的仍按行计。
 历史工单没有未读行，不计入。
 """
 
 from __future__ import annotations
 
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError, NotFoundError
-from models.molecular_cell import MolecularLnpWeekly, MolecularMenuPending
+from models.molecular_cell import MolecularLibraryInbound, MolecularLnpWeekly, MolecularMenuPending
 from modules.auth.permissions import UserContext
 from modules.molecular_cell.module_manage import can_manage, library_manage_scope
 from modules.molecular_cell.permissions import library_type_scope
@@ -167,7 +168,9 @@ def _count_key(db: Session, context: UserContext, key: str, scope: frozenset[str
         return _count_checkout(db, context)
     if key == "lnp_weekly":
         return _count_weekly(db, context)
-    if key in {"library", "library_inbound"}:
+    if key == "library_inbound":
+        return _count_library_inbound(db, scope_keys=scope)
+    if key == "library":
         return _open_count(db, key, scope_keys=scope)
     return _open_count(db, key)
 
@@ -192,6 +195,37 @@ def _open_count(
         filters.append(MolecularMenuPending.scope_key.in_(tuple(scope_keys)))
     value = db.scalar(select(func.count()).select_from(MolecularMenuPending).where(*filters))
     return int(value or 0)
+
+
+def _count_library_inbound(db: Session, *, scope_keys: frozenset[str] | None = None) -> int:
+    """未清的入库未读按 batch_key 去重。空的各算各的。不改未读行。"""
+    if not _table_ready(db):
+        return 0
+    filters = [
+        MolecularMenuPending.module_key == "library_inbound",
+        MolecularMenuPending.kind == _KIND_ORDER,
+        MolecularMenuPending.cleared_at.is_(None),
+    ]
+    if scope_keys is not None:
+        if not scope_keys:
+            return 0
+        filters.append(MolecularMenuPending.scope_key.in_(tuple(scope_keys)))
+    batch = MolecularLibraryInbound.batch_key
+    filled = func.nullif(func.trim(batch), "")
+    linked = MolecularLibraryInbound.id == MolecularMenuPending.entity_id
+    grouped = db.scalar(
+        select(func.count(func.distinct(batch)))
+        .select_from(MolecularMenuPending)
+        .join(MolecularLibraryInbound, linked)
+        .where(*filters, filled.is_not(None))
+    )
+    loose = db.scalar(
+        select(func.count())
+        .select_from(MolecularMenuPending)
+        .outerjoin(MolecularLibraryInbound, linked)
+        .where(*filters, or_(MolecularLibraryInbound.id.is_(None), filled.is_(None)))
+    )
+    return int(grouped or 0) + int(loose or 0)
 
 
 def _count_checkout(db: Session, context: UserContext) -> int:

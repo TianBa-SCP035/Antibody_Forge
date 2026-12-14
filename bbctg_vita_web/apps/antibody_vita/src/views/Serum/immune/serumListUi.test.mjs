@@ -15,10 +15,10 @@ function compilePage(filename) {
   return { template, scriptAst, script: descriptor.script.content }
 }
 
-test('记录列表使用统一操作组，输入和人员选择只在当前单元格编辑时出现', () => {
+test('免疫列表保留原生按钮组，输入和人员选择只在当前单元格编辑时出现', () => {
   const { template } = compilePage('SerumList.vue')
   const table = template.slice(template.search(/<el-table\s/), template.indexOf('</el-table>'))
-  assert.match(table, /<WorkbenchRowActionGroup>/)
+  assert.match(table, /<el-button-group>/)
   assert.equal(table.match(/class="list-table-action-btn"/g).length, 3)
   const editors = [...table.matchAll(/<(?:el-input|UserSelect)\s+([^>]+)>/g)]
   assert.equal(editors.length, 3)
@@ -36,8 +36,10 @@ test('免疫列表保留原版三色行操作和实色工具按钮', () => {
   assert.deepEqual(styles['数据'], ['warning', true])
   assert.deepEqual(styles['查询'], ['primary', false])
   assert.deepEqual(styles['新建'], ['success', false])
-  assert.deepEqual(styles['更新状态'], ['danger', false])
-  assert.deepEqual(styles['小鼠导出'], ['warning', false])
+  assert.deepEqual(styles['曼波'], ['danger', false])
+  assert.deepEqual(styles['鼠鼠'], ['warning', false])
+  assert.match(template, /@click="handleAutoUpdateStatus"\s*>\s*曼波\s*<\/el-button>/)
+  assert.match(template, /@click="handleExport"\s+@contextmenu.prevent="handleMouseRightClick"\s*>\s*鼠鼠\s*<\/el-button>/)
   assert.deepEqual(styles['列表导出'], ['warning', false])
   assert.match(template, /label="操作"[^>]*width="240"[^>]*fixed="right"/)
 })

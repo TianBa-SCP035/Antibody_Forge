@@ -16,6 +16,7 @@
       <ElButton :icon="Download" :loading="exporting" @click="exportSheet">导出</ElButton>
       <ElButton v-if="canConfirm" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
       <ElButton @click="openYield">得率计算</ElButton>
+      <ElButton :disabled="!weekStart || loading" @click="openReturn">回库</ElButton>
       <ElUpload
         accept=".xlsx"
         :show-file-list="false"
@@ -211,6 +212,92 @@
       </template>
     </WorkbenchDrawer>
 
+    <ElDialog v-model="returnVisible" title="回库" width="1100px" append-to-body>
+      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。点确认才从出库总量里减，库存位置不动。</p>
+      <ul v-if="returnNotes.length" class="yield-notes">
+        <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
+      </ul>
+      <ElTable
+        v-loading="returnLoading"
+        :data="returnRows"
+        size="large"
+        border
+        class="list-data-table return-table"
+        empty-text="这一周没有要退的"
+        max-height="420"
+      >
+        <ElTableColumn label="要打的日期" width="120" fixed="left">
+          <template #default="{ row }">{{ showText(row.dose_date) }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="library_no" label="库编号" width="110" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.library_no) }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
+        <ElTableColumn prop="species" label="种属" width="80" />
+        <ElTableColumn prop="segment" label="区段" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.segment) }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="batch_no" label="批号" width="100" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.batch_no) }}</template>
+        </ElTableColumn>
+        <ElTableColumn prop="location_text" label="库存位置" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.location_text) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="下单量" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.order_qty) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="入库浓度" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.conc) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="单管体积" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.tube_volume) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="管数" width="70" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.tube_count) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="入库总量" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.inbound_total) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="出库总量" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.outbound_total) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="库存总量" width="90" show-overflow-tooltip>
+          <template #default="{ row }">{{ showText(row.stock_total) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="库存预警" width="100">
+          <template #default="{ row }">
+            <span v-if="row.stock_alert == null">—</span>
+            <span v-else>{{ row.stock_alert ? '预警' : '正常' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="退回量" width="100" fixed="right">
+          <template #default="{ row }">{{ showText(row.return_amount) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="确认" width="108" align="center" fixed="right">
+          <template #default="{ row }">
+            <ElButton
+              class="list-table-action-btn mol-round-action"
+              type="primary"
+              plain
+              round
+              size="small"
+              :disabled="!!row.returned || returningId === row.weekly_id"
+              @click="confirmReturnRow(row)"
+            >{{ row.returned ? '已回库' : '确认' }}</ElButton>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+      <template #footer>
+        <ElButton
+          type="primary"
+          :loading="returnBatching"
+          :disabled="!pendingReturnRows.length"
+          @click="confirmReturnBatch"
+        >批量确认</ElButton>
+      </template>
+    </ElDialog>
+
     <ElDialog v-model="yieldVisible" title="得率计算" width="640px" append-to-body>
       <p class="page-subtitle">公式仍可保存在这里。这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。算完可以一键出库。</p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
@@ -256,10 +343,13 @@ import {
   calculateLnpYield,
   checkoutLnpYield,
   confirmLnpWeekly,
+  confirmLnpWeeklyReturn,
+  confirmLnpWeeklyReturnBatch,
   confirmLnpWeeklyBatch,
   deleteLnpWeekly,
   exportLnpWeekly,
   fetchLnpWeekly,
+  fetchLnpWeeklyReturns,
   fetchLnpYieldFormulas,
   generateLnpWeekly,
   importLnpWeeklyQc,
@@ -356,6 +446,12 @@ export default {
       yieldReady: false,
       yieldRows: [],
       yieldNotes: [],
+      returnVisible: false,
+      returnLoading: false,
+      returnBatching: false,
+      returningId: null,
+      returnRows: [],
+      returnNotes: [],
     }
   },
   computed: {
@@ -387,6 +483,9 @@ export default {
     },
     weekText() {
       return weekRangeLabel(this.weekStart) || (this.loading ? '加载中…' : '未加载')
+    },
+    pendingReturnRows() {
+      return this.returnRows.filter((row) => !row.returned)
     },
     generateLabel() {
       return this.pickedWeek ? '生成这周清单' : '生成当周清单'
@@ -695,6 +794,90 @@ export default {
         notifyApiError(error, { messages: { default: '出库失败' } })
       } finally {
         this.yieldCheckingOut = false
+      }
+    },
+    returnNoteList(data, extra = []) {
+      const missing = data?.notes || []
+      const unmatched = (data?.items || [])
+        .filter((row) => row?.reason && !row.returned)
+        .map((row) => ({
+          project_code: row.project_code,
+          target_name: row.target_name,
+          dose_date: row.dose_date,
+          reason: row.reason,
+        }))
+      const seen = new Set()
+      return [...missing, ...unmatched, ...extra].filter((item) => {
+        const text = this.noteText(item)
+        if (!text || seen.has(text)) return false
+        seen.add(text)
+        return true
+      })
+    },
+    async openReturn() {
+      if (!this.weekStart) {
+        ElMessage.warning('先等这周的清单加载完')
+        return
+      }
+      this.returnVisible = true
+      await this.loadReturns()
+    },
+    async loadReturns() {
+      if (!this.weekStart) return
+      this.returnLoading = true
+      try {
+        const data = await fetchLnpWeeklyReturns({ week_start: this.weekStart })
+        this.returnRows = data?.items || []
+        this.returnNotes = this.returnNoteList(data)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '加载回库清单失败' } })
+      } finally {
+        this.returnLoading = false
+      }
+    },
+    async confirmReturnRow(row) {
+      if (!row?.weekly_id || row.returned || this.returningId) return
+      this.returningId = row.weekly_id
+      try {
+        const result = await confirmLnpWeeklyReturn(row.weekly_id)
+        if (result?.already) ElMessage.success('已经回库过')
+        else if (result?.ok) ElMessage.success('已回库')
+        else ElMessage.warning(this.noteText(result?.note) || '这一行没有回库')
+        const data = await fetchLnpWeeklyReturns({ week_start: this.weekStart })
+        this.returnRows = data?.items || []
+        const extra = result?.note && !result?.ok ? [result.note] : []
+        this.returnNotes = this.returnNoteList(data, extra)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '回库失败' } })
+      } finally {
+        this.returningId = null
+      }
+    },
+    async confirmReturnBatch() {
+      if (!this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
+      try {
+        await ElMessageBox.confirm(
+          '把这一周还没回库、退回量大于 0 的都减出库总量。对不上或减不掉的会跳过。',
+          '批量回库',
+          { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.returnBatching = true
+      try {
+        const result = await confirmLnpWeeklyReturnBatch({ week_start: this.weekStart })
+        this.returnRows = result?.items || []
+        this.returnNotes = this.returnNoteList(
+          { notes: result?.missing || [], items: result?.items || [] },
+          result?.notes || [],
+        )
+        const count = Number(result?.confirmed || 0)
+        ElMessage.success(count ? `回库 ${count} 行` : '没有回库成功的行')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '回库失败' } })
+      } finally {
+        this.returnBatching = false
       }
     },
     async deleteRow(row) {

@@ -95,6 +95,8 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 
 算完后同一个弹窗可以一键出库。只对这次 `mrna_amount` 有值的行。先按项目编号、靶点、种属、区段四项同时对上 `molecular_mrna_stock`，去掉首尾空格后整段相等。区段对每周行的 `segment_choice`，库存 `segment` 空着算对不上。缺一项或对不上就不出，告诉她哪一项空着或对不上。多批按批号文本升序，空批号排在最后，不用数字自然序。靠前的不够就把这一批剩余全部算上，剩下的量用后面的批次补。剩余量是入库总量减出库总量再扣掉当前待审核占用量；剩余小于等于 0，或总量算不出来，跳过这一批。这一批不够反推的 mRNA 量就继续下一批，每批只出 `min(剩余, 还差的量)`，分别走现有 `submit_checkout` 提一张待审核申请，申请人是当前用户。申请时不改 `outbound_total`，审核通过才扣，仍走 `review_checkout`。全部出完仍不够，差额告诉她，不多申请。只用了一批时，把那条库存的入库浓度写入 `mrna_conc`。用了多批就按批用加号列出来，跟体积各项对齐，不收成一个数。对不上时不改已经手填的浓度。mRNA 体积写在 `mrna_volume`：一批是这一批分到的出库量除以该批浓度；多批写成 `10+5=15`。浓度空着或不是数字时这一项不出现；只剩一批能算出数字就只显示那个数，全都算不出就留空。打开每周页、中转确认推进、以及得率计算时按这个规则写上。不回填没打开过的旧行，也不在推进时扣库存。`mrna_amount` 仍是反推出来的总量。这次提的出库单号记在 `checkout_request_nos`。再点一键出库时，这些单里还有待审核的，整行不再提，并告诉她已经有待审核；已有已通过的出库单会先扣减已通过量，已满足反推量则不再提，部分通过后补库重试只补提剩余差额并保留原已通过单号。
 
+回库在所选这一周上，按钮「回库」，权限仍是 `molecular.page.lnp_weekly`，不新建权限码。只算状态已确认的行。退回量 = 对上的 LNP 下单用 `reverse_single_mrna(下单.single_amount, 下单.lipid)` 反推的单次 mRNA − 这一周该行的 `mrna_amount`。不是下单的 `mrna_total`，也不是每周行的单次免疫量。下单用 `_choose_order`：同一项目编号里，靶点、种属整段相等，有抗原名再对抗原名，取 id 最大的那张。大于 0 才列入弹窗。单次 mRNA 或实际用量算不出的不进表，结果里写项目编号、靶点、要打的日期和缺什么。弹窗列和 mRNA 库一样：项目编号、库编号、靶点名称、种属、区段、批号、库存位置、下单量、入库浓度、单管体积、管数、入库总量、出库总量、库存总量、库存预警，再加退回量，并带这一行的要打的日期。库存位置用 `location_text`。对库存和一键出库一样：项目编号、靶点、种属、区段去掉首尾空格后整段相等。多批时退回到出库先扣的那一批，批号文本升序，空批号最后。对不上库存的仍列出。没点确认不改 `outbound_total`，也不改孔位 JSON。每一行一个确认，弹窗里再一个批量确认。点了才把退回量从这一批的 `outbound_total` 减掉，减完不能小于 0；减不掉或对不上的这一行不算成功，不改别的行。已经回库过的再点不再减。批量确认只处理这一周还没回库、退回量大于 0 的，能过的过，对不上或减不掉的跳过并写明原因。不新建表。`molecular_lnp_weekly` 加可空列 `return_amount`（退回量）、`return_by`（回库确认人）、`return_at`（回库确认时间）。旧行不回填。驳回不改这三列，也不把已经减掉的出库总量加回去。
+
 ## 5. 接口
 
 | 方法 | 路径 | 权限 |
@@ -128,9 +130,12 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/lnp-weekly/yield/formulas` | 页面。当前周的脂质，加上已存但不在本周的公式 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/calculate` | 页面，`audit_quiet`。可带公式一并保存，再反推这一周的 mRNA 量 |
 | POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面，`audit_quiet`。按项目编号、靶点、种属、区段续批申请出库，不扣库存 |
+| POST | `/api/molecular-cell/lnp-weekly/return/list` | 页面。可传 `week_start`。只算已确认、退回量大于 0 的行，算不出的写在 `notes`。不改出库总量，不改库存位置，不写回库三列 |
+| POST | `/api/molecular-cell/lnp-weekly/return/confirm` | 页面，`audit_quiet`。body 带 `id`。对不上或减不掉不写回库三列，也不改这一行的出库总量 |
+| POST | `/api/molecular-cell/lnp-weekly/return/confirm-batch` | 页面，`audit_quiet`。可传 `week_start`。能过的过，对不上或减不掉的跳过 |
 | POST | `/api/molecular-cell/lnp-weekly/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404）。待确认和已确认都能删，只删这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/reject` | 页面能进接口，`audit_quiet`。真驳回只认工号 BJ1404、BJ2300、BJ1308。已确认改回待确认，确认人和确认时间清掉，只改这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认。只能确认负责人是自己的未确认行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm-batch` | 批量确认当前周里自己负责且未确认的行。可传 `week_start`，不传就是上面的默认周 |
 
-表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`、`molecular_lnp_yield_formula`。语句在 `docs/vita-database.sql`。库存有 `project_code`、`library_no`，另有可空 `segment`（区段，手填，旧库存不回填）。每周需求多 `mrna_amount`、`mrna_conc`、`mrna_volume`、`checkout_request_nos`，另有可空日期 `exported_on`（交接单导出日期）。每周列表有 mRNA 类型，用已有 `rna_kind`，中转确认后写入并显示，每周不能改，不从下单页 `mrna_type` 抄。确认时这一行 RNA 种类和下单 `mrna_type` 对不上先提示「不一致」，确认仍能过。确认后下单页和每周的类型后面留红字「不一致」，原字保留。没有对上的下单不提示。得率公式单独一张表。质检图另有 `image_kind`。`exported_on` 跟这批代码一起上，不提前改生产库。
+表是 `molecular_lnp_order`、`molecular_mrna_stock`、`molecular_mrna_checkout`、`molecular_mrna_qc_image`、`molecular_lnp_weekly`、`molecular_lnp_yield_formula`。语句在 `docs/vita-database.sql`。库存有 `project_code`、`library_no`，另有可空 `segment`（区段，手填，旧库存不回填）。每周需求多 `mrna_amount`、`mrna_conc`、`mrna_volume`、`checkout_request_nos`，另有可空日期 `exported_on`（交接单导出日期），以及可空 `return_amount`、`return_by`、`return_at`。回库三列旧行不回填。生产启动时缺了才加，先 `ALGORITHM=INSTANT` 且不带 LOCK，失败再 `ALGORITHM=INPLACE, LOCK=NONE`。local、test、prod 同一个库，只加一次。每周列表有 mRNA 类型，用已有 `rna_kind`，中转确认后写入并显示，每周不能改，不从下单页 `mrna_type` 抄。确认时这一行 RNA 种类和下单 `mrna_type` 对不上先提示「不一致」，确认仍能过。确认后下单页和每周的类型后面留红字「不一致」，原字保留。没有对上的下单不提示。得率公式单独一张表。质检图另有 `image_kind`。`exported_on` 跟这批代码一起上，不提前改生产库。

@@ -3256,6 +3256,296 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(pending.status, "待确认")
         self.assertIsNone(pending.exported_on)
 
+    def _return_order(self, **kwargs):
+        payload = {
+            "lnp_order_id": "LNP-RET-1",
+            "source_key": "return-order-1",
+            "order_kind": "常规",
+            "status": "未开始",
+            "project_code": "P1",
+            "target_name": "VISTA",
+            "species": "人",
+            "antigen_name": "hMLCmRNA-LNP(OTHER)",
+            "single_amount": "100",
+            "lipid": "SM102",
+            "mrna_total": "1",
+            "immune_times": 9,
+        }
+        payload.update(kwargs)
+        row = MolecularLnpOrder(**payload)
+        self.db.add(row)
+        self.db.commit()
+        self.db.refresh(row)
+        return row
+
+    def test_return_uses_the_order_single_mrna_and_the_batch_checked_out_first(self):
+        single = order_service.reverse_single_mrna("100", "SM102")
+        self.assertIsNotNone(single)
+        self.assertGreater(single, amount.parse_quantity("10"))
+        expected = amount.format_quantity(single - amount.parse_quantity("10"))
+        outbound = amount.format_quantity(single)
+        self._return_order(lnp_order_id="LNP-LOW", source_key="ret-low", single_amount="50")
+        self._return_order(lnp_order_id="LNP-HIGH", source_key="ret-high", single_amount="100")
+        self._return_order(
+            lnp_order_id="LNP-NAME", source_key="ret-name", single_amount="80", antigen_name="别的抗原",
+        )
+        self._return_order(
+            lnp_order_id="LNP-PD1", source_key="ret-pd1", target_name="PD1",
+            single_amount="400", lipid="ALC",
+        )
+        row = self._week(status="已确认", mrna_amount="10", single_amount="1", lipid="ALC")
+        later = self._stock(
+            batch_no="2", outbound_total=outbound, inbound_total=outbound,
+            locations=["1-1-1-A1"], library_no="M2",
+            project_code=" P1 ", target_name=" VISTA ", species=" 人 ", segment=" S1 ",
+        )
+        first = self._stock(
+            batch_no="10", outbound_total=outbound, inbound_total=outbound,
+            locations=["1-1-1-B1", "1-1-1-B2"], library_no="M10",
+            project_code=" P1 ", target_name=" VISTA ", species=" 人 ", segment=" S1 ",
+        )
+        empty = self._stock(
+            batch_no="", outbound_total=outbound, inbound_total=outbound,
+            locations=["1-1-1-C1"], library_no="M0",
+        )
+        listed = weekly_service.list_returns(self.db, "2026-12-07")
+        self.assertEqual(listed["notes"], [])
+        self.assertEqual(len(listed["items"]), 1)
+        item = listed["items"][0]
+        self.assertEqual(item["return_amount"], expected)
+        self.assertEqual(item["batch_no"], "10")
+        self.assertEqual(item["library_no"], "M10")
+        self.assertEqual(item["location_text"], "1-1-1-B1、1-1-1-B2")
+        self.assertNotIn("locations", item)
+        self.assertTrue(item["stock_alert"])
+        self.assertFalse(item["returned"])
+        low = order_service.reverse_single_mrna("50", "SM102")
+        named = order_service.reverse_single_mrna("80", "SM102")
+        other = order_service.reverse_single_mrna("400", "ALC")
+        weekly_single = order_service.reverse_single_mrna("1", "ALC")
+        for candidate in (low, named, other, weekly_single):
+            if candidate is None:
+                continue
+            self.assertNotEqual(expected, amount.format_quantity(candidate - amount.parse_quantity("10")))
+        self.db.refresh(row)
+        self.db.refresh(first)
+        self.assertIsNone(row.return_at)
+        self.assertEqual(first.outbound_total, outbound)
+        done = weekly_service.confirm_return(self.db, row.id, actor="杨静")
+        self.assertTrue(done["ok"])
+        self.assertFalse(done.get("already"))
+        left = amount.format_quantity(amount.parse_quantity(outbound) - amount.parse_quantity(expected))
+        self.db.refresh(first)
+        self.db.refresh(later)
+        self.db.refresh(empty)
+        self.db.refresh(row)
+        self.assertEqual(first.outbound_total, left)
+        self.assertEqual(first.locations, ["1-1-1-B1", "1-1-1-B2"])
+        self.assertEqual(later.outbound_total, outbound)
+        self.assertEqual(later.locations, ["1-1-1-A1"])
+        self.assertEqual(empty.outbound_total, outbound)
+        self.assertEqual(empty.locations, ["1-1-1-C1"])
+        self.assertEqual(row.return_amount, expected)
+        self.assertEqual(row.return_by, "杨静")
+        self.assertIsNotNone(row.return_at)
+        self.assertEqual(row.status, "已确认")
+        again = weekly_service.confirm_return(self.db, row.id, actor="别人")
+        self.assertTrue(again["already"])
+        self.db.refresh(first)
+        self.db.refresh(row)
+        self.assertEqual(first.outbound_total, left)
+        self.assertEqual(row.return_by, "杨静")
+
+    def test_return_keeps_the_row_when_stock_misses_or_outbound_cannot_cover(self):
+        single = order_service.reverse_single_mrna("100", "SM102")
+        expected = amount.format_quantity(single - amount.parse_quantity("10"))
+        self._return_order(lnp_order_id="LNP-MISS", source_key="miss-order", project_code="P-MISS")
+        self._return_order(lnp_order_id="LNP-SHORT", source_key="short-order", project_code="P-SHORT")
+        self._return_order(lnp_order_id="LNP-TEXT", source_key="text-order", project_code="P-TEXT")
+        missing = self._week(source_key="miss", project_code="P-MISS", status="已确认", mrna_amount="10")
+        short = self._week(source_key="short", project_code="P-SHORT", status="已确认", mrna_amount="10")
+        text_row = self._week(source_key="text", project_code="P-TEXT", status="已确认", mrna_amount="10")
+        stock = self._stock(
+            project_code="P-SHORT", batch_no="1", outbound_total="1", inbound_total="100",
+            locations=["2-2-2-A1"], library_no="MS",
+        )
+        text_stock = self._stock(
+            project_code="P-TEXT", batch_no="1", outbound_total="不是数", inbound_total="100",
+            locations=["3-3-3-A1"], library_no="MT",
+        )
+        listed = weekly_service.list_returns(self.db, "2026-12-07")
+        by_code = {item["project_code"]: item for item in listed["items"]}
+        self.assertEqual(by_code["P-MISS"]["return_amount"], expected)
+        self.assertIsNone(by_code["P-MISS"]["stock_id"])
+        self.assertIn("库存没有这个项目编号", by_code["P-MISS"]["reason"])
+        denied = weekly_service.confirm_return(self.db, missing.id, actor="杨静")
+        self.assertFalse(denied["ok"])
+        self.assertIn("库存没有这个项目编号", denied["note"]["reason"])
+        self.db.refresh(missing)
+        self.assertIsNone(missing.return_at)
+        blocked = weekly_service.confirm_return(self.db, short.id, actor="杨静")
+        self.assertFalse(blocked["ok"])
+        self.assertIn("出库总量不够减", blocked["note"]["reason"])
+        self.db.refresh(stock)
+        self.db.refresh(short)
+        self.assertEqual(stock.outbound_total, "1")
+        self.assertEqual(stock.locations, ["2-2-2-A1"])
+        self.assertIsNone(short.return_at)
+        bad = weekly_service.confirm_return(self.db, text_row.id, actor="杨静")
+        self.assertFalse(bad["ok"])
+        self.assertIn("不是数字", bad["note"]["reason"])
+        self.db.refresh(text_stock)
+        self.db.refresh(text_row)
+        self.assertEqual(text_stock.outbound_total, "不是数")
+        self.assertEqual(text_stock.locations, ["3-3-3-A1"])
+        self.assertIsNone(text_row.return_at)
+
+    def test_return_batch_only_subtracts_rows_that_can_move(self):
+        single = order_service.reverse_single_mrna("100", "SM102")
+        self.assertLess(single, amount.parse_quantity("999999999"))
+        expected = amount.format_quantity(single - amount.parse_quantity("10"))
+        outbound = amount.format_quantity(single)
+        for code in ("P-OK", "P-MISS", "P-SHORT", "P-DONE", "P-ZERO", "P-PEND", "P-BLANK", "P-OTHER"):
+            self._return_order(lnp_order_id=f"LNP-{code}", source_key=f"order-{code}", project_code=code)
+        ok = self._week(source_key="ok", project_code="P-OK", status="已确认", mrna_amount="10")
+        self._week(source_key="miss", project_code="P-MISS", status="已确认", mrna_amount="10")
+        short = self._week(source_key="short", project_code="P-SHORT", status="已确认", mrna_amount="10")
+        done = self._week(
+            source_key="done", project_code="P-DONE", status="已确认", mrna_amount="10",
+            return_amount="5", return_by="杨静", return_at=datetime(2026, 12, 14, 10, 0, 0),
+        )
+        self._week(source_key="zero", project_code="P-ZERO", status="已确认", mrna_amount="999999999")
+        pending = self._week(source_key="pend", project_code="P-PEND", status="待确认", mrna_amount="10")
+        blank = self._week(source_key="blank", project_code="P-BLANK", status="已确认", mrna_amount=None)
+        other = self._week(
+            source_key="other", project_code="P-OTHER", status="已确认", mrna_amount="10",
+            week_start=date(2026, 12, 14),
+        )
+        ok_stock = self._stock(
+            project_code="P-OK", batch_no="1", outbound_total=outbound, inbound_total=outbound,
+            locations=["4-1-1-A1"],
+        )
+        short_stock = self._stock(
+            project_code="P-SHORT", batch_no="1", outbound_total="1", inbound_total="100",
+            locations=["4-1-1-B1"],
+        )
+        done_stock = self._stock(
+            project_code="P-DONE", batch_no="1", outbound_total="20", inbound_total="100",
+            locations=["4-1-1-C1"],
+        )
+        zero_stock = self._stock(
+            project_code="P-ZERO", batch_no="1", outbound_total="30", inbound_total="100",
+            locations=["4-1-1-D1"],
+        )
+        pend_stock = self._stock(
+            project_code="P-PEND", batch_no="1", outbound_total="40", inbound_total="100",
+            locations=["4-1-1-E1"],
+        )
+        other_stock = self._stock(
+            project_code="P-OTHER", batch_no="1", outbound_total="50", inbound_total="100",
+            locations=["4-1-1-F1"],
+        )
+        preview = weekly_service.list_returns(self.db, "2026-12-07")
+        codes = {item["project_code"] for item in preview["items"]}
+        self.assertEqual(codes, {"P-OK", "P-MISS", "P-SHORT", "P-DONE"})
+        self.assertTrue(any(
+            note["project_code"] == "P-BLANK" and "实际用量空着" in note["reason"] for note in preview["notes"]
+        ))
+        self.db.refresh(ok_stock)
+        self.assertEqual(ok_stock.outbound_total, outbound)
+        self.assertEqual(ok_stock.locations, ["4-1-1-A1"])
+        result = weekly_service.confirm_return_batch(self.db, "2026-12-07", actor="杨静")
+        self.assertEqual(result["confirmed"], 1)
+        reasons = {note["project_code"]: note["reason"] for note in result["notes"]}
+        self.assertIn("库存没有这个项目编号", reasons["P-MISS"])
+        self.assertIn("出库总量不够减", reasons["P-SHORT"])
+        self.assertNotIn("P-BLANK", reasons)
+        self.assertNotIn("P-ZERO", reasons)
+        self.assertNotIn("P-DONE", reasons)
+        self.db.refresh(ok)
+        self.db.refresh(ok_stock)
+        self.db.refresh(short)
+        self.db.refresh(short_stock)
+        self.db.refresh(done)
+        self.db.refresh(done_stock)
+        self.db.refresh(zero_stock)
+        self.db.refresh(pend_stock)
+        self.db.refresh(other_stock)
+        self.db.refresh(pending)
+        self.db.refresh(blank)
+        self.db.refresh(other)
+        self.assertEqual(ok.return_by, "杨静")
+        self.assertEqual(ok.return_amount, expected)
+        self.assertIsNotNone(ok.return_at)
+        left = amount.format_quantity(amount.parse_quantity(outbound) - amount.parse_quantity(expected))
+        self.assertEqual(ok_stock.outbound_total, left)
+        self.assertEqual(ok_stock.locations, ["4-1-1-A1"])
+        self.assertIsNone(short.return_at)
+        self.assertEqual(short_stock.outbound_total, "1")
+        self.assertEqual(short_stock.locations, ["4-1-1-B1"])
+        self.assertEqual(done.return_by, "杨静")
+        self.assertEqual(done.return_amount, "5")
+        self.assertEqual(done_stock.outbound_total, "20")
+        self.assertEqual(done_stock.locations, ["4-1-1-C1"])
+        self.assertEqual(zero_stock.outbound_total, "30")
+        self.assertEqual(zero_stock.locations, ["4-1-1-D1"])
+        self.assertEqual(pend_stock.outbound_total, "40")
+        self.assertEqual(pending.status, "待确认")
+        self.assertIsNone(pending.return_at)
+        self.assertIsNone(blank.return_at)
+        self.assertIsNone(other.return_at)
+        self.assertEqual(other_stock.outbound_total, "50")
+        self.assertEqual(other_stock.locations, ["4-1-1-F1"])
+
+    def test_return_tells_which_row_cannot_be_calculated(self):
+        self._return_order(lnp_order_id="LNP-EMPTY", source_key="empty-order", project_code="P-EMPTY", lipid=None)
+        self._return_order(lnp_order_id="LNP-BAD", source_key="bad-order", project_code="P-BAD")
+        self._week(source_key="empty-usage", project_code="P-EMPTY", status="已确认", mrna_amount=None)
+        self._week(source_key="bad-usage", project_code="P-BAD", status="已确认", mrna_amount="abc")
+        self._week(source_key="no-order", project_code="P-NONE", status="已确认", mrna_amount=None)
+        hidden = self._week(source_key="pending-hidden", project_code="P-HIDE", status="待确认", mrna_amount=None)
+        listed = weekly_service.list_returns(self.db, "2026-12-07")
+        self.assertEqual(listed["items"], [])
+        reasons = {note["project_code"]: note["reason"] for note in listed["notes"]}
+        self.assertIn("单次 mRNA 算不出", reasons["P-EMPTY"])
+        self.assertIn("实际用量空着", reasons["P-EMPTY"])
+        self.assertIn("实际用量不是数字", reasons["P-BAD"])
+        self.assertNotIn("实际用量空着", reasons["P-BAD"])
+        self.assertIn("没有对上的下单", reasons["P-NONE"])
+        self.assertIn("实际用量空着", reasons["P-NONE"])
+        self.assertNotIn("P-HIDE", reasons)
+        self.db.refresh(hidden)
+        self.assertIsNone(hidden.return_at)
+
+    def test_return_subtracts_the_locked_outbound_not_the_stale_copy(self):
+        single = order_service.reverse_single_mrna("100", "SM102")
+        expected = amount.format_quantity(single - amount.parse_quantity("10"))
+        outbound = amount.format_quantity(single)
+        bumped = amount.format_quantity(amount.parse_quantity(outbound) + amount.parse_quantity("10"))
+        self._return_order(lnp_order_id="LNP-STALE", source_key="stale-order")
+        row = self._week(source_key="stale", status="已确认", mrna_amount="10", single_amount="1", lipid="ALC")
+        stock = self._stock(
+            batch_no="1", outbound_total=outbound,
+            inbound_total=amount.format_quantity(single + amount.parse_quantity("100")),
+            locations=["8-1-1-A1"],
+        )
+        self.db.refresh(stock)
+        self.assertEqual(stock.outbound_total, outbound)
+        self.db.execute(
+            update(MolecularMrnaStock)
+            .where(MolecularMrnaStock.id == stock.id)
+            .values(outbound_total=bumped)
+            .execution_options(synchronize_session=False)
+        )
+        self.db.flush()
+        self.assertEqual(stock.outbound_total, outbound)
+        done = weekly_service.confirm_return(self.db, row.id, actor="杨静")
+        self.assertTrue(done["ok"], done)
+        self.db.refresh(stock)
+        left = amount.format_quantity(amount.parse_quantity(bumped) - amount.parse_quantity(expected))
+        self.assertEqual(stock.outbound_total, left)
+        self.assertEqual(stock.locations, ["8-1-1-A1"])
+
 
 class MrnaColumnSqlTests(unittest.TestCase):
     def test_instant_add_does_not_set_lock(self):
@@ -3276,6 +3566,24 @@ class MrnaColumnSqlTests(unittest.TestCase):
             self.assertIn("ALGORITHM=INPLACE", inplace.text)
             self.assertIn("LOCK=NONE", inplace.text)
             self.assertNotIn("ALGORITHM=INSTANT", inplace.text)
+
+    def test_return_columns_try_instant_before_inplace(self):
+        from main import _WEEKLY_RETURN_COLUMNS, _weekly_return_sql
+
+        self.assertEqual(
+            [name for name, _spec, _after in _WEEKLY_RETURN_COLUMNS],
+            ["return_amount", "return_by", "return_at"],
+        )
+        for name, spec, after in _WEEKLY_RETURN_COLUMNS:
+            instant = _weekly_return_sql(name, spec, after, inplace=False)
+            inplace = _weekly_return_sql(name, spec, after, inplace=True)
+            self.assertIn("ALGORITHM=INSTANT", instant)
+            self.assertNotIn("LOCK", instant)
+            self.assertIn("AFTER", instant)
+            self.assertIn("ALGORITHM=INPLACE", inplace)
+            self.assertIn("LOCK=NONE", inplace)
+            self.assertNotIn("ALGORITHM=INSTANT", inplace)
+            self.assertIn(f"ADD COLUMN {name} ", instant)
 
 
 class LnpPermissionTests(DbTestCase):
@@ -3349,6 +3657,17 @@ class LnpPermissionTests(DbTestCase):
         self.db.add(weekly)
         self.db.commit()
         self.db.refresh(weekly)
+        self.assertEqual(
+            denied.post("/api/molecular-cell/lnp-weekly/return/list", json={"week_start": "2026-12-07"}).status_code,
+            403,
+        )
+        opened = page.post("/api/molecular-cell/lnp-weekly/return/list", json={"week_start": "2026-12-07"})
+        self.assertEqual(opened.status_code, 200, opened.text)
+        sent = page.post("/api/molecular-cell/lnp-weekly/return/confirm", json={"id": weekly.id})
+        self.assertEqual(sent.status_code, 200, sent.text)
+        self.assertFalse(sent.json()["data"]["ok"])
+        self.db.refresh(weekly)
+        self.assertIsNone(weekly.return_at)
         cannot = page.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
         self.assertEqual(cannot.status_code, 403)
         denied_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={

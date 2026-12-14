@@ -68,3 +68,15 @@ export function calculateLnpYield(data: Record<string, unknown>) {
 export function checkoutLnpYield(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/yield/checkout`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
+
+export function fetchLnpWeeklyReturns(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/return/list`, data, { ...skipGlobalErrorHandler });
+}
+
+export function confirmLnpWeeklyReturn(id: number) {
+  return requestClient.post(`${BASE}/return/confirm`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function confirmLnpWeeklyReturnBatch(data: Record<string, unknown> = {}) {
+  return requestClient.post(`${BASE}/return/confirm-batch`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}

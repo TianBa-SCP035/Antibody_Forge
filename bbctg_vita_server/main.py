@@ -551,6 +551,55 @@ def _ensure_mrna_segment_and_weekly_volume() -> None:
         logger.exception("mRNA区段或每周体积加列失败")
 
 
+_WEEKLY_RETURN_COLUMNS = (
+    ("return_amount", "VARCHAR(64) NULL COMMENT '退回量'", "checkout_request_nos"),
+    ("return_by", "VARCHAR(64) NULL COMMENT '回库确认人'", "return_amount"),
+    ("return_at", "DATETIME NULL COMMENT '回库确认时间'", "return_by"),
+)
+_WEEKLY_RETURN_EXISTS = text(
+    "SELECT COLUMN_NAME FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_lnp_weekly' "
+    "AND COLUMN_NAME IN ('return_amount', 'return_by', 'return_at')"
+)
+
+
+def _weekly_return_sql(name: str, spec: str, after: str, *, inplace: bool) -> str:
+    algo = "ALGORITHM=INPLACE, LOCK=NONE" if inplace else "ALGORITHM=INSTANT"
+    return f"ALTER TABLE molecular_lnp_weekly ADD COLUMN {name} {spec} AFTER {after}, {algo}"
+
+
+def _add_weekly_return_columns(*, inplace: bool) -> None:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        found = {row[0] for row in conn.execute(_WEEKLY_RETURN_EXISTS)}
+        for name, spec, after in _WEEKLY_RETURN_COLUMNS:
+            if name in found:
+                continue
+            conn.execute(text(_weekly_return_sql(name, spec, after, inplace=inplace)))
+            found.add(name)
+
+
+def _ensure_weekly_return_columns() -> None:
+    """local/test/prod 同库。回库三列缺了才加，已有则跳过。旧行不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("lnp_weekly_return_columns") as acquired:
+            if not acquired:
+                logger.error("每周回库加列没拿到锁")
+                return
+            try:
+                _add_weekly_return_columns(inplace=False)
+            except Exception:
+                logger.exception("每周回库 INSTANT 加列失败，改试 INPLACE")
+                _add_weekly_return_columns(inplace=True)
+    except Exception:
+        logger.exception("每周回库加列失败")
+
+
 def _ensure_weekly_manual_columns() -> None:
     """local/test/prod 同库。手填中转要存的列缺了才加，已有则跳过。旧行不回填。"""
     if "pytest" in sys.modules:
@@ -649,6 +698,7 @@ def create_app() -> FastAPI:
         _ensure_serum_antigen_rna_kind()
         _ensure_serum_segment_choice()
         _ensure_weekly_manual_columns()
+        _ensure_weekly_return_columns()
         _ensure_mrna_segment_and_weekly_volume()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())

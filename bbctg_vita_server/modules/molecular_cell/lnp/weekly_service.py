@@ -39,6 +39,7 @@ from modules.molecular_cell.lnp.library_service import (
     CHECKOUT_APPROVED,
     CHECKOUT_PENDING,
     locations_for_target,
+    serialize_stock,
     submit_checkout,
 )
 from modules.molecular_cell.lnp.yield_formula import FormulaError, require_invertible
@@ -1485,3 +1486,289 @@ def _checkout_row(
         return used, None
     final = db.get(_W, row_id)
     return used, _note(final, "，".join(reasons))
+
+
+_RETURN_FIELDS = (
+    "project_code",
+    "library_no",
+    "target_name",
+    "species",
+    "segment",
+    "batch_no",
+    "location_text",
+    "order_qty",
+    "conc",
+    "tube_volume",
+    "tube_count",
+    "inbound_total",
+    "outbound_total",
+    "stock_total",
+    "stock_alert",
+)
+
+
+class _ReturnPlan:
+    __slots__ = ("kind", "amount", "amount_text", "stock", "reason")
+
+    def __init__(
+        self,
+        kind: str,
+        amount: Decimal | None = None,
+        amount_text: str | None = None,
+        stock: _S | None = None,
+        reason: str | None = None,
+    ) -> None:
+        self.kind = kind
+        self.amount = amount
+        self.amount_text = amount_text
+        self.stock = stock
+        self.reason = reason
+
+
+def _orders_for_returns(db: Session, rows: list[_W]) -> dict[str, list[MolecularLnpOrder]]:
+    codes = {_text(row.project_code) for row in rows}
+    codes.discard("")
+    grouped: dict[str, list[MolecularLnpOrder]] = {}
+    if not codes:
+        return grouped
+    for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code.in_(codes))).all():
+        grouped.setdefault(_text(order.project_code), []).append(order)
+    return grouped
+
+
+def _pick_return_stock(
+    row: _W, stocks: list[_S], drafts: dict[str, dict[str, Any]] | None,
+) -> tuple[_S | None, str | None]:
+    """和一键出库同一套对法。多批时取先扣的那一批：批号文本升序，空批号最后。"""
+    project = _text(row.project_code)
+    target = _text(row.target_name)
+    species = _text(row.species)
+    segment = _segment_text(row, drafts)
+    if not project:
+        return None, "项目编号空着"
+    if not target:
+        return None, "靶点空着"
+    if not species:
+        return None, "种属空着"
+    if not segment:
+        return None, "区段空着"
+    reason, matched = _match_stocks(stocks, project, target, species, segment)
+    if reason or not matched:
+        return None, reason or "对不上库存"
+    return matched[0], None
+
+
+def _usage_gap(row: _W, orders: list[MolecularLnpOrder]) -> tuple[Decimal | None, str | None, str | None]:
+    """退回量 = 对上下单反推的单次 mRNA − 这一周的 mrna_amount。算不出就说明缺什么。"""
+    chosen = _choose_order(orders, row.target_name, row.species, row.antigen_name)
+    reasons: list[str] = []
+    single: Decimal | None = None
+    if chosen is None:
+        reasons.append("没有对上的下单，单次 mRNA 算不出")
+    else:
+        single = reverse_single_mrna(chosen.single_amount, chosen.lipid)
+        if single is None:
+            reasons.append("单次 mRNA 算不出")
+    used = parse_quantity(row.mrna_amount)
+    if used is None:
+        reasons.append("实际用量空着" if not _text(row.mrna_amount) else "实际用量不是数字")
+    if reasons or single is None or used is None:
+        return None, None, "，".join(reasons) or "退回量算不出"
+    gap = single - used
+    if gap <= 0:
+        return None, None, None
+    shown = format_quantity(gap)
+    try:
+        amount = Decimal(shown)
+    except Exception:
+        return None, None, "退回量算不出"
+    if amount <= 0:
+        return None, None, None
+    return amount, shown[:64], None
+
+
+def _plan_return(
+    row: _W,
+    orders: dict[str, list[MolecularLnpOrder]],
+    stocks: list[_S],
+    drafts: dict[str, dict[str, Any]] | None,
+) -> _ReturnPlan:
+    stock, stock_reason = _pick_return_stock(row, stocks, drafts)
+    if row.return_at is not None:
+        return _ReturnPlan("returned", amount_text=row.return_amount, stock=stock, reason=stock_reason)
+    amount, shown, reason = _usage_gap(row, orders.get(_text(row.project_code)) or [])
+    if reason:
+        return _ReturnPlan("missing", reason=reason)
+    if amount is None or shown is None:
+        return _ReturnPlan("skip")
+    return _ReturnPlan("ready", amount=amount, amount_text=shown, stock=stock, reason=stock_reason)
+
+
+def _return_item(row: _W, plan: _ReturnPlan, drafts: dict[str, dict[str, Any]] | None) -> dict[str, Any]:
+    if plan.stock is not None:
+        shown = serialize_stock(plan.stock)
+    else:
+        segment = _segment_text(row, drafts) or None
+        shown = {
+            "project_code": row.project_code,
+            "library_no": None,
+            "target_name": row.target_name,
+            "species": row.species,
+            "segment": segment,
+            "batch_no": None,
+            "location_text": None,
+            "order_qty": None,
+            "conc": None,
+            "tube_volume": None,
+            "tube_count": None,
+            "inbound_total": None,
+            "outbound_total": None,
+            "stock_total": None,
+            "stock_alert": None,
+        }
+    dose = row.dose_date.isoformat() if isinstance(row.dose_date, date) else None
+    when = row.return_at.strftime("%Y-%m-%d %H:%M:%S") if isinstance(row.return_at, datetime) else None
+    item = {
+        "weekly_id": row.id,
+        "dose_date": dose,
+        "return_amount": plan.amount_text,
+        "returned": row.return_at is not None,
+        "return_by": row.return_by,
+        "return_at": when,
+        "stock_id": plan.stock.id if plan.stock is not None else None,
+        "reason": None if row.return_at is not None else plan.reason,
+    }
+    for key in _RETURN_FIELDS:
+        item[key] = shown.get(key)
+    return item
+
+
+def _return_context(
+    db: Session, rows: list[_W], monday: date,
+) -> tuple[dict[str, list[MolecularLnpOrder]], list[_S], dict[str, dict[str, Any]]]:
+    if not rows:
+        return {}, [], {}
+    return _orders_for_returns(db, rows), list(db.scalars(select(_S)).all()), _draft_map(db, monday)
+
+
+def list_returns(db: Session, week_start: Any) -> dict[str, Any]:
+    """列出这一周已确认、退回量大于 0 的行。不改出库总量，不改库存位置，也不写回库三列。"""
+    monday = parse_week_start(week_start)
+    rows = list(db.scalars(
+        select(_W).where(_W.week_start == monday, _W.status == STATUS_DONE).order_by(
+            _W.dose_date.asc(), _W.id.asc(),
+        )
+    ).all())
+    orders, stocks, drafts = _return_context(db, rows, monday)
+    items: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
+    for row in rows:
+        plan = _plan_return(row, orders, stocks, drafts)
+        if plan.kind == "missing":
+            notes.append(_note(row, plan.reason or "退回量算不出"))
+            continue
+        if plan.kind in {"ready", "returned"}:
+            items.append(_return_item(row, plan, drafts))
+    return {"week_start": monday.isoformat(), "items": items, "notes": notes}
+
+
+def _reduce_outbound(stock: _S, amount: Decimal) -> str | None:
+    raw = stock.outbound_total
+    text = _text(raw)
+    parsed = parse_quantity(raw) if text else Decimal(0)
+    if text and parsed is None:
+        return "出库总量不是数字，减不掉"
+    current = parsed if parsed is not None else Decimal(0)
+    if current < amount:
+        short = format_quantity(amount - current)
+        return f"出库总量不够减，还差 {short}"
+    stock.outbound_total = format_quantity(current - amount)
+    return None
+
+
+def _commit_return(db: Session, weekly_id: Any, actor: str | None, *, report_quiet: bool) -> dict[str, Any]:
+    row_id = parse_row_id(weekly_id)
+    if row_id is None:
+        raise ValueError("每周需求 ID 不正确")
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.id == row_id).with_for_update())
+    if row is None:
+        db.rollback()
+        raise NotFoundError(MISSING_ROW)
+    if row.status != STATUS_DONE:
+        note = _note(row, "还没确认，不能回库")
+        db.rollback()
+        return {"ok": False, "note": note} if not report_quiet else {"silent": True}
+    if row.return_at is not None:
+        note = _note(row, "已经回库过")
+        db.rollback()
+        if report_quiet:
+            return {"already": True, "silent": True}
+        return {"ok": True, "already": True, "note": note}
+    monday = row.week_start
+    orders, stocks, drafts = _return_context(db, [row], monday)
+    plan = _plan_return(row, orders, stocks, drafts)
+    if plan.kind == "missing":
+        note = _note(row, plan.reason or "退回量算不出")
+        db.rollback()
+        return {"silent": True} if report_quiet else {"ok": False, "note": note}
+    if plan.kind != "ready" or plan.amount is None or plan.stock is None or plan.stock.id is None:
+        reason = plan.reason or ("退回量不大于 0" if plan.kind == "skip" else "对不上库存")
+        note = _note(row, reason)
+        db.rollback()
+        if plan.kind == "skip" and report_quiet:
+            return {"silent": True}
+        if plan.kind == "skip":
+            return {"ok": False, "note": note}
+        return {"ok": False, "note": note}
+    stock = db.scalar(
+        select(_S)
+        .where(_S.id == plan.stock.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if stock is None:
+        note = _note(row, plan.reason or "对不上库存")
+        db.rollback()
+        return {"ok": False, "note": note}
+    blocked = _reduce_outbound(stock, plan.amount)
+    if blocked:
+        note = _note(row, blocked)
+        db.rollback()
+        return {"ok": False, "note": note}
+    row.return_amount = plan.amount_text
+    row.return_by = _text(actor)[:64] or None
+    row.return_at = now_local()
+    db.commit()
+    return {"ok": True, "confirmed": True, "already": False}
+
+
+def confirm_return(db: Session, weekly_id: Any, actor: str | None = None) -> dict[str, Any]:
+    """点确认才把退回量从先扣的那一批出库总量里减掉。减完不能小于 0。孔位不动。"""
+    return _commit_return(db, weekly_id, actor, report_quiet=False)
+
+
+def confirm_return_batch(db: Session, week_start: Any, actor: str | None = None) -> dict[str, Any]:
+    """这一周还没回库、退回量大于 0 的都走同一套。能过的过，对不上或减不掉的跳过。"""
+    monday = parse_week_start(week_start)
+    row_ids = list(db.scalars(
+        select(_W.id).where(_W.week_start == monday, _W.status == STATUS_DONE).order_by(
+            _W.dose_date.asc(), _W.id.asc(),
+        )
+    ).all())
+    confirmed = 0
+    notes: list[dict[str, Any]] = []
+    for row_id in row_ids:
+        outcome = _commit_return(db, int(row_id), actor, report_quiet=True)
+        if outcome.get("confirmed"):
+            confirmed += 1
+        elif outcome.get("note"):
+            notes.append(outcome["note"])
+    listed = list_returns(db, monday)
+    return {
+        "week_start": listed["week_start"],
+        "confirmed": confirmed,
+        "notes": notes,
+        "items": listed["items"],
+        "missing": listed["notes"],
+    }

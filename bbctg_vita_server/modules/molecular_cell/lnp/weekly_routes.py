@@ -165,3 +165,31 @@ def confirm_rows(
 ) -> dict:
     payload = data.model_dump() if data else {}
     return success(service.confirm_batch(db, payload.get("week_start"), actor=_viewer_name(current_user)))
+
+
+@router.post("/return/list", dependencies=[require(PAGE_PERMISSION)])
+def list_returns(data: ConfirmBatchRequest | None = None, db: Session = Depends(get_db)) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.list_returns(db, payload.get("week_start")))
+
+
+@router.post("/return/confirm", dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP回库", "lnp_weekly")])
+def confirm_return_row(
+    data: IdRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.confirm_return(db, data.id, actor=actor_name(current_user)))
+
+
+@router.post(
+    "/return/confirm-batch",
+    dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP批量回库", "lnp_weekly")],
+)
+def confirm_return_rows(
+    data: ConfirmBatchRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    payload = data.model_dump() if data else {}
+    return success(service.confirm_return_batch(db, payload.get("week_start"), actor=actor_name(current_user)))

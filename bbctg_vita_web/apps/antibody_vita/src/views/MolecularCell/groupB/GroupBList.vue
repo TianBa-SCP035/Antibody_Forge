@@ -2,7 +2,7 @@
   <div class="workbench-list-page group-b-page">
     <WorkbenchPageHeader
       title="B组抗原细胞系质粒构建"
-      subtitle="点击可编辑的单元格，回车或移开焦点保存，Esc 取消。结题和已完成的工单只读。"
+      :subtitle="canEdit || canManage ? '点击可编辑的单元格，回车或移开焦点保存，Esc 取消。结题和已完成的工单只读。' : '只读，可查询和复制工单内容。'"
       :total="total"
     >
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
@@ -231,7 +231,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="172" fixed="right" align="center">
+        <ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center">
           <template #default="{ row }">
             <GroupBRowActions
               v-if="!isTerminalStatus(row.status)"
@@ -270,7 +270,6 @@ import {
   deleteGroupBOrder,
   fetchGroupBList,
   GROUP_B_EDIT,
-  GROUP_B_PAGE,
   saveGroupBOrder,
 } from '#/api/molecularGroupB'
 import {
@@ -365,13 +364,16 @@ export default {
       return useUserStore().userInfo || {}
     },
     canEditCells() {
-      return hasAccessCode(this.userInfo, GROUP_B_PAGE, GROUP_B_EDIT)
+      return this.canEdit
     },
     canEdit() {
       return hasAccessCode(this.userInfo, GROUP_B_EDIT)
     },
     canManage() {
       return canManageModule(this.userInfo, 'molecular.group_b.manage')
+    },
+    showActions() {
+      return this.canManage && this.list.some((row) => !this.isTerminalStatus(row.status))
     },
     canEditRemark() {
       return this.canManage

@@ -10,12 +10,13 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_a import service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.group_a"
+EDIT_PERMISSION = "molecular.group_a.edit"
 HANDOFF_PERMISSION = "molecular.group_a.handoff"
 PLACE_PERMISSION = "molecular.group_a.place_from_synthesis"
 MANAGE_PERMISSION = "molecular.group_a.manage"
@@ -53,6 +54,11 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     return success(service.get_column_values(db, data.model_dump()))
 
 
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not can_manage(context, "group_a"):
+        context.require(EDIT_PERMISSION)
+
+
 def _touches_group_a_dates(db: Session, payload: dict) -> bool:
     if not any(k in payload for k in ("start_date", "conclude_date")):
         return False
@@ -68,7 +74,9 @@ def _touches_group_a_dates(db: Session, payload: dict) -> bool:
     return False
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION, MANAGE_PERMISSION), audit_quiet("保存A组构建", "group_a")])
+@router.post("/save", dependencies=[
+    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存A组构建", "group_a"),
+])
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
@@ -139,7 +147,9 @@ def handoff_transfection(
     return success(result)
 
 
-@router.post("/files/upload", dependencies=[require(PAGE_PERMISSION), audit_quiet("上传A组策略表格", "group_a")])
+@router.post("/files/upload", dependencies=[
+    require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("上传A组策略表格", "group_a"),
+])
 def upload_file(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
@@ -156,7 +166,9 @@ def upload_file(
     ))
 
 
-@router.post("/files/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除A组策略表格", "group_a")])
+@router.post("/files/delete", dependencies=[
+    require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("删除A组策略表格", "group_a"),
+])
 def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.delete_file(db, data.id))
 

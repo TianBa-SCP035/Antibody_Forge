@@ -265,6 +265,7 @@
         </template>
         <template #actions="{ row }">
           <LibraryRowActions
+            :class="{ 'align-row-end': hasCapacityAction }"
             :row="row"
             :can-edit="canManageRow(row)"
             :can-handoff="canManageRow(row)"
@@ -322,6 +323,7 @@
         <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <LibraryRowActions
+              :class="{ 'align-row-end': hasCapacityAction }"
               :row="row"
               :can-edit="canManageRow(row)"
               :can-handoff="canManageRow(row)"
@@ -955,8 +957,11 @@ export default {
         queryMethod: this.querySheetCatalogOptions,
       })
     },
+    hasCapacityAction() {
+      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY)
+    },
     actionsWidth() {
-      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 332 : 240
+      return this.hasCapacityAction ? 332 : 240
     },
     workbenchColumns() {
       const columns = workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
@@ -1942,6 +1947,10 @@ export default {
 .table-card :deep(.date-column-cell .cell) {
   padding: 4px 10px;
   overflow: hidden;
+}
+
+.table-card .align-row-end {
+  justify-content: flex-end;
 }
 
 .table-card :deep(td.wb-pre-line .cell),

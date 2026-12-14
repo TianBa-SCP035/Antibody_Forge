@@ -1,6 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const GROUP_A_PAGE = 'molecular.page.group_a';
+export const GROUP_A_EDIT = 'molecular.group_a.edit';
 export const GROUP_A_HANDOFF = 'molecular.group_a.handoff';
 export const GROUP_A_PLACE = 'molecular.group_a.place_from_synthesis';
 

@@ -44,15 +44,19 @@ test('免疫列表保留原版三色行操作和实色工具按钮', () => {
   assert.match(template, /label="操作"[^>]*width="240"[^>]*fixed="right"/)
 })
 
-test('中转列表只分页显示；跨页勾选、筛选后计数和末页回退不依赖接口', () => {
+function handoffPage(overrides = {}) {
   const { template, scriptAst, script } = compilePage('SerumLnpHandoff.vue')
-  assert.match(template, /<WorkbenchTableCard[^>]+:total="displayRows.length"/)
-  assert.match(template, /<ElTable\s[^>]+:data="pageRows"/)
-  assert.match(template, /v-if="row.manual && row.source_key"[^>]+@click.stop="onManualRow\(row\)"/)
   const imports = scriptAst.filter((node) => node.type === 'ImportDeclaration')
   const stubs = imports.flatMap((node) => node.specifiers.map(({ local }) => [local.name, {}]))
   const body = script.slice(imports.at(-1).end).replace('export default', 'const page =')
-  const page = runInNewContext(`${body}\npage`, Object.fromEntries(stubs))
+  const page = runInNewContext(`${body}\npage`, { ...Object.fromEntries(stubs), ...overrides })
+  return { template, page }
+}
+
+test('中转列表只分页显示；跨页勾选、筛选后计数和末页回退不依赖接口', () => {
+  const { template, page } = handoffPage()
+  assert.match(template, /<WorkbenchTableCard[^>]+:total="displayRows.length"/)
+  assert.match(template, /<ElTable\s[^>]+:data="pageRows"/)
   const vm = {
     ...page.methods,
     closeHeaderMenu() {},
@@ -77,4 +81,60 @@ test('中转列表只分页显示；跨页勾选、筛选后计数和末页回�
   page.watch.rows.call(vm)
   assert.equal(vm.listQuery.page, 1)
   assert.equal(vm.selectedCount, 2)
+})
+
+test('中转只读可看状态、勾选导出；手填和确认同时要求详情与编辑权限', async () => {
+  const writes = []
+  const exports = []
+  const { template, page } = handoffPage({
+    hasAccessCode: (user, ...codes) => codes.some((code) => user.permissions.includes(code)),
+    addSerumLnpHandoff: (payload) => writes.push(payload),
+    confirmSerumLnpHandoff: (payload) => writes.push(payload),
+    exportSerumLnpHandoff: (payload) => exports.push(payload),
+    downloadListExcel: (download) => download(),
+    excelTimestamp: () => '',
+    ElMessage: { success() {} },
+  })
+  assert.match(template, /<ElButton\s+v-if="canEdit"[^>]+@click="openManual"/)
+  assert.match(template, /<ElButton\s+v-if="canEdit"[^>]+@click="confirmSelected"/)
+  assert.match(template, /v-if="canEdit && row.manual && row.source_key"[^>]+@click.stop="onManualRow\(row\)"/)
+  assert.match(template, /v-if="canEdit && row.can_confirm"[^>]+@click.stop="confirmRow\(row\)"/)
+  assert.match(template, /<ElDialog\s+v-if="canEdit"/)
+  assert.match(template, /v-else-if="row.confirmed"[^>]*>已确认/)
+  assert.match(template, /v-else-if="!canEdit"[^>]*>待确认/)
+  const detail = 'serum.page.detail'
+  const edit = 'serum.lnp_handoff.edit'
+  const userInfo = { permissions: [detail] }
+  const row = { manual: true, source_key: 'A', project_code: 'P', can_confirm: true }
+  const vm = {
+    ...page.methods, userStore: { userInfo }, getList() {},
+    rows: [row, { source_key: 'B', can_confirm: false }], selectedKeys: [],
+    manualOpen: false, manual: { project_code: 'P' },
+  }
+  for (const [key, get] of Object.entries(page.computed)) Object.defineProperty(vm, key, { get })
+  vm.toggleAllRows(true)
+  await vm.exportVisible()
+  assert.deepEqual([...exports[0].source_keys], ['A', 'B'])
+  for (const permissions of [[detail], [edit]]) {
+    userInfo.permissions = permissions
+    assert.equal(vm.canEdit, false)
+    assert.equal(vm.visibleSelectedCount, 0)
+    assert.equal(vm.manualRowClass({ row }), '')
+    vm.openManual()
+    vm.onManualRow(row)
+    assert.equal(vm.manualOpen, false)
+    await vm.addManual()
+    await vm.confirmRow(row)
+    await vm.confirmSelected()
+    assert.equal(writes.length, 0)
+  }
+  userInfo.permissions = [detail, edit]
+  vm.onManualRow(vm.rows[1])
+  assert.equal(vm.manualOpen, false)
+  vm.onManualRow(row)
+  assert.equal(vm.manualOpen, true)
+  await vm.addManual()
+  assert.equal(vm.visibleSelectedCount, 1)
+  await vm.confirmSelected()
+  assert.deepEqual(writes.map((item) => item.source_key), ['A', 'A'])
 })

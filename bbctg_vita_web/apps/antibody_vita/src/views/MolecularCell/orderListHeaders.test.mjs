@@ -50,7 +50,7 @@ function listPage(path, api) {
     notifyApiError(error) { throw error },
     ...api,
   })
-  const vm = { $refs: {}, canEditCells: true, canManage: true }
+  const vm = { $refs: {}, canEdit: true, canEditCells: true, canManage: true }
   for (const part of [listRequestMixin, ...page.mixins, page]) {
     Object.assign(vm, part.data?.(), part.methods)
   }

@@ -7,17 +7,20 @@
       :summary="weekStart && !total ? '暂无数据，以下为示例' : ''"
     >
       <template #extra>
-        <details class="page-subtitle">
+        <details v-if="canEdit" class="page-subtitle">
           <summary>批量上传说明</summary>
           包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
         </details>
         <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
       </template>
-      <ElButton :icon="Download" :loading="exporting" @click="exportSheet">导出</ElButton>
+      <ElButton :icon="Download" :disabled="loading" :loading="exporting" @click="exportSheet">
+        {{ canEdit ? '导出' : '下载副本' }}
+      </ElButton>
       <ElButton v-if="canConfirm" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
-      <ElButton @click="openYield">得率计算</ElButton>
-      <ElButton :disabled="!weekStart || loading" @click="openReturn">回库</ElButton>
+      <ElButton @click="openYield">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
+      <ElButton :disabled="!weekStart || loading" @click="openReturn">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
       <ElUpload
+        v-if="canEdit"
         accept=".xlsx"
         :show-file-list="false"
         :disabled="importing || !weekStart"
@@ -25,7 +28,7 @@
       >
         <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
       </ElUpload>
-      <ElButton type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
+      <ElButton v-if="canEdit" type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
     </WorkbenchPageHeader>
 
     <div class="filter-strip list-filter-controls">
@@ -100,10 +103,12 @@
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn prop="segment_choice" label="区段选择" min-width="120" show-overflow-tooltip />
-        <ElTableColumn label="mRNA类型" min-width="140" show-overflow-tooltip>
+        <ElTableColumn label="mRNA类型" min-width="148">
           <template #default="{ row }">
-            <span>{{ showText(row.rna_kind) }}</span>
-            <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
+            <div class="mrna-cell">
+              <span>{{ showText(row.rna_kind) }}</span>
+              <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
+            </div>
           </template>
         </ElTableColumn>
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
@@ -141,7 +146,7 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 172 : 108" align="center">
+        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 172 : 108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup v-if="row.id && !row.sample">
               <ElButton
@@ -183,12 +188,12 @@
       :has-next="hasNext"
       @shift="shiftEditor"
     >
-      <template #actions>
+      <template v-if="canConfirm" #actions>
         <ElButton
           class="list-table-action-btn"
           type="primary"
           plain
-          :disabled="!canConfirm || !ownsEditing || editingRow?.status === '已确认'"
+          :disabled="!ownsEditing || editingRow?.status === '已确认'"
           @click="confirmRow"
         >
           确认
@@ -209,8 +214,8 @@
       </template>
     </WorkbenchDrawer>
 
-    <ElDialog v-model="returnVisible" title="回库" width="1100px" append-to-body>
-      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。点确认才从出库总量里减，库存位置不动。</p>
+    <ElDialog v-model="returnVisible" :title="canEdit ? '回库' : '回库预览'" width="1100px" append-to-body>
+      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。<template v-if="canEdit">点确认才从出库总量里减，库存位置不动。</template></p>
       <ul v-if="returnNotes.length" class="yield-notes">
         <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
@@ -271,19 +276,21 @@
         <ElTableColumn label="退回量" width="100" fixed="right">
           <template #default="{ row }">{{ showText(row.return_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn label="确认" width="108" align="center" fixed="right">
+        <ElTableColumn :label="canEdit ? '确认' : '状态'" width="108" align="center" fixed="right">
           <template #default="{ row }">
             <ElButton
+              v-if="canEdit"
               class="list-table-action-btn"
               type="primary"
               plain
               :disabled="!!row.returned || returningId === row.weekly_id"
               @click="confirmReturnRow(row)"
             >{{ row.returned ? '已回库' : '确认' }}</ElButton>
+            <span v-else>{{ row.returned ? '已回库' : '未回库' }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
-      <template #footer>
+      <template v-if="canEdit" #footer>
         <ElButton
           type="primary"
           :loading="returnBatching"
@@ -293,18 +300,19 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="yieldVisible" title="得率计算" width="640px" append-to-body>
-      <p class="page-subtitle">公式仍可保存在这里。这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。算完可以一键出库。</p>
+    <ElDialog v-model="yieldVisible" :title="canEdit ? '得率计算' : '查看公式'" width="640px" append-to-body>
+      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库。</template></p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
-        <ElInput v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
+        <ElInput v-if="canEdit" v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
+        <span v-else>{{ showText(item.formula) }}</span>
         <span v-if="!item.in_week" class="sample-tag">这周没有</span>
       </div>
       <p v-if="!yieldRows.length" class="page-subtitle">这一周还没有脂质，也没有存过公式。</p>
       <ul v-if="yieldNotes.length" class="yield-notes">
         <li v-for="(item, index) in yieldNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
-      <template #footer>
+      <template v-if="canEdit" #footer>
         <ElButton :loading="yieldCalculating" @click="runYield">计算</ElButton>
         <ElButton type="primary" :disabled="!yieldReady" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
       </template>
@@ -350,11 +358,13 @@ import {
   importLnpWeeklyQc,
   rejectLnpWeekly,
   LNP_WEEKLY_CONFIRM,
+  LNP_WEEKLY_EDIT,
+  LNP_WEEKLY_PAGE,
 } from '#/api/molecularLnpWeekly'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
-import { canHold } from '#/utils/molecularManage'
+import { canHold, canManageModule } from '#/utils/molecularManage'
 import { isoDate, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { showPrepVolume } from './prepVolumeText.js'
 
@@ -455,6 +465,10 @@ export default {
     },
     viewerName() {
       return String(this.userInfo.realName || this.userInfo.display_name || this.userInfo.displayName || '').trim()
+    },
+    canEdit() {
+      const info = this.userInfo
+      return hasAccessCode(info, LNP_WEEKLY_PAGE) && (hasAccessCode(info, LNP_WEEKLY_EDIT) || canManageModule(info, 'molecular.lnp.manage'))
     },
     canConfirm() {
       return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
@@ -644,7 +658,9 @@ export default {
       this.editingRow = fresh ? { ...fresh } : null
       if (!fresh) this.drawerVisible = false
     },
-    openDrawer(row) {
+    openDrawer(row, _column, event) {
+      const selection = event?.view?.getSelection()
+      if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
       this.editingRow = { ...row }
       this.drawerVisible = true
     },
@@ -671,17 +687,32 @@ export default {
       this.handleFilter()
     },
     async exportSheet() {
-      const ids = this.checkedIds.filter((id) => this.list.some((row) => row.id === id && row.status === '已确认'))
+      if (this.exporting || this.loading) return
+      const ids = this.exportableRows.filter((row) => this.checkedIds.includes(row.id)).map((row) => row.id)
       if (!ids.length) {
         ElMessage.warning('先勾选已确认、还没导出的行')
         return
       }
+      const copyOnly = !this.canEdit
+      const week = this.weekStart
       this.exporting = true
       try {
-        const payload = { ids }
-        if (this.weekStart) payload.week_start = this.weekStart
-        await downloadListExcel(() => exportLnpWeekly(payload), handoverFileName())
-        this.getList()
+        if (!copyOnly) {
+          try {
+            await ElMessageBox.confirm(`导出后，这 ${ids.length} 行会标为「已导出」，其他人也能看到此状态。`, '确认导出', {
+              confirmButtonText: '导出',
+              cancelButtonText: '取消',
+            })
+          } catch {
+            return
+          }
+          if (week !== this.weekStart || !this.canEdit) return
+        }
+        const payload = { ids, copy_only: copyOnly }
+        if (week) payload.week_start = week
+        const name = handoverFileName()
+        await downloadListExcel(() => exportLnpWeekly(payload), copyOnly ? name.replace('.xlsx', '-副本.xlsx') : name)
+        if (!copyOnly) this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '导出失败' } })
       } finally {
@@ -689,6 +720,7 @@ export default {
       }
     },
     async uploadSheet(options) {
+      if (!this.canEdit) return
       if (!this.weekStart) {
         ElMessage.warning('先等这周的清单加载完')
         return
@@ -721,6 +753,7 @@ export default {
       }
     },
     async generate() {
+      if (!this.canEdit) return
       this.generating = true
       try {
         const payload = this.pickedWeek ? { week_start: this.pickedWeek } : {}
@@ -753,7 +786,7 @@ export default {
       }
     },
     async runYield() {
-      if (!this.weekStart) return
+      if (!this.canEdit || !this.weekStart || this.yieldCalculating) return
       this.yieldCalculating = true
       this.yieldNotes = []
       try {
@@ -777,7 +810,7 @@ export default {
       }
     },
     async runCheckout() {
-      if (!this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
+      if (!this.canEdit || !this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
       this.yieldCheckingOut = true
       try {
         const result = await checkoutLnpYield({ week_start: this.weekStart })
@@ -831,7 +864,7 @@ export default {
       }
     },
     async confirmReturnRow(row) {
-      if (!row?.weekly_id || row.returned || this.returningId) return
+      if (!this.canEdit || !row?.weekly_id || row.returned || this.returningId) return
       this.returningId = row.weekly_id
       try {
         const result = await confirmLnpWeeklyReturn(row.weekly_id)
@@ -849,7 +882,7 @@ export default {
       }
     },
     async confirmReturnBatch() {
-      if (!this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
+      if (!this.canEdit || !this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
       try {
         await ElMessageBox.confirm(
           '把这一周还没回库、退回量大于 0 的都减出库总量。对不上或减不掉的会跳过。',
@@ -859,6 +892,7 @@ export default {
       } catch {
         return
       }
+      if (!this.canEdit) return
       this.returnBatching = true
       try {
         const result = await confirmLnpWeeklyReturnBatch({ week_start: this.weekStart })
@@ -996,6 +1030,14 @@ summary {
   margin-left: 6px;
   color: #6d28d9;
   font-weight: 600;
+}
+
+.mrna-cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .type-mismatch {

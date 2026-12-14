@@ -76,6 +76,49 @@ test('细胞切页清空勾选与粘贴对象，导出只取当前页；切状�
   assert.equal(vm.selectedRequests.length, 0)
 })
 
+test('明细只读不能编辑；选择、清空、取消和无变更不写入，保存时一次提交', async () => {
+  const calls = []
+  let fail = true
+  const vm = checkout('CellCheckoutReviewPage.vue', {
+    ElMessage: { success() {} },
+    notifyApiError() {},
+    async saveCellCheckoutItemQc(id, data) {
+      if (fail) throw new Error('未保存')
+      calls.push([id, data])
+      return data
+    },
+  })
+  const item = { id: 7, qc_result: '合格', qc_note: '原值' }
+  vm.editQc(item)
+  assert.equal(vm.qcDraft, null)
+  vm.canReview = true
+  vm.editQc(item)
+  vm.qcDraft.result = ''
+  vm.qcDraft.note = '取消这个更改'
+  vm.cancelQc()
+  assert.equal(item.qc_result, '合格')
+  assert.equal(item.qc_note, '原值')
+  vm.editQc(item)
+  await vm.saveQc()
+  assert.equal(vm.qcDraft, null)
+  vm.editQc(item)
+  vm.qcDraft.result = ''
+  vm.qcDraft.note = ' 新值 '
+  await vm.saveQc()
+  assert.equal(vm.qcDraft.note, ' 新值 ')
+  assert.equal(item.qc_note, '原值')
+  fail = false
+  vm.canReview = false
+  await vm.saveQc()
+  assert.equal(calls.length, 0)
+  vm.canReview = true
+  await Promise.all([vm.saveQc(), vm.saveQc()])
+  assert.deepEqual(calls, [[7, { qc_result: null, qc_note: '新值' }]])
+  assert.equal(vm.qcDraft, null)
+  assert.equal(item.qc_note, '新值')
+  assert.equal(item.qc_result, null)
+})
+
 test('mRNA 请求不串页；仅当前页有待审核且可审核时显示操作列', async () => {
   const exports = []
   const queries = []

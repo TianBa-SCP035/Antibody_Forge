@@ -703,6 +703,7 @@
               :row="row"
               :date="row.affinity_date || ''"
               :group="embeddedResultGroup('affinity_date')"
+              :can-manage="canUploadGroup(embeddedResultGroup('affinity_date'))"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
@@ -714,7 +715,9 @@
               :row="row"
               :date="row.flow_date || ''"
               :group="embeddedResultGroup('flow_date')"
+              :can-manage="canUploadGroup(embeddedResultGroup('flow_date'))"
               :weather="flowWeatherFor(row)"
+              :can-change-weather="canEditField(row, 'flow_status', { allowCompletedFlowRedetect: true })"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
@@ -747,6 +750,7 @@
             <SynthesisResultButtons
               :row="row"
               :group="group"
+              :can-manage="canUploadGroup(group)"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
@@ -810,6 +814,7 @@
               :row="row"
               :date="row.affinity_date || ''"
               :group="embeddedResultGroup('affinity_date')"
+              :can-manage="canUploadGroup(embeddedResultGroup('affinity_date'))"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
@@ -841,7 +846,9 @@
               :row="row"
               :date="row.flow_date || ''"
               :group="embeddedResultGroup('flow_date')"
+              :can-manage="canUploadGroup(embeddedResultGroup('flow_date'))"
               :weather="flowWeatherFor(row)"
+              :can-change-weather="canEditField(row, 'flow_status', { allowCompletedFlowRedetect: true })"
               @split="openSplitResult"
               @toggle="onToggleSlot"
               @open="openResultFiles"
@@ -906,7 +913,7 @@
       :meta="drawerMeta"
       :row="editingRow"
       :sections="editorSections"
-      :disabled="!canEdit || draftSaving"
+      :disabled="draftSaving"
       :required-keys="draftRequiredKeys"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
@@ -1107,11 +1114,12 @@
         v-model="cellLineDraft"
         type="textarea"
         :autosize="{ minRows: 8, maxRows: 14 }"
-        placeholder="一行一个细胞系，可以一次粘贴多行"
+        :readonly="!canEditCellLineDialog"
+        :placeholder="canEditCellLineDialog ? '一行一个细胞系，可以一次粘贴多行' : '暂无内容'"
       />
       <template #footer>
-        <el-button @click="cellLineVisible = false">取消</el-button>
-        <el-button type="primary" @click="submitCellLineDialog">确定</el-button>
+        <el-button @click="cellLineVisible = false">{{ canEditCellLineDialog ? '取消' : '关闭' }}</el-button>
+        <el-button v-if="canEditCellLineDialog" type="primary" @click="submitCellLineDialog">确定</el-button>
       </template>
     </el-dialog>
     <input
@@ -1760,6 +1768,9 @@ export default {
       const row = this.editingRow
       return Boolean(row?.id) && this.canEditField(row, 'affinity_date')
     },
+    canEditCellLineDialog() {
+      return Boolean(this.cellLineRow) && this.canEditField(this.cellLineRow, this.cellLineField)
+    },
     canUploadAffinityExcel() {
       return this.canFullEdit || this.canAffinityEdit
     },
@@ -2339,7 +2350,7 @@ export default {
     drawerLockReason(field) {
       const row = this.editingRow
       if (!row) return ''
-      if (field.key === 'affinity_files') return ''
+      if (field.key === 'affinity_files' || CELL_LINE_EDIT_FIELD_KEYS.has(field.key)) return ''
       if (field.type === 'target_codes') return '靶点编号随「靶点」自动带出，请修改靶点'
       if (field.key === 'status' && this.isVhhEng(row)) {
         return this.vhhStatusEditable(row) ? '' : this.vhhStatusLockReason(row)
@@ -3451,11 +3462,7 @@ export default {
       return widest
     },
     openCellLineDialog(row, field) {
-      if (!row || (field !== 'transient_cell_line' && field !== 'tumor_cell_line')) return
-      if (!this.canEditField(row, field)) {
-        this.notifyLocked(this.fieldLockReason(row, field))
-        return
-      }
+      if (!row || !CELL_LINE_EDIT_FIELD_KEYS.has(field)) return
       this.cellLineRow = row
       this.cellLineField = field
       this.cellLineDraft = String(row[field] || '')

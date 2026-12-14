@@ -15,9 +15,19 @@ from utils.uploads import read_limited, upload_filename
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_weekly"
+EDIT_PERMISSION = "molecular.lnp_weekly.edit"
 CONFIRM_PERMISSION = "molecular.lnp_weekly.confirm"
 # 只放行每周删除。备注和未读仍只认 molecular.lnp.manage。不进角色包。
 WEEKLY_MANAGE = "molecular.lnp_weekly.manage"
+
+
+def _can_write(context: UserContext) -> bool:
+    return context.allows(EDIT_PERMISSION) or can_manage(context, "lnp_weekly")
+
+
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not _can_write(context):
+        context.require(EDIT_PERMISSION)
 
 
 class ListRequest(BaseModel):
@@ -64,11 +74,17 @@ def list_rows(
     data: ListRequest | None = None,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.get_list(db, data.model_dump() if data else {}, viewer=_viewer_name(current_user)))
+    return success(service.get_list(
+        db, data.model_dump() if data else {}, viewer=_viewer_name(current_user), refresh=_can_write(context),
+    ))
 
 
-@router.post("/generate", dependencies=[require(PAGE_PERMISSION), audit_quiet("生成当周LNP需求", "lnp_weekly")])
+@router.post(
+    "/generate",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("生成当周LNP需求", "lnp_weekly")],
+)
 def generate_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     payload = data.model_dump() if data else {}
     week = service.parse_week_start(payload.get("week_start"))
@@ -89,11 +105,21 @@ def save_remark(
 
 
 @router.post("/export", dependencies=[require(PAGE_PERMISSION)])
-def export_rows(data: ListRequest | None = None, db: Session = Depends(get_db)):
-    return service.export_week(db, data.model_dump() if data else {})
+def export_rows(
+    data: ListRequest | None = None,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+):
+    payload = data.model_dump() if data else {}
+    return service.export_week(db, payload, record_export=_can_write(context) and not payload.get("copy_only"))
 
 
-@router.post("/qc/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量上传每周LNP质控", "lnp_weekly")])
+@router.post(
+    "/qc/import",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量上传每周LNP质控", "lnp_weekly"),
+    ],
+)
 def import_qc(
     file: UploadFile = File(...),
     week_start: str = Form(default=""),
@@ -109,13 +135,23 @@ def list_yield_formulas(data: YieldRequest | None = None, db: Session = Depends(
     return success(service.list_formulas(db, payload.get("week_start")))
 
 
-@router.post("/yield/calculate", dependencies=[require(PAGE_PERMISSION), audit_quiet("计算每周LNP得率", "lnp_weekly")])
+@router.post(
+    "/yield/calculate",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("计算每周LNP得率", "lnp_weekly"),
+    ],
+)
 def calculate_yield(data: YieldRequest | None = None, db: Session = Depends(get_db)) -> dict:
     payload = data.model_dump() if data else {}
     return success(service.calculate_week(db, payload.get("week_start"), formulas=payload.get("formulas")))
 
 
-@router.post("/yield/checkout", dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP按得率出库", "lnp_weekly")])
+@router.post(
+    "/yield/checkout",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP按得率出库", "lnp_weekly"),
+    ],
+)
 def checkout_yield(
     data: YieldRequest | None = None,
     db: Session = Depends(get_db),
@@ -173,7 +209,10 @@ def list_returns(data: ConfirmBatchRequest | None = None, db: Session = Depends(
     return success(service.list_returns(db, payload.get("week_start")))
 
 
-@router.post("/return/confirm", dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP回库", "lnp_weekly")])
+@router.post(
+    "/return/confirm",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP回库", "lnp_weekly")],
+)
 def confirm_return_row(
     data: IdRequest,
     db: Session = Depends(get_db),
@@ -184,7 +223,7 @@ def confirm_return_row(
 
 @router.post(
     "/return/confirm-batch",
-    dependencies=[require(PAGE_PERMISSION), audit_quiet("每周LNP批量回库", "lnp_weekly")],
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP批量回库", "lnp_weekly")],
 )
 def confirm_return_rows(
     data: ConfirmBatchRequest | None = None,

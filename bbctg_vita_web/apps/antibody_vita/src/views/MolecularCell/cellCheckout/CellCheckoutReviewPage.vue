@@ -134,125 +134,62 @@
                 <el-table-column prop="tube_count" label="管数" width="68" align="center" />
                 <el-table-column v-if="canSeeLocation" prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
                 <el-table-column prop="remark" label="备注" min-width="110" show-overflow-tooltip />
-                <el-table-column label="库管质控" :min-width="canReview ? 360 : 180">
+                <el-table-column label="库管质控" :min-width="canReview ? 248 : 180">
                   <template #default="{ row: item }">
                     <div
                       class="qc-cell"
                       :class="{ 'is-paste-target': canReview && pasteItemId === item.id }"
                       @mousedown="setPasteTarget(item.id)"
                     >
-                      <template v-if="canReview">
-                        <div class="qc-top-row">
-                          <el-radio-group
-                            :model-value="item.qc_result || ''"
-                            size="default"
-                            :disabled="Boolean(qcSaving[item.id])"
-                            @change="value => onQcResultChange(item, value)"
-                          >
-                            <el-radio-button value="合格">合格</el-radio-button>
-                            <el-radio-button value="不合格">不合格</el-radio-button>
-                          </el-radio-group>
-                          <el-button
-                            v-if="item.qc_result"
-                            link
-                            class="list-table-action-btn"
-                            :disabled="Boolean(qcSaving[item.id])"
-                            @click="onQcResultChange(item, '')"
-                          >
-                            清空
-                          </el-button>
-                        </div>
-                        <div class="qc-note-row">
-                          <el-input
-                            v-model="qcNoteDrafts[item.id]"
-                            size="default"
-                            maxlength="500"
-                            placeholder="质控说明（失焦或点保存提交）"
-                            :disabled="Boolean(qcSaving[item.id])"
-                            @blur="saveQcNoteIfChanged(item)"
-                            @keyup.enter="saveQcNoteIfChanged(item)"
+                      <div class="qc-readonly-row">
+                        <el-tag
+                          v-if="item.qc_result"
+                          :type="item.qc_result === '合格' ? 'success' : 'danger'"
+                          size="small"
+                          effect="plain"
+                        >{{ item.qc_result }}</el-tag>
+                        <span v-else class="qc-empty">未质控</span>
+                        <el-button v-if="canReview" link type="primary" @click="editQc(item)">编辑</el-button>
+                      </div>
+                      <span v-if="item.qc_note" class="qc-note-text">{{ item.qc_note }}</span>
+                      <div v-if="canReview || item.qc_images?.length" class="qc-images">
+                        <div
+                          v-for="img in item.qc_images || []"
+                          :key="img.file"
+                          class="qc-thumb"
+                        >
+                          <el-image
+                            v-if="thumbs[thumbKey(item.id, img.file)]"
+                            :src="thumbs[thumbKey(item.id, img.file)]"
+                            :preview-src-list="previewList(item)"
+                            :initial-index="previewIndex(item, img)"
+                            :title="img.name"
+                            fit="cover"
+                            preview-teleported
+                            :z-index="5000"
                           />
-                          <el-button
-                            class="list-table-action-btn"
-                            type="primary"
-                            plain
-                            :loading="Boolean(qcSaving[item.id])"
-                            @click="saveQcNoteIfChanged(item, true)"
+                          <button
+                            v-if="canReview"
+                            type="button"
+                            class="qc-remove"
+                            title="删除图片"
+                            @click="removeQcImage(item, img)"
                           >
-                            保存
-                          </el-button>
+                            ×
+                          </button>
                         </div>
-                        <div class="qc-images">
-                          <div
-                            v-for="img in item.qc_images || []"
-                            :key="img.file"
-                            class="qc-thumb"
-                          >
-                            <el-image
-                              v-if="thumbs[thumbKey(item.id, img.file)]"
-                              :src="thumbs[thumbKey(item.id, img.file)]"
-                              :preview-src-list="previewList(item)"
-                              :initial-index="previewIndex(item, img)"
-                              :title="img.name"
-                              fit="cover"
-                              preview-teleported
-                              :z-index="5000"
-                            />
-                            <button
-                              type="button"
-                              class="qc-remove"
-                              title="删除图片"
-                              @click="removeQcImage(item, img)"
-                            >
-                              ×
-                            </button>
-                          </div>
-                          <label class="qc-upload-btn" title="本条另附图，选中本行质控区后也可 Ctrl+V 粘贴">
-                            <span>{{ uploading[item.id] ? '上传中...' : '本条另附图' }}</span>
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
-                              multiple
-                              hidden
-                              :disabled="Boolean(uploading[item.id])"
-                              @change="onPickQcImages($event, item)"
-                            />
-                          </label>
-                        </div>
-                      </template>
-
-                      <template v-else>
-                        <div class="qc-readonly-row">
-                          <el-tag
-                            v-if="item.qc_result"
-                            :type="item.qc_result === '合格' ? 'success' : 'danger'"
-                            size="small"
-                            effect="plain"
-                          >
-                            {{ item.qc_result }}
-                          </el-tag>
-                          <span v-else class="qc-empty">未质控</span>
-                          <span v-if="item.qc_note" class="qc-note-text">{{ item.qc_note }}</span>
-                        </div>
-                        <div v-if="(item.qc_images || []).length" class="qc-images">
-                          <div
-                            v-for="img in item.qc_images"
-                            :key="img.file"
-                            class="qc-thumb"
-                          >
-                            <el-image
-                              v-if="thumbs[thumbKey(item.id, img.file)]"
-                              :src="thumbs[thumbKey(item.id, img.file)]"
-                              :preview-src-list="previewList(item)"
-                              :initial-index="previewIndex(item, img)"
-                              :title="img.name"
-                              fit="cover"
-                              preview-teleported
-                              :z-index="5000"
-                            />
-                          </div>
-                        </div>
-                      </template>
+                        <label v-if="canReview" class="qc-upload-btn" title="本条另附图，选中本行质控区后也可 Ctrl+V 粘贴">
+                          <span>{{ uploading[item.id] ? '上传中...' : '本条另附图' }}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif,image/bmp"
+                            multiple
+                            hidden
+                            :disabled="Boolean(uploading[item.id])"
+                            @change="onPickQcImages($event, item)"
+                          />
+                        </label>
+                      </div>
                     </div>
                   </template>
                 </el-table-column>
@@ -291,6 +228,37 @@
       </el-table>
       </WorkbenchTableCard>
     </CheckoutSection>
+    <el-dialog
+      v-if="canReview && qcDraft"
+      :model-value="true"
+      :title="`库管质控 · ${qcDraft.item.library_code || qcDraft.item.id}`"
+      width="min(440px, 92vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!qcSaving"
+      :show-close="!qcSaving"
+      @close="cancelQc"
+    >
+      <div class="qc-top-row">
+        <el-radio-group v-model="qcDraft.result" :disabled="qcSaving" aria-label="质控结果">
+          <el-radio-button value="合格">合格</el-radio-button>
+          <el-radio-button value="不合格">不合格</el-radio-button>
+        </el-radio-group>
+        <el-button v-if="qcDraft.result" link :disabled="qcSaving" @click="qcDraft.result = ''">清空</el-button>
+      </div>
+      <el-input
+        v-model="qcDraft.note"
+        type="textarea"
+        :rows="3"
+        maxlength="500"
+        placeholder="质控说明（选填）"
+        :disabled="qcSaving"
+      />
+      <template #footer>
+        <el-button :disabled="qcSaving" @click="cancelQc">取消</el-button>
+        <el-button type="primary" :loading="qcSaving" @click="saveQc">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -299,6 +267,7 @@ import { Check, Close, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
+  ElDialog,
   ElImage,
   ElInput,
   ElMessage,
@@ -347,6 +316,7 @@ export default {
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
     ElButton,
+    ElDialog,
     ElImage,
     ElInput,
     ElRadioButton,
@@ -371,8 +341,8 @@ export default {
       expandedRowKeys: [],
       reviewNotes: {},
       reviewing: {},
-      qcNoteDrafts: {},
-      qcSaving: {},
+      qcDraft: null,
+      qcSaving: false,
       uploading: {},
       uploadingBatch: {},
       thumbs: {},
@@ -421,6 +391,7 @@ export default {
   },
   deactivated() {
     this.needsRefresh = true
+    this.qcDraft = null
     window.removeEventListener('paste', this.onWindowPaste, true)
   },
   beforeUnmount() {
@@ -497,6 +468,7 @@ export default {
     },
     resetSelection() {
       this.selectedRequests = []
+      this.qcDraft = null
       this.pasteItemId = null
       this.pasteRequestId = null
     },
@@ -515,17 +487,12 @@ export default {
       return this.loadLatestList(() => fetchCellCheckoutRequests(this.status), (data) => {
         const list = Array.isArray(data?.items) ? data.items : []
         this.requests = list
-        const nextDrafts = {}
         const nextReviewNotes = { ...this.reviewNotes }
         for (const req of list) {
           if (nextReviewNotes[req.id] === undefined) {
             nextReviewNotes[req.id] = ''
           }
-          for (const item of req.items || []) {
-            nextDrafts[item.id] = item.qc_note || ''
-          }
         }
-        this.qcNoteDrafts = nextDrafts
         this.reviewNotes = nextReviewNotes
 
         this.loaded = true
@@ -611,35 +578,39 @@ export default {
       )
       return Math.max(0, loaded.findIndex((img) => img.file === target.file))
     },
-    async onQcResultChange(item, value) {
-      if (!this.canReview) return
-      const nextResult = value || null
-      const note = String(this.qcNoteDrafts[item.id] ?? item.qc_note ?? '').trim() || null
-      await this.persistItemQc(item, nextResult, note)
+    editQc(item) {
+      if (!this.canReview || this.qcSaving || this.qcDraft) return
+      this.pasteItemId = null
+      this.pasteRequestId = null
+      this.qcDraft = { item, result: item.qc_result || '', note: item.qc_note || '' }
     },
-    async saveQcNoteIfChanged(item, force = false) {
-      if (!this.canReview) return
-      const draft = String(this.qcNoteDrafts[item.id] ?? '').trim()
-      const current = String(item.qc_note || '').trim()
-      if (!force && draft === current) return
-      await this.persistItemQc(item, item.qc_result || null, draft || null, true)
+    cancelQc() {
+      if (!this.qcSaving) this.qcDraft = null
     },
-    async persistItemQc(item, qcResult, qcNote, notify = false) {
-      this.qcSaving = { ...this.qcSaving, [item.id]: true }
+    async saveQc() {
+      const draft = this.qcDraft
+      if (!this.canReview || !draft || this.qcSaving) return
+      const { item, result } = draft
+      const note = draft.note.trim()
+      if (result === (item.qc_result || '') && note === (item.qc_note || '').trim()) {
+        this.cancelQc()
+        return
+      }
+      this.qcSaving = true
       try {
         const updated = await saveCellCheckoutItemQc(item.id, {
-          qc_result: qcResult,
-          qc_note: qcNote,
+          qc_result: result || null,
+          qc_note: note || null,
         })
-        item.qc_result = updated?.qc_result ?? qcResult
-        item.qc_note = updated?.qc_note ?? qcNote
-        this.qcNoteDrafts[item.id] = item.qc_note || ''
-        if (notify) ElMessage.success('质控信息已保存')
+        if (draft !== this.qcDraft) return
+        item.qc_result = updated?.qc_result ?? (result || null)
+        item.qc_note = updated?.qc_note ?? (note || null)
+        this.qcDraft = null
+        ElMessage.success('质控信息已保存')
       } catch (error) {
-        this.qcNoteDrafts[item.id] = item.qc_note || ''
         notifyApiError(error, { messages: { default: '保存质控信息失败' } })
       } finally {
-        this.qcSaving = { ...this.qcSaving, [item.id]: false }
+        this.qcSaving = false
       }
     },
     onPickQcImages(event, item) {
@@ -651,7 +622,7 @@ export default {
       }
     },
     onWindowPaste(event) {
-      if (!this.canReview) return
+      if (!this.canReview || this.qcDraft) return
       if (this.pasteRequestId) {
         const request = this.pageRequests.find((row) => row.id === this.pasteRequestId && this.expandedRowKeys.includes(row.id))
         if (!request) return
@@ -890,12 +861,7 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.qc-note-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  margin-bottom: 12px;
 }
 
 .qc-readonly-row {

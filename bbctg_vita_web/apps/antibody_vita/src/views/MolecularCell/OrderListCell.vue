@@ -5,7 +5,7 @@
     ref="trigger"
     type="button"
     class="cell-value cell-trigger"
-    :class="{ 'is-empty': !modelValue }"
+    :class="{ 'is-empty': !modelValue, 'is-multiline': multiline }"
     :aria-label="`编辑${label}：${modelValue?.slice(0, 80) || '空'}`"
     :title="modelValue || `点击填写${label}`"
     @click.stop="activate"
@@ -79,8 +79,11 @@ export default {
     },
   },
   methods: {
-    activate() {
+    activate(event) {
       if (!this.editable || this.active) return
+      // 拖选文字结束时浏览器也可能派发 click；键盘激活不受已有选区影响。
+      const selection = event?.detail ? event.view?.getSelection() : null
+      if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return
       this.draft = this.modelValue ?? ''
       this.active = true
       this.$nextTick(() => this.$refs.editor?.focus())
@@ -137,6 +140,7 @@ export default {
   font: inherit;
   text-align: inherit;
   cursor: pointer;
+  user-select: text;
 }
 
 .cell-trigger.is-empty {

@@ -1,6 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const LNP_WEEKLY_PAGE = 'molecular.page.lnp_weekly';
+export const LNP_WEEKLY_EDIT = 'molecular.lnp_weekly.edit';
 export const LNP_WEEKLY_CONFIRM = 'molecular.lnp_weekly.confirm';
 
 const BASE = '/molecular-cell/lnp-weekly';

@@ -67,6 +67,19 @@ test('无权限只渲染文字；编辑途中失去权限不提交', () => {
   assert.deepEqual(view.events, [])
 })
 
+test('拖选单元格中的文本不进入编辑，键盘仍能激活', () => {
+  const view = preview({ multiline: true })
+  const trigger = view.render()
+  const currentTarget = {}
+  const selection = { isCollapsed: false, containsNode: (node) => node === currentTarget }
+  const event = { currentTarget, view: { getSelection: () => selection }, stopPropagation() {} }
+  trigger.props.onClick({ ...event, detail: 1 })
+  assert.equal(view.vm.active, false)
+  assert.deepEqual(view.events, [])
+  trigger.props.onClick({ ...event, detail: 0 })
+  assert.equal(view.vm.active, true)
+})
+
 test('文本回车后失焦只保存一次；未改动和 Esc 不回写', () => {
   const view = edit({ modelValue: '' })
   assert.equal(view.editor.type.name, 'ElInput')

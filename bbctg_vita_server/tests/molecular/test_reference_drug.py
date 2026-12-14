@@ -375,7 +375,7 @@ class ReferenceDrugTests(DbTestCase):
         self.assertEqual(row.antibody_name, "Ab-9")
         self.assertIsNone(row.project_level)
 
-    def test_page_user_edits_cells_but_order_fields_stay_with_named_people(self):
+    def test_service_guards_order_fields_and_creation(self):
         created = service.save(self.db, {"antibody_name": "对照", "target_name": "VISTA"}, ordered_by="测试员")
         self.assertEqual(service.get_list(self.db, {})["remark_limit"], service._remark_limit())
         with self.assertRaisesRegex(ForbiddenError, "没有权限下单"):
@@ -564,7 +564,14 @@ class ReferenceDrugHttpTests(DbTestCase):
         listed = page.post("/api/molecular-cell/reference-drug/list", json={})
         self.assertEqual(listed.status_code, 200, listed.text)
         self.assertEqual(listed.json()["data"]["remark_limit"], service._remark_limit())
-        cell = page.post("/api/molecular-cell/reference-drug/save", json={
+        self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"], "project_level": "加急",
+        }).status_code, 403)
+        named_viewer = self._client({"molecular.page.reference_drug"}, "杨静")
+        self.assertEqual(named_viewer.post("/api/molecular-cell/reference-drug/save", json={
+            "id": body["id"], "ordered_by": "王雅洁",
+        }).status_code, 403)
+        cell = edit.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "target_name": "PD-1",
             "project_level": "加急",
@@ -591,7 +598,7 @@ class ReferenceDrugHttpTests(DbTestCase):
             "id": body["id"],
             "ordered_by": "杨静",
         }).status_code, 403)
-        self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={
+        self.assertEqual(edit.post("/api/molecular-cell/reference-drug/save", json={
             "id": body["id"],
             "project_level": "S",
         }).status_code, 422)
@@ -643,6 +650,29 @@ class ReferenceDrugHttpTests(DbTestCase):
         )
         self.assertEqual(uploaded.status_code, 200, uploaded.text)
         self.assertEqual(uploaded.json()["data"]["created"], 1)
+
+    def test_manager_without_edit_can_only_update_management_fields(self):
+        created = service.save(self.db, {"project_level": "普通"}, ordered_by="测试员")
+        manager = self._client({"molecular.page.reference_drug", "molecular.reference_drug.manage"}, "杨静")
+        url = "/api/molecular-cell/reference-drug/save"
+        for fields in (
+            {"project_level": "加急"},
+            {"remark": "备注", "project_level": "加急"},
+            {"mark_started": True, "project_level": "加急"},
+            {"mark_started": True, "ordered_by": "王雅洁"},
+        ):
+            with self.subTest(fields=fields):
+                self.assertEqual(manager.post(url, json={"id": created["id"], **fields}).status_code, 403)
+        self.assertEqual(manager.post(url, json={"remark": "新建"}).status_code, 403)
+        note = manager.post(url, json={"id": created["id"], "remark": "备注"})
+        self.assertEqual(note.status_code, 200, note.text)
+        self.assertEqual(note.json()["data"]["remark"], "备注")
+        self.assertIsNone(note.json()["data"]["synthesis_started_at"])
+        started = manager.post(url, json={"id": created["id"], "mark_started": True})
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertTrue(started.json()["data"]["synthesis_started_at"])
+        self.assertEqual(started.json()["data"]["project_level"], "普通")
+        self.assertEqual(started.json()["data"]["ordered_by"], "测试员")
 
     def test_delete_requires_edit_and_removes_only_this_row(self):
         denied = self._client(set())

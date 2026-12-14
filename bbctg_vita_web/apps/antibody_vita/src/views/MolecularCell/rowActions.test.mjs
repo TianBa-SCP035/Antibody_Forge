@@ -29,9 +29,9 @@ function renderActions(path, context) {
   return buttons
 }
 
-test('检测右侧固定列随删除按钮收窄，Excel 保留详情入口', () => {
-  for (const [canDelete, width, excelWidth] of [[false, 172, 240], [true, 240, 312]]) {
-    const { columns, sheetActionsWidth } = detectionTableLayout(canDelete)
+test('检测非管理人两种视图都保留紧凑的详情入口，管理人保留原行操作', () => {
+  for (const [canManage, width, excelWidth] of [[false, 88, 88], [true, 240, 312]]) {
+    const { columns, sheetActionsWidth } = detectionTableLayout(canManage)
     const actions = columns.find((column) => column.key === 'actions')
     assert.equal(actions.fixed, 'right')
     assert.equal(actions.width, width)
@@ -39,13 +39,14 @@ test('检测右侧固定列随删除按钮收窄，Excel 保留详情入口', ()
   }
   const template = pageTemplate('detection/DetectionSynthesisList')
   assert.match(template, /:actions-width="tableLayout.sheetActionsWidth"/)
+  assert.match(template, /<ElButton v-else class="list-table-action-btn"[^>]*openDetail\(row\)"[^>]*>详情/)
   assert.match(template, /class="sheet-actions"[^>]*>\s*<ElButton class="list-table-action-btn"[^>]*openDetail\(row\)"[^>]*>详情/)
   assert.equal(template.match(/<ElButton[^>]*size="small"[^>]*stampDate\(row,/g)?.length, 4)
 })
 
 test('检测、入库、每周需求、引物库使用普通列表按钮，不再指定胶囊形状', () => {
   for (const [path, count] of [
-    ['detection/DetectionSynthesisList', 1],
+    ['detection/DetectionSynthesisList', 2],
     ['library/LibraryInbound', 3],
     ['lnp/LnpWeekly', 4],
     ['lnp/MrnaLibrary', 4],
@@ -57,7 +58,7 @@ test('检测、入库、每周需求、引物库使用普通列表按钮，不�
   }
   assert.match(pageTemplate('library/LibraryInbound'), /label="操作" width="108"/)
   assert.match(pageTemplate('lnp/LnpWeekly'), /:width="canManage && canReject \? 172 : 108"/)
-  assert.match(pageTemplate('primer/PrimerLibrary'), /actions-width="240"/)
+  assert.match(pageTemplate('primer/PrimerLibrary'), /:actions-width="actionWidth"/)
 })
 
 test('文库操作仅在需要时插入库容计算，逐项禁用并保留悬停提示', () => {

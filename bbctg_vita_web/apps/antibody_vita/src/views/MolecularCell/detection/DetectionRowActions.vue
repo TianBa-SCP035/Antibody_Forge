@@ -5,7 +5,7 @@
       type="primary"
       plain
       :icon="CircleCheck"
-      :disabled="!canEdit"
+      :disabled="!canEdit || row.status === '结题' || row.status === '已结题' || row.status === '已合成' || Boolean(row.synthesis_order_id)"
       :title="concludeTitle"
       @click="$emit('conclude', row)"
     >
@@ -16,7 +16,7 @@
       type="success"
       plain
       :icon="CopyDocument"
-      :disabled="!canEdit"
+      :disabled="!canEdit || row.status === '结题' || row.status === '已结题' || row.status === '已合成' || Boolean(row.synthesis_order_id)"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >

@@ -74,7 +74,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `serum.workbench.draft_edit` | action | 新建、复制及维护草稿；只能编辑/删除“草稿”，不能改状态、审核结果、是否可开展、审核人，不能开展或下架 |
 | `serum.workbench.support_edit` | action | 只编辑“小鼠后勤”和“抗原”字段，并可填写抗原活性验证；不能新增、复制、删除、开展、下架或修改其他分区 |
 | `serum.page.list` | page | 免疫实验列表 |
-| `serum.page.detail` | page | 详情页、免疫LNP下单中转（`/serum/lnp-handoff` 列表与确认） |
+| `serum.page.detail` | page | 详情页、免疫 LNP 下单中转列表与导出 |
+| `serum.lnp_handoff.edit` | action | 中转手填和确认，还须 `serum.page.detail`；不自动授予 |
 | `serum.page.edit` | page | 编辑页 |
 | `serum.page.titer` | page | 效价数据页 |
 | `serum.page.titer_order` | page | 效价实验列表、阻断实验（同一权限，不另登记） |
@@ -178,22 +179,26 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.detection_synthesis.edit` | action | 手填种属、合成亚型、项目缩写、备注，上传和删除测序文件，手填产物实验详情并上传 ELISA / FACS 结果。送测日期、合成日期、结题、交接和删除工单要 `molecular.detection_synthesis.manage` |
 | `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。不进角色和权限包 |
 | `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
-| `molecular.page.group_a` | page | A组构建查询、新建、改手填字段、策略表格上传和下载 |
+| `molecular.page.group_a` | page | A组构建查询、策略表格下载 |
+| `molecular.group_a.edit` | action | 新建、改手填字段、上传策略表格。须有页面码和此码或原模块管理能力；不自动授予 |
 | `molecular.group_a.manage` | action | A组构建模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |
 | `molecular.group_a.handoff` | action | 旧的结题和交质粒码。这两项已改由 `molecular.group_a.manage` 控制 |
 | `molecular.group_a.place_from_synthesis` | action | 合成与验证里把改造单下到 A组。不进角色权限包 |
-| `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，并改项目号、项目等级、靶点、下单人、下单日期、改造类型、质粒构建需求类型、标签 |
-| `molecular.group_b.edit` | action | 手工新建。备注只认显示名杨静或王雅洁，不看这个码。补进 molecular_admin，不进 visitor_readonly |
+| `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，不含编辑 |
+| `molecular.group_b.edit` | action | 手工新建、修改普通字段。不授予管理动作和管理备注权限 |
 | `molecular.group_b.manage` | action | B组构建模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
-| `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行；列表里改靶点、抗体、重轻链和项目等级 |
-| `molecular.reference_drug.edit` | action | 下单、按模板上传。只进 molecular_admin。下单人、下单时间只认显示名杨静、王雅洁。备注接口不按人名拦，页面上只有这两人能改 |
+| `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行 |
+| `molecular.reference_drug.edit` | action | 下单、按模板上传、编辑普通字段。下单人另有限制，备注和管理操作仍按模块管理权限判断 |
 | `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
 | `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。这三页还没有开始、结束、交接。下单和 mRNA 库的删除只认这个码。每周删除还认 `molecular.lnp_weekly.manage`。不进角色包，不授予 |
 | `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。只删每周需求这一行，同时仍认 `molecular.lnp.manage`。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
-| `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |
-| `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图。出库审核不在这一页 |
+| `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单查询 |
+| `molecular.lnp_order.edit` | action | 新建、修改、记日期、从免疫方案带出；需本页访问权限，原 LNP 管理能力可代替编辑码 |
+| `molecular.page.mrna_library` | page | mRNA 库查询、下载模板；不含审核 |
+| `molecular.mrna_library.edit` | action | 入库、修改、申请出库、上传质控图；需本页访问权限，原 LNP 管理能力可代替编辑码 |
 | `molecular.mrna.checkout.review` | action | 进入出库审核页的 mRNA 块（列出、导出、通过、驳回），不授予细胞块列表、导出、质控和图片权限。不进默认角色权限包 |
-| `molecular.page.lnp_weekly` | page | 每周 LNP 需求：查看当周清单、生成当周清单 |
+| `molecular.page.lnp_weekly` | page | 查看当周清单、下载副本、查看公式、回库预览；不登记导出 |
+| `molecular.lnp_weekly.edit` | action | 生成和刷新、正式导出、批量上传、计算、申请出库、确认回库；需本页访问权限，原 LNP 管理能力可代替编辑码。每周专用删除码不能代替编辑码 |
 | `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改。不进角色权限包 |
 
 各模块的开始、结束、删除、交接只给上表里的模块管理人，以及总管理杨静（工号 BJ1404，不再另给一条模块管理人码）。编辑码点不了这些按钮。这些管理人码不进角色包，也不在这里授予。

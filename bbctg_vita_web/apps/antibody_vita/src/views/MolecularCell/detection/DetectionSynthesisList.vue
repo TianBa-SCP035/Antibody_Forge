@@ -70,50 +70,47 @@
             />
           </template>
           <template #test_sent_on="{ row }">
-            <div class="date-stamp" @mousedown.stop @click.stop>
+            <div class="date-stamp">
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
-                @click="stampDate(row, 'test_sent_on')"
+                @click.stop="stampDate(row, 'test_sent_on')"
               >
                 开始
               </ElButton>
             </div>
           </template>
           <template #synthesis_on="{ row }">
-            <div class="date-stamp" @mousedown.stop @click.stop>
+            <div class="date-stamp">
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
-                @click="stampDate(row, 'synthesis_on')"
+                @click.stop="stampDate(row, 'synthesis_on')"
               >
                 开始
               </ElButton>
             </div>
           </template>
           <template #remark="{ row }">
-            <ElInput
-              v-if="canManage"
-              v-model="row.remark"
-              class="cell-control"
-              size="small"
-              type="textarea"
-              :rows="2"
-              maxlength="1000"
-              @mousedown.stop
-              @click.stop
-              @blur="saveRowField(row, 'remark')"
+            <OrderListCell
+              :model-value="String(row.remark ?? '')"
+              label="备注"
+              :editable="canManage"
+              multiline
+              :maxlength="1000"
+              @update:model-value="row.remark = $event"
+              @commit="saveRowField(row, 'remark')"
             />
-            <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
           <template #actions="{ row }">
-            <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <ElButton v-else class="list-table-action-btn" type="primary" plain :icon="View" @click.stop="openDetail(row)">详情</ElButton>
           </template>
           <template #status="{ row }">
             <WorkbenchStatusEditor
@@ -132,7 +129,7 @@
             >
               {{ row.source_discovery_id }}
             </button>
-            <span v-else-if="row.source_discovery_id" class="discovery-id-text" @click.stop>{{ row.source_discovery_id }}</span>
+            <span v-else-if="row.source_discovery_id" class="discovery-id-text">{{ row.source_discovery_id }}</span>
             <span v-else>—</span>
           </template>
         </WorkbenchDataTable>
@@ -196,8 +193,8 @@
           </template>
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
-              <ElButton class="list-table-action-btn" type="primary" plain @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
-              <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+              <ElButton class="list-table-action-btn" type="primary" plain :icon="View" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+              <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             </div>
           </template>
         </WorkbenchSheet>
@@ -224,24 +221,24 @@
       </template>
       <template #actions>
         <DetectionRowActions
-          v-if="editingRow"
+          v-if="editingRow && canManage"
           :row="editingRow"
-          :can-edit="canManage"
-          :can-delete="canManage"
+          can-edit
+          can-delete
           @conclude="confirmConclude"
           @handoff="openHandoff"
           @delete="confirmDelete"
         />
       </template>
       <template #field="{ field }">
-        <ElSelect
+        <WorkbenchStatusEditor
           v-if="field.key === 'source_status'"
-          :model-value="editingRow.source_status"
-          :disabled="!canEditStatus"
+          :value="editingRow.source_status"
+          :options="progressOptions"
+          :type="progressTone(editingRow.source_status)"
+          :editable="canEditStatus"
           @change="(value) => persistRowValue(editingRow, 'source_status', value)"
-        >
-          <ElOption v-for="item in progressOptions" :key="item" :label="item" :value="item" />
-        </ElSelect>
+        />
         <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
           <span>{{ editingRow[field.key] || '—' }}</span>
           <ElButton
@@ -254,22 +251,24 @@
             开始
           </ElButton>
         </div>
-        <ElInput
-          v-else-if="field.key === 'remark' && canManage"
-          v-model="editingRow.remark"
-          type="textarea"
-          :rows="3"
-          maxlength="1000"
-          @blur="persistRow(editingRow, 'remark')"
+        <OrderListCell
+          v-else-if="field.key === 'remark'"
+          :model-value="String(editingRow.remark ?? '')"
+          label="备注"
+          :editable="canManage"
+          multiline
+          :maxlength="1000"
+          @update:model-value="editingRow.remark = $event"
+          @commit="persistRow(editingRow, 'remark')"
         />
-        <span v-else-if="field.key === 'remark'" class="remark-text">{{ editingRow.remark || '' }}</span>
-        <ElInput
+        <OrderListCell
           v-else-if="editableKeys.has(field.key)"
-          v-model="editingRow[field.key]"
-          maxlength="64"
-          clearable
-          :disabled="!canEdit"
-          @blur="persistRow(editingRow, field.key)"
+          :model-value="String(editingRow[field.key] ?? '')"
+          :label="field.label"
+          :editable="canEdit"
+          :maxlength="64"
+          @update:model-value="editingRow[field.key] = $event"
+          @commit="persistRow(editingRow, field.key)"
         />
         <button
           v-else-if="field.key === 'source_discovery_id' && canOpenDiscovery && String(editingRow.source_discovery_id || '').trim()"
@@ -286,11 +285,12 @@
         <div class="file-slot-head">
           <span>上传 zip 或单个文件，后缀不限。再传一份会一起留着。</span>
           <ElUpload
+            v-if="canEdit"
             :show-file-list="false"
-            :disabled="!canEdit || uploading"
+            :disabled="uploading"
             :http-request="uploadArchive"
           >
-            <ElButton size="small" :disabled="!canEdit" :loading="uploading">上传文件</ElButton>
+            <ElButton size="small" :loading="uploading">上传文件</ElButton>
           </ElUpload>
         </div>
         <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
@@ -373,7 +373,8 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElUpload } from 'element-plus'
+import { View } from '@element-plus/icons-vue'
+import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElUpload } from 'element-plus'
 import { useAccessStore, useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -416,6 +417,7 @@ import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
+import OrderListCell from '../OrderListCell.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 import {
@@ -449,11 +451,10 @@ export default {
     ElDialog,
     ElDrawer,
     ElInput,
-    ElOption,
-    ElSelect,
     ElUpload,
     DetectionProductDrawer,
     DetectionRowActions,
+    OrderListCell,
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
@@ -486,6 +487,9 @@ export default {
     },
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
+  setup() {
+    return { View }
+  },
   data() {
     return {
       viewPrefsStorageKey: DETECTION_VIEW_PREFS_KEY,

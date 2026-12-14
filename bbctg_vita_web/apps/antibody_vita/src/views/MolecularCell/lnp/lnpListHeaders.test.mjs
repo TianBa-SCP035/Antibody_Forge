@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-import { compile } from 'vue'
+import { compile, h } from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+import { renderToString } from 'vue/server-renderer'
 
 function source(file) {
   return readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -15,6 +16,38 @@ function declarations(descriptor) {
   return Object.fromEntries(scriptAst.flatMap((node) => (node.declaration || node).declarations || [])
     .map(({ id, init }) => [id.name, init]))
 }
+
+function pageMethods(filename) {
+  const { descriptor } = parse(source(filename), { filename })
+  const { scriptAst } = compileScript(descriptor, { id: filename })
+  const page = scriptAst.find((node) => node.type === 'ExportDefaultDeclaration').declaration
+  const methods = page.properties.find((prop) => prop.key.name === 'methods').value
+  return runInNewContext(`(${descriptor.script.content.slice(methods.start, methods.end)})`, { showPrepVolume: String })
+}
+
+test('三张普通表拖选当前格不打开详情；其他选区、单击和直接查看不受影响', () => {
+  for (const file of ['LnpWeekly.vue', 'MrnaLibrary.vue', 'LnpOrderList.vue']) {
+    const row = { id: 1 }
+    const target = {}
+    const vm = {
+      ...pageMethods(file),
+      applyOrder(item) { this.editingRow = item },
+      applyStock(item) { this.editingRow = item },
+      loadDetailQc() {},
+    }
+    const selection = { isCollapsed: false, containsNode: (node, partial) => node === target && partial }
+    const view = { getSelection: () => selection }
+    vm.openDrawer(row, {}, { target, view })
+    assert.equal(vm.editingRow, undefined, file)
+    for (const event of [{ target: {}, view }, { target, view }, undefined]) {
+      vm.drawerVisible = false
+      if (event?.target === target) selection.isCollapsed = true
+      vm.openDrawer(row, {}, event)
+      assert.equal(vm.drawerVisible, true, file)
+      assert.equal(vm.editingRow.id, row.id, file)
+    }
+  }
+})
 
 function checkPage(filename, path, keys) {
   const { descriptor, errors } = parse(source(filename), { filename })
@@ -44,11 +77,32 @@ test('下单管理列与四个日期分别绑定表头', () => {
 test('下单类型按需展开编辑，不触发行详情；操作按钮沿用全局尺寸', () => {
   const template = parse(source('LnpOrderList.vue')).descriptor.template.content
   const cell = template.match(/<ElTableColumn label="mRNA类型"[^>]*>([\s\S]*?)<\/ElTableColumn>/)[1]
-  assert.match(cell, /@click\.stop>\s*<ElPopover[^>]*trigger="click"[^>]*:persistent="false"/)
+  assert.match(cell, /@click\.capture="hasCellSelection\(\$event\).*stopPropagation\(\)"/)
+  assert.match(cell, /@click\.stop>\s*<ElPopover v-if="canEdit && row.id"[^>]*trigger="click"[^>]*:persistent="false"/)
+  assert.match(cell, /<span role="button" tabindex="0"/)
   assert.match(cell, /#reference>[\s\S]*listMrnaCustom\(row\) \|\| listMrnaChoice\(row\)/)
   assert.match(cell, /pickListMrna\(row, value\)[\s\S]*@blur="saveListCustomMrna\(row\)"[\s\S]*<\/ElPopover>/)
-  assert.match(cell, /<\/ElPopover>\s*<span v-if="row.type_mismatch"/)
+  assert.match(cell, /<\/ElPopover>\s*<span v-else>{{ row.mrna_type .*<\/span>\s*<span v-if="row.type_mismatch"/)
   assert.doesNotMatch(template, /<ElButton[^>]*class="list-table-action-btn"[^>]*\bsize=/)
+})
+
+test('库存抽屉只读时保留位置文字，有权限也不编辑只读字段', async () => {
+  const template = parse(source('MrnaLibrary.vue')).descriptor.template.content
+  const slot = template.match(/<template #field="\{ field \}">([\s\S]*?)<\/template>/)[1]
+  const render = compile(slot, { prefixIdentifiers: true })
+  const { display, stockInputValue } = pageMethods('MrnaLibrary.vue')
+  const field = (key, canEdit) => renderToString(h({
+    components: { ElInput: () => h('input') },
+    methods: { display, stockInputValue },
+    data: () => ({
+      canEdit, field: { key }, readonlyKeys: new Set(['stock_total']),
+      editingRow: { id: 1, locations: '甲、乙', stock_total: 0 },
+    }),
+    render,
+  }))
+  assert.equal(await field('locations', false), '<span>甲、乙</span>')
+  assert.match(await field('locations', true), /^<input/)
+  assert.equal(await field('stock_total', true), '<span>0</span>')
 })
 
 test('库存工作台和 Excel 默认展示列、顺序及表头筛选一致', () => {

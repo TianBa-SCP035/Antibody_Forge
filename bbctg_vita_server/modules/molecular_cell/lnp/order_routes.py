@@ -15,6 +15,12 @@ from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_order"
+EDIT_PERMISSION = "molecular.lnp_order.edit"
+
+
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not can_manage(context, "lnp_order"):
+        context.require(EDIT_PERMISSION)
 
 
 class ListRequest(BaseModel):
@@ -36,7 +42,10 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     return success(service.get_column_values(db, data.model_dump()))
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存抗原LNP下单", "lnp_order")])
+@router.post(
+    "/save",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存抗原LNP下单", "lnp_order")],
+)
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
@@ -60,12 +69,22 @@ class StampRequest(BaseModel):
     action: str
 
 
-@router.post("/stamp", dependencies=[require(PAGE_PERMISSION), audit_quiet("记录抗原LNP构建或线性日期", "lnp_order")])
+@router.post(
+    "/stamp",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("记录抗原LNP构建或线性日期", "lnp_order"),
+    ],
+)
 def stamp_order(data: StampRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.stamp(db, data.model_dump()))
 
 
-@router.post("/pull", dependencies=[require(PAGE_PERMISSION), audit_quiet("从免疫方案带出LNP下单", "lnp_order")])
+@router.post(
+    "/pull",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("从免疫方案带出LNP下单", "lnp_order"),
+    ],
+)
 def pull_orders(
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),

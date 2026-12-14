@@ -1,15 +1,28 @@
 <template>
   <component :is="embedded ? 'section' : 'ElDrawer'" v-bind="shellBind">
-    <h3 v-if="embedded" class="product-title">{{ title }}</h3>
+    <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
+    <div class="product-toolbar">
+      <h3 v-if="embedded" class="product-title">{{ title }}</h3>
+      <span v-else-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
+      <span v-if="editing" class="product-hint">文件上传和删除即时生效，取消仅放弃未保存的修改。</span>
+      <span v-if="canEdit" class="product-edit-actions">
+        <ElButton v-if="!editing" size="small" type="primary" :disabled="loading || loadFailed" @click="beginEdit">编辑</ElButton>
+        <template v-else>
+          <ElButton size="small" :disabled="saving || Boolean(uploading) || orderFileUploading" @click="cancelEdit">取消</ElButton>
+          <ElButton size="small" type="primary" :disabled="loading || loadFailed || saving || Boolean(uploading) || orderFileUploading" :loading="saving" @click="save">保存</ElButton>
+        </template>
+      </span>
+    </div>
     <div v-if="embedded" class="product-files">
       <ElUpload
+        v-if="editing"
         v-loading="orderFileUploading"
         class="product-titer-upload"
         action=""
         drag
         multiple
         :show-file-list="false"
-        :disabled="!canEdit || !row?.id || orderFileUploading"
+        :disabled="!row?.id || saving || orderFileUploading"
         :http-request="uploadOrderFile"
       >
         <div class="dragger-wrapper">
@@ -48,47 +61,66 @@
         </div>
       </div>
     </div>
-    <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
-    <div class="product-toolbar">
-      <span v-if="row && !embedded" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
-      <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :loading="saving" @click="save">保存</ElButton>
-    </div>
 
     <div v-loading="loading" class="product-body">
       <div class="product-pair">
         <section>
           <div class="section-head">
             <h3>产物检测靶标</h3>
-            <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving" @click="addTarget">加一行</ElButton>
+            <ElButton v-if="editing" link type="primary" :disabled="loading || saving" @click="addTarget">加一行</ElButton>
           </div>
           <ElTable :data="targets" border size="small" empty-text="还没有靶标">
             <ElTableColumn label="名称" min-width="120">
-              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.name" size="small" maxlength="128" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.name || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="类型" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.target_type" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.target_type" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.target_type || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="种属" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.species" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.species" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.species || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="批次" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.batch_no" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.batch_no" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.batch_no || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="代次" min-width="72">
-              <template #default="{ row: item }"><ElInput v-model="item.passage" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.passage" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.passage || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="细胞量" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.cell_amount" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.cell_amount" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.cell_amount || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="货号" min-width="80">
-              <template #default="{ row: item }"><ElInput v-model="item.catalog_no" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.catalog_no" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.catalog_no || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.source" size="small" maxlength="128" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.source || '—' }}</span>
+              </template>
             </ElTableColumn>
-            <ElTableColumn width="64" align="center">
+            <ElTableColumn v-if="editing" width="64" align="center">
               <template #default="{ $index }">
-                <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="targets.splice($index, 1)">删除</ElButton>
+                <ElButton link type="danger" :disabled="saving" @click="targets.splice($index, 1)">删除</ElButton>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -96,24 +128,36 @@
         <section>
           <div class="section-head">
             <h3>阳性对照</h3>
-            <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving" @click="addControl">加一行</ElButton>
+            <ElButton v-if="editing" link type="primary" :disabled="loading || saving" @click="addControl">加一行</ElButton>
           </div>
           <ElTable :data="controls" border size="small" empty-text="还没有阳性对照">
             <ElTableColumn label="名称" min-width="120">
-              <template #default="{ row: item }"><ElInput v-model="item.name" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.name" size="small" maxlength="128" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.name || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="货号批次" min-width="110">
-              <template #default="{ row: item }"><ElInput v-model="item.catalog_batch" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.catalog_batch" size="small" maxlength="128" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.catalog_batch || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.source" size="small" maxlength="128" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.source" size="small" maxlength="128" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.source || '—' }}</span>
+              </template>
             </ElTableColumn>
             <ElTableColumn label="浓度" min-width="88">
-              <template #default="{ row: item }"><ElInput v-model="item.concentration" size="small" maxlength="64" :disabled="!canEdit || saving" /></template>
+              <template #default="{ row: item }">
+                <ElInput v-if="editing" v-model="item.concentration" size="small" maxlength="64" :disabled="saving" />
+                <span v-else class="readonly-cell">{{ item.concentration || '—' }}</span>
+              </template>
             </ElTableColumn>
-            <ElTableColumn width="64" align="center">
+            <ElTableColumn v-if="editing" width="64" align="center">
               <template #default="{ $index }">
-                <ElButton v-if="canEdit" link type="danger" :disabled="saving" @click="controls.splice($index, 1)">删除</ElButton>
+                <ElButton link type="danger" :disabled="saving" @click="controls.splice($index, 1)">删除</ElButton>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -123,20 +167,28 @@
       <section class="assay-block">
         <div class="section-head">
           <h3>ELISA 结果</h3>
-          <ElButton v-if="canEdit" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
+          <ElButton v-if="editing" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
         </div>
-        <p v-if="!elisa.length" class="empty-line">还没有板。加一板后可以填编号、免疫阶段、稀释度，并上传 Excel。</p>
+        <p v-if="!elisa.length" class="empty-line">还没有板。<template v-if="editing">加一板后可以填编号、免疫阶段、稀释度，并上传 Excel。</template></p>
         <ElTabs v-else v-model="activePlate" type="card">
           <ElTabPane v-for="(plate, index) in elisa" :key="plateKey(plate, index)" :name="plateKey(plate, index)" :label="`板 ${index + 1}`">
             <div class="plate-fields">
-              <label>二维码编号<ElInput v-model="plate.qr_code" size="small" maxlength="128" :disabled="!canEdit || saving" placeholder="手填" /></label>
-              <label>免疫阶段<ElInput v-model="plate.immune_stage" size="small" maxlength="64" :disabled="!canEdit || saving" placeholder="手填" /></label>
-              <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="!canEdit || saving || Boolean(uploading)" :http-request="(options) => uploadElisa(index, options)">
-                <ElButton size="small" :disabled="!canEdit || saving || Boolean(uploading)" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
+              <label>
+                二维码编号
+                <ElInput v-if="editing" v-model="plate.qr_code" size="small" maxlength="128" :disabled="saving" placeholder="手填" />
+                <span v-else class="readonly-cell">{{ plate.qr_code || '—' }}</span>
+              </label>
+              <label>
+                免疫阶段
+                <ElInput v-if="editing" v-model="plate.immune_stage" size="small" maxlength="64" :disabled="saving" placeholder="手填" />
+                <span v-else class="readonly-cell">{{ plate.immune_stage || '—' }}</span>
+              </label>
+              <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(index, options)">
+                <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
               </ElUpload>
               <ElButton v-if="plate.has_file" size="small" @click="downloadElisa(plate)">下载</ElButton>
-              <ElButton v-if="canEdit && plate.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(plate)">去掉 Excel</ElButton>
-              <ElButton v-if="canEdit" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(index)">删除此板</ElButton>
+              <ElButton v-if="editing && plate.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(plate)">去掉 Excel</ElButton>
+              <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(index)">删除此板</ElButton>
             </div>
             <p v-if="plate.original_name" class="file-name">{{ plate.original_name }}</p>
             <p v-if="plate._parseError" class="parse-note">{{ plate._parseError }}</p>
@@ -164,14 +216,16 @@
               </div>
               <div class="dilution-col">
                 <div class="dilution-title">稀释度</div>
-                <ElInput
-                  v-for="(_label, rowIndex) in plateRows"
-                  :key="'d' + rowIndex"
-                  v-model="plate.dilutions[rowIndex]"
-                  size="small"
-                  maxlength="32"
-                  :disabled="!canEdit || saving"
-                />
+                <template v-for="(_label, rowIndex) in plateRows" :key="'d' + rowIndex">
+                  <ElInput
+                    v-if="editing"
+                    v-model="plate.dilutions[rowIndex]"
+                    size="small"
+                    maxlength="32"
+                    :disabled="saving"
+                  />
+                  <span v-else class="readonly-dilution" :title="plate.dilutions[rowIndex]">{{ plate.dilutions[rowIndex] || '—' }}</span>
+                </template>
               </div>
             </div>
             <p v-if="!hasMatrix(plate)" class="empty-line">未导入吸光度。上传 Excel 后在这里预览。</p>
@@ -183,8 +237,8 @@
       <section class="assay-block">
         <div class="section-head">
           <h3>FACS 结果</h3>
-          <ElUpload :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :http-request="uploadFacs">
-            <ElButton size="small" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :loading="uploading === 'facs'">上传结果</ElButton>
+          <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="loading || loadFailed || saving || Boolean(uploading)" :http-request="uploadFacs">
+            <ElButton size="small" :disabled="loading || loadFailed || saving || Boolean(uploading)" :loading="uploading === 'facs'">上传结果</ElButton>
           </ElUpload>
         </div>
         <p class="empty-line">上传后可以查看和下载。这里不排板。</p>
@@ -192,7 +246,7 @@
           <span>{{ file.original_name }}</span>
           <span>
             <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
-            <ElButton v-if="canEdit" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
+            <ElButton v-if="editing" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
           </span>
         </div>
         <p v-if="!facsFiles.length" class="empty-line">还没有 FACS 结果。</p>
@@ -296,6 +350,7 @@ export default {
     return {
       loading: false,
       loadFailed: false,
+      editing: false,
       saving: false,
       uploading: '',
       orderFileUploading: false,
@@ -328,7 +383,7 @@ export default {
         modelValue: this.modelValue,
         class: 'product-drawer',
         title: this.title,
-        size: '1080px',
+        size: 'min(1080px, 100%)',
         appendToBody: true,
         beforeClose: this.handleBeforeClose,
         'onUpdate:modelValue': (value) => this.$emit('update:modelValue', value),
@@ -339,11 +394,18 @@ export default {
     if (this.modelValue && this.row?.id) this.load()
   },
   watch: {
+    canEdit(allowed) {
+      if (!allowed && this.editing) {
+        this.editing = false
+        if (this.modelValue && this.row?.id) this.load()
+      }
+    },
     modelValue(visible) {
       if (visible) {
         this.load()
       } else {
         this.openSeq = (this.openSeq || 0) + 1
+        this.editing = false
         this.saving = false
         this.uploading = ''
       }
@@ -382,30 +444,30 @@ export default {
       return ''
     },
     uploadOrderFile(options) {
-      if (!this.embedded || !this.canEdit || !this.row?.id) {
+      if (!this.embedded || !this.canEdit || !this.editing || !this.row?.id || this.saving) {
         options.onError?.(new Error('不能上传'))
         return
       }
+      const seq = this.openSeq
+      const orderId = this.row.id
       if (!this._fileUploadChain) this._fileUploadChain = Promise.resolve()
-      const run = this._fileUploadChain.then(() => this.sendOrderFile(options.file))
-      this._fileUploadChain = run.then(() => {}, () => {})
-      return run.then(
-        (saved) => options.onSuccess?.(saved),
-        (error) => {
-          options.onError?.(error)
-          notifyApiError(error, { messages: { default: '上传失败' } })
-        },
-      )
-    },
-    async sendOrderFile(file) {
       this.orderFileUploading = true
-      try {
-        const saved = await uploadDetectionFile(this.row.id, file)
-        if (saved?.id && this.row?.id === saved.id) this.$emit('order-change', saved)
+      const run = this._fileUploadChain.then(async () => {
+        if (seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
+        const saved = await uploadDetectionFile(orderId, options.file)
+        if (seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
+          this.$emit('order-change', saved)
+        }
         return saved
-      } finally {
-        this.orderFileUploading = false
-      }
+      })
+      const last = run.then(() => {}, () => {})
+      this._fileUploadChain = last
+      return run.catch((error) => {
+        if (seq === this.openSeq) notifyApiError(error, { messages: { default: '上传失败' } })
+        throw error
+      }).finally(() => {
+        if (this._fileUploadChain === last) this.orderFileUploading = false
+      })
     },
     async downloadOrderFile(file) {
       try {
@@ -434,11 +496,33 @@ export default {
       return JSON.stringify({ targets, controls, elisa })
     },
     isDirty() {
-      if (!this.canEdit || this.loading || this.loadFailed) return false
+      if (!this.canEdit || !this.editing || this.loading || this.loadFailed) return false
       return this.serializeState() !== this.savedSnapshot
     },
+    beginEdit() {
+      if (!this.canEdit || this.loading || this.loadFailed || this.saving) return
+      this.editing = true
+    },
+    async cancelEdit() {
+      if (!this.editing || this.saving || this.uploading || this.orderFileUploading) return
+      const seq = this.openSeq
+      if (this.isDirty()) {
+        try {
+          await ElMessageBox.confirm('放弃当前未保存的产物实验修改？', '取消编辑', {
+            type: 'warning',
+            confirmButtonText: '放弃修改',
+            cancelButtonText: '继续编辑',
+          })
+        } catch {
+          return
+        }
+      }
+      if (seq !== this.openSeq || !this.editing || this.saving || this.uploading || this.orderFileUploading) return
+      this.editing = false
+      await this.load()
+    },
     handleBeforeClose(done) {
-      if (this.saving) return
+      if (this.saving || this.uploading || this.orderFileUploading) return
       if (!this.isDirty()) {
         done()
         return
@@ -492,6 +576,9 @@ export default {
       const seq = this.openSeq
       if (!this.row?.id) return
       const orderId = this.row.id
+      this.editing = false
+      this.saving = false
+      this.uploading = ''
       this.loading = true
       this.loadFailed = false
       this.resetLocal()
@@ -522,7 +609,7 @@ export default {
       }
     },
     async save() {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return null
+      if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
       const orderId = this.row?.id
       const seq = this.openSeq
       this.saving = true
@@ -530,6 +617,7 @@ export default {
         const saved = await saveDetectionProduct(this.payload(orderId))
         if (seq !== this.openSeq || this.row?.id !== orderId) return null
         this.applyProduct(saved)
+        this.editing = false
         ElMessage.success('已保存')
         return saved
       } catch (error) {
@@ -542,15 +630,15 @@ export default {
       }
     },
     addTarget() {
-      if (this.loading || this.saving) return
+      if (!this.editing || this.loading || this.saving) return
       this.targets.push(blankTarget())
     },
     addControl() {
-      if (this.loading || this.saving) return
+      if (!this.editing || this.loading || this.saving) return
       this.controls.push(blankControl())
     },
     addPlate() {
-      if (this.loading || this.saving || this.uploading) return
+      if (!this.editing || this.loading || this.saving || this.uploading) return
       this.localKey += 1
       const plate = {
         id: null,
@@ -567,15 +655,15 @@ export default {
       this.activePlate = this.plateKey(plate, this.elisa.length - 1)
     },
     async removePlate(index) {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
       const seq = this.openSeq
       try {
-        await ElMessageBox.confirm('删除这一板？已上传的 Excel 会一起去掉。', '删除此板', { type: 'warning' })
+        await ElMessageBox.confirm('删除这一板及其 Excel？这会同时保存当前表格的其他修改。', '删除此板', { type: 'warning' })
       } catch {
         return
       }
-      if (seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       const next = this.elisa.filter((_, itemIndex) => itemIndex !== index)
       this.saving = true
       try {
@@ -591,11 +679,22 @@ export default {
       }
     },
     async uploadElisa(index, options) {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
       const seq = this.openSeq
       let plate = this.elisa[index]
       if (!plate) return
+      if (!plate.id) {
+        try {
+          await ElMessageBox.confirm('新记录尚未保存。先保存当前表格的全部修改，再上传文件？', '保存并上传', {
+            confirmButtonText: '保存并上传',
+            cancelButtonText: '取消',
+          })
+        } catch {
+          return
+        }
+        if (!this.canEdit || !this.editing || seq !== this.openSeq || this.elisa[index] !== plate || this.saving || this.uploading) return
+      }
       const key = this.plateKey(plate, index)
       this.uploading = key
       try {
@@ -629,10 +728,16 @@ export default {
       }
     },
     async clearElisa(plate) {
-      if (!this.canEdit || !plate?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || !plate?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
       const seq = this.openSeq
       const plateId = plate.id
+      try {
+        await ElMessageBox.confirm('确定去掉这份 Excel？取消编辑不会恢复文件。', '去掉 Excel', { type: 'warning' })
+      } catch {
+        return
+      }
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
         const result = await clearDetectionElisa(plateId)
@@ -679,7 +784,7 @@ export default {
       return number.toFixed(4)
     },
     async uploadFacs(options) {
-      if (!this.canEdit || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
       const seq = this.openSeq
       this.uploading = 'facs'
@@ -732,7 +837,7 @@ export default {
       this.previewName = ''
     },
     async removeFacs(file) {
-      if (!this.canEdit || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || this.saving || this.uploading) return
       const orderId = this.row?.id
       const seq = this.openSeq
       try {
@@ -740,7 +845,7 @@ export default {
       } catch {
         return
       }
-      if (seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
         await deleteDetectionFacs(file.id)
@@ -763,10 +868,6 @@ export default {
   margin: 4px 0 12px;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--el-border-color-lighter);
-}
-
-.product-embedded .product-toolbar {
-  justify-content: flex-end;
 }
 
 .product-files {
@@ -956,7 +1057,8 @@ export default {
   display: flex;
   align-items: center;
   gap: 7px;
-  margin: 0 0 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
   color: var(--el-text-color-primary);
   font-size: 16px;
   font-weight: 650;
@@ -981,7 +1083,7 @@ export default {
   font-size: 13px;
 }
 
-.product-hint {
+p.product-hint {
   margin: 0 0 8px;
 }
 
@@ -995,8 +1097,24 @@ export default {
   align-items: center;
 }
 
+.product-edit-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+}
+
+.readonly-cell {
+  display: block;
+  min-width: 0;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .product-toolbar,
 .section-head {
+  flex-wrap: wrap;
   justify-content: space-between;
   margin-bottom: 8px;
 }
@@ -1009,8 +1127,16 @@ export default {
 
 .product-pair {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.8fr);
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
   gap: 16px;
+}
+
+.product-body {
+  container-type: inline-size;
+}
+
+.product-pair > section {
+  min-width: 0;
 }
 
 .assay-block {
@@ -1047,7 +1173,10 @@ export default {
 }
 
 .od-grid {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
   min-width: 0;
   overflow-x: auto;
 }
@@ -1068,14 +1197,15 @@ export default {
 }
 
 .od-cell {
-  min-height: 22px;
+  box-sizing: border-box;
+  height: 22px;
   padding: 0 2px;
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 2px;
   color: var(--el-text-color-primary);
   font-size: 11px;
-  line-height: 22px;
+  line-height: 20px;
   text-align: center;
 }
 
@@ -1092,6 +1222,17 @@ export default {
 
 .dilution-col .el-input {
   height: 22px;
+}
+
+.readonly-dilution {
+  height: 22px;
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sheet-switch {
@@ -1126,9 +1267,9 @@ export default {
   margin: 0 auto;
 }
 
-@media (max-width: 960px) {
+@container (max-width: 1320px) {
   .product-pair {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

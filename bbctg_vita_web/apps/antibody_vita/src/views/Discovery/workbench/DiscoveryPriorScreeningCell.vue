@@ -18,8 +18,8 @@
         type="textarea"
         :rows="4"
         maxlength="2000"
-        placeholder="一个平台写一行"
-        :disabled="!canEdit"
+        :placeholder="canEdit ? '一个平台写一行' : '暂无内容'"
+        :readonly="!canEdit"
         @change="commitText"
       />
       <p v-if="canEdit" class="prior-hint">截图或复制图片后直接 Ctrl+V。点图片看原图，可缩放、前后翻</p>

@@ -6,11 +6,15 @@
 
 下单和 mRNA 库使用[共用查询与分页](../workbench.md)，分别保留当前标签页的关键词、页码和每页条数。每周需求保留原默认周规则，批量上传说明按需展开。切周时清除旧清单、勾选、进度和详情，只接收最后一次请求的结果；新周加载成功前不允许批量确认或上传，加载失败不展示空清单示例。
 
+下单、mRNA 库工作台和每周需求列表都能拖选文字复制，松开鼠标不弹详情，单击行仍可查看。下单和库存抽屉可编辑时显示字段编辑器，只读时显示原值。每周需求的类型较长时换行，保留「不一致」提示。库存 Excel 的划选和批量编辑方式不变。
+
 | 页面 | 路由 | 页面权限 | 动作权限 |
 |---|---|---|---|
-| 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 查询、手建、从免疫方案带出都用页面权限。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。只删这一张下单 |
-| mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 本页可申请出库、查询本库出库记录，页面码不授予出库审核页或出库导出权限。`molecular.mrna.checkout.view` 可查看审核页 mRNA 块和导出所选申请单，不进默认角色包。审核须实持 `molecular.mrna.checkout.review`。这两个码都不能读取细胞出库列表、导出或质控图，也不能审核细胞。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。有出库记录时整次拒绝 |
-| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 所有人只看已确认。未确认的旧行不显示，周一刷新也不删。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。导出用页面权限。备注只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，确认码和页面权限都不能改备注。页面上没有备注输入框，接口会拒绝。确认码不进角色包，不给杨静、梁晓东加。删除给 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。`molecular.lnp_weekly.manage` 只登记，不进角色包，不管下单和 mRNA 库，也不能改备注。待确认和已确认都能删，只删这一行。驳回只给工号 BJ1404、BJ2300、BJ1308，已确认改回待确认，不删行、不另起一行 |
+| 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `molecular.page.lnp_order` | 查询只用页面权限；保存、记日期、从免疫方案带出用 `molecular.lnp_order.edit` 或原管理能力，仍须页面权限。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。只删这一张下单 |
+| mRNA 库 | `/molecular-cell/mrna-library` | `molecular.page.mrna_library` | 入库、保存、申请出库、上传或匹配质控图用 `molecular.mrna_library.edit` 或原管理能力，仍须页面权限。本页可查询本库出库记录，页面码不授予出库审核页或出库导出权限。`molecular.mrna.checkout.view` 可查看审核页 mRNA 块和导出所选申请单，不进默认角色包。审核须实持 `molecular.mrna.checkout.review`。这两个码都不能读取细胞出库列表、导出或质控图，也不能审核细胞。删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。有出库记录时整次拒绝 |
+| 每周需求推送 | `/molecular-cell/lnp-weekly` | `molecular.page.lnp_weekly` | 重新生成、上传质控、按得率出库、确认回库用 `molecular.lnp_weekly.edit` 或原管理能力，仍须页面权限。所有人只看已确认。未确认的旧行不显示，周一刷新也不删。`molecular.lnp_weekly.confirm` 只能确认负责人是自己的未确认行，确认后方案字段不可改。导出用页面权限。备注只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算，确认码和页面权限都不能改备注。页面上没有备注输入框，接口会拒绝。确认码不进角色包，不给杨静、梁晓东加。删除给 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。`molecular.lnp_weekly.manage` 只登记，不进角色包，不管下单和 mRNA 库，也不能改备注。待确认和已确认都能删，只删这一行。驳回只给工号 BJ1404、BJ2300、BJ1308，已确认改回待确认，不删行、不另起一行 |
+
+接口表中的「页面＋编辑」表示必须同时有本页访问权，以及本页编辑码或原 LNP 管理能力（`molecular.lnp.manage` 或总管理杨静）。每周专用管理码只能删除，不能代替编辑码。超级管理员的普通编辑按常规动作权限判断，不因此获得删除、审核、管理备注或驳回资格。
 
 三个页面不跟文库、转染平级。侧栏先是「LNP-mRNA抗原制备」（`menu.molecular_cell.lnp`，挂在分子与细胞下），再展开这三页。父菜单角标是这三页未读的合计。未读只给 LNP 模块管理人 `molecular.lnp.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。`molecular.lnp_weekly.manage` 不进未读。下单和 mRNA 库的删除只给 `molecular.lnp.manage` 或总管理。每周需求的删除同时认 `molecular.lnp_weekly.manage`。超级管理员不算。点之前要确认，只删当前这一行，并清掉这一行的未读；另外两页不动。还没有开始、结束、交接。每周需求未读只数已确认的，待确认旧行不进角标。`molecular.lnp.manage` 不是 `molecular.lnp_weekly.confirm`。页面权限不写 `audit=`。保存、带出、生成、上传、申请出库、删除和驳回走 `audit_quiet`。出库审核和每周确认是 action，记操作日志。
 
@@ -24,7 +28,7 @@
 
 在列表或详情里记录日期后，如果当前按该日期列或状态筛选、排序，就按原条件重查，更新列表、总数和页码；否则只更新当前记录。
 
-下单列表的「mRNA类型」列平时显示当前值，空值显示「选择类型」。点文字展开下拉和按需显示的手填框，不触发行详情；「不一致」提示仍直接显示在列表里。详情抽屉的编辑方式不变。
+下单列表的「mRNA类型」列平时显示可复制的文字。可编辑时空值显示「选择类型」，单击或聚焦后按回车、空格展开下拉和按需显示的手填框，拖选不展开。只读时空值显示「—」。两种状态都保留「不一致」提示。
 
 下单号 `LNP-YYMMDD-六位`。状态有：未开始、策略构建中、策略构建完成、构建中、构建完成、有质粒、线性中、线性完成、mRNA部分制备完成、mRNA制备完成。旧单上的策略构建中、策略构建完成留着，不批量改。新点的按钮写构建中、构建完成。列表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。全文等于「有质粒」的是橙色。带「完成」的是绿色，带「中」的是蓝色，未开始和其他是灰色。不按「质粒」两个字去套别的状态。清单为空时不再放示例行。抽屉里的状态下拉还在，不另做一套颜色。
 
@@ -61,15 +65,15 @@
 
 - 持 `molecular.mrna.checkout.view` 或 `molecular.mrna.checkout.review` 的人、出库管理人（`molecular.cell_checkout.manage`）、总管理（工号 BJ1404）和超级管理员能看 mRNA 块并导出勾中的申请单，一张表，单和单之间空一行。只有细胞审核码或旧 `molecular.page.cell_checkout` 不能看这一块。
 - 库位置单独判断：mRNA 库页面码、mRNA 审核码、出库管理人、总管理和超级管理员可在列表接口取得 `location_text`（顿号拼接）；另有导出权限时，导出末尾加一列「库位置」。只有 mRNA 出库查看码时，列表不返回该字段，导出不带该列。
-- 通过和驳回须实持 `molecular.mrna.checkout.review`，管理身份不能代替审核码。超级管理员不因全码成为管理人或审核人，也不因此显示管理人角标。申请出库仍只要 mRNA 库页面权限。
+- 通过和驳回须实持 `molecular.mrna.checkout.review`，管理身份不能代替审核码。超级管理员不因全码成为管理人或审核人，也不因此显示管理人角标。申请出库须有 mRNA 库页面权限及编辑码或原管理能力。
 
-批量入库用页面权限。表头是项目编号、靶点名称、种属、批号、入库浓度、单管体积、管数。项目编号空着存 NULL。不读位置，也不读库编号，仍按连续空孔分配，同一批同一靶点只能一条。没写上的行在结果里列出，已经写入的留下。批量出库表头是靶点名称、批号、出库量，按靶点加批号找到库存后走现有出库申请，不直接扣库存，仍要审核通过。
+批量入库和批量申请出库要页面＋编辑，下载模板仍只要页面权限。入库表头是项目编号、靶点名称、种属、批号、入库浓度、单管体积、管数。项目编号空着存 NULL。不读位置，也不读库编号，仍按连续空孔分配，同一批同一靶点只能一条。没写上的行在结果里列出，已经写入的留下。批量出库表头是靶点名称、批号、出库量，按靶点加批号找到库存后走现有出库申请，不直接扣库存，仍要审核通过。
 
 库编号 `library_no` 放在靶点名称前面，可空，最长 64。手填，不自动编号，不进批量入库模板。去掉首尾空格后空着就存空；有字时必须以大写 M 开头，中间不能有空格，不能和另一条库存重复。空编号可以有多条。旧行不回填。入库抽屉和列表都能看能改。列表查询带上库编号。
 
 删除只给 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404），超级管理员不算。工作台和 Excel 每一行都有删除，点之前确认。只删 `molecular_mrna_stock` 这一行。`molecular_mrna_checkout` 还有指向这行的出库记录时整次拒绝，不级联删出库。这行自己的 `molecular_mrna_qc_image` 一起删；文件只在没有别的质检图还引用时才从磁盘去掉，别的库存不动。只有页面权限的人看不见按钮，接口也拒绝。
 
-列表有工作台和 Excel 两种视图，用现成的工作台表格切换。工作台表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。库存预警是彩色标签：预警橙色，正常绿色。Excel 表尺寸不变，这一列同样是彩色标签。工作台就是原来的库存表，多一列库编号。点一行打开详情，库存字段下面是这一条已挂上的质控图。列表底部不再放流式图。Excel 能改抽屉里已经能改的字段，再加上库编号；库存位置在表格里改的是同一格，保存时仍写入 `locations`。校验和抽屉相同。没有 `molecular.page.mrna_library` 的不能改格子。
+列表有工作台和 Excel 两种视图，用现成的工作台表格切换。工作台表是大号表（`size="large"`、有边框、`list-data-table`），表头浅底加粗。库存预警是彩色标签：预警橙色，正常绿色。Excel 表尺寸不变，这一列同样是彩色标签。工作台就是原来的库存表，多一列库编号。点一行打开详情，库存字段下面是这一条已挂上的质控图。列表底部不再放流式图。Excel 能改抽屉里已经能改的字段，再加上库编号；库存位置在表格里改的是同一格，保存时仍写入 `locations`。校验和抽屉相同，保存都要页面＋编辑。
 
 质检图存在 `molecular_mrna_qc_image`。`image_kind` 紧跟 `original_name`，可空，只允许 `mRNA胶图`、`线性胶图`、`mRNA转染流式结果`，别的拒绝。旧行不回填，空值按「mRNA转染流式结果」显示。新上传写入所选类型。页头「批量上传」位置不动，弹窗里仍是图类型、文字框和选择图片，三种都能选。不选类型时上传接口仍按「mRNA转染流式结果」记。
 
@@ -101,15 +105,15 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 
 批量上传质控只在当前选中的这一周里对。要打的日期、项目编号、靶点、种属四列都要有值，并且这一周里只对上一条，才写包封率、质控浓度、粒径。少一列、任一列对不上、或同一周对上多行，整份不写，把这些行报出来。上传表里这三格有字才写，空单元格不覆盖已有值，也不改别的列。已确认的行也只许改这三列。
 
-导出是交接单，用页面权限。列表第一列打钩：已导出的标「已导出」，不再是勾选框。全选和打开时的默认勾选都跳过已导出的，也只针对已确认的行。只导出已确认且当前勾上的行。表里是页面上原有的列，不加 LNP定容体积，也不加浓度。另加一列交接日期，值是点击导出的当天，不用要打的日期。文件名和表内标题都是导出当天年月日连写加 `LNP-mRNA交接单`，例如 `20261210LNP-mRNA交接单`，文件名不加斜杠。导出成功后才把当天写入 `exported_on`；失败不写。mRNA浓度、mRNA量仍在表里，没算成或没对上就空着。
+只读用户点「下载副本」获取已保存数据，文件名加 `-副本`，不登记导出，不影响其他人的勾选。正式「导出」需要页面＋编辑，确认行数和状态变化后才发送请求。列表第一列打钩：已导出的标「已导出」，不再是勾选框。全选和打开时的默认勾选都跳过已导出的，也只针对已确认的行。只导出已确认且当前勾上的行。表里是页面上原有的列，不加 LNP定容体积，也不加浓度。另加一列交接日期，值是点击导出的当天，不用要打的日期。文件名和表内标题都是导出当天年月日连写加 `LNP-mRNA交接单`，例如 `20261210LNP-mRNA交接单`，文件名不加斜杠。正式导出生成成功后才把当天写入 `exported_on`；失败不写。
 
 重新生成时，只有单次免疫量或脂质变了，才清掉这一行的 `mrna_amount` 和 `mrna_conc`。没变就留着。已确认的行整行不动。
 
-得率计算在每周页，按钮「得率计算」，权限仍是 `molecular.page.lnp_weekly`，不另建权限码。弹窗按脂质分行：这一周清单上已有的脂质各一行，再加上已经存过、但不在本周的脂质。公式存在 `molecular_lnp_yield_formula`，脂质唯一，不预填。公式是由 mRNA 量算出 LNP 量的正向式子，只允许数字、小数点、加减乘除、括号和变量 `mRNA`，例如 `mRNA*0.05`、`(mRNA-1)*2`。能化成 `a*mRNA+b` 且 a 不为 0 才能保存和反推，`mRNA=(LNP-b)/a`。点计算只算当前选中的这一周。mRNA 量改走下单里已有的单次反推：单次免疫量是 B，脂质整段等于 ALC 时系数 0.5，其它脂质 0.4。解不出就这一行的 mRNA 量留空，并列出项目编号、靶点、要打的日期和原因。脂质公式表和弹窗还留着，保存公式，但不用它覆盖这次算出的 mRNA 量。不合法的公式仍然不保存。
+得率计算在每周页。只有页面权限时显示「查看公式」，不能修改或提交；执行「得率计算」和下文的打开页面自动回填都要页面＋编辑。弹窗按脂质分行：这一周清单上已有的脂质各一行，再加上已经存过、但不在本周的脂质。公式存在 `molecular_lnp_yield_formula`，脂质唯一，不预填。公式是由 mRNA 量算出 LNP 量的正向式子，只允许数字、小数点、加减乘除、括号和变量 `mRNA`，例如 `mRNA*0.05`、`(mRNA-1)*2`。能化成 `a*mRNA+b` 且 a 不为 0 才能保存和反推，`mRNA=(LNP-b)/a`。点计算只算当前选中的这一周。mRNA 量改走下单里已有的单次反推：单次免疫量是 B，脂质整段等于 ALC 时系数 0.5，其它脂质 0.4。解不出就这一行的 mRNA 量留空，并列出项目编号、靶点、要打的日期和原因。脂质公式表和弹窗还留着，保存公式，但不用它覆盖这次算出的 mRNA 量。不合法的公式仍然不保存。
 
 算完后同一个弹窗可以一键出库。只对这次 `mrna_amount` 有值的行。先按项目编号、靶点、种属、区段四项同时对上 `molecular_mrna_stock`，去掉首尾空格后整段相等。区段对每周行的 `segment_choice`，库存 `segment` 空着算对不上。缺一项或对不上就不出，告诉她哪一项空着或对不上。多批按批号文本升序，空批号排在最后，不用数字自然序。靠前的不够就把这一批剩余全部算上，剩下的量用后面的批次补。剩余量是入库总量减出库总量再扣掉当前待审核占用量；剩余小于等于 0，或总量算不出来，跳过这一批。这一批不够反推的 mRNA 量就继续下一批，每批只出 `min(剩余, 还差的量)`，分别走现有 `submit_checkout` 提一张待审核申请，申请人是当前用户。申请时不改 `outbound_total`，审核通过才扣，仍走 `review_checkout`。全部出完仍不够，差额告诉她，不多申请。只用了一批时，把那条库存的入库浓度写入 `mrna_conc`。用了多批就按批用加号列出来，跟体积各项对齐，不收成一个数。对不上时不改已经手填的浓度。mRNA 体积写在 `mrna_volume`：一批是这一批分到的出库量除以该批浓度；多批写成 `10+5=15`。浓度空着或不是数字时这一项不出现；只剩一批能算出数字就只显示那个数，全都算不出就留空。打开每周页、中转确认推进、以及得率计算时按这个规则写上。不回填没打开过的旧行，也不在推进时扣库存。`mrna_amount` 仍是反推出来的总量。这次提的出库单号记在 `checkout_request_nos`。再点一键出库时，这些单里还有待审核的，整行不再提，并告诉她已经有待审核；已有已通过的出库单会先扣减已通过量，已满足反推量则不再提，部分通过后补库重试只补提剩余差额并保留原已通过单号。
 
-回库在所选这一周上，按钮「回库」，权限仍是 `molecular.page.lnp_weekly`，不新建权限码。只算状态已确认的行。退回量 = 对上的 LNP 下单用 `reverse_single_mrna(下单.single_amount, 下单.lipid)` 反推的单次 mRNA − 这一周该行的 `mrna_amount`。不是下单的 `mrna_total`，也不是每周行的单次免疫量。下单用 `_choose_order`：同一项目编号里，靶点、种属整段相等，有抗原名再对抗原名，取 id 最大的那张。大于 0 才列入弹窗。单次 mRNA 或实际用量算不出的不进表，结果里写项目编号、靶点、要打的日期和缺什么。弹窗列和 mRNA 库一样：项目编号、库编号、靶点名称、种属、区段、批号、库存位置、下单量、入库浓度、单管体积、管数、入库总量、出库总量、库存总量、库存预警，再加退回量，并带这一行的要打的日期。库存位置用 `location_text`。对库存和一键出库一样：项目编号、靶点、种属、区段去掉首尾空格后整段相等。多批时退回到出库先扣的那一批，批号文本升序，空批号最后。对不上库存的仍列出。没点确认不改 `outbound_total`，也不改孔位 JSON。每一行一个确认，弹窗里再一个批量确认。点了才把退回量从这一批的 `outbound_total` 减掉，减完不能小于 0；减不掉或对不上的这一行不算成功，不改别的行。已经回库过的再点不再减。批量确认只处理这一周还没回库、退回量大于 0 的，能过的过，对不上或减不掉的跳过并写明原因。不新建表。`molecular_lnp_weekly` 加可空列 `return_amount`（退回量）、`return_by`（回库确认人）、`return_at`（回库确认时间）。旧行不回填。驳回不改这三列，也不把已经减掉的出库总量加回去。
+回库在所选这一周上，按钮「回库」。查看回库清单只要页面权限，单条和批量确认回库要页面＋编辑。只算状态已确认的行。退回量 = 对上的 LNP 下单用 `reverse_single_mrna(下单.single_amount, 下单.lipid)` 反推的单次 mRNA − 这一周该行的 `mrna_amount`。不是下单的 `mrna_total`，也不是每周行的单次免疫量。下单用 `_choose_order`：同一项目编号里，靶点、种属整段相等，有抗原名再对抗原名，取 id 最大的那张。大于 0 才列入弹窗。单次 mRNA 或实际用量算不出的不进表，结果里写项目编号、靶点、要打的日期和缺什么。弹窗列和 mRNA 库一样：项目编号、库编号、靶点名称、种属、区段、批号、库存位置、下单量、入库浓度、单管体积、管数、入库总量、出库总量、库存总量、库存预警，再加退回量，并带这一行的要打的日期。库存位置用 `location_text`。对库存和一键出库一样：项目编号、靶点、种属、区段去掉首尾空格后整段相等。多批时退回到出库先扣的那一批，批号文本升序，空批号最后。对不上库存的仍列出。没点确认不改 `outbound_total`，也不改孔位 JSON。每一行一个确认，弹窗里再一个批量确认。点了才把退回量从这一批的 `outbound_total` 减掉，减完不能小于 0；减不掉或对不上的这一行不算成功，不改别的行。已经回库过的再点不再减。批量确认只处理这一周还没回库、退回量大于 0 的，能过的过，对不上或减不掉的跳过并写明原因。不新建表。`molecular_lnp_weekly` 加可空列 `return_amount`（退回量）、`return_by`（回库确认人）、`return_at`（回库确认时间）。旧行不回填。驳回不改这三列，也不把已经减掉的出库总量加回去。
 
 ## 5. 接口
 
@@ -117,38 +121,38 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 |---|---|---|
 | POST | `/api/molecular-cell/lnp-order/list` | 页面 |
 | POST | `/api/molecular-cell/lnp-order/column_values` | 页面。下单表头候选 |
-| POST | `/api/molecular-cell/lnp-order/save` | 页面，`audit_quiet` |
-| POST | `/api/molecular-cell/lnp-order/stamp` | 页面，`audit_quiet`。body 带 `id` 和 `action`：`build_start`、`build_finish`、`linear_start`、`linear_finish`。点一次记当天 |
-| POST | `/api/molecular-cell/lnp-order/pull` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-order/save` | 页面＋编辑，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-order/stamp` | 页面＋编辑，`audit_quiet`。body 带 `id` 和 `action`：`build_start`、`build_finish`、`linear_start`、`linear_finish`。点一次记当天 |
+| POST | `/api/molecular-cell/lnp-order/pull` | 页面＋编辑，`audit_quiet` |
 | POST | `/api/molecular-cell/lnp-order/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。只删这一张下单 |
 | POST | `/api/molecular-cell/mrna-library/list` | 页面 |
 | POST | `/api/molecular-cell/mrna-library/column_values` | 页面。库存主列表表头候选 |
-| POST | `/api/molecular-cell/mrna-library/save` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/save` | 页面＋编辑，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。有出库记录则拒绝。质检图随这一行删掉 |
-| POST | `/api/molecular-cell/mrna-library/save-batch` | 页面，`audit_quiet`。Excel 多行一次保存，有一格不合法就整批不写 |
+| POST | `/api/molecular-cell/mrna-library/save-batch` | 页面＋编辑，`audit_quiet`。Excel 多行一次保存，有一格不合法就整批不写 |
 | GET | `/api/molecular-cell/mrna-library/import/template` | 页面 |
-| POST | `/api/molecular-cell/mrna-library/import` | 页面，`audit_quiet`。批量入库 |
+| POST | `/api/molecular-cell/mrna-library/import` | 页面＋编辑，`audit_quiet`。批量入库 |
 | POST | `/api/molecular-cell/mrna-library/checkout/list` | `molecular.page.mrna_library` 或有权查看审核页 mRNA 块（见 §3）。仅持 `molecular.mrna.checkout.view` 不返回 `location_text` |
 | GET | `/api/molecular-cell/mrna-library/checkout/template` | 页面 |
-| POST | `/api/molecular-cell/mrna-library/checkout/import` | 页面，`audit_quiet`。批量申请，不扣库存 |
-| POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/checkout/import` | 页面＋编辑，`audit_quiet`。批量申请，不扣库存 |
+| POST | `/api/molecular-cell/mrna-library/checkout/submit` | 页面＋编辑，`audit_quiet` |
 | POST | `/api/molecular-cell/mrna-library/checkout/review` | 须实持 `molecular.mrna.checkout.review` |
 | POST | `/api/molecular-cell/mrna-library/export` | `molecular.mrna.checkout.view`、`molecular.mrna.checkout.review`、`molecular.cell_checkout.manage`、总管理或超级管理员。只导出所选申请单，库位置权限同出库列表；仅有库页面码不能导出 |
 | POST | `/api/molecular-cell/mrna-library/qc/list` | 页面。可带 `stock_id`，只返回这一条库存的图 |
-| POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面，`audit_quiet`。可带 `image_kind` |
-| POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面，`audit_quiet` |
+| POST | `/api/molecular-cell/mrna-library/qc/upload` | 页面＋编辑，`audit_quiet`。可带 `image_kind` |
+| POST | `/api/molecular-cell/mrna-library/qc/assign` | 页面＋编辑，`audit_quiet` |
 | GET | `/api/molecular-cell/mrna-library/qc/{file_id}` | 页面。详情里打开这一张 |
-| POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是默认周：周一到周五本自然周，周六、周日下一自然周。所有人只返回已确认。杨静、梁晓东带 `progress`，其他人不带。顺手把未确认且负责人为空的行补上，补完也不在列表里 |
-| POST | `/api/molecular-cell/lnp-weekly/generate` | 页面，`audit_quiet`。不传 `week_start` 时和列表同一条默认周 |
-| POST | `/api/molecular-cell/lnp-weekly/export` | 页面。 body 带 `ids`，只导出其中已确认的行。成功后写 `exported_on` |
-| POST | `/api/molecular-cell/lnp-weekly/qc/import` | 页面，`audit_quiet`。四列对上才写质控，有问题整份不写 |
+| POST | `/api/molecular-cell/lnp-weekly/list` | 页面。可传 `week_start`，不传就是默认周：周一到周五本自然周，周六、周日下一自然周。所有人只返回已确认。杨静、梁晓东带 `progress`，其他人不带。仅页面＋编辑时执行打开列表的回填；只读访问不更新数据 |
+| POST | `/api/molecular-cell/lnp-weekly/generate` | 页面＋编辑，`audit_quiet`。不传 `week_start` 时和列表同一条默认周 |
+| POST | `/api/molecular-cell/lnp-weekly/export` | 页面。body 带 `ids`，只导出其中已确认的行。没有编辑能力或 `copy_only: true` 时只下载副本，不加写锁或回填。正式导出需要页面＋编辑，成功后写 `exported_on` |
+| POST | `/api/molecular-cell/lnp-weekly/qc/import` | 页面＋编辑，`audit_quiet`。四列对上才写质控，有问题整份不写 |
 | POST | `/api/molecular-cell/lnp-weekly/remark` | 页面能进接口，`audit_quiet`。只认 `id` 和 `remark`。真改备注要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404） |
 | POST | `/api/molecular-cell/lnp-weekly/yield/formulas` | 页面。当前周的脂质，加上已存但不在本周的公式 |
-| POST | `/api/molecular-cell/lnp-weekly/yield/calculate` | 页面，`audit_quiet`。可带公式一并保存，再反推这一周的 mRNA 量 |
-| POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面，`audit_quiet`。按项目编号、靶点、种属、区段续批申请出库，不扣库存 |
+| POST | `/api/molecular-cell/lnp-weekly/yield/calculate` | 页面＋编辑，`audit_quiet`。可更新所提交的公式；即使不提交公式，也会写入当周的计算结果。只读用户从「查看公式」读取，不提交计算 |
+| POST | `/api/molecular-cell/lnp-weekly/yield/checkout` | 页面＋编辑，`audit_quiet`。按项目编号、靶点、种属、区段续批申请出库，不扣库存 |
 | POST | `/api/molecular-cell/lnp-weekly/return/list` | 页面。可传 `week_start`。只算已确认、退回量大于 0 的行，算不出的写在 `notes`。不改出库总量，不改库存位置，不写回库三列 |
-| POST | `/api/molecular-cell/lnp-weekly/return/confirm` | 页面，`audit_quiet`。body 带 `id`。对不上或减不掉不写回库三列，也不改这一行的出库总量 |
-| POST | `/api/molecular-cell/lnp-weekly/return/confirm-batch` | 页面，`audit_quiet`。可传 `week_start`。能过的过，对不上或减不掉的跳过 |
+| POST | `/api/molecular-cell/lnp-weekly/return/confirm` | 页面＋编辑，`audit_quiet`。body 带 `id`。对不上或减不掉不写回库三列，也不改这一行的出库总量 |
+| POST | `/api/molecular-cell/lnp-weekly/return/confirm-batch` | 页面＋编辑，`audit_quiet`。可传 `week_start`。能过的过，对不上或减不掉的跳过 |
 | POST | `/api/molecular-cell/lnp-weekly/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage`、`molecular.lnp_weekly.manage` 或总管理杨静（工号 BJ1404）。待确认和已确认都能删，只删这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/reject` | 页面能进接口，`audit_quiet`。真驳回只认工号 BJ1404、BJ2300、BJ1308。已确认改回待确认，确认人和确认时间清掉，只改这一行 |
 | POST | `/api/molecular-cell/lnp-weekly/confirm` | 确认。只能确认负责人是自己的未确认行 |

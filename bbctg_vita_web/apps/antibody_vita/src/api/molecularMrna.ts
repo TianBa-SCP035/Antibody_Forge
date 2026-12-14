@@ -1,6 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const MRNA_PAGE = 'molecular.page.mrna_library';
+export const MRNA_EDIT = 'molecular.mrna_library.edit';
 export { MRNA_REVIEW } from '#/utils/molecularManage';
 
 const BASE = '/molecular-cell/mrna-library';

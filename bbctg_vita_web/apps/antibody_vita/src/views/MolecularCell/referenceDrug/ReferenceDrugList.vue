@@ -2,7 +2,7 @@
   <div class="workbench-list-page reference-drug-page">
     <WorkbenchPageHeader
       title="对照药合成"
-      subtitle="点击可编辑的单元格，回车或移开焦点保存，Esc 取消。勾选记录后下载。"
+      :subtitle="canEdit || canManage ? '点击可编辑的单元格，回车或移开焦点保存，Esc 取消。勾选记录后下载。' : '只读，可查询、复制内容或勾选记录后下载。'"
       :total="total"
     >
       <div class="action-pair">
@@ -205,7 +205,6 @@ import {
   fetchReferenceDrugList,
   importReferenceDrugs,
   REFERENCE_DRUG_EDIT,
-  REFERENCE_DRUG_PAGE,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
 import {
@@ -290,7 +289,7 @@ export default {
   },
   computed: {
     canEditCells() {
-      return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_PAGE, REFERENCE_DRUG_EDIT)
+      return this.canEdit
     },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_EDIT)
@@ -298,10 +297,7 @@ export default {
     canEditOrder() {
       const info = useUserStore().userInfo || {}
       const name = String(info.realName || info.username || '').trim()
-      return ORDER_EDITORS.has(name)
-    },
-    canOperate() {
-      return this.canEdit && this.canEditOrder
+      return this.canEdit && ORDER_EDITORS.has(name)
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.reference_drug.manage')
@@ -425,7 +421,7 @@ export default {
     async commitCell(row, key) {
       if (!row?.id) return
       if (key === 'ordered_by' && !this.canEditOrder) return
-      if (key === 'remark' && !this.canManage) return
+      if (key === 'remark' ? !this.canManage : !this.canEditCells) return
       const value = row[key] ?? ''
       const previous = this.baselines[row.id]?.[key] ?? ''
       if (this.shown(value) === this.shown(previous)) return

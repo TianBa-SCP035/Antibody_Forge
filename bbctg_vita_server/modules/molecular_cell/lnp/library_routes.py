@@ -13,13 +13,19 @@ from modules.auth.permissions import UserContext, get_user_context, require, req
 from modules.molecular_cell.lnp import library_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
-from modules.molecular_cell.module_manage import require_module_manage
+from modules.molecular_cell.module_manage import can_manage, require_module_manage
 from modules.molecular_cell.permissions import CHECKOUT_MANAGE_PERMISSION, MRNA_CHECKOUT_READ
 from modules.molecular_cell.permissions import MRNA_CHECKOUT_REVIEW_PERMISSION as REVIEW_PERMISSION
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.mrna_library"
+EDIT_PERMISSION = "molecular.mrna_library.edit"
+
+
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not can_manage(context, "mrna_library"):
+        context.require(EDIT_PERMISSION)
 
 
 class ListRequest(BaseModel):
@@ -73,7 +79,10 @@ def download_stock_template():
     return xlsx_response(output, filename)
 
 
-@router.post("/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量入库mRNA", "mrna_library")])
+@router.post(
+    "/import",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量入库mRNA", "mrna_library")],
+)
 def import_stocks(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -85,7 +94,10 @@ def import_stocks(
     ))
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION), audit_quiet("保存mRNA库", "mrna_library")])
+@router.post(
+    "/save",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存mRNA库", "mrna_library")],
+)
 def save_stock(
     data: SaveRequest,
     db: Session = Depends(get_db),
@@ -106,7 +118,10 @@ def delete_stock(
     return success(result)
 
 
-@router.post("/save-batch", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量保存mRNA库", "mrna_library")])
+@router.post(
+    "/save-batch",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存mRNA库", "mrna_library")],
+)
 def save_stocks(
     data: BatchSaveRequest,
     db: Session = Depends(get_db),
@@ -136,7 +151,12 @@ def download_checkout_template():
     return xlsx_response(output, filename)
 
 
-@router.post("/checkout/import", dependencies=[require(PAGE_PERMISSION), audit_quiet("批量申请mRNA出库", "mrna_library")])
+@router.post(
+    "/checkout/import",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量申请mRNA出库", "mrna_library"),
+    ],
+)
 def import_checkouts(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -148,7 +168,10 @@ def import_checkouts(
     ))
 
 
-@router.post("/checkout/submit", dependencies=[require(PAGE_PERMISSION), audit_quiet("申请mRNA出库", "mrna_library")])
+@router.post(
+    "/checkout/submit",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("申请mRNA出库", "mrna_library")],
+)
 def submit_checkout(
     data: CheckoutRequest,
     db: Session = Depends(get_db),
@@ -185,7 +208,10 @@ def list_qc(data: ListRequest | None = None, db: Session = Depends(get_db)) -> d
     return success(service.list_qc(db, data.model_dump() if data else {}))
 
 
-@router.post("/qc/upload", dependencies=[require(PAGE_PERMISSION), audit_quiet("上传mRNA流式图", "mrna_library")])
+@router.post(
+    "/qc/upload",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("上传mRNA流式图", "mrna_library")],
+)
 def upload_qc(
     file: UploadFile = File(...),
     row_text: str = Form(default=""),
@@ -198,7 +224,10 @@ def upload_qc(
     ))
 
 
-@router.post("/qc/assign", dependencies=[require(PAGE_PERMISSION), audit_quiet("手选mRNA流式图", "mrna_library")])
+@router.post(
+    "/qc/assign",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("手选mRNA流式图", "mrna_library")],
+)
 def assign_qc(data: AssignRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.assign_qc(db, data.model_dump()))
 

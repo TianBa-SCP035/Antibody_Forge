@@ -613,7 +613,14 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(body["status"], "待开展")
         self.assertEqual(body["ordered_by"], "测试员")
         self.assertEqual(body["order_date"], today)
-        renamed = page.post("/api/molecular-cell/group-b/save", json={
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "project_code": "P2",
+        }).status_code, 403)
+        self.assertEqual(page.post("/api/molecular-cell/group-b/save", json={
+            "id": body["id"], "project_level": "普通",
+        }).status_code, 403)
+        self.assertEqual(self.db.get(MolecularGroupBOrder, body["id"]).project_code, "P1")
+        renamed = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
             "ordered_by": "李四",
             "order_date": "2020-01-01",
@@ -628,14 +635,14 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(renamed_body["target_name"], "VISTA")
         self.assertEqual(renamed_body["need_tag"], "是")
         self.assertEqual(renamed_body["status"], "待开展")
-        leveled = page.post("/api/molecular-cell/group-b/save", json={
+        leveled = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "project_level": "普通",
         })
         self.assertEqual(leveled.status_code, 200, leveled.text)
         self.assertEqual(leveled.json()["data"]["project_level"], "普通")
         self.assertEqual(leveled.json()["data"]["status"], "待开展")
         self.assertEqual(leveled.json()["data"]["ordered_by"], "李四")
-        bad_level = page.post("/api/molecular-cell/group-b/save", json={
+        bad_level = edit.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"], "project_level": "特急",
         })
         self.assertEqual(bad_level.status_code, 422, bad_level.text)
@@ -672,7 +679,7 @@ class GroupBHttpPermissionTests(DbTestCase):
         })
         self.assertEqual(named_plasmid.status_code, 200, named_plasmid.text)
         self.assertEqual(named_plasmid.json()["data"]["inbound_plasmid_name"], "pUC19")
-        jing = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
+        jing = self._make_client({"molecular.page.group_b", "molecular.group_b.edit"}, job_no="BJ1404")
         filled = jing.post("/api/molecular-cell/group-b/save", json={
             "id": body["id"],
             "build_need_type": "稳转细胞系",
@@ -890,9 +897,12 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(page.post("/api/molecular-cell/group-b/delete", json={"id": other_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularGroupBOrder, other_id))
 
-        # 仅有 manage 或总管理工号但无 edit：不可趁点开始/改日期夹带新建或修改改造要求、质粒去向；无页面权也不可夹带普通列
+        # 没有编辑码的管理人只能改已有行的管理字段，页面码不能补足编辑权限。
         manage_only = self._make_client({"molecular.group_b.manage"})
         jing_no_edit = self._make_client({"molecular.page.group_b"}, job_no="BJ1404")
+        self.assertEqual(jing_no_edit.post("/api/molecular-cell/group-b/save", json={
+            "id": other_id, "remark": "备注", "project_code": "改项目号",
+        }).status_code, 403)
         self.assertEqual(
             manage_only.post("/api/molecular-cell/group-b/save", json={"mark_started": True, "project_code": "SMUGGLE"}).status_code,
             403,

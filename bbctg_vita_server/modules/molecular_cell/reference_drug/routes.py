@@ -8,7 +8,7 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.molecular_cell.reference_drug import service
 from utils.excel import xlsx_response
@@ -19,6 +19,11 @@ PAGE_PERMISSION = "molecular.page.reference_drug"
 EDIT_PERMISSION = "molecular.reference_drug.edit"
 MANAGE_PERMISSION = "molecular.reference_drug.manage"
 _MANAGE_KEYS = ("mark_started", "mark_finished", "synthesis_started_at", "synthesis_ended_at")
+
+
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not can_manage(context, "reference_drug"):
+        context.require(EDIT_PERMISSION)
 
 
 class ListRequest(BaseModel):
@@ -44,7 +49,14 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     return success(service.get_column_values(db, data.model_dump()))
 
 
-@router.post("/save", dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存对照药合成")])
+@router.post(
+    "/save",
+    dependencies=[
+        # 页面码保留总管理原有入口，不能单独授权保存。
+        require(EDIT_PERMISSION, MANAGE_PERMISSION, PAGE_PERMISSION, audit="保存对照药合成"),
+        Depends(_require_edit_or_manage),
+    ],
+)
 def save_row(
     data: SaveRequest,
     db: Session = Depends(get_db),
@@ -56,9 +68,8 @@ def save_row(
     manages = can_manage(context, "reference_drug")
     if managed:
         require_module_manage(context, "reference_drug")
-    elif not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
-        if not (remark_only_payload(payload) and manages):
-            context.require(PAGE_PERMISSION)
+    if data.id is None or set(payload) - {"id", *_MANAGE_KEYS, "remark"}:
+        context.require(EDIT_PERMISSION)
     result = service.save(
         db,
         payload,

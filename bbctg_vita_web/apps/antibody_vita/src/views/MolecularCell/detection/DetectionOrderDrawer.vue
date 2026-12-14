@@ -24,9 +24,10 @@
           <template v-if="order.synthesis_order_id"> · {{ order.synthesis_order_id }}</template>
         </span>
         <DetectionRowActions
+          v-if="canManage"
           :row="order"
-          :can-edit="canManage"
-          :can-delete="canManage"
+          can-edit
+          can-delete
           @conclude="confirmConclude"
           @handoff="openHandoff"
           @delete="confirmDelete"
@@ -52,53 +53,54 @@
                 v-if="canManage"
                 size="small"
                 type="warning"
-                round
                 :disabled="isStamping(item.key)"
                 @click="stampDate(item.key)"
               >
                 开始
               </ElButton>
             </div>
-            <ElInput
-              v-else-if="canEditField(item.key)"
-              v-model="order[item.key]"
-              maxlength="64"
-              clearable
-              @blur="persistField(item.key)"
+            <OrderListCell
+              v-else
+              :model-value="String(order[item.key] ?? '')"
+              :label="item.label"
+              :editable="canEditField(item.key)"
+              :maxlength="64"
+              @update:model-value="order[item.key] = $event"
+              @commit="persistField(item.key)"
             />
-            <span v-else>{{ display(item.key) }}</span>
           </div>
         </div>
       </div>
-      <ElSelect
-        v-else-if="field.key === 'source_status' && canEditField(field.key)"
-        :model-value="order.source_status"
+      <WorkbenchStatusEditor
+        v-else-if="field.key === 'source_status'"
+        :value="order.source_status"
+        :options="progressOptions"
+        :type="progressTone(order.source_status)"
+        :editable="canEditField(field.key)"
         @change="(value) => persistValue('source_status', value)"
-      >
-        <ElOption v-for="item in progressOptions" :key="item" :label="item" :value="item" />
-      </ElSelect>
+      />
       <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
         <span>{{ order[field.key] || '—' }}</span>
         <ElButton
           v-if="canManage"
           size="small"
           type="warning"
-          round
           :disabled="isStamping(field.key)"
           @click="stampDate(field.key)"
         >
           开始
         </ElButton>
       </div>
-      <ElInput
-        v-else-if="field.key === 'remark' && canEditField(field.key)"
-        v-model="order.remark"
-        type="textarea"
-        :rows="3"
-        maxlength="1000"
-        @blur="persistField('remark')"
+      <OrderListCell
+        v-else-if="field.key === 'remark'"
+        :model-value="String(order.remark ?? '')"
+        label="备注"
+        :editable="canEditField(field.key)"
+        multiline
+        :maxlength="1000"
+        @update:model-value="order.remark = $event"
+        @commit="persistField('remark')"
       />
-      <span v-else-if="field.key === 'remark'" class="remark-text">{{ order.remark || '' }}</span>
       <button
         v-else-if="field.key === 'source_discovery_id' && order.source_discovery_id"
         type="button"
@@ -107,12 +109,14 @@
       >
         {{ order.source_discovery_id }} 查看
       </button>
-      <ElInput
-        v-else-if="canEditField(field.key)"
-        v-model="order[field.key]"
-        maxlength="64"
-        clearable
-        @blur="persistField(field.key)"
+      <OrderListCell
+        v-else-if="editableKeys.has(field.key)"
+        :model-value="String(order[field.key] ?? '')"
+        :label="field.label"
+        :editable="canEditField(field.key)"
+        :maxlength="64"
+        @update:model-value="order[field.key] = $event"
+        @commit="persistField(field.key)"
       />
       <span v-else>{{ display(field.key) }}</span>
     </template>
@@ -132,11 +136,12 @@
       <div class="file-slot-head">
         <span>上传 zip 或单个文件，后缀不限。再传一份会一起留着。</span>
         <ElUpload
+          v-if="canEdit"
           :show-file-list="false"
-          :disabled="!canEdit || uploading"
+          :disabled="uploading"
           :http-request="uploadArchive"
         >
-          <ElButton size="small" :disabled="!canEdit" :loading="uploading">上传文件</ElButton>
+          <ElButton size="small" :loading="uploading">上传文件</ElButton>
         </ElUpload>
       </div>
       <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
@@ -196,7 +201,7 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElUpload } from 'element-plus'
+import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox, ElUpload } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import {
@@ -212,7 +217,8 @@ import {
 } from '#/api/molecularDetection'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
-import { WorkbenchDrawer } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
+import OrderListCell from '../OrderListCell.vue'
 import {
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
@@ -253,10 +259,10 @@ export default {
     ElButton,
     ElDialog,
     ElInput,
-    ElOption,
-    ElSelect,
     ElUpload,
+    OrderListCell,
     WorkbenchDrawer,
+    WorkbenchStatusEditor,
   },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -277,6 +283,7 @@ export default {
       handoffVisible: false,
       handoffSaving: false,
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
+      editableKeys: EDITABLE,
       dateStampKeys: DATE_STAMPS,
       progressOptions: PROGRESS_OPTIONS,
     }
@@ -379,6 +386,12 @@ export default {
       if (key === 'remark') return this.canManage
       if (key === 'source_status') return this.canEditStatus
       return this.canEdit
+    },
+    progressTone(status) {
+      if (status === '检测中' || status === '已送测') return 'primary'
+      if (status === '待检测') return 'warning'
+      if (status === '检测完成' || status === '可合成') return 'success'
+      return 'info'
     },
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
@@ -611,6 +624,7 @@ export default {
 }
 .header-side {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -627,7 +641,7 @@ export default {
 }
 .source-headline {
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   column-gap: 12px;
   align-items: start;
   margin: 0 0 6px;
@@ -655,8 +669,8 @@ export default {
 }
 .hand-fill-row {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  column-gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 1fr));
+  gap: 8px 12px;
   align-items: center;
   width: 100%;
 }
@@ -682,11 +696,9 @@ export default {
 }
 .date-stamp {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-}
-.remark-text {
-  white-space: pre-wrap;
 }
 .file-title {
   margin: 0 0 8px;
@@ -711,6 +723,7 @@ export default {
 }
 .archive-name {
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: transparent;

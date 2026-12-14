@@ -17,7 +17,11 @@ PAGE_PERMISSION = "molecular.page.group_b"
 EDIT_PERMISSION = "molecular.group_b.edit"
 MANAGE_PERMISSION = "molecular.group_b.manage"
 _MANAGE_KEYS = ("mark_started", "mark_finished", "start_date", "conclude_date")
-_EDIT_ONLY_KEYS = ("eng_requirement", "plasmid_destination")
+
+
+def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
+    if not can_manage(context, "group_b"):
+        context.require(EDIT_PERMISSION)
 
 
 def _manage_or_remark_only(payload: dict) -> bool:
@@ -51,7 +55,11 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
 
 @router.post(
     "/save",
-    dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存B组抗原细胞系质粒构建")],
+    dependencies=[
+        # 页面码保留总管理原有入口，不能单独授权保存。
+        require(EDIT_PERMISSION, MANAGE_PERMISSION, PAGE_PERMISSION, audit="保存B组抗原细胞系质粒构建"),
+        Depends(_require_edit_or_manage),
+    ],
 )
 def save_order(
     data: SaveRequest,
@@ -64,11 +72,8 @@ def save_order(
     manages = can_manage(context, "group_b")
     if managed:
         require_module_manage(context, "group_b")
-    if payload.get("id") in (None, "") or any(k in payload for k in _EDIT_ONLY_KEYS):
+    if not _manage_or_remark_only(payload):
         context.require(EDIT_PERMISSION)
-    if not context.allows(PAGE_PERMISSION, EDIT_PERMISSION):
-        if not (_manage_or_remark_only(payload) and manages):
-            context.require(PAGE_PERMISSION)
     result = service.save(
         db,
         payload,

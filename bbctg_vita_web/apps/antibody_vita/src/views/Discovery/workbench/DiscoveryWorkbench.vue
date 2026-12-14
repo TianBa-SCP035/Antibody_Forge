@@ -465,7 +465,6 @@
       :meta="drawerMeta"
       :row="editingRow"
       :sections="editorSections"
-      :disabled="!canEdit"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
       @shift="shiftEditor"

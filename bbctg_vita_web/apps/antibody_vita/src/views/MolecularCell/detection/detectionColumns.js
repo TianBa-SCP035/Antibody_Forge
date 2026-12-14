@@ -157,13 +157,13 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1'
 })
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS)
 
-// 工作台默认容纳三个操作，Excel 还要放「详情」。
-export function detectionTableLayout(canDelete) {
+// 管理人有三个行操作，其他人只保留「详情」。
+export function detectionTableLayout(canManage) {
   return {
-    columns: canDelete ? WORKBENCH_COLUMNS : WORKBENCH_COLUMNS.map((column) => (
-      column.key === 'actions' ? { ...column, width: 172 } : column
+    columns: canManage ? WORKBENCH_COLUMNS : WORKBENCH_COLUMNS.map((column) => (
+      column.key === 'actions' ? { ...column, width: 88 } : column
     )),
-    sheetActionsWidth: canDelete ? 312 : 240,
+    sheetActionsWidth: canManage ? 312 : 88,
   }
 }
 

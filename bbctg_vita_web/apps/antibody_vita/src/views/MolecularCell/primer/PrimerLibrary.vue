@@ -1,6 +1,6 @@
 <template>
   <div class="primer-page" :class="{ 'is-list-table-locked': listTableLocked }">
-    <AdvancedOpsBar v-model="showAdvancedOps" pinned>
+    <AdvancedOpsBar v-if="canEdit" v-model="showAdvancedOps" pinned>
       <ElSelect
         v-if="selectionMode"
         v-model="batchFamily"
@@ -18,7 +18,6 @@
       <template #actions>
         <ElButton
           :type="selectionMode ? 'primary' : 'default'"
-          :class="{ 'no-permission-btn': !canEdit }"
           @click="toggleSelectionMode"
         >
           {{ selectionMode ? '退出批量' : '批量编辑' }}
@@ -33,11 +32,11 @@
           <ElButton :disabled="!selectedIds.size" :loading="batching" @click="runBatch({ active: false })">停用</ElButton>
           <ElButton :disabled="!selectedIds.size" :loading="batching" @click="runBatch({ active: true })">启用</ElButton>
           <ElButton
+            v-if="canManage"
             type="warning"
             plain
             :disabled="!selectedIds.size"
             :loading="batching"
-            :class="{ 'no-permission-btn': !canManage }"
             @click="runBatch({ remove: true })"
           >
             删除
@@ -53,22 +52,9 @@
       <div class="header-actions">
         <span class="total-count">共 {{ total }} 条</span>
         <ElButton :icon="Download" :loading="exporting" @click="handleExport">导出</ElButton>
-        <ElButton
-          :icon="Upload"
-          :class="{ 'no-permission-btn': !canEdit }"
-          @click="openImport"
-        >
-          导入
-        </ElButton>
+        <ElButton v-if="canEdit" :icon="Upload" @click="openImport">导入</ElButton>
         <ElButton @click="plateVisible = true">引物板</ElButton>
-        <ElButton
-          type="primary"
-          :icon="Plus"
-          :class="{ 'no-permission-btn': !canEdit }"
-          @click="openCreate"
-        >
-          新增
-        </ElButton>
+        <ElButton v-if="canEdit" type="primary" :icon="Plus" @click="openCreate">新增</ElButton>
       </div>
     </div>
 
@@ -147,6 +133,7 @@
       <div class="filter-actions list-filter-actions">
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
         <button
+          v-if="canEdit"
           type="button"
           class="list-advanced-trigger"
           :class="{ 'is-active': showAdvancedOps }"
@@ -163,7 +150,7 @@
     <ElCard shadow="never" class="list-table-card">
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchSheet
-        actions-width="240"
+        :actions-width="actionWidth"
         size="large"
         :cell-config="cellConfig"
         :keyboard-config="keyboardConfig"
@@ -172,7 +159,7 @@
         @cell-dblclick="onDblclick"
       >
         <template #columns>
-          <vxe-column v-if="selectionMode" width="40" fixed="left" align="center">
+          <vxe-column v-if="canEdit && selectionMode" width="40" fixed="left" align="center">
             <template #header>
               <div class="check-header" @mousedown.stop>
                 <ElDropdown trigger="click" @command="onSelectCommand">
@@ -232,40 +219,37 @@
             </template>
           </vxe-column>
         </template>
-        <template #actions="{ row }">
+        <template v-if="canEdit || canManage" #actions="{ row }">
           <div class="sheet-actions" @mousedown.stop @click.stop @dblclick.stop>
             <WorkbenchRowActionGroup>
               <ElButton
+                v-if="canEdit"
                 class="list-table-action-btn"
                 type="primary"
                 plain
                 :icon="Edit"
-                :disabled="!canEdit"
-                :title="!canEdit ? '您没有权限编辑引物库' : ''"
                 @click="openEdit(row)"
               >
                 编辑
               </ElButton>
               <ElButton
+                v-if="canEdit"
                 class="list-table-action-btn"
                 type="success"
                 plain
                 :icon="row.active ? CircleClose : CircleCheck"
                 :loading="savingId === row.id"
-                :disabled="!canEdit"
-                :title="!canEdit ? '您没有权限编辑引物库' : ''"
                 @click="toggleActive(row)"
               >
                 {{ row.active ? '停用' : '启用' }}
               </ElButton>
               <ElButton
+                v-if="canManage"
                 class="list-table-action-btn"
                 type="warning"
                 plain
                 :icon="Delete"
                 :loading="deletingId === row.id"
-                :disabled="!canManage"
-                :title="!canManage ? '您没有权限删除引物' : ''"
                 @click="removeRow(row)"
               >
                 删除
@@ -290,13 +274,14 @@
     </ElCard>
 
     <PrimerEditorDialog
+      v-if="canEdit"
       v-model="editorVisible"
       :can-manage="canManage"
       :libraries="libraryNames"
       :primer="editingRow"
       @saved="handleSaved"
     />
-    <PrimerImportDialog v-model="importVisible" @saved="handleImported" />
+    <PrimerImportDialog v-if="canEdit" v-model="importVisible" @saved="handleImported" />
     <PrimerPlateDialog v-model="plateVisible" :can-edit="canEdit" />
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
@@ -524,6 +509,10 @@ export default {
     },
     canManage() {
       return canManageModule(this.userStore.userInfo, 'molecular.primer.manage');
+    },
+    actionWidth() {
+      const count = (this.canEdit ? 2 : 0) + (this.canManage ? 1 : 0);
+      return count ? count * 72 + 24 : 0;
     },
     seriesCards() {
       return [
@@ -800,7 +789,7 @@ export default {
       this.importVisible = true;
     },
     onDblclick({ row, column }) {
-      if (!column?.field) return;
+      if (!this.canEdit || !row || !column?.field || column.field === SHEET_ROW_NO_COLUMN.key) return;
       this.openEdit(row);
     },
     async toggleActive(row) {

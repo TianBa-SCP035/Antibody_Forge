@@ -1,6 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const LNP_ORDER_PAGE = 'molecular.page.lnp_order';
+export const LNP_ORDER_EDIT = 'molecular.lnp_order.edit';
 
 const BASE = '/molecular-cell/lnp-order';
 const SAVE_TIMEOUT = 5000;

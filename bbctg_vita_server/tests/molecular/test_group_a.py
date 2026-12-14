@@ -1016,10 +1016,6 @@ class GroupATests(DbTestCase):
         self.assertEqual(linked.transfection_order_id, pcr["transfection_order_id"])
 
 
-def _user(permissions) -> UserContext:
-    return UserContext(id=2, username="tester", display_name="测试员", roles=[], permissions=permissions, is_superuser=False)
-
-
 class GroupAHttpPermissionTests(DbTestCase):
     tables = (
         DiscoverySynthesisOrder,
@@ -1029,17 +1025,17 @@ class GroupAHttpPermissionTests(DbTestCase):
         SysFeatureFlag,
     )
 
-    def _make_client(self, permissions: set[str]):
+    def _make_client(self, permissions: set[str], *, is_superuser=False, job_no=None):
         from fastapi.testclient import TestClient
 
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=is_superuser, job_no=job_no)
 
         def _override_ctx():
-            return _user(permissions)
+            return UserContext(**vars(_override_user()), roles=[], permissions=sorted(permissions))
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -1061,14 +1057,57 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.db.refresh(row)
         return row
 
-    def test_page_can_create_but_conclude_and_plasmid_need_handoff(self):
+    def test_order_and_attachment_write_permissions(self):
+        base = "/api/molecular-cell/group-a"
+        page = "molecular.page.group_a"
+        edit = "molecular.group_a.edit"
+        manage = "molecular.group_a.manage"
+        with (
+            patch.object(service, "save", return_value={"id": 1}) as save,
+            patch.object(service, "upload_file", return_value={}) as upload,
+            patch.object(service, "delete_file", return_value={}) as delete,
+        ):
+            for codes, identity, expected in (
+                ({page}, {}, 403),
+                ({edit}, {}, 403),
+                ({manage}, {}, 403),
+                ({page, "molecular.group_a.handoff", "molecular.group_a.place_from_synthesis"}, {}, 403),
+                ({page, edit}, {}, 200),
+                ({page, manage}, {}, 200),
+                ({page}, {"job_no": "BJ1404"}, 200),
+                (set(), {"is_superuser": True}, 200),
+            ):
+                with self.subTest(codes=codes, identity=identity):
+                    client = self._make_client(codes, **identity)
+                    for mock in (save, upload, delete):
+                        mock.reset_mock()
+                    for payload in ({}, {"id": 1, "project_code": "P1"}):
+                        self.assertEqual(client.post(f"{base}/save", json=payload).status_code, expected)
+                    response = client.post(f"{base}/files/upload", data={"order_id": 1}, files={"file": ("a.csv", b"a")})
+                    self.assertEqual(response.status_code, expected)
+                    self.assertEqual(client.post(f"{base}/files/delete", json={"id": 1}).status_code, expected)
+                    self.assertEqual((save.call_count, upload.call_count, delete.call_count),
+                                     (2, 1, 1) if expected == 200 else (0, 0, 0))
+                    if identity.get("is_superuser"):
+                        self.assertEqual(client.post(f"{base}/save", json={"id": 1, "mark_started": True}).status_code, 403)
+
+    def test_page_can_read_and_download_but_only_editors_can_save(self):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/group-a/list", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/group-a/save", json={}).status_code, 403)
 
         page = self._make_client({"molecular.page.group_a"})
         self.assertEqual(page.post("/api/molecular-cell/group-a/list", json={}).status_code, 200)
-        saved = page.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.csv"
+            path.write_bytes(b"a")
+            with patch.object(service, "file_download", return_value=(path, path.name)):
+                response = page.get("/api/molecular-cell/group-a/files/1")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content, b"a")
+
+        editor = self._make_client({"molecular.page.group_a", "molecular.group_a.edit"})
+        saved = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"})
         self.assertEqual(saved.status_code, 200, saved.text)
         body = saved.json()["data"]
         self.assertIsNone(body["system_order_no"])
@@ -1077,7 +1116,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertIsNone(body["batch_label"])
         self.assertIsNone(body["detection_remark"])
         self.assertRegex(body["group_a_order_id"], AGR_RE)
-        typed = page.post("/api/molecular-cell/group-a/save", json={
+        typed = editor.post("/api/molecular-cell/group-a/save", json={
             "id": body["id"],
             "source_order_no": " H1 ",
             "synthesis_code": " S1 ",
@@ -1092,16 +1131,18 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertEqual(typed_body["detection_remark"], "检测\n备注")
         self.assertEqual(typed_body["status"], "待构建")
         self.assertEqual(typed_body["project_code"], "P1")
-        date_denied = page.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "start_date": "2026-12-11"})
-        self.assertEqual(date_denied.status_code, 403)
-        blocked = page.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
+        for field in ("start_date", "conclude_date", "mark_started", "mark_finished"):
+            value = True if field.startswith("mark_") else "2026-12-11"
+            date_denied = editor.post("/api/molecular-cell/group-a/save", json={"id": body["id"], field: value})
+            self.assertEqual(date_denied.status_code, 403)
+        blocked = editor.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": 1})
         self.assertEqual(blocked.status_code, 403)
         for path, payload in (
             ("/conclude", {"id": body["id"]}),
             ("/handoff_transfection", {"id": body["id"]}),
             ("/delete", {"id": body["id"]}),
         ):
-            response = page.post(f"/api/molecular-cell/group-a{path}", json=payload)
+            response = editor.post(f"/api/molecular-cell/group-a{path}", json=payload)
             self.assertEqual(response.status_code, 403, path)
 
         handoff = self._make_client({"molecular.group_a.handoff"})
@@ -1135,6 +1176,7 @@ class GroupAHttpPermissionTests(DbTestCase):
             403,
         )
         self.assertEqual(manage.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "mark_started": True}).status_code, 200)
+        self.assertEqual(manage.post("/api/molecular-cell/group-a/save", json={"id": body["id"], "conclude_date": "2026-12-11"}).status_code, 200)
         self.assertEqual(self.db.get(MolecularGroupAOrder, body["id"]).project_code, "P1")
 
     def test_place_from_synthesis_rejects_other_kinds_and_a_second_time(self):

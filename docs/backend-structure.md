@@ -111,6 +111,8 @@ DRM：业务只 import `integrations/drm_service.py`；上传密文解密、Offi
 
 `modules/registry.py` 的 `MOUNTS` 是业务路由挂载表。`api.py` 逐项导入并挂载这些 router，同时用 `api_routes()` 返回带完整 `/api` 前缀的路由清单。`main.py` 再以 `API_PREFIX="/api"` 调用 `include_router`，并在 `FastAPI` 上注册全局 `bind_route_audit` 依赖，使审计层能在路由匹配后读取各接口的声明。应用启动时通过 `api_routes()` 检查写路由覆盖情况，未声明审计分类的写路由会记录警告。
 
+业务子路由也直接登记到 `MOUNTS`（如 `/serum/lnp-handoff`），不在父模块二次 `include_router`。这样审计清单不依赖 FastAPI 是否展开嵌套路由。
+
 前后端路径对照统一维护在 [overview.md](./overview.md)；各接口细节见对应模块文档。前端业务请求统一走 `/api`。
 
 ## 响应格式

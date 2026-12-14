@@ -6,8 +6,8 @@
       :total="total"
       :summary="total ? '' : '暂无数据'"
     >
-      <ElButton :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
-      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createOrder">手动新建</ElButton>
+      <ElButton v-if="canEdit" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">手动新建</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
@@ -63,12 +63,12 @@
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
         <ElTableColumn label="mRNA类型" min-width="148">
           <template #default="{ row }">
-            <div class="mrna-cell" @click.stop>
-              <ElPopover :key="row.id" trigger="click" placement="bottom-start" :width="220" :persistent="false">
+            <div class="mrna-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
+              <ElPopover v-if="canEdit && row.id" :key="row.id" trigger="click" :trigger-keys="['Enter', 'NumpadEnter', 'Space']" placement="bottom-start" :width="220" :persistent="false">
                 <template #reference>
-                  <ElButton link type="primary" class="mrna-trigger" title="编辑 mRNA 类型">
+                  <span role="button" tabindex="0" class="mrna-trigger" title="编辑 mRNA 类型">
                     {{ listMrnaCustom(row) || listMrnaChoice(row) || '选择类型' }}
-                  </ElButton>
+                  </span>
                 </template>
                 <div class="mrna-cell">
                   <ElSelect
@@ -97,6 +97,7 @@
                   />
                 </div>
               </ElPopover>
+              <span v-else>{{ row.mrna_type || '—' }}</span>
               <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
             </div>
           </template>
@@ -125,6 +126,7 @@
               <WorkbenchStatusEditor
                 :value="row.status"
                 :options="statuses"
+                :editable="canEdit"
                 :type="statusTone(row.status)"
                 @change="(value) => saveStatus(row, value)"
               />
@@ -138,13 +140,13 @@
           <template #default="{ row }">
             <div class="stamp-cell" @click.stop>
               <ElButton
-                v-if="!row.build_started_on"
+                v-if="canEdit && !row.build_started_on"
                 class="list-table-action-btn"
                 plain
                 :disabled="isStamping(row, 'build_start')"
                 @click="stamp(row, 'build_start')"
               >构建开始</ElButton>
-              <span v-else class="stamp-done">{{ row.build_started_on }}</span>
+              <span v-else class="stamp-done">{{ row.build_started_on || '—' }}</span>
             </div>
           </template>
         </ElTableColumn>
@@ -155,13 +157,13 @@
           <template #default="{ row }">
             <div class="stamp-cell" @click.stop>
               <ElButton
-                v-if="!row.build_finished_on"
+                v-if="canEdit && !row.build_finished_on"
                 class="list-table-action-btn"
                 plain
                 :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
                 @click="stamp(row, 'build_finish')"
               >构建结束</ElButton>
-              <span v-else class="stamp-done">{{ row.build_finished_on }}</span>
+              <span v-else class="stamp-done">{{ row.build_finished_on || '—' }}</span>
             </div>
           </template>
         </ElTableColumn>
@@ -172,13 +174,13 @@
           <template #default="{ row }">
             <div class="stamp-cell" @click.stop>
               <ElButton
-                v-if="!row.linear_started_on"
+                v-if="canEdit && !row.linear_started_on"
                 class="list-table-action-btn"
                 plain
                 :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
                 @click="stamp(row, 'linear_start')"
               >线性开始</ElButton>
-              <span v-else class="stamp-done">{{ row.linear_started_on }}</span>
+              <span v-else class="stamp-done">{{ row.linear_started_on || '—' }}</span>
             </div>
           </template>
         </ElTableColumn>
@@ -189,17 +191,17 @@
           <template #default="{ row }">
             <div class="stamp-cell" @click.stop>
               <ElButton
-                v-if="!row.linear_finished_on"
+                v-if="canEdit && !row.linear_finished_on"
                 class="list-table-action-btn"
                 plain
                 :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
                 @click="stamp(row, 'linear_finish')"
               >线性结束</ElButton>
-              <span v-else class="stamp-done">{{ row.linear_finished_on }}</span>
+              <span v-else class="stamp-done">{{ row.linear_finished_on || '—' }}</span>
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
@@ -240,38 +242,42 @@
       <template #field="{ field }">
         <div v-if="field.key === 'progress' && editingRow" class="stamp-cell">
           <ElButton
-            v-if="!editingRow.build_started_on"
+            v-if="canEdit && !editingRow.build_started_on"
             class="list-table-action-btn"
             plain
             :disabled="isStamping(editingRow, 'build_start')"
             @click="stamp(editingRow, 'build_start')"
           >构建开始</ElButton>
-          <span v-else class="stamp-done">构建开始 {{ editingRow.build_started_on }}</span>
+          <span v-else class="stamp-done">构建开始 {{ display('build_started_on') }}</span>
           <ElButton
-            v-if="!editingRow.build_finished_on"
+            v-if="canEdit && !editingRow.build_finished_on"
             class="list-table-action-btn"
             plain
             :disabled="!editingRow.build_started_on || isStamping(editingRow, 'build_finish')"
             @click="stamp(editingRow, 'build_finish')"
           >构建结束</ElButton>
-          <span v-else class="stamp-done">构建结束 {{ editingRow.build_finished_on }}</span>
+          <span v-else class="stamp-done">构建结束 {{ display('build_finished_on') }}</span>
           <ElButton
-            v-if="!editingRow.linear_started_on"
+            v-if="canEdit && !editingRow.linear_started_on"
             class="list-table-action-btn"
             plain
             :disabled="linearStartBlocked(editingRow) || isStamping(editingRow, 'linear_start')"
             @click="stamp(editingRow, 'linear_start')"
           >线性开始</ElButton>
-          <span v-else class="stamp-done">线性开始 {{ editingRow.linear_started_on }}</span>
+          <span v-else class="stamp-done">线性开始 {{ display('linear_started_on') }}</span>
           <ElButton
-            v-if="!editingRow.linear_finished_on"
+            v-if="canEdit && !editingRow.linear_finished_on"
             class="list-table-action-btn"
             plain
             :disabled="!editingRow.linear_started_on || isStamping(editingRow, 'linear_finish')"
             @click="stamp(editingRow, 'linear_finish')"
           >线性结束</ElButton>
-          <span v-else class="stamp-done">线性结束 {{ editingRow.linear_finished_on }}</span>
+          <span v-else class="stamp-done">线性结束 {{ display('linear_finished_on') }}</span>
         </div>
+        <span v-else-if="!canEdit">
+          {{ display(field.key) }}
+          <span v-if="field.key === 'mrna_type' && editingRow?.type_mismatch" class="type-mismatch">不一致</span>
+        </span>
         <ElSelect
           v-else-if="field.key === 'project_level' && editingRow"
           v-model="editingRow.project_level"
@@ -367,7 +373,7 @@ import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGr
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
-import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
+import { LNP_ORDER_EDIT, LNP_ORDER_PAGE, deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import {
   WorkbenchDrawer,
   WorkbenchHeaderFilterChip,
@@ -376,6 +382,7 @@ import {
   WorkbenchStatusEditor,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { orderListHeaders } from '../orderListHeaders'
 import { showPrepVolume } from './prepVolumeText.js'
@@ -486,6 +493,10 @@ export default {
     }
   },
   computed: {
+    canEdit() {
+      const info = useUserStore().userInfo
+      return hasAccessCode(info, LNP_ORDER_PAGE) && (hasAccessCode(info, LNP_ORDER_EDIT) || this.canManage)
+    },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
     },
@@ -584,7 +595,12 @@ export default {
       if (index < 0) return
       this.list.splice(index, 1, { ...this.list[index], ...order })
     },
-    openDrawer(row) {
+    hasCellSelection(event) {
+      const selection = event?.view?.getSelection()
+      return selection && !selection.isCollapsed && selection.containsNode(event.target, true)
+    },
+    openDrawer(row, _column, event) {
+      if (this.hasCellSelection(event)) return
       this.applyOrder(row)
       this.drawerVisible = true
     },
@@ -623,6 +639,7 @@ export default {
       if (next) this.applyOrder(next)
     },
     async pullOrders() {
+      if (!this.canEdit) return
       this.pulling = true
       try {
         const result = await pullLnpOrders()
@@ -635,7 +652,7 @@ export default {
       }
     },
     async createOrder() {
-      if (this.creating) return
+      if (!this.canEdit || this.creating) return
       this.creating = true
       try {
         const saved = await saveLnpOrder({})
@@ -652,7 +669,7 @@ export default {
     },
     async saveManual(key) {
       const row = this.editingRow
-      if (!row?.id || !this.editableKeys.has(key)) return
+      if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
       const rowId = row.id
       const prevSnap = this.manualSnapshot[key] ?? ''
       const value = row[key] ?? ''
@@ -701,7 +718,7 @@ export default {
       this.listMrnaUi = next
     },
     setListMrnaCustom(row, value) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       this.setListMrnaPending(row.id, value ?? '')
     },
     rememberConfirmedMrna(row) {
@@ -734,7 +751,7 @@ export default {
       this.commitCustomMrna(row)
     },
     pickListMrna(row, value) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       this.mrnaBlurWaitingId = null
       if (value === '其他') {
         const shown = String(row.mrna_type || '')
@@ -746,7 +763,7 @@ export default {
       this.enqueueMrnaSave(row, value || '')
     },
     saveListCustomMrna(row) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       setTimeout(() => {
         if (this.mrnaSelectOpenId === row.id) {
           this.mrnaBlurWaitingId = row.id
@@ -756,7 +773,7 @@ export default {
       }, 0)
     },
     commitCustomMrna(row) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       const ui = this.listMrnaUi[row.id]
       const stored = String(row.mrna_type || '')
       const showingOther = Boolean(ui?.other) || (Boolean(stored) && !this.mrnaTypes.includes(stored))
@@ -767,18 +784,18 @@ export default {
       this.enqueueMrnaSave(row, text)
     },
     enqueueMrnaSave(row, value) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       this.rememberConfirmedMrna(row)
       this.mrnaQueued = { ...this.mrnaQueued, [row.id]: value ?? '' }
       this.drainMrnaSave(row.id)
     },
     async drainMrnaSave(id) {
-      if (this.mrnaDraining[id]) return
+      if (!this.canEdit || this.mrnaDraining[id]) return
       const epoch = this.mrnaSaveSeq
       this.mrnaDraining = { ...this.mrnaDraining, [id]: true }
       try {
         while (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) {
-          if (this.mrnaSaveSeq !== epoch) return
+          if (!this.canEdit || this.mrnaSaveSeq !== epoch) return
           const normalized = this.mrnaQueued[id] ?? ''
           const queued = { ...this.mrnaQueued }
           delete queued[id]
@@ -820,7 +837,7 @@ export default {
       }
     },
     pickLipid(value) {
-      if (!this.editingRow) return
+      if (!this.canEdit || !this.editingRow) return
       if (value === '其他') {
         const current = String(this.editingRow.lipid || '')
         this.lipidCustom = this.lipidPresets.includes(current) ? '' : current
@@ -833,7 +850,7 @@ export default {
       this.saveManual('lipid')
     },
     saveCustomLipid() {
-      if (!this.editingRow || !this.lipidOther) return
+      if (!this.canEdit || !this.editingRow || !this.lipidOther) return
       const text = String(this.lipidCustom || '').trim()
       this.editingRow.lipid = text
       if (!text || this.lipidPresets.includes(text)) this.lipidOther = false
@@ -866,7 +883,7 @@ export default {
       }
     },
     async stamp(row, action) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       const key = `${row.id}:${action}`
       if (this.stamping === key) return
       this.stamping = key
@@ -886,7 +903,7 @@ export default {
       }
     },
     async saveStatus(row, value) {
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       const previous = row.status
       if (String(value) === String(previous)) return
       row.status = value
@@ -921,6 +938,7 @@ export default {
   gap: 4px;
   width: 100%;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .type-mismatch {
@@ -937,10 +955,12 @@ export default {
 .mrna-trigger {
   align-self: flex-start;
   max-width: 100%;
+  color: var(--el-color-primary);
+  cursor: pointer;
+  user-select: text;
   font-size: 14px;
   line-height: 1.4;
   white-space: normal;
-  overflow-wrap: anywhere;
   text-align: left;
 }
 

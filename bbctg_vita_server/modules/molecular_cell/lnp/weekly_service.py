@@ -427,11 +427,12 @@ def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any
     return {"items": items, "total": total, "page": page, "limit": limit}
 
 
-def get_list(db: Session, data: dict[str, Any], viewer: str | None = None) -> dict[str, Any]:
+def get_list(db: Session, data: dict[str, Any], viewer: str | None = None, *, refresh: bool = True) -> dict[str, Any]:
     payload = data or {}
     monday = parse_week_start(payload.get("week_start"))
-    fill_blank_owners(db, monday)
-    refresh_week_yield(db, monday)
+    if refresh:
+        fill_blank_owners(db, monday)
+        refresh_week_yield(db, monday)
     filters = _filters(payload, monday, viewer)
     if sees_confirmed_only(viewer):
         result = _confirmed_only_page(db, filters, payload)
@@ -672,28 +673,29 @@ def _handover_book(items: list[dict[str, Any]], stamp: str, handover_on: date) -
     return output
 
 
-def export_week(db: Session, data: dict[str, Any]):
-    """只导出已确认且本次勾上的行。文件生成成功后才写导出日期。"""
+def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True):
+    """只读副本沿用已保存的数据，不加写锁、不回填、不登记导出。"""
     ids = _export_ids((data or {}).get("ids"))
-    chosen = db.scalars(
-        select(_W).where(_W.id.in_(ids), _W.status == STATUS_DONE).order_by(_W.dose_date.asc(), _W.id.asc()).with_for_update()
-    ).all()
+    query = select(_W).where(_W.id.in_(ids), _W.status == STATUS_DONE).order_by(_W.dose_date.asc(), _W.id.asc())
+    chosen = db.scalars(query.with_for_update() if record_export else query).all()
     if not chosen:
         raise ValueError("没有可导出的已确认行")
     handover_on = today_local()
     stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
-    drafts = _draft_map(db, chosen[0].week_start)
-    stocks = list(db.scalars(select(_S)).all())
-    for row in chosen:
-        _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
+    if record_export:
+        drafts = _draft_map(db, chosen[0].week_start)
+        stocks = list(db.scalars(select(_S)).all())
+        for row in chosen:
+            _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
     items = [row.to_dict() for row in chosen]
     attach_order_components(db, items)
     attach_type_mismatch(db, items)
     output = _handover_book(items, stamp, handover_on)
-    for row in chosen:
-        row.exported_on = handover_on
-    db.commit()
-    return xlsx_response(output, f"{stamp}.xlsx")
+    if record_export:
+        for row in chosen:
+            row.exported_on = handover_on
+        db.commit()
+    return xlsx_response(output, f"{stamp}.xlsx" if record_export else f"{stamp}-副本.xlsx")
 
 
 def _cell_filled(value: Any) -> bool:

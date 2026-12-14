@@ -7,18 +7,18 @@
     >
       <div class="action-pair">
         <ElButton @click="downloadStockTemplate">入库模板</ElButton>
-        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
+        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
           <ElButton :loading="importingStock">批量入库</ElButton>
         </ElUpload>
       </div>
       <div class="action-pair">
         <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
-        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
+        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
           <ElButton :loading="importingCheckout">批量出库</ElButton>
         </ElUpload>
       </div>
-      <ElButton :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
-      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
+      <ElButton v-if="canEdit" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
@@ -89,7 +89,7 @@
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
@@ -149,11 +149,11 @@
       :has-next="hasNext"
       @shift="shiftEditor"
     >
-      <template #actions>
+      <template v-if="canEdit" #actions>
         <ElButton class="list-table-action-btn" plain type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
       </template>
       <template #field="{ field }">
-        <span v-if="readonlyKeys.has(field.key)">{{ display(field.key) }}</span>
+        <span v-if="!canEdit || readonlyKeys.has(field.key)">{{ display(field.key) }}</span>
         <ElInput
           v-else-if="editingRow"
           v-model="editingRow[field.key]"
@@ -189,6 +189,7 @@
     </WorkbenchDrawer>
 
     <ElDialog
+      v-if="canEdit"
       v-model="qcBatchVisible"
       title="批量上传"
       width="480px"
@@ -249,6 +250,7 @@ import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
+  MRNA_EDIT,
   MRNA_PAGE,
   deleteMrnaStock,
   downloadMrnaCheckoutTemplate,
@@ -362,7 +364,8 @@ export default {
   },
   computed: {
     canEdit() {
-      return hasAccessCode(useUserStore().userInfo, MRNA_PAGE)
+      const info = useUserStore().userInfo
+      return hasAccessCode(info, MRNA_PAGE) && (hasAccessCode(info, MRNA_EDIT) || this.canManage)
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
@@ -476,6 +479,10 @@ export default {
         return null
       }
     },
+    async saveSheetPasteItems(entries) {
+      if (!this.canEdit) return null
+      return workbenchExcelMixin.methods.saveSheetPasteItems.call(this, entries)
+    },
     async resetSheetColumnOrder() {
       if (!this.isExcelMode) return
       return workbenchExcelMixin.methods.resetSheetColumnOrder.call(this)
@@ -488,7 +495,7 @@ export default {
       const row = this.editingRow
       if (!row) return '—'
       if (key === 'stock_alert') return row.stock_alert ? '预警' : '正常'
-      if (key === 'locations') return Array.isArray(row.locations) ? row.locations.join('、') : (row.location_text || '—')
+      if (key === 'locations') return this.stockInputValue(row, key) || '—'
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
@@ -610,13 +617,15 @@ export default {
       this.applyStock(next)
       this.loadDetailQc(next.id)
     },
-    openDrawer(row) {
+    openDrawer(row, _column, event) {
+      const selection = event?.view?.getSelection()
+      if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
       this.applyStock(row)
       this.drawerVisible = true
       this.loadDetailQc(row?.id)
     },
     async createStock() {
-      if (this.creating) return
+      if (!this.canEdit || this.creating) return
       this.creating = true
       try {
         const saved = await saveMrnaStock({})
@@ -632,7 +641,7 @@ export default {
     },
     async saveManual(key) {
       const row = this.editingRow
-      if (!row?.id) return
+      if (!this.canEdit || !row?.id) return
       const rowId = row.id
       const prevSnap = this.manualSnapshot[key] ?? ''
       const value = row[key] ?? ''
@@ -677,12 +686,13 @@ export default {
       }
     },
     async askCheckout() {
-      if (!this.editingRow?.id) return
+      if (!this.canEdit || !this.editingRow?.id) return
       try {
         const { value } = await ElMessageBox.prompt('出库量', '申请出库', {
           inputPattern: /^(?:0|[1-9]\d*)(?:\.\d+)?$/,
           inputErrorMessage: '出库量要写成大于 0 的数字',
         })
+        if (!this.canEdit) return
         await submitMrnaCheckout({ stock_id: this.editingRow.id, quantity: value })
         ElMessage.success('已提交审核')
       } catch (error) {
@@ -714,6 +724,7 @@ export default {
       ElMessageBox.alert(preview, `${doneText} ${result?.created || 0} 条，${failed.length} 行没写入`)
     },
     async uploadStockSheet(options) {
+      if (!this.canEdit) return
       this.importingStock = true
       try {
         const result = await importMrnaStocks(options.file)
@@ -728,6 +739,7 @@ export default {
       }
     },
     async uploadCheckoutSheet(options) {
+      if (!this.canEdit) return
       this.importingCheckout = true
       try {
         const result = await importMrnaCheckouts(options.file)
@@ -747,7 +759,7 @@ export default {
       this.qcBatchFiles = fileList
     },
     async submitQcBatch() {
-      if (!this.qcKind || !this.qcBatchFiles.length || this.uploading) return
+      if (!this.canEdit || !this.qcKind || !this.qcBatchFiles.length || this.uploading) return
       this.uploading = true
       let done = 0
       const missed = []
@@ -756,6 +768,7 @@ export default {
       const queue = [...this.qcBatchFiles]
       try {
         for (let idx = 0; idx < queue.length; idx += 1) {
+          if (!this.canEdit) return
           const item = queue[idx]
           const raw = item?.raw
           if (!raw) {

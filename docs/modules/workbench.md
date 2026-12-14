@@ -211,6 +211,8 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 
 工作台视图的优先级列用 `<WorkbenchPriorityCell :value :options :editable :lock-reason @change>`：可改时是行内下拉，`@change` 里 `persistRowValue(row, 'priority', value)`；不可改时显示标签，`lock-reason` 有值时点击提示原因。抽屉下拉和 Excel 单元格默认按同一套档位着色，页面不用再写。
 
+`WorkbenchInlineDatePicker` 不可编辑时只显示日期文字或「—」，保留原因提示，不拦截行点击。分子与细胞的 `OrderListCell` 默认显示可复制的文字；允许修改时，单击或用键盘激活当前格，拖选文字不会打开编辑器。Excel 视图保留原有划选和批量录入。
+
 ## 保存与并发
 
 页面保存后使用 `patchExistingListRow` 在原行对象上合并返回值，保持正在编辑的 VXE 单元格实例。抽屉切行、关闭、筛选和切换视图前会补存脏字段，见上文“抽屉保存约定”。

@@ -259,7 +259,8 @@ export const WorkbenchInlineDatePicker = defineComponent({
     },
   },
   render() {
-    if (this.active && !this.disabled) {
+    if (this.disabled) return h('span', { title: this.title || undefined }, String(this.modelValue || '—'))
+    if (this.active) {
       return h(ElDatePicker, {
         ref: 'pickerRef',
         modelValue: this.modelValue,
@@ -282,13 +283,10 @@ export const WorkbenchInlineDatePicker = defineComponent({
     return h(
       'div',
       {
-        class: [
-          'el-date-editor el-date-editor--date el-input el-input--small el-input--prefix el-input--suffix inline-cell-preview',
-          { 'is-disabled': this.disabled },
-        ],
-        style: { cursor: this.disabled ? 'not-allowed' : 'pointer' },
-        role: this.disabled ? undefined : 'button',
-        tabindex: this.disabled ? -1 : 0,
+        class: 'el-date-editor el-date-editor--date el-input el-input--small el-input--prefix el-input--suffix inline-cell-preview',
+        style: { cursor: 'pointer' },
+        role: 'button',
+        tabindex: 0,
         title: this.title || undefined,
         onClick: this.open,
         onKeydown: this.onKeydown,
@@ -296,7 +294,7 @@ export const WorkbenchInlineDatePicker = defineComponent({
       [
         h(
           'div',
-          { class: ['el-input__wrapper', { 'is-disabled': this.disabled }] },
+          { class: 'el-input__wrapper' },
           [
             h('span', { class: 'el-input__prefix' }, [
               h('span', { class: 'el-input__prefix-inner' }, [

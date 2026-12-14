@@ -3218,6 +3218,30 @@ class YieldCheckoutTests(DbTestCase):
         cleared = library_service.save(self.db, {"id": saved["id"], "segment": "   "})
         self.assertIsNone(cleared["segment"])
 
+    def test_weekly_read_and_export_copy_do_not_update_records(self):
+        row = self._week(status="已确认")
+        viewer = _user([weekly_routes.PAGE_PERMISSION])
+        editor = _user([weekly_routes.PAGE_PERMISSION, weekly_routes.EDIT_PERMISSION])
+        data = weekly_routes.ListRequest(week_start="2026-12-07", ids=[row.id], copy_only=False)
+        with (
+            patch.object(weekly_service, "fill_blank_owners") as owners,
+            patch.object(weekly_service, "refresh_week_yield") as refresh,
+            patch.object(self.db, "commit", wraps=self.db.commit) as commit,
+        ):
+            weekly_routes.list_rows(data, self.db, viewer, viewer)
+            response = weekly_routes.export_rows(data, self.db, viewer)
+            self.assertIn("副本.xlsx", unquote(response.headers["content-disposition"]))
+            weekly_routes.export_rows(data.model_copy(update={"copy_only": True}), self.db, editor)
+            owners.assert_not_called()
+            refresh.assert_not_called()
+            commit.assert_not_called()
+            self.assertFalse(self.db.dirty)
+            self.assertIsNone(row.exported_on)
+
+        weekly_routes.export_rows(data, self.db, editor)
+        self.db.refresh(row)
+        self.assertEqual(row.exported_on, today_local())
+
     def test_export_appends_mrna_columns(self):
         confirmed = self._week(status="已确认", mrna_amount="200", mrna_conc="12.5", owner_name="李婉绮")
         pending = self._week(source_key="pending", project_code="P2", status="待确认", owner_name="李婉绮")
@@ -3619,7 +3643,61 @@ class LnpPermissionTests(DbTestCase):
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
 
-    def test_page_can_save_but_review_and_confirm_are_separate(self):
+    def test_normal_writes_need_their_page_and_edit_or_manage(self):
+        routes = {
+            "lnp_order": (order_service, (
+                ("save", "save", {"json": {}}),
+                ("stamp", "stamp", {"json": {"id": 1, "action": "build_start"}}),
+                ("pull", "pull_from_scheme", {}),
+            )),
+            "mrna_library": (library_service, (
+                ("import", "import_stocks", {"files": {"file": ("stocks.xlsx", b"test")}}),
+                ("save", "save", {"json": {}}),
+                ("save-batch", "save_batch", {"json": {"items": [{}]}}),
+                ("checkout/import", "import_checkouts", {"files": {"file": ("checkout.xlsx", b"test")}}),
+                ("checkout/submit", "submit_checkout", {"json": {"stock_id": 1, "quantity": "1"}}),
+                ("qc/upload", "upload_qc", {"files": {"file": ("qc.png", b"test")}}),
+                ("qc/assign", "assign_qc", {"json": {"id": 1, "stock_id": 1}}),
+            )),
+            "lnp_weekly": (weekly_service, (
+                ("generate", "generate_week", {"json": {"week_start": "2026-12-07"}}),
+                ("qc/import", "import_qc", {"files": {"file": ("qc.xlsx", b"test")}}),
+                ("yield/calculate", "calculate_week", {"json": {}}),
+                ("yield/checkout", "checkout_week", {"json": {}}),
+                ("return/confirm", "confirm_return", {"json": {"id": 1}}),
+                ("return/confirm-batch", "confirm_return_batch", {"json": {}}),
+            )),
+        }
+        pages = {f"molecular.page.{module}" for module in routes}
+        edits = {f"molecular.{module}.edit" for module in routes}
+        manager = {"molecular.lnp.manage"}
+        actors = [
+            ("page-only", self._make_client(pages), set()),
+            ("edit-only", self._make_client(edits), set()),
+            ("manage-only", self._make_client(manager), set()),
+            ("page-and-manage", self._make_client(pages | manager), set(routes)),
+            ("total-admin", self._make_client(pages, job_no="BJ1404"), set(routes)),
+            ("superuser", self._make_client(set(), is_superuser=True), set(routes)),
+            ("weekly-delete-only", self._make_client(pages | {"molecular.lnp_weekly.manage"}), set()),
+        ]
+        actors.extend(
+            (f"edit-{module}", self._make_client(pages | {f"molecular.{module}.edit"}), {module})
+            for module in routes
+        )
+        for module, (service, cases) in routes.items():
+            for suffix, handler, kwargs in cases:
+                path = f"/api/molecular-cell/{module.replace('_', '-')}/{suffix}"
+                for name, client, writable in actors:
+                    with self.subTest(path=path, actor=name), patch.object(service, handler, return_value={}) as write:
+                        resp = client.post(path, **kwargs)
+                        if module in writable:
+                            self.assertEqual(resp.status_code, 200, resp.text)
+                            write.assert_called_once()
+                        else:
+                            self.assertEqual(resp.status_code, 403, resp.text)
+                            write.assert_not_called()
+
+    def test_page_can_read_but_edit_review_and_confirm_are_separate(self):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 403)
@@ -3627,23 +3705,27 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(denied.post("/api/molecular-cell/mrna-library/export", json={}).status_code, 403)
         self.assertEqual(denied.post("/api/molecular-cell/lnp-weekly/list", json={}).status_code, 403)
 
-        page = self._make_client({
+        pages = {
             "molecular.page.lnp_order",
             "molecular.page.mrna_library",
             "molecular.page.lnp_weekly",
-        })
+        }
+        page = self._make_client(pages)
+        editor = self._make_client(pages | {"molecular.mrna_library.edit", "molecular.lnp_weekly.edit"})
         self.assertEqual(page.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 200)
-        saved = page.post("/api/molecular-cell/mrna-library/save", json={"target_name": "VISTA", "tube_count": "1"})
+        self.assertEqual(page.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 200)
+        saved = editor.post("/api/molecular-cell/mrna-library/save", json={"target_name": "VISTA", "tube_count": "1"})
         self.assertEqual(saved.status_code, 200, saved.text)
         stock_id = saved.json()["data"]["id"]
-        checkout = page.post("/api/molecular-cell/mrna-library/checkout/submit", json={
+        checkout = editor.post("/api/molecular-cell/mrna-library/checkout/submit", json={
             "stock_id": stock_id, "quantity": "1",
         })
         self.assertEqual(checkout.status_code, 200, checkout.text)
-        blocked = page.post("/api/molecular-cell/mrna-library/checkout/review", json={
-            "id": checkout.json()["data"]["id"], "decision": "已通过",
-        })
-        self.assertEqual(blocked.status_code, 403)
+        for client in (page, editor):
+            blocked = client.post("/api/molecular-cell/mrna-library/checkout/review", json={
+                "id": checkout.json()["data"]["id"], "decision": "已通过",
+            })
+            self.assertEqual(blocked.status_code, 403)
         exported = page.post("/api/molecular-cell/mrna-library/export", json={"ids": [checkout.json()["data"]["id"]]})
         self.assertEqual(exported.status_code, 403, exported.text)
 
@@ -3663,18 +3745,19 @@ class LnpPermissionTests(DbTestCase):
         )
         opened = page.post("/api/molecular-cell/lnp-weekly/return/list", json={"week_start": "2026-12-07"})
         self.assertEqual(opened.status_code, 200, opened.text)
-        sent = page.post("/api/molecular-cell/lnp-weekly/return/confirm", json={"id": weekly.id})
+        sent = editor.post("/api/molecular-cell/lnp-weekly/return/confirm", json={"id": weekly.id})
         self.assertEqual(sent.status_code, 200, sent.text)
         self.assertFalse(sent.json()["data"]["ok"])
         self.db.refresh(weekly)
         self.assertIsNone(weekly.return_at)
-        cannot = page.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
-        self.assertEqual(cannot.status_code, 403)
-        denied_remark = page.post("/api/molecular-cell/lnp-weekly/remark", json={
-            "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
-        })
-        self.assertEqual(denied_remark.status_code, 403, denied_remark.text)
-        self.assertIn("没有权限修改备注", denied_remark.json()["message"])
+        for client in (page, editor):
+            cannot = client.post("/api/molecular-cell/lnp-weekly/confirm", json={"id": weekly.id})
+            self.assertEqual(cannot.status_code, 403)
+            denied_remark = client.post("/api/molecular-cell/lnp-weekly/remark", json={
+                "id": weekly.id, "remark": "第一行\n第二行", "status": "已确认", "concentration": "9",
+            })
+            self.assertEqual(denied_remark.status_code, 403, denied_remark.text)
+            self.assertIn("没有权限修改备注", denied_remark.json()["message"])
         self.db.rollback()
         self.db.refresh(weekly)
         self.assertIsNone(weekly.remark)

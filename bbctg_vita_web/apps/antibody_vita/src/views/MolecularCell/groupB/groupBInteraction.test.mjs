@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+import { compileTemplate, parse } from 'vue/compiler-sfc'
+
+function component(filename) {
+  const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
+  const parsed = parse(source, { filename })
+  assert.deepEqual(parsed.errors, [])
+  const compiled = compileTemplate({
+    source: parsed.descriptor.template.content,
+    filename,
+    id: `group-b-${filename}`,
+  })
+  assert.deepEqual(compiled.errors, [])
+  return parsed.descriptor
+}
+
+const page = component('GroupBList.vue')
+const actions = component('GroupBRowActions.vue')
+
+test('B组普通列表保持文字预览，点击后才进入单元格编辑', () => {
+  const template = page.template.content
+  assert.equal(template.match(/<OrderListCell/g)?.length, 12)
+  assert.doesNotMatch(template, /<ElInput|<ElSelect|<ElDatePicker/)
+  assert.match(template, /:editable="openCell\(row\)"/)
+  assert.match(template, /:editable="openDetail\(row\)"/)
+  assert.match(template, /:editable="openRemark\(row\)"/)
+})
+
+test('B组页面码只读，普通格和新建都要编辑码，备注仍需管理权限', () => {
+  const script = page.script.content
+  assert.doesNotMatch(script, /GROUP_B_PAGE/)
+  assert.match(script, /canEditCells\(\) \{\s+return this\.canEdit\s+\}/)
+  assert.match(script, /canEdit\(\) \{\s+return hasAccessCode\(this\.userInfo, GROUP_B_EDIT\)/)
+  assert.match(script, /canEditRemark\(\) \{\s+return this\.canManage/)
+  assert.match(script, /: this\.canEditCells\s+if \(!allowed\) return/)
+  assert.match(page.template.content, /<ElButton v-if="canEdit"[^>]+@click="createOrder"/)
+})
+
+test('B组终态只读，非管理人或整页终态不显示固定操作列', () => {
+  const template = page.template.content
+  assert.match(template, /<ElTableColumn v-if="showActions" label="操作"/)
+  assert.match(template, /<GroupBRowActions[\s\S]*?v-if="!isTerminalStatus\(row\.status\)"/)
+
+  const script = page.script.content
+  assert.match(script, /return this\.canManage && this\.list\.some\(\(row\) => !this\.isTerminalStatus\(row\.status\)\)/)
+  assert.match(script, /openCell\(row\) \{\s+return this\.canEditCells && !this\.isTerminalStatus/)
+  assert.match(script, /openDetail\(row\) \{\s+return this\.canEdit && !this\.isTerminalStatus/)
+  assert.match(script, /openRemark\(row\) \{\s+return this\.canEditRemark && !this\.isTerminalStatus/)
+  assert.match(script, /if \(!row\?\.id \|\| this\.isTerminalStatus\(row\.status\)\) return/)
+
+  assert.equal(actions.template.content.match(/:disabled="!canEdit"/g)?.length, 2)
+})

@@ -18,11 +18,12 @@ const { scriptAst } = compileScript(descriptor, { id: filename })
 const imports = scriptAst.filter(node => node.type === 'ImportDeclaration')
 const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
 
-// 只运行列表方法和共用分页，不挂载详情、调用业务接口或访问浏览器。
-function listPage(fetchBlockingList, fetchTiterOrderMeta) {
+// 直接运行页面方法和服务替身，不调用真实业务接口或访问浏览器。
+function listPage(fetchBlockingList, fetchTiterOrderMeta, services = {}) {
   const stubs = imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))
   const page = runInNewContext(`${body}\npage`, {
     ...Object.fromEntries(stubs), markRaw, mergeTiterSerumStatusOptions, fetchBlockingList, fetchTiterOrderMeta,
+    ...services,
   })
   const vm = { ...page.data(), ...listRequestMixin.methods, ...listPageMixin.methods, ...page.methods }
   listRequestMixin.created.call(vm)
@@ -59,6 +60,10 @@ async function display(vm, row = {}) {
       const text = slots.default()[0].children.trim()
       controls[text] = props
       return h('button', text)
+    },
+    ElInput(props) {
+      ;(controls.inputs ||= []).push(props)
+      return h('input')
     },
   }
   for (const name of Object.keys(vm.components)) app.component(name, stubs[name] || (() => null))
@@ -155,4 +160,142 @@ test('项目编号固定在左、无关联时不可点击，右侧按钮各自�
   assert.equal(stopped, 3)
   assert.deepEqual(calls, [['openProject', row], ['openDetail', row], ['goSequencing', row]])
   assert.equal((await display(vm, { project_code: 'DEMO' })).controls.code.type, 'span')
+})
+
+test('结论和实验材料默认展示文字，分别进入编辑并可取消恢复', async () => {
+  const vm = listPage()
+  vm.detail = { id: 8 }
+  vm.canEdit = false
+  vm.beginConclusionsEdit()
+  vm.beginMaterialsEdit()
+  assert.equal(vm.conclusionsEditing, false)
+  assert.equal(vm.materialsEditing, false)
+  vm.canEdit = true
+  vm.conclusionRows = [{ mouse_id: 'M-01', concentration: '示例浓度', judged: true }]
+  vm.materials.antigens = [vm.blankMaterialRow(vm.materialTables[0], { material_name: '示例抗原' })]
+  const row = { mouse_id: 'M-01', concentration: '示例浓度', judged: true, material_name: '示例抗原' }
+  const readonly = await display(vm, row)
+  assert.equal(readonly.controls.inputs, undefined)
+  assert.match(readonly.html, /M-01/)
+  assert.match(readonly.html, /示例浓度/)
+  assert.match(readonly.html, /示例抗原/)
+
+  vm.beginConclusionsEdit()
+  vm.conclusionRows[0].concentration = '未保存修改'
+  vm.addRow()
+  vm.cancelConclusionsEdit()
+  assert.equal(vm.conclusionsEditing, false)
+  assert.equal(vm.conclusionRows.length, 1)
+  assert.equal(vm.conclusionRows[0].mouse_id, 'M-01')
+  assert.equal(vm.conclusionRows[0].concentration, '示例浓度')
+  assert.equal(vm.conclusionRows[0].judged, true)
+
+  vm.beginMaterialsEdit()
+  vm.materials.antigens[0].material_name = '未保存材料'
+  vm.addMaterialRow('antigens')
+  vm.cancelMaterialsEdit()
+  assert.equal(vm.materialsEditing, false)
+  assert.equal(vm.materials.antigens.length, 1)
+  assert.equal(vm.materials.antigens[0].material_name, '示例抗原')
+})
+
+test('无结论保持空态，进入编辑时仍按小鼠批量生成；保存失败保留输入', async () => {
+  let attempts = 0
+  const payloads = []
+  const vm = listPage(undefined, undefined, {
+    ElMessage: { success() {} },
+    notifyApiError() {},
+    async saveBlockingConclusions(payload) {
+      payloads.push(structuredClone(payload))
+      if (++attempts === 1) throw new Error('示例失败')
+      return { items: payload.rows }
+    },
+  })
+  vm.detail = { id: 9 }
+  vm.canEdit = true
+  vm.mouseIds = ['M-02', 'M-01']
+  assert.equal(vm.conclusionRows.length, 0)
+  vm.beginConclusionsEdit()
+  assert.equal(vm.conclusionRows.map(row => row.mouse_id).join(','), 'M-02,M-01')
+  vm.conclusionRows[0].concentration = '待保存'
+  await vm.saveConclusions()
+  assert.equal(vm.conclusionsEditing, true)
+  assert.equal(vm.conclusionRows[0].concentration, '待保存')
+  await vm.saveConclusions()
+  assert.equal(vm.conclusionsEditing, false)
+  assert.equal(vm.conclusionRows[0].concentration, '待保存')
+  assert.equal(payloads.length, 2)
+})
+
+test('实验材料保存失败时保留编辑态和当前输入', async () => {
+  const vm = listPage(undefined, undefined, {
+    notifyApiError() {},
+    async saveBlockingMaterials() {
+      throw new Error('示例失败')
+    },
+  })
+  vm.detail = { id: 10 }
+  vm.canEdit = true
+  vm.beginMaterialsEdit()
+  vm.addMaterialRow('antigens')
+  vm.materials.antigens[0].material_name = '待保存材料'
+  await vm.saveMaterials()
+  assert.equal(vm.materialsEditing, true)
+  assert.equal(vm.materials.antigens[0].material_name, '待保存材料')
+})
+
+test('返回可继续编辑，保存不重入，迟到的保存结果不覆盖新记录', async () => {
+  const save = Promise.withResolvers()
+  let submissions = 0
+  const vm = listPage(undefined, undefined, {
+    ElMessageBox: { confirm: async () => { throw new Error('继续编辑') } },
+    saveBlockingConclusions() { submissions++; return save.promise },
+    fetchBlockingDetail: async (id) => ({ order: { id }, conclusions: [], materials: {} }),
+  })
+  vm.canEdit = true
+  await vm.openDetail({ id: 1 })
+  vm.beginConclusionsEdit()
+  await vm.closeDetail()
+  assert.equal(vm.conclusionsEditing, true)
+  const pending = vm.saveConclusions()
+  await vm.saveConclusions()
+  assert.equal(submissions, 1)
+  await vm.openDetail({ id: 2 })
+  vm.beginConclusionsEdit()
+  vm.conclusionRows[0].concentration = '当前草稿'
+  save.resolve({ items: [] })
+  await pending
+  assert.equal(vm.conclusionsEditing, true)
+  assert.equal(vm.conclusionRows[0].concentration, '当前草稿')
+})
+
+test('快速切换详情时忽略旧响应，不把前一条记录写入后一条', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const vm = listPage(undefined, undefined, {
+    fetchBlockingDetail(id) {
+      return id === 1 ? first.promise : second.promise
+    },
+    notifyApiError() {},
+  })
+  const openingFirst = vm.openDetail({ id: 1 })
+  const openingSecond = vm.openDetail({ id: 2 })
+  second.resolve({
+    order: { id: 2 },
+    mouse_ids: ['M-02'],
+    conclusions: [],
+    materials: {},
+  })
+  await openingSecond
+  assert.equal(vm.detail.id, 2)
+  assert.equal(vm.conclusionRows.length, 0)
+  first.resolve({
+    order: { id: 1 },
+    mouse_ids: ['M-01'],
+    conclusions: [{ mouse_id: 'M-01', concentration: '旧记录', judged: true }],
+    materials: {},
+  })
+  await openingFirst
+  assert.equal(vm.detail.id, 2)
+  assert.equal(vm.conclusionRows.length, 0)
 })

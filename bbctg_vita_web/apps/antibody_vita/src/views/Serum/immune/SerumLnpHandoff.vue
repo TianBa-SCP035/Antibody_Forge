@@ -11,9 +11,12 @@
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
-      <span v-if="selectedCount" class="selection-summary">跨页已选 {{ selectedCount }} 条，可确认 {{ visibleSelectedCount }} 条</span>
-      <ElButton type="primary" plain @click="openManual">加入项目</ElButton>
+      <span v-if="selectedCount" class="selection-summary">
+        跨页已选 {{ selectedCount }} 条<template v-if="canEdit">，可确认 {{ visibleSelectedCount }} 条</template>
+      </span>
+      <ElButton v-if="canEdit" type="primary" plain @click="openManual">加入项目</ElButton>
       <ElButton
+        v-if="canEdit"
         plain
         type="success"
         :disabled="confirming || !visibleSelectedCount"
@@ -149,10 +152,10 @@
             <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" :width="hasManualRows ? 160 : 96" align="center" fixed="right" class-name="action-column-cell">
+        <ElTableColumn :label="canEdit ? '操作' : '状态'" :width="canEdit && hasManualRows ? 160 : 96" align="center" fixed="right" class-name="action-column-cell">
           <template #default="{ row }">
             <ElButton
-              v-if="row.manual && row.source_key"
+              v-if="canEdit && row.manual && row.source_key"
               class="list-table-action-btn"
               plain
               @click.stop="onManualRow(row)"
@@ -160,7 +163,7 @@
               修改
             </ElButton>
             <ElButton
-              v-if="row.can_confirm"
+              v-if="canEdit && row.can_confirm"
               class="list-table-action-btn"
               type="success"
               plain
@@ -171,6 +174,7 @@
               确认
             </ElButton>
             <span v-else-if="row.confirmed" class="done-text">已确认</span>
+            <span v-else-if="!canEdit" class="done-text">待确认</span>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -178,6 +182,7 @@
     </WorkbenchTableCard>
 
     <ElDialog
+      v-if="canEdit"
       v-model="manualOpen"
       :title="manualSourceKey ? '修改项目' : '加入项目'"
       width="min(680px, 94vw)"
@@ -255,6 +260,8 @@
 </template>
 
 <script>
+import { useUserStore } from '@vben/stores'
+
 import {
   ElButton,
   ElCheckbox,
@@ -270,6 +277,7 @@ import {
 
 import { notifyApiError, resolveUserMessage } from '#/api/errors'
 import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { hasAccessCode } from '#/utils/accessCode'
 import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { listPageMixin } from '#/utils/listPage'
@@ -391,6 +399,9 @@ export default {
     WorkbenchHeaderMenu,
     WorkbenchTableCard,
   },
+  setup() {
+    return { userStore: useUserStore() }
+  },
   data() {
     const current = isoDate(mondayOf(new Date()))
     return {
@@ -412,6 +423,10 @@ export default {
     }
   },
   computed: {
+    canEdit() {
+      const user = this.userStore.userInfo
+      return hasAccessCode(user, 'serum.page.detail') && hasAccessCode(user, 'serum.lnp_handoff.edit')
+    },
     headerMenuColumns() {
       return HEADER_COLUMNS
     },
@@ -443,6 +458,7 @@ export default {
       return this.selectableRows.filter((row) => picked.has(row.source_key)).length
     },
     confirmableRows() {
+      if (!this.canEdit) return []
       return this.displayRows.filter((row) => row.can_confirm && row.source_key)
     },
     selectableRows() {
@@ -608,15 +624,16 @@ export default {
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
     manualRowClass({ row }) {
-      return row?.manual ? 'is-manual-row' : ''
+      return this.canEdit && row?.manual && row.source_key ? 'is-manual-row' : ''
     },
     openManual() {
+      if (!this.canEdit) return
       this.manualSourceKey = ''
       this.manual = emptyManual()
       this.manualOpen = true
     },
     onManualRow(row, _column, event) {
-      if (!row?.manual || !row.source_key) return
+      if (!this.canEdit || !row?.manual || !row.source_key) return
       const target = event?.target
       if (target && typeof target.closest === 'function' && target.closest('button, a, .el-checkbox')) return
       this.manualSourceKey = row.source_key
@@ -624,6 +641,7 @@ export default {
       this.manualOpen = true
     },
     async addManual() {
+      if (!this.canEdit) return
       const projectCode = String(this.manual.project_code || '').trim()
       if (!projectCode) {
         ElMessage.warning('先填项目号')
@@ -683,6 +701,7 @@ export default {
       return this.confirmRows(this.confirmableRows.filter((row) => picked.has(row.source_key)))
     },
     async confirmRows(list) {
+      if (!this.canEdit) return
       const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
       if (!targets.length || this.confirming) return
       const week = this.weekStart

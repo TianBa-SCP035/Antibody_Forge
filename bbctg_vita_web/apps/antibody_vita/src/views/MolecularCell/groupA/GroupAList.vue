@@ -5,7 +5,7 @@
       subtitle="点击工单查看详情，点击状态卡筛选。"
       :total="total"
     >
-      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchStatusTiles
@@ -203,28 +203,32 @@
         </p>
       </template>
       <template #field="{ field }">
-        <ElInput
+        <OrderListCell
           v-if="field.key === 'target_codes'"
           v-model="codesInput"
-          maxlength="500"
-          clearable
-          placeholder="多个用 & 连接"
-          @blur="saveManual('target_codes')"
+          label="靶点编号"
+          :editable="canEdit"
+          :maxlength="500"
+          @commit="saveManual('target_codes')"
         />
-        <ElInput
+        <OrderListCell
           v-else-if="longKeys.has(field.key)"
-          v-model="editingRow[field.key]"
-          type="textarea"
-          :rows="3"
+          :model-value="String(editingRow[field.key] ?? '')"
+          :label="field.label"
+          :editable="canEdit"
+          multiline
           :maxlength="field.key === 'eng_parent_seq' ? 500 : 1000"
-          @blur="saveManual(field.key)"
+          @update:model-value="editingRow[field.key] = $event"
+          @commit="saveManual(field.key)"
         />
         <div v-else-if="field.key === 'strategy_url'" class="url-field">
-          <ElInput
-            v-model="editingRow.strategy_url"
-            maxlength="1000"
-            clearable
-            @blur="saveManual('strategy_url')"
+          <OrderListCell
+            :model-value="String(editingRow.strategy_url ?? '')"
+            label="策略地址"
+            :editable="canEdit"
+            :maxlength="1000"
+            @update:model-value="editingRow.strategy_url = $event"
+            @commit="saveManual('strategy_url')"
           />
           <a
             v-if="strategyHref(editingRow.strategy_url)"
@@ -236,13 +240,14 @@
           >{{ strategyHref(editingRow.strategy_url) }}</a>
         </div>
         <div v-else-if="canManage && dateKeys.has(field.key)" class="date-stamp-row">
-          <ElDatePicker
-            v-model="editingRow[field.key]"
+          <OrderListCell
+            :model-value="String(editingRow[field.key] ?? '')"
             class="field-control"
-            type="date"
-            value-format="YYYY-MM-DD"
-            clearable
-            @change="saveManual(field.key)"
+            :label="field.label"
+            editable
+            date
+            @update:model-value="editingRow[field.key] = $event"
+            @commit="saveManual(field.key)"
           />
           <ElButton
             v-if="stampKeys.has(field.key)"
@@ -250,12 +255,14 @@
             @click="stampToday(field.key)"
           >今天</ElButton>
         </div>
-        <ElInput
+        <OrderListCell
           v-else-if="editableKeys.has(field.key) && !dateKeys.has(field.key)"
-          v-model="editingRow[field.key]"
+          :model-value="String(editingRow[field.key] ?? '')"
+          :label="field.label"
+          :editable="canEdit"
           :maxlength="textLimit(field.key)"
-          clearable
-          @blur="saveManual(field.key)"
+          @update:model-value="editingRow[field.key] = $event"
+          @commit="saveManual(field.key)"
         />
         <button
           v-else-if="field.key === 'source_synthesis_no' && canOpenSynthesis && orderNumber(editingRow.source_synthesis_no)"
@@ -281,6 +288,7 @@
         <section class="file-block">
           <h3 class="file-title">项目策略表格</h3>
           <ElUpload
+            v-if="canEdit"
             class="strategy-upload"
             drag
             accept=".xlsx,.xls,.csv"
@@ -298,12 +306,12 @@
             <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
               {{ file.original_name }}
             </button>
-            <ElButton link type="danger" @click="removeFile(file)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
           </div>
         </section>
         <section class="file-block">
           <h3 class="file-title">入库单</h3>
-          <div class="file-slot-head">
+          <div v-if="canEdit" class="file-slot-head">
             <span class="file-hint">xlsx、xls，一份，再传替换</span>
             <ElUpload
               accept=".xlsx,.xls"
@@ -318,12 +326,12 @@
             <button type="button" class="list-code-text is-clickable" @click="downloadFile(inboundFile)">
               {{ inboundFile.original_name }}
             </button>
-            <ElButton link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
           </div>
         </section>
         <section class="file-block">
           <h3 class="file-title">转染单</h3>
-          <div class="file-slot-head">
+          <div v-if="canEdit" class="file-slot-head">
             <span class="file-hint">xlsx、xls，一份，再传替换</span>
             <ElUpload
               accept=".xlsx,.xls"
@@ -338,7 +346,7 @@
             <button type="button" class="list-code-text is-clickable" @click="downloadFile(transfectionSheet)">
               {{ transfectionSheet.original_name }}
             </button>
-            <ElButton link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
           </div>
         </section>
       </template>
@@ -350,8 +358,6 @@
 import { Plus } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElDatePicker,
-  ElInput,
   ElMessage,
   ElMessageBox,
   ElTable,
@@ -372,7 +378,7 @@ import {
   deleteGroupAOrder,
   downloadGroupAFile,
   fetchGroupAList,
-  GROUP_A_HANDOFF,
+  GROUP_A_EDIT,
   GROUP_A_PAGE,
   handoffGroupAToTransfection,
   saveGroupAOrder,
@@ -393,6 +399,7 @@ import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFoc
 import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 
 import { orderListHeaders } from '../orderListHeaders'
+import OrderListCell from '../OrderListCell.vue'
 import GroupARowActions from './GroupARowActions.vue'
 
 const HEADER_COLUMNS = {
@@ -453,8 +460,7 @@ export default {
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     ElButton,
-    ElDatePicker,
-    ElInput,
+    OrderListCell,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchStatusTiles,
@@ -496,7 +502,8 @@ export default {
       return this.canVisitOrderPage('TransfectionList')
     },
     canEdit() {
-      return hasAccessCode(useUserStore().userInfo, GROUP_A_PAGE)
+      const { userInfo } = useUserStore()
+      return hasAccessCode(userInfo, GROUP_A_PAGE) && (hasAccessCode(userInfo, GROUP_A_EDIT) || this.canManage)
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.group_a.manage')
@@ -690,7 +697,7 @@ export default {
       if (next) this.applyOrder(next)
     },
     async createOrder() {
-      if (this.creating) return
+      if (!this.canEdit || this.creating) return
       this.creating = true
       try {
         const saved = await saveGroupAOrder({})
@@ -752,7 +759,8 @@ export default {
     },
     async saveManual(key) {
       const row = this.editingRow
-      if (!row?.id) return
+      if (!row?.id || !this.editableKeys.has(key)) return
+      if (this.dateKeys.has(key) ? !this.canManage : !this.canEdit) return
       const rowId = row.id
       const prevSnap = this.manualSnapshot[key] ?? ''
       const value = this.currentFieldValue(key)
@@ -858,7 +866,7 @@ export default {
       await this.uploadKind('', options)
     },
     async uploadKind(kind, options) {
-      if (!this.editingRow?.id) return
+      if (!this.canEdit || !this.editingRow?.id) return
       const rowId = this.editingRow.id
       this.uploading = true
       try {
@@ -873,6 +881,7 @@ export default {
       }
     },
     async removeFile(file) {
+      if (!this.canEdit) return
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
       } catch {

@@ -5,7 +5,7 @@
       :subtitle="detail ? '' : '点击项目编号查看项目，点击行或「详情」查看阻断记录。'"
       :total="detail || loading || listFailed ? undefined : total"
     >
-      <el-button v-if="detail" @click="closeDetail">返回列表</el-button>
+      <el-button v-if="detail" :disabled="saving || savingMaterials || savingBoard" @click="closeDetail">返回列表</el-button>
     </WorkbenchPageHeader>
 
     <div v-if="!detail" class="filter-strip list-filter-controls">
@@ -234,70 +234,77 @@
       <section class="conclusion-section">
         <div class="conclusion-head">
           <h2 class="plate-title">结论</h2>
-          <el-button v-if="canEdit" plain @click="addRow">加一行</el-button>
+          <el-button v-if="canEdit && !conclusionsEditing" plain @click="beginConclusionsEdit">编辑</el-button>
+          <el-button v-else-if="conclusionsEditing" plain :disabled="saving" @click="addRow">加一行</el-button>
         </div>
         <el-table :data="conclusionRows" border size="large" class="list-data-table" empty-text="还没有结论">
           <el-table-column label="小鼠ID" min-width="180">
             <template #default="{ row }">
               <el-select
-                v-if="canEdit && mouseIds.length"
+                v-if="conclusionsEditing && mouseIds.length"
                 v-model="row.mouse_id"
                 filterable
                 clearable
                 placeholder="选择"
+                :disabled="saving"
               >
                 <el-option v-for="mouseId in mouseIds" :key="mouseId" :label="mouseId" :value="mouseId" />
               </el-select>
-              <el-input v-else-if="canEdit" v-model="row.mouse_id" maxlength="128" clearable placeholder="填写小鼠ID" />
+              <el-input v-else-if="conclusionsEditing" v-model="row.mouse_id" maxlength="128" clearable placeholder="填写小鼠ID" :disabled="saving" />
               <span v-else>{{ row.mouse_id }}</span>
             </template>
           </el-table-column>
           <el-table-column label="阻断浓度" min-width="160">
             <template #default="{ row }">
-              <el-input v-if="canEdit" v-model="row.concentration" maxlength="128" clearable placeholder="手填" />
+              <el-input v-if="conclusionsEditing" v-model="row.concentration" maxlength="128" clearable placeholder="手填" :disabled="saving" />
               <span v-else>{{ row.concentration }}</span>
             </template>
           </el-table-column>
           <el-table-column label="阻断判定" width="120" align="center">
             <template #default="{ row }">
-              <el-checkbox v-model="row.judged" :disabled="!canEdit" />
+              <el-checkbox v-model="row.judged" :disabled="!conclusionsEditing || saving" />
             </template>
           </el-table-column>
-          <el-table-column v-if="canEdit" label="操作" width="90" align="center">
+          <el-table-column v-if="conclusionsEditing" label="操作" width="90" align="center">
             <template #default="{ $index }">
-              <el-button link type="primary" @click="removeRow($index)">删除</el-button>
+              <el-button link type="primary" :disabled="saving" @click="removeRow($index)">删除</el-button>
             </template>
           </el-table-column>
         </el-table>
-        <div v-if="canEdit" class="conclusion-actions">
+        <div v-if="conclusionsEditing" class="conclusion-actions">
+          <el-button :disabled="saving" @click="cancelConclusionsEdit">取消</el-button>
           <el-button type="primary" :loading="saving" @click="saveConclusions">保存</el-button>
         </div>
       </section>
 
       <section class="conclusion-section">
-        <h2 class="plate-title">实验材料</h2>
+        <div class="conclusion-head">
+          <h2 class="plate-title">实验材料</h2>
+          <el-button v-if="canEdit && !materialsEditing" plain @click="beginMaterialsEdit">编辑</el-button>
+        </div>
         <div class="material-grid">
         <div v-for="table in materialTables" :key="table.key" class="material-block">
           <div class="conclusion-head">
             <h3 class="material-title">{{ table.title }}</h3>
-            <el-button v-if="canEdit" plain @click="addMaterialRow(table.key)">加一行</el-button>
+            <el-button v-if="materialsEditing" plain :disabled="savingMaterials" @click="addMaterialRow(table.key)">加一行</el-button>
           </div>
           <el-table :data="materials[table.key]" border size="large" class="list-data-table" empty-text="还没有">
             <el-table-column v-for="column in table.columns" :key="column.key" :label="column.label" min-width="140">
               <template #default="{ row }">
-                <el-input v-if="canEdit" v-model="row[column.key]" :maxlength="column.max" clearable />
+                <el-input v-if="materialsEditing" v-model="row[column.key]" :maxlength="column.max" clearable :disabled="savingMaterials" />
                 <span v-else>{{ row[column.key] }}</span>
               </template>
             </el-table-column>
-            <el-table-column v-if="canEdit" label="操作" width="90" align="center">
+            <el-table-column v-if="materialsEditing" label="操作" width="90" align="center">
               <template #default="{ $index }">
-                <el-button link type="primary" @click="removeMaterialRow(table.key, $index)">删除</el-button>
+                <el-button link type="primary" :disabled="savingMaterials" @click="removeMaterialRow(table.key, $index)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>
         </div>
         </div>
-        <div v-if="canEdit" class="conclusion-actions">
+        <div v-if="materialsEditing" class="conclusion-actions">
+          <el-button :disabled="savingMaterials" @click="cancelMaterialsEdit">取消</el-button>
           <el-button type="primary" :loading="savingMaterials" @click="saveMaterials">保存</el-button>
         </div>
       </section>
@@ -320,7 +327,7 @@
 
 <script>
 import { DataAnalysis, Document, Refresh, Search } from '@element-plus/icons-vue';
-import { ElButton, ElCheckbox, ElDatePicker, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
+import { ElButton, ElCheckbox, ElDatePicker, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
 import { markRaw } from 'vue';
 import { useUserStore } from '@vben/stores';
 
@@ -463,9 +470,14 @@ export default {
       savingBoard: false,
       mouseIds: [],
       conclusionRows: [],
+      conclusionsEditing: false,
+      conclusionSnapshot: [],
       materials: emptyMaterials(),
+      materialsEditing: false,
+      materialsSnapshot: emptyMaterials(),
       materialTables: MATERIAL_TABLES,
       savingMaterials: false,
+      detailRequestId: 0,
       discoveryWizardVisible: false,
       discoverySubmitting: false,
       sequencingOrder: null,
@@ -546,7 +558,7 @@ export default {
     blankRow(mouseId = '') {
       return { mouse_id: mouseId, concentration: '', judged: false };
     },
-    rowsFromDetail(data) {
+    rowsFromDetail(data, includeDefaults = false) {
       const allowed = new Set((Array.isArray(data?.mouse_ids) ? data.mouse_ids : []).map((item) => String(item)));
       const saved = Array.isArray(data?.conclusions) ? data.conclusions : [];
       if (saved.length) {
@@ -559,16 +571,31 @@ export default {
           .filter((row) => !String(row.mouse_id || '').trim() || allowed.has(String(row.mouse_id)));
         if (rows.length) return rows;
       }
+      if (!includeDefaults) return [];
       const mice = Array.isArray(data?.mouse_ids) ? data.mouse_ids : [];
       if (mice.length) return mice.map((mouseId) => this.blankRow(mouseId));
       return [this.blankRow()];
     },
     async openDetail(row) {
       if (!row?.id) return;
+      const requestId = ++this.detailRequestId;
       this.detailLoading = true;
+      this.saving = false;
+      this.savingMaterials = false;
       this.detail = { id: row.id };
+      this.plate = { columns: [], rows: [] };
+      this.board = emptyBoard();
+      this.fileList = [];
+      this.mouseIds = [];
+      this.conclusionsEditing = false;
+      this.conclusionSnapshot = [];
+      this.materialsEditing = false;
+      this.materialsSnapshot = emptyMaterials();
+      this.conclusionRows = [];
+      this.materials = emptyMaterials();
       try {
         const data = await fetchBlockingDetail(row.id);
+        if (requestId !== this.detailRequestId) return;
         this.detail = data?.order || null;
         this.plate = data?.plate || { columns: [], rows: [] };
         this.board = readBoard(data);
@@ -577,16 +604,38 @@ export default {
         this.conclusionRows = this.rowsFromDetail(data);
         this.materials = this.materialsFromDetail(data);
       } catch (error) {
+        if (requestId !== this.detailRequestId) return;
         this.detail = null;
         notifyApiError(error, { messages: { default: '打开阻断详情失败' } });
       } finally {
-        this.detailLoading = false;
+        if (requestId === this.detailRequestId) this.detailLoading = false;
       }
     },
-    closeDetail() {
+    async closeDetail() {
+      if (this.saving || this.savingMaterials || this.savingBoard) return;
+      if (this.conclusionsEditing || this.materialsEditing) {
+        const requestId = this.detailRequestId;
+        try {
+          await ElMessageBox.confirm('返回列表将放弃正在编辑的结论或实验材料。', '放弃编辑？', {
+            confirmButtonText: '放弃并返回', cancelButtonText: '继续编辑', type: 'warning',
+          });
+        } catch {
+          return;
+        }
+        if (requestId !== this.detailRequestId) return;
+      }
+      this.detailRequestId += 1;
+      this.detailLoading = false;
       this.detail = null;
       this.board = emptyBoard();
       this.fileList = [];
+      this.mouseIds = [];
+      this.conclusionRows = [];
+      this.conclusionsEditing = false;
+      this.conclusionSnapshot = [];
+      this.materials = emptyMaterials();
+      this.materialsEditing = false;
+      this.materialsSnapshot = emptyMaterials();
       this.getList();
     },
     filesFor(item) {
@@ -676,8 +725,23 @@ export default {
     removeRow(index) {
       this.conclusionRows.splice(index, 1);
     },
+    beginConclusionsEdit() {
+      if (!this.canEdit || this.conclusionsEditing) return;
+      this.conclusionSnapshot = this.conclusionRows.map((row) => ({ ...row }));
+      if (!this.conclusionRows.length) {
+        this.conclusionRows = this.rowsFromDetail({ mouse_ids: this.mouseIds }, true);
+      }
+      this.conclusionsEditing = true;
+    },
+    cancelConclusionsEdit() {
+      if (this.saving) return;
+      this.conclusionRows = this.conclusionSnapshot.map((row) => ({ ...row }));
+      this.conclusionSnapshot = [];
+      this.conclusionsEditing = false;
+    },
     async saveConclusions() {
-      if (!this.detail?.id || !this.canEdit) return;
+      if (!this.detail?.id || !this.canEdit || !this.conclusionsEditing || this.saving) return;
+      const requestId = this.detailRequestId;
       this.saving = true;
       try {
         const data = await saveBlockingConclusions({
@@ -688,6 +752,7 @@ export default {
             judged: !!row.judged,
           })),
         });
+        if (requestId !== this.detailRequestId) return;
         const saved = data?.items || [];
         this.conclusionRows = saved.length
           ? saved.map((row) => ({
@@ -695,12 +760,14 @@ export default {
             concentration: row.concentration || '',
             judged: !!row.judged,
           }))
-          : [this.blankRow()];
+          : [];
+        this.conclusionSnapshot = [];
+        this.conclusionsEditing = false;
         ElMessage.success('结论已保存');
       } catch (error) {
-        notifyApiError(error, { messages: { default: '结论保存失败' } });
+        if (requestId === this.detailRequestId) notifyApiError(error, { messages: { default: '结论保存失败' } });
       } finally {
-        this.saving = false;
+        if (requestId === this.detailRequestId) this.saving = false;
       }
     },
     materialsFromDetail(data) {
@@ -725,8 +792,20 @@ export default {
     removeMaterialRow(key, index) {
       this.materials[key].splice(index, 1);
     },
+    beginMaterialsEdit() {
+      if (!this.canEdit || this.materialsEditing) return;
+      this.materialsSnapshot = this.materialsFromDetail({ materials: this.materials });
+      this.materialsEditing = true;
+    },
+    cancelMaterialsEdit() {
+      if (this.savingMaterials) return;
+      this.materials = this.materialsFromDetail({ materials: this.materialsSnapshot });
+      this.materialsSnapshot = emptyMaterials();
+      this.materialsEditing = false;
+    },
     async saveMaterials() {
-      if (!this.detail?.id || !this.canEdit) return;
+      if (!this.detail?.id || !this.canEdit || !this.materialsEditing || this.savingMaterials) return;
+      const requestId = this.detailRequestId;
       this.savingMaterials = true;
       try {
         const payload = { id: this.detail.id };
@@ -738,12 +817,15 @@ export default {
           });
         }
         const saved = await saveBlockingMaterials(payload);
+        if (requestId !== this.detailRequestId) return;
         this.materials = this.materialsFromDetail({ materials: saved });
+        this.materialsSnapshot = emptyMaterials();
+        this.materialsEditing = false;
         ElMessage.success('实验材料已保存');
       } catch (error) {
-        notifyApiError(error, { messages: { default: '实验材料保存失败' } });
+        if (requestId === this.detailRequestId) notifyApiError(error, { messages: { default: '实验材料保存失败' } });
       } finally {
-        this.savingMaterials = false;
+        if (requestId === this.detailRequestId) this.savingMaterials = false;
       }
     },
     goSequencing(row) {

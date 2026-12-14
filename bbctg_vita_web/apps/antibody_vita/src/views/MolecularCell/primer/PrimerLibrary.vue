@@ -163,7 +163,7 @@
     <ElCard shadow="never" class="list-table-card">
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchSheet
-        actions-width="360"
+        actions-width="240"
         size="large"
         :cell-config="cellConfig"
         :keyboard-config="keyboardConfig"
@@ -234,14 +234,14 @@
         </template>
         <template #actions="{ row }">
           <div class="sheet-actions" @mousedown.stop @click.stop @dblclick.stop>
-            <ElButtonGroup class="mol-round-actions">
+            <WorkbenchRowActionGroup>
               <ElButton
                 class="list-table-action-btn"
                 type="primary"
                 plain
-                round
                 :icon="Edit"
-                :class="{ 'no-permission-btn': !canEdit }"
+                :disabled="!canEdit"
+                :title="!canEdit ? '您没有权限编辑引物库' : ''"
                 @click="openEdit(row)"
               >
                 编辑
@@ -250,10 +250,10 @@
                 class="list-table-action-btn"
                 type="success"
                 plain
-                round
                 :icon="row.active ? CircleClose : CircleCheck"
                 :loading="savingId === row.id"
-                :class="{ 'no-permission-btn': !canEdit }"
+                :disabled="!canEdit"
+                :title="!canEdit ? '您没有权限编辑引物库' : ''"
                 @click="toggleActive(row)"
               >
                 {{ row.active ? '停用' : '启用' }}
@@ -262,15 +262,15 @@
                 class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 :loading="deletingId === row.id"
-                :class="{ 'no-permission-btn': !canManage }"
+                :disabled="!canManage"
+                :title="!canManage ? '您没有权限删除引物' : ''"
                 @click="removeRow(row)"
               >
                 删除
               </ElButton>
-            </ElButtonGroup>
+            </WorkbenchRowActionGroup>
           </div>
         </template>
       </WorkbenchSheet>
@@ -319,7 +319,6 @@ import {
 import { useUserStore } from '@vben/stores';
 import {
   ElButton,
-  ElButtonGroup,
   ElCard,
   ElCheckbox,
   ElDropdown,
@@ -346,6 +345,7 @@ import {
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   workbenchHeaderMenuMixin,
+  WorkbenchRowActionGroup,
   WorkbenchSheet,
 } from '#/components/workbench';
 import { notifyApiError } from '#/api/errors';
@@ -448,7 +448,6 @@ export default {
     AdvancedOpsBar,
     ArrowDown,
     ElButton,
-    ElButtonGroup,
     ElCard,
     ElCheckbox,
     ElDropdown,
@@ -469,6 +468,7 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchRowActionGroup,
     WorkbenchSheet,
   },
   mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, sheetSelectionMixin],
@@ -957,11 +957,6 @@ export default {
 
 .sheet-wrap :deep(.is-inactive) {
   color: var(--el-text-color-secondary);
-}
-
-.sheet-wrap :deep(.sheet-actions),
-.sheet-wrap :deep(.sheet-actions *) {
-  cursor: pointer;
 }
 
 @media (max-width: 760px) {

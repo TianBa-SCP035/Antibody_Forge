@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from openpyxl import load_workbook
-from sqlalchemy import func, insert, select
+from sqlalchemy import case, func, insert, select
 from sqlalchemy.orm import Session
 
 from core.errors import ConflictError, NotFoundError
@@ -15,6 +15,13 @@ from models.system import SysOperationLog
 from modules.discovery.plate_duplicate import raise_if_plate_duplicates
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.filter_values import like_contains
+from utils.header_filters import (
+    HeaderColumn,
+    header_column_values,
+    header_columns,
+    header_filter_clauses,
+    header_sort_clauses,
+)
 from utils.model_fields import clean_field, clean_text, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
@@ -62,6 +69,7 @@ LOCKED_FIELDS = frozenset({"grade", "source_row_no"})
 # 阳性细胞数、板号、校正板号保留换行。别的文本列仍压成一行。不改校正板号清洗。
 BREAK_FIELDS = frozenset({"positive_cell_count", "plate_no", "corrected_plate_no"})
 WRITABLE = model_fields(_Row, readonly=tuple(LOCKED_FIELDS))
+HEADER_COLUMNS = header_columns(WRITABLE)
 MISSING_ROW = "没有这条旧上机记录"
 MAX_BATCH_SAVE_ITEMS = 500
 
@@ -150,11 +158,35 @@ def _run_on_lookup_values(day: date) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-def _filters(data: dict[str, Any]) -> list:
+def _query_columns(db: Session, data: dict[str, Any], *, taking_values: bool = False) -> dict[str, HeaderColumn]:
+    # 上机日期是混合格式的历史文本。只在该列表头参与查询时，按页面显示值归并、排序，保留认不出的原文。
+    fields = data.get("field_filters")
+    by_date = isinstance(fields, list) and any(
+        isinstance(item, dict) and str(item.get("field")).strip() == "run_on" for item in fields
+    )
+    key = str(data.get("field" if taking_values else "sort_field") or "").strip()
+    if not by_date and key != "run_on":
+        return HEADER_COLUMNS
+    aliases = {}
+    invalid = []
+    for raw in db.scalars(select(_Row.run_on).where(_Row.run_on.is_not(None)).distinct()):
+        day = parse_run_on(raw)
+        shown = day.isoformat() if day else raw.strip() or None
+        if not day and shown:
+            invalid.append(raw)
+        if shown != raw:
+            aliases[raw] = shown
+    shown_date = case(aliases, value=_Row.run_on, else_=_Row.run_on) if aliases else _Row.run_on
+    # 异常原文可单独选中或排除，不是空白；仅在日期区间比较中跳过。
+    range_date = case((_Row.run_on.in_(invalid), None), else_=shown_date) if invalid else shown_date
+    return {**HEADER_COLUMNS, "run_on": HeaderColumn(shown_date, date_range_column=range_date)}
+
+
+def _filters(db: Session, data: dict[str, Any], columns: dict[str, HeaderColumn], header_except: str | None = None) -> list:
     filters = []
     for field in FILTER_FIELDS:
         text = str(data.get(field) or "").strip()
-        if not text:
+        if not text or field == header_except:
             continue
         if field == "run_on":
             parsed = parse_run_on(text)
@@ -164,6 +196,7 @@ def _filters(data: dict[str, Any]) -> list:
                 filters.append(_Row.run_on.in_(_run_on_lookup_values(parsed)))
             continue
         filters.append(like_contains(getattr(_Row, field), text))
+    filters.extend(header_filter_clauses(db, columns, data.get("field_filters"), except_field=header_except))
     return filters
 
 
@@ -175,18 +208,35 @@ def _present(row: _Row) -> dict[str, Any]:
 
 def get_list(db: Session, data: dict[str, Any] | None) -> dict[str, Any]:
     payload = data or {}
-    filters = _filters(payload)
+    columns = _query_columns(db, payload)
+    filters = _filters(db, payload, columns)
+    spec = columns.get(str(payload.get("sort_field") or "").strip())
+    direction = str(payload.get("sort_dir") or "").strip()
+    order = (_Row.source_row_no.asc(),)
+    if spec and direction in {"asc", "desc"}:
+        order = header_sort_clauses(spec, direction, _Row.id)
     result = paginate_select(
         db,
         select(_Row).where(*filters),
         select(func.count()).select_from(_Row).where(*filters),
         payload,
-        order_by=(_Row.source_row_no.asc(),),
+        order_by=order,
         clamp_page=True,
     )
     for item in result["items"]:
         item["run_on"] = display_run_on(item.get("run_on"))
     return result
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    columns = _query_columns(db, data, taking_values=True)
+    return header_column_values(
+        db,
+        columns,
+        data,
+        lambda stmt, payload, field: stmt.where(*_filters(db, payload, columns, header_except=field)),
+        id_column=_Row.id,
+    )
 
 
 def import_sheet(db: Session, path: str | Path) -> int:

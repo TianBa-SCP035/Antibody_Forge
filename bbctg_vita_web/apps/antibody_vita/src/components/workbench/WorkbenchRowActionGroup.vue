@@ -1,6 +1,6 @@
 <template>
   <div class="action-cell" :class="{ 'is-compact': compact }" @click.stop>
-    <el-button-group :class="{ 'mol-round-actions': round }">
+    <el-button-group>
       <slot />
     </el-button-group>
   </div>
@@ -14,7 +14,6 @@ export default {
   components: { ElButtonGroup },
   props: {
     compact: Boolean,
-    round: Boolean,
   },
 }
 </script>
@@ -31,7 +30,7 @@ export default {
   justify-content: flex-end;
 }
 
-.is-compact :deep(.el-button-group) {
+.action-cell :deep(.el-button-group) {
   display: inline-flex;
   flex-wrap: nowrap;
   vertical-align: middle;

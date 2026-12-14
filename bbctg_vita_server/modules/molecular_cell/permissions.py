@@ -5,15 +5,16 @@ from core.module_spec import ModuleAccess, action, data, job, menu, page
 
 # 管理人菜单及动作按在职工号判定；审核动作不使用总管理身份兜底。
 TOTAL_ADMIN_JOB_NO = "BJ1404"
+INBOUND_VIEW_PERMISSION = "molecular.library_inbound.view"
+CHECKOUT_VIEW_PERMISSION = "molecular.cell_checkout.view"
+MRNA_CHECKOUT_VIEW_PERMISSION = "molecular.mrna.checkout.view"
 INBOUND_MANAGE_PERMISSION = "molecular.library_inbound.manage"
 CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
 CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 MRNA_CHECKOUT_REVIEW_PERMISSION = "molecular.mrna.checkout.review"
-CHECKOUT_HOLDER_PERMISSIONS = (
-    CHECKOUT_MANAGE_PERMISSION,
-    CHECKOUT_REVIEW_PERMISSION,
-    MRNA_CHECKOUT_REVIEW_PERMISSION,
-)
+INBOUND_READ = (INBOUND_VIEW_PERMISSION, INBOUND_MANAGE_PERMISSION)
+CELL_CHECKOUT_READ = (CHECKOUT_VIEW_PERMISSION, CHECKOUT_REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)
+MRNA_CHECKOUT_READ = (MRNA_CHECKOUT_VIEW_PERMISSION, MRNA_CHECKOUT_REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)
 
 # 可单独授权的建库类型：配了其中几种的人在文库构建里只能看、改这些类型的工单（改仍要编辑或质检权限）；
 # 一个都没配的不限；七种都配上则一张工单都看不到（空集），页面仍可进，出库审核不按这个空范围收窄。
@@ -239,8 +240,14 @@ ACCESS = ModuleAccess(
         action("molecular.lnp_weekly.confirm", "确认每周LNP需求", resource="lnp_weekly", action="confirm",
                ui_key="molecular.lnp_weekly.confirm_button", parent_code="molecular.page.lnp_weekly",
                sort_order=451, message="没有权限确认每周LNP需求"),
-        page("molecular.page.cell_checkout", "出库审核页", resource="library_checkout",
+        page("molecular.page.cell_checkout", "出库审核（旧页面码，不单独授权）", resource="library_checkout",
              route_path="/molecular-cell/cell-checkout", sort_order=437, message="没有权限访问出库审核"),
+        action(INBOUND_VIEW_PERMISSION, "查看NGS入库记录与图片", resource="library", action="view",
+               parent_code="molecular.page.library", sort_order=437, message="没有权限查看NGS入库记录"),
+        action(CHECKOUT_VIEW_PERMISSION, "查看与导出细胞出库记录", resource="library_checkout", action="view",
+               parent_code="molecular.page.cell_checkout", sort_order=437, message="没有权限查看细胞出库记录"),
+        action(MRNA_CHECKOUT_VIEW_PERMISSION, "查看与导出mRNA出库记录", resource="mrna_library", action="view",
+               parent_code="molecular.page.cell_checkout", sort_order=437, message="没有权限查看mRNA出库记录"),
         action(CHECKOUT_REVIEW_PERMISSION, "库管出库审核与质控", resource="library_checkout",
                action="review", ui_key="molecular.library.cell_checkout.review_button",
                parent_code="molecular.page.cell_checkout", sort_order=438, message="仅库管可审核出库与质控"),

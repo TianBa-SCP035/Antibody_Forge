@@ -32,9 +32,11 @@ from modules.molecular_cell.lnp.amount import (
 )
 from modules.molecular_cell.lnp.caption import match_stock, parse_caption_lines
 from modules.molecular_cell.lnp.location import extend_locations, parse_location_text, require_consecutive
+from modules.molecular_cell.order_list_headers import list_order
 from utils.clock import now_local
 from utils.excel import build_list_workbook, xlsx_response
 from utils.filter_values import like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
@@ -208,8 +210,14 @@ def _alert_ids(db: Session) -> list[int]:
     return [row.id for row in db.scalars(select(_S)).all() if stock_alert(row.inbound_total, row.outbound_total)]
 
 
-def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
-    payload = data or {}
+HEADER_COLUMNS = {
+    "project_code": HeaderColumn(_S.project_code),
+    "library_no": HeaderColumn(_S.library_no),
+    "batch_no": HeaderColumn(_S.batch_no),
+}
+
+
+def _stock_filters(db: Session, payload: dict[str, Any], *, header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(payload.get("keyword") or "").strip()
     if keyword:
@@ -225,13 +233,28 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     if alert_only:
         ids = _alert_ids(db)
         filters.append(_S.id.in_(ids or [-1]))
+    filters.extend(header_filter_clauses(db, HEADER_COLUMNS, payload.get("field_filters"), except_field=header_except))
+    return filters
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_stock_filters(db, payload, header_except=field)),
+        id_column=_S.id,
+    )
+
+
+def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    payload = data or {}
+    filters = _stock_filters(db, payload)
     total_alert = len(_alert_ids(db))
     result = paginate_select(
         db,
         select(_S).where(*filters),
         select(func.count()).select_from(_S).where(*filters),
         payload,
-        order_by=(_S.id.desc(),),
+        order_by=list_order(_S, HEADER_COLUMNS, payload),
         serialize_rows=lambda rows: [serialize_stock(row) for row in rows],
         clamp_page=True,
         stats={"alert": total_alert},
@@ -359,7 +382,7 @@ def _checkout_dict(db: Session, row: _C, stocks: dict[int, _S] | None = None) ->
     return data
 
 
-def _serialize_checkouts(db: Session, rows: list[_C]) -> list[dict[str, Any]]:
+def _serialize_checkouts(db: Session, rows: list[_C], *, include_location: bool) -> list[dict[str, Any]]:
     if not rows:
         return []
     stock_ids = {row.stock_id for row in rows if row.stock_id is not None}
@@ -368,10 +391,14 @@ def _serialize_checkouts(db: Session, rows: list[_C]) -> list[dict[str, Any]]:
         if stock_ids
         else {}
     )
-    return [_checkout_dict(db, row, stocks) for row in rows]
+    items = [_checkout_dict(db, row, stocks) for row in rows]
+    if not include_location:
+        for item in items:
+            item.pop("location_text", None)
+    return items
 
 
-def list_checkouts(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+def list_checkouts(db: Session, data: dict[str, Any], *, include_location: bool = True) -> dict[str, Any]:
     payload = data or {}
     filters = []
     status = str(payload.get("status") or "").strip()
@@ -385,7 +412,7 @@ def list_checkouts(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(func.count()).select_from(_C).where(*filters),
         payload,
         order_by=(_C.id.desc(),),
-        serialize_rows=lambda rows: _serialize_checkouts(db, rows),
+        serialize_rows=lambda rows: _serialize_checkouts(db, rows, include_location=include_location),
         clamp_page=True,
     )
 
@@ -442,14 +469,16 @@ def _selected_checkout_ids(raw: Any) -> list[int]:
     return ids
 
 
-def export_checkouts(db: Session, data: dict[str, Any]):
+def export_checkouts(db: Session, data: dict[str, Any], *, include_location: bool = True):
     wanted = _selected_checkout_ids((data or {}).get("ids"))
     rows_found = db.scalars(select(_C).where(_C.id.in_(wanted))).all()
     by_id = {int(row.id): row for row in rows_found}
     if any(item not in by_id for item in wanted):
         raise ValueError("勾选的出库申请不存在")
-    items = _serialize_checkouts(db, [by_id[item] for item in wanted])
-    headers = ["出库单号", "靶点名称", "批号", "出库量", "状态", "申请人", "审核人", "审核意见", "库位置"]
+    items = _serialize_checkouts(db, [by_id[item] for item in wanted], include_location=include_location)
+    headers = ["出库单号", "靶点名称", "批号", "出库量", "状态", "申请人", "审核人", "审核意见"]
+    if include_location:
+        headers.append("库位置")
     rows: list[list[Any]] = []
     for index, item in enumerate(items):
         if index:
@@ -463,8 +492,9 @@ def export_checkouts(db: Session, data: dict[str, Any]):
             item.get("applicant"),
             item.get("reviewer"),
             item.get("review_note"),
-            item.get("location_text"),
         ])
+        if include_location:
+            rows[-1].append(item.get("location_text"))
     output, filename = build_list_workbook(sheet_title="mRNA出库审核", filename_prefix="mRNA出库审核", headers=headers, rows=rows)
     return xlsx_response(output, filename)
 

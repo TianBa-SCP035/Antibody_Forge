@@ -978,16 +978,8 @@ VALUE_COLUMNS: dict[str, HeaderColumn] = {
 }
 
 
-def sees_cancelled(scopes: frozenset[str] | set[str]) -> bool:
-    """已取消工单只给全部编辑，或同时具备亲和力和流式权限的人看。"""
-    return "full" in scopes or {"affinity", "flow"} <= set(scopes)
-
-
-def asks_for_cancelled(data: dict[str, Any] | None, *, apply_view: bool = True) -> bool:
-    """没在状态条件里点上「已取消」时，列表默认不含取消单。排除其他状态、却没排除已取消，也算点上了。"""
-    payload = data or {}
-    if apply_view and str(payload.get("view_group") or "").strip() == "cancelled":
-        return True
+def asks_for_cancelled(payload: dict[str, Any]) -> bool:
+    """只有显式选值或勾回默认未选的「已取消」才纳入；排除其他状态不算。"""
     if STATUS_CANCELLED in filter_terms(payload.get("status")):
         return True
     raw_filters = payload.get("field_filters")
@@ -999,9 +991,6 @@ def asks_for_cancelled(data: dict[str, Any] | None, *, apply_view: bool = True) 
         if STATUS_CANCELLED in filter_terms(item.get("values")):
             return True
         if STATUS_CANCELLED in filter_terms(item.get("include")):
-            return True
-        exclude = filter_terms(item.get("exclude"))
-        if exclude and STATUS_CANCELLED not in exclude and item.get("values") is None:
             return True
     return False
 
@@ -1022,14 +1011,14 @@ def _apply_list_filters(
     apply_quick: bool = True,
     db: Session | None = None,
     header_except: str | None = None,
-    include_cancelled: bool = True,
-    count_cancelled: bool = False,
+    status_options: bool = False,
 ):
     filters = []
-    hide_cancelled = not include_cancelled or (
-        not count_cancelled and not asks_for_cancelled(data, apply_view=apply_view)
-    )
-    if hide_cancelled:
+    view_group = str(data.get("view_group") or "").strip()
+    # 旧的 cancelled 视图等价于只看已取消，统计也遵守。状态菜单需列出可勾回的选项。
+    if view_group == "cancelled":
+        filters.append(DiscoverySynthesisOrder.status == STATUS_CANCELLED)
+    elif not status_options and not asks_for_cancelled(data):
         filters.append(DiscoverySynthesisOrder.status != STATUS_CANCELLED)
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -1201,7 +1190,6 @@ def _apply_list_filters(
     )
 
     if apply_view:
-        view_group = str(data.get("view_group") or "").strip()
         if view_group == "wait_order":
             filters.append(DiscoverySynthesisOrder.status == STATUS_WAIT_ORDER)
         elif view_group == "synthesizing":
@@ -1216,8 +1204,6 @@ def _apply_list_filters(
             filters.append(DiscoverySynthesisOrder.status == STATUS_COMPLETED)
         elif view_group == "engineering":
             filters.append(DiscoverySynthesisOrder.order_kind == ORDER_KIND_ENGINEERING)
-        elif view_group == "cancelled":
-            filters.append(DiscoverySynthesisOrder.status == STATUS_CANCELLED)
 
     if apply_quick:
         quick_filter = str(data.get("quick_filter") or "").strip()
@@ -1398,7 +1384,7 @@ def settle_queue_after_sync(db: Session, *, queue_locked: bool = False) -> None:
     repack_queue(db, QUEUE_SPEC)
 
 
-def _list_stats(db: Session, payload: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, int]:
+def _list_stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
     stmt = _apply_list_filters(
         select(
             func.count(),
@@ -1456,7 +1442,6 @@ def _list_stats(db: Session, payload: dict[str, Any], *, include_cancelled: bool
         apply_view=False,
         apply_quick=False,
         db=db,
-        include_cancelled=include_cancelled,
     )
     row = db.execute(stmt).one()
     return {
@@ -1489,15 +1474,14 @@ def _advance_passed_plan_dates(db: Session) -> None:
     db.expire_all()
 
 
-def get_list(db: Session, data: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, Any]:
+def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _advance_passed_plan_dates(db)
     payload = data or {}
-    stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
+    stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db)
     count_stmt = _apply_list_filters(
         select(func.count()).select_from(DiscoverySynthesisOrder),
         payload,
         db=db,
-        include_cancelled=include_cancelled,
     )
     return paginate_select(
         db,
@@ -1506,11 +1490,11 @@ def get_list(db: Session, data: dict[str, Any], *, include_cancelled: bool = Tru
         payload,
         order_by=_list_order(payload),
         serialize_rows=lambda rows: serialize_orders(db, list(rows)),
-        stats=_list_stats(db, payload, include_cancelled=include_cancelled),
+        stats=_list_stats(db, payload),
     )
 
 
-def get_column_values(db: Session, data: dict[str, Any], *, include_cancelled: bool = True) -> dict[str, Any]:
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _advance_passed_plan_dates(db)
     return header_column_values(
         db,
@@ -1521,8 +1505,7 @@ def get_column_values(db: Session, data: dict[str, Any], *, include_cancelled: b
             payload,
             db=db,
             header_except="status" if field == STATUS_BREAKDOWN_FIELD else field,
-            include_cancelled=include_cancelled,
-            count_cancelled=include_cancelled and field == "status",
+            status_options=field == "status",
         ),
         id_column=DiscoverySynthesisOrder.id,
     )
@@ -2481,7 +2464,6 @@ def export_list_workbook(
     *,
     hide_corp: bool = False,
     keep_engineering_rows: bool = False,
-    include_cancelled: bool = True,
 ) -> tuple[BytesIO, str]:
     _advance_passed_plan_dates(db)
     payload = data or {}
@@ -2502,7 +2484,7 @@ def export_list_workbook(
                 with_flow_page.append(("是否有细胞", "flow_has_cell"))
                 with_flow_page.append(("计划检测日期", "flow_plan_date"))
         columns = with_flow_page
-    stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db, include_cancelled=include_cancelled)
+    stmt = _apply_list_filters(select(DiscoverySynthesisOrder), payload, db=db)
     rows = db.scalars(stmt.order_by(*_list_order(payload))).all()
     affinity_files.apply_upload_dates(db, rows, commit=True, refill_cleared_flow=False)
     headers = [header for header, _ in columns]

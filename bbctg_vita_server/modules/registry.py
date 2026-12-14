@@ -102,8 +102,8 @@ def _merge_resources() -> dict[str, str]:
 
 PERMISSION_INDEX = _index_permissions()
 PERMISSIONS: dict[str, Permission] = {code: permission for code, (_access, permission) in PERMISSION_INDEX.items()}
-# 普通超管兜底不包含这些数据权限；是否有权以个人覆盖为准。
-SUPERUSER_EXPLICIT_CODES = frozenset({discovery.VIEW_POSITIVE_RATE})
+# 超管默认可查看；这些字段仍遵守显式的个人禁止。
+SUPERUSER_DENIABLE_CODES = frozenset({discovery.VIEW_POSITIVE_RATE})
 # 管理人特例只适用于登记它的模块，鉴权层无需反向导入业务服务。
 HOLDER_ADMIN_JOBS = {molecular_cell.ACCESS.module: molecular_cell.TOTAL_ADMIN_JOB_NO}
 # 业务模块（系统管理以外）的页面权限码；公共选项接口按“能打开任一业务页面”放行。

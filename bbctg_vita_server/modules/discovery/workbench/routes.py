@@ -9,10 +9,11 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require
+from modules.auth.permissions import UserContext, get_user_context, require, require_holder
 from modules.system.audit_routes import audit_quiet
 from modules.discovery.workbench import cell_bank, prior_screening, service
 from modules.molecular_cell.detection_synthesis.service import orders_for_plates
+from modules.molecular_cell.permissions import CHECKOUT_REVIEW_PERMISSION
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
 
@@ -21,7 +22,6 @@ WORKBENCH_VIEW_PERMISSION = "discovery.page.workbench"
 WORKBENCH_EDIT_PERMISSION = "discovery.workbench.edit"
 WORKBENCH_IMMUNE_EDIT_PERMISSION = "discovery.workbench.immune_edit"
 WORKBENCH_WRITE_PERMISSIONS = (WORKBENCH_EDIT_PERMISSION, WORKBENCH_IMMUNE_EDIT_PERMISSION)
-CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
 
 
 WorkbenchFields = fields_request_model("DiscoveryWorkbenchFields", service.FIELDS)
@@ -253,7 +253,9 @@ def save_cell_bank(
     return success(cell_bank.save_record(db, data.model_dump(), created_by=actor_name(current_user)))
 
 
-@router.post("/cell_bank/checkout", dependencies=[require(CHECKOUT_REVIEW_PERMISSION, audit="发现留存细胞出库")])
+@router.post("/cell_bank/checkout", dependencies=[
+    require_holder(CHECKOUT_REVIEW_PERMISSION, include_total_admin=False, audit="发现留存细胞出库"),
+])
 def checkout_cell_bank(
     data: CellBankCheckoutRequest,
     db: Session = Depends(get_db),

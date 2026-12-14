@@ -1,12 +1,11 @@
 <template>
-  <WorkbenchRowActionGroup round>
+  <WorkbenchRowActionGroup>
     <el-button
       class="list-table-action-btn"
       type="primary"
       plain
-      round
       :icon="Document"
-      :class="{ 'no-permission-btn': !canView }"
+      :disabled="!canView"
       :title="!canView ? '您没有权限查看文库质检' : ''"
       @click="$emit('qc', row)"
     >
@@ -17,9 +16,8 @@
       class="list-table-action-btn"
       type="warning"
       plain
-      round
       :icon="Histogram"
-      :class="{ 'no-permission-btn': !canFill }"
+      :disabled="!canFill"
       :title="!canFill ? '您没有权限修改库容' : '按板号和菌落数算库容'"
       @click="$emit('capacity', row)"
     >
@@ -29,9 +27,8 @@
       class="list-table-action-btn"
       type="success"
       plain
-      round
       :icon="CopyDocument"
-      :class="{ 'no-permission-btn': !canHandoffThis }"
+      :disabled="!canHandoffThis"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >
@@ -41,9 +38,8 @@
       class="list-table-action-btn"
       type="danger"
       plain
-      round
       :icon="Delete"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="!canEdit ? '您没有权限删除工单' : ''"
       @click="$emit('delete', row)"
     >

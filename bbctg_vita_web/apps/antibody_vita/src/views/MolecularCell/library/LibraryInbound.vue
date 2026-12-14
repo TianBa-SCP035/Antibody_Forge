@@ -139,10 +139,9 @@ onBeforeUnmount(() => {
           <span v-if="group.legacy" class="legacy-tag">原有位置</span>
           <ElButton
             v-if="canEdit && !group.legacy"
-            class="list-table-action-btn mol-round-action"
+            class="list-table-action-btn"
             type="danger"
             plain
-            round
             :icon="Delete"
             @click="removeBatch(group)"
           >
@@ -173,7 +172,7 @@ onBeforeUnmount(() => {
             :show-file-list="false"
             :http-request="(request) => uploadImages(batch, request)"
           >
-            <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round :icon="Upload">上传图片</ElButton>
+            <ElButton class="list-table-action-btn" type="primary" plain :icon="Upload">上传图片</ElButton>
           </ElUpload>
           <button
             v-for="image in batch.images || []"
@@ -194,13 +193,12 @@ onBeforeUnmount(() => {
           </ElTableColumn>
           <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" />
           <ElTableColumn prop="inbound_on" label="入库日期" width="120" />
-          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="140" align="center">
+          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="108" align="center">
             <template #default="{ row }">
               <ElButton
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 @click="removeRow(row)"
               >

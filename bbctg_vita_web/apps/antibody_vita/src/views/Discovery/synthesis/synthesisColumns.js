@@ -90,6 +90,52 @@ export const STATUS_FILTER_GROUPS = [
   { label: '亲和力', options: AFFINITY_STATUS_OPTIONS },
   { label: '流式', options: FLOW_FILTER_OPTIONS },
 ];
+
+/** 快捷入口和状态菜单共用一份选值，旧的纯排除条件不代表勾回已取消。 */
+export function cancelledMode(filter) {
+  if (filter?.exclude?.includes('已取消')) return 'hide';
+  if (filter?.values) {
+    if (!filter.values.includes('已取消')) return 'hide';
+    return filter.values.length === 1 ? 'only' : 'include';
+  }
+  return filter?.include?.includes('已取消') ? 'include' : 'hide';
+}
+
+export function withCancelledMode(filter, mode) {
+  if (mode === 'only') return { values: ['已取消'] };
+  const values = filter?.values?.filter((value) => value !== '已取消') || [];
+  if (values.length) return { values: mode === 'include' ? [...values, '已取消'] : values };
+  const exclude = filter?.exclude?.filter((value) => value !== '已取消') || [];
+  if (mode === 'include') return exclude.length ? { exclude, include: ['已取消'] } : { include: ['已取消'] };
+  return exclude.length ? { exclude: [...exclude, '已取消'] } : null;
+}
+
+export function restoreCancelledFilters(query, headers) {
+  if (query.view_group === 'cancelled') {
+    query.view_group = '';
+    query.status = '已取消';
+  }
+  // 旧缓存可能同时留下顶部选值和表头排除，按页面显示的顶部选值恢复。
+  const terms = Array.isArray(query.status) ? query.status : [query.status];
+  const filter = headers.status;
+  if (terms.includes('已取消') || (terms.some(Boolean) && cancelledMode(filter) !== 'hide')) {
+    delete headers.status;
+    return;
+  }
+  if (Array.isArray(filter?.exclude) && !filter.values && !filter.include?.includes('已取消') && !filter.exclude.includes('已取消')) {
+    filter.exclude = [...filter.exclude, '已取消'];
+  }
+}
+
+export function syncCancelledScope(query, filter) {
+  if (cancelledMode(filter) === 'hide') return;
+  const conflictingStage = ['wait_order', 'synthesizing', 'assay', 'completed'].includes(query.view_group);
+  if (!conflictingStage && query.quick_filter !== 'unassigned') return;
+  if (conflictingStage) query.view_group = '';
+  if (query.quick_filter === 'unassigned') query.quick_filter = '';
+  query.page = 1;
+}
+
 const TARGET_TYPE_OPTIONS = [
   '分泌型',
   'I型跨膜',

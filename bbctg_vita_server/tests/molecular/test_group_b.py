@@ -552,6 +552,7 @@ class GroupBTests(DbTestCase):
         paths = {path for path, _route in api_routes() if "group-b" in path}
         self.assertEqual(paths, {
             "/api/molecular-cell/group-b/list",
+            "/api/molecular-cell/group-b/column_values",
             "/api/molecular-cell/group-b/save",
             "/api/molecular-cell/group-b/conclude",
             "/api/molecular-cell/group-b/close",

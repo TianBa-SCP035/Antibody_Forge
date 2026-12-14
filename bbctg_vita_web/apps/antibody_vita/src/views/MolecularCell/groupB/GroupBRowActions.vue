@@ -1,12 +1,11 @@
 <template>
-  <WorkbenchRowActionGroup round>
+  <WorkbenchRowActionGroup>
     <el-button
       class="list-table-action-btn"
       type="info"
       plain
-      round
       :icon="CircleCheck"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="concludeTitle"
       @click="$emit('close', row)"
     >
@@ -16,9 +15,8 @@
       class="list-table-action-btn"
       type="danger"
       plain
-      round
       :icon="Delete"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="deleteTitle"
       @click="$emit('delete', row)"
     >

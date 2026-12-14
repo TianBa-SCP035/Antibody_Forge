@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.order_list_headers import list_order
 from models.discovery import DiscoverySynthesisOrder
 from models.molecular_cell import (
     MolecularGroupAFile,
@@ -43,6 +44,7 @@ from modules.molecular_cell.transfection.service import (
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import normalize_target_codes, parse_row_id
 from utils.pagination import paginate_select
@@ -269,7 +271,22 @@ def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))
 
 
-def _filters(data: dict[str, Any]) -> list[Any]:
+# 状态和来源、验证单号均由 serialize_rows 换算，不能直接按原始列筛选。
+HEADER_COLUMNS = {
+    "group_a_order_id": HeaderColumn(_O.group_a_order_id),
+    "system_order_no": HeaderColumn(_O.system_order_no),
+    "source_order_no": HeaderColumn(_O.source_order_no),
+    "synthesis_code": HeaderColumn(_O.synthesis_code),
+    "batch_label": HeaderColumn(_O.batch_label),
+    "project_code": HeaderColumn(_O.project_code),
+    "pm": HeaderColumn(_O.pm),
+    "start_date": HeaderColumn(_O.start_date, "date"),
+    "conclude_date": HeaderColumn(_O.conclude_date, "date"),
+    "transfection_order_id": HeaderColumn(_O.transfection_order_id),
+}
+
+
+def _filters(data: dict[str, Any], *, header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -290,6 +307,7 @@ def _filters(data: dict[str, Any]) -> list[Any]:
     status = str(data.get("status") or "").strip()
     if status:
         filters.append(_status_clause(status))
+    filters.extend(header_filter_clauses(None, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
 
 
@@ -337,10 +355,18 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
         payload,
-        order_by=(_O.id.desc(),),
+        order_by=list_order(_O, HEADER_COLUMNS, payload),
         serialize_rows=lambda rows: serialize_rows(db, rows),
         clamp_page=True,
         stats=_stats(db, payload),
+    )
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_filters(payload, header_except=field)),
+        id_column=_O.id,
     )
 
 

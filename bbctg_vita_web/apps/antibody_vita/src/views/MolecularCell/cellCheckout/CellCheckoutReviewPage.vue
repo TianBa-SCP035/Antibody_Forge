@@ -126,7 +126,7 @@
                 <el-table-column prop="cell_kind" label="细胞类型" width="88" />
                 <el-table-column prop="cell_count" label="细胞数" width="88" show-overflow-tooltip />
                 <el-table-column prop="tube_count" label="管数" width="58" align="center" />
-                <el-table-column v-if="canReview" prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
+                <el-table-column v-if="canSeeLocation" prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
                 <el-table-column prop="remark" label="备注" min-width="110" show-overflow-tooltip />
                 <el-table-column label="库管质控" min-width="330">
                   <template #default="{ row: item }">
@@ -320,7 +320,7 @@ import {
 import { MRNA_REVIEW } from '#/api/molecularMrna'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { listRequestMixin } from '#/utils/listPage'
-import { canHold, canReviewAsHolder, CHECKOUT_MANAGE } from '#/utils/molecularManage'
+import { canReviewAsHolder, canViewManaged, CELL_CHECKOUT_READ, isSuperuser, MRNA_CHECKOUT_READ } from '#/utils/molecularManage'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import CheckoutSection from './CheckoutSection.vue'
 import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
@@ -382,11 +382,14 @@ export default {
     canReview() {
       return canReviewAsHolder(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
+    canSeeLocation() {
+      return isSuperuser(useUserStore().userInfo) || this.canReview
+    },
     canSeeCell() {
-      return canHold(useUserStore().userInfo, CHECKOUT_MANAGE, LIBRARY_CHECKOUT_REVIEW)
+      return canViewManaged(useUserStore().userInfo, ...CELL_CHECKOUT_READ)
     },
     canSeeMrna() {
-      return canHold(useUserStore().userInfo, CHECKOUT_MANAGE, MRNA_REVIEW)
+      return canViewManaged(useUserStore().userInfo, ...MRNA_CHECKOUT_READ)
     },
     canReviewMrna() {
       return canReviewAsHolder(useUserStore().userInfo, MRNA_REVIEW)

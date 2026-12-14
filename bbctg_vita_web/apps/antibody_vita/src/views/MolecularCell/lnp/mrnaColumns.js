@@ -1,4 +1,4 @@
-import { createColumnOrder, defineFields, sheetColumns } from '#/components/workbench'
+import { createColumnOrder, defineFields, headerMenuColumns, sheetColumns } from '#/components/workbench'
 
 export const MRNA_VIEW_PREFS_KEY = 'mrnaLibraryWorkbench.v1'
 
@@ -7,12 +7,14 @@ const readonly = (hint, width) => ({ readonly: true, width, lockHint: hint })
 export const FIELDS = defineFields({
   project_code: {
     label: '项目编号',
+    header: { type: 'text', values: 'recent' },
     max: 64,
-    list: { show: true, minWidth: 110 },
-    sheet: { minWidth: 110 },
+    list: { show: true, minWidth: 116 },
+    sheet: { minWidth: 116 },
   },
   library_no: {
     label: '库编号',
+    header: { type: 'text', values: 'recent' },
     max: 64,
     list: { show: true, width: 110 },
     sheet: { width: 110 },
@@ -37,6 +39,7 @@ export const FIELDS = defineFields({
   },
   batch_no: {
     label: '批号',
+    header: { type: 'text', values: 'recent' },
     max: 64,
     list: { show: true, width: 100 },
     sheet: { width: 100 },
@@ -120,5 +123,6 @@ export const SHEET_EDITABLE = new Set([
   'tube_count',
 ])
 
+export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
 export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS)

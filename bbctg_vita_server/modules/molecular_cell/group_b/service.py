@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 from core.errors import ConflictError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
+from modules.molecular_cell.order_list_headers import list_order
 from models.molecular_cell import MolecularGroupBOrder
 from utils.clock import today_local
 from utils.filter_values import like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
 from utils.model_fields import clean_field, clean_text, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
@@ -200,7 +202,20 @@ def needs_edit_permission(payload: dict[str, Any] | None) -> bool:
     return any(key in data for key in EDIT_FIELDS)
 
 
-def _filters(data: dict[str, Any]) -> list[Any]:
+HEADER_COLUMNS = {
+    "group_b_order_id": HeaderColumn(_O.group_b_order_id),
+    "project_code": HeaderColumn(_O.project_code),
+    "project_level": HeaderColumn(_O.project_level, order=LEVEL_OPTIONS),
+    "ordered_by": HeaderColumn(_O.ordered_by),
+    "order_date": HeaderColumn(_O.order_date, "date"),
+    "status": HeaderColumn(_O.status, order=STATUS_OPTIONS),
+    "start_date": HeaderColumn(_O.start_date, "date"),
+    "conclude_date": HeaderColumn(_O.conclude_date, "date"),
+    "remark": HeaderColumn(_O.remark),
+}
+
+
+def _filters(data: dict[str, Any], *, header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -213,8 +228,9 @@ def _filters(data: dict[str, Any]) -> list[Any]:
             like_contains(_O.plasmid_destination, keyword),
         ))
     status = str(data.get("status") or "").strip()
-    if status:
+    if status and header_except != "status":
         filters.append(_status_clause(status))
+    filters.extend(header_filter_clauses(None, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
 
 
@@ -228,8 +244,8 @@ def _status_clause(status: str):
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
-    filtered = {key: value for key, value in (data or {}).items() if key != "status"}
-    counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
+    filters = _filters(data, header_except="status")
+    counts = dict(db.execute(select(_O.status, func.count()).where(*filters).group_by(_O.status)).all())
     return {
         tile: sum(int(counts.get(name) or 0) for name in members)
         for tile, members in TILE_FILTERS.items()
@@ -244,10 +260,18 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
         payload,
-        order_by=(_O.id.desc(),),
+        order_by=list_order(_O, HEADER_COLUMNS, payload),
         serialize_rows=lambda rows: [row.to_dict() for row in rows],
         clamp_page=True,
         stats=_stats(db, payload),
+    )
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_filters(payload, header_except=field)),
+        id_column=_O.id,
     )
 
 

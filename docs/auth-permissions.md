@@ -6,9 +6,9 @@
 
 权限采用 **RBAC + 权限包 + 个人覆盖**，与 `sys_user` 上的部门/组别等组织字段**解耦**。
 
-`require` 和 `require_holder` 共用权限码登记与审计校验。普通权限用 `UserContext.allows()`，超管仍须单独授权的码由 `SUPERUSER_EXPLICIT_CODES` 声明。管理人入口用 `UserContext.holds()`，总管理工号只在 `HOLDER_ADMIN_JOBS` 登记的模块内生效；审核动作指定 `include_total_admin=False`，必须实际持有审核码。首页快捷入口、登录起始页与侧栏均用 `routeAccessRoles` 构造菜单身份，工号标记不作为可分配的权限码。
+`require`、`require_managed_view` 和 `require_holder` 共用权限码登记与审计校验。普通权限用 `UserContext.allows()`；管理台查询、预览和导出用 `can_view_managed()`，允许超管查看。管理人操作用 `holds()`，总管理工号只在 `HOLDER_ADMIN_JOBS` 登记的模块内生效；审核动作指定 `include_total_admin=False`，必须实际持有审核码。首页快捷入口、登录起始页与侧栏均用 `routeAccessRoles` 构造菜单身份，工号标记不作为可分配的权限码。
 
-入库记录和出库审核的菜单未读查询沿用对应页面的持码条件，不依赖旧页面码。仅持审核码可进入对应审核区块，但不因此获得管理人角标。父菜单只汇总当前可见的子菜单，切换账号后重新计算。
+入库记录和出库审核的菜单、入口和未读查询沿用对应页面的查看条件，不依赖旧页面码。只读用户、仅持审核码的用户和超管不因可见获得管理人角标。父菜单只汇总当前可见的子菜单，切换账号后重新计算。
 
 ```mermaid
 erDiagram
@@ -139,7 +139,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.synthesis_progress.eng_edit` | action | 改造实验员操作合成与验证：只管改造、内部转染、改亚型的工单。可新建这类工单（下单人填本人，PM 默认本人可改，负责人不可填），可修改其中除负责人、靶点底色、亲和力与流式外的全部字段（含状态、合成订单与到货信息、合成公司），可调整排序、删除未关联 One 的工单；能看到这类工单的合成公司。不能认领 |
 | `discovery.synthesis_progress.affinity_edit` | action | 亲和力操作合成与验证：在状态列往返修改亲和力实验状态（待检测/检测中/已完成），并编辑亲和力人员、亲和力结果、亲和力日期、未出原因（填亲和力日期时亲和力人员为空会自动填本人）；不能打回已完成的工单 |
 | `discovery.synthesis_progress.flow_edit` | action | 流式操作合成与验证：在状态列往返修改流式实验状态（待检测/已完成/不做），并编辑流式日期、流式说明；不能打回已完成的工单。与亲和力权限同时具备时，可在有未出原因时把亲和力标为已完成（结案），也可把已完成的工单打回待检测重做，或把任何未取消的工单改为已取消（不能从已取消改回） |
-| `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进角色包。超管的权限列表默认不含这个码，只有个人 allow 且没有 deny 才加进去。能不能看这两列按权限列表判断，不用 `allows()` |
+| `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进默认角色包。按有效权限列表判断，超管默认可看，个人显式 deny 时隐藏 |
 
 写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。权限码和菜单开关（`menu.discovery` / `menu.discovery.workbench` / `menu.discovery.legacy_workbench` / `menu.discovery.ngs` / `menu.discovery.synthesis_progress`）在 `modules/discovery/permissions.py`。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
 
@@ -152,8 +152,11 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.phage_ngs.sample` | action | 无 `molecular.library.type.phage_ngs` 时可新建噬菌体 NGS，并只读写样品 12 项（逐格必填，新建默认抗体发现与噬菌体质粒）。不进角色包 |
 | `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
 | `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注与未读仅落在噬菌体展示）。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
-| `molecular.library_inbound.manage` | action | NGS入库记录菜单、列表、传图和删除。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
-| `molecular.cell_checkout.manage` | action | 出库审核菜单，细胞块和 mRNA 块都能看、能导出。审核按钮仍只认各自的审核码。总管理工号 BJ1404 也能进。超级管理员不放行。不进角色包，不授予 |
+| `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图和删除 |
+| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置 |
+| `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
+| `molecular.library_inbound.manage` | action | 入库记录查看、传图和删除；总管理工号 BJ1404 同权。超管仅凭身份只能查看 |
+| `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理工号 BJ1404 及超管也可查看、导出。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
 | `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |
 | `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |
 | `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），一个都没配的不限；七种都配上则一张工单都看不到，页面仍可进，出库审核不收窄 |
@@ -189,7 +192,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。只删每周需求这一行，同时仍认 `molecular.lnp.manage`。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单：查询、手建、从免疫方案带出。浓度和项目负责人不自动填 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、入库、申请出库、上传流式图。出库审核不在这一页 |
-| `molecular.mrna.checkout.review` | action | 审核 mRNA 出库，并进入出库审核页的 mRNA 块（列出、导出、通过、驳回）。也能打开细胞出库列表、导出和下载质控图，不能审核细胞，也不能改质控或看到冻存位置。不进角色权限包。没有这个码不显示 mRNA 块 |
+| `molecular.mrna.checkout.review` | action | 进入出库审核页的 mRNA 块（列出、导出、通过、驳回），不授予细胞块列表、导出、质控和图片权限。不进默认角色权限包 |
 | `molecular.page.lnp_weekly` | page | 每周 LNP 需求：查看当周清单、生成当周清单 |
 | `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改。不进角色权限包 |
 
@@ -230,7 +233,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `operator` | 业务员 | 血清 + 镁伽日常编辑；工作台默认使用草稿编辑和实验保障权限，无工作台全部编辑、`edit_all`、`auto_update`、删工单等管理权限 |
 | `system_admin` | 系统管理 | `system.*` 全部 10 个权限点 |
 
-**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 即 bypass 全部权限，**无需**绑定角色或权限包（见 `vita-database.sql` 文末注释）。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮），免得有「管理用户」权限的人借此拿到全部权限。
+**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 无需绑定角色或权限包，默认拥有全部登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮）。
 
 实际授权流程：**给用户分配角色** → 角色绑权限包 → 展开为权限点；另可对单用户设置 `allow` / `deny` 覆盖。
 
@@ -241,7 +244,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 ```mermaid
 flowchart TD
   U[sys_user] --> SU{is_superuser?}
-  SU -->|是| ALL[除查看合成阳性率外的全部权限码]
+  SU -->|是| ALL[全部登记码减去允许个人禁止且已禁止的字段码]
+  ALL --> CTX
   SU -->|否| R[用户 active 角色]
   R --> B[角色绑定的 active 权限包]
   B --> P[包内已登记权限码并集]
@@ -252,7 +256,7 @@ flowchart TD
 
 规则摘要：
 
-1. **超级管理员**（`is_superuser=true`）：权限列表是代码登记的全部权限码，但 `discovery.synthesis_progress.view_positive_rate` 默认不在里面。这个码只有个人 allow 且没有 deny 时才加进列表；其他码的 deny 对超管无效。`allows()` 仍对超管恒为真，路由放行不变。**不依赖**角色与权限包。
+1. **超级管理员**（`is_superuser=true`）：默认拥有全部登记码。仅 `SUPERUSER_DENIABLE_CODES` 中的字段码接受个人 deny，目前为 `discovery.synthesis_progress.view_positive_rate`；有效权限列表与 `allows()` 同步。管理人和审核人的实持校验不使用全码兜底。
 2. **普通用户**：`角色 → 权限包 → 权限码` 去重；只统计 `status=active` 的角色和包，代码已不登记的权限码忽略。
 3. **个人覆盖**：`allow` 并入集合，`deny` 从集合移除（deny 优先）。
 4. **组织字段**（部门、组别、职位等）不参与上述计算。

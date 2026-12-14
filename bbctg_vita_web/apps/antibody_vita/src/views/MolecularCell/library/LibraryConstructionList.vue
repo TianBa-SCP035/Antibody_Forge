@@ -304,7 +304,7 @@
       <WorkbenchSheet
         v-else
         :row-class-name="workbenchRowClassName"
-        actions-width="460"
+        :actions-width="actionsWidth"
         @checkbox-change="onSheetCheckbox"
         @checkbox-all="onSheetCheckbox"
       >
@@ -422,10 +422,9 @@
         />
         <el-button
           v-if="canEditRow(editingRow) && editingRow.source_discovery_id"
-          class="list-table-action-btn mol-round-action"
+          class="list-table-action-btn"
           type="primary"
           plain
-          round
           :icon="Box"
           title="把来源发现安排在库的冻存细胞提交出库申请"
           @click="openRowCheckout(editingRow)"
@@ -654,12 +653,13 @@ import LibraryRowActions from './LibraryRowActions.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canHold, canManageModule, CHECKOUT_HOLDERS, INBOUND_MANAGE } from '#/utils/molecularManage'
+import { canHold, canViewManaged, CELL_CHECKOUT_READ, CHECKOUT_READ, INBOUND_READ, isSuperuser } from '#/utils/molecularManage'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { getSerumUserName } from '#/utils/serumPermission'
 import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import {
+  BUILD_PHAGE_DISPLAY,
   BUILD_PHAGE_NGS,
   BUILD_PLASMA_NGS,
   BUILD_PLATE,
@@ -920,8 +920,8 @@ export default {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_PAGE_DETAIL)
     },
     canManage() {
-      return canManageModule(useUserStore().userInfo, 'molecular.library.manage')
-        || hasAccessCode(useUserStore().userInfo, 'molecular.library.manage_type.phage_display')
+      const info = useUserStore().userInfo
+      return !isSuperuser(info) && canHold(info, 'molecular.library.manage', 'molecular.library.manage_type.phage_display')
     },
     canNgs() {
       return this.canManage
@@ -936,10 +936,10 @@ export default {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
     },
     canOpenInboundRecords() {
-      return canManageModule(useUserStore().userInfo, INBOUND_MANAGE)
+      return canViewManaged(useUserStore().userInfo, ...INBOUND_READ)
     },
     canOpenCheckoutReview() {
-      return canHold(useUserStore().userInfo, ...CHECKOUT_HOLDERS)
+      return canViewManaged(useUserStore().userInfo, ...CHECKOUT_READ)
     },
     activeType() {
       return this.listQuery.build_type || ''
@@ -994,8 +994,14 @@ export default {
         queryMethod: this.querySheetCatalogOptions,
       })
     },
+    actionsWidth() {
+      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 332 : 240
+    },
     workbenchColumns() {
-      return workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
+      const columns = workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
+      return columns.map((column) => (
+        column.key === 'actions' ? { ...column, width: this.actionsWidth } : column
+      ))
     },
     createRows() {
       return handoffRowsInScope(this.scopesReady ? this.buildTypeEditScope : this.buildTypeScope)
@@ -1702,7 +1708,7 @@ export default {
       ElMessage.success(`已交到 NGS ${done} 条`)
     },
     onCheckoutSubmitted() {
-      if (this.canOpenCheckoutReview) {
+      if (canViewManaged(useUserStore().userInfo, ...CELL_CHECKOUT_READ)) {
         this.openCheckoutReview()
       }
     },

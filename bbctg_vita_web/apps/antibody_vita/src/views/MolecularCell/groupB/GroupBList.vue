@@ -20,7 +20,9 @@
       placeholder="工单号、项目号、靶点、下单人"
       @search="handleFilter"
       @reset="reset"
-    />
+    >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+    </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
@@ -38,9 +40,18 @@
         class="list-data-table"
         style="width: 100%"
         empty-text="还没有 B组单"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
       >
-        <ElTableColumn prop="group_b_order_id" label="内部工单号" min-width="148" />
-        <ElTableColumn label="项目号" min-width="140">
+        <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="148">
+          <template #header>
+            <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_b_order_id" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="project_code" label="项目号" min-width="140">
+          <template #header>
+            <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
+          </template>
           <template #default="{ row }">
             <ElInput
               v-if="openCell(row)"
@@ -56,7 +67,10 @@
             <span v-else>{{ row.project_code || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="项目等级" width="120">
+        <ElTableColumn column-key="project_level" label="项目等级" width="120">
+          <template #header>
+            <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
+          </template>
           <template #default="{ row }">
             <ElSelect
               v-if="openCell(row)"
@@ -90,7 +104,10 @@
             <span v-else>{{ row.target_name || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="下单人" min-width="120">
+        <ElTableColumn column-key="ordered_by" label="下单人" min-width="120">
+          <template #header>
+            <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
+          </template>
           <template #default="{ row }">
             <ElInput
               v-if="openCell(row)"
@@ -106,7 +123,10 @@
             <span v-else>{{ row.ordered_by || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="下单日期" width="150">
+        <ElTableColumn column-key="order_date" label="下单日期" width="150">
+          <template #header>
+            <WorkbenchHeaderLabel label="下单日期" v-bind="headerMenuStates.order_date" />
+          </template>
           <template #default="{ row }">
             <ElDatePicker
               v-if="openCell(row)"
@@ -209,7 +229,10 @@
             <span v-else>{{ row.need_tag || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
+        <ElTableColumn column-key="status" label="状态" min-width="120" align="center" class-name="status-column-cell">
+          <template #header>
+            <WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.status" />
+          </template>
           <template #default="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
@@ -218,18 +241,24 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="开始时间" width="112">
+        <ElTableColumn column-key="start_date" label="开始时间" width="112">
+          <template #header>
+            <WorkbenchHeaderLabel label="开始时间" v-bind="headerMenuStates.start_date" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListStart(row)">
-              <ElButton class="mol-round-action" round size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
+              <ElButton class="list-table-action-btn" plain type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
             <span v-else>{{ row.start_date || '-' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="结束时间" width="112">
+        <ElTableColumn column-key="conclude_date" label="结束时间" width="112">
+          <template #header>
+            <WorkbenchHeaderLabel label="结束时间" v-bind="headerMenuStates.conclude_date" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.conclude_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampListFinish(row)">
-              <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
+              <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>
@@ -250,7 +279,10 @@
             <span v-else>{{ row.inbound_plasmid_name || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="备注" min-width="180">
+        <ElTableColumn column-key="remark" label="备注" min-width="180">
+          <template #header>
+            <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
+          </template>
           <template #default="{ row }">
             <ElInput
               v-if="openRemark(row)"
@@ -266,7 +298,7 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="196" fixed="right" align="center">
+        <ElTableColumn label="操作" width="172" fixed="right" align="center">
           <template #default="{ row }">
             <GroupBRowActions
               v-if="!isTerminalStatus(row.status)"
@@ -279,6 +311,7 @@
         </ElTableColumn>
       </ElTable>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
 
@@ -311,7 +344,14 @@ import {
   GROUP_B_PAGE,
   saveGroupBOrder,
 } from '#/api/molecularGroupB'
-import { WorkbenchStatusEditor } from '#/components/workbench'
+import {
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchStatusEditor,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
+import { orderListHeaders } from '../orderListHeaders'
 import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -345,11 +385,26 @@ const TEXT_KEYS = [
 ]
 const EDIT_ONLY_KEYS = new Set(['eng_requirement', 'plasmid_destination'])
 
+const HEADER_COLUMNS = {
+  group_b_order_id: { label: '内部工单号', type: 'text', values: 'recent' },
+  project_code: { label: '项目号', type: 'text', values: 'recent' },
+  project_level: { label: '项目等级', type: 'enum' },
+  ordered_by: { label: '下单人', type: 'text' },
+  order_date: { label: '下单日期', type: 'date' },
+  status: { label: '状态', type: 'enum', top: { query: 'status', topOnly: ['进行中', '已完成'] } },
+  start_date: { label: '开始时间', type: 'date' },
+  conclude_date: { label: '结束时间', type: 'date' },
+  remark: { label: '备注', type: 'text', values: 'recent' },
+}
+
 export default {
   name: 'GroupBList',
   listFilterKey: 'groupBList',
-  mixins: [listPageMixin],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('group-b', HEADER_COLUMNS, { status: '' })],
   components: {
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     ElButton,
     ElDatePicker,
     ElInput,
@@ -374,7 +429,6 @@ export default {
       list: [],
       total: 0,
       stats: {},
-      listQuery: { page: 1, limit: 20, keyword: '', status: '' },
       baselines: {},
       stamping: {},
     }
@@ -428,13 +482,15 @@ export default {
       return this.loadListPage(fetchGroupBList, '加载 B组抗原细胞系质粒构建失败')
     },
     onPageLoaded(data) {
+      this.listQuery.page = data?.page || this.listQuery.page
       this.list = this.list.map((item) => this.normalizeRow(item))
       this.stats = data?.stats || {}
       this.captureBaselines()
     },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
-      this.getList()
+    headerWriteTop(key, state) {
+      // 卡片按组合状态筛选，表头按行上的原值筛选，尤其不能把「已完成」写回卡片。
+      if (key === 'status') return false
+      return workbenchHeaderMenuMixin.methods.headerWriteTop.call(this, key, state)
     },
     selectStatus(status) {
       this.listQuery.status = this.listQuery.status === status ? '' : status
@@ -624,6 +680,7 @@ export default {
       try {
         const saved = await saveGroupBOrder({ id: row.id, [key]: value })
         this.patchRow(saved, key, value)
+        return this.refreshAfterSave(key)
       } catch (error) {
         const current = this.list.find((item) => item.id === row.id) || row
         if (this.shown(current[key]) === value) {

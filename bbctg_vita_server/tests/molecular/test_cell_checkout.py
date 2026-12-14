@@ -422,10 +422,10 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])
 
-    def test_mrna_review_can_list_cell_checkout_but_not_review(self):
+    def test_cell_checkout_read_is_separate_from_mrna_and_review(self):
         from openpyxl import load_workbook
 
-        # 孔板不在四类闭库里，这条只测 mRNA 审核人能看不能审。
+        # 使用不受额外范围限制的记录，单独校验分区读写权限。
         order, banks = self._order_with_cells(
             "C404", {"cell_kind": "脾细胞", "box_location": "C3-03"}, build_type=service.BUILD_PLATE,
         )
@@ -433,7 +433,7 @@ class CellCheckoutTests(DbTestCase):
             self.db, {"order_ids": [order["id"]], "cell_bank_ids": [banks[0]["id"]]}, "李四"
         )
         item_id = request["items"][0]["id"]
-        perms = {"codes": frozenset()}
+        perms = {"codes": frozenset(), "superuser": False}
 
         def _override_db():
             yield self.db
@@ -448,7 +448,7 @@ class CellCheckoutTests(DbTestCase):
                 display_name="库管",
                 roles=[],
                 permissions=list(perms["codes"]),
-                is_superuser=False,
+                is_superuser=perms["superuser"],
             )
 
         app.dependency_overrides[get_db] = _override_db
@@ -481,7 +481,25 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(batch.status_code, 200)
         batch_name = batch.json()["data"]["qc_images"][0]["file"]
 
-        perms["codes"] = frozenset({"molecular.mrna.checkout.review"})
+        for code in ("molecular.mrna.checkout.review", "molecular.mrna.checkout.view"):
+            perms["codes"] = frozenset({code})
+            self.assertEqual(client.get(list_url).status_code, 403)
+            self.assertEqual(client.post(list_url, json={}).status_code, 403)
+            self.assertEqual(client.post(
+                "/api/molecular-cell/library-orders/cell_checkout/export", json={"ids": [request["id"]]},
+            ).status_code, 403)
+            self.assertEqual(client.get(
+                f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}"
+            ).status_code, 403)
+
+        perms["superuser"] = True
+        perms["codes"] = frozenset({"molecular.library.cell_checkout.review"})
+        admin_rows = client.get(list_url).json()["data"]["items"]
+        admin_row = next(item for item in admin_rows if item["id"] == request["id"])
+        self.assertEqual(admin_row["items"][0]["box_location"], "C3-03")
+        self.assertEqual(client.post(review_url, json={"id": request["id"], "approve": True}).status_code, 403)
+        perms["superuser"] = False
+        perms["codes"] = frozenset({"molecular.cell_checkout.view"})
         listed = client.get(list_url)
         self.assertEqual(listed.status_code, 200)
         row = next(item for item in listed.json()["data"]["items"] if item["id"] == request["id"])

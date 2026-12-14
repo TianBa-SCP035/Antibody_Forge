@@ -1,12 +1,11 @@
 <template>
-  <WorkbenchRowActionGroup round @mousedown.stop>
+  <WorkbenchRowActionGroup @mousedown.stop>
     <el-button
       class="list-table-action-btn"
       type="info"
       plain
-      round
       :icon="CircleCheck"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="concludeTitle"
       @click="$emit('conclude', row)"
     >
@@ -16,9 +15,8 @@
       class="list-table-action-btn"
       type="success"
       plain
-      round
       :icon="CopyDocument"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >
@@ -29,7 +27,6 @@
       class="list-table-action-btn"
       type="danger"
       plain
-      round
       :icon="Delete"
       title="只删这一张检测单，不删来源转染单，也不改转染状态"
       @click="$emit('delete', row)"

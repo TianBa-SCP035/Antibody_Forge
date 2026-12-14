@@ -11,6 +11,10 @@ export function fetchLegacyWorkbenchList(data: Record<string, unknown>, config?:
   return requestClient.post(`${BASE}/list`, data, { ...skipGlobalErrorHandler, ...config });
 }
 
+export function fetchLegacyWorkbenchColumnValues(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/column_values`, data, skipGlobalErrorHandler);
+}
+
 export function saveLegacyWorkbench(data: Record<string, unknown>, config?: PostConfig) {
   return requestClient.post(`${BASE}/save`, data, { ...skipGlobalErrorHandler, ...config });
 }

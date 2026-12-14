@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -24,6 +26,13 @@ _DATE_KEYS = ("test_sent_on", "synthesis_on")
 
 class ListRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
+
+
+class ColumnValuesRequest(ListRequest):
+    field: str = Field(min_length=1, max_length=64)
+    value_keyword: str = Field(default="", max_length=128)
+    value_limit: int = Field(default=200, ge=1, le=1000)
+    value_order: Literal["value", "value_desc", "recent"] = "value"
 
 
 class SaveRequest(BaseModel):
@@ -99,6 +108,11 @@ class ProductSaveRequest(BaseModel):
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 @router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="保存检测与合成")])

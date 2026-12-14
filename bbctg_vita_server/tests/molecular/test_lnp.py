@@ -3699,6 +3699,22 @@ class LnpPermissionTests(DbTestCase):
         })
         self.assertEqual(blocked_remark.status_code, 403)
 
+        for reader, sees_location in (
+            (self._make_client({"molecular.mrna.checkout.view"}), False),
+            (self._make_client({"molecular.mrna.checkout.review"}, is_superuser=True), True),
+        ):
+            prefix = "/api/molecular-cell/mrna-library"
+            request_id = checkout.json()["data"]["id"]
+            rows = reader.post(f"{prefix}/checkout/list", json={"include_location": True}).json()["data"]["items"]
+            self.assertEqual("location_text" in rows[0], sees_location)
+            export = reader.post(f"{prefix}/export", json={"ids": [request_id]})
+            self.assertEqual(export.status_code, 200)
+            headers = [cell.value for cell in load_workbook(io.BytesIO(export.content)).active[1]]
+            self.assertEqual("库位置" in headers, sees_location)
+            self.assertEqual(reader.post(f"{prefix}/checkout/review", json={
+                "id": request_id, "decision": "已通过",
+            }).status_code, 403)
+
         reviewer = self._make_client({"molecular.mrna.checkout.review"})
         listed = reviewer.post("/api/molecular-cell/mrna-library/checkout/list", json={})
         self.assertEqual(listed.status_code, 200, listed.text)

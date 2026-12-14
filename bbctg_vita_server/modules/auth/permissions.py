@@ -19,7 +19,7 @@ from models.system import (
     SysUserRole,
 )
 from modules.auth.dependencies import get_current_user
-from modules.registry import HOLDER_ADMIN_JOBS, PERMISSION_INDEX, PERMISSIONS, SUPERUSER_EXPLICIT_CODES
+from modules.registry import HOLDER_ADMIN_JOBS, PERMISSION_INDEX, PERMISSIONS, SUPERUSER_DENIABLE_CODES
 
 DEFAULT_PERMISSION_MESSAGE = "没有权限执行此操作"
 
@@ -36,7 +36,7 @@ class UserContext:
 
     def allows(self, *codes: str) -> bool:
         """有任一权限码即为真。"""
-        if self.is_superuser and any(code not in SUPERUSER_EXPLICIT_CODES for code in codes):
+        if self.is_superuser and any(code not in SUPERUSER_DENIABLE_CODES for code in codes):
             return True
         return not set(codes).isdisjoint(self.permissions)
 
@@ -49,6 +49,10 @@ class UserContext:
             HOLDER_ADMIN_JOBS.get(PERMISSION_INDEX[code][0].module) == job for code in codes
         )
 
+    def can_view_managed(self, *codes: str) -> bool:
+        """管理台只读入口；不作为审核、管理操作或待办计数依据。"""
+        return self.is_superuser or self.holds(*codes)
+
     def require(self, code: str) -> None:
         """按数据判断权限时在函数体里用；不依赖数据的检查写在路由上：dependencies=[require(...)]。"""
         if not self.allows(code):
@@ -59,8 +63,7 @@ def build_user_context(db: Session, user: SysUser) -> UserContext:
     roles = _get_user_role_codes(db, user.id)
     allow_codes, deny_codes = _get_user_overrides(db, user.id)
     if user.is_superuser:
-        default_codes = set(PERMISSIONS) - SUPERUSER_EXPLICIT_CODES
-        permissions = sorted(default_codes | (allow_codes - deny_codes))
+        permissions = sorted(set(PERMISSIONS) - (deny_codes & SUPERUSER_DENIABLE_CODES))
     else:
         permissions = sorted((set(get_role_permissions(db, user.id)) | allow_codes) - deny_codes)
     return UserContext(
@@ -100,9 +103,12 @@ class PermissionRequirement:
     audit: str | None = None
     holder_only: bool = False
     include_total_admin: bool = True
+    managed_view: bool = False
 
     def __call__(self, context: UserContext = Depends(get_user_context)) -> None:
-        if self.holder_only:
+        if self.managed_view:
+            allowed = context.can_view_managed(*self.codes)
+        elif self.holder_only:
             allowed = context.holds(*self.codes, include_total_admin=self.include_total_admin)
         else:
             allowed = context.allows(*self.codes)
@@ -121,6 +127,11 @@ def require(*codes: str, audit: str | None = None) -> params.Depends:
 def require_holder(*codes: str, audit: str | None = None, include_total_admin: bool = True) -> params.Depends:
     """有任一权限码才放行。超级管理员不放行。include_total_admin 时工号 BJ1404 也放行。"""
     return _checked_dependency(PermissionRequirement(codes, audit, holder_only=True, include_total_admin=include_total_admin))
+
+
+def require_managed_view(*codes: str) -> params.Depends:
+    """只用于管理台查询、预览和导出，写操作仍须 require_holder。"""
+    return _checked_dependency(PermissionRequirement(codes, managed_view=True))
 
 
 def _checked_dependency(requirement: PermissionRequirement) -> params.Depends:

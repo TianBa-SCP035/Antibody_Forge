@@ -26,6 +26,7 @@ from modules.auth.permissions import (
     permission_denied,
     require,
     require_holder,
+    require_managed_view,
 )
 from modules.molecular_cell.library_orders import cell_checkout, inbound, service
 from modules.molecular_cell.library_orders.result_upload import (
@@ -35,9 +36,10 @@ from modules.molecular_cell.library_orders.result_upload import (
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import library_manage_scope, remark_only_payload, require_module_manage
 from modules.molecular_cell.permissions import (
-    CHECKOUT_HOLDER_PERMISSIONS,
+    CELL_CHECKOUT_READ,
     CHECKOUT_REVIEW_PERMISSION,
     INBOUND_MANAGE_PERMISSION,
+    INBOUND_READ,
     closed_library_access,
     library_edit_scope,
     library_type_scope,
@@ -484,7 +486,7 @@ def cell_checkout_submit(
     )
 
 
-@router.get("/cell_checkout/list", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
+@router.get("/cell_checkout/list", dependencies=[require_managed_view(*CELL_CHECKOUT_READ)])
 def cell_checkout_list_get(
     status: str | None = Query(default=None, max_length=16),
     db: Session = Depends(get_db),
@@ -496,13 +498,13 @@ def cell_checkout_list_get(
             db,
             {"status": status},
             scope,
-            include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
             closed=_closed(context),
         )
     )
 
 
-@router.post("/cell_checkout/list", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
+@router.post("/cell_checkout/list", dependencies=[require_managed_view(*CELL_CHECKOUT_READ)])
 def cell_checkout_list(
     data: CellCheckoutListRequest | None = None,
     db: Session = Depends(get_db),
@@ -514,7 +516,7 @@ def cell_checkout_list(
             db,
             data.model_dump() if data else {},
             scope,
-            include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+            include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
             closed=_closed(context),
         )
     )
@@ -525,7 +527,7 @@ class CellCheckoutExportRequest(BaseModel):
     ids: list[int] = Field(default_factory=list, max_length=cell_checkout.MAX_REQUESTS)
 
 
-@router.post("/cell_checkout/export", dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)])
+@router.post("/cell_checkout/export", dependencies=[require_managed_view(*CELL_CHECKOUT_READ)])
 def cell_checkout_export(
     data: CellCheckoutExportRequest,
     db: Session = Depends(get_db),
@@ -536,7 +538,7 @@ def cell_checkout_export(
         db,
         data.ids,
         scope,
-        include_location=CHECKOUT_REVIEW_PERMISSION in context.permissions,
+        include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
         closed=_closed(context),
     )
 
@@ -600,7 +602,7 @@ def cell_checkout_item_qc_image_delete(
 
 @router.get(
     "/cell_checkout/items/{item_id}/qc_images/{file_name}",
-    dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)],
+    dependencies=[require_managed_view(*CELL_CHECKOUT_READ)],
 )
 def cell_checkout_item_qc_image_get(
     item_id: int,
@@ -643,7 +645,7 @@ def cell_checkout_request_qc_image_delete(
 
 @router.get(
     "/cell_checkout/requests/{request_id}/qc_images/{file_name}",
-    dependencies=[require_holder(*CHECKOUT_HOLDER_PERMISSIONS)],
+    dependencies=[require_managed_view(*CELL_CHECKOUT_READ)],
 )
 def cell_checkout_request_qc_image_get(
     request_id: int,
@@ -832,7 +834,7 @@ def handoff_ngs_orders(
 @router.post(
     "/inbound_records",
     dependencies=[
-        require_holder(INBOUND_MANAGE_PERMISSION),
+        require_managed_view(*INBOUND_READ),
         audit_quiet("查看NGS入库记录", "molecular_library_order"),
     ],
 )
@@ -885,7 +887,7 @@ def delete_inbound_records(
     )
 
 
-@router.get("/inbound_images/{image_id}", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION)])
+@router.get("/inbound_images/{image_id}", dependencies=[require_managed_view(*INBOUND_READ)])
 def download_inbound_image(
     image_id: int,
     db: Session = Depends(get_db),

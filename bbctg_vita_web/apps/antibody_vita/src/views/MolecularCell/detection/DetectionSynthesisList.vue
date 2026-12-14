@@ -13,6 +13,7 @@
       @search="handleFilter"
       @reset="reset"
     >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
@@ -44,7 +45,9 @@
           size="large"
           class="list-data-table"
           row-key="id"
+          :header-menu-states="headerMenuStates"
           :row-class-name="workbenchRowClassName"
+          @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
         >
           <template #project_code="{ row }">
@@ -71,8 +74,6 @@
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
-                class="mol-round-action"
-                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -87,8 +88,6 @@
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
-                class="mol-round-action"
-                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -137,7 +136,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else actions-width="480">
+        <WorkbenchSheet v-else :actions-width="tableLayout.sheetActionsWidth">
           <template #cell-project_code="{ row }">
             <button
               type="button"
@@ -163,8 +162,6 @@
               <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
-                class="mol-round-action"
-                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'test_sent_on')"
@@ -179,8 +176,6 @@
               <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
-                class="mol-round-action"
-                round
                 size="small"
                 type="warning"
                 :disabled="isStamping(row, 'synthesis_on')"
@@ -200,7 +195,7 @@
           </template>
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
-              <ElButton class="list-table-action-btn mol-round-action" type="primary" plain round size="small" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
+              <ElButton class="list-table-action-btn" type="primary" plain @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
               <DetectionRowActions :row="row" :can-edit="canManage" :can-delete="canManage" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             </div>
           </template>
@@ -372,6 +367,7 @@
         <ElButton type="primary" :loading="handoffSaving" @click="submitHandoff">交接</ElButton>
       </template>
     </ElDialog>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
 
@@ -387,6 +383,7 @@ import {
   DETECTION_EDIT,
   DETECTION_STATUS_EDIT,
   downloadDetectionFile,
+  fetchDetectionColumnValues,
   fetchDetectionList,
   handoffDetectionPlasmid,
   saveDetectionOrder,
@@ -396,6 +393,8 @@ import {
 import {
   WorkbenchDataTable,
   WorkbenchDrawer,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderMenu,
   WorkbenchKeywordFilter,
   WorkbenchPageHeader,
   WorkbenchSheet,
@@ -406,6 +405,7 @@ import {
   workbenchCrudMixin,
   workbenchDrawerMixin,
   workbenchExcelMixin,
+  workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -420,19 +420,24 @@ import {
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
   DETECTION_VIEW_PREFS_KEY,
+  detectionTableLayout,
   EDITABLE_KEYS,
   FIELDS,
+  HEADER_MENU_COLUMNS,
   PLACE_MISSING_AFTER,
   PROGRESS_OPTIONS,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
-  WORKBENCH_COLUMNS,
 } from './detectionColumns'
 
 const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
 const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
+
+function emptyQuery(limit = 20) {
+  return { page: 1, limit, keyword: '', status: '', source_status: '', sort_field: '', sort_dir: '' }
+}
 
 export default {
   name: 'DetectionSynthesisList',
@@ -450,6 +455,8 @@ export default {
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderMenu,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchSheet,
@@ -463,11 +470,13 @@ export default {
     workbenchDrawerMixin,
     workbenchCrudMixin,
     listPageMixin,
+    workbenchHeaderMenuMixin,
     listTableLockMixin,
   ],
   workbenchFields: FIELDS,
   workbenchApi: {
     list: fetchDetectionList,
+    columnValues: fetchDetectionColumnValues,
     save: saveDetectionOrder,
     errors: {
       load: { default: '加载检测与合成失败' },
@@ -485,7 +494,8 @@ export default {
       list: [],
       total: 0,
       stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0, 可合成: 0 },
-      listQuery: { page: 1, limit: 20, keyword: '', status: '', source_status: '' },
+      listQuery: emptyQuery(),
+      headerMenuColumns: HEADER_MENU_COLUMNS,
       stamping: {},
       handoffVisible: false,
       handoffSaving: false,
@@ -512,8 +522,11 @@ export default {
       const info = useUserStore().userInfo
       return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
     },
+    tableLayout() {
+      return detectionTableLayout(this.canManage)
+    },
     workbenchColumns() {
-      return WORKBENCH_COLUMNS
+      return this.tableLayout.columns
     },
     statusTiles() {
       return [
@@ -568,7 +581,18 @@ export default {
   },
   methods: {
     buildQuery() {
-      return { ...this.listQuery }
+      const payload = { ...this.listQuery }
+      const filters = this.headerFilterPayload()
+      if (filters.length) payload.field_filters = filters
+      return payload
+    },
+    headerWriteTop(key, state) {
+      // 状态卡只能选一张；多选、没有对应卡片的进度和跨列叠加条件都留在表头。
+      if (key === 'status' || key === 'source_status') {
+        if (this.listQuery.status || this.listQuery.source_status || state.values?.length !== 1) return false
+        if (!this.statusTiles.some(item => (item.field || 'status') === key && item.status === state.values[0])) return false
+      }
+      return workbenchHeaderMenuMixin.methods.headerWriteTop.call(this, key, state)
     },
     progressTone(status) {
       if (status === '检测中' || status === '已送测') return 'primary'
@@ -700,7 +724,9 @@ export default {
       this.productRow = null
     },
     reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '', source_status: '' }
+      this.listQuery = emptyQuery(this.listQuery.limit)
+      this.clearHeaderFilters()
+      this.persistListFilters()
       this.getList()
     },
     async selectStatus(status) {
@@ -709,6 +735,7 @@ export default {
       const next = this.listQuery[field] === status ? '' : status
       this.listQuery.status = field === 'status' ? next : ''
       this.listQuery.source_status = field === 'source_status' ? next : ''
+      if (this.headerFilters[field]) this.dropHeaderFilter(field)
       this.handleFilter()
     },
     display(key) {

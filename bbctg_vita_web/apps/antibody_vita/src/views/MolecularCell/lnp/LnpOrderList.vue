@@ -15,7 +15,9 @@
       placeholder="下单号、项目、靶点、种属、笼位"
       @search="handleFilter"
       @reset="reset"
-    />
+    >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+    </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
@@ -32,13 +34,31 @@
         highlight-current-row
         class="list-data-table"
         empty-text="还没有 LNP 下单"
+        :header-cell-class-name="headerCellClassName"
         :row-class-name="rowClassName"
+        @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn prop="lnp_order_id" label="下单号" min-width="148" />
-        <ElTableColumn prop="order_kind" label="类型" width="72" />
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="project_level" label="项目等级" width="88" />
+        <ElTableColumn column-key="lnp_order_id" prop="lnp_order_id" label="下单号" min-width="148">
+          <template #header>
+            <WorkbenchHeaderLabel label="下单号" v-bind="headerMenuStates.lnp_order_id" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="86">
+          <template #header>
+            <WorkbenchHeaderLabel label="类型" v-bind="headerMenuStates.order_kind" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="116" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="116">
+          <template #header>
+            <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
         <ElTableColumn label="mRNA类型" min-width="148" class-name="mrna-type-cell">
@@ -75,14 +95,21 @@
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="owner_name" label="项目负责人" min-width="120" show-overflow-tooltip />
+        <ElTableColumn column-key="owner_name" prop="owner_name" label="项目负责人" min-width="132" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="项目负责人" v-bind="headerMenuStates.owner_name" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
         <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
         </ElTableColumn>
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
-        <ElTableColumn label="状态" min-width="188" align="center" class-name="status-column-cell">
+        <ElTableColumn column-key="status" label="状态" min-width="188" align="center" class-name="status-column-cell">
+          <template #header>
+            <WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.status" />
+          </template>
           <template #default="{ row }">
             <div class="status-cell" @click.stop>
               <WorkbenchStatusEditor
@@ -94,7 +121,10 @@
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="构建线性" min-width="280">
+        <ElTableColumn column-key="build_started_on" label="构建开始" width="116">
+          <template #header>
+            <WorkbenchHeaderLabel label="构建开始" v-bind="headerMenuStates.build_started_on" />
+          </template>
           <template #default="{ row }">
             <div class="stamp-cell" @click.stop>
               <ElButton
@@ -105,7 +135,16 @@
                 :disabled="isStamping(row, 'build_start')"
                 @click="stamp(row, 'build_start')"
               >构建开始</ElButton>
-              <span v-else class="stamp-done">构建开始 {{ row.build_started_on }}</span>
+              <span v-else class="stamp-done">{{ row.build_started_on }}</span>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="build_finished_on" label="构建结束" width="116">
+          <template #header>
+            <WorkbenchHeaderLabel label="构建结束" v-bind="headerMenuStates.build_finished_on" />
+          </template>
+          <template #default="{ row }">
+            <div class="stamp-cell" @click.stop>
               <ElButton
                 v-if="!row.build_finished_on"
                 class="list-table-action-btn"
@@ -114,7 +153,16 @@
                 :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
                 @click="stamp(row, 'build_finish')"
               >构建结束</ElButton>
-              <span v-else class="stamp-done">构建结束 {{ row.build_finished_on }}</span>
+              <span v-else class="stamp-done">{{ row.build_finished_on }}</span>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="linear_started_on" label="线性开始" width="116">
+          <template #header>
+            <WorkbenchHeaderLabel label="线性开始" v-bind="headerMenuStates.linear_started_on" />
+          </template>
+          <template #default="{ row }">
+            <div class="stamp-cell" @click.stop>
               <ElButton
                 v-if="!row.linear_started_on"
                 class="list-table-action-btn"
@@ -123,7 +171,16 @@
                 :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
                 @click="stamp(row, 'linear_start')"
               >线性开始</ElButton>
-              <span v-else class="stamp-done">线性开始 {{ row.linear_started_on }}</span>
+              <span v-else class="stamp-done">{{ row.linear_started_on }}</span>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="linear_finished_on" label="线性结束" width="116">
+          <template #header>
+            <WorkbenchHeaderLabel label="线性结束" v-bind="headerMenuStates.linear_finished_on" />
+          </template>
+          <template #default="{ row }">
+            <div class="stamp-cell" @click.stop>
               <ElButton
                 v-if="!row.linear_finished_on"
                 class="list-table-action-btn"
@@ -132,18 +189,17 @@
                 :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
                 @click="stamp(row, 'linear_finish')"
               >线性结束</ElButton>
-              <span v-else class="stamp-done">线性结束 {{ row.linear_finished_on }}</span>
+              <span v-else class="stamp-done">{{ row.linear_finished_on }}</span>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <WorkbenchRowActionGroup round>
+            <WorkbenchRowActionGroup>
               <ElButton
                 class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 title="删除这一张下单"
                 :disabled="deletingId === row.id"
@@ -155,6 +211,7 @@
         </ElTableColumn>
       </ElTable>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -308,9 +365,30 @@ import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
-import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
+import {
+  WorkbenchDrawer,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchStatusEditor,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
 import { canManageModule } from '#/utils/molecularManage'
+import { orderListHeaders } from '../orderListHeaders'
 import { showPrepVolume } from './prepVolumeText.js'
+
+const HEADER_COLUMNS = {
+  lnp_order_id: { label: '下单号', type: 'text', values: 'recent' },
+  order_kind: { label: '类型', type: 'enum' },
+  project_code: { label: '项目编号', type: 'text', values: 'recent' },
+  project_level: { label: '项目等级', type: 'enum' },
+  owner_name: { label: '项目负责人', type: 'text' },
+  status: { label: '状态', type: 'enum' },
+  build_started_on: { label: '构建开始', type: 'date' },
+  build_finished_on: { label: '构建结束', type: 'date' },
+  linear_started_on: { label: '线性开始', type: 'date' },
+  linear_finished_on: { label: '线性结束', type: 'date' },
+}
 
 const EDITABLE = [
   'order_kind',
@@ -347,8 +425,11 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 export default {
   name: 'LnpOrderList',
   listFilterKey: 'lnpOrderList',
-  mixins: [listPageMixin],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS)],
   components: {
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     ElButton,
     ElInput,
     ElOption,
@@ -383,7 +464,6 @@ export default {
       mrnaBlurWaitingId: null,
       list: [],
       total: 0,
-      listQuery: { page: 1, limit: 20, keyword: '' },
       drawerVisible: false,
       editingRow: null,
       manualSnapshot: {},
@@ -485,10 +565,6 @@ export default {
         const fresh = this.list.find((item) => item.id === this.editingRow.id)
         if (fresh) this.syncEditingOrder(fresh)
       }
-    },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
-      this.getList()
     },
     updateListRow(order) {
       if (!order?.id) return

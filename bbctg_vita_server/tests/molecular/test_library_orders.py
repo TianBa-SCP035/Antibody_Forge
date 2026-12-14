@@ -3776,7 +3776,7 @@ def _user(permissions, superuser=False) -> UserContext:
 
 
 class LibraryOrderRouteTests(unittest.TestCase):
-    def test_holder_pages_skip_superuser_and_allow_total_admin(self):
+    def test_holder_actions_skip_superuser_and_allow_total_admin(self):
         from modules.auth.permissions import PermissionRequirement
 
         requirement = PermissionRequirement(("molecular.library_inbound.manage",), holder_only=True)
@@ -3943,7 +3943,7 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
     def tearDown(self):
         self.engine.dispose()
 
-    def _make_client(self, permissions: set[str]):
+    def _make_client(self, permissions: set[str], *, superuser=False):
         from fastapi.testclient import TestClient
 
         from db.session import get_db
@@ -3962,7 +3962,7 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
                 db.close()
 
         def _override_user():
-            return SysUser(id=1, username="tester", display_name="测试员", is_superuser=False)
+            return SysUser(id=1, username="tester", display_name="测试员", is_superuser=superuser)
 
         def _override_ctx():
             return UserContext(
@@ -3971,13 +3971,26 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
                 display_name="测试员",
                 roles=[],
                 permissions=permissions,
-                is_superuser=False,
+                is_superuser=superuser,
             )
 
         app.dependency_overrides[get_db] = _override_db
         app.dependency_overrides[get_current_user] = _override_user
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
+
+    def test_inbound_reads_do_not_grant_management_or_direct_checkout(self):
+        prefix = "/api/molecular-cell/library-orders"
+        for reader in (
+            self._make_client({"molecular.library_inbound.view"}),
+            self._make_client({"molecular.library_inbound.manage", "molecular.library.cell_checkout.review"}, superuser=True),
+        ):
+            self.assertEqual(reader.post(f"{prefix}/inbound_records", json={}).status_code, 200)
+            self.assertEqual(reader.post(f"{prefix}/inbound_delete", json={"id": 1}).status_code, 403)
+            self.assertEqual(reader.post("/api/discovery/workbench/cell_bank/checkout", json={"id": 1}).status_code, 403)
+        cell = self._make_client({"molecular.cell_checkout.view"})
+        self.assertEqual(cell.post(f"{prefix}/inbound_records", json={}).status_code, 403)
+        self.assertEqual(cell.post("/api/molecular-cell/mrna-library/checkout/list", json={}).status_code, 403)
 
     def test_library_order_routes_enforce_403_and_allow_matching_permissions(self):
         no_perm = self._make_client(set())

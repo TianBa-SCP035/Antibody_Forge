@@ -513,6 +513,50 @@ class DetectionSynthesisTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "进度不正确"):
             detection.get_list(self.db, {"source_status": "检测中"})
 
+    def test_header_query_scopes_values_and_keeps_status_tiles_independent(self):
+        for num, (project, analyst, progress, status) in enumerate([
+            ("A2", "甲", "可合成", "进行中"), ("A1", "甲", "可合成", "进行中"),
+            ("A3", "甲", "检测中", "结题"), ("A4", "乙", "可合成", "进行中"), ("B1", "甲", "可合成", "进行中"),
+        ], 1):
+            self.db.add(MolecularDetectionOrder(
+                detection_order_id=f"DET-{num}", source_transfection_id=num, source_transfection_order_id=f"T-{num}",
+                project_code=project, sequence_analyst=analyst, source_status=progress, status=status,
+                test_sent_on=date(2026, 12, num), plate_nos=["K", project],
+            ))
+        self.db.commit()
+        query = {
+            "keyword": "A", "limit": 1, "sort_field": "project_code", "sort_dir": "asc",
+            "field_filters": [
+                {"field": "sequence_analyst", "values": ["甲"]},
+                {"field": "source_status", "exclude": ["检测中"]},
+                {"field": "status", "values": ["进行中"]},
+            ],
+        }
+        result = detection.get_list(self.db, query)
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["items"][0]["project_code"], "A1")
+        self.assertEqual(result["stats"]["可合成"], 2)
+        self.assertEqual(result["stats"]["结题"], 1)
+        request = routes.ColumnValuesRequest(**query, field="sequence_analyst")
+        values = detection.get_column_values(self.db, request.model_dump())
+        self.assertEqual({item["value"]: item["count"] for item in values["items"]}, {"甲": 2, "乙": 1})
+        by_date = detection.get_list(self.db, {
+            "source_status": "可合成",
+            "field_filters": [
+                {"field": "test_sent_on", "condition": {"op": "between", "value": "2026-12-02", "value2": "2026-12-04"}},
+                {"field": "plate_nos", "values": ["A1", "A3"]},
+            ],
+        })
+        self.assertEqual([item["project_code"] for item in by_date["items"]], ["A1"])
+        with self.assertRaisesRegex(ValueError, "不支持"):
+            detection.get_column_values(self.db, {"field": "pcr_rows"})
+
+    def test_column_values_requires_detection_list_access(self):
+        check = _requirement("/column_values")
+        check(_user({routes.PAGE_PERMISSION}))
+        with self.assertRaises(HTTPException):
+            check(_user({routes.WORKBENCH_PAGE}))
+
     def _watch_sql(self):
         seen = []
 

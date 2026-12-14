@@ -27,6 +27,7 @@
       @search="handleFilter"
       @reset="reset"
     >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
@@ -50,14 +51,28 @@
         highlight-current-row
         class="list-data-table"
         empty-text="还没有 mRNA 库存"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="library_no" label="库编号" width="110" show-overflow-tooltip />
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="116" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="library_no" prop="library_no" label="库编号" width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="库编号" v-bind="headerMenuStates.library_no" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" />
         <ElTableColumn prop="segment" label="区段" width="100" show-overflow-tooltip />
-        <ElTableColumn prop="batch_no" label="批号" width="100" />
+        <ElTableColumn column-key="batch_no" prop="batch_no" label="批号" width="100">
+          <template #header>
+            <WorkbenchHeaderLabel label="批号" v-bind="headerMenuStates.batch_no" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="location_text" label="库存位置" min-width="160" show-overflow-tooltip />
         <ElTableColumn prop="order_qty" label="下单量" width="90" />
         <ElTableColumn prop="conc" label="入库浓度" width="90" />
@@ -75,12 +90,11 @@
         </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <WorkbenchRowActionGroup round>
+            <WorkbenchRowActionGroup>
               <ElButton
                 class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 title="删除这一条库存"
                 :disabled="deletingId === row.id"
@@ -94,10 +108,9 @@
       <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" :actions-width="108">
         <template v-if="canManage" #actions="{ row }">
           <ElButton
-            class="list-table-action-btn mol-round-action"
+            class="list-table-action-btn"
             type="danger"
             plain
-            round
             :icon="Delete"
             title="删除这一条库存"
             :disabled="deletingId === row.id"
@@ -112,6 +125,7 @@
         </template>
       </WorkbenchSheet>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -126,7 +140,7 @@
       @shift="shiftEditor"
     >
       <template #actions>
-        <ElButton class="mol-round-action" round size="small" type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
+        <ElButton class="list-table-action-btn" plain type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
       </template>
       <template #field="{ field }">
         <span v-if="readonlyKeys.has(field.key)">{{ display(field.key) }}</span>
@@ -239,12 +253,22 @@ import {
   submitMrnaCheckout,
   uploadMrnaQc,
 } from '#/api/molecularMrna'
-import { WorkbenchDrawer, WorkbenchSheet, WorkbenchViewToggle, workbenchExcelMixin } from '#/components/workbench'
+import {
+  WorkbenchDrawer,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchSheet,
+  WorkbenchViewToggle,
+  workbenchExcelMixin,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { canManageModule } from '#/utils/molecularManage'
-import { FIELDS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
+import { orderListHeaders } from '../orderListHeaders'
+import { FIELDS, HEADER_MENU_COLUMNS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
@@ -270,10 +294,18 @@ export default {
     ElDialog,
     ElUpload,
     WorkbenchDrawer,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     WorkbenchSheet,
     WorkbenchViewToggle,
   },
-  mixins: [listPageMixin, workbenchExcelMixin],
+  mixins: [
+    listPageMixin,
+    workbenchExcelMixin,
+    workbenchHeaderMenuMixin,
+    orderListHeaders('mrna-library', HEADER_MENU_COLUMNS),
+  ],
   workbenchFields: FIELDS,
   workbenchApi: {
     list: fetchMrnaStocks,
@@ -311,7 +343,7 @@ export default {
       detailQcLoading: false,
       detailQcFailed: false,
       detailQcSeq: 0,
-      listQuery: { page: 1, limit: 50, keyword: '' },
+      listQuery: { page: 1, limit: 50, keyword: '', sort_field: '', sort_dir: '' },
       drawerVisible: false,
       editingRow: null,
       manualSnapshot: {},
@@ -517,10 +549,6 @@ export default {
     },
     previewIndex(group, item) {
       return Math.max(0, this.previewUrls(group).indexOf(item.objectUrl))
-    },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
-      this.getList()
     },
     stockInputValue(row, key) {
       if (key === 'locations') {

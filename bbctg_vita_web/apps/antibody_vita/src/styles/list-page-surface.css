@@ -181,32 +181,14 @@ html body .is-list-table-locked.is-list-table-locked {
   font-size: var(--list-filter-button-font-size);
 }
 
-/* 分子与细胞操作列：一组按钮两端圆角，整行不换行。不要套到血清、发现。 */
-.mol-round-actions.el-button-group,
+/* Excel 的独立入口与行操作组并排，按钮边角交给 Element Plus。 */
 .sheet-actions {
   display: inline-flex;
   flex-wrap: nowrap;
+  gap: 4px;
   align-items: center;
   white-space: nowrap;
   vertical-align: middle;
-}
-
-.mol-round-actions.el-button-group > .el-button:first-child {
-  border-top-left-radius: 20px;
-  border-bottom-left-radius: 20px;
-}
-
-.mol-round-actions.el-button-group > .el-button:last-child {
-  border-top-right-radius: 20px;
-  border-bottom-right-radius: 20px;
-}
-
-.mol-round-actions.el-button-group > .el-button:not(:first-child):not(:last-child) {
-  border-radius: 0;
-}
-
-.el-button.mol-round-action {
-  border-radius: 20px;
 }
 
 /* 把上面的筛选变量套到 EP 控件上。必须包在 .list-filter-controls 里；写了 size 的走 EP 自己的尺寸 */

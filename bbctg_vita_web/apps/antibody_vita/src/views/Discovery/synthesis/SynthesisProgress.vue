@@ -210,6 +210,17 @@
           </div>
         </div>
         <div class="console-actions">
+          <el-select
+            v-if="!flowPending"
+            :model-value="cancelledMode(statusFilter)"
+            aria-label="已取消工单筛选"
+            style="width: 132px"
+            @change="changeCancelledMode"
+          >
+            <el-option label="不含已取消" value="hide" />
+            <el-option label="包含已取消" value="include" />
+            <el-option label="只看已取消" value="only" />
+          </el-select>
           <button
             type="button"
             class="ready-summary"
@@ -1235,6 +1246,7 @@ import {
   ElOptionGroup,
   ElPagination,
   ElPopover,
+  ElSelect,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -1325,6 +1337,7 @@ import {
   AFFINITY_EDIT_FIELD_KEYS,
   AFFINITY_STATUS_OPTIONS,
   assayComboTerm,
+  cancelledMode,
   CLAIM_RETURN_DAYS,
   CREATE_REQUIRED_FIELDS,
   DRAFT_LOCKED_FIELD_KEYS,
@@ -1359,6 +1372,7 @@ import {
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
   withAssayCellLineColumn,
+  withCancelledMode,
   withSynthesisPlanDate,
   withFlowAssayCellLines,
   withFlowPageColumns,
@@ -1381,6 +1395,8 @@ import {
   RESULT_PLACE_AFTER,
   RESULT_RATES,
   RESULT_UPLOAD_KINDS,
+  restoreCancelledFilters,
+  syncCancelledScope,
   synthesisListRowClass,
   SYNTHESIS_VIEW_PREFS_KEY,
   TRANSFECTION_ORDER_NO_MESSAGE,
@@ -1545,6 +1561,7 @@ export default {
     ElOptionGroup,
     ElPagination,
     ElPopover,
+    ElSelect,
     ListFilterSelect,
     OwnerChip,
     Search,
@@ -1838,18 +1855,13 @@ export default {
     canAssayMainEdit() {
       return this.canAffinityEdit && this.canFlowEdit
     },
-    canSeeCancelled() {
-      return this.canFullEdit || this.canAssayMainEdit
+    statusFilter() {
+      return this.statusTerms.length ? { values: this.statusTerms } : this.headerFilters.status
     },
     statusFilterGroups() {
-      let groups = this.canSeeCancelled
-        ? STATUS_FILTER_GROUPS
-        : STATUS_FILTER_GROUPS.map((group) => ({
-          ...group,
-          options: group.options.filter((item) => item !== '已取消'),
-        }))
-      if (this.flowPending) groups = groups.filter((group) => group.label !== '流式')
-      return groups
+      return this.flowPending
+        ? STATUS_FILTER_GROUPS.filter((group) => group.label !== '流式')
+        : STATUS_FILTER_GROUPS
     },
     canEdit() {
       return this.canFullEdit || this.canPmEdit || this.canEngEdit || this.canAffinityEdit || this.canFlowEdit || this.canCellLineEdit
@@ -1979,22 +1991,16 @@ export default {
   },
   created() {
     if (this.flowPending) this.rebuildSheetColumns()
+    // 筛选已由 mixin 恢复；高级筛选和表头都会同步触发查询，先让阶段和快捷筛选跟上。
+    this.$watch(
+      () => this.statusFilter,
+      (filter) => syncCancelledScope(this.listQuery, filter),
+      { immediate: true, flush: 'sync' },
+    )
     if (!this.canFullEdit) {
       this.headerMenuColumns = Object.freeze(
         Object.fromEntries(Object.entries(HEADER_MENU_COLUMNS).filter(([key]) => key !== 'synthetic_corp')),
       )
-    }
-    if (!this.canSeeCancelled) {
-      const status = this.listQuery.status
-      if (Array.isArray(status)) {
-        const next = status.filter((item) => item !== '已取消')
-        this.listQuery.status = next.length ? next : ''
-      } else if (status === '已取消') {
-        this.listQuery.status = ''
-      }
-      if (this.listQuery.view_group === 'cancelled') this.listQuery.view_group = ''
-    } else {
-      this.forgetRememberedCancelled()
     }
     this.loading = true
     this.loadOptions()
@@ -2041,6 +2047,7 @@ export default {
         Object.assign(this.listQuery, state.listQuery, { sort_field: '', sort_dir: '' })
       }
       this.restoreHeaderFilters?.(state.headerFilters)
+      restoreCancelledFilters(this.listQuery, this.headerFilters)
       this.restoreListFilterExtras(state)
     },
     sheetColumnStore() {
@@ -2063,39 +2070,13 @@ export default {
         notifyApiError(error, { messages: api.errors?.export || { default: '列表导出失败' } })
       }
     },
-    /** 以前的筛选把已取消当成默认勾上。这一次先拿掉，之后再点上才记住。 */
-    forgetRememberedCancelled() {
-      const mark = 'discoverySynthesisCancelledOff.v1'
-      try {
-        if (localStorage.getItem(mark)) return
-      } catch {
-        return
-      }
-      this.listQuery.status = this.statusWithoutCancelled(this.listQuery.status)
-      const header = this.headerFilters?.status
-      if (header && typeof header === 'object') {
-        const next = { ...header }
-        if (Array.isArray(next.values)) {
-          next.values = next.values.filter((item) => item !== '已取消')
-          if (!next.values.length) delete next.values
-        }
-        if (Array.isArray(next.exclude) && !next.exclude.includes('已取消')) {
-          next.exclude = [...next.exclude, '已取消']
-        }
-        const kept = next.values || next.exclude?.length || next.condition || next.colors?.length || next.include?.length
-        if (kept) this.headerFilters = { ...this.headerFilters, status: next }
-        else this.dropHeaderFilter('status')
-      }
-      try {
-        localStorage.setItem(mark, '1')
-      } catch {
-        /* 记不住就下次再拿掉一次 */
-      }
-    },
-    statusWithoutCancelled(status) {
-      const terms = (Array.isArray(status) ? status : [status]).filter((item) => item && item !== '已取消')
-      if (!terms.length) return ''
-      return terms.length === 1 ? terms[0] : terms
+    cancelledMode,
+    changeCancelledMode(mode) {
+      const filter = withCancelledMode(this.statusFilter, mode)
+      this.listQuery.status = ''
+      this.dropHeaderFilter('status')
+      if (filter && !this.headerWriteTop('status', filter)) this.headerFilters.status = filter
+      this.handleFilter()
     },
     restoreAffinityResultColumn() {
       const mark = 'discoverySynthesisShowAffinityResult.v1'
@@ -3299,6 +3280,9 @@ export default {
     },
     toggleQuickFilter(value) {
       this.listQuery.quick_filter = this.listQuery.quick_filter === value ? '' : value
+      if (this.listQuery.quick_filter === 'unassigned' && cancelledMode(this.statusFilter) !== 'hide') {
+        return this.changeCancelledMode('hide')
+      }
       this.handleFilter()
     },
     /** 清空全部筛选和表头排序；统计块视图和队列排序是视图模式，保留。 */

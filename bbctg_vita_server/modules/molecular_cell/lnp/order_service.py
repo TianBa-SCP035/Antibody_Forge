@@ -18,8 +18,10 @@ from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
 from modules.molecular_cell.lnp.drafts import project_step_labels, regular_drafts
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
+from modules.molecular_cell.order_list_headers import list_order
 from utils.clock import now_local, today_local
 from utils.filter_values import like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select
@@ -386,7 +388,18 @@ def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool =
             row.__setattr__(key, clean_field(FIELDS[key], payload.get(key)))
 
 
-def _filters(data: dict[str, Any]) -> list[Any]:
+HEADER_COLUMNS = {
+    "lnp_order_id": HeaderColumn(_O.lnp_order_id),
+    "order_kind": HeaderColumn(_O.order_kind, order=KIND_OPTIONS),
+    "project_code": HeaderColumn(_O.project_code),
+    "project_level": HeaderColumn(_O.project_level, order=("普通", "加急")),
+    "owner_name": HeaderColumn(_O.owner_name),
+    "status": HeaderColumn(_O.status, order=STATUS_OPTIONS),
+    **{key: HeaderColumn(getattr(_O, key), "date") for key in _STAMP_DATES},
+}
+
+
+def _filters(data: dict[str, Any], *, header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -408,12 +421,22 @@ def _filters(data: dict[str, Any]) -> list[Any]:
         if kind not in KIND_OPTIONS:
             raise ValueError("下单类型不正确")
         filters.append(_O.order_kind == kind)
+    filters.extend(header_filter_clauses(None, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_filters(payload, header_except=field)),
+        id_column=_O.id,
+    )
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
     filtered = {key: value for key, value in (data or {}).items() if key != "status"}
-    counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
+    filters = _filters(filtered, header_except="status")
+    counts = dict(db.execute(select(_O.status, func.count()).where(*filters).group_by(_O.status)).all())
     return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
 
 
@@ -474,7 +497,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
         payload,
-        order_by=(_O.id.desc(),),
+        order_by=list_order(_O, HEADER_COLUMNS, payload),
         serialize_rows=serialize,
         clamp_page=True,
         stats=_stats(db, payload),

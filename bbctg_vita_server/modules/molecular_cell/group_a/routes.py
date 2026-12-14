@@ -11,6 +11,7 @@ from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.group_a import service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import require_module_manage, touches_manage
+from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
@@ -45,6 +46,11 @@ class FileIdRequest(BaseModel):
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 def _touches_group_a_dates(db: Session, payload: dict) -> bool:

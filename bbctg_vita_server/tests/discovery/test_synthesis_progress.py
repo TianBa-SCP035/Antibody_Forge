@@ -1411,54 +1411,55 @@ class SynthesisQueueTests(DbTestCase):
 class CancelledVisibilityTests(DbTestCase):
     tables = TABLES
 
-    def test_cancelled_orders_stay_hidden_without_full_or_both_assay_scopes(self):
-        open_row = service.save(self.db, {"target_name": "OPEN"}, created_by="测试员")
+    def setUp(self):
+        super().setUp()
+        service.save(self.db, {"target_name": "OPEN"}, created_by="测试员")
         cancelled = service.save(self.db, {"target_name": "GONE"}, created_by="测试员")
         service.save(self.db, {"id": cancelled["id"], "status": "已取消"})
 
-        hidden = service.get_list(self.db, {}, include_cancelled=False)
-        self.assertEqual([item["target_name"] for item in hidden["items"]], ["OPEN"])
-        self.assertEqual(hidden["stats"]["all"], 1)
-        self.assertEqual(hidden["stats"]["cancelled"], 0)
-        self.assertEqual(hidden["total"], 1)
-        forced = service.get_list(self.db, {"status": "已取消"}, include_cancelled=False)
-        self.assertEqual(forced["items"], [])
-        self.assertEqual(forced["stats"]["cancelled"], 0)
+    def test_explicit_cancellation_filters_match_across_list_stats_columns_and_export(self):
+        def header(**state):
+            return {"field_filters": [{"field": "status", **state}]}
 
-        # 能看取消的人，没选「已取消」时列表、统计、导出也不含取消单
-        shown = service.get_list(self.db, {})
-        self.assertEqual([item["target_name"] for item in shown["items"]], ["OPEN"])
-        self.assertEqual(shown["stats"]["all"], 1)
-        self.assertEqual(shown["stats"]["cancelled"], 0)
-        self.assertEqual(shown["total"], 1)
+        for query, expected in (
+            ({}, ["OPEN"]),
+            (header(exclude=["已完成"]), ["OPEN"]),
+            (header(exclude=["已取消"]), ["OPEN"]),
+            (header(exclude=["待下单"]), []),
+            (header(include=["已取消"], exclude=["待下单"]), ["GONE"]),
+            (header(include=["已取消"], exclude=["已取消"]), ["OPEN"]),
+            (header(include=["已取消"]), ["OPEN", "GONE"]),
+            (header(values=["已取消"]), ["GONE"]),
+            ({"status": "已取消"}, ["GONE"]),
+            ({"status": ["已取消", "待下单"]}, ["OPEN", "GONE"]),
+            ({"view_group": "cancelled"}, ["GONE"]),
+            ({"view_group": "cancelled", "keyword": "OPEN"}, []),
+        ):
+            with self.subTest(query=query):
+                data = service.get_list(self.db, query)
+                self.assertCountEqual([item["target_name"] for item in data["items"]], expected)
+                self.assertEqual(data["total"], len(expected))
+                self.assertEqual(data["stats"]["all"], len(expected))
+                self.assertEqual(data["stats"]["cancelled"], expected.count("GONE"))
+                values = service.get_column_values(self.db, {**query, "field": "target_name"})
+                self.assertCountEqual([item["value"] for item in values["items"]], expected)
+                with patch.object(service, "build_list_workbook", side_effect=lambda **kw: kw) as built:
+                    service.export_list_workbook(self.db, query)
+                    name_at = built.call_args.kwargs["headers"].index("靶点名称")
+                    self.assertCountEqual([row[name_at] for row in built.call_args.kwargs["rows"]], expected)
 
+    def test_status_candidates_pagination_and_fixed_views(self):
         status_values = service.get_column_values(self.db, {"field": "status"})["items"]
         cancelled_value = next(item for item in status_values if item["value"] == "已取消")
         self.assertEqual(cancelled_value["count"], 1)
-
-        picked = service.get_list(self.db, {"status": "已取消"})
-        self.assertEqual([item["target_name"] for item in picked["items"]], ["GONE"])
-        self.assertEqual(picked["stats"]["cancelled"], 1)
-        self.assertEqual(picked["stats"]["all"], 1)
-
-        both = service.get_list(self.db, {"field_filters": [{"field": "status", "include": ["已取消"]}]})
-        self.assertCountEqual([item["target_name"] for item in both["items"]], ["OPEN", "GONE"])
-        self.assertEqual(both["stats"]["all"], 2)
-        self.assertEqual(both["stats"]["cancelled"], 1)
-
-        with patch.object(service, "build_list_workbook", side_effect=lambda **kw: kw) as built:
-            service.export_list_workbook(self.db, {})
-            name_at = [header for header, _ in service.EXPORT_COLUMNS].index("靶点名称")
-            self.assertEqual([row[name_at] for row in built.call_args.kwargs["rows"]], ["OPEN"])
-            service.export_list_workbook(self.db, {"status": "已取消"})
-            self.assertEqual([row[name_at] for row in built.call_args.kwargs["rows"]], ["GONE"])
-
-        self.assertTrue(service.sees_cancelled(frozenset({"full"})))
-        self.assertTrue(service.sees_cancelled(frozenset({"affinity", "flow"})))
-        self.assertFalse(service.sees_cancelled(frozenset({"affinity"})))
-        self.assertFalse(service.sees_cancelled(frozenset({"flow", "pm"})))
-        self.assertFalse(service.sees_cancelled(frozenset()))
-        self.assertEqual(open_row["target_name"], "OPEN")
+        query = {"field_filters": [{"field": "status", "include": ["已取消"]}], "limit": 1}
+        pages = [service.get_list(self.db, {**query, "page": page}) for page in (1, 2)]
+        self.assertEqual([page["total"] for page in pages], [2, 2])
+        self.assertCountEqual([page["items"][0]["target_name"] for page in pages], ["OPEN", "GONE"])
+        for locked in ({"view_group": "assay"}, {"quick_filter": "unassigned"}, {"flow_pending": True}):
+            payload = {"status": "已取消", **locked}
+            self.assertEqual(service.get_list(self.db, payload)["total"], 0)
+            self.assertEqual(service.get_column_values(self.db, {**payload, "field": "status"})["items"], [])
 
 
 class SynthesisProgressHttpPermissionTests(DbTestCase):
@@ -1487,6 +1488,31 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
         app.dependency_overrides[get_current_user] = _override_user
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
+
+    def test_cancelled_reads_require_only_page_access_and_keep_field_masks(self):
+        order = service.save(self.db, {"target_name": "GONE", "synthetic_corp": "private"})
+        service.save(self.db, {"id": order["id"], "status": "已取消"})
+        base = "/api/discovery/synthesis-progress/"
+        query = {"status": "已取消"}
+        denied = self._make_client(set())
+        for endpoint in ("list", "column_values", "export_list"):
+            self.assertEqual(denied.post(base + endpoint, json={**query, "field": "status"}).status_code, 403)
+        viewer = self._make_client({routes.SYNTHESIS_VIEW_PERMISSION})
+        for client in (viewer, self._make_client(set(), is_superuser=True)):
+            self.assertEqual(client.post(base + "list", json={}).json()["data"]["total"], 0)
+            item, = client.post(base + "list", json=query).json()["data"]["items"]
+            self.assertEqual(item["id"], order["id"])
+            self.assertNotIn("affinity_positive_rate", item)
+            values = client.post(base + "column_values", json={"field": "status"}).json()["data"]["items"]
+            self.assertEqual([value["value"] for value in values], ["已取消"])
+            exported = client.post(base + "export_list", json=query)
+            rows = list(load_workbook(io.BytesIO(exported.content)).active.values)
+            self.assertEqual([row[rows[0].index("靶点名称")] for row in rows[1:]], ["GONE"])
+            if client is viewer:
+                self.assertEqual(item["synthetic_corp"], "***")
+                self.assertEqual(rows[1][rows[0].index("合成公司")], "***")
+        for endpoint in ("save", "delete"):
+            self.assertEqual(viewer.post(base + endpoint, json={"id": order["id"], **query}).status_code, 403)
 
     def test_synthesis_routes_enforce_403_and_scoped_permissions(self):
         no_perm = self._make_client(set())
@@ -1570,6 +1596,10 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
         self.assertEqual(shown["affinity_positive_rate"], "")
         self.assertEqual(shown["flow_positive_rate"], "")
 
+        # 路由使用鉴权层下发的有效码；明确禁止时即使超管也不会收到字段。
+        super_shown = listed(self._make_client({page, rate}, is_superuser=True))
+        self.assertIn("affinity_positive_rate", super_shown)
+        self.assertIn("flow_positive_rate", super_shown)
         super_hidden = listed(self._make_client({page}, is_superuser=True))
         self.assertNotIn("affinity_positive_rate", super_hidden)
         self.assertNotIn("flow_positive_rate", super_hidden)

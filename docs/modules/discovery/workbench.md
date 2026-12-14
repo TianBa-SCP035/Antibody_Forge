@@ -12,6 +12,7 @@
 | `discovery.workbench.edit` | 全部编辑：新建、编辑、批量保存、删除、排序；可从效价下发和交接文库 |
 | `discovery.workbench.immune_edit` | 免疫编辑：可新建、改其他字段（含血清效价）、删除、冻存和既往筛选，也可从效价下发新建。不能改状态、优先级、负责人、排序、筛选抗原、阳性细胞数、板号，不能排序，不能交接文库。改剖鼠或冲击日期时，状态仍按日期自动推进。免疫管理员、免疫方案编辑（免疫牛马），以及 PM 张文姣的个人允许，使用这个权限，不再使用全部编辑 |
 | `molecular.library.edit` | 可交接文库，但不授予发现工作台编辑权限 |
+| `molecular.library.cell_checkout.review` | 直接出库留存细胞须实持此码。细胞出库查看码、mRNA 审核码、管理人或总管理身份、超级管理员的全码均不能代替 |
 | `serum.page.detail` | 操作列“详情”进入免疫实验详情 |
 
 ## 2. 数据与编号
@@ -90,7 +91,7 @@
 
 ### 留存细胞冻存
 
-剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。登记错了点该行「修改」，内容回到上方表单，改完保存，不用整行删除。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能修改、出库或删除这条记录。查看用 `discovery.page.workbench`，入库、修改、删除和批量导入用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`；直接出库仅限拥有 `molecular.library.cell_checkout.review` 的库管操作。
+剖鼠后留下的细胞在本页入库，不走外部细胞库存。一条发现安排可以有多条冻存记录，字段为细胞类型（预设脾细胞、淋巴结、骨髓、PBMC、血浆细胞、全细胞、浆细胞、流穿液、其他，也可自填）、鼠号、管数、细胞量、体积、冻存位置、冻存日期、操作人和备注。列表不展示鼠号，展示备注，用来写不同鼠型的细胞。登记错了点该行「修改」，内容回到上方表单，改完保存，不用整行删除。每条记录可以出库一次，记下出库人和当天日期。文库构建也可以按建库工单申请出库，审核通过后由系统写出库人（申请人）和日期，见 [文库构建](../molecular-cell/library-construction.md) §4.5；申请待审核期间，本页出库人显示「审核中」，不能修改、出库或删除这条记录。查看用 `discovery.page.workbench`，入库、修改、删除和批量导入用 `discovery.workbench.edit` 或 `discovery.workbench.immune_edit`；直接出库须实持 `molecular.library.cell_checkout.review`，工作台编辑权限不能代替。
 
 批量导入在冻存弹窗里选 Excel。上传后先按文库附件和效价同一套 DRM 解密（沿用 `feature.drm_file_security`，开关没开、文件已是明文或解密失败时仍用原文件解析），弹出确认表，用户勾选后才入库；取消一条都不写。确认时把同一份文件和勾选的行序号再交给导入接口，服务端重新解析，只写入勾选行，不采用弹窗里的字段内容。只写入当前点开的这一条发现安排，不按靶点拆到别的项目。
 
@@ -100,7 +101,7 @@
 |---|---|---|
 | GET | `/api/discovery/workbench/cell_bank?workbench_id=` | 该安排的冻存记录，新的在前 |
 | POST | `/api/discovery/workbench/cell_bank/save` | 新增一条；带 `id` 时修改这一条 |
-| POST | `/api/discovery/workbench/cell_bank/checkout` | 按 `id` 写出库人和出库日期（仅需 `molecular.library.cell_checkout.review`） |
+| POST | `/api/discovery/workbench/cell_bank/checkout` | 按 `id` 写出库人和出库日期（须实持 `molecular.library.cell_checkout.review`，总管理和超级管理员不自动放行） |
 | POST | `/api/discovery/workbench/cell_bank/delete` | 按 `id` 删除 |
 | POST | `/api/discovery/workbench/cell_bank/import/preview` | 上传 Excel，解密后只解析不入库 |
 | POST | `/api/discovery/workbench/cell_bank/import` | 同一份文件再传一次；`row_indexes` 为勾选序号（逗号分隔），不传则导入全部行 |

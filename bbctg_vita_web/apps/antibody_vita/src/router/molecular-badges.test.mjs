@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { canHold, canReviewAsHolder, CHECKOUT_HOLDERS, INBOUND_MANAGE, MRNA_REVIEW, routeAccessRoles, TOTAL_ADMIN_MENU_MARK } from '../utils/molecularManage.ts'
+import {
+  canHold, canReviewAsHolder, canViewManaged, CELL_CHECKOUT_READ, CELL_CHECKOUT_VIEW,
+  CHECKOUT_MANAGE, CHECKOUT_READ, INBOUND_MANAGE, INBOUND_READ, INBOUND_VIEW,
+  LIBRARY_CHECKOUT_REVIEW, MRNA_CHECKOUT_READ, MRNA_CHECKOUT_VIEW, MRNA_REVIEW,
+  routeAccessRoles, TOTAL_ADMIN_MENU_MARK,
+} from '../utils/molecularManage.ts'
 import { paintUnread, unreadKey } from './molecular-badges.ts'
 import { canAccessRoutePath } from './routeAccess.ts'
 import routes from './routes/modules/molecular-cell.ts'
@@ -34,15 +39,35 @@ test('父级只汇总可见子菜单，计数消失时清掉旧角标，不改�
 test('路由、入口和审核动作区分管理人、总管理与超管', () => {
   for (const user of [
     { job_no: ' BJ1404 ' },
-    { isSuperuser: true, accessCodes: [...CHECKOUT_HOLDERS, INBOUND_MANAGE] },
+    { isSuperuser: true, accessCodes: [...CHECKOUT_READ, INBOUND_MANAGE] },
+    { is_superuser: true },
+    { accessCodes: [CELL_CHECKOUT_VIEW] },
+    { accessCodes: [MRNA_CHECKOUT_VIEW] },
+    { accessCodes: [INBOUND_VIEW] },
     { roles: [TOTAL_ADMIN_MENU_MARK], accessCodes: [] },
     { accessCodes: [MRNA_REVIEW] },
     { accessCodes: [INBOUND_MANAGE] },
   ]) {
     const roles = routeAccessRoles(user)
     const check = (codes) => codes.some((code) => roles.includes(code))
-    assert.equal(canAccessRoutePath('/molecular-cell/library-inbound', routes, check), canHold(user, INBOUND_MANAGE))
-    assert.equal(canAccessRoutePath('/molecular-cell/cell-checkout', routes, check), canHold(user, ...CHECKOUT_HOLDERS))
+    assert.equal(canAccessRoutePath('/molecular-cell/library-inbound', routes, check), canViewManaged(user, ...INBOUND_READ))
+    assert.equal(canAccessRoutePath('/molecular-cell/cell-checkout', routes, check), canViewManaged(user, ...CHECKOUT_READ))
     assert.equal(canReviewAsHolder(user, MRNA_REVIEW), user.accessCodes?.[0] === MRNA_REVIEW)
   }
+})
+
+test('只读分区独立，超管全码不提供审核和管理人身份', () => {
+  for (const [code, cell, mrna] of [
+    [CELL_CHECKOUT_VIEW, true, false], [MRNA_CHECKOUT_VIEW, false, true],
+    [INBOUND_VIEW, false, false], [CHECKOUT_MANAGE, true, true],
+  ]) {
+    const user = { accessCodes: [code] }
+    assert.equal(canViewManaged(user, ...CELL_CHECKOUT_READ), cell)
+    assert.equal(canViewManaged(user, ...MRNA_CHECKOUT_READ), mrna)
+    assert.equal(canReviewAsHolder(user, LIBRARY_CHECKOUT_REVIEW, MRNA_REVIEW), false)
+  }
+  const admin = { isSuperuser: true, accessCodes: [...CHECKOUT_READ, ...INBOUND_READ] }
+  assert.equal(canHold(admin, CHECKOUT_MANAGE, INBOUND_MANAGE), false)
+  assert.equal(canReviewAsHolder(admin, LIBRARY_CHECKOUT_REVIEW, MRNA_REVIEW), false)
+  assert.deepEqual(routeAccessRoles(admin).sort(), [CELL_CHECKOUT_VIEW, MRNA_CHECKOUT_VIEW, INBOUND_VIEW].sort())
 })

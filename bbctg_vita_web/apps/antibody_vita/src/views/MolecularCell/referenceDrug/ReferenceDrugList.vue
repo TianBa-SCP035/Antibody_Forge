@@ -17,7 +17,7 @@
           <ElButton :icon="Upload" :loading="importing">上传</ElButton>
         </ElUpload>
       </div>
-      <ElButton :icon="Download" :loading="exporting" @click="downloadList">下载所选</ElButton>
+      <ElButton :icon="Download" :loading="exporting" :disabled="loading" @click="downloadList">下载所选</ElButton>
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createRow">下单</ElButton>
     </WorkbenchPageHeader>
 
@@ -26,7 +26,9 @@
       placeholder="编号、靶点、抗体名称、链名称、下单人"
       @search="handleFilter"
       @reset="reset"
-    />
+    >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+    </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
@@ -35,6 +37,7 @@
       @current-change="handleCurrentChange"
     >
       <ElTable
+        ref="listTable"
         v-loading="loading"
         :data="list"
         size="large"
@@ -44,11 +47,20 @@
         class="list-data-table"
         style="width: 100%"
         empty-text="还没有对照药"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
         @selection-change="onSelectionChange"
       >
         <ElTableColumn type="selection" width="42" />
-        <ElTableColumn prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip />
-        <ElTableColumn label="项目等级" width="120">
+        <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="内部编号" v-bind="headerMenuStates.ref_no" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="project_level" label="项目等级" width="120">
+          <template #header>
+            <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
+          </template>
           <template #default="{ row }">
             <ElSelect
               v-model="row.project_level"
@@ -83,7 +95,10 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="下单人" width="110">
+        <ElTableColumn column-key="ordered_by" label="下单人" width="110">
+          <template #header>
+            <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
+          </template>
           <template #default="{ row }">
             <ElInput
               v-if="canEditOrder"
@@ -97,28 +112,40 @@
             <span v-else>{{ row.ordered_by || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="下单时间" min-width="188">
+        <ElTableColumn column-key="ordered_at" label="下单时间" min-width="188">
+          <template #header>
+            <WorkbenchHeaderLabel label="下单时间" v-bind="headerMenuStates.ordered_at" />
+          </template>
           <template #default="{ row }">
             <span>{{ row.ordered_at || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="合成开始时间" min-width="168">
+        <ElTableColumn column-key="synthesis_started_at" label="合成开始时间" min-width="168">
+          <template #header>
+            <WorkbenchHeaderLabel label="合成开始时间" v-bind="headerMenuStates.synthesis_started_at" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
-              <ElButton class="mol-round-action" round size="small" type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
+              <ElButton class="list-table-action-btn" plain type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
             <span v-else>{{ row.synthesis_started_at || '-' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="合成结束时间" min-width="168">
+        <ElTableColumn column-key="synthesis_ended_at" label="合成结束时间" min-width="168">
+          <template #header>
+            <WorkbenchHeaderLabel label="合成结束时间" v-bind="headerMenuStates.synthesis_ended_at" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
-              <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
+              <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
             </span>
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
+        <ElTableColumn column-key="status" label="状态" min-width="120" align="center" class-name="status-column-cell">
+          <template #header>
+            <WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.status" />
+          </template>
           <template #default="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
@@ -129,12 +156,11 @@
         </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <WorkbenchRowActionGroup round>
+            <WorkbenchRowActionGroup>
               <ElButton
                 class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 title="删除这一张对照药单"
                 @mousedown.stop
@@ -143,7 +169,10 @@
             </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="remarkMax" label="备注" min-width="180">
+        <ElTableColumn v-if="remarkMax" column-key="remark" label="备注" min-width="180">
+          <template #header>
+            <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
+          </template>
           <template #default="{ row }">
             <ElInput
               v-if="canManage"
@@ -160,6 +189,7 @@
         </ElTableColumn>
       </ElTable>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
 
@@ -193,10 +223,28 @@ import {
   REFERENCE_DRUG_EDIT,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
-import { WorkbenchStatusEditor } from '#/components/workbench'
+import {
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchStatusEditor,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
+import { orderListHeaders } from '../orderListHeaders'
+
+const HEADER_COLUMNS = {
+  ref_no: { label: '内部编号', type: 'text', values: 'recent' },
+  project_level: { label: '项目等级', type: 'enum' },
+  ordered_by: { label: '下单人', type: 'text' },
+  ordered_at: { label: '下单时间', type: 'date' },
+  synthesis_started_at: { label: '合成开始时间', type: 'date' },
+  synthesis_ended_at: { label: '合成结束时间', type: 'date' },
+  status: { label: '状态', type: 'enum' },
+  remark: { label: '备注', type: 'text', values: 'recent' },
+}
 
 const TEXT_COLUMNS = [
   { key: 'target_name', label: '靶点', width: 120, max: 128 },
@@ -218,8 +266,11 @@ const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 export default {
   name: 'ReferenceDrugList',
   listFilterKey: 'referenceDrugList',
-  mixins: [listPageMixin],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS)],
   components: {
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     ElButton,
     ElInput,
     ElOption,
@@ -244,7 +295,6 @@ export default {
       exporting: false,
       list: [],
       total: 0,
-      listQuery: { page: 1, limit: 20, keyword: '' },
       selectedRows: [],
       storedStatus: '已入库',
       baselines: {},
@@ -289,16 +339,16 @@ export default {
       this.baselines = baselines
     },
     getList() {
+      this.$refs.listTable?.clearSelection()
+      this.selectedRows = []
       return this.loadListPage(fetchReferenceDrugList, '加载对照药合成失败')
     },
     onPageLoaded(data) {
+      this.listQuery.page = data?.page || this.listQuery.page
+      this.selectedRows = []
       this.remarkMax = Number(data?.remark_limit) || 0
       this.list = this.list.map((row) => this.blankCell(row))
       this.remember(this.list)
-    },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
-      this.getList()
     },
     onSelectionChange(rows) {
       this.selectedRows = rows || []
@@ -346,6 +396,7 @@ export default {
         const flag = key === 'synthesis_started_at' ? { mark_started: true } : { mark_finished: true }
         const saved = await saveReferenceDrug({ id: row.id, [key]: this.nowText(), ...flag })
         this.patchRow(saved)
+        return this.refreshAfterSave(key, 'status')
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
       } finally {
@@ -393,6 +444,7 @@ export default {
       try {
         const saved = await saveReferenceDrug({ id: row.id, [key]: value })
         this.patchRow(saved, key, value)
+        return this.refreshAfterSave(key)
       } catch (error) {
         const current = this.list.find((item) => item.id === row.id) || row
         if (this.shown(current[key]) === this.shown(value)) {
@@ -443,7 +495,7 @@ export default {
       this.exporting = true
       try {
         await downloadListExcel(
-          () => exportReferenceDrugs({ ids }),
+          () => exportReferenceDrugs({ ids, sort_field: this.listQuery.sort_field, sort_dir: this.listQuery.sort_dir }),
           `对照药合成_${excelTimestamp()}.xlsx`,
         )
       } catch (error) {

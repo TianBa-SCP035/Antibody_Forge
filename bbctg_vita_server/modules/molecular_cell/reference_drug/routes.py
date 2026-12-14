@@ -9,6 +9,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
+from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.molecular_cell.reference_drug import service
 from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
@@ -36,6 +37,11 @@ class ConcludeRequest(BaseModel):
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 @router.post("/save", dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, MANAGE_PERMISSION, audit="保存对照药合成")])

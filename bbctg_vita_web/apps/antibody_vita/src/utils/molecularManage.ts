@@ -7,12 +7,17 @@ function isTotalAdmin(userInfo: any): boolean {
   return String(userInfo?.jobNo || userInfo?.job_no || '').trim() === TOTAL_ADMIN_JOB_NO
 }
 
-function isSuperuser(userInfo: any): boolean {
+export function isSuperuser(userInfo: any): boolean {
   return Boolean(userInfo?.isSuperuser || userInfo?.is_superuser)
 }
 
 export function canManageModule(userInfo: any, code: string): boolean {
   return canHold(userInfo, code)
+}
+
+/** 对应 require_managed_view，只用于查询入口和预览。 */
+export function canViewManaged(userInfo: any, ...codes: string[]): boolean {
+  return isSuperuser(userInfo) || canHold(userInfo, ...codes)
 }
 
 /** 总管理工号放行。超级管理员不放行。其余看有没有其中任一码。 */
@@ -28,25 +33,30 @@ export function canReviewAsHolder(userInfo: any, ...codes: string[]): boolean {
 /** 菜单里给总管理工号用的身份标记，不是权限码。 */
 export const TOTAL_ADMIN_MENU_MARK = `job.${TOTAL_ADMIN_JOB_NO}`
 
+export const INBOUND_VIEW = 'molecular.library_inbound.view'
+export const CELL_CHECKOUT_VIEW = 'molecular.cell_checkout.view'
+export const MRNA_CHECKOUT_VIEW = 'molecular.mrna.checkout.view'
 export const INBOUND_MANAGE = 'molecular.library_inbound.manage'
 export const CHECKOUT_MANAGE = 'molecular.cell_checkout.manage'
 export const LIBRARY_CHECKOUT_REVIEW = 'molecular.library.cell_checkout.review'
 export const MRNA_REVIEW = 'molecular.mrna.checkout.review'
-export const CHECKOUT_HOLDERS = [
-  CHECKOUT_MANAGE,
-  LIBRARY_CHECKOUT_REVIEW,
-  MRNA_REVIEW,
-] as const
-const HOLDER_MENU_CODES = new Set([INBOUND_MANAGE, ...CHECKOUT_HOLDERS])
+export const INBOUND_READ = [INBOUND_VIEW, INBOUND_MANAGE] as const
+export const CELL_CHECKOUT_READ = [CELL_CHECKOUT_VIEW, LIBRARY_CHECKOUT_REVIEW, CHECKOUT_MANAGE] as const
+export const MRNA_CHECKOUT_READ = [MRNA_CHECKOUT_VIEW, MRNA_REVIEW, CHECKOUT_MANAGE] as const
+export const CHECKOUT_READ = [...new Set([...CELL_CHECKOUT_READ, ...MRNA_CHECKOUT_READ])]
+const HOLDER_MENU_CODES = [INBOUND_MANAGE, CHECKOUT_MANAGE, LIBRARY_CHECKOUT_REVIEW, MRNA_REVIEW]
 
-/** 组装进菜单的身份。超级管理员剥掉这两页的码；总管理工号补上身份标记。 */
+/** 超管按查看码进入这两页，不能用全码冒充管理人、审核人。 */
 export function routeAccessRoles(userInfo: any, accessCodes: string[] = []): string[] {
   const roles = new Set([
     ...(userInfo?.roles ?? []),
     ...(userInfo?.accessCodes ?? []),
     ...accessCodes,
   ])
-  if (isSuperuser(userInfo)) HOLDER_MENU_CODES.forEach((code) => roles.delete(code))
+  if (isSuperuser(userInfo)) {
+    HOLDER_MENU_CODES.forEach((code) => roles.delete(code))
+    for (const code of [INBOUND_VIEW, CELL_CHECKOUT_VIEW, MRNA_CHECKOUT_VIEW]) roles.add(code)
+  }
   roles.delete(TOTAL_ADMIN_MENU_MARK)
   if (isTotalAdmin(userInfo)) roles.add(TOTAL_ADMIN_MENU_MARK)
   return [...roles]

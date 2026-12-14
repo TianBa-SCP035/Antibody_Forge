@@ -12,7 +12,7 @@ from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoveryLegacyWorkbench, DiscoveryWorkbench
 from models.system import SysOperationLog
 from modules.auth.permissions import PERMISSIONS
-from modules.discovery.legacy_workbench import service
+from modules.discovery.legacy_workbench import routes, service
 from modules.discovery.permissions import ACCESS
 from support import DbTestCase
 
@@ -121,6 +121,66 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertIn("grade", matched["items"][0])
         self.assertIsNone(matched["items"][0]["project_code"])
         self.assertEqual(service.get_list(self.db, {"target_name": "没有"})["total"], 0)
+
+    def test_header_query_keeps_other_fields_and_ignores_page_for_values(self):
+        for num, (project, owner, pm) in enumerate([
+            ("P2", "甲", "张三"), ("P1", "甲", "张四"), ("P3", "乙", "张三"), ("P4", "甲", "李四"),
+        ], 2):
+            self.db.add(DiscoveryLegacyWorkbench(source_row_no=num, project_code=project, single_cell_owner=owner, pm=pm))
+        self.db.commit()
+        query = {
+            "limit": 1, "pm": "张", "sort_field": "project_code", "sort_dir": "asc",
+            "field_filters": [{"field": "single_cell_owner", "values": ["甲"]}],
+        }
+        result = service.get_list(self.db, query)
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["items"][0]["project_code"], "P1")
+        request = routes.ColumnValuesRequest(**query, field="single_cell_owner")
+        values = service.get_column_values(self.db, request.model_dump())
+        self.assertEqual({item["value"]: item["count"] for item in values["items"]}, {"甲": 2, "乙": 1})
+        for field in ("grade", "source_row_no", "id"):
+            with self.assertRaisesRegex(ValueError, "不支持"):
+                service.get_column_values(self.db, {"field": field})
+
+    def test_header_dates_group_sort_and_filter_by_display_without_changing_storage(self):
+        for num, value in enumerate(["09-07-22", "2022/9/7", "2021-12-15", "？", None], 2):
+            self.db.add(DiscoveryLegacyWorkbench(source_row_no=num, run_on=value))
+        self.db.commit()
+        query = {"field_filters": [{"field": "run_on", "condition": {"op": "gte", "value": "2022-09-01"}}]}
+        self.assertEqual(service.get_list(self.db, query)["total"], 2)
+        values = service.get_column_values(self.db, {**query, "field": "run_on"})
+        self.assertEqual({i["value"]: i["count"] for i in values["items"]}, {
+            "2022-09-07": 2, "2021-12-15": 1, "？": 1, "": 1,
+        })
+        rows = service.get_list(self.db, {
+            "field_filters": [{"field": "run_on", "exclude": ["？"]}], "sort_field": "run_on", "sort_dir": "asc",
+        })
+        self.assertEqual([row["run_on"] for row in rows["items"]], ["2021-12-15", "2022-09-07", "2022-09-07", None])
+        self.assertEqual(self.db.scalar(select(DiscoveryLegacyWorkbench.run_on).where(DiscoveryLegacyWorkbench.source_row_no == 2)), "09-07-22")
+
+    def test_header_date_range_with_non_date_selections(self):
+        for num, raw in enumerate(["？", None, "09-07-22", "2022/9/8", "2023-01-01"], 2):
+            self.db.add(DiscoveryLegacyWorkbench(source_row_no=num, run_on=raw, project_code=f"P{num}"))
+        self.db.flush()
+
+        def days(**terms):
+            query = {"field_filters": [{"field": "run_on", **terms}]}
+            return [item["run_on"] for item in service.get_list(self.db, query)["items"]]
+
+        interval = {"op": "between", "value": "2022-09-07", "value2": "2022-09-08"}
+        self.assertEqual(days(exclude=["？"], condition=interval), ["2022-09-07", "2022-09-08"])
+        self.assertEqual(days(values=["？", "2022-09-08"], condition=interval), ["2022-09-08"])
+        self.assertEqual(days(values=["？"], condition={"op": "gte", "value": "2022-01-01"}), [])
+        self.assertEqual(days(values=["？"]), ["？"])
+        self.assertEqual(days(condition={"op": "blank"}), [None])
+        self.assertEqual(days(values=["？"], condition={"op": "between"}), ["？"])
+        with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+            days(exclude=["？"], condition={**interval, "value2": "2022-02-30"})
+        values = service.get_column_values(self.db, {
+            "field": "project_code",
+            "field_filters": [{"field": "run_on", "exclude": ["？", "2022-09-07"], "condition": interval}],
+        })
+        self.assertEqual(values["items"], [{"value": "P5", "count": 1}])
 
     def test_save_updates_only_the_submitted_cell(self):
         row = self._seed()

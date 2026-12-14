@@ -1,10 +1,9 @@
 <template>
-  <WorkbenchRowActionGroup round>
+  <WorkbenchRowActionGroup>
     <el-button
       class="list-table-action-btn"
       type="primary"
       plain
-      round
       :icon="Document"
       title="在转染表中查看本单蛋白"
       @click="$emit('proteins', row)"
@@ -15,9 +14,8 @@
       class="list-table-action-btn"
       type="info"
       plain
-      round
       :icon="CircleCheck"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="concludeTitle"
       @click="$emit('conclude', row)"
     >
@@ -27,9 +25,8 @@
       class="list-table-action-btn"
       type="success"
       plain
-      round
       :icon="CopyDocument"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >
@@ -39,9 +36,8 @@
       class="list-table-action-btn"
       type="danger"
       plain
-      round
       :icon="Delete"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="!canEdit ? '您没有权限删除工单' : ''"
       @click="$emit('delete', row)"
     >

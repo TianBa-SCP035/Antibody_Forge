@@ -5,6 +5,7 @@ import { createColumnOrder } from '#/components/workbench/columnOrder'
 
 import {
   affinityAssayBadgeText,
+  cancelledMode,
   cellLinePreview,
   flowAssayBadgeText,
   flowDateWeather,
@@ -17,6 +18,8 @@ import {
   targetNameTone,
   FLOW_PENDING_SHEET_COLUMNS,
   normalizeCellLineText,
+  restoreCancelledFilters,
+  syncCancelledScope,
   STATUS_FILTER_GROUPS,
   RESULT_GROUPS,
   RESULT_PLACE_AFTER,
@@ -28,6 +31,7 @@ import {
   SHEET_HEADER_ALIASES,
   WORKBENCH_COLUMNS,
   withAssayCellLineColumn,
+  withCancelledMode,
   FLOW_PAGE_LIST_EXTRAS,
   HEADER_MENU_COLUMNS,
   FLOW_PAGE_STATUS_OPTIONS,
@@ -42,6 +46,91 @@ import {
 } from './synthesisColumns.js'
 
 const column = (columns, key) => columns.find((item) => item.key === key)
+
+test('取消单入口与状态菜单共用显式选值，排除其他状态不会勾回已取消', () => {
+  assert.ok(STATUS_FILTER_GROUPS[0].options.includes('已取消'))
+  assert.deepEqual(HEADER_MENU_COLUMNS.status.defaultUnchecked, ['已取消'])
+  assert.equal(cancelledMode(), 'hide')
+  const all = withCancelledMode(null, 'include')
+  assert.deepEqual(all, { include: ['已取消'] })
+  assert.equal(cancelledMode(all), 'include')
+  const only = withCancelledMode(all, 'only')
+  assert.deepEqual(only, { values: ['已取消'] })
+  assert.equal(cancelledMode(only), 'only')
+  assert.deepEqual(withCancelledMode(only, 'include'), all)
+  assert.equal(withCancelledMode(only, 'hide'), null)
+  const legacy = { exclude: ['已完成'] }
+  assert.equal(cancelledMode(legacy), 'hide')
+  const included = withCancelledMode(legacy, 'include')
+  assert.deepEqual(included, { exclude: ['已完成'], include: ['已取消'] })
+  assert.equal(cancelledMode(included), 'include')
+  const hidden = withCancelledMode(included, 'hide')
+  assert.deepEqual(hidden, { exclude: ['已完成', '已取消'] })
+  assert.equal(cancelledMode(hidden), 'hide')
+  const selected = { values: ['合成中', '待下单'] }
+  const mixed = withCancelledMode(selected, 'include')
+  assert.deepEqual(mixed, { values: ['合成中', '待下单', '已取消'] })
+  assert.equal(cancelledMode(mixed), 'include')
+  assert.deepEqual(withCancelledMode(mixed, 'hide'), selected)
+})
+
+test('已完成阶段再选已取消：高级筛选、表头和快捷入口都在查询前退出冲突范围', () => {
+  for (const filter of [
+    { values: ['已取消'] },
+    { values: ['已完成', '已取消'] },
+    { include: ['已取消'], exclude: ['合成中'] },
+    withCancelledMode(null, 'only'),
+    withCancelledMode(null, 'include'),
+  ]) {
+    for (const view_group of ['completed', 'assay', 'wait_order', 'synthesizing']) {
+      const query = { view_group, quick_filter: 'unassigned', page: 4, order_no: 'ORD-1' }
+      syncCancelledScope(query, filter)
+      assert.deepEqual(query, { view_group: '', quick_filter: '', page: 1, order_no: 'ORD-1' })
+      query.page = 2
+      syncCancelledScope(query, filter)
+      assert.equal(query.page, 2)
+    }
+  }
+})
+
+test('恢复取消历史条件时兼容旧视图、顶部选值和表头，保留其他列', () => {
+  for (const saved of [
+    { view_group: 'cancelled', status: '' },
+    { view_group: 'completed', status: '已取消' },
+    { view_group: 'completed', status: ['已取消', '合成中'] },
+  ]) {
+    const query = { ...saved, quick_filter: 'unassigned', page: 3 }
+    const headers = { status: { exclude: ['已取消'] }, owner: { values: ['甲'] } }
+    restoreCancelledFilters(query, headers)
+    assert.deepEqual(headers, { owner: { values: ['甲'] } })
+    assert.deepEqual(query.status, saved.status || '已取消')
+    syncCancelledScope(query, { values: [query.status].flat() })
+    assert.equal(query.view_group, '')
+    assert.equal(query.quick_filter, '')
+    assert.equal(query.page, 1)
+  }
+  const query = { view_group: 'completed', quick_filter: 'has_drift', page: 3 }
+  const headers = { status: { include: ['已取消'], exclude: ['合成中'] } }
+  restoreCancelledFilters(query, headers)
+  syncCancelledScope(query, headers.status)
+  assert.deepEqual(query, { view_group: '', quick_filter: 'has_drift', page: 1 })
+  assert.deepEqual(headers.status.exclude, ['合成中'])
+})
+
+test('默认、纯排除和切回普通状态不清阶段；取消条件不解除改造及流式范围', () => {
+  const original = { view_group: 'completed', quick_filter: 'unassigned', page: 3 }
+  const query = { ...original }
+  const headers = { status: { exclude: ['合成中'] } }
+  restoreCancelledFilters(query, headers)
+  assert.deepEqual(headers.status.exclude, ['合成中', '已取消'])
+  for (const filter of [undefined, headers.status, withCancelledMode({ values: ['已完成', '已取消'] }, 'hide')]) {
+    syncCancelledScope(query, filter)
+    assert.deepEqual(query, original)
+  }
+  const locked = { view_group: 'engineering', quick_filter: 'has_drift', flow_pending: true, page: 2 }
+  syncCancelledScope(locked, withCancelledMode(null, 'only'))
+  assert.deepEqual(locked, { view_group: 'engineering', quick_filter: 'has_drift', flow_pending: true, page: 2 })
+})
 
 test('亲和力结果和流式结果收进日期格，总结仍单独一列', () => {
   assert.equal(column(WORKBENCH_COLUMNS, 'affinity_result').label, '亲和力总结')

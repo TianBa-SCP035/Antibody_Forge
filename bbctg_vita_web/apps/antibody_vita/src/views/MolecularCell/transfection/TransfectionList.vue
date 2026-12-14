@@ -244,7 +244,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else actions-width="440">
+      <WorkbenchSheet v-else :actions-width="actionsWidth">
         <template v-if="canOperateSchedule" #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
@@ -584,6 +584,7 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
     return {
+      actionsWidth: 312,
       Download,
       fetchTransfectionRecordedTargets,
       priorityPlaceAfter: PRIORITY_PLACE_AFTER,
@@ -637,7 +638,7 @@ export default {
         ? WORKBENCH_COLUMNS
         : WORKBENCH_COLUMNS.filter((column) => column.key !== 'actions')
       return columns.map((column) => (
-        column.key === 'actions' ? { ...column, width: 440 } : column
+        column.key === 'actions' ? { ...column, width: this.actionsWidth } : column
       ))
     },
     editorSections() {

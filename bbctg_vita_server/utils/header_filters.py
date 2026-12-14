@@ -43,6 +43,7 @@ class HeaderColumn:
 
     order 是枚举的业务顺序；multi 列必须提供 match（含有任一值的条件）和 values（取值列表）。
     colors 提供按颜色筛选的条件。blank 是自定义的空白条件（如 JSON 空数组），不能产生 NULL。
+    date_range_column 供混合文本列仅在日期区间比较时使用，勾选、排除仍按显示值。
     """
 
     column: Any
@@ -52,6 +53,7 @@ class HeaderColumn:
     values: Callable[[Session, Scoped, str], list[dict[str, Any]]] | None = None
     colors: Callable[[list[str]], Any] | None = None
     blank: Any = None
+    date_range_column: Any = None
 
 
 _DEFAULT_HEADER_KINDS = {"text": "text", "date": "date", "int": "number"}
@@ -159,6 +161,8 @@ def _condition_clause(spec: HeaderColumn, condition: Any):
     op = str(condition.get("op") or "").strip()
     if not op:
         return None
+    if spec.date_range_column is not None and op in {"gte", "lte", "between"}:
+        spec = HeaderColumn(spec.date_range_column, "date")
     column = spec.column
     if op == "blank":
         return blank_clause(spec)
@@ -166,6 +170,9 @@ def _condition_clause(spec: HeaderColumn, condition: Any):
         return _not_blank(spec)
     value = condition.get("value")
     value2 = condition.get("value2")
+    # 候选截断后全选搜索结果，沿用取值接口的日期文本匹配和通配符转义。
+    if spec.kind == "date" and op == "contains":
+        return None if _is_blank_value(value) else _keyword_clause(spec, str(value).strip())
     if spec.kind in {"number", "date"}:
         if op not in RANGE_OPS:
             raise ValueError("表头筛选条件不支持该列")

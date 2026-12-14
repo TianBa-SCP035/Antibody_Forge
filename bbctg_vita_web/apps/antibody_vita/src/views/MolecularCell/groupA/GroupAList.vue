@@ -21,7 +21,9 @@
       placeholder="工单号、系统订单号、项目、靶点、PM"
       @search="handleFilter"
       @reset="reset"
-    />
+    >
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+    </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
@@ -38,18 +40,48 @@
         highlight-current-row
         class="list-data-table"
         empty-text="还没有 A组单"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn prop="group_a_order_id" label="内部工单号" min-width="148" />
-        <ElTableColumn prop="system_order_no" label="系统订单号" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="source_order_no" label="原订单号" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="synthesis_code" label="测转码" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="batch_label" label="工单批次" min-width="120" show-overflow-tooltip />
+        <ElTableColumn column-key="group_a_order_id" prop="group_a_order_id" label="内部工单号" min-width="148">
+          <template #header>
+            <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_a_order_id" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="system_order_no" prop="system_order_no" label="系统订单号" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="系统订单号" v-bind="headerMenuStates.system_order_no" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="source_order_no" prop="source_order_no" label="原订单号" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="原订单号" v-bind="headerMenuStates.source_order_no" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="synthesis_code" prop="synthesis_code" label="测转码" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="测转码" v-bind="headerMenuStates.synthesis_code" />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="batch_label" prop="batch_label" label="工单批次" min-width="120" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="工单批次" v-bind="headerMenuStates.batch_label" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="detection_remark" label="检测备注" min-width="140" show-overflow-tooltip />
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip />
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
-        <ElTableColumn prop="pm" label="PM" width="88" show-overflow-tooltip />
+        <ElTableColumn column-key="pm" prop="pm" label="PM" width="88" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="PM" v-bind="headerMenuStates.pm" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn label="状态" min-width="120" align="center" class-name="status-column-cell">
           <template #default="{ row }">
             <WorkbenchStatusEditor
@@ -59,18 +91,24 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="开始时间" width="112">
+        <ElTableColumn column-key="start_date" label="开始时间" width="112">
+          <template #header>
+            <WorkbenchHeaderLabel label="开始时间" v-bind="headerMenuStates.start_date" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.start_date && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'start_date')">
-              <ElButton class="mol-round-action" round size="small" type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
+              <ElButton class="list-table-action-btn" plain type="warning" :disabled="isStamping(row, 'start_date')">开始</ElButton>
             </span>
             <span v-else>{{ row.start_date || '-' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="结束时间" width="112">
+        <ElTableColumn column-key="conclude_date" label="结束时间" width="112">
+          <template #header>
+            <WorkbenchHeaderLabel label="结束时间" v-bind="headerMenuStates.conclude_date" />
+          </template>
           <template #default="{ row }">
             <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
-              <ElButton class="mol-round-action" round size="small" type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
+              <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>
@@ -95,7 +133,10 @@
             >{{ row.verification_order_no }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="转染单号" min-width="148" show-overflow-tooltip>
+        <ElTableColumn column-key="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="转染单号" v-bind="headerMenuStates.transfection_order_id" />
+          </template>
           <template #default="{ row }">
             <button
               v-if="row.transfection_order_id"
@@ -105,7 +146,7 @@
             >{{ row.transfection_order_id }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canHandoff" label="操作" width="284" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="240" align="center" fixed="right">
           <template #default="{ row }">
             <GroupARowActions
               :row="row"
@@ -119,6 +160,7 @@
         </ElTableColumn>
       </ElTable>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -329,13 +371,34 @@ import {
   saveGroupAOrder,
   uploadGroupAFile,
 } from '#/api/molecularGroupA'
-import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
+import {
+  WorkbenchDrawer,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchStatusEditor,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFocus'
 
+import { orderListHeaders } from '../orderListHeaders'
 import GroupARowActions from './GroupARowActions.vue'
+
+const HEADER_COLUMNS = {
+  group_a_order_id: { label: '内部工单号', type: 'text', values: 'recent' },
+  system_order_no: { label: '系统订单号', type: 'text', values: 'recent' },
+  source_order_no: { label: '原订单号', type: 'text', values: 'recent' },
+  synthesis_code: { label: '测转码', type: 'text', values: 'recent' },
+  batch_label: { label: '工单批次', type: 'text', values: 'recent' },
+  project_code: { label: '项目编号', type: 'text', values: 'recent' },
+  pm: { label: 'PM', type: 'text' },
+  start_date: { label: '开始时间', type: 'date' },
+  conclude_date: { label: '结束时间', type: 'date' },
+  transfection_order_id: { label: '转染单号', type: 'text', values: 'recent' },
+}
 
 const EDITABLE = [
   'system_order_no',
@@ -376,8 +439,11 @@ const LIMITS = {
 export default {
   name: 'GroupAList',
   listFilterKey: 'groupAList',
-  mixins: [listPageMixin],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('group-a', HEADER_COLUMNS, { status: '' })],
   components: {
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     ElButton,
     ElDatePicker,
     ElInput,
@@ -403,7 +469,6 @@ export default {
       list: [],
       total: 0,
       stats: {},
-      listQuery: { page: 1, limit: 20, keyword: '', status: '' },
       drawerVisible: false,
       editingRow: null,
       codesInput: '',
@@ -522,15 +587,12 @@ export default {
       return this.loadListPage(fetchGroupAList, '加载 A组构建失败')
     },
     onPageLoaded(data) {
+      this.listQuery.page = data?.page || this.listQuery.page
       this.stats = data?.stats || {}
       if (this.editingRow?.id) {
         const fresh = this.list.find((item) => item.id === this.editingRow.id)
         if (fresh) this.syncEditingOrder(fresh)
       }
-    },
-    reset() {
-      this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
-      this.getList()
     },
     selectStatus(status) {
       this.listQuery.status = this.listQuery.status === status ? '' : status
@@ -654,6 +716,7 @@ export default {
         const flag = key === 'start_date' ? { mark_started: true } : { mark_finished: true }
         const saved = await saveGroupAOrder({ id: row.id, [key]: this.todayText(), ...flag })
         this.patchRow(saved)
+        return this.refreshAfterSave(key, 'status')
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
       } finally {
@@ -675,6 +738,7 @@ export default {
       try {
         const saved = await saveGroupAOrder({ id: rowId, [key]: value })
         this.syncEditingOrder(saved, key, value)
+        return this.refreshAfterSave(LIST_STAMP_KEYS.has(key) ? 'status' : key)
       } catch (error) {
         if (this.editingRow?.id === rowId) {
           if (key === 'target_codes') this.codesInput = prevSnap

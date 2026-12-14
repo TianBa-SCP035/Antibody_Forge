@@ -77,8 +77,8 @@ class PermissionResolutionTests(DbTestCase):
     def test_superuser_has_every_registered_code(self):
         admin = SysUser(id=3, username="admin", is_superuser=True)
         context = build_user_context(self.db, admin)
-        self.assertEqual(context.permissions, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}))
-        self.assertFalse(context.allows(VIEW_POSITIVE_RATE))
+        self.assertEqual(context.permissions, sorted(PERMISSIONS))
+        self.assertTrue(context.allows(VIEW_POSITIVE_RATE))
         self.assertTrue(context.allows(VIEW_POSITIVE_RATE, "serum.page.list"))
 
     def test_holder_job_is_limited_to_its_module_and_never_substitutes_for_review(self):
@@ -114,7 +114,9 @@ class PermissionResolutionTests(DbTestCase):
         )
         row.effect = "deny"
         self.db.commit()
-        blocked = build_user_context(self.db, admin).permissions
+        context = build_user_context(self.db, admin)
+        self.assertFalse(context.allows(VIEW_POSITIVE_RATE))
+        blocked = context.permissions
         self.assertNotIn(VIEW_POSITIVE_RATE, blocked)
         self.assertIn("serum.page.list", blocked)
         self.assertEqual(blocked, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}))

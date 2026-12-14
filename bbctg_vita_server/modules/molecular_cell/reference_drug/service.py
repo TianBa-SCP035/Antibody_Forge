@@ -17,11 +17,13 @@ from sqlalchemy.orm import Session
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
+from modules.molecular_cell.order_list_headers import list_order
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularReferenceDrug
 from utils.clock import now_local
 from utils.excel import build_list_workbook
 from utils.filter_values import clean_field_text, like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
 from utils.normalize import parse_row_id
 
 _Row = MolecularReferenceDrug
@@ -266,7 +268,19 @@ def _sync_status(row: _Row, *, mark_stored: bool = False) -> None:
     row.status = STATUS_RUNNING if row.synthesis_started_at else STATUS_WAITING
 
 
-def _filters(data: dict[str, Any]) -> list:
+HEADER_COLUMNS = {
+    "ref_no": HeaderColumn(_Row.ref_no),
+    "project_level": HeaderColumn(_Row.project_level, order=("普通", "加急")),
+    "ordered_by": HeaderColumn(_Row.ordered_by),
+    "ordered_at": HeaderColumn(func.date(_Row.ordered_at), "date"),
+    "synthesis_started_at": HeaderColumn(func.date(_Row.synthesis_started_at), "date"),
+    "synthesis_ended_at": HeaderColumn(func.date(_Row.synthesis_ended_at), "date"),
+    "status": HeaderColumn(_Row.status, order=(STATUS_WAITING, STATUS_RUNNING, STATUS_STORED)),
+    "remark": HeaderColumn(_Row.remark),
+}
+
+
+def _filters(data: dict[str, Any], *, header_except: str | None = None) -> list:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -278,6 +292,7 @@ def _filters(data: dict[str, Any]) -> list:
             like_contains(_Row.light_chain_name, keyword),
             like_contains(_Row.ordered_by, keyword),
         ))
+    filters.extend(header_filter_clauses(None, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
 
 
@@ -291,11 +306,19 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(_Row).where(*filters),
         select(func.count()).select_from(_Row).where(*filters),
         payload,
-        order_by=(_Row.id.desc(),),
+        order_by=list_order(_Row, HEADER_COLUMNS, payload),
         clamp_page=True,
     )
     page["remark_limit"] = _remark_limit()
     return page
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_filters(payload, header_except=field)),
+        id_column=_Row.id,
+    )
 
 
 def save(
@@ -425,7 +448,8 @@ def template_workbook() -> tuple[BytesIO, str]:
 def export_workbook(db: Session, data: dict[str, Any] | None = None) -> tuple[BytesIO, str]:
     """只导出勾选的行，列与当前列表一致。没勾选不导出。"""
     ids = _selected_ids(data or {})
-    rows = db.scalars(select(_Row).where(_Row.id.in_(ids)).order_by(_Row.id.desc())).all()
+    order = list_order(_Row, HEADER_COLUMNS, data or {})
+    rows = db.scalars(select(_Row).where(_Row.id.in_(ids)).order_by(*order)).all()
     if not rows:
         raise ValueError("没有可下载的对照药")
     return build_list_workbook(

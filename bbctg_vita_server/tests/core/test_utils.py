@@ -1,7 +1,7 @@
 """公共工具：取值规范化、日期列类型、表头筛选、模型字段推导、冲突比对、撞号重试与队列加锁。"""
 
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import String, event, select, text, update
@@ -17,7 +17,7 @@ from modules.immunology.serum import service as serum
 from support import DbTestCase
 from utils.batch_save import check_expected, normalize_comparable
 from utils.codes import insert_with_retry
-from utils.header_filters import HeaderColumn, csv_token_clause, header_columns, header_filter_clauses
+from utils.header_filters import HeaderColumn, column_values, csv_token_clause, header_columns, header_filter_clauses
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import (
     join_known_options,
@@ -147,6 +147,39 @@ class HeaderFilterTests(DbTestCase):
             ids({"op": "gte", "value": "2026-02-30"})
         with self.assertRaisesRegex(ValueError, "不支持按"):
             header_filter_clauses(self.db, columns, [{"field": "remark", "values": ["x"]}])
+
+    def test_date_search_select_all_matches_candidates_beyond_first_thousand(self):
+        self.db.execute(DiscoveryWorkbench.__table__.insert(), [
+            {"discovery_id": f"D{i:04}", "harvest_date": date(2024, 1, 1) + timedelta(days=i)}
+            for i in range(1001)
+        ])
+        self.db.add(DiscoveryWorkbench(discovery_id="blank"))
+        self.db.flush()
+        spec = HeaderColumn(DiscoveryWorkbench.harvest_date, "date")
+
+        def choices(keyword):
+            return column_values(self.db, spec, lambda stmt: stmt, id_column=DiscoveryWorkbench.id,
+                                 keyword=keyword, order="value_desc", limit=1000)
+
+        def matches(keyword):
+            filters = [{"field": "day", "condition": {"op": "contains", "value": keyword}}]
+            return self._ids(header_filter_clauses(self.db, {"day": spec}, filters))
+
+        self.assertTrue(choices("")["truncated"])
+        self.assertEqual(len(choices("2024")["items"]), 366)
+        self.assertEqual(matches("2024"), [f"D{i:04}" for i in range(366)])
+        self.assertEqual(matches("2024-02-29"), ["D0059"])
+        for keyword in ("%", "_", "\\"):
+            self.assertEqual(matches(keyword), [])
+
+    def test_date_search_does_not_relax_typed_checks(self):
+        columns = header_columns(FIELDS)
+        for terms in ({"values": ["？"]}, {"exclude": ["2024"]}, {"condition": {"op": "eq", "value": "2024"}}):
+            with self.assertRaisesRegex(ValueError, "YYYY-MM-DD"):
+                header_filter_clauses(self.db, columns, [{"field": "harvest_date", **terms}])
+        for field, op in (("harvest_date", "not_contains"), ("mouse_count", "contains")):
+            with self.assertRaisesRegex(ValueError, "不支持该列"):
+                header_filter_clauses(self.db, columns, [{"field": field, "condition": {"op": op, "value": "2"}}])
 
     def test_csv_token_matches_whole_tokens_and_escapes_wildcards(self):
         for discovery_id, strain in (("D1", "Balb/c、C57"), ("D2", "C57BL"), ("D3", "A_B"), ("D4", "AxB")):

@@ -654,7 +654,7 @@ import UserSelect from '#/components/UserSelect.vue'
 import { dateBreakRowClass } from '#/components/workbench/dateBreakRowClass'
 import DetectionOrderDrawer from '#/views/MolecularCell/detection/DetectionOrderDrawer.vue'
 import { DETECTION_EDIT, DETECTION_STATUS_EDIT } from '#/api/molecularDetection'
-import { canManageModule } from '#/utils/molecularManage'
+import { canManageModule, canReviewAsHolder } from '#/utils/molecularManage'
 import DiscoveryCellBankDialog from './DiscoveryCellBankDialog.vue'
 import DiscoveryRowActions from './DiscoveryRowActions.vue'
 import { hasDiscoveryFocus, takeDiscoveryFocus } from './discoveryFocus'
@@ -868,7 +868,7 @@ export default {
       return hasAccessCode(this.userStore.userInfo, ...LIBRARY_HANDOFF)
     },
     canCheckoutCellBank() {
-      return hasAccessCode(this.userStore.userInfo, LIBRARY_CHECKOUT_REVIEW)
+      return canReviewAsHolder(this.userStore.userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
     canViewSerumProject() {
       return hasAccessCode(this.userStore.userInfo, SERUM_PAGE_DETAIL)

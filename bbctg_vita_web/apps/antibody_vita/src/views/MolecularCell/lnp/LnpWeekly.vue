@@ -141,15 +141,14 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 196 : 108" align="center">
+        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 172 : 108" align="center">
           <template #default="{ row }">
-            <WorkbenchRowActionGroup v-if="row.id && !row.sample" round>
+            <WorkbenchRowActionGroup v-if="row.id && !row.sample">
               <ElButton
                 v-if="canReject"
                 class="list-table-action-btn"
                 type="warning"
                 plain
-                round
                 title="驳回为待确认，行不删"
                 :disabled="rejectingId === row.id"
                 @mousedown.stop
@@ -160,7 +159,6 @@
                 class="list-table-action-btn"
                 type="danger"
                 plain
-                round
                 :icon="Delete"
                 title="删除这一行每周需求"
                 :disabled="deletingId === row.id"
@@ -187,10 +185,9 @@
     >
       <template #actions>
         <ElButton
-          class="mol-round-action"
-          round
-          size="small"
+          class="list-table-action-btn"
           type="primary"
+          plain
           :disabled="!canConfirm || !ownsEditing || editingRow?.status === '已确认'"
           @click="confirmRow"
         >
@@ -277,11 +274,9 @@
         <ElTableColumn label="确认" width="108" align="center" fixed="right">
           <template #default="{ row }">
             <ElButton
-              class="list-table-action-btn mol-round-action"
+              class="list-table-action-btn"
               type="primary"
               plain
-              round
-              size="small"
               :disabled="!!row.returned || returningId === row.weekly_id"
               @click="confirmReturnRow(row)"
             >{{ row.returned ? '已回库' : '确认' }}</ElButton>

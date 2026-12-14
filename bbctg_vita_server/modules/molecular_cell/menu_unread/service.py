@@ -15,9 +15,11 @@ from sqlalchemy.orm import Session
 from core.errors import ForbiddenError, NotFoundError
 from models.molecular_cell import MolecularLibraryInbound, MolecularLnpWeekly, MolecularMenuPending
 from modules.auth.permissions import UserContext
-from modules.molecular_cell.module_manage import MANAGE_CODE, can_manage, library_manage_scope
+from modules.molecular_cell.module_manage import can_manage, library_manage_scope
 from modules.molecular_cell.permissions import (
-    CHECKOUT_HOLDER_PERMISSIONS,
+    CELL_CHECKOUT_READ,
+    INBOUND_READ,
+    MRNA_CHECKOUT_READ,
     MRNA_CHECKOUT_REVIEW_PERMISSION,
     library_type_scope,
 )
@@ -26,8 +28,8 @@ from utils.clock import now_local
 _PAGE = {
     "primer": ("molecular.page.primer",),
     "library": ("molecular.page.library",),
-    "library_inbound": (MANAGE_CODE["library_inbound"],),
-    "cell_checkout": CHECKOUT_HOLDER_PERMISSIONS,
+    "library_inbound": INBOUND_READ,
+    "cell_checkout": (*CELL_CHECKOUT_READ, *MRNA_CHECKOUT_READ),
     "transfection": ("molecular.page.transfection",),
     "detection_synthesis": ("molecular.page.detection_synthesis",),
     "group_a": ("molecular.page.group_a",),
@@ -46,7 +48,7 @@ _KIND_MRNA = "mrna"
 
 def _can_open(context: UserContext, key: str) -> bool:
     if key in {"library_inbound", "cell_checkout"}:
-        return context.holds(*_PAGE[key])
+        return context.can_view_managed(*_PAGE[key])
     return context.allows(*_PAGE[key])
 
 

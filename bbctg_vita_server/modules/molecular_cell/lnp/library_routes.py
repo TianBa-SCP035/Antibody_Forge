@@ -9,11 +9,12 @@ from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import UserContext, get_user_context, require, require_holder
+from modules.auth.permissions import UserContext, get_user_context, require, require_holder, require_managed_view
 from modules.molecular_cell.lnp import library_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
+from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.molecular_cell.module_manage import require_module_manage
-from modules.molecular_cell.permissions import CHECKOUT_MANAGE_PERMISSION
+from modules.molecular_cell.permissions import CHECKOUT_MANAGE_PERMISSION, MRNA_CHECKOUT_READ
 from modules.molecular_cell.permissions import MRNA_CHECKOUT_REVIEW_PERMISSION as REVIEW_PERMISSION
 from modules.system.audit_routes import audit_quiet
 
@@ -59,6 +60,11 @@ class IdRequest(BaseModel):
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_stocks(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def stock_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 @router.get("/import/template", dependencies=[require(PAGE_PERMISSION)])
@@ -112,10 +118,16 @@ def save_stocks(
 
 @router.post(
     "/checkout/list",
-    dependencies=[require_holder(PAGE_PERMISSION, REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)],
+    dependencies=[require_managed_view(PAGE_PERMISSION, *MRNA_CHECKOUT_READ)],
 )
-def list_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
-    return success(service.list_checkouts(db, data.model_dump() if data else {}))
+def list_checkouts(
+    data: ListRequest | None = None, db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(service.list_checkouts(
+        db, data.model_dump() if data else {},
+        include_location=context.can_view_managed(PAGE_PERMISSION, REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION),
+    ))
 
 
 @router.get("/checkout/template", dependencies=[require(PAGE_PERMISSION)])
@@ -157,9 +169,15 @@ def review_checkout(
     return success(service.review_checkout(db, data.model_dump(), reviewer=actor_name(current_user)))
 
 
-@router.post("/export", dependencies=[require_holder(REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION)])
-def export_checkouts(data: ListRequest | None = None, db: Session = Depends(get_db)):
-    return service.export_checkouts(db, data.model_dump() if data else {})
+@router.post("/export", dependencies=[require_managed_view(*MRNA_CHECKOUT_READ)])
+def export_checkouts(
+    data: ListRequest | None = None, db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+):
+    return service.export_checkouts(
+        db, data.model_dump() if data else {},
+        include_location=context.can_view_managed(PAGE_PERMISSION, REVIEW_PERMISSION, CHECKOUT_MANAGE_PERMISSION),
+    )
 
 
 @router.post("/qc/list", dependencies=[require(PAGE_PERMISSION)])

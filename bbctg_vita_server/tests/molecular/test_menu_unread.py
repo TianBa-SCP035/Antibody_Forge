@@ -132,7 +132,11 @@ class MenuUnreadTests(DbTestCase):
         self.assertEqual(service.mark_viewed(self.db, checkout, "cell_checkout"), {"cell_checkout": 1})
         self.assertEqual(service.mark_viewed(self.db, reviewer, "cell_checkout"), {})
         self.assertEqual(service.counts(self.db, total), {"library_inbound": 1, "cell_checkout": 2})
+        reader = user(6, "查看", ["molecular.library_inbound.view", "molecular.mrna.checkout.view"])
+        admin = user(7, "超管", list(MANAGE.values()), superuser=True)
         for key in ("library_inbound", "cell_checkout"):
+            self.assertEqual(service.mark_viewed(self.db, reader, key), {})
+            self.assertEqual(service.mark_viewed(self.db, admin, key), {})
             with self.assertRaises(ForbiddenError):
                 service.mark_viewed(self.db, legacy, key)
 

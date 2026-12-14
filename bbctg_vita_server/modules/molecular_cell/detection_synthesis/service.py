@@ -37,6 +37,15 @@ from modules.molecular_cell.transfection.service import STATUS_CANCELLED, TYPE_P
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
+from utils.header_filters import (
+    HeaderColumn,
+    header_column_values,
+    header_columns,
+    header_filter_clauses,
+    header_sort_clauses,
+    json_array_column,
+    without_header_fields,
+)
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import normalize_positive_int
 from utils.pagination import paginate_select
@@ -90,6 +99,18 @@ _EXACT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
 ))
+HEADER_COLUMNS = header_columns(
+    FIELDS,
+    detection_order_id=HeaderColumn(_O.detection_order_id),
+    project_code=HeaderColumn(_O.project_code),
+    target_name=HeaderColumn(_O.target_name),
+    source_status=HeaderColumn(_O.source_status, order=PROGRESS_OPTIONS),
+    status=HeaderColumn(_O.status, order=STATUS_OPTIONS),
+    pm=HeaderColumn(_O.pm),
+    mouse_strain=HeaderColumn(_O.mouse_strain),
+    plate_nos=json_array_column(_O.plate_nos),
+    source_discovery_id=HeaderColumn(_O.source_discovery_id),
+)
 
 ORDER_ID_RANDOM_LEN = 6
 ORDER_ID_MAX_ATTEMPTS = 20
@@ -323,7 +344,7 @@ def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None
     return created
 
 
-def _filters(data: dict[str, Any]) -> list[Any]:
+def _filters(db: Session, data: dict[str, Any], header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -336,24 +357,27 @@ def _filters(data: dict[str, Any]) -> list[Any]:
             like_contains(_O.source_transfection_order_id, keyword),
         ))
     status = str(data.get("status") or "").strip()
-    if status:
+    if status and header_except != "status":
         if status not in STATUS_OPTIONS:
             raise ValueError("结题状态不正确")
         filters.append(_O.status == status)
     source_status = str(data.get("source_status") or "").strip()
-    if source_status:
+    if source_status and header_except != "source_status":
         if source_status != PROGRESS_READY:
             raise ValueError("进度不正确")
         filters.append(_O.source_status == PROGRESS_READY)
+    filters.extend(header_filter_clauses(db, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
 
 
 def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
-    filtered = {key: value for key, value in (data or {}).items() if key not in {"status", "source_status"}}
-    counts = dict(db.execute(select(_O.status, func.count()).where(*_filters(filtered)).group_by(_O.status)).all())
+    tile_fields = {"status", "source_status"}
+    filtered = without_header_fields({key: value for key, value in data.items() if key not in tile_fields}, tile_fields)
+    filters = _filters(db, filtered)
+    counts = dict(db.execute(select(_O.status, func.count()).where(*filters).group_by(_O.status)).all())
     stats = {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
     ready = db.scalar(
-        select(func.count()).select_from(_O).where(*_filters(filtered), _O.source_status == PROGRESS_READY)
+        select(func.count()).select_from(_O).where(*filters, _O.source_status == PROGRESS_READY)
     )
     stats[PROGRESS_READY] = int(ready or 0)
     return stats
@@ -361,16 +385,29 @@ def _stats(db: Session, data: dict[str, Any]) -> dict[str, int]:
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     payload = data or {}
-    filters = _filters(payload)
+    filters = _filters(db, payload)
+    spec = HEADER_COLUMNS.get(str(payload.get("sort_field") or "").strip())
+    direction = str(payload.get("sort_dir") or "").strip()
+    order = header_sort_clauses(spec, direction, _O.id) if spec and direction in {"asc", "desc"} else (_O.id.desc(),)
     return paginate_select(
         db,
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
         payload,
-        order_by=(_O.id.desc(),),
+        order_by=order,
         serialize_rows=lambda rows: serialize_rows(db, rows),
         clamp_page=True,
         stats=_stats(db, payload),
+    )
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    return header_column_values(
+        db,
+        HEADER_COLUMNS,
+        data,
+        lambda stmt, payload, field: stmt.where(*_filters(db, payload, header_except=field)),
+        id_column=_O.id,
     )
 
 

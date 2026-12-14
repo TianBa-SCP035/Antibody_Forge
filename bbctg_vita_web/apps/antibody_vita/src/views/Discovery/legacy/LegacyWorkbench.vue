@@ -12,12 +12,13 @@
         v-model="listQuery[key]"
         class="filter-field"
         clearable
-        :placeholder="label"
+        v-bind="headerTop(key, label)"
         :aria-label="label"
         @keyup.enter="!$event.isComposing && handleFilter()"
         @clear="handleFilter"
       />
       <div class="list-filter-actions">
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
         <ElButton type="primary" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="reset">查询</ElButton>
         <ElButton @click="reset">重置</ElButton>
       </div>
@@ -53,7 +54,9 @@
           class="list-data-table"
           row-key="id"
           empty-text="还没有旧上机记录"
+          :header-menu-states="headerMenuStates"
           :cell-class-name="legacyCellClassName"
+          @header-menu="openHeaderMenu"
           @cell-dblclick="onWorkbenchCellDblclick"
         >
           <template v-for="col in workbenchColumns" :key="col.key" #[col.key]="{ row }">
@@ -80,6 +83,7 @@
         <WorkbenchSheet v-else empty-text="还没有旧上机记录" />
       </div>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
 
@@ -87,28 +91,41 @@
 import { ElButton, ElInput, ElMessage } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import { LEGACY_WORKBENCH_EDIT, fetchLegacyWorkbenchList, saveLegacyWorkbench, batchSaveLegacyWorkbench } from '#/api/discoveryLegacy'
+import {
+  LEGACY_WORKBENCH_EDIT,
+  batchSaveLegacyWorkbench,
+  fetchLegacyWorkbenchColumnValues,
+  fetchLegacyWorkbenchList,
+  saveLegacyWorkbench,
+} from '#/api/discoveryLegacy'
 import {
   WorkbenchDataTable,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderMenu,
   WorkbenchPageHeader,
   WorkbenchSheet,
   WorkbenchTableCard,
   WorkbenchViewToggle,
   createColumnOrder,
   defineFields,
+  headerMenuColumns,
   sheetColumns,
   workbenchCrudMixin,
   workbenchDrawerMixin,
   workbenchExcelMixin,
+  workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 
-function column(label, width, max) {
+const topText = (query) => ({ type: 'text', values: 'all', top: { query, kind: 'contains' } })
+
+function column(label, width, max, header = { type: 'text', values: 'recent' }) {
   return {
     label,
     type: 'text',
+    header,
     max,
     list: { width, show: true },
     sheet: { width },
@@ -120,6 +137,7 @@ function wrapColumn(label, width, max) {
   return {
     label,
     type: 'textarea',
+    header: { type: 'text', values: 'recent' },
     max,
     list: { width, show: true },
     sheet: { width, wrap: true, edit: 'textarea' },
@@ -132,11 +150,11 @@ const WRAP_KEYS = new Set(['positive_cell_count', 'plate_no', 'corrected_plate_n
 const FIELDS = defineFields({
   project_level: column('项目等级', 96, 64),
   project_code: column('项目编号', 120, 64),
-  target_name: column('靶点', 88, 128),
-  run_on: column('上机日期', 108, 32),
-  mouse_type: column('鼠型', 120, 128),
+  target_name: column('靶点', 88, 128, topText('target_name')),
+  run_on: column('上机日期', 108, 32, { type: 'date', values: 'all', top: { query: 'run_on', kind: 'contains' } }),
+  mouse_type: column('鼠型', 120, 128, topText('mouse_type')),
   screening_method: column('筛选方式', 120, 64),
-  pm: column('PM', 88, 64),
+  pm: column('PM', 88, 64, topText('pm')),
   mouse_count: column('只数', 64, 32),
   immune_antigen: column('免疫用抗原', 140, 1000),
   mouse_id: column('小鼠ID', 140, 1000),
@@ -157,12 +175,14 @@ const FIELDS = defineFields({
   remark: {
     label: '备注',
     type: 'textarea',
+    header: { type: 'text', values: 'search' },
     list: { width: 120, show: true },
     sheet: { width: 120 },
   },
   sequencing_uploaded: column('测序结果是否上传', 140, 32),
 })
 
+const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 const EXCEL_KEYS = Object.keys(FIELDS)
 const SHEET_COLUMNS = sheetColumns(FIELDS, EXCEL_KEYS)
 // 列序键不换。旧缓存没有项目编号时贴在项目等级右边，没有校正板号时仍贴在板号右边。
@@ -210,6 +230,8 @@ function emptyQuery() {
     run_on: '',
     mouse_type: '',
     pm: '',
+    sort_field: '',
+    sort_dir: '',
   }
 }
 
@@ -220,6 +242,8 @@ export default {
     ElButton,
     ElInput,
     WorkbenchDataTable,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderMenu,
     WorkbenchPageHeader,
     WorkbenchSheet,
     WorkbenchTableCard,
@@ -230,11 +254,13 @@ export default {
     workbenchDrawerMixin,
     workbenchCrudMixin,
     listPageMixin,
+    workbenchHeaderMenuMixin,
     listTableLockMixin,
   ],
   workbenchFields: FIELDS,
   workbenchApi: {
     list: fetchLegacyWorkbenchList,
+    columnValues: fetchLegacyWorkbenchColumnValues,
     save: saveLegacyWorkbench,
     saveBatch: batchSaveLegacyWorkbench,
     errors: {
@@ -253,6 +279,7 @@ export default {
       total: 0,
       filterFields: { target_name: '靶点', run_on: '上机日期', mouse_type: '鼠型', pm: 'PM' },
       listQuery: emptyQuery(),
+      headerMenuColumns: HEADER_MENU_COLUMNS,
       editingCell: null,
       // 这三列要按内容撑开行高。固定行高加纵向虚拟滚动会把换行裁掉。
       sheetCellConfig: Object.freeze({}),
@@ -275,10 +302,20 @@ export default {
   },
   methods: {
     buildQuery() {
-      return { ...this.listQuery }
+      const payload = { ...this.listQuery }
+      const filters = this.headerFilterPayload()
+      if (filters.length) payload.field_filters = filters
+      return payload
+    },
+    headerTopState(key) {
+      // 顶部可输入旧日期片段，不能强行填进表头的日期选择器。
+      if (key === 'run_on' && this.listQuery.run_on) return { hint: this.listQuery.run_on }
+      return workbenchHeaderMenuMixin.methods.headerTopState.call(this, key)
     },
     reset() {
       this.listQuery = { ...emptyQuery(), limit: this.listQuery.limit }
+      this.clearHeaderFilters()
+      this.persistListFilters()
       this.getList()
     },
     // 靶点名称不要连带靶点编号。这页没有编号列，也没有人员列。

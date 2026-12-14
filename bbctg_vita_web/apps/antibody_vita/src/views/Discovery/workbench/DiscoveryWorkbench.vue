@@ -409,9 +409,7 @@
               @click.stop="openPlateOrders(row)"
               @mousedown.stop
             >查看</el-button>
-            <div v-for="(block, index) in plateBlocks(row.plate_nos)" :key="`${row.id}-${index}`" class="plate-nos-block">
-              <span class="plate-nos-text">{{ block.text }}</span>
-            </div>
+            <span class="plate-nos-text">{{ plateCellText(row.plate_nos) }}</span>
           </div>
         </template>
         <template #actions="{ row }">
@@ -672,7 +670,7 @@ import {
   SHEET_HEADER_ALIASES,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
-  plateViewBlocks,
+  plateCellText,
   plateViewKeys,
 } from './discoveryColumns'
 
@@ -1272,9 +1270,7 @@ export default {
     onLibraryHandoffCreated() {
       this.getList({ flushEditor: false })
     },
-    plateBlocks(value) {
-      return plateViewBlocks(value)
-    },
+    plateCellText,
     plateHasView(row) {
       return plateViewKeys(row?.plate_nos).length > 0
     },
@@ -1436,15 +1432,13 @@ td.plate-nos-cell .cell {
 .plate-nos-blocks.has-view {
   padding-right: 64px;
 }
-.plate-nos-block {
-  min-height: 22px;
-  text-align: left;
-}
 .plate-nos-text {
   display: block;
+  white-space: pre-line;
   line-height: 1.4;
   word-break: normal;
   overflow-wrap: anywhere;
+  text-align: left;
 }
 .plate-cell-view {
   position: absolute;

@@ -9,6 +9,7 @@ import {
   SHEET_COLUMNS,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
+  plateCellText,
   plateViewBlocks,
   plateViewKeys,
 } from './discoveryColumns.js'
@@ -74,7 +75,24 @@ test('Excel 仍是既往筛选、靶点批号、阳性细胞数、板号，详�
   ])
 })
 
-test('板号格按一块板拆开，空板和占位没有查看键', () => {
+test('板号格按原文显示，对检测单时才把续号拆开', () => {
+  assert.equal(plateCellText('20261119-C1q-BC-1,2,3,4,5'), '20261119-C1q-BC-1,2,3,4,5')
+  assert.equal(plateCellText('20231208-CD3-B4,B3\n/\n板号从1开始'), '20231208-CD3-B4,B3\n/\n板号从1开始')
+  assert.equal(plateCellText(null), '')
+  assert.deepEqual(plateViewBlocks('20261119-C1q-BC-1,2,3,4,5'), [
+    { text: '20261119-C1q-BC-1', plate: 'C1q-BC-1' },
+    { text: '20261119-C1q-BC-2', plate: 'C1q-BC-2' },
+    { text: '20261119-C1q-BC-3', plate: 'C1q-BC-3' },
+    { text: '20261119-C1q-BC-4', plate: 'C1q-BC-4' },
+    { text: '20261119-C1q-BC-5', plate: 'C1q-BC-5' },
+  ])
+  assert.deepEqual(plateViewKeys('20261119-C1q-BC-1,2,3,4,5'), [
+    'C1q-BC-1',
+    'C1q-BC-2',
+    'C1q-BC-3',
+    'C1q-BC-4',
+    'C1q-BC-5',
+  ])
   assert.deepEqual(plateViewBlocks('20261123-ACVR2A&ACVR2B-D-32,33'), [
     { text: '20261123-ACVR2A&ACVR2B-D-32', plate: 'ACVR2A&ACVR2B-D-32' },
     { text: '20261123-ACVR2A&ACVR2B-D-33', plate: 'ACVR2A&ACVR2B-D-33' },

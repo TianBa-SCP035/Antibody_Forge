@@ -360,7 +360,7 @@ function expandPlateLine(line) {
   return blocks
 }
 
-/** 工作台板号格里每一块具体板号。空、斜杠、「板号从1开始」只留原文，没有查看用的 plate。 */
+/** 对检测单时把一行里的逗号续号拆开。列表格子不画这些块，只画 plate_nos 原文。 */
 export function plateViewBlocks(value) {
   const blocks = []
   for (const raw of String(value ?? '').replace(/\r/g, '').split('\n')) {
@@ -374,6 +374,12 @@ export function plateViewBlocks(value) {
     blocks.push(...(expanded.length ? expanded : [{ text: line, plate: '' }]))
   }
   return blocks
+}
+
+/** 列表板号格按库里原文显示，换行也按原文，不把续号拆开展开。 */
+export function plateCellText(value) {
+  if (value == null) return ''
+  return String(value)
 }
 
 /** 这一格里拿去对检测单的板号，同一块只留一次。没有可对的板号就不出现查看按钮。 */

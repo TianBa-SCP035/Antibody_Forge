@@ -1323,17 +1323,50 @@ def handoff_to_detection(db: Session, row_id: int, created_by: str | None = None
     return {"detection_order_id": created.detection_order_id, "order": serialize_rows(db, [row])[0]}
 
 
+_SOURCE_HANDOFF_COPY_FIELDS = (
+    "priority",
+    "project_code",
+    "study_type",
+    "pm",
+    "target_name",
+    "target_codes",
+    "mouse_strain",
+    "synthesis_code",
+    "batch_label",
+    "target_type",
+    "order_sender",
+)
+
+
+def _fill_source_handoff_fields(source: _Synthesis, row: _O, protein_count: int) -> None:
+    """来源改造单不新建。个数、日期、供应方式按新建质粒交接写上；其余字段转染单有值才覆盖。"""
+    for name in _SOURCE_HANDOFF_COPY_FIELDS:
+        value = getattr(row, name)
+        if _is_blank(value):
+            continue
+        if name == "target_codes":
+            value = list(normalize_target_codes(value))
+        setattr(source, name, value)
+    source.supply_mode = SUPPLY_MODE_INTERNAL
+    source.synthetic_count = protein_count
+    source.arrival_count = protein_count
+    source.synthetic_date = _iso_date(row.transfected_on)
+    source.arrival_date = _iso_date(row.finished_on)
+
+
 def handoff_to_synthesis(
     db: Session, row_id: int, created_by: str | None = None, *, fill_reserved: bool = False
 ) -> dict[str, Any]:
     """质粒转染交接为合成与验证单。点交接时把状态改成已完成，不再要求点之前已经是已完成。
 
-    来自 A 组且那张 A 组有来源序列改造单时，不再新建合成单，只把原单 status 改成待检测。
+    来自 A 组且那张 A 组有来源序列改造单时，不再新建合成单，订单类型和订单号不动，备注不改。
+    原单 status 改成待检测（已取消的不改），并写上合成个数、到货个数、合成日期、发货日期和供应方式内部转染。
+    优先级、项目、课题类型、PM、靶点、靶点编号、小鼠、送测转码、批次、靶点类型、下单人有值才覆盖，空着不清掉原单。
     没有这条来源的，仍新建一条常规合成。订单号一律写转染工单号，不抄原订单编号。
     合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
-    完成日期空着按手选已完成补今天。版布局仍写到转染工单号上
-    （fill_reserved 只在不成完全一致时排满 G12、H12）。A组交接时可能已经写过一份，
-    来源单还不是待检测及以后就不算交过，这里按当时的蛋白再写一次。
+    完成日期空着按手选已完成补今天，再拿补上的日期。写完发货日期后按到货日期推导；只检测亲和力仍是待检测。
+    版布局仍写到转染工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
+    A组交接时可能已经写过一份，来源单还不是待检测及以后就不算交过，这里按当时的蛋白再写一次。
     PCR 转染不走这里。已经交接过的拒绝。
     """
     # 先锁合成队列再锁本单：锁队列前若本事务还没写过会先提交，反过来会放掉本单的行锁。
@@ -1364,7 +1397,9 @@ def handoff_to_synthesis(
         _mark_done_for_handoff(row)
         if source.status != "已取消":
             source.status = STATUS_WAIT_ASSAY
+        _fill_source_handoff_fields(source, row, protein_count)
         assign_handoff_assay(source, row.detection_remark)
+        sync_derived_statuses(source, changed_fields={"arrival_date"})
         from modules.molecular_cell.transfection.plate_layout import write_handoff_layout
 
         write_handoff_layout(db, row, fill_reserved=bool(fill_reserved))

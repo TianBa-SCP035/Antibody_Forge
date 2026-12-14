@@ -69,7 +69,34 @@ export default {
 .action-cell {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-end;
   width: 100%;
+}
+
+/* 只缩发现工作台这一组，不改全局 list-table-action-btn。文案、图标、颜色不变。 */
+.action-cell :deep(.el-button-group) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  vertical-align: middle;
+}
+
+.action-cell :deep(.el-button.list-table-action-btn) {
+  height: 24px;
+  min-height: 24px;
+  min-width: 0;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.action-cell :deep(.el-button .el-icon) {
+  font-size: 12px;
+  width: 12px;
+  height: 12px;
+}
+
+.action-cell :deep(.el-button .el-icon + span) {
+  margin-left: 2px;
 }
 </style>

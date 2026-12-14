@@ -476,6 +476,10 @@ class SerumTiterOrder(Base):
         JSON,
         comment="阻断板样本位小鼠ID，按小鼠ID顺序",
     )
+    blocking_board: Mapped[dict | None] = mapped_column(
+        JSON,
+        comment="阻断实验勾选的FACS/ELISA及每块板原始数据文件",
+    )
 
     def to_dict(self) -> dict:
         raw_dates = self.test_dates if isinstance(self.test_dates, list) else []

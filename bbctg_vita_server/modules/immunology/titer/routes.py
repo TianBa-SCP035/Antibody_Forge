@@ -398,6 +398,34 @@ def blocking_materials(
     return success(blocking.save_blocking_materials(db, order, payload))
 
 
+@router.post("/blocking/board", dependencies=[require("serum.titer_order.record.edit", audit="保存阻断实验板")])
+def blocking_board(
+    data: dict,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    payload = data or {}
+    order = _blocking_write_order(db, current_user, context, payload.get("id"))
+    return success(blocking.save_blocking_board(db, order, payload))
+
+
+@router.get("/blocking/file/download", dependencies=[require("serum.page.titer_order")])
+def blocking_file_download(
+    background_tasks: BackgroundTasks,
+    id: int = Query(...),
+    order_id: int = Query(...),
+    db: Session = Depends(get_db),
+):
+    """原始数据仍是效价工单的 serum_file。只许下载这一张阻断单所属实验的文件。"""
+    order = blocking._load_order(db, order_id)
+    blocking._require_in_list(db, order)
+    record = db.get(SerumFile, id)
+    if not record or record.experiment_id != order.experiment_id:
+        raise NotFoundError("文件不存在")
+    return file_download(background_tasks, id=id, db=db)
+
+
 @router.post("/order/delete", dependencies=[require("serum.titer_order.delete", audit="删除效价工单")])
 def titer_order_delete(
     data: dict,

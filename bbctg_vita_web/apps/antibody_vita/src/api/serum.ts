@@ -338,6 +338,10 @@ export function saveBlockingMaterials(data: Record<string, unknown>) {
   return requestClient.post('/serum/titer/blocking/materials', data, skipGlobalErrorHandler);
 }
 
+export function saveBlockingBoard(data: Record<string, unknown>) {
+  return requestClient.post('/serum/titer/blocking/board', data, skipGlobalErrorHandler);
+}
+
 export interface SerumMouseGroup {
   age_weeks?: string;
   cage_position?: string;

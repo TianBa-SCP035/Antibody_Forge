@@ -69,24 +69,109 @@
     </el-card>
 
     <div v-else v-loading="detailLoading" class="detail-wrap">
-      <section v-for="section in plateSections" :key="section" class="plate-section">
-        <h2 class="plate-title">{{ section }}</h2>
-        <div class="plate-scroll">
-          <table class="blocking-plate">
-            <thead>
-              <tr>
-                <th class="row-label" />
-                <th v-for="(column, index) in plate.columns" :key="index">{{ column.dilution }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in plate.rows" :key="row.label">
-                <th class="row-label">{{ row.label }}</th>
-                <td v-for="(well, index) in row.wells" :key="`${row.label}-${index}`">{{ well.name }}</td>
-              </tr>
-            </tbody>
-          </table>
+      <section class="conclusion-section">
+        <h2 class="plate-title">上传原始数据</h2>
+        <el-upload
+          class="raw-upload"
+          action=""
+          drag
+          multiple
+          :show-file-list="false"
+          :disabled="!canUploadFiles"
+          :http-request="uploadRawFile"
+        >
+          <div class="raw-upload-text">拖拽或点击上传</div>
+        </el-upload>
+        <div v-if="fileList.length" class="raw-file-list">
+          <button
+            v-for="file in fileList"
+            :key="file.id"
+            type="button"
+            class="raw-file"
+            @click="downloadRaw(file)"
+          >
+            {{ file.file_name }}
+          </button>
         </div>
+        <p v-else class="raw-empty">还没有原始数据</p>
+      </section>
+
+      <section class="conclusion-section">
+        <div class="assay-checks">
+          <el-checkbox :model-value="board.facs" :disabled="!canEdit || savingBoard" @change="toggleAssay('facs', $event)">
+            FACS
+          </el-checkbox>
+          <el-checkbox :model-value="board.elisa" :disabled="!canEdit || savingBoard" @change="toggleAssay('elisa', $event)">
+            ELISA
+          </el-checkbox>
+        </div>
+      </section>
+
+      <section class="plate-section">
+        <div class="conclusion-head">
+          <h2 class="plate-title">阻断实验板管理</h2>
+          <div class="plate-actions">
+            <el-button plain :disabled="!canEdit || savingBoard" @click="addPlate('facs')">加 FACS 板</el-button>
+            <el-button plain :disabled="!canEdit || savingBoard" @click="addPlate('elisa')">加 ELISA 板</el-button>
+          </div>
+        </div>
+        <template v-for="kind in boardKinds" :key="kind.key">
+          <div v-if="board[kind.key]" class="assay-plates">
+            <article v-for="(item, index) in board[kind.plates]" :key="`${kind.key}-${index}`" class="plate-block">
+              <div class="conclusion-head">
+                <h3 class="material-title">{{ kind.label }} 板 {{ index + 1 }}</h3>
+                <el-button v-if="canEdit" link type="primary" :disabled="savingBoard" @click="removePlate(kind.key, index)">
+                  删除
+                </el-button>
+              </div>
+              <div class="plate-scroll">
+                <table class="blocking-plate">
+                  <thead>
+                    <tr>
+                      <th class="row-label" />
+                      <th v-for="(column, columnIndex) in plate.columns" :key="columnIndex">{{ column.dilution }}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in plate.rows" :key="`${kind.key}-${index}-${row.label}`">
+                      <th class="row-label">{{ row.label }}</th>
+                      <td v-for="(well, wellIndex) in row.wells" :key="`${row.label}-${wellIndex}`">{{ well.name }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="plate-raw">
+                <h3 class="material-title">原始数据</h3>
+                <div v-if="filesFor(item).length" class="raw-file-list">
+                  <button
+                    v-for="file in filesFor(item)"
+                    :key="file.id"
+                    type="button"
+                    class="raw-file"
+                    @click="downloadRaw(file)"
+                  >
+                    {{ file.file_name }}
+                  </button>
+                </div>
+                <p v-else class="raw-empty">还没有原始数据</p>
+                <el-select
+                  v-if="canEdit"
+                  v-model="item.file_ids"
+                  multiple
+                  filterable
+                  collapse-tags
+                  clearable
+                  placeholder="选择这一块的原始数据"
+                  :disabled="savingBoard"
+                  @change="saveBoard"
+                >
+                  <el-option v-for="file in fileList" :key="file.id" :label="file.file_name" :value="file.id" />
+                </el-select>
+              </div>
+            </article>
+            <p v-if="!board[kind.plates].length" class="raw-empty">还没有{{ kind.label }}板</p>
+          </div>
+        </template>
       </section>
 
       <section class="conclusion-section">
@@ -101,10 +186,8 @@
                 v-if="canEdit && mouseIds.length"
                 v-model="row.mouse_id"
                 filterable
-                allow-create
-                default-first-option
                 clearable
-                placeholder="选择或填写"
+                placeholder="选择"
               >
                 <el-option v-for="mouseId in mouseIds" :key="mouseId" :label="mouseId" :value="mouseId" />
               </el-select>
@@ -136,6 +219,7 @@
 
       <section class="conclusion-section">
         <h2 class="plate-title">实验材料</h2>
+        <div class="material-grid">
         <div v-for="table in materialTables" :key="table.key" class="material-block">
           <div class="conclusion-head">
             <h3 class="material-title">{{ table.title }}</h3>
@@ -154,6 +238,7 @@
               </template>
             </el-table-column>
           </el-table>
+        </div>
         </div>
         <div v-if="canEdit" class="conclusion-actions">
           <el-button type="primary" :loading="savingMaterials" @click="saveMaterials">保存</el-button>
@@ -178,7 +263,7 @@
 
 <script>
 import { DataAnalysis } from '@element-plus/icons-vue';
-import { ElButton, ElCard, ElCheckbox, ElInput, ElMessage, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn } from 'element-plus';
+import { ElButton, ElCard, ElCheckbox, ElInput, ElMessage, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
 import { markRaw } from 'vue';
 import { useUserStore } from '@vben/stores';
 
@@ -189,14 +274,18 @@ import {
   DISCOVERY_WORKBENCH_PAGE,
 } from '#/api/discoveryWorkbench';
 import { notifyApiError } from '#/api/errors';
-import { fetchBlockingDetail, fetchBlockingList, saveBlockingConclusions, saveBlockingMaterials } from '#/api/serum';
+import { fetchBlockingDetail, fetchBlockingList, saveBlockingBoard, saveBlockingConclusions, saveBlockingMaterials, saveIndexFile } from '#/api/serum';
 import { hasAccessCode } from '#/utils/accessCode';
-import { canEditTiterOrderRecord } from '#/utils/serumPermission';
+import { downloadFile } from '#/utils/file-resource';
+import { canEditTiterOrderRecord, canManageSerumTiterFiles } from '#/utils/serumPermission';
 import { handoffTiterToDiscovery } from '#/utils/titerDiscoveryHandoff';
 
 import TiterMouseSelectWizard from './TiterMouseSelectWizard.vue';
 
-const PLATE_SECTIONS = ['FACS', 'ELISA'];
+const BOARD_KINDS = [
+  { key: 'facs', plates: 'facs_plates', label: 'FACS' },
+  { key: 'elisa', plates: 'elisa_plates', label: 'ELISA' },
+];
 const MATERIAL_TABLES = [
   {
     key: 'antigens',
@@ -235,6 +324,25 @@ function emptyMaterials() {
   return { antigens: [], pcs: [], secondaries: [] };
 }
 
+function emptyBoard() {
+  return { facs: false, elisa: false, facs_plates: [], elisa_plates: [] };
+}
+
+function readBoard(source) {
+  const board = source?.board || source || {};
+  const plates = (rows) => (Array.isArray(rows) ? rows : []).map((row) => ({
+    file_ids: (Array.isArray(row?.file_ids) ? row.file_ids : [])
+      .map((item) => Number(item))
+      .filter((item) => Number.isFinite(item) && item > 0),
+  }));
+  return {
+    facs: !!board.facs,
+    elisa: !!board.elisa,
+    facs_plates: plates(board.facs_plates),
+    elisa_plates: plates(board.elisa_plates),
+  };
+}
+
 export default {
   name: 'SerumBlocking',
   components: {
@@ -247,6 +355,7 @@ export default {
     ElSelect,
     ElTable,
     ElTableColumn,
+    ElUpload,
     TiterMouseSelectWizard,
   },
   setup() {
@@ -262,7 +371,10 @@ export default {
       listQuery: { page: 1, limit: 20 },
       detail: null,
       plate: { columns: [], rows: [] },
-      plateSections: PLATE_SECTIONS,
+      board: emptyBoard(),
+      boardKinds: BOARD_KINDS,
+      fileList: [],
+      savingBoard: false,
       mouseIds: [],
       conclusionRows: [],
       materials: emptyMaterials(),
@@ -280,6 +392,14 @@ export default {
     },
     canEdit() {
       return canEditTiterOrderRecord(this.currentUserInfo, this.detail || {});
+    },
+    canUploadFiles() {
+      const detail = this.detail || {};
+      return canManageSerumTiterFiles(this.currentUserInfo, {
+        owner: detail.immune_owner,
+        reviewer: detail.reviewer,
+        titer_owners: detail.titer_owners,
+      });
     },
   },
   created() {
@@ -319,13 +439,17 @@ export default {
       return { mouse_id: mouseId, concentration: '', judged: false };
     },
     rowsFromDetail(data) {
+      const allowed = new Set((Array.isArray(data?.mouse_ids) ? data.mouse_ids : []).map((item) => String(item)));
       const saved = Array.isArray(data?.conclusions) ? data.conclusions : [];
       if (saved.length) {
-        return saved.map((row) => ({
-          mouse_id: row.mouse_id || '',
-          concentration: row.concentration || '',
-          judged: !!row.judged,
-        }));
+        const rows = saved
+          .map((row) => ({
+            mouse_id: row.mouse_id || '',
+            concentration: row.concentration || '',
+            judged: !!row.judged,
+          }))
+          .filter((row) => !String(row.mouse_id || '').trim() || allowed.has(String(row.mouse_id)));
+        if (rows.length) return rows;
       }
       const mice = Array.isArray(data?.mouse_ids) ? data.mouse_ids : [];
       if (mice.length) return mice.map((mouseId) => this.blankRow(mouseId));
@@ -339,6 +463,8 @@ export default {
         const data = await fetchBlockingDetail(row.id);
         this.detail = data?.order || null;
         this.plate = data?.plate || { columns: [], rows: [] };
+        this.board = readBoard(data);
+        this.fileList = Array.isArray(data?.files) ? data.files : [];
         this.mouseIds = data?.mouse_ids || [];
         this.conclusionRows = this.rowsFromDetail(data);
         this.materials = this.materialsFromDetail(data);
@@ -351,7 +477,90 @@ export default {
     },
     closeDetail() {
       this.detail = null;
+      this.board = emptyBoard();
+      this.fileList = [];
       this.getList();
+    },
+    filesFor(item) {
+      const ids = new Set(item?.file_ids || []);
+      return this.fileList.filter((file) => ids.has(file.id));
+    },
+    async uploadRawFile(param) {
+      if (!this.canUploadFiles) {
+        ElMessage.warning('您没有权限上传效价文件');
+        return;
+      }
+      const experimentId = this.detail?.experiment_id;
+      if (!experimentId) {
+        ElMessage.error('实验ID不存在，无法上传');
+        return;
+      }
+      const formData = new FormData();
+      formData.append('file', param.file);
+      formData.append('experiment_id', experimentId);
+      try {
+        const saved = await saveIndexFile(formData);
+        if (saved?.id && !this.fileList.some((item) => item.id === saved.id)) {
+          this.fileList.push(saved);
+        }
+        ElMessage.success('上传成功');
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '上传原始数据失败' } });
+      }
+    },
+    async downloadRaw(file) {
+      if (!this.detail?.id || !file?.id) return;
+      try {
+        await downloadFile(
+          `/api/serum/titer/blocking/file/download?order_id=${this.detail.id}&id=${file.id}`,
+          file.file_name || 'download',
+        );
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载原始数据失败' } });
+      }
+    },
+    async saveBoard() {
+      if (!this.detail?.id || !this.canEdit) return false;
+      this.savingBoard = true;
+      try {
+        const data = await saveBlockingBoard({
+          id: this.detail.id,
+          facs: !!this.board.facs,
+          elisa: !!this.board.elisa,
+          facs_plates: this.board.facs_plates.map((item) => ({ file_ids: item.file_ids || [] })),
+          elisa_plates: this.board.elisa_plates.map((item) => ({ file_ids: item.file_ids || [] })),
+        });
+        this.board = readBoard(data);
+        return true;
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '板选择保存失败' } });
+        return false;
+      } finally {
+        this.savingBoard = false;
+      }
+    },
+    async toggleAssay(kind, checked) {
+      if (!this.canEdit || this.savingBoard) return;
+      const snapshot = JSON.parse(JSON.stringify(this.board));
+      this.board[kind] = !!checked;
+      const platesKey = `${kind}_plates`;
+      if (checked && !this.board[platesKey].length) {
+        this.board[platesKey].push({ file_ids: [] });
+      }
+      if (!(await this.saveBoard())) this.board = snapshot;
+    },
+    async addPlate(kind) {
+      if (!this.canEdit || this.savingBoard) return;
+      const snapshot = JSON.parse(JSON.stringify(this.board));
+      this.board[kind] = true;
+      this.board[`${kind}_plates`].push({ file_ids: [] });
+      if (!(await this.saveBoard())) this.board = snapshot;
+    },
+    async removePlate(kind, index) {
+      if (!this.canEdit || this.savingBoard) return;
+      const snapshot = JSON.parse(JSON.stringify(this.board));
+      this.board[`${kind}_plates`].splice(index, 1);
+      if (!(await this.saveBoard())) this.board = snapshot;
     },
     addRow() {
       this.conclusionRows.push(this.blankRow());
@@ -538,8 +747,85 @@ export default {
   margin-top: 12px;
 }
 
-.material-block + .material-block {
+.assay-checks,
+.plate-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.assay-plates + .assay-plates,
+.plate-block + .plate-block {
   margin-top: 16px;
+}
+
+.plate-raw {
+  margin-top: 12px;
+}
+
+.plate-raw :deep(.el-select) {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.raw-upload {
+  margin-bottom: 8px;
+}
+
+.raw-upload :deep(.el-upload),
+.raw-upload :deep(.el-upload-dragger) {
+  width: 100%;
+}
+
+.raw-upload :deep(.el-upload-dragger) {
+  padding: 16px;
+  background: var(--el-bg-color);
+  border-color: var(--el-border-color-lighter);
+}
+
+.raw-upload-text {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
+.raw-file-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.raw-file {
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--list-surface-radius);
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.raw-empty {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.material-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--list-page-gap);
+  align-items: start;
+}
+
+.material-block {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+@media (max-width: 1100px) {
+  .material-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .material-title {

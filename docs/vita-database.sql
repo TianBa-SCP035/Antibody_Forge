@@ -611,6 +611,7 @@ CREATE TABLE IF NOT EXISTS serum_titer_order (
   priority VARCHAR(64) NOT NULL DEFAULT '正常' COMMENT '检测优先级',
   blocking TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否进入阻断实验',
   blocking_sample_ids JSON NULL COMMENT '阻断板样本位小鼠ID，按小鼠ID顺序',
+  blocking_board JSON NULL COMMENT '阻断实验勾选的FACS/ELISA及每块板原始数据文件',
   PRIMARY KEY (id),
   UNIQUE KEY uk_serum_titer_order_id (titer_order_id),
   KEY idx_serum_titer_order_experiment_id (experiment_id)

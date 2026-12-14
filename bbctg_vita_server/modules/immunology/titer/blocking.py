@@ -21,6 +21,8 @@ _LEGACY_SEX_PREFIX = re.compile(r"^[FM]：(.+)$")
 _LEGACY_SPLIT = re.compile(r"[，\n]+")
 _DILUTIONS = ("1:10倍", "1:50倍", "1:250倍")
 _MAX_CONCLUSION_ROWS = 100
+_MAX_BLOCKING_PLATES = 30
+_MAX_PLATE_FILES = 50
 _TEXT_LIMIT = 128
 _SAMPLE_COUNT = 24
 
@@ -268,6 +270,116 @@ def assign_blocking_samples(db: Session, order: SerumTiterOrder, mouse_ids: obje
     }
 
 
+def _empty_board() -> dict[str, Any]:
+    return {"facs": False, "elisa": False, "facs_plates": [], "elisa_plates": []}
+
+
+def _plate_file_ids(value: object) -> list[int]:
+    if not isinstance(value, list):
+        return []
+    ids: list[int] = []
+    for item in value:
+        if isinstance(item, bool):
+            continue
+        try:
+            number = int(item)
+        except (TypeError, ValueError):
+            continue
+        if number > 0 and number not in ids:
+            ids.append(number)
+    return ids
+
+
+def _read_plates(value: object) -> list[dict[str, list[int]]]:
+    if not isinstance(value, list):
+        return []
+    plates: list[dict[str, list[int]]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        plates.append({"file_ids": _plate_file_ids(item.get("file_ids"))})
+    return plates
+
+
+def _stored_board(order: SerumTiterOrder) -> dict[str, Any]:
+    raw = order.blocking_board if isinstance(order.blocking_board, dict) else None
+    if raw is None:
+        return _empty_board()
+    return {
+        "facs": _as_bool(raw.get("facs")),
+        "elisa": _as_bool(raw.get("elisa")),
+        "facs_plates": _read_plates(raw.get("facs_plates")),
+        "elisa_plates": _read_plates(raw.get("elisa_plates")),
+    }
+
+
+def _experiment_files(db: Session, experiment_id: str) -> list[dict]:
+    from modules.immunology.titer.service import get_file_list
+
+    return get_file_list(db, experiment_id)
+
+
+def _board_for_files(board: dict[str, Any], files: list[dict]) -> dict[str, Any]:
+    allowed = {int(item["id"]) for item in files if item.get("id") is not None}
+    shown = _empty_board()
+    shown["facs"] = bool(board.get("facs"))
+    shown["elisa"] = bool(board.get("elisa"))
+    for key in ("facs_plates", "elisa_plates"):
+        shown[key] = [
+            {"file_ids": [file_id for file_id in plate["file_ids"] if file_id in allowed]}
+            for plate in board.get(key) or []
+        ]
+    return shown
+
+
+def _clean_plates(value: object, label: str) -> list[dict[str, list[int]]]:
+    if not isinstance(value, list):
+        raise ValueError("板选择格式不正确")
+    if len(value) > _MAX_BLOCKING_PLATES:
+        raise ValueError(f"{label}板最多 {_MAX_BLOCKING_PLATES} 块")
+    plates: list[dict[str, list[int]]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ValueError("板选择格式不正确")
+        file_ids = _plate_file_ids(item.get("file_ids"))
+        if len(file_ids) > _MAX_PLATE_FILES:
+            raise ValueError(f"一块板的原始数据最多 {_MAX_PLATE_FILES} 个")
+        plates.append({"file_ids": file_ids})
+    return plates
+
+
+def _require_known_files(plates: list[dict[str, list[int]]], allowed: set[int]) -> None:
+    for plate in plates:
+        unknown = [file_id for file_id in plate["file_ids"] if file_id not in allowed]
+        if unknown:
+            raise ValueError("原始数据文件不属于这一单")
+
+
+def save_blocking_board(db: Session, order: SerumTiterOrder, payload: object) -> dict[str, Any]:
+    """记下勾了 FACS 还是 ELISA，以及每块板挂了哪些已上传文件。不新建文件，不回填旧单。"""
+    _require_in_list(db, order)
+    if not isinstance(payload, dict):
+        raise ValueError("板选择格式不正确")
+    for key in ("facs", "elisa", "facs_plates", "elisa_plates"):
+        if key not in payload:
+            raise ValueError("板选择格式不正确")
+    facs_plates = _clean_plates(payload.get("facs_plates"), "FACS")
+    elisa_plates = _clean_plates(payload.get("elisa_plates"), "ELISA")
+    files = _experiment_files(db, order.experiment_id)
+    allowed = {int(item["id"]) for item in files if item.get("id") is not None}
+    _require_known_files(facs_plates, allowed)
+    _require_known_files(elisa_plates, allowed)
+    order.blocking_board = {
+        "facs": _as_bool(payload.get("facs")),
+        "elisa": _as_bool(payload.get("elisa")),
+        "facs_plates": facs_plates,
+        "elisa_plates": elisa_plates,
+    }
+    db.commit()
+    db.refresh(order)
+    return _board_for_files(_stored_board(order), files)
+
+
 def get_blocking_detail(db: Session, order_id: object) -> dict:
     from modules.immunology.titer.service import _enrich_order_rows
 
@@ -275,13 +387,16 @@ def get_blocking_detail(db: Session, order_id: object) -> dict:
     project = _require_in_list(db, order)
     item = _enrich_order_rows(db, [(order, project)])[0]
     item["immune_operator_remark"] = ""
-    sample_ids = _sample_ids(order) or []
+    sample_ids = sorted(_sample_ids(order) or [], key=mouse_id_sort_key)
+    files = _experiment_files(db, order.experiment_id)
     return {
         "order": item,
         "plate": blocking_plate(sample_ids),
-        "mouse_ids": project_mouse_ids(db, order.experiment_id),
+        "mouse_ids": sample_ids,
         "conclusions": _conclusion_rows(db, order.titer_order_id),
         "materials": blocking_materials(db, order.titer_order_id),
+        "board": _board_for_files(_stored_board(order), files),
+        "files": files,
     }
 
 

@@ -375,6 +375,53 @@ def _add_blocking_columns(*, inplace: bool) -> None:
             conn.execute(samples_sql)
 
 
+_BLOCKING_BOARD_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'serum_titer_order' "
+    "AND COLUMN_NAME = 'blocking_board'"
+)
+_BLOCKING_BOARD_ADD_INSTANT = text(
+    "ALTER TABLE serum_titer_order "
+    "ADD COLUMN blocking_board JSON NULL COMMENT '阻断实验勾选的FACS/ELISA及每块板原始数据文件' "
+    "AFTER blocking_sample_ids, ALGORITHM=INSTANT"
+)
+_BLOCKING_BOARD_ADD_INPLACE = text(
+    "ALTER TABLE serum_titer_order "
+    "ADD COLUMN blocking_board JSON NULL COMMENT '阻断实验勾选的FACS/ELISA及每块板原始数据文件' "
+    "AFTER blocking_sample_ids, ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _add_blocking_board_column(*, inplace: bool) -> None:
+    sql = _BLOCKING_BOARD_ADD_INPLACE if inplace else _BLOCKING_BOARD_ADD_INSTANT
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if int(conn.execute(_BLOCKING_BOARD_EXISTS).scalar() or 0):
+            return
+        conn.execute(sql)
+
+
+def _ensure_blocking_board_column() -> None:
+    """local/test/prod 同库。缺 blocking_board 才加，已有则跳过。旧单不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("blocking_board_column") as acquired:
+            if not acquired:
+                logger.error("阻断实验板选择加列没拿到锁")
+                return
+            try:
+                _add_blocking_board_column(inplace=False)
+            except Exception:
+                logger.exception("阻断实验板选择 INSTANT 加列失败，改试 INPLACE")
+                _add_blocking_board_column(inplace=True)
+    except Exception:
+        logger.exception("阻断实验板选择加列失败")
+
+
 def _ensure_blocking_columns() -> None:
     """local/test/prod 同库。缺列时补是否测阻断和样本位，已有则跳过。"""
     if "pytest" in sys.modules:
@@ -518,6 +565,7 @@ def create_app() -> FastAPI:
     async def lifespan(app: FastAPI):
         _ensure_primer_plate_tables()
         _ensure_blocking_columns()
+        _ensure_blocking_board_column()
         _ensure_serum_step_rna_kind()
         _ensure_synthesis_cell_lines()
         _ensure_flow_redetect()

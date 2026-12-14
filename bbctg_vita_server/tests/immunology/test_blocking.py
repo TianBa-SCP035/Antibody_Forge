@@ -12,6 +12,7 @@ from models.immunology import (
     SerumBlockingConclusion,
     SerumBlockingPc,
     SerumBlockingSecondary,
+    SerumFile,
     SerumImmMouse,
     SerumImmProject,
     SerumImmStep,
@@ -67,6 +68,7 @@ class BlockingListTests(DbTestCase):
         SerumBlockingSecondary,
         SerumTiterPc,
         SerumTiterTarget,
+        SerumFile,
         MegaFlowWorkOrder,
     )
 
@@ -238,6 +240,8 @@ class BlockingListTests(DbTestCase):
         expected = ["2", "10", "2956-2960", "A2", "A10"]
         self.assertEqual(blocking.project_mouse_ids(self.db, "E1"), expected)
         detail = blocking.get_blocking_detail(self.db, order.id)
+        self.assertEqual(detail["mouse_ids"], ["2", "A10"])
+        self.assertNotIn("10", detail["mouse_ids"])
         self.assertEqual([row["mouse_id"] for row in detail["conclusions"]], ["2", "A10", ""])
         self.assertEqual(detail["plate"]["rows"][0]["wells"][0]["name"], "2")
         self.assertEqual(detail["plate"]["rows"][1]["wells"][0]["name"], "A10")
@@ -303,6 +307,63 @@ class BlockingListTests(DbTestCase):
             {"antigens": [], "pcs": [], "secondaries": []},
         )
         self.assertEqual(cleared, {"antigens": [], "pcs": [], "secondaries": []})
+
+    def test_detail_mouse_ids_and_board_follow_selected_samples_only(self):
+        self._project(measure_blocking="是")
+        self.db.add(
+            SerumImmMouse(
+                experiment_id="E1",
+                mouse_registry={"mice": [{"no": "A1"}, {"no": "A2"}, {"no": "B9"}]},
+            )
+        )
+        order = self._order("T-board", serum_status="已检测")
+        own = SerumFile(experiment_id="E1", file_name="raw.xlsx", file_path="/titer_files/E1/raw.xlsx")
+        other = SerumFile(experiment_id="E2", file_name="other.xlsx", file_path="/titer_files/E2/other.xlsx")
+        self.db.add(own)
+        self.db.add(other)
+        self.db.commit()
+        blocking.assign_blocking_samples(self.db, order, ["A2"])
+
+        detail = blocking.get_blocking_detail(self.db, order.id)
+        self.assertEqual(detail["mouse_ids"], ["A2"])
+        self.assertEqual(blocking.project_mouse_ids(self.db, "E1"), ["A1", "A2", "B9"])
+        self.assertEqual(detail["board"], {"facs": False, "elisa": False, "facs_plates": [], "elisa_plates": []})
+        self.assertEqual([item["file_name"] for item in detail["files"]], ["raw.xlsx"])
+        self.assertIsNone(order.blocking_board)
+
+        with self.assertRaises(ValueError):
+            blocking.save_blocking_board(
+                self.db,
+                order,
+                {"facs": True, "elisa": False, "facs_plates": [{"file_ids": [other.id]}], "elisa_plates": []},
+            )
+        self.db.refresh(order)
+        self.assertIsNone(order.blocking_board)
+
+        saved = blocking.save_blocking_board(
+            self.db,
+            order,
+            {
+                "facs": True,
+                "elisa": False,
+                "facs_plates": [{"file_ids": [own.id, own.id]}, {"file_ids": []}],
+                "elisa_plates": [{"file_ids": []}],
+            },
+        )
+        self.assertEqual(saved["facs"], True)
+        self.assertEqual(saved["facs_plates"], [{"file_ids": [own.id]}, {"file_ids": []}])
+        self.assertEqual(saved["elisa_plates"], [{"file_ids": []}])
+        hidden = blocking.save_blocking_board(
+            self.db,
+            order,
+            {"facs": False, "elisa": True, "facs_plates": saved["facs_plates"], "elisa_plates": []},
+        )
+        self.assertEqual(hidden["facs"], False)
+        self.assertEqual(hidden["elisa"], True)
+        self.assertEqual(hidden["facs_plates"], [{"file_ids": [own.id]}, {"file_ids": []}])
+        self.assertEqual(hidden["elisa_plates"], [])
+        self.db.refresh(order)
+        self.assertEqual(order.blocking_board["facs_plates"][0]["file_ids"], [own.id])
 
     def test_http_list_is_page_permission_and_writes_need_record_edit(self):
         self._project()
@@ -406,7 +467,25 @@ class BlockingListTests(DbTestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json()["data"]["conclusions"][0]["judged"], True)
         self.assertEqual(detail.json()["data"]["plate"]["rows"][0]["wells"][0]["name"], "2")
+        self.assertEqual(detail.json()["data"]["mouse_ids"], ["2", "10"])
+        self.assertEqual(detail.json()["data"]["board"]["facs"], False)
         self.assertEqual(detail.json()["data"]["materials"]["antigens"][0]["material_name"], "细胞A")
+        self.assertEqual(
+            client.post(
+                "/api/serum/titer/blocking/board",
+                json={"id": order.id, "facs": True, "elisa": False, "facs_plates": [], "elisa_plates": []},
+            ).status_code,
+            200,
+        )
+        perms["codes"] = frozenset({"serum.page.titer_order"})
+        self.assertEqual(
+            client.post(
+                "/api/serum/titer/blocking/board",
+                json={"id": order.id, "facs": False, "elisa": False, "facs_plates": [], "elisa_plates": []},
+            ).status_code,
+            403,
+        )
+        perms["codes"] = frozenset({"serum.page.titer_order", "serum.titer_order.record.edit"})
         self.assertEqual(detail.json()["data"]["materials"]["pcs"], [])
         project.measure_blocking = "否"
         self.db.commit()
@@ -434,6 +513,8 @@ class BlockingListTests(DbTestCase):
 class BlockingColumnSqlTests(unittest.TestCase):
     def test_instant_add_does_not_set_lock(self):
         from main import (
+            _BLOCKING_BOARD_ADD_INPLACE,
+            _BLOCKING_BOARD_ADD_INSTANT,
             _PROJECT_BLOCKING_ADD_INPLACE,
             _PROJECT_BLOCKING_ADD_INSTANT,
             _TITER_BLOCKING_SAMPLES_ADD_INPLACE,
@@ -446,6 +527,7 @@ class BlockingColumnSqlTests(unittest.TestCase):
             (_PROJECT_BLOCKING_ADD_INSTANT, _PROJECT_BLOCKING_ADD_INPLACE),
             (_WORKBENCH_BLOCKING_ADD_INSTANT, _WORKBENCH_BLOCKING_ADD_INPLACE),
             (_TITER_BLOCKING_SAMPLES_ADD_INSTANT, _TITER_BLOCKING_SAMPLES_ADD_INPLACE),
+            (_BLOCKING_BOARD_ADD_INSTANT, _BLOCKING_BOARD_ADD_INPLACE),
         )
         for instant, inplace in pairs:
             self.assertIn("ALGORITHM=INSTANT", instant.text)

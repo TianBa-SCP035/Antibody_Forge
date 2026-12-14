@@ -3,6 +3,18 @@ from dataclasses import dataclass
 
 from core.module_spec import ModuleAccess, action, data, job, menu, page
 
+# 管理人菜单及动作按在职工号判定；审核动作不使用总管理身份兜底。
+TOTAL_ADMIN_JOB_NO = "BJ1404"
+INBOUND_MANAGE_PERMISSION = "molecular.library_inbound.manage"
+CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
+CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
+MRNA_CHECKOUT_REVIEW_PERMISSION = "molecular.mrna.checkout.review"
+CHECKOUT_HOLDER_PERMISSIONS = (
+    CHECKOUT_MANAGE_PERMISSION,
+    CHECKOUT_REVIEW_PERMISSION,
+    MRNA_CHECKOUT_REVIEW_PERMISSION,
+)
+
 # 可单独授权的建库类型：配了其中几种的人在文库构建里只能看、改这些类型的工单（改仍要编辑或质检权限）；
 # 一个都没配的不限；七种都配上则一张工单都看不到（空集），页面仍可进，出库审核不按这个空范围收窄。
 LIBRARY_SCOPE_TYPES = {
@@ -219,7 +231,7 @@ ACCESS = ModuleAccess(
              route_path="/molecular-cell/lnp-order", sort_order=447, message="没有权限访问抗原LNP-mRNA下单"),
         page("molecular.page.mrna_library", "mRNA库", resource="mrna_library",
              route_path="/molecular-cell/mrna-library", sort_order=448, message="没有权限访问mRNA库"),
-        action("molecular.mrna.checkout.review", "mRNA库出库审核", resource="mrna_library", action="review",
+        action(MRNA_CHECKOUT_REVIEW_PERMISSION, "mRNA库出库审核", resource="mrna_library", action="review",
                ui_key="molecular.mrna.checkout.review_button", parent_code="molecular.page.mrna_library",
                sort_order=449, message="没有权限审核mRNA出库"),
         page("molecular.page.lnp_weekly", "每周LNP需求", resource="lnp_weekly",
@@ -229,7 +241,7 @@ ACCESS = ModuleAccess(
                sort_order=451, message="没有权限确认每周LNP需求"),
         page("molecular.page.cell_checkout", "出库审核页", resource="library_checkout",
              route_path="/molecular-cell/cell-checkout", sort_order=437, message="没有权限访问出库审核"),
-        action("molecular.library.cell_checkout.review", "库管出库审核与质控", resource="library_checkout",
+        action(CHECKOUT_REVIEW_PERMISSION, "库管出库审核与质控", resource="library_checkout",
                action="review", ui_key="molecular.library.cell_checkout.review_button",
                parent_code="molecular.page.cell_checkout", sort_order=438, message="仅库管可审核出库与质控"),
         page("molecular.page.primer", "引物库", resource="primer", route_path="/molecular-cell/primer-library",
@@ -249,10 +261,10 @@ ACCESS = ModuleAccess(
                    message=f"没有{LIBRARY_SCOPE_TYPES[build_type]}的文库管理人权限")
             for code, build_type in LIBRARY_MANAGE_TYPE_PERMISSIONS.items()
         ),
-        action("molecular.library_inbound.manage", "NGS入库记录模块管理人", resource="library", action="manage",
+        action(INBOUND_MANAGE_PERMISSION, "NGS入库记录模块管理人", resource="library", action="manage",
                ui_key="molecular.library_inbound.manage_button", parent_code="molecular.page.library",
                sort_order=472, message="没有NGS入库记录模块管理人权限"),
-        action("molecular.cell_checkout.manage", "出库审核模块管理人", resource="library_checkout", action="manage",
+        action(CHECKOUT_MANAGE_PERMISSION, "出库审核模块管理人", resource="library_checkout", action="manage",
                ui_key="molecular.cell_checkout.manage_button", parent_code="molecular.page.cell_checkout",
                sort_order=473, message="没有出库审核模块管理人权限"),
         action("molecular.transfection.manage", "转染与表达模块管理人", resource="transfection", action="manage",

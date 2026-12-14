@@ -42,6 +42,7 @@ const STUBS = {
   '@vben/preferences': 'export const preferences = { app: { defaultHomePath: "/home", locale: "zh-CN" } }',
   '#/constants/storageKeys': `
     export const HOME_START_PAGE_STORAGE_KEY = "test-start-page"
+    export const LIST_FILTER_STORAGE_PREFIX = "listFilters:"
     export const WEATHER_CACHE_KEY = "weather"
   `,
   '#/router/routes': 'export const accessRoutes = globalThis.__TEST_ACCESS_ROUTES__ || []',

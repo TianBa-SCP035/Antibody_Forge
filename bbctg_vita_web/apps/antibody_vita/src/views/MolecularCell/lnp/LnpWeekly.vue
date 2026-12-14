@@ -1,20 +1,24 @@
 <template>
-  <div class="lnp-page">
+  <div class="workbench-list-page lnp-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">每周需求推送</h1>
-        <p class="page-subtitle">正在看 {{ weekText }}。打开时年份、月份、周落在默认周，周一到周五是本周，周六、周日是下一周。三个都清空后也是这一周。改了年月周就按所选的周查。包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。</p>
+        <p class="page-subtitle">当前周：{{ weekText }}。默认显示本周，周末显示下一周。</p>
+        <details class="page-subtitle">
+          <summary>批量上传说明</summary>
+          包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
+        </details>
         <p v-if="progressText" class="confirm-progress">{{ progressText }}</p>
       </div>
       <div class="header-actions">
-        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
+        <span v-if="weekStart" class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
         <ElButton size="small" :loading="exporting" @click="exportSheet">导出</ElButton>
-        <ElButton v-if="canConfirm" size="small" type="primary" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
+        <ElButton v-if="canConfirm" size="small" type="primary" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
         <ElButton size="small" @click="openYield">得率计算</ElButton>
         <ElUpload
           accept=".xlsx"
           :show-file-list="false"
-          :disabled="importing"
+          :disabled="importing || !weekStart"
           :http-request="uploadSheet"
         >
           <ElButton size="small" type="primary" :icon="Upload" :loading="importing">批量上传</ElButton>
@@ -160,16 +164,12 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
         :page-sizes="[50, 100, 200]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleSize"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
 
@@ -242,7 +242,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
@@ -250,6 +249,8 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
   calculateLnpYield,
@@ -269,36 +270,14 @@ import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { canHold } from '#/utils/molecularManage'
+import { isoDate, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { showPrepVolume } from './prepVolumeText.js'
-
-function isoDate(day) {
-  const month = String(day.getMonth() + 1).padStart(2, '0')
-  const date = String(day.getDate()).padStart(2, '0')
-  return `${day.getFullYear()}-${month}-${date}`
-}
-
-function mondayOf(day) {
-  const date = new Date(day.getFullYear(), day.getMonth(), day.getDate())
-  const dow = date.getDay()
-  const delta = dow === 0 ? -6 : 1 - dow
-  date.setDate(date.getDate() + delta)
-  return date
-}
 
 function defaultWeekMonday(day) {
   const monday = mondayOf(day)
   const dow = new Date(day.getFullYear(), day.getMonth(), day.getDate()).getDay()
   if (dow === 0 || dow === 6) monday.setDate(monday.getDate() + 7)
   return monday
-}
-
-function weekLabel(iso) {
-  if (!iso) return '当周'
-  const [year, month, day] = String(iso).slice(0, 10).split('-').map(Number)
-  if (!year || !month || !day) return String(iso)
-  const start = new Date(year, month - 1, day)
-  const end = new Date(year, month - 1, day + 6)
-  return `${start.getMonth() + 1}/${start.getDate()}-${end.getMonth() + 1}/${end.getDate()}`
 }
 
 const WEEKLY_REJECT_JOBS = new Set(['BJ1404', 'BJ2300', 'BJ1308'])
@@ -315,17 +294,15 @@ function weeksOverlapping(year, month) {
   const end = mondayOf(last)
   const weeks = []
   for (let cursor = new Date(start); cursor <= end; cursor.setDate(cursor.getDate() + 7)) {
-    const sunday = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 6)
-    weeks.push({
-      start: isoDate(cursor),
-      label: `${cursor.getMonth() + 1}/${cursor.getDate()}-${sunday.getMonth() + 1}/${sunday.getDate()}`,
-    })
+    const key = isoDate(cursor)
+    weeks.push({ start: key, label: weekRangeLabel(key) })
   }
   return weeks
 }
 
 export default {
   name: 'LnpWeekly',
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
@@ -333,7 +310,7 @@ export default {
     ElDialog,
     ElInput,
     ElOption,
-    ElPagination,
+    WorkbenchPagination,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -363,7 +340,7 @@ export default {
       checkedIds: [],
       progress: null,
       total: 0,
-      weekStart: isoDate(monday),
+      weekStart: '',
       year: mondayYear,
       month: monday.getMonth() + 1,
       pickedWeek: isoDate(monday),
@@ -407,7 +384,7 @@ export default {
       return weeksOverlapping(this.year, this.month)
     },
     weekText() {
-      return weekLabel(this.weekStart)
+      return weekRangeLabel(this.weekStart) || (this.loading ? '加载中…' : '未加载')
     },
     generateLabel() {
       return this.pickedWeek ? '生成这周清单' : '生成当周清单'
@@ -439,7 +416,7 @@ export default {
       return parts.join('。')
     },
     tableRows() {
-      if (this.list.length) return this.list
+      if (this.list.length || !this.weekStart) return this.list
       return [
         {
           sample: true,
@@ -558,33 +535,18 @@ export default {
       if (row?.boost_label) return 'is-boost-row'
       return ''
     },
-    async getList() {
-      this.loading = true
-      try {
-        const data = await fetchLnpWeekly(this.listPayload())
-        this.list = data?.items || []
-        this.total = data?.total || 0
-        this.weekStart = data?.week_start || ''
-        this.progress = data?.progress || null
-        this.checkedIds = this.list.filter((row) => this.canExportRow(row)).map((row) => row.id)
-        if (this.editingRow?.sample) {
-          if (this.list.length) {
-            this.editingRow = null
-            this.drawerVisible = false
-          }
-        } else if (this.editingRow) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.editingRow = { ...fresh }
-        }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载每周需求失败' } })
-      } finally {
-        this.loading = false
-      }
+    getList() {
+      return this.loadListPage(fetchLnpWeekly, '加载每周需求失败')
     },
-    handleSize() {
-      this.listQuery.page = 1
-      this.getList()
+    onPageLoaded(data) {
+      this.weekStart = data?.week_start || ''
+      this.progress = data?.progress || null
+      this.checkedIds = this.list.filter((row) => this.canExportRow(row)).map((row) => row.id)
+      if (!this.editingRow) return
+      if (this.editingRow.sample && !this.list.length) return
+      const fresh = this.list.find((item) => item.id === this.editingRow.id)
+      this.editingRow = fresh ? { ...fresh } : null
+      if (!fresh) this.drawerVisible = false
     },
     openDrawer(row) {
       this.editingRow = { ...row }
@@ -596,18 +558,21 @@ export default {
     },
     onYearChange() {
       if (!this.year) this.month = null
-      this.pickedWeek = ''
-      this.listQuery.page = 1
-      this.getList()
+      this.onMonthChange()
     },
     onMonthChange() {
       this.pickedWeek = ''
-      this.listQuery.page = 1
-      this.getList()
+      this.onWeekChange()
     },
     onWeekChange() {
-      this.listQuery.page = 1
-      this.getList()
+      this.weekStart = ''
+      this.list = []
+      this.total = 0
+      this.progress = null
+      this.checkedIds = []
+      this.drawerVisible = false
+      this.editingRow = null
+      this.handleFilter()
     },
     async exportSheet() {
       const ids = this.checkedIds.filter((id) => this.list.some((row) => row.id === id && row.status === '已确认'))
@@ -785,7 +750,8 @@ export default {
       }
     },
     async confirmBatch() {
-      if (!this.canConfirm || this.confirming) return
+      if (!this.canConfirm || this.confirming || !this.weekStart || this.loading) return
+      const week = this.weekStart
       try {
         await ElMessageBox.confirm('只确认你负责的、还没确认的行。别人的行不动。', '批量确认', {
           type: 'warning',
@@ -795,10 +761,10 @@ export default {
       } catch {
         return
       }
+      if (week !== this.weekStart) return
       this.confirming = true
       try {
-        const payload = this.weekStart ? { week_start: this.weekStart } : {}
-        const result = await confirmLnpWeeklyBatch(payload)
+        const result = await confirmLnpWeeklyBatch({ week_start: week })
         const count = result?.confirmed || 0
         ElMessage.success(count ? `已确认 ${count} 行` : '没有你负责的、还没确认的行')
         this.getList()
@@ -828,12 +794,9 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.header-actions,
-.filter-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
+summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
 }
 
 .action-cell {
@@ -850,11 +813,6 @@ export default {
 
 .week-pick {
   width: 148px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
 }
 
 .confirm-progress {
@@ -903,12 +861,6 @@ export default {
 .yield-notes {
   margin: 8px 0 0;
   padding-left: 18px;
-}
-
-.list-table-card :deep(.status-column-cell .cell) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 :deep(.is-sample-row) {

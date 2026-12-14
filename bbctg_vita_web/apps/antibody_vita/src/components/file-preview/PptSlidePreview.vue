@@ -1,33 +1,7 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue'
-
 const props = defineProps({
   deck: { type: Object, required: true },
 })
-
-const pages = ref([])
-let urls = []
-
-function revoke() {
-  urls.forEach((url) => URL.revokeObjectURL(url))
-  urls = []
-}
-
-function rebuild() {
-  revoke()
-  const next = []
-  pages.value = (props.deck?.slides || []).map((slide) => ({
-    fill: slide.fill || '#FFFFFF',
-    items: (slide.items || []).map((item) => {
-      if (item.type !== 'image' || !item.bytes?.length) return item
-      const { bytes: imageBytes, ...rest } = item
-      const url = URL.createObjectURL(new Blob([imageBytes], { type: item.mime || 'application/octet-stream' }))
-      next.push(url)
-      return { ...rest, url }
-    }),
-  }))
-  urls = next
-}
 
 function itemStyle(item) {
   const width = props.deck?.width || 1
@@ -53,14 +27,11 @@ function runStyle(run) {
     whiteSpace: 'pre-wrap',
   }
 }
-
-watch(() => props.deck, rebuild, { immediate: true })
-onBeforeUnmount(revoke)
 </script>
 
 <template>
   <div class="ppt-deck">
-    <section v-for="(slide, index) in pages" :key="index" class="ppt-page">
+    <section v-for="(slide, index) in deck.slides" :key="index" class="ppt-page">
       <p class="ppt-page-label">第 {{ index + 1 }} 页</p>
       <div
         class="ppt-frame"

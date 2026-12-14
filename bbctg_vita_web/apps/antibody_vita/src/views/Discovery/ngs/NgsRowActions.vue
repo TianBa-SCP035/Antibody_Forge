@@ -1,39 +1,39 @@
 <template>
-  <div class="action-cell" @click.stop>
-    <el-button-group>
-      <el-button
-        class="list-table-action-btn"
-        type="success"
-        plain
-        :icon="CopyDocument"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="handoffTitle"
-        @click="$emit('handoff', row)"
-      >
-        {{ row.synthesis_order_id ? '已送合成' : '送合成' }}
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="warning"
-        plain
-        :icon="Delete"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="!canEdit ? '您没有权限删除测序单' : ''"
-        @click="$emit('delete', row)"
-      >
-        删除
-      </el-button>
-    </el-button-group>
-  </div>
+  <WorkbenchRowActionGroup>
+    <el-button
+      class="list-table-action-btn"
+      type="success"
+      plain
+      :icon="CopyDocument"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="handoffTitle"
+      @click="$emit('handoff', row)"
+    >
+      {{ row.synthesis_order_id ? '已送合成' : '送合成' }}
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="warning"
+      plain
+      :icon="Delete"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="!canEdit ? '您没有权限删除测序单' : ''"
+      @click="$emit('delete', row)"
+    >
+      删除
+    </el-button>
+  </WorkbenchRowActionGroup>
 </template>
 
 <script>
 import { CopyDocument, Delete } from '@element-plus/icons-vue'
-import { ElButton, ElButtonGroup } from 'element-plus'
+import { ElButton } from 'element-plus'
+
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 export default {
   name: 'NgsRowActions',
-  components: { ElButton, ElButtonGroup },
+  components: { ElButton, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
@@ -51,12 +51,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-</style>

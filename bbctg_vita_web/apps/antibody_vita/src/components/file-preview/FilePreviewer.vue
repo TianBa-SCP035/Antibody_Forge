@@ -1,10 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { ElPopover } from 'element-plus'
 
 import { fetchFileBlob } from '#/utils/file-resource'
 
 import PptSlidePreview from './PptSlidePreview.vue'
 import { readPptSlides } from './pptSlides.js'
+import { slidePreview, textPreview, useFilePreview } from './useFilePreview.js'
 import {
   AFFINITY_FONT_PX,
   AFFINITY_RESULT_HEADER,
@@ -33,32 +35,9 @@ const props = defineProps({
 
 const emit = defineEmits(['loading-change'])
 
-const loading = ref(false)
-const errorMessage = ref('')
-const objectUrl = ref('')
 const playbackError = ref(false)
-const textContent = ref('')
-const tableRows = ref([])
-const excelBook = ref(null)
 const activeExcel = ref(0)
 const resultPicked = ref([])
-const resultMenuOpen = ref(false)
-const pptDeck = ref(null)
-const previewNote = ref('')
-let requestVersion = 0
-let controller = null
-let excelUrls = []
-
-function revokeExcelUrls() {
-  excelUrls.forEach((url) => URL.revokeObjectURL(url))
-  excelUrls = []
-}
-
-function excelObjectUrl(bytes, mime, bucket) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: mime }))
-  bucket.push(url)
-  return url
-}
 
 const extension = computed(() => {
   const name = String(props.fileName || '').toLowerCase()
@@ -89,35 +68,6 @@ const videoType = computed(() => {
   }
   return types[extension.value] || (String(props.mimeType || '').startsWith('video/') ? props.mimeType : '')
 })
-
-function clearObjectUrl() {
-  if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
-  objectUrl.value = ''
-}
-
-function resetPreview() {
-  revokeExcelUrls()
-  clearObjectUrl()
-  playbackError.value = false
-  errorMessage.value = ''
-  textContent.value = ''
-  tableRows.value = []
-  excelBook.value = null
-  activeExcel.value = 0
-  pptDeck.value = null
-  previewNote.value = ''
-}
-
-function columnLetter(index) {
-  let n = index + 1
-  let text = ''
-  while (n > 0) {
-    const rem = (n - 1) % 26
-    text = String.fromCharCode(65 + rem) + text
-    n = Math.floor((n - 1) / 26)
-  }
-  return text
-}
 
 function cellText(cell) {
   if (!cell) return ''
@@ -204,7 +154,7 @@ function sheetBounds(XLSX, sheet, points) {
   return range
 }
 
-function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false) {
+function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = false) {
   const anchors = sheetPictures?.anchors || []
   const cellImages = sheetPictures?.cellImages || {}
   const placed = sheetPictures?.cells || {}
@@ -237,7 +187,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
   const letters = []
   const colWidths = []
   for (let col = range.s.c; col <= range.e.c; col += 1) {
-    letters.push(columnLetter(col))
+    letters.push(XLSX.utils.encode_col(col))
     const meta = sheet['!cols']?.[col]
     colWidths.push(meta?.wpx || (meta?.wch ? Math.round(meta.wch * 8 + 12) : DEFAULT_COL_PX))
   }
@@ -270,9 +220,9 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
     let hasCellImage = false
     for (let col = range.s.c; col <= range.e.c; col += 1) {
       if (skip.has(`${row},${col}`)) continue
-      const cell = sheet[XLSX.utils.encode_cell({ r: row, c: col })]
-      const merged = span.get(`${row},${col}`)
       const address = XLSX.utils.encode_cell({ r: row, c: col })
+      const cell = sheet[address]
+      const merged = span.get(`${row},${col}`)
       const imageId = dispimgId(cell?.f) || dispimgId(cell?.v) || dispimgId(cell?.w)
       const embedded = (imageId ? cellImages[imageId] : null) || placed[address]
       const text = cellText(cell)
@@ -280,7 +230,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
       const shown = fitAffinity
         ? (text ? null : (embedded || anchored))
         : (embedded || anchored)
-      const image = shown ? excelObjectUrl(shown.bytes, shown.mime, bucket) : ''
+      const image = shown ? createUrl(shown.bytes, shown.mime) : ''
       if (image) hasCellImage = true
       const style = cellCss(cell)
       const shownText = image ? '' : text
@@ -307,13 +257,72 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, bucket, fitAffinity = false)
   }
   const rowHeights = rows.map((row) => row.height || DEFAULT_ROW_PX)
   const images = floatAnchors.map((anchor) => ({
-    url: excelObjectUrl(anchor.bytes, anchor.mime, bucket),
+    url: createUrl(anchor.bytes, anchor.mime),
     ...anchorBox(anchor, colWidths, rowHeights, range.s.c, range.s.r),
   }))
   const width = GUTTER_PX + colWidths.reduce((sum, item) => sum + item, 0)
   return { letters, colWidths, rows, images, width, affinity: fitAffinity, resultCol, resultHeaderRow }
 }
 
+async function loadPreview(file, { signal, createUrl }) {
+  const blob = await fetchFileBlob(file.sourceUrl, { signal })
+  signal.throwIfAborted()
+  if (file.kind === 'image' || file.kind === 'pdf') {
+    return { url: createUrl(blob) }
+  }
+  if (file.kind === 'video') {
+    const type = blob.type?.startsWith('video/') ? blob.type : file.videoType
+    return { url: createUrl(type && type !== blob.type ? new Blob([blob], { type }) : blob) }
+  }
+  if (file.kind === 'text') return textPreview(await blob.text())
+
+  const arrayBuffer = await blob.arrayBuffer()
+  signal.throwIfAborted()
+  if (file.kind === 'sheet') {
+    const XLSX = await import('xlsx')
+    signal.throwIfAborted()
+    const pictures = readExcelPictures(arrayBuffer)
+    const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, cellNF: true, cellStyles: true })
+    const names = workbook.SheetNames || []
+    const sheets = names.map((name) => buildSheetGrid(
+      XLSX,
+      workbook.Sheets[name] || {},
+      pictures.bySheet[name],
+      createUrl,
+      useAffinitySheetLayout(file.fitSheet, name),
+    ))
+    return { book: { names, sheets } }
+  }
+  if (file.kind === 'docx') {
+    const mammoth = await import('mammoth/mammoth.browser.js')
+    signal.throwIfAborted()
+    const result = await mammoth.extractRawText({ arrayBuffer })
+    return textPreview(result.value || '', 'DOCX 文本预览，复杂排版已简化')
+  }
+  if (file.kind === 'ppt') return { deck: slidePreview(readPptSlides(arrayBuffer), createUrl) }
+  return {}
+}
+
+const { preview, loading, errorMessage } = useFilePreview(
+  () => {
+    const { sourceUrl, fileName, mimeType, fitSheet } = props
+    if (!sourceUrl || kind.value === 'unsupported') return null
+    return { sourceUrl, fileName, mimeType, fitSheet, kind: kind.value, videoType: videoType.value }
+  },
+  loadPreview,
+  (value) => emit('loading-change', value),
+)
+
+watch(preview, () => {
+  playbackError.value = false
+  activeExcel.value = 0
+})
+
+function onPlaybackError(event) {
+  if (event.currentTarget.src === preview.value.url) playbackError.value = true
+}
+
+const excelBook = computed(() => preview.value.book)
 const activeExcelSheet = computed(() => excelBook.value?.sheets?.[activeExcel.value] || null)
 
 const shownExcelRows = computed(() => {
@@ -328,170 +337,43 @@ const resultChoices = computed(() => {
   return affinityResultChoices(sheet.rows, sheet.resultCol, sheet.resultHeaderRow)
 })
 
-function toggleResultChoice(text) {
-  const next = new Set(resultPicked.value)
-  if (next.has(text)) next.delete(text)
-  else next.add(text)
-  resultPicked.value = [...next]
-}
-
-function onResultMenuOutside(event) {
-  if (!resultMenuOpen.value) return
-  if (event.target?.closest?.('.preview-excel-result-head')) return
-  resultMenuOpen.value = false
-}
-
 watch([activeExcel, excelBook], () => {
   resultPicked.value = []
-  resultMenuOpen.value = false
-})
-
-onMounted(() => {
-  document.addEventListener('click', onResultMenuOutside)
-})
-
-async function loadPreview() {
-  const version = ++requestVersion
-  controller?.abort()
-  controller = new AbortController()
-  resetPreview()
-  if (!props.sourceUrl || kind.value === 'unsupported') {
-    loading.value = false
-    emit('loading-change', false)
-    return
-  }
-
-  loading.value = true
-  emit('loading-change', true)
-  try {
-    const blob = await fetchFileBlob(props.sourceUrl, {
-      signal: controller.signal,
-    })
-    if (version !== requestVersion) return
-
-    if (kind.value === 'image' || kind.value === 'pdf') {
-      objectUrl.value = URL.createObjectURL(blob)
-      return
-    }
-    if (kind.value === 'video') {
-      const type = blob.type?.startsWith('video/') ? blob.type : videoType.value
-      objectUrl.value = URL.createObjectURL(type ? new Blob([blob], { type }) : blob)
-      return
-    }
-    if (kind.value === 'text') {
-      const text = await blob.text()
-      if (version !== requestVersion) return
-      const limit = 200_000
-      textContent.value = text.length > limit
-        ? `${text.slice(0, limit)}\n\n……内容过长，仅显示前 ${limit.toLocaleString()} 个字符`
-        : text
-      return
-    }
-    const arrayBuffer = await blob.arrayBuffer()
-    if (version !== requestVersion) return
-    if (kind.value === 'sheet') {
-      const XLSX = await import('xlsx')
-      if (version !== requestVersion) return
-      const pictures = readExcelPictures(arrayBuffer)
-      const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, cellNF: true, cellStyles: true })
-      const names = workbook.SheetNames || []
-      const bucket = []
-      let book = null
-      try {
-        book = {
-          names,
-          sheets: names.map((name) => buildSheetGrid(
-            XLSX,
-            workbook.Sheets[name] || {},
-            pictures.bySheet[name],
-            bucket,
-            useAffinitySheetLayout(props.fitSheet, name),
-          )),
-        }
-        if (version !== requestVersion) return
-        excelUrls = bucket
-        excelBook.value = book
-      } finally {
-        if (excelUrls !== bucket) bucket.forEach((url) => URL.revokeObjectURL(url))
-      }
-      if (!book || version !== requestVersion) return
-      activeExcel.value = 0
-      return
-    }
-    if (kind.value === 'docx') {
-      const mammoth = await import('mammoth/mammoth.browser.js')
-      if (version !== requestVersion) return
-      const result = await mammoth.extractRawText({ arrayBuffer })
-      if (version !== requestVersion) return
-      const text = result.value || ''
-      const limit = 200_000
-      textContent.value = text.length > limit
-        ? `${text.slice(0, limit)}\n\n……内容过长，仅显示前 ${limit.toLocaleString()} 个字符`
-        : text
-      previewNote.value = text.length > limit
-        ? 'DOCX 文本预览，复杂排版已简化；内容已截断'
-        : 'DOCX 文本预览，复杂排版已简化'
-      return
-    }
-    if (kind.value === 'ppt') pptDeck.value = readPptSlides(arrayBuffer)
-  } catch (error) {
-    if (error?.name === 'AbortError' || version !== requestVersion) return
-    errorMessage.value = error?.message || '文件预览失败'
-  } finally {
-    if (version === requestVersion) {
-      loading.value = false
-      emit('loading-change', false)
-    }
-  }
-}
-
-watch(
-  () => [props.sourceUrl, props.fileName, props.mimeType, props.fitSheet],
-  loadPreview,
-  { immediate: true },
-)
-
-onBeforeUnmount(() => {
-  requestVersion += 1
-  controller?.abort()
-  document.removeEventListener('click', onResultMenuOutside)
-  clearObjectUrl()
-  revokeExcelUrls()
 })
 </script>
 
 <template>
   <section v-loading="loading" class="file-previewer" :style="{ height }">
     <p v-if="errorMessage" class="preview-state is-error">{{ errorMessage }}</p>
-    <p v-else-if="kind === 'unsupported'" class="preview-state">
+    <p v-else-if="kind === 'unsupported' || (kind === 'ppt' && !loading && !preview.deck)" class="preview-state">
       该格式暂不支持直接预览，可以下载查看。
     </p>
     <img
-      v-else-if="kind === 'image' && objectUrl"
+      v-else-if="kind === 'image' && preview.url"
       class="preview-image"
-      :src="objectUrl"
+      :src="preview.url"
       :alt="fileName"
     />
     <video
-      v-else-if="kind === 'video' && objectUrl && !playbackError"
+      v-else-if="kind === 'video' && preview.url && !playbackError"
       class="preview-video"
-      :src="objectUrl"
+      :src="preview.url"
       controls
       preload="metadata"
-      @error="playbackError = true"
+      @error="onPlaybackError"
     />
     <p v-else-if="kind === 'video' && playbackError" class="preview-state">
       这个视频当前浏览器无法播放，可以下载查看。
     </p>
     <iframe
-      v-else-if="kind === 'pdf' && objectUrl"
+      v-else-if="kind === 'pdf' && preview.url"
       class="preview-pdf"
-      :src="objectUrl"
+      :src="preview.url"
       :title="fileName"
     />
     <div v-else-if="kind === 'sheet' && excelBook" class="preview-excel">
       <div class="preview-excel-grid">
-        <div v-if="activeExcelSheet" class="preview-excel-canvas">
+        <div v-if="activeExcelSheet?.rows.length" class="preview-excel-canvas">
         <table :style="{ width: `${activeExcelSheet.width}px` }">
           <colgroup>
             <col class="preview-excel-gutter" :style="{ width: `${GUTTER_PX}px` }" />
@@ -518,28 +400,33 @@ onBeforeUnmount(() => {
                   :class="{ 'is-fit': activeExcelSheet.affinity }"
                   :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }"
                 >
-                  <div v-if="cell.resultHeader" class="preview-excel-result-head">
-                    <button
-                      type="button"
-                      class="preview-excel-result-filter"
-                      :class="{ 'is-on': resultPicked.length }"
-                      @click.stop="resultMenuOpen = !resultMenuOpen"
-                    >
-                      <span>{{ cell.text }}</span>
-                      <i class="preview-excel-result-caret" />
-                    </button>
-                    <div v-if="resultMenuOpen" class="preview-excel-result-menu" @click.stop>
+                  <ElPopover
+                    v-if="cell.resultHeader"
+                    :key="activeExcel"
+                    placement="bottom-start"
+                    trigger="click"
+                    width="auto"
+                    :persistent="false"
+                  >
+                    <template #reference>
+                      <button
+                        type="button"
+                        class="preview-excel-result-filter"
+                        :class="{ 'is-on': resultPicked.length }"
+                        @click.stop
+                      >
+                        <span>{{ cell.text }}</span>
+                        <i class="preview-excel-result-caret" />
+                      </button>
+                    </template>
+                    <div class="preview-excel-result-menu" @click.stop>
                       <button type="button" class="preview-excel-result-all" @click="resultPicked = []">全部</button>
-                      <label v-for="(choice, choiceIndex) in resultChoices" :key="`${choiceIndex}:${choice}`">
-                        <input
-                          type="checkbox"
-                          :checked="resultPicked.includes(choice)"
-                          @change="toggleResultChoice(choice)"
-                        />
+                      <label v-for="choice in resultChoices" :key="choice">
+                        <input v-model="resultPicked" type="checkbox" :value="choice" />
                         <span>{{ choice || '（空白）' }}</span>
                       </label>
                     </div>
-                  </div>
+                  </ElPopover>
                   <img v-else-if="cell.image" class="preview-excel-cell-image" :src="cell.image" alt="" />
                   <template v-else>{{ cell.text }}</template>
                 </div>
@@ -564,18 +451,17 @@ onBeforeUnmount(() => {
           :key="`${name}-${index}`"
           type="button"
           :class="{ 'is-active': index === activeExcel }"
+          :aria-pressed="index === activeExcel"
+          :title="name"
           @click="activeExcel = index"
         >{{ name }}</button>
       </div>
     </div>
-    <div v-else-if="['text', 'docx'].includes(kind) && textContent" class="preview-text">
-      <small v-if="previewNote">{{ previewNote }}</small>
-      <pre>{{ textContent }}</pre>
+    <div v-else-if="preview.text" class="preview-text">
+      <small v-if="preview.note">{{ preview.note }}</small>
+      <pre>{{ preview.text }}</pre>
     </div>
-    <PptSlidePreview v-else-if="kind === 'ppt' && pptDeck" :deck="pptDeck" />
-    <p v-else-if="kind === 'ppt' && !loading" class="preview-state">
-      该格式暂不支持直接预览，可以下载查看。
-    </p>
+    <PptSlidePreview v-else-if="preview.deck" :deck="preview.deck" />
     <p v-else-if="!loading" class="preview-state">这个文件读不出可预览内容。</p>
   </section>
 </template>
@@ -626,16 +512,14 @@ onBeforeUnmount(() => {
   border: 0;
 }
 
-.preview-text,
-.preview-sheet {
+.preview-text {
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
 }
 
-.preview-text small,
-.preview-sheet small {
+.preview-text small {
   display: block;
   padding: 7px 12px;
   color: var(--el-text-color-secondary);
@@ -654,23 +538,6 @@ onBeforeUnmount(() => {
   line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.preview-sheet table {
-  min-width: 100%;
-  border-collapse: collapse;
-  background: var(--el-bg-color);
-}
-
-.preview-sheet td {
-  max-width: 260px;
-  padding: 7px 10px;
-  overflow: hidden;
-  color: var(--el-text-color-regular);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: 1px solid var(--el-border-color-lighter);
 }
 
 .preview-excel {
@@ -728,17 +595,6 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.preview-excel td:has(.preview-excel-result-head),
-.preview-excel-cell:has(.preview-excel-result-head) {
-  overflow: visible;
-}
-
-.preview-excel-result-head {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-}
-
 .preview-excel-result-filter {
   display: inline-flex;
   gap: 4px;
@@ -766,22 +622,13 @@ onBeforeUnmount(() => {
 }
 
 .preview-excel-result-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  z-index: 6;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 140px;
+  min-width: 116px;
   max-height: 240px;
-  padding: 8px;
   overflow: auto;
   text-align: left;
-  background: var(--el-bg-color);
-  border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  box-shadow: var(--el-box-shadow-light);
 }
 
 .preview-excel-result-menu label,

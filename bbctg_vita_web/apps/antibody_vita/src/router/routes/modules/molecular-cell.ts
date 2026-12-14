@@ -1,5 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router';
 
+import { CHECKOUT_HOLDERS, INBOUND_MANAGE, TOTAL_ADMIN_MENU_MARK } from '#/utils/molecularManage';
+
 const LIBRARY_TAB_GROUP = '/molecular-cell/library-construction';
 const TRANSFECTION_TAB_GROUP = '/molecular-cell/transfection';
 
@@ -9,11 +11,9 @@ const routes: RouteRecordRaw[] = [
       authority: [
         'molecular.page.library',
         'molecular.page.library_detail',
-        'molecular.library_inbound.manage',
-        'molecular.cell_checkout.manage',
-        'molecular.library.cell_checkout.review',
-        'molecular.mrna.checkout.review',
-        'job.BJ1404',
+        INBOUND_MANAGE,
+        ...CHECKOUT_HOLDERS,
+        TOTAL_ADMIN_MENU_MARK,
         'molecular.page.primer',
         'molecular.page.transfection',
         'molecular.page.detection_synthesis',
@@ -80,7 +80,7 @@ const routes: RouteRecordRaw[] = [
         path: '/molecular-cell/library-inbound',
         component: () => import('#/views/MolecularCell/library/LibraryInbound.vue'),
         meta: {
-          authority: ['molecular.library_inbound.manage', 'job.BJ1404'],
+          authority: [INBOUND_MANAGE, TOTAL_ADMIN_MENU_MARK],
           featureCode: 'menu.molecular_cell.library_inbound',
           icon: 'lucide:warehouse',
           keepAlive: true,
@@ -93,12 +93,7 @@ const routes: RouteRecordRaw[] = [
         path: '/molecular-cell/cell-checkout',
         component: () => import('#/views/MolecularCell/cellCheckout/CellCheckoutReviewPage.vue'),
         meta: {
-          authority: [
-            'molecular.cell_checkout.manage',
-            'molecular.library.cell_checkout.review',
-            'molecular.mrna.checkout.review',
-            'job.BJ1404',
-          ],
+          authority: [...CHECKOUT_HOLDERS, TOTAL_ADMIN_MENU_MARK],
           featureCode: 'menu.molecular_cell.cell_checkout',
           icon: 'lucide:stamp',
           keepAlive: true,

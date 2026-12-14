@@ -5,6 +5,25 @@
  * 统计块色调：stat-blue / stat-purple / stat-orange / stat-red / stat-slate / stat-teal / stat-green / stat-gray，
  * 或在页面里给 .stat-tile 设 --stat-accent。
  */
+.workbench-list-page {
+  position: relative;
+  min-height: 100%;
+  padding: var(--list-page-padding);
+  background: var(--list-page-bg);
+}
+
+.workbench-list-page .header-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.workbench-list-page .list-table-card :deep(.status-column-cell .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .page-header-band,
 .workbench-panel,
 .filter-strip {
@@ -235,6 +254,10 @@
 }
 
 @media (max-width: 768px) {
+  .workbench-list-page .header-actions {
+    justify-content: flex-start;
+  }
+
   .page-header-band {
     flex-direction: column;
     align-items: flex-start;

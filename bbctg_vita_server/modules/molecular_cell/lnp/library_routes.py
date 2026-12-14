@@ -13,12 +13,12 @@ from modules.auth.permissions import UserContext, get_user_context, require, req
 from modules.molecular_cell.lnp import library_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import require_module_manage
+from modules.molecular_cell.permissions import CHECKOUT_MANAGE_PERMISSION
+from modules.molecular_cell.permissions import MRNA_CHECKOUT_REVIEW_PERMISSION as REVIEW_PERMISSION
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "molecular.page.mrna_library"
-REVIEW_PERMISSION = "molecular.mrna.checkout.review"
-CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
 
 
 class ListRequest(BaseModel):

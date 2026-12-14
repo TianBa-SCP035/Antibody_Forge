@@ -20,6 +20,7 @@ import { clearWorkbenchViewModes } from '#/components/workbench/viewMode';
 import { RECENT_LOGIN_ACCOUNTS_KEY } from '#/constants/storageKeys';
 import { $t } from '#/locales';
 import { clearAllListFilters } from '#/utils/listFilterStorage';
+import { routeAccessRoles } from '#/utils/molecularManage';
 import {
   createAccessChecker,
   resolveUserStartPath,
@@ -84,7 +85,7 @@ export const useAuthStore = defineStore('auth', () => {
         : await router.push(
             resolveUserStartPath(
               userInfo.homePath,
-              createAccessChecker(accessStore.accessCodes),
+              createAccessChecker(routeAccessRoles(userInfo, accessCodes)),
             ),
           );
     }

@@ -328,9 +328,9 @@ import {
   uploadCellCheckoutRequestQcImage,
 } from '#/api/molecularLibrary'
 import { MRNA_REVIEW } from '#/api/molecularMrna'
-import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
-import { canHold } from '#/utils/molecularManage'
+import { listRequestMixin } from '#/utils/listPage'
+import { canHold, canReviewAsHolder, CHECKOUT_MANAGE } from '#/utils/molecularManage'
 import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
 import { fetchFileBlob } from '#/utils/file-resource'
@@ -345,6 +345,7 @@ const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'i
 
 export default {
   name: 'CellCheckoutReviewPage',
+  mixins: [listRequestMixin],
   components: {
     ElButton,
     ElCard,
@@ -376,6 +377,8 @@ export default {
       uploading: {},
       uploadingBatch: {},
       thumbs: {},
+      pendingThumbs: new Map(),
+      needsRefresh: false,
       pasteItemId: null,
       pasteRequestId: null,
       uploadChain: Promise.resolve(),
@@ -383,16 +386,16 @@ export default {
   },
   computed: {
     canReview() {
-      return hasAccessCode(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
+      return canReviewAsHolder(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
     canSeeCell() {
-      return canHold(useUserStore().userInfo, 'molecular.cell_checkout.manage', LIBRARY_CHECKOUT_REVIEW)
+      return canHold(useUserStore().userInfo, CHECKOUT_MANAGE, LIBRARY_CHECKOUT_REVIEW)
     },
     canSeeMrna() {
-      return canHold(useUserStore().userInfo, 'molecular.cell_checkout.manage', MRNA_REVIEW)
+      return canHold(useUserStore().userInfo, CHECKOUT_MANAGE, MRNA_REVIEW)
     },
     canReviewMrna() {
-      return hasAccessCode(useUserStore().userInfo, MRNA_REVIEW)
+      return canReviewAsHolder(useUserStore().userInfo, MRNA_REVIEW)
     },
   },
   mounted() {
@@ -400,11 +403,14 @@ export default {
     if (this.canSeeCell) this.load()
   },
   activated() {
+    if (!this.needsRefresh) return
+    this.needsRefresh = false
     window.addEventListener('paste', this.onWindowPaste, true)
     if (this.canSeeCell) this.load()
-    this.refreshMrna()
+    this.$refs.mrnaSection?.getList()
   },
   deactivated() {
+    this.needsRefresh = true
     window.removeEventListener('paste', this.onWindowPaste, true)
   },
   beforeUnmount() {
@@ -412,9 +418,6 @@ export default {
     this.clearThumbs()
   },
   methods: {
-    refreshMrna() {
-      this.$refs.mrnaSection?.load?.()
-    },
     statusTone(status) {
       return STATUS_TONES[status] || 'info'
     },
@@ -452,7 +455,9 @@ export default {
       }
       if (this.exporting) return
       this.exporting = true
-      downloadListExcel(() => exportCellCheckoutRequests({ ids }), '细胞出库审核.xlsx').finally(() => {
+      downloadListExcel(() => exportCellCheckoutRequests({ ids }), '细胞出库审核.xlsx').catch((error) => {
+        notifyApiError(error, { messages: { default: '导出失败' } })
+      }).finally(() => {
         this.exporting = false
       })
     },
@@ -472,10 +477,8 @@ export default {
         this.loadThumbsForRequest(row)
       }
     },
-    async load() {
-      this.loading = true
-      try {
-        const data = await fetchCellCheckoutRequests(this.status)
+    load() {
+      return this.loadLatestList(() => fetchCellCheckoutRequests(this.status), (data) => {
         const list = Array.isArray(data?.items) ? data.items : []
         this.requests = list
         const nextDrafts = {}
@@ -507,11 +510,7 @@ export default {
             this.loadThumbsForRequest(req)
           }
         }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载出库申请失败' } })
-      } finally {
-        this.loading = false
-      }
+      }, '加载出库申请失败')
     },
     pruneThumbs() {
       const validKeys = new Set()
@@ -525,18 +524,17 @@ export default {
           }
         }
       }
-      const next = { ...this.thumbs }
-      let changed = false
-      for (const key of Object.keys(next)) {
-        if (!validKeys.has(key)) {
-          URL.revokeObjectURL(next[key])
-          delete next[key]
-          changed = true
-        }
+      for (const key of [...Object.keys(this.thumbs), ...this.pendingThumbs.keys()]) {
+        if (!validKeys.has(key)) this.discardThumb(key)
       }
-      if (changed) this.thumbs = next
+    },
+    discardThumb(key) {
+      this.pendingThumbs.delete(key)
+      if (this.thumbs[key]) URL.revokeObjectURL(this.thumbs[key])
+      delete this.thumbs[key]
     },
     clearThumbs() {
+      this.pendingThumbs.clear()
       Object.values(this.thumbs).forEach((url) => URL.revokeObjectURL(url))
       this.thumbs = {}
     },
@@ -557,30 +555,29 @@ export default {
         await Promise.all(tasks)
       }
     },
-    async loadBatchThumb(requestId, fileName) {
-      const key = this.batchThumbKey(requestId, fileName)
-      if (this.thumbs[key]) return
-      try {
-        const blob = await fetchFileBlob(cellCheckoutRequestQcImageUrl(requestId, fileName))
-        this.thumbs = { ...this.thumbs, [key]: URL.createObjectURL(blob) }
-      } catch {
-        /* 单张预览失败不影响其他图片 */
-      }
+    loadBatchThumb(requestId, fileName) {
+      return this.loadThumb(this.batchThumbKey(requestId, fileName), cellCheckoutRequestQcImageUrl(requestId, fileName))
+    },
+    loadSingleThumb(itemId, fileName) {
+      return this.loadThumb(this.thumbKey(itemId, fileName), cellCheckoutItemQcImageUrl(itemId, fileName))
+    },
+    loadThumb(key, url) {
+      if (this.listDisposed || this.thumbs[key]) return
+      if (this.pendingThumbs.has(key)) return this.pendingThumbs.get(key)
+      const task = fetchFileBlob(url).then((blob) => {
+        if (this.pendingThumbs.get(key) === task) this.thumbs[key] = URL.createObjectURL(blob)
+      }).catch(() => {
+        // 单张预览失败不影响其他图片，下一次展开可重试。
+      }).finally(() => {
+        if (this.pendingThumbs.get(key) === task) this.pendingThumbs.delete(key)
+      })
+      this.pendingThumbs.set(key, task)
+      return task
     },
     batchPreviewList(row) {
       return (row.qc_images || [])
         .map((img) => this.thumbs[this.batchThumbKey(row.id, img.file)])
         .filter(Boolean)
-    },
-    async loadSingleThumb(itemId, fileName) {
-      const key = this.thumbKey(itemId, fileName)
-      if (this.thumbs[key]) return
-      try {
-        const blob = await fetchFileBlob(cellCheckoutItemQcImageUrl(itemId, fileName))
-        this.thumbs = { ...this.thumbs, [key]: URL.createObjectURL(blob) }
-      } catch {
-        /* 单张预览失败不影响其他图片 */
-      }
     },
     previewList(item) {
       return (item.qc_images || [])
@@ -702,12 +699,7 @@ export default {
         row.qc_images = Array.isArray(res?.qc_images) ? res.qc_images : []
         for (const img of previous) {
           if (row.qc_images.some((one) => one.file === img.file)) continue
-          const key = this.batchThumbKey(row.id, img.file)
-          if (!this.thumbs[key]) continue
-          URL.revokeObjectURL(this.thumbs[key])
-          const next = { ...this.thumbs }
-          delete next[key]
-          this.thumbs = next
+          this.discardThumb(this.batchThumbKey(row.id, img.file))
         }
         for (const img of row.qc_images) {
           await this.loadBatchThumb(row.id, img.file)
@@ -722,13 +714,7 @@ export default {
       if (!this.canReview) return
       try {
         const res = await deleteCellCheckoutRequestQcImage(row.id, img.file)
-        const key = this.batchThumbKey(row.id, img.file)
-        if (this.thumbs[key]) {
-          URL.revokeObjectURL(this.thumbs[key])
-          const next = { ...this.thumbs }
-          delete next[key]
-          this.thumbs = next
-        }
+        this.discardThumb(this.batchThumbKey(row.id, img.file))
         row.qc_images = Array.isArray(res?.qc_images) ? res.qc_images : []
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除整批质控图失败' } })
@@ -738,13 +724,7 @@ export default {
       if (!this.canReview) return
       try {
         const res = await deleteCellCheckoutItemQcImage(item.id, img.file)
-        const key = this.thumbKey(item.id, img.file)
-        if (this.thumbs[key]) {
-          URL.revokeObjectURL(this.thumbs[key])
-          const next = { ...this.thumbs }
-          delete next[key]
-          this.thumbs = next
-        }
+        this.discardThumb(this.thumbKey(item.id, img.file))
         item.qc_images = Array.isArray(res?.qc_images) ? res.qc_images : []
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除质控图片失败' } })

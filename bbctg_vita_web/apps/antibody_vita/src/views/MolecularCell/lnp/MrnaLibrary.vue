@@ -1,5 +1,5 @@
 <template>
-  <div class="lnp-page">
+  <div class="workbench-list-page lnp-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">mRNA 库</h1>
@@ -20,23 +20,18 @@
       </div>
     </div>
 
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.keyword"
-        class="filter-keyword"
-        clearable
-        placeholder="项目编号、库编号、靶点、种属、区段、批号"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="项目编号、库编号、靶点、种属、区段、批号"
+      @search="handleFilter"
+      @reset="reset"
+    >
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
         @reset-columns="resetSheetColumnOrder"
       />
-    </div>
+    </WorkbenchKeywordFilter>
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
@@ -110,16 +105,11 @@
           </ElTag>
         </template>
       </WorkbenchSheet>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
 
@@ -222,7 +212,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
@@ -230,6 +219,9 @@ import {
   ElUpload,
 } from 'element-plus'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
   MRNA_PAGE,
@@ -260,13 +252,15 @@ const EDITABLE = ['project_code', 'library_no', 'target_name', 'species', 'segme
 
 export default {
   name: 'MrnaLibrary',
+  listFilterKey: 'mrnaLibrary',
   components: {
     ElButton,
     ElCard,
     ElImage,
     ElInput,
     ElOption,
-    ElPagination,
+    WorkbenchPagination,
+    WorkbenchKeywordFilter,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -277,7 +271,7 @@ export default {
     WorkbenchSheet,
     WorkbenchViewToggle,
   },
-  mixins: [workbenchExcelMixin],
+  mixins: [listPageMixin, workbenchExcelMixin],
   workbenchFields: FIELDS,
   workbenchApi: {
     list: fetchMrnaStocks,
@@ -453,22 +447,14 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
-    async getList(options = {}) {
-      const silent = Boolean(options?.silent)
-      if (!silent) this.loading = true
-      try {
-        const data = await fetchMrnaStocks({ ...this.listQuery })
-        this.list = data?.items || []
-        this.total = data?.total || 0
-        this.alertCount = data?.stats?.alert || 0
-        if (this.editingRow?.id) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.syncEditingStock(fresh)
-        }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载 mRNA 库失败' } })
-      } finally {
-        this.loading = false
+    getList(options = {}) {
+      return this.loadListPage(fetchMrnaStocks, '加载 mRNA 库失败', options)
+    },
+    onPageLoaded(data) {
+      this.alertCount = data?.stats?.alert || 0
+      if (this.editingRow?.id) {
+        const fresh = this.list.find((item) => item.id === this.editingRow.id)
+        if (fresh) this.syncEditingStock(fresh)
       }
     },
     clearDetailQc() {
@@ -528,10 +514,6 @@ export default {
     },
     previewIndex(group, item) {
       return Math.max(0, this.previewUrls(group).indexOf(item.objectUrl))
-    },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
@@ -764,14 +746,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.header-actions,
-.filter-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
 .action-cell {
   display: flex;
   align-items: center;
@@ -853,15 +827,6 @@ export default {
   line-height: 1.3;
   text-align: center;
   word-break: break-all;
-}
-
-.filter-keyword {
-  width: 280px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
 }
 
 </style>

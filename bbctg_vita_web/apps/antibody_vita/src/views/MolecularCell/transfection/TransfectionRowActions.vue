@@ -1,66 +1,66 @@
 <template>
-  <div class="action-cell" @click.stop>
-    <el-button-group class="mol-round-actions">
-      <el-button
-        class="list-table-action-btn"
-        type="primary"
-        plain
-        round
-        :icon="Document"
-        title="在转染表中查看本单蛋白"
-        @click="$emit('proteins', row)"
-      >
-        蛋白
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="info"
-        plain
-        round
-        :icon="CircleCheck"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="concludeTitle"
-        @click="$emit('conclude', row)"
-      >
-        结题
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="success"
-        plain
-        round
-        :icon="CopyDocument"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="handoffTitle"
-        @click="$emit('handoff', row)"
-      >
-        交接
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="danger"
-        plain
-        round
-        :icon="Delete"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="!canEdit ? '您没有权限删除工单' : ''"
-        @click="$emit('delete', row)"
-      >
-        删除
-      </el-button>
-    </el-button-group>
-  </div>
+  <WorkbenchRowActionGroup round>
+    <el-button
+      class="list-table-action-btn"
+      type="primary"
+      plain
+      round
+      :icon="Document"
+      title="在转染表中查看本单蛋白"
+      @click="$emit('proteins', row)"
+    >
+      蛋白
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="info"
+      plain
+      round
+      :icon="CircleCheck"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="concludeTitle"
+      @click="$emit('conclude', row)"
+    >
+      结题
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="success"
+      plain
+      round
+      :icon="CopyDocument"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="handoffTitle"
+      @click="$emit('handoff', row)"
+    >
+      交接
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="danger"
+      plain
+      round
+      :icon="Delete"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="!canEdit ? '您没有权限删除工单' : ''"
+      @click="$emit('delete', row)"
+    >
+      删除
+    </el-button>
+  </WorkbenchRowActionGroup>
 </template>
 
 <script>
 import { CircleCheck, CopyDocument, Delete, Document } from '@element-plus/icons-vue'
-import { ElButton, ElButtonGroup } from 'element-plus'
+import { ElButton } from 'element-plus'
+
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 import { TYPE_PCR } from './transfectionColumns'
 
 export default {
   name: 'TransfectionRowActions',
-  components: { ElButton, ElButtonGroup },
+  components: { ElButton, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
@@ -88,12 +88,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-</style>

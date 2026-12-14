@@ -1,5 +1,5 @@
 <template>
-  <div class="reference-drug-page">
+  <div class="workbench-list-page reference-drug-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">对照药合成</h1>
@@ -22,18 +22,12 @@
       </div>
     </div>
 
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.keyword"
-        class="filter-keyword"
-        clearable
-        placeholder="编号、靶点、抗体名称、链名称、下单人"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
-    </div>
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="编号、靶点、抗体名称、链名称、下单人"
+      @search="handleFilter"
+      @reset="reset"
+    />
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
@@ -162,16 +156,11 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
   </div>
@@ -186,7 +175,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
@@ -194,6 +182,9 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
   deleteReferenceDrug,
@@ -228,12 +219,15 @@ const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
 export default {
   name: 'ReferenceDrugList',
+  listFilterKey: 'referenceDrugList',
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
     ElInput,
     ElOption,
-    ElPagination,
+    WorkbenchPagination,
+    WorkbenchKeywordFilter,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -295,23 +289,13 @@ export default {
       }
       this.baselines = baselines
     },
-    async getList() {
-      this.loading = true
-      try {
-        const data = await fetchReferenceDrugList({ ...this.listQuery })
-        this.remarkMax = Number(data?.remark_limit) || 0
-        this.list = (data?.items || []).map((row) => this.blankCell(row))
-        this.total = data?.total || 0
-        this.remember(this.list)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载对照药合成失败' } })
-      } finally {
-        this.loading = false
-      }
+    getList() {
+      return this.loadListPage(fetchReferenceDrugList, '加载对照药合成失败')
     },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
+    onPageLoaded(data) {
+      this.remarkMax = Number(data?.remark_limit) || 0
+      this.list = this.list.map((row) => this.blankCell(row))
+      this.remember(this.list)
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
@@ -490,38 +474,8 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.reference-drug-page {
-  position: relative;
-  min-height: 100%;
-  padding: var(--list-page-padding);
-  background: var(--list-page-bg);
-}
-
-.header-actions,
-.filter-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.list-table-card :deep(.status-column-cell .cell) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .reference-drug-page :deep(.cell-editor) {
   width: 100%;
-}
-
-.filter-keyword {
-  width: 320px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
 }
 
 .remark-text {

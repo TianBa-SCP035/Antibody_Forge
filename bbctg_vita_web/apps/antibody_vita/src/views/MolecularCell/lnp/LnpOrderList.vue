@@ -1,5 +1,5 @@
 <template>
-  <div class="lnp-page">
+  <div class="workbench-list-page lnp-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
@@ -12,18 +12,12 @@
       </div>
     </div>
 
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.keyword"
-        class="filter-keyword"
-        clearable
-        placeholder="下单号、项目、靶点、种属、笼位"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
-    </div>
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="下单号、项目、靶点、种属、笼位"
+      @search="handleFilter"
+      @reset="reset"
+    />
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
@@ -157,16 +151,11 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
 
@@ -311,12 +300,14 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
 } from 'element-plus'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
@@ -357,12 +348,15 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 
 export default {
   name: 'LnpOrderList',
+  listFilterKey: 'lnpOrderList',
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
     ElInput,
     ElOption,
-    ElPagination,
+    WorkbenchPagination,
+    WorkbenchKeywordFilter,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -483,26 +477,15 @@ export default {
       if (text.includes('中')) return 'primary'
       return 'info'
     },
-    async getList() {
+    getList() {
       this.invalidateMrnaDrafts()
-      this.loading = true
-      try {
-        const data = await fetchLnpOrders({ ...this.listQuery })
-        this.list = data?.items || []
-        this.total = data?.total || 0
-        if (this.editingRow?.id) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.syncEditingOrder(fresh)
-        }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载 LNP 下单失败' } })
-      } finally {
-        this.loading = false
-      }
+      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
     },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
+    onPageLoaded() {
+      if (this.editingRow?.id) {
+        const fresh = this.list.find((item) => item.id === this.editingRow.id)
+        if (fresh) this.syncEditingOrder(fresh)
+      }
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '' }
@@ -836,28 +819,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.header-actions,
-.filter-strip {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.filter-keyword {
-  width: 320px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
-}
-
-.list-table-card :deep(.status-column-cell .cell) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .action-cell,
 .stamp-cell,
 .lipid-editor {

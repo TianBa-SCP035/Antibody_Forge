@@ -61,7 +61,9 @@ function setupAccessGuard(router: Router) {
 
     if (coreRouteNames.includes(to.name as string)) {
       if (to.path === LOGIN_PATH && accessStore.accessToken) {
-        const hasAccessByCodes = createAccessChecker(accessStore.accessCodes);
+        const hasAccessByCodes = createAccessChecker(
+          routeAccessRoles(userStore.userInfo, accessStore.accessCodes),
+        );
         const startPath = resolveUserStartPath(
           userStore.userInfo?.homePath,
           hasAccessByCodes,
@@ -132,7 +134,7 @@ function setupAccessGuard(router: Router) {
     accessStore.setIsAccessChecked(true);
     // 刷新不清列表筛选，退出登录离开业务页之后再清。
 
-    const hasAccessByCodes = createAccessChecker(accessStore.accessCodes);
+    const hasAccessByCodes = createAccessChecker(userRoles);
     const startPath = resolveUserStartPath(userInfo.homePath, hasAccessByCodes);
     const redirectPath = (from.query.redirect ??
       (to.path === preferences.app.defaultHomePath ? startPath : to.fullPath)) as string;

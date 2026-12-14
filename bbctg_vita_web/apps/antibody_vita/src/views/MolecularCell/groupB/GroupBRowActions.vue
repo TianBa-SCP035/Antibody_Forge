@@ -1,41 +1,41 @@
 <template>
-  <div class="action-cell" @click.stop>
-    <el-button-group class="mol-round-actions">
-      <el-button
-        class="list-table-action-btn"
-        type="info"
-        plain
-        round
-        :icon="CircleCheck"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="concludeTitle"
-        @click="$emit('close', row)"
-      >
-        结题
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="danger"
-        plain
-        round
-        :icon="Delete"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="deleteTitle"
-        @click="$emit('delete', row)"
-      >
-        删除
-      </el-button>
-    </el-button-group>
-  </div>
+  <WorkbenchRowActionGroup round>
+    <el-button
+      class="list-table-action-btn"
+      type="info"
+      plain
+      round
+      :icon="CircleCheck"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="concludeTitle"
+      @click="$emit('close', row)"
+    >
+      结题
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="danger"
+      plain
+      round
+      :icon="Delete"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="deleteTitle"
+      @click="$emit('delete', row)"
+    >
+      删除
+    </el-button>
+  </WorkbenchRowActionGroup>
 </template>
 
 <script>
 import { CircleCheck, Delete } from '@element-plus/icons-vue'
-import { ElButton, ElButtonGroup } from 'element-plus'
+import { ElButton } from 'element-plus'
+
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 export default {
   name: 'GroupBRowActions',
-  components: { ElButton, ElButtonGroup },
+  components: { ElButton, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
@@ -56,12 +56,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-</style>

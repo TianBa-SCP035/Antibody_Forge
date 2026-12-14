@@ -11,7 +11,7 @@
     </div>
 
     <div class="filter-strip">
-      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" @change="onWeekChange">
+      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" :disabled="confirming || adding" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
       <ElButton plain @click="openManual">加入</ElButton>
@@ -254,6 +254,7 @@ import {
 
 import { notifyApiError, resolveUserMessage } from '#/api/errors'
 import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { listPageMixin } from '#/utils/listPage'
 import {
@@ -309,35 +310,8 @@ function manualFromRow(row) {
   return next
 }
 
-function isoDate(day) {
-  const month = String(day.getMonth() + 1).padStart(2, '0')
-  const date = String(day.getDate()).padStart(2, '0')
-  return `${day.getFullYear()}-${month}-${date}`
-}
-
-function mondayOf(day) {
-  const date = new Date(day.getFullYear(), day.getMonth(), day.getDate())
-  const dow = date.getDay()
-  const delta = dow === 0 ? -6 : 1 - dow
-  date.setDate(date.getDate() + delta)
-  return date
-}
-
-function mondayKey(iso) {
-  const [year, month, day] = String(iso || '').slice(0, 10).split('-').map(Number)
-  if (!year || !month || !day) return ''
-  const date = new Date(year, month - 1, day)
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return ''
-  return isoDate(mondayOf(date))
-}
-
 function weekLabel(iso) {
-  if (!iso) return ''
-  const [year, month, day] = String(iso).slice(0, 10).split('-').map(Number)
-  if (!year || !month || !day) return String(iso)
-  const start = new Date(year, month - 1, day)
-  const end = new Date(year, month - 1, day + 6)
-  return `${start.getMonth() + 1}.${start.getDate()}-${end.getMonth() + 1}.${end.getDate()}`
+  return weekRangeLabel(iso, '.')
 }
 
 function buildWeeks() {
@@ -544,6 +518,8 @@ export default {
       this.listQuery.sort_field = ''
       this.listQuery.sort_dir = ''
       this.selectedKeys = []
+      this.rows = []
+      this.total = 0
       this.getList()
     },
     pruneSelection() {
@@ -573,21 +549,18 @@ export default {
       }
       this.selectedKeys = [...new Set([...this.selectedKeys, ...keys])]
     },
-    async getList() {
+    getList() {
       const asked = mondayKey(this.weekStart) || isoDate(mondayOf(new Date()))
       this.weekStart = asked
-      this.loading = true
-      try {
-        const data = await fetchSerumLnpHandoff({ week_start: asked })
-        this.rows = data?.items || []
-        this.total = data?.total || 0
-        const echoed = mondayKey(data?.week_start)
-        if (echoed && echoed === asked) this.weekStart = echoed
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '列表加载失败' } })
-      } finally {
-        this.loading = false
-      }
+      return this.loadLatestList(
+        () => fetchSerumLnpHandoff({ week_start: asked }),
+        (data) => {
+          this.rows = data?.items || []
+          this.total = data?.total || 0
+          this.markListFetched()
+        },
+        '列表加载失败',
+      )
     },
     openProject(row) {
       if (row?.project_id == null || row.project_id === '') return
@@ -671,6 +644,7 @@ export default {
     async confirmRows(list) {
       const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
       if (!targets.length || this.confirming) return
+      const week = this.weekStart
       this.confirming = true
       this.confirmingKey = targets.length === 1 ? targets[0].source_key : ''
       const failed = []
@@ -686,7 +660,7 @@ export default {
           try {
             await confirmSerumLnpHandoff({
               source_key: row.source_key,
-              week_start: this.weekStart,
+              week_start: week,
             })
           } catch (error) {
             const detail = resolveUserMessage(error, { fallback: '确认失败' }).message

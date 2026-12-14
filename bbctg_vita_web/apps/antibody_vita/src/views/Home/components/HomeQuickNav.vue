@@ -4,15 +4,17 @@ import { computed, ref, watch } from 'vue';
 import { preferences } from '@vben/preferences';
 import { useRouter } from 'vue-router';
 
-import { useAccess } from '@vben/access';
 import { IconifyIcon as Icon } from '@vben/icons';
+import { useAccessStore, useUserStore } from '@vben/stores';
 import { ElButton, ElDialog, ElMessage } from 'element-plus';
 
 import { HOME_QUICK_NAV_STORAGE_KEY } from '#/constants/storageKeys';
 import { $t } from '#/locales';
+import { routeAccessRoles } from '#/utils/molecularManage';
 
 import {
   canAccessStartPath,
+  createAccessChecker,
   defaultQuickNavPresetIds,
   EMPTY_QUICK_NAV_SLOT,
   getLocalizedQuickNavPresets,
@@ -32,7 +34,11 @@ import {
 defineOptions({ name: 'HomeQuickNav' });
 
 const router = useRouter();
-const { hasAccessByCodes } = useAccess();
+const accessStore = useAccessStore();
+const userStore = useUserStore();
+const checkRoute = computed(() =>
+  createAccessChecker(routeAccessRoles(userStore.userInfo, accessStore.accessCodes)),
+);
 
 function slotToPresetId(slot: QuickNavSlot): string | null {
   if (slot.presetId) return slot.presetId;
@@ -131,7 +137,7 @@ function toggleSlotStartPage(index: number) {
     return;
   }
 
-  if (!canAccessStartPath(path, hasAccessByCodes)) {
+  if (!canAccessStartPath(path, checkRoute.value)) {
     ElMessage.warning($t('page.home.startPageNoPermission'));
     return;
   }
@@ -144,7 +150,7 @@ function resolveSavedStartPagePath(nextSlots: QuickNavSlot[]): string | null {
   if (!path) return null;
   const inGrid = nextSlots.some((s) => quickNavSlotPath(s) === path);
   if (!inGrid) return null;
-  if (!canAccessStartPath(path, hasAccessByCodes)) return null;
+  if (!canAccessStartPath(path, checkRoute.value)) return null;
   return path;
 }
 
@@ -215,7 +221,7 @@ function onPresetClick(preset: QuickNavPresetView) {
 
 function navigateInternal(url: string) {
   const path = url.startsWith('/') ? url : `/${url}`;
-  if (!canAccessStartPath(path, hasAccessByCodes)) {
+  if (!canAccessStartPath(path, checkRoute.value)) {
     ElMessage.warning($t('page.home.noPermission'));
     return;
   }

@@ -261,9 +261,11 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 
 表格用 `el-table`，新增和编辑走弹窗或详情页时按下面接入，参考流式工单列表。要多格编辑再接 Excel 视图。
 
-- [ ] 混入 `listTableLockMixin`、`listPageMixin`（`utils/listPage.js`）、`workbenchHeaderMenuMixin`，顺序同此。
-- [ ] 写组件选项 `listFilterKey`，现有列表页都写了；`listQuery` 和表头条件自动存取，日期区间等别的筛选用 `listFilterExtras()` / `restoreListFilterExtras(state)`。排序和页码一起恢复。
-- [ ] `getList()` 开头 `const isLatest = this.beginListRequest()`，响应回来先判断 `isLatest()`，成功后 `markListFetched()`；`activated` 里 `isListDataStale()` 为真时重拉。
+- [ ] 混入 `listPageMixin`（`utils/listPage.js`）。按需在前面加 `listTableLockMixin`、后面加 `workbenchHeaderMenuMixin`。
+- [ ] 要保留筛选的页面写独立 `listFilterKey`，`listQuery` 和表头条件自动存取，日期区间等用 `listFilterExtras()` / `restoreListFilterExtras(state)`。只在当前标签页记忆，退出登录清空。每次打开要按当天日期定位的页面不恢复旧周。
+- [ ] 普通分页在 `getList()` 返回 `this.loadListPage(列表接口, 错误文案, options)`，默认发送 `listQuery` 快照，可覆写 `listPayload()`。仅最后一次成功响应更新 `list`、`total`，再调用 `onPageLoaded(data)` 同步统计、抽屉或勾选。非分页区块可单独用 `listRequestMixin.loadLatestList`。过期请求不报错、不结束新请求的加载状态。需要先补存的工作台仍用 `workbenchCrudMixin`。
+- [ ] 单关键词筛选用 `WorkbenchKeywordFilter`，回车或清空输入触发查询，重置和右键查询清空条件。分页用 `WorkbenchPagination`，默认 20/50/100，可传 `page-sizes`。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
+- [ ] 统计卡用 `WorkbenchStatusTiles`；`single-row` 保持窄屏一排。`WorkbenchRowActionGroup` 只处理行按钮布局和阻止点击冒泡，权限、事件和文案留在各页。
 - [ ] 顶部筛选调 `handleFilter()`，分页绑 `handleCurrentChange` / `handleSizeChange`；重置清空 `listQuery` 并调 `clearHeaderFilters()`。
 - [ ] `el-table` 绑 `:header-cell-class-name="headerCellClassName"` 和 `@header-click="onTableHeaderClick"`，有菜单的列写 `column-key`，表头插槽放 `WorkbenchHeaderLabel`；页面放 `WorkbenchHeaderMenu`，工具栏放 `WorkbenchHeaderFilterChip`。
 - [ ] `headerMenuColumns`、`buildQuery()`、后端 `HEADER_COLUMNS` 和 `column_values` 同上节；没有 `workbenchCrudMixin`，页面自己实现 `fetchHeaderValues(query)` 调取值接口。

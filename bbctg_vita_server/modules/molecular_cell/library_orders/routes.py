@@ -34,7 +34,14 @@ from modules.molecular_cell.library_orders.result_upload import (
 )
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import library_manage_scope, remark_only_payload, require_module_manage
-from modules.molecular_cell.permissions import closed_library_access, library_edit_scope, library_type_scope
+from modules.molecular_cell.permissions import (
+    CHECKOUT_HOLDER_PERMISSIONS,
+    CHECKOUT_REVIEW_PERMISSION,
+    INBOUND_MANAGE_PERMISSION,
+    closed_library_access,
+    library_edit_scope,
+    library_type_scope,
+)
 from modules.molecular_cell.permissions import phage_ngs_sample_only as phage_ngs_sample_only_permission
 from modules.system.audit_context import use_audit_action
 from modules.system.audit_routes import audit, audit_quiet, permission_action
@@ -50,16 +57,6 @@ DETAIL_PERMISSION = "molecular.page.library_detail"
 FILE_PERMISSION = "molecular.library.file.manage"
 QC_CONCLUSION_FIELDS = {"qc_result", "qc_owner", "qc_on", "qc_note"}
 HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.workbench.edit")
-CHECKOUT_PAGE_PERMISSION = "molecular.page.cell_checkout"
-CHECKOUT_REVIEW_PERMISSION = "molecular.library.cell_checkout.review"
-CHECKOUT_MANAGE_PERMISSION = "molecular.cell_checkout.manage"
-MRNA_CHECKOUT_REVIEW_PERMISSION = "molecular.mrna.checkout.review"
-INBOUND_MANAGE_PERMISSION = "molecular.library_inbound.manage"
-CHECKOUT_HOLDER_PERMISSIONS = (
-    CHECKOUT_MANAGE_PERMISSION,
-    CHECKOUT_REVIEW_PERMISSION,
-    MRNA_CHECKOUT_REVIEW_PERMISSION,
-)
 NGS_HANDOFF_PERMISSIONS = (EDIT_PERMISSION, "discovery.ngs.edit", MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION)
 
 

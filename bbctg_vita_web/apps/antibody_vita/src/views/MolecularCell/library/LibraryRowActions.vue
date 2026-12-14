@@ -1,66 +1,66 @@
 <template>
-  <div class="action-cell" @click.stop>
-    <el-button-group class="mol-round-actions">
-      <el-button
-        class="list-table-action-btn"
-        type="primary"
-        plain
-        round
-        :icon="Document"
-        :class="{ 'no-permission-btn': !canView }"
-        :title="!canView ? '您没有权限查看文库质检' : ''"
-        @click="$emit('qc', row)"
-      >
-        质检
-      </el-button>
-      <el-button
-        v-if="isPhageDisplay"
-        class="list-table-action-btn"
-        type="warning"
-        plain
-        round
-        :icon="Histogram"
-        :class="{ 'no-permission-btn': !canFill }"
-        :title="!canFill ? '您没有权限修改库容' : '按板号和菌落数算库容'"
-        @click="$emit('capacity', row)"
-      >
-        库容计算
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="success"
-        plain
-        round
-        :icon="CopyDocument"
-        :class="{ 'no-permission-btn': !canHandoffThis }"
-        :title="handoffTitle"
-        @click="$emit('handoff', row)"
-      >
-        交接
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="danger"
-        plain
-        round
-        :icon="Delete"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="!canEdit ? '您没有权限删除工单' : ''"
-        @click="$emit('delete', row)"
-      >
-        删除
-      </el-button>
-    </el-button-group>
-  </div>
+  <WorkbenchRowActionGroup round>
+    <el-button
+      class="list-table-action-btn"
+      type="primary"
+      plain
+      round
+      :icon="Document"
+      :class="{ 'no-permission-btn': !canView }"
+      :title="!canView ? '您没有权限查看文库质检' : ''"
+      @click="$emit('qc', row)"
+    >
+      质检
+    </el-button>
+    <el-button
+      v-if="isPhageDisplay"
+      class="list-table-action-btn"
+      type="warning"
+      plain
+      round
+      :icon="Histogram"
+      :class="{ 'no-permission-btn': !canFill }"
+      :title="!canFill ? '您没有权限修改库容' : '按板号和菌落数算库容'"
+      @click="$emit('capacity', row)"
+    >
+      库容计算
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="success"
+      plain
+      round
+      :icon="CopyDocument"
+      :class="{ 'no-permission-btn': !canHandoffThis }"
+      :title="handoffTitle"
+      @click="$emit('handoff', row)"
+    >
+      交接
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="danger"
+      plain
+      round
+      :icon="Delete"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="!canEdit ? '您没有权限删除工单' : ''"
+      @click="$emit('delete', row)"
+    >
+      删除
+    </el-button>
+  </WorkbenchRowActionGroup>
 </template>
 
 <script>
 import { CopyDocument, Delete, Document, Histogram } from '@element-plus/icons-vue'
-import { ElButton, ElButtonGroup } from 'element-plus'
+import { ElButton } from 'element-plus'
+
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 export default {
   name: 'LibraryRowActions',
-  components: { ElButton, ElButtonGroup },
+  components: { ElButton, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
@@ -90,12 +90,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-</style>

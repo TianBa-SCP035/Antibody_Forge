@@ -24,7 +24,7 @@ from models.system import (
 )
 from modules.auth import service as auth_service
 from modules.auth.external import check_external_caller
-from modules.auth.permissions import build_user_context, get_role_permissions
+from modules.auth.permissions import UserContext, build_user_context, get_role_permissions, require_holder
 from modules.auth.security import hash_password, verify_password
 from modules.discovery.permissions import VIEW_POSITIVE_RATE
 from modules.registry import PERMISSIONS
@@ -76,10 +76,24 @@ class PermissionResolutionTests(DbTestCase):
 
     def test_superuser_has_every_registered_code(self):
         admin = SysUser(id=3, username="admin", is_superuser=True)
-        self.assertEqual(
-            build_user_context(self.db, admin).permissions,
-            sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}),
-        )
+        context = build_user_context(self.db, admin)
+        self.assertEqual(context.permissions, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}))
+        self.assertFalse(context.allows(VIEW_POSITIVE_RATE))
+        self.assertTrue(context.allows(VIEW_POSITIVE_RATE, "serum.page.list"))
+
+    def test_holder_job_is_limited_to_its_module_and_never_substitutes_for_review(self):
+        manager = UserContext(42, "manager", "manager", [], [], job_no=" BJ1404 ")
+        code = "molecular.cell_checkout.manage"
+        review = "molecular.library.cell_checkout.review"
+        require_holder(code, review).dependency(manager)
+        with self.assertRaises(HTTPException) as denied:
+            require_holder(review, include_total_admin=False).dependency(manager)
+        self.assertEqual(denied.exception.status_code, 403)
+        self.assertFalse(manager.holds("serum.project.edit"))
+        manager.permissions.append(review)
+        require_holder(review, include_total_admin=False).dependency(manager)
+        manager.is_superuser = True
+        self.assertFalse(manager.holds(review, include_total_admin=False))
 
     def test_superuser_positive_rate_follows_only_that_override(self):
         admin = SysUser(id=3, username="admin", is_superuser=True)

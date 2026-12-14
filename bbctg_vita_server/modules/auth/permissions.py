@@ -19,8 +19,7 @@ from models.system import (
     SysUserRole,
 )
 from modules.auth.dependencies import get_current_user
-from modules.discovery.permissions import VIEW_POSITIVE_RATE
-from modules.registry import PERMISSIONS
+from modules.registry import HOLDER_ADMIN_JOBS, PERMISSION_INDEX, PERMISSIONS, SUPERUSER_EXPLICIT_CODES
 
 DEFAULT_PERMISSION_MESSAGE = "没有权限执行此操作"
 
@@ -37,7 +36,18 @@ class UserContext:
 
     def allows(self, *codes: str) -> bool:
         """有任一权限码即为真。"""
-        return self.is_superuser or not set(codes).isdisjoint(self.permissions)
+        if self.is_superuser and any(code not in SUPERUSER_EXPLICIT_CODES for code in codes):
+            return True
+        return not set(codes).isdisjoint(self.permissions)
+
+    def holds(self, *codes: str, include_total_admin: bool = True) -> bool:
+        """管理人和审核人检查：超管全码不算实际持有，模块总管理仅在明确允许时兜底。"""
+        if not self.is_superuser and not set(codes).isdisjoint(self.permissions):
+            return True
+        job = (self.job_no or "").strip()
+        return bool(include_total_admin and job) and any(
+            HOLDER_ADMIN_JOBS.get(PERMISSION_INDEX[code][0].module) == job for code in codes
+        )
 
     def require(self, code: str) -> None:
         """按数据判断权限时在函数体里用；不依赖数据的检查写在路由上：dependencies=[require(...)]。"""
@@ -46,18 +56,12 @@ class UserContext:
 
 
 def build_user_context(db: Session, user: SysUser) -> UserContext:
-    # 用户表上的组织、资料字段只用于展示和筛选；有效权限只来自角色、权限包和个人覆盖。
     roles = _get_user_role_codes(db, user.id)
+    allow_codes, deny_codes = _get_user_overrides(db, user.id)
     if user.is_superuser:
-        # 阳性率不跟着超管身份走。其他码仍全部给，deny 也不作用于它们。
-        allow_codes, deny_codes = _get_user_overrides(db, user.id)
-        codes = set(PERMISSIONS)
-        codes.discard(VIEW_POSITIVE_RATE)
-        if VIEW_POSITIVE_RATE in allow_codes and VIEW_POSITIVE_RATE not in deny_codes:
-            codes.add(VIEW_POSITIVE_RATE)
-        permissions = sorted(codes)
+        default_codes = set(PERMISSIONS) - SUPERUSER_EXPLICIT_CODES
+        permissions = sorted(default_codes | (allow_codes - deny_codes))
     else:
-        allow_codes, deny_codes = _get_user_overrides(db, user.id)
         permissions = sorted((set(get_role_permissions(db, user.id)) | allow_codes) - deny_codes)
     return UserContext(
         id=user.id,
@@ -99,15 +103,10 @@ class PermissionRequirement:
 
     def __call__(self, context: UserContext = Depends(get_user_context)) -> None:
         if self.holder_only:
-            from modules.molecular_cell.module_manage import is_total_admin
-
-            held = (self.include_total_admin and is_total_admin(context)) or (
-                not context.is_superuser and not set(self.codes).isdisjoint(context.permissions)
-            )
-            if not held:
-                raise permission_denied(self.codes[0])
-            return
-        if not context.allows(*self.codes):
+            allowed = context.holds(*self.codes, include_total_admin=self.include_total_admin)
+        else:
+            allowed = context.allows(*self.codes)
+        if not allowed:
             raise permission_denied(self.codes[0])
 
 
@@ -116,26 +115,25 @@ def require(*codes: str, audit: str | None = None) -> params.Depends:
 
     写了 audit 的接口算显式审计：成功但没有数据变化也记一条操作日志；操作类型、资源取自权限点。
     """
-    if not codes:
-        raise ValueError("require() 至少要一个权限码")
-    unknown = [code for code in codes if code not in PERMISSIONS]
-    if unknown:
-        raise ValueError(f"未登记的权限码：{unknown}")
-    if audit and not any(PERMISSIONS[code].auditable for code in codes):
-        raise ValueError(f"页面、查看类权限不产生操作日志，不能写 audit：{codes}")
-    return Depends(PermissionRequirement(tuple(codes), audit))
+    return _checked_dependency(PermissionRequirement(codes, audit))
 
 
 def require_holder(*codes: str, audit: str | None = None, include_total_admin: bool = True) -> params.Depends:
     """有任一权限码才放行。超级管理员不放行。include_total_admin 时工号 BJ1404 也放行。"""
+    return _checked_dependency(PermissionRequirement(codes, audit, holder_only=True, include_total_admin=include_total_admin))
+
+
+def _checked_dependency(requirement: PermissionRequirement) -> params.Depends:
+    codes = requirement.codes
     if not codes:
-        raise ValueError("require_holder() 至少要一个权限码")
+        name = "require_holder" if requirement.holder_only else "require"
+        raise ValueError(f"{name}() 至少要一个权限码")
     unknown = [code for code in codes if code not in PERMISSIONS]
     if unknown:
         raise ValueError(f"未登记的权限码：{unknown}")
-    if audit and not any(PERMISSIONS[code].auditable for code in codes):
+    if requirement.audit and not any(PERMISSIONS[code].auditable for code in codes):
         raise ValueError(f"页面、查看类权限不产生操作日志，不能写 audit：{codes}")
-    return Depends(PermissionRequirement(tuple(codes), audit, True, include_total_admin))
+    return Depends(requirement)
 
 
 def _get_user_role_codes(db: Session, user_id: int) -> list[str]:

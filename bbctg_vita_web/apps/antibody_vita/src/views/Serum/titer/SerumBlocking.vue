@@ -1,5 +1,5 @@
 <template>
-  <div class="blocking-page">
+  <div class="workbench-list-page blocking-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">阻断实验</h1>
@@ -55,16 +55,11 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @current-change="getList"
         @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </el-card>
 
@@ -263,7 +258,7 @@
 
 <script>
 import { DataAnalysis } from '@element-plus/icons-vue';
-import { ElButton, ElCard, ElCheckbox, ElInput, ElMessage, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
+import { ElButton, ElCard, ElCheckbox, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
 import { markRaw } from 'vue';
 import { useUserStore } from '@vben/stores';
 
@@ -273,6 +268,8 @@ import {
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
   DISCOVERY_WORKBENCH_PAGE,
 } from '#/api/discoveryWorkbench';
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue';
+import { listPageMixin } from '#/utils/listPage';
 import { notifyApiError } from '#/api/errors';
 import { fetchBlockingDetail, fetchBlockingList, saveBlockingBoard, saveBlockingConclusions, saveBlockingMaterials, saveIndexFile } from '#/api/serum';
 import { hasAccessCode } from '#/utils/accessCode';
@@ -345,13 +342,14 @@ function readBoard(source) {
 
 export default {
   name: 'SerumBlocking',
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
     ElCheckbox,
     ElInput,
     ElOption,
-    ElPagination,
+    WorkbenchPagination,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -415,21 +413,8 @@ export default {
       const dates = Array.isArray(row?.test_dates) ? row.test_dates : [];
       return dates.map((item) => String(item || '').trim()).filter(Boolean).join('、');
     },
-    async getList() {
-      this.loading = true;
-      try {
-        const data = await fetchBlockingList({ ...this.listQuery });
-        this.list = data?.items || [];
-        this.total = data?.total || 0;
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载阻断实验失败' } });
-      } finally {
-        this.loading = false;
-      }
-    },
-    handleSizeChange() {
-      this.listQuery.page = 1;
-      this.getList();
+    getList() {
+      return this.loadListPage(fetchBlockingList, '加载阻断实验失败');
     },
     openProject(row) {
       if (row?.project_id == null || row.project_id === '') return;
@@ -684,12 +669,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.blocking-page {
-  min-height: 100%;
-  padding: var(--list-page-padding);
-  background: var(--list-page-bg);
-}
-
 .blocking-list :deep(.el-table__row) {
   cursor: pointer;
 }
@@ -835,8 +814,4 @@ export default {
   font-weight: 600;
 }
 
-.list-pagination {
-  margin-top: 12px;
-  justify-content: flex-end;
-}
 </style>

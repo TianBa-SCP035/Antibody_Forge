@@ -4,7 +4,7 @@ import unittest
 from datetime import date, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from core.errors import ForbiddenError
 from models.molecular_cell import (
@@ -89,9 +89,27 @@ class MenuUnreadTests(DbTestCase):
         with self.assertRaises(ForbiddenError):
             service.mark_viewed(self.db, stranger, "primer")
 
+    def test_holder_menus_do_not_depend_on_legacy_page_codes(self):
+        service.remember_new(self.db, "cell_checkout", 9, kind="cell")
+        service.remember_new(self.db, "cell_checkout", 9, kind="mrna")
+        service.remember_new(self.db, "library_inbound", 9)
+        self.db.commit()
+        inbound = user(1, "入库", ["molecular.library_inbound.manage"])
+        checkout = user(2, "出库", [MANAGE["cell_checkout"]])
+        reviewer = user(3, "审核", ["molecular.mrna.checkout.review"])
+        legacy = user(4, "旧页面", [PAGE["library"], PAGE["cell_checkout"]])
+        total = user(5, "总管理", [], job_no="BJ1404")
+        self.assertEqual(service.mark_viewed(self.db, inbound, "library_inbound"), {"library_inbound": 1})
+        self.assertEqual(service.mark_viewed(self.db, checkout, "cell_checkout"), {"cell_checkout": 1})
+        self.assertEqual(service.mark_viewed(self.db, reviewer, "cell_checkout"), {})
+        self.assertEqual(service.counts(self.db, total), {"library_inbound": 1, "cell_checkout": 2})
+        for key in ("library_inbound", "cell_checkout"):
+            with self.assertRaises(ForbiddenError):
+                service.mark_viewed(self.db, legacy, key)
+
     def test_one_action_clears_only_that_module_for_every_manager(self):
         service.remember_new(self.db, "group_a", 7)
-        service.remember_new(self.db, "group_b", 8)
+        service.remember_new(self.db, "group_b", 7)
         self.db.commit()
         first = manager("group_a", 1, "王雅洁")
         second = manager("group_a", 2, "另一位")
@@ -102,6 +120,18 @@ class MenuUnreadTests(DbTestCase):
         self.assertNotIn("group_a", service.counts(self.db, first))
         self.assertNotIn("group_a", service.counts(self.db, second))
         self.assertEqual(service.counts(self.db, other), {"group_b": 1})
+
+    def test_repeated_marker_and_scope_sync_before_flush(self):
+        service.remember_new(self.db, "library", 7, scope_key="pooled_bcr")
+        service.remember_new(self.db, "library", 7, scope_key="pooled_bcr")
+        service.sync_scope(self.db, "library", 7, "plate_single_cell")
+        self.db.commit()
+        plate = user(1, "管理人", [PAGE["library"], MANAGE["library"], "molecular.library.type.plate_single_cell"])
+        self.assertEqual(service.counts(self.db, plate), {"library": 1})
+        service.forget_now(self.db, "library", [7, 7])
+        service.remember_new(self.db, "library", 7, scope_key="plate_single_cell")
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, plate), {})
 
     def test_library_scope_and_checkout_kind_and_weekly_confirmed_only(self):
         service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
@@ -127,6 +157,9 @@ class MenuUnreadTests(DbTestCase):
             "molecular.mrna.checkout.review",
         ])
         self.assertEqual(service.counts(self.db, both)["cell_checkout"], 2)
+        service.forget_now(self.db, "cell_checkout", [5], kind="cell")
+        self.assertEqual(service.counts(self.db, checkout), {})
+        self.assertEqual(service.counts(self.db, both), {"cell_checkout": 1})
 
         weekly = manager("lnp_weekly", name="石兆斌")
         self.assertEqual(service.counts(self.db, weekly)["lnp_weekly"], 1)
@@ -194,9 +227,16 @@ class MenuUnreadTests(DbTestCase):
         self.assertEqual(counts["library"], 2)
 
         blank_a = inbound(4, "", "C1279")
-        blank_b = inbound(5, "   ", "C1280")
+        blank_b = inbound(5, "", "C1280")
         service.remember_new(self.db, "library_inbound", blank_a.id)
         service.remember_new(self.db, "library_inbound", blank_b.id)
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 4)
+
+        # ORM 写入会去掉首尾空格，直接模拟历史库里的两个纯空格批次。
+        self.db.execute(update(MolecularLibraryInbound).where(
+            MolecularLibraryInbound.id.in_([blank_a.id, blank_b.id]),
+        ).values(batch_key="   "))
         self.db.commit()
         self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 4)
 
@@ -212,6 +252,21 @@ class MenuUnreadTests(DbTestCase):
             )),
             5,
         )
+
+    def test_inbound_scope_applies_before_batch_count_and_missing_rows_count_separately(self):
+        keeper = user(1, "管理人", [
+            PAGE["library"], "molecular.library_inbound.manage", "molecular.library.type.plate_single_cell",
+        ])
+        for row_id, scope in ((1, "plate_single_cell"), (2, "pooled_bcr")):
+            self.db.add(MolecularLibraryInbound(id=row_id, order_id=row_id, batch_key="shared"))
+            service.remember_new(self.db, "library_inbound", row_id, scope_key=scope)
+        for row_id in (3, 4):
+            service.remember_new(self.db, "library_inbound", row_id, scope_key="plate_single_cell")
+        service.remember_new(self.db, "library_inbound", 5, scope_key="pooled_bcr")
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 3})
+        service.forget_now(self.db, "library_inbound", [1])
+        self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 2})
 
     def _open_inbound_rows(self):
         return self.db.scalar(

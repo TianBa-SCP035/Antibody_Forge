@@ -13,7 +13,7 @@ import modules.mega_automation.routes as mega_routes
 import modules.system.audit_config as audit_config
 import modules.system.audit_middleware as audit_middleware
 from api import api_routes
-from modules.auth.permissions import require
+from modules.auth.permissions import require, require_holder
 from modules.system.audit_config import is_readonly_post
 from modules.system.audit_context import AuditAction, AuditContext
 from modules.system.audit_coverage import unclassified_write_routes
@@ -104,14 +104,18 @@ class RouteDeclarationTests(unittest.TestCase):
         self.assertEqual(context.select_action("update").code, "mega.flow_work_order.dispatch")
 
     def test_page_permission_cannot_declare_audit(self):
-        with self.assertRaises(ValueError):
-            require("molecular.page.primer", audit="导出引物库")
+        for declare in (require, require_holder):
+            with self.assertRaises(ValueError):
+                declare("molecular.page.primer", audit="导出引物库")
         with self.assertRaises(ValueError):
             permission_action("molecular.page.primer", "导出引物库")
 
     def test_unknown_permission_code_fails_at_declaration(self):
-        with self.assertRaises(ValueError):
-            require("molecular.primer.edti")
+        for declare in (require, require_holder):
+            with self.assertRaises(ValueError):
+                declare("molecular.primer.edti")
+            with self.assertRaises(ValueError):
+                declare()
 
 
 class AuditCoverageTests(unittest.TestCase):

@@ -1,53 +1,53 @@
 <template>
-  <div class="action-cell" @mousedown.stop @click.stop>
-    <el-button-group class="mol-round-actions">
-      <el-button
-        class="list-table-action-btn"
-        type="info"
-        plain
-        round
-        :icon="CircleCheck"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="concludeTitle"
-        @click="$emit('conclude', row)"
-      >
-        结题
-      </el-button>
-      <el-button
-        class="list-table-action-btn"
-        type="success"
-        plain
-        round
-        :icon="CopyDocument"
-        :class="{ 'no-permission-btn': !canEdit }"
-        :title="handoffTitle"
-        @click="$emit('handoff', row)"
-      >
-        交接
-      </el-button>
-      <el-button
-        v-if="canDelete"
-        class="list-table-action-btn"
-        type="danger"
-        plain
-        round
-        :icon="Delete"
-        title="只删这一张检测单，不删来源转染单，也不改转染状态"
-        @click="$emit('delete', row)"
-      >
-        删除
-      </el-button>
-    </el-button-group>
-  </div>
+  <WorkbenchRowActionGroup round @mousedown.stop>
+    <el-button
+      class="list-table-action-btn"
+      type="info"
+      plain
+      round
+      :icon="CircleCheck"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="concludeTitle"
+      @click="$emit('conclude', row)"
+    >
+      结题
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      type="success"
+      plain
+      round
+      :icon="CopyDocument"
+      :class="{ 'no-permission-btn': !canEdit }"
+      :title="handoffTitle"
+      @click="$emit('handoff', row)"
+    >
+      交接
+    </el-button>
+    <el-button
+      v-if="canDelete"
+      class="list-table-action-btn"
+      type="danger"
+      plain
+      round
+      :icon="Delete"
+      title="只删这一张检测单，不删来源转染单，也不改转染状态"
+      @click="$emit('delete', row)"
+    >
+      删除
+    </el-button>
+  </WorkbenchRowActionGroup>
 </template>
 
 <script>
 import { CircleCheck, CopyDocument, Delete } from '@element-plus/icons-vue'
-import { ElButton, ElButtonGroup } from 'element-plus'
+import { ElButton } from 'element-plus'
+
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 export default {
   name: 'DetectionRowActions',
-  components: { ElButton, ElButtonGroup },
+  components: { ElButton, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
@@ -75,12 +75,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-</style>

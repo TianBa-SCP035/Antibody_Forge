@@ -7,7 +7,7 @@
     <el-card shadow="never" class="checkout-card list-table-card">
       <el-table
         v-loading="loading"
-        :data="rows"
+        :data="list"
         row-key="id"
         size="large"
         border
@@ -48,24 +48,21 @@
           </template>
         </el-table-column>
       </el-table>
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="query.page"
-        v-model:page-size="query.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="resetPage"
-        @current-change="load"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </el-card>
   </section>
 </template>
 
 <script>
-import { ElButton, ElCard, ElMessage, ElPagination, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { ElButton, ElCard, ElMessage, ElTable, ElTableColumn, ElTag } from 'element-plus'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import { exportMrnaCheckouts, fetchMrnaCheckouts, reviewMrnaCheckout } from '#/api/molecularMrna'
 import { downloadListExcel } from '#/utils/downloadExcel'
@@ -77,10 +74,11 @@ export default {
   props: {
     canReview: { type: Boolean, default: false },
   },
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
-    ElPagination,
+    WorkbenchPagination,
     ElTable,
     ElTableColumn,
     ElTag,
@@ -90,39 +88,26 @@ export default {
       loading: false,
       exporting: false,
       selected: [],
-      rows: [],
+      list: [],
       total: 0,
-      query: { page: 1, limit: 50 },
+      listQuery: { page: 1, limit: 50 },
     }
   },
   created() {
-    this.load()
+    this.getList()
   },
   methods: {
     statusTone(status) {
       return STATUS_TONES[status] || 'info'
     },
-    async load() {
-      this.loading = true
-      try {
-        const data = await fetchMrnaCheckouts({ ...this.query })
-        this.rows = data?.items || []
-        this.total = data?.total || 0
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载出库审核失败' } })
-      } finally {
-        this.loading = false
-      }
-    },
-    resetPage() {
-      this.query.page = 1
-      this.load()
+    getList() {
+      return this.loadListPage(fetchMrnaCheckouts, '加载出库审核失败')
     },
     async review(row, decision) {
       try {
         await reviewMrnaCheckout({ id: row.id, decision })
         ElMessage.success(decision)
-        this.load()
+        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '审核失败' } })
       }
@@ -175,8 +160,4 @@ export default {
   border-radius: 8px;
 }
 
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
-}
 </style>

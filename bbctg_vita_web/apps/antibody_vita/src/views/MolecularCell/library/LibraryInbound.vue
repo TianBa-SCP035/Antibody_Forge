@@ -1,5 +1,5 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Delete, Upload } from '@element-plus/icons-vue'
 import { ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
 
@@ -11,13 +11,17 @@ import {
 } from '#/api/molecularLibrary'
 import { notifyApiError } from '#/api/errors'
 import { fetchFileBlob } from '#/utils/file-resource'
-import { canManageModule } from '#/utils/molecularManage'
+import { createLatestRequest } from '#/utils/latestRequest'
+import { canManageModule, INBOUND_MANAGE } from '#/utils/molecularManage'
 import { useUserStore } from '@vben/stores'
 
 const loading = ref(false)
 const groups = ref([])
 const previewUrl = ref('')
-const canEdit = canManageModule(useUserStore().userInfo, 'molecular.library_inbound.manage')
+const userStore = useUserStore()
+const canEdit = computed(() => canManageModule(userStore.userInfo, INBOUND_MANAGE))
+const listRequest = createLatestRequest()
+const imageRequest = createLatestRequest()
 
 function dayLabel(group) {
   if (!group.inbound_on) return '没有入库日期'
@@ -29,14 +33,15 @@ function batchLabel(batch) {
 }
 
 async function load() {
+  const isLatest = listRequest.begin()
   loading.value = true
   try {
     const data = await fetchLibraryInboundRecords()
-    groups.value = data?.groups || []
+    if (isLatest()) groups.value = data?.groups || []
   } catch (error) {
-    notifyApiError(error, { messages: { default: '加载入库记录失败' } })
+    if (isLatest()) notifyApiError(error, { messages: { default: '加载入库记录失败' } })
   } finally {
-    loading.value = false
+    if (isLatest()) loading.value = false
   }
 }
 
@@ -98,18 +103,21 @@ function removeRow(row) {
 }
 
 async function openImage(image) {
+  const isLatest = imageRequest.begin()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
   try {
     const blob = await fetchFileBlob(libraryInboundImageUrl(image.id))
-    previewUrl.value = URL.createObjectURL(blob)
+    if (isLatest()) previewUrl.value = URL.createObjectURL(blob)
   } catch (error) {
-    notifyApiError(error, { messages: { default: '打开图片失败' } })
+    if (isLatest()) notifyApiError(error, { messages: { default: '打开图片失败' } })
   }
 }
 
 onMounted(load)
 onBeforeUnmount(() => {
+  listRequest.cancel()
+  imageRequest.cancel()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
 })
 </script>

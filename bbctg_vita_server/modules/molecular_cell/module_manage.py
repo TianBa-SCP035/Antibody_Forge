@@ -8,20 +8,23 @@ from __future__ import annotations
 
 from core.errors import ForbiddenError
 from modules.auth.permissions import UserContext, permission_denied
-from modules.molecular_cell.permissions import library_manage_types, library_type_scope
+from modules.molecular_cell.permissions import (
+    CHECKOUT_MANAGE_PERMISSION,
+    INBOUND_MANAGE_PERMISSION,
+    TOTAL_ADMIN_JOB_NO,
+    library_manage_types,
+    library_type_scope,
+)
 
 REMARK_DENIED = "没有权限修改备注"
-
-# 杨静。在职账号 id 42，工号 BJ1404。不要改成显示名。
-TOTAL_ADMIN_JOB_NO = "BJ1404"
 
 # 菜单键 → 该模块的管理人码。LNP 三页共用一个码。
 # 每周删除另认 molecular.lnp_weekly.manage，不写进这张表，备注和未读仍只认上面这一条。
 MANAGE_CODE = {
     "primer": "molecular.primer.manage",
     "library": "molecular.library.manage",
-    "library_inbound": "molecular.library_inbound.manage",
-    "cell_checkout": "molecular.cell_checkout.manage",
+    "library_inbound": INBOUND_MANAGE_PERMISSION,
+    "cell_checkout": CHECKOUT_MANAGE_PERMISSION,
     "transfection": "molecular.transfection.manage",
     "detection_synthesis": "molecular.detection_synthesis.manage",
     "group_a": "molecular.group_a.manage",
@@ -57,12 +60,8 @@ def library_manage_scope(context: UserContext) -> frozenset[str] | None:
 
 
 def can_manage(context: UserContext, module_key: str) -> bool:
-    if is_total_admin(context):
-        return True
     code = MANAGE_CODE.get(module_key)
-    if not code or context.is_superuser:
-        return False
-    return code in context.permissions
+    return bool(code) and context.holds(code)
 
 
 def touches_manage(payload: dict | None, *keys: str) -> bool:
@@ -83,8 +82,7 @@ def touches_manage(payload: dict | None, *keys: str) -> bool:
 def require_module_manage(context: UserContext, module_key: str) -> None:
     if can_manage(context, module_key):
         return
-    code = MANAGE_CODE.get(module_key) or "molecular.library.manage"
-    raise permission_denied(code)
+    raise permission_denied(MANAGE_CODE.get(module_key, ""))
 
 
 def reject_remark_change(allowed: bool, current, cleaned, *, message: str = REMARK_DENIED) -> None:

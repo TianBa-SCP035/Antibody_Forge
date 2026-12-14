@@ -1,7 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export const MRNA_PAGE = 'molecular.page.mrna_library';
-export const MRNA_REVIEW = 'molecular.mrna.checkout.review';
+export { MRNA_REVIEW } from '#/utils/molecularManage';
 
 const BASE = '/molecular-cell/mrna-library';
 const SAVE_TIMEOUT = 5000;

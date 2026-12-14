@@ -610,7 +610,6 @@ import {
   inboundLibraryOrders,
   saveLibraryOrder,
   fetchLibraryRecordedTargets,
-  LIBRARY_CHECKOUT_REVIEW,
   LIBRARY_CREATED_KEY,
   LIBRARY_EDIT,
   LIBRARY_FILE_MANAGE,
@@ -655,8 +654,7 @@ import LibraryRowActions from './LibraryRowActions.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canHold, canManageModule } from '#/utils/molecularManage'
-import { MRNA_REVIEW } from '#/api/molecularMrna'
+import { canHold, canManageModule, CHECKOUT_HOLDERS, INBOUND_MANAGE } from '#/utils/molecularManage'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { getSerumUserName } from '#/utils/serumPermission'
 import { applyOptionLists } from '#/utils/optionLists'
@@ -938,15 +936,10 @@ export default {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
     },
     canOpenInboundRecords() {
-      return canManageModule(useUserStore().userInfo, 'molecular.library_inbound.manage')
+      return canManageModule(useUserStore().userInfo, INBOUND_MANAGE)
     },
     canOpenCheckoutReview() {
-      return canHold(
-        useUserStore().userInfo,
-        'molecular.cell_checkout.manage',
-        LIBRARY_CHECKOUT_REVIEW,
-        MRNA_REVIEW,
-      )
+      return canHold(useUserStore().userInfo, ...CHECKOUT_HOLDERS)
     },
     activeType() {
       return this.listQuery.build_type || ''

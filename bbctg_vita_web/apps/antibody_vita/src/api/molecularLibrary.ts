@@ -7,7 +7,7 @@ export const LIBRARY_PAGE_DETAIL = 'molecular.page.library_detail';
 export const LIBRARY_EDIT = 'molecular.library.edit';
 export const LIBRARY_FILE_MANAGE = 'molecular.library.file.manage';
 export const LIBRARY_CHECKOUT_PAGE = 'molecular.page.cell_checkout';
-export const LIBRARY_CHECKOUT_REVIEW = 'molecular.library.cell_checkout.review';
+export { LIBRARY_CHECKOUT_REVIEW } from '#/utils/molecularManage';
 /** 从发现工作台交接建库：有任一权限即可 */
 export const LIBRARY_HANDOFF = [DISCOVERY_WORKBENCH_EDIT, LIBRARY_EDIT];
 /** 交接建库后跳到文库构建定位新工单（sessionStorage），键值已发布不要改 */

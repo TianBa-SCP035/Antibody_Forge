@@ -3794,34 +3794,24 @@ export default {
 
 <style scoped>
 .app-container {
+  --plan-ppt-bg: #f8fdfb; /* theme-ok */
+  --plan-done-bg: #f9fcfe; /* theme-ok */
   position: relative;
   min-height: 100%;
   padding: var(--list-page-padding);
   background-color: var(--list-page-bg);
 }
-/* 合成与验证列表：鼠标停在行上不加深。点中行也保持白底，不铺 current-row 蓝。流式待检测不改。 */
+html.dark .app-container {
+  --plan-ppt-bg: var(--el-color-success-light-9);
+  --plan-done-bg: var(--el-color-primary-light-9);
+}
+/* 主列表保持普通行底色；标色单元格保留自己的底色，待检测视图仍用默认交互。 */
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending)) {
   --el-table-current-row-bg-color: var(--el-table-tr-bg-color);
+  --el-table-row-hover-bg-color: var(--el-table-tr-bg-color);
 }
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr:hover > td.el-table__cell),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.hover-row > td.el-table__cell) {
-  background-color: var(--el-table-tr-bg-color);
-}
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.el-table__row--striped:hover > td.el-table__cell),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.el-table__row--striped.hover-row > td.el-table__cell) {
-  background-color: var(--el-fill-color-lighter);
-}
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row > td.el-table__cell),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row:hover > td.el-table__cell),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row.hover-row > td.el-table__cell) {
-  background-color: var(--el-table-tr-bg-color);
-}
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr:hover > td[class*="wb-cell-color-"]),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.hover-row > td[class*="wb-cell-color-"]),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row > td[class*="wb-cell-color-"]),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row:hover > td[class*="wb-cell-color-"]),
-.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) .el-table__body tr.current-row.hover-row > td[class*="wb-cell-color-"]) {
-  background-color: var(--wb-cell-bg) !important;
+.table-card :deep(.el-table.list-data-table:not(.is-flow-pending) td[class*="wb-cell-color-"]) {
+  --wb-cell-bg-hover: var(--wb-cell-bg);
 }
 .lifecycle-nav {
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -3974,22 +3964,14 @@ export default {
   color: var(--el-text-color-placeholder);
 }
 .flow-plan-date-cell.is-plan-ppt,
-.flow-plan-date-cell.is-plan-ppt :deep(.el-input__wrapper) {
-  background-color: #f8fdfb !important; /* theme-ok */
+.flow-plan-date-cell.is-plan-ppt :deep(.el-input__wrapper),
+.sheet-wrap :deep(.vxe-body--row > .vxe-body--column.flow-plan-column.is-plan-ppt) {
+  background-color: var(--plan-ppt-bg) !important;
 }
 .flow-plan-date-cell.is-plan-done,
-.flow-plan-date-cell.is-plan-done :deep(.el-input__wrapper) {
-  background-color: #f9fcfe !important; /* theme-ok */
-}
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-ppt),
-.sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-ppt),
-.sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-ppt) {
-  background-color: #f8fdfb !important; /* theme-ok */
-}
-.sheet-wrap :deep(.vxe-body--column.flow-plan-column.is-plan-done),
-.sheet-wrap :deep(.vxe-body--row.row--hover > .vxe-body--column.flow-plan-column.is-plan-done),
-.sheet-wrap :deep(.vxe-body--row:hover > .vxe-body--column.flow-plan-column.is-plan-done) {
-  background-color: #f9fcfe !important; /* theme-ok */
+.flow-plan-date-cell.is-plan-done :deep(.el-input__wrapper),
+.sheet-wrap :deep(.vxe-body--row > .vxe-body--column.flow-plan-column.is-plan-done) {
+  background-color: var(--plan-done-bg) !important;
 }
 .sheet-wrap :deep(.vxe-body--column.flow-plan-column) {
   color: var(--el-text-color-primary);

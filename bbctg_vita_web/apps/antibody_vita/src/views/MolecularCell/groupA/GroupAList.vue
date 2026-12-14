@@ -1,5 +1,5 @@
 <template>
-  <div class="group-a-page">
+  <div class="workbench-list-page group-a-page">
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">A组构建</h1>
@@ -11,37 +11,20 @@
       </div>
     </div>
 
-    <section class="workbench-panel">
-      <div class="stats-strip">
-        <button
-          v-for="item in statusTiles"
-          :key="item.status"
-          type="button"
-          class="stat-tile stat-tile-interactive"
-          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
-          @click="selectStatus(item.status)"
-        >
-          <span class="stat-copy">
-            <span class="stat-label">{{ item.status }}</span>
-            <small>{{ item.hint }}</small>
-          </span>
-          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
-        </button>
-      </div>
-    </section>
+    <WorkbenchStatusTiles
+      :items="statusTiles"
+      :stats="stats"
+      :active="listQuery.status"
+      single-row
+      @select="selectStatus"
+    />
 
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.keyword"
-        class="filter-keyword"
-        clearable
-        placeholder="工单号、系统订单号、项目、靶点、PM"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
-    </div>
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="工单号、系统订单号、项目、靶点、PM"
+      @search="handleFilter"
+      @reset="reset"
+    />
 
     <ElCard shadow="never" class="list-table-card">
       <ElTable
@@ -133,16 +116,11 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
+        @size-change="handleSizeChange"
+        @current-change="handleCurrentChange"
       />
     </ElCard>
 
@@ -331,13 +309,16 @@ import {
   ElInput,
   ElMessage,
   ElMessageBox,
-  ElPagination,
   ElTable,
   ElTableColumn,
   ElUpload,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
+import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
   concludeGroupAOrder,
@@ -397,12 +378,16 @@ const LIMITS = {
 
 export default {
   name: 'GroupAList',
+  listFilterKey: 'groupAList',
+  mixins: [listPageMixin],
   components: {
     ElButton,
     ElCard,
     ElDatePicker,
     ElInput,
-    ElPagination,
+    WorkbenchPagination,
+    WorkbenchKeywordFilter,
+    WorkbenchStatusTiles,
     ElTable,
     ElTableColumn,
     ElUpload,
@@ -533,26 +518,15 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
-    async getList() {
-      this.loading = true
-      try {
-        const data = await fetchGroupAList({ ...this.listQuery })
-        this.list = data?.items || []
-        this.total = data?.total || 0
-        this.stats = data?.stats || {}
-        if (this.editingRow?.id) {
-          const fresh = this.list.find((item) => item.id === this.editingRow.id)
-          if (fresh) this.syncEditingOrder(fresh)
-        }
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '加载 A组构建失败' } })
-      } finally {
-        this.loading = false
-      }
+    getList() {
+      return this.loadListPage(fetchGroupAList, '加载 A组构建失败')
     },
-    handleFilter() {
-      this.listQuery.page = 1
-      this.getList()
+    onPageLoaded(data) {
+      this.stats = data?.stats || {}
+      if (this.editingRow?.id) {
+        const fresh = this.list.find((item) => item.id === this.editingRow.id)
+        if (fresh) this.syncEditingOrder(fresh)
+      }
     },
     reset() {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '' }
@@ -839,58 +813,12 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.group-a-page .stats-strip {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-@media (max-width: 768px) {
-  .group-a-page .stats-strip {
-    gap: 6px;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .group-a-page .stat-tile {
-    gap: 4px;
-    padding: 8px 6px 8px 8px;
-  }
-
-  .group-a-page .stat-label {
-    font-size: 12px;
-  }
-
-  .group-a-page .stat-copy small {
-    font-size: 10px;
-    line-height: 14px;
-  }
-
-  .group-a-page .stat-value {
-    font-size: 16px;
-  }
-}
-
-.list-table-card :deep(.status-column-cell .cell) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.header-actions,
-.filter-strip,
 .file-slot-head,
 .file-row,
 .url-field {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-
-.filter-keyword {
-  width: 320px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
 }
 
 .file-block + .file-block {

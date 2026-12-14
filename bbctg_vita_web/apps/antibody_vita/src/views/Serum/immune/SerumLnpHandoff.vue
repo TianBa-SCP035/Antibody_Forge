@@ -1,14 +1,10 @@
 <template>
   <div class="lnp-handoff-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">免疫LNP下单中转</h1>
-        <p class="page-subtitle">正在看 {{ weekLabel(weekStart) }}。方案里有实际日期的常规 LNP 列在下面。冲击免不再自动进来，在这页手填。确认后才出现在每周需求推送。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">{{ countLabel }}</span>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="免疫LNP下单中转"
+      :subtitle="`当前周：${weekLabel(weekStart)}。确认后显示在每周需求推送中。`"
+      :summary="countLabel"
+    />
 
     <div class="filter-strip">
       <ElSelect v-model="weekStart" class="week-pick" placeholder="周" :disabled="confirming || adding" @change="onWeekChange">
@@ -257,6 +253,7 @@ import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetc
 import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { listPageMixin } from '#/utils/listPage'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import {
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
@@ -368,6 +365,7 @@ export default {
     ElSelect,
     ElTable,
     ElTableColumn,
+    WorkbenchPageHeader,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,

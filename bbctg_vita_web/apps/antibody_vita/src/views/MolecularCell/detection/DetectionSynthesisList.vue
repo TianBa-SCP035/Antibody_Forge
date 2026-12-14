@@ -1,53 +1,31 @@
 <template>
-  <div class="detection-page" :class="{ 'is-list-table-locked': listTableLocked }">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">检测与合成</h1>
-        <p class="page-subtitle">PCR 转染收完后在这里检测。可以结题，或交接到合成与验证。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-      </div>
-    </div>
-
-    <section class="workbench-panel">
-      <div class="stats-strip">
-        <button
-          v-for="item in statusTiles"
-          :key="item.status"
-          type="button"
-          class="stat-tile stat-tile-interactive"
-          :class="[item.tone, { 'stat-tile-active': tileActive(item) }]"
-          @click="selectStatus(item)"
-        >
-          <span class="stat-copy">
-            <span class="stat-label">{{ item.status }}</span>
-            <small>{{ item.hint }}</small>
-          </span>
-          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
-        </button>
-      </div>
-    </section>
-
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.keyword"
-        class="filter-keyword"
-        clearable
-        placeholder="单号、项目、靶点、PM、来源发现 ID"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
+  <div class="workbench-list-page detection-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <WorkbenchPageHeader title="检测与合成" :total="total" />
+    <WorkbenchStatusTiles
+      :items="statusTiles"
+      :stats="stats"
+      :active="listQuery.status || listQuery.source_status"
+      @select="selectStatus"
+    />
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="单号、项目、靶点、PM、来源发现 ID"
+      @search="handleFilter"
+      @reset="reset"
+    >
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
         @reset-columns="resetSheetColumnOrder"
       />
-    </div>
+    </WorkbenchKeywordFilter>
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
@@ -228,18 +206,7 @@
           </template>
         </WorkbenchSheet>
       </div>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
-        :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -409,7 +376,7 @@
 </template>
 
 <script>
-import { ElButton, ElCard, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElPagination, ElSelect, ElUpload } from 'element-plus'
+import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElUpload } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -429,8 +396,12 @@ import {
 import {
   WorkbenchDataTable,
   WorkbenchDrawer,
+  WorkbenchKeywordFilter,
+  WorkbenchPageHeader,
   WorkbenchSheet,
   WorkbenchStatusEditor,
+  WorkbenchStatusTiles,
+  WorkbenchTableCard,
   WorkbenchViewToggle,
   workbenchCrudMixin,
   workbenchDrawerMixin,
@@ -465,14 +436,13 @@ const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 
 export default {
   name: 'DetectionSynthesisList',
+  listFilterKey: 'detectionSynthesisList',
   components: {
     ElButton,
-    ElCard,
     ElDialog,
     ElDrawer,
     ElInput,
     ElOption,
-    ElPagination,
     ElSelect,
     ElUpload,
     DetectionProductDrawer,
@@ -480,8 +450,12 @@ export default {
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
+    WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
     WorkbenchSheet,
     WorkbenchStatusEditor,
+    WorkbenchStatusTiles,
+    WorkbenchTableCard,
     WorkbenchViewToggle,
   },
   mixins: [
@@ -729,14 +703,10 @@ export default {
       this.listQuery = { page: 1, limit: this.listQuery.limit, keyword: '', status: '', source_status: '' }
       this.getList()
     },
-    tileActive(item) {
-      const field = item.field || 'status'
-      return this.listQuery[field] === item.status
-    },
-    async selectStatus(item) {
+    async selectStatus(status) {
       if (this.isExcelMode && !await this.flushPendingSheetEdits()) return
-      const field = item.field || 'status'
-      const next = this.listQuery[field] === item.status ? '' : item.status
+      const field = this.statusTiles.find(item => item.status === status)?.field || 'status'
+      const next = this.listQuery[field] === status ? '' : status
       this.listQuery.status = field === 'status' ? next : ''
       this.listQuery.source_status = field === 'source_status' ? next : ''
       this.handleFilter()
@@ -967,10 +937,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.stats-strip {
-  grid-template-columns: repeat(auto-fit, minmax(160px, 220px));
-}
-
 .date-stamp {
   display: flex;
   gap: 6px;
@@ -989,25 +955,10 @@ export default {
   align-items: center;
 }
 
-.filter-strip {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.filter-keyword {
-  width: 320px;
-}
-
 .conclusion-note {
   margin-left: 6px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
 }
 
 .file-title {

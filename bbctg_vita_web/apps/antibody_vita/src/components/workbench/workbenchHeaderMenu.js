@@ -123,6 +123,30 @@ function onlyKeys(state, keys) {
   return own.length > 0 && own.every((key) => keys.includes(key))
 }
 
+/** 显式值选优先；没有显式排除时，默认不勾选的项可由 include 重新打开。 */
+export function restoreHeaderSelection(filter, preset = []) {
+  if (Array.isArray(filter?.values)) return { baseAll: false, exceptions: new Set(filter.values) }
+  const included = new Set(filter?.include)
+  const excluded = filter?.exclude || preset.filter((value) => !included.has(value))
+  return { baseAll: true, exceptions: new Set(excluded) }
+}
+
+/** 默认勾选状态本身不是用户筛选。加载失败时原样保留值选，条件和颜色另行组装。 */
+export function headerSelectionPayload({ baseAll, exceptions, column, loadError, filter }) {
+  if (loadError) {
+    const { values, exclude, include } = filter || {}
+    return { ...(values && { values }), ...(exclude && { exclude }), ...(include && { include }) }
+  }
+  if (!baseAll) return { values: [...exceptions] }
+  const preset = column?.defaultUnchecked || []
+  const include = preset.filter((value) => !exceptions.has(value))
+  if (!include.length && exceptions.size === preset.length) return {}
+  const state = {}
+  if (exceptions.size) state.exclude = [...exceptions]
+  if (include.length) state.include = include
+  return state
+}
+
 export default {
   data() {
     return {

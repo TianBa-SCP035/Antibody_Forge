@@ -236,7 +236,7 @@ class SysOperationLogItem(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     log_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("sys_operation_log.id", ondelete="CASCADE"),
+        ForeignKey("sys_operation_log.id", name="fk_sys_operation_log_item_log", ondelete="CASCADE"),
         nullable=False,
         comment="操作日志ID",
     )

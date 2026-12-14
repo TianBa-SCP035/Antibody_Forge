@@ -31,6 +31,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/discovery/workbench', 'discovery.page.workbench'],
     ['/discovery/phage', 'discovery.page.workbench'],
     ['/discovery/ngs', 'discovery.page.ngs'],
+    ['/antibody-assay', 'discovery.page.synthesis_progress'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/discovery/flow-pending', 'discovery.page.synthesis_progress'],
     ['/cell-line-order', 'discovery.page.synthesis_progress'],
@@ -157,9 +158,12 @@ test('祖先路由的 authority 与子路由一并校验', () => {
   assert.equal(canAccessRoutePath('/parent/child', mockRoutes, checker(['parent.view', 'child.view'])), true)
 })
 
-test('噬菌体沿用发现工作台开关，顺序钉在两个工作台后面', async () => {
+test('按原模块归属显示有效入口，旧链接与占位页不另开菜单', async () => {
   const { filterRouteTree } = await import('./featureFilter.ts')
   const discovery = allRoutes.find((route) => route.name === 'Discovery')
+  assert.equal(allRoutes.find(route => route.path === '/serum').meta.title, '小鼠免疫')
+  assert.equal(discovery.meta.title, '抗体发现')
+  assert.ok(!allRoutes.some(route => ['/antibody-assay', '/cell-line-order'].includes(route.path)))
   const filtered = filterRouteTree(
     [discovery],
     new Map([
@@ -170,11 +174,20 @@ test('噬菌体沿用发现工作台开关，顺序钉在两个工作台后面',
     ]),
     false,
   )
-  const byTitle = Object.fromEntries(filtered[0].children.map((child) => [child.meta.title, child.meta.order]))
-  assert.equal(byTitle['发现工作台'], 5)
-  assert.equal(byTitle['发现旧工作台'], 6)
-  assert.equal(byTitle['噬菌体'], 7)
-  assert.equal(filtered[0].children.find((child) => child.meta.title === 'NGS测序').meta.hideInMenu, true)
+  const children = filtered[0].children
+  assert.deepEqual(children.filter(c => !c.meta.hideInMenu).map(c => c.meta.title),
+    ['发现工作台', '发现旧工作台', '合成与验证', 'NGS测序'])
+  assert.equal(children.find(c => c.path === '/antibody-assay').redirect, '/discovery/synthesis-progress')
+  const access = checker(['discovery.page.synthesis_progress'])
+  for (const code of ['menu.discovery', 'menu.discovery.synthesis_progress']) {
+    const features = {
+      stateMap: new Map([[code, { code, enabled: false, visible: true }]]),
+      treatMissingFeatureAsHidden: false,
+    }
+    for (const path of ['/antibody-assay', '/discovery/synthesis-progress', '/discovery/flow-pending', '/cell-line-order']) {
+      assert.equal(canAccessRoutePath(path, allRoutes, access, features), false, `${code} -> ${path}`)
+    }
+  }
   assert.equal(
     canAccessRoutePath('/discovery/phage', allRoutes, checker(['discovery.page.workbench']), {
       stateMap: new Map([

@@ -1,13 +1,12 @@
 <template>
   <div class="workbench-list-page reference-drug-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">对照药合成</h1>
-        <p class="page-subtitle">在列表里改。点开始写成当时时间，没入库就变成合成中；点完成写成当时时间并入库。下载要先勾选。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-        <ElButton size="small" @click="downloadTemplate">下载模板</ElButton>
+    <WorkbenchPageHeader
+      title="对照药合成"
+      subtitle="可直接在表格中编辑，勾选记录后下载。"
+      :total="total"
+    >
+      <div class="action-pair">
+        <ElButton @click="downloadTemplate">下载模板</ElButton>
         <ElUpload
           v-if="canEdit"
           accept=".xlsx"
@@ -15,12 +14,12 @@
           :disabled="importing"
           :http-request="uploadSheet"
         >
-          <ElButton size="small" :loading="importing">上传</ElButton>
+          <ElButton :icon="Upload" :loading="importing">上传</ElButton>
         </ElUpload>
-        <ElButton size="small" :loading="exporting" @click="downloadList">下载勾选</ElButton>
-        <ElButton v-if="canEdit" size="small" type="primary" :loading="creating" @click="createRow">下单</ElButton>
       </div>
-    </div>
+      <ElButton :icon="Download" :loading="exporting" @click="downloadList">下载所选</ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createRow">下单</ElButton>
+    </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
@@ -29,7 +28,12 @@
       @reset="reset"
     />
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-loading="loading"
         :data="list"
@@ -123,12 +127,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="140" align="center">
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <div class="action-cell" @click.stop>
+            <WorkbenchRowActionGroup round>
               <ElButton
-                v-if="canManage"
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="danger"
                 plain
                 round
@@ -137,7 +140,7 @@
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
         <ElTableColumn v-if="remarkMax" label="备注" min-width="180">
@@ -156,21 +159,14 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
   </div>
 </template>
 
 <script>
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, Download, Plus, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -182,8 +178,10 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
@@ -223,11 +221,12 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElInput,
     ElOption,
-    WorkbenchPagination,
     WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -235,7 +234,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Delete }
+    return { Delete, Download, Plus, Upload }
   },
   data() {
     return {
@@ -481,13 +480,5 @@ export default {
 .remark-text {
   white-space: pre-wrap;
   word-break: break-word;
-}
-
-.action-cell {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
 }
 </style>

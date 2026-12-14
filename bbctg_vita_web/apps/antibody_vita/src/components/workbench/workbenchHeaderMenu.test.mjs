@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-const { default: mixin } = await import('./workbenchHeaderMenu.js')
+const { default: mixin, headerSelectionPayload, restoreHeaderSelection } = await import('./workbenchHeaderMenu.js')
 
 const COLUMNS = {
   status: { type: 'enum', top: { query: 'status' } },
@@ -41,6 +41,49 @@ function apply(vm, key, state) {
   vm.headerMenu = { key, anchor: null }
   vm.onHeaderMenuApply(state)
 }
+
+test('默认未勾选不算筛选，显式包含、排除和精确值选可往返', () => {
+  const column = { defaultUnchecked: ['A', 'B'] }
+  for (const filter of [
+    {},
+    { include: ['A'] },
+    { include: ['A', 'B'] },
+    { exclude: ['B', 'C'], include: ['A'] },
+    { values: ['A', ''] },
+    { values: [] },
+  ]) {
+    const restored = restoreHeaderSelection(filter, column.defaultUnchecked)
+    const payload = headerSelectionPayload({ ...restored, column })
+    assert.deepEqual(restoreHeaderSelection(payload, column.defaultUnchecked), restored)
+    if (filter.include?.length === 1 && !filter.exclude) {
+      assert.deepEqual(payload, { exclude: ['B'], include: ['A'] })
+    } else {
+      assert.deepEqual(payload, filter)
+    }
+  }
+})
+
+test('候选加载失败时保留原来的包含和排除，不把旧条件或颜色带到新选择', () => {
+  const filter = { include: ['A'], exclude: ['B'], colors: ['red'], condition: { op: 'blank' } }
+  assert.deepEqual(headerSelectionPayload({ loadError: true, filter }), { include: ['A'], exclude: ['B'] })
+  assert.deepEqual(headerSelectionPayload({ loadError: true, filter: { values: [''] } }), { values: [''] })
+})
+
+test('通过别名排序时两个表头共享主键，取消排序不清掉筛选', () => {
+  const vm = page({ status: '进行中' })
+  vm.headerMenuColumns = { ...COLUMNS, alternate: { alias: 'status' } }
+  const anchor = { classList: { add() {}, remove() {} } }
+  vm.openHeaderMenu('alternate', anchor)
+  vm.onHeaderMenuSort('desc')
+  assert.equal(vm.listQuery.sort_field, 'status')
+  assert.deepEqual(vm.headerMenuStates.alternate, vm.headerMenuStates.status)
+  assert.equal(vm.headerMenuStates.alternate.sortDir, 'desc')
+  vm.openHeaderMenu('status', anchor)
+  vm.onHeaderMenuSort('')
+  assert.equal(vm.listQuery.sort_field, '')
+  assert.deepEqual(vm.headerMenuStates.alternate, { sortDir: '', filtered: true })
+  assert.equal(vm.loads, 2)
+})
 
 test('顶部下拉能表达的值选直接写回顶部下拉', () => {
   const vm = page()

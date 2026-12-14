@@ -1607,6 +1607,7 @@ CREATE TABLE IF NOT EXISTS molecular_reference_drug (
   KEY idx_molecular_reference_drug_antibody (antibody_name)
 ) COMMENT='对照药合成';
 
+-- 保留历史打开时间，业务不再读写；当前角标唯一来源为 molecular_menu_pending。
 CREATE TABLE IF NOT EXISTS molecular_menu_view (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   user_id BIGINT NOT NULL COMMENT '登录用户',

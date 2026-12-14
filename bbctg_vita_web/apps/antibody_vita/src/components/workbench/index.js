@@ -10,6 +10,12 @@ export { default as WorkbenchDrawerField } from './WorkbenchDrawerField.vue'
 export { default as WorkbenchLineInput } from './WorkbenchLineInput.vue'
 export { default as workbenchTargetMixin } from './workbenchTargetMixin'
 export { default as WorkbenchViewToggle } from './WorkbenchViewToggle.vue'
+export { default as WorkbenchPageHeader } from './WorkbenchPageHeader.vue'
+export { default as WorkbenchTableCard } from './WorkbenchTableCard.vue'
+export { default as WorkbenchPagination } from './WorkbenchPagination.vue'
+export { default as WorkbenchKeywordFilter } from './WorkbenchKeywordFilter.vue'
+export { default as WorkbenchStatusTiles } from './WorkbenchStatusTiles.vue'
+export { default as WorkbenchRowActionGroup } from './WorkbenchRowActionGroup.vue'
 export { default as WorkbenchSheet } from './WorkbenchSheet.vue'
 export {
   default as WorkbenchDataTable,

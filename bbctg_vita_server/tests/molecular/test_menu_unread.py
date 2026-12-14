@@ -4,7 +4,7 @@ import unittest
 from datetime import date, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 
 from core.errors import ForbiddenError
 from models.molecular_cell import (
@@ -88,6 +88,35 @@ class MenuUnreadTests(DbTestCase):
         stranger = user(9, "外人", [])
         with self.assertRaises(ForbiddenError):
             service.mark_viewed(self.db, stranger, "primer")
+
+    def test_grouped_badges_keep_menu_kind_and_scope_in_one_query(self):
+        for key in ("primer", "group_a", "group_b"):
+            service.remember_new(self.db, key, 1)
+        service.remember_new(self.db, "group_a", 2, kind="cell")
+        service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
+        service.remember_new(self.db, "library", 2, scope_key="pooled_bcr")
+        service.remember_new(self.db, "cell_checkout", 1, kind="cell")
+        service.remember_new(self.db, "cell_checkout", 1, kind="mrna")
+        self.db.commit()
+        viewer = user(2, "管理人", [
+            PAGE["primer"], MANAGE["primer"], PAGE["group_a"], MANAGE["group_a"],
+            PAGE["group_b"], PAGE["library"], MANAGE["library"],
+            "molecular.library.type.plate_single_cell", MANAGE["cell_checkout"],
+        ])
+        statements = []
+
+        def record(execution):
+            if execution.is_select:
+                statements.append(execution.statement)
+
+        event.listen(self.db, "do_orm_execute", record)
+        try:
+            self.assertEqual(service.counts(self.db, viewer), {
+                "primer": 1, "group_a": 1, "library": 1, "cell_checkout": 1,
+            })
+        finally:
+            event.remove(self.db, "do_orm_execute", record)
+        self.assertEqual(len(statements), 1)
 
     def test_holder_menus_do_not_depend_on_legacy_page_codes(self):
         service.remember_new(self.db, "cell_checkout", 9, kind="cell")

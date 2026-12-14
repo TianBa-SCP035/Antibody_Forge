@@ -13,6 +13,78 @@ function keys(columns) {
   return columns.map((column) => column.key)
 }
 
+function mockStorage(t, initial) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const store = {
+    reads: 0,
+    writes: 0,
+    raw: JSON.stringify(initial),
+    getItem() {
+      this.reads += 1
+      return this.raw
+    },
+    setItem(_key, value) {
+      this.writes += 1
+      this.raw = value
+    },
+  }
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: store })
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else delete globalThis.localStorage
+  })
+  return store
+}
+
+test('一次恢复列偏好，兼容旧键名、固定列和新增的默认隐藏列', (t) => {
+  const store = mockStorage(t, {
+    keys: ['rna', 'plate_no'],
+    hidden: ['plate_no', 'removed'],
+    widths: { rna: 1600, plate_no: 20, removed: 100 },
+    colors: { rna: 'blue', plate_no: 'invalid' },
+  })
+  const order = createColumnOrder('table', COLUMNS, {
+    pinFirstKey: 'plate_no',
+    defaultHidden: ['corrected_plate_no', 'rna'],
+  })
+  const prefs = order.loadPreferences()
+  assert.equal(store.reads, 1)
+  assert.deepEqual(keys(prefs.orderedColumns), ['plate_no', 'rna', 'corrected_plate_no'])
+  assert.deepEqual(prefs.hiddenKeys, ['corrected_plate_no'])
+  assert.deepEqual(prefs.columnWidths, { rna: 1200 })
+  assert.deepEqual(prefs.columnColors, { rna: 'blue' })
+  assert.deepEqual(prefs.orderedColumns, order.load())
+  assert.deepEqual(prefs.hiddenKeys, order.loadHidden())
+})
+
+test('确定显示字段一次写入列序、显隐及颜色；拖列不覆盖颜色，调宽不覆盖其他设置', (t) => {
+  const store = mockStorage(t, { widths: { rna: 80 }, colors: { rna: 'red' } })
+  const order = createColumnOrder('table', COLUMNS)
+  order.save(COLUMNS, ['rna'], { plate_no: 'green', rna: 'invalid' })
+  assert.deepEqual([store.reads, store.writes], [1, 1])
+  assert.deepEqual(JSON.parse(store.raw), {
+    order: keys(COLUMNS), hidden: ['rna'], widths: { rna: 80 }, colors: { plate_no: 'green' },
+  })
+  order.save([...COLUMNS].reverse())
+  order.saveWidth('plate_no', 99.6)
+  assert.deepEqual([store.reads, store.writes], [3, 3])
+  assert.deepEqual(JSON.parse(store.raw), {
+    order: keys(COLUMNS).reverse(), hidden: ['rna'], widths: { rna: 80, plate_no: 100 }, colors: { plate_no: 'green' },
+  })
+  assert.deepEqual(createColumnOrder('table', []).loadColors(), { plate_no: 'green' })
+})
+
+test('旧数组偏好和损坏的缓存仍按原有规则回退', (t) => {
+  const store = mockStorage(t, ['rna'])
+  const order = createColumnOrder('table', COLUMNS, { defaultHidden: ['rna'] })
+  assert.deepEqual(order.loadPreferences().hiddenKeys, [])
+  store.raw = '{'
+  assert.deepEqual(order.loadPreferences(), {
+    orderedColumns: COLUMNS, hiddenKeys: ['rna'], columnWidths: {}, columnColors: {},
+  })
+  assert.equal(store.writes, 0)
+})
+
 test('cached order without the new column keeps it beside the anchor', () => {
   const order = createColumnOrder('legacy-columns', COLUMNS, {
     placeMissingAfter: { corrected_plate_no: 'plate_no' },

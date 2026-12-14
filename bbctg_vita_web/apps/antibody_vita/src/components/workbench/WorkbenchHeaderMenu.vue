@@ -217,6 +217,7 @@ import { ElButton, ElCheckbox, ElDatePicker, ElInput, ElOption, ElSelect, useZIn
 import { createLatestRequest } from '#/utils/latestRequest'
 
 import { CELL_COLOR_OPTIONS } from './WorkbenchColorMark.vue'
+import { headerSelectionPayload, restoreHeaderSelection } from './workbenchHeaderMenu'
 
 const PANEL_WIDTH = 268
 const ALL_LIMIT = 1000
@@ -303,6 +304,9 @@ export default {
     }
   },
   computed: {
+    activeColumnKey() {
+      return this.visible ? this.column?.key : undefined
+    },
     panelStyle() {
       return {
         left: `${this.position.left}px`,
@@ -404,14 +408,11 @@ export default {
     },
   },
   watch: {
-    visible: {
-      handler(open) {
-        if (open) this.init()
-        this.toggleScrollFollow(open)
-      },
-    },
-    'column.key'() {
-      if (this.visible) this.init()
+    // 打开时 visible 和 column 一起变化，只初始化一次。切到纯排序列也要作废旧请求。
+    activeColumnKey(key) {
+      this.cancelSearch()
+      this.toggleScrollFollow(Boolean(key))
+      if (key) this.init()
     },
   },
   created() {
@@ -424,7 +425,7 @@ export default {
     document.addEventListener('keydown', this.onKeydown)
   },
   beforeUnmount() {
-    clearTimeout(this.searchTimer)
+    this.cancelSearch()
     this.toggleScrollFollow(false)
     document.removeEventListener('mousedown', this.onDocumentMouseDown, true)
     document.removeEventListener('contextmenu', this.onDocumentContextMenu, true)
@@ -499,29 +500,21 @@ export default {
         maxHeight: Math.max(240, window.innerHeight - Math.max(8, top) - 8),
       }
     },
-    init() {
+    cancelSearch() {
       clearTimeout(this.searchTimer)
+      this.valuesRequest.cancel()
+      this.loading = false
+    },
+    init() {
       this.zIndex = this.nextZIndex()
       this.search = ''
       this.activeKeyword = ''
       this.expanded = new Set()
       this.searchUnchecked = new Set()
       const filter = this.filter || {}
-      const preset = this.column?.defaultUnchecked || []
-      const included = new Set(filter.include || [])
-      if (Array.isArray(filter.values)) {
-        this.baseAll = false
-        this.exceptions = new Set(filter.values)
-      } else {
-        this.baseAll = true
-        const excluded = new Set(filter.exclude || [])
-        if (!filter.values && !filter.exclude) {
-          preset.forEach((value) => {
-            if (!included.has(value)) excluded.add(value)
-          })
-        }
-        this.exceptions = excluded
-      }
+      const { baseAll, exceptions } = restoreHeaderSelection(filter, this.column.defaultUnchecked || [])
+      this.baseAll = baseAll
+      this.exceptions = exceptions
       this.condOp = filter.condition?.op || ''
       this.condValue = filter.condition?.value ?? ''
       this.condValue2 = filter.condition?.value2 ?? ''
@@ -545,27 +538,25 @@ export default {
     async fetchValues() {
       const keyword = this.search.trim()
       if (this.localSearch && this.baseItems.length) {
-        this.valuesRequest.cancel()
-        this.loading = false
+        this.cancelSearch()
         this.items = keyword ? this.filterLocal(keyword) : this.baseItems
         this.truncated = false
         this.setKeyword(keyword)
-        return
+        return true
       }
       if (!keyword && this.valueMode === 'search') {
-        this.valuesRequest.cancel()
-        this.loading = false
+        this.cancelSearch()
         this.items = []
         this.truncated = false
         this.setKeyword('')
-        return
+        return true
       }
       const isLatest = this.valuesRequest.begin()
       this.loading = true
       this.loadError = false
       try {
         const data = await this.loadValues(this.column.key, this.requestOptions(keyword))
-        if (!isLatest()) return
+        if (!isLatest()) return false
         this.items = data?.items || []
         this.truncated = Boolean(data?.truncated)
         if (!keyword) {
@@ -574,14 +565,14 @@ export default {
         }
         this.setKeyword(keyword)
       } catch {
-        if (isLatest()) {
-          this.items = []
-          this.loadError = true
-        }
+        if (!isLatest()) return false
+        this.items = []
+        this.loadError = true
       } finally {
         if (isLatest()) this.loading = false
       }
       this.$nextTick(this.place)
+      return true
     },
     filterLocal(keyword) {
       if (this.searchValues) return this.searchValues(this.baseItems, keyword)
@@ -648,32 +639,13 @@ export default {
       this.$emit('apply', this.buildState({ op, ignoreValues: true }))
     },
     valueSelection() {
-      if (this.loadError) {
-        const { values, exclude } = this.filter || {}
-        return { ...(values && { values }), ...(exclude && { exclude }) }
+      if (this.loadError || !this.searching) return headerSelectionPayload(this)
+      const checked = this.items.map((item) => item.value).filter((v) => this.isChecked(v))
+      const serverSearched = this.truncated || !this.localSearch
+      if (serverSearched && checked.length && checked.length === this.items.length) {
+        return { condition: { op: 'contains', value: this.activeKeyword } }
       }
-      if (this.searching) {
-        const checked = this.items.map((item) => item.value).filter((v) => this.isChecked(v))
-        const serverSearched = this.truncated || !this.localSearch
-        if (serverSearched && checked.length && checked.length === this.items.length) {
-          return { condition: { op: 'contains', value: this.activeKeyword } }
-        }
-        return { values: checked }
-      }
-      if (this.baseAll) {
-        const preset = this.column?.defaultUnchecked || []
-        const exclude = [...this.exceptions]
-        const turnedOn = preset.filter((value) => !this.exceptions.has(value))
-        const onlyPreset = preset.length > 0
-          && exclude.length === preset.length
-          && preset.every((value) => this.exceptions.has(value))
-        if (onlyPreset) return {}
-        const state = {}
-        if (exclude.length) state.exclude = exclude
-        if (turnedOn.length) state.include = turnedOn
-        return state
-      }
-      return { values: [...this.exceptions] }
+      return { values: checked }
     },
     buildState({ op = this.condOp, ignoreValues = false } = {}) {
       const state = ignoreValues ? {} : this.valueSelection()
@@ -691,7 +663,7 @@ export default {
     async confirm() {
       if (this.search.trim() !== this.activeKeyword) {
         clearTimeout(this.searchTimer)
-        await this.fetchValues()
+        if (!await this.fetchValues()) return
       }
       if (this.selectsNothing) return
       this.$emit('apply', this.buildState())

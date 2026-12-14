@@ -37,6 +37,8 @@ bbctg_vita_server/
 
 ### 后端
 
+`python -m pytest tests/system/test_schema.py` 离线比对 `docs/vita-database.sql` 与 ORM 的表、列、默认值、主键、索引和外键，并核对生产模块对模型的引用。保留历史数据的停用表用 `Table.info["retired"]` 标注。`molecular_menu_view` 仅保留历史打开时间；当前未读状态只使用 `molecular_menu_pending`，普通菜单按权限范围分组统计，入库批次与每周状态分别统计。
+
 测试位于 `bbctg_vita_server/tests/`，按领域分一级子目录，文件在子目录内按 `test_<功能>.py` 命名：
 
 | 目录 | 覆盖范围 |

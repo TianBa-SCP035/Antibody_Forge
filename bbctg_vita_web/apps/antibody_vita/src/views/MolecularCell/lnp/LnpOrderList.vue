@@ -1,16 +1,14 @@
 <template>
   <div class="workbench-list-page lnp-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
-        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。项目负责人没有真值就空着。构建和线性点一次记当天，之后不能改。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据' }}</span>
-        <ElButton class="mol-round-action" round size="small" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
-        <ElButton class="mol-round-action" round size="small" type="primary" :loading="creating" @click="createOrder">手建</ElButton>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="抗原 LNP-mRNA 下单"
+      subtitle="点击记录查看详情。构建和线性日期记录后不可修改。"
+      :total="total"
+      :summary="total ? '' : '暂无数据'"
+    >
+      <ElButton :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
+      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createOrder">手动新建</ElButton>
+    </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
@@ -19,7 +17,12 @@
       @reset="reset"
     />
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-loading="loading"
         :data="list"
@@ -135,9 +138,9 @@
         </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <div class="action-cell" @click.stop>
+            <WorkbenchRowActionGroup round>
               <ElButton
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="danger"
                 plain
                 round
@@ -147,17 +150,11 @@
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -291,11 +288,10 @@
 </template>
 
 <script>
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
-  ElCard,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -305,8 +301,10 @@ import {
   ElTableColumn,
 } from 'element-plus'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import { deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
@@ -352,11 +350,12 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElInput,
     ElOption,
-    WorkbenchPagination,
     WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -364,7 +363,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Delete }
+    return { Delete, Plus }
   },
   data() {
     return {
@@ -819,7 +818,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.action-cell,
 .stamp-cell,
 .lipid-editor {
   display: flex;

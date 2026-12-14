@@ -2,13 +2,22 @@ import type { RouteRecordRaw } from 'vue-router';
 
 const DISCOVERY_WORKBENCH_TAB_GROUP = '/discovery/workbench';
 const DISCOVERY_LEGACY_TAB_GROUP = '/discovery/legacy-workbench';
-const DISCOVERY_PHAGE_TAB_GROUP = '/discovery/phage';
 const DISCOVERY_NGS_TAB_GROUP = '/discovery/ngs';
+const SYNTHESIS_PATH = '/discovery/synthesis-progress';
+const SYNTHESIS_ACCESS = {
+  authority: ['discovery.page.synthesis_progress'],
+  featureCode: 'menu.discovery.synthesis_progress',
+};
 
 const routes: RouteRecordRaw[] = [
   {
     meta: {
-      authority: ['discovery.page.workbench', 'discovery.page.legacy_workbench', 'discovery.page.ngs'],
+      authority: [
+        'discovery.page.workbench',
+        'discovery.page.legacy_workbench',
+        'discovery.page.ngs',
+        ...SYNTHESIS_ACCESS.authority,
+      ],
       featureCode: 'menu.discovery',
       icon: 'lucide:microscope',
       order: 15,
@@ -49,20 +58,17 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
-        name: 'DiscoveryPhage',
-        path: '/discovery/phage',
-        component: () => import('#/views/common/UnopenedPage.vue'),
+        name: 'DiscoverySynthesisProgress',
+        path: SYNTHESIS_PATH,
+        component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
         meta: {
-          authority: ['discovery.page.workbench'],
-          featureCode: 'menu.discovery.workbench',
+          ...SYNTHESIS_ACCESS,
           fullPathKey: false,
-          icon: 'lucide:atom',
+          icon: 'lucide:list-checks',
           keepAlive: true,
-          order: 7,
-          // 和发现工作台共用开关，排序号本来会写成 5，把这一页插到两个工作台中间。
-          orderPinned: true,
-          tabGroup: DISCOVERY_PHAGE_TAB_GROUP,
-          title: '噬菌体',
+          order: 10,
+          tabGroup: SYNTHESIS_PATH,
+          title: '合成与验证',
         },
       },
       {
@@ -73,13 +79,51 @@ const routes: RouteRecordRaw[] = [
           authority: ['discovery.page.ngs'],
           featureCode: 'menu.discovery.ngs',
           fullPathKey: false,
-          hideInMenu: true,
           icon: 'lucide:dna',
           keepAlive: true,
           order: 15,
           tabGroup: DISCOVERY_NGS_TAB_GROUP,
           title: 'NGS测序',
         },
+      },
+      {
+        name: 'DiscoveryFlowPending',
+        path: '/discovery/flow-pending',
+        component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
+        meta: {
+          ...SYNTHESIS_ACCESS,
+          activePath: SYNTHESIS_PATH,
+          fullPathKey: false,
+          hideInMenu: true,
+          icon: 'lucide:waves',
+          keepAlive: true,
+          tabGroup: '/discovery/flow-pending',
+          title: '流式待检测',
+        },
+      },
+      // 兼容已有收藏，不为旧分组或尚未开放的占位页生成菜单。
+      {
+        name: 'AntibodyAssay',
+        path: '/antibody-assay',
+        redirect: SYNTHESIS_PATH,
+        meta: { ...SYNTHESIS_ACCESS, hideInMenu: true, title: '合成与验证' },
+      },
+      {
+        name: 'DiscoveryPhage',
+        path: '/discovery/phage',
+        component: () => import('#/views/common/UnopenedPage.vue'),
+        meta: {
+          authority: ['discovery.page.workbench'],
+          featureCode: 'menu.discovery.workbench',
+          hideInMenu: true,
+          title: '噬菌体',
+        },
+      },
+      {
+        name: 'CellLineOrder',
+        path: '/cell-line-order',
+        component: () => import('#/views/common/UnopenedPage.vue'),
+        meta: { ...SYNTHESIS_ACCESS, hideInMenu: true, title: '细胞系下单' },
       },
     ],
   },

@@ -1,33 +1,33 @@
 <template>
   <div class="workbench-list-page lnp-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">每周需求推送</h1>
-        <p class="page-subtitle">当前周：{{ weekText }}。默认显示本周，周末显示下一周。</p>
+    <WorkbenchPageHeader
+      title="每周需求推送"
+      :subtitle="`当前周：${weekText}。周末默认显示下周。`"
+      :total="weekStart ? total : undefined"
+      :summary="weekStart && !total ? '暂无数据，以下为示例' : ''"
+    >
+      <template #extra>
         <details class="page-subtitle">
           <summary>批量上传说明</summary>
           包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
         </details>
-        <p v-if="progressText" class="confirm-progress">{{ progressText }}</p>
-      </div>
-      <div class="header-actions">
-        <span v-if="weekStart" class="total-count">{{ total ? `共 ${total} 条` : '暂无数据，下面是示例行' }}</span>
-        <ElButton size="small" :loading="exporting" @click="exportSheet">导出</ElButton>
-        <ElButton v-if="canConfirm" size="small" type="primary" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
-        <ElButton size="small" @click="openYield">得率计算</ElButton>
-        <ElUpload
-          accept=".xlsx"
-          :show-file-list="false"
-          :disabled="importing || !weekStart"
-          :http-request="uploadSheet"
-        >
-          <ElButton size="small" type="primary" :icon="Upload" :loading="importing">批量上传</ElButton>
-        </ElUpload>
-        <ElButton size="small" type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
-      </div>
-    </div>
+        <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
+      </template>
+      <ElButton :icon="Download" :loading="exporting" @click="exportSheet">导出</ElButton>
+      <ElButton v-if="canConfirm" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
+      <ElButton @click="openYield">得率计算</ElButton>
+      <ElUpload
+        accept=".xlsx"
+        :show-file-list="false"
+        :disabled="importing || !weekStart"
+        :http-request="uploadSheet"
+      >
+        <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
+      </ElUpload>
+      <ElButton type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
+    </WorkbenchPageHeader>
 
-    <div class="filter-strip">
+    <div class="filter-strip list-filter-controls">
       <ElSelect v-model="year" class="week-year" clearable placeholder="年份" @change="onYearChange">
         <ElOption v-for="item in yearOptions" :key="item" :label="String(item)" :value="item" />
       </ElSelect>
@@ -46,7 +46,13 @@
       </ElSelect>
     </div>
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[50, 100, 200]"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-loading="loading"
         :data="tableRows"
@@ -136,10 +142,10 @@
         </ElTableColumn>
         <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 196 : 108" align="center">
           <template #default="{ row }">
-            <div v-if="row.id && !row.sample" class="action-cell" @click.stop>
+            <WorkbenchRowActionGroup v-if="row.id && !row.sample" round>
               <ElButton
                 v-if="canReject"
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="warning"
                 plain
                 round
@@ -150,7 +156,7 @@
               >驳回</ElButton>
               <ElButton
                 v-if="canManage"
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="danger"
                 plain
                 round
@@ -160,18 +166,11 @@
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        :page-sizes="[50, 100, 200]"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -232,10 +231,9 @@
 </template>
 
 <script>
-import { Delete, Upload } from '@element-plus/icons-vue'
+import { Delete, Download, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElCheckbox,
   ElDialog,
   ElInput,
@@ -249,7 +247,9 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
@@ -305,18 +305,22 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElCheckbox,
     ElDialog,
     ElInput,
     ElOption,
-    WorkbenchPagination,
+    WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElSelect,
     ElTable,
     ElTableColumn,
     ElUpload,
     WorkbenchDrawer,
     WorkbenchStatusEditor,
+  },
+  setup() {
+    return { Delete, Download, Upload }
   },
   data() {
     const today = new Date()
@@ -327,8 +331,6 @@ export default {
     if (!yearChoices.includes(mondayYear)) yearChoices.push(mondayYear)
     yearChoices.sort((left, right) => left - right)
     return {
-      Upload,
-      Delete,
       loading: false,
       generating: false,
       exporting: false,
@@ -799,20 +801,13 @@ summary {
   color: var(--el-color-primary);
 }
 
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
 .week-year,
 .week-month {
-  width: 96px;
+  width: min(96px, 100%);
 }
 
 .week-pick {
-  width: 148px;
+  width: min(148px, 100%);
 }
 
 .confirm-progress {

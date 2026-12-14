@@ -66,8 +66,19 @@ onBeforeUnmount(() => {
   document.removeEventListener('keydown', onDocumentKeydown, true)
 })
 
-function minWidth(column) {
-  return column.minWidth || column.width || 120
+function usesPickerEditor(column) {
+  return column.edit === 'target' || column.edit === 'tags' || host.isSheetChoiceColumn(column)
+}
+
+function editorProps(column) {
+  if (usesPickerEditor(column)) return { editRender: host.sheetCustomEditRender }
+  return {
+    align: column.align,
+    headerAlign: column.align,
+    showOverflow: column.wrap ? false : undefined,
+    className: column.wrap ? 'sheet-wrap-cell' : undefined,
+    editRender: host.sheetEditRender(column),
+  }
 }
 
 function setSelectEditor(el) {
@@ -125,12 +136,12 @@ function setSelectEditor(el) {
           <template v-for="column in host.sheetColumns" :key="column.key">
             <slot v-if="host.isSheetCustomColumn(column)" name="column" :column="column" />
             <VxeColumn
-              v-else-if="column.edit === 'target'"
+              v-else
               :field="column.key"
               :title="host.sheetColumnTitle(column)"
               :width="host.sheetColumnWidth(column)"
-              :min-width="minWidth(column)"
-              :edit-render="host.sheetCustomEditRender"
+              :min-width="column.minWidth || column.width || 120"
+              v-bind="editorProps(column)"
               :formatter="host.sheetFormatter(column)"
             >
               <template v-if="host.headerMenuStates?.[column.key]" #header>
@@ -139,8 +150,8 @@ function setSelectEditor(el) {
               <template v-if="usesPassedCellSlot(column)" #default="{ row }">
                 <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
-              <template #edit="{ row }">
-                <div v-if="host.sheetEditSource === 'dblclick'" class="sheet-picker-editor">
+              <template v-if="usesPickerEditor(column)" #edit="{ row }">
+                <div v-if="column.edit === 'target' && host.sheetEditSource === 'dblclick'" class="sheet-picker-editor">
                   <span class="sheet-picker-editor__value">{{ host.sheetPickerDisplayValue(row, column) }}</span>
                   <VxeSelect
                     v-model="row.target_codes"
@@ -157,31 +168,13 @@ function setSelectEditor(el) {
                   />
                 </div>
                 <VxeInput
-                  v-else
+                  v-else-if="column.edit === 'target'"
                   :model-value="host.sheetTargetDirectValue(row, column.key)"
                   class-name="sheet-grid-editor"
                   @update:model-value="host.setSheetTargetDirectValue(row, column.key, $event)"
                 />
-              </template>
-            </VxeColumn>
-            <VxeColumn
-              v-else-if="column.edit === 'tags'"
-              :field="column.key"
-              :title="host.sheetColumnTitle(column)"
-              :width="host.sheetColumnWidth(column)"
-              :min-width="minWidth(column)"
-              :edit-render="host.sheetCustomEditRender"
-              :formatter="host.sheetFormatter(column)"
-            >
-              <template v-if="host.headerMenuStates?.[column.key]" #header>
-                <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
-              </template>
-              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
-                <slot :name="`cell-${column.key}`" :row="row" :column="column" />
-              </template>
-              <template #edit="{ row }">
                 <ListFilterSelect
-                  v-if="host.sheetEditSource === 'dblclick'"
+                  v-else-if="column.edit === 'tags' && host.sheetEditSource === 'dblclick'"
                   :ref="setSelectEditor"
                   :model-value="host.sheetTagValues(row, column)"
                   joined
@@ -196,32 +189,8 @@ function setSelectEditor(el) {
                 >
                   <ElOption v-for="item in host.sheetTagOptions(row, column)" :key="item" :label="item" :value="item" />
                 </ListFilterSelect>
-                <VxeInput
-                  v-else
-                  :model-value="host.sheetChoiceDirectValue(row, column)"
-                  class-name="sheet-grid-editor"
-                  @update:model-value="host.setSheetChoiceDirectValue(row, column, $event)"
-                />
-              </template>
-            </VxeColumn>
-            <VxeColumn
-              v-else-if="host.isSheetChoiceColumn(column)"
-              :field="column.key"
-              :title="host.sheetColumnTitle(column)"
-              :width="host.sheetColumnWidth(column)"
-              :min-width="minWidth(column)"
-              :edit-render="host.sheetCustomEditRender"
-              :formatter="host.sheetFormatter(column)"
-            >
-              <template v-if="host.headerMenuStates?.[column.key]" #header>
-                <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
-              </template>
-              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
-                <slot :name="`cell-${column.key}`" :row="row" :column="column" />
-              </template>
-              <template #edit="{ row }">
                 <slot
-                  v-if="host.sheetEditSource === 'dblclick' && host.isSheetCustomPicker(column, row)"
+                  v-else-if="host.sheetEditSource === 'dblclick' && host.isSheetCustomPicker(column, row)"
                   name="picker"
                   :row="row"
                   :column="column"
@@ -248,26 +217,6 @@ function setSelectEditor(el) {
                   class-name="sheet-grid-editor"
                   @update:model-value="host.setSheetChoiceDirectValue(row, column, $event)"
                 />
-              </template>
-            </VxeColumn>
-            <VxeColumn
-              v-else
-              :field="column.key"
-              :title="host.sheetColumnTitle(column)"
-              :width="host.sheetColumnWidth(column)"
-              :min-width="minWidth(column)"
-              :align="column.align"
-              :header-align="column.align"
-              :show-overflow="column.wrap ? false : undefined"
-              :class-name="column.wrap ? 'sheet-wrap-cell' : undefined"
-              :edit-render="host.sheetEditRender(column)"
-              :formatter="host.sheetFormatter(column)"
-            >
-              <template v-if="host.headerMenuStates?.[column.key]" #header>
-                <WorkbenchHeaderLabel :label="column.label" v-bind="host.headerMenuStates[column.key]" />
-              </template>
-              <template v-if="usesPassedCellSlot(column)" #default="{ row }">
-                <slot :name="`cell-${column.key}`" :row="row" :column="column" />
               </template>
             </VxeColumn>
           </template>

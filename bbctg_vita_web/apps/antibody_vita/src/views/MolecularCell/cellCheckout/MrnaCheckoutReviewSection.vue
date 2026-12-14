@@ -1,10 +1,14 @@
 <template>
-  <section class="checkout-block">
-    <div class="block-head">
-      <h3 class="block-title">mRNA</h3>
-      <el-button size="small" :loading="exporting" @click="exportSheet">导出表格</el-button>
-    </div>
-    <el-card shadow="never" class="checkout-card list-table-card">
+  <CheckoutSection title="mRNA">
+    <template #actions>
+      <el-button :loading="exporting" @click="exportSheet">导出</el-button>
+    </template>
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <el-table
         v-loading="loading"
         :data="list"
@@ -28,9 +32,9 @@
           </template>
         </el-table-column>
         <el-table-column prop="applicant" label="申请人" width="100" show-overflow-tooltip />
-        <el-table-column label="审核" width="160">
+        <el-table-column v-if="canReview" label="审核" width="144" align="center">
           <template #default="{ row }">
-            <div v-if="canReview && row.status === '待审核'" class="row-actions">
+            <WorkbenchRowActionGroup v-if="row.status === '待审核'">
               <el-button
                 size="small"
                 type="primary"
@@ -44,24 +48,20 @@
               >
                 驳回
               </el-button>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </el-table-column>
       </el-table>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </el-card>
-  </section>
+    </WorkbenchTableCard>
+  </CheckoutSection>
 </template>
 
 <script>
-import { ElButton, ElCard, ElMessage, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { ElButton, ElMessage, ElTable, ElTableColumn, ElTag } from 'element-plus'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
+import CheckoutSection from './CheckoutSection.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import { exportMrnaCheckouts, fetchMrnaCheckouts, reviewMrnaCheckout } from '#/api/molecularMrna'
@@ -77,8 +77,9 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
-    WorkbenchPagination,
+    CheckoutSection,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElTable,
     ElTableColumn,
     ElTag,
@@ -134,30 +135,3 @@ export default {
   },
 }
 </script>
-
-<style scoped>
-.checkout-block {
-  margin-bottom: 18px;
-}
-
-.block-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.block-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.checkout-card {
-  border-radius: 8px;
-}
-
-</style>

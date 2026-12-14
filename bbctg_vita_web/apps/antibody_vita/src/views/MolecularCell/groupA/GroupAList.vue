@@ -1,15 +1,12 @@
 <template>
   <div class="workbench-list-page group-a-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">A组构建</h1>
-        <p class="page-subtitle">自己新建。有入库单后可以直接结题，入库单和转染单都有才能交到质粒转染。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-        <ElButton size="small" type="primary" :loading="creating" @click="createOrder">新建</ElButton>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="A组构建"
+      subtitle="点击工单查看详情，点击状态卡筛选。"
+      :total="total"
+    >
+      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
+    </WorkbenchPageHeader>
 
     <WorkbenchStatusTiles
       :items="statusTiles"
@@ -26,7 +23,12 @@
       @reset="reset"
     />
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-loading="loading"
         :data="list"
@@ -103,7 +105,7 @@
             >{{ row.transfection_order_id }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canHandoff" label="操作" width="360" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="284" align="center" fixed="right">
           <template #default="{ row }">
             <GroupARowActions
               :row="row"
@@ -116,13 +118,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -302,9 +298,9 @@
 </template>
 
 <script>
+import { Plus } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElInput,
   ElMessage,
@@ -315,9 +311,10 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
@@ -382,18 +379,21 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElDatePicker,
     ElInput,
-    WorkbenchPagination,
     WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
     WorkbenchStatusTiles,
+    WorkbenchTableCard,
     ElTable,
     ElTableColumn,
     ElUpload,
     GroupARowActions,
     WorkbenchDrawer,
     WorkbenchStatusEditor,
+  },
+  setup() {
+    return { Plus }
   },
   data() {
     return {

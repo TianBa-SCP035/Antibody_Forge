@@ -1,24 +1,25 @@
 <template>
   <div class="workbench-list-page lnp-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">mRNA 库</h1>
-        <p class="page-subtitle">位置从 1-1-1-A1 往后放。批量入库不填位置。批量出库先申请，审核通过才扣。图按类型上传。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">预警 {{ alertCount }} 条</span>
-        <ElButton size="small" @click="downloadStockTemplate">入库模板</ElButton>
+    <WorkbenchPageHeader
+      title="mRNA 库"
+      subtitle="批量入库无需填写位置，批量出库审核通过后扣减库存。"
+      :summary="`预警 ${alertCount} 条`"
+    >
+      <div class="action-pair">
+        <ElButton @click="downloadStockTemplate">入库模板</ElButton>
         <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
-          <ElButton size="small" :loading="importingStock">批量入库</ElButton>
+          <ElButton :loading="importingStock">批量入库</ElButton>
         </ElUpload>
-        <ElButton size="small" @click="downloadCheckoutTemplate">出库模板</ElButton>
-        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
-          <ElButton size="small" :loading="importingCheckout">批量出库</ElButton>
-        </ElUpload>
-        <ElButton size="small" type="primary" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
-        <ElButton size="small" type="primary" :loading="creating" @click="createStock">入库</ElButton>
       </div>
-    </div>
+      <div class="action-pair">
+        <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
+        <ElUpload accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
+          <ElButton :loading="importingCheckout">批量出库</ElButton>
+        </ElUpload>
+      </div>
+      <ElButton :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
+      <ElButton type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
+    </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
@@ -33,7 +34,12 @@
       />
     </WorkbenchKeywordFilter>
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-if="viewMode === 'workbench'"
         v-loading="loading"
@@ -69,9 +75,9 @@
         </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
           <template #default="{ row }">
-            <div class="action-cell" @click.stop>
+            <WorkbenchRowActionGroup round>
               <ElButton
-                class="list-table-action-btn mol-round-action"
+                class="list-table-action-btn"
                 type="danger"
                 plain
                 round
@@ -81,7 +87,7 @@
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -105,13 +111,7 @@
           </ElTag>
         </template>
       </WorkbenchSheet>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -201,11 +201,10 @@
 </template>
 
 <script>
-import { Delete, Upload } from '@element-plus/icons-vue'
+import { Delete, Plus, Upload } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
-  ElCard,
   ElDialog,
   ElImage,
   ElInput,
@@ -219,8 +218,10 @@ import {
   ElUpload,
 } from 'element-plus'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
@@ -255,12 +256,13 @@ export default {
   listFilterKey: 'mrnaLibrary',
   components: {
     ElButton,
-    ElCard,
     ElImage,
     ElInput,
     ElOption,
-    WorkbenchPagination,
     WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -283,10 +285,11 @@ export default {
     },
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
+  setup() {
+    return { Delete, Plus, Upload }
+  },
   data() {
     return {
-      Upload,
-      Delete,
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
       listTableHeight: 480,
@@ -746,12 +749,6 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.action-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .qc-batch {
   display: flex;
   flex-direction: column;

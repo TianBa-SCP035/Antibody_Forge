@@ -6,6 +6,7 @@ import { uniqueNames } from '#/utils/userOptions'
 import { cleanFieldValue, joinTags, multiValues, splitTags } from './fieldSchema'
 import { syncTextareaHeights } from './textareaHeights'
 
+const EXPANDED_ROW_SELECTOR = '.wb-row-expand, .el-table__expanded-cell'
 const DRAWER_KEEP_OPEN_SELECTOR = [
   '.el-drawer',
   '.el-popper',
@@ -20,8 +21,7 @@ const DRAWER_KEEP_OPEN_SELECTOR = [
   '[role="dialog"]',
   '[data-dismissable-modal]',
   // 工作台表格可选展开区（转染 PCR 板号）。点这里不关抽屉。
-  '.wb-row-expand',
-  '.el-table__expanded-cell',
+  EXPANDED_ROW_SELECTOR,
 ].join(', ')
 const DRAWER_ROW_SELECTOR = '.el-table__row, .vxe-body--row, .action-cell, .sort-column-cell, .sort-cell'
 const ROW_CLICK_IGNORE_SELECTOR = [
@@ -35,8 +35,7 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   '.sort-cell',
   '.workbench-status-tag',
   '.wb-color-mark-btn',
-  '.wb-row-expand',
-  '.el-table__expanded-cell',
+  EXPANDED_ROW_SELECTOR,
 ].join(', ')
 const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/
 const TARGET_KEYS = ['target_codes', 'target_name']
@@ -264,18 +263,20 @@ export default {
       row[key] = value
       return this.persistRow(row, key)
     },
-    /** 保存回来的值写回列表行、抽屉副本和基线；副本里还没存的字段不覆盖。 */
+    /** 保存回包、刷新列表共用：先按旧基线保护未保存的字段及其关联键，再回填副本。 */
+    syncDrawerRowFields(source, keys = Object.keys(source)) {
+      const dirty = new Set(this.drawerDirtyFields().flatMap((key) => this.drawerValueKeys(key)))
+      keys.forEach((key) => {
+        if (key === 'id' || !(key in source) || dirty.has(key)) return
+        this.editingRow[key] = source[key] == null ? source[key] : JSON.parse(JSON.stringify(source[key]))
+      })
+      this.onDrawerRowSynced(this.editingRow)
+    },
     applySavedFields(saved, fields) {
       if (!saved?.id) return
       this.patchExistingListRow(saved, fields)
       if (this.editingId === saved.id && this.editingRow) {
-        const dirty = new Set(this.drawerDirtyFields().flatMap((key) => this.drawerValueKeys(key)))
-        const keys = fields?.length ? this.savedFieldKeys(fields) : Object.keys(saved)
-        keys.forEach((key) => {
-          if (key === 'id' || !(key in saved) || dirty.has(key)) return
-          this.editingRow[key] = saved[key] == null ? saved[key] : JSON.parse(JSON.stringify(saved[key]))
-        })
-        this.onDrawerRowSynced(this.editingRow)
+        this.syncDrawerRowFields(saved, fields?.length ? this.savedFieldKeys(fields) : undefined)
       }
       this.updateRowBaseline(saved)
     },
@@ -342,8 +343,10 @@ export default {
       if (expandFocused) active.blur()
       const row = this.editingRow
       if (!row?.id) return expandFocused ? this.awaitRowSaves() : Promise.resolve(true)
-      this.takeTypedDrawerDate()
-      if (active instanceof HTMLElement && active.closest('.el-drawer, .wb-row-expand')) active.blur()
+      if (!expandFocused) {
+        this.takeTypedDrawerDate()
+        if (active instanceof HTMLElement && active.closest('.el-drawer')) active.blur()
+      }
       const dirty = this.drawerDirtyFields(row)
       const targetDirty = dirty.some((key) => TARGET_KEYS.includes(key))
       dirty
@@ -381,12 +384,7 @@ export default {
       if (this.editingRow && this.editingId != null && !selected) {
         this.closeDrawer()
       } else if (selected) {
-        const dirty = new Set(this.drawerDirtyFields().flatMap((key) => this.drawerValueKeys(key)))
-        Object.keys(selected).forEach((key) => {
-          if (key === 'id' || dirty.has(key)) return
-          this.editingRow[key] = selected[key] == null ? selected[key] : JSON.parse(JSON.stringify(selected[key]))
-        })
-        this.onDrawerRowSynced(this.editingRow)
+        this.syncDrawerRowFields(selected)
       }
       this.list.forEach((row) => this.updateRowBaseline(row))
     },

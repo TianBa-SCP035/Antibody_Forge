@@ -1,31 +1,21 @@
 <template>
-  <div class="app-container cell-checkout-page">
-    <div class="page-header">
-      <h2 class="page-title">出库审核</h2>
-    </div>
+  <div class="workbench-list-page cell-checkout-page">
+    <WorkbenchPageHeader title="出库审核" />
 
     <MrnaCheckoutReviewSection v-if="canSeeMrna" ref="mrnaSection" :can-review="canReviewMrna" />
 
-    <section v-if="canSeeCell" class="checkout-block">
-      <div class="block-head">
-        <div>
-          <h3 class="block-title">细胞</h3>
-          <p class="page-subtitle">
-            冻存细胞出库申请集中审核与库管质控，仅库管可执行质控及通过/驳回出库。
-          </p>
-        </div>
-        <div class="header-actions">
-          <el-radio-group v-model="status" size="default" @change="load">
-            <el-radio-button v-for="tab in statusTabs" :key="tab.value" :value="tab.value">
-              {{ tab.label }}
-            </el-radio-button>
-          </el-radio-group>
-          <el-button :loading="exporting" @click="exportSelected">导出</el-button>
-          <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-        </div>
-      </div>
+    <CheckoutSection v-if="canSeeCell" title="细胞">
+      <template #actions>
+        <el-radio-group v-model="status" size="default" @change="load">
+          <el-radio-button v-for="tab in statusTabs" :key="tab.value" :value="tab.value">
+            {{ tab.label }}
+          </el-radio-button>
+        </el-radio-group>
+        <el-button :loading="exporting" @click="exportSelected">导出</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
+      </template>
 
-      <el-card shadow="never" class="checkout-card list-table-card">
+      <el-card shadow="never" class="list-table-card">
       <div class="table-meta">
         <span class="meta-hint">
           点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
@@ -292,7 +282,7 @@
         </el-table-column>
       </el-table>
     </el-card>
-    </section>
+    </CheckoutSection>
   </div>
 </template>
 
@@ -331,6 +321,8 @@ import { MRNA_REVIEW } from '#/api/molecularMrna'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { listRequestMixin } from '#/utils/listPage'
 import { canHold, canReviewAsHolder, CHECKOUT_MANAGE } from '#/utils/molecularManage'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import CheckoutSection from './CheckoutSection.vue'
 import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
 import { fetchFileBlob } from '#/utils/file-resource'
@@ -347,6 +339,8 @@ export default {
   name: 'CellCheckoutReviewPage',
   mixins: [listRequestMixin],
   components: {
+    CheckoutSection,
+    WorkbenchPageHeader,
     ElButton,
     ElCard,
     ElImage,
@@ -787,63 +781,14 @@ export default {
 }
 </script>
 
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.cell-checkout-page {
-  padding: 16px 20px;
-}
-
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 14px;
-}
-
-.block-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.block-title {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-.page-subtitle {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.checkout-card {
-  border-radius: 8px;
-}
-
 .table-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   margin-bottom: 10px;
   font-size: 12px;
   color: var(--el-text-color-secondary);

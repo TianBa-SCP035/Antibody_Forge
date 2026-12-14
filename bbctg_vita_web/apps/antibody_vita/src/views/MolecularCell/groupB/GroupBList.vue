@@ -1,15 +1,12 @@
 <template>
   <div class="workbench-list-page group-b-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">B组抗原细胞系质粒构建</h1>
-        <p class="page-subtitle">手工新建。格子里直接改。点开始按改造类型开工，点完成写成当天并结题，点结题把结束日期改成当天。结题和已完成之后这一行不能再改。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-        <ElButton v-if="canEdit" size="small" type="primary" :loading="creating" @click="createOrder">新建</ElButton>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="B组抗原细胞系质粒构建"
+      subtitle="可直接在表格中编辑，结题或已完成的工单只读。"
+      :total="total"
+    >
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
+    </WorkbenchPageHeader>
 
     <WorkbenchStatusTiles
       :items="statusTiles"
@@ -25,7 +22,12 @@
       @reset="reset"
     />
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <ElTable
         v-loading="loading"
         :data="list"
@@ -264,7 +266,7 @@
             <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="240" fixed="right" align="center">
+        <ElTableColumn label="操作" width="196" fixed="right" align="center">
           <template #default="{ row }">
             <GroupBRowActions
               v-if="!isTerminalStatus(row.status)"
@@ -276,20 +278,14 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
   </div>
 </template>
 
 <script>
+import { Plus } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElInput,
   ElMessage,
@@ -301,9 +297,10 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { notifyApiError } from '#/api/errors'
 import {
@@ -354,18 +351,21 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElDatePicker,
     ElInput,
     ElOption,
-    WorkbenchPagination,
     WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
     WorkbenchStatusTiles,
+    WorkbenchTableCard,
     GroupBRowActions,
     ElSelect,
     ElTable,
     ElTableColumn,
     WorkbenchStatusEditor,
+  },
+  setup() {
+    return { Plus }
   },
   data() {
     return {

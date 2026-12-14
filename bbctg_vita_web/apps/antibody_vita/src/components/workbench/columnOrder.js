@@ -151,13 +151,16 @@ export function createColumnOrder(
     return merge(readStore()?.order || [])
   }
 
-  function loadHidden() {
-    const store = readStore()
+  function hiddenKeys(store) {
     if (!store) return sanitizeHidden(defaultHidden)
     const seen = new Set((store.order || []).map((key) => String(key || '')))
     const storedHidden = sanitizeHidden(store.hidden || [])
     const unseen = sanitizeHidden(defaultHidden).filter((key) => !seen.has(key))
     return sanitizeHidden([...storedHidden, ...unseen])
+  }
+
+  function loadHidden() {
+    return hiddenKeys(readStore())
   }
 
   function loadWidths() {
@@ -168,7 +171,18 @@ export function createColumnOrder(
     return readStore()?.colors || {}
   }
 
-  function save(columns, hidden) {
+  // 工作台一次恢复整份偏好，Excel 仍可按需单独读列宽或共用的颜色。
+  function loadPreferences() {
+    const store = readStore()
+    return {
+      orderedColumns: merge(store?.order),
+      hiddenKeys: hiddenKeys(store),
+      columnWidths: store?.widths || {},
+      columnColors: store?.colors || {},
+    }
+  }
+
+  function save(columns, hidden, colors) {
     const stored = readStore()
     write({
       order: (columns || []).map((column) => column.key),
@@ -176,22 +190,18 @@ export function createColumnOrder(
         hidden !== undefined ? hidden : (Array.isArray(stored?.hidden) ? stored.hidden : defaultHidden),
       ),
       widths: stored?.widths || {},
-      colors: stored?.colors || {},
+      colors: colors === undefined ? stored?.colors || {} : sanitizeColors(colors),
     })
   }
 
   // 只调了列宽或颜色时不写 order/hidden，免得把默认列序和显示字段固化下来。
-  function patch(fields) {
-    const stored = readStore()
-    write(stored ? { order: stored.order, hidden: stored.hidden, widths: stored.widths, colors: stored.colors, ...fields } : fields)
-  }
-
   function saveWidth(key, width) {
-    patch({ widths: sanitizeWidths({ ...readStore()?.widths, [key]: width }) })
+    const stored = readStore()
+    write({ ...stored, widths: sanitizeWidths({ ...stored?.widths, [key]: width }) })
   }
 
   function saveColors(colors) {
-    patch({ colors: sanitizeColors(colors) })
+    write({ ...readStore(), colors: sanitizeColors(colors) })
   }
 
   function clear() {
@@ -202,5 +212,5 @@ export function createColumnOrder(
     }
   }
 
-  return { clear, load, loadColors, loadHidden, loadWidths, merge, move, save, saveColors, saveWidth }
+  return { clear, load, loadColors, loadHidden, loadPreferences, loadWidths, merge, move, save, saveColors, saveWidth }
 }

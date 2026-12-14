@@ -9,7 +9,7 @@ NGS入库记录按同一次点击的 batch_key 计，同一批算 1；空的仍�
 
 from __future__ import annotations
 
-from sqlalchemy import case, func, inspect, select
+from sqlalchemy import and_, case, func, inspect, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError, NotFoundError
@@ -51,23 +51,43 @@ def _can_open(context: UserContext, key: str) -> bool:
 
 
 def counts(db: Session, context: UserContext) -> dict[str, int]:
-    view_scope = library_type_scope(context.permissions, context.is_superuser)
+    # 普通菜单一次分组统计。建库按可管理类型、出库按单据种类限制，不能只按菜单名合计。
+    visible = {key for key in MENU_KEYS if _can_open(context, key)}
+    managed = {key for key in visible if key != "library" and can_manage(context, key)}
+    library_scope = library_manage_scope(context) if "library" in visible else frozenset()
+    include_library = library_scope is None or bool(library_scope)
+    if not managed and not include_library:
+        return {}
+    if not _table_ready(db):
+        return {}
+
+    pending = MolecularMenuPending
+    ordinary = managed - {"library_inbound", "lnp_weekly", "cell_checkout"}
+    restrictions = []
+    if ordinary:
+        restrictions.append(_open_where(ordinary))
+    if include_library:
+        restrictions.append(_open_where(["library"], scope=library_scope))
+    if "cell_checkout" in managed:
+        kinds = [_KIND_CELL]
+        if context.holds(MRNA_CHECKOUT_REVIEW_PERMISSION):
+            kinds.append(_KIND_MRNA)
+        restrictions.append(_open_where(["cell_checkout"], kinds))
+
     result: dict[str, int] = {}
-    for key in MENU_KEYS:
-        if not _can_open(context, key):
-            continue
-        if key == "library":
-            scope = library_manage_scope(context)
-            if scope is not None and not scope:
-                continue
-        elif not can_manage(context, key):
-            continue
-        else:
-            scope = view_scope
-        value = _count_key(db, context, key, scope)
-        if value:
-            result[key] = value
-    return result
+    if restrictions:
+        stmt = (
+            select(pending.module_key, func.count())
+            .where(or_(*restrictions))
+            .group_by(pending.module_key)
+        )
+        result.update(db.execute(stmt).all())
+    if "library_inbound" in managed:
+        scope = library_type_scope(context.permissions, context.is_superuser)
+        result["library_inbound"] = _count_library_inbound(db, scope)
+    if "lnp_weekly" in managed:
+        result["lnp_weekly"] = _count_weekly(db)
+    return {key: value for key, value in result.items() if value}
 
 
 def mark_viewed(db: Session, context: UserContext, module_key: str) -> dict[str, int]:
@@ -123,12 +143,15 @@ def sync_scope(db: Session, module_key: str, entity_id: int | None, scope_key: s
         row.scope_key = scope_key
 
 
-def _open_filters(module_key: str, kind: str = _KIND_ORDER):
-    return [
-        MolecularMenuPending.module_key == module_key,
-        MolecularMenuPending.kind == kind,
+def _open_where(keys, kinds=(_KIND_ORDER,), *, scope: frozenset[str] | None = None):
+    condition = and_(
+        MolecularMenuPending.module_key.in_(keys),
+        MolecularMenuPending.kind.in_(kinds),
         MolecularMenuPending.cleared_at.is_(None),
-    ]
+    )
+    if scope is not None:
+        condition &= MolecularMenuPending.scope_key.in_(scope)
+    return condition
 
 
 def forget_now(db: Session, module_key: str, entity_ids, *, kind: str = _KIND_ORDER) -> None:
@@ -138,7 +161,7 @@ def forget_now(db: Session, module_key: str, entity_ids, *, kind: str = _KIND_OR
         return
     rows = db.scalars(
         select(MolecularMenuPending).where(
-            *_open_filters(module_key, kind),
+            _open_where([module_key], [kind]),
             MolecularMenuPending.entity_id.in_(ids),
         )
     ).all()
@@ -161,37 +184,7 @@ def _table_ready(db: Session) -> bool:
     return ready
 
 
-def _count_key(db: Session, context: UserContext, key: str, scope: frozenset[str] | None) -> int:
-    if key == "cell_checkout":
-        return _count_checkout(db, context)
-    if key == "lnp_weekly":
-        return _count_weekly(db, context)
-    if key in ("library", "library_inbound"):
-        return _open_count(db, key, scope_keys=scope)
-    return _open_count(db, key)
-
-
-def _open_count(
-    db: Session,
-    module_key: str,
-    *,
-    kind: str = _KIND_ORDER,
-    scope_keys: frozenset[str] | None = None,
-) -> int:
-    if not _table_ready(db):
-        return 0
-    filters = _open_filters(module_key, kind)
-    if scope_keys is not None:
-        if not scope_keys:
-            return 0
-        filters.append(MolecularMenuPending.scope_key.in_(tuple(scope_keys)))
-    if module_key == "library_inbound":
-        return _count_library_inbound(db, filters)
-    value = db.scalar(select(func.count()).select_from(MolecularMenuPending).where(*filters))
-    return int(value or 0)
-
-
-def _count_library_inbound(db: Session, filters) -> int:
+def _count_library_inbound(db: Session, scope: frozenset[str] | None) -> int:
     """未清的入库未读按 batch_key 去重。空的各算各的。不改未读行。"""
     batch = MolecularLibraryInbound.batch_key
     filled = func.nullif(func.trim(batch), "")
@@ -203,29 +196,19 @@ def _count_library_inbound(db: Session, filters) -> int:
         select(grouped + loose)
         .select_from(MolecularMenuPending)
         .outerjoin(MolecularLibraryInbound, linked)
-        .where(*filters)
+        .where(_open_where(["library_inbound"], scope=scope))
     )
     return int(value or 0)
 
 
-def _count_checkout(db: Session, context: UserContext) -> int:
-    # counts 已验证管理人身份，废弃的出库页面码不再决定是否统计。
-    total = _open_count(db, "cell_checkout", kind=_KIND_CELL)
-    if context.holds(MRNA_CHECKOUT_REVIEW_PERMISSION):
-        total += _open_count(db, "cell_checkout", kind=_KIND_MRNA)
-    return total
-
-
-def _count_weekly(db: Session, _context: UserContext) -> int:
+def _count_weekly(db: Session) -> int:
     from modules.molecular_cell.lnp.weekly_service import STATUS_DONE
 
-    if not _table_ready(db):
-        return 0
     stmt = (
         select(func.count())
         .select_from(MolecularMenuPending)
         .join(MolecularLnpWeekly, MolecularLnpWeekly.id == MolecularMenuPending.entity_id)
-        .where(*_open_filters("lnp_weekly"), MolecularLnpWeekly.status == STATUS_DONE)
+        .where(_open_where(["lnp_weekly"]), MolecularLnpWeekly.status == STATUS_DONE)
     )
     value = db.scalar(stmt)
     return int(value or 0)

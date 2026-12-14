@@ -216,7 +216,7 @@ class MolecularPrimerPlateWell(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     plate_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_primer_plate.id"),
+        ForeignKey("molecular_primer_plate.id", name="fk_molecular_primer_plate_well_plate"),
         nullable=False,
         comment="引物板ID",
     )
@@ -224,7 +224,7 @@ class MolecularPrimerPlateWell(Base):
     col_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="列1-12")
     primer_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_primer_index_catalog.id"),
+        ForeignKey("molecular_primer_index_catalog.id", name="fk_molecular_primer_plate_well_primer"),
         nullable=False,
         comment="引物字典ID",
     )
@@ -254,7 +254,7 @@ class MolecularLibraryResultPackage(Base):
     storage_prefix: Mapped[str] = mapped_column(String(1024), nullable=False, comment="包存储目录")
     owner_order_id: Mapped[int | None] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_library_order.id"),
+        ForeignKey("molecular_library_order.id", name="fk_molecular_library_result_package_owner_order"),
         comment="质检页上传所属工单",
     )
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
@@ -282,7 +282,7 @@ class MolecularLibraryResultFile(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     package_id: Mapped[int | None] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_library_result_package.id"),
+        ForeignKey("molecular_library_result_package.id", name="fk_molecular_library_result_file_package"),
         comment="所属测序包",
     )
     relative_path: Mapped[str | None] = mapped_column(
@@ -320,13 +320,13 @@ class MolecularLibraryResultLink(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     file_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_library_result_file.id"),
+        ForeignKey("molecular_library_result_file.id", name="fk_molecular_library_result_link_file"),
         nullable=False,
         comment="物理文件ID",
     )
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_library_order.id"),
+        ForeignKey("molecular_library_order.id", name="fk_molecular_library_result_link_order"),
         nullable=False,
         comment="文库工单ID",
     )
@@ -437,7 +437,7 @@ class MolecularTransfectionProtein(Base):
     mouse_strain: Mapped[str | None] = mapped_column(String(128), comment="小鼠品系")
     source_order_id: Mapped[int | None] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_transfection_order.id"),
+        ForeignKey("molecular_transfection_order.id", name="fk_molecular_transfection_protein_source_order"),
         comment="登记工单ID",
     )
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
@@ -472,13 +472,13 @@ class MolecularTransfectionItem(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_transfection_order.id"),
+        ForeignKey("molecular_transfection_order.id", name="fk_molecular_transfection_item_order"),
         nullable=False,
         comment="转染工单ID",
     )
     protein_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_transfection_protein.id"),
+        ForeignKey("molecular_transfection_protein.id", name="fk_molecular_transfection_item_protein"),
         nullable=False,
         comment="蛋白ID",
     )
@@ -496,7 +496,7 @@ class MolecularTransfectionFile(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_transfection_order.id"),
+        ForeignKey("molecular_transfection_order.id", name="fk_molecular_transfection_file_order"),
         nullable=False,
         comment="转染工单ID",
     )
@@ -558,7 +558,7 @@ class MolecularCellCheckoutItem(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     request_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_cell_checkout_request.id"),
+        ForeignKey("molecular_cell_checkout_request.id", name="fk_molecular_cell_checkout_item_request"),
         nullable=False,
         comment="申请单ID",
     )
@@ -606,7 +606,7 @@ class MolecularDetectionOrder(Base):
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")
     transfection_type: Mapped[str] = mapped_column(
-        String(16), nullable=False, default="PCR转染", comment="转染类型"
+        String(16), nullable=False, default="PCR转染", server_default="PCR转染", comment="转染类型"
     )
     instrument_on: Mapped[date | None] = mapped_column(Date, comment="上机日期")
     source_status: Mapped[str | None] = mapped_column(String(24), comment="来源状态")
@@ -621,7 +621,7 @@ class MolecularDetectionOrder(Base):
     synthesis_on: Mapped[date | None] = mapped_column(Date, comment="合成日期")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     sequence_analyst: Mapped[str | None] = mapped_column(String(64), comment="序列分析人")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="结题状态")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", server_default="进行中", comment="结题状态")
     conclusion: Mapped[str | None] = mapped_column(String(16), comment="结题方式")
     synthesis_order_id: Mapped[str | None] = mapped_column(String(32), comment="交接到的合成与验证单号")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
@@ -654,7 +654,7 @@ class MolecularDetectionFile(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_detection_order.id"),
+        ForeignKey("molecular_detection_order.id", name="fk_molecular_detection_file_order"),
         nullable=False,
         comment="检测单ID",
     )
@@ -704,7 +704,7 @@ class MolecularGroupAOrder(Base):
     strategy_url: Mapped[str | None] = mapped_column(String(1000), comment="项目策略地址")
     start_date: Mapped[date | None] = mapped_column(Date, comment="开始日期")
     conclude_date: Mapped[date | None] = mapped_column(Date, comment="结题日期")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", comment="状态")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", server_default="进行中", comment="状态")
     transfection_order_id: Mapped[str | None] = mapped_column(String(32), comment="交出去的转染单号")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(
@@ -737,7 +737,7 @@ class MolecularLnpOrder(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     lnp_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="下单号")
     source_key: Mapped[str | None] = mapped_column(String(80), comment="来源键，手建为空")
-    order_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="常规", comment="常规或冲击")
+    order_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="常规", server_default="常规", comment="常规或冲击")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     experiment_id: Mapped[str | None] = mapped_column(String(64), comment="实验号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点")
@@ -752,7 +752,7 @@ class MolecularLnpOrder(Base):
     other_component: Mapped[str | None] = mapped_column(String(64), comment="其它添加组分")
     owner_name: Mapped[str | None] = mapped_column(String(64), comment="项目负责人，第一版不自动填")
     concentration: Mapped[str | None] = mapped_column(String(64), comment="浓度，第一版不计算")
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="未开始", comment="制备状态")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="未开始", server_default="未开始", comment="制备状态")
     build_started_on: Mapped[date | None] = mapped_column(Date, comment="构建开始")
     build_finished_on: Mapped[date | None] = mapped_column(Date, comment="构建结束")
     linear_started_on: Mapped[date | None] = mapped_column(Date, comment="线性开始")
@@ -831,10 +831,10 @@ class MolecularMrnaCheckout(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     request_no: Mapped[str] = mapped_column(String(32), nullable=False, comment="出库单号")
     stock_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("molecular_mrna_stock.id"), nullable=False, comment="库存ID"
+        BigInteger, ForeignKey("molecular_mrna_stock.id", name="fk_molecular_mrna_checkout_stock"), nullable=False, comment="库存ID"
     )
     quantity: Mapped[str] = mapped_column(String(64), nullable=False, comment="出库量")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待审核", comment="审核状态")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待审核", server_default="待审核", comment="审核状态")
     applicant: Mapped[str | None] = mapped_column(String(64), comment="申请人")
     reviewer: Mapped[str | None] = mapped_column(String(64), comment="审核人")
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="审核时间")
@@ -858,7 +858,7 @@ class MolecularMrnaQcImage(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     stock_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("molecular_mrna_stock.id"), comment="匹配到的库存ID"
+        BigInteger, ForeignKey("molecular_mrna_stock.id", name="fk_molecular_mrna_qc_image_stock"), comment="匹配到的库存ID"
     )
     original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
     image_kind: Mapped[str | None] = mapped_column(String(32), comment="质检图类型")
@@ -868,7 +868,7 @@ class MolecularMrnaQcImage(Base):
     row_text: Mapped[str | None] = mapped_column(String(1000), comment="图右侧文字")
     parsed_target: Mapped[str | None] = mapped_column(String(128), comment="拆出的靶点名称")
     parsed_batch: Mapped[str | None] = mapped_column(String(64), comment="拆出的批号")
-    match_status: Mapped[str] = mapped_column(String(16), nullable=False, default="待选择", comment="已匹配或待选择")
+    match_status: Mapped[str] = mapped_column(String(16), nullable=False, default="待选择", server_default="待选择", comment="已匹配或待选择")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="上传时间"
@@ -919,7 +919,7 @@ class MolecularLnpWeekly(Base):
     antigen_name: Mapped[str | None] = mapped_column(String(255), comment="抗原名称")
     gap_note: Mapped[str | None] = mapped_column(String(255), comment="单次量对不上时的说明")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待确认", comment="确认状态")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="待确认", server_default="待确认", comment="确认状态")
     confirmed_by: Mapped[str | None] = mapped_column(String(64), comment="确认人")
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="确认时间")
     exported_on: Mapped[date | None] = mapped_column(Date, comment="交接单导出日期")
@@ -1059,7 +1059,7 @@ class MolecularGroupAFile(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_group_a_order.id"),
+        ForeignKey("molecular_group_a_order.id", name="fk_molecular_group_a_file_order"),
         nullable=False,
         comment="A组工单ID",
     )
@@ -1090,9 +1090,9 @@ class MolecularDetectionTarget(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+        BigInteger, ForeignKey("molecular_detection_order.id", name="fk_molecular_detection_target_order"), nullable=False, comment="检测单ID"
     )
-    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="行序")
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="行序")
     name: Mapped[str | None] = mapped_column(String(128), comment="名称")
     target_type: Mapped[str | None] = mapped_column(String(64), comment="类型")
     species: Mapped[str | None] = mapped_column(String(64), comment="种属")
@@ -1117,9 +1117,9 @@ class MolecularDetectionControl(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+        BigInteger, ForeignKey("molecular_detection_order.id", name="fk_molecular_detection_control_order"), nullable=False, comment="检测单ID"
     )
-    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="行序")
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="行序")
     name: Mapped[str | None] = mapped_column(String(128), comment="名称")
     catalog_batch: Mapped[str | None] = mapped_column(String(128), comment="货号批次")
     source: Mapped[str | None] = mapped_column(String(128), comment="来源")
@@ -1140,9 +1140,9 @@ class MolecularDetectionElisa(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+        BigInteger, ForeignKey("molecular_detection_order.id", name="fk_molecular_detection_elisa_order"), nullable=False, comment="检测单ID"
     )
-    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="板序")
+    sort_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="板序")
     qr_code: Mapped[str | None] = mapped_column(String(128), comment="二维码编号")
     immune_stage: Mapped[str | None] = mapped_column(String(64), comment="免疫阶段")
     dilutions: Mapped[list | None] = mapped_column(JSON, comment="八行稀释度")
@@ -1179,7 +1179,7 @@ class MolecularDetectionFacsFile(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
-        BigInteger, ForeignKey("molecular_detection_order.id"), nullable=False, comment="检测单ID"
+        BigInteger, ForeignKey("molecular_detection_order.id", name="fk_molecular_detection_facs_file_order"), nullable=False, comment="检测单ID"
     )
     original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
@@ -1210,7 +1210,7 @@ class MolecularLibraryInbound(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     order_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("molecular_library_order.id"),
+        ForeignKey("molecular_library_order.id", name="fk_molecular_library_inbound_order"),
         nullable=False,
         comment="文库工单ID",
     )
@@ -1258,12 +1258,14 @@ class MolecularLibraryInboundImage(Base):
 
 
 class MolecularMenuView(Base):
+    """早期按用户记录的打开时间。保留历史数据，不再作为菜单状态来源。"""
+
     __tablename__ = "molecular_menu_view"
     __log_label__ = "菜单已读"
     __audit_label__ = ("module_key",)
     __table_args__ = (
         UniqueConstraint("user_id", "module_key", name="uk_molecular_menu_view_user_module"),
-        {"comment": "分子与细胞菜单已读时间"},
+        {"comment": "分子与细胞菜单已读时间", "info": {"retired": True}},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
@@ -1284,7 +1286,7 @@ class MolecularMenuPending(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     module_key: Mapped[str] = mapped_column(String(32), nullable=False, comment="分子与细胞菜单")
-    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="order", comment="同一菜单下的单据种类")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="order", server_default="order", comment="同一菜单下的单据种类")
     entity_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="工单主键")
     scope_key: Mapped[str | None] = mapped_column(String(64), comment="建库类型，用来按范围计数")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="记成未读的时间")

@@ -49,7 +49,7 @@
         <template #header>
           <div
             class="wb-col-hd"
-            :class="{ 'is-movable': !isPinned(col.key) && !isAnchored(col.key), 'has-menu': Boolean(headerMenuStates?.[col.key]) }"
+            :class="{ 'is-movable': isMovable(col.key), 'has-menu': Boolean(headerMenuStates?.[col.key]) }"
             :data-col-key="isAnchored(col.key) ? undefined : col.key"
             @mousedown="onHeaderMouseDown($event, col)"
           >
@@ -94,7 +94,7 @@
           :key="col.key"
           class="wb-col-picker-item"
           :class="[columnTextClass(colorDraft[col.key]), { 'is-pinned': isPinned(col.key), 'is-anchored': isAnchored(col.key), 'is-dragging': pickerDragFrom === col.key }]"
-          :draggable="!isPinned(col.key) && !isAnchored(col.key)"
+          :draggable="isMovable(col.key)"
           @dragstart="onPickerDragStart($event, col)"
           @dragover.prevent="onPickerDragOver(col)"
           @dragend="onPickerDragEnd"
@@ -395,10 +395,19 @@ export default {
     }
   },
   computed: {
-    displayColumns() {
+    anchoredKeys() {
+      const keys = new Set(this.anchorColumns?.map((item) => item?.key))
+      for (const column of this.columns) {
+        if (column.anchored) keys.add(column.key)
+      }
+      return keys
+    },
+    visibleColumns() {
       const hidden = new Set(this.hiddenKeys)
-      const columns = this.orderedColumns.filter((column) => this.isPinned(column.key) || !hidden.has(column.key))
-      return this.placeAnchorColumn(columns)
+      return this.orderedColumns.filter((column) => this.isPinned(column.key) || !hidden.has(column.key))
+    },
+    displayColumns() {
+      return this.placeAnchorColumn(this.visibleColumns)
     },
   },
   created() {
@@ -438,15 +447,11 @@ export default {
           .map((column) => column.key),
       })
     },
-    persistColumns() {
-      this.columnOrder().save(this.orderedColumns, this.hiddenKeys)
+    persistColumns(colors) {
+      this.columnOrder().save(this.orderedColumns, this.hiddenKeys, colors)
     },
     reloadColumns() {
-      const order = this.columnOrder()
-      this.orderedColumns = order.load()
-      this.hiddenKeys = order.loadHidden()
-      this.columnWidths = order.loadWidths()
-      this.columnColors = order.loadColors()
+      Object.assign(this, this.columnOrder().loadPreferences())
     },
     resetColumnOrder() {
       this.columnOrder().clear()
@@ -474,9 +479,7 @@ export default {
     },
     openColumnPicker() {
       this.orderDraft = [...this.orderedColumns]
-      this.visibleDraft = this.orderDraft
-        .filter((column) => this.isPinned(column.key) || !this.hiddenKeys.includes(column.key))
-        .map((column) => column.key)
+      this.visibleDraft = this.visibleColumns.map((column) => column.key)
       this.colorDraft = { ...this.columnColors }
       this.pickerDragFrom = ''
       this.pickerOpen = true
@@ -495,14 +498,13 @@ export default {
       this.hiddenKeys = merged
         .filter((column) => !this.isPinned(column.key) && !visible.has(column.key))
         .map((column) => column.key)
-      this.persistColumns()
       this.columnColors = this.colorDraft
-      this.columnOrder().saveColors(this.columnColors)
+      this.persistColumns(this.columnColors)
       this.pickerOpen = false
       this.$emit('reorder', this.orderedColumns)
     },
     onPickerDragStart(event, column) {
-      if (this.isPinned(column.key) || this.isAnchored(column.key) || event.target?.closest?.('.el-checkbox__input')) {
+      if (!this.isMovable(column.key) || event.target?.closest?.('.el-checkbox__input')) {
         event.preventDefault()
         return
       }
@@ -511,7 +513,7 @@ export default {
       event.dataTransfer.setData('text/plain', column.key)
     },
     onPickerDragOver(column) {
-      if (!this.pickerDragFrom || this.isPinned(column.key) || this.isAnchored(column.key)) return
+      if (!this.pickerDragFrom || !this.isMovable(column.key)) return
       const next = this.columnOrder().move(this.orderDraft, this.pickerDragFrom, column.key)
       if (next !== this.orderDraft) this.orderDraft = next
     },
@@ -522,8 +524,10 @@ export default {
       return key === this.pinFirst || key === this.pinLast
     },
     isAnchored(key) {
-      if ((this.anchorColumns || []).some((item) => item?.key === key)) return true
-      return (this.columns || []).some((column) => column?.key === key && column.anchored)
+      return this.anchoredKeys.has(key)
+    },
+    isMovable(key) {
+      return !this.isPinned(key) && !this.isAnchored(key)
     },
     placeAnchorColumn(columns) {
       const extras = (this.anchorColumns || []).filter((item) => item?.key && item.after)
@@ -630,7 +634,7 @@ export default {
       this.columnOrder().saveWidth(key, width)
     },
     onHeaderMouseDown(event, column) {
-      if (event.button !== 0 || !event.shiftKey || this.isPinned(column.key) || this.isAnchored(column.key)) return
+      if (event.button !== 0 || !event.shiftKey || !this.isMovable(column.key)) return
       if (event.target?.closest?.('button, input, textarea, .el-button')) return
       event.preventDefault()
       this.drag = { from: column.key, to: column.key }
@@ -645,7 +649,7 @@ export default {
       const byKey = new Map()
       for (const el of wrap.querySelectorAll('.wb-col-hd[data-col-key]')) {
         const key = el.getAttribute('data-col-key') || ''
-        if (!key || this.isPinned(key) || this.isAnchored(key)) continue
+        if (!key || !this.isMovable(key)) continue
         const rect = el.getBoundingClientRect()
         if (rect.width <= 2) continue
         const prev = byKey.get(key)
@@ -680,9 +684,10 @@ export default {
       const move = this.drag
       this.unbindDrag()
       if (!move || move.from === move.to) return
-      const next = this.columnOrder().move(this.orderedColumns, move.from, move.to)
+      const order = this.columnOrder()
+      const next = order.move(this.orderedColumns, move.from, move.to)
       if (next === this.orderedColumns) return
-      const fixed = this.columnOrder().merge(next.map((column) => column.key))
+      const fixed = order.merge(next.map((column) => column.key))
       const same = fixed.length === this.orderedColumns.length
         && fixed.every((column, index) => column.key === this.orderedColumns[index].key)
       if (same) return

@@ -151,6 +151,8 @@ Excel 视图的表格一行 `<WorkbenchSheet v-else>`，外层的划选、复制
 
 ## 表头筛选与排序
 
+打开表头菜单只加载一次，切列、关闭或卸载会作废旧请求与待执行的搜索。加载失败保留原有勾选、排除及手动重新勾选的默认隐藏项，不用空结果覆盖当前筛选。
+
 页面通过 `headerMenuColumns` 登记有菜单的列。菜单支持升降序、按值包含/排除、空白/非空白和按类型适用的条件；颜色筛选由 `WorkbenchHeaderMenu.vue` 展示，数据列需在后端登记颜色条件。`WorkbenchColorMark` 只负责合成与验证页的单元格颜色编辑。
 
 `workbenchHeaderMenu.js` 使用 `listQuery.sort_field`、`listQuery.sort_dir` 和 `field_filters`。顶部筛选能表达的条件写回顶部控件；排除、空白、颜色等条件保留为表头条件。工具栏胶囊显示保留在表头的条件数并可一次清除。
@@ -257,9 +259,9 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 - [ ] 靶点页面提供 `GET /api/<module>/recorded_targets`，顶部筛选与编辑区使用对应共用组件。
 - [ ] 要队列排序：前端混入 `workbenchQueueSortMixin`，按上文“队列排序与优先级”配置 `workbenchApi.reorder`、实现 `isQueueTerminalRow`；后端接入 `sort_order`、`priority`、`POST /reorder` 和写入时队列同步。
 
-## 普通列表页接入清单（无 Excel、无抽屉）
+## 普通列表页接入清单
 
-表格用 `el-table`，新增和编辑走弹窗或详情页时按下面接入，参考流式工单列表。要多格编辑再接 Excel 视图。
+列表用 `WorkbenchPageHeader` 承载标题、摘要和页级操作。表格放入 `WorkbenchTableCard` 默认插槽，传 `query` 和 `total` 并监听 `size-change`、`current-change`，卡片内部已有分页器。双视图页保留 `listTableBody`、`WorkbenchDataTable`、`WorkbenchSheet` 和编辑补存流程。
 
 - [ ] 混入 `listPageMixin`（`utils/listPage.js`）。按需在前面加 `listTableLockMixin`、后面加 `workbenchHeaderMenuMixin`。
 - [ ] 要保留筛选的页面写独立 `listFilterKey`，`listQuery` 和表头条件自动存取，日期区间等用 `listFilterExtras()` / `restoreListFilterExtras(state)`。只在当前标签页记忆，退出登录清空。每次打开要按当天日期定位的页面不恢复旧周。

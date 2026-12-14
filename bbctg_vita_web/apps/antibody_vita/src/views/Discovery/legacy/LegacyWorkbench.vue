@@ -1,50 +1,26 @@
 <template>
-  <div class="legacy-workbench-page" :class="{ 'is-list-table-locked': listTableLocked }">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">发现旧工作台</h1>
-        <p class="page-subtitle">千鼠万抗 21–24 年 Beacon 上机表。默认工作台 13 列，Excel 是除级别外的全部列。有编辑权限时，工作台双击格子、Excel 里键入或粘贴，都只保存改过的那一格。没有编辑权限只能看和复制。右键「视图」恢复默认列。</p>
+  <div class="workbench-list-page legacy-workbench-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <WorkbenchPageHeader
+      title="发现旧工作台"
+      :subtitle="`千鼠万抗 2021–2024 年 Beacon 上机记录。${canEdit ? '双击单元格编辑。' : '仅可查看和复制。'}`"
+      :total="total"
+    />
+    <div class="filter-strip list-filter-controls">
+      <ElInput
+        v-for="(label, key) in filterFields"
+        :key="key"
+        v-model="listQuery[key]"
+        class="filter-field"
+        clearable
+        :placeholder="label"
+        :aria-label="label"
+        @keyup.enter="!$event.isComposing && handleFilter()"
+        @clear="handleFilter"
+      />
+      <div class="list-filter-actions">
+        <ElButton type="primary" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="reset">查询</ElButton>
+        <ElButton @click="reset">重置</ElButton>
       </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-      </div>
-    </div>
-
-    <div class="filter-strip">
-      <ElInput
-        v-model="listQuery.target_name"
-        class="filter-field"
-        clearable
-        placeholder="靶点"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElInput
-        v-model="listQuery.run_on"
-        class="filter-field"
-        clearable
-        placeholder="上机日期"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElInput
-        v-model="listQuery.mouse_type"
-        class="filter-field"
-        clearable
-        placeholder="鼠型"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElInput
-        v-model="listQuery.pm"
-        class="filter-field"
-        clearable
-        placeholder="PM"
-        @keyup.enter="handleFilter"
-        @clear="handleFilter"
-      />
-      <ElButton type="primary" @click="handleFilter">查询</ElButton>
-      <ElButton @click="reset">重置</ElButton>
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
@@ -52,7 +28,12 @@
       />
     </div>
 
-    <ElCard shadow="never" class="list-table-card">
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
@@ -98,29 +79,20 @@
         </WorkbenchDataTable>
         <WorkbenchSheet v-else empty-text="还没有旧上机记录" />
       </div>
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
-        :total="total"
-        :page-sizes="[20, 50, 100]"
-        layout="total, sizes, prev, pager, next"
-        class="list-pagination"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </ElCard>
+    </WorkbenchTableCard>
   </div>
 </template>
 
 <script>
-import { ElButton, ElCard, ElInput, ElMessage, ElPagination } from 'element-plus'
+import { ElButton, ElInput, ElMessage } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { LEGACY_WORKBENCH_EDIT, fetchLegacyWorkbenchList, saveLegacyWorkbench, batchSaveLegacyWorkbench } from '#/api/discoveryLegacy'
 import {
   WorkbenchDataTable,
+  WorkbenchPageHeader,
   WorkbenchSheet,
+  WorkbenchTableCard,
   WorkbenchViewToggle,
   createColumnOrder,
   defineFields,
@@ -243,13 +215,14 @@ function emptyQuery() {
 
 export default {
   name: 'DiscoveryLegacyWorkbench',
+  listFilterKey: 'discoveryLegacyWorkbench',
   components: {
     ElButton,
-    ElCard,
     ElInput,
-    ElPagination,
     WorkbenchDataTable,
+    WorkbenchPageHeader,
     WorkbenchSheet,
+    WorkbenchTableCard,
     WorkbenchViewToggle,
   },
   mixins: [
@@ -278,6 +251,7 @@ export default {
       loading: false,
       list: [],
       total: 0,
+      filterFields: { target_name: '靶点', run_on: '上机日期', mouse_type: '鼠型', pm: 'PM' },
       listQuery: emptyQuery(),
       editingCell: null,
       // 这三列要按内容撑开行高。固定行高加纵向虚拟滚动会把换行裁掉。
@@ -304,7 +278,7 @@ export default {
       return { ...this.listQuery }
     },
     reset() {
-      this.listQuery = emptyQuery()
+      this.listQuery = { ...emptyQuery(), limit: this.listQuery.limit }
       this.getList()
     },
     // 靶点名称不要连带靶点编号。这页没有编号列，也没有人员列。
@@ -389,21 +363,8 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.header-actions,
-.filter-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
 .filter-field {
-  width: 160px;
-}
-
-.list-pagination {
-  justify-content: flex-end;
-  margin-top: 8px;
+  width: min(160px, 100%);
 }
 
 .legacy-cell {

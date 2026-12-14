@@ -1,17 +1,21 @@
 <template>
   <div class="workbench-list-page blocking-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">阻断实验</h1>
-        <p class="page-subtitle">只显示免疫方案选了测阻断、并且已经选鼠确定的效价工单。点一行看板、结论和实验材料；测序下到发现工作台。</p>
-      </div>
-      <div class="header-actions">
-        <span v-if="!detail" class="total-count text-secondary">共 {{ total }} 条</span>
-        <el-button v-else @click="closeDetail">返回列表</el-button>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="阻断实验"
+      :subtitle="detail ? '' : '点击工单查看详情。'"
+      :total="detail ? undefined : total"
+    >
+      <el-button v-if="detail" @click="closeDetail">返回列表</el-button>
+    </WorkbenchPageHeader>
 
-    <el-card v-if="!detail" shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      v-if="!detail"
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <el-table
         v-loading="loading"
         :data="list"
@@ -55,13 +59,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <WorkbenchPagination
-        :query="listQuery"
-        :total="total"
-        @size-change="handleSizeChange"
-        @current-change="handleCurrentChange"
-      />
-    </el-card>
+    </WorkbenchTableCard>
 
     <div v-else v-loading="detailLoading" class="detail-wrap">
       <section class="conclusion-section">
@@ -258,7 +256,7 @@
 
 <script>
 import { DataAnalysis } from '@element-plus/icons-vue';
-import { ElButton, ElCard, ElCheckbox, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
+import { ElButton, ElCheckbox, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
 import { markRaw } from 'vue';
 import { useUserStore } from '@vben/stores';
 
@@ -268,7 +266,8 @@ import {
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
   DISCOVERY_WORKBENCH_PAGE,
 } from '#/api/discoveryWorkbench';
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue';
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue';
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue';
 import { listPageMixin } from '#/utils/listPage';
 import { notifyApiError } from '#/api/errors';
 import { fetchBlockingDetail, fetchBlockingList, saveBlockingBoard, saveBlockingConclusions, saveBlockingMaterials, saveIndexFile } from '#/api/serum';
@@ -345,11 +344,11 @@ export default {
   mixins: [listPageMixin],
   components: {
     ElButton,
-    ElCard,
     ElCheckbox,
     ElInput,
     ElOption,
-    WorkbenchPagination,
+    WorkbenchPageHeader,
+    WorkbenchTableCard,
     ElSelect,
     ElTable,
     ElTableColumn,

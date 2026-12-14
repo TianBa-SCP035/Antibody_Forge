@@ -10,6 +10,7 @@ import {
   uploadLibraryInboundImages,
 } from '#/api/molecularLibrary'
 import { notifyApiError } from '#/api/errors'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { canManageModule, INBOUND_MANAGE } from '#/utils/molecularManage'
@@ -123,13 +124,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="library-inbound-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">NGS入库记录</h1>
-        <p class="page-subtitle">按入库日期分开。每个库批次号单独上传图片，不限入库当天。原来文库位置里拆出来的孔位标成原有位置。</p>
-      </div>
-    </div>
+  <div class="workbench-list-page library-inbound-page">
+    <WorkbenchPageHeader
+      title="NGS入库记录"
+      subtitle="按日期分组，可按库批次号补传图片。历史孔位标为「原有位置」。"
+    />
 
     <img v-if="previewUrl" class="preview" :src="previewUrl" alt="">
     <section v-loading="loading" class="inbound-groups">
@@ -215,25 +214,25 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
+<style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.library-inbound-page {
-  padding: 12px 16px 24px;
-}
-
 .inbound-groups {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--list-page-gap);
+  min-width: 0;
 }
 
 .inbound-day {
   background: var(--el-bg-color);
-  border-radius: 8px;
+  border-radius: var(--list-surface-radius);
+  box-shadow: var(--list-surface-shadow);
   padding: 12px 12px 4px;
 }
 
 .inbound-day-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 8px;
@@ -278,7 +277,7 @@ onBeforeUnmount(() => {
 
 .preview {
   display: block;
-  max-width: 360px;
+  max-width: min(360px, 100%);
   max-height: 240px;
   margin-bottom: 8px;
 }

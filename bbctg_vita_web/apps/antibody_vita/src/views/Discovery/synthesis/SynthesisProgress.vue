@@ -221,17 +221,6 @@
           </div>
         </div>
         <div class="console-actions">
-          <el-select
-            v-if="!flowPending"
-            :model-value="cancelledMode(statusFilter)"
-            aria-label="已取消工单筛选"
-            style="width: 132px"
-            @change="changeCancelledMode"
-          >
-            <el-option label="不含已取消" value="hide" />
-            <el-option label="包含已取消" value="include" />
-            <el-option label="只看已取消" value="only" />
-          </el-select>
           <button
             type="button"
             class="ready-summary"
@@ -469,6 +458,7 @@
       :total="total"
       :page-sizes="[20, 50, 100, 200, 500]"
       show-jumper
+      show-when-empty
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
@@ -1256,7 +1246,6 @@ import {
   ElOption,
   ElOptionGroup,
   ElPopover,
-  ElSelect,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -1573,7 +1562,6 @@ export default {
     ElOption,
     ElOptionGroup,
     ElPopover,
-    ElSelect,
     ListFilterSelect,
     OwnerChip,
     Search,
@@ -2053,7 +2041,7 @@ export default {
     persistListFilters() {
       const key = this.listFilterStorageKey()
       if (!key) return
-      // 列头排序只在这一次打开里有效。关掉再进仍按合成日期从新到旧，不把上次点的列头记下来。
+      // 列头排序只在本次打开有效，重新进入使用各视图的服务端默认顺序。
       saveListFilters(key, {
         ...this.listFilterExtras(),
         listQuery: { ...this.listQuery, sort_field: '', sort_dir: '' },
@@ -2090,14 +2078,6 @@ export default {
       } catch (error) {
         notifyApiError(error, { messages: api.errors?.export || { default: '列表导出失败' } })
       }
-    },
-    cancelledMode,
-    changeCancelledMode(mode) {
-      const filter = withCancelledMode(this.statusFilter, mode)
-      this.listQuery.status = ''
-      this.dropHeaderFilter('status')
-      if (filter && !this.headerWriteTop('status', filter)) this.headerFilters.status = filter
-      this.handleFilter()
     },
     restoreAffinityResultColumn() {
       const mark = 'discoverySynthesisShowAffinityResult.v1'
@@ -3184,11 +3164,6 @@ export default {
       if (!payload.supply_mode) delete payload.supply_mode
       if (!payload.sort_field) delete payload.sort_field
       if (!payload.sort_dir) delete payload.sort_dir
-      // 没点列头时请求按合成日期从新到旧。流式待检测不带，仍走它自己的顺序。
-      if (!this.flowPending && !payload.sort_field) {
-        payload.sort_field = 'synthetic_date'
-        payload.sort_dir = 'desc'
-      }
       if (Array.isArray(this.syntheticDateRange) && this.syntheticDateRange.length === 2) {
         payload.synthetic_date_start = this.syntheticDateRange[0]
         payload.synthetic_date_end = this.syntheticDateRange[1]
@@ -3302,7 +3277,10 @@ export default {
     toggleQuickFilter(value) {
       this.listQuery.quick_filter = this.listQuery.quick_filter === value ? '' : value
       if (this.listQuery.quick_filter === 'unassigned' && cancelledMode(this.statusFilter) !== 'hide') {
-        return this.changeCancelledMode('hide')
+        const filter = withCancelledMode(this.statusFilter, 'hide')
+        this.listQuery.status = ''
+        this.dropHeaderFilter('status')
+        if (filter && !this.headerWriteTop('status', filter)) this.headerFilters.status = filter
       }
       this.handleFilter()
     },

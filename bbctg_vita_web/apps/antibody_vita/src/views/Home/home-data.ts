@@ -110,7 +110,7 @@ export interface QuickNavPresetView extends QuickNavSlot {
   url: string;
 }
 
-// 旧 ID 和展示样式只用于兼容偏好，不决定哪些业务页面可选。
+// 原有预设保留 ID、文案和图标，不决定哪些业务页面可选。
 const homeQuickNavPresetDefs: QuickNavPresetDef[] = [
   {
     id: 'serum-workbench',
@@ -265,9 +265,9 @@ export function getLocalizedQuickNavPresets(
       result.push({
         presetId: def?.id ?? url,
         url,
-        title: def && preferences.app.locale === 'en-US' ? $t(def.titleKey) : menu.name,
+        title: def ? $t(def.titleKey) : menu.name,
         subtitle: def ? $t(def.subtitleKey) : parentName,
-        icon: typeof menu.icon === 'string' ? menu.icon : def?.icon ?? 'lucide:layout-grid',
+        icon: def?.icon ?? (typeof menu.icon === 'string' ? menu.icon : 'lucide:layout-grid'),
         iconClass: def?.iconClass ?? 'bg-primary/10 text-primary',
       });
     }

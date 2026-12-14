@@ -7,6 +7,7 @@ defineProps({
   total: { type: Number, required: true },
   pageSizes: { type: Array, default: () => [20, 50, 100] },
   showJumper: Boolean,
+  showWhenEmpty: Boolean,
 })
 const emit = defineEmits(['current-change', 'size-change'])
 
@@ -26,8 +27,9 @@ function changePage(page) {
 
 <template>
   <ElPagination
-    v-show="total > 0"
+    v-show="total > 0 || showWhenEmpty"
     class="list-pagination"
+    :class="{ 'compact-pagination': !showJumper }"
     :current-page="query.page"
     :page-size="query.limit"
     :total="total"
@@ -41,8 +43,12 @@ function changePage(page) {
 <style scoped>
 .list-pagination {
   flex-wrap: wrap;
-  justify-content: flex-end;
   row-gap: 6px;
+}
+
+/* 带跳页的完整分页沿用 list-page-surface 的左对齐和间距。 */
+.compact-pagination {
+  justify-content: flex-end;
   margin-top: 8px;
 }
 </style>

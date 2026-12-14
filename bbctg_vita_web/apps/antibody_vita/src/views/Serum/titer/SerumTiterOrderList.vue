@@ -673,9 +673,9 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="240" align="center" class-name="titer-actions">
+        <el-table-column label="操作" fixed="right" width="216" align="center" class-name="titer-actions">
           <template #default="{ row }">
-            <WorkbenchRowActionGroup>
+            <el-button-group>
               <el-button
                 class="list-table-action-btn"
                 type="primary"
@@ -705,27 +705,12 @@
                 plain
                 :icon="TrendCharts"
                 :disabled="!canViewTiterPage || !canEditTiter(row)"
-                :title="!canViewTiterPage ? '没有效价数据页权限' : !canEditTiter(row) ? '没有此项目编辑权限' : ''"
+                :title="!canViewTiterPage ? '没有效价数据页权限' : !canEditTiter(row) ? '您没有权限编辑此项目' : ''"
                 @click="goTiterAudit(row)"
               >
                 数据
               </el-button>
-              <el-dropdown v-if="canEditTiterOrder() || canViewFlowOrders || showBlockingEntry(row)" trigger="click" placement="bottom-end">
-                <el-button
-                  class="list-table-action-btn more-actions"
-                  :icon="MoreFilled"
-                  title="更多操作"
-                  :aria-label="`${row.project_code || ''} 更多操作`"
-                />
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item v-if="canEditTiterOrder()" @click="openOrderDialog(row)">编辑效价工单</el-dropdown-item>
-                    <el-dropdown-item v-if="canViewFlowOrders" @click="openInstrumentFlowList(row)">关联流式工单</el-dropdown-item>
-                    <el-dropdown-item v-if="showBlockingEntry(row)" @click="goBlocking(row)">阻断实验</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-            </WorkbenchRowActionGroup>
+            </el-button-group>
           </template>
         </el-table-column>
         </el-table>
@@ -757,6 +742,7 @@
         :query="listQuery"
         :total="total"
         :page-sizes="[20, 50, 100, 200, 500]"
+        show-jumper
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />
@@ -868,11 +854,12 @@
 </template>
 
 <script>
-import { ArrowDown, DataAnalysis, Document, Download, MoreFilled, Plus, Refresh, Search, Tools, TrendCharts } from '@element-plus/icons-vue';
+import { ArrowDown, DataAnalysis, Document, Download, Plus, Refresh, Search, Tools, TrendCharts } from '@element-plus/icons-vue';
 import { defineComponent, h, markRaw } from 'vue';
 import * as XLSX from 'xlsx';
 import {
   ElButton,
+  ElButtonGroup,
   ElCard,
   ElDatePicker,
   ElDialog,
@@ -919,7 +906,6 @@ import {
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   WorkbenchPagination,
-  WorkbenchRowActionGroup,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench';
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
@@ -1455,6 +1441,7 @@ export default {
     ArrowDown,
     WorkbenchTargetFilter,
     ElButton,
+    ElButtonGroup,
     ElCard,
     ElDatePicker,
     ElDialog,
@@ -1479,7 +1466,6 @@ export default {
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     WorkbenchPagination,
-    WorkbenchRowActionGroup,
   },
   setup() {
     const userStore = useUserStore();
@@ -1550,7 +1536,6 @@ export default {
       DataAnalysis: markRaw(DataAnalysis),
       Document: markRaw(Document),
       Download: markRaw(Download),
-      MoreFilled: markRaw(MoreFilled),
       Plus: markRaw(Plus),
       Refresh: markRaw(Refresh),
       Search: markRaw(Search),
@@ -3239,10 +3224,10 @@ export default {
   white-space: nowrap;
 }
 
-.list-table-action-btn.more-actions {
-  width: 32px;
-  min-width: 32px;
-  padding: 0;
+.table-card :deep(.titer-actions .el-button-group) {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  vertical-align: middle;
 }
 
 .stats-strip {

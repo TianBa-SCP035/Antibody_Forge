@@ -43,14 +43,14 @@
 
     <WorkbenchPageHeader
       title="转染与表达"
-      subtitle="按状态筛选工单，点击行内「蛋白」在转染表中查看本单记录。"
+      subtitle="单细胞孔板交接来的 PCR 转染和自建的质粒转染。结题只改本单。PCR 交接交到检测与合成，质粒交接交到合成与验证。"
       :summary="`共 ${total} 条工单`"
     >
       <el-button :icon="Tickets" @click="openProteinLibrary">转染表</el-button>
       <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
     </WorkbenchPageHeader>
 
-    <WorkbenchStatusTiles :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
+    <WorkbenchStatusTiles single-row :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
 
     <div class="filter-strip list-filter-controls">
       <el-input

@@ -392,6 +392,13 @@ const HEADER_COLUMNS = {
   linear_started_on: { label: '线性开始', type: 'date' },
   linear_finished_on: { label: '线性结束', type: 'date' },
 }
+const KEYWORD_FIELDS = ['lnp_order_id', 'project_code', 'target_name', 'species', 'antigen_name', 'cage_position']
+const STAMP_FIELDS = {
+  build_start: 'build_started_on',
+  build_finish: 'build_finished_on',
+  linear_start: 'linear_started_on',
+  linear_finish: 'linear_finished_on',
+}
 
 const EDITABLE = [
   'order_kind',
@@ -428,7 +435,7 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 export default {
   name: 'LnpOrderList',
   listFilterKey: 'lnpOrderList',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS)],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
@@ -564,7 +571,8 @@ export default {
       this.invalidateMrnaDrafts()
       return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
     },
-    onPageLoaded() {
+    onPageLoaded(data) {
+      this.listQuery.page = data?.page || this.listQuery.page
       if (this.editingRow?.id) {
         const fresh = this.list.find((item) => item.id === this.editingRow.id)
         if (fresh) this.syncEditingOrder(fresh)
@@ -870,6 +878,7 @@ export default {
           const lipid = String(saved.lipid || '')
           this.lipidCustom = this.lipidPresets.includes(lipid) ? '' : lipid
         }
+        return this.refreshAfterSave(STAMP_FIELDS[action], 'status')
       } catch (error) {
         notifyApiError(error, { messages: { default: '记录日期失败' } })
       } finally {

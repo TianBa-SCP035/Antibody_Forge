@@ -1,7 +1,7 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request'
 
 // 普通列表和表头候选共用查询条件，候选的分页及本列条件由工作台与服务端去掉。
-export function orderListHeaders(path, columns, defaults = {}) {
+export function orderListHeaders(path, columns, defaults = {}, keywordFields) {
   const emptyQuery = (limit = 20) => ({
     page: 1, limit, keyword: '', sort_field: '', sort_dir: '', ...defaults,
   })
@@ -23,7 +23,8 @@ export function orderListHeaders(path, columns, defaults = {}) {
         const { keyword, sort_field } = this.listQuery
         const affectsQuery = fields.some((key) => this.headerFilters[key] || sort_field === key)
         const affectsStats = fields.includes('status') && 'status' in defaults
-        if (!affectsQuery && !affectsStats && !keyword?.trim()) return
+        const affectsKeyword = keyword?.trim() && (!keywordFields || fields.some((key) => keywordFields.includes(key)))
+        if (!affectsQuery && !affectsStats && !affectsKeyword) return
 
         // 保留页码和排序，让服务端重算总数、末页和状态卡。不要覆盖等待期间新输入的内容。
         const before = this.list

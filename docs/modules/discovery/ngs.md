@@ -7,7 +7,7 @@
 - **前端路由**：`/discovery/ngs`（`src/views/Discovery/ngs/NgsList.vue`）。
 - **菜单**：「抗体发现 → NGS测序」，需 `discovery.page.ngs` 和开关 `menu.discovery`、`menu.discovery.ngs`。分子与细胞里的「NGS入库记录」是另一页，开关独立。
 - **接口前缀**：`/api/discovery/ngs`。
-- **页面**：共用实验记录页头、状态卡片和分页。只读用户在工作台和 Excel 均保留「详情」，操作列宽 88px。编辑用户在工作台点行打开详情，操作列宽 184px；Excel 保留独立详情按钮，列宽 248px。
+- **页面**：共用实验记录页头、状态卡片和分页。状态卡片在桌面端单行等宽，窄屏自动换行。只读用户在工作台和 Excel 均保留「详情」，操作列宽 88px。编辑用户在工作台点行打开详情，操作列宽 184px；Excel 保留独立详情按钮，列宽 248px。
 
 | 权限码 | 作用 |
 |---|---|

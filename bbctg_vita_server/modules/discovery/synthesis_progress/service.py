@@ -1286,14 +1286,14 @@ def _affinity_recency_clauses():
     )
 
 
-def _synthetic_date_order():
-    """合成与验证没点列头时：合成日期从新到旧，没填的在最后。
-
-    同一天按 id 从新到旧。日期只认 NULL，不和空字符串比，也不 CAST。
-    """
-    has_date = DiscoverySynthesisOrder.synthetic_date.is_not(None)
+def _synthesis_target_order():
+    """同名记录相邻，组内先列有发货日期的，再按合成日期、ID 倒序。"""
+    name = func.coalesce(func.trim(DiscoverySynthesisOrder.target_name), "")
     return (
-        case((has_date, 0), else_=1),
+        case((name == "", 1), else_=0),
+        name.asc(),
+        case((DiscoverySynthesisOrder.arrival_date.is_not(None), 0), else_=1),
+        case((DiscoverySynthesisOrder.synthetic_date.is_not(None), 0), else_=1),
         DiscoverySynthesisOrder.synthetic_date.desc(),
         DiscoverySynthesisOrder.id.desc(),
     )
@@ -1345,7 +1345,7 @@ def _list_order(data: dict[str, Any] | None = None):
     if not field:
         if _flow_pending_locked(payload):
             return _flow_pending_order()
-        return _synthetic_date_order()
+        return _synthesis_target_order()
     return list_order_clauses(
         field,
         DiscoverySynthesisOrder.sort_order,

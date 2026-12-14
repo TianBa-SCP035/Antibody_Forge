@@ -78,12 +78,12 @@
 
     <WorkbenchPageHeader
       title="文库构建"
-      subtitle="入库和交接按勾选项办理，出库申请按建库编号筛选结果办理。"
+      subtitle="按实际建库工艺安排任务，记录必要来源、产物与质控信息。"
       :summary="`共 ${total} 条工单`"
     >
-      <div v-if="canOpenInboundRecords || canOpenCheckoutReview" class="action-pair">
-        <el-button v-if="canOpenInboundRecords" @click="openInboundRecords">NGS入库记录</el-button>
-        <el-button v-if="canOpenCheckoutReview" :icon="Stamp" @click="openCheckoutReview">出库审核</el-button>
+      <div v-if="canOpenInboundRecords() || canOpenCheckoutReview()" class="action-pair">
+        <el-button v-if="canOpenInboundRecords()" @click="openInboundRecords">NGS入库记录</el-button>
+        <el-button v-if="canOpenCheckoutReview()" :icon="Stamp" @click="openCheckoutReview">出库审核</el-button>
       </div>
       <div v-if="canEdit || canNgs" class="action-pair">
         <el-button v-if="canEdit" title="仅处理勾选的待入库工单" @click="inboundSelected">一键入库</el-button>
@@ -902,12 +902,6 @@ export default {
     canManageFiles() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_FILE_MANAGE)
     },
-    canOpenInboundRecords() {
-      return canViewManaged(useUserStore().userInfo, ...INBOUND_READ)
-    },
-    canOpenCheckoutReview() {
-      return canViewManaged(useUserStore().userInfo, ...CHECKOUT_READ)
-    },
     activeType() {
       return this.listQuery.build_type || ''
     },
@@ -1511,11 +1505,19 @@ export default {
       }
       this.$router.push({ name: 'DiscoveryNgs', query: { run: code } })
     },
+    canOpenCheckoutReview() {
+      return canViewManaged(useUserStore().userInfo, ...CHECKOUT_READ) && this.$router.hasRoute('CellCheckoutReview')
+    },
+    canOpenInboundRecords() {
+      return canViewManaged(useUserStore().userInfo, ...INBOUND_READ) && this.$router.hasRoute('LibraryInbound')
+    },
     openCheckoutReview() {
-      this.$router.push('/molecular-cell/cell-checkout')
+      if (!this.canOpenCheckoutReview()) return
+      this.$router.push({ name: 'CellCheckoutReview' })
     },
     openInboundRecords() {
-      this.$router.push('/molecular-cell/library-inbound')
+      if (!this.canOpenInboundRecords()) return
+      this.$router.push({ name: 'LibraryInbound' })
     },
     onSelectionChange(rows) {
       this.selectedRows = rows || []
@@ -1886,8 +1888,18 @@ export default {
   background: var(--list-page-bg);
 }
 
+.workbench-panel {
+  container-type: inline-size;
+}
+
 .stats-strip {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@container (max-width: 760px) {
+  .stats-strip {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  }
 }
 
 .filter-item {

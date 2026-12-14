@@ -132,17 +132,21 @@ export function restoreHeaderSelection(filter, preset = []) {
 }
 
 /** 默认勾选状态本身不是用户筛选。加载失败时原样保留值选，条件和颜色另行组装。 */
-export function headerSelectionPayload({ baseAll, exceptions, column, loadError, filter }) {
+export function headerSelectionPayload({ baseAll, exceptions, column, loadError, filter, baseItems }) {
   if (loadError) {
     const { values, exclude, include } = filter || {}
     return { ...(values && { values }), ...(exclude && { exclude }), ...(include && { include }) }
   }
   if (!baseAll) return { values: [...exceptions] }
   const preset = column?.defaultUnchecked || []
-  const include = preset.filter((value) => !exceptions.has(value))
-  if (!include.length && exceptions.size === preset.length) return {}
+  // 全选不能勾回当前范围没有列出的默认未选项，否则会意外退出阶段筛选。
+  const hidden = preset.filter((value) => baseItems && !baseItems.some((item) => item.value === value)
+    && !filter?.include?.includes(value))
+  const excluded = hidden.length ? new Set([...exceptions, ...hidden]) : exceptions
+  const include = preset.filter((value) => !excluded.has(value))
+  if (!include.length && excluded.size === preset.length) return {}
   const state = {}
-  if (exceptions.size) state.exclude = [...exceptions]
+  if (excluded.size) state.exclude = [...excluded]
   if (include.length) state.include = include
   return state
 }

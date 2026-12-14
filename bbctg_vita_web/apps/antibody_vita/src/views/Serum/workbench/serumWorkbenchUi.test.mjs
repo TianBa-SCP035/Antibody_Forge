@@ -37,7 +37,7 @@ test('工作台两种行状态均沿用蓝、绿、橙三色操作组', async ()
         Bottom: {}, CopyDocument: {}, Delete: {}, Document: {}, ViewIcon: {}, onDetailContextMenu() {},
       }),
       components: {
-        WorkbenchRowActionGroup: (_, { slots }) => h('div', slots.default()),
+        ElButtonGroup: (_, { slots }) => h('div', slots.default()),
         ElButton: (props, { slots }) => {
           buttons.push([slots.default()[0].children.trim(), props.type || 'default'])
           return h('button')

@@ -8,6 +8,7 @@ defineProps({
   total: { type: Number, required: true },
   pageSizes: { type: Array, default: undefined },
   showJumper: Boolean,
+  showWhenEmpty: Boolean,
 })
 defineEmits(['size-change', 'current-change'])
 </script>
@@ -20,6 +21,7 @@ defineEmits(['size-change', 'current-change'])
       :total="total"
       :page-sizes="pageSizes"
       :show-jumper="showJumper"
+      :show-when-empty="showWhenEmpty"
       @size-change="$emit('size-change', $event)"
       @current-change="$emit('current-change', $event)"
     />

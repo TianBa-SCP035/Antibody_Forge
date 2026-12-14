@@ -231,6 +231,7 @@ const HEADER_COLUMNS = {
   status: { label: '状态', type: 'enum' },
   remark: { label: '备注', type: 'text', values: 'recent' },
 }
+const KEYWORD_FIELDS = ['ref_no', 'target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by']
 
 const TEXT_COLUMNS = [
   { key: 'target_name', label: '靶点', width: 120, max: 128 },
@@ -252,7 +253,7 @@ const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 export default {
   name: 'ReferenceDrugList',
   listFilterKey: 'referenceDrugList',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS)],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,

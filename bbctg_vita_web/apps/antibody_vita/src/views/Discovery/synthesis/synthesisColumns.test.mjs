@@ -48,7 +48,7 @@ import {
 
 const column = (columns, key) => columns.find((item) => item.key === key)
 
-test('取消单入口与状态菜单共用显式选值，排除其他状态不会勾回已取消', () => {
+test('高级筛选与状态表头共用显式选值，排除其他状态不会勾回已取消', () => {
   assert.ok(STATUS_FILTER_GROUPS[0].options.includes('已取消'))
   assert.deepEqual(HEADER_MENU_COLUMNS.status.defaultUnchecked, ['已取消'])
   assert.equal(cancelledMode(), 'hide')
@@ -75,7 +75,7 @@ test('取消单入口与状态菜单共用显式选值，排除其他状态不�
   assert.deepEqual(withCancelledMode(mixed, 'hide'), selected)
 })
 
-test('已完成阶段再选已取消：高级筛选、表头和快捷入口都在查询前退出冲突范围', () => {
+test('已完成阶段再选已取消：高级筛选和状态表头都在查询前退出冲突范围', () => {
   for (const filter of [
     { values: ['已取消'] },
     { values: ['已完成', '已取消'] },

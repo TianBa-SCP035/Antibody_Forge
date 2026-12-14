@@ -15,15 +15,16 @@ const components = scriptAst.find(node => node.type === 'ExportDefaultDeclaratio
 const render = compile(descriptor.template.content, { prefixIdentifiers: true })
 
 // 渲染页面实际插槽；只替换控件外壳和业务回调，不挂载列表生命周期或请求数据。
-async function renderList(flag, visible, allowed = true) {
+async function renderList(flag, visible, { canView = true, canEdit = true } = {}) {
   const row = { project_code: 'DEMO', experiment_id: 1, measure_blocking: flag }
   const calls = []
   const columns = []
   const controls = new Map()
   const ctx = {
     listQuery: { page: 1, limit: 20 }, total: 50, stats: {}, statFilterActive: {}, allOwnerOptions: [],
-    canEditTiterOrder: () => allowed, canDeleteTiterOrder: () => false, canEditTiter: () => allowed,
-    canViewFlowOrders: allowed, canSendToDiscovery: allowed, canViewTiterPage: allowed,
+    canEditTiterOrder: () => canEdit, canDeleteTiterOrder: () => false, canEditTiter: () => canEdit,
+    canViewFlowOrders: canView, canSendToDiscovery: canEdit, canViewTiterPage: canView,
+    Document: 'Document', DataAnalysis: 'DataAnalysis', TrendCharts: 'TrendCharts',
     showBlockingEntry: item => item === row && visible,
     headerTop: () => ({}), filterMethodFor: () => null,
   }
@@ -43,7 +44,7 @@ async function renderList(flag, visible, allowed = true) {
     return h('button', children)
   }
   const stubs = {
-    ElCard: passthrough, ElTable: passthrough, WorkbenchRowActionGroup: passthrough,
+    ElCard: passthrough, ElTable: passthrough, ElButtonGroup: passthrough,
     ElDropdownMenu: passthrough, ElButton: control, ElDropdownItem: control,
     ElDropdown(props, { slots }) {
       assert.equal(props.trigger, 'click')
@@ -77,46 +78,60 @@ test('项目编号左首固定，是否测阻断紧跟血清状态，右侧只�
   const status = columns.findIndex(col => col['column-key'] === 'serum_status')
   assert.equal(columns[status + 1]['column-key'], 'measure_blocking')
   assert.equal(columns.at(-1).fixed, 'right')
-  assert.equal(columns.at(-1).width, '240')
-  assert.match(html, /id="actions".*工单.*测序.*数据/)
-  assert.deepEqual(['工单', '测序', '数据'].map(label => controls.get(label).type), ['primary', 'warning', 'success'])
-  assert.match(controls.get('更多操作')['aria-label'], /DEMO.*更多操作/)
+  assert.equal(columns.at(-1).width, '216')
+  const actions = html.match(/id="actions">(.*?)<\/div>/)?.[1] ?? ''
+  const labels = ['工单', '测序', '数据']
+  assert.deepEqual(Array.from(actions.matchAll(/<button\b[^>]*>(.*?)<\/button>/g), match => match[1].trim()), labels)
+  const buttons = labels.map(label => controls.get(label))
+  assert.deepEqual(buttons.map(btn => btn.type), ['primary', 'warning', 'success'])
+  assert.deepEqual(buttons.map(btn => btn.icon), ['Document', 'DataAnalysis', 'TrendCharts'])
+  assert.ok(buttons.every(btn => 'plain' in btn && !btn.disabled))
+  assert.equal(controls.has('更多操作'), false)
 })
 
-test('无相关权限时禁用操作且不渲染空菜单', async () => {
-  const { controls } = await renderList('否', false, false)
+test('无相关权限时保留禁用状态和提示', async () => {
+  const { controls } = await renderList('否', false, { canView: false, canEdit: false })
   for (const title of ['没有流式工单查看权限', '没有发现工作台编辑权限', '没有效价数据页权限']) {
     assert.equal(controls.get(title).disabled, true)
   }
   assert.equal(controls.has('更多操作'), false)
 })
 
-test('是/否独立显示，状态列和更多菜单同步服从原入口判断', async () => {
+test('只有查看权限时工单仍可左键查看、右键打开关联列表', async () => {
+  const { controls, calls, row } = await renderList('否', false, { canEdit: false })
+  const order = controls.get('工单')
+  assert.equal(order.disabled, false)
+  order.onClick()
+  order.onContextmenu({ preventDefault() {} })
+  assert.deepEqual(calls, [['goInstrumentOrder', row], ['openInstrumentFlowList', row]])
+  assert.equal(controls.get('您没有权限编辑此项目').disabled, true)
+})
+
+test('是/否独立显示，只在标记旁按原条件显示一个阻断实验链接', async () => {
   for (const [flag, visible] of [['否', false], [undefined, false], ['是', false], ['是', true]]) {
     const { html, controls, calls, row } = await renderList(flag, visible)
     assert.ok(html.includes(`<span>${flag || '否'}</span>`))
-    assert.equal(html.match(/<button>阻断实验<\/button>/g)?.length || 0, visible ? 2 : 0)
+    assert.equal(html.match(/<button\b[^>]*>阻断实验<\/button>/g)?.length || 0, visible ? 1 : 0)
     if (visible) {
-      for (const label of ['链接:阻断实验', '阻断实验']) {
-        assert.notEqual(controls.get(label).type, 'danger')
-        controls.get(label).onClick()
-      }
-      assert.deepEqual(calls, [['goBlocking', row], ['goBlocking', row]])
+      assert.ok(html.includes('<span>是</span><button>阻断实验</button>'))
+      const link = controls.get('链接:阻断实验')
+      assert.equal(link.type, 'primary')
+      link.onClick()
+      assert.deepEqual(calls, [['goBlocking', row]])
     }
   }
 })
 
-test('行操作和更多菜单传入当前行，原右键快捷方式仍可用', async () => {
+test('项目编号和三个按钮传入当前行，保留两个右键入口', async () => {
   const { controls, calls, row } = await renderList('否', false)
   const event = { preventDefault() {} }
-  for (const label of ['项目编号', '工单', '测序', '数据', '编辑效价工单', '关联流式工单']) {
+  for (const label of ['项目编号', '工单', '测序', '数据']) {
     controls.get(label).onClick()
   }
   controls.get('项目编号').onContextmenu(event)
   controls.get('工单').onContextmenu(event)
   assert.deepEqual(calls, [
     ['goDetail', row], ['goInstrumentOrder', row], ['goSequencing', row], ['goTiterAudit', row],
-    ['openOrderDialog', row], ['openInstrumentFlowList', row],
     ['openOrderDialog', row], ['openInstrumentFlowList', row],
   ])
 })
@@ -128,6 +143,7 @@ test('顶部快捷操作不依赖右键，共用分页保留原档位和事件',
   }
   const pager = controls.get('分页')
   assert.deepEqual(pager['page-sizes'], [20, 50, 100, 200, 500])
+  assert.ok(Object.hasOwn(pager, 'show-jumper'))
   pager.onCurrentChange(2)
   pager.onSizeChange(50)
   assert.deepEqual(calls, [

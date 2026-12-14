@@ -4,7 +4,7 @@
 
 ## 页面模式
 
-- **工作台**以跨记录查询和状态汇总为主，标题和阶段统计合在一起。**实验记录列表**将标题、状态筛选、查询条件分开，优先使用 `WorkbenchPageHeader`、`WorkbenchStatusTiles`。单击状态块筛选，再次点击取消；窄屏可换行。查询和审核页不为形式一致而增加 Excel 编辑。
+- **工作台**以跨记录查询和状态汇总为主，标题和阶段统计合在一起。**实验记录列表**将标题、状态筛选、查询条件分开，优先使用 `WorkbenchPageHeader`、`WorkbenchStatusTiles`。单击状态块筛选，再次点击取消；窄屏下标题按内容高度显示，状态块可换行。查询和审核页不为形式一致而增加 Excel 编辑。
 - **编辑**：普通列表先展示值，单字段按需激活，有关联的多字段放进详情抽屉。Excel 用于集中录入和粘贴。只读记录保留有权查看的详情、关联记录和复制入口，不能把整个操作列绑在编辑权限上。
 - **表格**：双视图共用 `WorkbenchTableCard` 和 `WorkbenchPagination`，保留各页的分页档位与跳页。正文 14px。行操作沿用免疫实验列表的 `WorkbenchRowActionGroup` 和 `list-table-action-btn`：带图标的 `plain` 按钮，高 32px、字号 13px、最小宽度 60px、左右内边距 10px。保留各页面原有的蓝、绿、橙配色，不按主次统一改灰，不以缩小按钮代替列宽调整。右侧操作列按本页按钮组合定宽，不接受拖动或旧缓存宽度覆盖，普通字段仍可调整。
 
@@ -269,6 +269,7 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 
 - [ ] 混入 `listPageMixin`（`utils/listPage.js`）。按需在前面加 `listTableLockMixin`、后面加 `workbenchHeaderMenuMixin`。
 - [ ] 要保留筛选的页面写独立 `listFilterKey`，`listQuery` 和表头条件自动存取，日期区间等用 `listFilterExtras()` / `restoreListFilterExtras(state)`。只在当前标签页记忆，退出登录清空。每次打开要按当天日期定位的页面不恢复旧周。
+- [ ] `show-jumper` 完整分页沿用原列表左对齐和间距；紧凑分页靠右。发现工作台、合成与验证传 `show-when-empty`，无结果时仍保留分页，其他页面默认隐藏空表分页。
 - [ ] 普通分页在 `getList()` 返回 `this.loadListPage(列表接口, 错误文案, options)`，默认发送 `listQuery` 快照，可覆写 `listPayload()`。仅最后一次成功响应更新 `list`、`total`，再调用 `onPageLoaded(data)` 同步统计、抽屉或勾选。非分页区块可单独用 `listRequestMixin.loadLatestList`。过期请求不报错、不结束新请求的加载状态。需要先补存的工作台仍用 `workbenchCrudMixin`。
 - [ ] 单关键词筛选用 `WorkbenchKeywordFilter`，回车或清空输入触发查询，重置和右键查询清空条件。分页用 `WorkbenchPagination`，默认 20/50/100，可传 `page-sizes`。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
 - [ ] 统计卡用 `WorkbenchStatusTiles`；`single-row` 保持窄屏一排。`WorkbenchRowActionGroup` 只处理行按钮布局和阻止点击冒泡，权限、事件和文案留在各页。

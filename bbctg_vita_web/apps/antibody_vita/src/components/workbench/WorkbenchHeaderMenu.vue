@@ -398,12 +398,16 @@ export default {
       }
       return rows
     },
+    countVisibleChecks() {
+      // 当前阶段没有列出的默认未选项，不应让「全选」一直显示为半选。
+      return this.searching || (this.localSearch && this.column?.defaultUnchecked?.length > 0)
+    },
     allChecked() {
-      if (!this.searching) return this.baseAll && this.exceptions.size === 0
+      if (!this.countVisibleChecks) return this.baseAll && this.exceptions.size === 0
       return this.items.length > 0 && this.items.every((item) => this.isChecked(item.value))
     },
     someChecked() {
-      if (!this.searching) return this.baseAll || this.exceptions.size > 0
+      if (!this.countVisibleChecks) return this.baseAll || this.exceptions.size > 0
       return this.items.some((item) => this.isChecked(item.value))
     },
   },

@@ -272,6 +272,10 @@
     align-items: flex-start;
   }
 
+  .title-group {
+    flex-basis: auto;
+  }
+
   .header-actions {
     flex-wrap: wrap;
   }

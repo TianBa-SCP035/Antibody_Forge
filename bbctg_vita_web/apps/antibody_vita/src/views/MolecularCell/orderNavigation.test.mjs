@@ -7,10 +7,13 @@ import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-import { setCachedFeatureFilter } from '#/router/featureFilter'
+import { filterRouteTree, setCachedFeatureFilter } from '#/router/featureFilter'
 import discovery from '#/router/routes/modules/discovery'
 import molecular from '#/router/routes/modules/molecular-cell'
-import { routeAccessRoles } from '#/utils/molecularManage'
+import {
+  canViewManaged, CELL_CHECKOUT_READ, CELL_CHECKOUT_VIEW, CHECKOUT_READ,
+  INBOUND_READ, INBOUND_VIEW, MRNA_CHECKOUT_VIEW, routeAccessRoles,
+} from '#/utils/molecularManage'
 
 const routes = [...discovery, ...molecular]
 globalThis.__TEST_ACCESS_ROUTES__ = routes
@@ -35,13 +38,16 @@ function page(filename) {
   return (router, codes, focus, editingRow) => {
     const options = runInNewContext(`${script}\npage`, {
       ...Object.fromEntries(bindings), EDITABLE_KEYS: [], DATE_STAMP_KEYS: [], orderListHeaders: () => ({}),
-      useUserStore: () => ({ userInfo: {} }), useAccessStore: () => ({ accessCodes: codes }),
+      useUserStore: () => ({ userInfo: { accessCodes: codes } }), useAccessStore: () => ({ accessCodes: codes }),
       canAccessStartPath, createAccessChecker, routeAccessRoles,
+      canViewManaged, CELL_CHECKOUT_READ, CHECKOUT_READ, INBOUND_READ,
+      fieldOptionLists: () => ({}), STAT_TILES: [], statusTone() {},
       rememberSynthesisFocus: id => focus.push(['synthesis', id]),
       rememberDiscoveryFocus: id => focus.push(['discovery', id]),
     })
     const vm = {
       ...options.data(), $router: router, editingRow, listQuery: {}, viewMode: 'workbench',
+      headerTop: () => ({}), handleFilter() {}, resetFilters() {},
     }
     for (const [key, method] of Object.entries(options.methods)) vm[key] = method.bind(vm)
     for (const [key, getter] of Object.entries(options.computed)) {
@@ -131,3 +137,61 @@ for (const [render, key, label, name, focusType] of cases) {
     assert.deepEqual(calls, [])
   })
 }
+
+const library = page('library/LibraryConstructionList.vue')
+
+function libraryHeader(disabled, codes = [INBOUND_VIEW, CELL_CHECKOUT_VIEW]) {
+  const features = new Map(disabled ? [[disabled, { enabled: false, visible: true }]] : [])
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      ...filterRouteTree(molecular, features, false),
+      { name: 'FallbackNotFound', path: '/:path(.*)*', component: {} },
+    ],
+  })
+  const calls = []
+  router.push = location => calls.push(router.resolve(location).name)
+  const root = library(router, ['molecular.page.library', ...codes])
+  const header = root.find(node => node.type.name === 'WorkbenchPageHeader')
+  const buttons = elements(header.children.default()).filter(node => node.type.name === 'el-button')
+  const clicks = Object.fromEntries(buttons.map(node => [node.children.default()[0].children.trim(), node.props.onClick]))
+  const submit = root.find(node => node.type.name === 'LibraryCellCheckoutDialog').props.onSubmitted
+  return { router, calls, clicks, submit }
+}
+
+test('文库页单独关闭一个目标后隐藏对应按钮，提交只跳已注册的审核页', () => {
+  const inbound = libraryHeader('menu.molecular_cell.cell_checkout')
+  assert.deepEqual(Object.keys(inbound.clicks), ['NGS入库记录'])
+  inbound.clicks.NGS入库记录()
+  inbound.submit()
+  assert.deepEqual(inbound.calls, ['LibraryInbound'])
+
+  const review = libraryHeader('menu.molecular_cell.library_inbound')
+  assert.deepEqual(Object.keys(review.clicks), ['出库审核'])
+  review.clicks.出库审核()
+  review.submit()
+  assert.deepEqual(review.calls, ['CellCheckoutReview', 'CellCheckoutReview'])
+})
+
+test('文库页渲染后移除路由，旧按钮和提交回调都不跳转', () => {
+  const { calls, clicks, router, submit } = libraryHeader()
+  router.removeRoute('LibraryInbound')
+  router.removeRoute('CellCheckoutReview')
+  clicks.NGS入库记录()
+  clicks.出库审核()
+  submit()
+  assert.deepEqual(calls, [])
+})
+
+test('文库页保留查看权限，只有 mRNA 查看权限时可手动进入审核但不自动跳转', () => {
+  const none = libraryHeader(null, [])
+  assert.deepEqual(none.clicks, {})
+  none.submit()
+  assert.deepEqual(none.calls, [])
+  const mrna = libraryHeader(null, [MRNA_CHECKOUT_VIEW])
+  assert.deepEqual(Object.keys(mrna.clicks), ['出库审核'])
+  mrna.submit()
+  assert.deepEqual(mrna.calls, [])
+  mrna.clicks.出库审核()
+  assert.deepEqual(mrna.calls, ['CellCheckoutReview'])
+})

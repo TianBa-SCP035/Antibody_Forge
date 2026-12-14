@@ -972,7 +972,7 @@ class SynthesisOptionsAndListTests(DbTestCase):
         self.assertEqual(options["pms"], ["安高", "兰维秋"])
         self.assertEqual(options["owners"], ["无人问津"])
 
-    def test_default_list_and_queue_sort_put_completed_out_of_queue(self):
+    def test_default_groups_targets_but_queue_puts_completed_out_of_queue(self):
         completed = service.save(
             self.db,
             {
@@ -987,8 +987,7 @@ class SynthesisOptionsAndListTests(DbTestCase):
         active = service.save(self.db, {"target_name": "SLC3A2", "order_no": "BAO1"}, created_by="测试员")
 
         default_list = service.get_list(self.db, {})["items"]
-        # 两张都没填合成日期，按 id 从新到旧。
-        self.assertEqual([item["id"] for item in default_list], [active["id"], completed["id"]])
+        self.assertEqual([item["id"] for item in default_list], [completed["id"], active["id"]])
         queue_list = service.get_list(self.db, {"sort_field": "sort_order"})["items"]
         self.assertEqual(queue_list[0]["id"], active["id"])
         self.assertEqual(queue_list[0]["sort_order"], 1)
@@ -2451,32 +2450,33 @@ class AffinityRecencyOrderTests(DbTestCase):
         self.forget_touch(dated_m["id"])
         self.forget_touch(dated_z["id"])
         self.plant_excel(file_only["id"], datetime(2026, 1, 15, 9, 0, 0))
-        # 近作时间：八月在六月前，只有结果文件的一月再往后，空白最后。合成列表不看这个。这几张都没填合成日期，按 id 从新到旧。
+        # 近作时间与主列表的靶点顺序互不影响。
+        grouped = ["A", "F", "M", "Z"]
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
 
         self.plant_excel(dated_m["id"], datetime(2026, 12, 1, 8, 0, 0))
         self.assertEqual(self.recency_names(), ["M", "Z", "F", "A"])
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
 
         # 新写上的日期比日历上的旧，近作时间仍把这张排到第一。
-        # 上面打开过列表，F 原来空着的亲和力日期被收成结果上传日。合成列表仍按合成日期，这几张都空着，不按亲和力日期。
+        # 列表补齐日期、改备注都不应打散靶点。
         service.save(self.db, {"id": dated_z["id"], "affinity_date": "2020-01-01"})
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
         service.save(self.db, {"id": dated_m["id"], "remark": "只改备注"})
         self.assertEqual(self.recency_names(), ["Z", "M", "F", "A"])
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
 
         self.plant_excel(file_only["id"], datetime(2099, 1, 1, 0, 0, 0))
         self.assertEqual(self.recency_names(), ["F", "Z", "M", "A"])
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
 
         self.assertEqual(
             self.names(sort_field="target_name", sort_dir="asc"),
             ["A", "F", "M", "Z"],
         )
-        self.assertEqual(self.names(), ["F", "A", "Z", "M"])
+        self.assertEqual(self.names(), grouped)
 
         for name in ("F", "Z", "M", "A"):
             row = self.db.scalar(select(DiscoverySynthesisOrder).where(DiscoverySynthesisOrder.target_name == name))
@@ -2494,7 +2494,7 @@ class AffinityRecencyOrderTests(DbTestCase):
         headers = [cell.value for cell in next(sheet.iter_rows(max_row=1))]
         name_at = headers.index("靶点名称")
         exported = [row[name_at] for row in sheet.iter_rows(min_row=2, values_only=True)]
-        self.assertEqual(exported, ["F", "A", "Z", "M"])
+        self.assertEqual(exported, grouped)
 
         flow_output, _flow_name = service.export_list_workbook(self.db, {"flow_pending": True})
         flow_sheet = load_workbook(flow_output).active
@@ -2517,7 +2517,7 @@ class AffinityRecencyOrderTests(DbTestCase):
 
 
 class SyntheticDateOrderTests(DbTestCase):
-    """合成与验证默认顺序：合成日期从新到旧，没填的在最后，同一天 id 从新到旧。"""
+    """主列表先聚拢靶点，点日期表头时才全表按日期排。"""
 
     tables = TABLES
 
@@ -2531,14 +2531,14 @@ class SyntheticDateOrderTests(DbTestCase):
             payload["synthetic_date"] = synthetic
         return service.save(self.db, payload)
 
-    def test_newer_synthetic_date_leads_blanks_last_same_day_by_id_desc(self):
+    def test_target_groups_and_explicit_synthetic_date_sort(self):
         blank_early = self.plant("A")["id"]
         old = self.plant("M", "2026-01-01")["id"]
         same_early = self.plant("M", "2026-03-01")["id"]
         newest = self.plant("Z", "2026-06-01")["id"]
         blank_late = self.plant("A")["id"]
         same_late = self.plant("Z", "2026-03-01")["id"]
-        expected = [
+        date_order = [
             (newest, "2026-06-01"),
             (same_late, "2026-03-01"),
             (same_early, "2026-03-01"),
@@ -2548,6 +2548,14 @@ class SyntheticDateOrderTests(DbTestCase):
         ]
         self.assertLess(same_early, same_late)
         self.assertLess(blank_early, blank_late)
+        expected = [
+            (blank_late, None),
+            (blank_early, None),
+            (same_early, "2026-03-01"),
+            (old, "2026-01-01"),
+            (newest, "2026-06-01"),
+            (same_late, "2026-03-01"),
+        ]
         self.assertEqual(self.rows(), expected)
 
         by_name = service.get_list(self.db, {"limit": 50, "sort_field": "target_name", "sort_dir": "desc"})
@@ -2555,7 +2563,7 @@ class SyntheticDateOrderTests(DbTestCase):
         self.assertEqual(self.rows(), expected)
 
         explicit = self.rows(sort_field="synthetic_date", sort_dir="desc")
-        self.assertEqual(explicit, expected)
+        self.assertEqual(explicit, date_order)
 
         output, _filename = service.export_list_workbook(self.db, {})
         sheet = load_workbook(output).active
@@ -2573,7 +2581,27 @@ class SyntheticDateOrderTests(DbTestCase):
         self.assertEqual(flow_headers[flow_headers.index("检测备注") + 1], "未出原因")
         self.assertEqual(flow_headers.count("肿瘤细胞系"), 1)
 
-    def test_mysql_order_sql_only_null_checks_synthetic_date(self):
+    def test_shipping_priority_stays_within_target_across_pages_and_export(self):
+        unshipped = self.plant("A", "2026-05-01")["id"]
+        other = self.plant("B", "2026-06-01")["id"]
+        shipped = self.plant("A", "2026-01-01")["id"]
+        same_day = self.plant("A", "2026-05-01")["id"]
+        blank_date = self.plant("A")["id"]
+        blank_name = self.plant("C", "2026-07-01")["id"]
+        for rid in (shipped, other):
+            self.db.get(DiscoverySynthesisOrder, rid).arrival_date = date(2026, 8, 1)
+        self.db.get(DiscoverySynthesisOrder, blank_name).target_name = "   "
+        self.db.commit()
+        expected = [shipped, same_day, unshipped, blank_date, other, blank_name]
+        actual = [rid for page in (1, 2, 3) for rid, _ in self.rows(page=page, limit=2)]
+        self.assertEqual(actual, expected)
+        output, _ = service.export_list_workbook(self.db, {"page": 2, "limit": 2})
+        sheet = load_workbook(output).active
+        date_at = [cell.value for cell in sheet[1]].index("合成日期")
+        exported = [row[date_at] for row in sheet.iter_rows(min_row=2, values_only=True)]
+        self.assertEqual(exported, ["2026-01-01", "2026-05-01", "2026-05-01", None, "2026-06-01", "2026-07-01"])
+
+    def test_mysql_order_prioritizes_name_then_shipping_flag_then_date(self):
         from sqlalchemy.dialects import mysql
 
         sql = str(
@@ -2584,8 +2612,8 @@ class SyntheticDateOrderTests(DbTestCase):
         self.assertIn("synthetic_date IS NOT NULL", sql)
         self.assertIn("synthetic_date DESC", sql)
         self.assertIn("id DESC", sql)
-        self.assertNotIn("arrival_date", sql)
-        self.assertNotIn("target_name", sql)
+        self.assertLess(sql.index("target_name"), sql.index("arrival_date IS NOT NULL"))
+        self.assertLess(sql.index("arrival_date IS NOT NULL"), sql.index("synthetic_date DESC"))
         self.assertNotIn("CAST", sql)
         self.assertNotIn("!= ''", sql)
         self.assertNotIn("affinity_date", sql)

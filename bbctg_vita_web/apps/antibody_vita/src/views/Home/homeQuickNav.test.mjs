@@ -22,7 +22,7 @@ const menu = (path, options = {}) => ({ path, name: path, children: [], ...optio
 const allow = () => true
 const paths = (items) => items.map((item) => item.url)
 
-test('实际菜单顺序和名称优先，三级页面可选，隐藏详情、旧跳转、未开放页、空目录和重复项不展开', () => {
+test('按实际菜单顺序列出三级页面，隐藏详情、旧跳转、未开放页、空目录和重复项不展开', () => {
   setCachedFeatureFilter(new Map(), false)
   function menus(items) {
     return items.map((route) => menu(route.path, {
@@ -48,6 +48,21 @@ test('实际菜单顺序和名称优先，三级页面可选，隐藏详情、�
   }
   assert.deepEqual(home.defaultQuickNavChoices(candidates), [
     'serum-list', 'discovery-synthesis', 'system', 'titer-order-list', 'profile', 'target-library',
+  ])
+})
+
+test('预设沿用原翻译和图标，新增入口取菜单名称和图标', () => {
+  setCachedFeatureFilter(new Map(), false)
+  const presets = getLocalizedQuickNavPresets([
+    menu('/system/features', { name: '功能设置', icon: 'lucide:settings' }),
+    menu('/system/user-permission', { name: '用户权限', icon: 'lucide:user' }),
+    menu('/serum/list', { name: '实验列表', icon: 'lucide:list' }),
+  ], allow, true)
+  assert.deepEqual(presets.map(({ presetId, title, icon }) => [presetId, title, icon]), [
+    ['/system/features', '功能设置', 'lucide:settings'],
+    ['system', 'page.home.presetSystemTitle', 'lucide:shield'],
+    ['serum-list', 'page.home.presetSerumTitle', 'lucide:flask-conical'],
+    ['profile', 'page.home.presetProfileTitle', 'lucide:users'],
   ])
 })
 

@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+
+import { compileScript, parse } from 'vue/compiler-sfc'
 
 const { default: mixin, headerSelectionPayload, restoreHeaderSelection } = await import('./workbenchHeaderMenu.js')
 
@@ -61,6 +65,46 @@ test('默认未勾选不算筛选，显式包含、排除和精确值选可往�
       assert.deepEqual(payload, filter)
     }
   }
+})
+
+test('全选仅勾回候选中出现的默认未选项，不隐式退出当前阶段', () => {
+  const state = {
+    baseAll: true, exceptions: new Set(), column: { defaultUnchecked: ['已取消'] },
+    baseItems: [{ value: '已完成' }],
+  }
+  assert.deepEqual(headerSelectionPayload(state), {})
+  assert.deepEqual(headerSelectionPayload({ ...state, exceptions: new Set(['已完成']) }),
+    { exclude: ['已完成', '已取消'] })
+  const filter = { include: ['已取消'] }
+  assert.deepEqual(headerSelectionPayload({ ...state, filter }), filter)
+  state.baseItems.push({ value: '已取消' })
+  assert.deepEqual(headerSelectionPayload(state), filter)
+})
+
+test('状态表头只有在当前候选含已取消时才默认半选，截断候选仍看全局勾选', () => {
+  const filename = 'WorkbenchHeaderMenu.vue'
+  const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  const { scriptAst } = compileScript(descriptor, { id: filename })
+  const options = scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
+  const methods = options.filter(node => ['computed', 'methods'].includes(node.key.name))
+    .flatMap(node => node.value.properties)
+    .filter(node => ['countVisibleChecks', 'allChecked', 'someChecked', 'isChecked'].includes(node.key.name))
+    .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
+  const checks = runInNewContext(`({${methods}})`)
+  const vm = {
+    ...restoreHeaderSelection(null, ['已取消']), column: { defaultUnchecked: ['已取消'] },
+    items: [{ value: '已完成' }], localSearch: true, searching: false, isChecked: checks.isChecked,
+    get countVisibleChecks() { return checks.countVisibleChecks.call(this) },
+  }
+  assert.equal(checks.allChecked.call(vm), true)
+  vm.localSearch = false
+  assert.equal(checks.allChecked.call(vm), false)
+  vm.localSearch = true
+  vm.items.push({ value: '已取消' })
+  assert.equal(checks.allChecked.call(vm), false)
+  assert.equal(checks.someChecked.call(vm), true)
+  vm.exceptions.add('已完成')
+  assert.equal(checks.someChecked.call(vm), false)
 })
 
 test('候选加载失败时保留原来的包含和排除，不把旧条件或颜色带到新选择', () => {

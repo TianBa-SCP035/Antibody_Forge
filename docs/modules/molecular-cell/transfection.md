@@ -3,6 +3,8 @@
 
 ## 1. 入口与权限
 
+列表页头说明工单来源和交接去向。状态卡片在桌面端单行等宽，窄屏自动换行。
+
 | 项目 | 值 |
 |---|---|
 | 页面路由 | `/molecular-cell/transfection`（`TransfectionList.vue`）；转染表 `/molecular-cell/transfection/proteins`（`TransfectionProteins.vue`，不进菜单，从列表右上角「新建」旁的「转染表」进入，标签页归在转染与表达下） |

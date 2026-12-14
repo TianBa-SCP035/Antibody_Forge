@@ -39,10 +39,4 @@ defineProps({
 .total-count {
   white-space: normal;
 }
-
-@media (max-width: 768px) {
-  .title-group {
-    flex-basis: auto;
-  }
-}
 </style>

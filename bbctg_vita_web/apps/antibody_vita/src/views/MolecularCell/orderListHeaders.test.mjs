@@ -120,3 +120,114 @@ test('A组无筛选时点击开始也会重新取状态卡计数', async () => {
   await vm.stampList(vm.list[0], 'start_date')
   assert.equal(vm.stats.构建中, 1)
 })
+
+for (const [action, field] of [
+  ['build_start', 'build_started_on'],
+  ['build_finish', 'build_finished_on'],
+  ['linear_start', 'linear_started_on'],
+  ['linear_finish', 'linear_finished_on'],
+]) {
+  test(`LNP：${field} 记日期后按空白筛选重查，采用返回的末页和总数`, async () => {
+    const queries = []
+    const vm = listPage('lnp/LnpOrderList.vue', {
+      stampLnpOrder: async ({ id }) => ({ id, [field]: '2026-12-14' }),
+      fetchLnpOrders: async (query) => {
+        queries.push(query)
+        return { items: [{ id: 2 }], page: 1, total: 1 }
+      },
+    })
+    vm.list = [{ id: 1 }]
+    vm.total = 2
+    Object.assign(vm.listQuery, { page: 2, limit: 1, sort_field: 'project_code', sort_dir: 'desc' })
+    vm.headerFilters[field] = { values: [''] }
+    vm.openDrawer(vm.list[0])
+    await vm.stamp(vm.editingRow, action)
+    assert.equal(queries.length, 1)
+    assert.equal(queries[0].page, 2)
+    assert.equal(queries[0].field_filters[0].field, field)
+    assert.equal(queries[0].field_filters[0].values[0], '')
+    assert.equal(queries[0].sort_field, 'project_code')
+    assert.equal(queries[0].sort_dir, 'desc')
+    assert.equal(vm.listQuery.page, 1)
+    assert.equal(vm.total, 1)
+    assert.equal(vm.list[0].id, 2)
+    assert.equal(vm.editingRow[field], '2026-12-14')
+  })
+}
+
+test('LNP：日期更新命中状态筛选、状态排序或日期排序才重查，无关条件只更新本行', async () => {
+  const queries = []
+  const vm = listPage('lnp/LnpOrderList.vue', {
+    stampLnpOrder: async ({ id }) => ({ id, build_started_on: '2026-12-14', status: '构建中' }),
+    fetchLnpOrders: async (query) => {
+      queries.push(query)
+      return { items: [{ id: 2 }], total: 1 }
+    },
+  })
+  for (const sort of ['', 'status', 'build_started_on', 'linear_started_on']) {
+    vm.list = [{ id: 1, status: '未开始' }]
+    vm.headerFilters = sort ? {} : { status: { values: ['未开始'] } }
+    vm.listQuery.sort_field = sort
+    vm.listQuery.sort_dir = sort ? 'asc' : ''
+    const unrelated = sort === 'linear_started_on'
+    vm.listQuery.keyword = unrelated ? 'P1' : ''
+    queries.length = 0
+    await vm.stamp(vm.list[0], 'build_start')
+    assert.equal(queries.length, unrelated ? 0 : 1)
+    assert.equal(vm.list[0].id, unrelated ? 1 : 2)
+    if (unrelated) assert.equal(vm.list[0].status, '构建中')
+  }
+})
+
+test('对照药：有关键词时保存无关字段及时间不重查，仍能下载原勾选行', async () => {
+  let queries = 0
+  let cleared = 0
+  let downloaded
+  const vm = listPage('referenceDrug/ReferenceDrugList.vue', {
+    saveReferenceDrug: async (payload) => ({ ...vm.list[0], ...payload }),
+    fetchReferenceDrugList: async () => { queries++; return { items: [], total: 0 } },
+    downloadListExcel: (load) => load(),
+    excelTimestamp: () => 'T',
+    exportReferenceDrugs: ({ ids }) => { downloaded = Array.from(ids) },
+  })
+  vm.$refs.listTable = { clearSelection() { cleared++ } }
+  vm.listQuery.keyword = 'REF'
+  vm.list = [{ id: 1, ref_no: 'REF-1' }, { id: 2, ref_no: 'REF-2' }]
+  vm.onPageLoaded({})
+  vm.onSelectionChange([...vm.list])
+  const row = vm.list[0]
+  for (const key of ['project_level', 'remark', 'heavy_chain_seq', 'light_chain_seq']) {
+    row[key] = '新值'
+    await vm.commitCell(row, key)
+    assert.equal(queries, 0)
+    assert.equal(vm.baselines[1][key], '新值')
+  }
+  await vm.stampList(row, 'synthesis_started_at')
+  assert.equal(queries, 0)
+  assert.equal(cleared, 0)
+  await vm.downloadList()
+  assert.deepEqual(downloaded, [1, 2])
+})
+
+test('对照药：修改关键词搜索字段或当前排序字段仍重查并清除勾选', async () => {
+  const queries = []
+  const vm = listPage('referenceDrug/ReferenceDrugList.vue', {
+    saveReferenceDrug: async (payload) => payload,
+    fetchReferenceDrugList: async (query) => {
+      queries.push(query)
+      return { items: [], total: 0 }
+    },
+  })
+  vm.canEditOrder = true
+  vm.listQuery.keyword = '旧值'
+  for (const key of ['target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by', 'remark']) {
+    vm.list = [{ id: 1, [key]: '旧值' }]
+    vm.onPageLoaded({})
+    vm.onSelectionChange([...vm.list])
+    if (key === 'remark') Object.assign(vm.listQuery, { sort_field: key, sort_dir: 'asc' })
+    vm.list[0][key] = '新值'
+    await vm.commitCell(vm.list[0], key)
+    assert.equal(queries.pop().keyword, '旧值')
+    assert.equal(vm.selectedRows.length, 0)
+  }
+})

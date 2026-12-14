@@ -261,8 +261,6 @@
             type="button"
             class="list-advanced-trigger"
             :class="{ 'is-active': showAdvancedOps || hasAdvancedFilters }"
-            :aria-expanded="showAdvancedOps"
-            aria-label="更多筛选与操作"
             :title="hasAdvancedFilters ? '高级筛选已启用' : '更多筛选与操作'"
             @click="showAdvancedOps = !showAdvancedOps"
           >
@@ -415,7 +413,7 @@
       </WorkbenchSheet>
       </div>
 
-      <div v-if="total > 0" class="list-pagination">
+      <div class="list-pagination">
         <el-pagination
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
@@ -1215,15 +1213,14 @@ export default {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .filter-keyword {
-  flex: 2 1 164px;
+  flex: 2 1 150px;
   width: auto;
-  min-width: 150px;
+  min-width: 100px;
 }
 .filter-select {
-  flex: 1 1 112px;
+  flex: 1 1 100px;
   width: auto;
-  min-width: 108px;
-  max-width: 196px;
+  min-width: 100px;
 }
 .table-card :deep(.el-table__header .cell) {
   white-space: nowrap;

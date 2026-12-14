@@ -39,10 +39,10 @@
       </template>
     </AdvancedOpsBar>
 
-    <WorkbenchPageHeader title="NGS测序" subtitle="按状态浏览测序单，点击记录查看详情。" :total="total">
+    <WorkbenchPageHeader title="NGS测序" subtitle="文库构建之后的测序上机。填好送合成转码后，交到合成与验证。" :total="total">
       <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
     </WorkbenchPageHeader>
-    <WorkbenchStatusTiles :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
+    <WorkbenchStatusTiles single-row :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
 
     <div class="filter-strip list-filter-controls">
       <el-input

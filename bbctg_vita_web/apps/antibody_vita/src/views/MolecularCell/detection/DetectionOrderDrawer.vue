@@ -1,7 +1,8 @@
 <template>
   <WorkbenchDrawer
+    class="detection-order-fullscreen"
     :model-value="modelValue"
-    size="560px"
+    size="100%"
     label-width="96px"
     title-mark
     :title="order?.detection_order_id || (loading ? '加载中' : '检测与合成')"
@@ -9,6 +10,7 @@
     :sections="sections"
     :has-prev="false"
     :has-next="false"
+    :before-close="confirmClose"
     @update:model-value="onVisible"
   >
     <template #meta>
@@ -75,6 +77,16 @@
         @blur="persistField(field.key)"
       />
       <span v-else>{{ display(field.key) }}</span>
+    </template>
+    <template #after-section="{ section }">
+      <DetectionProductDrawer
+        v-if="section.title === '来源' && order"
+        ref="product"
+        embedded
+        :model-value="modelValue"
+        :row="order"
+        :can-edit="canEdit"
+      />
     </template>
     <template #after-fields>
       <h3 class="file-title">测序文件</h3>
@@ -168,6 +180,7 @@ import {
   EDITABLE_KEYS,
   PROGRESS_OPTIONS,
 } from './detectionColumns'
+import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 
 const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
@@ -178,6 +191,7 @@ const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 export default {
   name: 'DetectionOrderDrawer',
   components: {
+    DetectionProductDrawer,
     DetectionRowActions,
     ElButton,
     ElDialog,
@@ -248,6 +262,14 @@ export default {
     onVisible(open) {
       this.$emit('update:modelValue', open)
     },
+    confirmClose(done) {
+      const product = Array.isArray(this.$refs.product) ? this.$refs.product[0] : this.$refs.product
+      if (product?.handleBeforeClose) {
+        product.handleBeforeClose(done)
+        return
+      }
+      done()
+    },
     async load() {
       const id = Number(this.orderId)
       if (!id) return
@@ -262,7 +284,7 @@ export default {
       } catch (error) {
         if (seq !== this.loadSeq) return
         notifyApiError(error, { messages: { default: '加载检测单详情失败' } })
-        this.$emit('update:modelValue', false)
+        this.confirmClose(() => this.$emit('update:modelValue', false))
       } finally {
         if (seq === this.loadSeq) this.loading = false
       }
@@ -279,9 +301,11 @@ export default {
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
       if (!id) return
-      rememberDiscoveryFocus(id)
-      this.$emit('focus-discovery')
-      this.$emit('update:modelValue', false)
+      this.confirmClose(() => {
+        rememberDiscoveryFocus(id)
+        this.$emit('focus-discovery')
+        this.$emit('update:modelValue', false)
+      })
     },
     display(key) {
       const row = this.order
@@ -481,6 +505,15 @@ export default {
   },
 }
 </script>
+
+<style>
+.detection-order-fullscreen.el-drawer,
+.el-drawer.detection-order-fullscreen {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+}
+</style>
 
 <style scoped>
 .drawer-header-meta {

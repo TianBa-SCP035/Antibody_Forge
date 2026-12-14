@@ -1,13 +1,6 @@
 <template>
-  <ElDrawer
-    :model-value="modelValue"
-    class="product-drawer"
-    :title="title"
-    size="1080px"
-    append-to-body
-    :before-close="handleBeforeClose"
-    @update:model-value="$emit('update:modelValue', $event)"
-  >
+  <component :is="embedded ? 'section' : 'ElDrawer'" v-bind="shellBind">
+    <h3 v-if="embedded" class="product-title">{{ title }}</h3>
     <p class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <div class="product-toolbar">
       <span v-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
@@ -165,7 +158,7 @@
         <ElButton link type="primary" @click="downloadPreview">下载原文件</ElButton>
       </template>
     </ElDialog>
-  </ElDrawer>
+  </component>
 </template>
 
 <script>
@@ -209,6 +202,7 @@ export default {
     modelValue: { type: Boolean, default: false },
     row: { type: Object, default: null },
     canEdit: { type: Boolean, default: false },
+    embedded: { type: Boolean, default: false },
   },
   emits: ['update:modelValue'],
   data() {
@@ -237,6 +231,21 @@ export default {
       const name = this.row?.target_name || '靶点'
       return `${name} 产物实验详情`
     },
+    shellBind() {
+      if (this.embedded) return { class: 'product-embedded' }
+      return {
+        modelValue: this.modelValue,
+        class: 'product-drawer',
+        title: this.title,
+        size: '1080px',
+        appendToBody: true,
+        beforeClose: this.handleBeforeClose,
+        'onUpdate:modelValue': (value) => this.$emit('update:modelValue', value),
+      }
+    },
+  },
+  mounted() {
+    if (this.modelValue && this.row?.id) this.load()
   },
   watch: {
     modelValue(visible) {
@@ -600,6 +609,20 @@ export default {
 </script>
 
 <style scoped>
+.product-embedded {
+  margin: 4px 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.product-title {
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
 .product-hint,
 .empty-line,
 .file-name,

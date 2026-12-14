@@ -67,7 +67,7 @@
 
 页面要做的：
 
-- 混入 `workbenchDrawerMixin`，模板放 `WorkbenchDrawer`，`#field` 插槽里标准字段一行 `<WorkbenchDrawerField v-bind="drawerFieldBind(field)" />`，页面特有的控件（多选标签、引物矩阵等）用 `v-if` 写在它前面；`#actions` 放行操作按钮，`#meta` 放标题下摘要，明细表等放 `#after-fields`。
+- 混入 `workbenchDrawerMixin`，模板放 `WorkbenchDrawer`，`#field` 插槽里标准字段一行 `<WorkbenchDrawerField v-bind="drawerFieldBind(field)" />`，页面特有的控件（多选标签、引物矩阵等）用 `v-if` 写在它前面；`#actions` 放行操作按钮，`#meta` 放标题下摘要，明细表等放 `#after-fields`。分组卡片之间插入内容用 `#after-section="{ section }"`，按 `section.title` 决定插在哪一组后面；不写这个插槽的抽屉不占位、宽度也不变。
 - 字段定义的 `type` 决定控件：`date`、`target`（靶点选择，联动名称和编号）、`target_codes`（只读编号）、`user`、`select`、`textarea`、`number`，缺省单行文本；`sync: true` 的文本与同排对齐高度（同排只有一个时按内容撑高），`nowrap: true` 的多行文本一行一项、改用 `WorkbenchLineInput`，`maxlength`、`resize`、`clearable: false`、`allowCreate` 写在字段上。终态行的排序号显示 `-`。
 - 字段控件的钩子都有默认实现，按需覆写：`drawerFieldOptions(field, row)`（下拉选项，默认 `field.options`）、`drawerUserOptions(field, row)`、`drawerSelectClass(field, row)`（下拉色调；优先级默认按档位着色，页面只管自己的字段）、`drawerSelectProps(field, row)`（可清空、可搜索、可新建）、`isDrawerFieldDisabled(field, row)`（默认看 `canEditField`）、`drawerFieldValue(field, row)`。
 - 外观参数：`size` 宽度默认 `520px`、`label-width` 默认 `80px`，字段特别多的页面自行加宽（文库构建 560px / 92px）；分组小标题默认不带色条，要的页面写 `title-mark`（文库构建），单个分组在 `editorSections` 里写 `mark: true` / `mark: false` 覆盖。

@@ -9,6 +9,7 @@ import { syncDrawerControlTooltip } from './drawerOverflowTooltip'
  * 字段定义可用：wide 占整行、sync 并排多行文本等高、solo 独占左列、rowBreak 之后换行、labelWidth。
  * 分组可用：queue 排队信息底色、accent 强调底色、mark 是否显示小标题色条（缺省跟随 titleMark）。
  * 插槽：meta 标题下的摘要、actions 行操作、before-fields / after-fields 字段前后的附加内容（如明细表）。
+ * after-section 在每个分组卡片后面，参数是这一组 section；不传就不占位，别的抽屉宽度不变。
  */
 defineOptions({ name: 'WorkbenchDrawer' })
 
@@ -25,6 +26,7 @@ defineProps({
   hasPrev: { type: Boolean, default: false },
   hasNext: { type: Boolean, default: false },
   requiredKeys: { type: Set, default: null },
+  beforeClose: { type: Function, default: undefined },
 })
 
 const emit = defineEmits(['update:modelValue', 'shift'])
@@ -50,6 +52,7 @@ function fieldClasses(field) {
     :show-close="false"
     :lock-scroll="false"
     :title="title"
+    :before-close="beforeClose"
     modal-class="workbench-drawer-overlay"
     class="workbench-drawer"
     @update:model-value="emit('update:modelValue', $event)"
@@ -78,28 +81,29 @@ function fieldClasses(field) {
       <slot name="before-fields" />
       <fieldset class="drawer-fieldset" :disabled="disabled" @mouseover="syncDrawerControlTooltip">
         <ElForm :label-width="labelWidth" size="small" class="drawer-form" @submit.prevent>
-          <article
-            v-for="section in sections"
-            :key="section.title"
-            class="drawer-card"
-            :class="{ 'is-queue': section.queue, 'is-accent': section.accent }"
-          >
-            <h3 class="drawer-card-title" :class="{ 'is-marked': section.mark ?? titleMark }">{{ section.title }}</h3>
-            <div class="drawer-card-grid">
-              <template v-for="field in section.fields" :key="field.key">
-                <ElFormItem
-                  :label="field.label"
-                  :label-width="field.labelWidth"
-                  :required="requiredKeys?.has(field.key)"
-                  :class="fieldClasses(field)"
-                  :data-field-key="field.key"
-                >
-                  <slot name="field" :field="field" :section="section" :row="row" />
-                </ElFormItem>
-                <div v-if="field.rowBreak" class="drawer-field-break" aria-hidden="true"></div>
-              </template>
-            </div>
-          </article>
+          <template v-for="section in sections" :key="section.title">
+            <article
+              class="drawer-card"
+              :class="{ 'is-queue': section.queue, 'is-accent': section.accent }"
+            >
+              <h3 class="drawer-card-title" :class="{ 'is-marked': section.mark ?? titleMark }">{{ section.title }}</h3>
+              <div class="drawer-card-grid">
+                <template v-for="field in section.fields" :key="field.key">
+                  <ElFormItem
+                    :label="field.label"
+                    :label-width="field.labelWidth"
+                    :required="requiredKeys?.has(field.key)"
+                    :class="fieldClasses(field)"
+                    :data-field-key="field.key"
+                  >
+                    <slot name="field" :field="field" :section="section" :row="row" />
+                  </ElFormItem>
+                  <div v-if="field.rowBreak" class="drawer-field-break" aria-hidden="true"></div>
+                </template>
+              </div>
+            </article>
+            <slot name="after-section" :section="section" />
+          </template>
         </ElForm>
       </fieldset>
       <section v-if="$slots['after-fields']" class="drawer-card drawer-card-extra">

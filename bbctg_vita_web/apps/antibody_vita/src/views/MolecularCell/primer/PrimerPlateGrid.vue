@@ -124,13 +124,13 @@ function onClick(well) {
   border-color: #d9d9d9;
 }
 .plate-well.is-ready {
-  background: #67c23a;
+  background: var(--el-color-success);
   color: #fff;
-  border-color: #67c23a;
+  border-color: var(--el-color-success);
 }
 .plate-well.is-picked {
-  background: #f56c6c;
+  background: var(--el-color-danger);
   color: #fff;
-  border-color: #f56c6c;
+  border-color: var(--el-color-danger);
 }
 </style>

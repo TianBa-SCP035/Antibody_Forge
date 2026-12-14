@@ -1440,18 +1440,18 @@ td.plate-nos-cell .cell {
   overflow-wrap: anywhere;
   text-align: left;
 }
-/* 只缩板号这一颗查看。small 约高 24、字号 12、左右 11px；这里大约一半，绿底白字和右上位置不动。 */
+/* 只改板号这一颗查看。在高 12、字号 10、左右 5.5px 上放大三分之一：高 16、字号 13、左右 7px。绿底白字和右上位置不动。 */
 .plate-nos-blocks > .plate-cell-view.el-button {
-  --el-button-size: 12px;
+  --el-button-size: 16px;
   position: absolute;
   top: 0;
   right: 0;
   z-index: 1;
-  height: 12px;
-  min-height: 12px;
-  padding: 0 5.5px;
-  font-size: 10px;
-  line-height: 10px;
+  height: 16px;
+  min-height: 16px;
+  padding: 0 7px;
+  font-size: 13px;
+  line-height: 13px;
   white-space: nowrap;
 }
 </style>

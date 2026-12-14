@@ -25,6 +25,7 @@ defineProps({
   disabled: { type: Boolean, default: false },
   hasPrev: { type: Boolean, default: false },
   hasNext: { type: Boolean, default: false },
+  headingInline: { type: Boolean, default: false },
   requiredKeys: { type: Set, default: null },
   beforeClose: { type: Function, default: undefined },
 })
@@ -59,8 +60,9 @@ function fieldClasses(field) {
   >
     <template #header="{ close, titleId }">
       <div class="drawer-header">
-        <div class="drawer-heading">
+        <div class="drawer-heading" :class="{ 'is-inline': headingInline }">
           <h2 :id="titleId" class="drawer-title">{{ title }}</h2>
+          <slot name="title-side" />
           <slot name="meta">
             <p v-if="meta" class="drawer-header-meta">{{ meta }}</p>
           </slot>
@@ -126,6 +128,15 @@ function fieldClasses(field) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+.drawer-heading.is-inline {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.drawer-heading.is-inline .drawer-title {
+  flex: none;
 }
 .drawer-title {
   margin: 0;

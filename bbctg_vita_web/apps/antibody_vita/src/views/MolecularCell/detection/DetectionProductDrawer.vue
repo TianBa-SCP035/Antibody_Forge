@@ -1,9 +1,56 @@
 <template>
   <component :is="embedded ? 'section' : 'ElDrawer'" v-bind="shellBind">
     <h3 v-if="embedded" class="product-title">{{ title }}</h3>
-    <p class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
+    <div v-if="embedded" class="product-files">
+      <ElUpload
+        v-loading="orderFileUploading"
+        class="product-titer-upload"
+        action=""
+        drag
+        multiple
+        :show-file-list="false"
+        :disabled="!canEdit || !row?.id || orderFileUploading"
+        :http-request="uploadOrderFile"
+      >
+        <div class="dragger-wrapper">
+          <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
+          <div class="el-upload__text">拖拽或<em>点击</em>上传</div>
+          <div class="el-upload__tip">效价数据&实验相关文件</div>
+        </div>
+      </ElUpload>
+      <div class="product-file-preview">
+        <h4 class="product-file-preview-title">
+          <span class="title-text"><ElIcon><Files /></ElIcon> 文件预览 <small>File Preview</small></span>
+          <span class="custom-file-badge">{{ previewFiles.length }}</span>
+        </h4>
+        <div class="product-file-grid">
+          <button
+            v-for="file in previewFiles"
+            :key="file.id"
+            type="button"
+            class="product-file-card"
+            @click="downloadOrderFile(file)"
+          >
+            <div class="file-preview-area">
+              <div class="file-icon-box">
+                <ElIcon class="type-icon" :class="fileIconClass(file.original_name)">
+                  <component :is="fileIcon(file.original_name)" />
+                </ElIcon>
+                <span v-if="fileExt(file.original_name)" class="ext-tag">{{ fileExt(file.original_name) }}</span>
+              </div>
+            </div>
+            <div class="file-info-area">
+              <div class="file-name-text" :title="file.original_name">{{ file.original_name }}</div>
+              <div class="file-meta-text">{{ fileDate(file) }}</div>
+            </div>
+          </button>
+          <p v-if="!previewFiles.length" class="product-file-empty">暂无文件数据</p>
+        </div>
+      </div>
+    </div>
+    <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <div class="product-toolbar">
-      <span v-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
+      <span v-if="row && !embedded" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
       <ElButton size="small" type="primary" :disabled="!canEdit || loading || loadFailed || saving || Boolean(uploading)" :loading="saving" @click="save">保存</ElButton>
     </div>
 
@@ -162,7 +209,8 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
+import { Collection, Document, DocumentCopy, Files, FolderOpened, Grid, Monitor, UploadFilled } from '@element-plus/icons-vue'
+import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import {
@@ -170,10 +218,12 @@ import {
   deleteDetectionFacs,
   downloadDetectionElisa,
   downloadDetectionFacs,
+  downloadDetectionFile,
   fetchDetectionProduct,
   saveDetectionProduct,
   uploadDetectionElisa,
   uploadDetectionFacs,
+  uploadDetectionFile,
 } from '#/api/molecularDetection'
 import { downloadBlob } from '#/utils/file-resource'
 
@@ -188,6 +238,24 @@ function blankControl() {
   return { name: '', catalog_batch: '', source: '', concentration: '' }
 }
 
+function visibleOrderFiles(files) {
+  const list = Array.isArray(files) ? files : []
+  const grouped = new Set()
+  list.filter((item) => item.file_kind === 'zip').forEach((zip) => {
+    grouped.add(zip.id)
+    const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
+    list.forEach((item) => {
+      if (item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix)) grouped.add(item.id)
+    })
+  })
+  return list.filter((item) => item.file_kind === 'zip' || !grouped.has(item.id))
+}
+
+function extensionOf(name) {
+  const text = String(name || '')
+  return text.includes('.') ? text.split('.').pop().toLowerCase() : ''
+}
+
 function dilutionsOf(value) {
   const rows = DEFAULT_DILUTIONS.slice()
   if (!Array.isArray(value)) return rows
@@ -197,20 +265,40 @@ function dilutionsOf(value) {
 
 export default {
   name: 'DetectionProductDrawer',
-  components: { ElButton, ElDialog, ElDrawer, ElInput, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload },
+  components: {
+    Collection,
+    Document,
+    DocumentCopy,
+    ElButton,
+    ElDialog,
+    ElDrawer,
+    ElIcon,
+    ElInput,
+    ElTabPane,
+    ElTable,
+    ElTableColumn,
+    ElTabs,
+    ElUpload,
+    Files,
+    FolderOpened,
+    Grid,
+    Monitor,
+    UploadFilled,
+  },
   props: {
     modelValue: { type: Boolean, default: false },
     row: { type: Object, default: null },
     canEdit: { type: Boolean, default: false },
     embedded: { type: Boolean, default: false },
   },
-  emits: ['update:modelValue'],
+  emits: ['update:modelValue', 'order-change'],
   data() {
     return {
       loading: false,
       loadFailed: false,
       saving: false,
       uploading: '',
+      orderFileUploading: false,
       targets: [],
       controls: [],
       elisa: [],
@@ -230,6 +318,9 @@ export default {
     title() {
       const name = this.row?.target_name || '靶点'
       return `${name} 产物实验详情`
+    },
+    previewFiles() {
+      return visibleOrderFiles(this.row?.files)
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -264,6 +355,65 @@ export default {
   methods: {
     plateKey(plate, index) {
       return plate.id ? `p-${plate.id}` : `n-${plate._key || index}`
+    },
+    fileExt(name) {
+      return extensionOf(name).toUpperCase()
+    },
+    fileDate(file) {
+      const raw = String(file?.created_at || '')
+      return raw ? raw.split(' ')[0] : ''
+    },
+    fileIcon(name) {
+      const ext = extensionOf(name)
+      if (['xls', 'xlsx', 'csv'].includes(ext)) return Grid
+      if (['doc', 'docx'].includes(ext)) return DocumentCopy
+      if (['ppt', 'pptx'].includes(ext)) return Monitor
+      if (ext === 'pdf') return Collection
+      if (['zip', 'rar', '7z'].includes(ext)) return FolderOpened
+      return Document
+    },
+    fileIconClass(name) {
+      const ext = extensionOf(name)
+      if (['xls', 'xlsx', 'csv'].includes(ext)) return 'excel-color'
+      if (['doc', 'docx'].includes(ext)) return 'word-color'
+      if (['ppt', 'pptx'].includes(ext)) return 'ppt-color'
+      if (ext === 'pdf') return 'pdf-color'
+      if (['zip', 'rar', '7z'].includes(ext)) return 'zip-color'
+      return ''
+    },
+    uploadOrderFile(options) {
+      if (!this.embedded || !this.canEdit || !this.row?.id) {
+        options.onError?.(new Error('不能上传'))
+        return
+      }
+      if (!this._fileUploadChain) this._fileUploadChain = Promise.resolve()
+      const run = this._fileUploadChain.then(() => this.sendOrderFile(options.file))
+      this._fileUploadChain = run.then(() => {}, () => {})
+      return run.then(
+        (saved) => options.onSuccess?.(saved),
+        (error) => {
+          options.onError?.(error)
+          notifyApiError(error, { messages: { default: '上传失败' } })
+        },
+      )
+    },
+    async sendOrderFile(file) {
+      this.orderFileUploading = true
+      try {
+        const saved = await uploadDetectionFile(this.row.id, file)
+        if (saved?.id && this.row?.id === saved.id) this.$emit('order-change', saved)
+        return saved
+      } finally {
+        this.orderFileUploading = false
+      }
+    },
+    async downloadOrderFile(file) {
+      try {
+        const blob = await downloadDetectionFile(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name || '文件')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
     },
     serializeState() {
       const cleanRow = (item, keys) => keys.map((key) => String(item?.[key] ?? '').trim())
@@ -615,12 +765,211 @@ export default {
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
+.product-embedded .product-toolbar {
+  justify-content: flex-end;
+}
+
+.product-files {
+  margin: 0 0 12px;
+}
+
+.product-titer-upload {
+  display: block;
+}
+
+.product-titer-upload :deep(.el-upload),
+.product-titer-upload :deep(.el-upload-dragger) {
+  width: 100%;
+}
+
+.product-titer-upload :deep(.el-upload-dragger) {
+  height: 132px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--el-border-color-light);
+  border-radius: 10px;
+  background: var(--el-fill-color-lighter);
+}
+
+.product-titer-upload :deep(.el-upload-dragger:hover) {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.dragger-wrapper {
+  text-align: center;
+}
+
+.upload-icon {
+  margin-bottom: 8px;
+  color: var(--el-color-primary-light-5);
+  font-size: 40px;
+}
+
+.product-titer-upload :deep(.el-upload__text) {
+  color: var(--el-text-color-regular);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.product-titer-upload :deep(.el-upload__text em) {
+  color: var(--el-color-primary);
+  font-style: normal;
+  font-weight: 500;
+}
+
+.product-titer-upload :deep(.el-upload__tip) {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.product-file-preview {
+  margin-top: 12px;
+}
+
+.product-file-preview-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--el-text-color-primary);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.product-file-preview-title .title-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.product-file-preview-title .el-icon {
+  color: var(--el-color-primary);
+}
+
+.product-file-preview-title small {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.custom-file-badge {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 10px;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 20px;
+  text-align: center;
+}
+
+.product-file-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.product-file-card {
+  width: 160px;
+  padding: 0;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.product-file-card:hover {
+  border-color: var(--el-color-primary);
+}
+
+.file-preview-area {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 88px;
+  background: var(--el-fill-color-light);
+}
+
+.file-icon-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.type-icon {
+  color: var(--el-text-color-secondary);
+  font-size: 36px;
+}
+
+.type-icon.excel-color { color: #217346; }
+.type-icon.word-color { color: #2b579a; }
+.type-icon.ppt-color { color: #d24726; }
+.type-icon.pdf-color { color: #b30b00; }
+.type-icon.zip-color { color: var(--el-color-warning); }
+
+.ext-tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--el-color-info);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.file-info-area {
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.file-name-text {
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-meta-text {
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.product-file-empty {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
 .product-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   margin: 0 0 8px;
   color: var(--el-text-color-primary);
   font-size: 16px;
   font-weight: 650;
   line-height: 1.3;
+}
+
+.product-title::before {
+  flex-shrink: 0;
+  width: 3px;
+  height: 13px;
+  background: var(--el-color-primary);
+  border-radius: 2px;
+  content: '';
 }
 
 .product-hint,

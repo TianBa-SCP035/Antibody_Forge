@@ -10,26 +10,28 @@
     :sections="sections"
     :has-prev="false"
     :has-next="false"
+    heading-inline
     :before-close="confirmClose"
     @update:model-value="onVisible"
   >
     <template #meta>
       <p v-if="loading" class="drawer-header-meta">正在读取这张检测单</p>
-      <p v-else-if="order" class="drawer-header-meta">
-        {{ order.status }}<template v-if="order.conclusion"> · {{ order.conclusion }}</template>
-        <template v-if="order.synthesis_order_id"> · {{ order.synthesis_order_id }}</template>
-      </p>
     </template>
-    <template #actions>
-      <DetectionRowActions
-        v-if="order"
-        :row="order"
-        :can-edit="canManage"
-        :can-delete="canManage"
-        @conclude="confirmConclude"
-        @handoff="openHandoff"
-        @delete="confirmDelete"
-      />
+    <template #title-side>
+      <div v-if="order" class="header-side">
+        <span class="header-status">
+          {{ order.status }}<template v-if="order.conclusion"> · {{ order.conclusion }}</template>
+          <template v-if="order.synthesis_order_id"> · {{ order.synthesis_order_id }}</template>
+        </span>
+        <DetectionRowActions
+          :row="order"
+          :can-edit="canManage"
+          :can-delete="canManage"
+          @conclude="confirmConclude"
+          @handoff="openHandoff"
+          @delete="confirmDelete"
+        />
+      </div>
     </template>
     <template #before-fields>
       <div class="source-headline">
@@ -122,6 +124,7 @@
         :model-value="modelValue"
         :row="order"
         :can-edit="canEdit"
+        @order-change="onProductOrder"
       />
     </template>
     <template #after-fields>
@@ -536,6 +539,9 @@ export default {
         this.handoffSaving = false
       }
     },
+    onProductOrder(saved) {
+      if (saved?.id && this.order?.id === saved.id) this.order = saved
+    },
     async uploadArchive(options) {
       if (!this.canEdit || !this.order) return
       this.uploading = true
@@ -602,6 +608,22 @@ export default {
   margin: 4px 0 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.header-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.header-status {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.header-side :deep(.action-cell) {
+  width: auto;
+  justify-content: flex-start;
 }
 .source-headline {
   display: grid;

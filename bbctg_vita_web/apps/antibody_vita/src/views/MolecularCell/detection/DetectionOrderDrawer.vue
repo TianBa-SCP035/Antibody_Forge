@@ -31,6 +31,14 @@
         @delete="confirmDelete"
       />
     </template>
+    <template #before-fields>
+      <div class="source-headline">
+        <div v-for="field in headlineFields" :key="field.key" class="source-headline-item">
+          <span class="source-headline-label">{{ field.label }}</span>
+          <span class="source-headline-value">{{ display(field.key) }}</span>
+        </div>
+      </div>
+    </template>
     <template #field="{ field }">
       <ElSelect
         v-if="field.key === 'source_status' && canEditField(field.key)"
@@ -187,6 +195,22 @@ const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC'
 const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
+const HEADLINE_KEYS = [
+  'detection_order_id',
+  'source_transfection_order_id',
+  'project_code',
+  'target_name',
+  'target_codes',
+  'instrument_on',
+  'mouse_strain',
+  'pm',
+]
+const HEADLINE_KEY_SET = new Set(HEADLINE_KEYS)
+
+function sourceSectionFields() {
+  const section = DETECTION_DRAWER_SECTIONS.find((item) => item.title === '来源')
+  return section?.fields || []
+}
 
 export default {
   name: 'DetectionOrderDrawer',
@@ -220,12 +244,24 @@ export default {
       handoffVisible: false,
       handoffSaving: false,
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
-      sections: DETECTION_DRAWER_SECTIONS,
       dateStampKeys: DATE_STAMPS,
       progressOptions: PROGRESS_OPTIONS,
     }
   },
   computed: {
+    headlineFields() {
+      const byKey = new Map(sourceSectionFields().map((field) => [field.key, field]))
+      return HEADLINE_KEYS.map((key) => byKey.get(key)).filter(Boolean)
+    },
+    sections() {
+      return DETECTION_DRAWER_SECTIONS.map((section) => {
+        if (section.title !== '来源') return section
+        return {
+          ...section,
+          fields: section.fields.filter((field) => !HEADLINE_KEY_SET.has(field.key)),
+        }
+      })
+    },
     archiveGroups() {
       const files = this.order?.files || []
       return files.filter((item) => item.file_kind === 'zip').map((zip) => {
@@ -520,6 +556,34 @@ export default {
   margin: 4px 0 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+.source-headline {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  column-gap: 12px;
+  align-items: start;
+  margin: 0 0 6px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.source-headline-item {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.source-headline-label {
+  flex: none;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+.source-headline-value {
+  min-width: 0;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  line-height: 24px;
+  overflow-wrap: anywhere;
 }
 .date-stamp {
   display: flex;

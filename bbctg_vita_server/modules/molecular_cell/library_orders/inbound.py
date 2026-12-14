@@ -93,6 +93,15 @@ def shown_inbound_location(library_location: Any, fridge_location: Any) -> str:
     return str(fridge_location or "")
 
 
+def legacy_location_text(library_location: Any) -> str:
+    """原有位置按文库位置原文显示，一行一条，HC/KC 这类前缀留着。
+
+    不抽出孔位，也不用顿号或逗号拼。只给列表用，不写进库位置。
+    """
+    raw = str(library_location or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    return "\n".join(line.strip() for line in raw.split("\n") if line.strip())
+
+
 def library_batch_image_key(inbound_batch_key: Any, library_batch_no: Any) -> str:
     """同一次入库里的同一个库批次号共用一个键。不跟别的日期、别的点击混在一起。"""
     click = str(inbound_batch_key or "").strip()
@@ -382,7 +391,10 @@ def _scope_where(scope: service.TypeScope) -> list:
 
 @service.using_closed
 def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]:
-    """新入库记录按批次列出；旧文库位置里能拆出孔位的按完成日期标成原有位置，不写新记录。"""
+    """新入库记录按批次列出；旧文库位置里能拆出孔位的按完成日期标成原有位置，不写新记录。
+
+    原有位置的库位置按文库位置原文换行显示。不改这些旧行的库位置、文库位置和库批次号。
+    """
     clauses = _scope_where(scope)
     paired = db.execute(
         select(MolecularLibraryInbound, MolecularLibraryOrder)
@@ -466,13 +478,13 @@ def list_records(db: Session, scope: service.TypeScope = None) -> dict[str, Any]
         if not codes:
             continue
         day = order.finished_at.isoformat() if order.finished_at else ""
-        fridge_location = "、".join(codes)
+        location_text = legacy_location_text(order.library_location)
         legacy_by_day[day].append({
             "order_id": order.id,
             "library_code": order.library_code or "",
-            "fridge_location": fridge_location,
+            "fridge_location": location_text,
             "library_location": "",
-            "location_text": fridge_location,
+            "location_text": location_text,
             "library_batch_no": order.library_batch_no or "",
             "inbound_on": day,
         })

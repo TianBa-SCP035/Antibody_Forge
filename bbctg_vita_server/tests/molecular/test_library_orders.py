@@ -618,7 +618,9 @@ class LibraryOrderTests(DbTestCase):
         legacy_groups = [group for group in records["groups"] if group["legacy"]]
         self.assertEqual(len(legacy_groups), 1)
         self.assertTrue(legacy_groups[0]["legacy"])
-        self.assertEqual(legacy_groups[0]["items"][0]["fridge_location"], "3-3-5-G5")
+        self.assertEqual(legacy_groups[0]["items"][0]["location_text"], legacy_text)
+        self.assertEqual(legacy_groups[0]["items"][0]["fridge_location"], legacy_text)
+        self.assertIsNone(self.db.get(MolecularLibraryOrder, legacy["id"]).fridge_location)
         self.assertFalse(legacy_groups[0]["can_upload"])
         self.assertEqual(
             self.db.query(MolecularLibraryInbound).filter_by(order_id=legacy["id"]).count(),
@@ -752,9 +754,46 @@ class LibraryOrderTests(DbTestCase):
             if item["order_id"] == legacy["id"]
         ]
         self.assertEqual(len(legacy_items), 1)
-        self.assertEqual(legacy_items[0]["location_text"], "3-3-5-G5")
+        self.assertEqual(legacy_items[0]["location_text"], "C371-H:3-3-5-G5")
         self.assertEqual(legacy_items[0]["library_location"], "")
-        self.assertNotIn("C371", legacy_items[0]["location_text"])
+        self.assertIn("C371", legacy_items[0]["location_text"])
+        self.assertNotIn("、", legacy_items[0]["location_text"])
+
+    def test_legacy_inbound_location_keeps_chain_prefix_lines(self):
+        original = "HC1237: 3-4-2-E8\nKC1237: 3-4-2-E9"
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BCR,
+                "library_code": "C1237",
+                "library_location": original,
+            },
+        )
+        row = self.db.get(MolecularLibraryOrder, saved["id"])
+        self.assertEqual(row.library_location, original)
+        self.assertIsNone(row.fridge_location)
+        self.assertFalse(row.library_batch_no)
+        records = inbound.list_records(self.db)
+        items = [
+            item
+            for group in records["groups"]
+            if group["legacy"]
+            for item in group["items"]
+            if item["order_id"] == saved["id"]
+        ]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["location_text"], original)
+        self.assertNotIn(",", items[0]["location_text"])
+        self.assertNotIn("、", items[0]["location_text"])
+        self.assertEqual(
+            self.db.query(MolecularLibraryInbound).filter_by(order_id=saved["id"]).count(),
+            0,
+        )
+        self.db.expire_all()
+        stored = self.db.get(MolecularLibraryOrder, saved["id"])
+        self.assertEqual(stored.library_location, original)
+        self.assertIsNone(stored.fridge_location)
+        self.assertFalse(stored.library_batch_no)
 
     def test_library_batch_image_completes_only_matching_waiting_orders(self):
         import io

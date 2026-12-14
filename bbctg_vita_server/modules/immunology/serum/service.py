@@ -1096,6 +1096,7 @@ def save_serum(db: Session, data: dict[str, Any]) -> dict:
             previous_project_status,
             project.project_status,
         )
+    _create_titer_order_for_saved_project(db, project)
     project_revision = _project_revision(_project_snapshot(db, project))
     db.commit()
 
@@ -1232,6 +1233,23 @@ def _build_immunization_schedule(db: Session, experiment_ids: list[str], today: 
         if date_value > today and (rec["next_d"] is None or date_value < rec["next_d"]):
             rec["next_d"], rec["next_stage"] = date_value, stage
     return info
+
+
+def _create_titer_order_for_saved_project(db: Session, project: SerumImmProject) -> None:
+    """保存正在提交的这一单时，按 auto_update_status 同一套条件建采血空单。
+
+    下一步是待采血且 next_d 有值才建。结题、无效价处死不建。同一次数已有则由
+    create_titer_order_for_blood_collection_if_absent 跳过。不扫其他项目。
+    """
+    experiment_id = str(project.experiment_id or "").strip()
+    if not experiment_id or (project.project_status or "") in TERMINAL_PROJECT_STATUSES:
+        return
+    today = now_local().strftime("%Y-%m-%d")
+    rec = _build_immunization_schedule(db, [experiment_id], today).get(experiment_id)
+    if not rec or today >= rec["max_d"]:
+        return
+    if _next_scheduled_status(rec, today) == PENDING_BLOOD_COLLECTION_STATUS and rec.get("next_d"):
+        create_titer_order_for_blood_collection_if_absent(db, project, rec["next_d"])
 
 
 def auto_update_status(db: Session, filters: dict[str, Any] | None = None) -> dict:

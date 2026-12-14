@@ -1,6 +1,7 @@
 """免疫血清项目统计、并发保存、改号级联与成员匹配规则。"""
 
 import unittest
+from datetime import timedelta
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -27,6 +28,7 @@ from modules.immunology.serum import service as serum
 from modules.immunology.serum.service import EXPERIMENT_RELATED_MODELS
 from modules.immunology.titer import routes as titer_routes
 from support import DbTestCase
+from utils.clock import now_local
 
 
 class InsertWithRetryTests(DbTestCase):
@@ -592,3 +594,108 @@ class SerumRoutePermissionTests(DbTestCase):
         self.assertEqual(resp.status_code, 200)
         self.db.expire_all()
         self.assertEqual(self.db.get(SerumImmProject, project.id).remark, "edit_all更新")
+
+
+def _iso_offset(days: int) -> str:
+    return (now_local().date() + timedelta(days=days)).isoformat()
+
+
+class SerumSaveTiterOrderTests(DbTestCase):
+    tables = (
+        SerumImmProject,
+        SerumImmWorkbench,
+        SerumImmStepChoice,
+        *EXPERIMENT_RELATED_MODELS,
+    )
+
+    def _add_project(self, code: str = "P1", experiment_id: str = "P101") -> SerumImmProject:
+        project = SerumImmProject(
+            project_code=code,
+            experiment_id=experiment_id,
+            project_status="待二免",
+        )
+        self.db.add(project)
+        self.db.commit()
+        return project
+
+    def _detail_with_blood(self, project: SerumImmProject, blood_date: str | None, status: str | None = None) -> dict:
+        detail = serum.get_detail(self.db, project_id=project.id)
+        if status is not None:
+            detail["project_status"] = status
+        detail["mouse_groups"] = [{"group_id": "G1", "mouse_count": "2"}]
+        detail["antigens"] = [{"antigen_id": "1", "antigen_name": "Ag"}]
+        detail["steps"] = [
+            {
+                "group_id": "G1",
+                "stage_name": "一免",
+                "antigen_id": "1",
+                "date_actual": _iso_offset(-7),
+            },
+            {
+                "group_id": "G1",
+                "stage_name": "采血",
+                "antigen_id": "1",
+                "date_actual": blood_date,
+            },
+        ]
+        return detail
+
+    def _orders(self, experiment_id: str) -> list[SerumTiterOrder]:
+        return list(
+            self.db.scalars(
+                select(SerumTiterOrder).where(SerumTiterOrder.experiment_id == experiment_id)
+            ).all()
+        )
+
+    def test_save_creates_one_order_when_next_step_is_dated_blood_collection(self):
+        project = self._add_project()
+        other = self._add_project(code="P2", experiment_id="P201")
+        self.db.add_all([
+            SerumImmStep(
+                experiment_id=other.experiment_id,
+                group_id="G1",
+                stage_name="一免",
+                date_actual=_iso_offset(-7),
+            ),
+            SerumImmStep(
+                experiment_id=other.experiment_id,
+                group_id="G1",
+                stage_name="采血",
+                date_actual=_iso_offset(7),
+            ),
+        ])
+        self.db.commit()
+
+        serum.save_serum(self.db, self._detail_with_blood(project, _iso_offset(7)))
+
+        orders = self._orders(project.experiment_id)
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0].blood_collection_seq, 1)
+        self.assertEqual(orders[0].serum_status, "待采血")
+        self.assertIsNone(orders[0].blood_collection_date)
+        self.assertTrue(orders[0].titer_order_id)
+        self.assertEqual(self._orders(other.experiment_id), [])
+
+    def test_save_skips_when_blood_collection_has_no_actual_date(self):
+        project = self._add_project()
+        serum.save_serum(self.db, self._detail_with_blood(project, None))
+        self.assertEqual(self._orders(project.experiment_id), [])
+
+    def test_resave_and_nightly_job_do_not_duplicate(self):
+        project = self._add_project()
+        serum.save_serum(self.db, self._detail_with_blood(project, _iso_offset(7)))
+        first = self._orders(project.experiment_id)
+        self.assertEqual(len(first), 1)
+
+        serum.save_serum(self.db, serum.get_detail(self.db, project_id=project.id))
+        self.assertEqual([item.id for item in self._orders(project.experiment_id)], [first[0].id])
+
+        serum.auto_update_status(self.db)
+        self.assertEqual([item.id for item in self._orders(project.experiment_id)], [first[0].id])
+
+    def test_terminal_status_does_not_create_order(self):
+        for status in ("结题", "无效价处死"):
+            with self.subTest(status=status):
+                project = self._add_project(code=status, experiment_id=f"P-{status}")
+                serum.save_serum(self.db, self._detail_with_blood(project, _iso_offset(7), status=status))
+                self.assertEqual(self._orders(project.experiment_id), [])

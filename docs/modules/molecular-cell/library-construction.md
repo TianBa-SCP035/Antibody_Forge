@@ -102,6 +102,10 @@
 引物与 Index 字典维护见 [引物库](./primer-library.md)。
 
 - **工单关联引物**：引物下拉的加载、缓存和搜索规则见 [引物库](./primer-library.md)。粘贴或输入引物名称时，若与某条启用引物名称完全一致，后端自动写入对应字典 ID（i7/i5 同时带出 `short_sequence`）；不匹配字典的名称按手填文本保存并清空字典 ID。
+- **按孔选引物**（只这四种，别的建库类型没有这个按钮）：先勾选同一种工单，点「按孔选引物」，选当前要填的那一格和一块引物板。96 孔里没引物名的是灰色不能点，有名字还没点的是绿色，点中变红色。按勾选顺序，点一个孔把该孔引物名写入下一行的这一格；孔比勾选行多时，多出来的点击变红但不写入。板名不进格子。
+  - `pooled_bcr`：写入已有的 `h/k/l_forward_primer_name` 或 `h/k/l_reverse_primer_name`，并带上对应字典 ID。不改浓度。
+  - `pooled_barcode`、`peripheral_blood_bcr`、`phage_ngs`：写入已有的 `i5_name` 或 `i7_name`，并带上 `i5_catalog_id` / `i7_catalog_id`。不改 `i5_sequence`、`i7_sequence`，也不改 `index_mode`。
+  - 不写 `library_location`，不改完成日期和状态。这条不走普通保存，所以不会因为文库位置把完成日期写成今天。样品权限不能改噬菌体 NGS 的引物。混管 H/K/L 和混管 Barcode 仍只对杨静 BJ1404、石兆斌 BJ1405 可改，纪鑫 BJ1113、苏正凤 BJ1275 只看，其他人看不见这两类。
 - **需核对的工单范围**：
   - `pooled_bcr`：核对已关联字典 ID（`*_primer_id`）的 `hF`、`hR`、`kF`、`kR`、`lF`、`lR` 引物；
   - `pooled_barcode`、`phage_ngs`、`peripheral_blood_bcr`：按 `index_mode` 核对已填写序列的 `i5`（`single_i5` / `dual`）和 `i7`（`single_i7` / `dual`）；

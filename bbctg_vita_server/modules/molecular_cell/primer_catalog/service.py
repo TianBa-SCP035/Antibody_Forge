@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from core.errors import ForbiddenError, NotFoundError
 from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.primer_catalog.plates import PRIMER_ON_PLATE, plate_primer_ids
 from models.molecular_cell import (
     LIBRARY_PRIMER_ID_FIELDS,
     MolecularLibraryOrder,
@@ -373,11 +374,12 @@ def batch_delete(db: Session, ids: list[int]) -> dict[str, Any]:
         column = getattr(MolecularLibraryOrder, field)
         found = db.scalars(select(column).where(column.in_(id_list))).all()
         used_ids.update(int(value) for value in found if value)
+    on_plates = plate_primer_ids(db, id_list)
     skipped: list[str] = []
     deleted = 0
     deleted_ids: list[int] = []
     for row in rows:
-        if int(row.id) in used_ids:
+        if int(row.id) in used_ids or int(row.id) in on_plates:
             skipped.append(row.name)
             continue
         deleted_ids.append(int(row.id))
@@ -398,6 +400,8 @@ def delete_primer(db: Session, row_id: int) -> dict[str, int]:
     )
     if used:
         raise ValueError(PRIMER_IN_USE)
+    if plate_primer_ids(db, [int(row.id)]):
+        raise ValueError(PRIMER_ON_PLATE)
     deleted_id = int(row.id)
     db.delete(row)
     db.commit()

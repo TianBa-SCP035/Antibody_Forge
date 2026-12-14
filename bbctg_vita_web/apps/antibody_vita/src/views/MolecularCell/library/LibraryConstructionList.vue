@@ -97,6 +97,14 @@
         >
           一键交NGS
         </el-button>
+        <el-button
+          v-if="showPrimerPlateButton"
+          :class="{ 'no-permission-btn': !canEdit }"
+          :title="!canEdit ? '您没有权限编辑文库工单' : '勾选同一种库后，按孔把引物名写入当前这一格'"
+          @click="openPrimerPlate"
+        >
+          按孔选引物
+        </el-button>
         <el-button v-if="canOpenInboundRecords" @click="openInboundRecords">NGS入库记录</el-button>
         <el-button
           :icon="Box"
@@ -293,7 +301,13 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="460">
+      <WorkbenchSheet
+        v-else
+        :row-class-name="workbenchRowClassName"
+        actions-width="460"
+        @checkbox-change="onSheetCheckbox"
+        @checkbox-all="onSheetCheckbox"
+      >
         <template #column="{ column }">
           <VxeColumn
             :field="column.key"
@@ -556,6 +570,12 @@
       :headline="checkoutHeadline"
       @submitted="onCheckoutSubmitted"
     />
+    <LibraryPrimerPlateDialog
+      v-model="primerPlateVisible"
+      :rows="primerPlateRows"
+      :build-type="primerPlateType"
+      @applied="onPrimerPlateApplied"
+    />
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
@@ -629,6 +649,7 @@ import {
 } from '#/components/workbench'
 import UserSelect from '#/components/UserSelect.vue'
 import LibraryCellCheckoutDialog from './LibraryCellCheckoutDialog.vue'
+import LibraryPrimerPlateDialog from './LibraryPrimerPlateDialog.vue'
 import LibraryResultUploadDialog from './LibraryResultUploadDialog.vue'
 import LibraryRowActions from './LibraryRowActions.vue'
 import { listPageMixin } from '#/utils/listPage'
@@ -644,6 +665,7 @@ import {
   BUILD_PHAGE_NGS,
   BUILD_PLASMA_NGS,
   BUILD_PLATE,
+  PRIMER_PLATE_SLOTS,
   buildTypeLabel,
   buildTypeOptions,
   CATALOG_NAME_FIELDS,
@@ -814,6 +836,7 @@ export default {
     ElPagination,
     ElSelect,
     LibraryCellCheckoutDialog,
+    LibraryPrimerPlateDialog,
     LibraryResultUploadDialog,
     LibraryRowActions,
     UserSelect,
@@ -841,6 +864,10 @@ export default {
       excelRowSelectKey: 'id',
       sheetCheckbox: true,
       selectedRows: [],
+      checkedOrder: [],
+      primerPlateVisible: false,
+      primerPlateRows: [],
+      primerPlateType: '',
       showAdvancedOps: false,
       loading: false,
       list: [],
@@ -877,6 +904,12 @@ export default {
     },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_EDIT)
+    },
+    showPrimerPlateButton() {
+      const type = this.listQuery.build_type
+      const types = Array.isArray(type) ? type : (type ? [type] : [])
+      if (!types.length) return true
+      return types.some((item) => PRIMER_PLATE_SLOTS[item])
     },
     showLibraryCodeFillHandle() {
       if (!this.canEdit || !this.isExcelMode) return false
@@ -1520,6 +1553,85 @@ export default {
     },
     onSelectionChange(rows) {
       this.selectedRows = rows || []
+      this.rememberCheckedOrder(rows)
+    },
+    onSheetCheckbox(payload) {
+      this.rememberCheckedOrder(payload?.records || [])
+    },
+    rememberCheckedOrder(rows) {
+      const nextIds = []
+      const seen = new Set()
+      for (const row of rows || []) {
+        const id = row?.id
+        if (id == null || seen.has(id)) continue
+        seen.add(id)
+        nextIds.push(id)
+      }
+      const nextSet = new Set(nextIds)
+      const kept = this.checkedOrder.filter((id) => nextSet.has(id))
+      const keptSet = new Set(kept)
+      for (const id of nextIds) {
+        if (!keptSet.has(id)) kept.push(id)
+      }
+      this.checkedOrder = kept
+    },
+    orderedSelectedRows() {
+      const rows = this.selectedOrderRows()
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      const ordered = []
+      const seen = new Set()
+      for (const id of this.checkedOrder) {
+        const row = byId.get(id)
+        if (!row || seen.has(row.id)) continue
+        ordered.push(row)
+        seen.add(row.id)
+      }
+      for (const row of rows) {
+        if (!seen.has(row.id)) ordered.push(row)
+      }
+      return ordered
+    },
+    openPrimerPlate() {
+      if (!this.canEdit) {
+        ElMessage.warning('您没有权限编辑文库工单')
+        return
+      }
+      const rows = this.orderedSelectedRows()
+      if (!rows.length) {
+        ElMessage.info('先勾选库')
+        return
+      }
+      const types = [...new Set(rows.map((row) => row.build_type))]
+      if (types.length !== 1 || !PRIMER_PLATE_SLOTS[types[0]]) {
+        ElMessage.warning('按孔选引物只用于同一种：混管 H/K/L、混管 Barcode、外周血 BCR、噬菌体 NGS')
+        return
+      }
+      if (rows.some((row) => !this.canEditRow(row))) {
+        ElMessage.warning('您没有权限编辑这个建库类型')
+        return
+      }
+      if (this.phageNgsSampleOnly && types[0] === BUILD_PHAGE_NGS) {
+        ElMessage.warning('样品权限不能改噬菌体 NGS 的引物')
+        return
+      }
+      this.primerPlateType = types[0]
+      this.primerPlateRows = rows.map((row) => ({
+        id: row.id,
+        build_type: row.build_type,
+        library_code: row.library_code || row.library_order_id,
+      }))
+      this.primerPlateVisible = true
+    },
+    onPrimerPlateApplied(saved) {
+      if (!saved?.id || !saved.field) return
+      const targets = [this.list, this.selectedRows]
+      for (const rows of targets) {
+        const row = (rows || []).find((item) => item.id === saved.id)
+        if (!row) continue
+        row[saved.field] = saved.primer_name
+        const link = CATALOG_NAME_FIELDS[saved.field]
+        if (link) row[link.idKey] = saved.catalog_id
+      }
     },
     selectedOrderRows() {
       if (this.isExcelMode) {
@@ -1529,6 +1641,7 @@ export default {
     },
     clearOrderSelection() {
       this.selectedRows = []
+      this.checkedOrder = []
       this.$refs.workbenchTable?.clearSelection?.()
       this.sheetEl('table')?.clearCheckboxRow?.()
     },

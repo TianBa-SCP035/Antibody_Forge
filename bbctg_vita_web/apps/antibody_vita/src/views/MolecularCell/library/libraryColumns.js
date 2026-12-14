@@ -26,6 +26,24 @@ export const BUILD_PHAGE_NGS = 'phage_ngs'
 export const BUILD_PERIPHERAL_BLOOD = 'peripheral_blood_bcr'
 export const INSTRUMENT_DATE_BUILDS = [BUILD_PLATE, BUILD_POOLED_BCR, BUILD_POOLED_BARCODE, BUILD_PHAGE_DISPLAY]
 const BARCODE_BUILD_TYPES = new Set([BUILD_POOLED_BARCODE, BUILD_PHAGE_NGS, BUILD_PERIPHERAL_BLOOD])
+const PRIMER_PLATE_BARCODE_SLOTS = [
+  { field: 'i5_name', label: 'i5 名称' },
+  { field: 'i7_name', label: 'i7 名称' },
+]
+/** 只有这四种建库能按引物板选孔。别的类型不要加。 */
+export const PRIMER_PLATE_SLOTS = {
+  [BUILD_POOLED_BCR]: [
+    { field: 'h_forward_primer_name', label: 'H 正向引物' },
+    { field: 'h_reverse_primer_name', label: 'H 反向引物' },
+    { field: 'k_forward_primer_name', label: 'K 正向引物' },
+    { field: 'k_reverse_primer_name', label: 'K 反向引物' },
+    { field: 'l_forward_primer_name', label: 'L 正向引物' },
+    { field: 'l_reverse_primer_name', label: 'L 反向引物' },
+  ],
+  [BUILD_POOLED_BARCODE]: PRIMER_PLATE_BARCODE_SLOTS,
+  [BUILD_PERIPHERAL_BLOOD]: PRIMER_PLATE_BARCODE_SLOTS,
+  [BUILD_PHAGE_NGS]: PRIMER_PLATE_BARCODE_SLOTS,
+}
 const GROUP_NAME_BUILD_TYPES = new Set([
   BUILD_POOLED_BCR,
   BUILD_POOLED_BARCODE,

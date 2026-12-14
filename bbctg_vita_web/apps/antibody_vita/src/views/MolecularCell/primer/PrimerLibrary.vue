@@ -60,6 +60,7 @@
         >
           导入
         </ElButton>
+        <ElButton @click="plateVisible = true">引物板</ElButton>
         <ElButton
           type="primary"
           :icon="Plus"
@@ -296,6 +297,7 @@
       @saved="handleSaved"
     />
     <PrimerImportDialog v-model="importVisible" @saved="handleImported" />
+    <PrimerPlateDialog v-model="plateVisible" :can-edit="canEdit" />
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
@@ -367,6 +369,7 @@ import { canManageModule } from '#/utils/molecularManage';
 
 import PrimerEditorDialog from './PrimerEditorDialog.vue';
 import PrimerImportDialog from './PrimerImportDialog.vue';
+import PrimerPlateDialog from './PrimerPlateDialog.vue';
 import {
   checkSequence,
   directionLabel,
@@ -460,6 +463,7 @@ export default {
     ListFilterSelect,
     PrimerEditorDialog,
     PrimerImportDialog,
+    PrimerPlateDialog,
     Tools,
     VxeColumn,
     WorkbenchHeaderFilterChip,
@@ -501,6 +505,7 @@ export default {
       deletingId: null,
       editorVisible: false,
       importVisible: false,
+      plateVisible: false,
       showAdvancedOps: false,
       selectionMode: false,
       batchFamily: '',

@@ -449,6 +449,65 @@ def _ensure_weekly_manual_columns() -> None:
         logger.exception("每周需求手填列加列失败")
 
 
+_PRIMER_PLATE_TABLES = text(
+    "SELECT TABLE_NAME FROM information_schema.TABLES "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME IN ('molecular_primer_plate', 'molecular_primer_plate_well')"
+)
+_PRIMER_PLATE_CREATE = text(
+    "CREATE TABLE IF NOT EXISTS molecular_primer_plate ("
+    "id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID', "
+    "name VARCHAR(64) NOT NULL COMMENT '板名', "
+    "created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间', "
+    "updated_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP "
+    "ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间', "
+    "PRIMARY KEY (id), "
+    "UNIQUE KEY uk_molecular_primer_plate_name (name)"
+    ") COMMENT='引物板'"
+)
+_PRIMER_PLATE_WELL_CREATE = text(
+    "CREATE TABLE IF NOT EXISTS molecular_primer_plate_well ("
+    "id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID', "
+    "plate_id BIGINT NOT NULL COMMENT '引物板ID', "
+    "row_label VARCHAR(1) NOT NULL COMMENT '行A-H', "
+    "col_no INT NOT NULL COMMENT '列1-12', "
+    "primer_id BIGINT NOT NULL COMMENT '引物字典ID', "
+    "created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间', "
+    "updated_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP "
+    "ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间', "
+    "PRIMARY KEY (id), "
+    "UNIQUE KEY uk_molecular_primer_plate_well_pos (plate_id, row_label, col_no), "
+    "KEY idx_molecular_primer_plate_well_primer (primer_id), "
+    "CONSTRAINT fk_molecular_primer_plate_well_plate "
+    "FOREIGN KEY (plate_id) REFERENCES molecular_primer_plate (id), "
+    "CONSTRAINT fk_molecular_primer_plate_well_primer "
+    "FOREIGN KEY (primer_id) REFERENCES molecular_primer_index_catalog (id)"
+    ") COMMENT='引物板孔位'"
+)
+
+
+def _ensure_primer_plate_tables() -> None:
+    """local/test/prod 同库。缺引物板或孔位表时各建一次，已有则跳过。失败不能把启动打掉。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("primer_plate_tables") as acquired:
+            if not acquired:
+                logger.error("引物板建表没拿到锁")
+                return
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                found = {row[0] for row in conn.execute(_PRIMER_PLATE_TABLES)}
+                if "molecular_primer_plate" not in found:
+                    conn.execute(_PRIMER_PLATE_CREATE)
+                if "molecular_primer_plate_well" not in found:
+                    conn.execute(_PRIMER_PLATE_WELL_CREATE)
+    except Exception:
+        logger.exception("引物板建表失败")
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     problems = settings.runtime_problems()
@@ -457,6 +516,7 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        _ensure_primer_plate_tables()
         _ensure_blocking_columns()
         _ensure_serum_step_rna_kind()
         _ensure_synthesis_cell_lines()

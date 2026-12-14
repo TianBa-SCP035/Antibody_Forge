@@ -110,6 +110,20 @@ class OrderBatchSaveRequest(BaseModel):
     items: list[OrderUpdateItem] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
 
+class PrimerPlateAssignItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int = Field(gt=0)
+    field: str = Field(min_length=1, max_length=64)
+    primer_name: str = Field(min_length=1, max_length=128)
+
+
+class PrimerPlateAssignRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PrimerPlateAssignItem] = Field(min_length=1, max_length=96)
+
+
 class OrderIdsRequest(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
@@ -322,6 +336,28 @@ def save_order(
         can_manage_remark=_manages_library(context),
         edit_scope=_edit_scope(context),
         manage_scope=library_manage_scope(context),
+        closed=_closed(context),
+    ))
+
+
+@router.post(
+    "/apply_primer_plate",
+    dependencies=[require(EDIT_PERMISSION, audit="按孔写入引物")],
+)
+def apply_primer_plate(
+    data: PrimerPlateAssignRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
+) -> dict:
+    context.require(EDIT_PERMISSION)
+    return success(service.apply_primer_plate_names(
+        db,
+        [item.model_dump() for item in data.items],
+        scope,
+        sample_only,
+        edit_scope=_edit_scope(context),
         closed=_closed(context),
     ))
 

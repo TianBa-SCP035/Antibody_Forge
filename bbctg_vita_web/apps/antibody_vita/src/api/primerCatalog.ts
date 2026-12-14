@@ -116,6 +116,57 @@ export function batchSavePrimers(items: PrimerSavePayload[]) {
   );
 }
 
+export interface PrimerPlateSummary {
+  id: number;
+  name: string;
+  filled: number;
+}
+
+export interface PrimerPlateWell {
+  row: string;
+  col: number;
+  primer_id: null | number;
+  primer_name: null | string;
+}
+
+export interface PrimerPlateDetail {
+  id: number;
+  name: string;
+  wells: PrimerPlateWell[];
+}
+
+export function fetchPrimerPlates() {
+  return requestClient.get<{ items: PrimerPlateSummary[] }>(`${BASE}/plates`);
+}
+
+export function fetchPrimerPlate(id: number) {
+  return requestClient.get<PrimerPlateDetail>(`${BASE}/plates/${id}`);
+}
+
+export function savePrimerPlate(data: { id?: number; name: string }) {
+  return requestClient.post<{ id: number; name: string }>(`${BASE}/plates/save`, data, {
+    timeout: 5000,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function deletePrimerPlate(id: number) {
+  return requestClient.post<{ id: number }>(`${BASE}/plates/delete`, { id }, {
+    timeout: 5000,
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function savePrimerPlateWells(data: {
+  id: number;
+  wells: Array<{ row: string; col: number; primer_name?: null | string }>;
+}) {
+  return requestClient.post<PrimerPlateDetail>(`${BASE}/plates/wells`, data, {
+    timeout: 15000,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function exportPrimerCatalog(data: PrimerListQuery) {
   return requestClient.download(`${BASE}/export`, {
     data,

@@ -35,8 +35,13 @@
 | `created_at`、`updated_at` | 创建与更新时间 | 数据库自动维护 |
 
 **引用保护与停用规则**：
-- 未被任何 `molecular_library_order` 引物引用字段（`h/k/l_forward/reverse_primer_id`、`i7_catalog_id`、`i5_catalog_id`）引用的引物可直接删除。
+- 未被任何 `molecular_library_order` 引物引用字段（`h/k/l_forward/reverse_primer_id`、`i7_catalog_id`、`i5_catalog_id`）引用、也没有放在引物板上的引物可直接删除。
 - 已被文库工单引用的引物禁止删除（单条删除返回 422 提示，批量删除自动跳过并返回跳过名单），只能停用；停用不影响工单上已保存的名称和序列快照。
+- 已放在引物板孔上的引物同样不能删除，批量删除跳过；可以停用。停用后孔上仍显示该名称。
+
+### 2.1 引物板
+
+表：`molecular_primer_plate`（板名唯一）、`molecular_primer_plate_well`（同一块板的行+列唯一）。规格固定 8 行 `A`–`H`、12 列 `1`–`12`，不能改成别的规格。一块板一个名字，名字由使用人自定，例如 `板1`、`板2`。孔只存引物字典 ID，空孔不落行；打开时按 96 孔返回，空孔没有引物名。引物名必须是 `molecular_primer_index_catalog` 里已有的名称，不新建引物。不新造权限码：查看沿用 `molecular.page.primer`（文库构建列表和质控页也能读，方便按孔选），新建、改名、删板、改孔沿用 `molecular.primer.edit`。
 
 ## 3. 页面操作
 
@@ -65,7 +70,11 @@
   - **停用 / 启用**：切换 `active` 状态，调用 `POST /catalog/batch_update`；
   - **删除**：调用 `POST /catalog/batch_delete`，删除未被工单引用的记录并提示因工单引用而跳过的引物名称。
 
-### 3.4 导入与导出
+### 3.4 引物板
+
+页头「引物板」打开弹窗。左边按板名列出已有板，可新建、改名、删除整块板（只删板和孔，不删引物库）。右边是 8×12 孔。点一个孔，从引物库已有名称里选一个，或清空。板名只用来认出是哪块板。
+
+### 3.5 导入与导出
 
 - **导出**：点击「导出」调用 `POST /catalog/export`，按当前筛选与排序导出 Excel，表头固定为：`名称`、`系列`、`方向`、`显示序列`、`核对序列`、`备注`、`状态`。
 - **导入**（`PrimerImportDialog.vue`）：
@@ -93,3 +102,8 @@
 | `POST` | `/api/molecular-cell/library-orders/catalog/delete` | `molecular.primer.manage` | 删除单条未被文库工单使用的引物 |
 | `POST` | `/api/molecular-cell/library-orders/catalog/batch_save` | `molecular.primer.edit` | 按名称批量导入新增或更新引物（单次最多 1000 条，单事务） |
 | `POST` | `/api/molecular-cell/library-orders/catalog/export` | `molecular.page.primer` | 按当前筛选与排序导出引物库 Excel |
+| `GET` | `/api/molecular-cell/library-orders/catalog/plates` | `molecular.page.primer`、`molecular.page.library` 或 `molecular.page.library_detail` | 引物板名单（板名和已填孔数） |
+| `GET` | `/api/molecular-cell/library-orders/catalog/plates/{id}` | 同上 | 一块板的 96 孔。空孔 `primer_name` 为空 |
+| `POST` | `/api/molecular-cell/library-orders/catalog/plates/save` | `molecular.primer.edit` | 新建或改板名 |
+| `POST` | `/api/molecular-cell/library-orders/catalog/plates/delete` | `molecular.primer.edit` | 删除整块板及其孔 |
+| `POST` | `/api/molecular-cell/library-orders/catalog/plates/wells` | `molecular.primer.edit` | 改指定孔的引物名。空名字清空该孔。名字必须已在引物库 |

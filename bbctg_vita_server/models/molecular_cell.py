@@ -183,6 +183,62 @@ class MolecularPrimerIndexCatalog(Base):
         }
 
 
+class MolecularPrimerPlate(Base):
+    __tablename__ = "molecular_primer_plate"
+    __log_label__ = "引物板"
+    __table_args__ = (
+        UniqueConstraint("name", name="uk_molecular_primer_plate_name"),
+        {"comment": "引物板"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    name: Mapped[str] = mapped_column(String(64), nullable=False, comment="板名")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+
+class MolecularPrimerPlateWell(Base):
+    __tablename__ = "molecular_primer_plate_well"
+    __log_label__ = "引物板孔位"
+    __table_args__ = (
+        UniqueConstraint("plate_id", "row_label", "col_no", name="uk_molecular_primer_plate_well_pos"),
+        Index("idx_molecular_primer_plate_well_primer", "primer_id"),
+        {"comment": "引物板孔位"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    plate_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_primer_plate.id"),
+        nullable=False,
+        comment="引物板ID",
+    )
+    row_label: Mapped[str] = mapped_column(String(1), nullable=False, comment="行A-H")
+    col_no: Mapped[int] = mapped_column(Integer, nullable=False, comment="列1-12")
+    primer_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("molecular_primer_index_catalog.id"),
+        nullable=False,
+        comment="引物字典ID",
+    )
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="创建时间"
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+
 class MolecularLibraryResultPackage(Base):
     __tablename__ = "molecular_library_result_package"
     __log_label__ = "测序包"

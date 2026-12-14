@@ -10,7 +10,7 @@ from db.session import get_db
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage, require_module_manage
-from modules.molecular_cell.primer_catalog import service
+from modules.molecular_cell.primer_catalog import plates, service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
@@ -84,6 +84,34 @@ class PrimerBatchIdsRequest(BaseModel):
 
 class PrimerBatchSaveRequest(BaseModel):
     items: list[PrimerSaveRequest] = Field(min_length=1, max_length=service.MAX_BATCH_ITEMS)
+
+
+class PlateSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int | None = Field(default=None, gt=0)
+    name: str = Field(min_length=1, max_length=plates.PLATE_NAME_MAX)
+
+
+class PlateIdRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int = Field(gt=0)
+
+
+class PlateWellItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    row: str = Field(min_length=1, max_length=1)
+    col: int = Field(ge=1, le=12)
+    primer_name: str | None = Field(default=None, max_length=128)
+
+
+class PlateWellsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int = Field(gt=0)
+    wells: list[PlateWellItem] = Field(min_length=1, max_length=96)
 
 
 @router.get("/options", dependencies=[require(*OPTION_PERMISSIONS)])
@@ -194,3 +222,29 @@ def primer_export(
 
     output, filename = service.export_workbook(db, data.model_dump() if data else {})
     return xlsx_response(output, filename)
+
+
+@router.get("/plates", dependencies=[require(*OPTION_PERMISSIONS)])
+def primer_plates(db: Session = Depends(get_db)) -> dict:
+    return success(plates.list_plates(db))
+
+
+@router.get("/plates/{plate_id}", dependencies=[require(*OPTION_PERMISSIONS)])
+def primer_plate(plate_id: int, db: Session = Depends(get_db)) -> dict:
+    return success(plates.get_plate(db, plate_id))
+
+
+@router.post("/plates/save", dependencies=[require(EDIT_PERMISSION, audit="保存引物板")])
+def primer_plate_save(data: PlateSaveRequest, db: Session = Depends(get_db)) -> dict:
+    return success(plates.save_plate(db, data.model_dump(exclude_unset=True)))
+
+
+@router.post("/plates/delete", dependencies=[require(EDIT_PERMISSION, audit="删除引物板")])
+def primer_plate_delete(data: PlateIdRequest, db: Session = Depends(get_db)) -> dict:
+    return success(plates.delete_plate(db, data.id))
+
+
+@router.post("/plates/wells", dependencies=[require(EDIT_PERMISSION, audit="保存引物板孔位")])
+def primer_plate_wells(data: PlateWellsRequest, db: Session = Depends(get_db)) -> dict:
+    wells = [item.model_dump() for item in data.wells]
+    return success(plates.set_wells(db, data.id, wells))

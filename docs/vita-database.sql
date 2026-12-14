@@ -999,6 +999,32 @@ CREATE TABLE IF NOT EXISTS molecular_primer_index_catalog (
   UNIQUE KEY uk_molecular_primer_index_name (name)
 ) COMMENT='引物与Barcode字典';
 
+CREATE TABLE IF NOT EXISTS molecular_primer_plate (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  name VARCHAR(64) NOT NULL COMMENT '板名',
+  created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_primer_plate_name (name)
+) COMMENT='引物板';
+
+CREATE TABLE IF NOT EXISTS molecular_primer_plate_well (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  plate_id BIGINT NOT NULL COMMENT '引物板ID',
+  row_label VARCHAR(1) NOT NULL COMMENT '行A-H',
+  col_no INT NOT NULL COMMENT '列1-12',
+  primer_id BIGINT NOT NULL COMMENT '引物字典ID',
+  created_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_molecular_primer_plate_well_pos (plate_id, row_label, col_no),
+  KEY idx_molecular_primer_plate_well_primer (primer_id),
+  CONSTRAINT fk_molecular_primer_plate_well_plate
+    FOREIGN KEY (plate_id) REFERENCES molecular_primer_plate (id),
+  CONSTRAINT fk_molecular_primer_plate_well_primer
+    FOREIGN KEY (primer_id) REFERENCES molecular_primer_index_catalog (id)
+) COMMENT='引物板孔位';
+
 CREATE TABLE IF NOT EXISTS molecular_library_result_package (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   original_name VARCHAR(255) NOT NULL COMMENT '原文件夹名',

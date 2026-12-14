@@ -84,6 +84,17 @@ export function saveLibraryOrder(data: any) {
   });
 }
 
+export function applyLibraryPrimerPlate(data: {
+  items: Array<{ id: number; field: string; primer_name: string }>;
+}) {
+  return requestClient.post<{
+    items: Array<{ id: number; field: string; primer_name: string; catalog_id: number }>;
+  }>('/molecular-cell/library-orders/apply_primer_plate', data, {
+    timeout: SAVE_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function batchSaveLibraryOrders(data: any) {
   return requestClient.post('/molecular-cell/library-orders/batch_save', data, {
     timeout: LONG_TIMEOUT,

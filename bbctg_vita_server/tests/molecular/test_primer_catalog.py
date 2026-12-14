@@ -8,7 +8,12 @@ from openpyxl import load_workbook
 from core.errors import ForbiddenError
 from db.session import get_db
 from main import create_app
-from models.molecular_cell import MolecularLibraryOrder, MolecularPrimerIndexCatalog
+from models.molecular_cell import (
+    MolecularLibraryOrder,
+    MolecularPrimerIndexCatalog,
+    MolecularPrimerPlate,
+    MolecularPrimerPlateWell,
+)
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
@@ -17,7 +22,12 @@ from support import DbTestCase
 
 
 class PrimerCatalogServiceTests(DbTestCase):
-    tables = (MolecularPrimerIndexCatalog, MolecularLibraryOrder)
+    tables = (
+        MolecularPrimerIndexCatalog,
+        MolecularPrimerPlate,
+        MolecularPrimerPlateWell,
+        MolecularLibraryOrder,
+    )
 
     def test_save_normalizes_and_hides_inactive_from_options(self):
         saved = service.save(

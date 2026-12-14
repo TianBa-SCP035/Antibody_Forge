@@ -4655,3 +4655,84 @@ def read_trace_preview(file_path: Path) -> dict[str, Any]:
         },
         "bases": base_entries,
     }
+
+
+# 按孔选引物只写名称和字典 ID。不写序列、浓度、文库位置，也不推状态或完成日期。
+PRIMER_PLATE_NAME_FIELDS = {
+    BUILD_POOLED_BCR: {
+        "h_forward_primer_name": "h_forward_primer_id",
+        "h_reverse_primer_name": "h_reverse_primer_id",
+        "k_forward_primer_name": "k_forward_primer_id",
+        "k_reverse_primer_name": "k_reverse_primer_id",
+        "l_forward_primer_name": "l_forward_primer_id",
+        "l_reverse_primer_name": "l_reverse_primer_id",
+    },
+    BUILD_POOLED_BARCODE: {
+        "i5_name": "i5_catalog_id",
+        "i7_name": "i7_catalog_id",
+    },
+    BUILD_PERIPHERAL_BLOOD: {
+        "i5_name": "i5_catalog_id",
+        "i7_name": "i7_catalog_id",
+    },
+    BUILD_PHAGE_NGS: {
+        "i5_name": "i5_catalog_id",
+        "i7_name": "i7_catalog_id",
+    },
+}
+_PRIMER_PLATE_APPLY_LIMIT = 96
+
+
+@using_closed
+def apply_primer_plate_names(
+    db: Session,
+    items: list[dict[str, Any]],
+    scope: TypeScope = None,
+    sample_only: bool = False,
+    *,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
+) -> dict[str, Any]:
+    """把引物库里已有的名称写入勾选工单的指定引物格，并带上字典 ID。"""
+    if not items:
+        raise ValueError("没有要写入的引物")
+    if len(items) > _PRIMER_PLATE_APPLY_LIMIT:
+        raise ValueError("一次最多写入 96 个孔")
+    write_scope = _write_scope(scope, edit_scope, sample_only)
+    written: list[dict[str, Any]] = []
+    for item in items:
+        row_id = parse_row_id(item.get("id"))
+        if row_id is None:
+            raise ValueError("工单 ID 不正确")
+        row = db.scalar(
+            select(MolecularLibraryOrder)
+            .where(MolecularLibraryOrder.id == row_id)
+            .with_for_update()
+        )
+        if not row or not _readable(row.build_type, scope, sample_only, row.sample_type):
+            raise NotFoundError(MISSING_ROW)
+        _require_editable(row.build_type, write_scope, row.sample_type)
+        if sample_only and row.build_type == BUILD_PHAGE_NGS:
+            raise ForbiddenError("样品权限不能改噬菌体 NGS 的引物")
+        slots = PRIMER_PLATE_NAME_FIELDS.get(row.build_type) or {}
+        field = str(item.get("field") or "").strip()
+        id_field = slots.get(field)
+        if not id_field:
+            raise ValueError("这个建库类型没有这一格引物")
+        name = str(item.get("primer_name") or "").strip()
+        if not name:
+            raise ValueError("请选择引物")
+        catalog = db.scalar(
+            select(MolecularPrimerIndexCatalog).where(MolecularPrimerIndexCatalog.name == name)
+        )
+        if catalog is None:
+            raise ValueError(f"引物库里没有「{name}」")
+        setattr(row, field, catalog.name)
+        setattr(row, id_field, catalog.id)
+        written.append({
+            "id": int(row.id),
+            "field": field,
+            "primer_name": catalog.name,
+            "catalog_id": int(catalog.id),
+        })
+    db.commit()
+    return {"items": written}

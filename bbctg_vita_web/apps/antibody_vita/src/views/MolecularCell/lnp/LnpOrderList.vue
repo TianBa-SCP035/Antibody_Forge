@@ -876,7 +876,7 @@ export default {
 }
 
 .type-mismatch {
-  color: #c45656;
+  color: var(--el-color-danger-dark-2);
   font-size: 12px;
 }
 

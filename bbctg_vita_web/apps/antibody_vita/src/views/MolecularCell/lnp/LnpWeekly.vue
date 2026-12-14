@@ -869,7 +869,7 @@ export default {
 
 .type-mismatch {
   margin-left: 4px;
-  color: #c45656;
+  color: var(--el-color-danger-dark-2);
   font-size: 12px;
 }
 

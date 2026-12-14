@@ -258,29 +258,44 @@ def fill_blank_owners(db: Session, monday: date) -> None:
 
 
 def week_progress(db: Session, monday: date) -> dict[str, Any]:
-    """按这一周全部未确认统计，不看当前人能不能在列表里看见这些行。"""
+    """按页面上选的这一周、按人统计。不计入 manual|。已确认是已确认，其余算未确认。"""
     grouped = db.execute(
-        select(_W.owner_name, func.count())
+        select(_W.owner_name, _W.status, func.count())
         .where(
             _W.week_start == monday,
-            _W.status != STATUS_DONE,
             ~_W.source_key.like("manual|%"),
         )
-        .group_by(_W.owner_name)
+        .group_by(_W.owner_name, _W.status)
     ).all()
-    pending: list[dict[str, Any]] = []
+    buckets: dict[str, list[int]] = {}
     blank = 0
-    for owner, count in grouped:
+    for owner, status, count in grouped:
         text = str(owner or "").strip()
-        if text:
-            pending.append({"owner_name": text, "count": int(count)})
+        n = int(count)
+        if not text:
+            if status != STATUS_DONE:
+                blank += n
+            continue
+        confirmed, pending = buckets.get(text, [0, 0])
+        if status == STATUS_DONE:
+            confirmed += n
         else:
-            blank += int(count)
-    pending.sort(key=lambda item: item["owner_name"])
+            pending += n
+        buckets[text] = [confirmed, pending]
+    owners = [
+        {"owner_name": name, "confirmed": confirmed, "pending": pending}
+        for name, (confirmed, pending) in sorted(buckets.items())
+    ]
+    pending_owners = [
+        {"owner_name": item["owner_name"], "count": item["pending"]}
+        for item in owners
+        if item["pending"]
+    ]
     return {
-        "all_confirmed": not pending and blank == 0,
-        "pending_owners": pending,
+        "all_confirmed": not pending_owners and blank == 0,
+        "pending_owners": pending_owners,
         "blank_owner": blank,
+        "owners": owners,
     }
 
 

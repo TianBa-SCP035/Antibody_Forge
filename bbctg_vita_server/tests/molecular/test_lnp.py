@@ -1163,6 +1163,10 @@ class LnpServiceTests(DbTestCase):
         self.assertFalse(yang["progress"]["all_confirmed"])
         self.assertEqual([item["owner_name"] for item in yang["progress"]["pending_owners"]], ["杨静"])
         self.assertEqual(yang["progress"]["blank_owner"], 1)
+        self.assertEqual(
+            [(item["owner_name"], item["confirmed"], item["pending"]) for item in yang["progress"]["owners"]],
+            [("李婉绮", 1, 0), ("杨静", 0, 1)],
+        )
         liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
         self.assertEqual([item["id"] for item in liang["items"]], [own.id])
         self.assertEqual(liang["progress"]["blank_owner"], 1)
@@ -1177,6 +1181,50 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(own.owner_name, "李婉绮")
         self.assertEqual(own.single_amount, "37")
         self.assertEqual(weekly_service.confirm_batch(self.db, "2026-12-07", actor="")["confirmed"], 0)
+
+    def test_week_progress_sorts_by_name_for_the_selected_week(self):
+        monday = date(2026, 12, 7)
+        nxt = date(2026, 12, 14)
+
+        def add(key, week, owner, status):
+            self.db.add(MolecularLnpWeekly(
+                source_key=key,
+                week_start=week,
+                project_code=key,
+                dose_date=week,
+                owner_name=owner,
+                status=status,
+            ))
+
+        add("2026-12-07|wang|1", monday, "王五", "已确认")
+        add("2026-12-07|wang|2", monday, "王五", "已确认")
+        add("2026-12-07|li|1", monday, "李婉绮", "已确认")
+        add("2026-12-07|li|2", monday, " 李婉绮 ", "待确认")
+        add("2026-12-07|li|3", monday, "李婉绮", "待确认")
+        add("2026-12-07|zhang|1", monday, "张三", "待确认")
+        add("2026-12-07|blank|1", monday, None, "待确认")
+        add("2026-12-07|blank|2", monday, "  ", "待确认")
+        add("manual|2026-12-07|skip", monday, "王五", "待确认")
+        add("2026-12-14|zhang|next", nxt, "张三", "待确认")
+        self.db.commit()
+        progress = weekly_service.week_progress(self.db, monday)
+        self.assertEqual(
+            [(item["owner_name"], item["confirmed"], item["pending"]) for item in progress["owners"]],
+            [("张三", 0, 1), ("李婉绮", 1, 2), ("王五", 2, 0)],
+        )
+        self.assertEqual(progress["blank_owner"], 2)
+        self.assertFalse(progress["all_confirmed"])
+        self.assertEqual(
+            [item["owner_name"] for item in progress["pending_owners"]],
+            ["张三", "李婉绮"],
+        )
+        later = weekly_service.week_progress(self.db, nxt)
+        self.assertEqual(later["owners"], [{"owner_name": "张三", "confirmed": 0, "pending": 1}])
+        self.assertEqual(later["blank_owner"], 0)
+        shown = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
+        self.assertEqual(shown["progress"]["owners"], progress["owners"])
+        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="李婉绮")
+        self.assertNotIn("progress", hidden)
 
     def test_serum_handoff_lists_week_and_confirm_pushes_weekly(self):
         self.db.add(SerumImmProject(experiment_id="E-W", project_code="P-W", target_name="VISTA", owner="王五"))
@@ -2437,6 +2485,173 @@ class LnpServiceTests(DbTestCase):
             "mrna_type": "mRNA", "target_name": "CD19", "species": "人", "project_code": "P-MR",
         })
         self.assertEqual(near["status"], "未开始")
+
+    def test_new_order_follows_current_build_status(self):
+        def save(**overrides):
+            payload = {"mrna_type": "mRNA加尾", "target_name": "IL11", "species": "人"}
+            payload.update(overrides)
+            return order_service.save(self.db, payload)
+
+        for index, status in enumerate((
+            "构建完成", "策略构建完成", "线性中", "线性完成",
+            "有质粒", "mRNA部分制备完成", "mRNA制备完成",
+        )):
+            target = f"质粒{index}"
+            save(target_name=target, project_code=f"OLD-{index}", status=status)
+            fresh = save(target_name=target, project_code=f"NEW-{index}")
+            self.assertEqual(fresh["status"], "有质粒", status)
+            self.assertNotEqual(fresh["project_code"], f"OLD-{index}")
+            for field in ("build_started_on", "build_finished_on", "linear_started_on", "linear_finished_on"):
+                self.assertIsNone(fresh[field])
+
+        save(target_name="构建键", project_code="B-OLD", status="构建中")
+        building = save(target_name="构建键", project_code="B-NEW")
+        self.assertEqual(building["status"], "构建中")
+        self.assertIsNone(building["build_started_on"])
+        save(target_name="策略键", project_code="S-OLD", status="策略构建中")
+        strategy = save(target_name="策略键", project_code="S-NEW")
+        self.assertEqual(strategy["status"], "构建中")
+        self.assertIsNone(strategy["build_finished_on"])
+
+        save(target_name="优先", project_code="P-BUILD", status="构建中")
+        save(target_name="优先", project_code="P-LINEAR", status="线性完成")
+        both = save(target_name="优先", project_code="P-NEW")
+        self.assertEqual(both["status"], "有质粒")
+
+        save(target_name="手填", species="鼠", mrna_type="自制甲", project_code="H-OLD", status="线性完成")
+        same = save(target_name="手填", species="鼠", mrna_type="自制甲", project_code="H-NEW")
+        self.assertEqual(same["status"], "有质粒")
+        other = save(target_name="手填", species="鼠", mrna_type="mRNA", project_code="H-MRNA")
+        self.assertEqual(other["status"], "未开始")
+        dashed = save(target_name="横线", species="人", mrna_type="mRNA-加尾", project_code="D-OLD", status="线性完成")
+        plain = save(target_name="横线", species="人", mrna_type="mRNA加尾", project_code="D-NEW")
+        self.assertEqual(dashed["status"], "线性完成")
+        self.assertEqual(plain["status"], "未开始")
+
+        save(target_name="空键", project_code="E-OLD", status="线性完成")
+        for payload in (
+            {"mrna_type": "  ", "target_name": "空键", "species": "人", "project_code": "E-TYPE"},
+            {"mrna_type": "mRNA加尾", "target_name": "  ", "species": "人", "project_code": "E-TARGET"},
+            {"mrna_type": "mRNA加尾", "target_name": "空键", "species": "  ", "project_code": "E-SPECIES"},
+        ):
+            self.assertEqual(save(**payload)["status"], "未开始")
+        save(target_name="缺种", species="", project_code="E-BLANK", status="线性完成", mrna_type="mRNA")
+        filled = save(target_name="缺种", species="人", project_code="E-FILL", mrna_type="mRNA")
+        self.assertEqual(filled["status"], "未开始")
+
+    def test_list_recalculates_blank_not_started_to_plasmid(self):
+        done = MolecularLnpOrder(
+            lnp_order_id="LNP-261211-BWNX7V", order_kind="常规", status="线性完成",
+            mrna_type=" mRNA加尾 ", target_name=" IL11 ", species=" 人 ", project_code="P-OLD",
+            build_finished_on=date(2026, 12, 11),
+        )
+        waiting = MolecularLnpOrder(
+            lnp_order_id="LNP-261212-9071UJ", order_kind="常规", status="未开始",
+            mrna_type="mRNA加尾", target_name="IL11", species="人", project_code="P-NEW",
+        )
+        dated = MolecularLnpOrder(
+            lnp_order_id="LNP-DATED-KEEP", order_kind="常规", status="未开始",
+            mrna_type="mRNA加尾", target_name="IL11", species="人", project_code="P-DATED",
+            build_started_on=date(2026, 12, 1),
+        )
+        building = MolecularLnpOrder(
+            lnp_order_id="LNP-BUILD-KEEP", order_kind="常规", status="构建中",
+            mrna_type="mRNA加尾", target_name="IL11", species="人", project_code="P-BUILD",
+        )
+        self.db.add_all([done, waiting, dated, building])
+        self.db.commit()
+        listed = order_service.get_list(self.db, {"limit": 20})
+        by_no = {item["lnp_order_id"]: item for item in listed["items"]}
+        self.assertEqual(by_no["LNP-261212-9071UJ"]["status"], "有质粒")
+        self.assertEqual(by_no["LNP-261212-9071UJ"]["project_code"], "P-NEW")
+        for field in ("build_started_on", "build_finished_on", "linear_started_on", "linear_finished_on"):
+            self.assertIsNone(by_no["LNP-261212-9071UJ"][field])
+        self.assertEqual(by_no["LNP-261211-BWNX7V"]["status"], "线性完成")
+        self.assertEqual(by_no["LNP-DATED-KEEP"]["status"], "未开始")
+        self.assertEqual(by_no["LNP-DATED-KEEP"]["build_started_on"], "2026-12-01")
+        self.assertEqual(by_no["LNP-BUILD-KEEP"]["status"], "构建中")
+        self.db.refresh(waiting)
+        self.assertEqual(waiting.status, "有质粒")
+
+    def test_build_finish_promotes_only_blank_building_followers(self):
+        def add(**overrides):
+            payload = dict(
+                order_kind="常规", mrna_type="mRNA", target_name="回写", species="人",
+            )
+            payload.update(overrides)
+            row = MolecularLnpOrder(**payload)
+            self.db.add(row)
+            return row
+
+        source = add(
+            lnp_order_id="LNP-SRC-BUILD", status="构建中", project_code="SRC",
+            build_started_on=date(2026, 12, 1),
+        )
+        linear = add(
+            lnp_order_id="LNP-SRC-LINEAR", status="线性完成", project_code="LIN",
+            linear_finished_on=date(2026, 12, 2),
+        )
+        empty_building = add(lnp_order_id="LNP-FOLLOW-BUILD", status="构建中", project_code="EMP")
+        empty_strategy = add(lnp_order_id="LNP-FOLLOW-STRATEGY", status="策略构建中", project_code="STR")
+        dated_building = add(
+            lnp_order_id="LNP-FOLLOW-DATED", status="构建中", project_code="DAT",
+            build_started_on=date(2026, 12, 3),
+        )
+        still_new = add(lnp_order_id="LNP-FOLLOW-NEW", status="未开始", project_code="NEW")
+        skipped = add(
+            lnp_order_id="LNP-SKIP-SRC", status="有质粒", project_code="SKIP",
+            target_name="不回写", build_started_on=date(2026, 12, 4),
+        )
+        skipped_peer = add(
+            lnp_order_id="LNP-SKIP-PEER", status="构建中", project_code="SKIP-P",
+            target_name="不回写",
+        )
+        strategy_source = add(
+            lnp_order_id="LNP-STR-SRC", status="策略构建中", project_code="STR-SRC",
+            target_name="策略结束", build_started_on=date(2026, 12, 5),
+        )
+        strategy_peer = add(
+            lnp_order_id="LNP-STR-PEER", status="构建中", project_code="STR-P",
+            target_name="策略结束",
+        )
+        self.db.commit()
+
+        finished = order_service.stamp(self.db, {"id": source.id, "action": "build_finish"})
+        self.assertEqual(finished["status"], "构建完成")
+        self.assertEqual(finished["build_finished_on"], today_local().isoformat())
+        self.db.refresh(empty_building)
+        self.db.refresh(empty_strategy)
+        self.db.refresh(dated_building)
+        self.db.refresh(still_new)
+        self.db.refresh(linear)
+        self.assertEqual(empty_building.status, "构建完成")
+        self.assertEqual(empty_strategy.status, "构建完成")
+        for row in (empty_building, empty_strategy):
+            self.assertIsNone(row.build_started_on)
+            self.assertIsNone(row.build_finished_on)
+            self.assertIsNone(row.linear_started_on)
+            self.assertIsNone(row.linear_finished_on)
+        self.assertEqual(dated_building.status, "构建中")
+        self.assertEqual(dated_building.build_started_on, date(2026, 12, 3))
+        self.assertIsNone(dated_building.build_finished_on)
+        self.assertEqual(still_new.status, "未开始")
+        self.assertEqual(linear.status, "线性完成")
+
+        order_service.stamp(self.db, {"id": skipped.id, "action": "build_finish"})
+        self.db.refresh(skipped_peer)
+        self.assertEqual(skipped_peer.status, "构建中")
+        self.assertIsNone(skipped_peer.build_started_on)
+
+        order_service.stamp(self.db, {"id": strategy_source.id, "action": "build_finish"})
+        self.db.refresh(strategy_peer)
+        self.assertEqual(strategy_peer.status, "构建完成")
+        self.assertIsNone(strategy_peer.build_finished_on)
+
+        listed = order_service.get_list(self.db, {"limit": 20})
+        by_no = {item["lnp_order_id"]: item for item in listed["items"]}
+        self.assertEqual(by_no["LNP-FOLLOW-NEW"]["status"], "有质粒")
+        self.assertEqual(by_no["LNP-FOLLOW-BUILD"]["status"], "构建完成")
+        self.assertEqual(by_no["LNP-FOLLOW-DATED"]["status"], "构建中")
 
     def test_stock_link_waits_for_linear_end_and_then_covers_status(self):
         saved = order_service.save(self.db, {

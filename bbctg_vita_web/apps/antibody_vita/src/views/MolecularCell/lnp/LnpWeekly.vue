@@ -415,11 +415,17 @@ export default {
     progressText() {
       const progress = this.progress
       if (!progress) return ''
-      if (progress.all_confirmed) return '都确认了'
-      const names = (progress.pending_owners || []).map((item) => item.owner_name).filter(Boolean)
-      const parts = []
-      if (names.length) parts.push(`还有未确认：${names.join('、')}`)
-      if (progress.blank_owner) parts.push('未填负责人')
+      const parts = (progress.owners || []).map((item) => {
+        const name = String(item.owner_name || '')
+        const confirmed = Number(item.confirmed) || 0
+        const pending = Number(item.pending) || 0
+        if (!name) return ''
+        if (!pending) return `${name}已全部确认`
+        if (confirmed) return `${name} 确认${confirmed}条 未确认${pending}条`
+        return `${name} 未确认${pending}条`
+      }).filter(Boolean)
+      const blank = Number(progress.blank_owner) || 0
+      if (blank) parts.push(`未填负责人 ${blank}条`)
       return parts.join('。')
     },
     tableRows() {

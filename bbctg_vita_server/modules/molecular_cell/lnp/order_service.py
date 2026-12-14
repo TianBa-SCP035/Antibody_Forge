@@ -51,7 +51,19 @@ STATUS_OPTIONS = (
     STATUS_PARTIAL,
     STATUS_PREP_DONE,
 )
-PLASMID_MATCH = (STATUS_BUILT, "策略构建完成")
+# 同键当前已经走过构建：未开始且四个日期都空的单直接有质粒。未开始不算。
+PLASMID_READY = (
+    STATUS_BUILT,
+    "策略构建完成",
+    STATUS_LINEAR,
+    STATUS_LINEAR_DONE,
+    STATUS_PLASMID,
+    STATUS_PARTIAL,
+    STATUS_PREP_DONE,
+)
+# 同键还停在构建：跟随单写成构建中。策略构建中也算，不写成策略构建中。
+BUILDING_FOLLOW = (STATUS_BUILDING, "策略构建中")
+_STAMP_DATES = ("build_started_on", "build_finished_on", "linear_started_on", "linear_finished_on")
 LEVEL_OPTIONS = ("普通", "加急")
 # 下拉六项。手填的名字不进这里，下一单仍是这六项加「其他」。
 MRNA_TYPES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
@@ -191,25 +203,95 @@ def _text(value: Any) -> str:
     return str(value or "").strip()
 
 
+def _dates_blank(row: _O) -> bool:
+    return all(getattr(row, name) is None for name in _STAMP_DATES)
+
+
+def _follow_key(row: _O) -> tuple[str, str, str] | None:
+    """mRNA 类型、靶点、种属去掉首尾空格。有一项空就对不上。不比项目号。手填按原文。"""
+    key = (_text(row.mrna_type), _text(row.target_name), _text(row.species))
+    if not all(key):
+        return None
+    return key
+
+
+def _same_order(left: _O, right: _O) -> bool:
+    if left is right:
+        return True
+    return left.id is not None and left.id == right.id
+
+
+def _status_from_peers(statuses: list[str]) -> str | None:
+    """有质粒优先于构建中。别的状态不加进匹配。"""
+    if any(status in PLASMID_READY for status in statuses):
+        return STATUS_PLASMID
+    if any(status in BUILDING_FOLLOW for status in statuses):
+        return STATUS_BUILDING
+    return None
+
+
+def _apply_follow_status(row: _O, statuses: list[str]) -> bool:
+    """只改未开始且四个日期都空的单。不写日期。"""
+    if row.status != STATUS_NOT_STARTED or not _dates_blank(row):
+        return False
+    status = _status_from_peers(statuses)
+    if status is None or row.status == status:
+        return False
+    row.status = status
+    return True
+
+
+def _peer_statuses(rows: list[_O], row: _O) -> list[str]:
+    key = _follow_key(row)
+    if key is None:
+        return []
+    return [
+        other.status
+        for other in rows
+        if not _same_order(other, row) and _follow_key(other) == key
+    ]
+
+
 def _maybe_plasmid(db: Session, row: _O) -> None:
-    """新单还是未开始时，同类型、同靶点、同种属已有构建完成，就直接有质粒。不比项目号。"""
-    if row.status != STATUS_NOT_STARTED:
+    """新建时按同类型、同靶点、同种属的当前状态跟随。不写四个日期。"""
+    if row.status != STATUS_NOT_STARTED or not _dates_blank(row) or _follow_key(row) is None:
         return
-    if row.build_started_on or row.build_finished_on or row.linear_started_on or row.linear_finished_on:
-        return
-    mrna_type = _text(row.mrna_type)
-    target = _text(row.target_name)
-    species = _text(row.species)
-    if not mrna_type or not target or not species:
-        return
-    others = db.scalars(select(_O).where(_O.id != row.id)).all() if row.id else db.scalars(select(_O)).all()
-    for other in others:
-        if other.id == row.id or other.status not in PLASMID_MATCH:
+    rows = list(db.scalars(select(_O)).all())
+    _apply_follow_status(row, _peer_statuses(rows, row))
+
+
+def _sync_follow_statuses(db: Session) -> None:
+    """打开列表时按当时的状态重算未开始的空日期单。改了就提交，没改不提交。"""
+    rows = list(db.scalars(select(_O)).all())
+    keys = [_follow_key(row) for row in rows]
+    statuses = [row.status for row in rows]
+    changed = False
+    for index, row in enumerate(rows):
+        key = keys[index]
+        if key is None:
             continue
-        # 手填按原文对。不在六项里的，对不上就不当成其中一项。
-        if _text(other.mrna_type) == mrna_type and _text(other.target_name) == target and _text(other.species) == species:
-            row.status = STATUS_PLASMID
-            return
+        peers = [
+            statuses[other]
+            for other, other_key in enumerate(keys)
+            if other != index and other_key == key
+        ]
+        if _apply_follow_status(row, peers):
+            changed = True
+    if changed:
+        db.commit()
+
+
+def _follow_build_finish(db: Session, source: _O) -> None:
+    """点构建结束：同键、仍在构建、四个日期都空的单改成构建完成。不写日期，不改成有质粒。"""
+    key = _follow_key(source)
+    if key is None:
+        return
+    for other in db.scalars(select(_O)).all():
+        if _same_order(other, source) or _follow_key(other) != key:
+            continue
+        if other.status not in BUILDING_FOLLOW or not _dates_blank(other):
+            continue
+        other.status = STATUS_BUILT
 
 
 def _stock_totals(db: Session) -> dict[tuple[str, str, str], Decimal | None]:
@@ -376,6 +458,7 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _sync_prep_statuses(db)
+    _sync_follow_statuses(db)
     payload = data or {}
     filters = _filters(payload)
 
@@ -643,12 +726,15 @@ def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("构建还没结束，不能点线性开始")
     if action == "linear_finish" and row.linear_started_on is None:
         raise ValueError("要先点线性开始")
-    kept_done = row.status == STATUS_PREP_DONE
+    previous = row.status
+    kept_done = previous == STATUS_PREP_DONE
     setattr(row, field, today_local())
     if not kept_done:
         row.status = status
     _assign_mrna_total(row)
     _apply_stock_status(row, _stock_totals(db))
+    if action == "build_finish" and previous in BUILDING_FOLLOW:
+        _follow_build_finish(db, row)
     db.commit()
     db.refresh(row)
     return row.to_dict()

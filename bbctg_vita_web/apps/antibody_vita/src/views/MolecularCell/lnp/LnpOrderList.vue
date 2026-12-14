@@ -3,7 +3,7 @@
     <div class="page-header-band">
       <div class="title-group">
         <h1 class="page-title">抗原 LNP-mRNA 下单</h1>
-        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。浓度和项目负责人没有真值就空着。构建和线性点一次记当天，之后不能改。</p>
+        <p class="page-subtitle">单次量按项目下各鼠型只数乘剂量相加。项目负责人没有真值就空着。构建和线性点一次记当天，之后不能改。</p>
       </div>
       <div class="header-actions">
         <span class="total-count">{{ total ? `共 ${total} 条` : '暂无数据' }}</span>
@@ -78,7 +78,6 @@
         <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="owner_name" label="项目负责人" min-width="120" show-overflow-tooltip />
-        <ElTableColumn prop="concentration" label="浓度" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="lnp_prep_volume" label="LNP定容体积" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
@@ -261,6 +260,31 @@
           <ElOption label="常规" value="常规" />
           <ElOption label="冲击" value="冲击" />
         </ElSelect>
+        <div v-else-if="field.key === 'mrna_type' && editingRow" class="mrna-cell">
+          <ElSelect
+            class="mrna-cell-control"
+            :model-value="listMrnaChoice(editingRow)"
+            clearable
+            placeholder="选择mRNA类型"
+            @mousedown.capture="markMrnaSelect(editingRow)"
+            @focus="markMrnaSelect(editingRow)"
+            @visible-change="(visible) => onMrnaVisible(editingRow, visible)"
+            @change="(value) => pickListMrna(editingRow, value)"
+          >
+            <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+            <ElOption label="其他" value="其他" />
+          </ElSelect>
+          <ElInput
+            v-if="listMrnaChoice(editingRow) === '其他'"
+            class="mrna-cell-control"
+            :model-value="listMrnaCustom(editingRow)"
+            clearable
+            placeholder="手填mRNA类型"
+            @update:model-value="(value) => setListMrnaCustom(editingRow, value)"
+            @blur="saveListCustomMrna(editingRow)"
+            @clear="saveListCustomMrna(editingRow)"
+          />
+        </div>
         <ElInput
           v-else-if="editingRow && editableKeys.has(field.key)"
           v-model="editingRow[field.key]"
@@ -396,6 +420,7 @@ export default {
             { key: 'project_code', label: '项目编号' },
             { key: 'target_name', label: '靶点' },
             { key: 'species', label: '种属' },
+            { key: 'mrna_type', label: 'mRNA类型' },
             { key: 'antigen_name', label: '抗原', wide: true },
           ],
         },
@@ -407,7 +432,6 @@ export default {
             { key: 'mrna_total', label: 'mRNA需求总量' },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'owner_name', label: '项目负责人' },
-            { key: 'concentration', label: '浓度' },
             { key: 'adjuvant_name', label: '佐剂' },
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'lipid', label: '脂质体' },
@@ -846,6 +870,19 @@ export default {
 .mrna-cell-control {
   width: 100%;
   max-width: 100%;
+  min-width: 0;
+}
+
+.mrna-cell :deep(.mrna-cell-control.el-select),
+.mrna-cell :deep(.mrna-cell-control.el-input) {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mrna-cell :deep(.mrna-cell-control .el-select__wrapper),
+.mrna-cell :deep(.mrna-cell-control .el-input__wrapper) {
+  width: 100%;
   min-width: 0;
 }
 

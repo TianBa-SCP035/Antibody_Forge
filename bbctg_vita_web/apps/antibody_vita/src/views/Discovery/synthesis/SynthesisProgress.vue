@@ -2026,7 +2026,7 @@ export default {
     persistListFilters() {
       const key = this.listFilterStorageKey()
       if (!key) return
-      // 列头排序只在这一次打开里有效。关掉再进仍按亲和力新作在前，不把上次点的列头记下来。
+      // 列头排序只在这一次打开里有效。关掉再进仍按合成日期从新到旧，不把上次点的列头记下来。
       saveListFilters(key, {
         ...this.listFilterExtras(),
         listQuery: { ...this.listQuery, sort_field: '', sort_dir: '' },
@@ -3182,6 +3182,11 @@ export default {
       if (!payload.supply_mode) delete payload.supply_mode
       if (!payload.sort_field) delete payload.sort_field
       if (!payload.sort_dir) delete payload.sort_dir
+      // 没点列头时请求按合成日期从新到旧。流式待检测不带，仍走它自己的顺序。
+      if (!this.flowPending && !payload.sort_field) {
+        payload.sort_field = 'synthetic_date'
+        payload.sort_dir = 'desc'
+      }
       if (Array.isArray(this.syntheticDateRange) && this.syntheticDateRange.length === 2) {
         payload.synthetic_date_start = this.syntheticDateRange[0]
         payload.synthetic_date_end = this.syntheticDateRange[1]

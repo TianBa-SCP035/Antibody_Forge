@@ -147,9 +147,22 @@ def plate_match_keys(value: Any) -> set[str]:
     return keys
 
 
-def orders_for_plate(db: Session, plate: Any) -> list[dict[str, Any]]:
-    """按一块板精确对上检测单。只回单号和靶点，不回整份列表，也不带出别的板号。"""
-    wanted = plate_match_keys(plate)
+def _plate_hit(row: _O) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "detection_order_id": row.detection_order_id,
+        "target_name": row.target_name or "",
+        "project_code": row.project_code or "",
+        "plate_nos": _stored_plates(row.plate_nos),
+        "source_discovery_id": row.source_discovery_id or "",
+    }
+
+
+def orders_for_plates(db: Session, plates: list[Any]) -> list[dict[str, Any]]:
+    """按一块或多块板精确对上检测单。同一张单只回一次，不回整份列表。"""
+    wanted: set[str] = set()
+    for plate in plates:
+        wanted |= plate_match_keys(plate)
     if not wanted:
         return []
     rows = db.scalars(select(_O).order_by(_O.id)).all()
@@ -158,15 +171,14 @@ def orders_for_plate(db: Session, plate: Any) -> list[dict[str, Any]]:
         held: set[str] = set()
         for item in _stored_plates(row.plate_nos):
             held |= plate_match_keys(item)
-        if not held & wanted:
-            continue
-        found.append({
-            "id": row.id,
-            "detection_order_id": row.detection_order_id,
-            "target_name": row.target_name or "",
-            "project_code": row.project_code or "",
-        })
+        if held & wanted:
+            found.append(_plate_hit(row))
     return found
+
+
+def orders_for_plate(db: Session, plate: Any) -> list[dict[str, Any]]:
+    """按一块板精确对上检测单。"""
+    return orders_for_plates(db, [plate])
 
 
 def _uploads_root() -> Path:

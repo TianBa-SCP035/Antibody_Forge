@@ -375,3 +375,15 @@ export function plateViewBlocks(value) {
   }
   return blocks
 }
+
+/** 这一格里拿去对检测单的板号，同一块只留一次。没有可对的板号就不出现查看按钮。 */
+export function plateViewKeys(value) {
+  const keys = []
+  const seen = new Set()
+  for (const block of plateViewBlocks(value)) {
+    if (!block.plate || seen.has(block.plate)) continue
+    seen.add(block.plate)
+    keys.push(block.plate)
+  }
+  return keys
+}

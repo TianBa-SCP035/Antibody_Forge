@@ -10,6 +10,7 @@ import {
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
   plateViewBlocks,
+  plateViewKeys,
 } from './discoveryColumns.js'
 
 function keys(columns) {
@@ -89,4 +90,11 @@ test('板号格按一块板拆开，空板和占位没有查看键', () => {
   ])
   assert.deepEqual(plateViewBlocks('20200101-Xen-PL1'), [{ text: '20200101-Xen-PL1', plate: '' }])
   assert.deepEqual(plateViewBlocks(''), [])
+  assert.deepEqual(plateViewKeys('20261123-ACVR2A&ACVR2B-D-32,33'), [
+    'ACVR2A&ACVR2B-D-32',
+    'ACVR2A&ACVR2B-D-33',
+  ])
+  assert.deepEqual(plateViewKeys('20231208-CD3-B4,B3\n/\n板号从1开始'), ['CD3-B4', 'CD3-B3'])
+  assert.deepEqual(plateViewKeys(''), [])
+  assert.deepEqual(plateViewKeys('/'), [])
 })

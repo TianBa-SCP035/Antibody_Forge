@@ -14,6 +14,10 @@ export function fetchDetectionList(data: Record<string, unknown>, config?: PostC
   return requestClient.post(`${BASE}/list`, data, { ...skipGlobalErrorHandler, ...config });
 }
 
+export function fetchDetectionOrder(id: number) {
+  return requestClient.post(`${BASE}/order`, { id }, skipGlobalErrorHandler);
+}
+
 export function saveDetectionOrder(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }

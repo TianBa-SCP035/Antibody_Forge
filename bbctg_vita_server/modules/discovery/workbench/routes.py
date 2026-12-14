@@ -2,7 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.response import success
@@ -12,7 +12,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.system.audit_routes import audit_quiet
 from modules.discovery.workbench import cell_bank, prior_screening, service
-from modules.molecular_cell.detection_synthesis.service import orders_for_plate
+from modules.molecular_cell.detection_synthesis.service import orders_for_plates
 from utils.filter_values import DEFAULT_RECORDED_TARGET_LIMIT, MAX_RECORDED_TARGET_LIMIT
 from utils.model_fields import fields_request_model
 
@@ -60,7 +60,27 @@ class WorkbenchReorderRequest(BaseModel):
 
 class PlateDetectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    plate_no: str = Field(min_length=1, max_length=200)
+    plate_no: str = Field(default="", max_length=200)
+    plate_nos: list[str] = Field(default_factory=list, max_length=40)
+
+    @model_validator(mode="after")
+    def require_a_plate(self):
+        if not plate_query_texts(self):
+            raise ValueError("缺少板号")
+        return self
+
+
+def plate_query_texts(data: PlateDetectionRequest) -> list[str]:
+    """一块板号，或这一格里拆开的多块。空的、超长的丢掉，同一块只留一次。"""
+    found: list[str] = []
+    seen: set[str] = set()
+    for item in [data.plate_no, *data.plate_nos]:
+        text = str(item or "").strip()
+        if not text or text in seen or len(text) > 200:
+            continue
+        seen.add(text)
+        found.append(text)
+    return found
 
 
 class PriorScreeningRemoveRequest(BaseModel):
@@ -94,8 +114,8 @@ class CellBankSaveRequest(BaseModel):
     dependencies=[require(WORKBENCH_VIEW_PERMISSION), audit_quiet("按板号查询检测单", "discovery_workbench")],
 )
 def plate_detections(data: PlateDetectionRequest, db: Session = Depends(get_db)) -> dict:
-    """按一块板号对检测单。不返回检测列表。"""
-    return success({"items": orders_for_plate(db, data.plate_no)})
+    """按这一格里的板号对检测单。不返回检测列表。"""
+    return success({"items": orders_for_plates(db, plate_query_texts(data))})
 
 
 @router.post("/list", dependencies=[require(WORKBENCH_VIEW_PERMISSION)])

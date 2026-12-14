@@ -199,10 +199,20 @@ def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.delete_file(db, data.id))
 
 
-@router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
+@router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
 def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
     path, name = service.file_download(db, file_id)
     return FileResponse(path, filename=name)
+
+
+@router.post(
+    "/order",
+    dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE), audit_quiet("查询检测单详情", "detection_synthesis")],
+)
+def get_order(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
+    """一张检测单的详情。发现工作台能看，不开放检测列表，也不放宽编辑。"""
+    row = service.load_order(db, data.id)
+    return success(service.serialize_rows(db, [row])[0])
 
 
 @router.post("/product", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE), audit_quiet("查询检测产物详情", "detection_synthesis")])

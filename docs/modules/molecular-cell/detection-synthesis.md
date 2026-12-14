@@ -13,7 +13,7 @@
 
 | 权限码 | 类型 | 允许的操作 |
 |---|---|---|
-| `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果。发现工作台页面码也能看这一张产物详情和下载 ELISA / FACS，不能打开检测列表 |
+| `molecular.page.detection_synthesis` | `page` | 打开页面、查询列表、下载测序文件、查看产物实验详情并下载 ELISA / FACS 结果。发现工作台页面码也能看某一张检测单详情和它的测序文件，以及产物实验详情和 ELISA / FACS 下载，不能打开检测列表 |
 | `molecular.detection_synthesis.edit` | `action` | 手填种属、合成亚型、项目缩写、序列分析人；上传和删除测序文件；手填产物实验详情并上传结果。也能改进度。备注不在这里 |
 | `molecular.detection_synthesis.manage` | `action` | 送测日期、合成日期、备注、结题、交接、删除整张检测单。只登记，不进角色包，不在这里授予。总管理杨静（工号 BJ1404）同样能改备注，超级管理员不算 |
 | `molecular.detection_synthesis.status_edit` | `action` | 只改进度 `source_status`。不进任何角色或权限包，个人特批另开。不能改其他字段，不能结题、交接、删除整张检测单、上传或删除文件 |
@@ -45,7 +45,7 @@
 - **ELISA**：多板用页签。每板手填二维码编号、免疫阶段、八行稀释度。新建板的稀释度先写成 100、500、2500、12500、62500、312500、1562500，最后一行空着，可以改。上传 Excel（xlsx、xls、csv）后按表里的吸光度做 8×12 预览，空孔留空。认不出吸光度时文件仍保存，可以下载原文件。不生成二维码。表 `molecular_detection_elisa`。
 - **FACS**：上传结果文件后查看和下载。图片可在页里看，其他文件下载。不排效价那种板。表 `molecular_detection_facs_file`。接受 xlsx、xls、csv、png、jpg、jpeg、gif、webp、pdf、tif、tiff、fcs。
 
-保存靶标和阳性对照时按当前表格整表重写。ELISA 板按编号保留，去掉的板连同 Excel 一起删。有编辑权限的人才能改，只读的人可以打开和下载。发现工作台板号上的「查看」打开的是同一张抽屉：没有检测与合成编辑权时只读。
+保存靶标和阳性对照时按当前表格整表重写。ELISA 板按编号保留，去掉的板连同 Excel 一起删。有编辑权限的人才能改，只读的人可以打开和下载。发现工作台板号上的「查看」打开的是检测单详情（上面那个抽屉，含测序文件），不是这一张产物实验详情。没有检测与合成编辑权时详情只读，编辑、上传、结题和交接仍走原来的码。
 
 ## 4. 手填和文件
 
@@ -70,6 +70,7 @@
 | 方法 | 路径 | 权限 | 用途 |
 |---|---|---|---|
 | `POST` | `/list` | 页面 | 分页列表。每行附带只读 `pcr_rows`，以及转染单上的 `source_synthesis_code`、`source_batch_label`、`source_synthetic_count`。`keyword` 搜单号、项目、靶点、PM、来源发现 ID、转染单号；`status` 为 `进行中`、`结题`、`已合成` 或 `已结题`。`source_status` 只接受 `可合成`，按进度筛，不把其余进行中算进来。统计四格仍按 `status` 计，另给 `可合成` 的条数；点某一格时另一格的数字不跟着缩 |
+| `POST` | `/order` | 页面，或发现工作台页面 | 按 id 读一张检测单详情，内容和列表里点「详情」相同。不开放检测列表 |
 | `POST` | `/save` | 编辑、状态码或管理人 | 整页编辑可写种属、合成亚型、项目缩写、序列分析人，以及进度 `source_status`。送测日期、合成日期出现在请求里要模块管理人或总管理。备注只给模块管理人和总管理，编辑码改不了。只有状态码时请求里必须只带 `source_status`，再带别的可写字段就拒绝。请求里没带的字段保持原值。序列分析人空着存 NULL，最长 64，超长拒绝且不改原来的值 |
 | `POST` | `/stamp` | 模块管理人或总管理 | 字段 `field` 为 `test_sent_on` 或 `synthesis_on`，写成当天。已有日期再点仍写成当天，不改进度和结题状态。超级管理员不算 |
 | `POST` | `/conclude` | 模块管理人或总管理 | 结题，状态改成 `结题`。超级管理员不算 |
@@ -77,7 +78,7 @@
 | `POST` | `/delete` | `molecular.detection_synthesis.manage` | 删除这一张检测单和子表。不删来源转染单，不改转染状态 |
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
-| `GET` | `/files/{file_id}` | 页面 | 下载测序文件 |
+| `GET` | `/files/{file_id}` | 页面，或发现工作台页面 | 下载测序文件 |
 | `POST` | `/product` | 页面，或发现工作台页面 | 当前检测单的产物实验详情 |
 | `POST` | `/product/save` | 编辑 | 保存靶标、阳性对照和 ELISA 板信息 |
 | `POST` | `/product/elisa/upload` | 编辑 | 表单字段 `plate_id`、`file` |

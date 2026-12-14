@@ -20,8 +20,15 @@ export function fetchDiscoveryWorkbenchRecordedTargets(keyword = '') {
   return fetchRecordedTargets('/discovery/workbench/recorded_targets', keyword);
 }
 
-export function fetchDiscoveryPlateDetections(plateNo: string) {
-  return requestClient.post('/discovery/workbench/plate_detections', { plate_no: plateNo }, skipGlobalErrorHandler);
+export function fetchDiscoveryPlateDetections(plateNos: string | string[]) {
+  const plates = (Array.isArray(plateNos) ? plateNos : [plateNos])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+  return requestClient.post(
+    '/discovery/workbench/plate_detections',
+    { plate_nos: plates },
+    skipGlobalErrorHandler,
+  );
 }
 
 export function fetchDiscoveryWorkbenchList(data: any, config?: PostConfig) {

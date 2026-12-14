@@ -1041,6 +1041,7 @@ class DetectionSynthesisTests(DbTestCase):
                 target_name="IL36R",
                 project_code="P1",
                 plate_nos=["IL36R-BC-20", "IL36R-BC-21"],
+                source_discovery_id="DSC-PLATE-1",
                 transfection_type="PCR转染",
                 status="进行中",
             ),
@@ -1068,12 +1069,41 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.commit()
         dated = detection.orders_for_plate(self.db, "20261122-IL36R-BC-20")
         self.assertEqual([item["detection_order_id"] for item in dated], ["DET-PLATE-1", "DET-PLATE-3"])
-        self.assertEqual(set(dated[0]), {"id", "detection_order_id", "target_name", "project_code"})
+        self.assertEqual(
+            set(dated[0]),
+            {"id", "detection_order_id", "target_name", "project_code", "plate_nos", "source_discovery_id"},
+        )
+        self.assertEqual(dated[0]["plate_nos"], ["IL36R-BC-20", "IL36R-BC-21"])
+        self.assertEqual(dated[0]["source_discovery_id"], "DSC-PLATE-1")
         self.assertEqual(detection.orders_for_plate(self.db, "C1q-BC-6")[0]["target_name"], "C1q")
         self.assertEqual(detection.orders_for_plate(self.db, "IL36R-BC-2"), [])
         self.assertEqual(detection.orders_for_plate(self.db, "20261122-IL36R-BC-20,21"), [])
         self.assertEqual(detection.orders_for_plate(self.db, "/"), [])
         self.assertEqual(detection.orders_for_plate(self.db, "板号从1开始"), [])
+        both = detection.orders_for_plates(self.db, ["20261122-IL36R-BC-20", "C1q-BC-6"])
+        self.assertEqual(
+            [item["detection_order_id"] for item in both],
+            ["DET-PLATE-1", "DET-PLATE-2", "DET-PLATE-3"],
+        )
+        self.assertEqual(detection.orders_for_plates(self.db, []), [])
+        from pydantic import ValidationError
+
+        from modules.discovery.workbench.routes import PlateDetectionRequest, plate_detections
+
+        with self.assertRaises(ValidationError):
+            PlateDetectionRequest()
+        payload = plate_detections(
+            PlateDetectionRequest(plate_nos=["20261122-IL36R-BC-20", "C1q-BC-6"]),
+            self.db,
+        )
+        self.assertEqual(
+            [item["detection_order_id"] for item in payload["data"]["items"]],
+            ["DET-PLATE-1", "DET-PLATE-2", "DET-PLATE-3"],
+        )
+        loaded = routes.get_order(routes.OrderIdRequest(id=dated[0]["id"]), self.db)
+        self.assertEqual(loaded["data"]["detection_order_id"], "DET-PLATE-1")
+        self.assertEqual(loaded["data"]["source_discovery_id"], "DSC-PLATE-1")
+        self.assertEqual(loaded["data"]["files"], [])
 
     def test_plate_lookup_stays_on_workbench_page(self):
         from modules.discovery.workbench import routes as workbench_routes
@@ -1088,7 +1118,19 @@ class DetectionSynthesisTests(DbTestCase):
             ("molecular.page.detection_synthesis", "discovery.page.workbench"),
         )
         self.assertEqual(_requirement("/list").codes, ("molecular.page.detection_synthesis",))
-        self.assertNotIn("discovery.page.workbench", _requirement("/product/save").codes)
+        self.assertEqual(
+            _requirement("/order").codes,
+            ("molecular.page.detection_synthesis", "discovery.page.workbench"),
+        )
+        order_spec = route_audit(next(route for route in routes.router.routes if route.path == "/order"))
+        self.assertIsNotNone(order_spec)
+        self.assertTrue(order_spec.quiet)
+        self.assertEqual(
+            _requirement("/files/{file_id}").codes,
+            ("molecular.page.detection_synthesis", "discovery.page.workbench"),
+        )
+        for path in ("/save", "/files/upload", "/files/delete", "/product/save"):
+            self.assertNotIn("discovery.page.workbench", _requirement(path).codes)
         for path in ("/product/elisa/{plate_id}/file", "/product/facs/{file_id}"):
             self.assertIn("discovery.page.workbench", _requirement(path).codes)
 

@@ -447,6 +447,7 @@ import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 import {
   DATE_STAMP_KEYS,
+  DETECTION_DRAWER_SECTIONS,
   DETECTION_VIEW_PREFS_KEY,
   EDITABLE_KEYS,
   FIELDS,
@@ -550,37 +551,7 @@ export default {
       ]
     },
     editorSections() {
-      return [
-        {
-          title: '来源',
-          fields: [
-            { key: 'detection_order_id', label: '检测单号' },
-            { key: 'source_transfection_order_id', label: '转染单号' },
-            { key: 'project_code', label: '项目编号' },
-            { key: 'target_name', label: '靶点' },
-            { key: 'target_codes', label: '靶点编号', wide: true },
-            { key: 'transfection_type', label: '转染类型' },
-            { key: 'instrument_on', label: '上机日期' },
-            { key: 'source_status', label: '状态' },
-            { key: 'pm', label: 'PM' },
-            { key: 'mouse_strain', label: '鼠型' },
-            { key: 'plate_nos', label: '板号', wide: true },
-            { key: 'source_discovery_id', label: '来源发现 ID', wide: true },
-          ],
-        },
-        {
-          title: '手填',
-          fields: [
-            { key: 'species', label: '种属' },
-            { key: 'synthesis_subtype', label: '合成亚型' },
-            { key: 'project_abbr', label: '项目缩写' },
-            { key: 'test_sent_on', label: '送测日期' },
-            { key: 'synthesis_on', label: '合成日期' },
-            { key: 'remark', label: '备注', wide: true },
-            { key: 'sequence_analyst', label: '序列分析人' },
-          ],
-        },
-      ]
+      return DETECTION_DRAWER_SECTIONS
     },
     plateTitle() {
       const row = this.plateRow

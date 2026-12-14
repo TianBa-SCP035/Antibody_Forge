@@ -399,16 +399,18 @@
           />
         </template>
         <template #plate_nos="{ row }">
-          <div class="plate-nos-blocks">
+          <div class="plate-nos-blocks" :class="{ 'has-view': plateHasView(row) }">
+            <el-button
+              v-if="plateHasView(row)"
+              class="plate-cell-view"
+              round
+              size="small"
+              type="success"
+              @click.stop="openPlateOrders(row)"
+              @mousedown.stop
+            >查看</el-button>
             <div v-for="(block, index) in plateBlocks(row.plate_nos)" :key="`${row.id}-${index}`" class="plate-nos-block">
               <span class="plate-nos-text">{{ block.text }}</span>
-              <button
-                v-if="block.plate"
-                type="button"
-                class="plate-nos-view"
-                @click.stop="openPlateProduct(block.plate)"
-                @mousedown.stop
-              >查看</button>
             </div>
           </div>
         </template>
@@ -547,11 +549,11 @@
     <el-dialog
       v-model="plateChoiceVisible"
       class="plate-choice-dialog"
-      title="这张板对上多张检测单"
-      width="420px"
+      title="这格板号对上多张检测单"
+      width="640px"
       append-to-body
     >
-      <p class="plate-choice-hint">选一张打开产物实验详情。</p>
+      <p class="plate-choice-hint">选一张打开检测与合成详情。</p>
       <button
         v-for="item in plateChoices"
         :key="item.id"
@@ -559,10 +561,21 @@
         class="plate-choice-item"
         @click="choosePlateDetection(item)"
       >
-        {{ item.detection_order_id }} · {{ item.target_name || '无靶点' }}
+        <span class="plate-choice-id">{{ item.detection_order_id }}</span>
+        <span>项目编号 {{ item.project_code || '—' }}</span>
+        <span>靶点 {{ item.target_name || '—' }}</span>
+        <span>板号 {{ plateChoicePlates(item) }}</span>
+        <span>来源发现 {{ item.source_discovery_id || '—' }}</span>
       </button>
     </el-dialog>
-    <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEditDetection" />
+    <DetectionOrderDrawer
+      v-model="detectionDetailVisible"
+      :order-id="detectionOrderId"
+      :can-edit="canEditDetection"
+      :can-manage="canManageDetection"
+      :can-edit-status="canEditDetectionStatus"
+      @focus-discovery="openRememberedDiscovery"
+    />
   </div>
 </template>
 
@@ -641,8 +654,9 @@ import { uniqueNames } from '#/utils/userOptions'
 import ListFilterSelect from '#/components/ListFilterSelect.vue'
 import UserSelect from '#/components/UserSelect.vue'
 import { dateBreakRowClass } from '#/components/workbench/dateBreakRowClass'
-import DetectionProductDrawer from '#/views/MolecularCell/detection/DetectionProductDrawer.vue'
-import { DETECTION_EDIT } from '#/api/molecularDetection'
+import DetectionOrderDrawer from '#/views/MolecularCell/detection/DetectionOrderDrawer.vue'
+import { DETECTION_EDIT, DETECTION_STATUS_EDIT } from '#/api/molecularDetection'
+import { canManageModule } from '#/utils/molecularManage'
 import DiscoveryCellBankDialog from './DiscoveryCellBankDialog.vue'
 import DiscoveryRowActions from './DiscoveryRowActions.vue'
 import { hasDiscoveryFocus, takeDiscoveryFocus } from './discoveryFocus'
@@ -659,6 +673,7 @@ import {
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
   plateViewBlocks,
+  plateViewKeys,
 } from './discoveryColumns'
 
 const QUEUE_TERMINAL_STATUSES = ['已完成', '已取消']
@@ -754,7 +769,7 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER, aliases: SHEET_HEADER_ALIASES },
   components: {
     AdvancedOpsBar,
-    DetectionProductDrawer,
+    DetectionOrderDrawer,
     DiscoveryCellBankDialog,
     DiscoveryRowActions,
     DiscoveryPriorScreeningCell,
@@ -827,8 +842,8 @@ export default {
       consumingCreated: false,
       handoffVisible: false,
       handoffRow: null,
-      productVisible: false,
-      productRow: null,
+      detectionDetailVisible: false,
+      detectionOrderId: 0,
       plateChoiceVisible: false,
       plateChoices: [],
       plateLookupSeq: 0,
@@ -843,6 +858,13 @@ export default {
     },
     canEditDetection() {
       return hasAccessCode(this.userStore.userInfo, DETECTION_EDIT)
+    },
+    canEditDetectionStatus() {
+      const info = this.userStore.userInfo
+      return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
+    },
+    canManageDetection() {
+      return canManageModule(this.userStore.userInfo, 'molecular.detection_synthesis.manage')
     },
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, ...LIBRARY_HANDOFF)
@@ -1253,19 +1275,28 @@ export default {
     plateBlocks(value) {
       return plateViewBlocks(value)
     },
-    async openPlateProduct(plate) {
+    plateHasView(row) {
+      return plateViewKeys(row?.plate_nos).length > 0
+    },
+    plateChoicePlates(item) {
+      const plates = Array.isArray(item?.plate_nos) ? item.plate_nos.filter(Boolean) : []
+      return plates.length ? plates.join('、') : '—'
+    },
+    async openPlateOrders(row) {
+      const plates = plateViewKeys(row?.plate_nos)
+      if (!plates.length) return
       const seq = (this.plateLookupSeq || 0) + 1
       this.plateLookupSeq = seq
       try {
-        const data = await fetchDiscoveryPlateDetections(plate)
+        const data = await fetchDiscoveryPlateDetections(plates)
         if (seq !== this.plateLookupSeq) return
         const items = Array.isArray(data?.items) ? data.items : []
         if (!items.length) {
-          ElMessage.warning('没有这张板的检测单')
+          ElMessage.warning('没有对应的检测单')
           return
         }
         if (items.length === 1) {
-          this.showDetectionProduct(items[0])
+          this.openDetectionDetail(items[0])
           return
         }
         this.plateChoices = items
@@ -1277,17 +1308,12 @@ export default {
     },
     choosePlateDetection(item) {
       this.plateChoiceVisible = false
-      this.showDetectionProduct(item)
+      this.openDetectionDetail(item)
     },
-    showDetectionProduct(item) {
+    openDetectionDetail(item) {
       if (!item?.id) return
-      this.productRow = {
-        id: item.id,
-        detection_order_id: item.detection_order_id,
-        target_name: item.target_name,
-        project_code: item.project_code,
-      }
-      this.productVisible = true
+      this.detectionOrderId = item.id
+      this.detectionDetailVisible = true
     },
     deleteConfirmText(row) {
       return `确认删除安排 ${row.project_code || row.target_name || `#${row.id}`}？删除后不可恢复。`
@@ -1404,12 +1430,14 @@ td.plate-nos-cell .cell {
   text-align: left;
 }
 .plate-nos-blocks {
+  position: relative;
   white-space: normal;
 }
+.plate-nos-blocks.has-view {
+  padding-right: 64px;
+}
 .plate-nos-block {
-  position: relative;
   min-height: 22px;
-  padding-right: 36px;
   text-align: left;
 }
 .plate-nos-text {
@@ -1418,17 +1446,11 @@ td.plate-nos-cell .cell {
   word-break: normal;
   overflow-wrap: anywhere;
 }
-.plate-nos-view {
+.plate-cell-view {
   position: absolute;
   top: 0;
   right: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--el-color-primary);
-  font-size: 12px;
-  line-height: 1.4;
-  cursor: pointer;
+  z-index: 1;
 }
 </style>
 
@@ -1438,7 +1460,9 @@ td.plate-nos-cell .cell {
   color: var(--el-text-color-secondary);
 }
 .plate-choice-dialog .plate-choice-item {
-  display: block;
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 2px 12px;
   width: 100%;
   margin: 0 0 6px;
   padding: 8px 10px;
@@ -1448,6 +1472,10 @@ td.plate-nos-cell .cell {
   color: var(--el-text-color-primary);
   text-align: left;
   cursor: pointer;
+}
+.plate-choice-dialog .plate-choice-id {
+  grid-column: 1 / -1;
+  font-weight: 650;
 }
 .plate-choice-dialog .plate-choice-item:hover {
   border-color: var(--el-color-primary);

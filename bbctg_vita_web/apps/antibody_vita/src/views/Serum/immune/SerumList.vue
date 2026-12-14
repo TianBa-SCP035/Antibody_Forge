@@ -39,7 +39,7 @@
         >
           细胞库存查询
         </el-button>
-        <el-button type="warning" :icon="Download" @click="handleListExport">
+        <el-button :icon="Download" @click="handleListExport">
           列表导出
         </el-button>
       </template>
@@ -47,7 +47,7 @@
 
     <el-row :gutter="20" class="panel-group">
       <el-col :xs="12" :sm="12" :lg="6" class="card-panel-col">
-        <div class="card-panel blue-panel" @click="handleTotalClick">
+        <div class="card-panel blue-panel" title="查看负责人实验数排名" @click="handleTotalClick">
           <div class="card-panel-icon-wrapper">
             <el-icon class="card-panel-icon"><DataAnalysis /></el-icon>
           </div>
@@ -80,7 +80,7 @@
         </div>
       </el-col>
       <el-col :xs="12" :sm="12" :lg="6" class="card-panel-col">
-        <div class="card-panel orange-panel" :class="{'active-card': listQuery.owner === currentOwnerName}" @click="handleOwnerFilter(currentOwnerName)">
+        <div class="card-panel orange-panel" :class="{'active-card': listQuery.owner === currentOwnerName}" title="切换只看我负责的实验" @click="handleOwnerFilter(currentOwnerName)">
           <div class="card-panel-icon-wrapper">
             <el-icon class="card-panel-icon"><UserFilled /></el-icon>
           </div>
@@ -138,7 +138,8 @@
                   type="button"
                   class="list-advanced-trigger"
                   :class="{ 'is-active': showAdvancedFilters }"
-                  title="看不见我"
+                  :title="showAdvancedFilters ? '收起高级筛选和扩展列' : '展开高级筛选和扩展列'"
+                  :aria-expanded="showAdvancedFilters"
                   @click="toggleAdvanced"
                 >
                   <el-icon class="advanced-trigger-icon" :class="{ 'is-expanded': showAdvancedFilters }">
@@ -152,7 +153,8 @@
                   <el-button class="list-filter-action-button" type="primary" :icon="Search" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="resetFilters">查询</el-button>
                   <el-button
                     class="list-filter-action-button"
-                    type="success"
+                    plain
+                    type="primary"
                     :class="{'no-permission-btn': !canCreateProject()}"
                     :icon="Plus"
                     :title="!canCreateProject() ? '您没有权限新建项目' : ''"
@@ -243,7 +245,8 @@
                   type="button"
                   class="list-advanced-trigger"
                   :class="{ 'is-active': showAdvancedOps }"
-                  title="彻底疯狂"
+                  title="更多筛选与操作"
+                  :aria-expanded="showAdvancedOps"
                   @click="toggleAdvancedOps"
                 >
                   <el-icon><Tools /></el-icon>
@@ -253,24 +256,22 @@
                 <div class="list-filter-actions">
                   <el-button
                     class="list-filter-action-button"
-                    type="danger"
                     :class="{'no-permission-btn': !canAutoUpdateStatus()}"
                     :icon="Refresh"
                     :title="!canAutoUpdateStatus() ? '您没有权限自动更新状态' : ''"
                     @click="handleAutoUpdateStatus"
                   >
-                    曼波
+                    更新状态
                   </el-button>
                   <el-button
                     class="list-filter-action-button"
-                    type="warning"
                     :class="{'no-permission-btn': !canExportMouse()}"
                     :icon="Download"
-                    :title="!canExportMouse() ? '您没有权限导出小鼠免疫数据' : ''"
+                    :title="!canExportMouse() ? '您没有权限导出小鼠免疫数据' : '左键导出小鼠免疫数据，右键切换笼位和实验备注'"
                     @click="handleExport"
                     @contextmenu.prevent="handleMouseRightClick"
                   >
-                    鼠鼠
+                    小鼠导出
                   </el-button>
                 </div>
               </el-col>
@@ -299,7 +300,7 @@
         :header-cell-class-name="headerCellClassName"
         @header-click="onTableHeaderClick"
         >
-        <el-table-column column-key="project_code" prop="project_code" align="left" width="135" fixed>
+        <el-table-column column-key="project_code" prop="project_code" align="left" width="135" fixed show-overflow-tooltip>
             <template #header><WorkbenchHeaderLabel label="编号" v-bind="headerMenuStates.project_code" /></template>
             <template #default="{ row }">
                <div class="list-code-text is-clickable" @click="handleView(row)">{{ row.project_code }}</div>
@@ -313,7 +314,7 @@
             </template>
         </el-table-column>
 
-        <el-table-column v-if="showExtraColumns" column-key="lab_notebook" prop="lab_notebook" align="center" min-width="110" show-overflow-tooltip class-name="inline-edit-cell">
+        <el-table-column v-if="showExtraColumns" column-key="lab_notebook" prop="lab_notebook" align="center" min-width="136" show-overflow-tooltip class-name="inline-edit-cell">
             <template #header><WorkbenchHeaderLabel label="实验记录本" v-bind="headerMenuStates.lab_notebook" /></template>
             <template #default="{ row }">
                <el-input
@@ -328,15 +329,16 @@
                   v-else
                   type="button"
                   class="inline-edit-trigger"
+                  :aria-label="`实验记录本：${row.lab_notebook || '未填写'}`"
                   :class="{ 'is-editable': canEdit(row) }"
                   @click="handleInlineEditClick(row, 'lab_notebook')"
                >
-                  {{ row.lab_notebook || '' }}
+                  {{ row.lab_notebook || '—' }}
                </button>
             </template>
         </el-table-column>
 
-        <el-table-column v-if="showExtraColumns" column-key="reviewer" prop="reviewer" align="center" min-width="90" show-overflow-tooltip class-name="inline-edit-cell">
+        <el-table-column v-if="showExtraColumns" column-key="reviewer" prop="reviewer" align="center" min-width="116" show-overflow-tooltip class-name="inline-edit-cell">
             <template #header><WorkbenchHeaderLabel label="审核人" v-bind="headerMenuStates.reviewer" /></template>
             <template #default="{ row }">
                <UserSelect
@@ -354,10 +356,11 @@
                   v-else
                   type="button"
                   class="inline-edit-trigger"
+                  :aria-label="`审核人：${row.reviewer || '未填写'}`"
                   :class="{ 'is-editable': canEdit(row) }"
                   @click="handleInlineEditClick(row, 'reviewer')"
                >
-                  {{ row.reviewer || '' }}
+                  {{ row.reviewer || '—' }}
                </button>
             </template>
         </el-table-column>
@@ -376,7 +379,7 @@
                   v-if="isCageMode && editingField === 'cage' && editingRowId === row.id"
                   v-model="editingValue"
                   class="inline-edit-input"
-                  placeholder="鼠鼠大House~"
+                  placeholder="笼位"
                   @keyup.enter="handleEnter(row)"
                   @blur="handleBlur(row)"
                />
@@ -384,10 +387,11 @@
                   v-else-if="isCageMode"
                   type="button"
                   class="inline-edit-trigger"
+                  :aria-label="`笼位：${row.cage_position_display || '未填写'}`"
                   :class="{ 'is-editable': canUpdateCage(row) }"
                   @click="handleCageClick(row)"
                >
-                  {{ row.cage_position_display || '' }}
+                  {{ row.cage_position_display || '—' }}
                </button>
                <span v-else>{{ row.remark || '' }}</span>
             </template>
@@ -405,11 +409,11 @@
             <template #header><WorkbenchHeaderLabel label="鼠型" v-bind="headerMenuStates.mouse_strain" /></template>
         </el-table-column>
 
-        <el-table-column column-key="target_name" prop="target_name" align="center" width="100">
+        <el-table-column column-key="target_name" prop="target_name" align="center" min-width="120" show-overflow-tooltip>
             <template #header><WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" /></template>
         </el-table-column>
         
-        <el-table-column column-key="owner" prop="owner" align="center" width="100">
+        <el-table-column column-key="owner" prop="owner" align="center" width="100" show-overflow-tooltip>
             <template #header><WorkbenchHeaderLabel label="负责人" v-bind="headerMenuStates.owner" /></template>
             <template #default="{ row }">
                {{ row.owner }}
@@ -420,7 +424,7 @@
             <template #header><WorkbenchHeaderLabel label="开始日期" v-bind="headerMenuStates.start_date" /></template>
         </el-table-column>
         
-        <el-table-column column-key="project_status" prop="project_status" align="center" width="100" class-name="status-column-cell">
+        <el-table-column column-key="project_status" prop="project_status" align="center" width="110" class-name="status-column-cell">
             <template #header><WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.project_status" /></template>
             <template #default="{ row }">
               <SerumProjectStatusEditor
@@ -432,9 +436,9 @@
             </template>
         </el-table-column>
 
-        <el-table-column label="操作" align="center" width="240" fixed="right">
+        <el-table-column label="操作" align="center" width="220" fixed="right" class-name="action-column-cell">
             <template #default="{ row }">
-                <el-button-group>
+                <WorkbenchRowActionGroup>
                     <el-button
                         class="list-table-action-btn"
                         type="primary"
@@ -448,7 +452,6 @@
                     </el-button>
                     <el-button
                         class="list-table-action-btn"
-                        type="success"
                         plain
                         :icon="Edit"
                         :class="{'no-permission-btn': !canOpenEdit(row)}"
@@ -458,7 +461,6 @@
                     </el-button>
                     <el-button
                         class="list-table-action-btn"
-                        type="warning"
                         plain
                         :icon="TrendCharts"
                         :class="{'no-permission-btn': !canEditTiter(row)}"
@@ -466,15 +468,14 @@
                         :title="!canEditTiter(row) ? '您没有权限编辑此项目' : ''">
                         数据
                     </el-button>
-                </el-button-group>
+                </WorkbenchRowActionGroup>
             </template>
         </el-table-column>
         </el-table>
         </div>
 
-         <div class="list-pagination">
+         <div v-if="paginationReady && total > 0" class="list-pagination">
             <el-pagination
-                v-if="paginationReady && total > 0"
                 :current-page="listQuery.page"
                 :page-size="listQuery.limit"
                 :total="total"
@@ -486,7 +487,7 @@
          </div>
     </el-card>
 
-    <el-dialog v-model="chartVisible" title="☝️🤓疯狂牛马榜🐮🐴 o((>ω< ))o" width="500px" append-to-body>
+    <el-dialog v-model="chartVisible" title="负责人实验数排名（前 10 名）" width="min(500px, 94vw)" append-to-body>
         <div style="padding: 0px 20px 20px 20px;">
            <div v-if="stats.owner_counts.length === 0" style="text-align: center; color: var(--el-text-color-secondary);">暂无数据</div>
            <div v-else>
@@ -527,7 +528,6 @@ import {
 } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElButtonGroup,
   ElCard,
   ElCol,
   ElDatePicker,
@@ -572,6 +572,7 @@ import {
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchRowActionGroup,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 
@@ -613,7 +614,6 @@ export default {
   listFilterKey: 'serumList',
   components: {
     ElButton,
-    ElButtonGroup,
     ElCard,
     ElCol,
     ElDatePicker,
@@ -633,6 +633,7 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchRowActionGroup,
     ArrowDown,
     CircleCheck,
     DataAnalysis,
@@ -1443,7 +1444,7 @@ export default {
         }).then(() => {
             const loading = ElLoading.service({
                 lock: true,
-                text: '正在哈基米南北绿豆ing...',
+                text: '正在更新实验状态...',
                 background: 'rgba(0, 0, 0, 0.7)'
             })
             
@@ -1481,7 +1482,28 @@ export default {
     margin-bottom: var(--list-page-gap);
     box-shadow: var(--list-surface-shadow);
 }
-.app-container :deep(.status-column-cell .cell) {
+.filter-wrapper :deep(.el-row) {
+    row-gap: 8px;
+}
+.filter-wrapper :deep(.el-row > .el-col) {
+    flex: 1 1 140px;
+    max-width: 100%;
+}
+.filter-wrapper :deep(.el-row > .el-col-3) {
+    flex-basis: 116px;
+}
+.filter-wrapper :deep(.el-row > .el-col-5) {
+    flex-basis: 246px;
+}
+.filter-wrapper :deep(.el-row > .el-col-1),
+.filter-wrapper :deep(.el-row > .el-col:last-child) {
+    flex: 0 0 auto;
+}
+.filter-wrapper .list-filter-actions {
+    flex-wrap: wrap;
+}
+.app-container :deep(.status-column-cell .cell),
+.app-container :deep(.action-column-cell .cell) {
     padding-left: 5px;
     padding-right: 5px;
 }
@@ -1509,6 +1531,11 @@ export default {
 }
 .app-container :deep(.inline-edit-cell .inline-edit-trigger.is-editable) {
     cursor: pointer;
+}
+.app-container :deep(.inline-edit-cell .inline-edit-trigger.is-editable:hover),
+.app-container :deep(.inline-edit-cell .inline-edit-trigger.is-editable:focus-visible) {
+    color: var(--el-color-primary);
+    background: var(--el-color-primary-light-9);
 }
 .app-container :deep(.inline-edit-cell .inline-edit-input) {
     width: 100%;
@@ -1562,7 +1589,7 @@ export default {
 
 .panel-group {
   margin-top: 0px;
-  margin-bottom: 20px;
+  margin-bottom: 0;
 }
 .card-panel-col {
   margin-bottom: var(--list-page-gap);
@@ -1589,9 +1616,7 @@ export default {
     box-shadow: 0 15px 30px rgba(0,0,0,0.1);
 }
 .active-card {
-    border: 2px solid var(--el-text-color-primary);
-    transform: scale(1.02);
-    box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+    box-shadow: inset 0 0 0 1px var(--el-text-color-primary), var(--list-surface-shadow);
 }
 
 .card-panel-icon-wrapper {

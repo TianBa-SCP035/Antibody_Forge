@@ -221,7 +221,7 @@ function setSelectEditor(el) {
             </VxeColumn>
           </template>
         </slot>
-        <VxeColumn v-if="$slots.actions" title="操作" :width="actionsWidth" fixed="right" align="center">
+        <VxeColumn v-if="$slots.actions" title="操作" :width="actionsWidth" :resizable="false" fixed="right" align="center">
           <template #default="{ row }">
             <slot name="actions" :row="row" />
           </template>

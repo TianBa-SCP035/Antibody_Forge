@@ -32,7 +32,8 @@
 
 .page-header-band {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: var(--list-page-gap) 16px;
   align-items: center;
   justify-content: space-between;
   min-width: 0;
@@ -44,7 +45,10 @@
 }
 
 .title-group {
+  flex: 1 1 240px;
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .page-title {
@@ -65,9 +69,14 @@
 
 .header-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 8px;
   align-items: center;
+}
+
+.header-actions :deep(.el-button) {
+  font-size: var(--list-filter-button-font-size);
 }
 
 .header-actions :deep(.el-button + .el-button) {

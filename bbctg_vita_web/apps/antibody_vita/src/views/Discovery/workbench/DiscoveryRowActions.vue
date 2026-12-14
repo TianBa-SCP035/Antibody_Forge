@@ -14,7 +14,7 @@
       type="success"
       plain
       :icon="CopyDocument"
-      :class="{ 'no-permission-btn': !canHandoff }"
+      :disabled="!canHandoff"
       :title="!canHandoff ? '您没有权限交接安排' : '交接至文库构建'"
       @click="$emit('handoff', row)"
     >
@@ -22,7 +22,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="primary"
+      type="info"
       plain
       :icon="Box"
       title="留存细胞冻存入库"
@@ -32,10 +32,10 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="warning"
+      type="danger"
       plain
       :icon="Delete"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="!canEdit ? '您没有权限删除安排' : ''"
       @click="$emit('delete', row)"
     >

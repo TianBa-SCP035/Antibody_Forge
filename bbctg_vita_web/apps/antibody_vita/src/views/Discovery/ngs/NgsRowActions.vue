@@ -5,7 +5,7 @@
       type="success"
       plain
       :icon="CopyDocument"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >
@@ -13,10 +13,10 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="warning"
+      type="danger"
       plain
       :icon="Delete"
-      :class="{ 'no-permission-btn': !canEdit }"
+      :disabled="!canEdit"
       :title="!canEdit ? '您没有权限删除测序单' : ''"
       @click="$emit('delete', row)"
     >

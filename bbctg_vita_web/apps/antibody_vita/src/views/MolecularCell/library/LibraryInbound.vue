@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { Delete, Upload } from '@element-plus/icons-vue'
-import { ElButton, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
+import { Delete, Refresh, Upload } from '@element-plus/icons-vue'
+import { ElButton, ElImageViewer, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
 
 import {
   deleteLibraryInbound,
@@ -10,23 +10,51 @@ import {
   uploadLibraryInboundImages,
 } from '#/api/molecularLibrary'
 import { notifyApiError } from '#/api/errors'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { canManageModule, INBOUND_MANAGE } from '#/utils/molecularManage'
 import { useUserStore } from '@vben/stores'
 
-const loading = ref(false)
+const loading = ref(true)
+const loadFailed = ref(false)
 const groups = ref([])
+const keyword = ref('')
+const filter = ref('')
+const query = reactive({ page: 1, limit: 10 })
 const previewUrl = ref('')
 const userStore = useUserStore()
 const canEdit = computed(() => canManageModule(userStore.userInfo, INBOUND_MANAGE))
 const listRequest = createLatestRequest()
 const imageRequest = createLatestRequest()
+let needsRefresh = false
+
+// 整批操作作用于整个分组，命中某一行时也展示完整分组。
+const filteredGroups = computed(() => {
+  if (!filter.value) return groups.value
+  const matches = (value) => String(value ?? '').toLowerCase().includes(filter.value)
+  return groups.value.filter((group) => matches(group.inbound_on) || group.items?.some(
+    (row) => matches(row.library_code) || matches(row.library_batch_no),
+  ))
+})
+const pageGroups = computed(() => filteredGroups.value.slice((query.page - 1) * query.limit, query.page * query.limit))
+
+function changePage(page, limit = query.limit) {
+  closeImage()
+  query.limit = limit
+  query.page = Math.min(page, Math.max(1, Math.ceil(filteredGroups.value.length / limit)))
+}
+
+function search(reset = false) {
+  if (reset) keyword.value = ''
+  filter.value = keyword.value.trim().toLowerCase()
+  changePage(1)
+}
 
 function dayLabel(group) {
-  if (!group.inbound_on) return '没有入库日期'
-  return group.legacy ? `${group.inbound_on} · 原有位置` : group.inbound_on
+  return group.inbound_on || '没有入库日期'
 }
 
 function batchLabel(batch) {
@@ -36,11 +64,18 @@ function batchLabel(batch) {
 async function load() {
   const isLatest = listRequest.begin()
   loading.value = true
+  loadFailed.value = false
+  closeImage()
   try {
     const data = await fetchLibraryInboundRecords()
-    if (isLatest()) groups.value = data?.groups || []
+    if (!isLatest()) return
+    groups.value = Array.isArray(data?.groups) ? data.groups : []
+    changePage(query.page)
   } catch (error) {
-    if (isLatest()) notifyApiError(error, { messages: { default: '加载入库记录失败' } })
+    if (!isLatest()) return
+    groups.value = []
+    loadFailed.value = true
+    notifyApiError(error, { messages: { default: '加载入库记录失败' } })
   } finally {
     if (isLatest()) loading.value = false
   }
@@ -103,10 +138,15 @@ function removeRow(row) {
   )
 }
 
-async function openImage(image) {
-  const isLatest = imageRequest.begin()
+function closeImage() {
+  imageRequest.cancel()
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
+}
+
+async function openImage(image) {
+  closeImage()
+  const isLatest = imageRequest.begin()
   try {
     const blob = await fetchFileBlob(libraryInboundImageUrl(image.id))
     if (isLatest()) previewUrl.value = URL.createObjectURL(blob)
@@ -116,10 +156,18 @@ async function openImage(image) {
 }
 
 onMounted(load)
+onDeactivated(() => {
+  needsRefresh = true
+  closeImage()
+})
+onActivated(() => {
+  if (!needsRefresh) return
+  needsRefresh = false
+  load()
+})
 onBeforeUnmount(() => {
   listRequest.cancel()
-  imageRequest.cancel()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  closeImage()
 })
 </script>
 
@@ -127,13 +175,32 @@ onBeforeUnmount(() => {
   <div class="workbench-list-page library-inbound-page">
     <WorkbenchPageHeader
       title="NGS入库记录"
-      subtitle="按日期分组，可按库批次号补传图片。历史孔位标为「原有位置」。"
+      :subtitle="canEdit ? '按日期分组，可按库批次号补传图片。历史孔位标为「原有位置」。' : '按日期分组，历史孔位标为「原有位置」。'"
+    >
+      <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
+    </WorkbenchPageHeader>
+
+    <WorkbenchKeywordFilter
+      v-model="keyword"
+      placeholder="入库日期、建库编号或库批次号"
+      @search="search()"
+      @reset="search(true)"
+    >
+      <span class="text-hint">按组分页，匹配后显示整组记录</span>
+    </WorkbenchKeywordFilter>
+    <ElImageViewer
+      v-if="previewUrl"
+      :url-list="[previewUrl]"
+      teleported
+      @close="closeImage"
     />
 
-    <img v-if="previewUrl" class="preview" :src="previewUrl" alt="">
     <section v-loading="loading" class="inbound-groups">
-      <p v-if="!loading && !groups.length" class="empty-line">还没有入库记录</p>
-      <article v-for="(group, index) in groups" :key="`${group.inbound_on}-${group.batch_key || 'legacy'}-${index}`" class="inbound-day">
+      <p v-if="loadFailed" class="empty-line" role="alert">入库记录加载失败，请点击刷新重试。</p>
+      <p v-else-if="!loading && !pageGroups.length" class="empty-line">
+        {{ groups.length ? '没有符合筛选条件的入库记录' : '暂无入库记录' }}
+      </p>
+      <article v-for="(group, index) in pageGroups" :key="`${group.inbound_on}-${group.batch_key || 'legacy'}-${index}`" class="inbound-day">
         <header class="inbound-day-head">
           <strong>{{ dayLabel(group) }}</strong>
           <span v-if="group.legacy" class="legacy-tag">原有位置</span>
@@ -185,15 +252,15 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <ElTable :data="group.items" size="large" border class="list-data-table" empty-text="这一天没有记录">
-          <ElTableColumn prop="library_code" label="建库编号" min-width="140" />
+          <ElTableColumn prop="library_code" label="建库编号" min-width="140" show-overflow-tooltip />
           <ElTableColumn label="库位置" min-width="180">
             <template #default="{ row }">
               <span class="inbound-location">{{ row.location_text || row.fridge_location }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" />
+          <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" show-overflow-tooltip />
           <ElTableColumn prop="inbound_on" label="入库日期" width="120" />
-          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="108" align="center">
+          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="108" align="center" fixed="right">
             <template #default="{ row }">
               <ElButton
                 class="list-table-action-btn"
@@ -208,6 +275,14 @@ onBeforeUnmount(() => {
           </ElTableColumn>
         </ElTable>
       </article>
+      <WorkbenchPagination
+        v-if="filteredGroups.length"
+        :query="query"
+        :total="filteredGroups.length"
+        :page-sizes="[10, 20, 50]"
+        @current-change="changePage"
+        @size-change="changePage(1, $event)"
+      />
     </section>
   </div>
 </template>
@@ -219,6 +294,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: var(--list-page-gap);
   min-width: 0;
+  min-height: 100px;
+  font-size: 14px;
 }
 
 .inbound-day {
@@ -259,6 +336,7 @@ onBeforeUnmount(() => {
 .batch-label {
   min-width: 96px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .inbound-location {
@@ -271,16 +349,15 @@ onBeforeUnmount(() => {
   color: var(--el-color-primary);
   cursor: pointer;
   padding: 0;
-}
-
-.preview {
-  display: block;
-  max-width: min(360px, 100%);
-  max-height: 240px;
-  margin-bottom: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .empty-line {
+  margin: 0;
+  padding: 16px;
+  background: var(--list-surface-bg);
+  border-radius: var(--list-surface-radius);
   color: var(--el-text-color-secondary);
 }
 </style>

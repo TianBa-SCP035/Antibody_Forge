@@ -1,16 +1,37 @@
 <script setup>
+import { Download, Refresh } from '@element-plus/icons-vue'
+import { ElButton, ElRadioButton, ElRadioGroup } from 'element-plus'
+
 defineProps({
   title: { type: String, required: true },
+  status: { type: String, required: true },
+  loading: Boolean,
+  loaded: Boolean,
+  exporting: Boolean,
+  selectedCount: { type: Number, required: true },
 })
+defineEmits(['filter', 'export', 'refresh'])
 </script>
 
 <template>
   <section class="checkout-block">
     <header>
       <h2>{{ title }}</h2>
-      <div class="actions"><slot name="actions" /></div>
+      <div class="actions">
+        <ElRadioGroup :model-value="status" :aria-label="`${title}出库状态`" @change="$emit('filter', $event)">
+          <ElRadioButton value="">全部</ElRadioButton>
+          <ElRadioButton v-for="value in ['待审核', '已通过', '已驳回']" :key="value" :value="value">
+            {{ value }}
+          </ElRadioButton>
+        </ElRadioGroup>
+        <ElButton type="primary" plain :icon="Download" :loading="exporting" :disabled="!loaded || loading" @click="$emit('export')">
+          导出选中{{ selectedCount ? `（${selectedCount}）` : '' }}
+        </ElButton>
+        <ElButton :icon="Refresh" :loading="loading" @click="$emit('refresh')">刷新</ElButton>
+      </div>
     </header>
-    <slot />
+    <p v-if="!loading && !loaded" role="alert">{{ title }}出库申请加载失败，请点击刷新重试。</p>
+    <slot v-else />
   </section>
 </template>
 
@@ -39,7 +60,21 @@ h2 {
   font-weight: 600;
 }
 
+p {
+  margin: 0;
+  padding: 16px;
+  border-radius: var(--list-surface-radius);
+  background: var(--list-surface-bg);
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+}
+
 .actions :deep(.el-button + .el-button) {
   margin-left: 0;
+}
+
+.actions :deep(.el-radio-button__inner) {
+  padding: 7px 10px;
+  font-size: 13px;
 }
 </style>

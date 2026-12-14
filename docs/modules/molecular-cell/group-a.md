@@ -33,9 +33,9 @@
 
 交接原样抄：项目编号、小鼠品系、PM、靶点、靶点编号、改造类型、改造方式、改造要求、母本序列，以及合成单的合成订单号 `order_no`、送测转码 `synthesis_code`、工单批次 `batch_label`，分别写入 `source_order_no`、`synthesis_code`、`batch_label`。合成单 `remark` 写入 `detection_remark`：空或整段空白存 NULL，有字则保留换行，不截断。空白的订单号、转码、批次也抄成空。订单号这一格是在写回 `AGR-` 之前抄的，所以 A组原订单号仍是下单前的号，不会变成内部工单号。不抄改造结果，表上没有 `eng_result`。这四项抄进 A组单后不再跟着合成单改。列表显示库存的 `source_order_no`，不用合成单实时的 `order_no` 盖掉。`source_synthesis_no` 仍从来源改造单取。手建的单这四格留空。已有行不回填。
 
-列表和详情里，来源改造单有单号（`source_synthesis_no`，形如 `SYN-`）时可点，打开合成与验证并落到这一张改造单。单号空着，或来源单已经不在（接口不再返回单号），仍是普通文字，不跳转。转染单号有值（`transfection_order_id`）时，列表和详情同样可点，打开转染与表达并带 `?order=` 这个单号。没有单号时仍是空，不放链接。
+列表、详情字段和抽屉标题下的跨页单号，只有单号非空、目标路由已注册、当前用户有页面权限且上级菜单和页面功能均可用时才显示链接。否则单号保留为可复制的文字，缺少单号不跳转。来源改造单（`source_synthesis_no`）和验证单号打开「合成与验证」并定位对应单据；转染单号（`transfection_order_id`）打开「转染与表达」，保留 `?order=` 单号参数。
 
-验证单号 `verification_order_no` 不落库，列表接口算好返回，页面不手填，也不改已有单的状态。有来源改造单时，验证单号就是 `source_synthesis_no`，不用等转染交接；列表放在来源改造单旁边，两列都显示这个号，都能点进合成与验证。没有来源改造单的新建单，来源改造单空着；转染交到合成与验证、新建了合成单，且 `discovery_synthesis_order.order_no` 等于这张 A组的 `transfection_order_id` 之后，验证单号取那张单的 `synthesis_order_id`。交接前这一列空着。详情里验证单号和转染单号同样能点。
+验证单号 `verification_order_no` 不落库，列表接口算好返回，页面不手填，也不改已有单的状态。有来源改造单时，验证单号就是 `source_synthesis_no`，不用等转染交接；列表放在来源改造单旁边，两列都显示这个号。没有来源改造单的新建单，来源改造单空着；转染交到合成与验证、新建了合成单，且 `discovery_synthesis_order.order_no` 等于这张 A组的 `transfection_order_id` 之后，验证单号取那张单的 `synthesis_order_id`。交接前这一列空着。
 
 ## 3. 手填和策略地址
 

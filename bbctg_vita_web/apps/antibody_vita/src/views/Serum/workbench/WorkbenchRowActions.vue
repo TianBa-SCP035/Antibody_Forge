@@ -5,7 +5,7 @@
       type="primary"
       plain
       :icon="row.aligned_locked ? ViewIcon : Document"
-      :title="row.aligned_locked ? '右键进入编辑' : ''"
+      :title="row.aligned_locked ? '左键查看详情，右键进入编辑' : '查看方案'"
       @click="$emit(row.aligned_locked ? 'view' : 'scheme', row)"
       @contextmenu="onDetailContextMenu"
     >
@@ -13,7 +13,6 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="success"
       plain
       :icon="CopyDocument"
       :class="{ 'no-permission-btn': !canCopy }"
@@ -24,7 +23,7 @@
     </el-button>
     <el-button
       class="list-table-action-btn"
-      type="warning"
+      :type="row.aligned_locked ? 'default' : 'danger'"
       plain
       :icon="row.aligned_locked ? Bottom : Delete"
       :class="{ 'no-permission-btn': !(row.aligned_locked ? canUnlist : canDelete) }"

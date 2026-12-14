@@ -1,5 +1,15 @@
 <template>
-  <WorkbenchRowActionGroup>
+  <WorkbenchRowActionGroup compact>
+    <el-button
+      v-if="hideQueue && showRecord"
+      class="list-table-action-btn"
+      type="primary"
+      plain
+      :icon="Document"
+      @click="$emit('record', row)"
+    >
+      详情
+    </el-button>
     <el-button
       v-if="!hideQueue"
       class="list-table-action-btn"
@@ -18,8 +28,7 @@
       type="success"
       plain
       :icon="User"
-      :disabled="disabled"
-      :class="{ 'no-permission-btn': !disabled && !canClaim }"
+      :disabled="disabled || !canClaim"
       :title="disabled ? disabledTitle : claimTitle || (!canClaim ? '您没有权限认领合成结果' : '认领该批次合成结果')"
       @click="$emit('claim', row)"
     >
@@ -28,7 +37,7 @@
     <el-button
       v-if="showPlace"
       class="list-table-action-btn"
-      type="primary"
+      type="success"
       plain
       :icon="Promotion"
       :disabled="disabled"
@@ -40,7 +49,7 @@
     <el-button
       v-if="showPairing"
       class="list-table-action-btn"
-      type="primary"
+      type="info"
       plain
       :icon="Connection"
       :disabled="disabled"
@@ -52,11 +61,10 @@
     <el-button
       v-if="!hideQueue"
       class="list-table-action-btn"
-      type="warning"
+      :type="cancelMode ? 'warning' : 'danger'"
       plain
       :icon="cancelMode ? CircleClose : Delete"
-      :disabled="disabled"
-      :class="{ 'no-permission-btn': !disabled && !canDelete }"
+      :disabled="disabled || !canDelete"
       :title="disabled ? disabledTitle : deleteTitle || (!canDelete ? '您没有权限删除该工单' : '')"
       @click="$emit('delete', row)"
     >
@@ -72,6 +80,7 @@ import { ElButton } from 'element-plus'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
 import { showGroupAPlaceButton } from './groupAPlace'
+import { showPairingButton } from './synthesisColumns'
 
 export default {
   name: 'SynthesisRowActions',
@@ -87,14 +96,15 @@ export default {
     disabled: { type: Boolean, default: false },
     disabledTitle: { type: String, default: '' },
     hideQueue: { type: Boolean, default: false },
+    showRecord: Boolean,
   },
-  emits: ['detail', 'claim', 'delete', 'pairing', 'place'],
+  emits: ['record', 'detail', 'claim', 'delete', 'pairing', 'place'],
   setup() {
     return { CircleClose, Connection, Delete, Document, Promotion, User }
   },
   computed: {
     showPairing() {
-      return String(this.row?.order_no || '').trim().toUpperCase().startsWith('TRF-')
+      return showPairingButton(this.row)
     },
     showPlace() {
       return showGroupAPlaceButton(this.row, this.canPlace)

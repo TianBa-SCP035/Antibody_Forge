@@ -90,6 +90,7 @@ const routes: RouteRecordRaw[] = [
         name: 'DiscoveryFlowPending',
         path: '/discovery/flow-pending',
         component: () => import('#/views/Discovery/synthesis/SynthesisProgress.vue'),
+        props: { flowPending: true },
         meta: {
           ...SYNTHESIS_ACCESS,
           activePath: SYNTHESIS_PATH,

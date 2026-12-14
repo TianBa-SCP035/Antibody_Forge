@@ -38,12 +38,12 @@
         :column-key="col.key"
         :prop="col.prop"
         :label="col.label"
-        :width="columnWidths[col.key] || col.width"
+        :width="col.key === 'actions' ? col.width : columnWidths[col.key] || col.width"
         :min-width="col.minWidth"
         :align="col.align || 'center'"
         :class-name="[col.className, columnTextClass(columnColors[col.key])].filter(Boolean).join(' ')"
         :fixed="col.fixed"
-        :resizable="col.resizable !== false"
+        :resizable="col.key !== 'actions' && col.resizable !== false"
         :show-overflow-tooltip="col.keepLineBreaks ? false : col.showOverflowTooltip"
       >
         <template #header>
@@ -629,7 +629,8 @@ export default {
     onHeaderDragEnd(newWidth, _oldWidth, column) {
       const key = column?.columnKey
       const width = Math.round(Number(newWidth))
-      if (!key || !width || this.isAnchored(key)) return
+      // 操作列由当前角色和可见动作定宽，旧缓存或拖拽不能遮住按钮。
+      if (!key || key === 'actions' || !width || this.isAnchored(key)) return
       this.columnWidths = { ...this.columnWidths, [key]: width }
       this.columnOrder().saveWidth(key, width)
     },

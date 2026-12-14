@@ -110,10 +110,21 @@
       </div>
       <div class="header-actions">
         <span class="total-count text-secondary">共 {{ total }} 条工单</span>
+        <el-dropdown trigger="click" placement="bottom-end">
+          <el-button>快捷操作<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item @click="handlePendingStatFilter('empty')">未填检测日期</el-dropdown-item>
+              <el-dropdown-item @click="handleThisWeekStatFilter('unsubmitted')">已填日期但未改为已检测</el-dropdown-item>
+              <el-dropdown-item @click="openOwnerStatsDialog">负责人统计</el-dropdown-item>
+              <el-dropdown-item divided @click="clearPlateSelection">清除表格选区</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button
           type="primary"
           :icon="Plus"
-          :class="{ 'no-permission-btn': !canEditTiterOrder() }"
+          :disabled="!canEditTiterOrder()"
           :title="!canEditTiterOrder() ? '您没有权限编辑效价工单' : ''"
           @click="openCreateDialog"
         >
@@ -124,8 +135,10 @@
 
     <section class="workbench-panel">
       <div class="stats-strip">
-        <div
+        <button
+          type="button"
           class="stat-tile stat-blue stat-tile-interactive"
+          :aria-pressed="statFilterActive.unassigned"
           :class="{ 'stat-tile-active': statFilterActive.unassigned }"
           @click="handleStatFilter('unassigned')"
         >
@@ -134,9 +147,11 @@
             <small class="text-hint">未指定负责人</small>
           </span>
           <strong class="stat-value">{{ stats.unassigned }}</strong>
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="stat-tile stat-purple stat-tile-interactive"
+          :aria-pressed="statFilterActive.pending"
           :class="{ 'stat-tile-active': statFilterActive.pending }"
           title="左键：已采血且未填检测日期；右键：未填检测日期"
           @click="handlePendingStatFilter('blooded')"
@@ -147,9 +162,11 @@
             <small class="text-hint">FACS {{ stats.pendingFacsPlates }} 板 · ELISA {{ stats.pendingElisaPlates }} 板</small>
           </span>
           <strong class="stat-value">{{ stats.pending }}</strong>
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="stat-tile stat-orange stat-tile-interactive"
+          :aria-pressed="statFilterActive.thisWeek"
           :class="{ 'stat-tile-active': statFilterActive.thisWeek }"
           title="左键：检测日期在本周；右键：已填检测日期但尚未改为已检测"
           @click="handleThisWeekStatFilter('week')"
@@ -160,9 +177,11 @@
             <small class="text-hint">检测日期在本周</small>
           </span>
           <strong class="stat-value">{{ stats.thisWeek }}</strong>
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="stat-tile stat-red stat-tile-interactive"
+          :aria-pressed="statFilterActive.toReport"
           :class="{ 'stat-tile-active': statFilterActive.toReport }"
           @click="handleStatFilter('toReport')"
         >
@@ -171,9 +190,11 @@
             <small class="text-hint">已检测未写小结</small>
           </span>
           <strong class="stat-value">{{ stats.toReport }}</strong>
-        </div>
-        <div
+        </button>
+        <button
+          type="button"
           class="stat-tile stat-slate stat-tile-interactive"
+          :aria-pressed="statFilterActive.owners"
           :class="{ 'stat-tile-active': statFilterActive.owners }"
           @click="handleStatFilter('owners')"
           @contextmenu.prevent="openOwnerStatsDialog"
@@ -183,7 +204,7 @@
             <small class="text-hint">效价人员与统计</small>
           </span>
           <strong class="stat-value">{{ allOwnerOptions.length }}</strong>
-        </div>
+        </button>
       </div>
     </section>
 
@@ -307,20 +328,15 @@
           @header-click="onTableHeaderClick"
           @header-dragend="onTableHeaderDragEnd"
         >
-        <el-table-column column-key="measure_blocking" label="是否测阻断" width="110" align="center" fixed>
-          <template #default="{ row }">
-            <span v-if="row.measure_blocking === '是'" class="measure-blocking-yes">是</span>
-            <span v-else>否</span>
-          </template>
-        </el-table-column>
         <el-table-column column-key="project_code" prop="project_code" align="left" fixed min-width="120" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" /></template>
           <template #default="{ row }">
-            <span
+            <button
+              type="button"
               class="list-code-text is-clickable"
               @click="goDetail(row)"
               @contextmenu.prevent="openOrderDialog(row)"
-            >{{ row.project_code || '-' }}</span>
+            >{{ row.project_code || '-' }}</button>
           </template>
         </el-table-column>
         <el-table-column column-key="target_name" prop="target_name" align="center" min-width="100" show-overflow-tooltip>
@@ -343,7 +359,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column column-key="assay_method" prop="assay_method" align="center" min-width="130" show-overflow-tooltip>
+        <el-table-column column-key="assay_method" prop="assay_method" align="center" min-width="120" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="检测方法" v-bind="headerMenuStates.assay_method" /></template>
         </el-table-column>
         <el-table-column column-key="facs_plate_count" prop="facs_plate_count" align="center" min-width="80" class-name="plate-col-facs">
@@ -372,7 +388,7 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column column-key="immune_owner" prop="immune_owner" align="center" min-width="105" show-overflow-tooltip>
+        <el-table-column column-key="immune_owner" prop="immune_owner" align="center" min-width="112" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="免疫负责人" v-bind="headerMenuStates.immune_owner" /></template>
         </el-table-column>
         <el-table-column column-key="titer_owners" align="center" min-width="175" class-name="plate-col-owner">
@@ -507,6 +523,14 @@
                 </div>
               </div>
             </div>
+          </template>
+        </el-table-column>
+        <el-table-column column-key="measure_blocking" label="是否测阻断" width="104" align="center" class-name="blocking-column">
+          <template #default="{ row }">
+            <span class="blocking-state">
+              <span>{{ row.measure_blocking === '是' ? '是' : '否' }}</span>
+              <el-button v-if="showBlockingEntry(row)" type="primary" link @click="goBlocking(row)">阻断实验</el-button>
+            </span>
           </template>
         </el-table-column>
         <el-table-column column-key="priority" prop="priority" align="center" min-width="110" class-name="status-column-cell plate-col-priority">
@@ -649,43 +673,59 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" fixed="right" width="360" align="center">
+        <el-table-column label="操作" fixed="right" width="240" align="center" class-name="titer-actions">
           <template #default="{ row }">
-            <el-button-group>
+            <WorkbenchRowActionGroup>
               <el-button
                 class="list-table-action-btn"
                 type="primary"
                 plain
                 :icon="Document"
+                :disabled="!canViewFlowOrders"
+                :title="canViewFlowOrders ? '' : '没有流式工单查看权限'"
                 @click="goInstrumentOrder(row)"
                 @contextmenu.prevent="openInstrumentFlowList(row)"
               >
                 工单
               </el-button>
-              <el-button class="list-table-action-btn" type="warning" plain :icon="DataAnalysis" @click="goSequencing(row)">
-                测序
-              </el-button>
               <el-button
                 class="list-table-action-btn"
                 type="success"
                 plain
+                :icon="DataAnalysis"
+                :disabled="!canSendToDiscovery || !row.experiment_id"
+                :title="!canSendToDiscovery ? '没有发现工作台编辑权限' : !row.experiment_id ? '缺少实验号' : ''"
+                @click="goSequencing(row)"
+              >
+                测序
+              </el-button>
+              <el-button
+                class="list-table-action-btn"
+                type="info"
+                plain
                 :icon="TrendCharts"
-                :class="{ 'no-permission-btn': !canEditTiter(row) }"
-                :title="!canEditTiter(row) ? '您没有权限编辑此项目' : ''"
+                :disabled="!canViewTiterPage || !canEditTiter(row)"
+                :title="!canViewTiterPage ? '没有效价数据页权限' : !canEditTiter(row) ? '没有此项目编辑权限' : ''"
                 @click="goTiterAudit(row)"
               >
                 数据
               </el-button>
-              <el-button
-                v-if="showBlockingEntry(row)"
-                class="list-table-action-btn"
-                type="danger"
-                plain
-                @click="goBlocking(row)"
-              >
-                阻断实验
-              </el-button>
-            </el-button-group>
+              <el-dropdown v-if="canEditTiterOrder() || canViewFlowOrders || showBlockingEntry(row)" trigger="click" placement="bottom-end">
+                <el-button
+                  class="list-table-action-btn more-actions"
+                  :icon="MoreFilled"
+                  title="更多操作"
+                  :aria-label="`${row.project_code || ''} 更多操作`"
+                />
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item v-if="canEditTiterOrder()" @click="openOrderDialog(row)">编辑效价工单</el-dropdown-item>
+                    <el-dropdown-item v-if="canViewFlowOrders" @click="openInstrumentFlowList(row)">关联流式工单</el-dropdown-item>
+                    <el-dropdown-item v-if="showBlockingEntry(row)" @click="goBlocking(row)">阻断实验</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </WorkbenchRowActionGroup>
           </template>
         </el-table-column>
         </el-table>
@@ -713,14 +753,10 @@
       </div>
       </div>
 
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
         :page-sizes="[20, 50, 100, 200, 500]"
-        layout="total, sizes, prev, pager, next, jumper"
-        class="list-pagination"
         @size-change="handleSizeChange"
         @current-change="handleCurrentChange"
       />
@@ -832,20 +868,21 @@
 </template>
 
 <script>
-import { DataAnalysis, Document, Download, Plus, Refresh, Search, Tools, TrendCharts } from '@element-plus/icons-vue';
+import { ArrowDown, DataAnalysis, Document, Download, MoreFilled, Plus, Refresh, Search, Tools, TrendCharts } from '@element-plus/icons-vue';
 import { defineComponent, h, markRaw } from 'vue';
 import * as XLSX from 'xlsx';
 import {
   ElButton,
-  ElButtonGroup,
   ElCard,
   ElDatePicker,
   ElDialog,
+  ElDropdown,
+  ElDropdownItem,
+  ElDropdownMenu,
   ElIcon,
   ElInput,
   ElMessage,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTable,
   ElTableColumn,
@@ -881,6 +918,8 @@ import {
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchPagination,
+  WorkbenchRowActionGroup,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench';
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
@@ -1413,16 +1452,18 @@ export default {
   mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin],
   listFilterKey: 'titerOrderList',
   components: {
+    ArrowDown,
     WorkbenchTargetFilter,
     ElButton,
-    ElButtonGroup,
     ElCard,
     ElDatePicker,
     ElDialog,
+    ElDropdown,
+    ElDropdownItem,
+    ElDropdownMenu,
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     ElTable,
     ElTableColumn,
     ElTag,
@@ -1437,12 +1478,23 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchPagination,
+    WorkbenchRowActionGroup,
   },
   setup() {
     const userStore = useUserStore();
     return { fetchTiterOrderRecordedTargets, userStore };
   },
   computed: {
+    canViewFlowOrders() {
+      return hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_PAGE);
+    },
+    canSendToDiscovery() {
+      return hasAccessCode(this.currentUserInfo, DISCOVERY_WORKBENCH_EDIT, DISCOVERY_WORKBENCH_IMMUNE_EDIT);
+    },
+    canViewTiterPage() {
+      return hasAccessCode(this.currentUserInfo, SERUM_PAGE_TITER);
+    },
     headerMenuColumns() {
       return TITER_HEADER_COLUMNS;
     },
@@ -1498,6 +1550,7 @@ export default {
       DataAnalysis: markRaw(DataAnalysis),
       Document: markRaw(Document),
       Download: markRaw(Download),
+      MoreFilled: markRaw(MoreFilled),
       Plus: markRaw(Plus),
       Refresh: markRaw(Refresh),
       Search: markRaw(Search),
@@ -2569,7 +2622,7 @@ export default {
       this.createDialogVisible = true;
     },
     goInstrumentOrder(row) {
-      if (!hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_PAGE)) {
+      if (!this.canViewFlowOrders) {
         ElMessage.warning('您没有权限查看流式工单');
         return;
       }
@@ -2580,7 +2633,7 @@ export default {
       });
     },
     openInstrumentFlowList(row) {
-      if (!hasAccessCode(this.currentUserInfo, FLOW_WORK_ORDER_PAGE)) {
+      if (!this.canViewFlowOrders) {
         ElMessage.warning('您没有权限查看流式工单');
         return;
       }
@@ -2591,7 +2644,7 @@ export default {
       });
     },
     goSequencing(row) {
-      if (!hasAccessCode(this.currentUserInfo, DISCOVERY_WORKBENCH_EDIT, DISCOVERY_WORKBENCH_IMMUNE_EDIT)) {
+      if (!this.canSendToDiscovery) {
         ElMessage.warning('您没有权限编辑抗体发现工作台');
         return;
       }
@@ -2631,7 +2684,7 @@ export default {
       }
     },
     goTiterAudit(row) {
-      if (!hasAccessCode(this.currentUserInfo, SERUM_PAGE_TITER)) {
+      if (!this.canViewTiterPage) {
         ElMessage.warning('您没有权限访问效价数据页');
         return;
       }
@@ -3166,9 +3219,29 @@ export default {
   background: var(--list-page-bg);
 }
 
-.measure-blocking-yes {
-  color: var(--el-color-danger);
-  font-weight: 600;
+.list-code-text {
+  padding: 0;
+  font-size: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+}
+
+.table-card :deep(.blocking-column .cell),
+.table-card :deep(.titer-actions .cell) {
+  padding-inline: 8px;
+}
+
+.blocking-state {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.list-table-action-btn.more-actions {
+  width: 32px;
+  min-width: 32px;
 }
 
 .stats-strip {
@@ -3277,7 +3350,24 @@ export default {
 }
 
 .inline-cell-preview.is-disabled {
-  cursor: not-allowed;
+  cursor: default;
+}
+
+.inline-cell-preview:not(:hover, :focus-visible) .el-input__wrapper,
+.inline-cell-preview.is-disabled .el-input__wrapper,
+.inline-cell-preview.owner-select:not(:hover, :focus-visible) .el-select__wrapper,
+.inline-cell-preview.owner-select.is-disabled .el-select__wrapper {
+  background: transparent;
+  box-shadow: none;
+}
+
+.inline-cell-preview.is-disabled .el-select__suffix {
+  visibility: hidden;
+}
+
+.inline-cell-preview:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: -1px;
 }
 
 .inline-cell-preview .el-input__inner {
@@ -3321,12 +3411,6 @@ export default {
 
 .table-card :deep(.el-table__header .cell) {
   white-space: nowrap;
-}
-
-.table-card :deep(.el-button-group) {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  vertical-align: middle;
 }
 
 /* 血清状态沿用 el-tag 色系，仅为选中项添加轻量底色。 */

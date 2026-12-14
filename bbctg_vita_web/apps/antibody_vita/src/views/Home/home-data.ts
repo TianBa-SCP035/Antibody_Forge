@@ -1,5 +1,8 @@
 /** 首页纯前端数据与常量；界面文案位于 locales/page.json 的 page.home.*。 */
 
+import type { MenuRecordRaw } from '@vben/types';
+import type { RouteRecordRaw } from 'vue-router';
+
 import { computed } from 'vue';
 
 import { preferences } from '@vben/preferences';
@@ -80,6 +83,7 @@ export const HOME_SHOWCASE_SITE_URL =
 
 export interface QuickNavSlot {
   comingSoon?: boolean;
+  disabled?: boolean;
   external?: boolean;
   icon?: string;
   iconClass?: string;
@@ -89,9 +93,9 @@ export interface QuickNavSlot {
   url?: string;
 }
 
-export interface QuickNavPresetDef {
-  comingSoon?: boolean;
-  external?: boolean;
+export type QuickNavChoice = null | QuickNavSlot | string;
+
+interface QuickNavPresetDef {
   icon: string;
   iconClass: string;
   id: string;
@@ -100,12 +104,14 @@ export interface QuickNavPresetDef {
   url: string;
 }
 
-export interface QuickNavPresetView extends QuickNavPresetDef {
-  subtitle: string;
-  title: string;
+export interface QuickNavPresetView extends QuickNavSlot {
+  icon: string;
+  presetId: string;
+  url: string;
 }
 
-export const homeQuickNavPresetDefs: QuickNavPresetDef[] = [
+// 旧 ID 和展示样式只用于兼容偏好，不决定哪些业务页面可选。
+const homeQuickNavPresetDefs: QuickNavPresetDef[] = [
   {
     id: 'serum-workbench',
     titleKey: 'page.home.presetSerumWorkbenchTitle',
@@ -210,35 +216,9 @@ export const homeQuickNavPresetDefs: QuickNavPresetDef[] = [
     iconClass: 'bg-violet-500/15 text-violet-600',
     url: '/system/user-permission',
   },
-  {
-    id: 'analytics',
-    titleKey: 'page.home.presetAnalyticsTitle',
-    subtitleKey: 'page.home.presetAnalyticsSubtitle',
-    icon: 'lucide:line-chart',
-    iconClass: 'bg-amber-500/15 text-amber-600',
-    url: '',
-    comingSoon: true,
-  },
-  {
-    id: 'literature',
-    titleKey: 'page.home.presetLiteratureTitle',
-    subtitleKey: 'page.home.presetLiteratureSubtitle',
-    icon: 'lucide:book-open',
-    iconClass: 'bg-teal-500/15 text-teal-600',
-    url: '',
-    comingSoon: true,
-  },
-  {
-    id: 'announcements',
-    titleKey: 'page.home.presetAnnouncementsTitle',
-    subtitleKey: 'page.home.presetAnnouncementsSubtitle',
-    icon: 'lucide:bell',
-    iconClass: 'bg-rose-500/15 text-rose-600',
-    url: '/home',
-  },
 ];
 
-export const defaultQuickNavPresetIds: Array<string | null> = [
+const defaultQuickNavPresetIds = [
   'serum-list',
   'discovery-synthesis',
   'system',
@@ -247,51 +227,86 @@ export const defaultQuickNavPresetIds: Array<string | null> = [
   'target-library',
 ];
 
-export function getQuickNavPresetDef(id: string) {
-  return homeQuickNavPresetDefs.find((p) => p.id === id);
+// 权限过滤后目录可能只剩 children: []。用原始路由确认它确实是页面，
+// 也避免把 canAccessRoutePath 默认放行的未知路径当成可用入口。
+const pagePaths = new Set<string>();
+function indexPages(routes: RouteRecordRaw[]) {
+  for (const route of routes) {
+    if (route.meta?.hideInMenu && route.name !== 'Profile') continue;
+    if (route.children?.length) {
+      indexPages(route.children);
+    } else if (route.component && !route.redirect && !route.path.includes(':')) {
+      pagePaths.add(route.path);
+    }
+  }
+}
+indexPages(accessRoutes);
+
+export function getLocalizedQuickNavPresets(
+  menus: MenuRecordRaw[],
+  hasAccessByCodes: (codes: string[]) => boolean,
+  hasProfile: boolean,
+): QuickNavPresetView[] {
+  const result: QuickNavPresetView[] = [];
+  const seen = new Set<string>();
+  function collect(items: MenuRecordRaw[], parentName = '') {
+    for (const menu of items) {
+      if (menu.show === false || menu.disabled) continue;
+      if (menu.children?.length) {
+        collect(menu.children, menu.name);
+        continue;
+      }
+      const url = menu.path;
+      if (!menu.name || url === '/home' || seen.has(url) || !pagePaths.has(url)) continue;
+      if (url === '/profile' && !hasProfile) continue;
+      if (!canAccessStartPath(url, hasAccessByCodes)) continue;
+      seen.add(url);
+      const def = homeQuickNavPresetDefs.find((preset) => preset.url === url);
+      result.push({
+        presetId: def?.id ?? url,
+        url,
+        title: def && preferences.app.locale === 'en-US' ? $t(def.titleKey) : menu.name,
+        subtitle: def ? $t(def.subtitleKey) : parentName,
+        icon: typeof menu.icon === 'string' ? menu.icon : def?.icon ?? 'lucide:layout-grid',
+        iconClass: def?.iconClass ?? 'bg-primary/10 text-primary',
+      });
+    }
+  }
+  collect(menus);
+  // 个人中心是头像菜单的独立入口，只有本次实际注册了该页面才保留。
+  if (hasProfile && !menus.some((item) => item.path === '/profile')) {
+    collect([{ path: '/profile', name: $t('page.auth.profile') }]);
+  }
+  return result;
 }
 
-export function localizeQuickNavPreset(def: QuickNavPresetDef): QuickNavPresetView {
-  return {
-    ...def,
-    title: $t(def.titleKey),
-    subtitle: $t(def.subtitleKey),
-  };
+export function defaultQuickNavChoices(presets: QuickNavPresetView[]): QuickNavChoice[] {
+  const available = presets.map((preset) => preset.presetId);
+  const ids = defaultQuickNavPresetIds.filter((id) => available.includes(id));
+  return [...new Set([...ids, ...available])].slice(0, HOME_QUICK_NAV_SLOTS);
 }
 
-export function getLocalizedQuickNavPresets(): QuickNavPresetView[] {
-  return homeQuickNavPresetDefs.map(localizeQuickNavPreset);
-}
-
-export function presetToSlot(def: QuickNavPresetDef): QuickNavSlot {
-  const localized = localizeQuickNavPreset(def);
-  return {
-    presetId: def.id,
-    title: localized.title,
-    subtitle: localized.subtitle,
-    icon: def.icon,
-    iconClass: def.iconClass,
-    url: def.url,
-    external: Boolean(def.external),
-    comingSoon: def.comingSoon,
-  };
-}
-
-export const EMPTY_QUICK_NAV_SLOT: QuickNavSlot = {
-  title: '',
-  subtitle: '',
-  icon: 'lucide:plus',
-  iconClass: 'bg-muted/40 text-foreground/25',
-  url: '',
-  external: false,
-};
-
-export function slotsFromPresetIds(ids: Array<string | null>): QuickNavSlot[] {
+export function quickNavSlots(
+  choices: QuickNavChoice[],
+  presets: QuickNavPresetView[],
+): QuickNavSlot[] {
   return Array.from({ length: HOME_QUICK_NAV_SLOTS }, (_, i) => {
-    const id = ids[i];
-    if (!id) return { ...EMPTY_QUICK_NAV_SLOT };
-    const preset = getQuickNavPresetDef(id);
-    return preset ? presetToSlot(preset) : { ...EMPTY_QUICK_NAV_SLOT };
+    const choice = choices[i];
+    if (!choice) return { title: '' };
+    const custom = typeof choice === 'object' ? choice : null;
+    const id = typeof choice === 'string' ? choice : choice.presetId;
+    const path = custom?.url ? quickNavSlotPath(custom) : normalizeInternalPath(typeof id === 'string' ? id : '');
+    const preset = presets.find((item) =>
+      custom?.url ? item.url === path : item.presetId === id || item.url === path,
+    );
+    if (!preset || custom?.comingSoon || custom?.external || custom?.disabled) {
+      return { title: '', disabled: true };
+    }
+    return {
+      ...preset,
+      title: custom?.title || preset.title,
+      subtitle: custom?.subtitle ?? preset.subtitle,
+    };
   });
 }
 
@@ -328,7 +343,8 @@ export function normalizeInternalPath(input: string): string {
   if (!trimmed || /^https?:\/\//i.test(trimmed) || trimmed.startsWith('//')) {
     return '';
   }
-  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const path = (trimmed.startsWith('/') ? trimmed : `/${trimmed}`).replace(/\/+$/, '');
+  return path === '/antibody-assay' ? '/discovery/synthesis-progress' : path;
 }
 
 export function loadUserStartPagePath(): string | null {
@@ -363,8 +379,10 @@ export function canAccessStartPath(
   path: string,
   hasAccessByCodes: (codes: string[]) => boolean,
 ): boolean {
+  const target = normalizeInternalPath(path);
+  if (!pagePaths.has(target)) return false;
   return canAccessRoutePath(
-    path,
+    target,
     accessRoutes,
     hasAccessByCodes,
     getCachedFeatureFilter(),
@@ -378,14 +396,16 @@ export function resolveUserStartPath(
   const fallback = serverHomePath || preferences.app.defaultHomePath;
   const custom = loadUserStartPagePath();
   if (!custom) return fallback;
+  // 首次登录时开关尚未加载，先走首页，守卫生成授权菜单后会重新解析偏好。
+  if (!getCachedFeatureFilter() && custom !== '/profile' && custom !== '/home') return fallback;
   if (!canAccessStartPath(custom, hasAccessByCodes)) return fallback;
   return custom;
 }
 
 /** 快捷导航格子对应的站内路径（外链/占位/即将上线返回 null） */
 export function quickNavSlotPath(slot: QuickNavSlot): string | null {
-  if (slot.comingSoon) return null;
-  const url = (slot.url ?? '').trim();
+  if (slot.comingSoon || slot.disabled) return null;
+  const url = typeof slot.url === 'string' ? slot.url.trim() : '';
   if (!url || slot.external || /^https?:\/\//i.test(url) || url.startsWith('//')) {
     return null;
   }

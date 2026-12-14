@@ -24,22 +24,8 @@ defineProps({
 
 <style scoped src="./workbenchPanel.css"></style>
 <style scoped>
-.page-header-band {
-  flex-wrap: wrap;
-  gap: var(--list-page-gap) 16px;
-}
-
-.title-group {
-  flex: 1 1 240px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
 .header-actions {
-  flex-shrink: 1;
-  flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: 100%;
 }
 
 .header-actions :slotted(.action-pair) {

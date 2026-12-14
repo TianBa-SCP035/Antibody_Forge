@@ -20,6 +20,7 @@ import {
   normalizeCellLineText,
   restoreCancelledFilters,
   syncCancelledScope,
+  synthesisActionWidth,
   STATUS_FILTER_GROUPS,
   RESULT_GROUPS,
   RESULT_PLACE_AFTER,
@@ -173,9 +174,18 @@ test('蛋白亲和力只留一个大小表，旧的两种文件仍算这一口',
   assert.equal(RESULT_GROUPS.find((item) => item.key === 'func_exp').slots.length, 1)
 })
 
-test('结果按钮列宽跟着收到三分之二，流式待检测拿掉亲和力和负责人', () => {
-  assert.equal(column(WORKBENCH_COLUMNS, 'flow_date').minWidth, 167)
-  assert.equal(column(SHEET_COLUMNS, 'affinity_date').width, 167)
+test('操作列按单行实际动作数留宽，专属视图仅保留记录入口与适用的额外动作', () => {
+  const pairing = { id: 1, order_no: 'trf-1' }
+  const extra = { id: 2, order_kind: '改造' }
+  assert.equal(synthesisActionWidth([], true, false), 88)
+  assert.equal(synthesisActionWidth([extra], false, false), 180)
+  assert.equal(synthesisActionWidth([extra, pairing], false, true), 234)
+  assert.equal(synthesisActionWidth([{ ...extra, ...pairing }], true, true), 196)
+})
+
+test('日期与可读附件按钮同格，两种视图保留足够空间', () => {
+  assert.equal(column(WORKBENCH_COLUMNS, 'flow_date').minWidth, 184)
+  assert.equal(column(SHEET_COLUMNS, 'affinity_date').width, 174)
   assert.equal(column(WORKBENCH_COLUMNS, 'func_exp').width, 88)
   assert.equal(column(WORKBENCH_COLUMNS, 'protein_affinity').width, 120)
   assert.equal(column(WORKBENCH_COLUMNS, 'affinity_raw_data').width, 88)

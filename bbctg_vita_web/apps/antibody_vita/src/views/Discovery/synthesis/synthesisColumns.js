@@ -11,6 +11,7 @@ import {
 } from '#/components/workbench/fieldSchema';
 import { SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions';
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes';
+import { showGroupAPlaceButton } from './groupAPlace.js';
 
 /** 工作台列表的列顺序、显隐和列宽。默认列变了就升版本，已保存的浏览器才会换成新默认。Excel 列序键不要跟着改。 */
 export const SYNTHESIS_VIEW_PREFS_KEY = 'discoverySynthesisViewPrefs.v9';
@@ -439,9 +440,8 @@ export const FIELDS = defineFields({
     label: '亲和力日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'affinityDateRange' } },
-    // 日期格按钮最小宽 64→43，列最小宽跟着少 21。
-    list: { show: true, minWidth: 167, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 167 },
+    list: { show: true, minWidth: 174, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 174 },
   },
   affinity_owner: {
     label: '亲和力人员',
@@ -455,8 +455,8 @@ export const FIELDS = defineFields({
     label: '流式日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'flowDateRange' } },
-    list: { show: true, minWidth: 167, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 167 },
+    list: { show: true, minWidth: 184, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 184 },
   },
   owner: {
     label: '负责人',
@@ -861,6 +861,18 @@ export const RESULT_PLACE_AFTER = Object.freeze({
   func_exp: 'owner',
   protein_affinity: 'func_exp',
 })
+
+export function showPairingButton(row) {
+  return String(row?.order_no || '').trim().toUpperCase().startsWith('TRF-');
+}
+
+export function synthesisActionWidth(rows, flowPending, canPlace) {
+  // 按单行最大按钮数计宽，不能把不同记录上才会出现的按钮累加。
+  const extra = rows.reduce((max, row) => Math.max(
+    max, Number(showPairingButton(row)) + Number(showGroupAPlaceButton(row, canPlace)),
+  ), 0);
+  return (flowPending ? 88 : 180) + extra * 54;
+}
 
 const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'sort_order', 'priority', 'status', 'target_name', 'target_type', 'mouse_strain', 'synthesis_code', 'batch_label',

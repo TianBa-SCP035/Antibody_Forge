@@ -2,7 +2,7 @@
   <div class="workbench-list-page group-b-page">
     <WorkbenchPageHeader
       title="B组抗原细胞系质粒构建"
-      subtitle="可直接在表格中编辑，结题或已完成的工单只读。"
+      subtitle="点击可编辑的单元格，回车或移开焦点保存，Esc 取消。结题和已完成的工单只读。"
       :total="total"
     >
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
@@ -53,18 +53,13 @@
             <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
           </template>
           <template #default="{ row }">
-            <ElInput
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.project_code"
-              class="cell-control"
-              size="small"
-              maxlength="64"
-              clearable
-              @click.stop
-              @blur="saveCell(row, 'project_code')"
-              @clear="saveCell(row, 'project_code')"
+              label="项目号"
+              :editable="openCell(row)"
+              :maxlength="64"
+              @commit="commitCell(row, 'project_code')"
             />
-            <span v-else>{{ row.project_code || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="project_level" label="项目等级" width="120">
@@ -72,36 +67,24 @@
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
           <template #default="{ row }">
-            <ElSelect
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.project_level"
-              class="cell-control"
-              size="small"
-              clearable
-              placeholder="普通或加急"
-              @click.stop
-              @change="saveCell(row, 'project_level')"
-            >
-              <ElOption label="普通" value="普通" />
-              <ElOption label="加急" value="加急" />
-            </ElSelect>
-            <span v-else>{{ row.project_level || '' }}</span>
+              label="项目等级"
+              :editable="openCell(row)"
+              :options="['普通', '加急']"
+              @commit="commitCell(row, 'project_level')"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn label="靶点名称" min-width="140">
           <template #default="{ row }">
-            <ElInput
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.target_name"
-              class="cell-control"
-              size="small"
-              maxlength="128"
-              clearable
-              @click.stop
-              @blur="saveCell(row, 'target_name')"
-              @clear="saveCell(row, 'target_name')"
+              label="靶点名称"
+              :editable="openCell(row)"
+              :maxlength="128"
+              @commit="commitCell(row, 'target_name')"
             />
-            <span v-else>{{ row.target_name || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="ordered_by" label="下单人" min-width="120">
@@ -109,18 +92,13 @@
             <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
           </template>
           <template #default="{ row }">
-            <ElInput
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.ordered_by"
-              class="cell-control"
-              size="small"
-              maxlength="64"
-              clearable
-              @click.stop
-              @blur="saveCell(row, 'ordered_by')"
-              @clear="saveCell(row, 'ordered_by')"
+              label="下单人"
+              :editable="openCell(row)"
+              :maxlength="64"
+              @commit="commitCell(row, 'ordered_by')"
             />
-            <span v-else>{{ row.ordered_by || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="order_date" label="下单日期" width="150">
@@ -128,105 +106,69 @@
             <WorkbenchHeaderLabel label="下单日期" v-bind="headerMenuStates.order_date" />
           </template>
           <template #default="{ row }">
-            <ElDatePicker
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.order_date"
-              class="cell-control"
-              size="small"
-              type="date"
-              value-format="YYYY-MM-DD"
-              clearable
-              @click.stop
-              @change="saveCell(row, 'order_date')"
+              label="下单日期"
+              :editable="openCell(row)"
+              date
+              @commit="commitCell(row, 'order_date')"
             />
-            <span v-else>{{ row.order_date || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="改造类型" min-width="120">
           <template #default="{ row }">
-            <ElSelect
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.eng_type"
-              class="cell-control"
-              size="small"
-              clearable
-              placeholder="合成或改造"
-              @click.stop
-              @change="saveCell(row, 'eng_type')"
-            >
-              <ElOption label="合成" value="合成" />
-              <ElOption label="改造" value="改造" />
-            </ElSelect>
-            <span v-else>{{ row.eng_type || '' }}</span>
+              label="改造类型"
+              :editable="openCell(row)"
+              :options="['合成', '改造']"
+              @commit="commitCell(row, 'eng_type')"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn label="具体改造要求" min-width="180">
           <template #default="{ row }">
-            <ElInput
-              v-if="openDetail(row)"
+            <OrderListCell
               v-model="row.eng_requirement"
-              class="cell-control"
-              size="small"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 4 }"
-              maxlength="1000"
-              @click.stop
-              @blur="saveCell(row, 'eng_requirement')"
+              label="具体改造要求"
+              :editable="openDetail(row)"
+              multiline
+              :maxlength="1000"
+              @commit="commitCell(row, 'eng_requirement')"
             />
-            <span v-else class="remark-text">{{ row.eng_requirement || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="质粒去向" min-width="160">
           <template #default="{ row }">
-            <ElInput
-              v-if="openDetail(row)"
+            <OrderListCell
               v-model="row.plasmid_destination"
-              class="cell-control"
-              size="small"
-              maxlength="255"
-              clearable
-              @click.stop
-              @blur="saveCell(row, 'plasmid_destination')"
-              @clear="saveCell(row, 'plasmid_destination')"
+              label="质粒去向"
+              :editable="openDetail(row)"
+              :maxlength="255"
+              @commit="commitCell(row, 'plasmid_destination')"
             />
-            <span v-else>{{ row.plasmid_destination || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="质粒构建需求类型" min-width="160">
           <template #default="{ row }">
-            <ElSelect
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.build_need_type"
-              class="cell-control"
-              size="small"
-              clearable
-              placeholder="可空"
-              @click.stop
-              @change="saveCell(row, 'build_need_type')"
-            >
-              <ElOption label="报告细胞系" value="报告细胞系" />
-              <ElOption label="稳转细胞系" value="稳转细胞系" />
-              <ElOption label="瞬转细胞系" value="瞬转细胞系" />
-            </ElSelect>
-            <span v-else>{{ row.build_need_type || '' }}</span>
+              label="质粒构建需求类型"
+              :editable="openCell(row)"
+              :options="['报告细胞系', '稳转细胞系', '瞬转细胞系']"
+              @commit="commitCell(row, 'build_need_type')"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn label="标签" width="110">
           <template #default="{ row }">
-            <ElSelect
-              v-if="openCell(row)"
+            <OrderListCell
               v-model="row.need_tag"
-              class="cell-control"
-              size="small"
-              clearable
-              placeholder="是或否"
-              @click.stop
-              @change="saveCell(row, 'need_tag')"
-            >
-              <ElOption label="是" value="是" />
-              <ElOption label="否" value="否" />
-            </ElSelect>
-            <span v-else>{{ row.need_tag || '' }}</span>
+              label="标签"
+              :editable="openCell(row)"
+              :options="['是', '否']"
+              @commit="commitCell(row, 'need_tag')"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="status" label="状态" min-width="120" align="center" class-name="status-column-cell">
@@ -265,18 +207,13 @@
         </ElTableColumn>
         <ElTableColumn label="入库质粒名称" min-width="160">
           <template #default="{ row }">
-            <ElInput
-              v-if="openRemark(row)"
+            <OrderListCell
               v-model="row.inbound_plasmid_name"
-              class="cell-control"
-              size="small"
-              maxlength="255"
-              clearable
-              @click.stop
-              @blur="saveCell(row, 'inbound_plasmid_name')"
-              @clear="saveCell(row, 'inbound_plasmid_name')"
+              label="入库质粒名称"
+              :editable="openRemark(row)"
+              :maxlength="255"
+              @commit="commitCell(row, 'inbound_plasmid_name')"
             />
-            <span v-else>{{ row.inbound_plasmid_name || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="remark" label="备注" min-width="180">
@@ -284,18 +221,14 @@
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
           </template>
           <template #default="{ row }">
-            <ElInput
-              v-if="openRemark(row)"
+            <OrderListCell
               v-model="row.remark"
-              class="cell-control"
-              size="small"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 4 }"
-              maxlength="1000"
-              @click.stop
-              @blur="saveCell(row, 'remark')"
+              label="备注"
+              :editable="openRemark(row)"
+              multiline
+              :maxlength="1000"
+              @commit="commitCell(row, 'remark')"
             />
-            <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="操作" width="172" fixed="right" align="center">
@@ -319,12 +252,8 @@
 import { Plus } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElDatePicker,
-  ElInput,
   ElMessage,
   ElMessageBox,
-  ElOption,
-  ElSelect,
   ElTable,
   ElTableColumn,
 } from 'element-plus'
@@ -352,6 +281,7 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { orderListHeaders } from '../orderListHeaders'
+import OrderListCell from '../OrderListCell.vue'
 import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -406,15 +336,12 @@ export default {
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     ElButton,
-    ElDatePicker,
-    ElInput,
-    ElOption,
+    OrderListCell,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchStatusTiles,
     WorkbenchTableCard,
     GroupBRowActions,
-    ElSelect,
     ElTable,
     ElTableColumn,
     WorkbenchStatusEditor,
@@ -663,9 +590,6 @@ export default {
         [normalized.id]: nextBase,
       }
     },
-    saveCell(row, key) {
-      this.$nextTick(() => this.commitCell(row, key))
-    },
     async commitCell(row, key) {
       if (!row?.id || this.isTerminalStatus(row.status)) return
       const allowed = key === 'remark' || key === 'inbound_plasmid_name'
@@ -694,12 +618,3 @@ export default {
 </script>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
-<style scoped>
-.cell-control {
-  width: 100%;
-}
-
-.remark-text {
-  white-space: pre-wrap;
-}
-</style>

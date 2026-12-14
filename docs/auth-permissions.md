@@ -387,7 +387,8 @@ flowchart LR
 ### 5.4 系统首页（门户）
 
 - **`/home`** 为系统级默认落地页（`defaultHomePath`、`build_user_info` 的 `homePath`）；**不设 `meta.authority`**，凡已登录用户可访问（含零角色账号）。
-- 用户可在首页快捷导航里把某个入口设为登录后默认页（`HOME_START_PAGE_STORAGE_KEY`）。该偏好只存浏览器 `localStorage`，不落库；未设置时用服务端 `homePath`。
+- 首页快捷导航按当前账号已授权的侧栏菜单顺序列出可进入的页面，另保留头像菜单的个人中心。目录、隐藏详情、禁用项、未开放页和指回首页的公告不作为候选。六个位置沿用本机保存的预设 ID、顺序和空位；新增菜单用路径标识，失效入口不可点击，可在自定义配置中替换。
+- 用户可将有效入口设为登录后默认页（`HOME_START_PAGE_STORAGE_KEY`）。快捷导航和默认页偏好只存浏览器 `localStorage`，不落库；旧 `/antibody-assay` 按「合成与验证」校验，未设置或权限、功能开关不再允许时用服务端 `homePath`。
 - 首页的公告、便签等为前端静态数据或 `localStorage`（`views/Home/home-data.ts`）；天气走 `GET /api/home/weather`（登录即可读取），由后端 `integrations/weather.py` 先查 Open-Meteo、失败再查 weather-api.site，结果全站共用 30 分钟；天气图标随前端打包（`views/Home/assets/meteocons`），浏览器不访问外网。
 
 路由与页面：`router/routes/modules/home.ts`、`views/Home/`。

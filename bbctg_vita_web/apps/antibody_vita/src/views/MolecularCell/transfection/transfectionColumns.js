@@ -18,14 +18,6 @@ export const TRANSFECTION_VIEW_PREFS_KEY = 'transfectionWorkbench.v1'
 export const PRIORITY_PLACE_AFTER = Object.freeze({ priority: 'target_name' })
 const SCHEDULE_DATE_KEY_LIST = ['transfected_on', 'finished_on']
 export const SCHEDULE_DATE_KEYS = new Set(SCHEDULE_DATE_KEY_LIST)
-/** 转染日期、完成日期、操作只给这两个显示名。登录态里的 realName 就是账号 display_name。 */
-export const SCHEDULE_OPERATORS = new Set(['杨静', '杨征'])
-
-export function isScheduleOperator(userInfo) {
-  const info = userInfo || {}
-  const name = String(info.realName || info.display_name || info.displayName || '').trim()
-  return SCHEDULE_OPERATORS.has(name)
-}
 
 export const TYPE_PCR = 'PCR转染'
 export const TYPE_PLASMID = '质粒转染'

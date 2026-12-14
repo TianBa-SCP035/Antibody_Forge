@@ -61,32 +61,42 @@
         </ElTableColumn>
         <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
-        <ElTableColumn label="mRNA类型" min-width="148" class-name="mrna-type-cell">
+        <ElTableColumn label="mRNA类型" min-width="148">
           <template #default="{ row }">
             <div class="mrna-cell" @click.stop>
-              <ElSelect
-                class="mrna-cell-control"
-                :model-value="listMrnaChoice(row)"
-                clearable
-                placeholder="选择mRNA类型"
-                @mousedown.capture="markMrnaSelect(row)"
-                @focus="markMrnaSelect(row)"
-                @visible-change="(visible) => onMrnaVisible(row, visible)"
-                @change="(value) => pickListMrna(row, value)"
-              >
-                <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
-                <ElOption label="其他" value="其他" />
-              </ElSelect>
-              <ElInput
-                v-if="listMrnaChoice(row) === '其他'"
-                class="mrna-cell-control"
-                :model-value="listMrnaCustom(row)"
-                clearable
-                placeholder="手填mRNA类型"
-                @update:model-value="(value) => setListMrnaCustom(row, value)"
-                @blur="saveListCustomMrna(row)"
-                @clear="saveListCustomMrna(row)"
-              />
+              <ElPopover :key="row.id" trigger="click" placement="bottom-start" :width="220" :persistent="false">
+                <template #reference>
+                  <ElButton link type="primary" class="mrna-trigger" title="编辑 mRNA 类型">
+                    {{ listMrnaCustom(row) || listMrnaChoice(row) || '选择类型' }}
+                  </ElButton>
+                </template>
+                <div class="mrna-cell">
+                  <ElSelect
+                    class="mrna-cell-control"
+                    :model-value="listMrnaChoice(row)"
+                    :teleported="false"
+                    clearable
+                    placeholder="选择mRNA类型"
+                    @mousedown.capture="markMrnaSelect(row)"
+                    @focus="markMrnaSelect(row)"
+                    @visible-change="(visible) => onMrnaVisible(row, visible)"
+                    @change="(value) => pickListMrna(row, value)"
+                  >
+                    <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+                    <ElOption label="其他" value="其他" />
+                  </ElSelect>
+                  <ElInput
+                    v-if="listMrnaChoice(row) === '其他'"
+                    class="mrna-cell-control"
+                    :model-value="listMrnaCustom(row)"
+                    clearable
+                    placeholder="手填mRNA类型"
+                    @update:model-value="(value) => setListMrnaCustom(row, value)"
+                    @blur="saveListCustomMrna(row)"
+                    @clear="saveListCustomMrna(row)"
+                  />
+                </div>
+              </ElPopover>
               <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
             </div>
           </template>
@@ -130,7 +140,6 @@
               <ElButton
                 v-if="!row.build_started_on"
                 class="list-table-action-btn"
-                size="small"
                 plain
                 :disabled="isStamping(row, 'build_start')"
                 @click="stamp(row, 'build_start')"
@@ -148,7 +157,6 @@
               <ElButton
                 v-if="!row.build_finished_on"
                 class="list-table-action-btn"
-                size="small"
                 plain
                 :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
                 @click="stamp(row, 'build_finish')"
@@ -166,7 +174,6 @@
               <ElButton
                 v-if="!row.linear_started_on"
                 class="list-table-action-btn"
-                size="small"
                 plain
                 :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
                 @click="stamp(row, 'linear_start')"
@@ -184,7 +191,6 @@
               <ElButton
                 v-if="!row.linear_finished_on"
                 class="list-table-action-btn"
-                size="small"
                 plain
                 :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
                 @click="stamp(row, 'linear_finish')"
@@ -236,7 +242,6 @@
           <ElButton
             v-if="!editingRow.build_started_on"
             class="list-table-action-btn"
-            size="small"
             plain
             :disabled="isStamping(editingRow, 'build_start')"
             @click="stamp(editingRow, 'build_start')"
@@ -245,7 +250,6 @@
           <ElButton
             v-if="!editingRow.build_finished_on"
             class="list-table-action-btn"
-            size="small"
             plain
             :disabled="!editingRow.build_started_on || isStamping(editingRow, 'build_finish')"
             @click="stamp(editingRow, 'build_finish')"
@@ -254,7 +258,6 @@
           <ElButton
             v-if="!editingRow.linear_started_on"
             class="list-table-action-btn"
-            size="small"
             plain
             :disabled="linearStartBlocked(editingRow) || isStamping(editingRow, 'linear_start')"
             @click="stamp(editingRow, 'linear_start')"
@@ -263,7 +266,6 @@
           <ElButton
             v-if="!editingRow.linear_finished_on"
             class="list-table-action-btn"
-            size="small"
             plain
             :disabled="!editingRow.linear_started_on || isStamping(editingRow, 'linear_finish')"
             @click="stamp(editingRow, 'linear_finish')"
@@ -353,6 +355,7 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
+  ElPopover,
   ElSelect,
   ElTable,
   ElTableColumn,
@@ -433,6 +436,7 @@ export default {
     ElButton,
     ElInput,
     ElOption,
+    ElPopover,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchRowActionGroup,
@@ -921,34 +925,14 @@ export default {
   min-width: 0;
 }
 
-.mrna-cell :deep(.mrna-cell-control.el-select),
-.mrna-cell :deep(.mrna-cell-control.el-input) {
-  width: 100%;
+.mrna-trigger {
+  align-self: flex-start;
   max-width: 100%;
-  min-width: 0;
-}
-
-.mrna-cell :deep(.mrna-cell-control .el-select__wrapper),
-.mrna-cell :deep(.mrna-cell-control .el-input__wrapper) {
-  width: 100%;
-  min-width: 0;
-}
-
-.list-table-card :deep(td.mrna-type-cell .cell) {
-  min-width: 0;
-}
-
-.list-table-card :deep(.mrna-cell-control.el-select),
-.list-table-card :deep(.mrna-cell-control.el-input) {
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.list-table-card :deep(.mrna-cell-control .el-select__wrapper),
-.list-table-card :deep(.mrna-cell-control .el-input__wrapper) {
-  width: 100%;
-  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .stamp-done {

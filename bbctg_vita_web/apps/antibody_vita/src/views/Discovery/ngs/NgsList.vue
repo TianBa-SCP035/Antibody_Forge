@@ -39,42 +39,10 @@
       </template>
     </AdvancedOpsBar>
 
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">NGS测序</h1>
-        <p class="page-subtitle">文库构建之后的测序上机。填好送合成转码后，交到合成与验证。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count text-secondary">共 {{ total }} 条</span>
-        <el-button
-          type="primary"
-          :icon="Plus"
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限新建测序单' : ''"
-          @click="handleCreate"
-        >
-          新建
-        </el-button>
-      </div>
-    </div>
-
-    <section class="workbench-panel">
-      <div class="stats-strip">
-        <div
-          v-for="item in statusTiles"
-          :key="item.status"
-          class="stat-tile stat-tile-interactive"
-          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
-          @click="selectStatus(item.status)"
-        >
-          <span class="stat-copy">
-            <span class="stat-label">{{ item.status }}</span>
-            <small class="text-hint">{{ item.hint }}</small>
-          </span>
-          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
-        </div>
-      </div>
-    </section>
+    <WorkbenchPageHeader title="NGS测序" subtitle="按状态浏览测序单，点击记录查看详情。" :total="total">
+      <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
+    </WorkbenchPageHeader>
+    <WorkbenchStatusTiles :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
 
     <div class="filter-strip list-filter-controls">
       <el-input
@@ -148,7 +116,15 @@
       </div>
     </div>
 
-    <el-card shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      show-jumper
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
@@ -190,31 +166,22 @@
             />
           </template>
           <template #actions="{ row }">
-            <NgsRowActions :row="row" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
+            <NgsRowActions v-if="canEdit" :row="row" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
+            <el-button v-else class="list-table-action-btn" type="primary" plain @click.stop="openDrawer(row)">详情</el-button>
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else>
+        <WorkbenchSheet v-else :actions-width="canEdit ? 232 : 88">
           <template #actions="{ row }">
-            <div @mousedown.stop @click.stop>
-              <NgsRowActions :row="row" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
+            <div class="sheet-actions" @mousedown.stop @click.stop>
+              <el-button class="list-table-action-btn" type="primary" plain @click="openSheetDetail(row)">详情</el-button>
+              <NgsRowActions v-if="canEdit" :row="row" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
             </div>
           </template>
         </WorkbenchSheet>
       </div>
 
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
-        :total="total"
-        :page-sizes="[20, 50, 100, 200, 500]"
-        layout="total, sizes, prev, pager, next, jumper"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
-      />
-    </el-card>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -237,7 +204,7 @@
         </div>
       </template>
       <template #actions>
-        <NgsRowActions :row="editingRow" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
+        <NgsRowActions v-if="canEdit" :row="editingRow" :can-edit="canEdit" @handoff="handleHandoff" @delete="handleDelete" />
       </template>
       <template #field="{ field }">
         <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
@@ -261,7 +228,6 @@
 import { Download, Plus, Search, Tools } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElDialog,
   ElIcon,
@@ -269,7 +235,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -300,6 +265,9 @@ import {
   WorkbenchInlineDatePicker,
   WorkbenchSheet,
   WorkbenchStatusEditor,
+  WorkbenchPageHeader,
+  WorkbenchStatusTiles,
+  WorkbenchTableCard,
   WorkbenchTargetFilter,
   WorkbenchViewToggle,
   workbenchCrudMixin,
@@ -383,13 +351,11 @@ export default {
   components: {
     AdvancedOpsBar,
     ElButton,
-    ElCard,
     ElDatePicker,
     ElDialog,
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     ListFilterSelect,
     NgsRowActions,
     Tools,
@@ -402,6 +368,9 @@ export default {
     WorkbenchInlineDatePicker,
     WorkbenchSheet,
     WorkbenchStatusEditor,
+    WorkbenchPageHeader,
+    WorkbenchStatusTiles,
+    WorkbenchTableCard,
     WorkbenchTargetFilter,
     WorkbenchViewToggle,
   },
@@ -458,7 +427,9 @@ export default {
       return STATUS_TILES
     },
     workbenchColumns() {
-      return WORKBENCH_COLUMNS
+      return WORKBENCH_COLUMNS.map((column) => (
+        column.key === 'actions' ? { ...column, width: this.canEdit ? 176 : 88 } : column
+      ))
     },
     editorSections() {
       return EDITOR_SECTIONS
@@ -595,6 +566,9 @@ export default {
         this.creating = false
       }
     },
+    async openSheetDetail(row) {
+      if (await this.flushAllEdits()) this.openDrawer(row)
+    },
     async handleHandoff(row) {
       if (row.synthesis_order_id) {
         ElMessage.info(`已交接到合成与验证 ${row.synthesis_order_id}`)
@@ -673,10 +647,6 @@ export default {
   min-height: 100%;
   padding: var(--list-page-padding);
   background: var(--list-page-bg);
-}
-
-.stats-strip {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .filter-item {

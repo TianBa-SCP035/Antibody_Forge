@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import { compile } from 'vue'
-import { parse } from 'vue/compiler-sfc'
+import { compileScript, parse } from 'vue/compiler-sfc'
 
+import { workbenchColumns } from '#/components/workbench/fieldSchema.js'
 import { detectionTableLayout } from './detection/detectionColumns.js'
 
 function pageTemplate(path) {
@@ -46,7 +48,7 @@ test('检测、入库、每周需求、引物库使用普通列表按钮，不�
     ['detection/DetectionSynthesisList', 1],
     ['library/LibraryInbound', 3],
     ['lnp/LnpWeekly', 4],
-    ['lnp/MrnaLibrary', 3],
+    ['lnp/MrnaLibrary', 4],
     ['primer/PrimerLibrary', 3],
   ]) {
     const template = pageTemplate(path)
@@ -68,18 +70,67 @@ test('文库操作仅在需要时插入库容计算，逐项禁用并保留悬�
   assert.match(extra[1].props.title, /没有权限/)
 })
 
+test('转染查看者始终可从列表和 Excel 打开详情、按本单查看蛋白，不出现管理动作', () => {
+  const row = { id: 8, transfection_order_id: 'TRF-8' }
+  const calls = []
+  const ctx = { row, canEdit: false, showDetail: true, $emit: (...args) => calls.push(args) }
+  const buttons = renderActions('transfection/Transfection', ctx)
+  assert.deepEqual(buttons.map((node) => node.children.trim()), ['详情', '蛋白'])
+  for (const button of buttons) {
+    assert.ok(!button.props.disabled)
+    button.props.onClick()
+  }
+  assert.deepEqual(calls, [['detail', row], ['proteins', row]])
+  assert.equal(renderActions('transfection/Transfection', { ...ctx, showDetail: false }).length, 1)
+  assert.equal(renderActions('transfection/Transfection', { ...ctx, canEdit: true }).length, 5)
+  const list = pageTemplate('transfection/TransfectionList')
+  assert.equal(list.match(/<template #actions="\{ row \}">/g)?.length, 2)
+  assert.doesNotMatch(list, /v-if="canOperateSchedule" #actions/)
+})
+
+test('转染操作列始终固定，切换详情或跳到转染表前必须保存成功', async () => {
+  const filename = './transfection/TransfectionList.vue'
+  const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  const { scriptAst } = compileScript(descriptor, { id: filename })
+  const options = scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
+  const selected = options.filter(node => ['computed', 'methods'].includes(node.key.name))
+    .flatMap(node => node.value.properties)
+    .filter(node => ['workbenchColumns', 'openRecordDetail', 'openProteinLibrary', 'openOrderProteins'].includes(node.key.name))
+    .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
+  const actions = runInNewContext(`({${selected}})`, { WORKBENCH_COLUMNS: workbenchColumns({}, []) })
+  for (const [canOperateSchedule, width] of [[false, 152], [true, 272]]) {
+    const column = actions.workbenchColumns.call({ canOperateSchedule }).at(-1)
+    assert.equal(column.key, 'actions')
+    assert.equal(column.fixed, 'right')
+    assert.equal(column.width, width)
+  }
+  const row = { id: 8, transfection_order_id: 'TRF-8' }
+  for (const saved of [false, true]) {
+    const calls = []
+    const vm = {
+      ...actions, flushAllEdits: async () => saved, openDrawer: item => calls.push(item.id),
+      $router: { push: route => calls.push(route.query?.order_code ?? route.name) },
+    }
+    await vm.openRecordDetail(row)
+    await vm.openProteinLibrary()
+    await vm.openOrderProteins(row)
+    await vm.openOrderProteins({})
+    assert.deepEqual(calls, saved ? [8, 'TransfectionProteins', 'TRF-8'] : [])
+  }
+})
+
 test('各页保留原行事件，受限按钮传入 disabled，检测无删除权限时不渲染删除', () => {
   for (const [path, events, disabled] of [
     ['library/Library', ['qc', 'capacity', 'handoff', 'delete'], [true, true, true, true]],
-    ['transfection/Transfection', ['proteins', 'conclude', 'handoff', 'delete'], [false, true, true, true]],
+    ['transfection/Transfection', ['proteins', 'conclude', 'handoff', 'delete'], [false]],
     ['groupA/GroupA', ['conclude', 'plasmid', 'delete'], [true, true, false]],
     ['groupB/GroupB', ['close', 'delete'], [true, true]],
     ['detection/Detection', ['conclude', 'handoff', 'delete'], [true, true]],
   ]) {
-    const restricted = renderActions(path, { isPhageDisplay: true })
+    const row = { id: 1, transfection_order_id: 'TRF-1' }
+    const restricted = renderActions(path, { row, isPhageDisplay: true })
     assert.deepEqual(restricted.map((button) => Boolean(button.props.disabled)), disabled, path)
     const calls = []
-    const row = { id: 1 }
     const allowed = renderActions(path, {
       row, isPhageDisplay: true, canView: true, canFill: true, canHandoffThis: true,
       canEdit: true, canConclude: true, canPlasmid: true, canDelete: true,

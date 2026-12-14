@@ -129,7 +129,7 @@
       <template #actions>
         <el-button v-if="hasSecondaryFilters" @click="resetFilters">重置全部筛选</el-button>
         <el-button v-if="!isExcelMode" @click="openColumnPicker">显示字段</el-button>
-        <el-button type="warning" :icon="Download" @click="handleListExport">列表导出</el-button>
+        <el-button :icon="Download" @click="handleListExport">列表导出</el-button>
       </template>
     </AdvancedOpsBar>
 
@@ -261,6 +261,8 @@
             type="button"
             class="list-advanced-trigger"
             :class="{ 'is-active': showAdvancedOps || hasAdvancedFilters }"
+            :aria-expanded="showAdvancedOps"
+            aria-label="更多筛选与操作"
             :title="hasAdvancedFilters ? '高级筛选已启用' : '更多筛选与操作'"
             @click="showAdvancedOps = !showAdvancedOps"
           >
@@ -413,7 +415,7 @@
       </WorkbenchSheet>
       </div>
 
-      <div class="list-pagination">
+      <div v-if="total > 0" class="list-pagination">
         <el-pagination
           layout="total, sizes, prev, pager, next, jumper"
           :total="total"
@@ -1213,14 +1215,15 @@ export default {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 .filter-keyword {
-  flex: 2 1 150px;
+  flex: 2 1 164px;
   width: auto;
-  min-width: 100px;
+  min-width: 150px;
 }
 .filter-select {
-  flex: 1 1 100px;
+  flex: 1 1 112px;
   width: auto;
-  min-width: 100px;
+  min-width: 108px;
+  max-width: 196px;
 }
 .table-card :deep(.el-table__header .cell) {
   white-space: nowrap;

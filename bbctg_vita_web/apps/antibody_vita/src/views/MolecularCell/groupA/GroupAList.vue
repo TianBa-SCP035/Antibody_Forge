@@ -116,21 +116,23 @@
         <ElTableColumn label="来源改造单" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
             <button
-              v-if="row.source_synthesis_no"
+              v-if="canOpenSynthesis && orderNumber(row.source_synthesis_no)"
               type="button"
               class="list-code-text is-clickable"
               @click.stop="openSourceSynthesis(row.source_synthesis_no)"
             >{{ row.source_synthesis_no }}</button>
+            <span v-else-if="row.source_synthesis_no" class="order-text" @click.stop>{{ row.source_synthesis_no }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="验证单号" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">
             <button
-              v-if="row.verification_order_no"
+              v-if="canOpenSynthesis && orderNumber(row.verification_order_no)"
               type="button"
               class="list-code-text is-clickable"
               @click.stop="openSourceSynthesis(row.verification_order_no)"
             >{{ row.verification_order_no }}</button>
+            <span v-else-if="row.verification_order_no" class="order-text" @click.stop>{{ row.verification_order_no }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="transfection_order_id" label="转染单号" min-width="148" show-overflow-tooltip>
@@ -139,11 +141,12 @@
           </template>
           <template #default="{ row }">
             <button
-              v-if="row.transfection_order_id"
+              v-if="canOpenTransfection && orderNumber(row.transfection_order_id)"
               type="button"
               class="list-code-text is-clickable"
               @click.stop="openTransfection(row.transfection_order_id)"
             >{{ row.transfection_order_id }}</button>
+            <span v-else-if="row.transfection_order_id" class="order-text" @click.stop>{{ row.transfection_order_id }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn v-if="canHandoff" label="操作" width="240" align="center" fixed="right">
@@ -177,21 +180,25 @@
       <template #meta>
         <p v-if="editingRow" class="drawer-header-meta">
           {{ editingRow.status }}
-          <template v-if="editingRow.verification_order_no">
+          <template v-if="orderNumber(editingRow.verification_order_no)">
             ·
             <button
+              v-if="canOpenSynthesis"
               type="button"
               class="list-code-text is-clickable"
               @click="openSourceSynthesis(editingRow.verification_order_no)"
             >{{ editingRow.verification_order_no }}</button>
+            <span v-else>{{ editingRow.verification_order_no }}</span>
           </template>
-          <template v-if="editingRow.transfection_order_id">
+          <template v-if="orderNumber(editingRow.transfection_order_id)">
             ·
             <button
+              v-if="canOpenTransfection"
               type="button"
               class="list-code-text is-clickable"
               @click="openTransfection(editingRow.transfection_order_id)"
             >{{ editingRow.transfection_order_id }}</button>
+            <span v-else>{{ editingRow.transfection_order_id }}</span>
           </template>
         </p>
       </template>
@@ -251,19 +258,19 @@
           @blur="saveManual(field.key)"
         />
         <button
-          v-else-if="field.key === 'source_synthesis_no' && editingRow.source_synthesis_no"
+          v-else-if="field.key === 'source_synthesis_no' && canOpenSynthesis && orderNumber(editingRow.source_synthesis_no)"
           type="button"
           class="list-code-text is-clickable"
           @click="openSourceSynthesis(editingRow.source_synthesis_no)"
         >{{ editingRow.source_synthesis_no }}</button>
         <button
-          v-else-if="field.key === 'verification_order_no' && editingRow.verification_order_no"
+          v-else-if="field.key === 'verification_order_no' && canOpenSynthesis && orderNumber(editingRow.verification_order_no)"
           type="button"
           class="list-code-text is-clickable"
           @click="openSourceSynthesis(editingRow.verification_order_no)"
         >{{ editingRow.verification_order_no }}</button>
         <button
-          v-else-if="field.key === 'transfection_order_id' && editingRow.transfection_order_id"
+          v-else-if="field.key === 'transfection_order_id' && canOpenTransfection && orderNumber(editingRow.transfection_order_id)"
           type="button"
           class="list-code-text is-clickable"
           @click="openTransfection(editingRow.transfection_order_id)"
@@ -351,7 +358,7 @@ import {
   ElTableColumn,
   ElUpload,
 } from 'element-plus'
-import { useUserStore } from '@vben/stores'
+import { useAccessStore, useUserStore } from '@vben/stores'
 
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
@@ -380,9 +387,10 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canManageModule } from '#/utils/molecularManage'
+import { canManageModule, routeAccessRoles } from '#/utils/molecularManage'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberSynthesisFocus } from '#/views/Discovery/synthesis/synthesisFocus'
+import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 
 import { orderListHeaders } from '../orderListHeaders'
 import GroupARowActions from './GroupARowActions.vue'
@@ -481,6 +489,12 @@ export default {
     }
   },
   computed: {
+    canOpenSynthesis() {
+      return this.canVisitOrderPage('DiscoverySynthesisProgress')
+    },
+    canOpenTransfection() {
+      return this.canVisitOrderPage('TransfectionList')
+    },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, GROUP_A_PAGE)
     },
@@ -618,15 +632,23 @@ export default {
       this.applyOrder(row)
       this.drawerVisible = true
     },
+    orderNumber(value) {
+      return String(value || '').trim()
+    },
+    canVisitOrderPage(name) {
+      if (!this.$router.hasRoute(name)) return false
+      const roles = routeAccessRoles(useUserStore().userInfo, useAccessStore().accessCodes)
+      return canAccessStartPath(this.$router.resolve({ name }).path, createAccessChecker(roles))
+    },
     openSourceSynthesis(orderNo) {
-      const id = String(orderNo || '').trim()
-      if (!id) return
+      const id = this.orderNumber(orderNo)
+      if (!id || !this.canVisitOrderPage('DiscoverySynthesisProgress')) return
       rememberSynthesisFocus(id)
       this.$router.push({ name: 'DiscoverySynthesisProgress' })
     },
     openTransfection(orderNo) {
-      const id = String(orderNo || '').trim()
-      if (!id) return
+      const id = this.orderNumber(orderNo)
+      if (!id || !this.canVisitOrderPage('TransfectionList')) return
       this.$router.push({ name: 'TransfectionList', query: { order: id } })
     },
     applyOrder(order) {
@@ -877,6 +899,11 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.order-text {
+  cursor: text;
+  user-select: text;
+}
+
 .file-slot-head,
 .file-row,
 .url-field {

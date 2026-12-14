@@ -125,13 +125,14 @@
           </template>
           <template #source_discovery_id="{ row }">
             <button
-              v-if="row.source_discovery_id"
+              v-if="canOpenDiscovery && String(row.source_discovery_id || '').trim()"
               type="button"
               class="list-code-text is-clickable"
               @click.stop="openSourceDiscovery(row.source_discovery_id)"
             >
               {{ row.source_discovery_id }}
             </button>
+            <span v-else-if="row.source_discovery_id" class="discovery-id-text" @click.stop>{{ row.source_discovery_id }}</span>
             <span v-else>—</span>
           </template>
         </WorkbenchDataTable>
@@ -271,7 +272,7 @@
           @blur="persistRow(editingRow, field.key)"
         />
         <button
-          v-else-if="field.key === 'source_discovery_id' && editingRow.source_discovery_id"
+          v-else-if="field.key === 'source_discovery_id' && canOpenDiscovery && String(editingRow.source_discovery_id || '').trim()"
           type="button"
           class="list-code-text is-clickable"
           @click="openSourceDiscovery(editingRow.source_discovery_id)"
@@ -373,7 +374,7 @@
 
 <script>
 import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElUpload } from 'element-plus'
-import { useUserStore } from '@vben/stores'
+import { useAccessStore, useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
@@ -408,11 +409,12 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
-import { canManageModule } from '#/utils/molecularManage'
+import { canManageModule, routeAccessRoles } from '#/utils/molecularManage'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
+import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
@@ -512,6 +514,9 @@ export default {
     }
   },
   computed: {
+    canOpenDiscovery() {
+      return this.canVisitDiscovery()
+    },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, DETECTION_EDIT)
     },
@@ -762,9 +767,15 @@ export default {
       if (this.plateRow?.id === saved.id) this.plateRow = current || saved
       this.updateRowBaseline(current || saved)
     },
+    canVisitDiscovery() {
+      const name = 'DiscoveryWorkbench'
+      if (!this.$router.hasRoute(name)) return false
+      const roles = routeAccessRoles(useUserStore().userInfo, useAccessStore().accessCodes)
+      return canAccessStartPath(this.$router.resolve({ name }).path, createAccessChecker(roles))
+    },
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
-      if (!id) return
+      if (!id || !this.canVisitDiscovery()) return
       rememberDiscoveryFocus(id)
       this.$router.push({ name: 'DiscoveryWorkbench' })
     },
@@ -1022,6 +1033,11 @@ export default {
 
 .file-row {
   margin-top: 4px;
+}
+
+.discovery-id-text {
+  cursor: text;
+  user-select: text;
 }
 
 .list-code-text.is-clickable {

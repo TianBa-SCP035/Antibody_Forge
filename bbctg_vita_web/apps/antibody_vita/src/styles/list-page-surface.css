@@ -39,7 +39,11 @@
   --list-filter-action-gap: 12px;
   --list-advanced-trigger-size: 28px;
 
-  /* 表头；正文 14px 随 EP large，勿再叠单元格 padding */
+  /* 工作台正文、行操作、辅助文字；不依赖嵌套控件的 size 继承。 */
+  --list-table-font-size: 14px;
+  --list-caption-font-size: 12px;
+  --list-action-height: 28px;
+  --list-action-padding-x: 8px;
   --list-table-header-bg: var(--el-fill-color-light);
   --list-table-header-color: var(--el-text-color-regular);
   --list-table-header-weight: bold;
@@ -70,6 +74,11 @@ html.dark {
 .el-table.list-data-table {
   --el-table-header-bg-color: var(--list-table-header-bg);
   --el-table-header-text-color: var(--list-table-header-color);
+  font-size: var(--list-table-font-size);
+}
+
+.el-table.list-data-table td.action-column-cell > .cell {
+  padding-inline: 8px;
 }
 
 .el-table.list-data-table thead th {
@@ -172,13 +181,23 @@ html body .is-list-table-locked.is-list-table-locked {
   opacity: 0 !important;
 }
 
-/* 操作列按钮：高度/字号与筛选条按钮同一套 token；左右 padding 更紧 */
-
+/* 操作列独立于 32px 筛选控件；两个汉字带图标约 61px。 */
 .el-button.list-table-action-btn {
-  height: var(--list-filter-control-height);
-  min-width: 60px;
-  padding: 0 10px;
+  height: var(--list-action-height);
+  min-width: 0;
+  padding: 0 var(--list-action-padding-x);
   font-size: var(--list-filter-button-font-size);
+  white-space: nowrap;
+}
+
+.el-button.list-table-action-btn .el-icon + span {
+  margin-left: var(--list-filter-button-icon-gap);
+}
+
+.el-button.list-table-action-btn:focus-visible {
+  z-index: 2;
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 1px;
 }
 
 /* Excel 的独立入口与行操作组并排，按钮边角交给 Element Plus。 */

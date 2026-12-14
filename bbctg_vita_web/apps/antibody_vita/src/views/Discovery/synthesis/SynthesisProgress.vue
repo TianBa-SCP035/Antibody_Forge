@@ -205,7 +205,18 @@
       <header class="console-header">
         <div class="console-brand">
           <div class="title-copy">
-            <h1 class="page-title">{{ pageTitle }}</h1>
+            <div class="view-heading">
+              <h1 class="page-title">{{ pageTitle }}</h1>
+              <el-button
+                link
+                type="primary"
+                :disabled="isDraftEditing || draftSaving"
+                :title="isDraftEditing ? '请先保存或取消当前草稿' : ''"
+                @click="switchRecordView"
+              >
+                {{ flowPending ? '返回合成与验证' : '查看流式待检测' }}
+              </el-button>
+            </div>
             <p class="page-subtitle">{{ pageSubtitle }}</p>
           </div>
         </div>
@@ -235,7 +246,7 @@
               <strong>{{ stats.has_drift }}</strong> 个批次有变更
             </span>
             <span v-else>
-              <strong>{{ stats.unassigned }}</strong> 个批次无人问津待认领
+              <strong>{{ stats.unassigned }}</strong> 个批次待认领
             </span>
           </button>
           <el-button
@@ -452,7 +463,15 @@
       </div>
     </div>
 
-    <el-card shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      show-jumper
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
@@ -718,6 +737,8 @@
           <template #actions="{ row }">
             <SynthesisRowActions
               :row="row"
+              show-record
+              @record="openRecordDetail"
               :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
@@ -746,7 +767,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else :actions-width="180" :row-class-name="synthesisRowClassName">
+        <WorkbenchSheet v-else :actions-width="actionColumnWidth" :row-class-name="synthesisRowClassName">
           <template #cell-status="{ row }">
             <WorkbenchStatusEditor
               :value="flowPageStatusText(row.flow_status)"
@@ -843,6 +864,8 @@
           <template #actions="{ row }">
             <SynthesisRowActions
               :row="row"
+              show-record
+              @record="openRecordDetail"
               :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
@@ -860,18 +883,7 @@
         </WorkbenchSheet>
       </div>
 
-      <div class="list-pagination">
-        <el-pagination
-          layout="total, sizes, prev, pager, next, jumper"
-          :total="total"
-          v-model:current-page="listQuery.page"
-          v-model:page-size="listQuery.limit"
-          :page-sizes="[20, 50, 100, 200, 500]"
-          @current-change="getList"
-          @size-change="handleFilter"
-        />
-      </div>
-    </el-card>
+    </WorkbenchTableCard>
 
     <WorkbenchHeaderMenu v-bind="headerMenuBind">
       <template v-if="headerMenuColumn?.key === 'target_name' && isExcelMode && selectedSheetRowsForColor().length > 1" #extra>
@@ -1234,7 +1246,6 @@ import {
 import {
   ElAutocomplete,
   ElButton,
-  ElCard,
   ElCheckbox,
   ElDatePicker,
   ElDialog,
@@ -1244,7 +1255,6 @@ import {
   ElMessageBox,
   ElOption,
   ElOptionGroup,
-  ElPagination,
   ElPopover,
   ElSelect,
 } from 'element-plus'
@@ -1277,6 +1287,7 @@ import {
   workbenchTargetMixin,
   workbenchHeaderMenuMixin,
   WorkbenchStatusEditor,
+  WorkbenchTableCard,
   WorkbenchViewToggle,
   WORKBENCH_VIEW,
 } from '#/components/workbench'
@@ -1397,6 +1408,7 @@ import {
   RESULT_UPLOAD_KINDS,
   restoreCancelledFilters,
   syncCancelledScope,
+  synthesisActionWidth,
   synthesisListRowClass,
   SYNTHESIS_VIEW_PREFS_KEY,
   TRANSFECTION_ORDER_NO_MESSAGE,
@@ -1522,6 +1534,8 @@ let flowPlanSheetEditRender = null
 
 export default {
   name: 'DiscoverySynthesisProgress',
+  // 视图属于各自的缓存实例。用全局 $route 推断会把离开页的筛选写到目标视图。
+  props: { flowPending: Boolean },
   mixins: [
     workbenchExcelMixin,
     workbenchQueueSortMixin,
@@ -1551,7 +1565,6 @@ export default {
     AdvancedOpsBar,
     ElAutocomplete,
     ElButton,
-    ElCard,
     ElCheckbox,
     ElDatePicker,
     ElDialog,
@@ -1559,7 +1572,6 @@ export default {
     ElInput,
     ElOption,
     ElOptionGroup,
-    ElPagination,
     ElPopover,
     ElSelect,
     ListFilterSelect,
@@ -1585,6 +1597,7 @@ export default {
     WorkbenchSortCell,
     WorkbenchSortHeader,
     WorkbenchStatusEditor,
+    WorkbenchTableCard,
     WorkbenchTargetFilter,
     WorkbenchViewToggle,
   },
@@ -1665,15 +1678,15 @@ export default {
     }
   },
   computed: {
-    flowPending() {
-      return this.$route?.name === 'DiscoveryFlowPending'
+    actionColumnWidth() {
+      return synthesisActionWidth(this.list, this.flowPending, this.canPlaceGroupA)
     },
     pageTitle() {
       return this.flowPending ? '流式待检测' : '合成与验证'
     },
     pageSubtitle() {
       return this.flowPending
-        ? '专门做流式。未检测、待检测、检测中、需重检、待做PPT、已完成可以手选。需重检优先，改日期不离开。其余有流式日期是已完成；没流式日期时，计划日早于今天是待做PPT，今天或以后是检测中。流式不适用不在这一页。'
+        ? '按流式状态查看同一批工单，筛选和显示字段单独保存。'
         : '跟踪算法挑选序列的合成到货，以及流式结合与亲和力实验验证进度。'
     },
     viewPrefsStorageKey() {
@@ -1737,11 +1750,11 @@ export default {
         : visible
       const linedReady = this.flowPending ? lined : withAssayCellLineColumn(lined)
       const ready = this.flowPending ? linedReady : withSynthesisPlanDate(linedReady, 'assay_cell_lines')
-      if (this.flowPending) return ready
-      const minWidth = this.assayCellLineMinWidth
-      return ready.map((column) => (
-        column.key === 'assay_cell_lines' ? { ...column, minWidth } : column
-      ))
+      return ready.map((column) => {
+        if (column.key === 'actions') return { ...column, width: this.actionColumnWidth }
+        if (!this.flowPending && column.key === 'assay_cell_lines') return { ...column, minWidth: this.assayCellLineMinWidth }
+        return column
+      })
     },
     resultPlaceAfter() {
       const place = placeAfterForRates(this.canViewPositiveRate)
@@ -2026,6 +2039,14 @@ export default {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    async switchRecordView() {
+      if (this.isDraftEditing || this.draftSaving || !await this.flushAllEdits()) return
+      this.persistListFilters()
+      await this.$router.push({ name: this.flowPending ? 'DiscoverySynthesisProgress' : 'DiscoveryFlowPending' })
+    },
+    async openRecordDetail(row) {
+      if (await this.flushAllEdits()) this.openDrawer(row)
+    },
     listFilterStorageKey() {
       return this.flowPending ? 'synthesisFlowPending' : 'synthesisProgress'
     },
@@ -3797,6 +3818,12 @@ html.dark .app-container {
 .table-card :deep(.el-table.list-data-table:not(.is-flow-pending) td[class*="wb-cell-color-"]) {
   --wb-cell-bg-hover: var(--wb-cell-bg);
 }
+.view-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
 .lifecycle-nav {
   grid-template-columns: repeat(5, minmax(0, 1fr));
 }
@@ -3971,23 +3998,19 @@ html.dark .app-container {
 .table-card :deep(tr.is-synthesis-row-red > td),
 .table-card :deep(tr.is-synthesis-row-red > td .cell),
 .table-card :deep(tr.is-synthesis-row-red > td .el-tag),
-.table-card :deep(tr.is-synthesis-row-red > td .el-button),
 .table-card :deep(tr.is-synthesis-row-red .target-corner-badge),
 .table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column),
 .table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column .vxe-cell) {
   --el-tag-text-color: var(--el-color-danger);
-  --el-button-text-color: var(--el-color-danger);
   color: var(--el-color-danger);
 }
 .table-card :deep(tr.is-synthesis-row-blue > td),
 .table-card :deep(tr.is-synthesis-row-blue > td .cell),
 .table-card :deep(tr.is-synthesis-row-blue > td .el-tag),
-.table-card :deep(tr.is-synthesis-row-blue > td .el-button),
 .table-card :deep(tr.is-synthesis-row-blue .target-corner-badge),
 .table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column),
 .table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column .vxe-cell) {
   --el-tag-text-color: var(--el-color-primary);
-  --el-button-text-color: var(--el-color-primary);
   color: var(--el-color-primary);
 }
 .assay-breakdown {
@@ -4063,7 +4086,7 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
 .assay-breakdown-cell.is-corner i {
   position: absolute;
   color: var(--el-text-color-secondary);
-  font-size: 10px;
+  font-size: var(--list-caption-font-size);
   font-style: normal;
   line-height: 1;
 }
@@ -4089,7 +4112,7 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
 .assay-breakdown-tip {
   margin: 0;
   color: var(--el-text-color-placeholder);
-  font-size: 11px;
+  font-size: var(--list-caption-font-size);
   line-height: 16px;
 }
 .table-card :deep(.status-column-cell .cell) {
@@ -4108,7 +4131,7 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
 }
 .target-corner-badge {
   padding: 0 3.5px;
-  font-size: 10px;
+  font-size: var(--list-caption-font-size);
   font-style: normal;
   font-weight: 500;
   line-height: 13px;
@@ -4177,7 +4200,7 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
   border-radius: 4px;
   background: var(--el-bg-color);
   color: #b76e00;
-  font-size: 11px;
+  font-size: var(--list-caption-font-size);
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -4197,7 +4220,7 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
 }
 .code-suggest-hint {
   color: var(--el-text-color-secondary);
-  font-size: 11px;
+  font-size: var(--list-caption-font-size);
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -4246,7 +4269,6 @@ html.dark .target-corner-badge.is-drift {
 html.dark .table-card :deep(tr.is-synthesis-row-red > td),
 html.dark .table-card :deep(tr.is-synthesis-row-red > td .cell),
 html.dark .table-card :deep(tr.is-synthesis-row-red > td .el-tag),
-html.dark .table-card :deep(tr.is-synthesis-row-red > td .el-button),
 html.dark .table-card :deep(tr.is-synthesis-row-red .target-corner-badge),
 html.dark .table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--column) {
   color: var(--el-color-danger);
@@ -4254,7 +4276,6 @@ html.dark .table-card :deep(.vxe-body--row.is-synthesis-row-red > .vxe-body--col
 html.dark .table-card :deep(tr.is-synthesis-row-blue > td),
 html.dark .table-card :deep(tr.is-synthesis-row-blue > td .cell),
 html.dark .table-card :deep(tr.is-synthesis-row-blue > td .el-tag),
-html.dark .table-card :deep(tr.is-synthesis-row-blue > td .el-button),
 html.dark .table-card :deep(tr.is-synthesis-row-blue .target-corner-badge),
 html.dark .table-card :deep(.vxe-body--row.is-synthesis-row-blue > .vxe-body--column) {
   color: var(--el-color-primary);

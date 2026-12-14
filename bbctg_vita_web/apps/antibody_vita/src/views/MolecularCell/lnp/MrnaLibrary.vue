@@ -30,6 +30,7 @@
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       <WorkbenchViewToggle
         :model-value="viewMode"
+        :column-reset-enabled="isExcelMode"
         @toggle="toggleViewMode"
         @reset-columns="resetSheetColumnOrder"
       />
@@ -105,18 +106,27 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" :actions-width="108">
-        <template v-if="canManage" #actions="{ row }">
-          <ElButton
-            class="list-table-action-btn"
-            type="danger"
-            plain
-            :icon="Delete"
-            title="删除这一条库存"
-            :disabled="deletingId === row.id"
-            @mousedown.stop
-            @click.stop="deleteRow(row)"
-          >删除</ElButton>
+      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" :actions-width="canManage ? 172 : 108">
+        <template #actions="{ row }">
+          <WorkbenchRowActionGroup @mousedown.stop @dblclick.stop>
+            <ElButton
+              class="list-table-action-btn"
+              type="primary"
+              plain
+              :icon="View"
+              @click.stop="openDrawer(row)"
+            >详情</ElButton>
+            <ElButton
+              v-if="canManage"
+              class="list-table-action-btn"
+              type="danger"
+              plain
+              :icon="Delete"
+              title="删除这一条库存"
+              :disabled="deletingId === row.id"
+              @click.stop="deleteRow(row)"
+            >删除</ElButton>
+          </WorkbenchRowActionGroup>
         </template>
         <template #cell-stock_alert="{ row }">
           <ElTag class="list-status-tag" :type="row.stock_alert ? 'warning' : 'success'" effect="plain">
@@ -215,7 +225,7 @@
 </template>
 
 <script>
-import { Delete, Plus, Upload } from '@element-plus/icons-vue'
+import { Delete, Plus, Upload, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
@@ -318,7 +328,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { Delete, Plus, Upload }
+    return { Delete, Plus, Upload, View }
   },
   data() {
     return {
@@ -789,7 +799,7 @@ export default {
 
 .qc-detail-title {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
 }
 
@@ -832,7 +842,7 @@ export default {
 .qc-detail-figure figcaption {
   overflow: hidden;
   color: var(--el-text-color-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -848,7 +858,7 @@ export default {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
   color: var(--el-text-color-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.3;
   text-align: center;
   word-break: break-all;

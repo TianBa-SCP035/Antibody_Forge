@@ -11,8 +11,8 @@
     <template v-if="group.view === 'split'">
       <el-button
         class="list-table-action-btn"
-        :type="hasFile ? 'success' : 'primary'"
-        :plain="!hasFile"
+        :type="hasFile ? 'primary' : 'info'"
+        plain
         :title="group.label"
         @click="onSplit"
       >
@@ -24,8 +24,8 @@
         v-for="entry in group.slots"
         :key="entry.kind"
         class="list-table-action-btn"
-        :type="fileOf(entry.kind) ? 'success' : 'primary'"
-        :plain="!fileOf(entry.kind)"
+        :type="fileOf(entry.kind) ? 'primary' : 'info'"
+        plain
         :title="entry.label"
         @click="onToggle(entry)"
       >
@@ -157,21 +157,12 @@ export default {
   line-height: 1.2;
   white-space: nowrap;
 }
-/* 只缩这一处结果蓝框，不改全局 list-table-action-btn。高度、字号、左右内边距、最小宽都是原来的三分之二。 */
+/* 日期与附件同格，保留可读的最小字号和点击区域。 */
 .synthesis-result-buttons :deep(.el-button.list-table-action-btn) {
-  height: 21px;
-  min-height: 21px;
-  min-width: 40px;
-  padding: 0 7px;
-  font-size: 9px;
-  line-height: 1;
-}
-.synthesis-result-slot.is-date :deep(.el-button.list-table-action-btn) {
-  height: 17px;
-  min-height: 17px;
-  min-width: 43px;
-  padding: 0 5px;
-  font-size: 9px;
+  height: 24px;
+  min-width: 50px;
+  padding: 0 6px;
+  font-size: var(--list-caption-font-size);
   line-height: 1;
 }
 </style>

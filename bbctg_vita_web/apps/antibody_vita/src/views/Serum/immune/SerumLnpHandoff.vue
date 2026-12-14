@@ -1,34 +1,43 @@
 <template>
-  <div class="lnp-handoff-page">
+  <div class="workbench-list-page lnp-handoff-page">
     <WorkbenchPageHeader
       title="免疫LNP下单中转"
       :subtitle="`当前周：${weekLabel(weekStart)}。确认后显示在每周需求推送中。`"
       :summary="countLabel"
     />
 
-    <div class="filter-strip">
+    <div class="filter-strip list-filter-controls">
       <ElSelect v-model="weekStart" class="week-pick" placeholder="周" :disabled="confirming || adding" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
-      <ElButton plain @click="openManual">加入</ElButton>
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <span v-if="selectedCount" class="selection-summary">跨页已选 {{ selectedCount }} 条，可确认 {{ visibleSelectedCount }} 条</span>
+      <ElButton type="primary" plain @click="openManual">加入项目</ElButton>
       <ElButton
         plain
-        type="primary"
+        type="success"
         :disabled="confirming || !visibleSelectedCount"
         :loading="confirming && !confirmingKey"
         @click="confirmSelected"
       >
         确认所选
       </ElButton>
-      <ElButton plain :loading="exporting" @click="exportVisible">导出</ElButton>
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <ElButton plain :loading="exporting" @click="exportVisible">导出所选</ElButton>
     </div>
 
-    <ElCard shadow="never" class="list-table-card handoff-table-card">
+    <WorkbenchTableCard
+      class="handoff-table-card"
+      :query="listQuery"
+      :total="displayRows.length"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      @current-change="listQuery.page = $event"
+      @size-change="handleSizeChange"
+    >
       <div ref="listTableBody" class="handoff-table-body">
       <ElTable
+        ref="handoffTable"
         v-loading="loading"
-        :data="displayRows"
+        :data="pageRows"
         :height="tableHeight"
         size="large"
         border
@@ -40,10 +49,12 @@
         @header-click="onTableHeaderClick"
         @row-click="onManualRow"
       >
-        <ElTableColumn width="46" align="center">
+        <ElTableColumn width="50" align="center" fixed="left">
           <template #header>
             <ElCheckbox
               v-if="selectableRows.length"
+              title="全选当前筛选结果（含其他页）"
+              aria-label="全选当前筛选结果（含其他页）"
               :model-value="allRowsChecked"
               :indeterminate="someRowsChecked"
               @change="toggleAllRows"
@@ -53,18 +64,19 @@
           <template #default="{ row }">
             <ElCheckbox
               v-if="row.source_key"
+              :aria-label="`选择 ${row.project_code || '当前行'}`"
               :model-value="selectedKeys.includes(row.source_key)"
               @change="(checked) => toggleRow(row, checked)"
               @click.stop
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="88">
+        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="80">
           <template #header>
             <WorkbenchHeaderLabel label="类型" v-bind="headerMenuStates.order_kind" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_code" label="项目号" min-width="120" show-overflow-tooltip>
+        <ElTableColumn column-key="project_code" label="项目号" min-width="136" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
           </template>
@@ -87,7 +99,7 @@
             <WorkbenchHeaderLabel label="免疫种属" v-bind="headerMenuStates.species" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="single_amount" prop="single_amount" label="免疫总量" min-width="110">
+        <ElTableColumn column-key="single_amount" prop="single_amount" label="免疫总量" min-width="110" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="免疫总量" v-bind="headerMenuStates.single_amount" />
           </template>
@@ -107,7 +119,7 @@
             <WorkbenchHeaderLabel label="免疫负责人" v-bind="headerMenuStates.owner_name" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="mouse_count" prop="mouse_count" label="免疫只数" width="110">
+        <ElTableColumn column-key="mouse_count" prop="mouse_count" label="免疫只数" width="110" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="免疫只数" v-bind="headerMenuStates.mouse_count" />
           </template>
@@ -137,11 +149,20 @@
             <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="96" align="center">
+        <ElTableColumn label="操作" :width="hasManualRows ? 160 : 96" align="center" fixed="right" class-name="action-column-cell">
           <template #default="{ row }">
             <ElButton
+              v-if="row.manual && row.source_key"
+              class="list-table-action-btn"
+              plain
+              @click.stop="onManualRow(row)"
+            >
+              修改
+            </ElButton>
+            <ElButton
               v-if="row.can_confirm"
-              size="small"
+              class="list-table-action-btn"
+              type="success"
               plain
               :loading="confirmingKey === row.source_key"
               :disabled="confirming && confirmingKey !== row.source_key"
@@ -154,12 +175,12 @@
         </ElTableColumn>
       </ElTable>
       </div>
-    </ElCard>
+    </WorkbenchTableCard>
 
     <ElDialog
       v-model="manualOpen"
       :title="manualSourceKey ? '修改项目' : '加入项目'"
-      width="480px"
+      width="min(680px, 94vw)"
       append-to-body
     >
       <div class="manual-fields">
@@ -236,7 +257,6 @@
 <script>
 import {
   ElButton,
-  ElCard,
   ElCheckbox,
   ElDialog,
   ElInput,
@@ -258,6 +278,7 @@ import {
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchTableCard,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 
@@ -357,7 +378,6 @@ export default {
   listFilterKey: 'serumLnpHandoff',
   components: {
     ElButton,
-    ElCard,
     ElCheckbox,
     ElDialog,
     ElInput,
@@ -369,6 +389,7 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchTableCard,
   },
   data() {
     const current = isoDate(mondayOf(new Date()))
@@ -386,7 +407,7 @@ export default {
       manualSourceKey: '',
       manual: emptyManual(),
       selectedKeys: [],
-      listQuery: { sort_field: '', sort_dir: '', page: 1 },
+      listQuery: { sort_field: '', sort_dir: '', page: 1, limit: 20 },
       tableHeight: undefined,
     }
   },
@@ -409,6 +430,18 @@ export default {
         return left.localeCompare(right, 'zh', { numeric: true }) * dir
       })
     },
+    // 只分页渲染，勾选和批量操作仍以整份筛选结果为准。
+    pageRows() {
+      const { page, limit } = this.listQuery
+      return this.displayRows.slice((page - 1) * limit, page * limit)
+    },
+    hasManualRows() {
+      return this.displayRows.some((row) => row.manual && row.source_key)
+    },
+    selectedCount() {
+      const picked = new Set(this.selectedKeys)
+      return this.selectableRows.filter((row) => picked.has(row.source_key)).length
+    },
     confirmableRows() {
       return this.displayRows.filter((row) => row.can_confirm && row.source_key)
     },
@@ -429,7 +462,6 @@ export default {
       return this.selectableRows.some((row) => picked.has(row.source_key))
     },
     countLabel() {
-      if (!this.total) return '这一周没有'
       if (this.headerFilterCount) return `筛出 ${this.displayRows.length} 条`
       return `共 ${this.total} 条`
     },
@@ -439,7 +471,12 @@ export default {
     },
   },
   watch: {
+    'listQuery.page'() {
+      this.$nextTick(() => this.$refs.handoffTable?.setScrollTop(0))
+    },
     rows() {
+      const lastPage = Math.max(1, Math.ceil(this.displayRows.length / this.listQuery.limit))
+      if (this.listQuery.page > lastPage) this.listQuery.page = lastPage
       this.pruneSelection()
     },
   },
@@ -509,9 +546,15 @@ export default {
       return { items, truncated: false }
     },
     reloadAfterHeaderChange() {
+      this.listQuery.page = 1
       this.closeHeaderMenu()
     },
+    handleSizeChange(limit) {
+      this.listQuery.limit = limit
+      this.listQuery.page = 1
+    },
     onWeekChange() {
+      this.listQuery.page = 1
       this.clearHeaderFilters()
       this.listQuery.sort_field = ''
       this.listQuery.sort_dir = ''
@@ -724,16 +767,23 @@ export default {
   overflow: hidden;
 }
 
-.header-actions,
-.filter-strip {
+.handoff-table-card :deep(.action-column-cell .cell) {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 6px;
+  white-space: nowrap;
 }
 
-.filter-strip {
-  margin-bottom: 12px;
+.handoff-table-card :deep(.list-table-action-btn + .list-table-action-btn),
+.filter-strip :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.selection-summary {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .week-pick {
@@ -741,9 +791,9 @@ export default {
 }
 
 .manual-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px 16px;
   max-height: 60vh;
   overflow: auto;
 }
@@ -756,8 +806,9 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   color: var(--el-text-color-regular);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .manual-field :deep(.el-select),
@@ -767,5 +818,7 @@ export default {
 
 .done-text {
   color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
+
 </style>

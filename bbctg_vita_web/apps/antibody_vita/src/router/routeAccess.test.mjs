@@ -178,6 +178,13 @@ test('按原模块归属显示有效入口，旧链接与占位页不另开菜�
   assert.deepEqual(children.filter(c => !c.meta.hideInMenu).map(c => c.meta.title),
     ['发现工作台', '发现旧工作台', '合成与验证', 'NGS测序'])
   assert.equal(children.find(c => c.path === '/antibody-assay').redirect, '/discovery/synthesis-progress')
+  const synthesis = children.find(c => c.name === 'DiscoverySynthesisProgress')
+  const pending = children.find(c => c.name === 'DiscoveryFlowPending')
+  assert.equal(synthesis.props?.flowPending, undefined)
+  assert.equal(pending.props.flowPending, true)
+  assert.deepEqual(pending.meta.authority, synthesis.meta.authority)
+  assert.equal(pending.meta.featureCode, synthesis.meta.featureCode)
+  assert.equal(pending.meta.activePath, synthesis.path)
   const access = checker(['discovery.page.synthesis_progress'])
   for (const code of ['menu.discovery', 'menu.discovery.synthesis_progress']) {
     const features = {

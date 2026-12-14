@@ -2,7 +2,7 @@
   <div class="workbench-list-page reference-drug-page">
     <WorkbenchPageHeader
       title="对照药合成"
-      subtitle="可直接在表格中编辑，勾选记录后下载。"
+      subtitle="点击可编辑的单元格，回车或移开焦点保存，Esc 取消。勾选记录后下载。"
       :total="total"
     >
       <div class="action-pair">
@@ -62,18 +62,13 @@
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
           <template #default="{ row }">
-            <ElSelect
+            <OrderListCell
               v-model="row.project_level"
-              class="cell-editor"
-              size="small"
-              clearable
-              placeholder=""
-              @click.stop
-              @change="commitCell(row, 'project_level')"
-            >
-              <ElOption label="普通" value="普通" />
-              <ElOption label="加急" value="加急" />
-            </ElSelect>
+              label="项目等级"
+              :editable="canEditCells"
+              :options="['普通', '加急']"
+              @commit="commitCell(row, 'project_level')"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn
@@ -83,15 +78,13 @@
           :min-width="col.width"
         >
           <template #default="{ row }">
-            <ElInput
+            <OrderListCell
               v-model="row[col.key]"
-              class="cell-editor"
-              size="small"
-              :type="col.long ? 'textarea' : 'text'"
-              :autosize="col.long ? { minRows: 1, maxRows: 4 } : undefined"
+              :label="col.label"
+              :editable="canEditCells"
+              :multiline="col.long"
               :maxlength="col.max"
-              @click.stop
-              @blur="commitCell(row, col.key)"
+              @commit="commitCell(row, col.key)"
             />
           </template>
         </ElTableColumn>
@@ -100,16 +93,13 @@
             <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
           </template>
           <template #default="{ row }">
-            <ElInput
-              v-if="canEditOrder"
+            <OrderListCell
               v-model="row.ordered_by"
-              class="cell-editor"
-              size="small"
-              maxlength="64"
-              @click.stop
-              @blur="commitCell(row, 'ordered_by')"
+              label="下单人"
+              :editable="canEditOrder"
+              :maxlength="64"
+              @commit="commitCell(row, 'ordered_by')"
             />
-            <span v-else>{{ row.ordered_by || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="ordered_at" label="下单时间" min-width="188">
@@ -174,17 +164,14 @@
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
           </template>
           <template #default="{ row }">
-            <ElInput
-              v-if="canManage"
+            <OrderListCell
               v-model="row.remark"
-              class="cell-editor"
-              type="textarea"
-              :autosize="{ minRows: 1, maxRows: 4 }"
+              label="备注"
+              :editable="canManage"
+              multiline
               :maxlength="remarkMax"
-              @click.stop
-              @blur="commitCell(row, 'remark')"
+              @commit="commitCell(row, 'remark')"
             />
-            <span v-else class="remark-text">{{ row.remark || '' }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -197,11 +184,8 @@
 import { Delete, Download, Plus, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElInput,
   ElMessage,
   ElMessageBox,
-  ElOption,
-  ElSelect,
   ElTable,
   ElTableColumn,
   ElUpload,
@@ -221,6 +205,7 @@ import {
   fetchReferenceDrugList,
   importReferenceDrugs,
   REFERENCE_DRUG_EDIT,
+  REFERENCE_DRUG_PAGE,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
 import {
@@ -234,6 +219,7 @@ import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { orderListHeaders } from '../orderListHeaders'
+import OrderListCell from '../OrderListCell.vue'
 
 const HEADER_COLUMNS = {
   ref_no: { label: '内部编号', type: 'text', values: 'recent' },
@@ -272,13 +258,11 @@ export default {
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     ElButton,
-    ElInput,
-    ElOption,
+    OrderListCell,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
-    ElSelect,
     ElTable,
     ElTableColumn,
     ElUpload,
@@ -304,6 +288,9 @@ export default {
     }
   },
   computed: {
+    canEditCells() {
+      return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_PAGE, REFERENCE_DRUG_EDIT)
+    },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, REFERENCE_DRUG_EDIT)
     },
@@ -524,13 +511,3 @@ export default {
 </script>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
-<style scoped>
-.reference-drug-page :deep(.cell-editor) {
-  width: 100%;
-}
-
-.remark-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-</style>

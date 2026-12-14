@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+
+import * as Vue from 'vue'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+
+// 用 Vue 编译真实模板，隔离 UI 库、用户状态和请求。
+function component(filename, stubs = {}) {
+  const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
+  const { descriptor } = parse(source, { filename })
+  const { scriptAst } = compileScript(descriptor, { id: filename })
+  const imports = scriptAst.filter((node) => node.type === 'ImportDeclaration')
+  const bindings = imports.flatMap((node) => node.specifiers.map((item) => [item.local.name, {}]))
+  const script = descriptor.script.content.slice(imports.at(-1).end)
+  const options = runInNewContext(`${script.replace('export default', 'const page =')}\npage`, {
+    ...Object.fromEntries(bindings), orderListHeaders: () => ({}), ...stubs,
+  })
+  const { code, errors } = compileTemplate({
+    source: descriptor.template.content, filename, id: filename, compilerOptions: { mode: 'function' },
+  })
+  assert.deepEqual(errors, [])
+  options.render = runInNewContext(`(function () { ${code} })()`, {
+    Vue: { ...Vue, resolveComponent: (name) => ({ name }) },
+  })
+  return options
+}
+
+const cell = component('OrderListCell.vue')
+function preview(props = {}) {
+  const events = []
+  const vm = {
+    ...cell.data(), modelValue: '原值', label: '字段', editable: true, ...props,
+    $refs: {}, $nextTick: Vue.nextTick, $emit: (...args) => events.push(args),
+  }
+  for (const [name, method] of Object.entries(cell.methods)) vm[name] = method.bind(vm)
+  return { vm, events, render: () => cell.render(vm, []) }
+}
+
+function edit(props) {
+  const view = preview(props)
+  const trigger = view.render()
+  assert.equal(trigger.type, 'button')
+  assert.equal(trigger.props.type, 'button')
+  let stopped = false
+  trigger.props.onClick({ stopPropagation() { stopped = true } })
+  assert.ok(stopped)
+  const wrapper = view.render()
+  const editor = wrapper.children[0]
+  const key = (key, extra) => wrapper.props.onKeydownCapture({
+    key, preventDefault() {}, stopPropagation() {}, ...extra,
+  })
+  return { ...view, editor, key, input: editor.props['onUpdate:modelValue'] }
+}
+
+test('无权限只渲染文字；编辑途中失去权限不提交', () => {
+  const locked = preview({ editable: false })
+  assert.equal(locked.render().type, 'span')
+  assert.equal(locked.render().props.onClick, undefined)
+  const view = edit()
+  view.input('未提交')
+  view.vm.editable = false
+  cell.watch.editable.call(view.vm, false)
+  view.editor.props.onBlur()
+  assert.equal(view.render().type, 'span')
+  assert.deepEqual(view.events, [])
+})
+
+test('文本回车后失焦只保存一次；未改动和 Esc 不回写', () => {
+  const view = edit({ modelValue: '' })
+  assert.equal(view.editor.type.name, 'ElInput')
+  view.input('新值')
+  view.key('Enter', { isComposing: true })
+  assert.deepEqual(view.events, [])
+  view.key('Enter')
+  view.editor.props.onBlur()
+  assert.deepEqual(view.events, [['update:modelValue', '新值'], ['commit']])
+  assert.equal(view.render().type, 'button')
+  const same = edit()
+  same.editor.props.onBlur()
+  assert.deepEqual(same.events, [])
+  const cancelled = edit()
+  cancelled.input('草稿')
+  cancelled.key('Escape')
+  cancelled.editor.props.onBlur()
+  assert.deepEqual(cancelled.events, [])
+  assert.equal(cancelled.render().children, '原值')
+})
+
+test('多行保留 Shift+Enter，离开后提交完整内容', () => {
+  const view = edit({ multiline: true })
+  view.key('Enter', { shiftKey: true })
+  assert.equal(view.vm.active, true)
+  view.input('甲\n乙')
+  view.editor.props.onBlur()
+  assert.deepEqual(view.events, [['update:modelValue', '甲\n乙'], ['commit']])
+})
+
+test('日期输入失焦时等待日期控件同步有效值', async () => {
+  const view = edit({ date: true, modelValue: '' })
+  view.editor.props.onBlur()
+  view.input('2026-01-02')
+  await Vue.nextTick()
+  view.editor.props.onChange()
+  assert.deepEqual(view.events, [['update:modelValue', '2026-01-02'], ['commit']])
+})
+
+for (const [name, props] of [['ElSelect', { options: ['普通', '加急'] }], ['ElDatePicker', { date: true }]]) {
+  test(`${name} 清空、关闭、失焦合并为一次提交；Esc 放弃`, async () => {
+    for (const cancel of [false, true]) {
+      const view = edit(props)
+      assert.equal(view.editor.type.name, name)
+      view.input(undefined)
+      if (cancel) view.key('Escape')
+      view.editor.props.onChange()
+      view.editor.props.onVisibleChange(false)
+      view.editor.props.onBlur()
+      await Vue.nextTick()
+      assert.deepEqual(view.events, cancel ? [] : [['update:modelValue', ''], ['commit']])
+    }
+  })
+}
+
+for (const [page, save] of [
+  ['groupB/GroupBList.vue', 'saveGroupBOrder'],
+  ['referenceDrug/ReferenceDrugList.vue', 'saveReferenceDrug'],
+]) {
+  test(`${page} 保存失败回到原值，保留其他字段`, async () => {
+    const calls = []
+    const options = component(page, {
+      [save]: async (payload) => { calls.push({ ...payload }); throw new Error('模拟保存失败') },
+      notifyApiError() {},
+    })
+    const vm = {
+      ...options.data(), ...options.methods, listQuery: {}, canEditCells: true,
+      list: [{ id: 1, project_level: '普通', remark: '原备注' }],
+    }
+    vm.onPageLoaded({})
+    const row = vm.list[0]
+    row.project_level = '加急'
+    await vm.commitCell(row, 'project_level')
+    assert.deepEqual(calls, [{ id: 1, project_level: '加急' }])
+    assert.equal(row.project_level, '普通')
+    assert.equal(row.remark, '原备注')
+  })
+}

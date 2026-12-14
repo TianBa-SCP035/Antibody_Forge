@@ -7,6 +7,7 @@ defineProps({
   query: { type: Object, required: true },
   total: { type: Number, required: true },
   pageSizes: { type: Array, default: undefined },
+  showJumper: Boolean,
 })
 defineEmits(['size-change', 'current-change'])
 </script>
@@ -18,6 +19,7 @@ defineEmits(['size-change', 'current-change'])
       :query="query"
       :total="total"
       :page-sizes="pageSizes"
+      :show-jumper="showJumper"
       @size-change="$emit('size-change', $event)"
       @current-change="$emit('current-change', $event)"
     />

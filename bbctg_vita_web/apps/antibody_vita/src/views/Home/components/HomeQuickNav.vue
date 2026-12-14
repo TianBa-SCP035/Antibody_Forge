@@ -15,19 +15,14 @@ import { routeAccessRoles } from '#/utils/molecularManage';
 import {
   canAccessStartPath,
   createAccessChecker,
-  defaultQuickNavPresetIds,
-  EMPTY_QUICK_NAV_SLOT,
+  defaultQuickNavChoices,
   getLocalizedQuickNavPresets,
-  getQuickNavPresetDef,
   HOME_QUICK_NAV_SLOTS,
-  homeQuickNavPresetDefs,
   loadUserStartPagePath,
-  presetToSlot,
   quickNavSlotPath,
+  quickNavSlots,
   saveUserStartPagePath,
-  slotsFromPresetIds,
-  type QuickNavPresetDef,
-  type QuickNavPresetView,
+  type QuickNavChoice,
   type QuickNavSlot,
 } from '../home-data';
 
@@ -40,74 +35,52 @@ const checkRoute = computed(() =>
   createAccessChecker(routeAccessRoles(userStore.userInfo, accessStore.accessCodes)),
 );
 
-function slotToPresetId(slot: QuickNavSlot): string | null {
-  if (slot.presetId) return slot.presetId;
-  const url = (slot.url ?? '').trim();
-  if (!url) return null;
-  const match = homeQuickNavPresetDefs.find((p) => p.url === url);
-  return match?.id ?? null;
-}
-
-function loadPresetIds(): Array<string | null> {
+function loadChoices(): null | QuickNavChoice[] {
   try {
     const raw = localStorage.getItem(HOME_QUICK_NAV_STORAGE_KEY);
-    if (!raw) return [...defaultQuickNavPresetIds];
-
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as unknown;
-
-    if (
-      Array.isArray(parsed) &&
-      parsed.length > 0 &&
-      (typeof parsed[0] === 'string' || parsed[0] === null)
-    ) {
-      return Array.from({ length: HOME_QUICK_NAV_SLOTS }, (_, i) => {
-        const id = parsed[i];
-        return typeof id === 'string' ? id : null;
-      });
-    }
+    if (!Array.isArray(parsed) || !parsed.length) return null;
+    return parsed.slice(0, HOME_QUICK_NAV_SLOTS).map((choice) => {
+      if (typeof choice === 'string') return choice;
+      if (typeof choice?.url === 'string' || typeof choice?.presetId === 'string') return choice;
+      return null;
+    });
   } catch {
-    /* 本地存储无效时使用默认快捷导航。 */
+    return null;
   }
-  return [...defaultQuickNavPresetIds];
 }
 
 function isSlotEmpty(slot: QuickNavSlot) {
-  return !slot.presetId && !(slot.url ?? '').trim();
+  return !slot.presetId;
 }
 
-function persistSlots(next: QuickNavSlot[]) {
-  try {
-    const ids = next.map((s) => slotToPresetId(s));
-    localStorage.setItem(HOME_QUICK_NAV_STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    /* 本地存储不可用不影响当前快捷导航。 */
-  }
-}
-
-const slots = ref<QuickNavSlot[]>(slotsFromPresetIds(loadPresetIds()));
 const localizedPresets = computed(() => {
   void preferences.app.locale;
-  return getLocalizedQuickNavPresets();
+  if (!accessStore.isAccessChecked) return [];
+  return getLocalizedQuickNavPresets(
+    accessStore.accessMenus,
+    checkRoute.value,
+    accessStore.accessRoutes.some((route) => route.name === 'Profile'),
+  );
 });
 
+const saved = ref(loadChoices());
+const choices = computed(() => saved.value ?? defaultQuickNavChoices(localizedPresets.value));
+const slots = computed(() => quickNavSlots(choices.value, localizedPresets.value));
 const customizeVisible = ref(false);
-const draft = ref<QuickNavSlot[]>([]);
+const draftChoices = ref<QuickNavChoice[]>([]);
+const draft = computed(() => quickNavSlots(draftChoices.value, localizedPresets.value));
 const dragPresetId = ref<string | null>(null);
 const draftStartPagePath = ref<string | null>(null);
 
 watch(customizeVisible, (open) => {
+  dragPresetId.value = null;
   if (open) {
-    draft.value = slots.value.map((s) => ({ ...s }));
+    draftChoices.value = [...choices.value];
     draftStartPagePath.value = loadUserStartPagePath();
   }
 });
-
-watch(
-  () => preferences.app.locale,
-  () => {
-    slots.value = slotsFromPresetIds(slots.value.map((s) => slotToPresetId(s)));
-  },
-);
 
 function openCustomize() {
   customizeVisible.value = true;
@@ -115,6 +88,12 @@ function openCustomize() {
 
 function closeCustomize() {
   customizeVisible.value = false;
+}
+
+function availablePath(slot: QuickNavSlot) {
+  const path = quickNavSlotPath(slot);
+  if (!path || !localizedPresets.value.some((item) => item.url === path)) return null;
+  return canAccessStartPath(path, checkRoute.value) ? path : null;
 }
 
 function isSlotStartPage(index: number) {
@@ -126,9 +105,9 @@ function toggleSlotStartPage(index: number) {
   const slot = draft.value[index];
   if (!slot || isSlotEmpty(slot)) return;
 
-  const path = quickNavSlotPath(slot);
+  const path = availablePath(slot);
   if (!path) {
-    ElMessage.info($t('page.home.startPageSlotUnavailable'));
+    ElMessage.warning($t('page.home.startPageNoPermission'));
     return;
   }
 
@@ -137,124 +116,65 @@ function toggleSlotStartPage(index: number) {
     return;
   }
 
-  if (!canAccessStartPath(path, checkRoute.value)) {
-    ElMessage.warning($t('page.home.startPageNoPermission'));
-    return;
-  }
-
   draftStartPagePath.value = path;
 }
 
-function resolveSavedStartPagePath(nextSlots: QuickNavSlot[]): string | null {
-  const path = draftStartPagePath.value;
-  if (!path) return null;
-  const inGrid = nextSlots.some((s) => quickNavSlotPath(s) === path);
-  if (!inGrid) return null;
-  if (!canAccessStartPath(path, checkRoute.value)) return null;
-  return path;
-}
-
 function saveCustomize() {
-  const nextSlots = draft.value.map((s) => {
-    if (isSlotEmpty(s)) return { ...EMPTY_QUICK_NAV_SLOT };
-    if (s.presetId) {
-      const preset = getQuickNavPresetDef(s.presetId);
-      if (preset) return presetToSlot(preset);
-    }
-    return { ...s };
+  const path = draftStartPagePath.value;
+  const paths = draft.value.map(availablePath);
+  saved.value = draft.value.map((slot, i) => {
+    if (!paths[i]) return null;
+    const choice = draftChoices.value[i];
+    return choice && typeof choice === 'object' ? choice : slot.presetId ?? null;
   });
-
-  slots.value = nextSlots;
-  persistSlots(slots.value);
-  saveUserStartPagePath(resolveSavedStartPagePath(nextSlots));
+  try {
+    localStorage.setItem(HOME_QUICK_NAV_STORAGE_KEY, JSON.stringify(saved.value));
+  } catch {
+    /* 本地存储不可用不影响当前快捷导航。 */
+  }
+  saveUserStartPagePath(path && paths.includes(path) ? path : null);
   closeCustomize();
   ElMessage.success($t('page.home.quickNavSaveSuccess'));
 }
 
 function resetDraftToDefault() {
-  draft.value = slotsFromPresetIds(defaultQuickNavPresetIds);
+  draftChoices.value = defaultQuickNavChoices(localizedPresets.value);
   draftStartPagePath.value = null;
 }
 
-function assignPreset(index: number, preset: QuickNavPresetDef) {
-  const prevPath = quickNavSlotPath(draft.value[index]!);
-  const next = [...draft.value];
-  next[index] = presetToSlot(preset);
-  draft.value = next;
-  if (prevPath && draftStartPagePath.value === prevPath) {
+function assignPreset(index: number, id: string | null) {
+  if (id !== null) {
+    const preset = localizedPresets.value.find((item) => item.presetId === id);
+    if (!preset || !availablePath(preset)) return;
+  }
+  draftChoices.value[index] = id;
+  if (!draft.value.some((slot) => quickNavSlotPath(slot) === draftStartPagePath.value)) {
     draftStartPagePath.value = null;
   }
-}
-
-function clearSlot(index: number) {
-  const prevPath = quickNavSlotPath(draft.value[index]!);
-  const next = [...draft.value];
-  next[index] = { ...EMPTY_QUICK_NAV_SLOT };
-  draft.value = next;
-  if (prevPath && draftStartPagePath.value === prevPath) {
-    draftStartPagePath.value = null;
-  }
-}
-
-function onPresetDragStart(presetId: string) {
-  dragPresetId.value = presetId;
-}
-
-function onDragOver(event: DragEvent) {
-  event.preventDefault();
 }
 
 function onSlotDrop(index: number) {
-  const preset = homeQuickNavPresetDefs.find((p) => p.id === dragPresetId.value);
-  if (preset) assignPreset(index, preset);
+  if (dragPresetId.value) assignPreset(index, dragPresetId.value);
   dragPresetId.value = null;
 }
 
-function onPresetClick(preset: QuickNavPresetView) {
-  const def = getQuickNavPresetDef(preset.id);
-  if (!def) return;
-  const emptyIndex = draft.value.findIndex(
-    (s) => !s.presetId && !(s.url ?? '').trim(),
-  );
-  assignPreset(emptyIndex === -1 ? 0 : emptyIndex, def);
-}
-
-function navigateInternal(url: string) {
-  const path = url.startsWith('/') ? url : `/${url}`;
-  if (!canAccessStartPath(path, checkRoute.value)) {
-    ElMessage.warning($t('page.home.noPermission'));
-    return;
-  }
-  router.push(path);
+function onPresetClick(id: string) {
+  const emptyIndex = draft.value.findIndex(isSlotEmpty);
+  assignPreset(emptyIndex === -1 ? 0 : emptyIndex, id);
 }
 
 function onActivate(slot: QuickNavSlot) {
+  if (slot.disabled) return;
   if (isSlotEmpty(slot)) {
     openCustomize();
     return;
   }
-
-  if (slot.comingSoon) {
-    ElMessage.info($t('page.home.comingSoon'));
+  const path = availablePath(slot);
+  if (!path) {
+    ElMessage.warning($t('page.home.noPermission'));
     return;
   }
-
-  const url = (slot.url ?? '').trim();
-  if (!url) {
-    ElMessage.info($t('page.home.comingSoon'));
-    return;
-  }
-
-  const isExternal =
-    slot.external || /^https?:\/\//i.test(url) || url.startsWith('//');
-
-  if (isExternal) {
-    const href = url.startsWith('//') ? `https:${url}` : url;
-    window.open(href, '_blank', 'noopener,noreferrer');
-    return;
-  }
-
-  navigateInternal(url);
+  router.push(path);
 }
 </script>
 
@@ -288,7 +208,8 @@ function onActivate(slot: QuickNavSlot) {
         v-for="(slot, index) in slots"
         :key="index"
         type="button"
-        class="flex min-h-[6.75rem] flex-col items-center justify-center gap-2 rounded-xl border border-border/55 bg-background px-2 py-3 text-center transition-all hover:border-primary/30 hover:shadow-sm"
+        :disabled="slot.disabled || (!localizedPresets.length && isSlotEmpty(slot))"
+        class="flex min-h-[6.75rem] flex-col items-center justify-center gap-2 rounded-xl border border-border/55 bg-background px-2 py-3 text-center transition-all enabled:hover:border-primary/30 enabled:hover:shadow-sm disabled:cursor-not-allowed"
         :class="
           isSlotEmpty(slot)
             ? 'border-dashed bg-muted/10 hover:border-border/55 hover:shadow-none'
@@ -346,7 +267,7 @@ function onActivate(slot: QuickNavSlot) {
             isSlotEmpty(slot) ? 'qn-slot--empty' : 'qn-slot--filled',
             isSlotStartPage(index) ? 'qn-slot--default' : '',
           ]"
-          @dragover="onDragOver"
+          @dragover.prevent
           @drop="onSlotDrop(index)"
         >
           <button
@@ -354,7 +275,7 @@ function onActivate(slot: QuickNavSlot) {
             type="button"
             class="qn-slot-remove"
             :title="$t('page.home.quickNavRemoveSlot')"
-            @click.stop="clearSlot(index)"
+            @click.stop="assignPreset(index, null)"
           >
             <Icon icon="lucide:x" class="size-3.5" />
           </button>
@@ -391,33 +312,25 @@ function onActivate(slot: QuickNavSlot) {
       </div>
     </section>
 
-    <section class="qn-section qn-section--last">
+    <section v-if="localizedPresets.length" class="qn-section qn-section--last">
       <p class="mb-2 text-xs font-medium text-foreground/45">
         {{ $t('page.home.quickNavPaletteLabel') }}
       </p>
       <div class="qn-palette-grid">
         <button
           v-for="preset in localizedPresets"
-          :key="preset.id"
+          :key="preset.presetId"
           type="button"
           draggable="true"
           class="qn-palette-item"
-          :class="{ 'qn-palette-item--soon': preset.comingSoon }"
-          @click="onPresetClick(preset)"
-          @dragstart="onPresetDragStart(preset.id)"
+          @click="onPresetClick(preset.presetId)"
+          @dragstart="dragPresetId = preset.presetId"
+          @dragend="dragPresetId = null"
         >
           <span class="qn-chip-icon shrink-0" :class="preset.iconClass">
             <Icon :icon="preset.icon" class="size-4" />
           </span>
-          <span class="min-w-0 flex-1">
-            <span class="qn-palette-title">{{ preset.title }}</span>
-            <span
-              v-if="preset.comingSoon"
-              class="qn-palette-badge"
-            >
-              {{ $t('page.home.comingSoon') }}
-            </span>
-          </span>
+          <span class="qn-palette-title min-w-0 flex-1">{{ preset.title }}</span>
         </button>
       </div>
     </section>
@@ -615,21 +528,10 @@ function onActivate(slot: QuickNavSlot) {
   background: hsl(var(--muted) / 0.3);
 }
 
-.qn-palette-item--soon {
-  opacity: 0.65;
-}
-
 .qn-palette-title {
   display: block;
   font-size: 0.75rem;
   font-weight: 500;
   line-height: 1.25;
-}
-
-.qn-palette-badge {
-  display: block;
-  margin-top: 0.125rem;
-  font-size: 0.625rem;
-  color: hsl(var(--foreground) / 0.4);
 }
 </style>

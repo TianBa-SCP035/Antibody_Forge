@@ -4,40 +4,45 @@
 
     <MrnaCheckoutReviewSection v-if="canSeeMrna" ref="mrnaSection" :can-review="canReviewMrna" />
 
-    <CheckoutSection v-if="canSeeCell" title="细胞">
-      <template #actions>
-        <el-radio-group v-model="status" size="default" @change="load">
-          <el-radio-button v-for="tab in statusTabs" :key="tab.value" :value="tab.value">
-            {{ tab.label }}
-          </el-radio-button>
-        </el-radio-group>
-        <el-button :loading="exporting" @click="exportSelected">导出</el-button>
-        <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      </template>
-
-      <el-card shadow="never" class="list-table-card">
+    <CheckoutSection
+      v-if="canSeeCell"
+      title="细胞"
+      :status="status"
+      :loading="loading"
+      :loaded="loaded"
+      :exporting="exporting"
+      :selected-count="selectedRequests.length"
+      @filter="setStatus"
+      @export="exportSelected"
+      @refresh="load"
+    >
+      <WorkbenchTableCard
+        v-loading="loading"
+        :query="listQuery"
+        :total="requests.length"
+        @current-change="changePage"
+        @size-change="changePage(1, $event)"
+      >
       <div class="table-meta">
         <span class="meta-hint">
           点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
         </span>
-        <span class="meta-count">共 {{ requests.length }} 条申请</span>
+        <span>仅显示最近 200 张申请单</span>
       </div>
 
       <el-table
-        ref="requestTable"
-        v-loading="loading"
-        :data="requests"
+        :data="pageRequests"
         size="large"
         border
         class="list-data-table"
         row-key="id"
         :expand-row-keys="expandedRowKeys"
-        empty-text="暂无出库申请"
+        :empty-text="loading ? '加载中…' : status ? '当前状态下暂无出库申请' : '暂无出库申请'"
         @row-click="toggleExpand"
         @selection-change="onSelectionChange"
         @expand-change="onExpandChange"
       >
-        <el-table-column type="selection" width="48" align="center" reserve-selection />
+        <el-table-column type="selection" width="48" align="center" />
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
             <div class="expand-panel" @click.stop>
@@ -50,14 +55,15 @@
                   class="review-note-input"
                 />
                 <el-button
-                  type="primary"
+                  class="list-table-action-btn"
+                  type="success"
                   :loading="Boolean(reviewing[row.id])"
                   @click="approveRequest(row)"
                 >
                   通过并出库
                 </el-button>
                 <el-button
-                  type="danger"
+                  class="list-table-action-btn"
                   plain
                   :loading="Boolean(reviewing[row.id])"
                   @click="rejectRequest(row)"
@@ -113,22 +119,22 @@
 
               <el-table
                 :data="row.items || []"
-                size="small"
+                size="large"
                 border
-                class="detail-table"
+                class="list-data-table detail-table"
                 empty-text="无明细"
               >
                 <el-table-column prop="library_code" label="建库编号" width="110" show-overflow-tooltip />
                 <el-table-column prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
-                <el-table-column prop="instrument_on" label="上机日期" width="100" />
+                <el-table-column prop="instrument_on" label="上机日期" width="120" />
                 <el-table-column prop="mouse_strain" label="鼠型" min-width="90" show-overflow-tooltip />
                 <el-table-column prop="sample_source" label="样品来源" width="100" show-overflow-tooltip />
-                <el-table-column prop="cell_kind" label="细胞类型" width="88" />
+                <el-table-column prop="cell_kind" label="细胞类型" width="100" show-overflow-tooltip />
                 <el-table-column prop="cell_count" label="细胞数" width="88" show-overflow-tooltip />
-                <el-table-column prop="tube_count" label="管数" width="58" align="center" />
+                <el-table-column prop="tube_count" label="管数" width="68" align="center" />
                 <el-table-column v-if="canSeeLocation" prop="box_location" label="冻存位置" min-width="96" show-overflow-tooltip />
                 <el-table-column prop="remark" label="备注" min-width="110" show-overflow-tooltip />
-                <el-table-column label="库管质控" min-width="330">
+                <el-table-column label="库管质控" :min-width="canReview ? 360 : 180">
                   <template #default="{ row: item }">
                     <div
                       class="qc-cell"
@@ -139,7 +145,7 @@
                         <div class="qc-top-row">
                           <el-radio-group
                             :model-value="item.qc_result || ''"
-                            size="small"
+                            size="default"
                             :disabled="Boolean(qcSaving[item.id])"
                             @change="value => onQcResultChange(item, value)"
                           >
@@ -149,7 +155,7 @@
                           <el-button
                             v-if="item.qc_result"
                             link
-                            size="small"
+                            class="list-table-action-btn"
                             :disabled="Boolean(qcSaving[item.id])"
                             @click="onQcResultChange(item, '')"
                           >
@@ -159,7 +165,7 @@
                         <div class="qc-note-row">
                           <el-input
                             v-model="qcNoteDrafts[item.id]"
-                            size="small"
+                            size="default"
                             maxlength="500"
                             placeholder="质控说明（失焦或点保存提交）"
                             :disabled="Boolean(qcSaving[item.id])"
@@ -167,7 +173,9 @@
                             @keyup.enter="saveQcNoteIfChanged(item)"
                           />
                           <el-button
-                            size="small"
+                            class="list-table-action-btn"
+                            type="primary"
+                            plain
                             :loading="Boolean(qcSaving[item.id])"
                             @click="saveQcNoteIfChanged(item, true)"
                           >
@@ -253,8 +261,8 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="request_no" label="申请单号" width="175" />
-        <el-table-column label="状态" width="90" align="center">
+        <el-table-column prop="request_no" label="申请单号" min-width="180" show-overflow-tooltip />
+        <el-table-column label="状态" width="108" align="center">
           <template #default="{ row }">
             <el-tag class="list-status-tag" :type="statusTone(row.status)" effect="plain">
               {{ row.status }}
@@ -262,36 +270,35 @@
           </template>
         </el-table-column>
         <el-table-column prop="applicant" label="申请人" width="100" show-overflow-tooltip />
-        <el-table-column prop="applied_on" label="申请日期" width="110" />
-        <el-table-column prop="item_count" label="明细条数" width="88" align="center" />
+        <el-table-column prop="applied_on" label="申请日期" width="120" />
+        <el-table-column prop="item_count" label="明细条数" width="100" align="center" />
         <el-table-column prop="reviewer" label="审核人" width="100" show-overflow-tooltip />
-        <el-table-column prop="reviewed_at" label="审核时间" width="160" />
+        <el-table-column prop="reviewed_at" label="审核时间" width="184" show-overflow-tooltip />
         <el-table-column prop="review_note" label="审核备注" min-width="140" show-overflow-tooltip />
-        <el-table-column label="操作" width="220" align="center">
+        <el-table-column label="操作" :width="actionWidth" align="center" fixed="right">
           <template #default="{ row }">
-            <div class="row-actions" @click.stop>
-              <el-button link type="primary" @click="toggleExpand(row)">
+            <WorkbenchRowActionGroup>
+              <el-button class="list-table-action-btn" plain type="primary" :icon="View" @click="toggleExpand(row)">
                 {{ expandedRowKeys.includes(row.id) ? '收起' : '明细' }}
               </el-button>
               <template v-if="canReview && row.status === '待审核'">
-                <el-button link type="primary" @click="approveRequest(row)">通过</el-button>
-                <el-button link type="danger" @click="rejectRequest(row)">驳回</el-button>
+                <el-button class="list-table-action-btn" plain type="success" :icon="Check" :disabled="reviewing[row.id]" @click="approveRequest(row)">通过</el-button>
+                <el-button class="list-table-action-btn" plain :icon="Close" :disabled="reviewing[row.id]" @click="rejectRequest(row)">驳回</el-button>
               </template>
-            </div>
+            </WorkbenchRowActionGroup>
           </template>
         </el-table-column>
       </el-table>
-    </el-card>
+      </WorkbenchTableCard>
     </CheckoutSection>
   </div>
 </template>
 
 <script>
-import { Refresh } from '@element-plus/icons-vue'
+import { Check, Close, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
-  ElCard,
   ElImage,
   ElInput,
   ElMessage,
@@ -322,17 +329,13 @@ import { downloadListExcel } from '#/utils/downloadExcel'
 import { listRequestMixin } from '#/utils/listPage'
 import { canReviewAsHolder, canViewManaged, CELL_CHECKOUT_READ, isSuperuser, MRNA_CHECKOUT_READ } from '#/utils/molecularManage'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import CheckoutSection from './CheckoutSection.vue'
 import MrnaCheckoutReviewSection from './MrnaCheckoutReviewSection.vue'
 import { clipboardHasImage, clipboardImageFiles } from '#/utils/clipboardImages'
 import { fetchFileBlob } from '#/utils/file-resource'
 
-const STATUS_TABS = [
-  { value: '', label: '全部' },
-  { value: '待审核', label: '待审核' },
-  { value: '已通过', label: '已通过' },
-  { value: '已驳回', label: '已驳回' },
-]
 const STATUS_TONES = { 待审核: 'warning', 已通过: 'success', 已驳回: 'info' }
 
 export default {
@@ -341,8 +344,9 @@ export default {
   components: {
     CheckoutSection,
     WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
+    WorkbenchTableCard,
     ElButton,
-    ElCard,
     ElImage,
     ElInput,
     ElRadioButton,
@@ -353,13 +357,14 @@ export default {
     MrnaCheckoutReviewSection,
   },
   setup() {
-    return { Refresh }
+    return { Check, Close, View }
   },
   data() {
     return {
-      statusTabs: STATUS_TABS,
       status: '待审核',
-      loading: false,
+      listQuery: { page: 1, limit: 50 },
+      loading: true,
+      loaded: false,
       exporting: false,
       selectedRequests: [],
       requests: [],
@@ -379,6 +384,14 @@ export default {
     }
   },
   computed: {
+    pageRequests() {
+      if (!this.loaded) return []
+      const { page, limit } = this.listQuery
+      return this.requests.slice((page - 1) * limit, page * limit)
+    },
+    actionWidth() {
+      return this.canReview && this.pageRequests.some((row) => row.status === '待审核') ? 240 : 108
+    },
     canReview() {
       return canReviewAsHolder(useUserStore().userInfo, LIBRARY_CHECKOUT_REVIEW)
     },
@@ -435,7 +448,8 @@ export default {
       this.pasteItemId = null
     },
     findItemById(itemId) {
-      for (const req of this.requests) {
+      for (const req of this.pageRequests) {
+        if (!this.expandedRowKeys.includes(req.id)) continue
         const found = (req.items || []).find((item) => item.id === itemId)
         if (found) return found
       }
@@ -445,12 +459,12 @@ export default {
       this.selectedRequests = rows || []
     },
     exportSelected() {
-      const ids = this.selectedRequests.map((row) => row.id)
+      if (!this.loaded || this.loading || this.exporting) return
+      const ids = this.selectedRequests.filter((row) => this.pageRequests.includes(row)).map((row) => row.id)
       if (!ids.length) {
         ElMessage.warning('请先勾选申请单')
         return
       }
-      if (this.exporting) return
       this.exporting = true
       downloadListExcel(() => exportCellCheckoutRequests({ ids }), '细胞出库审核.xlsx').catch((error) => {
         notifyApiError(error, { messages: { default: '导出失败' } })
@@ -474,7 +488,30 @@ export default {
         this.loadThumbsForRequest(row)
       }
     },
+    setStatus(status) {
+      this.status = status
+      this.listQuery.page = 1
+      this.requests = []
+      this.expandedRowKeys = []
+      return this.load()
+    },
+    resetSelection() {
+      this.selectedRequests = []
+      this.pasteItemId = null
+      this.pasteRequestId = null
+    },
+    changePage(page, limit = this.listQuery.limit) {
+      this.resetSelection()
+      this.listQuery.limit = limit
+      this.listQuery.page = Math.min(page, Math.max(1, Math.ceil(this.requests.length / limit)))
+      const kept = this.pageRequests.filter((row) => this.expandedRowKeys.includes(row.id))
+      const expanded = kept.length ? kept : this.pageRequests.slice(0, 1)
+      this.expandedRowKeys = expanded.map((row) => row.id)
+      for (const row of expanded) this.loadThumbsForRequest(row)
+    },
     load() {
+      this.resetSelection()
+      this.loaded = false
       return this.loadLatestList(() => fetchCellCheckoutRequests(this.status), (data) => {
         const list = Array.isArray(data?.items) ? data.items : []
         this.requests = list
@@ -491,22 +528,9 @@ export default {
         this.qcNoteDrafts = nextDrafts
         this.reviewNotes = nextReviewNotes
 
-        const existingIds = new Set(list.map((req) => req.id))
-        const kept = this.expandedRowKeys.filter((id) => existingIds.has(id))
-        if (kept.length) {
-          this.expandedRowKeys = kept
-        } else if (list.length) {
-          this.expandedRowKeys = [list[0].id]
-        } else {
-          this.expandedRowKeys = []
-        }
-
+        this.loaded = true
         this.pruneThumbs()
-        for (const req of list) {
-          if (this.expandedRowKeys.includes(req.id)) {
-            this.loadThumbsForRequest(req)
-          }
-        }
+        this.changePage(this.listQuery.page)
       }, '加载出库申请失败')
     },
     pruneThumbs() {
@@ -629,7 +653,7 @@ export default {
     onWindowPaste(event) {
       if (!this.canReview) return
       if (this.pasteRequestId) {
-        const request = this.requests.find((row) => row.id === this.pasteRequestId)
+        const request = this.pageRequests.find((row) => row.id === this.pasteRequestId && this.expandedRowKeys.includes(row.id))
         if (!request) return
         const files = clipboardImageFiles(event.clipboardData, `出库整批质控-${request.id}`)
         if (!files.length) {
@@ -804,6 +828,7 @@ export default {
 
 .review-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 10px;
@@ -826,7 +851,7 @@ export default {
 
 .batch-qc-label {
   flex: none;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--el-text-color-regular);
 }
 
@@ -838,13 +863,13 @@ export default {
   background: var(--el-bg-color);
 }
 
-.row-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  white-space: nowrap;
+.review-bar :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.qc-top-row :deep(.el-radio-button__inner) {
+  font-size: 13px;
+  padding: 7px 10px;
 }
 
 .qc-cell {
@@ -881,7 +906,7 @@ export default {
 }
 
 .qc-note-text {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--el-text-color-regular);
   word-break: break-word;
 }
@@ -940,10 +965,10 @@ export default {
   align-items: center;
   justify-content: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px dashed var(--el-border-color);
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--el-color-primary);
   cursor: pointer;
   background: var(--el-bg-color);

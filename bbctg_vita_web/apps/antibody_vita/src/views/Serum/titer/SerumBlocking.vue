@@ -1,67 +1,131 @@
 <template>
-  <div class="workbench-list-page blocking-page">
+  <div class="workbench-list-page blocking-page" :class="{ 'is-list-table-locked': !detail && listTableLocked }">
     <WorkbenchPageHeader
       title="阻断实验"
-      :subtitle="detail ? '' : '点击工单查看详情。'"
-      :total="detail ? undefined : total"
+      :subtitle="detail ? '' : '点击项目编号查看项目，点击行或「详情」查看阻断记录。'"
+      :total="detail || loading || listFailed ? undefined : total"
     >
       <el-button v-if="detail" @click="closeDetail">返回列表</el-button>
     </WorkbenchPageHeader>
 
+    <div v-if="!detail" class="filter-strip list-filter-controls">
+      <el-input
+        v-model="listQuery.project_code"
+        class="filter-item"
+        placeholder="项目编号 / 实验号"
+        title="多个编号用逗号或空格分隔"
+        :prefix-icon="Search"
+        clearable
+        @keyup.enter="handleFilter"
+        @clear="handleFilter"
+      />
+      <WorkbenchTargetFilter
+        v-model="listQuery.target_name"
+        class="filter-item"
+        :search="fetchTiterOrderRecordedTargets"
+        @change="handleFilter"
+      />
+      <ListFilterSelect v-model="listQuery.assay_method" class="filter-item" placeholder="检测方法" clearable filterable @change="handleFilter">
+        <el-option label="FACS" value="__facs__" />
+        <el-option label="ELISA" value="__elisa__" />
+        <el-option label="FACS+ELISA" value="__facs_elisa__" />
+        <el-option v-for="item in assayMethods" :key="item" :label="item" :value="item" />
+      </ListFilterSelect>
+      <ListFilterSelect v-model="listQuery.titer_owner" class="filter-item" placeholder="效价负责人" clearable filterable @change="handleFilter">
+        <el-option v-for="name in ownerOptions" :key="name" :label="name" :value="name" />
+      </ListFilterSelect>
+      <ListFilterSelect v-model="listQuery.serum_status" class="filter-item" placeholder="血清状态" clearable @change="handleFilter">
+        <el-option v-for="item in serumStatusOptions" :key="item" :label="item" :value="item" />
+      </ListFilterSelect>
+      <el-date-picker
+        v-model="listQuery.bloodCollectionRange"
+        class="filter-range"
+        type="daterange"
+        range-separator="至"
+        start-placeholder="采血起始"
+        end-placeholder="采血截止"
+        value-format="YYYY-MM-DD"
+        @change="handleFilter"
+      />
+      <div class="filter-actions list-filter-actions">
+        <el-button class="list-filter-action-button" type="primary" :icon="Search" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="resetFilter">查询</el-button>
+        <el-button class="list-filter-action-button" :icon="Refresh" @click="resetFilter">重置</el-button>
+      </div>
+      <span v-if="optionsFailed" role="alert" class="text-secondary">
+        部分筛选选项加载失败。<el-button link type="primary" @click="loadOptions">重试</el-button>
+      </span>
+    </div>
+
+    <div v-if="!detail && listFailed" class="filter-strip text-secondary" role="alert">
+      阻断实验列表加载失败。
+      <el-button plain :loading="loading" @click="getList">重新加载</el-button>
+    </div>
     <WorkbenchTableCard
-      v-if="!detail"
+      v-show="!detail && !listFailed"
       class="table-card"
       :query="listQuery"
       :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
+      <div ref="listTableBody" class="list-table-body">
       <el-table
         v-loading="loading"
+        :height="listTableHeight"
         :data="list"
         row-key="id"
         border
         stripe
+        fit
+        highlight-current-row
         size="large"
         class="list-data-table blocking-list"
         style="width: 100%"
-        empty-text="还没有选鼠确定的阻断实验"
+        :empty-text="loading ? '加载中…' : filtered ? '没有符合筛选条件的阻断记录' : '还没有选鼠确定的阻断实验'"
         @row-click="openDetail"
       >
-        <el-table-column label="项目编号" min-width="120" show-overflow-tooltip>
+        <el-table-column prop="project_code" label="项目编号" fixed="left" align="left" min-width="132" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="list-code-text is-clickable" @click.stop="openProject(row)">{{ row.project_code }}</span>
+            <button
+              v-if="row.project_code && row.project_id != null && row.project_id !== ''"
+              type="button"
+              class="list-code-text is-clickable"
+              @click.stop="openProject(row)"
+            >{{ row.project_code }}</button>
+            <span v-else>{{ row.project_code || '-' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="target_name" label="靶点" min-width="100" align="center" show-overflow-tooltip />
         <el-table-column prop="cage_position" label="笼位" min-width="110" align="center" show-overflow-tooltip />
-        <el-table-column prop="blood_collection_date" label="采血日期" min-width="115" align="center" />
-        <el-table-column prop="mouse_count" label="只数" min-width="80" align="center" />
-        <el-table-column prop="assay_method" label="检测方法" min-width="130" align="center" show-overflow-tooltip />
-        <el-table-column prop="facs_plate_count" label="FACS" min-width="80" align="center" />
-        <el-table-column prop="elisa_plate_count" label="ELISA" min-width="80" align="center" />
-        <el-table-column prop="immune_owner" label="免疫负责人" min-width="105" align="center" show-overflow-tooltip />
-        <el-table-column label="效价负责人" min-width="140" align="center" show-overflow-tooltip>
+        <el-table-column prop="blood_collection_date" label="采血日期" width="120" align="center" />
+        <el-table-column prop="mouse_count" label="只数" width="72" align="center" />
+        <el-table-column prop="assay_method" label="检测方法" min-width="120" align="center" show-overflow-tooltip />
+        <el-table-column prop="facs_plate_count" label="FACS" width="80" align="center" />
+        <el-table-column prop="elisa_plate_count" label="ELISA" width="80" align="center" />
+        <el-table-column prop="immune_owner" label="免疫负责人" min-width="112" align="center" show-overflow-tooltip />
+        <el-table-column label="效价负责人" min-width="120" align="center" show-overflow-tooltip>
           <template #default="{ row }">{{ ownersText(row) }}</template>
         </el-table-column>
-        <el-table-column label="检测日期" min-width="140" align="center" show-overflow-tooltip>
+        <el-table-column label="检测日期" min-width="120" align="center" show-overflow-tooltip>
           <template #default="{ row }">{{ datesText(row) }}</template>
         </el-table-column>
         <el-table-column prop="serum_status" label="血清状态" min-width="100" align="center" show-overflow-tooltip />
-        <el-table-column prop="priority" label="优先级" min-width="90" align="center" />
+        <el-table-column prop="priority" label="优先级" width="90" align="center" show-overflow-tooltip />
         <el-table-column prop="remark" label="备注" min-width="160" align="center" show-overflow-tooltip />
-        <el-table-column prop="immune_operator_remark" label="免疫实验员备注" min-width="140" align="center" />
-        <el-table-column label="测序" width="100" align="center">
+        <el-table-column label="操作" fixed="right" width="152" align="center" class-name="blocking-actions">
           <template #default="{ row }">
-            <el-button class="list-table-action-btn" type="warning" plain :icon="DataAnalysis" @click.stop="goSequencing(row)">
-              测序
-            </el-button>
+            <WorkbenchRowActionGroup>
+              <el-button class="list-table-action-btn" type="primary" plain :icon="Document" @click.stop="openDetail(row)">详情</el-button>
+              <el-button class="list-table-action-btn" type="warning" plain :icon="DataAnalysis" @click.stop="goSequencing(row)">测序</el-button>
+            </WorkbenchRowActionGroup>
           </template>
         </el-table-column>
       </el-table>
+      </div>
     </WorkbenchTableCard>
 
-    <div v-else v-loading="detailLoading" class="detail-wrap">
+    <div v-if="detail" v-loading="detailLoading" class="detail-wrap">
       <section class="conclusion-section">
         <h2 class="plate-title">上传原始数据</h2>
         <el-upload
@@ -255,8 +319,8 @@
 </template>
 
 <script>
-import { DataAnalysis } from '@element-plus/icons-vue';
-import { ElButton, ElCheckbox, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
+import { DataAnalysis, Document, Refresh, Search } from '@element-plus/icons-vue';
+import { ElButton, ElCheckbox, ElDatePicker, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
 import { markRaw } from 'vue';
 import { useUserStore } from '@vben/stores';
 
@@ -266,17 +330,29 @@ import {
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
   DISCOVERY_WORKBENCH_PAGE,
 } from '#/api/discoveryWorkbench';
-import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue';
-import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue';
+import ListFilterSelect from '#/components/ListFilterSelect.vue';
+import { WorkbenchPageHeader, WorkbenchRowActionGroup, WorkbenchTableCard, WorkbenchTargetFilter } from '#/components/workbench';
 import { listPageMixin } from '#/utils/listPage';
+import { listTableLockMixin } from '#/utils/listTableLock';
 import { notifyApiError } from '#/api/errors';
-import { fetchBlockingDetail, fetchBlockingList, saveBlockingBoard, saveBlockingConclusions, saveBlockingMaterials, saveIndexFile } from '#/api/serum';
+import {
+  fetchBlockingDetail, fetchBlockingList, fetchTiterOrderMeta, fetchTiterOrderRecordedTargets,
+  saveBlockingBoard, saveBlockingConclusions, saveBlockingMaterials, saveIndexFile,
+} from '#/api/serum';
 import { hasAccessCode } from '#/utils/accessCode';
 import { downloadFile } from '#/utils/file-resource';
 import { canEditTiterOrderRecord, canManageSerumTiterFiles } from '#/utils/serumPermission';
+import { mergeTiterSerumStatusOptions } from '#/utils/serumProjectStatus';
 import { handoffTiterToDiscovery } from '#/utils/titerDiscoveryHandoff';
 
 import TiterMouseSelectWizard from './TiterMouseSelectWizard.vue';
+
+function initialListQuery(limit = 20) {
+  return {
+    page: 1, limit, project_code: '', target_name: '', assay_method: '',
+    titer_owner: '', serum_status: '', bloodCollectionRange: [],
+  };
+}
 
 const BOARD_KINDS = [
   { key: 'facs', plates: 'facs_plates', label: 'FACS' },
@@ -341,14 +417,18 @@ function readBoard(source) {
 
 export default {
   name: 'SerumBlocking',
-  mixins: [listPageMixin],
+  mixins: [listTableLockMixin, listPageMixin],
   components: {
     ElButton,
     ElCheckbox,
+    ElDatePicker,
     ElInput,
     ElOption,
+    ListFilterSelect,
     WorkbenchPageHeader,
+    WorkbenchRowActionGroup,
     WorkbenchTableCard,
+    WorkbenchTargetFilter,
     ElSelect,
     ElTable,
     ElTableColumn,
@@ -356,7 +436,7 @@ export default {
     TiterMouseSelectWizard,
   },
   setup() {
-    return { userStore: useUserStore() };
+    return { fetchTiterOrderRecordedTargets, userStore: useUserStore() };
   },
   data() {
     return {
@@ -365,7 +445,16 @@ export default {
       saving: false,
       list: [],
       total: 0,
-      listQuery: { page: 1, limit: 20 },
+      listQuery: initialListQuery(),
+      filtered: false,
+      listFailed: false,
+      optionsFailed: false,
+      assayMethods: [],
+      ownerOptions: [],
+      serumStatusOptions: mergeTiterSerumStatusOptions(),
+      Document: markRaw(Document),
+      Refresh: markRaw(Refresh),
+      Search: markRaw(Search),
       detail: null,
       plate: { columns: [], rows: [] },
       board: emptyBoard(),
@@ -400,6 +489,7 @@ export default {
     },
   },
   created() {
+    this.loadOptions();
     this.getList();
   },
   methods: {
@@ -412,8 +502,42 @@ export default {
       const dates = Array.isArray(row?.test_dates) ? row.test_dates : [];
       return dates.map((item) => String(item || '').trim()).filter(Boolean).join('、');
     },
-    getList() {
-      return this.loadListPage(fetchBlockingList, '加载阻断实验失败');
+    async loadOptions() {
+      this.optionsFailed = false;
+      try {
+        const meta = await fetchTiterOrderMeta();
+        this.assayMethods = (meta.assay_methods || []).filter((name) => !['FACS', 'ELISA', 'FACS+ELISA'].includes(name));
+        this.ownerOptions = meta.owners || [];
+        this.serumStatusOptions = mergeTiterSerumStatusOptions(meta.serum_statuses);
+      } catch {
+        this.optionsFailed = true;
+      }
+    },
+    listPayload() {
+      const { page, limit, project_code, bloodCollectionRange, ...choices } = this.listQuery;
+      const filters = {};
+      const codes = project_code.trim().split(/[\s,，、]+/).filter(Boolean);
+      if (codes.length > 1) filters.project_codes = codes;
+      else if (codes.length) filters.project_code = codes[0];
+      for (const [key, value] of Object.entries(choices)) {
+        if (value?.length) filters[key] = value;
+      }
+      if (bloodCollectionRange?.length === 2) {
+        [filters.blood_collection_start, filters.blood_collection_end] = bloodCollectionRange;
+      }
+      this.filtered = Object.keys(filters).length > 0;
+      return { page, limit, ...filters };
+    },
+    resetFilter() {
+      this.listQuery = initialListQuery(this.listQuery.limit);
+      this.getList();
+    },
+    async getList() {
+      const pending = this.loadListPage(fetchBlockingList, '加载阻断实验失败');
+      const isLatest = this.listRequest.peek();
+      const loaded = await pending;
+      if (isLatest() && !this.listDisposed) this.listFailed = !loaded;
+      return loaded;
     },
     openProject(row) {
       if (row?.project_id == null || row.project_id === '') return;
@@ -668,6 +792,28 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.filter-strip .filter-item {
+  flex: 1 1 138px;
+  min-width: 0;
+}
+
+.filter-strip .filter-range {
+  flex: 1.6 1 246px;
+  min-width: 0;
+}
+
+.list-code-text {
+  padding: 0;
+  font-size: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+}
+
+.blocking-list :deep(.blocking-actions .cell) {
+  padding-inline: 8px;
+}
+
 .blocking-list :deep(.el-table__row) {
   cursor: pointer;
 }

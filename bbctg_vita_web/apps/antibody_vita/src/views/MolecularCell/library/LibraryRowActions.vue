@@ -14,7 +14,7 @@
     <el-button
       v-if="isPhageDisplay"
       class="list-table-action-btn"
-      type="warning"
+      type="info"
       plain
       :icon="Histogram"
       :disabled="!canFill"

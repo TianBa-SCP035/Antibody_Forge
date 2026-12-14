@@ -1,44 +1,54 @@
 <template>
   <WorkbenchRowActionGroup>
     <el-button
+      v-if="showDetail"
       class="list-table-action-btn"
       type="primary"
       plain
       :icon="Document"
+      @click="$emit('detail', row)"
+    >
+      详情
+    </el-button>
+    <el-button
+      class="list-table-action-btn"
+      :type="showDetail ? 'info' : 'primary'"
+      plain
+      :icon="Tickets"
+      :disabled="!row.transfection_order_id"
       title="在转染表中查看本单蛋白"
       @click="$emit('proteins', row)"
     >
       蛋白
     </el-button>
     <el-button
+      v-if="canEdit"
       class="list-table-action-btn"
       type="info"
       plain
       :icon="CircleCheck"
-      :disabled="!canEdit"
       :title="concludeTitle"
       @click="$emit('conclude', row)"
     >
       结题
     </el-button>
     <el-button
+      v-if="canEdit"
       class="list-table-action-btn"
       type="success"
       plain
       :icon="CopyDocument"
-      :disabled="!canEdit"
       :title="handoffTitle"
       @click="$emit('handoff', row)"
     >
       交接
     </el-button>
     <el-button
+      v-if="canEdit"
       class="list-table-action-btn"
       type="danger"
       plain
       :icon="Delete"
-      :disabled="!canEdit"
-      :title="!canEdit ? '您没有权限删除工单' : ''"
       @click="$emit('delete', row)"
     >
       删除
@@ -47,7 +57,7 @@
 </template>
 
 <script>
-import { CircleCheck, CopyDocument, Delete, Document } from '@element-plus/icons-vue'
+import { CircleCheck, CopyDocument, Delete, Document, Tickets } from '@element-plus/icons-vue'
 import { ElButton } from 'element-plus'
 
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -60,10 +70,11 @@ export default {
   props: {
     row: { type: Object, required: true },
     canEdit: { type: Boolean, default: false },
+    showDetail: { type: Boolean, default: false },
   },
-  emits: ['delete', 'handoff', 'conclude', 'proteins'],
+  emits: ['delete', 'detail', 'handoff', 'conclude', 'proteins'],
   setup() {
-    return { CircleCheck, CopyDocument, Delete, Document }
+    return { CircleCheck, CopyDocument, Delete, Document, Tickets }
   },
   computed: {
     isPcr() {

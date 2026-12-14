@@ -6,6 +6,7 @@ defineProps({
   query: { type: Object, required: true },
   total: { type: Number, required: true },
   pageSizes: { type: Array, default: () => [20, 50, 100] },
+  showJumper: Boolean,
 })
 const emit = defineEmits(['current-change', 'size-change'])
 
@@ -31,7 +32,7 @@ function changePage(page) {
     :page-size="query.limit"
     :total="total"
     :page-sizes="pageSizes"
-    layout="total, sizes, prev, pager, next"
+    :layout="showJumper ? 'total, sizes, prev, pager, next, jumper' : 'total, sizes, prev, pager, next'"
     @update:current-page="changePage"
     @update:page-size="changeSize"
   />

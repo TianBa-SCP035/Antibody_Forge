@@ -41,43 +41,16 @@
       </template>
     </AdvancedOpsBar>
 
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">转染与表达</h1>
-        <p class="page-subtitle">单细胞孔板交接来的 PCR 转染和自建的质粒转染。结题只改本单。PCR 交接交到检测与合成，质粒交接交到合成与验证。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count text-secondary">共 {{ total }} 条工单</span>
-        <el-button :icon="Tickets" @click="openProteinLibrary">转染表</el-button>
-        <el-button
-          type="primary"
-          :icon="Plus"
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限新建转染工单' : ''"
-          @click="handleCreate"
-        >
-          新建
-        </el-button>
-      </div>
-    </div>
+    <WorkbenchPageHeader
+      title="转染与表达"
+      subtitle="按状态筛选工单，点击行内「蛋白」在转染表中查看本单记录。"
+      :summary="`共 ${total} 条工单`"
+    >
+      <el-button :icon="Tickets" @click="openProteinLibrary">转染表</el-button>
+      <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
+    </WorkbenchPageHeader>
 
-    <section class="workbench-panel">
-      <div class="stats-strip">
-        <div
-          v-for="item in statusTiles"
-          :key="item.status"
-          class="stat-tile stat-tile-interactive"
-          :class="[item.tone, { 'stat-tile-active': listQuery.status === item.status }]"
-          @click="selectStatus(item.status)"
-        >
-          <span class="stat-copy">
-            <span class="stat-label">{{ item.status }}</span>
-            <small class="text-hint">{{ item.hint }}</small>
-          </span>
-          <strong class="stat-value">{{ stats[item.status] || 0 }}</strong>
-        </div>
-      </div>
-    </section>
+    <WorkbenchStatusTiles :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
 
     <div class="filter-strip list-filter-controls">
       <el-input
@@ -158,7 +131,15 @@
       </div>
     </div>
 
-    <el-card shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      show-jumper
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchDataTable
         v-if="viewMode === 'workbench'"
@@ -232,10 +213,12 @@
             @change="persistRow(row, 'finished_on')"
           />
         </template>
-        <template v-if="canOperateSchedule" #actions="{ row }">
+        <template #actions="{ row }">
           <TransfectionRowActions
             :row="row"
+            :show-detail="!canOperateSchedule"
             :can-edit="canOperateSchedule"
+            @detail="openRecordDetail"
             @proteins="openOrderProteins"
             @conclude="handleConclude"
             @handoff="handleHandoff"
@@ -244,12 +227,14 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :actions-width="actionsWidth">
-        <template v-if="canOperateSchedule" #actions="{ row }">
+      <WorkbenchSheet v-else :actions-width="canOperateSchedule ? 336 : 152">
+        <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <TransfectionRowActions
               :row="row"
+              show-detail
               :can-edit="canOperateSchedule"
+              @detail="openRecordDetail"
               @proteins="openOrderProteins"
               @conclude="handleConclude"
               @handoff="handleHandoff"
@@ -260,18 +245,7 @@
       </WorkbenchSheet>
       </div>
 
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
-        :total="total"
-        :page-sizes="[20, 50, 100, 200, 500]"
-        layout="total, sizes, prev, pager, next, jumper"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
-      />
-    </el-card>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -293,7 +267,7 @@
           </span>
         </div>
       </template>
-      <template v-if="canOperateSchedule" #actions>
+      <template v-if="editingRow?.id" #actions>
         <TransfectionRowActions
           :row="editingRow"
           :can-edit="canOperateSchedule"
@@ -386,7 +360,6 @@
 import { Download, Plus, Search, Tickets, Tools } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElDialog,
   ElIcon,
@@ -394,7 +367,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElRadio,
   ElRadioGroup,
 } from 'element-plus'
@@ -430,9 +402,12 @@ import {
   WorkbenchHeaderMenu,
   WorkbenchInlineDatePicker,
   WorkbenchLineInput,
+  WorkbenchPageHeader,
   WorkbenchPriorityCell,
   WorkbenchSheet,
   WorkbenchStatusEditor,
+  WorkbenchStatusTiles,
+  WorkbenchTableCard,
   WorkbenchTargetFilter,
   WorkbenchViewToggle,
   workbenchCrudMixin,
@@ -532,13 +507,11 @@ export default {
   components: {
     AdvancedOpsBar,
     ElButton,
-    ElCard,
     ElDatePicker,
     ElDialog,
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     ElRadio,
     ElRadioGroup,
     ListFilterSelect,
@@ -554,9 +527,12 @@ export default {
     WorkbenchHeaderMenu,
     WorkbenchInlineDatePicker,
     WorkbenchLineInput,
+    WorkbenchPageHeader,
     WorkbenchPriorityCell,
     WorkbenchSheet,
     WorkbenchStatusEditor,
+    WorkbenchStatusTiles,
+    WorkbenchTableCard,
     WorkbenchTargetFilter,
     WorkbenchViewToggle,
   },
@@ -584,7 +560,6 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
     return {
-      actionsWidth: 312,
       Download,
       fetchTransfectionRecordedTargets,
       priorityPlaceAfter: PRIORITY_PLACE_AFTER,
@@ -634,11 +609,9 @@ export default {
       return STATUS_TILES
     },
     workbenchColumns() {
-      const columns = this.canOperateSchedule
-        ? WORKBENCH_COLUMNS
-        : WORKBENCH_COLUMNS.filter((column) => column.key !== 'actions')
-      return columns.map((column) => (
-        column.key === 'actions' ? { ...column, width: this.actionsWidth } : column
+      const width = this.canOperateSchedule ? 272 : 152
+      return WORKBENCH_COLUMNS.map((column) => (
+        column.key === 'actions' ? { ...column, width } : column
       ))
     },
     editorSections() {
@@ -1053,10 +1026,15 @@ export default {
     setFillReserved(orderId, value) {
       this.fillReservedByOrder = { ...this.fillReservedByOrder, [orderId]: Boolean(value) }
     },
-    openProteinLibrary() {
+    async openProteinLibrary() {
+      if (!await this.flushAllEdits()) return
       this.$router.push({ name: 'TransfectionProteins' })
     },
-    openOrderProteins(row) {
+    async openRecordDetail(row) {
+      if (await this.flushAllEdits()) this.openDrawer(row)
+    },
+    async openOrderProteins(row) {
+      if (!row?.transfection_order_id || !await this.flushAllEdits()) return
       this.$router.push({ name: 'TransfectionProteins', query: { order_code: row.transfection_order_id } })
     },
     /** 文库构建交接后跳过来时带 ?order=系统工单号：只按这个工单号筛选并打开它。返回是否已按它重新加载。 */
@@ -1112,10 +1090,6 @@ export default {
   min-height: 100%;
   padding: var(--list-page-padding);
   background: var(--list-page-bg);
-}
-
-.stats-strip {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .filter-item {

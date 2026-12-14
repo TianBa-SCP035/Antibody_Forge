@@ -281,7 +281,15 @@
       </div>
     </div>
 
-    <el-card shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      show-jumper
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchDataTable
         v-if="viewMode === 'workbench'"
@@ -425,7 +433,7 @@
         </template>
       </WorkbenchDataTable>
 
-      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="260">
+      <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="232">
         <template #cell-prior_screening="{ row }">
           <DiscoveryPriorScreeningCell
             :row="row"
@@ -448,18 +456,7 @@
       </WorkbenchSheet>
       </div>
 
-      <div class="list-pagination">
-        <el-pagination
-          layout="total, sizes, prev, pager, next, jumper"
-          :total="total"
-          v-model:current-page="listQuery.page"
-          v-model:page-size="listQuery.limit"
-          :page-sizes="[20, 50, 100, 200, 500]"
-          @current-change="getList"
-          @size-change="handleFilter"
-        />
-      </div>
-    </el-card>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -585,14 +582,12 @@ import {
 } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElDialog,
   ElIcon,
   ElInput,
   ElMessage,
   ElOption,
-  ElPagination,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
@@ -622,6 +617,7 @@ import {
   WorkbenchSortCell,
   WorkbenchSortHeader,
   WorkbenchStatusEditor,
+  WorkbenchTableCard,
   WorkbenchTargetFilter,
   WorkbenchViewToggle,
 } from '#/components/workbench'
@@ -773,13 +769,11 @@ export default {
     DiscoveryPriorScreeningCell,
     LibraryHandoffDialog,
     ElButton,
-    ElCard,
     ElDatePicker,
     ElDialog,
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     WorkbenchDataTable,
     WorkbenchDrawer,
     WorkbenchDrawerField,
@@ -797,6 +791,7 @@ export default {
     WorkbenchSortCell,
     WorkbenchSortHeader,
     WorkbenchStatusEditor,
+    WorkbenchTableCard,
     WorkbenchTargetFilter,
     WorkbenchViewToggle,
   },
@@ -831,7 +826,7 @@ export default {
       editorSections: EDITOR_SECTIONS,
       statusViews: STATUS_VIEWS,
       workbenchColumns: WORKBENCH_COLUMNS.map((column) => (
-        column.key === 'actions' ? { ...column, width: 260 } : column
+        column.key === 'actions' ? { ...column, width: 232 } : column
       )),
       cellBankVisible: false,
       cellBankRow: null,

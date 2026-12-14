@@ -76,68 +76,38 @@
       </template>
     </AdvancedOpsBar>
 
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">文库构建</h1>
-        <p class="page-subtitle">按实际建库工艺安排任务，记录必要来源、产物与质控信息。</p>
+    <WorkbenchPageHeader
+      title="文库构建"
+      subtitle="入库和交接按勾选项办理，出库申请按建库编号筛选结果办理。"
+      :summary="`共 ${total} 条工单`"
+    >
+      <div v-if="canOpenInboundRecords || canOpenCheckoutReview" class="action-pair">
+        <el-button v-if="canOpenInboundRecords" @click="openInboundRecords">NGS入库记录</el-button>
+        <el-button v-if="canOpenCheckoutReview" :icon="Stamp" @click="openCheckoutReview">出库审核</el-button>
       </div>
-      <div class="header-actions">
-        <span class="total-count text-secondary">共 {{ total }} 条工单</span>
+      <div v-if="canEdit || canNgs" class="action-pair">
+        <el-button v-if="canEdit" title="仅处理勾选的待入库工单" @click="inboundSelected">一键入库</el-button>
+        <el-button v-if="canNgs" title="仅处理勾选且已有库位置的工单" @click="handoffSelectedNgs">一键交NGS</el-button>
         <el-button
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限入库' : '给勾中的待入库工单各分一个库位置'"
-          @click="inboundSelected"
-        >
-          一键入库
-        </el-button>
-        <el-button
-          :class="{ 'no-permission-btn': !canNgs }"
-          :title="!canNgs ? '您没有权限交到 NGS' : '把勾中、已有库位置的工单交到 NGS测序'"
-          @click="handoffSelectedNgs"
-        >
-          一键交NGS
-        </el-button>
-        <el-button
-          v-if="showPrimerPlateButton"
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限编辑文库工单' : '勾选同一种库后，按孔把引物名写入当前这一格'"
+          v-if="canEdit && showPrimerPlateButton"
+          title="按勾选的同类工单填写当前单元格"
           @click="openPrimerPlate"
         >
           按孔选引物
         </el-button>
-        <el-button v-if="canOpenInboundRecords" @click="openInboundRecords">NGS入库记录</el-button>
-        <el-button
-          :icon="Box"
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限申请冻存细胞出库' : '按建库编号筛选后，把筛出的工单的冻存细胞一次提交出库申请'"
-          @click="openBatchCheckout"
-        >
-          一键出库
-        </el-button>
-        <el-button
-          v-if="canOpenCheckoutReview"
-          :icon="Stamp"
-          @click="openCheckoutReview"
-        >
-          出库审核
-        </el-button>
-        <el-button
-          type="primary"
-          :icon="Plus"
-          :class="{ 'no-permission-btn': !canEdit }"
-          :title="!canEdit ? '您没有权限新建文库工单' : ''"
-          @click="handleCreate"
-        >
-          新建
-        </el-button>
       </div>
-    </div>
+      <el-button v-if="canEdit" :icon="Box" title="按建库编号筛选结果申请出库，不按勾选项" @click="openBatchCheckout">一键出库</el-button>
+      <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
+    </WorkbenchPageHeader>
 
     <section class="workbench-panel">
       <div class="stats-strip">
-        <div
+        <button
           v-for="item in typeSheets"
           :key="item.statKey"
+          type="button"
+          :aria-pressed="activeStatKey === item.statKey"
+          :title="item.hint"
           class="stat-tile stat-tile-interactive"
           :class="[item.tone, { 'stat-tile-active': activeStatKey === item.statKey }]"
           @click="selectType(item)"
@@ -147,7 +117,7 @@
             <small class="text-hint">{{ item.hint }}</small>
           </span>
           <strong class="stat-value">{{ stats[item.statKey] || 0 }}</strong>
-        </div>
+        </button>
       </div>
     </section>
 
@@ -224,7 +194,15 @@
       </div>
     </div>
 
-    <el-card shadow="never" class="table-card list-table-card">
+    <WorkbenchTableCard
+      class="table-card"
+      :query="listQuery"
+      :total="total"
+      :page-sizes="[20, 50, 100, 200, 500]"
+      show-jumper
+      @size-change="handleSizeChange"
+      @current-change="handleCurrentChange"
+    >
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchDataTable
         v-if="viewMode === 'workbench'"
@@ -370,18 +348,7 @@
       </WorkbenchSheet>
       </div>
 
-      <el-pagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
-        :total="total"
-        :page-sizes="[20, 50, 100, 200, 500]"
-        layout="total, sizes, prev, pager, next, jumper"
-        class="list-pagination"
-        @size-change="handleFilter"
-        @current-change="getList"
-      />
-    </el-card>
+    </WorkbenchTableCard>
 
     <WorkbenchDrawer
       v-model="drawerVisible"
@@ -583,7 +550,6 @@
 import { Box, Download, Plus, Search, Stamp, Tools, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
-  ElCard,
   ElDatePicker,
   ElDialog,
   ElIcon,
@@ -591,7 +557,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
 } from 'element-plus'
 import { VxeInput, VxeSelect } from 'vxe-pc-ui'
@@ -635,6 +600,8 @@ import {
   WorkbenchInlineDatePicker,
   WorkbenchLineInput,
   WorkbenchPriorityCell,
+  WorkbenchPageHeader,
+  WorkbenchTableCard,
   WorkbenchSheet,
   workbenchCrudMixin,
   workbenchDrawerMixin,
@@ -825,13 +792,11 @@ export default {
     WorkbenchSheet,
     WorkbenchTargetFilter,
     ElButton,
-    ElCard,
     ElDatePicker,
     ElDialog,
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     ElSelect,
     LibraryCellCheckoutDialog,
     LibraryPrimerPlateDialog,
@@ -842,6 +807,8 @@ export default {
     WorkbenchDataTable,
     WorkbenchInlineDatePicker,
     WorkbenchPriorityCell,
+    WorkbenchPageHeader,
+    WorkbenchTableCard,
     WorkbenchStatusEditor,
     WorkbenchViewToggle,
     VxeColumn,
@@ -995,7 +962,7 @@ export default {
       })
     },
     actionsWidth() {
-      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 332 : 240
+      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY) ? 300 : 212
     },
     workbenchColumns() {
       const columns = workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
@@ -1920,7 +1887,7 @@ export default {
 }
 
 .stats-strip {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
 }
 
 .filter-item {

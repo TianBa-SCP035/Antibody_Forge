@@ -43,7 +43,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
 | 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
 | 抗体发现 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
-| 抗体发现 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 合成与验证的同一张表，只出流式待检测；不显示亲和力列和负责人。侧栏不显示。权限和菜单开关与合成与验证相同 |
+| 抗体发现 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不另设一级菜单 |
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
@@ -58,7 +58,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、流式图挂接。出库审核在出库审核页 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 每周需求推送 | `/molecular-cell/lnp-weekly` | `/api/molecular-cell/lnp-weekly` | 当周 LNP 给药清单，确认后不可改 |
 | 效价数据 | `/serum/titer` | `/api/serum/titer` | 靶点、FACS、ELISA、附件（可选 DRM） |
-| 效价实验列表 | `/serum/titer-orders` | `/api/serum/titer/order/*` | 效价工单；「工单」→ 镁伽流式；「测序」→ 发现工作台。只读列「是否测阻断」跟着这一次实验的免疫方案，方案是「是」时红字。血清状态已是已检测、已交接或已销毁时，操作列才出现「阻断实验」 |
+| 效价实验列表 | `/serum/titer-orders` | `/api/serum/titer/order/*` | 项目编号固定在最左侧。右侧常用操作为「工单」→ 镁伽流式、「测序」→ 发现工作台、「数据」→ 效价数据；「更多操作」可编辑效价工单、查看关联流式工单。「血清状态」右边的「是否测阻断」只读显示免疫方案的是/否。只有方案为「是」且血清状态为已检测、已交接或已销毁时，该列和「更多操作」才显示「阻断实验」。顶部「快捷操作」可筛选未填日期、已填日期但未改为已检测，打开负责人统计或清除表格选区 |
 | 阻断实验 | `/serum/blocking` | `/api/serum/titer/blocking/*` | 小鼠免疫里，紧挨效价实验列表。免疫方案 `measure_blocking` 为「是」，并且在效价列表选鼠确定后才进入。选中的小鼠按小鼠ID顺序写入样本位，最多 24 只，没排到的留空，最右三列仍是无关血清、PC、三种 NC。方案改回「否」只离开列表，不删工单和已填结论。详情顶上按效价工单同一套 `serum_file` 上传原始数据。下面勾选 FACS 或 ELISA，勾了才显示对应的板，没勾不显示。板区标题是「阻断实验板管理」，右上角是「加 FACS 板」「加 ELISA 板」。每块板上面是 Excel 板布局，下面是挂到这块板上的原始数据。勾选和每块板的文件记在 `serum_titer_order.blocking_board`，旧单不回填。结论的小鼠 ID 只列出这次选中做阻断的鼠，靶点里没选的不出现。实验材料仍是抗原/细胞、PC、二抗三张，并排。列表「测序」与效价实验列表同一套，下到发现工作台。项目编号都可点进这张效价单实验 ID 对应的那一个免疫项目，地址是 `/serum/detail?id=` 该项目 id。实验 ID 只在后台用来一对一查找，页面上仍显示项目编号。没有对应项目时不跳，也不按项目编号另找一个。点项目编号不打开阻断详情。权限 `serum.page.titer_order`，菜单开关 `menu.serum.titer_order` |
 | 镁伽流式工单 | `/mega-automation/flow-work-orders`（含 `/detail`） | `/api/mega-automation` | 铺板、校验、下发；Labillion 集成见 flow-work-order 文档 |
 | 工单数据回传 | 无前端 | `/api/order-experiment` | 设备 JSON → 落盘并记 `order_sync` |

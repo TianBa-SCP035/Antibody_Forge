@@ -336,7 +336,7 @@ NGS 入库记录、细胞出库、mRNA 出库各有独立的查看码，三个�
 | `POST` | `/api/molecular-cell/library-orders/inbound_delete` | 实持 `molecular.library_inbound.manage` 或工号 BJ1404 | 删除一整批或一行入库记录。待入库、已完成或待交接且未交接的工单回到待入库并清空库位置（混管 H/K/L 一键入库自动写入的分链 `library_location` 一并清空，不回落成原有位置）；已交接或已取消不删 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/candidates` | `molecular.library.edit` | 按 `order_ids` 或 `filters`（须含建库编号）列出可出库冻存记录；仅 `molecular.library.cell_checkout.review` 或超级管理员可看到冻存位置 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/submit` | `molecular.library.edit` | 同上选择条件加 `cell_bank_ids`，生成一张待审核申请单；返回明细的冻存位置权限同候选 |
-| `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.cell_checkout.view`、`molecular.library.cell_checkout.review`、`molecular.cell_checkout.manage`、总管理或超级管理员 | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表）。冻存位置只向超级管理员或实持细胞审核码的人下发 |
+| `GET` / `POST` | `/api/molecular-cell/library-orders/cell_checkout/list` | `molecular.cell_checkout.view`、`molecular.library.cell_checkout.review`、`molecular.cell_checkout.manage`、总管理或超级管理员 | 按 `status` 列出申请单及明细（含质控结论、说明与图片列表）。传 `page` 或 `limit` 时按筛选结果分页，默认每页 50 张，最多 200 张；两者都不传时兼容旧调用，只返回最近 200 张。冻存位置只向超级管理员或实持细胞审核码的人下发 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/export` | 与列表相同 | 只导出勾中的申请单，一张表，单和单之间空一行。冻存位置列权限同列表 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/review` | 须实持 `molecular.library.cell_checkout.review` | `id`、`approve`、`note`：通过（写出库）或驳回 |
 | `POST` | `/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc` | `molecular.library.cell_checkout.review` | 保存单条出库明细的库管质控结论（`合格`/`不合格`/清空）与说明 |

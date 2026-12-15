@@ -158,6 +158,53 @@ _FLOW_REDETECT_ADD_INPLACE = text(
 )
 
 
+_STRATEGY_URL_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'discovery_synthesis_order' "
+    "AND COLUMN_NAME = 'strategy_url'"
+)
+_STRATEGY_URL_ADD_INSTANT = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN strategy_url VARCHAR(1000) NULL COMMENT '策略地址' "
+    "AFTER eng_result, "
+    "ALGORITHM=INSTANT"
+)
+_STRATEGY_URL_ADD_INPLACE = text(
+    "ALTER TABLE discovery_synthesis_order "
+    "ADD COLUMN strategy_url VARCHAR(1000) NULL COMMENT '策略地址' "
+    "AFTER eng_result, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _ensure_synthesis_strategy_url() -> None:
+    """缺 strategy_url 时只加这一列。旧行留空，不回填。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("synthesis_strategy_url") as acquired:
+            if not acquired:
+                logger.error("合成单策略地址加列没拿到锁")
+                return
+            try:
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_STRATEGY_URL_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_STRATEGY_URL_ADD_INSTANT)
+            except Exception:
+                logger.exception("合成单策略地址 INSTANT 加列失败，改试 INPLACE")
+                with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                    if int(conn.execute(_STRATEGY_URL_EXISTS).scalar() or 0):
+                        return
+                    conn.execute(_STRATEGY_URL_ADD_INPLACE)
+    except Exception:
+        logger.exception("合成单策略地址加列失败")
+
+
 def _ensure_flow_redetect() -> None:
     """缺 flow_redetect 时只加这一列。旧行留空，不回填。"""
     if "pytest" in sys.modules:
@@ -693,6 +740,7 @@ def create_app() -> FastAPI:
         _ensure_blocking_board_column()
         _ensure_serum_step_rna_kind()
         _ensure_synthesis_cell_lines()
+        _ensure_synthesis_strategy_url()
         _ensure_flow_redetect()
         _ensure_group_b_inbound_plasmid_name()
         _ensure_serum_antigen_rna_kind()

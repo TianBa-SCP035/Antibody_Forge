@@ -3499,3 +3499,46 @@ class SynthesisFlowSunPlanTests(DbTestCase):
         self.assertEqual(kept.flow_status, "未检测")
         self.assertFalse(str(kept.flow_plan_date or "").strip())
 
+
+class StrategyUrlFieldTests(DbTestCase):
+    """改造单策略地址：去空白原文保存，空存 NULL，超长和脚本协议拒绝且不改原值。非改造单不写入。"""
+
+    tables = TABLES
+
+    def test_engineering_order_keeps_text_and_rejects_bad_values(self):
+        plain = service.save(self.db, {"target_name": "常规", "order_kind": "常规合成", "strategy_url": "https://skip.example"})
+        self.assertIsNone(plain["strategy_url"])
+
+        saved = service.save(self.db, {
+            "target_name": "改造",
+            "order_kind": "改造",
+            "strategy_url": "  pan.example.com/share/abc  ",
+        })
+        self.assertEqual(saved["strategy_url"], "pan.example.com/share/abc")
+        ftp = service.save(self.db, {"id": saved["id"], "strategy_url": "ftp://files/plan"})
+        self.assertEqual(ftp["strategy_url"], "ftp://files/plan")
+        for blocked in ("javascript:alert(1)", "  data:text/html,hi", "\tvbscript:msg"):
+            with self.assertRaises(ValueError):
+                service.save(self.db, {"id": saved["id"], "strategy_url": blocked})
+            self.assertEqual(self.db.get(DiscoverySynthesisOrder, saved["id"]).strategy_url, "ftp://files/plan")
+        with self.assertRaises(ValueError):
+            service.save(self.db, {"id": saved["id"], "strategy_url": "a" * 1001})
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, saved["id"]).strategy_url, "ftp://files/plan")
+        cleared = service.save(self.db, {"id": saved["id"], "strategy_url": "  "})
+        self.assertIsNone(cleared["strategy_url"])
+        switched = service.save(self.db, {"id": saved["id"], "order_kind": "常规合成", "strategy_url": "https://hidden.example"})
+        self.assertIsNone(switched["strategy_url"])
+
+    def test_pm_can_write_and_affinity_cannot(self):
+        owned = service.save(self.db, {"target_name": "CD9", "pm": "张赞", "order_kind": "改造"})
+        edited = service.save(
+            self.db,
+            {"id": owned["id"], "strategy_url": " https://plan.example/a "},
+            created_by="张赞",
+            scopes=frozenset({"pm"}),
+        )
+        self.assertEqual(edited["strategy_url"], "https://plan.example/a")
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": owned["id"], "strategy_url": "https://no.example"}, scopes=frozenset({"affinity"}))
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, owned["id"]).strategy_url, "https://plan.example/a")
+

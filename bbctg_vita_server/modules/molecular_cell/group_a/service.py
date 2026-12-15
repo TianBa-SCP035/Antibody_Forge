@@ -491,7 +491,8 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
     """改造单下成一张 A组单，A组状态为待构建。仍抄备注到检测备注。
 
     原订单号先抄进 source_order_no，再把生成的内部工单号写回来源单 order_no。
-    来源单 status 改成待构建。已经下过的不回填。手填新建不走这里。
+    来源单的策略地址原样抄进新 A组单；空着就是空。已经下过的不回填，也不改已有 A组单的策略地址。
+    来源单 status 改成待构建。手填新建不走这里。
     """
     source = db.get(_Synthesis, synthesis_id)
     if source is None:
@@ -519,6 +520,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
         eng_method=source.eng_method,
         eng_requirement=source.eng_requirement,
         eng_parent_seq=source.eng_parent_seq,
+        strategy_url=source.strategy_url,
         status=STATUS_PENDING,
         created_by=(created_by or "").strip() or None,
     )

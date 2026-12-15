@@ -921,6 +921,7 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   eng_parent_seq VARCHAR(500) NULL COMMENT '改造序列或母本',
   eng_requirement VARCHAR(1000) NULL COMMENT '改造要求',
   eng_result VARCHAR(500) NULL COMMENT '改造结果',
+  strategy_url VARCHAR(1000) NULL COMMENT '策略地址',
   project_code VARCHAR(64) NULL COMMENT '项目管理编号',
   experiment_id VARCHAR(64) NULL COMMENT '实验号',
   study_type VARCHAR(64) NULL COMMENT '课题类型',

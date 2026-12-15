@@ -160,6 +160,7 @@ class GroupATests(DbTestCase):
         self.assertEqual(saved["eng_method"], "点突变")
         self.assertEqual(saved["eng_requirement"], "改CDR")
         self.assertEqual(saved["eng_parent_seq"], "QVQL")
+        self.assertIsNone(saved["strategy_url"])
         self.assertEqual(saved["status"], service.STATUS_PENDING)
         source.order_no = "CN-LATER"
         source.synthesis_code = "SC-LATER"
@@ -174,6 +175,26 @@ class GroupATests(DbTestCase):
         self.assertEqual(listed["source_synthesis_no"], "SYN-E")
         with self.assertRaisesRegex(ValueError, "已经交过"):
             service.handoff_from_synthesis(self.db, source.id)
+
+    def test_handoff_copies_strategy_url_and_leaves_existing_rows(self):
+        kept = service.save(self.db, {"project_code": "P-KEEP", "strategy_url": "keep.example/a"})
+        source = self._synthesis(
+            synthesis_order_id="SYN-URL",
+            order_no="CN-URL",
+            strategy_url="pan.example.com/share/abc",
+        )
+        created = service.handoff_from_synthesis(self.db, source.id)
+        self.assertEqual(created["strategy_url"], "pan.example.com/share/abc")
+        self.assertEqual(self.db.get(MolecularGroupAOrder, kept["id"]).strategy_url, "keep.example/a")
+        blank = self._synthesis(synthesis_order_id="SYN-URL-BLANK", order_no="CN-BLANK")
+        empty = service.handoff_from_synthesis(self.db, blank.id)
+        self.assertIsNone(empty["strategy_url"])
+        source.strategy_url = "changed.example/b"
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "已经交过"):
+            service.handoff_from_synthesis(self.db, source.id)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, created["id"]).strategy_url, "pan.example.com/share/abc")
+        self.assertEqual(self.db.get(MolecularGroupAOrder, kept["id"]).strategy_url, "keep.example/a")
 
     def test_verification_number_copies_source_or_follows_new_synthesis(self):
         self.assertNotIn("verification_order_no", MolecularGroupAOrder.__table__.columns)
@@ -1272,6 +1293,7 @@ class GroupAHttpPermissionTests(DbTestCase):
             eng_parent_seq="QVQL",
             eng_result="不要抄",
             remark="检测\n备注",
+            strategy_url="pan.example.com/share/abc",
         )
         created = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": source.id})
         self.assertEqual(created.status_code, 200, created.text)
@@ -1288,6 +1310,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertNotIn("eng_result", body)
         self.assertEqual(body["eng_type"], "序列")
         self.assertEqual(body["eng_parent_seq"], "QVQL")
+        self.assertEqual(body["strategy_url"], "pan.example.com/share/abc")
         self.assertEqual(body["source_synthesis_order_id"], source.id)
         again = place.post("/api/molecular-cell/group-a/handoff_synthesis", json={"synthesis_id": source.id})
         self.assertEqual(again.status_code, 422)

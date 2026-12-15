@@ -259,6 +259,7 @@ export const PM_EDIT_FIELD_KEYS = new Set([
   'eng_method',
   'eng_parent_seq',
   'eng_requirement',
+  'strategy_url',
   'remark',
   'transient_cell_line',
   'tumor_cell_line',
@@ -699,6 +700,12 @@ export const FIELDS = defineFields({
     header: { type: 'text', values: 'search' },
     list: { minWidth: 160 },
     sheet: { minWidth: 160 },
+    drawer: { wide: true },
+  },
+  strategy_url: {
+    label: '策略地址',
+    type: 'text',
+    max: 1000,
     drawer: { wide: true },
   },
 });
@@ -1331,7 +1338,7 @@ const [ENGINEERING_SECTION] = editorSections(FIELDS, [
   {
     title: '改造信息',
     accent: true,
-    fields: ['eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result'],
+    fields: ['eng_type', 'eng_method', 'eng_parent_seq', 'eng_requirement', 'eng_result', 'strategy_url'],
   },
 ]);
 export const EDITOR_SECTIONS = [QUEUE_SECTION, ...DETAIL_SECTIONS];

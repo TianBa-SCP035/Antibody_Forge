@@ -203,6 +203,7 @@ PM_EDIT_FIELDS = frozenset(
         "eng_method",
         "eng_parent_seq",
         "eng_requirement",
+        "strategy_url",
         "remark",
         "transient_cell_line",
         "tumor_cell_line",
@@ -1711,6 +1712,26 @@ def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str,
     row.flow_recheck = False
 
 
+_STRATEGY_LEADING = "".join(chr(code) for code in range(0x21))
+_FORBIDDEN_STRATEGY_PREFIXES = ("javascript:", "data:", "vbscript:")
+
+
+def _clean_strategy_url(value: Any) -> str | None:
+    """去掉首尾空白后原样保存。空存 NULL。不限协议，不补 https。javascript、data、vbscript 拒绝。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    field = FIELDS["strategy_url"]
+    if field.max_length and len(text) > field.max_length:
+        raise ValueError(f"{field.label}不能超过 {field.max_length} 个字符")
+    folded = text.replace("\t", "").replace("\n", "").replace("\r", "").lstrip(_STRATEGY_LEADING).lower()
+    if folded.startswith(_FORBIDDEN_STRATEGY_PREFIXES):
+        raise ValueError(f"{field.label}不能使用 javascript、data 或 vbscript")
+    return text
+
+
 def _apply_fields(
     row: DiscoverySynthesisOrder,
     data: dict[str, Any],
@@ -1748,6 +1769,10 @@ def _apply_fields(
             value = _normalize_target_color(raw)
         elif field in _CELL_LINE_FIELDS:
             value = _normalize_cell_line(field, raw)
+        elif field == "strategy_url":
+            if row.order_kind != ORDER_KIND_ENGINEERING:
+                continue
+            value = _clean_strategy_url(raw)
         elif field == "is_rechoose":
             value = normalize_choice(raw, RECHOOSE_OPTIONS, "是否补挑", nullable=True)
         elif field == "target_codes":

@@ -177,6 +177,7 @@ class DiscoverySynthesisOrder(Base):
     eng_parent_seq: Mapped[str | None] = mapped_column(String(500), comment="改造序列或母本")
     eng_requirement: Mapped[str | None] = mapped_column(String(1000), comment="改造要求")
     eng_result: Mapped[str | None] = mapped_column(String(500), comment="改造结果")
+    strategy_url: Mapped[str | None] = mapped_column(String(1000), comment="策略地址")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目管理编号")
     experiment_id: Mapped[str | None] = mapped_column(String(64), comment="实验号")
     study_type: Mapped[str | None] = mapped_column(String(64), comment="课题类型")
@@ -252,6 +253,7 @@ class DiscoverySynthesisOrder(Base):
             "eng_parent_seq": self.eng_parent_seq,
             "eng_requirement": self.eng_requirement,
             "eng_result": self.eng_result,
+            "strategy_url": self.strategy_url,
             "project_code": self.project_code,
             "experiment_id": self.experiment_id,
             "study_type": self.study_type,

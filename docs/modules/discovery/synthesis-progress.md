@@ -19,7 +19,7 @@
 |---|---|---|
 | `discovery.page.synthesis_progress` | 查看与外部订单核对 | 访问页面；`/check_remote` 可能绑定 One 记录并回填本地字段；调用 `/list`、`/column_values`、`/options`、`/recorded_targets`、`/check_remote`、`/export_list`。不具 `edit` 时 `synthetic_corp`（合成公司）一律返回 `***`（列表、核对结果与候选、来源快照与差异、保存返回、导出），`options.synthetic_corps` 为空，按合成公司的筛选、表头筛选与排序被忽略，`/column_values` 取合成公司返回 403；具 `eng_edit` 时改造类工单（见下行）的合成公司保留原值，`options.synthetic_corps` 照常返回 |
 | `discovery.synthesis_progress.edit` | 全部编辑（`full`） | 新建工单、抽屉「加单」、修改全部可写字段（含 `target_color` 靶点底色标记）、调整队列排序、「认领」按钮在负责人为空与 `无人问津` 间切换（标记为 `无人问津` 即开放 PM 认领）、删除未关联 One 的任意状态工单、采用外部来源最新值（`/adopt_source`）、手动触发 One 库全量同步（`/sync_now`） |
-| `discovery.synthesis_progress.pm_edit` | PM 操作（`pm`） | 新建工单（`pm` 自动填本人，不可填 `owner`）、抽屉「加单」、认领 `无人问津` 批次（`/claim`，不限工单归属），认领后 7 天内可退回 `无人问津`，不能改给他人；负责人与 `pm` 都为空的批次「认领」即把 `pm` 设为本人；修改字段、调整队列排序（`/reorder`）、删除未关联 One 的 `待下单` 工单仅限归属本人的工单：`owner` 是具体人员时只归负责人，`owner` 为空或 `无人问津` 时归 `pm`；可编辑字段（`PM_EDIT_FIELDS`）：`priority`、`sort_order`、`order_kind`、`supply_mode`、`owner`（`无人问津` → 本人，或 7 天内本人 → `无人问津`）、`project_code`、`study_type`、`target_name`、`target_codes`、`mouse_strain`、`eng_type`、`eng_method`、`eng_parent_seq`、`eng_requirement`、`remark`、`transient_cell_line`、`tumor_cell_line`（不可改 `pm`、`experiment_id`、`target_type`、`status`、`eng_result`、合成订单及到货验证字段） |
+| `discovery.synthesis_progress.pm_edit` | PM 操作（`pm`） | 新建工单（`pm` 自动填本人，不可填 `owner`）、抽屉「加单」、认领 `无人问津` 批次（`/claim`，不限工单归属），认领后 7 天内可退回 `无人问津`，不能改给他人；负责人与 `pm` 都为空的批次「认领」即把 `pm` 设为本人；修改字段、调整队列排序（`/reorder`）、删除未关联 One 的 `待下单` 工单仅限归属本人的工单：`owner` 是具体人员时只归负责人，`owner` 为空或 `无人问津` 时归 `pm`；可编辑字段（`PM_EDIT_FIELDS`）：`priority`、`sort_order`、`order_kind`、`supply_mode`、`owner`（`无人问津` → 本人，或 7 天内本人 → `无人问津`）、`project_code`、`study_type`、`target_name`、`target_codes`、`mouse_strain`、`eng_type`、`eng_method`、`eng_parent_seq`、`eng_requirement`、`strategy_url`（只在订单性质为改造时写入）、`remark`、`transient_cell_line`、`tumor_cell_line`（不可改 `pm`、`experiment_id`、`target_type`、`status`、`eng_result`、合成订单及到货验证字段） |
 | `discovery.synthesis_progress.eng_edit` | 改造实验员（`eng`） | 管全部改造类工单（不看下单人或负责人）：`order_kind == '改造'`，或 `supply_mode` 为 `内部转染` / `改亚型`。新建只能建这类工单，`order_sender` 自动填本人显示名（关联 One 后照常跟随 One），`pm` 默认本人、可改，不可填 `owner`；这类工单可修改除 `owner`、`target_color` 及亲和力 / 流式字段外的全部可写字段（`ENG_EDIT_FIELDS`，含 `status`、合成订单与到货字段、`synthetic_corp`），可调整队列排序（`/reorder`），可删除其中未关联 One 的任意状态工单；保存后不能把工单改成非改造类。不能认领，不能采用来源差异或手动同步 |
 | `discovery.synthesis_progress.affinity_edit` | 亲和力实验员（`affinity`） | 仅可修改已有工单（不可新建）；可编辑字段（`AFFINITY_EDIT_FIELDS`）：`affinity_status`、`affinity_owner`、`affinity_result`、`affinity_date`、`report_reason`；可上传和删除列表上的亲和力结果 Excel 和原始数据文件夹。不能打回 `已完成` 工单（`检测中` 工单里单项完成仍可改回） |
 | `discovery.synthesis_progress.flow_edit` | 流式实验员（`flow`） | 仅可修改已有工单（不可新建）；可编辑字段（`FLOW_EDIT_FIELDS`）：`flow_status`、`flow_date`、`flow_note`、`flow_recheck`、`flow_recheck_note`、`flow_detect_item`、`flow_tumor_line`、`flow_has_cell`、`flow_plan_date`、`flow_redetect`；可上传和删除列表上的流式PPT、流式Excel。主状态 `已完成` 时，流式页的状态（含待检测）和重检勾选、备注仍可改，合成与验证点太阳确定也能把流式写成 `需重检` 并清空两个日期，主状态从 `已完成` 写成 `检测中`。待做PPT 时能改计划检测日期，优先于完成。流式已完成，或主状态已完成且流式不是待做PPT、也不是需重检时不能改，先点太阳变成需重检才能改。有流式日期且不是需重检、也不是待做PPT时也不能改。旧的 `流式待检测` / `流式已完成` / `流式不适用` 仍不可改，亲和力状态仍按完成锁。同时具备 `affinity_edit` 与 `flow_edit` 时，可在有未出原因时把亲和力标为已完成，可把 `已完成` 工单「打回待检测」（见第 3 节），可把任何未取消的工单改为 `已取消`（不能从 `已取消` 改回）；`status` 不能做其他修改。不能改 `transient_cell_line`、`tumor_cell_line` |
@@ -74,6 +74,7 @@
 | `eng_type` | 改造类型 | 最长 128；预设：`亲和力`、`人源化`、`去PTM`、`Tm`、`PI`、`亲水性`、`稳定性`、`CIC`、`HIC`、`Tagg`、`糖基化`、`氧化风险`、`脱酰胺风险`、`同家族交叉`、`VHH序列改造`、`改亚型`、`其他`，支持多选与自填，按预设顺序以顿号拼接 |
 | `eng_method` | 改造方式 | 最长 128；预设：`AI`、`NGS姐妹克隆`、`理性设计`、`饱和突变`、`其他`，支持多选与自填，按预设顺序以顿号拼接 |
 | `eng_parent_seq` / `eng_requirement` / `eng_result` | 改造详情字段 | 改造序列或母本（最长 500）、改造要求（最长 1000）、改造结果（最长 500），均保留换行 |
+| `strategy_url` | 策略地址 | 只在订单性质为改造的抽屉里，紧挨改造结果下面。非改造单不显示，保存时也不写入。去首尾空白后原文保存，不限 `http` 或 `https`，不自动补协议。空着存 `NULL`，最长 1000，超长拒绝、不截断、不改原值。`javascript:`、`data:`、`vbscript:` 拒绝。列表、Excel 和流式待检测列表都没有这一列。旧单不回填 |
 | `project_code` / `experiment_id` / `study_type` / `pm` | 项目串联字段 | 各最长 64；`experiment_id` 仅用于跨模块关联与搜索，前端表格与抽屉不展示该列 |
 | `supernatant_checked_at` | 上清补查时间 | 只读；最近一次向合成公司查询上清板布局的时间（定时补查或抽屉里手动查询都会写），见 §7 |
 | `created_by` / `created_at` / `updated_at` | 审计字段 | 创建人与创建/更新时间；序列化输出另附计算字段 `drift_fields` 与 `has_drift`，以及按订单号（不区分大小写）汇总的上清孔位 `supernatant`：`wells`（已收孔位数，含未合成）、`not_synthesized`（未合成个数）、`first_received_at`（首次接收时间） |
@@ -81,6 +82,8 @@
 生产进程启动时，若 `discovery_synthesis_order` 还没有 `transient_cell_line`、`tumor_cell_line`，只加这两列（`VARCHAR(200)` 可空，紧挨检测备注）。已经有就不再加。local、test、prod 是同一个库，只在 `app_env=prod` 且 MySQL 上跑。先 `ALGORITHM=INSTANT` 且不带 LOCK，失败再 `ALGORITHM=INPLACE, LOCK=NONE`。失败只记日志，不打断启动。不回填旧单。
 
 同一段启动里，若还没有 `flow_redetect`，只加这一列（`TINYINT(1)` 可空，紧挨 `flow_plan_date`）。已经有就不再加。同样只在 `app_env=prod` 且 MySQL 上跑。先 `ALGORITHM=INSTANT` 且不带 LOCK，失败再另起一句 `ALGORITHM=INPLACE, LOCK=NONE`。失败只记日志，不打断启动。旧行留空，不回填。
+
+同一段启动里，若还没有 `strategy_url`，只加这一列（`VARCHAR(1000)` 可空，紧挨 `eng_result`）。已经有就不再加。同样只在 `app_env=prod` 且 MySQL 上跑。先 `ALGORITHM=INSTANT` 且不带 LOCK，失败再另起一句 `ALGORITHM=INPLACE, LOCK=NONE`。失败只记日志，不打断启动。旧行留空，不回填。
 
 服务启动不改写工单状态或排队顺序。
 

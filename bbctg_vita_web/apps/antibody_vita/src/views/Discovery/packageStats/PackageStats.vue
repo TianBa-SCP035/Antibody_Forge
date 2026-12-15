@@ -1,65 +1,46 @@
 <template>
-  <div class="package-stats-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">分包统计</h1>
-        <p class="page-subtitle">按靶点和鼠型看人数据包、人&猴数据包。没统计成功前不把 0 当成结果。</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">{{ summaryText }}</span>
-      </div>
-    </div>
+  <div class="workbench-list-page">
+    <WorkbenchPageHeader
+      title="分包统计"
+      subtitle="按靶点和鼠型看人数据包、人&猴数据包。没统计成功前不把 0 当成结果。"
+      :summary="summaryText"
+    />
 
-    <section class="workbench-panel">
-      <div class="stats-strip package-stats">
-        <button type="button" class="stat-tile stat-tile-interactive stat-slate" :class="{ 'stat-tile-active': view === 'all' }" @click="setView('all')">
-          <span class="stat-copy"><span class="stat-label">靶点 × 鼠型</span><small>覆盖 {{ summary.targets }} 个靶点</small></span>
-          <strong class="stat-value">{{ summary.rows }}</strong>
-        </button>
-        <button type="button" class="stat-tile stat-tile-interactive stat-blue" :class="{ 'stat-tile-active': view === 'gap' }" @click="setView('gap')">
-          <span class="stat-copy"><span class="stat-label">人数据包缺口</span><small>{{ coverageNote(summary.human_existing, summary.human_expected) }}</small></span>
-          <strong class="stat-value">{{ summary.human_gap }}</strong>
-        </button>
-        <button type="button" class="stat-tile stat-tile-interactive stat-purple" :class="{ 'stat-tile-active': view === 'gap' }" @click="setView('gap')">
-          <span class="stat-copy"><span class="stat-label">人&猴数据包缺口</span><small>{{ coverageNote(summary.dual_existing, summary.dual_expected) }}</small></span>
-          <strong class="stat-value">{{ summary.dual_gap }}</strong>
-        </button>
-        <button type="button" class="stat-tile stat-tile-interactive stat-orange" :class="{ 'stat-tile-active': view === 'linkage' }" @click="setView('linkage')">
-          <span class="stat-copy"><span class="stat-label">需联动</span><small>已统计、有缺口且无可补挑</small></span>
-          <strong class="stat-value">{{ summary.linkage }}</strong>
-        </button>
-      </div>
-    </section>
+    <WorkbenchStatusTiles :items="statusTiles" :stats="tileStats" :active="tileActive" @select="setView" />
 
-    <div class="filter-strip">
-      <ElButton :type="view === 'all' ? 'primary' : 'default'" @click="setView('all')">全部</ElButton>
-      <ElButton :type="view === 'gap' ? 'primary' : 'default'" @click="setView('gap')">有缺口</ElButton>
-      <ElButton :type="view === 'linkage' ? 'primary' : 'default'" @click="setView('linkage')">需联动</ElButton>
-      <ElButton :type="view === 'pending' ? 'primary' : 'default'" @click="setView('pending')">待统计</ElButton>
+    <div class="filter-strip list-filter-controls">
       <ElInput v-model="keyword" class="filter-keyword" clearable placeholder="搜索靶点或靶点编号" @keyup.enter="search" @clear="search" />
       <ElSelect v-model="mouseType" class="filter-select" clearable placeholder="全部鼠型" @change="search">
         <ElOption v-for="item in mouseOptions" :key="item" :label="item" :value="item" />
       </ElSelect>
+      <ElSelect v-model="view" class="filter-select filter-status" placeholder="全部统计" @change="search">
+        <ElOption label="全部统计" value="all" />
+        <ElOption label="有缺口" value="gap" />
+        <ElOption label="需联动" value="linkage" />
+        <ElOption label="待统计" value="pending" />
+      </ElSelect>
       <ElSelect v-model="projectStatus" class="filter-select filter-status" clearable placeholder="全部课题状态" @change="search">
         <ElOption v-for="item in projectStatuses" :key="item" :label="item" :value="item" />
       </ElSelect>
-      <ElButton type="primary" @click="search">查询</ElButton>
+      <div class="list-filter-actions">
+        <ElButton class="list-filter-action-button" type="primary" @click="search">查询</ElButton>
+      </div>
     </div>
 
-    <ElCard shadow="never" class="list-table-card">
-      <ElTable v-loading="loading" :data="items" size="small" row-key="id" class="package-table" empty-text="当前筛选条件下没有匹配的组合">
+    <WorkbenchTableCard :query="listQuery" :total="total" @size-change="handleSizeChange" @current-change="handleCurrentChange">
+      <ElTable v-loading="loading" :data="items" size="large" border row-key="id" class="list-data-table" empty-text="当前筛选条件下没有匹配的组合">
         <ElTableColumn label="靶点" min-width="120" fixed>
           <template #default="{ row }">
-            <div class="target-name">{{ row.name }}</div>
-            <div class="target-code">{{ row.snum }}</div>
+            <div>{{ row.name }}</div>
+            <div class="cell-caption">{{ row.snum }}</div>
           </template>
         </ElTableColumn>
         <ElTableColumn label="鼠型" width="72" align="center">
-          <template #default="{ row }"><span class="mouse-tag">{{ row.mouse_type }}</span></template>
+          <template #default="{ row }">{{ row.mouse_type }}</template>
         </ElTableColumn>
         <ElTableColumn label="负责人" width="110">
           <template #default="{ row }">
-            <ElInput v-if="canEdit" v-model="row.owner" size="small" maxlength="64" @blur="save(row, 'owner')" />
+            <ElInput v-if="canEdit" v-model="row.owner" maxlength="64" @blur="save(row, 'owner')" />
             <span v-else>{{ row.owner || '—' }}</span>
           </template>
         </ElTableColumn>
@@ -71,102 +52,87 @@
             <template #default="{ row }">{{ countText(row, 'human_monkey_binding_clone_count') }}</template>
           </ElTableColumn>
         </ElTableColumn>
-        <ElTableColumn label="人数据包" align="center" label-class-name="pkg-human">
-          <ElTableColumn label="现有" width="68" align="center" label-class-name="pkg-human">
+        <ElTableColumn label="人数据包" align="center">
+          <ElTableColumn label="现有" width="72" align="center">
             <template #default="{ row }">{{ countText(row, 'human_existing_package_count') }}</template>
           </ElTableColumn>
-          <ElTableColumn label="预期" width="88" align="center" label-class-name="pkg-human">
+          <ElTableColumn label="预期" width="96" align="center">
             <template #default="{ row }">
-              <ElInputNumber v-if="canEdit" v-model="row.human_expected_package_count" size="small" :min="0" :controls="false" @blur="save(row, 'human_expected_package_count')" />
+              <ElInputNumber v-if="canEdit" v-model="row.human_expected_package_count" :min="0" :controls="false" @blur="save(row, 'human_expected_package_count')" />
               <span v-else>{{ row.human_expected_package_count }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="缺口" width="68" align="center" label-class-name="pkg-human">
+          <ElTableColumn label="缺口" width="72" align="center">
             <template #default="{ row }">
-              <span v-if="row.counts_confirmed" class="gap-value" :class="gapClass(row.human_package_gap)">{{ row.human_package_gap }}</span>
-              <span v-else class="muted">—</span>
+              <span v-if="row.counts_confirmed" :class="{ 'is-gap': Number(row.human_package_gap) > 0 }">{{ row.human_package_gap }}</span>
+              <span v-else class="cell-caption">—</span>
             </template>
           </ElTableColumn>
         </ElTableColumn>
-        <ElTableColumn label="人&猴数据包" align="center" label-class-name="pkg-dual">
-          <ElTableColumn label="现有" width="68" align="center" label-class-name="pkg-dual">
+        <ElTableColumn label="人&猴数据包" align="center">
+          <ElTableColumn label="现有" width="72" align="center">
             <template #default="{ row }">{{ countText(row, 'human_monkey_existing_package_count') }}</template>
           </ElTableColumn>
-          <ElTableColumn label="预期" width="88" align="center" label-class-name="pkg-dual">
+          <ElTableColumn label="预期" width="96" align="center">
             <template #default="{ row }">
-              <ElInputNumber v-if="canEdit" v-model="row.human_monkey_expected_package_count" size="small" :min="0" :controls="false" @blur="save(row, 'human_monkey_expected_package_count')" />
+              <ElInputNumber v-if="canEdit" v-model="row.human_monkey_expected_package_count" :min="0" :controls="false" @blur="save(row, 'human_monkey_expected_package_count')" />
               <span v-else>{{ row.human_monkey_expected_package_count }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="缺口" width="68" align="center" label-class-name="pkg-dual">
+          <ElTableColumn label="缺口" width="72" align="center">
             <template #default="{ row }">
-              <span v-if="row.counts_confirmed" class="gap-value" :class="gapClass(row.human_monkey_package_gap)">{{ row.human_monkey_package_gap }}</span>
-              <span v-else class="muted">—</span>
+              <span v-if="row.counts_confirmed" :class="{ 'is-gap': Number(row.human_monkey_package_gap) > 0 }">{{ row.human_monkey_package_gap }}</span>
+              <span v-else class="cell-caption">—</span>
             </template>
           </ElTableColumn>
         </ElTableColumn>
         <ElTableColumn label="课题状态" min-width="150">
           <template #default="{ row }">
-            <ElSelect v-if="canEdit" v-model="row.project_status" size="small" clearable placeholder="未填" @change="save(row, 'project_status')">
+            <ElSelect v-if="canEdit" v-model="row.project_status" clearable placeholder="未填" @change="save(row, 'project_status')">
               <ElOption v-for="item in projectStatuses" :key="item" :label="item" :value="item" />
             </ElSelect>
-            <span v-else-if="row.project_status" class="state" :class="statusTone(row.project_status)">{{ row.project_status }}</span>
-            <span v-else class="muted">—</span>
+            <span v-else>{{ row.project_status || '—' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="统计" width="108">
           <template #default="{ row }">
             <div>{{ statisticsLabel(row) }}</div>
-            <div class="target-code">{{ row.statistics_time ? row.statistics_time.slice(0, 16) : '' }}</div>
+            <div class="cell-caption">{{ row.statistics_time ? row.statistics_time.slice(0, 16) : '' }}</div>
           </template>
         </ElTableColumn>
         <ElTableColumn label="提示" min-width="180">
           <template #default="{ row }">
-            <span class="hint" :class="{ urgent: row.counts_confirmed && row.gap_hint }">{{ row.gap_hint || statisticsLabel(row) }}</span>
+            <span :class="{ 'is-gap': row.counts_confirmed && row.gap_hint }">{{ row.gap_hint || statisticsLabel(row) }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn label="PM反馈信息" min-width="160">
           <template #default="{ row }">
-            <ElInput v-if="canEdit" v-model="row.pm_feedback" size="small" @blur="save(row, 'pm_feedback')" />
-            <span v-else class="feedback">{{ row.pm_feedback || '—' }}</span>
+            <ElInput v-if="canEdit" v-model="row.pm_feedback" @blur="save(row, 'pm_feedback')" />
+            <span v-else>{{ row.pm_feedback || '—' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="88" fixed="right">
+        <ElTableColumn label="操作" width="88" fixed="right" class-name="action-column-cell">
           <template #default="{ row }">
-            <ElButton size="small" :loading="refreshingId === row.id" @click="refresh(row)">刷新</ElButton>
+            <ElButton class="list-table-action-btn" :loading="refreshingId === row.id" @click="refresh(row)">刷新</ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
-      <div class="table-footer">
-        <span>缺口按预期减去现有，小于 0 时记 0。统计任务不改预期、负责人、课题状态和 PM 反馈。</span>
-        <ElPagination
-          v-model:current-page="page"
-          v-model:page-size="limit"
-          layout="total, prev, pager, next"
-          :total="total"
-          @current-change="load"
-        />
-      </div>
-    </ElCard>
+    </WorkbenchTableCard>
   </div>
 </template>
 
 <script>
-import { ElButton, ElCard, ElInput, ElInputNumber, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn } from 'element-plus'
+import { ElButton, ElInput, ElInputNumber, ElOption, ElSelect, ElTable, ElTableColumn } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
+import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
+import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { fetchPackageStats, PACKAGE_STATS_EDIT, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
 
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
-const STATUS_TONE = {
-  可补挑的都补完: 'exhausted',
-  不可补挑: 'unavailable',
-  可补未挑: 'available',
-  可补已挑未出结果: 'waiting',
-  已上机未挑选: 'fresh',
-}
 const STATISTICS_LABEL = {
   PENDING: '待统计',
   RUNNING: '统计中',
@@ -177,7 +143,18 @@ const STATISTICS_LABEL = {
 
 export default {
   name: 'PackageStats',
-  components: { ElButton, ElCard, ElInput, ElInputNumber, ElOption, ElPagination, ElSelect, ElTable, ElTableColumn },
+  components: {
+    ElButton,
+    ElInput,
+    ElInputNumber,
+    ElOption,
+    ElSelect,
+    ElTable,
+    ElTableColumn,
+    WorkbenchPageHeader,
+    WorkbenchStatusTiles,
+    WorkbenchTableCard,
+  },
   data() {
     return {
       loading: false,
@@ -202,6 +179,28 @@ export default {
     },
     summaryText() {
       return `${this.summary.targets} 个靶点 · ${this.summary.rows} 组`
+    },
+    listQuery() {
+      return { page: this.page, limit: this.limit }
+    },
+    tileStats() {
+      return {
+        all: this.summary.rows,
+        human: this.summary.human_gap,
+        dual: this.summary.dual_gap,
+        linkage: this.summary.linkage,
+      }
+    },
+    tileActive() {
+      return this.view === 'gap' ? ['human', 'dual'] : this.view
+    },
+    statusTiles() {
+      return [
+        { status: 'all', label: '靶点 × 鼠型', hint: `覆盖 ${this.summary.targets} 个靶点`, tone: 'stat-slate' },
+        { status: 'human', label: '人数据包缺口', hint: this.coverageNote(this.summary.human_existing, this.summary.human_expected), tone: 'stat-blue' },
+        { status: 'dual', label: '人&猴数据包缺口', hint: this.coverageNote(this.summary.dual_existing, this.summary.dual_expected), tone: 'stat-purple' },
+        { status: 'linkage', label: '需联动', hint: '已统计、有缺口且无可补挑', tone: 'stat-orange' },
+      ]
     },
   },
   created() {
@@ -247,17 +246,20 @@ export default {
       this.load()
     },
     setView(view) {
-      this.view = view
+      this.view = view === 'human' || view === 'dual' ? 'gap' : view
       this.search()
+    },
+    handleCurrentChange(page) {
+      this.page = page
+      this.load()
+    },
+    handleSizeChange(limit) {
+      this.limit = limit
+      this.page = 1
+      this.load()
     },
     countText(row, key) {
       return row.counts_confirmed ? row[key] : '—'
-    },
-    gapClass(value) {
-      return Number(value) > 0 ? 'missing' : 'ok'
-    },
-    statusTone(status) {
-      return STATUS_TONE[status] || 'fresh'
     },
     statisticsLabel(row) {
       return STATISTICS_LABEL[row.statistics_status] || '待统计'
@@ -299,32 +301,13 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.package-stats-page .package-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.filter-keyword { width: 200px; }
-.filter-select { width: 128px; }
-.filter-status { width: 168px; }
-.list-table-card :deep(.el-card__body) { padding: 0; }
-.package-table { width: 100%; }
-.package-table :deep(.el-input-number) { width: 72px; }
-.target-name { color: var(--el-color-primary); font-weight: 650; line-height: 1.3; }
-.target-code { color: var(--el-text-color-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
-.mouse-tag { display: inline-block; padding: 1px 6px; color: var(--el-text-color-regular); font-size: 12px; font-weight: 650; background: var(--el-fill-color); border-radius: 4px; }
-.gap-value { display: inline-block; min-width: 22px; padding: 0 5px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; border-radius: 4px; }
-.gap-value.missing { color: var(--el-color-danger); background: var(--el-color-danger-light-9); }
-.gap-value.ok { color: var(--el-color-success); background: var(--el-color-success-light-9); }
-.state { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 600; white-space: nowrap; }
-.state::before { width: 6px; height: 6px; content: ''; background: currentColor; border-radius: 50%; }
-.state.unavailable { color: var(--el-color-danger); }
-.state.waiting { color: var(--el-color-warning); }
-.state.available { color: var(--el-color-primary); }
-.state.exhausted, .state.fresh { color: var(--el-text-color-secondary); }
-.hint, .feedback, .muted { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
-.hint.urgent { color: var(--el-color-danger); }
-.package-table :deep(th.pkg-human) { color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
-.package-table :deep(th.pkg-dual) { color: #6d28d9; background: color-mix(in srgb, #8b5cf6 14%, var(--el-fill-color-blank)); }
-.table-footer { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 12px 10px; color: var(--el-text-color-secondary); font-size: 12px; border-top: 1px solid var(--el-border-color-lighter); }
-@media (max-width: 900px) {
-  .package-stats-page .package-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .table-footer { flex-direction: column; align-items: flex-start; }
+.filter-keyword { width: 220px; }
+.filter-select { width: 140px; }
+.filter-status { width: 180px; }
+.list-data-table :deep(.el-input-number) { width: 88px; }
+.cell-caption {
+  color: var(--el-text-color-secondary);
+  font-size: var(--list-caption-font-size);
 }
+.is-gap { color: var(--el-color-danger); }
 </style>

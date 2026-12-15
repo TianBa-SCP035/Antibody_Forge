@@ -325,8 +325,12 @@ def _should_repost(row: TargetProjectStatistics) -> bool:
     return (row.statistics_status or "PENDING") in {"FAILED", "RUNNING", "SUCCESS"}
 
 
-def run_batch(db: Session, *, client=affinity_bind) -> dict:
+def run_batch(db: Session, *, client=affinity_bind, on_item=None) -> dict:
     """补齐鼠型后按 ONE 候选清单统计。清单失败不改已有计数。"""
+
+    def note(message: str) -> None:
+        if on_item:
+            on_item(message)
     base = sync_base_rows(db)
     if not client.configured():
         return {"skipped": True, "message": "未配置亲和力分包接口", **base}
@@ -339,7 +343,8 @@ def run_batch(db: Session, *, client=affinity_bind) -> dict:
         return {"skipped": True, "message": "候选清单为空，本批暂停，没有清零", **base}
     wanted = {_pair(snum, mouse) for snum, mouse in pairs}
     summary = {**base, "candidates": len(pairs), "success": 0, "no_data": 0, "failed": 0, "skipped": 0, "repost": 0}
-    for row in vita_rows:
+    note(f"候选 {len(pairs)} 组，本地 {len(vita_rows)} 行")
+    for index, row in enumerate(vita_rows, start=1):
         key = _pair(row.snum, row.mouse_type)
         if key in wanted or _should_repost(row):
             if key not in wanted:
@@ -347,21 +352,26 @@ def run_batch(db: Session, *, client=affinity_bind) -> dict:
             version = int(row.statistics_version or 0)
             if not _claim(db, row, version):
                 summary["skipped"] += 1
+                note(f"{index}/{len(vita_rows)} {row.snum} {row.mouse_type} 跳过")
                 continue
             try:
                 counts = client.package_statistics(row.snum, row.mouse_type)
             except affinity_bind.AffinityBindError as exc:
                 _write_failure(db, row, version + 1, str(exc))
                 summary["failed"] += 1
+                note(f"{index}/{len(vita_rows)} {row.snum} {row.mouse_type} 失败：{exc}")
                 if exc.stop_batch:
                     summary["message"] = str(exc)
                     return summary
                 continue
             if _write_counts(db, row, version + 1, counts, "SUCCESS"):
                 summary["success"] += 1
+                note(f"{index}/{len(vita_rows)} {row.snum} {row.mouse_type} 已写入")
             else:
                 summary["skipped"] += 1
+                note(f"{index}/{len(vita_rows)} {row.snum} {row.mouse_type} 跳过")
             continue
         outcome = _mark_no_data(db, row)
         summary[outcome if outcome in summary else "skipped"] += 1
+        note(f"{index}/{len(vita_rows)} {row.snum} {row.mouse_type} {outcome}")
     return summary

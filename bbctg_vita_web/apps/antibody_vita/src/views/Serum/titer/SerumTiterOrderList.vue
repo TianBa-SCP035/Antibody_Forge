@@ -529,7 +529,12 @@
           <template #default="{ row }">
             <span class="blocking-state">
               <span>{{ row.measure_blocking === '是' ? '是' : '否' }}</span>
-              <el-button v-if="showBlockingEntry(row)" type="primary" link @click="goBlocking(row)">阻断实验</el-button>
+              <el-button
+                v-if="showBlockingEntry(row)" type="primary" link
+                :disabled="!canEditTiterOrderRecord(row) || !row.experiment_id"
+                :title="!canEditTiterOrderRecord(row) ? '您没有权限编辑此工单' : !row.experiment_id ? '缺少实验号' : ''"
+                @click="goBlocking(row)"
+              >阻断实验</el-button>
             </span>
           </template>
         </el-table-column>

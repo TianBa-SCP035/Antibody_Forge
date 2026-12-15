@@ -7,32 +7,34 @@
     />
 
     <div class="filter-strip list-filter-controls">
-      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" :disabled="confirming || adding" @change="onWeekChange">
+      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" aria-label="选择周次" :disabled="confirming || adding" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       <span v-if="selectedCount" class="selection-summary">
         跨页已选 {{ selectedCount }} 条<template v-if="canEdit">，可确认 {{ visibleSelectedCount }} 条</template>
       </span>
-      <ElButton v-if="canEdit" type="primary" plain :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
-      <ElButton
-        v-if="canEdit"
-        plain
-        type="success"
-        :disabled="adding || confirming || !visibleSelectedCount"
-        :loading="confirming && !confirmingKey"
-        @click="confirmSelected"
-      >
-        确认所选
-      </ElButton>
-      <ElButton plain :loading="exporting" @click="exportVisible">导出所选</ElButton>
+      <div class="list-filter-actions">
+        <ElButton v-if="canEdit" class="list-filter-action-button" type="success" :icon="Plus" :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
+        <ElButton
+          v-if="canEdit"
+          class="list-filter-action-button"
+          type="primary"
+          :icon="CircleCheck"
+          :disabled="adding || confirming || !visibleSelectedCount"
+          :loading="confirming && !confirmingKey"
+          @click="confirmSelected"
+        >
+          确认所选
+        </ElButton>
+        <ElButton class="list-filter-action-button" type="warning" :icon="Download" :loading="exporting" @click="exportVisible">导出所选</ElButton>
+      </div>
     </div>
 
     <WorkbenchTableCard
       class="handoff-table-card"
       :query="listQuery"
       :total="displayRows.length"
-      :page-sizes="[20, 50, 100, 200, 500]"
       @current-change="listQuery.page = $event"
       @size-change="handleSizeChange"
     >
@@ -48,11 +50,9 @@
         class="list-data-table"
         :empty-text="tableEmptyText"
         :header-cell-class-name="headerCellClassName"
-        :row-class-name="manualRowClass"
         @header-click="onTableHeaderClick"
-        @row-click="onManualRow"
       >
-        <ElTableColumn width="50" align="center" fixed="left">
+        <ElTableColumn width="50" align="center" fixed="left" :resizable="false">
           <template #header>
             <ElCheckbox
               v-if="selectableRows.length"
@@ -152,31 +152,36 @@
             <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
           </template>
         </ElTableColumn>
-        <ElTableColumn :label="canEdit ? '操作' : '状态'" :width="canEdit && hasManualRows ? 160 : 96" align="center" fixed="right" class-name="action-column-cell">
+        <ElTableColumn :label="canEdit ? '操作' : '状态'" :width="canEdit && hasManualRows ? 160 : 96" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
           <template #default="{ row }">
-            <ElButton
-              v-if="canEdit && row.manual && row.source_key"
-              class="list-table-action-btn"
-              plain
-              :disabled="adding || confirming"
-              @click.stop="onManualRow(row)"
-            >
-              修改
-            </ElButton>
-            <ElButton
-              v-if="canEdit && row.can_confirm"
-              class="list-table-action-btn"
-              type="success"
-              plain
-              :loading="confirmingKey === row.source_key"
-              :disabled="adding || (confirming && confirmingKey !== row.source_key)"
-              @click.stop="confirmRow(row)"
-            >
-              确认
-            </ElButton>
-            <span v-else-if="row.confirmed" class="done-text">已确认</span>
-            <span v-else-if="!canEdit" class="done-text">待确认</span>
-            <span v-else class="done-text" title="当前账号不能确认此行">待确认</span>
+            <WorkbenchRowActionGroup>
+              <ElButton
+                v-if="canEdit && row.manual && row.source_key"
+                class="list-table-action-btn"
+                type="primary"
+                :icon="Edit"
+                plain
+                :disabled="adding || confirming"
+                @click.stop="onManualRow(row)"
+              >
+                修改
+              </ElButton>
+              <ElButton
+                v-if="canEdit && row.can_confirm"
+                class="list-table-action-btn"
+                type="success"
+                :icon="CircleCheck"
+                plain
+                :loading="confirmingKey === row.source_key"
+                :disabled="adding || (confirming && confirmingKey !== row.source_key)"
+                @click.stop="confirmRow(row)"
+              >
+                确认
+              </ElButton>
+              <span v-else-if="row.confirmed" class="done-text">已确认</span>
+              <span v-else-if="!canEdit" class="done-text">待确认</span>
+              <span v-else class="done-text" title="当前账号不能确认此行">待确认</span>
+            </WorkbenchRowActionGroup>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -262,6 +267,7 @@
 </template>
 
 <script>
+import { CircleCheck, Download, Edit, Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 
 import {
@@ -288,6 +294,7 @@ import {
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchRowActionGroup,
   WorkbenchTableCard,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
@@ -399,10 +406,11 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchRowActionGroup,
     WorkbenchTableCard,
   },
   setup() {
-    return { userStore: useUserStore() }
+    return { CircleCheck, Download, Edit, Plus, userStore: useUserStore() }
   },
   data() {
     const current = isoDate(mondayOf(new Date()))
@@ -625,19 +633,14 @@ export default {
       if (row?.project_id == null || row.project_id === '') return
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
-    manualRowClass({ row }) {
-      return this.canEdit && row?.manual && row.source_key ? 'is-manual-row' : ''
-    },
     openManual() {
       if (!this.canEdit || this.adding || this.confirming) return
       this.manualSourceKey = ''
       this.manual = emptyManual()
       this.manualOpen = true
     },
-    onManualRow(row, _column, event) {
+    onManualRow(row) {
       if (!this.canEdit || this.adding || this.confirming || !row?.manual || !row.source_key) return
-      const target = event?.target
-      if (target && typeof target.closest === 'function' && target.closest('button, a, .el-checkbox')) return
       this.manualSourceKey = row.source_key
       this.manual = manualFromRow(row)
       this.manualOpen = true
@@ -791,17 +794,17 @@ export default {
 }
 
 .handoff-table-card :deep(.action-column-cell .cell) {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
   padding: 0 6px;
   white-space: nowrap;
 }
 
-.handoff-table-card :deep(.list-table-action-btn + .list-table-action-btn),
-.filter-strip :deep(.el-button + .el-button) {
-  margin-left: 0;
+.list-table-action-btn + .done-text {
+  margin-left: 6px;
+}
+
+.list-filter-actions {
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 
 .selection-summary {
@@ -821,10 +824,6 @@ export default {
   overflow: auto;
 }
 
-:deep(.is-manual-row) {
-  cursor: pointer;
-}
-
 .manual-field {
   display: flex;
   flex-direction: column;
@@ -840,6 +839,7 @@ export default {
 }
 
 .done-text {
+  align-self: center;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }

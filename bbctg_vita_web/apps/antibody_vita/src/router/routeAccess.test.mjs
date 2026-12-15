@@ -28,6 +28,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/serum/list', 'serum.page.list'],
     ['/serum/titer-orders', 'serum.page.titer_order'],
     ['/serum/blocking', 'serum.page.titer_order'],
+    ['/serum/blocking/detail', 'serum.page.titer_order'],
     ['/discovery/workbench', 'discovery.page.workbench'],
     ['/discovery/phage', 'discovery.page.workbench'],
     ['/discovery/ngs', 'discovery.page.ngs'],
@@ -52,6 +53,28 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     assert.equal(canAccessRoutePath(path, allRoutes, checker(['unrelated.code'])), false, `${path} should deny unrelated permissions`)
     assert.equal(canAccessRoutePath(path, allRoutes, checker([requiredCode])), true, `${path} should allow ${requiredCode}`)
     assert.equal(canAccessRoutePath(`${path}?tab=1`, allRoutes, checker([requiredCode])), true, `${path} with query should allow ${requiredCode}`)
+  }
+})
+
+test('阻断详情与列表共用权限、菜单开关和页签，不生成新菜单或按 id 拆分实例', () => {
+  const routes = allRoutes.find(route => route.name === 'Serum').children
+  const list = routes.find(route => route.path === '/serum/blocking')
+  const detail = routes.find(route => route.path === '/serum/blocking/detail')
+  assert.equal(detail.name, 'SerumBlockingDetail')
+  assert.equal(detail.meta.hideInMenu, true)
+  assert.equal(detail.meta.keepAlive, true)
+  assert.equal(detail.meta.fullPathKey, false)
+  assert.equal(detail.meta.tabGroup, list.meta.tabGroup)
+  assert.equal(detail.meta.activePath, list.path)
+  assert.deepEqual(detail.meta.authority, list.meta.authority)
+  assert.equal(detail.meta.featureCode, list.meta.featureCode)
+  const access = checker(['serum.page.titer_order'])
+  for (const code of ['menu.serum', 'menu.serum.titer_order']) {
+    const features = {
+      stateMap: new Map([[code, { code, enabled: false, visible: true }]]),
+      treatMissingFeatureAsHidden: false,
+    }
+    assert.equal(canAccessRoutePath(`${detail.path}?id=3`, allRoutes, access, features), false)
   }
 })
 

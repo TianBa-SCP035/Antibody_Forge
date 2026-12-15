@@ -15,14 +15,15 @@ const components = scriptAst.find(node => node.type === 'ExportDefaultDeclaratio
 const render = compile(descriptor.template.content, { prefixIdentifiers: true })
 
 // 渲染页面实际插槽；只替换控件外壳和业务回调，不挂载列表生命周期或请求数据。
-async function renderList(flag, visible, { canView = true, canEdit = true } = {}) {
-  const row = { project_code: 'DEMO', experiment_id: 1, measure_blocking: flag }
+async function renderList(flag, visible, { canView = true, canEdit = true, experimentId = 1 } = {}) {
+  const row = { project_code: 'DEMO', experiment_id: experimentId, measure_blocking: flag }
   const calls = []
   const columns = []
   const controls = new Map()
   const ctx = {
     listQuery: { page: 1, limit: 20 }, total: 50, stats: {}, statFilterActive: {}, allOwnerOptions: [],
     canEditTiterOrder: () => canEdit, canDeleteTiterOrder: () => false, canEditTiter: () => canEdit,
+    canEditTiterOrderRecord: () => canEdit,
     canViewFlowOrders: canView, canSendToDiscovery: canEdit, canViewTiterPage: canView,
     Document: 'Document', DataAnalysis: 'DataAnalysis', TrendCharts: 'TrendCharts',
     showBlockingEntry: item => item === row && visible,
@@ -105,6 +106,13 @@ test('只有查看权限时工单仍可左键查看、右键打开关联列表',
   order.onContextmenu({ preventDefault() {} })
   assert.deepEqual(calls, [['goInstrumentOrder', row], ['openInstrumentFlowList', row]])
   assert.equal(controls.get('您没有权限编辑此项目').disabled, true)
+})
+
+test('阻断入口在只有查看权限或缺少实验号时显示禁用原因', async () => {
+  const read = await renderList('是', true, { canEdit: false })
+  assert.equal(read.controls.get('链接:您没有权限编辑此工单').disabled, true)
+  const incomplete = await renderList('是', true, { experimentId: '' })
+  assert.equal(incomplete.controls.get('链接:缺少实验号').disabled, true)
 })
 
 test('是/否独立显示，只在标记旁按原条件显示一个阻断实验链接', async () => {

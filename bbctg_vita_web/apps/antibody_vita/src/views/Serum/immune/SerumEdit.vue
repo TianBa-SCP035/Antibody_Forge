@@ -231,31 +231,35 @@
                 <el-button v-if="canEdit" style="float: right; padding: 3px 0" link @click="addAntigen">添加抗原</el-button>
           </div>
         </template>
-        <el-table :data="postForm.antigens" border size="small" style="width: 100%" :inert="!canEdit">
+        <el-table :data="postForm.antigens" border size="small" style="width: 100%"
+                  :scrollbar-tabindex="canEdit ? undefined : 0" :show-overflow-tooltip="!canEdit">
             <el-table-column label="抗原ID" width="60">
                 <template #default="{ row }">
-                    <el-input v-model="row.antigen_id" size="small" disabled />
+                    <el-input v-if="canEdit" v-model="row.antigen_id" size="small" disabled />
+                    <span v-else>{{ row.antigen_id }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="抗原名称" min-width="150">
-                    <template #default="{ row }">
-                    <el-input v-model="row.antigen_name" size="small" placeholder="必填" @paste="handleAntigenPaste($event, row)" />
+                <template #default="{ row }">
+                    <el-input v-if="canEdit" v-model="row.antigen_name" size="small" placeholder="必填" @paste="handleAntigenPaste($event, row)" />
+                    <span v-else>{{ row.antigen_name }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="抗原种属" width="100">
                 <template #default="{ row }">
-                    <el-select v-model="row.species" size="small" filterable allow-create default-first-option placeholder="" style="width:100%">
+                    <el-select v-if="canEdit" v-model="row.species" size="small" filterable allow-create default-first-option placeholder="" style="width:100%">
                         <el-option label="人" value="人" />
                         <el-option label="猴" value="猴" />
                         <el-option label="鼠" value="鼠" />
                         <el-option label="狗" value="狗" />
                         <el-option label="猫" value="猫" />
                     </el-select>
+                    <span v-else>{{ row.species }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="抗原类型" width="100">
                 <template #default="{ row }">
-                    <el-select v-model="row.antigen_type" size="small" filterable allow-create default-first-option placeholder="" style="width:100%" @change="handleAntigenTypeChange(row)">
+                    <el-select v-if="canEdit" v-model="row.antigen_type" size="small" filterable allow-create default-first-option placeholder="" style="width:100%" @change="handleAntigenTypeChange(row)">
                         <el-option label="四聚体" value="四聚体" />
                         <el-option label="细胞" value="细胞" />
                         <el-option label="DNA" value="DNA" />
@@ -271,76 +275,88 @@
                         
                         
                     </el-select>
+                    <span v-else>{{ row.antigen_type }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="货号">
                 <template #default="{ row }">
-                    <el-input v-model="row.catalog_no" size="small" />
+                    <el-input v-if="canEdit" v-model="row.catalog_no" size="small" />
+                    <span v-else>{{ row.catalog_no }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="批号">
                 <template #default="{ row }">
-                    <el-input v-model="row.lot_no" size="small" />
+                    <el-input v-if="canEdit" v-model="row.lot_no" size="small" />
+                    <span v-else>{{ row.lot_no }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="原液浓度">
                 <template #default="{ row }">
-                    <el-input v-model="row.stock_conc" size="small" />
+                    <el-input v-if="canEdit" v-model="row.stock_conc" size="small" />
+                    <span v-else>{{ row.stock_conc }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="供应商">
                 <template #default="{ row }">
-                    <el-input v-model="row.vendor" size="small" />
+                    <el-input v-if="canEdit" v-model="row.vendor" size="small" />
+                    <span v-else>{{ row.vendor }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="佐剂类型" width="120">
                 <template #default="{ row }">
-                    <el-select v-model="row.adjuvant_type" size="small" filterable allow-create default-first-option style="width:100%" placeholder="选择佐剂" @change="handleAntigenAdjuvantTypeChange(row)">
+                    <el-select v-if="canEdit" v-model="row.adjuvant_type" size="small" filterable allow-create default-first-option style="width:100%" placeholder="选择佐剂" @change="handleAntigenAdjuvantTypeChange(row)">
                         <el-option label="弗氏佐剂" value="弗氏佐剂" />
                         <el-option label="ADDAVAX" value="ADDAVAX" />
                         <el-option label="无" value="无" />
                     </el-select>
+                    <span v-else>{{ row.adjuvant_type }}</span>
                 </template>
             </el-table-column>
             <el-table-column label="佐剂来源" width="100">
                 <template #default="{ row }">
-                    <el-select v-model="row.adjuvant_source" size="small" filterable allow-create default-first-option style="width:100%" placeholder="选择来源">
+                    <el-select v-if="canEdit" v-model="row.adjuvant_source" size="small" filterable allow-create default-first-option style="width:100%" placeholder="选择来源">
                         <el-option label="进口" value="进口" />
                         <el-option label="国产" value="国产" />
                         <el-option label="自制" value="自制" />
                         <el-option label="无" value="无" />
                     </el-select>
+                    <span v-else>{{ row.adjuvant_source }}</span>
                 </template>
             </el-table-column>
             <el-table-column v-if="showAntigenLnpColumns" label="LNP定容体积" min-width="110">
                 <template #default="{ row }">
-                    <el-input v-if="row.antigen_type === 'LNP'" v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
+                    <el-input v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
+                    <span v-else-if="row.antigen_type === 'LNP'">{{ row.lnp_prep_volume }}</span>
                 </template>
             </el-table-column>
             <el-table-column v-if="showAntigenLnpColumns" label="脂质体" min-width="110">
                 <template #default="{ row }">
-                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
+                    <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
                         <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
                     </el-select>
+                    <span v-else-if="row.antigen_type === 'LNP'">{{ row.lipid_name }}</span>
                 </template>
             </el-table-column>
             <el-table-column v-if="showAntigenLnpColumns" label="其它添加组分" min-width="130">
                 <template #default="{ row }">
-                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
+                    <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
                         <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
                     </el-select>
+                    <span v-else-if="row.antigen_type === 'LNP'">{{ row.other_component }}</span>
                 </template>
             </el-table-column>
             <el-table-column v-if="showAntigenLnpColumns" label="RNA种类" min-width="140">
                 <template #default="{ row }">
-                    <el-select v-if="row.antigen_type === 'LNP'" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
+                    <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
                         <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
                     </el-select>
+                    <span v-else-if="row.antigen_type === 'LNP'">{{ row.rna_kind }}</span>
                 </template>
             </el-table-column>
             <el-table-column v-if="showAntigenLnpColumns" label="区段选择" min-width="120">
                 <template #default="{ row }">
-                    <el-input v-if="row.antigen_type === 'LNP'" v-model="row.segment_choice" size="small" @input="onAntigenLnpInput(row, 'segment_choice', $event)" />
+                    <el-input v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.segment_choice" size="small" @input="onAntigenLnpInput(row, 'segment_choice', $event)" />
+                    <span v-else-if="row.antigen_type === 'LNP'">{{ row.segment_choice }}</span>
                 </template>
             </el-table-column>
                 <el-table-column v-if="canEdit" label="操作" width="50" align="center">
@@ -489,18 +505,21 @@
               :key="group.group_id || `tmp-${idx}`" 
               :name="group.group_id">
               <template #label>
-                <span 
-                  @contextmenu.prevent="openCopyDialogFromTab(group.group_id)" 
+                <span
+                  v-if="canEdit"
+                  @contextmenu.prevent="openCopyDialogFromTab(group.group_id)"
                   title="右键复制免疫方案"
                 >
                   分组 {{ group.group_id }}
                 </span>
+                <span v-else>分组 {{ group.group_id }}</span>
               </template>
               
-              <el-table :data="getStepsForGroup(group.group_id)" border size="small" style="width:100%" :inert="!canEdit">
+              <el-table :data="getStepsForGroup(group.group_id)" border size="small" style="width:100%"
+                        :scrollbar-tabindex="canEdit ? undefined : 0" :show-overflow-tooltip="!canEdit">
                 <el-table-column label="阶段" min-width="92">
                      <template #default="{ row }">
-                        <el-select v-model="row.stage_name" size="small" filterable allow-create default-first-option placeholder="" style="width:100%" @change="handleStageChange(row)">
+                        <el-select v-if="canEdit" v-model="row.stage_name" size="small" filterable allow-create default-first-option placeholder="" style="width:100%" @change="handleStageChange(row)">
                             <el-option label="一免" value="一免" />
                             <el-option label="二免" value="二免" />
                             <el-option label="三免" value="三免" />
@@ -514,21 +533,25 @@
                             <el-option label="采血" value="采血" />
                             <el-option label="冲击" value="冲击" />
                         </el-select>
+                        <span v-else>{{ row.stage_name }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="计划日期" min-width="150">
                      <template #default="{ row }">
-                        <el-date-picker v-model="row.date_actual" type="date" value-format="YYYY-MM-DD" size="small" style="width: 100%;" @change="handleStepDateChange(row)" />
+                        <el-date-picker v-if="canEdit" v-model="row.date_actual" type="date" value-format="YYYY-MM-DD" size="small" style="width: 100%;" @change="handleStepDateChange(row)" />
+                        <span v-else>{{ row.date_actual }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="相对天数" min-width="70">
                      <template #default="{ row }">
-                        <el-input v-model="row.day_relative" size="small" placeholder="" />
+                        <el-input v-if="canEdit" v-model="row.day_relative" size="small" placeholder="" />
+                        <span v-else>{{ row.day_relative }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="抗原" min-width="150">
                      <template #default="{ row }">
                         <ListFilterSelect
+                            v-if="canEdit"
                             :model-value="row.antigen_id"
                             joined
                             clearable
@@ -541,80 +564,94 @@
                             <el-option v-for="a in postForm.antigens" :key="a.antigen_id" :label="a.antigen_name || a.antigen_id" :value="a.antigen_id" />
                             <el-option label="N/A(不适用)" value="N/A" />
                         </ListFilterSelect>
+                        <span v-else>{{ getAntigenDisplay(row.antigen_id) }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="剂量" min-width="90">
                      <template #default="{ row }">
-                        <el-input v-model="row.antigen_dose" size="small" />
+                        <el-input v-if="canEdit" v-model="row.antigen_dose" size="small" />
+                        <span v-else>{{ row.antigen_dose }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="佐剂" min-width="90">
                      <template #default="{ row }">
-                        <el-input v-model="row.adjuvant_name" size="small" />
+                        <el-input v-if="canEdit" v-model="row.adjuvant_name" size="small" />
+                        <span v-else>{{ row.adjuvant_name }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="CPG剂量" min-width="90">
                      <template #default="{ row }">
-                        <el-input v-model="row.cpg_dose" size="small" />
+                        <el-input v-if="canEdit" v-model="row.cpg_dose" size="small" />
+                        <span v-else>{{ row.cpg_dose }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="注射体积" min-width="90">
                      <template #default="{ row }">
-                        <el-input v-model="row.injection_volume" size="small" />
+                        <el-input v-if="canEdit" v-model="row.injection_volume" size="small" />
+                        <span v-else>{{ row.injection_volume }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="LNP定容体积" min-width="110">
                      <template #default="{ row }">
-                        <el-input v-model="row.lnp_prep_volume" size="small" />
+                        <el-input v-if="canEdit" v-model="row.lnp_prep_volume" size="small" />
+                        <span v-else>{{ row.lnp_prep_volume }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="脂质体" min-width="110">
                      <template #default="{ row }">
-                        <el-select v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%">
+                        <el-select v-if="canEdit" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
                         </el-select>
+                        <span v-else>{{ row.lipid_name }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="其它添加组分" min-width="130">
                      <template #default="{ row }">
-                        <el-select v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%">
+                        <el-select v-if="canEdit" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
                         </el-select>
+                        <span v-else>{{ row.other_component }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="RNA种类" min-width="130">
                      <template #default="{ row }">
-                        <el-select v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%">
+                        <el-select v-if="canEdit" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
                         </el-select>
+                        <span v-else>{{ row.rna_kind }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="途径" min-width="90">
                      <template #default="{ row }">
-                        <el-select v-model="row.route" size="small" filterable allow-create default-first-option style="width:100%" @change="handleRouteChange(row)">
+                        <el-select v-if="canEdit" v-model="row.route" size="small" filterable allow-create default-first-option style="width:100%" @change="handleRouteChange(row)">
                             <el-option label="s.c." value="s.c." />
                             <el-option label="i.p." value="i.p." />
                             <el-option label="i.v." value="i.v." />
                             <el-option label="i.m." value="i.m." />
                             <el-option label="DNA" value="DNA" />
                         </el-select>
+                        <span v-else>{{ row.route }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="注射部位" min-width="122">
                      <template #default="{ row }">
-                        <el-input v-model="row.injection_site" size="small" />
+                        <el-input v-if="canEdit" v-model="row.injection_site" size="small" />
+                        <span v-else>{{ row.injection_site }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="备注" min-width="50" align="center">
                      <template #default="{ row }">
-                        <el-tooltip :content="row.remark || '暂无备注'" placement="top" :disabled="!row.remark">
-                            <el-icon 
+                        <el-tooltip :content="row.remark || '暂无备注'" placement="top" :disabled="!row.remark"
+                                    :trigger="canEdit ? 'hover' : ['hover', 'focus']">
+                            <el-icon
+                                v-if="canEdit"
                                 class="remark-icon" 
                                 :class="{'has-remark': row.remark}" 
                                 @click="openRemarkDialog(row)"
                                 style="cursor: pointer; font-size: 17px;">
                               <Edit />
                             </el-icon>
+                            <span v-else :tabindex="row.remark ? 0 : undefined" :aria-label="row.remark">{{ row.remark ? '查看' : '—' }}</span>
                         </el-tooltip>
                     </template>
                 </el-table-column>
@@ -629,7 +666,7 @@
        </el-tabs>
       </div>
       
-      <el-dialog title="编辑备注" v-model="remarkDialogVisible" width="500px">
+      <el-dialog v-if="canEdit" title="编辑备注" v-model="remarkDialogVisible" width="500px">
         <el-input 
           v-model="currentRemark" 
           type="textarea" 
@@ -646,7 +683,7 @@
         </template>
       </el-dialog>
 
-      <el-dialog title="复制免疫方案" v-model="copyDialogVisible" width="500px" class="copy-dialog">
+      <el-dialog v-if="canEdit" title="复制免疫方案" v-model="copyDialogVisible" width="500px" class="copy-dialog">
         <template #header>
           <span class="copy-dialog-title">复制免疫方案</span>
         </template>

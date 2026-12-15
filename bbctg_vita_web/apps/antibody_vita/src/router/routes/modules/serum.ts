@@ -110,6 +110,22 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'SerumBlockingDetail',
+        path: '/serum/blocking/detail',
+        component: () => import('#/views/Serum/titer/SerumBlockingDetail.vue'),
+        meta: {
+          authority: ['serum.page.titer_order'],
+          featureCode: 'menu.serum.titer_order',
+          hideInMenu: true,
+          icon: 'lucide:file-text',
+          fullPathKey: false,
+          keepAlive: true,
+          activePath: SERUM_BLOCKING_TAB_GROUP,
+          tabGroup: SERUM_BLOCKING_TAB_GROUP,
+          title: '阻断实验详情',
+        },
+      },
+      {
         name: 'SerumWorkbenchScheme',
         path: '/serum/workbench/scheme',
         component: () => import('#/views/Serum/workbench/SerumWorkbenchScheme.vue'),

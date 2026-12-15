@@ -28,6 +28,19 @@ test('可编辑但无法确认的行也显示待确认', () => {
   assert.match(source, /v-else class="done-text"[^>]*>待确认/)
 })
 
+test('中转工具栏和行操作分组，两侧固定列不可拖宽，整周筛选后用共用分页', () => {
+  const source = descriptor.template.content
+  const toolbar = source.match(/<div class="list-filter-actions">([\s\S]*?)<\/div>/)[1]
+  assert.match(toolbar, /加入项目[\s\S]*确认所选[\s\S]*导出所选/)
+  assert.match(source, /<WorkbenchRowActionGroup>[\s\S]*修改[\s\S]*确认[\s\S]*<\/WorkbenchRowActionGroup>/)
+  for (const side of ['left', 'right']) {
+    assert.match(source, new RegExp(`<ElTableColumn [^>]*fixed="${side}"[^>]*:resizable="false"`))
+  }
+  const card = source.match(/<WorkbenchTableCard\b[^>]*>/)[0]
+  assert.match(card, /:total="displayRows.length"/)
+  assert.doesNotMatch(card, /page-sizes|show-jumper/)
+})
+
 test('关闭或取消不一致提示时整批不提交；重试明确继续仅提交一次', async () => {
   const sent = []
   const actions = ['close', 'cancel', 'confirm']

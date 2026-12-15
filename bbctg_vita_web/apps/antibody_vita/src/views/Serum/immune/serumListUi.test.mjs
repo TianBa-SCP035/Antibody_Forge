@@ -98,6 +98,7 @@ test('中转只读可看状态、勾选导出；手填和确认同时要求详�
   assert.match(template, /<ElButton\s+v-if="canEdit"[^>]+@click="openManual"/)
   assert.match(template, /<ElButton\s+v-if="canEdit"[^>]+@click="confirmSelected"/)
   assert.match(template, /v-if="canEdit && row.manual && row.source_key"[^>]+@click.stop="onManualRow\(row\)"/)
+  assert.doesNotMatch(template, /@row-click|is-manual-row/)
   assert.match(template, /v-if="canEdit && row.can_confirm"[^>]+@click.stop="confirmRow\(row\)"/)
   assert.match(template, /<ElDialog\s+v-if="canEdit"/)
   assert.match(template, /v-else-if="row.confirmed"[^>]*>已确认/)
@@ -119,7 +120,6 @@ test('中转只读可看状态、勾选导出；手填和确认同时要求详�
     userInfo.permissions = permissions
     assert.equal(vm.canEdit, false)
     assert.equal(vm.visibleSelectedCount, 0)
-    assert.equal(vm.manualRowClass({ row }), '')
     vm.openManual()
     vm.onManualRow(row)
     assert.equal(vm.manualOpen, false)

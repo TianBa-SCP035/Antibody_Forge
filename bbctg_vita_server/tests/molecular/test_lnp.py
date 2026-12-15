@@ -2880,6 +2880,66 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(self.db.get(MolecularMrnaStock, first["id"]))
         self.assertEqual(self.db.get(MolecularMrnaStock, first["id"]).library_no, "M001")
 
+    def test_same_four_fields_share_library_no_and_gel_uses_latest(self):
+        first = library_service.save(self.db, {
+            "project_code": " P1 ",
+            "target_name": "PD1",
+            "species": "人",
+            "segment": " ECD ",
+            "batch_no": "B1",
+            "library_no": "M500",
+        })
+        second = library_service.save(self.db, {
+            "project_code": "P1",
+            "target_name": "PD1",
+            "species": "人",
+            "segment": "ECD",
+            "batch_no": "B2",
+            "library_no": "M500",
+        })
+        self.assertEqual((first["project_code"], first["segment"], first["library_no"]), ("P1", "ECD", "M500"))
+        self.assertGreater(second["id"], first["id"])
+        self.assertEqual(second["library_no"], "M500")
+        blank_a = library_service.save(self.db, {"batch_no": "BA", "library_no": "M501"})
+        blank_b = library_service.save(self.db, {"batch_no": "BB", "library_no": "M501"})
+        self.assertEqual(blank_a["library_no"], blank_b["library_no"])
+        self.assertGreater(blank_b["id"], blank_a["id"])
+        for payload in (
+            {"project_code": "P2", "target_name": "PD1", "species": "人", "segment": "ECD", "batch_no": "B3", "library_no": "M500"},
+            {"project_code": "P1", "target_name": "PD1", "species": "鼠", "segment": "ECD", "batch_no": "B4", "library_no": "M500"},
+            {"project_code": "P1", "target_name": "PD1", "species": "人", "segment": "TM", "batch_no": "B5", "library_no": "M500"},
+        ):
+            with self.assertRaisesRegex(ValueError, "不能重复"):
+                library_service.save(self.db, payload)
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save(self.db, {"id": second["id"], "species": "猴"})
+        self.db.refresh(self.db.get(MolecularMrnaStock, second["id"]))
+        self.assertEqual(self.db.get(MolecularMrnaStock, second["id"]).species, "人")
+        updated = library_service.save_batch(self.db, [
+            {"id": first["id"], "species": "狗"},
+            {"id": second["id"], "species": "狗"},
+        ])
+        self.assertEqual({item["species"] for item in updated["items"]}, {"狗"})
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save_batch(self.db, [
+                {"id": first["id"], "segment": "TM"},
+                {"id": second["id"], "species": "鼠"},
+            ])
+        self.db.refresh(self.db.get(MolecularMrnaStock, first["id"]))
+        self.db.refresh(self.db.get(MolecularMrnaStock, second["id"]))
+        self.assertEqual(self.db.get(MolecularMrnaStock, first["id"]).segment, "ECD")
+        self.assertEqual(self.db.get(MolecularMrnaStock, second["id"]).species, "狗")
+        with tempfile.TemporaryDirectory() as folder:
+            gel = SimpleNamespace(filename="M500-M999.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                uploaded = library_service.upload_qc(self.db, gel, "", image_kind="mRNA胶图")
+        self.assertEqual(uploaded["unmatched"], ["M999"])
+        matched = [item for item in uploaded["items"] if item["match_status"] == "已匹配"]
+        self.assertEqual([item["stock_id"] for item in matched], [second["id"]])
+        self.assertEqual(library_service.list_qc(self.db, {"stock_id": first["id"]})["total"], 0)
+        self.assertEqual(library_service.list_qc(self.db, {"stock_id": second["id"]})["total"], 1)
+        self.assertEqual(library_service.list_qc(self.db, {"stock_id": blank_a["id"]})["total"], 0)
+
     def test_regenerate_keeps_yield_until_amount_or_lipid_changes(self):
         self._scheme()
         row = _seed_open_weekly(self.db)

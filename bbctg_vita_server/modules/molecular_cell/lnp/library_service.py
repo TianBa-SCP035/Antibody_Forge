@@ -141,13 +141,42 @@ def clean_library_no(value: Any) -> str | None:
     return text
 
 
-def _library_no_taken(db: Session, library_no: str | None, except_id: int | None) -> bool:
-    if not library_no:
-        return False
-    stmt = select(_S.id).where(_S.library_no == library_no)
-    if except_id is not None:
-        stmt = stmt.where(_S.id != except_id)
-    return db.scalar(stmt.limit(1)) is not None
+_LIBRARY_GROUP = ("project_code", "target_name", "species", "segment")
+
+
+def _library_group(row: _S) -> tuple[str, str, str, str]:
+    """四项去首尾空格。空和 NULL 都记成空字符串，空对空算相等。"""
+    return tuple(_text(getattr(row, key)) or "" for key in _LIBRARY_GROUP)
+
+
+def _reject_split_library_nos(db: Session, written: list[tuple[_S, dict[str, Any]]]) -> None:
+    """同一库编号只允许四项整段相等。这次没改库编号或这四项时不查。冲突则回滚。"""
+    numbers: set[str] = set()
+    for row, payload in written:
+        if not any(key in payload for key in ("library_no", *_LIBRARY_GROUP)):
+            continue
+        number = _text(row.library_no)
+        if number:
+            numbers.add(number)
+    if not numbers:
+        return
+    seen: dict[str, tuple[str, str, str, str]] = {}
+    rows = db.scalars(select(_S).where(_S.library_no.is_not(None))).all()
+    conflict = False
+    for row in rows:
+        number = _text(row.library_no)
+        if number not in numbers:
+            continue
+        group = _library_group(row)
+        previous = seen.get(number)
+        if previous is None:
+            seen[number] = group
+        elif previous != group:
+            conflict = True
+            break
+    if conflict:
+        db.rollback()
+        raise ValueError("库编号不能重复")
 
 
 def _same_batch_exists(db: Session, target: str | None, batch: str | None, except_id: int | None) -> bool:
@@ -177,15 +206,12 @@ def _place(row: _S, payload: dict[str, Any], occupied: set[str]) -> None:
     row.locations = extend_locations(occupied | set(row.locations or []), list(row.locations or []), count)
 
 
-def _apply_parts(db: Session, row: _S, payload: dict[str, Any]) -> None:
+def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
     for key in EDITABLE:
         if key not in payload:
             continue
         if key == "library_no":
-            number = clean_library_no(payload.get(key))
-            if _library_no_taken(db, number, row.id):
-                raise ValueError("库编号不能重复")
-            row.library_no = number
+            row.library_no = clean_library_no(payload.get(key))
             continue
         if key in {"order_qty", "conc", "tube_volume", "tube_count"}:
             text = payload.get(key)
@@ -290,7 +316,9 @@ def _write_stocks(db: Session, items: list[dict[str, Any]], created_by: str | No
         if row is not None and expected:
             check_expected(serialize_stock(row), expected, fields=(*EDITABLE, "locations", "inbound_total"))
         prepared.append((row, payload))
-    return [_write_stock(db, row, payload, created_by) for row, payload in prepared]
+    written = [(_write_stock(db, row, payload, created_by), payload) for row, payload in prepared]
+    _reject_split_library_nos(db, written)
+    return [row for row, _payload in written]
 
 
 def _order_antigen(source_key: Any) -> str | None:
@@ -413,7 +441,7 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else row.batch_no
         if _same_batch_exists(db, target, batch, row.id):
             raise ValueError("同一批同一靶点要放在同一条库存上")
-    _apply_parts(db, row, payload)
+    _apply_parts(row, payload)
     _maybe_fill_order_qty(db, row, payload, creating=creating)
     if "locations" in payload or "tube_count" in payload:
         _place(row, payload, _occupied(db, row.id))
@@ -744,18 +772,15 @@ def _library_segments(filename: str) -> list[str]:
 
 
 def _library_index(stocks: list[_S]) -> dict[str, _S]:
+    """同一库编号只留 id 最大的一条。对上就挂这一条，不挂每一条，也不当成对不上。"""
     found: dict[str, _S] = {}
-    ambiguous: set[str] = set()
     for stock in stocks:
         number = str(stock.library_no or "").strip()
         if not number:
             continue
-        if number in found:
-            ambiguous.add(number)
-        else:
+        current = found.get(number)
+        if current is None or int(stock.id or 0) > int(current.id or 0):
             found[number] = stock
-    for number in ambiguous:
-        found.pop(number, None)
     return found
 
 

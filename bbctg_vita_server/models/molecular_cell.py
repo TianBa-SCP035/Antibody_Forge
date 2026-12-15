@@ -781,7 +781,6 @@ class MolecularMrnaStock(Base):
     __log_label__ = "mRNA库"
     __audit_label__ = ("target_name", "batch_no")
     __table_args__ = (
-        UniqueConstraint("library_no", name="uk_molecular_mrna_stock_library_no"),
         Index("idx_molecular_mrna_stock_target", "target_name"),
         {"comment": "mRNA库库存"},
     )

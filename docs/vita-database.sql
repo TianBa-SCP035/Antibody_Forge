@@ -1497,7 +1497,6 @@ CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
-  UNIQUE KEY uk_molecular_mrna_stock_library_no (library_no),
   KEY idx_molecular_mrna_stock_target (target_name)
 ) COMMENT='mRNA库库存';
 

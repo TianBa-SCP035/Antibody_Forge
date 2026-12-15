@@ -51,6 +51,21 @@ test('按实际菜单顺序列出三级页面，隐藏详情、旧跳转、未�
   ])
 })
 
+test('预览页在侧栏保留，不占快捷入口，旧的起始页设置回退到首页', (t) => {
+  setCachedFeatureFilter(new Map(), false)
+  const group = routes.find(route => route.name === 'CellLineConstruction')
+  const presets = getLocalizedQuickNavPresets(group.children.map(route => menu(route.path)), allow, false)
+  assert.deepEqual(paths(presets), ['/cell-line-construction/orders'])
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: () => JSON.stringify({ path: '/cell-line-construction/inventory' }),
+  } })
+  t.after(() => original ? Object.defineProperty(globalThis, 'localStorage', original) : delete globalThis.localStorage)
+  assert.equal(home.resolveUserStartPath('/home', allow), '/home')
+  assert.equal(home.canAccessStartPath('/cell-line-construction/query', allow), false)
+  assert.equal(home.canAccessStartPath('/cell-line-construction/orders', allow), true)
+})
+
 test('预设沿用原翻译和图标，新增入口取菜单名称和图标', () => {
   setCachedFeatureFilter(new Map(), false)
   const presets = getLocalizedQuickNavPresets([

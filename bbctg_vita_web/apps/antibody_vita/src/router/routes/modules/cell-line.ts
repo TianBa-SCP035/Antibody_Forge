@@ -32,6 +32,7 @@ const routes: RouteRecordRaw[] = [
         meta: {
           icon: 'lucide:warehouse',
           keepAlive: true,
+          previewOnly: true,
           order: 10,
           title: '细胞盘库',
         },
@@ -44,6 +45,7 @@ const routes: RouteRecordRaw[] = [
         meta: {
           icon: 'lucide:search',
           keepAlive: true,
+          previewOnly: true,
           order: 15,
           title: '细胞查询',
         },

@@ -13,7 +13,7 @@ const CELL_COLOR_OPTIONS = [
   { key: 'red', label: '红', swatch: '#f56c6c' },
 ]
 
-function loadHeaderMenuComponent() {
+function loadHeaderMenuComponent(viewport = {}) {
   const filename = 'WorkbenchHeaderMenu.vue'
   const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
   const { descriptor } = parse(source, { filename })
@@ -41,6 +41,7 @@ function loadHeaderMenuComponent() {
       innerHeight: 800,
       addEventListener() {},
       removeEventListener() {},
+      ...viewport,
     },
     document: {
       addEventListener() {},
@@ -124,7 +125,7 @@ function textOf(node) {
   return ''
 }
 
-function createMenu(props = {}) {
+function createMenu(props = {}, component = HeaderMenu) {
   const events = []
   const vm = {
     visible: true,
@@ -136,32 +137,70 @@ function createMenu(props = {}) {
     searchValues: null,
     externalHint: '',
     ...props,
-    ...HeaderMenu.data(),
+    ...component.data(),
     $refs: {},
     $slots: {},
     $nextTick: (fn) => (fn ? Promise.resolve().then(() => fn.call(vm)) : Promise.resolve()),
     $emit: (...args) => events.push(args),
     nextZIndex: () => 3001,
   }
-  for (const [name, getter] of Object.entries(HeaderMenu.computed)) {
+  for (const [name, getter] of Object.entries(component.computed)) {
     Object.defineProperty(vm, name, { get: getter, enumerable: true, configurable: true })
   }
-  for (const [name, fn] of Object.entries(HeaderMenu.methods)) {
+  for (const [name, fn] of Object.entries(component.methods)) {
     vm[name] = fn.bind(vm)
   }
-  HeaderMenu.created.call(vm)
+  component.created.call(vm)
 
   function open(nextProps = {}) {
     Object.assign(vm, nextProps)
-    HeaderMenu.watch.activeColumnKey.call(vm, vm.activeColumnKey)
+    component.watch.activeColumnKey.call(vm, vm.activeColumnKey)
   }
 
   function renderNodes() {
-    return collectVNodes(HeaderMenu.render(vm, []))
+    return collectVNodes(component.render(vm, []))
   }
 
   return { vm, events, open, renderNodes }
 }
+
+test('窗口变矮后保留表头条件，菜单不超出视口；关闭后不再监听 resize', async () => {
+  const listeners = new Map()
+  const component = loadHeaderMenuComponent({
+    innerHeight: 208, innerWidth: 320,
+    addEventListener: (key, fn) => listeners.set(key, fn),
+    removeEventListener: (key) => listeners.delete(key),
+  })
+  const { vm, events, open } = createMenu({
+    anchor: { isConnected: true, getBoundingClientRect: () => ({ left: 239, right: 300, width: 61, top: 150, bottom: 194 }) },
+  }, component)
+  open()
+  await vm.pendingFetch?.promise
+  vm.toggleValue('A', false)
+  assert.equal(listeners.get('resize'), vm.onAnyScroll)
+  vm.follow()
+  assert.deepEqual(vm.position, { left: 44, top: 8, maxHeight: 192 })
+  assert.equal(vm.isChecked('A'), false)
+  assert.deepEqual(events, [])
+  vm.anchor.isConnected = false
+  vm.follow()
+  assert.deepEqual(events, [['close']])
+  open({ visible: false })
+  assert.equal(listeners.size, 0)
+})
+
+test('日期面板内 Esc 不丢弃表头草稿，再按才关闭菜单', () => {
+  const { vm, events } = createMenu()
+  let hidden = false
+  vm.$refs.endPicker = { handleClose() { hidden = true } }
+  vm.condValue = '2026-12-15'
+  vm.onKeydown({ key: 'Escape', target: { closest: (selector) => selector === '.wb-hm-popper' } })
+  assert.ok(hidden)
+  assert.equal(vm.condValue, '2026-12-15')
+  assert.deepEqual(events, [])
+  vm.onKeydown({ key: 'Escape' })
+  assert.deepEqual(events, [['close']])
+})
 
 test('顶部独有条件 externalHint 时直接点确定不静默清条件，明确清除与新筛选正常生效', async () => {
   const { vm, events, open, renderNodes } = createMenu({

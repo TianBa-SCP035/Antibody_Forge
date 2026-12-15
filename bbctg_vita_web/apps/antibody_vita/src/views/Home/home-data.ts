@@ -232,6 +232,7 @@ const defaultQuickNavPresetIds = [
 const pagePaths = new Set<string>();
 function indexPages(routes: RouteRecordRaw[]) {
   for (const route of routes) {
+    if (route.meta?.previewOnly) continue;
     if (route.meta?.hideInMenu && route.name !== 'Profile') continue;
     if (route.children?.length) {
       indexPages(route.children);

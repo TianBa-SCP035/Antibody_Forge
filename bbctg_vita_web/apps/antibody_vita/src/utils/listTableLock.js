@@ -229,6 +229,7 @@ function createLock(getPage, getBody, setHeight, onBodyResumed, getHostInternalI
         let cachedCH = 0
         let cachedSW = 0
         let cachedSH = 0
+        let fixedColumnsScroll = false
 
         const refreshScrollBoxCache = () => {
           if (!(scrollWrap instanceof HTMLElement)) return
@@ -263,7 +264,14 @@ function createLock(getPage, getBody, setHeight, onBodyResumed, getHostInternalI
 
         const syncShadowGeometry = () => {
           refreshScrollBoxCache()
+          // 窄卡片用 CSS 取消 sticky，表头和合计也要随表体横滚。只在重测时读样式。
+          const fixed = tableWrapper.querySelector('th.el-table-fixed-column--left, th.el-table-fixed-column--right')
+          fixedColumnsScroll = Boolean(fixed && getComputedStyle(fixed).position === 'static')
           if (!leftShadow || !rightShadow) return
+          if (fixedColumnsScroll) {
+            leftShadow.style.display = rightShadow.style.display = 'none'
+            return
+          }
           const firstRow =
             tableWrapper.querySelector('.el-table__header-wrapper tr')
             || tableWrapper.querySelector('.el-table__body-wrapper tbody tr')
@@ -494,11 +502,11 @@ function createLock(getPage, getBody, setHeight, onBodyResumed, getHostInternalI
               wrap.querySelectorAll(
                 'table.el-table__header > thead > tr > th, table.el-table__header > thead > tr > td, table.el-table__footer > tbody > tr > td',
               ).forEach((cell) => {
-                if (
-                  cell.classList.contains('gutter')
-                  || cell.classList.contains('el-table-fixed-column--left')
+                if (cell.classList.contains('gutter')) return
+                if (!fixedColumnsScroll && (
+                  cell.classList.contains('el-table-fixed-column--left')
                   || cell.classList.contains('el-table-fixed-column--right')
-                ) return
+                )) return
                 cells.push(cell)
               })
             }

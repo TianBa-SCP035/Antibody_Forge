@@ -99,6 +99,7 @@
             <template v-if="condNeedsValue">
               <el-date-picker
                 v-if="column.type === 'date'"
+                ref="startPicker"
                 v-model="condValue"
                 type="date"
                 size="small"
@@ -123,6 +124,7 @@
             <span class="wb-hm-cond-op wb-hm-cond-to">至</span>
             <el-date-picker
               v-if="column.type === 'date'"
+              ref="endPicker"
               v-model="condValue2"
               type="date"
               size="small"
@@ -451,20 +453,16 @@ export default {
     this.unmounted = false
   },
   mounted() {
-    document.addEventListener('mousedown', this.onDocumentMouseDown, true)
-    document.addEventListener('contextmenu', this.onDocumentContextMenu, true)
-    window.addEventListener('resize', this.close)
-    document.addEventListener('keydown', this.onKeydown)
+    if (this.activeColumnKey) {
+      this.toggleScrollFollow(true)
+      this.init()
+    }
   },
   beforeUnmount() {
     this.unmounted = true
     this.invalidateConfirm()
     this.cancelSearch()
     this.toggleScrollFollow(false)
-    document.removeEventListener('mousedown', this.onDocumentMouseDown, true)
-    document.removeEventListener('contextmenu', this.onDocumentContextMenu, true)
-    window.removeEventListener('resize', this.close)
-    document.removeEventListener('keydown', this.onKeydown)
   },
   methods: {
     labelOf(value) {
@@ -485,8 +483,14 @@ export default {
       if (this.visible) this.$emit('close')
     },
     onKeydown(event) {
-      if (this.isImeEvent(event)) return
-      if (event.key === 'Escape') this.close()
+      if (!this.visible || event.key !== 'Escape' || this.isImeEvent(event) || event.defaultPrevented) return
+      // 日期面板挂在 body 下，第一次 Esc 只退出内层，不丢弃已勾选的筛选项。
+      if (event.target?.closest?.('.wb-hm-popper')) {
+        this.$refs.startPicker?.handleClose?.()
+        this.$refs.endPicker?.handleClose?.()
+        return
+      }
+      this.close()
     },
     // Excel 视图的 vxe 在 document 上听键盘（Delete 清格子、方向键移格），菜单里的按键不能漏出去。
     onPanelKeydown(event) {
@@ -536,8 +540,12 @@ export default {
     },
     toggleScrollFollow(on) {
       cancelAnimationFrame(this.followFrame)
-      if (on) window.addEventListener('scroll', this.onAnyScroll, { capture: true, passive: true })
-      else window.removeEventListener('scroll', this.onAnyScroll, { capture: true })
+      const listen = on ? 'addEventListener' : 'removeEventListener'
+      window[listen]('scroll', this.onAnyScroll, { capture: true, passive: true })
+      window[listen]('resize', this.onAnyScroll)
+      document[listen]('mousedown', this.onDocumentMouseDown, true)
+      document[listen]('contextmenu', this.onDocumentContextMenu, true)
+      document[listen]('keydown', this.onKeydown)
     },
     onAnyScroll(event) {
       const target = event.target
@@ -556,6 +564,8 @@ export default {
         || rect.width === 0
         || rect.bottom < 0
         || rect.top > window.innerHeight
+        || rect.right < 0
+        || rect.left > window.innerWidth
         || (box && (rect.right < box.left + 8 || rect.left > box.right - 8))
       if (gone) this.close()
       else this.place()
@@ -581,11 +591,12 @@ export default {
       const rect = this.anchor?.getBoundingClientRect?.()
       if (!rect) return
       const maxLeft = window.innerWidth - PANEL_WIDTH - 8
-      const top = Math.min(rect.bottom + 2, window.innerHeight - 260)
+      const space = this.column?.sortOnly ? 116 : 400
+      const top = Math.max(8, Math.min(rect.bottom + 2, window.innerHeight - space))
       this.position = {
         left: Math.max(8, Math.min(rect.left, maxLeft)),
-        top: Math.max(8, top),
-        maxHeight: Math.max(240, window.innerHeight - Math.max(8, top) - 8),
+        top,
+        maxHeight: Math.max(1, window.innerHeight - top - 8),
       }
     },
     cancelSearch() {
@@ -806,11 +817,14 @@ export default {
 <style>
 .wb-hm {
   position: fixed;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  max-height: min(620px, calc(100vh - 24px));
-  padding: 6px 0 8px;
-  overflow: hidden;
+  max-width: calc(100vw - 16px);
+  max-height: min(620px, calc(100vh - 16px));
+  padding: 6px 0 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   color: var(--el-text-color-regular);
   font-size: 12.5px;
   background: var(--el-bg-color);
@@ -975,7 +989,7 @@ export default {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 0;
+  min-height: 104px;
   padding: 8px 12px 0;
 }
 
@@ -1100,10 +1114,14 @@ export default {
 }
 
 .wb-hm-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   justify-content: flex-end;
   gap: 6px;
-  padding: 10px 12px 0;
+  padding: 10px 12px 8px;
+  background: var(--el-bg-color);
 }
 
 .is-header-filtered .el-select__wrapper,

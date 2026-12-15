@@ -892,6 +892,43 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertIn("/product/", stored["storage_path"])
                 self.assertTrue(stored["product_upload"])
 
+    def test_encrypted_elisa_parses_a_copy_and_leaves_the_file(self):
+        self._pcr()
+        order = self._one()
+        cipher = b"cipher-not-a-workbook"
+        plain = self._nc_control_xlsx()
+
+        def swap(_db, path, decrypt_user_id=None):
+            Path(path).write_bytes(plain)
+            return True
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                saved = product.save_product(self.db, order.id, {"elisa": [{"qr_code": "C"}]})
+                plate_id = saved["elisa"][0]["id"]
+                with (
+                    patch.object(product, "_feature_table_ready", return_value=True),
+                    patch.object(product, "decrypt_upload_file_if_available", side_effect=swap),
+                ):
+                    uploaded = product.upload_elisa(self.db, plate_id, "IFNA-H-对照板.xlsx", cipher)
+                stored = product._full_path(self.db.get(MolecularDetectionElisa, plate_id).storage_path)
+                self.assertEqual(stored.read_bytes(), cipher)
+                self.assertAlmostEqual(uploaded["plate"]["threshold"], 0.10)
+                self.assertFalse(uploaded["plate"]["positive"][0][0])
+                self.assertTrue(uploaded["plate"]["positive"][0][3])
+                row = self.db.get(MolecularDetectionElisa, plate_id)
+                row.absorbance = None
+                self.db.commit()
+                with (
+                    patch.object(product, "_feature_table_ready", return_value=True),
+                    patch.object(product, "decrypt_upload_file_if_available", side_effect=swap),
+                ):
+                    detail = product.get_product(self.db, order.id)
+                self.assertEqual(stored.read_bytes(), cipher)
+                self.assertIsNone(self.db.get(MolecularDetectionElisa, plate_id).absorbance)
+                self.assertAlmostEqual(detail["elisa"][0]["threshold"], 0.10)
+                self.assertTrue(detail["elisa"][0]["positive"][0][7])
+
     def test_archive_rejects_too_many_entries_and_symlinks(self):
         self._pcr()
         row = self._one()

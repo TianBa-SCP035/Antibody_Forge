@@ -186,7 +186,12 @@
         </section>
       </div>
 
-      <section class="assay-block">
+      <div v-if="embedded" class="assay-switch">
+        <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
+        <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
+      </div>
+
+      <section v-if="!embedded || assayView === 'elisa'" class="assay-block">
         <div class="section-head">
           <h3>ELISA 结果</h3>
           <ElButton v-if="editing" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
@@ -234,6 +239,10 @@
                   <span></span>
                   <span v-for="column in 12" :key="column">{{ column }}</span>
                 </div>
+                <div v-if="embedded && hasMarks(plate)" class="od-row od-head">
+                  <span></span>
+                  <span v-for="(label, index) in wellHeaders(plate)" :key="'mark' + index">{{ label }}</span>
+                </div>
                 <div v-for="(label, rowIndex) in plateRows" :key="label" class="od-row">
                   <span class="od-label">{{ label }}</span>
                   <span
@@ -244,19 +253,28 @@
                   >{{ formatOd(cellValue(plate, rowIndex, column - 1)) }}</span>
                 </div>
               </div>
-              <div v-if="!plate._fromFile" class="dilution-col">
+              <div v-if="embedded || !plate._fromFile" class="dilution-col">
                 <div class="dilution-title">稀释度</div>
+                <div v-if="embedded && hasMarks(plate)" class="dilution-title"></div>
                 <template v-for="(_label, rowIndex) in plateRows" :key="'d' + rowIndex">
-                  <ElInput
-                    v-if="editing"
-                    v-model="plate.dilutions[rowIndex]"
-                    size="small"
-                    maxlength="32"
-                    :disabled="saving"
-                  />
-                  <span v-else class="readonly-dilution drawer-readonly" :title="plate.dilutions[rowIndex]">{{ plate.dilutions[rowIndex] || '—' }}</span>
+                  <template v-if="!plate._fromFile">
+                    <ElInput v-if="editing" v-model="plate.dilutions[rowIndex]" size="small" maxlength="32" :disabled="saving" />
+                    <span v-else class="readonly-dilution drawer-readonly" :title="shownDilution(plate, rowIndex)">{{ shownDilution(plate, rowIndex) || '—' }}</span>
+                  </template>
+                  <span v-else class="readonly-dilution drawer-readonly" :title="shownDilution(plate, rowIndex)">{{ shownDilution(plate, rowIndex) || '—' }}</span>
                 </template>
               </div>
+            </div>
+            <div v-if="embedded && hasMatrix(plate)" class="plate-conclusion">
+              <div class="section-head">
+                <h3>结论</h3>
+                <ElButton size="small" @click="exportConclusion(plate)">导出</ElButton>
+              </div>
+              <ElTable :data="plateConclusions(plate)" border size="small" empty-text="还没有结论">
+                <ElTableColumn prop="column" label="列" width="64" />
+                <ElTableColumn prop="mark" label="标记" width="88" />
+                <ElTableColumn prop="result" label="结论" min-width="120" />
+              </ElTable>
             </div>
             <p v-if="!hasMatrix(plate)" class="empty-line">未导入吸光度。上传 Excel 后在这里预览。</p>
             <p v-else-if="currentSheet(plate).wavelength" class="empty-line">{{ currentSheet(plate).label }} · {{ currentSheet(plate).wavelength }} nm</p>
@@ -264,7 +282,7 @@
         </ElTabs>
       </section>
 
-      <section class="assay-block">
+      <section v-if="!embedded || assayView === 'facs'" class="assay-block">
         <div class="section-head">
           <h3>FACS 结果</h3>
           <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="loading || loadFailed || saving || Boolean(uploading)" :http-request="uploadFacs">
@@ -320,6 +338,7 @@ import {
 import { downloadBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
+import { conclusionCsv, conclusionRows, displayDilutions, wellHeaders as sheetHeaders } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -391,6 +410,7 @@ export default {
       elisaReads: [],
       facsFiles: [],
       activePlate: '',
+      assayView: 'elisa',
       plateRows: PLATE_ROWS,
       localKey: 0,
       openSeq: 0,
@@ -511,7 +531,7 @@ export default {
       return plate.id ? `p-${plate.id}` : `n-${plate._key || index}`
     },
     plateLabel(plate, index) {
-      if (plate?._fromFile) return plate.original_name || '表格'
+      if (plate?._fromFile || (this.embedded && plate?.original_name)) return plate.original_name || '表格'
       const manualIndex = this.elisa.indexOf(plate)
       return `板 ${manualIndex >= 0 ? manualIndex + 1 : index + 1}`
     },
@@ -575,6 +595,7 @@ export default {
       this.previewSeq = (this.previewSeq || 0) + 1
       this.previewVisible = false
       this.clearPreview()
+      this.assayView = 'elisa'
       this.loading = false
       this.loadFailed = false
       this.editing = false
@@ -793,6 +814,7 @@ export default {
       this.editing = false
       this.saving = false
       this.uploading = ''
+      this.assayView = 'elisa'
       this.loading = true
       this.loadFailed = false
       this.resetLocal()
@@ -1005,6 +1027,33 @@ export default {
       const number = Number(value)
       if (!Number.isFinite(number)) return ''
       return number.toFixed(4)
+    },
+    shownDilutions(plate) {
+      return displayDilutions(plate?.dilutions, Boolean(plate?._fromFile))
+    },
+    shownDilution(plate, rowIndex) {
+      return this.shownDilutions(plate)[rowIndex] || ''
+    },
+    wellHeaders(plate) {
+      return sheetHeaders(this.currentSheet(plate))
+    },
+    hasMarks(plate) {
+      return this.wellHeaders(plate).some(Boolean)
+    },
+    plateConclusions(plate) {
+      const sheet = this.currentSheet(plate)
+      return conclusionRows({
+        headers: sheet?.headers,
+        matrix: sheet?.matrix,
+        positive: Array.isArray(sheet?.positive) ? sheet.positive : plate?.positive,
+        dilutions: this.shownDilutions(plate),
+      })
+    },
+    exportConclusion(plate) {
+      const rows = this.plateConclusions(plate)
+      if (!rows.length) return
+      const name = String(plate?.original_name || 'ELISA结论').replace(/[\\/:*?"<>|]/g, '_')
+      downloadBlob(new Blob([conclusionCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${name}-结论.csv`)
     },
     isPositive(plate, rowIndex, columnIndex) {
       const sheet = this.currentSheet(plate)
@@ -1604,10 +1653,13 @@ p.product-hint {
   white-space: nowrap;
 }
 
-.sheet-switch {
-  margin-bottom: 6px;
+.assay-switch {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
 }
 
+.assay-switch button,
 .sheet-switch button {
   padding: 2px 8px;
   border: 1px solid var(--el-border-color);
@@ -1618,9 +1670,18 @@ p.product-hint {
   font-size: 12px;
 }
 
+.assay-switch button.active,
 .sheet-switch button.active {
   border-color: var(--el-color-primary);
   color: var(--el-color-primary);
+}
+
+.plate-conclusion {
+  margin-top: 12px;
+}
+
+.sheet-switch {
+  margin-bottom: 6px;
 }
 
 .facs-row {

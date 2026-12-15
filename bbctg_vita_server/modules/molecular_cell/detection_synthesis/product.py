@@ -4,6 +4,8 @@ import copy
 import hashlib
 import json
 import secrets
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
+from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import (
     MolecularDetectionControl,
     MolecularDetectionElisa,
@@ -143,34 +146,65 @@ def _control_out(row: _Control) -> dict[str, Any]:
     }
 
 
-def _parse_stored(storage_path: str | None, name: str | None) -> dict[str, Any] | None:
+def _feature_table_ready(db: Session) -> bool:
+    """没有功能开关表时不要去查，查失败会回滚当前事务。"""
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        bind = db.get_bind()
+        return "sys_feature_flag" in sa_inspect(bind).get_table_names()
+    except Exception:
+        return False
+
+
+def _plain_copy(db: Session, content: bytes, filename: str) -> bytes:
+    """密文解密到临时副本再解析。原文件不改。"""
+    if not content or not _feature_table_ready(db):
+        return content
+    suffix = Path(filename or "").suffix.lower()
+    if suffix not in ELISA_SUFFIXES:
+        return content
+    temp_dir = Path(tempfile.mkdtemp(prefix="detection-elisa-"))
+    path = temp_dir / f"plate{suffix}"
+    try:
+        path.write_bytes(content)
+        decrypt_upload_file_if_available(db, path)
+        return path.read_bytes()
+    except Exception:
+        return content
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def _parse_stored(db: Session, storage_path: str | None, name: str | None) -> dict[str, Any] | None:
     if not storage_path:
         return None
     try:
         path = _full_path(storage_path)
         if not path.is_file() or path.stat().st_size > 8_000_000:
             return None
-        return parse_elisa_bytes(path.read_bytes(), name or path.name)
+        plain = _plain_copy(db, path.read_bytes(), name or path.name)
+        return parse_elisa_bytes(plain, name or path.name)
     except Exception:
         return None
 
 
-def _plate_absorbance(row: _Elisa) -> dict[str, Any] | None:
+def _plate_absorbance(db: Session, row: _Elisa) -> dict[str, Any] | None:
     stored = copy.deepcopy(row.absorbance) if isinstance(row.absorbance, dict) else None
     if isinstance(stored, dict) and "headers" in stored:
         return stored
-    fresh = _parse_stored(row.storage_path, row.original_name)
+    fresh = _parse_stored(db, row.storage_path, row.original_name)
     return fresh if fresh else stored
 
 
-def _plate_out(row: _Elisa) -> dict[str, Any]:
+def _plate_out(db: Session, row: _Elisa) -> dict[str, Any]:
     return {
         "id": row.id,
         "sort_no": row.sort_no,
         "qr_code": _blank(row.qr_code),
         "immune_stage": _blank(row.immune_stage),
         "dilutions": _stored_dilutions(row.dilutions),
-        "absorbance": _plate_absorbance(row),
+        "absorbance": _plate_absorbance(db, row),
         "original_name": _blank(row.original_name),
         "mime_type": _blank(row.mime_type),
         "byte_size": row.byte_size or 0,
@@ -236,7 +270,7 @@ def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, An
         reads.append({
             "file_id": row.id,
             "original_name": row.original_name,
-            "absorbance": _parse_stored(row.storage_path, row.original_name),
+            "absorbance": _parse_stored(db, row.storage_path, row.original_name),
         })
     return reads
 
@@ -244,7 +278,7 @@ def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, An
 def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, Any]:
     order = load_order(db, order_id)
     plates = _children(db, order.id, _Elisa, lock=lock)
-    plate_items = [_plate_out(row) for row in plates]
+    plate_items = [_plate_out(db, row) for row in plates]
     reads = _elisa_reads(db, order, lock=lock)
     threshold = _control_threshold(reads)
     if threshold is None:
@@ -387,7 +421,7 @@ def upload_elisa(
         raise ValueError(f"{name}：文件内容为空")
     order = _lock_attachment_order(db, _Elisa, plate_id, content_version)
     plate = _load_plate(db, plate_id, lock=True)
-    parsed = parse_elisa_bytes(content, name)
+    parsed = parse_elisa_bytes(_plain_copy(db, content, name), name)
     storage_path = _write_bytes(order.detection_order_id, "elisa", name, content)
     previous = plate.storage_path
     plate.original_name = name

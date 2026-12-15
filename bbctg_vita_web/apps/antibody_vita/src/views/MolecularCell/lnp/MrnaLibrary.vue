@@ -332,6 +332,7 @@ const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
 const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no'])
 const QUANTITY_FIELDS = new Set(['conc', 'tube_volume', 'tube_count'])
+const ORDER_QTY_KEYS = new Set(['project_code', 'target_name', 'species', 'segment'])
 
 export default {
   name: 'MrnaLibrary',
@@ -555,6 +556,7 @@ export default {
         keys.add('locations')
         keys.add('location_text')
       }
+      if (fields.some((key) => ORDER_QTY_KEYS.has(key))) keys.add('order_qty')
       if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
         for (const key of ['inbound_total', 'outbound_total', 'stock_total', 'stock_alert']) keys.add(key)
       }

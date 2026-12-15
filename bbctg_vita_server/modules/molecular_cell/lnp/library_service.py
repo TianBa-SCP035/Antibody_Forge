@@ -21,7 +21,12 @@ from core.config import get_settings
 from modules.molecular_cell.menu_unread.service import remember_new
 from core.errors import ConflictError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
-from models.molecular_cell import MolecularMrnaCheckout, MolecularMrnaQcImage, MolecularMrnaStock
+from models.molecular_cell import (
+    MolecularLnpOrder,
+    MolecularMrnaCheckout,
+    MolecularMrnaQcImage,
+    MolecularMrnaStock,
+)
 from modules.molecular_cell.lnp.amount import (
     display_one_decimal,
     format_quantity,
@@ -63,7 +68,7 @@ IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
 GEL_IMAGE_KINDS = frozenset({"mRNA胶图", "线性胶图"})
 DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
-STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "批号", "入库浓度", "单管体积", "管数")
+STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
 EDITABLE = ("project_code", "library_no", "target_name", "species", "segment", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
@@ -288,6 +293,106 @@ def _write_stocks(db: Session, items: list[dict[str, Any]], created_by: str | No
     return [_write_stock(db, row, payload, created_by) for row, payload in prepared]
 
 
+def _order_antigen(source_key: Any) -> str | None:
+    """来源键 `regular:项目|抗原名` 才限定抗原。没有竖线就看这一单对应的全部步骤。"""
+    key = _text(source_key) or ""
+    for prefix in ("regular-exp:", "regular:"):
+        if not key.startswith(prefix):
+            continue
+        rest = key[len(prefix):]
+        if "|" not in rest:
+            return None
+        name = rest.split("|", 1)[1].strip()
+        return name or None
+    return None
+
+
+def _order_pairs(order: MolecularLnpOrder, projects: list[dict], antigens: list[dict], steps: list[dict]):
+    from modules.molecular_cell.lnp.amount import lnp_pairs
+
+    code = _text(order.project_code) or ""
+    experiment = _text(order.experiment_id) or ""
+    matched = []
+    for project in projects:
+        project_code = _text(project.get("project_code")) or ""
+        experiment_id = _text(project.get("experiment_id")) or ""
+        if code and project_code == code:
+            matched.append(project)
+        elif not code and experiment and experiment_id == experiment:
+            matched.append(project)
+    experiment_ids = {_text(project.get("experiment_id")) or "" for project in matched}
+    experiment_ids.discard("")
+    if not experiment_ids and experiment:
+        experiment_ids = {experiment}
+    if not experiment_ids:
+        return []
+    scheme_steps = [step for step in steps if (_text(step.get("experiment_id")) or "") in experiment_ids]
+    scheme_antigens = [row for row in antigens if (_text(row.get("experiment_id")) or "") in experiment_ids]
+    boost = (_text(order.order_kind) or "") == "冲击" or (_text(order.source_key) or "").startswith("boost:")
+    if boost:
+        scheme_steps = [step for step in scheme_steps if (_text(step.get("stage_name")) or "").startswith("冲击")]
+    else:
+        scheme_steps = [step for step in scheme_steps if not (_text(step.get("stage_name")) or "").startswith("冲击")]
+    pairs = lnp_pairs(scheme_steps, scheme_antigens)
+    antigen = _order_antigen(order.source_key)
+    if not antigen:
+        return pairs
+    return [pair for pair in pairs if (_text(pair[1].get("antigen_name")) or "") == antigen]
+
+
+def _scheme_segments(db: Session, orders: list[MolecularLnpOrder]) -> dict[int, str]:
+    """下单自己没有区段。用对应免疫方案里各步一致的区段，不一致或空着就不算。"""
+    from modules.molecular_cell.lnp.amount import filled_label
+    from modules.molecular_cell.lnp.order_service import _scheme_dicts
+
+    codes = {_text(order.project_code) or "" for order in orders}
+    codes.discard("")
+    experiment_ids = {_text(order.experiment_id) or "" for order in orders}
+    experiment_ids.discard("")
+    if not codes and not experiment_ids:
+        return {}
+    projects, _mice, antigens, steps = _scheme_dicts(
+        db, codes=codes or None, experiment_ids=experiment_ids or None,
+    )
+    found: dict[int, str] = {}
+    for order in orders:
+        segment = filled_label(_order_pairs(order, projects, antigens, steps), "segment_choice")
+        if segment and order.id is not None:
+            found[int(order.id)] = segment
+    return found
+
+
+def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
+    """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。"""
+    if "order_qty" in payload or _text(row.order_qty):
+        return
+    match_keys = ("project_code", "target_name", "species", "segment")
+    if not creating and not any(key in payload for key in match_keys):
+        return
+    project = _text(row.project_code) or ""
+    target = _text(row.target_name) or ""
+    species = _text(row.species) or ""
+    segment = _text(row.segment) or ""
+    if not project or not target or not species or not segment:
+        return
+    orders = [
+        order for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == project)).all()
+        if (_text(order.project_code) or "") == project
+        and (_text(order.target_name) or "") == target
+        and (_text(order.species) or "") == species
+    ]
+    if not orders:
+        return
+    segments = _scheme_segments(db, orders)
+    matched = [order for order in orders if segments.get(int(order.id)) == segment]
+    if len(matched) != 1:
+        return
+    number = parse_quantity(matched[0].mrna_total)
+    if number is None or number < 0:
+        return
+    row.order_qty = format_quantity(number)
+
+
 def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_by: str | None) -> _S:
     creating = row is None
     if row is None:
@@ -303,6 +408,7 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
         if _same_batch_exists(db, target, batch, row.id):
             raise ValueError("同一批同一靶点要放在同一条库存上")
     _apply_parts(db, row, payload)
+    _maybe_fill_order_qty(db, row, payload, creating=creating)
     if "locations" in payload or "tube_count" in payload:
         _place(row, payload, _occupied(db, row.id))
     try:
@@ -972,10 +1078,12 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
             "project_code": _text(_at(values, indexes["项目编号"])),
             "target_name": _text(_at(values, indexes["靶点名称"])),
             "species": _text(_at(values, indexes["种属"])),
+            "segment": _text(_at(values, indexes["区段"])),
             "batch_no": _text(_at(values, indexes["批号"])),
             "conc": _text(_at(values, indexes["入库浓度"])),
             "tube_volume": _text(_at(values, indexes["单管体积"])),
             "tube_count": _text(_at(values, indexes["管数"])),
+            "order_qty": _text(_at(values, indexes["下单量"])),
         }
         payload = {key: value for key, value in payload.items() if value}
         if not payload:

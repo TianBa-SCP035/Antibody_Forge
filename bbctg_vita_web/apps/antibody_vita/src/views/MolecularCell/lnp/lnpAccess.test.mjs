@@ -260,11 +260,12 @@ test('只读下载副本，正式导出需确认且取消不发送请求', async
   }
   assert.equal(sent.length, 1)
   assert.equal(sent[0].copy_only, true)
-  assert.deepEqual([...sent[0].ids], [1])
+  assert.deepEqual([...sent[0].ids], [1, 2])
   cancelled = false
   await editor.exportSheet()
   assert.equal(sent.length, 2)
   assert.equal(sent[1].copy_only, false)
+  assert.deepEqual([...sent[1].ids], [1, 2])
 })
 
 test('已导出行：查看者和编辑者都能单独下载当前副本，取消、重复点击及切周不误发', async () => {
@@ -453,10 +454,10 @@ test('每周检索沿用服务端分页，重置保留所选周，迟到响应�
   assert.deepEqual({ ...requests[1] }, { week_start: week, page: 2, limit: 100, keyword: '甲', export_status: '未导出' })
   old.resolve({ week_start: week, total: 1, items: [{ id: 1, status: '已确认' }] })
   await stale
-  assert.deepEqual([...vm.checkedIds], [201])
+  assert.deepEqual([...vm.checkedIds], [201, 202])
   assert.equal(vm.total, 201)
   vm.toggleExportRow(vm.list[0], false)
-  assert.equal(vm.checkedIds.length, 0)
+  assert.deepEqual([...vm.checkedIds], [202])
   await vm.getList()
   assert.equal(vm.list.length, 0)
   assert.equal(vm.checkedIds.length, 0)
@@ -465,9 +466,9 @@ test('每周检索沿用服务端分页，重置保留所选周，迟到响应�
   vm.resetFilters()
   await reset
   assert.deepEqual({ ...requests[3] }, { week_start: week, page: 1, limit: 100, keyword: '', export_status: '' })
-  assert.equal(vm.checkedIds.length, 0, '清空筛选不能重新勾上手动取消的行')
+  assert.deepEqual([...vm.checkedIds], [202], '清空筛选不能重新勾上手动取消的行')
   vm.toggleExportAll(true)
-  assert.deepEqual([...vm.checkedIds], [201])
+  assert.deepEqual([...vm.checkedIds], [201, 202])
   vm.toggleExportAll(false)
   assert.equal(vm.checkedIds.length, 0)
   vm.pickedWeek = '2026-01-12'

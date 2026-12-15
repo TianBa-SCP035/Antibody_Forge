@@ -3566,7 +3566,7 @@ class YieldCheckoutTests(DbTestCase):
 
     def test_weekly_repeated_download_is_current_copy_and_keeps_first_date(self):
         first = date(2026, 1, 5)
-        old = self._week(status="已确认", exported_on=first, project_code="最新项目")
+        old = self._week(status="已确认", exported_on=first, project_code="最新项目", mrna_volume="9")
         fresh = self._week(source_key="fresh", status="已确认")
         viewer = _user([weekly_routes.PAGE_PERMISSION])
         editor = _user([weekly_routes.PAGE_PERMISSION, weekly_routes.EDIT_PERMISSION])
@@ -3582,17 +3582,34 @@ class YieldCheckoutTests(DbTestCase):
                 self.assertIn("当前数据副本", sheet["A1"].value)
                 self.assertEqual(sheet["B3"].value, "最新项目")
                 self.assertEqual(sheet.cell(3, sheet.max_column).value, first.isoformat())
-            for ids in ([old.id], [fresh.id, old.id]):
-                with self.assertRaisesRegex(ConflictError, "已有导出记录"):
-                    weekly_routes.export_rows(weekly_routes.ListRequest(ids=ids), self.db, editor)
             with self.assertRaisesRegex(ValueError, "没有可导出"):
                 weekly_service.export_week(self.db, {"week_start": "2026-12-14", "ids": [old.id]}, record_export=False)
             assign.assert_not_called()
             commit.assert_not_called()
+        again = weekly_routes.export_rows(weekly_routes.ListRequest(ids=[old.id]), self.db, editor)
+        filename = unquote(again.headers["content-disposition"])
+        self.assertIn("LNP-mRNA交接单.xlsx", filename)
+        self.assertNotIn("副本", filename)
+        official = load_workbook(io.BytesIO(again.body)).active
+        self.assertNotIn("副本", official["A1"].value)
+        self.assertEqual(official.cell(3, official.max_column).value, today_local().isoformat())
+        self.db.refresh(old)
+        self.assertEqual(old.exported_on, first)
+        self.assertEqual(old.mrna_volume, "9")
+        mixed = weekly_routes.export_rows(
+            weekly_routes.ListRequest(ids=[fresh.id, old.id]), self.db, editor,
+        )
+        self.assertNotIn("副本", unquote(mixed.headers["content-disposition"]))
         self.db.refresh(old)
         self.db.refresh(fresh)
         self.assertEqual(old.exported_on, first)
-        self.assertIsNone(fresh.exported_on)
+        self.assertEqual(old.mrna_volume, "9")
+        self.assertEqual(fresh.exported_on, today_local())
+        weekly_routes.export_rows(weekly_routes.ListRequest(ids=[old.id, fresh.id]), self.db, editor)
+        self.db.refresh(old)
+        self.db.refresh(fresh)
+        self.assertEqual(old.exported_on, first)
+        self.assertEqual(fresh.exported_on, today_local())
 
     def test_export_appends_mrna_columns(self):
         confirmed = self._week(status="已确认", mrna_amount="200", mrna_conc="12.5", owner_name="李婉绮")

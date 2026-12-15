@@ -23,7 +23,7 @@ test('三个列表在每页 50 条及以上锁表头，操作列固定，筛选�
   assert.match(stock, /按上传表格逐行申请出库，不是当前列表/)
   assert.doesNotMatch(stock, /listTableHeight: 480/)
   const weekly = source('LnpWeekly.vue')
-  assert.match(weekly, /勾选和导出只针对本页已确认且未导出的行/)
+  assert.match(weekly, /勾选和导出针对本页已确认的行，导过一次还能再导/)
   assert.match(weekly, /与清单勾选无关/)
   assert.match(weekly, /这一周还有 \$\{this\.pendingReturnRows\.length\} 行未回库/)
   assert.match(weekly, /不看清单勾选/)

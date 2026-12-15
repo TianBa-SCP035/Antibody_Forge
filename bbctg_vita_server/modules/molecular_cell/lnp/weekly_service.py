@@ -771,7 +771,10 @@ def _handover_book(items: list[dict[str, Any]], stamp: str, handover_on: date | 
 
 
 def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True):
-    """只读副本沿用已保存的数据，不加写锁、不回填、不登记导出。"""
+    """只读副本沿用已保存的数据，不加写锁、不回填、不登记导出。
+
+    正式导出可以重复。已经有首次日期的行再导不改这一天，也不改这一行其它字段。
+    """
     ids = _export_ids((data or {}).get("ids"))
     query = select(_W).where(_W.id.in_(ids), _W.status == STATUS_DONE).order_by(_W.dose_date.asc(), _W.id.asc())
     if data.get("week_start"):
@@ -782,23 +785,22 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
         raise ValueError("没有可导出的已确认行")
     if data.get("week_start") and len(chosen) != len(ids):
         raise ConflictError("导出范围已变化，请刷新后重试")
-    if record_export and any(row.exported_on is not None for row in chosen):
-        raise ConflictError("所选行中已有导出记录，请刷新后下载当前数据副本")
     handover_on = today_local()
     stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
     if not record_export:
         stamp += "-当前数据副本"
-    if record_export:
-        drafts = _draft_map(db, chosen[0].week_start)
+    pending = [row for row in chosen if row.exported_on is None] if record_export else []
+    if pending:
+        drafts = _draft_map(db, pending[0].week_start)
         stocks = list(db.scalars(select(_S)).all())
-        for row in chosen:
+        for row in pending:
             _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
     items = [row.to_dict() for row in chosen]
     attach_order_components(db, items)
     attach_type_mismatch(db, items)
     output = _handover_book(items, stamp, handover_on if record_export else None)
-    if record_export:
-        for row in chosen:
+    if pending:
+        for row in pending:
             row.exported_on = handover_on
         db.commit()
     return xlsx_response(output, f"{stamp}.xlsx")

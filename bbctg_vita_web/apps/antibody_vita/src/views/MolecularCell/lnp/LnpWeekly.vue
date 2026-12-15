@@ -80,7 +80,7 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <p class="list-scope-hint">勾选和导出只针对本页已确认且未导出的行。批量确认按你负责的待确认行，与这些勾选无关。</p>
+      <p class="list-scope-hint">勾选和导出针对本页已确认的行，导过一次还能再导。批量确认按你负责的待确认行，与这些勾选无关。</p>
       <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
       <ElTable
         v-loading="loading"
@@ -97,39 +97,40 @@
         @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn width="144" align="center" label="导出">
+        <ElTableColumn width="220" align="center" label="导出">
           <template #header>
             <ElCheckbox
               :model-value="allExportableChecked"
               :indeterminate="exportableIndeterminate"
               :disabled="loading || exporting || !exportableRows.length"
-              aria-label="全选本页未导出行"
+              aria-label="全选本页已确认行"
               @change="toggleExportAll"
               @mousedown.stop
               @click.stop
             />
           </template>
           <template #default="{ row }">
-            <span v-if="row.exported_on" class="exported-cell" @mousedown.stop @click.stop>
-              <span :title="`首次导出：${row.exported_on}`">已导出</span>
-              <ElButton
-                v-if="canView && row.id && row.status === '已确认' && !row.sample"
-                link
-                type="primary"
-                title="下载当前数据副本，不改变首次导出日期"
+            <span v-if="canExportRow(row)" class="exported-cell" @mousedown.stop @click.stop>
+              <ElCheckbox
+                :model-value="checkedIds.includes(row.id)"
                 :disabled="loading || exporting"
+                @change="(checked) => toggleExportRow(row, checked)"
                 @mousedown.stop
-                @click.stop="exportSheet(row)"
-              >下载副本</ElButton>
+                @click.stop
+              />
+              <template v-if="row.exported_on">
+                <span :title="`首次导出：${row.exported_on}`">已导出</span>
+                <ElButton
+                  v-if="canView"
+                  link
+                  type="primary"
+                  title="下载当前数据副本，不改变首次导出日期"
+                  :disabled="loading || exporting"
+                  @mousedown.stop
+                  @click.stop="exportSheet(row)"
+                >下载副本</ElButton>
+              </template>
             </span>
-            <ElCheckbox
-              v-else-if="canExportRow(row)"
-              :model-value="checkedIds.includes(row.id)"
-              :disabled="loading || exporting"
-              @change="(checked) => toggleExportRow(row, checked)"
-              @mousedown.stop
-              @click.stop
-            />
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="dose_date" label="要打的日期" width="168">
@@ -769,7 +770,7 @@ export default {
       return Boolean(owner) && owner === this.viewerName
     },
     canExportRow(row) {
-      return Boolean(row?.id && !row.sample && row.status === '已确认' && !row.exported_on)
+      return Boolean(row?.id && !row.sample && row.status === '已确认')
     },
     toggleExportRow(row, checked) {
       if (!this.canExportRow(row)) return
@@ -882,7 +883,7 @@ export default {
         && item.status === '已确认' && item.exported_on && item.exported_on === row.exported_on)) return
       const ids = row ? [row.id] : this.exportableRows.filter((item) => this.checkedIds.includes(item.id)).map((item) => item.id)
       if (!ids.length) {
-        ElMessage.warning('先勾选已确认、还没导出的行')
+        ElMessage.warning('先勾选要导出的已确认行')
         return
       }
       const copyOnly = Boolean(row) || !this.canEdit
@@ -895,7 +896,7 @@ export default {
             await ElMessageBox.confirm(
               row
                 ? `${row.project_code || `记录 ${row.id}`}：按当前数据生成副本，不是历史文件。首次导出日期 ${row.exported_on} 不变。`
-                : `${week} 起这一周，本页勾选的 ${ids.length} 行将标为「已导出」，其他人也能看到此状态。`,
+                : `${week} 起这一周，导出本页勾选的 ${ids.length} 行。还没导出的标成「已导出」，已经导出的可以再导，首次日期不变。`,
               row ? '下载当前数据副本' : '确认导出',
               { confirmButtonText: row ? '下载副本' : '导出', cancelButtonText: '取消' },
             )

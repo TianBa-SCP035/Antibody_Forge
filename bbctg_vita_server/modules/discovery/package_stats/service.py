@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from datetime import datetime
+from types import SimpleNamespace
 
 from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
@@ -345,18 +346,21 @@ def _write_failure(db: Session, row: TargetProjectStatistics, claimed: int, mess
 
 def refresh_row(db: Session, row_id: int, *, fetcher=affinity_bind.package_statistics) -> dict:
     row = _get_row(db, row_id)
+    target = SimpleNamespace(id=int(row.id), snum=row.snum, mouse_type=row.mouse_type)
     version = int(row.statistics_version or 0)
-    if not _claim(db, row, version):
+    if not _claim(db, target, version):
         raise BusinessError("这条统计正在被更新，请稍后再试")
     claimed = version + 1
+    # 同步 HTTP 请求前归还连接，避免外部接口慢响应期间占住数据库连接或事务。
+    db.close()
     try:
-        counts = fetcher(row.snum, row.mouse_type)
+        counts = fetcher(target.snum, target.mouse_type)
     except affinity_bind.AffinityBindError as exc:
-        _write_failure(db, row, claimed, str(exc))
+        _write_failure(db, target, claimed, str(exc))
         raise BusinessError(str(exc)) from exc
-    wrote = _write_counts(db, row, claimed, counts, "SUCCESS")
+    wrote = _write_counts(db, target, claimed, counts, "SUCCESS")
     db.expire_all()
-    return {"skipped": not wrote, "item": _row_dicts(db, [_get_row(db, row.id)])[0]}
+    return {"skipped": not wrote, "item": _row_dicts(db, [_get_row(db, target.id)])[0]}
 
 
 def _mark_no_data(db: Session, row: TargetProjectStatistics) -> str:

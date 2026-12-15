@@ -135,10 +135,10 @@
           <ElTableColumn label="PM 反馈信息" min-width="148" show-overflow-tooltip>
             <template #default="{ row }">{{ row.pm_feedback || '—' }}</template>
           </ElTableColumn>
-          <ElTableColumn label="操作" :width="canEdit ? 148 : 84" fixed="right" align="center" class-name="action-column-cell">
+          <ElTableColumn v-if="canEdit" label="操作" width="148" fixed="right" align="center" class-name="action-column-cell">
             <template #default="{ row }">
               <div class="package-actions">
-                <ElButton v-if="canEdit" class="list-table-action-btn" type="primary" plain :disabled="refreshing.has(row.id)" @click="edit(row)">编辑</ElButton>
+                <ElButton class="list-table-action-btn" type="primary" plain :disabled="refreshing.has(row.id)" @click="edit(row)">编辑</ElButton>
                 <ElButton class="list-table-action-btn" :loading="refreshing.has(row.id)" aria-label="刷新统计" @click="refresh(row)">
                   <span v-if="!refreshing.has(row.id)">刷新</span>
                 </ElButton>
@@ -180,7 +180,7 @@
             </ElSelect>
           </ElFormItem>
           <ElFormItem v-for="field in countFields" :key="field.key" :label="field.label" :error="countError(editor.draft[field.key])">
-            <ElInputNumber v-model="editor.draft[field.key]" :min="0" :controls="false" :aria-label="field.label" />
+            <ElInputNumber v-model="editor.draft[field.key]" :min="0" :precision="0" :value-on-clear="0" :controls="false" :aria-label="field.label" />
           </ElFormItem>
         </div>
         <ElFormItem label="PM 反馈信息">
@@ -204,7 +204,7 @@ import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilte
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
-import { fetchPackageStats, PACKAGE_STATS_EDIT, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
+import { fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -282,7 +282,8 @@ export default {
   },
   computed: {
     canEdit() {
-      return hasAccessCode(useUserStore().userInfo || {}, PACKAGE_STATS_EDIT)
+      const userInfo = useUserStore().userInfo || {}
+      return hasAccessCode(userInfo, PACKAGE_STATS_PAGE) && hasAccessCode(userInfo, PACKAGE_STATS_EDIT)
     },
     changes() {
       if (!this.editor) return {}
@@ -425,7 +426,7 @@ export default {
       }
     },
     async refresh(row) {
-      if (this.refreshing.has(row.id) || this.editor?.id === row.id) return
+      if (!this.canEdit || this.refreshing.has(row.id) || this.editor?.id === row.id) return
       this.refreshing.add(row.id)
       try {
         await refreshPackageStats(row.id)

@@ -11,15 +11,17 @@ const filename = 'PackageStats.vue'
 const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
 const imports = compileScript(descriptor, { id: filename }).scriptAst.filter(node => node.type === 'ImportDeclaration')
 const script = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'return')
+const pageCode = 'discovery.page.package_stats'
 const editCode = 'discovery.package_stats.edit'
 const row = { id: 1, owner: '甲', pm_feedback: '原文', human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function page({ edit = true, ...api } = {}) {
+function page({ edit = true, pageAccess = true, ...api } = {}) {
+  const permissions = [...(pageAccess ? [pageCode] : []), ...(edit ? [editCode] : [])]
   const args = {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
-    useUserStore: () => ({ userInfo: { permissions: edit ? [editCode] : [] } }),
-    hasAccessCode, PACKAGE_STATS_EDIT: editCode, ElMessage: { warning() {} }, notifyApiError() {},
+    useUserStore: () => ({ userInfo: { permissions } }),
+    hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, ElMessage: { warning() {} }, notifyApiError() {},
     fetchPackageStats: async () => ({ items: [row], total: 1, summary: { rows: 1 } }),
     ...api,
   }
@@ -40,7 +42,7 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.match(source, /<WorkbenchKeywordFilter\b/)
   const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   assert.doesNotMatch(table, /<El(?:Input|Select)/)
-  assert.match(table, /v-if="canEdit"[^>]*@click="edit\(row\)"/)
+  assert.match(table, /<ElTableColumn v-if="canEdit" label="操作"/)
   const vm = page({ edit: false })
   vm.listQuery.limit = 500
   vm.start()
@@ -50,6 +52,8 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   vm.edit(row)
   assert.equal(vm.editor, null)
   assert.equal(vm.canSave, false)
+  const editWithoutPage = page({ edit: true, pageAccess: false })
+  assert.equal(editWithoutPage.canEdit, false)
 })
 
 test('两类缺口单独筛选、重复点击取消；重置保留合法分页大小', async () => {

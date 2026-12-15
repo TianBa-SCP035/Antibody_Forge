@@ -40,12 +40,18 @@ def list_package_stats(data: ListRequest | None = None, db: Session = Depends(ge
     return success(service.list_rows(db, data.model_dump() if data else {}))
 
 
-@router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存分包统计")])
+@router.post(
+    "/save",
+    dependencies=[require(PAGE_PERMISSION), require(EDIT_PERMISSION, audit="保存分包统计")],
+)
 def save_package_stats(data: SaveRequest, db: Session = Depends(get_db)) -> dict:
     payload = data.model_dump(exclude_unset=True)
     return success(service.save_business(db, payload))
 
 
-@router.post("/refresh", dependencies=[require(PAGE_PERMISSION, EDIT_PERMISSION, audit="刷新分包统计")])
+@router.post(
+    "/refresh",
+    dependencies=[require(PAGE_PERMISSION), require(EDIT_PERMISSION, audit="刷新分包统计")],
+)
 def refresh_package_stats(data: RowRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.refresh_row(db, data.id))

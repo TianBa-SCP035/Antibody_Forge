@@ -37,7 +37,7 @@
 
 - **前端路由**：`/discovery/package-stats`（`src/views/Discovery/packageStats/PackageStats.vue`）。侧栏在抗体发现里，排在合成与验证下面。标题「分包统计」。
 - **接口**：`POST /api/discovery/package-stats/list` 只读查询；同前缀下 `/save` 保存人工字段，`/refresh` 刷新单行统计。
-- **权限**：只有 `discovery.page.package_stats` 能看见并打开。开关 `menu.discovery.package_stats`。
+- **权限**：只有 `discovery.page.package_stats` 能看见并打开（开关 `menu.discovery.package_stats`）；保存与单行刷新均需同时具备 `discovery.page.package_stats` 与 `discovery.package_stats.edit`。
 
 每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。分包数据来自本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
 
@@ -47,6 +47,6 @@
 
 列表按靶点名称或编号、负责人、鼠型和课题状态组合查询。两张缺口卡分别筛选对应类别；再次点选同一张卡清除该项限制。下拉「任一类有缺口」保留两类并集。卡片统计随普通查询条件变化，不随卡片选择和页码变化；页头和分页总数按当前结果计算。每页可选 20、50、100、200 条，刷新保留已查询条件与页码。查询失败不显示旧行，可在原页重试。
 
-默认以文本浏览。持有 `discovery.package_stats.edit` 才显示「编辑」，在弹窗中修改预期、负责人、课题状态和 PM 反馈。两项预期均为非负整数，不能留空。点保存只提交改动字段，保存失败保留草稿，未保存时先保存或取消再切页。每行「刷新」只重算该行，有页面权限即可；刷新与保存后按原查询条件重新读取列表和汇总，不改动另一行尚未提交的草稿。
+默认以文本浏览。同时持有 `discovery.page.package_stats` 与 `discovery.package_stats.edit` 才显示操作列（「编辑」与单行「刷新」），在弹窗中修改预期、负责人、课题状态和 PM 反馈。两项预期均为非负整数，清空时回落为 `0`。点保存只提交改动字段，保存失败保留草稿，未保存时先保存或取消再切页。每行「刷新」只重算该行并在调用 ONE 前释放事务连接；刷新与保存后按原查询条件重新读取列表和汇总，不改动另一行尚未提交的草稿。
 
 提示由缺口生成：人猴缺口在前，人缺口在后，都没有就不显示。需联动只针对已经统计过、有缺口，且课题状态是 `可补挑的都补完` 或 `不可补挑` 的行。不自动建免疫或增包任务。

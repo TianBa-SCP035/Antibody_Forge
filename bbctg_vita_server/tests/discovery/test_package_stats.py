@@ -243,7 +243,22 @@ class PackageStatsTests(DbTestCase):
         perms["codes"] = frozenset({"discovery.page.package_stats"})
         res = client.post("/api/discovery/package-stats/list", json={})
         self.assertEqual(res.status_code, 200)
-        self.assertTrue(res.json()["data"]["items"][0]["needs_linkage"])
+        item = res.json()["data"]["items"][0]
+        self.assertTrue(item["needs_linkage"])
+        self.assertEqual(client.post("/api/discovery/package-stats/save", json={"id": item["id"]}).status_code, 403)
+        self.assertEqual(client.post("/api/discovery/package-stats/refresh", json={"id": item["id"]}).status_code, 403)
+
+        perms["codes"] = frozenset({"discovery.package_stats.edit"})
+        self.assertEqual(client.post("/api/discovery/package-stats/save", json={"id": item["id"]}).status_code, 403)
+        self.assertEqual(client.post("/api/discovery/package-stats/refresh", json={"id": item["id"]}).status_code, 403)
+
+        perms["codes"] = frozenset({"discovery.page.package_stats", "discovery.package_stats.edit"})
+        saved = client.post(
+            "/api/discovery/package-stats/save",
+            json={"id": item["id"], "human_expected_package_count": 11},
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["data"]["human_expected_package_count"], 11)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,9 @@ import json
 import unittest
 
 from sqlalchemy import BigInteger, create_engine, event
+from sqlalchemy.dialects.mysql import BIGINT as MYSQL_BIGINT
+from sqlalchemy.dialects.mysql import DATETIME as MYSQL_DATETIME
+from sqlalchemy.dialects.mysql import INTEGER as MYSQL_INTEGER
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -13,9 +16,16 @@ from db.session import Base
 
 
 @compiles(BigInteger, "sqlite")
+@compiles(MYSQL_BIGINT, "sqlite")
+@compiles(MYSQL_INTEGER, "sqlite")
 def _compile_big_integer_for_sqlite(_type, _compiler, **_kwargs):
     # SQLite 只有 INTEGER 主键才会自增
     return "INTEGER"
+
+
+@compiles(MYSQL_DATETIME, "sqlite")
+def _compile_mysql_datetime_for_sqlite(_type, _compiler, **_kwargs):
+    return "DATETIME"
 
 
 @compiles(CreateIndex, "sqlite")

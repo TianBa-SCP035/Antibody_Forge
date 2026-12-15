@@ -2265,6 +2265,90 @@ class LibraryOrderTests(DbTestCase):
         self.assertIsNone(item["group_name"])
         self.assertIsNone(item["remark"])
 
+    def test_single_cell_plate_handoff_sets_discovery_status(self):
+        sources = (
+            service.SOURCE_DAPU_PLATE,
+            service.SOURCE_BEACON,
+            service.SOURCE_BEACON_DAPU,
+        )
+        for source in sources:
+            with self.subTest(source=source):
+                row = self._discovery(project_code=f"P-{source}")
+                result = service.handoff(
+                    self.db,
+                    {
+                        "discovery_workbench_id": row["id"],
+                        "items": [
+                            {
+                                "build_type": service.BUILD_PLATE,
+                                "sample_source": source,
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(result["discovery_status"], service.DISCOVERY_SINGLE_CELL)
+
+    def test_mixed_or_other_handoff_does_not_set_single_cell(self):
+        row = self._discovery()
+        mixed = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_PLATE,
+                        "sample_source": service.SOURCE_DAPU_PLATE,
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BCR,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(mixed["discovery_status"], service.DISCOVERY_WAIT_LIBRARY)
+        phage_row = self._discovery(project_code="P-phage")
+        phage = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": phage_row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_PLATE,
+                        "sample_source": service.SOURCE_BEACON,
+                    },
+                    {
+                        "build_type": service.BUILD_PHAGE_DISPLAY,
+                        "sample_source": service.SOURCE_DIRECT,
+                    },
+                ],
+            },
+        )
+        self.assertEqual(phage["discovery_status"], service.DISCOVERY_WAIT_PHAGE)
+
+    def test_single_cell_handoff_keeps_existing_discovery_status(self):
+        for status in (
+            service.DISCOVERY_WAIT_LIBRARY,
+            service.DISCOVERY_WAIT_PHAGE,
+            service.DISCOVERY_WAIT_SEQ,
+            service.DISCOVERY_SINGLE_CELL,
+        ):
+            with self.subTest(status=status):
+                row = self._discovery(project_code=f"P-{status}", status=status)
+                result = service.handoff(
+                    self.db,
+                    {
+                        "discovery_workbench_id": row["id"],
+                        "items": [
+                            {
+                                "build_type": service.BUILD_PLATE,
+                                "sample_source": service.SOURCE_DAPU_PLATE,
+                            }
+                        ],
+                    },
+                )
+                self.assertEqual(result["discovery_status"], status)
+
     def test_phage_display_keeps_whole_cell_count(self):
         saved = service.save(
             self.db,

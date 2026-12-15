@@ -27,6 +27,15 @@ FIXED_TODAY = date(2026, 11, 17)
 class DiscoveryWorkbenchIdTests(DbTestCase):
     tables = TABLES
 
+    def test_single_cell_status_appends_after_existing_options(self):
+        self.assertEqual(
+            list(service.PLAN_STATUS_OPTIONS),
+            ["规划中", "待冲击", "待剖鼠", "待建库", "待噬菌体", "待测序", "已完成", "已取消", "单细胞"],
+        )
+        saved = service.save(self.db, {"project_code": "P-SC", "status": "单细胞"})
+        self.assertEqual(saved["status"], "单细胞")
+        self.assertEqual(service.get_options(self.db)["statuses"][-1], "单细胞")
+
     def test_generate_discovery_id_format(self):
         value = service.generate_discovery_id(datetime(2026, 9, 17, 10, 26, 0))
         self.assertEqual(value[:11], "DSC-260917-")

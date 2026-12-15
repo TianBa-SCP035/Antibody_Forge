@@ -6,6 +6,7 @@ import { createColumnOrder } from '#/components/workbench/columnOrder.js'
 import {
   EDITOR_SECTIONS,
   PLACE_MISSING_AFTER,
+  PLAN_STATUS_OPTIONS,
   SHEET_COLUMNS,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
@@ -17,6 +18,20 @@ import {
 function keys(columns) {
   return columns.map((column) => column.key)
 }
+
+test('状态下拉在现有状态后面加单细胞', () => {
+  assert.deepEqual(PLAN_STATUS_OPTIONS, [
+    '规划中',
+    '待冲击',
+    '待剖鼠',
+    '待建库',
+    '待噬菌体',
+    '待测序',
+    '已完成',
+    '已取消',
+    '单细胞',
+  ])
+})
 
 test('工作台视图在靶点批号后默认显示阳性细胞数和板号，多行不走单行省略', () => {
   const order = keys(WORKBENCH_COLUMNS)

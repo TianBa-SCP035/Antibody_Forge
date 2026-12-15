@@ -17,9 +17,9 @@ from pathlib import Path
 SERVER_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SERVER_ROOT))
 
-from db.session import SessionLocal
-from integrations import affinity_bind
-from modules.discovery.package_stats.service import run_batch
+from db.session import SessionLocal  # noqa: E402
+from integrations import affinity_bind  # noqa: E402
+from modules.discovery.package_stats.service import run_batch  # noqa: E402
 
 
 def main() -> int:

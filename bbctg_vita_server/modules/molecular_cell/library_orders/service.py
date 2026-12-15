@@ -53,6 +53,9 @@ from modules.discovery.workbench.constants import (
     PLAN_STATUS_PLANNING as DISCOVERY_PLANNING,
 )
 from modules.discovery.workbench.constants import (
+    PLAN_STATUS_SINGLE_CELL as DISCOVERY_SINGLE_CELL,
+)
+from modules.discovery.workbench.constants import (
     PLAN_STATUS_WAIT_BOOST as DISCOVERY_WAIT_BOOST,
 )
 from modules.discovery.workbench.constants import (
@@ -2587,10 +2590,20 @@ def _validate_handoff_item(
     )
 
 
-def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -> None:
+def _is_single_cell_handoff(build_type: str, sample_source: str) -> bool:
+    """达普单细胞孔板、Beacon 单细胞孔板、Beacon+达普打板。后者弹窗提示是 Beacon与达普同时打板。"""
+    return build_type == BUILD_PLATE and sample_source in {
+        SOURCE_BEACON,
+        SOURCE_DAPU_PLATE,
+        SOURCE_BEACON_DAPU,
+    }
+
+
+def _apply_discovery_status(row: DiscoveryWorkbench, created: list[tuple[str, str]]) -> None:
     current = row.status
     if current in DISCOVERY_TERMINAL_STATUSES or current == DISCOVERY_WAIT_SEQ:
         return
+    created_types = [build_type for build_type, _sample_source in created]
     if BUILD_PHAGE_DISPLAY in created_types and current in {
         DISCOVERY_PLANNING,
         DISCOVERY_WAIT_BOOST,
@@ -2598,8 +2611,17 @@ def _apply_discovery_status(row: DiscoveryWorkbench, created_types: list[str]) -
         DISCOVERY_WAIT_LIBRARY,
     }:
         row.status = DISCOVERY_WAIT_PHAGE
-    elif current in {DISCOVERY_PLANNING, DISCOVERY_WAIT_BOOST, DISCOVERY_WAIT_HARVEST}:
-        row.status = DISCOVERY_WAIT_LIBRARY
+        return
+    early = {DISCOVERY_PLANNING, DISCOVERY_WAIT_BOOST, DISCOVERY_WAIT_HARVEST}
+    if current not in early:
+        return
+    # 这一批里夹了别的工艺就不写成单细胞，仍走待建库。
+    if created and all(
+        _is_single_cell_handoff(build_type, sample_source) for build_type, sample_source in created
+    ):
+        row.status = DISCOVERY_SINGLE_CELL
+        return
+    row.status = DISCOVERY_WAIT_LIBRARY
 
 
 def _handoff_mouse_nos(source: DiscoveryWorkbench, build_type: str) -> str | None:
@@ -2696,7 +2718,7 @@ def handoff(
         db.flush()
         remember_new(db, "library", order.id, scope_key=order.build_type)
         created.append(order)
-    _apply_discovery_status(row, [item[0] for item in normalized])
+    _apply_discovery_status(row, [(item[0], item[1]) for item in normalized])
     db.commit()
     return {
         "items": [present_order(item.to_dict(), sample_only=sample_only) for item in created],

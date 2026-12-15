@@ -1,5 +1,6 @@
 """A组构建：自己新建，或由合成与验证把改造单下过来；直接结题，或交到质粒转染。"""
 
+from collections.abc import Collection, Mapping
 import secrets
 import string
 from pathlib import Path
@@ -41,6 +42,7 @@ from modules.molecular_cell.transfection.service import (
     TYPE_PLASMID,
     _next_order_id as next_transfection_order_id,
 )
+from utils.batch_save import check_expected
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
@@ -145,7 +147,9 @@ def _full_path(storage_path: str) -> Path:
 
 def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
     stmt = select(_O).where(_O.id == row_id)
-    row = db.scalar(stmt.with_for_update() if lock else stmt)
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    row = db.scalar(stmt)
     if row is None:
         raise NotFoundError(MISSING_ROW)
     return row
@@ -380,15 +384,34 @@ def _is_flag(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes"}
 
 
+def _normalize_expected(expected: Any, fields: Collection[str]) -> dict[str, Any] | None:
+    if expected is None:
+        return None
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    normalized = dict(expected)
+    for key in fields:
+        if key not in normalized or normalized[key] is None:
+            continue
+        if key == "target_codes":
+            normalized[key] = _clean_codes(normalized[key])
+        elif key in BREAK_FIELDS and isinstance(normalized[key], str):
+            normalized[key] = normalized[key].replace("\r\n", "\n").replace("\r", "\n")
+    return normalized
+
+
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
     """新建或改手填字段。内部工单号在这里生成，系统订单号只接受客户端传来的值。"""
     payload = dict(data or {})
+    expected = payload.pop("_expected", None)
     mark_started = _is_flag(payload.pop("mark_started", False))
     mark_finished = _is_flag(payload.pop("mark_finished", False))
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("工单 ID 不正确")
     if row_id is None:
+        if expected is not None and not isinstance(expected, Mapping):
+            raise ValueError("_expected 格式不正确")
         row = _O(
             group_a_order_id=_next_order_id(db),
             status=STATUS_PENDING,
@@ -398,6 +421,13 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
+        checked_fields = payload.keys() & set(EDITABLE)
+        if expected is not None:
+            check_expected(
+                row.to_dict(),
+                _normalize_expected(expected, checked_fields),
+                fields=checked_fields,
+            )
         incoming_start = (
             clean_field(FIELDS["start_date"], payload.get("start_date"))
             if "start_date" in payload

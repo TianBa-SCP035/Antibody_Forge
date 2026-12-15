@@ -33,7 +33,7 @@
     </template>
     <template v-if="preview">
       <div v-for="file in preview.files" :key="file.id" class="file-row">
-        <span>{{ kindLabel(file.file_kind) }} · {{ file.original_name }}</span>
+        <span class="drawer-readonly">{{ kindLabel(file.file_kind) }} · {{ file.original_name }}</span>
         <span class="file-actions">
           <ElButton link type="primary" @click.stop="downloadFile(file)">下载</ElButton>
           <ElButton v-if="canEdit" link type="danger" :disabled="busy" @click.stop="removeFile(file)">删除</ElButton>
@@ -140,10 +140,12 @@ export default {
 .file-row {
   display: flex;
   gap: 8px;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   margin-bottom: 6px;
-  overflow-wrap: anywhere;
+}
+.file-row > span {
+  min-width: 0;
 }
 .file-actions {
   display: inline-flex;
@@ -152,13 +154,17 @@ export default {
   align-items: center;
 }
 .file-name {
+  display: inline-block;
+  max-width: 100%;
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--el-color-primary);
   font: inherit;
+  line-height: 1.4;
   text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
   cursor: pointer;
 }

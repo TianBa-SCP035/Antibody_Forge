@@ -28,6 +28,8 @@ test('对照药只读时保留勾选和下载，写入口按字段区分，仅�
   assert.match(template, /<ElTableColumn column-key="target_name" label="靶点" min-width="120">[\s\S]*?<WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates\.target_name" \/>/)
   const loopCol = template.match(/<ElTableColumn\s+v-for="col in textColumns"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.doesNotMatch(loopCol, /column-key|WorkbenchHeaderLabel/)
+  assert.match(loopCol, /:detail="col\.detail"/)
+  assert.doesNotMatch(template, /<WorkbenchDrawer/)
 })
 
 test('对照药提交复核编辑码，下单人还要原名单，管理人只能单改备注', async () => {
@@ -51,8 +53,12 @@ test('对照药提交复核编辑码，下单人还要原名单，管理人只�
     })
     const vm = { ...page.data(), ...page.methods, refreshAfterSave() {} }
     for (const [key, get] of Object.entries(page.computed)) Object.defineProperty(vm, key, { get })
-    assert.deepEqual(Array.from(vm.textColumns, (col) => col.key), [
-      'antibody_name', 'heavy_chain_name', 'heavy_chain_seq', 'light_chain_name', 'light_chain_seq',
+    assert.deepEqual(Array.from(vm.textColumns, (col) => [col.key, col.detail]), [
+      ['antibody_name', 'auto'],
+      ['heavy_chain_name', 'auto'],
+      ['heavy_chain_seq', true],
+      ['light_chain_name', 'auto'],
+      ['light_chain_seq', true],
     ])
     const row = { id: 1, project_level: '普通', target_name: 'HER2', ordered_by: '甲', remark: '备注' }
     for (const key of ['project_level', 'target_name', 'ordered_by', 'remark']) await vm.commitCell(row, key)

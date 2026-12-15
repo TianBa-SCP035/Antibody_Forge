@@ -15,6 +15,7 @@ const DRAWER_KEEP_OPEN_SELECTOR = [
   '.el-message-box',
   '.el-overlay-message-box',
   '.el-overlay-dialog',
+  '.el-image-viewer__wrapper',
   '.sheet-picker-popup',
   '.line-suggest',
   // 重新登录等 vben 弹窗及其遮罩
@@ -332,7 +333,8 @@ export default {
         this.countQueuedKeys(rowId, keys, -1)
         return this.saveRowField(row, field, options)
       })
-      const chain = task.catch(() => null)
+      // 调用方拿本字段的结果；切行、刷新等等待的是整条队列，后一次成功不能抹掉先前失败。
+      const chain = Promise.all([previous, task]).then(([prior, saved]) => prior === null ? null : saved, () => null)
       this.rowSaveChains.set(rowId, chain)
       chain.then(() => {
         if (this.rowSaveChains.get(rowId) === chain) this.rowSaveChains.delete(rowId)
@@ -355,10 +357,13 @@ export default {
     },
     /** 等所有行的保存完成；有一次失败返回 false。 */
     async awaitRowSaves(rowId) {
-      const chains = rowId == null ? [...this.rowSaveChains.values()] : [this.rowSaveChains.get(rowId)].filter(Boolean)
-      if (!chains.length) return true
-      const results = await Promise.all(chains)
-      return !results.includes(null)
+      let ok = true
+      while (rowId == null ? this.rowSaveChains.size : this.rowSaveChains.has(rowId)) {
+        const pending = rowId == null ? [...this.rowSaveChains.values()] : [this.rowSaveChains.get(rowId)]
+        const results = await Promise.all(pending)
+        if (results.includes(null)) ok = false
+      }
+      return ok
     },
     /** 日期框手输的文字不一定触发 change，失焦前先读进副本。 */
     takeTypedDrawerDate() {

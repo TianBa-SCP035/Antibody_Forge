@@ -226,6 +226,7 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      compact-detail
       size="560px"
       label-width="96px"
       title-mark
@@ -243,15 +244,16 @@
         </p>
       </template>
       <template #actions>
-        <DetectionRowActions
-          v-if="editingRow && canManage"
-          :row="editingRow"
-          can-edit
-          can-delete
-          @conclude="confirmConclude"
-          @handoff="openHandoff"
-          @delete="confirmDelete"
-        />
+        <div v-if="editingRow && canManage" class="drawer-record-actions">
+          <DetectionRowActions
+            :row="editingRow"
+            can-edit
+            can-delete
+            @conclude="confirmConclude"
+            @handoff="openHandoff"
+            @delete="confirmDelete"
+          />
+        </div>
       </template>
       <template #field="{ field }">
         <button
@@ -262,7 +264,7 @@
         >
           {{ editingRow.source_discovery_id }} 查看
         </button>
-        <span v-else-if="field.key === 'source_discovery_id'" class="discovery-id-text">{{ editingRow.source_discovery_id || '—' }}</span>
+        <span v-else-if="field.key === 'source_discovery_id'" class="drawer-readonly">{{ editingRow.source_discovery_id || '—' }}</span>
         <DetectionDrawerField
           v-else
           :key="editingRow.id"
@@ -285,26 +287,30 @@
       </template>
     </WorkbenchDrawer>
 
-    <ElDrawer
+    <WorkbenchDrawer
       v-model="plateVisible"
-      class="workbench-drawer plate-drawer"
-      modal-class="workbench-drawer-overlay"
-      :title="plateTitle"
+      compact-detail
+      class="plate-drawer"
       size="min(720px, 100vw)"
-      append-to-body
-      :modal="false"
-      :lock-scroll="false"
+      :title="plateTitle"
+      :row="plateRow"
+      :sections="plateSections"
+      :navigation="false"
     >
-      <p class="plate-hint">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
-      <TransfectionPcrRows
-        v-if="plateRow"
-        :key="plateRow.id"
-        :order-id="plateRow.id"
-        :rows="plateRow.pcr_rows || []"
-        :can-edit="false"
-        empty-text="没有板号"
-      />
-    </ElDrawer>
+      <template #meta>
+        <p v-if="plateRow" class="drawer-header-meta">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
+      </template>
+      <template #before-fields>
+        <TransfectionPcrRows
+          v-if="plateRow"
+          :key="plateRow.id"
+          :order-id="plateRow.id"
+          :rows="plateRow.pcr_rows || []"
+          :can-edit="false"
+          empty-text="没有板号"
+        />
+      </template>
+    </WorkbenchDrawer>
 
     <DetectionProductDrawer ref="product" v-model="productVisible" :row="productRow" :can-edit="canEdit" />
 
@@ -329,7 +335,7 @@
 
 <script>
 import { View } from '@element-plus/icons-vue'
-import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 import { useAccessStore, useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -408,7 +414,6 @@ export default {
     AdvancedOpsBar,
     ElButton,
     ElDialog,
-    ElDrawer,
     ElInput,
     DetectionDrawerField,
     DetectionOrderFiles,
@@ -471,6 +476,7 @@ export default {
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
       plateVisible: false,
       plateRow: null,
+      plateSections: [],
       productVisible: false,
       productRow: null,
       progressOptions: PROGRESS_OPTIONS,
@@ -511,7 +517,7 @@ export default {
     plateTitle() {
       const row = this.plateRow
       if (!row) return '板号与重轻链'
-      return `${row.project_code || row.detection_order_id || ''} 板号与重轻链`.trim()
+      return row.project_code || row.detection_order_id || '板号与重轻链'
     },
   },
   created() {
@@ -923,27 +929,13 @@ export default {
   font-size: 12px;
 }
 
-.drawer-header-meta {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
 .discovery-id-text {
+  display: inline-block;
+  max-width: 100%;
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
-  cursor: text;
-  user-select: text;
-}
-
-:global(.el-drawer.plate-drawer .el-drawer__title) {
-  color: var(--el-text-color-primary);
-  font-size: 16px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
+  text-align: left;
 }
 
 .list-code-text.is-clickable {
@@ -965,5 +957,6 @@ export default {
   margin: 0 0 8px;
   color: var(--el-text-color-secondary);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 </style>

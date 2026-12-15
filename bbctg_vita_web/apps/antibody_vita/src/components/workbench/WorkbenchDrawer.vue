@@ -1,5 +1,6 @@
 <script setup>
 import { ElButton, ElDrawer, ElForm, ElFormItem } from 'element-plus'
+import { ref, watch } from 'vue'
 
 import { syncDrawerControlTooltip } from './drawerOverflowTooltip'
 import './workbenchDrawer.css'
@@ -14,7 +15,7 @@ import './workbenchDrawer.css'
  */
 defineOptions({ name: 'WorkbenchDrawer' })
 
-defineProps({
+const props = defineProps({
   modelValue: { type: Boolean, default: false },
   row: { type: Object, default: null },
   title: { type: String, default: '' },
@@ -28,11 +29,19 @@ defineProps({
   hasPrev: { type: Boolean, default: false },
   hasNext: { type: Boolean, default: false },
   headingInline: { type: Boolean, default: false },
+  compactDetail: { type: Boolean, default: false },
   requiredKeys: { type: Set, default: null },
   beforeClose: { type: Function, default: undefined },
 })
 
 const emit = defineEmits(['update:modelValue', 'shift'])
+const fieldset = ref(null)
+
+// 切换记录或重新打开时才回顶；同一条记录自动保存、换副本时保持阅读位置。
+watch([() => props.modelValue, () => props.row?.id], ([visible]) => {
+  if (!props.compactDetail || !visible) return
+  fieldset.value?.closest('.el-drawer__body')?.scrollTo(0, 0)
+}, { flush: 'post' })
 
 function fieldClasses(field) {
   return [
@@ -58,6 +67,7 @@ function fieldClasses(field) {
     :before-close="beforeClose"
     modal-class="workbench-drawer-overlay"
     class="workbench-drawer"
+    :class="{ 'is-compact-detail': compactDetail }"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <template #header="{ close, titleId }">
@@ -83,7 +93,7 @@ function fieldClasses(field) {
         </div>
       </div>
       <slot name="before-fields" />
-      <fieldset class="drawer-fieldset" :disabled="disabled" @mouseover="syncDrawerControlTooltip">
+      <fieldset ref="fieldset" class="drawer-fieldset" :disabled="disabled" @mouseover="syncDrawerControlTooltip">
         <ElForm :label-width="labelWidth" size="small" class="drawer-form" @submit.prevent>
           <template v-for="section in sections" :key="section.title">
             <article
@@ -158,7 +168,7 @@ function fieldClasses(field) {
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  margin: -2px -4px 0 0;
+  margin: -2px 0 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -309,6 +319,58 @@ function fieldClasses(field) {
   align-items: flex-start;
   justify-content: flex-start;
   overflow-wrap: anywhere;
+}
+.workbench-drawer:not(.is-compact-detail) .drawer-close {
+  margin-right: -4px;
+}
+.is-compact-detail .drawer-toolbar {
+  position: sticky;
+  top: -4px;
+  z-index: 3;
+  padding-block: 4px 8px;
+  margin-bottom: 4px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.is-compact-detail .drawer-toolbar-actions:empty {
+  display: none;
+}
+.is-compact-detail .drawer-form {
+  container-type: inline-size;
+}
+.is-compact-detail .drawer-field {
+  min-width: 0;
+}
+.is-compact-detail .drawer-form :deep(.el-form-item__label) {
+  height: auto;
+  min-height: 24px;
+  padding-right: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: var(--el-text-color-secondary);
+}
+.is-compact-detail .drawer-form :deep(.el-form-item__content) {
+  align-items: center;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.is-compact-detail .drawer-form :deep(.el-input),
+.is-compact-detail .drawer-form :deep(.el-select),
+.is-compact-detail .drawer-form :deep(.el-textarea) {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+.is-compact-detail .drawer-form :deep(.el-select__wrapper) {
+  font-size: 13px;
+}
+@container (max-width: 490px) {
+  .is-compact-detail .drawer-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .is-compact-detail .drawer-field-break {
+    display: none;
+  }
 }
 @media (max-width: 500px) {
   .drawer-card-grid {

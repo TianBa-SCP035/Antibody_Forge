@@ -1,5 +1,7 @@
 """检测单上的产物实验详情。只读写本单子表，不读不写效价表。"""
 
+import hashlib
+import json
 import secrets
 from pathlib import Path
 from typing import Any
@@ -9,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from core.errors import NotFoundError
+from core.errors import ConflictError, NotFoundError
 from models.molecular_cell import (
     MolecularDetectionControl,
     MolecularDetectionElisa,
@@ -18,6 +20,7 @@ from models.molecular_cell import (
 )
 from modules.molecular_cell.detection_synthesis.absorbance import parse_elisa_bytes
 from modules.molecular_cell.detection_synthesis.service import load_order
+from utils.batch_save import CONFLICT_MESSAGE
 from utils.uploads import contained_path, read_limited, upload_filename
 
 _Target = MolecularDetectionTarget
@@ -102,22 +105,13 @@ def _row_payload(item: dict[str, Any], fields: tuple[tuple[str, int, str], ...])
     return payload
 
 
-def _targets_of(db: Session, order_id: int) -> list[_Target]:
-    return list(db.scalars(select(_Target).where(_Target.order_id == order_id).order_by(_Target.sort_no, _Target.id)))
-
-
-def _controls_of(db: Session, order_id: int) -> list[_Control]:
-    return list(db.scalars(
-        select(_Control).where(_Control.order_id == order_id).order_by(_Control.sort_no, _Control.id)
-    ))
-
-
-def _plates_of(db: Session, order_id: int) -> list[_Elisa]:
-    return list(db.scalars(select(_Elisa).where(_Elisa.order_id == order_id).order_by(_Elisa.sort_no, _Elisa.id)))
-
-
-def _facs_of(db: Session, order_id: int) -> list[_Facs]:
-    return list(db.scalars(select(_Facs).where(_Facs.order_id == order_id).order_by(_Facs.id)))
+def _children(db: Session, order_id: int, model, *, lock: bool) -> list:
+    ordering = (model.id,) if model is _Facs else (model.sort_no, model.id)
+    stmt = select(model).where(model.order_id == order_id).order_by(*ordering)
+    if lock:
+        # 附件按 ID 查到主单后可能已有读快照，写入必须看锁内的当前内容。
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    return list(db.scalars(stmt))
 
 
 def _target_out(row: _Target) -> dict[str, Any]:
@@ -172,22 +166,48 @@ def _facs_out(row: _Facs) -> dict[str, Any]:
     }
 
 
-def get_product(db: Session, order_id: int) -> dict[str, Any]:
+def _content_version(detail: dict[str, Any], plates: list[_Elisa]) -> str:
+    """同名同大小的替换也要改变版本。只将随机文件标识纳入摘要，不返回路径、不读文件。"""
+    body = {key: detail[key] for key in ("targets", "controls", "elisa", "facs_files")}
+    identities = [Path(row.storage_path).name for row in plates if row.storage_path]
+    if identities:
+        body["file_ids"] = identities
+    payload = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, Any]:
     order = load_order(db, order_id)
-    return {
+    plates = _children(db, order.id, _Elisa, lock=lock)
+    detail = {
         "order_id": order.id,
         "detection_order_id": order.detection_order_id,
         "project_code": order.project_code or "",
         "target_name": order.target_name or "",
-        "targets": [_target_out(row) for row in _targets_of(db, order.id)],
-        "controls": [_control_out(row) for row in _controls_of(db, order.id)],
-        "elisa": [_plate_out(row) for row in _plates_of(db, order.id)],
-        "facs_files": [_facs_out(row) for row in _facs_of(db, order.id)],
+        "targets": [_target_out(row) for row in _children(db, order.id, _Target, lock=lock)],
+        "controls": [_control_out(row) for row in _children(db, order.id, _Control, lock=lock)],
+        "elisa": [_plate_out(row) for row in plates],
+        "facs_files": [_facs_out(row) for row in _children(db, order.id, _Facs, lock=lock)],
     }
+    detail["content_version"] = _content_version(detail, plates)
+    return detail
+
+
+def _reject_stale(db: Session, order_id: int, expected: str | None) -> None:
+    if expected is not None and expected != get_product(db, order_id, lock=True)["content_version"]:
+        raise ConflictError(CONFLICT_MESSAGE)
+
+
+def _commit_detail(db: Session, order_id: int) -> dict[str, Any]:
+    # 在释放主单锁之前生成回包，不能把紧随其后的另一笔修改当作本次保存的版本。
+    db.flush()
+    detail = get_product(db, order_id, lock=True)
+    db.commit()
+    return detail
 
 
 def _replace_children(db: Session, order_id: int, model, rows: list[dict[str, Any]]) -> None:
-    for current in list(db.scalars(select(model).where(model.order_id == order_id))):
+    for current in _children(db, order_id, model, lock=True):
         db.delete(current)
     db.flush()
     for sort_no, payload in enumerate(rows):
@@ -209,12 +229,13 @@ def save_product(db: Session, order_id: int, data: dict[str, Any]) -> dict[str, 
         raise ValueError("产物详情格式不对")
     if len(raw_targets) > MAX_TARGETS or len(raw_controls) > MAX_CONTROLS or len(raw_plates) > MAX_PLATES:
         raise ValueError("行数太多了")
+    _reject_stale(db, order.id, data.get("content_version"))
     targets = [row for item in raw_targets if isinstance(item, dict) and (row := _row_payload(item, TARGET_FIELDS))]
     controls = [row for item in raw_controls if isinstance(item, dict) and (row := _row_payload(item, CONTROL_FIELDS))]
     _replace_children(db, order.id, _Target, targets)
     _replace_children(db, order.id, _Control, controls)
 
-    existing = {row.id: row for row in _plates_of(db, order.id)}
+    existing = {row.id: row for row in _children(db, order.id, _Elisa, lock=True)}
     removed_paths: list[str] = []
     seen: set[int] = set()
     for sort_no, item in enumerate(raw_plates):
@@ -238,15 +259,24 @@ def save_product(db: Session, order_id: int, data: dict[str, Any]) -> dict[str, 
             if plate.storage_path:
                 removed_paths.append(plate.storage_path)
             db.delete(plate)
-    db.commit()
+    detail = _commit_detail(db, order.id)
     for storage_path in removed_paths:
         _unlink(storage_path)
-    return get_product(db, order.id)
+    return detail
+
+
+def _lock_attachment_order(db: Session, model, file_id: int, expected: str | None):
+    order_id = db.scalar(select(model.order_id).where(model.id == file_id))
+    if order_id is None:
+        raise NotFoundError(MISSING_PLATE if model is _Elisa else MISSING_FACS)
+    order = load_order(db, order_id, lock=True)
+    _reject_stale(db, order_id, expected)
+    return order
 
 
 def _load_plate(db: Session, plate_id: int, *, lock: bool = False) -> _Elisa:
     stmt = select(_Elisa).where(_Elisa.id == plate_id)
-    row = db.scalar(stmt.with_for_update() if lock else stmt)
+    row = db.scalar(stmt.with_for_update().execution_options(populate_existing=True) if lock else stmt)
     if row is None:
         raise NotFoundError(MISSING_PLATE)
     return row
@@ -276,13 +306,14 @@ def upload_elisa(
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
+    content_version: str | None = None,
 ) -> dict[str, Any]:
     name = upload_filename(filename)
     _check_suffix(name, ELISA_SUFFIXES, "ELISA结果")
     if not content:
         raise ValueError(f"{name}：文件内容为空")
+    order = _lock_attachment_order(db, _Elisa, plate_id, content_version)
     plate = _load_plate(db, plate_id, lock=True)
-    order = load_order(db, plate.order_id)
     parsed = parse_elisa_bytes(content, name)
     storage_path = _write_bytes(order.detection_order_id, "elisa", name, content)
     previous = plate.storage_path
@@ -293,26 +324,29 @@ def upload_elisa(
     plate.uploaded_by = (uploaded_by or "").strip() or None
     plate.absorbance = parsed
     try:
-        db.commit()
+        detail = _commit_detail(db, order.id)
     except Exception:
         _unlink(storage_path)
         raise
     if previous and previous != storage_path:
         _unlink(previous)
-    db.refresh(plate)
     return {
-        "plate": _plate_out(plate),
+        "plate": next(item for item in detail["elisa"] if item["id"] == plate_id),
         "parse_error": None if parsed else "文件已保存，没解析出吸光度，可以下载原文件看",
+        "content_version": detail["content_version"],
     }
 
 
-def upload_elisa_file(db: Session, plate_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_elisa_file(
+    db: Session, plate_id: int, upload: UploadFile, uploaded_by: str | None = None, content_version: str | None = None,
+) -> dict[str, Any]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return upload_elisa(db, plate_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return upload_elisa(db, plate_id, name, content, uploaded_by, upload.content_type, content_version)
 
 
-def clear_elisa_file(db: Session, plate_id: int) -> dict[str, Any]:
+def clear_elisa_file(db: Session, plate_id: int, content_version: str | None = None) -> dict[str, Any]:
+    order = _lock_attachment_order(db, _Elisa, plate_id, content_version)
     plate = _load_plate(db, plate_id, lock=True)
     previous = plate.storage_path
     plate.original_name = None
@@ -321,10 +355,12 @@ def clear_elisa_file(db: Session, plate_id: int) -> dict[str, Any]:
     plate.byte_size = None
     plate.uploaded_by = None
     plate.absorbance = None
-    db.commit()
+    detail = _commit_detail(db, order.id)
     _unlink(previous)
-    db.refresh(plate)
-    return {"plate": _plate_out(plate)}
+    return {
+        "plate": next(item for item in detail["elisa"] if item["id"] == plate_id),
+        "content_version": detail["content_version"],
+    }
 
 
 def elisa_download(db: Session, plate_id: int) -> tuple[Path, str]:
@@ -344,13 +380,15 @@ def upload_facs(
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
+    content_version: str | None = None,
 ) -> dict[str, Any]:
     name = upload_filename(filename)
     _check_suffix(name, FACS_SUFFIXES, "FACS结果")
     if not content:
         raise ValueError(f"{name}：文件内容为空")
     order = load_order(db, order_id, lock=True)
-    count = len(_facs_of(db, order.id))
+    _reject_stale(db, order.id, content_version)
+    count = len(_children(db, order.id, _Facs, lock=True))
     if count >= MAX_FACS:
         raise ValueError("FACS结果文件太多了")
     storage_path = _write_bytes(order.detection_order_id, "facs", name, content)
@@ -364,30 +402,36 @@ def upload_facs(
     )
     db.add(record)
     try:
-        db.commit()
+        db.flush()
+        file_id = record.id
+        detail = _commit_detail(db, order.id)
     except Exception:
         _unlink(storage_path)
         raise
-    db.refresh(record)
-    return {"file": _facs_out(record)}
+    return {
+        "file": next(item for item in detail["facs_files"] if item["id"] == file_id),
+        "content_version": detail["content_version"],
+    }
 
 
-def upload_facs_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_facs_file(
+    db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None, content_version: str | None = None,
+) -> dict[str, Any]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return upload_facs(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return upload_facs(db, order_id, name, content, uploaded_by, upload.content_type, content_version)
 
 
-def delete_facs(db: Session, file_id: int) -> dict[str, Any]:
-    record = db.get(_Facs, file_id)
+def delete_facs(db: Session, file_id: int, content_version: str | None = None) -> dict[str, Any]:
+    order = _lock_attachment_order(db, _Facs, file_id, content_version)
+    record = db.get(_Facs, file_id, with_for_update=True, populate_existing=True)
     if record is None:
         raise NotFoundError(MISSING_FACS)
-    load_order(db, record.order_id, lock=True)
     path = record.storage_path
     db.delete(record)
-    db.commit()
+    detail = _commit_detail(db, order.id)
     _unlink(path)
-    return {"id": file_id}
+    return {"id": file_id, "content_version": detail["content_version"]}
 
 
 def facs_download(db: Session, file_id: int) -> tuple[Path, str]:

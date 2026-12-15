@@ -33,6 +33,40 @@
 .workbench-drawer .el-drawer__body {
   padding: 4px 16px 16px;
 }
+.workbench-drawer.is-compact-detail .drawer-header-meta {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.workbench-drawer.is-compact-detail .drawer-heading {
+  max-height: 20vh;
+  overflow-y: auto;
+  user-select: text;
+}
+.workbench-drawer.is-compact-detail .drawer-record-actions,
+.workbench-drawer.is-compact-detail .drawer-record-actions .action-cell {
+  min-width: 0;
+  max-width: 100%;
+  width: auto;
+  justify-content: flex-start;
+}
+.workbench-drawer.is-compact-detail .drawer-record-actions .el-button-group {
+  max-width: 100%;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.drawer-readonly {
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.workbench-drawer.is-compact-detail .drawer-field .drawer-readonly {
+  color: var(--el-text-color-primary);
+}
 .workbench-drawer-overlay,
 .el-overlay:has(.workbench-drawer) {
   pointer-events: none !important;

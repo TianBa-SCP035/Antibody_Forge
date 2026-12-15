@@ -74,6 +74,10 @@ class FileIdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class ProductFileRequest(FileIdRequest):
+    content_version: str | None = None
+
+
 class ProductTarget(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: str | None = None
@@ -105,6 +109,7 @@ class ProductElisa(BaseModel):
 class ProductSaveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: int = Field(gt=0)
+    content_version: str | None = None
     targets: list[ProductTarget] = Field(default_factory=list, max_length=40)
     controls: list[ProductControl] = Field(default_factory=list, max_length=40)
     elisa: list[ProductElisa] = Field(default_factory=list, max_length=20)
@@ -264,15 +269,18 @@ def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dic
 def upload_elisa(
     plate_id: int = Form(gt=0),
     file: UploadFile = File(...),
+    content_version: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(product.upload_elisa_file(db, plate_id, file, uploaded_by=actor_name(current_user)))
+    return success(product.upload_elisa_file(
+        db, plate_id, file, uploaded_by=actor_name(current_user), content_version=content_version,
+    ))
 
 
 @router.post("/product/elisa/clear", dependencies=[require(EDIT_PERMISSION, audit="去掉检测ELISA结果文件")])
-def clear_elisa(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(product.clear_elisa_file(db, data.id))
+def clear_elisa(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.clear_elisa_file(db, data.id, data.content_version))
 
 
 @router.get("/product/elisa/{plate_id}/file", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
@@ -285,15 +293,18 @@ def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> FileResponse
 def upload_facs(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
+    content_version: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success(product.upload_facs_file(db, order_id, file, uploaded_by=actor_name(current_user)))
+    return success(product.upload_facs_file(
+        db, order_id, file, uploaded_by=actor_name(current_user), content_version=content_version,
+    ))
 
 
 @router.post("/product/facs/delete", dependencies=[require(EDIT_PERMISSION, audit="删除检测FACS结果")])
-def delete_facs(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
-    return success(product.delete_facs(db, data.id))
+def delete_facs(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.delete_facs(db, data.id, data.content_version))
 
 
 @router.get("/product/facs/{file_id}", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])

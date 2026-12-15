@@ -154,10 +154,12 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      compact-detail
       size="min(640px, 100vw)"
       label-width="108px"
       title-mark
-      :title="editingRow?.target_name || 'mRNA 入库'"
+      :title="editingRow?.library_no || '库存详情'"
+      :meta="[editingRow?.project_code, editingRow?.batch_no].filter(Boolean).join(' · ')"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrevEditor"
@@ -168,46 +170,41 @@
         <ElButton class="list-table-action-btn" plain type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
       </template>
       <template #field="{ field }">
-        <span v-if="!canEdit || readonlyKeys.has(field.key)">{{ display(field.key) }}</span>
-        <ElInput
-          v-else-if="field.key === 'locations'"
-          :model-value="stockInputValue(editingRow, field.key)"
-          clearable
-          @update:model-value="editingRow.locations = $event"
-          @blur="saveManual(field.key)"
-        />
+        <span v-if="!canEdit || readonlyKeys.has(field.key)" class="drawer-readonly">{{ display(field.key) }}</span>
         <WorkbenchDrawerField
           v-else
           :field="field"
-          :value="editingRow[field.key]"
+          :kind="field.key === 'locations' ? 'textarea' : 'text'"
+          :value="stockInputValue(editingRow, field.key)"
           @input="editingRow[field.key] = $event"
           @blur="saveManual(field.key)"
         />
       </template>
       <template #after-fields>
         <h3 class="qc-detail-title">质控图</h3>
-        <p v-if="detailQcLoading" class="qc-detail-empty">正在加载质控图</p>
-        <p v-else-if="detailQcFailed" class="qc-detail-empty">质控图没加载出来</p>
-        <p v-else-if="!detailQc.length" class="qc-detail-empty">这一条还没有质控图</p>
-        <div v-for="group in detailQcGroups" v-show="!detailQcLoading" :key="group.kind" class="qc-detail-group">
-          <div class="qc-detail-kind">{{ group.kind }}</div>
-          <div class="qc-detail-images">
-            <figure v-for="item in group.items" :key="item.id" class="qc-detail-figure">
-              <ElImage
-                v-if="item.objectUrl"
-                :src="item.objectUrl"
-                :preview-src-list="previewUrls(group)"
-                :initial-index="previewIndex(group, item)"
-                :title="item.original_name"
-                fit="cover"
-                preview-teleported
-                :z-index="5000"
-              />
-              <span v-else class="qc-detail-pending">{{ item.original_name }}</span>
-              <figcaption :title="item.original_name">{{ item.original_name }}</figcaption>
-            </figure>
+        <p v-if="detailQcLoading" class="qc-detail-empty" role="status">正在加载文件列表…</p>
+        <p v-else-if="detailQcFailed" class="qc-detail-empty" role="alert">
+          文件列表加载失败
+          <ElButton link type="primary" @click="loadDetailQc(editingRow.id)">重试</ElButton>
+        </p>
+        <p v-else-if="!detailQc.length" class="qc-detail-empty">暂无质控图</p>
+        <div v-for="group in detailQcGroups" :key="group.kind" class="qc-detail-group">
+          <div class="qc-detail-kind">{{ group.kind }}（{{ group.items.length }}）</div>
+          <div v-for="item in group.items" :key="item.id" class="qc-detail-file">
+            <span class="drawer-readonly">{{ item.original_name || `图片 ${item.id}` }}</span>
+            <ElButton link type="primary" :loading="item.loading" @click="previewQc(item)">
+              {{ item.failed ? '重试' : '预览' }}
+            </ElButton>
           </div>
         </div>
+        <ElImageViewer
+          v-if="qcPreview"
+          :url-list="qcPreview.urls"
+          :initial-index="qcPreview.index"
+          :z-index="5000"
+          teleported
+          @close="qcPreview = null"
+        />
       </template>
     </WorkbenchDrawer>
 
@@ -254,7 +251,7 @@ import { useUserStore } from '@vben/stores'
 import {
   ElButton,
   ElDialog,
-  ElImage,
+  ElImageViewer,
   ElInput,
   ElMessage,
   ElMessageBox,
@@ -322,7 +319,7 @@ export default {
   components: {
     AdvancedOpsBar,
     ElButton,
-    ElImage,
+    ElImageViewer,
     ElInput,
     ElOption,
     WorkbenchKeywordFilter,
@@ -389,6 +386,8 @@ export default {
       detailQcLoading: false,
       detailQcFailed: false,
       detailQcSeq: 0,
+      qcPreview: null,
+      qcPreviewSeq: 0,
       listQuery: { page: 1, limit: 50, keyword: '', sort_field: '', sort_dir: '' },
       drawerSeq: 0,
       stockSaves: new Map(),
@@ -411,7 +410,8 @@ export default {
     editorSections() {
       return [
         {
-          title: '库存',
+          title: '基本信息',
+          queue: true,
           fields: [
             { key: 'project_code', label: '项目编号' },
             { key: 'library_no', label: '库编号' },
@@ -419,11 +419,21 @@ export default {
             { key: 'species', label: '种属' },
             { key: 'segment', label: '区段' },
             { key: 'batch_no', label: '批号' },
+          ],
+        },
+        {
+          title: '入库信息',
+          fields: [
             { key: 'order_qty', label: '下单量' },
             { key: 'conc', label: '入库浓度' },
             { key: 'tube_volume', label: '单管体积' },
             { key: 'tube_count', label: '管数' },
             { key: 'locations', label: '库存位置', wide: true },
+          ],
+        },
+        {
+          title: '库存汇总',
+          fields: [
             { key: 'inbound_total', label: '入库总量' },
             { key: 'outbound_total', label: '出库总量' },
             { key: 'stock_total', label: '库存总量' },
@@ -433,7 +443,7 @@ export default {
       ]
     },
     detailQcGroups() {
-      const order = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
+      const order = [...new Set([...this.qcKinds, ...this.detailQc.map((item) => item.kind)])]
       return order
         .map((kind) => ({
           kind,
@@ -619,6 +629,8 @@ export default {
     },
     clearDetailQc() {
       this.detailQcSeq += 1
+      this.qcPreviewSeq += 1
+      this.qcPreview = null
       const urls = this.detailQc.map((item) => item.objectUrl).filter(Boolean)
       this.detailQc = []
       this.detailQcLoading = false
@@ -633,13 +645,13 @@ export default {
       try {
         const data = await fetchMrnaQc({ page: 1, limit: 500, stock_id: stockId })
         if (this.detailQcSeq !== seq) return
-        const items = (data?.items || []).map((item) => ({
+        this.detailQc = (data?.items || []).map((item) => ({
           ...item,
           kind: item.image_kind_label || 'mRNA转染流式结果',
           objectUrl: '',
+          loading: false,
+          failed: false,
         }))
-        this.detailQc = items
-        await Promise.all(items.map((item) => this.loadDetailQcBlob(item, seq)))
       } catch (error) {
         if (this.detailQcSeq !== seq) return
         this.detailQcFailed = true
@@ -648,32 +660,28 @@ export default {
         if (this.detailQcSeq === seq) this.detailQcLoading = false
       }
     },
-    async loadDetailQcBlob(item, seq) {
+    async previewQc(item) {
+      if (item.loading || !this.detailQc.includes(item)) return
+      const seq = this.detailQcSeq
+      const preview = ++this.qcPreviewSeq
+      item.loading = true
+      item.failed = false
       try {
-        const blob = await fetchFileBlob(mrnaQcFileUrl(item.id))
-        if (this.detailQcSeq !== seq) return
-        const url = URL.createObjectURL(blob)
-        if (this.detailQcSeq !== seq) {
-          URL.revokeObjectURL(url)
-          return
+        if (!item.objectUrl) {
+          const blob = await fetchFileBlob(mrnaQcFileUrl(item.id))
+          if (seq !== this.detailQcSeq) return
+          item.objectUrl = URL.createObjectURL(blob)
         }
-        const index = this.detailQc.findIndex((row) => row.id === item.id)
-        if (index < 0) {
-          URL.revokeObjectURL(url)
-          return
-        }
-        const next = [...this.detailQc]
-        next[index] = { ...next[index], objectUrl: url }
-        this.detailQc = next
-      } catch {
-        /* 单张打不开不影响其余的 */
+        if (preview !== this.qcPreviewSeq) return
+        const urls = this.detailQc.filter((file) => file.kind === item.kind && file.objectUrl).map((file) => file.objectUrl)
+        this.qcPreview = { urls, index: urls.indexOf(item.objectUrl) }
+      } catch (error) {
+        if (seq !== this.detailQcSeq) return
+        item.failed = true
+        if (preview === this.qcPreviewSeq) notifyApiError(error, { messages: { default: '图片预览失败，请重试' } })
+      } finally {
+        item.loading = false
       }
-    },
-    previewUrls(group) {
-      return (group?.items || []).map((item) => item.objectUrl).filter(Boolean)
-    },
-    previewIndex(group, item) {
-      return Math.max(0, this.previewUrls(group).indexOf(item.objectUrl))
     },
     stockInputValue(row, key) {
       if (key === 'locations') {
@@ -879,7 +887,7 @@ export default {
 
 .qc-detail-title {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 650;
 }
 
@@ -899,49 +907,18 @@ export default {
   font-size: 12px;
 }
 
-.qc-detail-images {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.qc-detail-figure {
-  width: 96px;
-  margin: 0;
-}
-
-.qc-detail-figure :deep(.el-image) {
-  width: 96px;
-  height: 96px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
-  background: var(--el-fill-color-light);
-  cursor: pointer;
-}
-
-.qc-detail-figure figcaption {
-  overflow: hidden;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.qc-detail-pending {
-  display: flex;
+.qc-detail-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
-  width: 96px;
-  height: 96px;
-  padding: 4px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.3;
-  text-align: center;
-  word-break: break-all;
+  gap: 12px;
+  padding-block: 4px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.qc-detail-file + .qc-detail-file {
+  border-top: 1px solid var(--el-border-color-lighter);
 }
 
 </style>

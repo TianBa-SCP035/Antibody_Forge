@@ -214,13 +214,24 @@ test('列表按需编辑备注，两种详情共用工作台表单和文件操�
     assert.match(template, /<DetectionDrawerField/)
     assert.match(template, /<DetectionOrderFiles/)
   }
-  assert.match(detailTemplate, /<DetectionRowActions\s+v-if="canManage"/)
+  assert.match(detailTemplate, /<template v-if="canManage" #actions>[\s\S]*<DetectionRowActions/)
+  assert.equal(listTemplate.match(/<WorkbenchDrawer\b/g).length, 2)
+  for (const template of [detailTemplate, listTemplate]) {
+    assert.match(template, /compact-detail/)
+    assert.doesNotMatch(template, /heading-inline|hand_fill_row|source-headline/)
+  }
+  assert.match(listTemplate, /class="drawer-readonly"/)
+  assert.match(field.template.content, /class="drawer-readonly"/)
+  assert.match(files.template.content, /class="drawer-readonly"/)
 })
 
 test('产物详情以显式批量编辑切换输入，查看态保留文件查看下载', () => {
   const template = product.template.content
   assert.match(template, /v-if="!editing"[^>]+@click="beginEdit">编辑/)
-  assert.match(template, /v-else class="readonly-cell"/)
+  assert.match(template, /v-else class="drawer-readonly"/)
+  assert.match(template, /产物详情没有加载出来/)
+  assert.match(template, /@click="load">重试/)
+  assert.match(product.script.content, /scrollToEntryTop/)
   assert.match(template, /class="product-file-card"[\s\S]*?@click="downloadOrderFile\(file\)"/)
   assert.match(template, /@click="viewFacs\(file\)"/)
   assert.match(template, /@click="downloadElisa\(plate\)"/)
@@ -273,12 +284,15 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
         assert.equal(node.props.editable, canEditStatus)
       } else if (columns.DATE_STAMP_KEYS.includes(key)) {
         assert.equal(node.children.some(child => child.type?.name === 'ElButton'), canManage)
+        const text = node.children.find(child => child.type === 'span')
+        assert.equal(text.props.class, 'drawer-readonly')
       } else if ((key === 'remark' ? canManage : canEdit) && columns.EDITABLE_KEYS.includes(key)) {
         assert.equal(node.type.name, 'WorkbenchDrawerField')
         assert.equal(node.props.kind, key === 'remark' ? 'textarea' : 'text')
         assert.equal(node.props.field.maxlength, key === 'remark' ? 1000 : 64)
       } else {
         assert.equal(node.type, 'span')
+        assert.equal(node.props.class, 'drawer-readonly')
       }
     }
   }
@@ -430,6 +444,100 @@ test('冲突只回退失败的那一格，保留其他输入并阻止这次关�
   assert.equal(vm.order.species, '服务端')
   assert.equal(vm.order.remark, '新草稿')
   assert.equal(vm.baseline.remark, '旧备注')
+})
+
+test('全屏保存失败且刷新失败时只退回这一格，其他草稿留着', async () => {
+  let calls = 0
+  const messages = []
+  const vm = pageVm(detail, {
+    fetchDetectionOrder: async (id) => {
+      calls += 1
+      if (calls > 1) throw new Error('刷新失败')
+      return sample(id)
+    },
+    saveDetectionOrder: async () => { throw new Error('已被修改') },
+    notifyApiError: error => messages.push(error.message),
+  })
+  await vm.load()
+  vm.order.species = '未保存'
+  vm.order.remark = '新草稿'
+  const saved = vm.persistField('species')
+  await saved
+  assert.deepEqual(messages, ['已被修改'])
+  assert.equal(vm.order.species, null)
+  assert.equal(vm.baseline.species, null)
+  assert.equal(vm.order.remark, '新草稿')
+  assert.equal(vm.baseline.remark, '旧备注')
+})
+
+test('产物整单保存带打开时的版本，冲突留下草稿，附件更新同步版本', async () => {
+  const submitted = []
+  let refresh = false
+  let loads = 0
+  const vm = productPage({
+    fetchDetectionProduct: async () => {
+      loads += 1
+      return loads === 1
+        ? { targets: [{ name: '原值' }], content_version: 'v1' }
+        : { targets: [{ name: '别人' }], content_version: 'v2' }
+    },
+    saveDetectionProduct(data) {
+      submitted.push(data)
+      const error = new Error('冲突')
+      error.status = 409
+      throw error
+    },
+    async uploadDetectionElisa(id, file, version) {
+      assert.deepEqual([id, file, version], [3, 'a', 'v1'])
+      return { plate: { original_name: 'a.xlsx', has_file: true }, content_version: 'v3' }
+    },
+    async uploadDetectionFacs(_id, _file, version) {
+      assert.equal(version, 'v3')
+      throw Object.assign(new Error('冲突'), { status: 409 })
+    },
+    ElMessageBox: { confirm: async () => { if (!refresh) throw new Error('留下') } },
+    notifyApiError() { throw new Error('冲突不应再弹普通错误') },
+  })
+  await vm.load()
+  vm.beginEdit()
+  vm.targets[0].name = '草稿'
+  await vm.save()
+  assert.equal(submitted[0].content_version, 'v1')
+  assert.equal(vm.targets[0].name, '草稿')
+  assert.equal(vm.editing, true)
+  vm.elisa = [{ id: 3, qr_code: 'Q', dilutions: [] }]
+  await vm.uploadElisa(0, { file: 'a', onSuccess() {} })
+  assert.equal(vm.contentVersion, 'v3')
+  assert.equal(vm.targets[0].name, '草稿')
+  assert.equal(vm.elisa[0].original_name, 'a.xlsx')
+  await vm.uploadFacs({ file: 'b' })
+  assert.equal(vm.contentVersion, 'v3')
+  assert.equal(vm.targets[0].name, '草稿')
+  assert.equal(vm.facsFiles.length, 0)
+  refresh = true
+  await vm.save()
+  assert.equal(vm.editing, false)
+  assert.equal(vm.targets[0].name, '别人')
+  assert.equal(vm.contentVersion, 'v2')
+})
+
+test('产物详情加载失败可以重试，空表不当成没有记录', async () => {
+  let fail = true
+  const vm = productPage({
+    fetchDetectionProduct: async () => {
+      if (fail) throw new Error('网络')
+      return { targets: [{ name: '甲' }] }
+    },
+    notifyApiError() {},
+  })
+  await vm.load()
+  assert.equal(vm.loadFailed, true)
+  assert.equal(vm.targets.length, 0)
+  assert.equal(vm.editing, false)
+  fail = false
+  await vm.load()
+  assert.equal(vm.loadFailed, false)
+  assert.equal(vm.targets[0].name, '甲')
 })
 
 test('按钮不触发行点击，快速切换只开最后一层，产物编辑中不能点穿', async () => {

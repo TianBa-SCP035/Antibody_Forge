@@ -153,6 +153,7 @@
               v-model="row.plasmid_destination"
               label="质粒去向"
               :editable="openDetail(row)"
+              detail="auto"
               :maxlength="255"
               @commit="commitCell(row, 'plasmid_destination')"
             />
@@ -220,6 +221,7 @@
               v-model="row.inbound_plasmid_name"
               label="入库质粒名称"
               :editable="openRemark(row)"
+              detail="auto"
               :maxlength="255"
               @commit="commitCell(row, 'inbound_plasmid_name')"
             />

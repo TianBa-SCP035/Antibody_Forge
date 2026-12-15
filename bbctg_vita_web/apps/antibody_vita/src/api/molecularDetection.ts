@@ -89,9 +89,10 @@ export function saveDetectionProduct(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/product/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
-export function uploadDetectionElisa(plateId: number, file: File) {
+export function uploadDetectionElisa(plateId: number, file: File, version?: string) {
   const form = new FormData();
   form.append('plate_id', String(plateId));
+  if (version) form.append('content_version', version);
   form.append('file', file);
   return requestClient.post(`${BASE}/product/elisa/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -100,8 +101,8 @@ export function uploadDetectionElisa(plateId: number, file: File) {
   });
 }
 
-export function clearDetectionElisa(id: number) {
-  return requestClient.post(`${BASE}/product/elisa/clear`, { id }, skipGlobalErrorHandler);
+export function clearDetectionElisa(id: number, version?: string) {
+  return requestClient.post(`${BASE}/product/elisa/clear`, { id, content_version: version || undefined }, skipGlobalErrorHandler);
 }
 
 export function downloadDetectionElisa(id: number) {
@@ -112,9 +113,10 @@ export function downloadDetectionElisa(id: number) {
   } as Parameters<typeof requestClient.download>[1]);
 }
 
-export function uploadDetectionFacs(orderId: number, file: File) {
+export function uploadDetectionFacs(orderId: number, file: File, version?: string) {
   const form = new FormData();
   form.append('order_id', String(orderId));
+  if (version) form.append('content_version', version);
   form.append('file', file);
   return requestClient.post(`${BASE}/product/facs/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
@@ -123,8 +125,8 @@ export function uploadDetectionFacs(orderId: number, file: File) {
   });
 }
 
-export function deleteDetectionFacs(id: number) {
-  return requestClient.post(`${BASE}/product/facs/delete`, { id }, skipGlobalErrorHandler);
+export function deleteDetectionFacs(id: number, version?: string) {
+  return requestClient.post(`${BASE}/product/facs/delete`, { id, content_version: version || undefined }, skipGlobalErrorHandler);
 }
 
 export function downloadDetectionFacs(id: number) {

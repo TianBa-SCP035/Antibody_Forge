@@ -38,8 +38,10 @@ defineEmits(['size-change', 'current-change'])
 
 /* 固定列比可视区还宽时，让操作随表格一起横向滚动。 */
 @container (max-width: 480px) {
-  .list-table-card :deep(.list-data-table .el-table-fixed-column--right) {
-    position: static;
+  .list-table-card :deep(.list-data-table .el-table-fixed-column--right),
+  .list-table-card :deep(.list-data-table .el-table-fixed-column--left) {
+    /* Element Plus 固定单元格的 sticky 规则会盖住窄屏上的首列或操作按钮。 */
+    position: static !important;
   }
 
   .list-table-card :deep(.el-pager) {

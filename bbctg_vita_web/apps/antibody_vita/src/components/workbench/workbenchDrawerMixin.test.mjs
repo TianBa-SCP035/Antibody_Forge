@@ -75,6 +75,30 @@ test('保存与刷新共用抽屉回填，保护未存字段及关联键，回�
   }
 })
 
+test('等待切行时追加的保存也要完成；同一队列后面的成功不掩盖失败，重试可以通过', async () => {
+  const vm = page()
+  const row = vm.editingRow
+  let finish
+  vm.saveRowField = (_row, key) => key === 'title' ? null : new Promise(resolve => { finish = resolve })
+  vm.persistRow(row, 'title')
+  const later = vm.persistRow(row, 'note')
+  const waiting = vm.awaitRowSaves(row.id)
+  await new Promise(resolve => setImmediate(resolve))
+  finish({ id: 1, note: '已保存' })
+  assert.deepEqual(await later, { id: 1, note: '已保存' })
+  assert.equal(await waiting, false)
+  assert.equal(vm.rowSaveChains.size, 0)
+
+  vm.saveRowField = () => ({ id: 1 })
+  vm.persistRow(row, 'title')
+  const retry = vm.awaitRowSaves()
+  vm.saveRowField = (_row, key) => key === 'note' ? null : { id: 1 }
+  vm.persistRow(row, 'note')
+  assert.equal(await retry, false)
+  vm.persistRow(row, 'title')
+  assert.equal(await vm.awaitRowSaves(row.id), true)
+})
+
 test('展开区输入只失焦一次，抽屉开关两种状态均等待保存', async (t) => {
   class Input {
     blurs = 0

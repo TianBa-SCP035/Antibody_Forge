@@ -125,6 +125,7 @@ test('下单只读显示日期、类型和状态；有权时保留可复制的�
   assert.equal(write.controls.WorkbenchStatusEditor.editable, true)
   assert.equal(write.buttons.filter((label) => label === '构建结束').length, 2)
   assert.ok(write.buttons.includes('手动新建') && !write.buttons.includes('删除'))
+  editor.applyOrder(row)
   editor.refreshAfterSave = (...keys) => keys
   assert.deepEqual(await editor.stamp(row, 'build_finish'), ['build_finished_on', 'status'])
   assert.equal(editor.editingRow.build_finished_on, '2026-01-02')
@@ -135,8 +136,10 @@ test('库存只读保留模板、详情及图片；单格、批量、入库、�
   const vm = stock.create()
   vm.detailQc = [{ id: 2, kind: vm.qcKinds[0], objectUrl: 'blob:demo' }]
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, ['入库模板', '出库模板'])
-  assert.equal(read.controls.ElImage.src, 'blob:demo')
+  assert.deepEqual(read.buttons, ['入库模板', '出库模板', '预览'])
+  assert.ok(!read.controls.ElImageViewer)
+  await vm.previewQc(vm.detailQc[0])
+  assert.equal((await display(vm, row)).controls.ElImageViewer['url-list'][0], 'blob:demo')
   assert.ok(!read.controls.ElUpload && !read.controls.ElInput && !read.controls.ElDialog)
   vm.viewMode = 'excel'
   assert.ok((await display(vm, row)).buttons.includes('详情'))
@@ -157,6 +160,66 @@ test('库存只读保留模板、详情及图片；单格、批量、入库、�
   assert.equal(editor.sheetBeforeEdit(cell), true)
   assert.equal((await editor.saveSheetPasteItems([{ payload: row }])).items[0], row)
   assert.ok((await display(editor, row)).buttons.includes('申请出库'))
+})
+
+test('库存只查文件清单，按需打开单张；同图去重、失败可重试，切换后不再串图', async () => {
+  const calls = []
+  const revoked = []
+  const slow = Promise.withResolvers()
+  let fail = true
+  const vm = stock.create([stock.view], {
+    URL: { createObjectURL: (blob) => `blob:${blob}`, revokeObjectURL: (url) => revoked.push(url) },
+    mrnaQcFileUrl: String,
+    fetchMrnaQc: ({ stock_id }) => ({ items: [{ id: stock_id }, { id: 3 }] }),
+    fetchFileBlob(id) {
+      calls.push(id)
+      if (id === '1') return slow.promise
+      if (fail) throw new Error('暂不可用')
+      return id
+    },
+    notifyApiError() {},
+  })
+  await vm.loadDetailQc(1)
+  assert.deepEqual(calls, [])
+  const first = vm.previewQc(vm.detailQc[0])
+  await vm.previewQc(vm.detailQc[0])
+  await vm.previewQc(vm.detailQc[1])
+  assert.equal(vm.detailQc[1].failed, true)
+  fail = false
+  await vm.previewQc(vm.detailQc[1])
+  assert.equal(vm.qcPreview.urls[0], 'blob:3')
+  await vm.previewQc(vm.detailQc[1])
+  assert.deepEqual(calls, ['1', '3', '3'])
+  await vm.loadDetailQc(2)
+  slow.resolve('1')
+  await first
+  assert.equal(vm.qcPreview, null)
+  assert.deepEqual(revoked, ['blob:3'])
+  assert.equal(vm.detailQc[0].objectUrl, '')
+})
+
+test('每周长说明独占正文；重复确认只发一次，切行后旧回包不覆盖新记录', async () => {
+  const pending = Promise.withResolvers()
+  let calls = 0
+  const vm = weekly.create([weekly.view, confirm], {
+    confirmLnpWeekly() { calls++; return pending.promise },
+  }, { realName: '甲' })
+  vm.list = [{ id: 1, owner_name: '甲', gap_note: '说明'.repeat(200) }, { id: 2, owner_name: '甲' }]
+  vm.openDrawer(vm.list[0])
+  assert.equal(vm.editorSections[0].fields.find(f => f.key === 'gap_note').wide, true)
+  const first = vm.confirmRow()
+  await vm.confirmRow()
+  vm.weekStart = '2026-12-14'
+  await vm.confirmBatch()
+  assert.equal(vm.previewVisible, false)
+  assert.equal(calls, 1)
+  vm.shiftEditor(1)
+  pending.resolve({ id: 1, status: '已确认' })
+  await first
+  assert.equal(vm.editingRow.id, 2)
+  assert.equal(vm.editorSections[0].fields.some(f => f.key === 'gap_note'), false)
+  vm.setDrawerVisible(false)
+  assert.equal(vm.editingRow, null)
 })
 
 test('只读下载副本，正式导出需确认且取消不发送请求', async () => {

@@ -1015,6 +1015,75 @@ class GroupATests(DbTestCase):
         self.assertEqual(linked.status, service.STATUS_HANDED)
         self.assertEqual(linked.transfection_order_id, pcr["transfection_order_id"])
 
+    def test_save_checks_expected_only_for_submitted_fields_and_handles_codes_and_blanks(self):
+        created = service.save(self.db, {
+            "project_code": "P-OLD",
+            "target_codes": ["20R062", "20R063"],
+            "detection_remark": "第一行\n第二行",
+        })
+        row_id = created["id"]
+
+        # 空值（None / 空串 / 空白）与空数组基线互通；未提交字段的过期 _expected 不阻塞本次字段保存
+        filled_sys = service.save(self.db, {
+            "id": row_id,
+            "system_order_no": "SO-1",
+            "_expected": {
+                "system_order_no": "",
+                "project_code": "已被别人改过的旧值",
+                "group_a_order_id": "AGR-OTHER",
+            },
+        })
+        self.assertEqual(filled_sys["system_order_no"], "SO-1")
+        self.assertEqual(filled_sys["project_code"], "P-OLD")
+
+        # 另一人已修改同一字段时拒绝静默覆盖
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "system_order_no": "SO-2",
+                "_expected": {"system_order_no": None},
+            })
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularGroupAOrder, row_id).system_order_no, "SO-1")
+
+        # target_codes 支持数组与 & 字符串两种旧值表示，不匹配时拒绝覆盖
+        updated_codes = service.save(self.db, {
+            "id": row_id,
+            "target_codes": "T1&T2",
+            "_expected": {"target_codes": "20R062&20R063"},
+        })
+        self.assertEqual(updated_codes["target_codes"], ["T1", "T2"])
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "target_codes": [],
+                "_expected": {"target_codes": ["20R062", "20R063"]},
+            })
+        self.db.rollback()
+        cleared_codes = service.save(self.db, {
+            "id": row_id,
+            "target_codes": "",
+            "_expected": {"target_codes": ["T1", "T2"]},
+        })
+        self.assertEqual(cleared_codes["target_codes"], [])
+        readded_codes = service.save(self.db, {
+            "id": row_id,
+            "target_codes": ["T9"],
+            "_expected": {"target_codes": ""},
+        })
+        self.assertEqual(readded_codes["target_codes"], ["T9"])
+
+        # 多行文本与非法 _expected 结构
+        updated_remark = service.save(self.db, {
+            "id": row_id,
+            "detection_remark": "新备注",
+            "_expected": {"detection_remark": "第一行\r\n第二行"},
+        })
+        self.assertEqual(updated_remark["detection_remark"], "新备注")
+        with self.assertRaisesRegex(ValueError, "_expected"):
+            service.save(self.db, {"id": row_id, "pm": "甲", "_expected": ["bad"]})
+        self.db.rollback()
+
 
 class GroupAHttpPermissionTests(DbTestCase):
     tables = (
@@ -1225,6 +1294,41 @@ class GroupAHttpPermissionTests(DbTestCase):
         self.assertIn("已经交过", again.json()["message"])
         conclude = place.post("/api/molecular-cell/group-a/conclude", json={"id": body["id"]})
         self.assertEqual(conclude.status_code, 403)
+
+    def test_http_save_returns_409_on_expected_conflict_for_editor_and_manager(self):
+        editor = self._make_client({"molecular.page.group_a", "molecular.group_a.edit"})
+        manage = self._make_client({"molecular.group_a.manage"})
+        created = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"}).json()["data"]
+        row_id = created["id"]
+
+        ok = editor.post("/api/molecular-cell/group-a/save", json={
+            "id": row_id,
+            "project_code": "P2",
+            "_expected": {"project_code": "P1"},
+        })
+        self.assertEqual(ok.status_code, 200, ok.text)
+        conflict = editor.post("/api/molecular-cell/group-a/save", json={
+            "id": row_id,
+            "project_code": "P3",
+            "_expected": {"project_code": "P1"},
+        })
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertIn("记录已被其他用户修改", conflict.json()["message"])
+        self.assertEqual(self.db.get(MolecularGroupAOrder, row_id).project_code, "P2")
+
+        date_ok = manage.post("/api/molecular-cell/group-a/save", json={
+            "id": row_id,
+            "conclude_date": "2026-12-12",
+            "_expected": {"conclude_date": None},
+        })
+        self.assertEqual(date_ok.status_code, 200, date_ok.text)
+        date_conflict = manage.post("/api/molecular-cell/group-a/save", json={
+            "id": row_id,
+            "conclude_date": "2026-12-13",
+            "_expected": {"conclude_date": None},
+        })
+        self.assertEqual(date_conflict.status_code, 409, date_conflict.text)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, row_id).conclude_date.isoformat(), "2026-12-12")
 
 
 if __name__ == "__main__":

@@ -20,13 +20,17 @@ function component(filename) {
 const page = component('GroupBList.vue')
 const actions = component('GroupBRowActions.vue')
 
-test('B组普通列表保持文字预览，点击后才进入单元格编辑', () => {
+test('B组普通列表保持文字预览，点击后才进入单元格编辑，质粒去向与入库质粒名称按长值启用详情弹窗', () => {
   const template = page.template.content
   assert.equal(template.match(/<OrderListCell/g)?.length, 12)
-  assert.doesNotMatch(template, /<ElInput|<ElSelect|<ElDatePicker/)
+  assert.doesNotMatch(template, /<ElInput|<ElSelect|<ElDatePicker|<WorkbenchDrawer/)
   assert.match(template, /:editable="openCell\(row\)"/)
   assert.match(template, /:editable="openDetail\(row\)"/)
   assert.match(template, /:editable="openRemark\(row\)"/)
+  assert.match(template, /<OrderListCell[\s\S]*?v-model="row\.plasmid_destination"[\s\S]*?detail="auto"/)
+  assert.match(template, /<OrderListCell[\s\S]*?v-model="row\.inbound_plasmid_name"[\s\S]*?detail="auto"/)
+  assert.match(template, /<OrderListCell[\s\S]*?v-model="row\.eng_requirement"[\s\S]*?\bdetail\b/)
+  assert.match(template, /<OrderListCell[\s\S]*?v-model="row\.remark"[\s\S]*?\bdetail\b/)
 })
 
 test('B组页面码只读，普通格和新建都要编辑码，备注仍需管理权限', () => {

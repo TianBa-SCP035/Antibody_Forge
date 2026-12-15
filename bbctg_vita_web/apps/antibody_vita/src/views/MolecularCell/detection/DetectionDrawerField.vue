@@ -8,7 +8,7 @@
     @change="changeStatus"
   />
   <div v-else-if="dateKeys.includes(field.key)" class="date-stamp">
-    <span>{{ detectionText(modelValue) }}</span>
+    <span class="drawer-readonly">{{ detectionText(modelValue) }}</span>
     <ElButton
       v-if="canManage"
       size="small"
@@ -28,7 +28,7 @@
     @input="$emit('update:modelValue', $event)"
     @blur="$emit('commit')"
   />
-  <span v-else class="field-text">{{ detectionText(modelValue) }}</span>
+  <span v-else class="drawer-readonly">{{ detectionText(modelValue) }}</span>
 </template>
 
 <script>
@@ -67,11 +67,13 @@ export default {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-}
-.field-text {
   min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  user-select: text;
+  max-width: 100%;
+}
+.date-stamp .drawer-readonly {
+  min-width: 0;
+}
+.date-stamp :deep(.el-button) {
+  flex: none;
 }
 </style>

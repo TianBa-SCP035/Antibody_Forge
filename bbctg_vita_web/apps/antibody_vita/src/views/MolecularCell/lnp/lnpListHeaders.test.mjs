@@ -29,7 +29,7 @@ function pageMethods(filename, bindings = {}) {
 }
 
 function orderEditor(saveLnpOrder) {
-  const EDITABLE = ['project_code', 'status', 'mrna_type']
+  const EDITABLE = ['project_code', 'status', 'mrna_type', 'lipid']
   const vm = {
     ...pageMethods('LnpOrderList.vue', { EDITABLE, saveLnpOrder, notifyApiError() {} }),
     canEdit: true, editableKeys: new Set(EDITABLE), listQuery: { page: 3 },
@@ -72,6 +72,47 @@ test('下单保存失败不丢草稿、不切行、不把旧值写进新行', as
   assert.equal(vm.manualSnapshot.project_code, '原值')
   assert.equal(vm.list[1].project_code, '下一行')
   assert.equal(vm.saveFailed, true)
+})
+
+test('下单自定义框仅选择其他不清空原值；切行前补存未失焦的输入，迟到的回包不盖新值', async () => {
+  const calls = []
+  const vm = orderEditor(async ({ id, lipid, _expected }) => {
+    calls.push([lipid, _expected.lipid])
+    return { id, lipid }
+  })
+  vm.lipidPresets = ['默认']
+  vm.applyOrder({ ...vm.list[0], lipid: '默认' })
+  vm.pickLipid('其他')
+  await vm.saveCustomLipid()
+  assert.equal(vm.editingRow.lipid, '默认')
+  assert.equal(calls.length, 0)
+  vm.setCustomLipid('第一版')
+  const first = vm.saveCustomLipid()
+  vm.setCustomLipid('  第二版  ')
+  await first
+  assert.equal(vm.lipidCustom, '  第二版  ')
+  await vm.openDrawer(vm.list[1])
+  assert.deepEqual(calls, [['第一版', '默认'], ['第二版', '第一版']])
+  assert.equal(vm.editingRow.id, 2)
+  assert.equal(vm.lipidCustom, '')
+  vm.syncEditingOrder({ id: 2, lipid: '来自刷新' })
+  assert.equal(vm.lipidCustom, '来自刷新')
+})
+
+test('下单连续改两格时首笔失败不二次发送、不关闭，第二格照常保存', async () => {
+  const calls = []
+  const vm = orderEditor(async ({ id, project_code, status }) => {
+    calls.push(project_code || status)
+    if (project_code) throw new Error('冲突')
+    return { id, status }
+  })
+  vm.editingRow.project_code = '修改'
+  vm.saveManual('project_code')
+  vm.saveStatus(vm.list[0], '乙')
+  await vm.closeOrder(() => assert.fail('不能关闭'))
+  assert.deepEqual(calls, ['修改', '乙'])
+  assert.equal(vm.editingRow.project_code, '修改')
+  assert.equal(vm.list[0].status, '乙')
 })
 
 test('列表快捷修改同步当前详情，并按状态重查', async () => {
@@ -248,9 +289,9 @@ test('库存抽屉只读时保留位置文字，有权限也不编辑只读字�
     }),
     render,
   }))
-  assert.equal(await field('locations', false), '<span>甲、乙</span>')
+  assert.equal(await field('locations', false), '<span class="drawer-readonly">甲、乙</span>')
   assert.match(await field('locations', true), /^<input/)
-  assert.equal(await field('stock_total', true), '<span>0</span>')
+  assert.equal(await field('stock_total', true), '<span class="drawer-readonly">0</span>')
 })
 
 test('库存工作台和 Excel 默认展示列、顺序及表头筛选一致', () => {

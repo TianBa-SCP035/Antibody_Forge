@@ -481,18 +481,21 @@ def _attach_step_face(db: Session, items: list[dict[str, Any]]) -> None:
         item["rna_kind"] = chosen["rna_kind"]
 
 
+def _display_rows(db: Session, rows) -> list[dict[str, Any]]:
+    """列表与写后回包使用同一组展示字段；关联为空时也要明确清掉旧值。"""
+    from modules.molecular_cell.lnp.weekly_service import attach_order_type_mismatch
+
+    items = [row.to_dict() for row in rows]
+    _attach_step_face(db, items)
+    attach_order_type_mismatch(db, items)
+    return items
+
+
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _sync_prep_statuses(db)
     _sync_follow_statuses(db)
     payload = data or {}
     filters = _filters(payload)
-
-    def serialize(rows):
-        items = [row.to_dict() for row in rows]
-        _attach_step_face(db, items)
-        from modules.molecular_cell.lnp.weekly_service import attach_order_type_mismatch
-        attach_order_type_mismatch(db, items)
-        return items
 
     return paginate_select(
         db,
@@ -500,7 +503,7 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         select(func.count()).select_from(_O).where(*filters),
         payload,
         order_by=list_order(_O, HEADER_COLUMNS, payload),
-        serialize_rows=serialize,
+        serialize_rows=lambda rows: _display_rows(db, rows),
         clamp_page=True,
         stats=_stats(db, payload),
     )
@@ -541,10 +544,7 @@ def save(
         remember_new(db, "lnp_order", row.id)
     db.commit()
     db.refresh(row)
-    data = row.to_dict()
-    from modules.molecular_cell.lnp.weekly_service import attach_order_type_mismatch
-    attach_order_type_mismatch(db, [data])
-    return data
+    return _display_rows(db, [row])[0]
 
 
 def delete_order(db: Session, row_id: int) -> dict[str, int]:
@@ -769,7 +769,7 @@ def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         _follow_build_finish(db, row)
     db.commit()
     db.refresh(row)
-    return row.to_dict()
+    return _display_rows(db, [row])[0]
 
 
 def _choose_order(rows: list[_O], target_name: Any, species: Any, antigen_name: Any = None) -> _O | None:

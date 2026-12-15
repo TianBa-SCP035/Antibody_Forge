@@ -110,7 +110,7 @@
               v-model="row[col.key]"
               :label="col.label"
               :editable="canEditCells"
-              :detail="col.long"
+              :detail="col.detail"
               :maxlength="col.max"
               @commit="commitCell(row, col.key)"
             />
@@ -266,11 +266,11 @@ const HEADER_COLUMNS = {
 const KEYWORD_FIELDS = ['ref_no', 'target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by']
 
 const TEXT_COLUMNS = [
-  { key: 'antibody_name', label: '抗体名称', width: 140, max: 255 },
-  { key: 'heavy_chain_name', label: '重链名称', width: 140, max: 255 },
-  { key: 'heavy_chain_seq', label: '重链序列', width: 180, max: 20000, long: true },
-  { key: 'light_chain_name', label: '轻链名称', width: 140, max: 255 },
-  { key: 'light_chain_seq', label: '轻链序列', width: 180, max: 20000, long: true },
+  { key: 'antibody_name', label: '抗体名称', width: 140, max: 255, detail: 'auto' },
+  { key: 'heavy_chain_name', label: '重链名称', width: 140, max: 255, detail: 'auto' },
+  { key: 'heavy_chain_seq', label: '重链序列', width: 180, max: 20000, detail: true },
+  { key: 'light_chain_name', label: '轻链名称', width: 140, max: 255, detail: 'auto' },
+  { key: 'light_chain_seq', label: '轻链序列', width: 180, max: 20000, detail: true },
 ]
 const CELL_KEYS = [
   'target_name',

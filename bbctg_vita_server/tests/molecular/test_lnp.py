@@ -2578,6 +2578,10 @@ class LnpServiceTests(DbTestCase):
         })
         self.assertEqual(missed["status"], "未开始")
         started = order_service.stamp(self.db, {"id": missed["id"], "action": "linear_start"})
+        for response in (missed, started):
+            self.assertIs(response["type_mismatch"], False)
+            for key in ("adjuvant_name", "lnp_prep_volume", "rna_kind"):
+                self.assertIsNone(response[key])
         self.assertEqual(started["status"], "线性中")
         self.assertEqual(started["linear_started_on"], today_local().isoformat())
         with self.assertRaisesRegex(ValueError, "不能再改"):

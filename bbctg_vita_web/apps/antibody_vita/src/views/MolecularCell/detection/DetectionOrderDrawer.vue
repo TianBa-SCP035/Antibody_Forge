@@ -1,6 +1,7 @@
 <template>
   <WorkbenchDrawer
     class="detection-order-fullscreen"
+    compact-detail
     :model-value="modelValue"
     size="100%"
     label-width="96px"
@@ -9,21 +10,20 @@
     :row="order"
     :sections="sections"
     :navigation="false"
-    heading-inline
     :before-close="confirmClose"
     @update:model-value="onVisible"
   >
     <template #meta>
       <p v-if="loading" class="drawer-header-meta">正在读取这张检测单</p>
+      <p v-else-if="order" class="drawer-header-meta">
+        {{ order.status }}<template v-if="order.conclusion"> · {{ order.conclusion }}</template>
+        <template v-if="order.synthesis_order_id"> · {{ order.synthesis_order_id }}</template>
+      </p>
     </template>
-    <template #title-side>
-      <div v-if="order" class="header-side">
-        <span class="header-status">
-          {{ order.status }}<template v-if="order.conclusion"> · {{ order.conclusion }}</template>
-          <template v-if="order.synthesis_order_id"> · {{ order.synthesis_order_id }}</template>
-        </span>
+    <template v-if="canManage" #actions>
+      <div class="drawer-record-actions">
         <DetectionRowActions
-          v-if="canManage"
+          v-if="order"
           :row="order"
           can-edit
           can-delete
@@ -33,25 +33,9 @@
         />
       </div>
     </template>
-    <template #before-fields>
-      <div class="source-headline">
-        <div v-for="field in headlineFields" :key="field.key" class="source-headline-item">
-          <span class="source-headline-label">{{ field.label }}</span>
-          <span class="source-headline-value">{{ detectionText(order[field.key]) }}</span>
-        </div>
-      </div>
-    </template>
     <template #field="{ field }">
-      <div v-if="field.key === 'hand_fill_row'" class="hand-fill-row">
-        <div v-for="item in handFillFields" :key="item.key" class="hand-fill-item">
-          <span class="hand-fill-label">{{ item.label }}</span>
-          <div class="hand-fill-control">
-            <DetectionDrawerField v-bind="fieldBind(item)" />
-          </div>
-        </div>
-      </div>
       <button
-        v-else-if="field.key === 'source_discovery_id' && String(order.source_discovery_id || '').trim()"
+        v-if="field.key === 'source_discovery_id' && String(order.source_discovery_id || '').trim()"
         type="button"
         class="source-link"
         @click.stop="openSourceDiscovery(order.source_discovery_id)"
@@ -112,7 +96,6 @@ import {
   canEditDetectionField,
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
-  detectionText,
   EDITABLE_KEYS,
   FIELDS,
 } from './detectionColumns'
@@ -122,24 +105,6 @@ import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
-const HEADLINE_KEYS = [
-  'detection_order_id',
-  'source_transfection_order_id',
-  'project_code',
-  'target_name',
-  'target_codes',
-  'instrument_on',
-  'mouse_strain',
-  'pm',
-]
-const HEADLINE_KEY_SET = new Set(HEADLINE_KEYS)
-const HAND_FILL_KEYS = ['species', 'synthesis_subtype', 'project_abbr', 'test_sent_on', 'synthesis_on']
-const HAND_FILL_KEY_SET = new Set(HAND_FILL_KEYS)
-
-function sectionFields(title) {
-  const section = DETECTION_DRAWER_SECTIONS.find((item) => item.title === title)
-  return section?.fields || []
-}
 
 export default {
   name: 'DetectionOrderDrawer',
@@ -161,9 +126,6 @@ export default {
     canEditStatus: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'focus-discovery'],
-  setup() {
-    return { detectionText }
-  },
   data() {
     return {
       order: null,
@@ -181,31 +143,8 @@ export default {
     activeOrderId() {
       return this.modelValue ? Number(this.orderId) : 0
     },
-    headlineFields() {
-      const byKey = new Map(sectionFields('来源').map((field) => [field.key, field]))
-      return HEADLINE_KEYS.map((key) => byKey.get(key)).filter(Boolean)
-    },
-    handFillFields() {
-      const byKey = new Map(sectionFields('手填').map((field) => [field.key, field]))
-      return HAND_FILL_KEYS.map((key) => byKey.get(key)).filter(Boolean)
-    },
     sections() {
-      return DETECTION_DRAWER_SECTIONS.map((section) => {
-        if (section.title === '来源') {
-          return {
-            ...section,
-            fields: section.fields.filter((field) => !HEADLINE_KEY_SET.has(field.key)),
-          }
-        }
-        if (section.title !== '手填') return section
-        return {
-          ...section,
-          fields: [
-            { key: 'hand_fill_row', label: '', labelWidth: '0px', wide: true },
-            ...section.fields.filter((field) => !HAND_FILL_KEY_SET.has(field.key)),
-          ],
-        }
-      })
+      return DETECTION_DRAWER_SECTIONS
     },
   },
   watch: {
@@ -334,11 +273,14 @@ export default {
       } catch (error) {
         if (!this.isCurrent(row)) return false
         notifyApiError(error, { messages: { default: '保存失败' } })
-        if (row[key] === value) {
-          const fresh = await fetchDetectionOrder(row.id).catch(() => null)
-          if (this.isCurrent(row) && row[key] === value && fresh?.id === row.id) {
-            row[key] = this.baseline[key] = fresh[key]
-          }
+        if (row[key] !== value || !this.isCurrent(row)) return false
+        const fresh = await fetchDetectionOrder(row.id).catch(() => null)
+        if (!this.isCurrent(row) || row[key] !== value) return false
+        if (fresh?.id === row.id && key in fresh) {
+          this.baseline[key] = fresh[key]
+          row[key] = fresh[key]
+        } else {
+          row[key] = this.baseline[key]
         }
         return false
       }
@@ -492,94 +434,16 @@ export default {
   max-width: none !important;
   height: 100% !important;
 }
-.el-drawer.detection-order-fullscreen .el-form-item[data-field-key='hand_fill_row'] .el-form-item__content {
-  margin-left: 0 !important;
-}
 .el-drawer.detection-order-fullscreen .drawer-title {
   max-width: 100%;
+  overflow-wrap: anywhere;
 }
 </style>
 
 <style scoped>
-.drawer-header-meta {
-  margin: 4px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-.header-side {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.header-status {
-  min-width: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.header-side :deep(.action-cell) {
-  width: auto;
-  justify-content: flex-start;
-}
-.source-headline {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  column-gap: 12px;
-  align-items: start;
-  margin: 0 0 6px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-}
-.source-headline-item {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 8px;
-}
-.source-headline-label {
-  flex: none;
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  line-height: 24px;
-  white-space: nowrap;
-}
-.source-headline-value {
-  min-width: 0;
-  color: var(--el-text-color-primary);
-  font-size: 13px;
-  line-height: 24px;
-  overflow-wrap: anywhere;
-}
-.hand-fill-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 228px), 1fr));
-  gap: 8px 12px;
-  align-items: center;
-  width: 100%;
-}
-.hand-fill-item {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  min-width: 0;
-}
-.hand-fill-label {
-  flex: none;
-  color: var(--el-text-color-regular);
-  font-size: 13px;
-  line-height: 24px;
-  white-space: nowrap;
-}
-.hand-fill-control {
-  flex: 1;
-  min-width: 0;
-}
-.hand-fill-control :deep(.el-input) {
-  width: 100%;
-}
 .source-link {
+  display: inline-block;
+  max-width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
   padding: 0;
@@ -587,7 +451,9 @@ export default {
   background: transparent;
   color: var(--el-color-primary);
   font: inherit;
+  line-height: 1.4;
   text-align: left;
+  white-space: normal;
   cursor: pointer;
 }
 .file-hint {

@@ -1,6 +1,8 @@
 """检测与合成：PCR 点交接才建单。结题只改本单，交接按弹窗新建合成单。"""
 
+import hashlib
 import io
+import json
 import tempfile
 import unittest
 import zipfile
@@ -14,7 +16,7 @@ from openpyxl import Workbook
 from sqlalchemy import event, func, select
 
 from core.config import get_settings
-from core.errors import ForbiddenError, NotFoundError, setup_exception_handlers
+from core.errors import ConflictError, ForbiddenError, NotFoundError, setup_exception_handlers
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.molecular_cell import (
@@ -653,6 +655,70 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual(int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFacsFile)) or 0), 1)
 
         self.assertFalse(any("serum_" in statement.lower() for statement in seen))
+
+    def test_stale_product_version_does_not_replace_rows_or_files(self):
+        self._pcr()
+        order = self._one()
+        opened = product.get_product(self.db, order.id)
+        body = {key: opened[key] for key in ("targets", "controls", "elisa", "facs_files")}
+        raw = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        self.assertNotIn("storage_path", raw)
+        self.assertEqual(opened["content_version"], hashlib.sha256(raw.encode()).hexdigest())
+        self.assertEqual(product.get_product(self.db, order.id)["content_version"], opened["content_version"])
+        saved = product.save_product(self.db, order.id, {
+            "content_version": opened["content_version"],
+            "targets": [{"name": "甲"}],
+            "elisa": [{"qr_code": "QR"}],
+        })
+        self.assertNotEqual(saved["content_version"], opened["content_version"])
+        kept = routes.ProductSaveRequest(id=order.id, content_version=saved["content_version"]).model_dump()
+        self.assertEqual(kept["content_version"], saved["content_version"])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                plate_id = saved["elisa"][0]["id"]
+                uploaded = product.upload_elisa(self.db, plate_id, "a.xlsx", self._elisa_xlsx())
+                self.assertNotEqual(uploaded["content_version"], saved["content_version"])
+                self.assertEqual(uploaded["plate"]["original_name"], "a.xlsx")
+                with self.assertRaises(ConflictError) as caught:
+                    product.save_product(self.db, order.id, {
+                        "content_version": opened["content_version"],
+                        "targets": [],
+                        "controls": [],
+                        "elisa": [],
+                    })
+                self.assertEqual(caught.exception.status_code, 409)
+                detail = product.get_product(self.db, order.id)
+                self.assertEqual(detail["content_version"], uploaded["content_version"])
+                self.assertEqual(detail["targets"][0]["name"], "甲")
+                self.assertTrue(detail["elisa"][0]["has_file"])
+                path, _ = product.elisa_download(self.db, plate_id)
+                self.assertTrue(Path(path).is_file())
+                stale = saved["content_version"]
+                with self.assertRaises(ConflictError):
+                    product.clear_elisa_file(self.db, plate_id, stale)
+                with self.assertRaises(ConflictError):
+                    product.upload_elisa(self.db, plate_id, "b.xlsx", b"test", content_version=stale)
+                with self.assertRaises(ConflictError):
+                    product.upload_facs(self.db, order.id, "plot.png", b"test", content_version=stale)
+                self.assertTrue(Path(path).is_file())
+                self.assertEqual(product.get_product(self.db, order.id), detail)
+                replaced_file = product.upload_elisa(
+                    self.db, plate_id, "a.xlsx", Path(path).read_bytes(), content_version=uploaded["content_version"],
+                )
+                self.assertNotEqual(replaced_file["content_version"], uploaded["content_version"])
+                cleared = product.clear_elisa_file(self.db, plate_id, replaced_file["content_version"])
+                self.assertNotEqual(cleared["content_version"], uploaded["content_version"])
+                self.assertFalse(cleared["plate"]["has_file"])
+                facs = product.upload_facs(self.db, order.id, "plot.png", b"\x89PNG")
+                self.assertNotEqual(facs["content_version"], cleared["content_version"])
+                with self.assertRaises(ConflictError):
+                    product.delete_facs(self.db, facs["file"]["id"], cleared["content_version"])
+                request = routes.ProductFileRequest(id=facs["file"]["id"], content_version=facs["content_version"])
+                removed = product.delete_facs(self.db, request.id, request.content_version)
+                self.assertEqual(removed["id"], facs["file"]["id"])
+                self.assertNotEqual(removed["content_version"], facs["content_version"])
+                replaced = product.save_product(self.db, order.id, {"targets": [{"name": "乙"}], "elisa": [{"id": plate_id}]})
+                self.assertEqual(replaced["targets"][0]["name"], "乙")
 
     def test_missing_disk_files_raise_not_found_instead_of_runtime_error(self):
         self._pcr()

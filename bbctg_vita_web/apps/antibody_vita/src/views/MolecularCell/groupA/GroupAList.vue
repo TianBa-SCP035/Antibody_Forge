@@ -133,7 +133,7 @@
               v-if="canOpenSynthesis && orderNumber(row.source_synthesis_no)"
               type="button"
               class="list-code-text is-clickable"
-              @click.stop="openSourceSynthesis(row.source_synthesis_no)"
+              @click.stop="openSourceSynthesis(row.source_synthesis_no, $event)"
             >{{ row.source_synthesis_no }}</button>
             <span v-else-if="row.source_synthesis_no" class="order-text" @click.stop>{{ row.source_synthesis_no }}</span>
           </template>
@@ -144,7 +144,7 @@
               v-if="canOpenSynthesis && orderNumber(row.verification_order_no)"
               type="button"
               class="list-code-text is-clickable"
-              @click.stop="openSourceSynthesis(row.verification_order_no)"
+              @click.stop="openSourceSynthesis(row.verification_order_no, $event)"
             >{{ row.verification_order_no }}</button>
             <span v-else-if="row.verification_order_no" class="order-text" @click.stop>{{ row.verification_order_no }}</span>
           </template>
@@ -158,7 +158,7 @@
               v-if="canOpenTransfection && orderNumber(row.transfection_order_id)"
               type="button"
               class="list-code-text is-clickable"
-              @click.stop="openTransfection(row.transfection_order_id)"
+              @click.stop="openTransfection(row.transfection_order_id, $event)"
             >{{ row.transfection_order_id }}</button>
             <span v-else-if="row.transfection_order_id" class="order-text" @click.stop>{{ row.transfection_order_id }}</span>
           </template>
@@ -182,6 +182,7 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      compact-detail
       size="min(560px, 100vw)"
       label-width="92px"
       title-mark
@@ -194,44 +195,53 @@
       @shift="shiftEditor"
     >
       <template #meta>
-        <p v-if="editingRow" class="drawer-header-meta">
-          {{ editingRow.status }}
-          <template v-if="orderNumber(editingRow.verification_order_no)">
-            ·
+        <div v-if="editingRow" class="drawer-header-facts">
+          <WorkbenchStatusEditor
+            v-if="editingRow.status"
+            :value="editingRow.status"
+            :type="statusTone(editingRow.status)"
+            :editable="false"
+          />
+          <em v-if="drawerMetaText(editingRow)" class="drawer-meta-text">{{ drawerMetaText(editingRow) }}</em>
+          <small v-if="orderNumber(editingRow.verification_order_no)" class="drawer-meta-item">
+            验证单
             <button
               v-if="canOpenSynthesis"
               type="button"
               class="list-code-text is-clickable"
-              @click="openSourceSynthesis(editingRow.verification_order_no)"
-            >{{ editingRow.verification_order_no }}</button>
-            <span v-else>{{ editingRow.verification_order_no }}</span>
-          </template>
-          <template v-if="orderNumber(editingRow.transfection_order_id)">
-            ·
+              @click="openSourceSynthesis(editingRow.verification_order_no, $event)"
+            >{{ orderNumber(editingRow.verification_order_no) }}</button>
+            <span v-else class="drawer-readonly">{{ orderNumber(editingRow.verification_order_no) }}</span>
+          </small>
+          <small v-if="orderNumber(editingRow.transfection_order_id)" class="drawer-meta-item">
+            转染单
             <button
               v-if="canOpenTransfection"
               type="button"
               class="list-code-text is-clickable"
-              @click="openTransfection(editingRow.transfection_order_id)"
-            >{{ editingRow.transfection_order_id }}</button>
-            <span v-else>{{ editingRow.transfection_order_id }}</span>
-          </template>
-        </p>
+              @click="openTransfection(editingRow.transfection_order_id, $event)"
+            >{{ orderNumber(editingRow.transfection_order_id) }}</button>
+            <span v-else class="drawer-readonly">{{ orderNumber(editingRow.transfection_order_id) }}</span>
+          </small>
+        </div>
+      </template>
+      <template v-if="saveFailed" #actions>
+        <ElButton size="small" :disabled="rowSaveChains.has(editingId)" @click="discardDraft">放弃修改并刷新</ElButton>
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'strategy_url'" class="url-field">
-          <WorkbenchDrawerField v-if="canEdit" :key="editingRow.id" v-bind="drawerFieldBind(field)" />
+          <WorkbenchDrawerField v-if="canEditField(editingRow, field.key)" :key="editingRow.id" v-bind="drawerFieldBind(field)" />
           <a
             v-if="strategyHref(editingRow.strategy_url)"
             class="strategy-link"
             :href="strategyHref(editingRow.strategy_url)"
             target="_blank"
             rel="noopener noreferrer"
-            @click.stop
-          >{{ canEdit ? '打开' : strategyHref(editingRow.strategy_url) }}</a>
-          <span v-else-if="!canEdit" class="drawer-value">{{ display(field.key) }}</span>
+            @click.stop="onStrategyLinkClick"
+          >{{ canEditField(editingRow, field.key) ? '打开' : strategyHref(editingRow.strategy_url) }}</a>
+          <span v-else-if="!canEditField(editingRow, field.key)" class="drawer-readonly">{{ display(field.key) }}</span>
         </div>
-        <div v-else-if="canManage && field.type === 'date'" class="date-stamp-row">
+        <div v-else-if="field.type === 'date' && canEditField(editingRow, field.key)" class="date-stamp-row">
           <WorkbenchDrawerField :key="editingRow.id" v-bind="drawerFieldBind(field)" />
           <ElButton size="small" @click="stampToday(field.key)">今天</ElButton>
         </div>
@@ -239,90 +249,76 @@
           v-else-if="field.key === 'source_synthesis_no' && canOpenSynthesis && orderNumber(editingRow.source_synthesis_no)"
           type="button"
           class="list-code-text is-clickable"
-          @click="openSourceSynthesis(editingRow.source_synthesis_no)"
-        >{{ editingRow.source_synthesis_no }}</button>
+          @click="openSourceSynthesis(editingRow.source_synthesis_no, $event)"
+        >{{ orderNumber(editingRow.source_synthesis_no) }}</button>
         <button
           v-else-if="field.key === 'verification_order_no' && canOpenSynthesis && orderNumber(editingRow.verification_order_no)"
           type="button"
           class="list-code-text is-clickable"
-          @click="openSourceSynthesis(editingRow.verification_order_no)"
-        >{{ editingRow.verification_order_no }}</button>
+          @click="openSourceSynthesis(editingRow.verification_order_no, $event)"
+        >{{ orderNumber(editingRow.verification_order_no) }}</button>
         <button
           v-else-if="field.key === 'transfection_order_id' && canOpenTransfection && orderNumber(editingRow.transfection_order_id)"
           type="button"
           class="list-code-text is-clickable"
-          @click="openTransfection(editingRow.transfection_order_id)"
-        >{{ editingRow.transfection_order_id }}</button>
+          @click="openTransfection(editingRow.transfection_order_id, $event)"
+        >{{ orderNumber(editingRow.transfection_order_id) }}</button>
         <WorkbenchDrawerField
           v-else-if="canEditField(editingRow, field.key)"
           :key="editingRow.id"
           v-bind="drawerFieldBind(field)"
         />
-        <span v-else class="drawer-value">{{ display(field.key) }}</span>
+        <span v-else class="drawer-readonly">{{ display(field.key) }}</span>
       </template>
       <template #after-fields>
         <section class="file-block">
-          <h3 class="file-title">项目策略表格</h3>
+          <div class="file-slot-head">
+            <h4 class="file-title">项目策略表格</h4>
+            <span v-if="!canEdit && !strategyFiles.length" class="drawer-readonly">—</span>
+          </div>
           <ElUpload
             v-if="canEdit"
             class="strategy-upload"
             drag
             accept=".xlsx,.xls,.csv"
             :show-file-list="false"
-            :disabled="uploading"
+            :disabled="fileBusy"
             :before-upload="checkStrategyFile"
             :http-request="uploadFile"
           >
             <div class="file-slot-head">
               <span class="file-hint">拖动 xlsx、xls 或 csv 文件到这里，只存文件</span>
-              <ElButton size="small" :loading="uploading">上传</ElButton>
+              <ElButton size="small" :loading="fileAction === 'upload:'" :disabled="fileBusy && fileAction !== 'upload:'">上传</ElButton>
             </div>
           </ElUpload>
           <div v-for="file in strategyFiles" :key="file.id" class="file-row">
-            <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
+            <button type="button" class="list-code-text is-clickable" @click="downloadFile(file, $event)">
               {{ file.original_name }}
             </button>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" size="small" :disabled="fileBusy" @click="removeFile(file)">删除</ElButton>
           </div>
         </section>
-        <section class="file-block">
-          <h3 class="file-title">入库单</h3>
-          <div v-if="canEdit" class="file-slot-head">
-            <span class="file-hint">xlsx、xls，一份，再传替换</span>
+        <section v-for="[kind, sheet] in sheetSlots" :key="kind" class="file-block">
+          <div class="file-slot-head">
+            <h4 class="file-title">{{ kind }}</h4>
+            <span v-if="canEdit" class="file-hint">xlsx、xls，一份，再传替换</span>
             <ElUpload
+              v-if="canEdit"
               accept=".xlsx,.xls"
               :show-file-list="false"
-              :disabled="uploading"
-              :http-request="(options) => uploadKind('入库单', options)"
+              :disabled="fileBusy"
+              :before-upload="checkSheetFile"
+              :http-request="(options) => uploadKind(kind, options)"
             >
-              <ElButton size="small" :loading="uploading">上传</ElButton>
+              <ElButton size="small" :loading="fileAction === `upload:${kind}`" :disabled="fileBusy && fileAction !== `upload:${kind}`">上传</ElButton>
             </ElUpload>
+            <span v-else-if="!sheet" class="drawer-readonly">—</span>
           </div>
-          <div v-if="inboundFile" class="file-row">
-            <button type="button" class="list-code-text is-clickable" @click="downloadFile(inboundFile)">
-              {{ inboundFile.original_name }}
+          <div v-if="sheet" class="file-row">
+            <button type="button" class="list-code-text is-clickable" @click="downloadFile(sheet, $event)">
+              {{ sheet.original_name }}
             </button>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(inboundFile)">删除</ElButton>
-          </div>
-        </section>
-        <section class="file-block">
-          <h3 class="file-title">转染单</h3>
-          <div v-if="canEdit" class="file-slot-head">
-            <span class="file-hint">xlsx、xls，一份，再传替换</span>
-            <ElUpload
-              accept=".xlsx,.xls"
-              :show-file-list="false"
-              :disabled="uploading"
-              :http-request="(options) => uploadKind('转染单', options)"
-            >
-              <ElButton size="small" :loading="uploading">上传</ElButton>
-            </ElUpload>
-          </div>
-          <div v-if="transfectionSheet" class="file-row">
-            <button type="button" class="list-code-text is-clickable" @click="downloadFile(transfectionSheet)">
-              {{ transfectionSheet.original_name }}
-            </button>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(transfectionSheet)">删除</ElButton>
+            <ElButton v-if="canEdit" link type="danger" size="small" :disabled="fileBusy" @click="removeFile(sheet)">删除</ElButton>
           </div>
         </section>
       </template>
@@ -395,6 +391,7 @@ const HEADER_COLUMNS = {
 }
 
 const LIST_STAMP_KEYS = new Set(['start_date', 'conclude_date'])
+const BREAK_TEXT_KEYS = new Set(['detection_remark', 'eng_requirement', 'eng_parent_seq'])
 const TEXT_KEYS = new Set([
   'system_order_no', 'source_order_no', 'synthesis_code', 'batch_label', 'detection_remark',
   'project_code', 'mouse_strain', 'pm', 'target_name', 'target_codes',
@@ -429,7 +426,8 @@ export default {
     return {
       loading: false,
       creating: false,
-      uploading: false,
+      fileAction: '',
+      saveFailed: false,
       list: [],
       total: 0,
       stats: {},
@@ -457,6 +455,9 @@ export default {
     canHandoff() {
       return this.canManage
     },
+    fileBusy() {
+      return Boolean(this.fileAction)
+    },
     strategyFiles() {
       return (this.editingRow?.files || []).filter((file) => !file.file_kind)
     },
@@ -465,6 +466,12 @@ export default {
     },
     transfectionSheet() {
       return this.sheetOf('转染单')
+    },
+    sheetSlots() {
+      return [
+        ['入库单', this.inboundFile],
+        ['转染单', this.transfectionSheet],
+      ]
     },
     statusTiles() {
       return [
@@ -478,26 +485,28 @@ export default {
       return [
         {
           title: '工单',
+          queue: true,
           fields: [
             { key: 'group_a_order_id', label: '内部工单号' },
             { key: 'status', label: '状态' },
             { key: 'system_order_no', label: '系统订单号', maxlength: 64 },
             { key: 'source_order_no', label: '原订单号', maxlength: 64 },
             { key: 'synthesis_code', label: '测转码', maxlength: 64 },
-            { key: 'batch_label', label: '工单批次', maxlength: 255 },
+            { key: 'transfection_order_id', label: '转染单号' },
             { key: 'source_synthesis_no', label: '来源改造单' },
             { key: 'verification_order_no', label: '验证单号' },
-            { key: 'transfection_order_id', label: '转染单号', wide: true },
-            { key: 'detection_remark', label: '检测备注', type: 'textarea', wide: true, maxlength: 1000 },
+            { key: 'batch_label', label: '工单批次', wide: true, maxlength: 255 },
+            { key: 'conclude_date', label: '结题日期', type: 'date', wide: true },
+            { key: 'detection_remark', label: '检测备注', type: 'textarea', resize: 'vertical', wide: true, maxlength: 1000 },
           ],
         },
         {
           title: '项目',
           fields: [
             { key: 'project_code', label: '项目编号', maxlength: 64 },
-            { key: 'mouse_strain', label: '小鼠品系', maxlength: 128 },
             { key: 'pm', label: 'PM', maxlength: 64 },
             { key: 'target_name', label: '靶点', maxlength: 128 },
+            { key: 'mouse_strain', label: '小鼠品系', maxlength: 128 },
             { key: 'target_codes', label: '靶点编号', wide: true, maxlength: 500 },
           ],
         },
@@ -506,10 +515,9 @@ export default {
           fields: [
             { key: 'eng_type', label: '改造类型', maxlength: 128 },
             { key: 'eng_method', label: '改造方式', maxlength: 128 },
-            { key: 'eng_requirement', label: '改造要求', type: 'textarea', wide: true, maxlength: 1000 },
-            { key: 'eng_parent_seq', label: '母本序列', type: 'textarea', wide: true, maxlength: 500 },
+            { key: 'eng_requirement', label: '改造要求', type: 'textarea', resize: 'vertical', wide: true, maxlength: 1000 },
+            { key: 'eng_parent_seq', label: '母本序列', type: 'textarea', resize: 'vertical', wide: true, maxlength: 500 },
             { key: 'strategy_url', label: '策略地址', wide: true, maxlength: 1000 },
-            { key: 'conclude_date', label: '结题日期', type: 'date', wide: true },
           ],
         },
       ]
@@ -522,6 +530,19 @@ export default {
     return this.flushDrawer()
   },
   methods: {
+    drawerMetaText(row) {
+      return [row?.project_code, row?.target_name, row?.pm]
+        .map((item) => String(item || '').trim())
+        .filter(Boolean)
+        .join(' · ')
+    },
+    isSelectingText(event) {
+      const selection = event?.view?.getSelection?.()
+      return Boolean(selection && !selection.isCollapsed && event?.target && selection.containsNode?.(event.target, true))
+    },
+    onStrategyLinkClick(event) {
+      if (this.isSelectingText(event)) event.preventDefault?.()
+    },
     strategyHref(value) {
       const raw = String(value || '').trim()
       if (!raw) return ''
@@ -534,6 +555,25 @@ export default {
       if (!row?.id) return false
       return key === 'conclude_date' ? this.canManage : this.canEdit && TEXT_KEYS.has(key)
     },
+    drawerFieldBind(field) {
+      const row = this.editingRow
+      const bind = workbenchDrawerMixin.methods.drawerFieldBind.call(this, field)
+      return {
+        ...bind,
+        onInput: (value) => {
+          if (row !== this.editingRow || !this.canEditField(row, field.key)) return
+          bind.onInput(value)
+        },
+        onChange: (value) => {
+          if (row !== this.editingRow || !this.canEditField(row, field.key)) return
+          return bind.onChange(value)
+        },
+        onBlur: () => {
+          if (row !== this.editingRow || !this.canEditField(row, field.key)) return
+          return bind.onBlur()
+        },
+      }
+    },
     // A 组名称和编号各自手填，不能按工作台联动靶点合并提交。
     drawerValueKeys(key) {
       return [key]
@@ -545,16 +585,39 @@ export default {
     drawerFieldValue(field, row) {
       return this.drawerComparable(field.key, row)
     },
+    drawerDirtyFields(row = this.editingRow) {
+      const baseline = this.rowBaselines.get(row?.id)
+      if (!row || !baseline) return []
+      return this.drawerFieldDefs
+        .map((field) => field.key)
+        .filter((key) => this.canEditField(row, key) && this.drawerComparable(key, row) !== this.drawerComparable(key, baseline))
+    },
     display(key) {
-      return this.drawerComparable(key, this.editingRow) || '—'
+      const raw = this.drawerComparable(key, this.editingRow)
+      if (!raw.trim()) return '—'
+      return BREAK_TEXT_KEYS.has(key) ? raw : raw.trim()
+    },
+    expectedFieldValue(rowId, key) {
+      const raw = this.rowBaselines.get(rowId)?.[key]
+      if (key === 'target_codes') {
+        if (Array.isArray(raw)) return [...raw]
+        return raw ? String(raw).split(/[&,，]+/).map((item) => item.trim()).filter(Boolean) : []
+      }
+      if (raw == null) return null
+      const text = String(raw)
+      return text.trim() ? text : null
     },
     async getList() {
       if (this.editingRow) {
         const latest = this.beginListRequest()
         this.waitingForEdits = true
-        const saved = await this.flushDrawer()
+        let saved = false
+        try {
+          saved = await this.flushDrawer()
+        } finally {
+          this.waitingForEdits = false
+        }
         if (!latest()) return false
-        this.waitingForEdits = false
         if (!saved) {
           this.loading = false
           if (this.loadedFilters) {
@@ -572,7 +635,7 @@ export default {
       const { keyword, sort_field } = this.listQuery
       const filtered = fields.some((key) => this.headerFilterState(key) || sort_field === key)
       if (this.loading || filtered || keyword?.trim() || fields.includes('status')) {
-        return this.loadListPage(fetchGroupAList, '加载 A组构建失败')
+        return this.loadListPage(fetchGroupAList, '加载 A组构建失败', { silent: true })
       }
     },
     onPageLoaded(data) {
@@ -586,8 +649,23 @@ export default {
         this.discardDrawer()
         return
       }
-      this.syncDrawerRowFields(selected)
+      const before = this.rowBaselines.get(selected.id)
+      const dirty = this.drawerDirtyFields()
+      const queued = this.queuedSaveKeys(selected.id)
+      if (!dirty.length && !queued.size) {
+        this.editingRow = { ...selected }
+      } else {
+        this.syncDrawerRowFields(selected, Object.keys(selected).filter((key) => !queued.has(key)))
+      }
       this.updateRowBaseline(selected)
+      if (before) {
+        const next = this.rowBaselines.get(selected.id)
+        for (const key of [...dirty, ...queued]) {
+          if (key in before) next[key] = before[key]
+          else delete next[key]
+        }
+      }
+      if (!this.drawerDirtyFields().length) this.saveFailed = false
     },
     selectStatus(status) {
       this.listQuery.status = this.listQuery.status === status ? '' : status
@@ -601,15 +679,30 @@ export default {
       }
       this.rowPress = null
     },
+    discardDrawer(rowId) {
+      if (rowId != null && this.editingId !== rowId) return
+      ++this.editorVersion
+      this.saveFailed = false
+      this.editingId = null
+      this.editingRow = null
+      this.drawerVisible = false
+    },
+    async discardDraft() {
+      const rowId = this.editingId
+      if (!this.editingRow || this.rowSaveChains.has(rowId)) return
+      ++this.editorVersion
+      const baseline = this.rowBaselines.get(rowId)
+      if (baseline) this.editingRow = { ...baseline }
+      this.saveFailed = false
+      return this.loadListPage(fetchGroupAList, '加载 A组构建失败')
+    },
     async openDrawer(row, _column, event) {
       if (event && this.workbenchRowClickIgnored?.(event)) return
-      const selection = event?.view?.getSelection?.()
-      if (selection && !selection.isCollapsed && event?.target && selection.containsNode?.(event.target, true)) return
-      if (!row?.id) return
+      if (this.isSelectingText(event) || !row?.id) return
       if (this.editingId === row.id) return this.closeDrawer()
       const version = ++this.editorVersion
       if (this.editingRow && !await this.flushDrawer()) return
-      if (version !== this.editorVersion) return
+      if (this.listDisposed || version !== this.editorVersion) return
       const next = this.list.find((item) => item.id === row.id)
       if (next) this.applyOrder(next)
     },
@@ -619,9 +712,12 @@ export default {
     },
     async closeDrawer(done) {
       const version = ++this.editorVersion
-      if (!await this.flushDrawer() || version !== this.editorVersion) return false
-      if (typeof done === 'function') done()
+      if (!await this.flushDrawer() || this.listDisposed || version !== this.editorVersion) {
+        if (this.editingRow) this.drawerVisible = true
+        return false
+      }
       this.discardDrawer()
+      if (typeof done === 'function') done()
       return true
     },
     orderNumber(value) {
@@ -632,27 +728,34 @@ export default {
       const roles = routeAccessRoles(useUserStore().userInfo, useAccessStore().accessCodes)
       return canAccessStartPath(this.$router.resolve({ name }).path, createAccessChecker(roles))
     },
-    async openSourceSynthesis(orderNo) {
+    async openSourceSynthesis(orderNo, event) {
+      if (this.isSelectingText(event)) return
       const id = this.orderNumber(orderNo)
       if (this.editingRow?.id && !await this.flushDrawer()) return
       if (!id || !this.canVisitOrderPage('DiscoverySynthesisProgress')) return
       rememberSynthesisFocus(id)
       this.$router.push({ name: 'DiscoverySynthesisProgress' })
     },
-    async openTransfection(orderNo) {
+    async openTransfection(orderNo, event) {
+      if (this.isSelectingText(event)) return
       const id = this.orderNumber(orderNo)
       if (this.editingRow?.id && !await this.flushDrawer()) return
       if (!id || !this.canVisitOrderPage('TransfectionList')) return
       this.$router.push({ name: 'TransfectionList', query: { order: id } })
     },
     applyOrder(order) {
+      this.saveFailed = false
       this.editingId = order.id
       this.editingRow = { ...order }
-      this.rowBaselines.clear()
       this.updateRowBaseline(order)
       this.drawerVisible = true
     },
     flushDrawer() {
+      const active = typeof document !== 'undefined' ? document.activeElement : null
+      if (active?.closest?.('.workbench-drawer, .el-drawer')) {
+        this.takeTypedDrawerDate()
+        active.blur?.()
+      }
       if (!this.editingRow) return Promise.resolve(true)
       if (!this.flushing) {
         this.flushing = this.flushManual(this.editingRow).finally(() => { this.flushing = null })
@@ -660,11 +763,6 @@ export default {
       return this.flushing
     },
     async flushManual(row) {
-      const active = document.activeElement
-      if (active?.closest('.workbench-drawer')) {
-        this.takeTypedDrawerDate()
-        active.blur()
-      }
       // 先等失焦那一笔，失败不重发、不切走；名称与编号也分别按原字段补存。
       if (!await this.awaitRowSaves(row.id)) return false
       for (const key of this.drawerDirtyFields(row)) {
@@ -679,10 +777,13 @@ export default {
       try {
         if (!await this.flushDrawer()) return
         const saved = await saveGroupAOrder({})
-        const refreshed = version === this.editorVersion && await this.getList()
-        const fresh = refreshed && version === this.editorVersion && this.list.find((item) => item.id === saved.id)
-        if (fresh) await this.openDrawer(fresh)
-        ElMessage.success(fresh ? '已新建，系统订单号请手填' : `已新建 ${saved.group_a_order_id}`)
+        const refreshed = !this.listDisposed && version === this.editorVersion && await this.getList()
+        const fresh = refreshed && !this.listDisposed && version === this.editorVersion
+          && this.list.find((item) => item.id === saved.id)
+        if (fresh) this.applyOrder(fresh)
+        if (!this.listDisposed) {
+          ElMessage.success(fresh ? '已新建，系统订单号请手填' : `已新建 ${saved.group_a_order_id}`)
+        }
       } catch (error) {
         notifyApiError(error, { messages: { default: '新建失败' } })
       } finally {
@@ -734,30 +835,40 @@ export default {
     },
     patchRow(saved, fields, sent = {}) {
       // 保存与附件接口都返回整行，只接收该次操作负责的字段。
+      if (!saved?.id) return
       const listed = this.list.find((item) => item.id === saved.id)
       const row = this.editingId === saved.id ? this.editingRow : null
-      const baseline = row && this.rowBaselines.get(row.id)
+      const baseline = this.rowBaselines?.get?.(saved.id)
       for (const key of fields) {
         if (!(key in saved)) continue
         if (listed) listed[key] = saved[key]
-        if (!baseline) continue
-        const previous = key in sent ? sent : baseline
-        if (this.drawerComparable(key, row) === this.drawerComparable(key, previous)) row[key] = saved[key]
-        baseline[key] = saved[key]
+        if (row && baseline) {
+          const previous = key in sent ? sent : baseline
+          if (this.drawerComparable(key, row) === this.drawerComparable(key, previous)) {
+            row[key] = saved[key]
+          }
+        }
+        if (baseline) baseline[key] = saved[key]
       }
     },
     async saveRowField(row, key) {
       if (row !== this.editingRow || !this.canEditField(row, key)) return null
       if (this.rowFieldsUnchanged(row, [key])) return
-      const payload = { id: row.id, [key]: this.drawerComparable(key, row) }
+      const payload = {
+        id: row.id,
+        [key]: this.drawerComparable(key, row),
+        _expected: { [key]: this.expectedFieldValue(row.id, key) },
+      }
       try {
         const saved = await saveGroupAOrder(payload)
         if (saved?.id !== row.id || row !== this.editingRow) return null
         const fields = key === 'conclude_date' ? [key, 'status'] : [key]
         this.patchRow(saved, fields, payload)
+        if (!this.drawerDirtyFields(row).length) this.saveFailed = false
         this.refreshAfterSave(...fields)
         return saved
       } catch (error) {
+        if (row === this.editingRow) this.saveFailed = true
         notifyApiError(error, { messages: { default: '保存失败' } })
         return null
       }
@@ -847,13 +958,18 @@ export default {
       ElMessage.warning('项目策略表格只收 xlsx、xls 或 csv 文件')
       return false
     },
+    checkSheetFile(file) {
+      if (/\.xlsx?$/i.test(file.name)) return true
+      ElMessage.warning('入库单和转染单只收 xlsx 或 xls 文件')
+      return false
+    },
     async uploadFile(options) {
       await this.uploadKind('', options)
     },
     async uploadKind(kind, options) {
-      if (!this.canEdit || !this.editingRow?.id) return
+      if (!this.canEdit || !this.editingRow?.id || this.fileBusy) return
       const rowId = this.editingRow.id
-      this.uploading = true
+      this.fileAction = `upload:${kind}`
       try {
         if (!await this.flushDrawer() || this.editingId !== rowId) return
         const saved = await uploadGroupAFile(rowId, options.file, kind)
@@ -863,25 +979,32 @@ export default {
         options.onError?.(error)
         notifyApiError(error, { messages: { default: '上传失败' } })
       } finally {
-        this.uploading = false
+        this.fileAction = ''
       }
     },
     async removeFile(file) {
       if (!this.canEdit) return
+      const rowId = this.editingRow?.id
+      if (!rowId || !file?.id || this.fileBusy) return
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
       } catch {
         return
       }
-      if (!await this.flushDrawer()) return
+      if (!this.canEdit || this.editingId !== rowId || this.fileBusy) return
+      this.fileAction = 'remove'
       try {
+        if (!await this.flushDrawer() || this.editingId !== rowId) return
         const saved = await deleteGroupAFile(file.id)
         this.patchRow(saved, ['files'])
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.fileAction = ''
       }
     },
-    async downloadFile(file) {
+    async downloadFile(file, event) {
+      if (this.isSelectingText(event) || !file?.id) return
       try {
         const blob = await downloadGroupAFile(file.id)
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
@@ -895,24 +1018,36 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.order-text,
-.drawer-value {
+.order-text {
   cursor: text;
   user-select: text;
 }
 
-.drawer-header-meta {
-  margin: 0;
+.drawer-header-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  min-width: 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 20px;
-  overflow-wrap: anywhere;
   user-select: text;
 }
 
-.drawer-value {
-  white-space: pre-wrap;
+.drawer-meta-text {
+  min-width: 0;
+  font-style: normal;
   overflow-wrap: anywhere;
+}
+
+.drawer-meta-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 12px;
 }
 
 .file-slot-head,
@@ -921,10 +1056,15 @@ export default {
 .url-field {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px 8px;
   align-items: center;
   width: 100%;
   min-width: 0;
+}
+
+.file-slot-head,
+.file-row {
+  justify-content: space-between;
 }
 
 .file-block + .file-block {
@@ -934,34 +1074,35 @@ export default {
 }
 
 .file-title {
-  margin: 0 0 6px;
+  margin: 0;
   color: var(--el-text-color-primary);
   font-size: 13px;
-  font-weight: 650;
-  line-height: 1.4;
+  font-weight: 600;
+  line-height: 24px;
 }
 
 .file-hint {
   flex: 1 1 160px;
   min-width: 0;
-  color: var(--el-text-color-regular);
+  color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.4;
+  text-align: left;
   overflow-wrap: anywhere;
 }
 
-.file-slot-head,
-.file-row {
-  justify-content: space-between;
+.strategy-upload,
+.strategy-upload :deep(.el-upload),
+.strategy-upload :deep(.el-upload-dragger) {
+  width: 100%;
 }
 
-.file-row > .list-code-text {
-  flex: 1 1 160px;
-  min-width: 0;
+.strategy-upload {
+  margin-top: 4px;
 }
 
 .strategy-upload :deep(.el-upload-dragger) {
-  padding: 8px 12px;
+  padding: 8px 10px;
 }
 
 .file-row {
@@ -969,9 +1110,19 @@ export default {
   font-size: 13px;
 }
 
-.url-field :deep(.el-input),
-.date-stamp-row :deep(.el-date-editor) {
+.file-row > .list-code-text {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.url-field :deep(.el-input) {
   flex: 1 1 180px;
+  min-width: 0;
+}
+
+.date-stamp-row :deep(.el-date-editor) {
+  flex: 0 1 200px;
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -989,6 +1140,8 @@ export default {
   border: 0;
   background: transparent;
   cursor: pointer;
+  font-size: inherit;
+  line-height: inherit;
   overflow-wrap: anywhere;
   text-align: left;
   user-select: text;

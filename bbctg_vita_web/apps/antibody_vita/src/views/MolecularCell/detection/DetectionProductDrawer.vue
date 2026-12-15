@@ -1,10 +1,8 @@
 <template>
   <component :is="embedded ? 'section' : 'ElDrawer'" v-bind="shellBind">
-    <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <div class="product-toolbar">
       <h3 v-if="embedded" class="product-title">{{ title }}</h3>
-      <span v-else-if="row" class="product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
-      <span v-if="editing" class="product-hint">文件上传和删除即时生效，取消仅放弃未保存的修改。</span>
+      <span v-else-if="row" class="drawer-readonly product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
       <span v-if="canEdit" class="product-edit-actions">
         <ElButton v-if="!editing" size="small" type="primary" :disabled="loading || loadFailed" @click="beginEdit">编辑</ElButton>
         <template v-else>
@@ -13,6 +11,8 @@
         </template>
       </span>
     </div>
+    <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
+    <p v-if="editing" class="product-hint">文件上传和删除即时生效，取消仅放弃未保存的修改。</p>
     <div v-if="embedded" class="product-files">
       <ElUpload
         v-if="editing"
@@ -62,7 +62,11 @@
       </div>
     </div>
 
-    <div v-loading="loading" class="product-body">
+    <div v-if="loadFailed" class="product-load-error">
+      <p>产物详情没有加载出来。</p>
+      <ElButton size="small" @click="load">重试</ElButton>
+    </div>
+    <div v-else v-loading="loading" class="product-body">
       <div class="product-pair">
         <section>
           <div class="section-head">
@@ -73,49 +77,49 @@
             <ElTableColumn label="名称" min-width="120">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.name" size="small" maxlength="128" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.name || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.name || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="类型" min-width="88">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.target_type" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.target_type || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.target_type || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="种属" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.species" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.species || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.species || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="批次" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.batch_no" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.batch_no || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.batch_no || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="代次" min-width="72">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.passage" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.passage || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.passage || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="细胞量" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.cell_amount" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.cell_amount || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.cell_amount || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="货号" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.catalog_no" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.catalog_no || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.catalog_no || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.source" size="small" maxlength="128" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.source || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.source || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn v-if="editing" width="64" align="center">
@@ -134,25 +138,25 @@
             <ElTableColumn label="名称" min-width="120">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.name" size="small" maxlength="128" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.name || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.name || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="货号批次" min-width="110">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.catalog_batch" size="small" maxlength="128" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.catalog_batch || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.catalog_batch || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="来源" min-width="88">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.source" size="small" maxlength="128" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.source || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.source || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn label="浓度" min-width="88">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.concentration" size="small" maxlength="64" :disabled="saving" />
-                <span v-else class="readonly-cell">{{ item.concentration || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ item.concentration || '—' }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn v-if="editing" width="64" align="center">
@@ -176,12 +180,12 @@
               <label>
                 二维码编号
                 <ElInput v-if="editing" v-model="plate.qr_code" size="small" maxlength="128" :disabled="saving" placeholder="手填" />
-                <span v-else class="readonly-cell">{{ plate.qr_code || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ plate.qr_code || '—' }}</span>
               </label>
               <label>
                 免疫阶段
                 <ElInput v-if="editing" v-model="plate.immune_stage" size="small" maxlength="64" :disabled="saving" placeholder="手填" />
-                <span v-else class="readonly-cell">{{ plate.immune_stage || '—' }}</span>
+                <span v-else class="drawer-readonly">{{ plate.immune_stage || '—' }}</span>
               </label>
               <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(index, options)">
                 <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
@@ -224,7 +228,7 @@
                     maxlength="32"
                     :disabled="saving"
                   />
-                  <span v-else class="readonly-dilution" :title="plate.dilutions[rowIndex]">{{ plate.dilutions[rowIndex] || '—' }}</span>
+                  <span v-else class="readonly-dilution drawer-readonly" :title="plate.dilutions[rowIndex]">{{ plate.dilutions[rowIndex] || '—' }}</span>
                 </template>
               </div>
             </div>
@@ -243,8 +247,8 @@
         </div>
         <p class="empty-line">上传后可以查看和下载。这里不排板。</p>
         <div v-for="file in facsFiles" :key="file.id" class="facs-row">
-          <span>{{ file.original_name }}</span>
-          <span>
+          <span class="drawer-readonly">{{ file.original_name }}</span>
+          <span class="facs-actions">
             <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
             <ElButton v-if="editing" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
           </span>
@@ -351,6 +355,7 @@ export default {
       localKey: 0,
       openSeq: 0,
       savedSnapshot: '',
+      contentVersion: '',
       previewVisible: false,
       previewUrl: '',
       previewBlob: null,
@@ -548,6 +553,7 @@ export default {
         this.activePlate = this.plateKey(this.elisa[0], 0)
       }
       this.savedSnapshot = this.serializeState()
+      this.noteVersion(data)
     },
     mergePlateFileFields(plate, serverPlate, parseError = '') {
       if (!plate || !serverPlate) return
@@ -568,12 +574,49 @@ export default {
       this.facsFiles = []
       this.activePlate = ''
       this.savedSnapshot = this.serializeState()
+      this.contentVersion = ''
+    },
+    noteVersion(result) {
+      const version = result?.content_version
+      if (typeof version === 'string' && version) this.contentVersion = version
+    },
+    isConflict(error) {
+      return error?.status === 409 || error?.response?.status === 409
+    },
+    async offerRefresh() {
+      const seq = this.openSeq
+      const orderId = this.row?.id
+      try {
+        await ElMessageBox.confirm(
+          '记录已被其他用户修改。当前填写还留着，刷新后按最新内容再改。',
+          '记录已变化',
+          { type: 'warning', confirmButtonText: '刷新', cancelButtonText: '留下' },
+        )
+      } catch {
+        return
+      }
+      if (orderId && this.row?.id === orderId && seq === this.openSeq && this.modelValue) await this.load()
+    },
+    async noteSaveError(error, fallback) {
+      if (this.isConflict(error)) {
+        await this.offerRefresh()
+        return
+      }
+      notifyApiError(error, { messages: { default: fallback } })
+    },
+    scrollToEntryTop() {
+      if (this.embedded || typeof this.$nextTick !== 'function' || typeof document === 'undefined') return
+      this.$nextTick(() => {
+        const body = document.querySelector('.el-drawer.product-drawer .el-drawer__body')
+        if (body) body.scrollTop = 0
+      })
     },
     async load() {
       this.openSeq = (this.openSeq || 0) + 1
       const seq = this.openSeq
       this.previewVisible = false
       this.clearPreview()
+      this.scrollToEntryTop()
       if (!this.row?.id) return
       const orderId = this.row.id
       this.editing = false
@@ -596,7 +639,7 @@ export default {
       }
     },
     payload(orderId = this.row?.id, elisa = this.elisa) {
-      return {
+      const payload = {
         id: orderId,
         targets: this.targets,
         controls: this.controls,
@@ -607,6 +650,8 @@ export default {
           dilutions: plate.dilutions,
         })),
       }
+      if (this.contentVersion) payload.content_version = this.contentVersion
+      return payload
     },
     async save() {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
@@ -621,9 +666,7 @@ export default {
         ElMessage.success('已保存')
         return saved
       } catch (error) {
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '保存失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '保存失败')
         return null
       } finally {
         if (seq === this.openSeq) this.saving = false
@@ -671,9 +714,7 @@ export default {
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         this.applyProduct(saved)
       } catch (error) {
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '删除失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '删除失败')
       } finally {
         if (seq === this.openSeq) this.saving = false
       }
@@ -711,18 +752,17 @@ export default {
         }
         if (!plate?.id) throw new Error('板还没保存')
         const plateId = plate.id
-        const result = await uploadDetectionElisa(plateId, options.file)
+        const result = await uploadDetectionElisa(plateId, options.file, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         const currentPlate = this.elisa.find((item) => item.id === plateId) || this.elisa[index]
         this.mergePlateFileFields(currentPlate, result?.plate, result?.parse_error || '')
+        this.noteVersion(result)
         options.onSuccess?.(result)
         if (result?.parse_error) ElMessage.warning(result.parse_error)
         else ElMessage.success('已上传')
       } catch (error) {
         options.onError?.(error)
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '上传失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '上传失败')
       } finally {
         if (seq === this.openSeq && this.uploading === key) this.uploading = ''
       }
@@ -740,14 +780,13 @@ export default {
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
-        const result = await clearDetectionElisa(plateId)
+        const result = await clearDetectionElisa(plateId, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         const currentPlate = this.elisa.find((item) => item.id === plateId) || plate
         this.mergePlateFileFields(currentPlate, result?.plate || {}, '')
+        this.noteVersion(result)
       } catch (error) {
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '去掉文件失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '去掉文件失败')
       } finally {
         if (seq === this.openSeq) this.saving = false
       }
@@ -789,16 +828,15 @@ export default {
       const seq = this.openSeq
       this.uploading = 'facs'
       try {
-        const result = await uploadDetectionFacs(orderId, options.file)
+        const result = await uploadDetectionFacs(orderId, options.file, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         if (result?.file) this.facsFiles.push(result.file)
+        this.noteVersion(result)
         options.onSuccess?.(result)
         ElMessage.success('已上传')
       } catch (error) {
         options.onError?.(error)
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '上传失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '上传失败')
       } finally {
         if (seq === this.openSeq && this.uploading === 'facs') this.uploading = ''
       }
@@ -850,13 +888,12 @@ export default {
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
-        await deleteDetectionFacs(file.id)
+        const removed = await deleteDetectionFacs(file.id, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         this.facsFiles = this.facsFiles.filter((item) => item.id !== file.id)
+        this.noteVersion(removed)
       } catch (error) {
-        if (seq === this.openSeq) {
-          notifyApiError(error, { messages: { default: '删除失败' } })
-        }
+        if (seq === this.openSeq) await this.noteSaveError(error, '删除失败')
       } finally {
         if (seq === this.openSeq) this.saving = false
       }
@@ -907,7 +944,7 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px dashed var(--el-border-color-light);
+  border: 1px dashed var(--el-border-color);
   border-radius: 10px;
   background: var(--el-fill-color-lighter);
 }
@@ -1051,12 +1088,11 @@ export default {
 }
 
 .file-name-text {
-  overflow: hidden;
   color: var(--el-text-color-primary);
   font-size: 13px;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .file-meta-text {
@@ -1124,12 +1160,18 @@ p.product-hint {
   margin-left: auto;
 }
 
-.readonly-cell {
-  display: block;
-  min-width: 0;
-  color: var(--el-text-color-primary);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+.product-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 4px 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.product-load-error p {
+  margin: 0;
 }
 
 .product-toolbar,
@@ -1170,10 +1212,17 @@ p.product-hint {
 
 .plate-fields label {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   color: var(--el-text-color-regular);
   font-size: 13px;
+}
+
+.plate-fields :deep(.el-button) {
+  flex: none;
 }
 
 .plate-fields .el-input {
@@ -1276,9 +1325,20 @@ p.product-hint {
 
 .facs-row {
   justify-content: space-between;
+  align-items: flex-start;
   margin-top: 4px;
   font-size: 13px;
-  overflow-wrap: anywhere;
+}
+
+.facs-row > .drawer-readonly {
+  min-width: 0;
+}
+
+.facs-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
 }
 
 .facs-preview {

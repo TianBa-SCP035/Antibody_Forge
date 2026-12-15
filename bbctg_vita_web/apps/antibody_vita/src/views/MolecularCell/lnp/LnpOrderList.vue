@@ -234,10 +234,12 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      compact-detail
       size="min(640px, 100vw)"
-      label-width="120px"
+      label-width="108px"
       title-mark
       :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
+      :meta="[editingRow?.project_code, editingRow?.owner_name].filter(Boolean).join(' · ')"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrev"
@@ -245,16 +247,12 @@
       :before-close="closeOrder"
       @shift="shiftEditor"
     >
-      <template #meta>
-        <p v-if="editingRow" class="drawer-header-meta">
-          {{ editingRow.order_kind }} · {{ editingRow.status }}
-        </p>
-      </template>
       <template v-if="saveFailed" #actions>
-        <ElButton size="small" @click="discardDraft">放弃修改并刷新</ElButton>
+        <span class="unsaved-hint" role="status">有修改未保存</span>
+        <ElButton size="small" :disabled="pendingSaves.size > 0" @click="discardDraft">放弃修改并刷新</ElButton>
       </template>
       <template #field="{ field }">
-        <div v-if="field.key === 'progress' && editingRow" class="stamp-cell">
+        <div v-if="field.key === 'progress' && editingRow" class="drawer-progress">
           <ElButton
             v-if="canEdit && !editingRow.build_started_on"
             class="list-table-action-btn"
@@ -288,7 +286,7 @@
           >线性结束</ElButton>
           <span v-else class="stamp-done">线性结束 {{ display('linear_finished_on') }}</span>
         </div>
-        <span v-else-if="!canEdit">
+        <span v-else-if="!canEdit" class="drawer-readonly">
           {{ display(field.key) }}
           <span v-if="field.key === 'mrna_type' && editingRow?.type_mismatch" class="type-mismatch">不一致</span>
         </span>
@@ -299,9 +297,11 @@
           </ElSelect>
           <ElInput
             v-if="lipidChoice === '其他'"
-            v-model="lipidCustom"
+            :model-value="lipidCustom"
             clearable
             placeholder="手填脂质体名称"
+            @update:model-value="setCustomLipid"
+            @keydown.enter="blurCustomInput"
             @blur="saveCustomLipid"
           />
         </div>
@@ -326,6 +326,7 @@
             clearable
             placeholder="手填mRNA类型"
             @update:model-value="(value) => setListMrnaCustom(editingRow, value)"
+            @keydown.enter="blurCustomInput"
             @blur="saveListCustomMrna(editingRow)"
             @clear="saveListCustomMrna(editingRow)"
           />
@@ -335,7 +336,7 @@
           v-else-if="editingRow && editableKeys.has(field.key)"
           :field="field"
           :value="editingRow[field.key]"
-          :kind="field.options ? 'select' : field.wide ? 'textarea' : 'text'"
+          :kind="field.options ? 'select' : field.multiline ? 'textarea' : 'text'"
           :options="field.options"
           :filterable="field.key === 'status'"
           :clearable="field.key === 'project_level'"
@@ -343,7 +344,7 @@
           @change="editingRow[field.key] = $event; saveManual(field.key)"
           @blur="saveManual(field.key)"
         />
-        <span v-else>{{ display(field.key) }}</span>
+        <span v-else class="drawer-readonly">{{ display(field.key) }}</span>
       </template>
     </WorkbenchDrawer>
   </div>
@@ -512,33 +513,38 @@ export default {
     editorSections() {
       return [
         {
-          title: '下单',
+          title: '工单信息',
+          queue: true,
           fields: [
-            { key: 'lnp_order_id', label: '下单号' },
             { key: 'order_kind', label: '类型', options: ['常规', '冲击'] },
-            { key: 'project_level', label: '项目等级', options: this.levels },
             { key: 'status', label: '状态', options: this.statuses },
-            { key: 'progress', label: '构建线性', wide: true },
             { key: 'project_code', label: '项目编号' },
+            { key: 'project_level', label: '项目等级', options: this.levels },
             { key: 'target_name', label: '靶点' },
-            { key: 'species', label: '种属' },
-            { key: 'mrna_type', label: 'mRNA类型' },
-            { key: 'antigen_name', label: '抗原', wide: true },
+            { key: 'owner_name', label: '项目负责人' },
+            { key: 'progress', label: '进度', wide: true },
           ],
         },
         {
-          title: '数量',
+          title: '下单详情',
+          fields: [
+            { key: 'species', label: '种属' },
+            { key: 'mrna_type', label: 'mRNA类型' },
+            { key: 'antigen_name', label: '抗原', wide: true, multiline: true },
+            { key: 'cage_position', label: '笼位', wide: true, multiline: true },
+          ],
+        },
+        {
+          title: '数量与说明',
           fields: [
             { key: 'single_amount', label: '单次LNP需求量' },
             { key: 'immune_times', label: '免疫次数' },
             { key: 'mrna_total', label: 'mRNA需求总量' },
-            { key: 'cage_position', label: '笼位', wide: true },
-            { key: 'owner_name', label: '项目负责人' },
-            { key: 'adjuvant_name', label: '佐剂' },
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
+            { key: 'adjuvant_name', label: '佐剂' },
             { key: 'lipid', label: '脂质体' },
-            { key: 'other_component', label: '其它添加组分' },
-            { key: 'gap_note', label: '说明', wide: true },
+            { key: 'other_component', label: '其它添加组分', wide: true },
+            { key: 'gap_note', label: '说明', wide: true, multiline: true },
           ],
         },
       ]
@@ -610,8 +616,8 @@ export default {
     },
     async openDrawer(row, _column, event) {
       if (event && (this.workbenchRowClickIgnored(event) || this.hasCellSelection(event))) return
-      if (this.drawerVisible && this.editingRow?.id === row.id) return
       const seq = ++this.navigationSeq
+      if (this.drawerVisible && this.editingRow?.id === row.id) return
       if (this.drawerVisible || this.pendingSaves?.size) {
         if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
         row = this.list.find((item) => item.id === row.id)
@@ -628,6 +634,7 @@ export default {
     },
     discardDraft() {
       if (this.pendingSaves.size) return
+      ++this.navigationSeq
       this.saveFailed = false
       this.drawerVisible = false
       this.editingRow = null
@@ -644,21 +651,27 @@ export default {
         for (const row of this.list) {
           if (this.listMrnaUi[row.id]?.dirty) this.commitCustomMrna(row)
         }
-        for (const key of this.dirtyKeys()) this.saveManual(key)
+        // 先等已失焦的保存；否则同一格失败后可能在切行时被无提示重发。
+        if (this.pendingSaves.size && !await this.waitForSaves()) return false
+        for (const key of this.dirtyKeys()) {
+          if (key === 'lipid' && this.lipidOther) this.saveCustomLipid()
+          else this.saveManual(key)
+        }
       }
+      return await this.waitForSaves() && !this.dirtyKeys().length
+    },
+    async waitForSaves() {
       while (this.pendingSaves.size) {
         const results = await Promise.all([...this.pendingSaves.values()])
         if (results.includes(false)) return false
       }
-      return !this.dirtyKeys().length
+      return true
     },
     applyOrder(order) {
       const next = { ...order }
       this.editingRow = next
       this.saveFailed = false
-      const lipid = String(next.lipid || '')
-      this.lipidOther = Boolean(lipid) && !this.lipidPresets.includes(lipid)
-      this.lipidCustom = this.lipidOther ? lipid : ''
+      this.syncLipidChoice(next.lipid)
       this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, next[key] ?? '']))
       this.updateListRow(next)
     },
@@ -681,6 +694,9 @@ export default {
         } else {
           this.manualSnapshot[key] = serverVal
         }
+      }
+      if (next.lipid !== this.editingRow.lipid || (savedKey === 'lipid' && next.lipid === order.lipid)) {
+        this.syncLipidChoice(next.lipid)
       }
       this.editingRow = next
     },
@@ -736,10 +752,10 @@ export default {
       if (!pending && String(value) === String(snapshot[key] ?? '')) return
       if (drawer) this.editingRow[key] = value
       // 同一行的响应包含整条记录。串行写入，让后一次修改以已确认的值为基线。
-      const save = Promise.resolve(pending).then(async () => {
+      const save = Promise.resolve(pending).then(async (previousOk) => {
         const current = this.list.find((item) => item.id === id) || row
         const expected = (drawer ? snapshot : current)[key] ?? ''
-        if (String(value) === String(expected)) return true
+        if (String(value) === String(expected)) return previousOk !== false
         try {
           const saved = await saveLnpOrder({ id, [key]: value, _expected: { [key]: expected } })
           if (saved.id !== id) return false
@@ -751,7 +767,7 @@ export default {
           }
           if (drawer && !this.dirtyKeys().length) this.saveFailed = false
           this.refreshAfterSave(...new Set(statusChanged ? [key, 'status'] : [key]))
-          return true
+          return previousOk !== false
         } catch (error) {
           if (drawer && snapshot === this.manualSnapshot) this.saveFailed = true
           notifyApiError(error, { messages: { default: '保存失败' } })
@@ -844,6 +860,20 @@ export default {
       this.mrnaQueued[row.id] = value
       return this.saveOrderField(row, 'mrna_type', value)
     },
+    blurCustomInput(event) {
+      if (!event.isComposing && event.keyCode !== 229) event.target.blur()
+    },
+    syncLipidChoice(value) {
+      const text = String(value ?? '')
+      this.lipidOther = Boolean(text) && !this.lipidPresets.includes(text)
+      this.lipidCustom = this.lipidOther ? text : ''
+    },
+    setCustomLipid(value) {
+      if (!this.canEdit || !this.editingRow || !this.lipidOther) return
+      this.lipidCustom = value ?? ''
+      // 与普通输入共用行草稿，Esc 或切行即使先于 blur 也能补存。
+      this.editingRow.lipid = this.lipidCustom
+    },
     pickLipid(value) {
       if (!this.canEdit || !this.editingRow) return
       if (value === '其他') {
@@ -859,10 +889,11 @@ export default {
     },
     saveCustomLipid() {
       if (!this.canEdit || !this.editingRow || !this.lipidOther) return
+      if (!this.lipidCustom && this.lipidPresets.includes(this.editingRow.lipid)) return
       const text = String(this.lipidCustom || '').trim()
       this.editingRow.lipid = text
-      if (!text || this.lipidPresets.includes(text)) this.lipidOther = false
-      this.saveManual('lipid')
+      this.syncLipidChoice(text)
+      return this.saveManual('lipid')
     },
     async deleteRow(row) {
       if (!this.canManage || !row?.id || this.deletingId) return
@@ -895,7 +926,7 @@ export default {
       const key = `${row.id}:${action}`
       this.stamping = key
       try {
-        if (this.pendingSaves.size && !(await this.flushOrderEdits())) return
+        if (!(await this.flushOrderEdits())) return
         const saved = await stampLnpOrder({ id: row.id, action })
         this.syncEditingOrder(saved)
         return this.refreshAfterSave(STAMP_FIELDS[action], 'status')
@@ -915,14 +946,32 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.stamp-cell,
-.lipid-editor {
+.stamp-cell {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
 }
 
+.drawer-progress {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  align-items: center;
+  justify-items: start;
+  gap: 6px 12px;
+}
+
+.drawer-progress :deep(.el-button) {
+  margin-left: 0;
+}
+
+.unsaved-hint {
+  color: var(--el-color-warning);
+  font-size: 12px;
+}
+
+.lipid-editor,
 .mrna-cell {
   display: flex;
   flex-direction: column;

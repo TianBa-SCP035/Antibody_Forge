@@ -32,7 +32,7 @@
       <ElButton
         v-if="canConfirm"
         title="确认你负责的待确认行，与清单勾选无关"
-        :disabled="!weekStart || loading || previewVisible"
+        :disabled="!weekStart || loading || previewVisible || Boolean(confirmingId)"
         :loading="confirming"
         @click="confirmBatch"
       >批量确认</ElButton>
@@ -230,7 +230,8 @@
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
-      v-model="drawerVisible"
+      :model-value="drawerVisible"
+      compact-detail
       size="min(640px, 100vw)"
       label-width="108px"
       title-mark
@@ -239,6 +240,7 @@
       :sections="editorSections"
       :has-prev="hasPrev"
       :has-next="hasNext"
+      @update:model-value="setDrawerVisible"
       @shift="shiftEditor"
     >
       <template v-if="canConfirm && ownsEditing && editingRow?.status !== '已确认'" #actions>
@@ -246,7 +248,8 @@
           class="list-table-action-btn"
           type="primary"
           plain
-          :disabled="!ownsEditing || editingRow?.status === '已确认'"
+          :loading="confirmingId === editingRow.id"
+          :disabled="Boolean(confirmingId) || confirming"
           @click="confirmRow"
         >
           确认
@@ -256,11 +259,10 @@
         <p v-if="editingRow" class="drawer-header-meta">
           {{ editingRow.status }}
           <template v-if="editingRow.confirmed_by"> · {{ editingRow.confirmed_by }}</template>
-          <template v-if="editingRow.gap_note"> · {{ editingRow.gap_note }}</template>
         </p>
       </template>
       <template #field="{ field }">
-        <span>
+        <span class="drawer-readonly">
           {{ display(field.key) }}
           <span v-if="field.key === 'rna_kind' && editingRow?.type_mismatch" class="type-mismatch">不一致</span>
         </span>
@@ -543,6 +545,7 @@ export default {
       generating: false,
       exporting: false,
       confirming: false,
+      confirmingId: null,
       preview: null,
       previewLoading: false,
       deletingId: null,
@@ -660,13 +663,21 @@ export default {
     editorSections() {
       return [
         {
-          title: '当周',
+          title: '当周信息',
+          queue: true,
           fields: [
             { key: 'week_start', label: '当周周一' },
-            { key: 'dose_date', label: '要打的日期' },
+            { key: 'dose_date', label: '计划日期' },
             { key: 'project_code', label: '项目编号' },
+            { key: 'owner_name', label: '项目负责人' },
             { key: 'target_name', label: '靶点' },
             { key: 'species', label: '种属' },
+            ...(this.editingRow?.gap_note ? [{ key: 'gap_note', label: '说明', wide: true }] : []),
+          ],
+        },
+        {
+          title: '需求明细',
+          fields: [
             { key: 'antigen_name', label: '抗原', wide: true },
             { key: 'single_amount', label: '单次免疫量' },
             { key: 'immune_times', label: '免疫次数' },
@@ -676,8 +687,7 @@ export default {
             { key: 'rna_kind', label: 'mRNA类型' },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
-            { key: 'owner_name', label: '项目负责人', wide: true },
-            { key: 'lnp_prep_volume', label: 'LNP定容体积' },
+            { key: 'lnp_prep_volume', label: 'LNP定容体积', wide: true },
           ],
         },
         {
@@ -797,6 +807,10 @@ export default {
       if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
       this.editingRow = { ...row }
       this.drawerVisible = true
+    },
+    setDrawerVisible(visible) {
+      this.drawerVisible = visible
+      if (!visible) this.editingRow = null
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
@@ -1117,7 +1131,7 @@ export default {
       this.previewLoading = false
     },
     async confirmBatch() {
-      if (!this.canConfirm || this.confirming || this.previewVisible || !this.weekStart || this.loading) return
+      if (!this.canConfirm || this.confirming || this.confirmingId || this.previewVisible || !this.weekStart || this.loading) return
       const week = this.weekStart
       this.preview = { week_start: week, items: [] }
       const preview = this.preview
@@ -1168,8 +1182,9 @@ export default {
       }
     },
     async confirmRow() {
-      if (!this.canConfirm || !this.ownsRow(this.editingRow) || this.editingRow?.status === '已确认') return
+      if (this.confirmingId || this.confirming || this.previewVisible || !this.canConfirm || !this.ownsRow(this.editingRow) || this.editingRow?.status === '已确认') return
       const rowId = this.editingRow.id
+      this.confirmingId = rowId
       try {
         const saved = await confirmLnpWeekly(rowId)
         if (this.editingRow?.id === rowId) {
@@ -1179,6 +1194,8 @@ export default {
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '确认失败' } })
+      } finally {
+        this.confirmingId = null
       }
     },
   },

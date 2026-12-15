@@ -80,13 +80,20 @@ test('拖选单元格中的文本不进入编辑，键盘仍能激活', () => {
   assert.equal(view.vm.active, true)
 })
 
-test('文本回车后失焦只保存一次；未改动和 Esc 不回写', () => {
+test('文本回车后失焦只保存一次；中文 IME 组字回车不误提交；未改动和 Esc 不回写', () => {
   const view = edit({ modelValue: '' })
   assert.equal(view.editor.type.name, 'ElInput')
   view.input('新值')
-  view.key('Enter', { isComposing: true })
+  view.editor.props.onCompositionstart()
+  view.key('Enter', { isComposing: false, keyCode: 13 })
+  assert.equal(view.vm.active, true)
   assert.deepEqual(view.events, [])
-  view.key('Enter')
+  view.editor.props.onCompositionend()
+  view.key('Enter', { isComposing: true, keyCode: 13 })
+  view.key('Enter', { isComposing: false, keyCode: 229 })
+  assert.equal(view.vm.active, true)
+  assert.deepEqual(view.events, [])
+  view.key('Enter', { isComposing: false, keyCode: 13 })
   view.editor.props.onBlur()
   assert.deepEqual(view.events, [['update:modelValue', '新值'], ['commit']])
   assert.equal(view.render().type, 'button')
@@ -101,6 +108,49 @@ test('文本回车后失焦只保存一次；未改动和 Esc 不回写', () => 
   assert.equal(cancelled.render().children, '原值')
 })
 
+test('短文本编辑激活后外部变更不静默覆盖，保留用户草稿与 Esc / 按钮取消路径', () => {
+  const warnings = []
+  const fresh = component('OrderListCell.vue', { ElMessage: { warning: (msg) => warnings.push(msg) } })
+  for (const mode of ['escape', 'button']) {
+    const events = []
+    const vm = {
+      ...fresh.data(), modelValue: '原值', label: '靶点名称', editable: true,
+      $refs: {}, $nextTick: Vue.nextTick, $emit: (...args) => events.push(args),
+    }
+    for (const [name, method] of Object.entries(fresh.methods)) vm[name] = method.bind(vm)
+    const render = () => fresh.render(vm, [])
+
+    render().props.onClick({ stopPropagation() {} })
+    const initialWrapper = render()
+    initialWrapper.children[0].props['onUpdate:modelValue']('我的草稿')
+    vm.modelValue = '外部新值'
+
+    const conflictWrapper = render()
+    assert.equal(vm.draft, '我的草稿')
+    conflictWrapper.props.onKeydownCapture({
+      key: 'Enter', isComposing: false, keyCode: 13, preventDefault() {}, stopPropagation() {},
+    })
+    conflictWrapper.children[0].props.onBlur()
+    assert.equal(vm.active, true)
+    assert.equal(vm.draft, '我的草稿')
+    assert.deepEqual(events, [])
+    assert.ok(warnings.length >= 1)
+
+    const cancelBtn = conflictWrapper.children[1]
+    assert.equal(cancelBtn.type.name, 'ElButton')
+    if (mode === 'escape') {
+      conflictWrapper.props.onKeydownCapture({
+        key: 'Escape', isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() {},
+      })
+    } else {
+      cancelBtn.props.onClick()
+    }
+    assert.equal(vm.active, false)
+    assert.deepEqual(events, [])
+    assert.equal(render().children, '外部新值')
+  }
+})
+
 test('多行保留 Shift+Enter，离开后提交完整内容', () => {
   const view = edit({ multiline: true })
   view.key('Enter', { shiftKey: true })
@@ -110,24 +160,63 @@ test('多行保留 Shift+Enter，离开后提交完整内容', () => {
   assert.deepEqual(view.events, [['update:modelValue', '甲\n乙'], ['commit']])
 })
 
-test('长文本只在详情明确保存，关闭、只读和已刷新内容不能回写', () => {
-  for (const editable of [false, true]) {
-    const { vm, render, events } = preview({ detail: true, editable, modelValue: '甲\n乙' })
-    render().children[1].props.onClick()
-    const dialog = render().children[2]
-    assert.equal(dialog.type.name, 'ElDialog')
-    const input = dialog.children.default()[0]
-    assert.equal(input.props.readonly, !editable)
-    assert.equal(input.props.modelValue, '甲\n乙')
-    assert.equal(input.props.onBlur, undefined)
-    input.props['onUpdate:modelValue']('草稿')
-    dialog.props.onClose()
-    assert.deepEqual(events, [])
-    vm.openDetail()
-    vm.draft = '确认'
-    vm.finish()
-    assert.deepEqual(events, editable ? [['update:modelValue', '确认'], ['commit']] : [])
+test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可换行复制，空值无查看按钮', async () => {
+  for (const empty of ['', '   ']) {
+    for (const detail of [true, 'auto']) {
+      const readonlyEmpty = preview({ detail, editable: false, modelValue: empty })
+      const vnode = readonlyEmpty.render()
+      assert.equal(vnode.type, 'span')
+      assert.equal(vnode.children, '—')
+    }
   }
+
+  const copied = []
+  const withClipboard = component('OrderListCell.vue', {
+    copyToClipboard: async (text) => { copied.push(text); return true },
+    ElMessage: { success() {}, warning() {} },
+  })
+  const make = (props) => {
+    const events = []
+    const vm = {
+      ...withClipboard.data(), modelValue: '甲\n乙', label: '备注', editable: true, detail: true, ...props,
+      $refs: {}, $nextTick: Vue.nextTick, $emit: (...args) => events.push(args),
+    }
+    for (const [name, method] of Object.entries(withClipboard.methods)) vm[name] = method.bind(vm)
+    return { vm, events, render: () => withClipboard.render(vm, []) }
+  }
+
+  const readonlyView = make({ editable: false })
+  readonlyView.render().children[1].props.onClick()
+  const roDialog = readonlyView.render().children[2]
+  assert.equal(roDialog.type.name, 'ElDialog')
+  const roBody = roDialog.children.default()[0]
+  assert.equal(roBody.type, 'div')
+  assert.match(roBody.props.class, /cell-detail-readonly/)
+  assert.equal(roBody.children, '甲\n乙')
+  const roCopyBtn = roDialog.children.footer()[0]
+  await roCopyBtn.props.onClick()
+  assert.deepEqual(copied, ['甲\n乙'])
+  roDialog.props.onClose()
+  assert.deepEqual(readonlyView.events, [])
+
+  const editableView = make({ editable: true })
+  editableView.render().children[1].props.onClick()
+  const edDialog = editableView.render().children[2]
+  const input = edDialog.children.default()[0]
+  assert.equal(input.type.name, 'ElInput')
+  assert.equal(input.props.readonly, undefined)
+  assert.equal(input.props.modelValue, '甲\n乙')
+  assert.equal(input.props.onBlur, undefined)
+  input.props['onUpdate:modelValue']('草稿\n第二行')
+  await edDialog.children.footer()[0].props.onClick()
+  assert.equal(copied.at(-1), '草稿\n第二行')
+  edDialog.props.onClose()
+  assert.deepEqual(editableView.events, [])
+  editableView.vm.openDetail()
+  editableView.vm.draft = '确认'
+  editableView.vm.finish()
+  assert.deepEqual(editableView.events, [['update:modelValue', '确认'], ['commit']])
+
   const messages = []
   const fresh = component('OrderListCell.vue', { ElMessage: { warning: (message) => messages.push(message) } })
   const { vm, events } = preview({ detail: true })
@@ -138,6 +227,31 @@ test('长文本只在详情明确保存，关闭、只读和已刷新内容不�
   assert.equal(vm.active, true)
   assert.equal(messages.length, 1)
   assert.deepEqual(events, [])
+})
+
+test('按需详情 detail="auto"：短名称单击内联编辑无按钮，长值或换行显示详情弹窗', () => {
+  const shortEdit = edit({ detail: 'auto', modelValue: 'CHO-K1' })
+  assert.equal(shortEdit.editor.type.name, 'ElInput')
+  shortEdit.input('CHO-S')
+  shortEdit.key('Enter', { isComposing: false, keyCode: 13 })
+  assert.deepEqual(shortEdit.events, [['update:modelValue', 'CHO-S'], ['commit']])
+
+  const shortReadonly = preview({ detail: 'auto', editable: false, modelValue: 'Trastuzumab' })
+  assert.equal(shortReadonly.render().type, 'span')
+
+  for (const value of ['pCDNA3.4-Human-HER2-ECD-His-Avi', '细胞部A管\n蛋白部B管']) {
+    for (const editable of [false, true]) {
+      const longView = preview({ detail: 'auto', editable, modelValue: value })
+      const box = longView.render()
+      assert.equal(box.props.class, 'cell-detail')
+      assert.equal(box.children[1].type.name, 'ElButton')
+      box.children[1].props.onClick()
+      const dialog = longView.render().children[2]
+      assert.equal(dialog.type.name, 'ElDialog')
+      const body = dialog.children.default()[0]
+      assert.equal(editable ? body.type.name : body.type, editable ? 'ElInput' : 'div')
+    }
+  }
 })
 
 test('日期输入失焦时等待日期控件同步有效值', async () => {

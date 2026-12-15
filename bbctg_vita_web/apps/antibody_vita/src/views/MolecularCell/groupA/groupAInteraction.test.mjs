@@ -65,29 +65,44 @@ function page(accessCodes = [PAGE, EDIT], api = {}) {
   return vm
 }
 
-test('A组普通字段直接用抽屉控件，保留长文本、编号和日期的权限及上限', () => {
+test('A组普通字段直接用抽屉控件，保留分组层次、长文本纵向缩放、编号和日期的权限及上限', () => {
   const vm = page()
+  const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+  assert.ok('compact-detail' in drawer.props)
+  assert.equal(vm.editorSections[0].title, '工单')
+  assert.equal(vm.editorSections[0].queue, true)
+  assert.deepEqual([...vm.editorSections].map(item => item.title), ['工单', '项目', '改造与策略'])
+  assert.ok(vm.editorSections[0].fields.some(item => item.key === 'conclude_date' && item.wide === true))
+  assert.ok(vm.editorSections[0].fields.some(item => item.key === 'batch_label' && item.wide === true && item.maxlength === 255))
+
   assert.equal(vm.field('system_order_no').type.name, 'WorkbenchDrawerField')
   assert.equal(vm.field('system_order_no').props.field.maxlength, 64)
   for (const [key, max] of [['detection_remark', 1000], ['eng_requirement', 1000], ['eng_parent_seq', 500]]) {
     const { props } = vm.field(key)
     assert.equal(props.kind, 'textarea')
+    assert.equal(props.field.resize, 'vertical')
     assert.equal(props.field.wide, true)
     assert.equal(props.field.maxlength, max)
   }
   assert.equal(vm.field('target_codes').props.value, 'X&Y')
   assert.equal(vm.field('conclude_date').type, 'span')
+  assert.equal(vm.field('conclude_date').props.class, 'drawer-readonly')
   assert.equal(vm.field('status').type, 'span')
+  assert.equal(vm.field('status').props.class, 'drawer-readonly')
   const manager = page([MANAGE])
   assert.equal(manager.field('system_order_no').type, 'span')
+  assert.equal(manager.field('system_order_no').props.class, 'drawer-readonly')
   assert.equal(manager.field('conclude_date').children[0].props.kind, 'date')
   assert.equal(page([PAGE, MANAGE]).canEdit, true)
 })
 
-test('只读值可复制，地址只显示一次，不能在只读或普通编辑身份提交管理日期', async () => {
+test('只读值使用 drawer-readonly、空白回退占位且可复制，地址只显示一次，不能越权提交管理日期', async () => {
   const vm = page([PAGE])
+  assert.equal(vm.field('detection_remark').props.class, 'drawer-readonly')
   assert.equal(vm.field('detection_remark').children, '第一行\n第二行')
   assert.equal(vm.field('target_codes').children, 'X&Y')
+  vm.editingRow.batch_label = '   '
+  assert.equal(vm.field('batch_label').children, '—')
   assert.equal(vm.field('strategy_url').children.find(node => node.type === 'a').props.href, 'https://example.test')
   vm.editingRow.strategy_url = 'java\nscript:alert(1)'
   assert.ok(!vm.field('strategy_url').children.some(node => node.type === 'a'))
@@ -99,21 +114,27 @@ test('只读值可复制，地址只显示一次，不能在只读或普通编�
   assert.equal(await editor.saveRowField(editor.editingRow, 'conclude_date'), null)
 })
 
-test('A组只读态不渲染新建、上传和删除写操作，保存方法也复核权限', () => {
+test('A组只读态不渲染新建、上传和删除写操作，空附件槽显示占位，保存方法复核权限', () => {
   const template = descriptor.template.content
   assert.match(template, /<ElButton v-if="canEdit"[^>]+@click="createOrder">新建/)
   assert.match(template, /<ElUpload\s+v-if="canEdit"[\s\S]*?class="strategy-upload"/)
-  assert.equal(template.match(/<div v-if="canEdit" class="file-slot-head">/g)?.length, 2)
-  assert.equal(template.match(/@click="downloadFile\(/g)?.length, 3)
-  assert.equal(template.match(/<ElButton v-if="canEdit" link type="danger"/g)?.length, 3)
+  assert.equal(template.match(/<ElUpload[\s\S]*?v-if="canEdit"/g)?.length, 2)
+  assert.equal(template.match(/@click="downloadFile\((file|sheet), \$event\)"/g)?.length, 2)
+  assert.equal(template.match(/<ElButton v-if="canEdit" link type="danger"/g)?.length, 2)
+
+  const readonly = page([PAGE])
+  const drawer = render(readonly, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+  const afterHtml = JSON.stringify(drawer.children['after-fields']())
+  assert.doesNotMatch(afterHtml, /ElUpload/)
+  assert.match(afterHtml, /drawer-readonly/)
 
   const script = descriptor.script.content
   assert.match(script, /if \(!this\.canEdit \|\| this\.creating\) return/)
-  assert.match(script, /if \(!this\.canEdit \|\| !this\.editingRow\?\.id\) return/)
+  assert.match(script, /if \(!this\.canEdit \|\| !this\.editingRow\?\.id \|\| this\.fileBusy\) return/)
   assert.match(script, /async removeFile\(file\) \{\s+if \(!this\.canEdit\) return/)
 })
 
-test('基线不变不发请求，清空编号、改名称和多行文本各自保存，切换等它们完成', async () => {
+test('基线不变不发请求，单字段保存附带 _expected（含数组与空值），清空编号、改名称和多行文本各自保存', async () => {
   const calls = []
   const vm = page(undefined, {
     saveGroupAOrder: async payload => {
@@ -122,23 +143,27 @@ test('基线不变不发请求，清空编号、改名称和多行文本各自�
     },
   })
   await vm.field('system_order_no').props.onBlur()
+  vm.field('pm').props.onInput('甲')
   vm.field('target_codes').props.onInput('')
   vm.field('target_name').props.onInput('新名称')
   vm.field('detection_remark').props.onInput('一\n二')
   await vm.shiftEditor(1)
   assert.equal(vm.editingId, 2)
   assert.deepEqual(calls, [
-    { id: 1, detection_remark: '一\n二' }, { id: 1, target_name: '新名称' }, { id: 1, target_codes: '' },
+    { id: 1, detection_remark: '一\n二', _expected: { detection_remark: '第一行\n第二行' } },
+    { id: 1, pm: '甲', _expected: { pm: null } },
+    { id: 1, target_name: '新名称', _expected: { target_name: '名称' } },
+    { id: 1, target_codes: '', _expected: { target_codes: ['X', 'Y'] } },
   ])
   assert.deepEqual(vm.list[0].target_codes, [])
 })
 
-test('同一条的回包不盖掉继续键入的值，已切走的控件不写入新记录', async () => {
+test('同一条的回包推进 _expected 基线且不盖掉继续键入的值，已切走的控件不写入新记录', async () => {
   const first = Promise.withResolvers()
   const calls = []
   const vm = page(undefined, {
     saveGroupAOrder: payload => {
-      calls.push(payload.system_order_no)
+      calls.push(structuredClone(payload))
       return calls.length === 1 ? first.promise : payload
     },
   })
@@ -154,7 +179,10 @@ test('同一条的回包不盖掉继续键入的值，已切走的控件不写�
   await vm.openDrawer(vm.list[1])
   field.onInput('迟到的输入')
   await field.onBlur()
-  assert.deepEqual(calls, ['第一次', '第二次'])
+  assert.deepEqual(calls, [
+    { id: 1, system_order_no: '第一次', _expected: { system_order_no: 'A' } },
+    { id: 1, system_order_no: '第二次', _expected: { system_order_no: '第一次' } },
+  ])
   assert.equal(vm.editingRow.system_order_no, 'B')
 })
 
@@ -175,7 +203,9 @@ test('保存失败保留输入与基线，不切换、不发起查询、不关�
   vm.onPageLoaded({ page: 1 })
   vm.field('system_order_no').props.onInput('草稿')
   await vm.openDrawer(vm.list[1])
+  vm.drawerVisible = false
   assert.equal(await vm.closeDrawer(), false)
+  assert.equal(vm.drawerVisible, true)
   vm.listQuery.page = 2
   assert.equal(await vm.getList(), false)
   assert.deepEqual(pages, [])
@@ -190,7 +220,7 @@ test('保存失败保留输入与基线，不切换、不发起查询、不关�
   assert.equal(vm.drawerVisible, false)
 })
 
-test('管理日期可清空，按服务端重算后的状态筛选关闭已移出结果的记录', async () => {
+test('管理日期可清空并附带 _expected，按服务端重算后的状态筛选关闭已移出结果的记录', async () => {
   const calls = []
   const vm = page([PAGE, MANAGE], {
     saveGroupAOrder: async payload => {
@@ -208,7 +238,7 @@ test('管理日期可清空，按服务端重算后的状态筛选关闭已移�
   picker.onInput(null)
   await picker.onChange(null)
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(calls, [{ id: 1, conclude_date: '' }, '待交接'])
+  assert.deepEqual(calls, [{ id: 1, conclude_date: '', _expected: { conclude_date: '2026-01-01' } }, '待交接'])
   assert.equal(vm.editingId, null)
 })
 
@@ -335,4 +365,123 @@ test('A组每页50条起锁表头，表头筛选在查询前，固定操作与�
   vm.onDocumentPointerDown({ target: cellBlank, button: 0, clientX: 10, clientY: 10 })
   await vm.openDrawer(vm.list[1], {}, { target: cellBlank, detail: 1, clientX: 12, clientY: 10 })
   assert.equal(vm.editingId, 2)
+})
+
+test('标题摘要展示状态、项目靶点PM与验证单/转染单；拖选文字复制时不误触发跳转、打开外链或下载', async () => {
+  const pushed = []
+  let downloads = 0
+  const warnings = []
+  const vm = page([PAGE, EDIT], {
+    Blob,
+    ElMessage: { warning: msg => warnings.push(msg) },
+    downloadGroupAFile: async () => { downloads += 1; return new Blob(['data']) },
+    downloadBlob() {},
+    rememberSynthesisFocus() {},
+  })
+  vm.$router = {
+    hasRoute: () => true,
+    resolve: ({ name }) => ({ path: `/${name}` }),
+    push: route => pushed.push(structuredClone(route)),
+  }
+  vm.canVisitOrderPage = () => true
+  vm.canOpenSynthesis = true
+  vm.canOpenTransfection = true
+  vm.applyOrder({
+    ...vm.list[0],
+    status: '构建中',
+    project_code: 'PRJ-01',
+    target_name: 'CD3',
+    pm: '张三',
+    verification_order_no: 'VER-09',
+    transfection_order_id: 'TF-08',
+  })
+
+  assert.equal(vm.drawerMetaText(vm.editingRow), 'PRJ-01 · CD3 · 张三')
+  const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+  const metaJson = JSON.stringify(drawer.children.meta())
+  assert.match(metaJson, /PRJ-01 · CD3 · 张三/)
+  assert.match(metaJson, /VER-09/)
+  assert.match(metaJson, /TF-08/)
+
+  const node = {}
+  let prevented = false
+  const selectEvent = {
+    target: node,
+    preventDefault() { prevented = true },
+    view: { getSelection: () => ({ isCollapsed: false, containsNode: item => item === node }) },
+  }
+  vm.onStrategyLinkClick(selectEvent)
+  assert.equal(prevented, true)
+
+  await vm.openSourceSynthesis('VER-09', selectEvent)
+  await vm.openTransfection('TF-08', selectEvent)
+  await vm.downloadFile({ id: 9, original_name: 'very-long-strategy-sheet-name.xlsx' }, selectEvent)
+  assert.deepEqual(pushed, [])
+  assert.equal(downloads, 0)
+
+  await vm.openTransfection('TF-08', { target: node, view: { getSelection: () => ({ isCollapsed: true }) } })
+  await vm.downloadFile({ id: 9, original_name: 'sheet.xlsx' }, { target: node })
+  assert.deepEqual(pushed, [{ name: 'TransfectionList', query: { order: 'TF-08' } }])
+  assert.equal(downloads, 1)
+
+  assert.equal(vm.checkSheetFile({ name: '入库单.xlsx' }), true)
+  assert.equal(vm.checkSheetFile({ name: '转染单.xls' }), true)
+  assert.equal(vm.checkSheetFile({ name: '策略.csv' }), false)
+  assert.equal(warnings.length, 1)
+})
+
+test('并发冲突（409）：保留可复制草稿、不自动覆盖他人修改，支持放弃修改并刷新到最新值后再编辑或切行', async () => {
+  let serverPm = '王五'
+  const payloads = []
+  const vm = page([PAGE, EDIT], {
+    notifyApiError() {},
+    saveGroupAOrder: async payload => {
+      payloads.push(structuredClone(payload))
+      if (payload._expected?.pm !== serverPm) {
+        const err = new Error('记录已被其他用户修改，请按最新内容重新填写')
+        err.status = 409
+        throw err
+      }
+      serverPm = payload.pm
+      return { id: payload.id, pm: payload.pm }
+    },
+    fetchGroupAList: async () => ({
+      page: 1,
+      total: 2,
+      items: [
+        { id: 1, system_order_no: 'A', pm: serverPm, target_codes: ['X', 'Y'], files: [] },
+        { id: 2, system_order_no: 'B' },
+      ],
+    }),
+  })
+
+  // 静默刷新不能把他人更新偷偷写进仍在编辑的字段基线
+  vm.field('pm').props.onInput('我的草稿')
+  vm.list[0] = { ...vm.list[0], pm: '王五' }
+  vm.onPageLoaded({ page: 1 })
+  assert.equal(vm.editingRow.pm, '我的草稿')
+  assert.equal(vm.expectedFieldValue(1, 'pm'), null)
+
+  // 提交触发 409：草稿留在控件中可复制，显示“放弃修改并刷新”，再次关闭也不会静默覆盖
+  await vm.field('pm').props.onBlur()
+  assert.equal(vm.saveFailed, true)
+  assert.equal(vm.editingRow.pm, '我的草稿')
+  const drawerBefore = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+  const actionBtn = drawerBefore.children.actions()[0]
+  assert.match(JSON.stringify(actionBtn.children.default()), /放弃修改并刷新/)
+  await vm.awaitRowSaves(1)
+  assert.equal(await vm.closeDrawer(), false)
+  assert.equal(payloads.length, 2)
+  assert.deepEqual(payloads[1]._expected, { pm: null })
+
+  // 点击“放弃修改并刷新”：回到服务端最新值并推进基线，不再卡死，可基于新值重填或切行
+  await vm.discardDraft()
+  assert.equal(vm.saveFailed, false)
+  assert.equal(vm.editingRow.pm, '王五')
+  assert.equal(vm.expectedFieldValue(1, 'pm'), '王五')
+
+  vm.field('pm').props.onInput('基于王五重填')
+  await vm.shiftEditor(1)
+  assert.equal(vm.editingId, 2)
+  assert.deepEqual(payloads.at(-1), { id: 1, pm: '基于王五重填', _expected: { pm: '王五' } })
 })

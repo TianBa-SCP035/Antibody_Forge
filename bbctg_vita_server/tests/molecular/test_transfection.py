@@ -1643,6 +1643,85 @@ class TransfectionTests(DbTestCase):
         self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
         self.assertEqual(placed, [("1", {"A1": "Cd1", "B1": "Cd2"})])
 
+    def test_plasmid_layout_strips_trailing_h1_suffix_before_exact_match(self):
+        base = "20R086_RNBK01AAROEG"
+        full = f"{base}_h1$0"
+        self._synthesis(synthesis_order_id="SYN-SUFFIX", order_no="CN-SUF", target_name="CD19", target_codes=["T9"])
+        self._well(f" {base} ", "CN-SUF", plate_no="板A", well_no="H12")
+        self._well("Ab2", "CN-SUF", plate_no="板A", well_no="C03")
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-SUF", corp_name="擎科", sample_name="未合成", not_synthesized=True, plate_no="板A", well_no="A01",
+        ))
+        self.db.commit()
+
+        exact = self._ready(_rows((full, "H1", "L1"), ("Ab2_h1$0", "H2", None)))
+        self.assertIsNone(exact["source_order_no"])
+        service.save(self.db, {"id": exact["id"], "source_order_no": "CN-SUF"})
+        payload, placed = self._placed(exact["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_EXACT)
+        self.assertFalse(payload["switch_enabled"])
+        self.assertEqual(placed, [("板A", {"H12": full, "C3": "Ab2_h1$0"})])
+        self.assertEqual(
+            next(well["title"] for row in payload["plates"][0]["rows"] for well in row["wells"] if well["label"] == "H12"),
+            f"{full} · H1 · L1",
+        )
+
+        partial = self._ready(_rows((full, "H1", "L1"), ("Nope", "H4", "L4")))
+        service.save(self.db, {"id": partial["id"], "source_order_no": "CN-SUF"})
+        payload, placed = self._placed(partial["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": full, "B1": "Nope"})])
+        self.assertNotIn("G12", placed[0][1])
+        self.assertNotIn("H12", placed[0][1])
+
+        middle = self._ready(_rows((f"{base}_h1$0X", "H1", "L1"), ("Ab2", "H2", None)))
+        service.save(self.db, {"id": middle["id"], "source_order_no": "CN-SUF"})
+        payload, placed = self._placed(middle["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": f"{base}_h1$0X", "B1": "Ab2"})])
+
+        self._synthesis(synthesis_order_id="SYN-BOTH", order_no="CN-BOTH", target_name="CD19", target_codes=["T9"])
+        self._well("Keep_h1$0", "CN-BOTH", plate_no="原板", well_no="A03")
+        both = self._ready(_rows(("Keep_h1$0", "HK", "LK")))
+        service.save(self.db, {"id": both["id"], "source_order_no": "CN-BOTH"})
+        payload, placed = self._placed(both["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_EXACT)
+        self.assertEqual(placed, [("原板", {"A3": "Keep_h1$0"})])
+
+        self._well("Twin", "CN-TWIN", plate_no="P1", well_no="B02")
+        self._well("Twin_h1$0", "CN-TWIN", plate_no="P1", well_no="D04")
+        twin = self._ready(_rows(("Twin", "Hx", "Lx"), ("Twin_h1$0", "Hy", None)))
+        service.save(self.db, {"id": twin["id"], "source_order_no": "CN-TWIN"})
+        payload, placed = self._placed(twin["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": "Twin", "B1": "Twin_h1$0"})])
+
+        trf = self._ready(_rows((full, "H1", "L1"), ("Ab2_h1$0", "H2", None)))
+        service.save(self.db, {"id": trf["id"], "source_order_no": "TRF-261215-OW6FFX"})
+        payload, placed = self._placed(trf["id"])
+        self.assertEqual(payload["mode"], plate_layout.MODE_SKIP)
+        self.assertEqual(placed, [("1", {"A1": full, "B1": "Ab2_h1$0"})])
+
+        frozen_order = self._ready(
+            _rows(("FreezeMe_h1$0", "HF", "LF"),),
+            project_code="P9",
+        )
+        self._well("FreezeMe", "CN-FROZEN", plate_no="冻板", well_no="B04")
+        service.save(self.db, {"id": frozen_order["id"], "source_order_no": "CN-FROZEN"})
+        payload, placed = self._placed(frozen_order["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_EXACT)
+        self.assertEqual(placed, [("冻板", {"B4": "FreezeMe_h1$0"})])
+        service.handoff_to_synthesis(self.db, frozen_order["id"], fill_reserved=True)
+        protein = self.db.query(MolecularTransfectionProtein).filter_by(protein_name="FreezeMe_h1$0").one()
+        protein.protein_name = "FreezeMe_h1$0-renamed"
+        self.db.commit()
+        frozen, placed = self._placed(frozen_order["id"], fill_reserved=True)
+        self.assertEqual(frozen["mode"], plate_layout.MODE_FROZEN)
+        self.assertEqual(placed, [("冻板", {"B4": "FreezeMe_h1$0"})])
+        order_row = self.db.get(MolecularTransfectionOrder, frozen_order["id"])
+        mode, _enabled, _hint, _wells = plate_layout.compute(self.db, order_row, fill_reserved=True)
+        self.assertEqual(mode, plate_layout.MODE_SKIP)
+
     def test_plasmid_layout_handoff_matches_synthesis_download(self):
         self._synthesis(synthesis_order_id="SYN-KEEP", order_no="CN-9", target_name="CD19", target_codes=["T9"])
         self._well("AbZ", "CN-9", plate_no="原板", well_no="A03")

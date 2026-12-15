@@ -1,8 +1,9 @@
 """质粒转染版布局。
 
-完全一致：上传蛋白名去首尾空白后的集合，等于原订单编号那张合成单已合成孔
-（not_synthesized=0）的 sample_name 集合时，沿用上清孔位，不重新排。
-原订单号没填、或集合对不上，都不用「蛋白只指向一张原单」来代替。
+完全一致：上传蛋白名和原单已合成孔的样品名，都先去掉首尾空白，再去掉末尾
+一处 _h1$0，集合相等才沿用上清孔位。孔上仍写转染表里的蛋白全名。
+原订单号没填、原订单号是转染工单号，或集合对不上，都不用「蛋白只指向一张原单」来代替。
+已经交接冻结的版不重排。
 
 其余整表按导入顺序竖排（A1→H1→A2…），每板空出 G12、H12。
 内部老质粒开关默认关；打开才把这两孔也排进去。混表不自动打开。
@@ -37,6 +38,7 @@ HINT_EXACT = "蛋白名和原单已合成孔完全一致，沿用上清版布局
 HINT_SKIP = "按上传顺序竖排，每板空出 G12、H12"
 HINT_OLD = "内部老质粒：G12、H12 也按顺序排满"
 HINT_FROZEN = "已交接，版布局和合成与验证下载的一致"
+LAYOUT_NAME_SUFFIX = "_h1$0"
 
 
 @dataclass
@@ -54,6 +56,14 @@ class LayoutWell:
 
 def _name(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _compare_name(value: Any) -> str:
+    """版布局比对用。孔上显示、导出和交接写入仍用去掉空白后的全名。"""
+    text = _name(value)
+    if text.endswith(LAYOUT_NAME_SUFFIX):
+        return text[: -len(LAYOUT_NAME_SUFFIX)]
+    return text
 
 
 def _position(well_no: Any) -> tuple[str, int] | None:
@@ -141,20 +151,39 @@ def _source_wells(db: Session, source_no: str) -> list[SynthesisSupernatantWell]
     return found
 
 
+def _names_by_compare_key(names: list[Any]) -> dict[str, str] | None:
+    """去掉末尾 _h1$0 后，每个名字只能对应一个原文。撞车或去掉后变空就不是完全一致。"""
+    found: dict[str, str] = {}
+    for raw in names:
+        full = _name(raw)
+        if not full:
+            continue
+        key = _compare_name(full)
+        if not key:
+            return None
+        previous = found.get(key)
+        if previous is not None and previous != full:
+            return None
+        found[key] = full
+    return found
+
+
 def exact_wells(
     db: Session, order: MolecularTransfectionOrder, proteins: list[MolecularTransfectionProtein]
 ) -> list[LayoutWell] | None:
-    """集合相等才沿用原孔。对不上、没填原订单号、或原订单号是转染工单号，都返回 None。"""
+    """去掉末尾 _h1$0 后集合相等才沿用原孔。孔上写转染表全名。
+
+    对不上、没填原订单号、原订单号是转染工单号，或两个全名去掉后缀变成同一个，都返回 None。
+    """
     source_no = _name(order.source_order_no)
     if not source_no or source_no.upper().startswith(TRANSFECTION_ORDER_PREFIX):
         return None
-    uploaded = {_name(protein.protein_name) for protein in proteins}
-    uploaded.discard("")
+    uploaded = _names_by_compare_key([protein.protein_name for protein in proteins])
     if not uploaded:
         return None
     source = _source_wells(db, source_no)
-    synthesized = {_name(row.sample_name) for row in source}
-    if uploaded != synthesized:
+    synthesized = _names_by_compare_key([row.sample_name for row in source])
+    if not synthesized or set(uploaded) != set(synthesized):
         return None
     seen: set[tuple[str, str]] = set()
     wells: list[LayoutWell] = []
@@ -165,7 +194,11 @@ def exact_wells(
         if key in seen:
             continue
         seen.add(key)
-        wells.append(LayoutWell(plate_no=plate_no, well_no=well_no, sample_name=_name(row.sample_name)))
+        wells.append(LayoutWell(
+            plate_no=plate_no,
+            well_no=well_no,
+            sample_name=uploaded[_compare_name(row.sample_name)],
+        ))
     return wells
 
 

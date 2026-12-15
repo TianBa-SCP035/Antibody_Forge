@@ -11,7 +11,7 @@ import { cleanFieldValue } from '../../../components/workbench/fieldSchema.js'
 import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerMixin.js'
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
-import { groupDetectionFiles } from './detectionFiles.js'
+import { groupDetectionFiles, sequencingFiles } from './detectionFiles.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
 const hooks = registerHooks({
@@ -52,7 +52,7 @@ function optionsOf(descriptor, services = {}) {
   const bindings = Object.fromEntries(imports.flatMap((node) => node.specifiers.map(({ local }) => [local.name, {}])))
   const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
   return runInNewContext(`${body}\npage`, {
-    ...bindings, ...columns, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles,
+    ...bindings, ...columns, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles, sequencingFiles,
     ElMessage: { success() {} }, notifyApiError(error) { throw error }, isUnauthorizedError: () => false, ...services,
   })
 }
@@ -570,6 +570,11 @@ test('附件无路径的旧记录可独立下载，只有编辑者能写，换�
     { id: 3, file_kind: 'zip' }, { id: 4, file_kind: 'other' },
   ]
   const groups = groupDetectionFiles(list)
+  const hidden = sequencingFiles([
+    { id: 9, product_upload: true, original_name: 'IFNA-H-对照板.xlsx' },
+    { id: 8, original_name: 'reads.ab1' },
+  ])
+  assert.deepEqual(hidden.map(file => file.id), [8])
   assert.deepEqual(groups.preview.map(file => file.id), [1, 3, 4])
   assert.deepEqual(groups.loose.map(file => file.id), [4])
   assert.deepEqual(groups.archives[0].files.map(file => file.id), [2])

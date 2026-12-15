@@ -1,3 +1,9 @@
+// 产物实验详情传上去的不进测序文件。预览仍用原来的整份列表。
+export function sequencingFiles(files) {
+  const list = Array.isArray(files) ? files : []
+  return list.filter(file => !file?.product_upload)
+}
+
 // 两种详情和产物预览共用同一套归组；旧附件没有路径时仍可单独下载。
 export function groupDetectionFiles(files) {
   const list = Array.isArray(files) ? files : []

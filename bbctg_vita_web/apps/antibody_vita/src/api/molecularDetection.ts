@@ -58,10 +58,11 @@ export function handoffDetectionPlasmid(
   );
 }
 
-export function uploadDetectionFile(orderId: number, file: File) {
+export function uploadDetectionFile(orderId: number, file: File, placement?: 'product') {
   const form = new FormData();
   form.append('order_id', String(orderId));
   form.append('file', file);
+  if (placement) form.append('placement', placement);
   return requestClient.post(`${BASE}/files/upload`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: UPLOAD_TIMEOUT,

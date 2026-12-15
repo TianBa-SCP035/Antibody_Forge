@@ -146,7 +146,7 @@ def filter_options(
     return success(service.get_filter_options(db))
 
 
-@router.get("/recorded_targets", dependencies=[require("serum.page.list")])
+@router.get("/recorded_targets", dependencies=[require("serum.page.list", "serum.page.detail")])
 def recorded_targets(
     keyword: str = Query(default="", max_length=128),
     limit: int = Query(default=DEFAULT_RECORDED_TARGET_LIMIT, ge=1, le=MAX_RECORDED_TARGET_LIMIT),

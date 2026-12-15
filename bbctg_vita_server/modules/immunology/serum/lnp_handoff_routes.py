@@ -14,6 +14,7 @@ from utils.excel import xlsx_response
 router = APIRouter()
 PAGE_PERMISSION = "serum.page.detail"
 EDIT_PERMISSION = "serum.lnp_handoff.edit"
+EDIT_PERMISSIONS = (EDIT_PERMISSION, "serum.project.edit", "serum.project.edit_all")
 
 
 class ListRequest(BaseModel):
@@ -68,7 +69,7 @@ def list_rows(
 
 
 @router.post("/manual", dependencies=[
-    require(PAGE_PERMISSION), require(EDIT_PERMISSION), audit_quiet("手填免疫LNP", "lnp_weekly"),
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("手填免疫LNP", "lnp_weekly"),
 ])
 def add_manual(
     data: ManualRequest,
@@ -81,7 +82,7 @@ def add_manual(
 
 
 @router.post("/confirm", dependencies=[
-    require(PAGE_PERMISSION), require(EDIT_PERMISSION), audit_quiet("确认免疫LNP下单", "lnp_weekly"),
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("确认免疫LNP下单", "lnp_weekly"),
 ])
 def confirm_row(
     data: ConfirmRequest,

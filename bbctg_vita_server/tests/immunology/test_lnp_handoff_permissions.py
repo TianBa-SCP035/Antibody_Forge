@@ -33,13 +33,24 @@ class HandoffPermissionTests(unittest.TestCase):
                     self.check_access(path, [EDIT])
                 self.assertEqual(error.exception.status_code, 403)
 
-    def test_manual_and_confirm_require_both_codes(self):
+    def test_manual_and_confirm_require_page_and_allowed_edit_code(self):
         for path in ("/manual", "/confirm"):
-            with self.subTest(path=path):
-                self.check_access(path, [PAGE, EDIT])
-                self.check_access(path, [], superuser=True)
-            for codes in ([PAGE], [EDIT], [PAGE, "serum.project.edit"]):
-                with self.subTest(path=path, codes=codes):
+            for allowed in (
+                [PAGE, EDIT],
+                [PAGE, "serum.project.edit"],
+                [PAGE, "serum.project.edit_all"],
+            ):
+                with self.subTest(path=path, allowed=allowed):
+                    self.check_access(path, allowed)
+            self.check_access(path, [], superuser=True)
+            for denied in (
+                [PAGE],
+                [EDIT],
+                ["serum.project.edit"],
+                ["serum.project.edit_all"],
+                [PAGE, "serum.titer.edit"],
+            ):
+                with self.subTest(path=path, denied=denied):
                     with self.assertRaises(HTTPException) as error:
-                        self.check_access(path, codes)
+                        self.check_access(path, denied)
                     self.assertEqual(error.exception.status_code, 403)

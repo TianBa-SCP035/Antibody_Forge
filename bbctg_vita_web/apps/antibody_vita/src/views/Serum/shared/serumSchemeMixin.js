@@ -134,8 +134,11 @@ export default {
     },
   },
   computed: {
-    showAntigenLnpColumns() {
+    hasLnpAntigen() {
       return schemeHasLnpAntigen(this.postForm?.antigens)
+    },
+    showAntigenLnpColumns() {
+      return this.hasLnpAntigen
     },
   },
   created() {

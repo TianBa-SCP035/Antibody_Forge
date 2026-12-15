@@ -323,13 +323,13 @@
                     <span v-else>{{ row.adjuvant_source }}</span>
                 </template>
             </el-table-column>
-            <el-table-column v-if="showAntigenLnpColumns" label="LNP定容体积" min-width="110">
+            <el-table-column v-if="hasLnpAntigen" label="LNP定容体积" min-width="110">
                 <template #default="{ row }">
                     <el-input v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.lnp_prep_volume" size="small" @input="onAntigenLnpInput(row, 'lnp_prep_volume', $event)" />
                     <span v-else-if="row.antigen_type === 'LNP'">{{ row.lnp_prep_volume }}</span>
                 </template>
             </el-table-column>
-            <el-table-column v-if="showAntigenLnpColumns" label="脂质体" min-width="110">
+            <el-table-column v-if="hasLnpAntigen" label="脂质体" min-width="110">
                 <template #default="{ row }">
                     <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'lipid_name', $event)">
                         <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
@@ -337,7 +337,7 @@
                     <span v-else-if="row.antigen_type === 'LNP'">{{ row.lipid_name }}</span>
                 </template>
             </el-table-column>
-            <el-table-column v-if="showAntigenLnpColumns" label="其它添加组分" min-width="130">
+            <el-table-column v-if="hasLnpAntigen" label="其它添加组分" min-width="130">
                 <template #default="{ row }">
                     <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'other_component', $event)">
                         <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
@@ -345,7 +345,7 @@
                     <span v-else-if="row.antigen_type === 'LNP'">{{ row.other_component }}</span>
                 </template>
             </el-table-column>
-            <el-table-column v-if="showAntigenLnpColumns" label="RNA种类" min-width="140">
+            <el-table-column v-if="hasLnpAntigen" label="RNA种类" min-width="140">
                 <template #default="{ row }">
                     <el-select v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%" @change="onAntigenLnpInput(row, 'rna_kind', $event)">
                         <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
@@ -353,7 +353,7 @@
                     <span v-else-if="row.antigen_type === 'LNP'">{{ row.rna_kind }}</span>
                 </template>
             </el-table-column>
-            <el-table-column v-if="showAntigenLnpColumns" label="区段选择" min-width="120">
+            <el-table-column v-if="hasLnpAntigen" label="区段选择" min-width="120">
                 <template #default="{ row }">
                     <el-input v-if="canEdit && row.antigen_type === 'LNP'" v-model="row.segment_choice" size="small" @input="onAntigenLnpInput(row, 'segment_choice', $event)" />
                     <span v-else-if="row.antigen_type === 'LNP'">{{ row.segment_choice }}</span>

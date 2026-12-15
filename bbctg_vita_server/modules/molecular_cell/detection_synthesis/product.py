@@ -1,5 +1,6 @@
 """检测单上的产物实验详情。只读写本单子表，不读不写效价表。"""
 
+import copy
 import hashlib
 import json
 import secrets
@@ -16,10 +17,11 @@ from models.molecular_cell import (
     MolecularDetectionControl,
     MolecularDetectionElisa,
     MolecularDetectionFacsFile,
+    MolecularDetectionFile,
     MolecularDetectionTarget,
 )
-from modules.molecular_cell.detection_synthesis.absorbance import parse_elisa_bytes
-from modules.molecular_cell.detection_synthesis.service import load_order
+from modules.molecular_cell.detection_synthesis.absorbance import apply_threshold, nc_threshold, parse_elisa_bytes
+from modules.molecular_cell.detection_synthesis.service import is_product_upload, load_order
 from utils.batch_save import CONFLICT_MESSAGE
 from utils.uploads import contained_path, read_limited, upload_filename
 
@@ -27,6 +29,7 @@ _Target = MolecularDetectionTarget
 _Control = MolecularDetectionControl
 _Elisa = MolecularDetectionElisa
 _Facs = MolecularDetectionFacsFile
+_File = MolecularDetectionFile
 
 MISSING_PLATE = "ELISA板不存在"
 MISSING_FILE = "这张板还没有Excel"
@@ -140,6 +143,26 @@ def _control_out(row: _Control) -> dict[str, Any]:
     }
 
 
+def _parse_stored(storage_path: str | None, name: str | None) -> dict[str, Any] | None:
+    if not storage_path:
+        return None
+    try:
+        path = _full_path(storage_path)
+        if not path.is_file() or path.stat().st_size > 8_000_000:
+            return None
+        return parse_elisa_bytes(path.read_bytes(), name or path.name)
+    except Exception:
+        return None
+
+
+def _plate_absorbance(row: _Elisa) -> dict[str, Any] | None:
+    stored = copy.deepcopy(row.absorbance) if isinstance(row.absorbance, dict) else None
+    if isinstance(stored, dict) and "headers" in stored:
+        return stored
+    fresh = _parse_stored(row.storage_path, row.original_name)
+    return fresh if fresh else stored
+
+
 def _plate_out(row: _Elisa) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -147,7 +170,7 @@ def _plate_out(row: _Elisa) -> dict[str, Any]:
         "qr_code": _blank(row.qr_code),
         "immune_stage": _blank(row.immune_stage),
         "dilutions": _stored_dilutions(row.dilutions),
-        "absorbance": row.absorbance if isinstance(row.absorbance, dict) else None,
+        "absorbance": _plate_absorbance(row),
         "original_name": _blank(row.original_name),
         "mime_type": _blank(row.mime_type),
         "byte_size": row.byte_size or 0,
@@ -176,9 +199,58 @@ def _content_version(detail: dict[str, Any], plates: list[_Elisa]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _control_threshold(items: list[dict[str, Any]]) -> float | None:
+    for item in items:
+        if "对照板" not in str(item.get("original_name") or ""):
+            continue
+        value = nc_threshold(item.get("absorbance") if isinstance(item.get("absorbance"), dict) else None)
+        if value is not None:
+            return value
+    return None
+
+
+def _paint(items: list[dict[str, Any]], threshold: float | None) -> None:
+    for item in items:
+        parsed = item.get("absorbance") if isinstance(item.get("absorbance"), dict) else None
+        apply_threshold(parsed, threshold)
+        item["threshold"] = threshold
+        item["positive"] = parsed.get("positive") if isinstance(parsed, dict) else None
+
+
+def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, Any]]:
+    """产物实验详情里的表格，按文件解析成 8×12。认不出的留文件，不让整页失败。"""
+    rows = _children(db, order.id, _File, lock=lock) if hasattr(_File, "sort_no") else list(
+        db.scalars(
+            select(_File).where(_File.order_id == order.id).order_by(_File.id).with_for_update().execution_options(populate_existing=True)
+            if lock else select(_File).where(_File.order_id == order.id).order_by(_File.id)
+        )
+    )
+    picked = [
+        row for row in rows
+        if is_product_upload(order.detection_order_id, row.storage_path, row.original_name)
+        and Path(row.original_name or "").suffix.lower() in ELISA_SUFFIXES
+    ]
+    picked.sort(key=lambda row: (0 if "对照板" in (row.original_name or "") else 1, row.id))
+    reads: list[dict[str, Any]] = []
+    for row in picked:
+        reads.append({
+            "file_id": row.id,
+            "original_name": row.original_name,
+            "absorbance": _parse_stored(row.storage_path, row.original_name),
+        })
+    return reads
+
+
 def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, Any]:
     order = load_order(db, order_id)
     plates = _children(db, order.id, _Elisa, lock=lock)
+    plate_items = [_plate_out(row) for row in plates]
+    reads = _elisa_reads(db, order, lock=lock)
+    threshold = _control_threshold(reads)
+    if threshold is None:
+        threshold = _control_threshold(plate_items)
+    _paint(reads, threshold)
+    _paint(plate_items, threshold)
     detail = {
         "order_id": order.id,
         "detection_order_id": order.detection_order_id,
@@ -186,7 +258,8 @@ def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, 
         "target_name": order.target_name or "",
         "targets": [_target_out(row) for row in _children(db, order.id, _Target, lock=lock)],
         "controls": [_control_out(row) for row in _children(db, order.id, _Control, lock=lock)],
-        "elisa": [_plate_out(row) for row in plates],
+        "elisa": plate_items,
+        "elisa_reads": reads,
         "facs_files": [_facs_out(row) for row in _children(db, order.id, _Facs, lock=lock)],
     }
     detail["content_version"] = _content_version(detail, plates)

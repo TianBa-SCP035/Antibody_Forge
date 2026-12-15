@@ -79,3 +79,33 @@ test('手填保存重复点击只提交一次，导出仅包含当前筛选中�
   await vm.exportVisible()
   assert.deepEqual(exported, ['C', 'B'])
 })
+
+test('中转页编辑权限放行免疫方案编辑与管理员，只读访客仍只读，靶点支持已录入候选', async () => {
+  assert.match(descriptor.template.content, /<ElAutocomplete[\s\S]*?v-model="manual\.target_name"[\s\S]*?:fetch-suggestions="suggestTargets"/)
+  const queries = []
+  const page = runInNewContext(`${script}\npage`, {
+    ...Object.fromEntries(stubs),
+    hasAccessCode(user, ...codes) {
+      if (user?.is_superuser) return true
+      const held = new Set(user?.codes || [])
+      return codes.some((code) => held.has(code))
+    },
+    fetchSerumRecordedTargets: async (keyword) => {
+      queries.push(keyword)
+      return [{ value: 'CD3', label: 'CD3' }, { value: 'PD1', label: 'PD1' }, { value: 'CD3', label: 'CD3' }]
+    },
+  })
+  const check = (userInfo) => page.computed.canEdit.call({ userStore: { userInfo } })
+  assert.equal(check({ codes: ['serum.page.detail'] }), false)
+  assert.equal(check({ codes: ['serum.project.edit'] }), false)
+  assert.equal(check({ codes: ['serum.page.detail', 'serum.titer.edit'] }), false)
+  assert.equal(check({ codes: ['serum.page.detail', 'serum.lnp_handoff.edit'] }), true)
+  assert.equal(check({ codes: ['serum.page.detail', 'serum.project.edit'] }), true)
+  assert.equal(check({ codes: ['serum.page.detail', 'serum.project.edit_all'] }), true)
+  assert.equal(check({ is_superuser: true }), true)
+
+  let suggested = null
+  await page.methods.suggestTargets.call({}, 'CD', (list) => { suggested = list })
+  assert.deepEqual(queries, ['CD'])
+  assert.deepEqual(JSON.parse(JSON.stringify(suggested)), [{ value: 'CD3' }, { value: 'PD1' }])
+})

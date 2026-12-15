@@ -168,7 +168,7 @@
 
 菜单在免疫下，路由 `/serum/lnp-handoff`（路由名 `SerumLnpHandoff`），标题「免疫LNP下单中转」。不新登记页面权限和菜单开关，沿用 `serum.page.detail` 和 `menu.serum.list`。样式与免疫实验列表相同：大号表、浅底表头。表头固定在这一页上方，往下看后面的行时表头还在，行在表内滚动。
 
-只有 `serum.page.detail` 时可查询、看待确认或已确认状态、勾选和导出，点手填行不打开弹窗。加入项目、修改手填行、单条和批量确认还须 `serum.lnp_handoff.edit`（父码 `serum.page.detail`）。该动作不自动授予角色或用户。超管沿用普通编辑权限规则，所有人仍受下述记录限制。
+只有 `serum.page.detail` 时可查询、看待确认或已确认状态、勾选和导出，点手填行不打开弹窗。加入项目、修改手填行、单条和批量确认在具备 `serum.page.detail` 的同时，还须具备 `serum.lnp_handoff.edit`、`serum.project.edit` 或 `serum.project.edit_all` 之一。超管沿用普通编辑权限规则，所有人仍受下述记录限制。
 
 先对整周数据筛选和排序，再在前端分页，每页可选 20、50、100、200 或 500 条。切周、改表头筛选或排序、改每页条数都会回到第一页。翻页保留勾选，表头全选覆盖当前筛选结果的所有页，工具栏显示其中的已选数。可编辑时另显示可确认数，点「加入项目」打开手填弹窗，手填行只点操作列的「修改」打开同一弹窗，普通单元格可拖选复制；宽屏双列，窄屏单列。
 
@@ -189,6 +189,6 @@
 | 方法 | 路径 | 权限 |
 |---|---|---|
 | POST | `/api/serum/lnp-handoff/list` | `serum.page.detail`。可传 `week_start`，不传就是当周。含本周手填行 |
-| POST | `/api/serum/lnp-handoff/manual` | `serum.page.detail` 且 `serum.lnp_handoff.edit`，`audit_quiet`。手填类型、项目号、靶点、免疫种属、免疫总量、佐剂、LNP定容体积、免疫负责人、免疫只数、笼位、脂质体、其它添加组分、RNA种类、区段选择。可带 `week_start`。带已有手填行的 `source_key` 就是改这一行，方案行拒绝 |
-| POST | `/api/serum/lnp-handoff/confirm` | `serum.page.detail` 且 `serum.lnp_handoff.edit`，`audit_quiet`。body 带 `source_key`，可带 `week_start` |
+| POST | `/api/serum/lnp-handoff/manual` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。手填类型、项目号、靶点（可走 `/api/serum/recorded_targets` 联想免疫已录入靶点，也可手填）、免疫种属、免疫总量、佐剂、LNP定容体积、免疫负责人、免疫只数、笼位、脂质体、其它添加组分、RNA种类、区段选择。可带 `week_start`。带已有手填行的 `source_key` 就是改这一行，方案行拒绝 |
+| POST | `/api/serum/lnp-handoff/confirm` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key`，可带 `week_start` |
 | POST | `/api/serum/lnp-handoff/export` | `serum.page.detail`。body 带 `week_start` 和勾选行的 `source_keys`。只导出这一周里这些键还在的行，顺序跟传入的键。没勾的不传 |

@@ -786,6 +786,112 @@ class DetectionSynthesisTests(DbTestCase):
         over_cols_book.save(over_cols_buf)
         self.assertIsNone(absorbance.parse_elisa_bytes(over_cols_buf.getvalue(), "over_cols.xlsx"))
 
+    def _nc_control_xlsx(self):
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "结果"
+        sheet["A6"] = "波长：450 nm"
+        sheet.merge_cells("C9:D9")
+        sheet["C9"] = "NC"
+        sheet.merge_cells("F9:G9")
+        sheet["F9"] = "ISO"
+        sheet.merge_cells("I9:J9")
+        sheet["I9"] = "PC1"
+        sheet.merge_cells("L9:M9")
+        sheet["L9"] = "PC2"
+        sheet["A10"] = "吸光值"
+        for column in range(1, 13):
+            sheet.cell(10, column + 1, column)
+        sheet["A11"] = "A"
+        sheet.cell(11, 2, 0.05)  # A1，不超过阈值
+        sheet.cell(11, 3, 0.05)  # A2 NC
+        sheet.cell(11, 4, 0.05)  # A3 NC
+        sheet.cell(11, 5, 0.11)  # A4，大于平均的两倍，不再卡 0.12
+        sheet.cell(11, 9, 2.5)   # A8 PC1，同样用这个阈值
+        sheet["A12"] = "B"
+        sheet.cell(12, 3, 5.0)   # B2 在 NC 列下面，不参与平均
+        sheet["A20"] = "样品"
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+
+    def _nc_sample_xlsx(self):
+        book = Workbook()
+        sheet = book.active
+        sheet["C1"] = "NC"
+        sheet["A2"] = "吸光值"
+        for column in range(1, 13):
+            sheet.cell(2, column + 1, column)
+        sheet["A3"] = "A"
+        sheet.cell(3, 2, 0.11)
+        sheet.cell(3, 3, 9.0)  # 这张自己的 NC 很大，不能拿来当阈值
+        buffer = io.BytesIO()
+        book.save(buffer)
+        return buffer.getvalue()
+
+    def test_control_plate_nc_average_marks_three_product_files(self):
+        self.assertTrue(detection.is_product_upload(
+            "DET-261210-AT3AUY", "/detection_synthesis/DET-261210-AT3AUY/a.xlsx", "IFNA-H-对照板.xlsx",
+        ))
+        self.assertTrue(detection.is_product_upload(
+            "DET-261210-AT3AUY", "/detection_synthesis/DET-261210-AT3AUY/b.xlsx", "IFNA-H-BC-6.xlsx",
+        ))
+        self.assertFalse(detection.is_product_upload(
+            "DET-OTHER", "/detection_synthesis/DET-OTHER/a.xlsx", "IFNA-H-对照板.xlsx",
+        ))
+        self.assertTrue(detection.is_product_upload(
+            "DET-1", "/detection_synthesis/DET-1/product/a.xlsx", "notes.txt",
+        ))
+        self.assertFalse(detection.is_product_upload(
+            "DET-261210-AT3AUY", "/detection_synthesis/DET-261210-AT3AUY/a.ab1", "reads.ab1",
+        ))
+
+        parsed = absorbance.parse_elisa_bytes(self._nc_control_xlsx(), "IFNA-H-对照板.xlsx")
+        self.assertEqual(parsed["headers"][1:3], ["NC", "NC"])
+        self.assertEqual(parsed["headers"][4], "ISO")
+        self.assertEqual(parsed["headers"][7], "PC1")
+        self.assertAlmostEqual(absorbance.nc_threshold(parsed), 0.10)
+        self.assertEqual(parsed["matrix"][1][1], 5.0)
+        self.assertEqual(parsed["wavelength"], 450)
+        tied = absorbance.matrix_mask([[2] + [None] * 11], 2)
+        self.assertFalse(tied[0][0])
+
+        self._pcr()
+        order = self._one()
+        order.detection_order_id = "DET-261210-AT3AUY"
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, order.id, "IFNA-H-对照板.xlsx", self._nc_control_xlsx())
+                detection.add_archive(self.db, order.id, "IFNA-H-BC-6.xlsx", self._nc_sample_xlsx())
+                detection.add_archive(self.db, order.id, "IFNA-H-BC-7.xlsx", b"not-a-workbook")
+                saved = detection.add_archive(self.db, order.id, "reads.ab1", b"ABI")
+                flags = {item["original_name"]: item["product_upload"] for item in saved["files"]}
+                self.assertTrue(flags["IFNA-H-对照板.xlsx"])
+                self.assertTrue(flags["IFNA-H-BC-6.xlsx"])
+                self.assertTrue(flags["IFNA-H-BC-7.xlsx"])
+                self.assertFalse(flags["reads.ab1"])
+                detail = product.get_product(self.db, order.id)
+                self.assertEqual(
+                    [item["original_name"] for item in detail["elisa_reads"]],
+                    ["IFNA-H-对照板.xlsx", "IFNA-H-BC-6.xlsx", "IFNA-H-BC-7.xlsx"],
+                )
+                control, sample, broken = detail["elisa_reads"]
+                self.assertAlmostEqual(control["threshold"], 0.10)
+                self.assertFalse(control["positive"][0][0])
+                self.assertTrue(control["positive"][0][3])
+                self.assertTrue(control["positive"][0][7])
+                self.assertAlmostEqual(sample["threshold"], 0.10)
+                self.assertTrue(sample["positive"][0][0])
+                self.assertIsNone(broken["absorbance"])
+                self.assertIsNone(broken["positive"])
+                placed = detection.add_archive(
+                    self.db, order.id, "later.xlsx", self._nc_sample_xlsx(), placement="product",
+                )
+                stored = next(item for item in placed["files"] if item["original_name"] == "later.xlsx")
+                self.assertIn("/product/", stored["storage_path"])
+                self.assertTrue(stored["product_upload"])
+
     def test_archive_rejects_too_many_entries_and_symlinks(self):
         self._pcr()
         row = self._one()

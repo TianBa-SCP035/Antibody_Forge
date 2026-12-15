@@ -209,7 +209,13 @@
         </label>
         <label class="manual-field">
           <span>靶点</span>
-          <ElInput v-model="manual.target_name" maxlength="128" clearable placeholder="靶点" />
+          <ElAutocomplete
+            v-model="manual.target_name"
+            :fetch-suggestions="suggestTargets"
+            maxlength="128"
+            clearable
+            placeholder="靶点"
+          />
         </label>
         <label class="manual-field">
           <span>免疫种属</span>
@@ -271,6 +277,7 @@ import { CircleCheck, Download, Edit, Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 
 import {
+  ElAutocomplete,
   ElButton,
   ElCheckbox,
   ElDialog,
@@ -284,6 +291,7 @@ import {
 } from 'element-plus'
 
 import { notifyApiError, resolveUserMessage } from '#/api/errors'
+import { fetchSerumRecordedTargets } from '#/api/serum'
 import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
 import { hasAccessCode } from '#/utils/accessCode'
 import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
@@ -394,6 +402,7 @@ export default {
   mixins: [listPageMixin, workbenchHeaderMenuMixin],
   listFilterKey: 'serumLnpHandoff',
   components: {
+    ElAutocomplete,
     ElButton,
     ElCheckbox,
     ElDialog,
@@ -435,7 +444,11 @@ export default {
   computed: {
     canEdit() {
       const user = this.userStore.userInfo
-      return hasAccessCode(user, 'serum.page.detail') && hasAccessCode(user, 'serum.lnp_handoff.edit')
+      return hasAccessCode(user, 'serum.page.detail') && (
+        hasAccessCode(user, 'serum.lnp_handoff.edit')
+        || hasAccessCode(user, 'serum.project.edit')
+        || hasAccessCode(user, 'serum.project.edit_all')
+      )
     },
     headerMenuColumns() {
       return HEADER_COLUMNS
@@ -628,6 +641,22 @@ export default {
         },
         '列表加载失败',
       )
+    },
+    async suggestTargets(query, callback) {
+      try {
+        const items = await fetchSerumRecordedTargets(String(query || ''))
+        const seen = new Set()
+        const options = []
+        for (const item of items || []) {
+          const value = String(typeof item === 'string' ? item : (item?.value || item?.label || '')).trim()
+          if (!value || seen.has(value)) continue
+          seen.add(value)
+          options.push({ value })
+        }
+        callback(options)
+      } catch {
+        callback([])
+      }
     },
     openProject(row) {
       if (row?.project_id == null || row.project_id === '') return
@@ -834,6 +863,7 @@ export default {
 }
 
 .manual-field :deep(.el-select),
+.manual-field :deep(.el-autocomplete),
 .manual-field :deep(.el-input) {
   width: 100%;
 }

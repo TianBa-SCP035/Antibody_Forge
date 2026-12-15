@@ -191,10 +191,13 @@
           <h3>ELISA 结果</h3>
           <ElButton v-if="editing" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
         </div>
-        <p v-if="!elisa.length" class="empty-line">还没有板。<template v-if="editing">加一板后可以填编号、免疫阶段、稀释度，并上传 Excel。</template></p>
+        <p v-if="!displayPlates.length" class="empty-line">还没有板。<template v-if="editing">加一板后可以填编号、免疫阶段、稀释度，并上传 Excel。</template></p>
         <ElTabs v-else v-model="activePlate" type="card">
-          <ElTabPane v-for="(plate, index) in elisa" :key="plateKey(plate, index)" :name="plateKey(plate, index)" :label="`板 ${index + 1}`">
-            <div class="plate-fields">
+          <ElTabPane v-for="(plate, index) in displayPlates" :key="plateKey(plate, index)" :name="plateKey(plate, index)" :label="plateLabel(plate, index)">
+            <div v-if="plate._fromFile" class="plate-fields">
+              <ElButton v-if="plate.has_file" size="small" @click="downloadElisa(plate)">下载</ElButton>
+            </div>
+            <div v-else class="plate-fields">
               <label>
                 二维码编号
                 <ElInput v-if="editing" v-model="plate.qr_code" size="small" maxlength="128" :disabled="saving" placeholder="手填" />
@@ -205,12 +208,12 @@
                 <ElInput v-if="editing" v-model="plate.immune_stage" size="small" maxlength="64" :disabled="saving" placeholder="手填" />
                 <span v-else class="drawer-readonly">{{ plate.immune_stage || '—' }}</span>
               </label>
-              <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(index, options)">
+              <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(plate, options)">
                 <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(plate, index)">上传 Excel</ElButton>
               </ElUpload>
               <ElButton v-if="plate.has_file" size="small" @click="downloadElisa(plate)">下载</ElButton>
               <ElButton v-if="editing && plate.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(plate)">去掉 Excel</ElButton>
-              <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(index)">删除此板</ElButton>
+              <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(plate)">删除此板</ElButton>
             </div>
             <p v-if="plate.original_name" class="file-name">{{ plate.original_name }}</p>
             <p v-if="plate._parseError" class="parse-note">{{ plate._parseError }}</p>
@@ -220,7 +223,7 @@
                 :key="sheet.index"
                 type="button"
                 :class="{ active: currentSheet(plate).index === sheet.index }"
-                @click="plate._sheet = sheet.index"
+                @click="selectSheet(plate, sheet.index)"
               >
                 {{ sheet.label }}
               </button>
@@ -233,10 +236,15 @@
                 </div>
                 <div v-for="(label, rowIndex) in plateRows" :key="label" class="od-row">
                   <span class="od-label">{{ label }}</span>
-                  <span v-for="column in 12" :key="label + column" class="od-cell">{{ formatOd(cellValue(plate, rowIndex, column - 1)) }}</span>
+                  <span
+                    v-for="column in 12"
+                    :key="label + column"
+                    class="od-cell"
+                    :class="{ 'is-positive': isPositive(plate, rowIndex, column - 1) }"
+                  >{{ formatOd(cellValue(plate, rowIndex, column - 1)) }}</span>
                 </div>
               </div>
-              <div class="dilution-col">
+              <div v-if="!plate._fromFile" class="dilution-col">
                 <div class="dilution-title">稀释度</div>
                 <template v-for="(_label, rowIndex) in plateRows" :key="'d' + rowIndex">
                   <ElInput
@@ -380,6 +388,7 @@ export default {
       targets: [],
       controls: [],
       elisa: [],
+      elisaReads: [],
       facsFiles: [],
       activePlate: '',
       plateRows: PLATE_ROWS,
@@ -417,6 +426,25 @@ export default {
     },
     previewFiles() {
       return groupDetectionFiles(this.row?.files).preview
+    },
+    displayPlates() {
+      const reads = (this.elisaReads || []).map((item) => ({
+        id: `file-${item.file_id}`,
+        _fromFile: true,
+        file_id: item.file_id,
+        _sheet: item._sheet,
+        qr_code: '',
+        immune_stage: '',
+        dilutions: ['', '', '', '', '', '', '', ''],
+        absorbance: item.absorbance,
+        positive: item.positive,
+        original_name: item.original_name || '',
+        has_file: true,
+        _parseError: item.absorbance?.matrix ? '' : '文件已保留，没解析出吸光度',
+      }))
+      const named = new Set(reads.filter((item) => item.absorbance?.matrix).map((item) => item.original_name))
+      const manual = this.elisa.filter((plate) => !(plate.original_name && named.has(plate.original_name)))
+      return [...reads, ...manual]
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -482,6 +510,41 @@ export default {
     plateKey(plate, index) {
       return plate.id ? `p-${plate.id}` : `n-${plate._key || index}`
     },
+    plateLabel(plate, index) {
+      if (plate?._fromFile) return plate.original_name || '表格'
+      const manualIndex = this.elisa.indexOf(plate)
+      return `板 ${manualIndex >= 0 ? manualIndex + 1 : index + 1}`
+    },
+    syncActivePlate() {
+      const plates = this.displayPlates
+      if (!Array.isArray(plates)) return
+      if (!plates.length) {
+        this.activePlate = ''
+        return
+      }
+      if (!plates.some((plate, index) => this.plateKey(plate, index) === this.activePlate)) {
+        this.activePlate = this.plateKey(plates[0], 0)
+      }
+    },
+    selectSheet(plate, index) {
+      if (plate?._fromFile) {
+        const found = (this.elisaReads || []).find((item) => item.file_id === plate.file_id)
+        if (found) found._sheet = index
+        return
+      }
+      plate._sheet = index
+    },
+    async refreshElisaReads(orderId, seq) {
+      try {
+        const data = await fetchDetectionProduct(orderId)
+        if (!this.active || !this.modelValue || seq !== this.openSeq || this.row?.id !== orderId) return
+        this.elisaReads = (data?.elisa_reads || []).map((item) => ({ ...item }))
+        this.noteVersion(data)
+        this.syncActivePlate()
+      } catch {
+        // 文件已经传上，吸光度等下次打开再解析。
+      }
+    },
     fileExt(name) {
       return extensionOf(name).toUpperCase()
     },
@@ -537,10 +600,11 @@ export default {
       this.orderFileUploading = true
       const run = this._fileUploadChain.then(async () => {
         if (!this.active || seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
-        const saved = await uploadDetectionFile(orderId, options.file)
+        const saved = await uploadDetectionFile(orderId, options.file, 'product')
         if (this.active && seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
           this.$emit('order-change', saved)
         }
+        if (this.active && seq === this.openSeq && this.row?.id === orderId) await this.refreshElisaReads(orderId, seq)
         return saved
       })
       const last = run.then(() => {}, () => {})
@@ -650,11 +714,9 @@ export default {
         _sheet: item._sheet,
         _parseError: '',
       }))
+      this.elisaReads = (data?.elisa_reads || []).map((item) => ({ ...item }))
       this.facsFiles = data?.facs_files || []
-      if (!this.elisa.length) this.activePlate = ''
-      else if (!this.elisa.some((plate, index) => this.plateKey(plate, index) === this.activePlate)) {
-        this.activePlate = this.plateKey(this.elisa[0], 0)
-      }
+      this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
     },
@@ -674,6 +736,7 @@ export default {
       this.targets = []
       this.controls = []
       this.elisa = []
+      this.elisaReads = []
       this.facsFiles = []
       this.activePlate = ''
       this.savedSnapshot = this.serializeState()
@@ -805,7 +868,9 @@ export default {
       this.elisa.push(plate)
       this.activePlate = this.plateKey(plate, this.elisa.length - 1)
     },
-    async removePlate(index) {
+    async removePlate(plate) {
+      const index = typeof plate === 'number' ? plate : this.elisa.indexOf(plate)
+      if (index < 0 || index >= this.elisa.length) return
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
       const seq = this.openSeq
@@ -827,7 +892,9 @@ export default {
         if (seq === this.openSeq) this.saving = false
       }
     },
-    async uploadElisa(index, options) {
+    async uploadElisa(target, options) {
+      const index = typeof target === 'number' ? target : this.elisa.indexOf(target)
+      if (index < 0 || index >= this.elisa.length) return
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row.id
       const seq = this.openSeq
@@ -900,6 +967,10 @@ export default {
       }
     },
     async downloadElisa(plate) {
+      if (plate?._fromFile) {
+        await this.downloadOrderFile({ id: plate.file_id, original_name: plate.original_name })
+        return
+      }
       const seq = this.openSeq
       const orderId = this.row?.id
       try {
@@ -934,6 +1005,11 @@ export default {
       const number = Number(value)
       if (!Number.isFinite(number)) return ''
       return number.toFixed(4)
+    },
+    isPositive(plate, rowIndex, columnIndex) {
+      const sheet = this.currentSheet(plate)
+      const mask = sheet && Array.isArray(sheet.positive) ? sheet.positive : plate?.positive
+      return Boolean(mask?.[rowIndex]?.[columnIndex])
     },
     async uploadFacs(options) {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
@@ -1121,24 +1197,28 @@ export default {
 }
 
 .product-files {
+  --product-file-card-w: 160px;
+  --product-file-card-h: 151px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
   margin: 0 0 12px;
 }
 
 .product-titer-upload {
-  display: block;
-}
-
-.product-titer-upload :deep(.el-upload),
-.product-titer-upload :deep(.el-upload-dragger) {
-  width: 100%;
+  flex: 0 0 var(--product-file-card-w);
+  width: var(--product-file-card-w);
 }
 
 .product-titer-upload :deep(.el-upload-dragger) {
-  height: 132px;
-  padding: 0;
+  box-sizing: border-box;
+  width: var(--product-file-card-w);
+  height: var(--product-file-card-h);
+  padding: 6px 4px;
   display: flex;
   align-items: center;
   justify-content: center;
+  overflow: hidden;
   border: 1px dashed var(--el-border-color);
   border-radius: 10px;
   background: var(--el-fill-color-lighter);
@@ -1150,19 +1230,24 @@ export default {
 }
 
 .dragger-wrapper {
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 2px;
   text-align: center;
 }
 
 .upload-icon {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: var(--el-color-primary-light-5);
-  font-size: 40px;
+  font-size: 32px;
 }
 
 .product-titer-upload :deep(.el-upload__text) {
   color: var(--el-text-color-regular);
-  font-size: 15px;
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .product-titer-upload :deep(.el-upload__text em) {
@@ -1172,13 +1257,17 @@ export default {
 }
 
 .product-titer-upload :deep(.el-upload__tip) {
-  margin-top: 8px;
+  margin-top: 4px;
   color: var(--el-text-color-secondary);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
 }
 
 .product-file-preview {
-  margin-top: 12px;
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
 }
 
 .product-file-preview-title {
@@ -1228,13 +1317,19 @@ export default {
 }
 
 .product-file-card {
-  width: 160px;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: var(--product-file-card-w);
+  height: var(--product-file-card-h);
   padding: 0;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 10px;
   background: var(--el-bg-color);
   color: inherit;
+  font: inherit;
   text-align: left;
+  appearance: none;
   cursor: pointer;
 }
 
@@ -1244,6 +1339,7 @@ export default {
 
 .file-preview-area {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: center;
   height: 88px;
@@ -1283,17 +1379,20 @@ export default {
 }
 
 .file-name-text {
+  overflow: hidden;
   color: var(--el-text-color-primary);
   font-size: 13px;
   font-weight: 500;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-meta-text {
   margin-top: 4px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+  line-height: 18px;
 }
 
 .product-file-empty {
@@ -1475,6 +1574,12 @@ p.product-hint {
 
 .od-grid.has-data .od-cell:not(:empty) {
   background: var(--el-fill-color-light);
+}
+
+.od-grid.has-data .od-cell.is-positive {
+  background: var(--el-color-danger-light-8);
+  color: var(--el-color-danger);
+  font-weight: 600;
 }
 
 .dilution-col {

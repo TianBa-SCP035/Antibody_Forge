@@ -50,7 +50,7 @@ import { ElButton, ElDialog, ElMessageBox, ElUpload } from 'element-plus'
 import { notifyApiError } from '#/api/errors'
 import { deleteDetectionFile, downloadDetectionFile, uploadDetectionFile } from '#/api/molecularDetection'
 import { downloadBlob } from '#/utils/file-resource'
-import { groupDetectionFiles } from './detectionFiles'
+import { groupDetectionFiles, sequencingFiles } from './detectionFiles'
 
 const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
 
@@ -67,7 +67,7 @@ export default {
   },
   computed: {
     groups() {
-      return groupDetectionFiles(this.row.files)
+      return groupDetectionFiles(sequencingFiles(this.row.files))
     },
     preview() {
       return this.groups.archives.find(group => group.zip.id === this.previewId)

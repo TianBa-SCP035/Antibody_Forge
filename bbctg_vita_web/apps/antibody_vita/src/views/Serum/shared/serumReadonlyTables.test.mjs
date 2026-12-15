@@ -15,7 +15,9 @@ async function renderTable(source, row, canEdit) {
   const app = createSSRApp({
     render: compile(source),
     data: () => ({
-      canEdit, group: {}, showAntigenLnpColumns: true,
+      canEdit, group: {},
+      hasLnpAntigen: row?.antigen_type === 'LNP',
+      showAntigenLnpColumns: row?.antigen_type === 'LNP',
       postForm: { antigens: [row] }, getStepsForGroup: () => [row],
       getAntigenDisplay: () => '完整显示名称',
     }),

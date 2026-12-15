@@ -246,6 +246,24 @@ def _exact_day(value: Any, label: str) -> date | None:
         raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD：{text}") from exc
 
 
+_LEGACY_PRODUCT_FILES = {
+    "DET-261210-AT3AUY": frozenset({
+        "IFNA-H-对照板.xlsx",
+        "IFNA-H-BC-6.xlsx",
+        "IFNA-H-BC-7.xlsx",
+    }),
+}
+
+
+def is_product_upload(order_no: str | None, storage_path: str | None, original_name: str | None) -> bool:
+    """产物实验详情传的文件。新的放在 product 目录；这一单已经传进测序目录的三张表也算。"""
+    path = str(storage_path or "").replace("\\", "/")
+    if "/product/" in path:
+        return True
+    names = _LEGACY_PRODUCT_FILES.get(str(order_no or ""))
+    return bool(names and original_name in names)
+
+
 def _files_by_order(db: Session, order_ids: list[int]) -> dict[int, list[dict[str, Any]]]:
     if not order_ids:
         return {}
@@ -286,9 +304,14 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     payload = []
     for row in rows:
         code, batch, count = hints.get(row.source_transfection_id, (None, None, None))
+        order_files = files.get(row.id, [])
+        for item in order_files:
+            item["product_upload"] = is_product_upload(
+                row.detection_order_id, item.get("storage_path"), item.get("original_name"),
+            )
         payload.append({
             **row.to_dict(),
-            "files": files.get(row.id, []),
+            "files": order_files,
             "pcr_rows": plates.get(row.source_transfection_id, []),
             "source_synthesis_code": code,
             "source_batch_label": batch,
@@ -738,6 +761,7 @@ def add_archive(
     content: bytes,
     uploaded_by: str | None = None,
     mime_type: str | None = None,
+    placement: str | None = None,
 ) -> dict[str, Any]:
     """存下 zip 或单个文件。zip 里每个文件各记一行，供单独下载。再传一份另记一行，不删上一份。"""
     name = upload_filename(filename)
@@ -749,6 +773,8 @@ def add_archive(
     actor = (uploaded_by or "").strip() or None
     token = secrets.token_hex(8)
     folder = f"detection_synthesis/{row.detection_order_id}/{token}"
+    if (placement or "").strip() == "product":
+        folder = f"detection_synthesis/{row.detection_order_id}/product/{token}"
     written: list[Path] = []
     try:
         if is_archive:
@@ -792,10 +818,19 @@ def add_archive(
     return serialize_rows(db, [row])[0]
 
 
-def upload_file(db: Session, order_id: int, upload: UploadFile, uploaded_by: str | None = None) -> dict[str, Any]:
+def upload_file(
+    db: Session,
+    order_id: int,
+    upload: UploadFile,
+    uploaded_by: str | None = None,
+    placement: str | None = None,
+) -> dict[str, Any]:
     name = upload_filename(upload.filename)
     content = read_limited(upload, label=name)
-    return add_archive(db, order_id, name, content, uploaded_by=uploaded_by, mime_type=upload.content_type)
+    return add_archive(
+        db, order_id, name, content,
+        uploaded_by=uploaded_by, mime_type=upload.content_type, placement=placement,
+    )
 
 
 def delete_file(db: Session, file_id: int) -> dict[str, Any]:

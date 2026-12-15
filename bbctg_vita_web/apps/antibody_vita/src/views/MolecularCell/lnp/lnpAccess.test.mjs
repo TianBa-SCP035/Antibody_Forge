@@ -136,7 +136,7 @@ test('库存只读保留模板、详情及图片；单格、批量、入库、�
   const vm = stock.create()
   vm.detailQc = [{ id: 2, kind: vm.qcKinds[0], objectUrl: 'blob:demo' }]
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, ['入库模板', '出库模板', '预览'])
+  assert.deepEqual(read.buttons, ['入库模板', '出库模板', '导出所选', '预览'])
   assert.ok(!read.controls.ElImageViewer)
   await vm.previewQc(vm.detailQc[0])
   assert.equal((await display(vm, row)).controls.ElImageViewer['url-list'][0], 'blob:demo')

@@ -192,6 +192,11 @@ def review_checkout(
     return success(service.review_checkout(db, data.model_dump(), reviewer=actor_name(current_user)))
 
 
+@router.post("/stock/export", dependencies=[require(PAGE_PERMISSION)])
+def export_stocks(data: ListRequest | None = None, db: Session = Depends(get_db)):
+    return service.export_stocks(db, data.model_dump() if data else {})
+
+
 @router.post("/export", dependencies=[require_managed_view(*MRNA_CHECKOUT_READ)])
 def export_checkouts(
     data: ListRequest | None = None, db: Session = Depends(get_db),

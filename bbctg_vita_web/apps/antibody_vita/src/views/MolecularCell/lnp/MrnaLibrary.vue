@@ -20,6 +20,15 @@
       subtitle="模板与批量操作在查询旁的高级操作中。"
       :summary="`预警 ${alertCount} 条`"
     >
+      <ElButton
+        :icon="Download"
+        :loading="exporting"
+        :disabled="loading || !selectedCount"
+        :title="selectedCount ? `按库位置导出本页已勾选的 ${selectedCount} 条，一个位置一行` : '请先在本页勾选库存，翻页或重查会清空勾选'"
+        @click="exportSelected"
+      >
+        {{ exportLabel }}
+      </ElButton>
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
     </WorkbenchPageHeader>
 
@@ -50,10 +59,13 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
+      <p class="list-scope-hint">勾选和「导出所选」只针对当前页。一个库位置一行，翻页、重查或切换视图会清空勾选。</p>
       <div ref="listTableBody" class="list-table-body">
       <ElTable
         v-if="viewMode === 'workbench'"
+        ref="stockTable"
         v-loading="loading"
+        row-key="id"
         :height="listTableHeight"
         :data="list"
         size="large"
@@ -65,7 +77,9 @@
         :header-cell-class-name="headerCellClassName"
         @header-click="onTableHeaderClick"
         @row-click="openDrawer"
+        @selection-change="onSelectionChange"
       >
+        <ElTableColumn type="selection" width="46" align="center" :resizable="false" />
         <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="116" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
@@ -120,7 +134,12 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchSheet v-else :empty-text="hasListConditions ? '没有符合条件的 mRNA 库存' : '还没有 mRNA 库存'" :actions-width="canManage ? 172 : 108">
+      <WorkbenchSheet v-else
+        :empty-text="hasListConditions ? '没有符合条件的 mRNA 库存' : '还没有 mRNA 库存'"
+        :actions-width="canManage ? 172 : 108"
+        @checkbox-change="onSheetCheckbox"
+        @checkbox-all="onSheetCheckbox"
+      >
         <template #actions="{ row }">
           <WorkbenchRowActionGroup @mousedown.stop @dblclick.stop>
             <ElButton
@@ -246,7 +265,7 @@
 </template>
 
 <script>
-import { Delete, Plus, Upload, View } from '@element-plus/icons-vue'
+import { Delete, Download, Plus, Upload, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
@@ -277,6 +296,7 @@ import {
   deleteMrnaStock,
   downloadMrnaCheckoutTemplate,
   downloadMrnaStockTemplate,
+  exportMrnaStocks,
   fetchMrnaQc,
   fetchMrnaStocks,
   importMrnaCheckouts,
@@ -301,7 +321,7 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
-import { downloadListExcel } from '#/utils/downloadExcel'
+import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { canManageModule } from '#/utils/molecularManage'
 import { orderListHeaders } from '../orderListHeaders'
@@ -361,13 +381,17 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { Delete, Plus, Upload, View }
+    return { Delete, Download, Plus, Upload, View }
   },
   data() {
     return {
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
       loading: false,
+      sheetCheckbox: true,
+      selectedRows: [],
+      sheetSelected: [],
+      exporting: false,
       showAdvancedOps: false,
       creating: false,
       deletingId: null,
@@ -441,6 +465,12 @@ export default {
           ],
         },
       ]
+    },
+    selectedCount() {
+      return this.selectedStockRows().length
+    },
+    exportLabel() {
+      return this.selectedCount ? `导出所选（${this.selectedCount}）` : '导出所选'
     },
     detailQcGroups() {
       const order = [...new Set([...this.qcKinds, ...this.detailQc.map((item) => item.kind)])]
@@ -591,6 +621,7 @@ export default {
     async toggleViewMode() {
       if (!await this.flushAllEdits()) return
       this.discardDrawer()
+      this.clearStockSelection()
       return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     display(key) {
@@ -601,7 +632,42 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
+    selectedStockRows() {
+      return this.isExcelMode ? this.sheetSelected : this.selectedRows
+    },
+    onSelectionChange(rows) {
+      this.selectedRows = rows || []
+    },
+    onSheetCheckbox() {
+      this.sheetSelected = this.sheetEl('table')?.getCheckboxRecords?.() || []
+    },
+    clearStockSelection() {
+      this.selectedRows = []
+      this.sheetSelected = []
+      this.$refs?.stockTable?.clearSelection?.()
+      this.sheetEl('table')?.clearCheckboxRow?.()
+    },
+    async exportSelected() {
+      if (this.loading || this.exporting) return
+      const ids = this.selectedStockRows().map((row) => row.id).filter(Boolean)
+      if (!ids.length) {
+        ElMessage.warning('请先勾选要导出的库存')
+        return
+      }
+      this.exporting = true
+      try {
+        await downloadListExcel(
+          () => exportMrnaStocks({ ids }),
+          `mRNA库位置_${excelTimestamp()}.xlsx`,
+        )
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '导出失败' } })
+      } finally {
+        this.exporting = false
+      }
+    },
     async getList(options = {}) {
+      this.clearStockSelection()
       const request = workbenchCrudMixin.methods.getList.call(this, options)
       this.stockReload = options.silent ? { request, ...options } : null
       try {
@@ -875,6 +941,13 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.list-scope-hint {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .qc-batch {
   display: flex;
   flex-direction: column;

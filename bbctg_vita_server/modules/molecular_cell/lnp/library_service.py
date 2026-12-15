@@ -23,6 +23,7 @@ from core.errors import ConflictError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularMrnaCheckout, MolecularMrnaQcImage, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import (
+    display_one_decimal,
     format_quantity,
     inbound_from_parts,
     parse_quantity,
@@ -101,8 +102,10 @@ def serialize_stock(row: _S) -> dict[str, Any]:
     locations = list(row.locations or [])
     data["locations"] = locations
     data["location_text"] = "、".join(locations)
+    for key in ("conc", "tube_volume", "inbound_total"):
+        data[key] = display_one_decimal(data.get(key))
     remaining = stock_remaining(row.inbound_total, row.outbound_total)
-    data["stock_total"] = format_quantity(remaining) if remaining is not None else None
+    data["stock_total"] = display_one_decimal(remaining) if remaining is not None else None
     data["stock_alert"] = stock_alert(row.inbound_total, row.outbound_total)
     return data
 
@@ -191,11 +194,10 @@ def _apply_parts(db: Session, row: _S, payload: dict[str, Any]) -> None:
                 setattr(row, key, format_quantity(number))
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key)))
-    computed = inbound_from_parts(row.conc, row.tube_volume, row.tube_count)
-    if computed is not None:
-        row.inbound_total = computed
-    elif any(key in payload for key in ("conc", "tube_volume", "tube_count")):
-        row.inbound_total = None
+    part_keys = ("conc", "tube_volume", "tube_count")
+    if any(key in payload for key in part_keys):
+        # 只在这次改了浓度、体积或管数时重算。改种属、批号不把旧总量按新公式改写。
+        row.inbound_total = inbound_from_parts(row.conc, row.tube_volume, row.tube_count)
     elif "inbound_total" in payload:
         text = payload.get("inbound_total")
         if text is None or str(text).strip() == "":
@@ -482,6 +484,69 @@ def _selected_checkout_ids(raw: Any) -> list[int]:
     if len(ids) > 200:
         raise ValueError("一次最多导出 200 张申请单")
     return ids
+
+
+STOCK_EXPORT_HEADERS = (
+    "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "下单量", "靶点", "种属", "建库编号",
+)
+
+
+def _selected_stock_ids(raw: Any) -> list[int]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("请先勾选库存")
+    ids: list[int] = []
+    seen: set[int] = set()
+    for value in raw:
+        if isinstance(value, bool):
+            raise ValueError("请先勾选库存")
+        try:
+            number = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("请先勾选库存") from exc
+        if number <= 0:
+            raise ValueError("请先勾选库存")
+        if number not in seen:
+            seen.add(number)
+            ids.append(number)
+    if len(ids) > 200:
+        raise ValueError("一次最多导出 200 条库存")
+    return ids
+
+
+def export_stocks(db: Session, data: dict[str, Any]):
+    """勾选的库存按库位置拆行。一个位置一行，管数仍是没进位的原数。没有位置的不写出。"""
+    wanted = _selected_stock_ids((data or {}).get("ids"))
+    found = db.scalars(select(_S).where(_S.id.in_(wanted))).all()
+    by_id = {int(row.id): row for row in found}
+    if any(item not in by_id for item in wanted):
+        raise ValueError("勾选的库存不存在")
+    rows: list[list[Any]] = []
+    for item in wanted:
+        stock = serialize_stock(by_id[item])
+        for code in stock["locations"]:
+            rows.append([
+                stock.get("library_no"),
+                stock.get("target_name"),
+                stock.get("species"),
+                stock.get("segment"),
+                stock.get("batch_no"),
+                code,
+                stock.get("conc"),
+                stock.get("tube_count"),
+                stock.get("order_qty"),
+                stock.get("target_name"),
+                stock.get("species"),
+                stock.get("library_no"),
+            ])
+    if not rows:
+        raise ValueError("勾选的库存还没有库位置")
+    output, filename = build_list_workbook(
+        sheet_title="mRNA库位置",
+        filename_prefix="mRNA库位置",
+        headers=list(STOCK_EXPORT_HEADERS),
+        rows=rows,
+    )
+    return xlsx_response(output, filename)
 
 
 def export_checkouts(db: Session, data: dict[str, Any], *, include_location: bool = True):

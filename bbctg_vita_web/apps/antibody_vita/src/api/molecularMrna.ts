@@ -78,6 +78,15 @@ export function reviewMrnaCheckout(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/checkout/review`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function exportMrnaStocks(data: Record<string, unknown>) {
+  return requestClient.download(`${BASE}/stock/export`, {
+    data,
+    method: 'POST',
+    timeout: UPLOAD_TIMEOUT,
+    ...downloadConfig,
+  });
+}
+
 export function exportMrnaCheckouts(data: Record<string, unknown>) {
   return requestClient.download(`${BASE}/export`, {
     data,

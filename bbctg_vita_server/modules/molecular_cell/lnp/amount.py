@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any
 
 WARN_UG = Decimal("600")
+_ONE_DECIMAL = Decimal("0.1")
+_UG_PER_NG = Decimal(1000)
 _NUMBER = re.compile(r"^[+-]?\d+(?:\.\d+)?")
 _LIPID = re.compile(r"\(([^)]+)\)")
 
@@ -49,12 +51,27 @@ def format_quantity(value: Decimal) -> str:
     return text or "0"
 
 
+def format_one_decimal(value: Decimal) -> str:
+    """四舍五入到一位小数，0 也写成 0.0。"""
+    return format(value.quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP), "f")
+
+
+def display_one_decimal(value: Any) -> Any:
+    """能解析的数量按一位小数显示。空的和不是数字的原文留下。"""
+    number = parse_quantity(value)
+    if number is None:
+        return value
+    return format_one_decimal(number)
+
+
 def inbound_from_parts(conc: Any, volume: Any, tubes: Any) -> str | None:
-    """入库总量 = 手填浓度 × 单管体积 × 管数。缺一项就不算。"""
+    """入库总量 ug = 浓度 ng/ul × 单管体积 ul × 管数 ÷ 1000。管数不进位。浓度和体积先按显示的一位小数算。缺一项就不算。"""
     parts = [parse_quantity(conc), parse_quantity(volume), parse_quantity(tubes)]
     if any(part is None for part in parts):
         return None
-    return format_quantity(parts[0] * parts[1] * parts[2])
+    shown_conc = parts[0].quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
+    shown_volume = parts[1].quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
+    return format_one_decimal(shown_conc * shown_volume * parts[2] / _UG_PER_NG)
 
 
 def stock_remaining(inbound: Any, outbound: Any) -> Decimal | None:
@@ -70,10 +87,11 @@ def stock_alert(inbound: Any, outbound: Any) -> bool:
 
 
 def whole_tube_count(value: Any) -> int | None:
+    """占库位置的孔数。有小数就进一，4.6 占 5 个。0 和空不占。"""
     number = parse_quantity(value)
-    if number is None or number <= 0 or number != number.to_integral_value():
+    if number is None or number <= 0:
         return None
-    return int(number)
+    return int(number.to_integral_value(rounding=ROUND_CEILING))
 
 
 def join_unique(values: list[Any], sep: str) -> str | None:

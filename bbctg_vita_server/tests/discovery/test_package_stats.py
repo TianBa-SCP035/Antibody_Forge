@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from db.session import get_db
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
+from models.immunology import SerumImmProject
 from models.target import Target
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PERMISSIONS, UserContext, get_user_context
@@ -19,7 +20,7 @@ from support import DbTestCase
 
 
 class PackageStatsTests(DbTestCase):
-    tables = (Target, TargetProjectStatistics)
+    tables = (Target, TargetProjectStatistics, SerumImmProject)
 
     def _row(self, **fields):
         payload = {
@@ -82,6 +83,63 @@ class PackageStatsTests(DbTestCase):
                 self.assertEqual((summary["human_gap"], summary["dual_gap"]), (2, 5))
         self.assertEqual(service.list_rows(self.db, {**params, "view": "gap"})["total"], 2)
         self.assertEqual(service.list_rows(self.db, {"owner": "%"})["total"], 0)
+
+    def test_immune_info_counts_each_experiment_once_per_target_and_mouse(self):
+        self._row(mouse_type="RN", statistics_status="PENDING", statistics_time=None)
+        self._row(mouse_type="RM")
+        self._row(mouse_type="RL")
+        self._row(snum="21R011", name="CD28", mouse_type="RN")
+        self.db.add_all([
+            SerumImmProject(
+                experiment_id="E1", target_codes=["20R241", "21R011", "20R241"],
+                mouse_strain_category="RN、RN-KO、RN-VM、RL-KO", project_status="待采血",
+            ),
+            SerumImmProject(
+                experiment_id="E2", target_codes=["20r241"], mouse_strain_category="RNVM",
+                mouse_strain="RM", project_status="待采血",
+            ),
+            SerumImmProject(
+                experiment_id="E3", target_codes=["20R241"], mouse_strain_category="RN-VR", project_status="结题",
+            ),
+            SerumImmProject(
+                experiment_id="E4", target_codes=["20R241"], mouse_strain_category="RN", project_status="deleted",
+            ),
+            SerumImmProject(
+                experiment_id="E5", target_codes=["20R2410"], target_name="GUCY2C",
+                mouse_strain_category="RM", project_status="结题",
+            ),
+            SerumImmProject(experiment_id="E6", target_codes=None, mouse_strain_category="RM"),
+        ])
+        self.db.commit()
+        listed = service.list_rows(self.db)
+        info = {(row["snum"], row["mouse_type"]): row["immune_info"] for row in listed["items"]}
+        self.assertEqual(listed["total"], 4)
+        self.assertEqual(listed["summary"]["human_gap"], 6)
+        self.assertEqual(info["20R241", "RN"], {
+            "total": 3,
+            "statuses": [{"status": "待采血", "count": 2}, {"status": "结题", "count": 1}],
+        })
+        single = {"total": 1, "statuses": [{"status": "待采血", "count": 1}]}
+        self.assertEqual(info["20R241", "RL"], single)
+        self.assertEqual(info["21R011", "RN"], single)
+        self.assertEqual(info["20R241", "RM"], {"total": 0, "statuses": []})
+        page = service.list_rows(self.db, {"mouse_type": "RN", "limit": 1, "page": 2})
+        self.assertEqual(page["items"][0]["immune_info"], info["20R241", "RN"])
+
+    def test_immune_info_uses_strain_if_category_empty_and_updates_on_save_and_refresh(self):
+        row = self._row()
+        project = SerumImmProject(experiment_id="E1", target_codes=[row.snum], mouse_strain="RLKO、RL")
+        self.db.add(project)
+        self.db.commit()
+        saved = service.save_business(self.db, {"id": row.id, "project_status": "不可补挑"})
+        self.assertEqual(saved["immune_info"], {"total": 1, "statuses": [{"status": "未填状态", "count": 1}]})
+        project.project_status = "已检测"
+        self.db.commit()
+        refreshed = service.refresh_row(
+            self.db, row.id, fetcher=lambda *_: dict.fromkeys(affinity_bind.COUNT_FIELDS, 0)
+        )["item"]
+        self.assertEqual(refreshed["immune_info"], {"total": 1, "statuses": [{"status": "已检测", "count": 1}]})
+        self.assertEqual(refreshed["project_status"], "不可补挑")
 
     def test_expected_below_existing_gap_is_zero(self):
         row = self._row(human_existing_package_count=10, human_expected_package_count=0, human_package_gap=0)

@@ -39,7 +39,9 @@
 - **接口**：`POST /api/discovery/package-stats/list` 只读查询；同前缀下 `/save` 保存人工字段，`/refresh` 刷新单行统计。
 - **权限**：只有 `discovery.page.package_stats` 能看见并打开。开关 `menu.discovery.package_stats`。
 
-每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。列表只读本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
+每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。分包数据来自本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
+
+「免疫信息」在查询时按当前页的靶点编号匹配 `serum_imm_project.target_codes`，显示实验总数和各 `project_status` 的数量。按归类鼠型 `mouse_strain_category` 的 RM、RL、RN 前缀归组，归类为空时取品系 `mouse_strain`。多靶点、多鼠型分别统计，同一实验在每个组合下只计一次。已删除、缺少靶点编号或无法识别鼠型的记录不计入。无匹配时显示「—」。
 
 四项计数和缺口只在统计成功或确认无记录后展示。待统计、统计中、失败时保留上次成功值；从未成功过显示「待统计」或「统计失败」，不把默认 0 当成结果。缺口是 `max(预期 - 现有, 0)`，改预期时当场重算，不再请求 ONE。统计任务不改预期包数、负责人、课题状态和 PM 反馈。
 

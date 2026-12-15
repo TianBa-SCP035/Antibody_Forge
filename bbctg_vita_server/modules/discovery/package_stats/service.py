@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import json
+from collections import Counter
 from datetime import datetime
 
-from sqlalchemy import func, or_
+from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from core.errors import BusinessError, NotFoundError
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
+from models.immunology import SerumImmProject
 from models.target import Target
+from utils.filter_values import coerce_target_codes
+from utils.normalize import split_tokens
 
 MOUSE_TYPES = affinity_bind.MOUSE_TYPES
 LINKAGE_STATUSES = frozenset({"可补挑的都补完", "不可补挑"})
@@ -56,13 +61,50 @@ def _pair(snum: str, mouse: str) -> tuple[str, str]:
     return (snum or "").strip().upper(), (mouse or "").strip().upper()
 
 
-def _row_dict(row: TargetProjectStatistics) -> dict:
+def _immune_counts(db: Session, rows: list[TargetProjectStatistics]) -> dict[tuple[str, str], Counter[str]]:
+    """只查当前页的靶点。一个实验在每个靶点、鼠型组合下只计一次。"""
+    counts = {_pair(row.snum, row.mouse_type): Counter() for row in rows}
+    if not counts:
+        return counts
+
+    codes = sorted({code for code, _ in counts if code})
+    project = SerumImmProject
+    projects = db.query(
+        project.target_codes, project.mouse_strain_category, project.mouse_strain, project.project_status
+    ).filter(
+        or_(project.project_status.is_(None), project.project_status != "deleted"),
+        func.json_overlaps(func.upper(func.nullif(cast(project.target_codes, String), "null")), json.dumps(codes)),
+    )
+    for target_codes, category, strain, status in projects:
+        targets = {code.upper() for code in coerce_target_codes(target_codes)}
+        # 归类鼠型可同时含 RN、RN-KO、RN-VM 等，老记录可能只填了品系。
+        mice = {part[:2].upper() for part in (split_tokens(category) or split_tokens(strain))}
+        for code in targets:
+            for mouse in mice.intersection(MOUSE_TYPES):
+                if (code, mouse) in counts:
+                    counts[code, mouse][(status or "").strip() or "未填状态"] += 1
+    return counts
+
+
+def _row_dict(row: TargetProjectStatistics, immune_counts: Counter[str]) -> dict:
     item = row.to_dict()
+    item["immune_info"] = {
+        "total": sum(immune_counts.values()),
+        "statuses": [
+            {"status": status, "count": count}
+            for status, count in sorted(immune_counts.items(), key=lambda pair: (-pair[1], pair[0]))
+        ],
+    }
     confirmed = counts_confirmed(row)
     item["counts_confirmed"] = confirmed
     item["needs_linkage"] = needs_linkage(row)
     item["gap_hint"] = gap_hint(row.human_package_gap or 0, row.human_monkey_package_gap or 0) if confirmed else ""
     return item
+
+
+def _row_dicts(db: Session, rows: list[TargetProjectStatistics]) -> list[dict]:
+    counts = _immune_counts(db, rows)
+    return [_row_dict(row, counts[_pair(row.snum, row.mouse_type)]) for row in rows]
 
 
 def sync_base_rows(db: Session) -> dict:
@@ -167,7 +209,7 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
         func.count(TargetProjectStatistics.id), func.count(func.distinct(TargetProjectStatistics.snum))
     ).one()
     return {
-        "items": [_row_dict(row) for row in rows],
+        "items": _row_dicts(db, rows),
         "total": total,
         "page": page,
         "limit": limit,
@@ -220,7 +262,7 @@ def save_business(db: Session, payload: dict) -> dict:
     _apply_gaps(row)
     db.commit()
     db.refresh(row)
-    return _row_dict(row)
+    return _row_dicts(db, [row])[0]
 
 
 def _count(value, label: str) -> int:
@@ -314,7 +356,7 @@ def refresh_row(db: Session, row_id: int, *, fetcher=affinity_bind.package_stati
         raise BusinessError(str(exc)) from exc
     wrote = _write_counts(db, row, claimed, counts, "SUCCESS")
     db.expire_all()
-    return {"skipped": not wrote, "item": _row_dict(_get_row(db, row.id))}
+    return {"skipped": not wrote, "item": _row_dicts(db, [_get_row(db, row.id)])[0]}
 
 
 def _mark_no_data(db: Session, row: TargetProjectStatistics) -> str:

@@ -2,7 +2,7 @@
   <div class="workbench-list-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <WorkbenchPageHeader
       title="分包统计"
-      subtitle="按靶点和鼠型查看两类数据包的覆盖与缺口。未确认的统计值显示为「—」。"
+      subtitle="按靶点和鼠型查看免疫实验、两类数据包的覆盖与缺口。未确认的统计值显示为「—」。"
       :summary="summaryText"
     />
 
@@ -94,6 +94,23 @@
                 <span v-else class="cell-caption">—</span>
               </template>
             </ElTableColumn>
+          </ElTableColumn>
+          <ElTableColumn label="免疫信息" width="204">
+            <template #default="{ row }">
+              <div v-if="row.immune_info?.total" class="immune-info">
+                <span class="immune-total">共 {{ row.immune_info.total }} 项</span>
+                <ElTag
+                  v-for="item in row.immune_info.statuses"
+                  :key="item.status"
+                  :type="getSerumProjectStatusTagType(item.status)"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ item.status }} × {{ item.count }}
+                </ElTag>
+              </div>
+              <span v-else class="cell-caption">—</span>
+            </template>
           </ElTableColumn>
           <ElTableColumn label="课题状态" min-width="152" align="center">
             <template #default="{ row }">
@@ -191,6 +208,7 @@ import { fetchPackageStats, PACKAGE_STATS_EDIT, refreshPackageStats, savePackage
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
+import { getSerumProjectStatusTagType } from '#/utils/serumProjectStatus'
 
 const PAGE_SIZES = [20, 50, 100, 200]
 const COUNT_FIELDS = [
@@ -330,6 +348,7 @@ export default {
     },
   },
   methods: {
+    getSerumProjectStatusTagType,
     async getList(options) {
       if (this.listDisposed) return
       const pending = this.loadListPage(fetchPackageStats, '加载分包统计失败', options)
@@ -592,6 +611,27 @@ export default {
 .gap-value.ok {
   color: var(--el-color-success-dark-2);
   background: var(--el-color-success-light-9);
+}
+
+.immune-info {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.immune-total {
+  margin-right: 2px;
+  font-size: var(--list-caption-font-size);
+  white-space: nowrap;
+}
+
+.immune-info .el-tag {
+  max-width: 100%;
+  height: auto;
+  line-height: 18px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .state.with-dot {

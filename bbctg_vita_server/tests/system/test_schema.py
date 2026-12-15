@@ -56,7 +56,12 @@ def _tables():
 
 def _type(value):
     value = re.sub(r"\s+", "", value.upper()).replace("NUMERIC(", "DECIMAL(")
-    return {"INTEGER": "INT", "BOOL": "BOOLEAN", "TINYINT(1)": "BOOLEAN"}.get(value, value)
+    return {
+        "INTEGER": "INT",
+        "INTEGERUNSIGNED": "INTUNSIGNED",
+        "BOOL": "BOOLEAN",
+        "TINYINT(1)": "BOOLEAN",
+    }.get(value, value)
 
 
 def _key(value):

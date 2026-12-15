@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func, text
+from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -549,28 +550,31 @@ class TargetProjectStatistics(Base):
         {"comment": "靶点项目数据包统计表"},
     )
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(mysql.BIGINT(unsigned=True), "mysql"),
+        primary_key=True, autoincrement=True, comment="主键",
+    )
     snum: Mapped[str] = mapped_column(String(100), nullable=False, comment="靶点编码")
     name: Mapped[str] = mapped_column(String(100), nullable=False, comment="靶点")
     mouse_type: Mapped[str] = mapped_column(String(20), nullable=False, comment="鼠型")
     human_binding_clone_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="结合克隆数量（人）"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="结合克隆数量（人）"
     )
     human_monkey_binding_clone_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="结合克隆数量（人、猴）"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="结合克隆数量（人、猴）"
     )
     human_expected_package_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="人预期数据包"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="人预期数据包"
     )
     human_existing_package_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="人现有数据包"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="人现有数据包"
     )
     human_package_gap: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), comment="人数据包缺口")
     human_monkey_expected_package_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="人猴预期数据包"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="人猴预期数据包"
     )
     human_monkey_existing_package_count: Mapped[int] = mapped_column(
-        Integer, nullable=False, server_default=text("0"), comment="人猴现有数据包"
+        mysql.INTEGER(unsigned=True), nullable=False, server_default=text("0"), comment="人猴现有数据包"
     )
     human_monkey_package_gap: Mapped[int] = mapped_column(
         Integer, nullable=False, server_default=text("0"), comment="人猴数据包缺口"
@@ -579,17 +583,20 @@ class TargetProjectStatistics(Base):
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
     reminder: Mapped[str | None] = mapped_column(Text, comment="提示")
     pm_feedback: Mapped[str | None] = mapped_column(Text, comment="PM反馈信息")
-    statistics_time: Mapped[object | None] = mapped_column(DateTime, comment="最近一次成功统计或确认无记录的时间")
+    statistics_time: Mapped[datetime | None] = mapped_column(
+        mysql.DATETIME(fsp=3), comment="最近一次成功统计或确认无记录的时间"
+    )
     statistics_status: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default=text("'PENDING'"), comment="最近一次统计状态"
     )
     statistics_error: Mapped[str | None] = mapped_column(String(500), comment="最近一次失败原因")
     statistics_version: Mapped[int] = mapped_column(
-        BigInteger, nullable=False, server_default=text("0"), comment="领取任务时递增的版本"
+        mysql.BIGINT(unsigned=True), nullable=False, server_default=text("0"), comment="领取任务时递增的版本"
     )
-    created_at: Mapped[object | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
-    updated_at: Mapped[object | None] = mapped_column(
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[datetime] = mapped_column(
         DateTime,
+        nullable=False,
         server_default=func.current_timestamp(),
         onupdate=func.current_timestamp(),
         comment="更新时间",

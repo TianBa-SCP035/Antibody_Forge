@@ -293,6 +293,8 @@ JWT 由 `SECRET_KEY` 签名；所有业务路由默认需携带 `Authorization: 
 
 **无需权限点**的接口（仍需登录）：
 
+- `GET /api/cell-line-construction/orders` — 查看全部细胞订单，不按下单人或创建人过滤
+- `POST /api/cell-line-construction/orders` — 细胞下单，允许代填下单人；创建人取当前登录账号，审计操作为「细胞下单」
 - `PUT /api/auth/user/profile` — 个性名片
 - `PUT /api/auth/user/avatar` — 本人头像设置（`avatar` 传空串、`text`、站内动图地址、本人上传地址或 http(s) 链接）
 - `POST /api/auth/user/avatar/upload` — 上传本人头像图片或动图（≤5MB），存 `uploads/avatars/`，换头像时删掉旧上传文件

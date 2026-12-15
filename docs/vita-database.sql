@@ -159,6 +159,29 @@ CREATE TABLE IF NOT EXISTS sys_job_run_log (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
 ) COMMENT='定时任务运行日志表';
 
+-- 细胞系构建 · 细胞下单（models/cell_line.py）
+CREATE TABLE IF NOT EXISTS cell_line_order (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+  target VARCHAR(255) NULL COMMENT '靶点',
+  registration_date DATE NOT NULL COMMENT '登记日期',
+  project_no VARCHAR(128) NOT NULL COMMENT '项目编号',
+  ordered_by VARCHAR(128) NOT NULL COMMENT '下单人',
+  category VARCHAR(128) NULL COMMENT '类别',
+  required_date DATE NOT NULL COMMENT '需求日期',
+  cell_name VARCHAR(255) NULL COMMENT '细胞名称',
+  quantity VARCHAR(128) NULL COMMENT '需求量',
+  plasmid_name VARCHAR(255) NULL COMMENT '质粒名称',
+  test_requirements VARCHAR(2000) NOT NULL COMMENT '检测需求',
+  plasmid_status VARCHAR(128) NULL COMMENT '质粒状态',
+  system_1 VARCHAR(255) NULL COMMENT '转感染系统1',
+  system_2 VARCHAR(255) NULL COMMENT '转感染系统2',
+  system_3 VARCHAR(255) NULL COMMENT '转感染系统3',
+  infection_date DATE NULL COMMENT '感染日期',
+  remarks VARCHAR(2000) NULL COMMENT '备注',
+  created_by BIGINT NOT NULL COMMENT '创建人ID',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+) COMMENT='细胞下单记录';
+
 -- ---------------------------------------------------------------------------
 -- 工单数据回传（models/order_sync.py）
 -- ---------------------------------------------------------------------------

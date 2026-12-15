@@ -9,6 +9,7 @@ from typing import Any
 
 from core.module_spec import ModuleAccess, Mount, Permission
 from modules.atlas import permissions as atlas
+from modules.cell_line import permissions as cell_line
 from modules.discovery import permissions as discovery
 from modules.immunology import permissions as immunology
 from modules.mega_automation import permissions as mega_automation
@@ -23,6 +24,7 @@ ACCESS: tuple[ModuleAccess, ...] = (
     discovery.ACCESS,
     molecular_cell.ACCESS,
     mega_automation.ACCESS,
+    cell_line.ACCESS,
     order_sync.ACCESS,
     supernatant_receive.ACCESS,
     system.ACCESS,
@@ -42,6 +44,7 @@ MOUNTS: tuple[Mount, ...] = (
     Mount("modules.immunology.titer.routes:router", "/serum/titer", "免疫部-效价"),
     Mount("modules.immunology.cell.routes:router", "/serum/cell_inventory", "免疫部-细胞"),
     Mount("modules.mega_automation.routes:router", "/mega-automation", "镁伽自动化"),
+    Mount("modules.cell_line.routes:router", "/cell-line-construction", "细胞系构建"),
     Mount("modules.molecular_cell.library_orders.routes:router", "/molecular-cell/library-orders", "分子与细胞-文库构建"),
     Mount("modules.molecular_cell.primer_catalog.routes:router", "/molecular-cell/library-orders/catalog",
           "分子与细胞-引物库"),

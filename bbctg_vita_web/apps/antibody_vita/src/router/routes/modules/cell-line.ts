@@ -1,9 +1,6 @@
 import type { RouteRecordRaw } from 'vue-router';
 
-/**
- * 细胞系构建：本期仅前端列表骨架，暂不挂 authority / featureCode，登录用户默认可见。
- * 后端权限与功能开关就绪后再登记并补上 meta。
- */
+/** 所有登录用户均可进入细胞系构建，不按角色或功能开关过滤。 */
 const routes: RouteRecordRaw[] = [
   {
     name: 'CellLineConstruction',

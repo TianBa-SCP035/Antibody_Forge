@@ -781,11 +781,13 @@ class MolecularMrnaStock(Base):
     __log_label__ = "mRNA库"
     __audit_label__ = ("target_name", "batch_no")
     __table_args__ = (
+        Index("idx_molecular_mrna_stock_library_no", "library_no"),
         Index("idx_molecular_mrna_stock_target", "target_name"),
         {"comment": "mRNA库库存"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    mrna_category: Mapped[str | None] = mapped_column(String(32), comment="mRNA分类")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     library_no: Mapped[str | None] = mapped_column(String(64), comment="库编号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")

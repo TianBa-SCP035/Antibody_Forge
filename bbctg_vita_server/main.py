@@ -576,6 +576,124 @@ def _ensure_one_column(exists_sql, instant_sql, inplace_sql, label: str) -> None
             logger.exception("%s 加列失败", label)
 
 
+_MRNA_CATEGORY_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.COLUMNS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_mrna_stock' "
+    "AND COLUMN_NAME = 'mrna_category'"
+)
+_MRNA_CATEGORY_ADD_INSTANT = text(
+    "ALTER TABLE molecular_mrna_stock "
+    "ADD COLUMN mrna_category VARCHAR(32) NULL COMMENT 'mRNA分类' AFTER id, "
+    "ALGORITHM=INSTANT"
+)
+_MRNA_CATEGORY_ADD_INPLACE = text(
+    "ALTER TABLE molecular_mrna_stock "
+    "ADD COLUMN mrna_category VARCHAR(32) NULL COMMENT 'mRNA分类' AFTER id, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+# 不含 library_no。加列前后比对，用来发现 updated_at 或其他字段被改写。
+_MRNA_STOCK_FINGERPRINT = text(
+    "SELECT COUNT(*), BIT_XOR(CRC32(CONCAT_WS(CHAR(30), "
+    "id, IFNULL(project_code, ''), IFNULL(target_name, ''), IFNULL(species, ''), "
+    "IFNULL(segment, ''), IFNULL(batch_no, ''), IFNULL(CAST(locations AS CHAR), ''), "
+    "IFNULL(order_qty, ''), IFNULL(conc, ''), IFNULL(tube_volume, ''), IFNULL(tube_count, ''), "
+    "IFNULL(inbound_total, ''), IFNULL(outbound_total, ''), IFNULL(created_by, ''), "
+    "IFNULL(DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s'), ''), "
+    "IFNULL(DATE_FORMAT(updated_at, '%Y-%m-%d %H:%i:%s'), '')))) "
+    "FROM molecular_mrna_stock"
+)
+_MRNA_LIBRARY_UNIQUE_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.STATISTICS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_mrna_stock' "
+    "AND INDEX_NAME = 'uk_molecular_mrna_stock_library_no'"
+)
+_MRNA_LIBRARY_UNIQUE_DROP = text(
+    "ALTER TABLE molecular_mrna_stock DROP INDEX uk_molecular_mrna_stock_library_no, "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+_MRNA_LIBRARY_INDEX_EXISTS = text(
+    "SELECT COUNT(*) FROM information_schema.STATISTICS "
+    "WHERE TABLE_SCHEMA = DATABASE() "
+    "AND TABLE_NAME = 'molecular_mrna_stock' "
+    "AND INDEX_NAME = 'idx_molecular_mrna_stock_library_no'"
+)
+_MRNA_LIBRARY_INDEX_ADD = text(
+    "ALTER TABLE molecular_mrna_stock "
+    "ADD INDEX idx_molecular_mrna_stock_library_no (library_no), "
+    "ALGORITHM=INPLACE, LOCK=NONE"
+)
+
+
+def _mrna_stock_fingerprint(conn) -> tuple[int, str] | None:
+    try:
+        count, digest = conn.execute(_MRNA_STOCK_FINGERPRINT).one()
+        return (int(count or 0), str(digest))
+    except Exception:
+        logger.exception("mRNA库行指纹没取到")
+        return None
+
+
+def _add_mrna_category_column() -> None:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if int(conn.execute(_MRNA_CATEGORY_EXISTS).scalar() or 0):
+            return
+        before = _mrna_stock_fingerprint(conn)
+        try:
+            conn.execute(_MRNA_CATEGORY_ADD_INSTANT)
+        except Exception:
+            logger.exception("mRNA库分类 INSTANT 加列失败，改试 INPLACE")
+            if int(conn.execute(_MRNA_CATEGORY_EXISTS).scalar() or 0):
+                return
+            conn.execute(_MRNA_CATEGORY_ADD_INPLACE)
+        after = _mrna_stock_fingerprint(conn)
+        if before is not None and after is not None and before != after:
+            logger.error("mRNA库分类加列后行指纹变了，updated_at 或其他字段可能被改动")
+
+
+def _drop_mrna_library_unique() -> None:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if not int(conn.execute(_MRNA_LIBRARY_UNIQUE_EXISTS).scalar() or 0):
+            return
+        conn.execute(_MRNA_LIBRARY_UNIQUE_DROP)
+
+
+def _add_mrna_library_index() -> None:
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        if int(conn.execute(_MRNA_LIBRARY_INDEX_EXISTS).scalar() or 0):
+            return
+        conn.execute(_MRNA_LIBRARY_INDEX_ADD)
+
+
+def _ensure_mrna_category_and_library_no() -> None:
+    """local/test/prod 同库。分类列缺了才加在 id 后；库编号唯一索引还在就删，再补普通索引。旧行不回填、不改号。"""
+    if "pytest" in sys.modules:
+        return
+    settings = get_settings()
+    if settings.app_env != "prod" or engine.dialect.name != "mysql":
+        return
+    try:
+        with job_lock("mrna_category_library_no") as acquired:
+            if not acquired:
+                logger.error("mRNA库分类列和库编号索引没拿到锁")
+                return
+            try:
+                _add_mrna_category_column()
+            except Exception:
+                logger.exception("mRNA库分类加列失败")
+            try:
+                _drop_mrna_library_unique()
+            except Exception:
+                logger.exception("mRNA库库编号唯一索引删除失败")
+            try:
+                _add_mrna_library_index()
+            except Exception:
+                logger.exception("mRNA库库编号普通索引添加失败")
+    except Exception:
+        logger.exception("mRNA库分类或库编号索引调整失败")
+
+
 def _ensure_mrna_segment_and_weekly_volume() -> None:
     """local/test/prod 同库。库存区段和每周体积缺了才加，已有则跳过。旧行不回填。"""
     if "pytest" in sys.modules:
@@ -748,6 +866,7 @@ def create_app() -> FastAPI:
         _ensure_weekly_manual_columns()
         _ensure_weekly_return_columns()
         _ensure_mrna_segment_and_weekly_volume()
+        _ensure_mrna_category_and_library_no()
         load_database_field_labels(engine)
         warn_unclassified_write_routes(api_routes())
         if settings.should_start_scheduler:

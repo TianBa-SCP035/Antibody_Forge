@@ -1,6 +1,7 @@
 import { createColumnOrder, defineFields, headerMenuColumns, sheetColumns } from '#/components/workbench'
 
 export const MRNA_VIEW_PREFS_KEY = 'mrnaLibraryWorkbench.v1'
+export const MRNA_CATEGORIES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA']
 
 const readonly = (hint, width) => ({ readonly: true, width, lockHint: hint })
 
@@ -18,6 +19,13 @@ export const FIELDS = defineFields({
     max: 64,
     list: { show: true, width: 110 },
     sheet: { width: 110 },
+  },
+  mrna_category: {
+    label: 'mRNA分类',
+    type: 'select',
+    options: MRNA_CATEGORIES,
+    list: { show: true, width: 150 },
+    sheet: { width: 150 },
   },
   target_name: {
     label: '靶点名称',
@@ -95,6 +103,7 @@ export const FIELDS = defineFields({
 const SHEET_KEYS = [
   'project_code',
   'library_no',
+  'mrna_category',
   'target_name',
   'species',
   'segment',
@@ -113,6 +122,7 @@ const SHEET_KEYS = [
 export const SHEET_EDITABLE = new Set([
   'project_code',
   'library_no',
+  'mrna_category',
   'target_name',
   'species',
   'segment',
@@ -126,4 +136,6 @@ export const SHEET_EDITABLE = new Set([
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
-export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS)
+export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS, {
+  placeMissingAfter: { mrna_category: 'library_no' },
+})

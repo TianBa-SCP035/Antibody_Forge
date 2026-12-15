@@ -2880,6 +2880,77 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(self.db.get(MolecularMrnaStock, first["id"]))
         self.assertEqual(self.db.get(MolecularMrnaStock, first["id"]).library_no, "M001")
 
+    def test_same_four_fields_can_share_library_no(self):
+        shared = {
+            "project_code": "P-LIB", "target_name": "VISTA", "species": "人", "segment": "ECD", "library_no": "M500",
+        }
+        first = library_service.save(self.db, {**shared, "batch_no": "B1"})
+        second = library_service.save(self.db, {**shared, "batch_no": "B2"})
+        self.assertEqual(first["library_no"], "M500")
+        self.assertEqual(second["library_no"], "M500")
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save(self.db, {**shared, "batch_no": "B3", "species": "鼠"})
+        self.db.rollback()
+        self.db.refresh(self.db.get(MolecularMrnaStock, second["id"]))
+        self.assertEqual(self.db.get(MolecularMrnaStock, second["id"]).species, "人")
+        with self.assertRaisesRegex(ValueError, "不能重复"):
+            library_service.save(self.db, {"id": second["id"], "segment": "别的区段"})
+        self.db.rollback()
+        moved = library_service.save_batch(self.db, [
+            {"id": first["id"], "species": "鼠"},
+            {"id": second["id"], "species": "鼠"},
+        ])
+        self.assertEqual([item["species"] for item in moved["items"]], ["鼠", "鼠"])
+        self.assertEqual({item["library_no"] for item in moved["items"]}, {"M500"})
+        blank = library_service.save(self.db, {"target_name": "空编号", "batch_no": "B9"})
+        another = library_service.save(self.db, {"target_name": "另一条空编号", "batch_no": "B10", "species": "狗"})
+        self.assertIsNone(blank["library_no"])
+        self.assertIsNone(another["library_no"])
+
+    def test_gel_follows_latest_batch_for_repeated_library_no(self):
+        shared = {"project_code": "P-GEL", "species": "人", "segment": "S", "library_no": "M900"}
+        old = library_service.save(self.db, {**shared, "batch_no": "B1"})
+        latest_a = library_service.save(self.db, {**shared, "batch_no": "B2"})
+        latest_b = library_service.save(self.db, {**shared, "batch_no": "B2"})
+        decoy = library_service.save(self.db, {**shared, "batch_no": "B3"})
+        stamps = {
+            old["id"]: datetime(2026, 1, 1, 8, 0, 0),
+            latest_a["id"]: datetime(2026, 6, 1, 8, 0, 0),
+            latest_b["id"]: datetime(2026, 6, 2, 8, 0, 0),
+            decoy["id"]: datetime(2026, 3, 1, 8, 0, 0),
+        }
+        for row_id, created_at in stamps.items():
+            self.db.get(MolecularMrnaStock, row_id).created_at = created_at
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as folder:
+            upload = SimpleNamespace(filename="M900.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                gel = library_service.upload_qc(self.db, upload, "", image_kind="mRNA胶图")
+        matched = [item for item in gel["items"] if item["match_status"] == "已匹配"]
+        self.assertEqual(gel["unmatched"], [])
+        self.assertEqual(sorted(item["stock_id"] for item in matched), sorted([latest_a["id"], latest_b["id"]]))
+        self.assertFalse(any(item["match_status"] == "待选择" for item in gel["items"]))
+
+    def test_mrna_category_is_six_options_and_old_rows_stay_empty(self):
+        saved = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B1", "conc": "10", "tube_volume": "10", "tube_count": "1",
+            "mrna_category": " mRNA加尾 ",
+        })
+        self.assertEqual(saved["mrna_category"], "mRNA加尾")
+        total = saved["inbound_total"]
+        self.assertIsNotNone(total)
+        again = library_service.save(self.db, {"id": saved["id"], "mrna_category": "CircRNA"})
+        self.assertEqual(again["mrna_category"], "CircRNA")
+        self.assertEqual(again["inbound_total"], total)
+        cleared = library_service.save(self.db, {"id": saved["id"], "mrna_category": "  "})
+        self.assertIsNone(cleared["mrna_category"])
+        plain = library_service.save(self.db, {"target_name": "PD1", "batch_no": "B2"})
+        self.assertIsNone(plain["mrna_category"])
+        with self.assertRaisesRegex(ValueError, "mRNA分类"):
+            library_service.save(self.db, {"id": plain["id"], "mrna_category": "其他"})
+        self.db.refresh(self.db.get(MolecularMrnaStock, plain["id"]))
+        self.assertIsNone(self.db.get(MolecularMrnaStock, plain["id"]).mrna_category)
+
     def test_same_four_fields_share_library_no_and_gel_uses_latest(self):
         first = library_service.save(self.db, {
             "project_code": " P1 ",
@@ -4269,6 +4340,26 @@ class MrnaColumnSqlTests(unittest.TestCase):
             self.assertIn("LOCK=NONE", inplace)
             self.assertNotIn("ALGORITHM=INSTANT", inplace)
             self.assertIn(f"ADD COLUMN {name} ", instant)
+
+    def test_category_column_is_instant_after_id_and_fingerprint_skips_library_no(self):
+        from main import (
+            _MRNA_CATEGORY_ADD_INPLACE,
+            _MRNA_CATEGORY_ADD_INSTANT,
+            _MRNA_LIBRARY_INDEX_ADD,
+            _MRNA_LIBRARY_UNIQUE_DROP,
+            _MRNA_STOCK_FINGERPRINT,
+        )
+
+        self.assertIn("AFTER id", _MRNA_CATEGORY_ADD_INSTANT.text)
+        self.assertIn("ALGORITHM=INSTANT", _MRNA_CATEGORY_ADD_INSTANT.text)
+        self.assertNotIn("LOCK", _MRNA_CATEGORY_ADD_INSTANT.text)
+        self.assertIn("ALGORITHM=INPLACE", _MRNA_CATEGORY_ADD_INPLACE.text)
+        self.assertIn("LOCK=NONE", _MRNA_CATEGORY_ADD_INPLACE.text)
+        self.assertNotIn("library_no", _MRNA_STOCK_FINGERPRINT.text)
+        self.assertIn("updated_at", _MRNA_STOCK_FINGERPRINT.text)
+        self.assertIn("DROP INDEX uk_molecular_mrna_stock_library_no", _MRNA_LIBRARY_UNIQUE_DROP.text)
+        self.assertIn("idx_molecular_mrna_stock_library_no", _MRNA_LIBRARY_INDEX_ADD.text)
+        self.assertIn("LOCK=NONE", _MRNA_LIBRARY_INDEX_ADD.text)
 
 
 class LnpPermissionTests(DbTestCase):

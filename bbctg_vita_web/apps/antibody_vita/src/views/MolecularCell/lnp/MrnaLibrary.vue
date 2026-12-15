@@ -90,6 +90,7 @@
             <WorkbenchHeaderLabel label="库编号" v-bind="headerMenuStates.library_no" />
           </template>
         </ElTableColumn>
+        <ElTableColumn prop="mrna_category" label="mRNA分类" width="150" show-overflow-tooltip />
         <ElTableColumn column-key="target_name" prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates.target_name" />
@@ -193,9 +194,11 @@
         <WorkbenchDrawerField
           v-else
           :field="field"
-          :kind="field.key === 'locations' ? 'textarea' : 'text'"
+          :kind="field.key === 'locations' ? 'textarea' : field.key === 'mrna_category' ? 'select' : 'text'"
+          :options="field.options || []"
           :value="stockInputValue(editingRow, field.key)"
           @input="editingRow[field.key] = $event"
+          @change="onDrawerChoice(field.key, $event)"
           @blur="saveManual(field.key)"
         />
       </template>
@@ -357,6 +360,7 @@ import { canManageModule } from '#/utils/molecularManage'
 import { orderListHeaders } from '../orderListHeaders'
 import { FIELDS, HEADER_MENU_COLUMNS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
+const MRNA_CATEGORIES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA']
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
@@ -474,6 +478,7 @@ export default {
           fields: [
             { key: 'project_code', label: '项目编号' },
             { key: 'library_no', label: '库编号' },
+            { key: 'mrna_category', label: 'mRNA分类', options: MRNA_CATEGORIES },
             { key: 'target_name', label: '靶点名称' },
             { key: 'species', label: '种属' },
             { key: 'segment', label: '区段' },
@@ -870,6 +875,11 @@ export default {
       } finally {
         this.creating = false
       }
+    },
+    onDrawerChoice(key, value) {
+      if (!this.editingRow || key !== 'mrna_category') return null
+      this.editingRow[key] = value || null
+      return this.saveManual(key)
     },
     saveManual(key) {
       return this.persistRow(this.editingRow, key)

@@ -6,6 +6,7 @@ import secrets
 import shutil
 import string
 import tempfile
+from datetime import datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
@@ -71,7 +72,12 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".ti
 STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
-EDITABLE = ("project_code", "library_no", "target_name", "species", "segment", "batch_no", "order_qty", "conc", "tube_volume", "tube_count")
+EDITABLE = (
+    "project_code", "library_no", "target_name", "species", "segment", "batch_no",
+    "mrna_category", "order_qty", "conc", "tube_volume", "tube_count",
+)
+MRNA_CATEGORIES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
+MRNA_CATEGORY_ERROR = "mRNA分类只能是 mRNA、mRNA加尾、mRNA-3340、mRNA加尾-3340、CircRNA、saRNA"
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
 ))
@@ -138,6 +144,15 @@ def clean_library_no(value: Any) -> str | None:
         raise ValueError("库编号要以大写 M 开头")
     if len(text) > 64:
         raise ValueError("库编号不能超过 64 个字符")
+    return text
+
+
+def clean_mrna_category(value: Any) -> str | None:
+    text = _text(value)
+    if text is None:
+        return None
+    if text not in MRNA_CATEGORIES:
+        raise ValueError(MRNA_CATEGORY_ERROR)
     return text
 
 
@@ -212,6 +227,9 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
             continue
         if key == "library_no":
             row.library_no = clean_library_no(payload.get(key))
+            continue
+        if key == "mrna_category":
+            row.mrna_category = clean_mrna_category(payload.get(key))
             continue
         if key in {"order_qty", "conc", "tube_volume", "tube_count"}:
             text = payload.get(key)
@@ -447,9 +465,11 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
         _place(row, payload, _occupied(db, row.id))
     try:
         db.flush()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise ValueError("库编号不能重复") from None
+        if "library_no" in str(getattr(exc, "orig", exc)):
+            raise ValueError("库编号不能重复") from None
+        raise
     if creating:
         remember_new(db, "mrna_library", row.id)
     return row
@@ -458,9 +478,11 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
 def _commit_stock(db: Session) -> None:
     try:
         db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         db.rollback()
-        raise ValueError("库编号不能重复") from None
+        if "library_no" in str(getattr(exc, "orig", exc)):
+            raise ValueError("库编号不能重复") from None
+        raise
 
 
 def _sync_lnp_prep(db: Session) -> None:
@@ -771,17 +793,34 @@ def _library_segments(filename: str) -> list[str]:
     return segments
 
 
-def _library_index(stocks: list[_S]) -> dict[str, _S]:
-    """同一库编号只留 id 最大的一条。对上就挂这一条，不挂每一条，也不当成对不上。"""
-    found: dict[str, _S] = {}
+def _stock_order_key(stock: _S) -> tuple[datetime, int]:
+    """下单顺序：创建时间在前，相同则 id 较大的更晚。"""
+    created = stock.created_at
+    if isinstance(created, str):
+        try:
+            created = datetime.fromisoformat(created.replace("T", " "))
+        except ValueError:
+            created = None
+    if not isinstance(created, datetime):
+        created = datetime.min
+    return (created, int(stock.id or 0))
+
+
+def _latest_batch(rows: list[_S]) -> list[_S]:
+    newest = max(rows, key=_stock_order_key)
+    batch = str(newest.batch_no or "").strip()
+    return [row for row in rows if str(row.batch_no or "").strip() == batch]
+
+
+def _library_index(stocks: list[_S]) -> dict[str, list[_S]]:
+    """同一库编号多行时只留最新一批。批号相同的行算同一批。"""
+    grouped: dict[str, list[_S]] = {}
     for stock in stocks:
         number = str(stock.library_no or "").strip()
         if not number:
             continue
-        current = found.get(number)
-        if current is None or int(stock.id or 0) > int(current.id or 0):
-            found[number] = stock
-    return found
+        grouped.setdefault(number, []).append(stock)
+    return {number: _latest_batch(rows) for number, rows in grouped.items()}
 
 
 def _add_qc(
@@ -844,11 +883,11 @@ def upload_qc(
         matched: list[tuple[str, _S]] = []
         by_no = _library_index(stocks)
         for segment in _library_segments(name):
-            stock = by_no.get(segment)
-            if stock is None:
+            rows = by_no.get(segment) or []
+            if not rows:
                 unmatched.append(segment)
             else:
-                matched.append((segment, stock))
+                matched.extend((segment, stock) for stock in rows)
         for _segment, stock in matched:
             records.append(_add_qc(
                 db,

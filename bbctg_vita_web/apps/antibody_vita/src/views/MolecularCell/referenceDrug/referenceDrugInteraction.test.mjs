@@ -53,3 +53,29 @@ test('对照药提交复核编辑码，下单人还要原名单，管理人只�
     assert.deepEqual(saved, expected)
   }
 })
+
+test('对照药每页50条起锁表头，表头筛选在查询前，写明当页下载范围并将固定操作放在末尾', async () => {
+  assert.match(template, /'is-list-table-locked': listTableLocked/)
+  assert.match(template, /ref="listTableBody" class="list-table-body"/)
+  assert.match(template, /:height="listTableHeight"/)
+  assert.doesNotMatch(template, /page-sizes/)
+  assert.match(template, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
+  assert.match(template, /勾选和「下载所选」仅限当前页记录，重新查询或翻页后清空勾选。/)
+  assert.match(template, /请先在本页勾选要下载的记录/)
+  assert.match(template, /与当前列表勾选无关/)
+  assert.match(template, /label="操作" width="108" align="center" fixed="right" :resizable="false" class-name="action-column-cell"/)
+  assert.ok(template.indexOf('column-key="remark"') < template.indexOf('label="操作" width="108"'))
+  assert.match(source, /\.reference-drug-page :deep\(\.ops-actions > \.ops-upload\)/)
+
+  let downloaded = 0
+  const page = runInNewContext(`${script.replace('export default', 'const page =')}\npage`, {
+    ...Object.fromEntries(bindings),
+    orderListHeaders() {},
+    downloadListExcel: () => { downloaded++ },
+    notifyApiError(error) { throw error },
+  })
+  const vm = { ...page.data(), ...page.methods, showAdvancedOps: true }
+  await vm.downloadTemplate()
+  assert.equal(vm.showAdvancedOps, false)
+  assert.equal(downloaded, 1)
+})

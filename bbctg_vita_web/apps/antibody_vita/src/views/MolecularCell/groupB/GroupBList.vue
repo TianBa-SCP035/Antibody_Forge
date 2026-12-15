@@ -1,5 +1,5 @@
 <template>
-  <div class="workbench-list-page group-b-page">
+  <div class="workbench-list-page group-b-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <WorkbenchPageHeader
       title="B组抗原细胞系质粒构建"
       :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。结题和已完成的工单只读。' : '只读，可查询和复制工单内容。'"
@@ -21,7 +21,9 @@
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -30,19 +32,21 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <ElTable
-        v-loading="loading"
-        :data="list"
-        size="large"
-        border
-        stripe
-        row-key="id"
-        class="list-data-table"
-        style="width: 100%"
-        empty-text="还没有 B组单"
-        :header-cell-class-name="headerCellClassName"
-        @header-click="onTableHeaderClick"
-      >
+      <div ref="listTableBody" class="list-table-body">
+        <ElTable
+          v-loading="loading"
+          :height="listTableHeight"
+          :data="list"
+          size="large"
+          border
+          stripe
+          row-key="id"
+          class="list-data-table"
+          style="width: 100%"
+          empty-text="还没有 B组单"
+          :header-cell-class-name="headerCellClassName"
+          @header-click="onTableHeaderClick"
+        >
         <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="148">
           <template #header>
             <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_b_order_id" />
@@ -231,7 +235,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center">
+        <ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center" :resizable="false" class-name="action-column-cell">
           <template #default="{ row }">
             <GroupBRowActions
               v-if="!isTerminalStatus(row.status)"
@@ -243,6 +247,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
@@ -264,6 +269,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
   closeGroupBOrder,
@@ -329,7 +335,7 @@ const HEADER_COLUMNS = {
 export default {
   name: 'GroupBList',
   listFilterKey: 'groupBList',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('group-b', HEADER_COLUMNS, { status: '' })],
+  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('group-b', HEADER_COLUMNS, { status: '' })],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,

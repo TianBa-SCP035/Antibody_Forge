@@ -2,11 +2,15 @@
   <div class="workbench-list-page detection-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <AdvancedOpsBar v-model="showAdvancedOps">
       <template #actions>
-        <ElButton v-if="!isExcelMode" @click="openColumnPicker">显示字段</ElButton>
-        <ElButton @click="resetSheetColumnOrder">{{ isExcelMode ? '恢复默认列序' : '恢复默认列序和显示字段' }}</ElButton>
+        <ElButton v-if="!isExcelMode" @click="showAdvancedOps = false; openColumnPicker()">显示字段</ElButton>
+        <ElButton @click="showAdvancedOps = false; resetSheetColumnOrder()">{{ isExcelMode ? '恢复默认列序' : '恢复默认列序和显示字段' }}</ElButton>
       </template>
     </AdvancedOpsBar>
-    <WorkbenchPageHeader title="检测与合成" :total="total" />
+    <WorkbenchPageHeader
+      title="检测与合成"
+      subtitle="点击项目编号查看板号，点击靶点查看产物详情。"
+      :total="total"
+    />
     <WorkbenchStatusTiles
       :items="statusTiles"
       :stats="stats"
@@ -15,21 +19,15 @@
     />
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      placeholder="单号、项目、靶点、PM、来源发现 ID"
+      v-model:advanced="showAdvancedOps"
+      advanced-title="高级操作"
+      placeholder="检测/转染单号、项目、靶点、PM、来源发现 ID"
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
-      <button
-        type="button"
-        class="list-advanced-trigger"
-        :class="{ 'is-active': showAdvancedOps }"
-        :aria-expanded="showAdvancedOps"
-        title="高级操作"
-        @click.stop="showAdvancedOps = !showAdvancedOps"
-      >
-        <ElIcon><Tools /></ElIcon>
-      </button>
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
@@ -51,6 +49,7 @@
           :height="listTableHeight"
           :storage-key="viewPrefsStorageKey"
           pin-first="detection_order_id"
+          picker-hint="检测单号和操作列固定在首尾。拖动其他字段可调序，点字段后的圆点切换字体颜色。"
           :place-missing-after="placeMissingAfter"
           :columns="workbenchColumns"
           :data="list"
@@ -326,8 +325,8 @@
 </template>
 
 <script>
-import { Tools, View } from '@element-plus/icons-vue'
-import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { View } from '@element-plus/icons-vue'
+import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 import { useAccessStore, useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -407,14 +406,12 @@ export default {
     ElButton,
     ElDialog,
     ElDrawer,
-    ElIcon,
     ElInput,
     DetectionDrawerField,
     DetectionOrderFiles,
     DetectionProductDrawer,
     DetectionRowActions,
     OrderListCell,
-    Tools,
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,

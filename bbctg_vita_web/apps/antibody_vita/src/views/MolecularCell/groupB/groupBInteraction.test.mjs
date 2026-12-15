@@ -53,3 +53,15 @@ test('B组终态只读，非管理人或整页终态不显示固定操作列', (
 
   assert.equal(actions.template.content.match(/:disabled="!canEdit"/g)?.length, 2)
 })
+
+test('B组每页50条起锁表头，表头筛选胶囊在查询前，右侧操作列固定且沿用500分页上限', () => {
+  const template = page.template.content
+  const script = page.script.content
+  assert.match(template, /'is-list-table-locked': listTableLocked/)
+  assert.match(template, /ref="listTableBody" class="list-table-body"/)
+  assert.match(template, /:height="listTableHeight"/)
+  assert.doesNotMatch(template, /page-sizes/)
+  assert.match(template, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
+  assert.match(template, /<ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center" :resizable="false" class-name="action-column-cell">/)
+  assert.match(script, /listTableLockMixin/)
+})

@@ -86,6 +86,31 @@ function pageVm(component, services = {}) {
   return vm
 }
 
+test('高级操作只用关键词栏的开关，表头筛选在查询前，视图切换保留在后', () => {
+  const source = list.template.content.match(/<WorkbenchKeywordFilter\b[\s\S]*?<\/WorkbenchKeywordFilter>/)[0]
+  assert.doesNotMatch(source, /list-advanced-trigger/)
+  const { code } = compileTemplate({
+    source, filename: list.filename, id: 'filter', compilerOptions: { mode: 'function' },
+  })
+  const render = runInNewContext(`(function () { ${code} })()`, {
+    Vue: { ...Vue, resolveComponent: name => ({ name }) },
+  })
+  const vm = pageVm(list)
+  const filter = render(vm, [])
+  assert.equal(filter.props['advanced-title'], '高级操作')
+  assert.equal(filter.props.advanced, false)
+  filter.props['onUpdate:advanced'](true)
+  assert.equal(vm.showAdvancedOps, true)
+  assert.equal(filter.children.conditions()[0].type.name, 'WorkbenchHeaderFilterChip')
+  assert.equal(filter.children.default()[0].type.name, 'WorkbenchViewToggle')
+  for (const manage of [true, false]) {
+    const { columns: layout } = columns.detectionTableLayout(manage)
+    assert.equal(layout[0].key, 'detection_order_id')
+    assert.equal(layout.at(-1).fixed, 'right')
+    assert.equal(layout.at(-1).width, manage ? 240 : 88)
+  }
+})
+
 test('取消保留原值，正式保存才提交；无权限时不能进入编辑', async () => {
   const submitted = []
   const vm = productPage({

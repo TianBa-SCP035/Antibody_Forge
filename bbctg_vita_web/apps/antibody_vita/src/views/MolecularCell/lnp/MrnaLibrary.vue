@@ -1,16 +1,16 @@
 <template>
-  <div class="workbench-list-page lnp-page">
+  <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <AdvancedOpsBar v-model="showAdvancedOps">
       <div class="action-pair">
         <ElButton @click="downloadStockTemplate">入库模板</ElButton>
         <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
-          <ElButton :loading="importingStock">批量入库</ElButton>
+          <ElButton :loading="importingStock" title="按上传表格逐行入库，不是当前列表">批量入库</ElButton>
         </ElUpload>
       </div>
       <div class="action-pair">
         <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
         <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
-          <ElButton :loading="importingCheckout">批量出库</ElButton>
+          <ElButton :loading="importingCheckout" title="按上传表格逐行申请出库，不是当前列表">批量出库</ElButton>
         </ElUpload>
       </div>
       <ElButton v-if="canEdit" :icon="Upload" @click="showAdvancedOps = false; qcBatchVisible = true">批量上传</ElButton>
@@ -31,7 +31,9 @@
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
       <WorkbenchViewToggle
         :model-value="viewMode"
         :column-reset-enabled="isExcelMode"
@@ -46,9 +48,11 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
+      <div ref="listTableBody" class="list-table-body">
       <ElTable
         v-if="viewMode === 'workbench'"
         v-loading="loading"
+        :height="listTableHeight"
         :data="list"
         size="large"
         border
@@ -93,7 +97,7 @@
             </ElTag>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" class-name="action-column-cell">
+        <ElTableColumn v-if="canManage" label="操作" fixed="right" width="108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
@@ -138,6 +142,7 @@
           </ElTag>
         </template>
       </WorkbenchSheet>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
@@ -261,6 +266,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
   MRNA_EDIT,
@@ -332,6 +338,7 @@ export default {
     WorkbenchViewToggle,
   },
   mixins: [
+    listTableLockMixin,
     listPageMixin,
     workbenchExcelMixin,
     workbenchDrawerMixin,
@@ -357,7 +364,6 @@ export default {
     return {
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
-      listTableHeight: 480,
       loading: false,
       showAdvancedOps: false,
       creating: false,

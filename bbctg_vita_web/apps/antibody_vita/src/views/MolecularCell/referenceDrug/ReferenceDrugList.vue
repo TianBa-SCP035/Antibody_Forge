@@ -1,25 +1,26 @@
 <template>
-  <div class="workbench-list-page reference-drug-page">
+  <div class="workbench-list-page reference-drug-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <AdvancedOpsBar v-model="showAdvancedOps">
       <template #actions>
-        <ElButton @click="downloadTemplate">下载模板</ElButton>
+        <ElButton @click="downloadTemplate" title="下载六列导入模板">下载模板</ElButton>
         <ElUpload
           v-if="canEdit"
+          class="ops-upload"
           accept=".xlsx"
           :show-file-list="false"
           :disabled="importing"
           :http-request="uploadSheet"
         >
-          <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
+          <ElButton :icon="Upload" :loading="importing" title="按模板逐行新建等待合成记录（单次最多 2000 行），与当前列表勾选无关">批量上传</ElButton>
         </ElUpload>
       </template>
     </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="对照药合成"
-      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。' : '只读，可查询、复制内容或勾选记录后下载。'"
+      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。' : '只读，可查询、复制和下载。'"
       :total="total"
     >
-      <ElButton :icon="Download" :loading="exporting" :disabled="loading || !selectedRows.length" @click="downloadList">
+      <ElButton :icon="Download" :loading="exporting" :disabled="loading || !selectedRows.length" :title="selectedRows.length ? `仅下载本页已勾选的 ${selectedRows.length} 条记录` : '请先在本页勾选要下载的记录，翻页或重查会清空勾选'" @click="downloadList">
         下载所选{{ selectedRows.length ? `（${selectedRows.length}）` : '' }}
       </ElButton>
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createRow">下单</ElButton>
@@ -33,7 +34,9 @@
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -42,22 +45,25 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <ElTable
-        ref="listTable"
-        v-loading="loading"
-        :data="list"
-        size="large"
-        border
-        stripe
-        row-key="id"
-        class="list-data-table"
-        style="width: 100%"
-        empty-text="还没有对照药"
-        :header-cell-class-name="headerCellClassName"
-        @header-click="onTableHeaderClick"
-        @selection-change="onSelectionChange"
-      >
-        <ElTableColumn type="selection" width="42" />
+      <p class="list-scope-hint">勾选和「下载所选」仅限当前页记录，重新查询或翻页后清空勾选。</p>
+      <div ref="listTableBody" class="list-table-body">
+        <ElTable
+          ref="listTable"
+          v-loading="loading"
+          :height="listTableHeight"
+          :data="list"
+          size="large"
+          border
+          stripe
+          row-key="id"
+          class="list-data-table"
+          style="width: 100%"
+          empty-text="还没有对照药"
+          :header-cell-class-name="headerCellClassName"
+          @header-click="onTableHeaderClick"
+          @selection-change="onSelectionChange"
+        >
+          <ElTableColumn type="selection" width="46" align="center" :resizable="false" />
         <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部编号" v-bind="headerMenuStates.ref_no" />
@@ -150,21 +156,6 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" fixed="right">
-          <template #default="{ row }">
-            <WorkbenchRowActionGroup>
-              <ElButton
-                class="list-table-action-btn"
-                type="danger"
-                plain
-                :icon="Delete"
-                title="删除这一张对照药单"
-                @mousedown.stop
-                @click.stop="deleteRow(row)"
-              >删除</ElButton>
-            </WorkbenchRowActionGroup>
-          </template>
-        </ElTableColumn>
         <ElTableColumn v-if="remarkMax" column-key="remark" label="备注" min-width="180">
           <template #header>
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
@@ -180,7 +171,24 @@
             />
           </template>
         </ElTableColumn>
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
+          <template #default="{ row }">
+            <WorkbenchRowActionGroup>
+              <ElButton
+                class="list-table-action-btn"
+                type="danger"
+                plain
+                :icon="Delete"
+                title="删除这一张对照药单"
+                :disabled="Boolean(stamping[`${row.id}:delete`])"
+                @mousedown.stop
+                @click.stop="deleteRow(row)"
+              >删除</ElButton>
+            </WorkbenchRowActionGroup>
+          </template>
+        </ElTableColumn>
       </ElTable>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
@@ -204,6 +212,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
   deleteReferenceDrug,
@@ -259,7 +268,7 @@ const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 export default {
   name: 'ReferenceDrugList',
   listFilterKey: 'referenceDrugList',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
     AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
@@ -447,6 +456,7 @@ export default {
       }
     },
     async downloadTemplate() {
+      this.showAdvancedOps = false
       try {
         await downloadListExcel(downloadReferenceDrugTemplate, '对照药合成模板.xlsx')
       } catch (error) {
@@ -519,3 +529,17 @@ export default {
 </script>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.reference-drug-page :deep(.ops-actions > .ops-upload) {
+  flex: 0 0 auto;
+  width: auto;
+}
+
+.list-scope-hint {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+</style>

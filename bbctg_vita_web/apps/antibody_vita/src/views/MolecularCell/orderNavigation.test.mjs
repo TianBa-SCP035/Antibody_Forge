@@ -86,7 +86,7 @@ for (const [render, key, label, name, focusType] of cases) {
     const [body] = root.find(node => node.type.name === 'WorkbenchTableCard').children.default()
     const drawer = root.find(node => node.type.name === 'WorkbenchDrawer').children
     const [cell] = render === groupA
-      ? body.children.default().find(node => node.props?.label === label).children.default({ row })
+      ? (body.children[0] ?? body).children.default().find(node => node.props?.label === label).children.default({ row })
       : body.children[0].children[key]({ row })
     const [field] = drawer.field({ field: { key } })
     const nodes = [cell, field]

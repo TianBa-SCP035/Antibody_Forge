@@ -10,6 +10,7 @@ import workbenchDrawerMixin from '#/components/workbench/workbenchDrawerMixin'
 import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu'
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin, listRequestMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { canManageModule } from '#/utils/molecularManage'
 
 const filename = 'GroupAList.vue'
@@ -35,7 +36,7 @@ const MANAGE = 'molecular.group_a.manage'
 function page(accessCodes = [PAGE, EDIT], api = {}) {
   const options = runInNewContext(`${script}\npage`, {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(item => [item.local.name, {}]))),
-    listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, hasAccessCode, canManageModule,
+    listTableLockMixin, listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, hasAccessCode, canManageModule,
     orderListHeaders: runInNewContext(`(${headers.slice(headers.indexOf('function orderListHeaders'))})`),
     GROUP_A_PAGE: PAGE, GROUP_A_EDIT: EDIT, useUserStore: () => ({ userInfo: { accessCodes } }),
     document: { activeElement: null }, notifyApiError(error) { throw error },
@@ -44,7 +45,7 @@ function page(accessCodes = [PAGE, EDIT], api = {}) {
   const vm = { canOpenSynthesis: false, canOpenTransfection: false }
   for (const part of [listRequestMixin, ...options.mixins, options]) {
     Object.assign(vm, part.data?.())
-    for (const [key, method] of Object.entries(part.methods)) vm[key] = method.bind(vm)
+    for (const [key, method] of Object.entries(part.methods || {})) vm[key] = method.bind(vm)
     for (const [key, getter] of Object.entries(part.computed || {})) {
       if (!(key in vm)) Object.defineProperty(vm, key, { get: getter.bind(vm) })
     }
@@ -277,4 +278,39 @@ test('新建请求返回前切到另一条，保留新记录的输入和焦点�
   await creating
   assert.equal(vm.editingId, 2)
   assert.equal(vm.editingRow.system_order_no, '正在填')
+})
+
+test('A组每页50条起锁表头，表头筛选在查询前，固定操作与窄屏抽屉不越界，拖选文字不切抽屉', async () => {
+  const tpl = descriptor.template.content
+  assert.match(tpl, /'is-list-table-locked': listTableLocked/)
+  assert.match(tpl, /ref="listTableBody" class="list-table-body"/)
+  assert.match(tpl, /:height="listTableHeight"/)
+  assert.doesNotMatch(tpl, /page-sizes/)
+  assert.match(tpl, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
+  assert.match(tpl, /label="操作" width="240" align="center" fixed="right" :resizable="false" class-name="action-column-cell"/)
+  assert.match(tpl, /size="min\(560px, 100vw\)"/)
+
+  const vm = page()
+  assert.equal(vm.listQuery.limit, 20)
+  assert.equal(vm.listTableLocked, false)
+  vm.listQuery.limit = 50
+  assert.equal(vm.listTableLocked, true)
+
+  const target = {}
+  await vm.openDrawer(vm.list[1], {}, {
+    target,
+    view: { getSelection: () => ({ isCollapsed: false, containsNode: node => node === target }) },
+  })
+  assert.equal(vm.editingId, 1)
+
+  await vm.openDrawer(vm.list[1], {}, {
+    target: { closest: selector => selector.includes('button') },
+  })
+  assert.equal(vm.editingId, 1)
+
+  await vm.openDrawer(vm.list[1], {}, {
+    target,
+    view: { getSelection: () => ({ isCollapsed: true, containsNode: () => true }) },
+  })
+  assert.equal(vm.editingId, 2)
 })

@@ -1,5 +1,5 @@
 <template>
-  <div class="workbench-list-page lnp-page">
+  <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <WorkbenchPageHeader
       title="抗原 LNP-mRNA 下单"
       subtitle="点击记录查看详情。构建和线性日期记录后不可修改。"
@@ -16,7 +16,9 @@
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -25,8 +27,10 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
+      <div ref="listTableBody" class="list-table-body">
       <ElTable
         v-loading="loading"
+        :height="listTableHeight"
         :data="list"
         size="large"
         border
@@ -218,12 +222,13 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="640px"
+      size="min(640px, 100vw)"
       label-width="120px"
       title-mark
       :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
@@ -358,6 +363,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import { LNP_ORDER_EDIT, LNP_ORDER_PAGE, deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import {
@@ -429,7 +435,7 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 export default {
   name: 'LnpOrderList',
   listFilterKey: 'lnpOrderList',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,

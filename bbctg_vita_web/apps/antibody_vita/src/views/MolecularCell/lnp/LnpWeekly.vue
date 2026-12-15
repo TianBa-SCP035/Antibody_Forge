@@ -1,5 +1,5 @@
 <template>
-  <div class="workbench-list-page lnp-page">
+  <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <AdvancedOpsBar v-model="showAdvancedOps">
       <ElButton @click="showAdvancedOps = false; openYield()">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
       <ElButton :disabled="!weekStart || loading" @click="showAdvancedOps = false; openReturn()">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
@@ -29,7 +29,13 @@
       <ElButton :icon="Download" :disabled="!weekStart || loading || !checkedIds.length" :loading="exporting" @click="exportSheet()">
         {{ canEdit ? '导出' : '下载副本' }}
       </ElButton>
-      <ElButton v-if="canConfirm" :disabled="!weekStart || loading || previewVisible" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
+      <ElButton
+        v-if="canConfirm"
+        title="确认你负责的待确认行，与清单勾选无关"
+        :disabled="!weekStart || loading || previewVisible"
+        :loading="confirming"
+        @click="confirmBatch"
+      >批量确认</ElButton>
       <ElButton v-if="canEdit" type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
     </WorkbenchPageHeader>
 
@@ -62,19 +68,21 @@
           <ElOption label="未导出" value="未导出" />
           <ElOption label="已导出" value="已导出" />
         </ElSelect>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
       :total="total"
-      :page-sizes="[50, 100, 200]"
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
+      <p class="list-scope-hint">勾选和导出只针对本页已确认且未导出的行。批量确认按你负责的待确认行，与这些勾选无关。</p>
+      <div ref="listTableBody" class="list-table-body">
       <ElTable
         v-loading="loading"
+        :height="listTableHeight"
         :data="list"
         size="large"
         border
@@ -187,7 +195,7 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage || canReject" label="操作" :width="canManage && canReject ? 172 : 108" align="center" class-name="action-column-cell">
+        <ElTableColumn v-if="canManage || canReject" label="操作" fixed="right" :width="canManage && canReject ? 172 : 108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup v-if="row.id && !row.sample">
               <ElButton
@@ -215,6 +223,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
@@ -375,13 +384,14 @@
           type="primary"
           :loading="returnBatching"
           :disabled="!pendingReturnRows.length"
+          :title="pendingReturnRows.length ? `确认这 ${pendingReturnRows.length} 行` : '这一周没有待回库的行'"
           @click="confirmReturnBatch"
         >批量确认</ElButton>
       </template>
     </ElDialog>
 
     <ElDialog v-model="yieldVisible" :title="canEdit ? '得率计算' : '查看公式'" class="lnp-weekly-dialog" width="min(640px, calc(100vw - 24px))" top="5vh" append-to-body>
-      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库。</template></p>
+      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库，按这一周已算出的行申请，不看清单勾选。</template></p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
         <ElInput v-if="canEdit" v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
@@ -423,6 +433,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
   calculateLnpYield,
@@ -491,7 +502,7 @@ function weeksOverlapping(year, month) {
 
 export default {
   name: 'LnpWeekly',
-  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
   components: {
     AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
@@ -1015,7 +1026,7 @@ export default {
       if (!this.canEdit || !this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
       try {
         await ElMessageBox.confirm(
-          '把这一周还没回库、退回量大于 0 的都减出库总量。对不上或减不掉的会跳过。',
+          `这一周还有 ${this.pendingReturnRows.length} 行未回库、退回量大于 0。确认后从对应出库总量里减。对不上或减不掉的会跳过。`,
           '批量回库',
           { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
         )
@@ -1184,6 +1195,12 @@ summary {
 
 .week-export {
   width: min(120px, 100%);
+}
+
+.list-scope-hint {
+  margin: 0 0 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .exported-cell {

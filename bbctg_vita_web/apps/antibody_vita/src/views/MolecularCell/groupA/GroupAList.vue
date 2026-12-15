@@ -1,5 +1,5 @@
 <template>
-  <div class="workbench-list-page group-a-page">
+  <div class="workbench-list-page group-a-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <WorkbenchPageHeader
       title="A组构建"
       subtitle="点击工单查看详情，点击状态卡筛选。"
@@ -22,7 +22,9 @@
       @search="handleFilter"
       @reset="reset"
     >
-      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -31,20 +33,25 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <ElTable
-        v-loading="loading"
-        :data="list"
-        size="large"
-        border
-        stripe
-        highlight-current-row
-        class="list-data-table"
-        empty-text="还没有 A组单"
-        :header-cell-class-name="headerCellClassName"
-        @header-click="onTableHeaderClick"
-        @row-click="openDrawer"
-        @row-contextmenu="onWorkbenchRowContextMenu"
-      >
+      <div ref="listTableBody" class="list-table-body">
+        <ElTable
+          v-loading="loading"
+          :height="listTableHeight"
+          :data="list"
+          row-key="id"
+          size="large"
+          border
+          stripe
+          highlight-current-row
+          class="list-data-table"
+          style="width: 100%"
+          empty-text="还没有 A组单"
+          :header-cell-class-name="headerCellClassName"
+          :row-class-name="workbenchRowClassName"
+          @header-click="onTableHeaderClick"
+          @row-click="openDrawer"
+          @row-contextmenu="onWorkbenchRowContextMenu"
+        >
         <ElTableColumn column-key="group_a_order_id" prop="group_a_order_id" label="内部工单号" min-width="148">
           <template #header>
             <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_a_order_id" />
@@ -150,7 +157,7 @@
             <span v-else-if="row.transfection_order_id" class="order-text" @click.stop>{{ row.transfection_order_id }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canHandoff" label="操作" width="240" align="center" fixed="right">
+        <ElTableColumn v-if="canHandoff" label="操作" width="240" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
           <template #default="{ row }">
             <GroupARowActions
               :row="row"
@@ -163,12 +170,13 @@
           </template>
         </ElTableColumn>
       </ElTable>
+      </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="560px"
+      size="min(560px, 100vw)"
       label-width="92px"
       title-mark
       :title="editingRow?.group_a_order_id || 'A组构建'"
@@ -333,6 +341,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
   concludeGroupAOrder,
@@ -388,7 +397,7 @@ const TEXT_KEYS = new Set([
 export default {
   name: 'GroupAList',
   listFilterKey: 'groupAList',
-  mixins: [listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, orderListHeaders('group-a', HEADER_COLUMNS, { status: '' })],
+  mixins: [listTableLockMixin, listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, orderListHeaders('group-a', HEADER_COLUMNS, { status: '' })],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
@@ -581,7 +590,10 @@ export default {
       // 页内筛选、翻页由列表回包决定是否关抽屉。
       if (!this.$el.contains(event.target)) workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
     },
-    async openDrawer(row) {
+    async openDrawer(row, _column, event) {
+      if (event && this.workbenchRowClickIgnored?.(event)) return
+      const selection = event?.view?.getSelection?.()
+      if (selection && !selection.isCollapsed && event?.target && selection.containsNode?.(event.target, true)) return
       if (!row?.id) return
       if (this.editingId === row.id) return this.closeDrawer()
       const version = ++this.editorVersion
@@ -897,6 +909,7 @@ export default {
 .date-stamp-row,
 .url-field {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   width: 100%;
@@ -918,14 +931,22 @@ export default {
 }
 
 .file-hint {
+  flex: 1 1 160px;
+  min-width: 0;
   color: var(--el-text-color-regular);
   font-size: 12px;
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .file-slot-head,
 .file-row {
   justify-content: space-between;
+}
+
+.file-row > .list-code-text {
+  flex: 1 1 160px;
+  min-width: 0;
 }
 
 .strategy-upload :deep(.el-upload-dragger) {
@@ -939,7 +960,7 @@ export default {
 
 .url-field :deep(.el-input),
 .date-stamp-row :deep(.el-date-editor) {
-  flex: 1;
+  flex: 1 1 180px;
   min-width: 0;
 }
 

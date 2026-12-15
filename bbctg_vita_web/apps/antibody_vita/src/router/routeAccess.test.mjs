@@ -161,6 +161,9 @@ test('/system 路由权限来自 system.ts 的路由记录', () => {
 test('无 authority 的公开路由与未知路径可访问', () => {
   assert.equal(canAccessRoutePath('/home', allRoutes, checker([])), true)
   assert.equal(canAccessRoutePath('/profile', allRoutes, checker([])), true)
+  assert.equal(canAccessRoutePath('/cell-line-construction/orders', allRoutes, checker([])), true)
+  assert.equal(canAccessRoutePath('/cell-line-construction/inventory', allRoutes, checker([])), true)
+  assert.equal(canAccessRoutePath('/cell-line-construction/query', allRoutes, checker([])), true)
   assert.equal(canAccessRoutePath('/custom/unknown', allRoutes, checker([])), true)
 })
 

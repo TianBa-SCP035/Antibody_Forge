@@ -40,10 +40,10 @@ esac
 
 mkdir -p "$RUN_DIR" "$ROOT/repository/logs"
 
-# restart / stop / ensure must not interleave: the cron watchdog would restart a backend mid-deploy.
+# restart / stop / ensure / deploy must not interleave; ensure & deploy skip non-blockingly if busy.
 if [ "$ACTION" != "status" ] && [ "$ACTION" != "cron" ] && command -v flock >/dev/null 2>&1; then
   exec 9>"$RUN_DIR/start_dev.lock"
-  if [ "$ACTION" = "ensure" ]; then
+  if [ "$ACTION" = "ensure" ] || [ "$ACTION" = "deploy" ]; then
     flock -n 9 || exit 0
   else
     flock 9
@@ -203,30 +203,59 @@ deploy_note() {
 
 pull_upstream() {
   export GIT_TERMINAL_PROMPT=0
+  export GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2}"
   if ! git -C "$ROOT" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
     deploy_note "当前分支没有跟踪远程，跳过自动部署"
     return 1
   fi
-  if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
+  local dirty_out
+  if ! dirty_out="$(git -C "$ROOT" status --porcelain --untracked-files=no 2>&1)"; then
+    deploy_note "git status 检查失败，跳过自动部署"
+    return 1
+  fi
+  if [ -n "$dirty_out" ]; then
     deploy_note "仓库有未提交改动，跳过自动部署"
     return 1
   fi
-  if ! git -C "$ROOT" fetch --quiet origin; then
-    deploy_note "git fetch 失败。这个用户要能免密访问 origin"
+  local fetch_ok=0 fetch_err="" attempt
+  for attempt in 1 2; do
+    if fetch_err="$(git -C "$ROOT" fetch --quiet origin 2>&1)"; then
+      fetch_ok=1
+      break
+    fi
+    [ "$attempt" -lt 2 ] && sleep 2
+  done
+  if [ "$fetch_ok" -ne 1 ]; then
+    local short_err
+    short_err="$(printf '%s' "$fetch_err" | tr '\r\n' '  ' | cut -c1-160)"
+    [ -n "$short_err" ] && echo "[$(date '+%F %T')] git fetch 详情：$short_err"
+    deploy_note "git fetch 失败（连续重试仍未连通 origin）"
     return 1
   fi
   local local_sha remote_sha base_sha
-  local_sha="$(git -C "$ROOT" rev-parse HEAD)"
-  remote_sha="$(git -C "$ROOT" rev-parse '@{u}')"
-  [ "$local_sha" = "$remote_sha" ] && return 1
-  base_sha="$(git -C "$ROOT" merge-base HEAD '@{u}')"
+  if ! local_sha="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || ! remote_sha="$(git -C "$ROOT" rev-parse '@{u}' 2>/dev/null)" || ! base_sha="$(git -C "$ROOT" merge-base HEAD '@{u}' 2>/dev/null)"; then
+    deploy_note "git 提交解析失败，跳过自动部署"
+    return 1
+  fi
   if [ "$local_sha" != "$base_sha" ]; then
     deploy_note "本地分支和远程分叉了，跳过自动部署"
     return 1
   fi
-  git -C "$ROOT" merge --ff-only '@{u}'
-  rm -f "$RUN_DIR/deploy.note"
-  echo "[$(date '+%F %T')] 已更新到 $(git -C "$ROOT" rev-parse --short HEAD)，开始重启"
+  if [ "$local_sha" = "$remote_sha" ]; then
+    if [ -f "$RUN_DIR/deployed_sha" ] && [ "$(cat "$RUN_DIR/deployed_sha" 2>/dev/null || true)" != "$local_sha" ]; then
+      echo "[$(date '+%F %T')] 检测到已拉取提交 ${local_sha:0:8} 尚未完成构建重启，继续部署"
+      return 0
+    fi
+    if [ -f "$RUN_DIR/deploy.note" ] && rm -f "$RUN_DIR/deploy.note"; then
+      echo "[$(date '+%F %T')] 自动部署检查已恢复正常（当前已是最新 ${local_sha:0:8}）"
+    fi
+    return 1
+  fi
+  if ! git -C "$ROOT" merge --ff-only '@{u}'; then
+    deploy_note "git快进合并失败，跳过自动部署"
+    return 1
+  fi
+  echo "[$(date '+%F %T')] 已更新到 $(git -C "$ROOT" rev-parse --short HEAD)，开始构建与重启"
   return 0
 }
 
@@ -304,3 +333,5 @@ start_pet
 start_backend
 wait_healthy "$BACKEND_PID"
 wait_pet
+git -C "$ROOT" rev-parse HEAD >"$RUN_DIR/deployed_sha" 2>/dev/null || true
+rm -f "$RUN_DIR/deploy.note"

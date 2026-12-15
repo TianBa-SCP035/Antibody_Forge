@@ -65,6 +65,24 @@ class PackageStatsTests(DbTestCase):
         self.assertTrue(item["needs_linkage"])
         self.assertEqual(item["gap_hint"], "人猴数据包缺 5 个，人数据包缺 2 个")
 
+    def test_view_filters_rows_without_shrinking_other_tiles(self):
+        self._row(snum="A1", owner="甲组", human_monkey_package_gap=0)
+        self._row(snum="A2", owner="甲组", human_package_gap=0)
+        self._row(snum="A3", owner="甲组", statistics_status="PENDING", statistics_time=None)
+        self._row(snum="A4", owner="乙组")
+        self._row(snum="B1", owner="甲组")
+        params = {"keyword": "A", "owner": " 甲 ", "limit": 1}
+        for view, key in (("human", "A1"), ("dual", "A2"), ("pending", "A3")):
+            with self.subTest(view=view):
+                data = service.list_rows(self.db, {**params, "view": view})
+                self.assertEqual(data["total"], 1)
+                self.assertEqual(data["items"][0]["snum"], key)
+                summary = data["summary"]
+                self.assertEqual((summary["rows"], summary["targets"], summary["linkage"]), (3, 3, 2))
+                self.assertEqual((summary["human_gap"], summary["dual_gap"]), (2, 5))
+        self.assertEqual(service.list_rows(self.db, {**params, "view": "gap"})["total"], 2)
+        self.assertEqual(service.list_rows(self.db, {"owner": "%"})["total"], 0)
+
     def test_expected_below_existing_gap_is_zero(self):
         row = self._row(human_existing_package_count=10, human_expected_package_count=0, human_package_gap=0)
         saved = service.save_business(self.db, {"id": row.id, "human_expected_package_count": 4})

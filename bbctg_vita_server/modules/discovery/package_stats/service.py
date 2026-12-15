@@ -101,6 +101,9 @@ def _filtered(db: Session, params: dict):
     if keyword:
         like = f"%{keyword}%"
         query = query.filter(or_(TargetProjectStatistics.name.like(like), TargetProjectStatistics.snum.like(like)))
+    owner = str(params.get("owner") or "").strip()
+    if owner:
+        query = query.filter(TargetProjectStatistics.owner.contains(owner, autoescape=True))
     mouse = str(params.get("mouse_type") or "").strip()
     if mouse:
         query = query.filter(TargetProjectStatistics.mouse_type == mouse)
@@ -118,6 +121,10 @@ def _filtered(db: Session, params: dict):
     )
     if view == "gap":
         query = query.filter(confirmed, has_gap)
+    elif view == "human":
+        query = query.filter(confirmed, TargetProjectStatistics.human_package_gap > 0)
+    elif view == "dual":
+        query = query.filter(confirmed, TargetProjectStatistics.human_monkey_package_gap > 0)
     elif view == "linkage":
         query = query.filter(confirmed, has_gap, TargetProjectStatistics.project_status.in_(tuple(LINKAGE_STATUSES)))
     elif view == "pending":
@@ -141,7 +148,9 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
         TargetProjectStatistics.statistics_status.in_(tuple(CONFIRMED)),
         TargetProjectStatistics.statistics_time.isnot(None),
     )
-    scoped = _filtered(db, params).filter(confirmed)
+    # 卡片跟随查询条件，但不受当前选中的卡片或页码影响。
+    summary_query = _filtered(db, {**params, "view": "all"})
+    scoped = summary_query.filter(confirmed)
     human_gap, dual_gap, human_existing, human_expected, dual_existing, dual_expected = scoped.with_entities(
         func.coalesce(func.sum(TargetProjectStatistics.human_package_gap), 0),
         func.coalesce(func.sum(TargetProjectStatistics.human_monkey_package_gap), 0),
@@ -150,21 +159,20 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
         func.coalesce(func.sum(TargetProjectStatistics.human_monkey_existing_package_count), 0),
         func.coalesce(func.sum(TargetProjectStatistics.human_monkey_expected_package_count), 0),
     ).one()
-    linkage = _filtered(db, params).filter(
-        confirmed,
+    linkage = scoped.filter(
         or_(TargetProjectStatistics.human_package_gap > 0, TargetProjectStatistics.human_monkey_package_gap > 0),
         TargetProjectStatistics.project_status.in_(tuple(LINKAGE_STATUSES)),
     ).count()
-    target_count = (
-        _filtered(db, params).with_entities(func.count(func.distinct(TargetProjectStatistics.snum))).scalar() or 0
-    )
+    group_count, target_count = summary_query.with_entities(
+        func.count(TargetProjectStatistics.id), func.count(func.distinct(TargetProjectStatistics.snum))
+    ).one()
     return {
         "items": [_row_dict(row) for row in rows],
         "total": total,
         "page": page,
         "limit": limit,
         "summary": {
-            "rows": total,
+            "rows": group_count,
             "targets": target_count,
             "human_gap": int(human_gap or 0),
             "dual_gap": int(dual_gap or 0),

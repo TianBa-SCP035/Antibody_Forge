@@ -14,6 +14,7 @@ EDIT_PERMISSION = "discovery.package_stats.edit"
 
 class ListRequest(BaseModel):
     keyword: str = ""
+    owner: str = ""
     mouse_type: str = ""
     project_status: str = ""
     view: str = "all"

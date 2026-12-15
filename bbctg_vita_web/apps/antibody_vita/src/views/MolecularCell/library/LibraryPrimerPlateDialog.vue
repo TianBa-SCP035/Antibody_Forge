@@ -1,5 +1,15 @@
 <template>
-  <ElDialog v-model="visible" title="按孔选引物" width="min(980px, 94vw)" append-to-body @open="onOpen">
+  <ElDialog
+    v-model="visible"
+    title="按孔选引物"
+    width="min(980px, 94vw)"
+    append-to-body
+    :close-on-click-modal="false"
+    :close-on-press-escape="!busyKey"
+    :show-close="!busyKey"
+    @open="onOpen"
+    @close="onClose"
+  >
     <p class="plate-lead">
       已勾选 {{ rows.length }} 条，按勾选顺序一行一孔。板名不写入引物格。
       <span v-if="orderText">顺序：{{ orderText }}</span>
@@ -29,13 +39,14 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import { ElDialog, ElMessage, ElOption, ElSelect } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import { applyLibraryPrimerPlate } from '#/api/molecularLibrary'
 import { fetchPrimerPlate, fetchPrimerPlates } from '#/api/primerCatalog'
+import { createLatestRequest } from '#/utils/latestRequest'
 import { PRIMER_PLATE_SLOTS } from './libraryColumns'
 import PrimerPlateGrid from '../primer/PrimerPlateGrid.vue'
 
@@ -64,6 +75,13 @@ const field = ref('')
 const filled = ref(0)
 const picked = ref({})
 const busyKey = ref('')
+const request = createLatestRequest()
+
+function onClose() {
+  request.cancel()
+  busyKey.value = ''
+}
+onBeforeUnmount(onClose)
 
 function resetFill() {
   filled.value = 0
@@ -72,15 +90,18 @@ function resetFill() {
 }
 
 async function onOpen() {
+  const isCurrent = request.begin()
   resetFill()
   field.value = slots.value[0]?.field || ''
+  plates.value = []
   detail.value = null
   plateId.value = null
   try {
     const data = await fetchPrimerPlates()
+    if (!isCurrent()) return
     plates.value = data?.items || []
   } catch (error) {
-    plates.value = []
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '加载引物板失败' } })
     return
   }
@@ -91,15 +112,16 @@ async function onOpen() {
 }
 
 async function loadPlate() {
+  const isCurrent = request.begin()
   picked.value = {}
   detail.value = null
   const id = plateId.value
   if (!id) return
   try {
     const result = await fetchPrimerPlate(id)
-    if (id === plateId.value) detail.value = result
+    if (isCurrent() && id === plateId.value) detail.value = result
   } catch (error) {
-    if (id !== plateId.value) return
+    if (!isCurrent() || id !== plateId.value) return
     notifyApiError(error, { messages: { default: '加载这块板失败' } })
   }
 }
@@ -118,20 +140,23 @@ async function onPick(well) {
     return
   }
   const row = props.rows[filled.value]
+  const isCurrent = request.peek()
   busyKey.value = key
   try {
     const result = await applyLibraryPrimerPlate({
       items: [{ id: row.id, field: field.value, primer_name: well.primer_name }],
     })
+    if (!isCurrent()) return
     const saved = result?.items?.[0]
     if (!saved) throw new Error('没有写入')
     picked.value = { ...picked.value, [key]: true }
     filled.value += 1
     emit('applied', saved)
   } catch (error) {
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '写入引物失败' } })
   } finally {
-    busyKey.value = ''
+    if (isCurrent()) busyKey.value = ''
   }
 }
 </script>

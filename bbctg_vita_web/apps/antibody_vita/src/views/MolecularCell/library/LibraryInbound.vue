@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
-import { Delete, Refresh, Upload } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, Delete, Refresh, Upload } from '@element-plus/icons-vue'
 import { ElButton, ElImageViewer, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
 
 import {
@@ -12,7 +12,7 @@ import {
 import { notifyApiError } from '#/api/errors'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
-import WorkbenchPagination from '#/components/workbench/WorkbenchPagination.vue'
+import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { canManageModule, INBOUND_MANAGE } from '#/utils/molecularManage'
@@ -20,30 +20,34 @@ import { useUserStore } from '@vben/stores'
 
 const loading = ref(true)
 const deleting = ref(false)
+const uploading = ref(0)
 const loadFailed = ref(false)
 const groups = ref([])
 const keyword = ref('')
 const filter = ref('')
 const query = reactive({ page: 1, limit: 10 })
 const previewUrl = ref('')
+const expandedGroupKey = ref('')
 const userStore = useUserStore()
 const canEdit = computed(() => canManageModule(userStore.userInfo, INBOUND_MANAGE))
 const listRequest = createLatestRequest()
 const imageRequest = createLatestRequest()
+const imageUrls = new Map()
+const pendingImages = new Map()
 let needsRefresh = false
+let disposed = false
 
 // 整批操作作用于整个分组，命中某一行时也展示完整分组。
 const filteredGroups = computed(() => {
   if (!filter.value) return groups.value
-  const matches = (value) => String(value ?? '').toLowerCase().includes(filter.value)
-  return groups.value.filter((group) => matches(group.inbound_on) || matches(group.batch_key) || group.items?.some(
-    (row) => matches(row.library_code) || matches(row.library_batch_no),
-  ))
+  return groups.value.filter((group) => groupMatches(group))
 })
 const pageGroups = computed(() => filteredGroups.value.slice((query.page - 1) * query.limit, query.page * query.limit))
+const expandedGroup = computed(() => pageGroups.value.find((group) => groupKey(group) === expandedGroupKey.value))
 
 function changePage(page, limit = query.limit) {
   closeImage()
+  expandedGroupKey.value = ''
   query.limit = limit
   query.page = Math.min(page, Math.max(1, Math.ceil(filteredGroups.value.length / limit)))
 }
@@ -62,6 +66,42 @@ function batchLabel(batch) {
   return batch.library_batch_no || '未填库批次号'
 }
 
+function groupKey(group) {
+  return group.legacy ? `legacy:${group.inbound_on || 'undated'}` : `batch:${group.batch_key}`
+}
+
+function matches(value) {
+  return Boolean(filter.value) && String(value ?? '').toLowerCase().includes(filter.value)
+}
+
+function rowMatches(row) {
+  return matches(row.library_code) || matches(row.library_batch_no)
+}
+
+function groupMatches(group) {
+  return matches(group.inbound_on) || matches(group.batch_key) || group.items?.some(rowMatches)
+}
+
+function detailRowClassName({ row }) {
+  return rowMatches(row) ? 'is-search-match' : ''
+}
+
+function toggleDetails(group) {
+  closeImage()
+  const key = groupKey(group)
+  expandedGroupKey.value = expandedGroupKey.value === key ? '' : key
+}
+
+function attachmentCount(group) {
+  const images = [...(group.images || [])]
+  for (const batch of group.batch_uploads || []) images.push(...(batch.images || []))
+  return new Set(images.map((image, index) => image.id ?? `${image.original_name}-${index}`)).size
+}
+
+function hasAttachments(group) {
+  return attachmentCount(group) > 0
+}
+
 async function load() {
   const isLatest = listRequest.begin()
   loading.value = true
@@ -71,10 +111,12 @@ async function load() {
     const data = await fetchLibraryInboundRecords()
     if (!isLatest()) return
     groups.value = Array.isArray(data?.groups) ? data.groups : []
-    changePage(query.page)
+    query.page = Math.min(query.page, Math.max(1, Math.ceil(filteredGroups.value.length / query.limit)))
+    if (expandedGroupKey.value && !expandedGroup.value) expandedGroupKey.value = ''
   } catch (error) {
     if (!isLatest()) return
     groups.value = []
+    expandedGroupKey.value = ''
     loadFailed.value = true
     notifyApiError(error, { messages: { default: '加载入库记录失败' } })
   } finally {
@@ -82,13 +124,19 @@ async function load() {
   }
 }
 
-async function uploadImages(group, request) {
+async function uploadImages(batch, request) {
+  const group = expandedGroup.value
+  if (!canEdit.value || loading.value || deleting.value
+    || !group || group.legacy || !group.batch_uploads?.includes(batch) || !batch.batch_key) return
+  uploading.value++
   try {
-    await uploadLibraryInboundImages(group.batch_key, [request.file])
-    ElMessage.success('已上传图片')
-    await load()
+    await uploadLibraryInboundImages(batch.batch_key, [request.file])
+    if (!disposed) ElMessage.success('已上传图片')
   } catch (error) {
-    notifyApiError(error, { messages: { default: '上传图片失败' } })
+    if (!disposed) notifyApiError(error, { messages: { default: '上传图片失败' } })
+  } finally {
+    uploading.value--
+    if (!uploading.value && !disposed) await load()
   }
 }
 
@@ -107,7 +155,7 @@ async function reportDelete(result) {
 }
 
 async function removeInbound(payload, confirmText) {
-  if (!canEdit.value || loading.value || deleting.value) return
+  if (!canEdit.value || loading.value || deleting.value || uploading.value) return
   deleting.value = true
   try {
     try {
@@ -119,6 +167,7 @@ async function removeInbound(payload, confirmText) {
     } catch {
       return
     }
+    if (!canEdit.value || loading.value || disposed) return
     const result = await deleteLibraryInbound(payload)
     await reportDelete(result)
   } catch (error) {
@@ -137,6 +186,7 @@ function removeBatch(group) {
 }
 
 function removeRow(row) {
+  if (!row.inbound_id || expandedGroup.value?.legacy || !expandedGroup.value?.items.includes(row)) return
   const label = row.library_code || row.order_id
   return removeInbound(
     { id: row.inbound_id },
@@ -146,16 +196,28 @@ function removeRow(row) {
 
 function closeImage() {
   imageRequest.cancel()
-  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   previewUrl.value = ''
 }
 
 async function openImage(image) {
   closeImage()
   const isLatest = imageRequest.begin()
+  const key = String(image.id)
   try {
-    const blob = await fetchFileBlob(libraryInboundImageUrl(image.id))
-    if (isLatest()) previewUrl.value = URL.createObjectURL(blob)
+    let task = pendingImages.get(key)
+    if (!task && !imageUrls.has(key)) {
+      task = fetchFileBlob(libraryInboundImageUrl(image.id)).then((blob) => {
+        if (disposed) return ''
+        const url = URL.createObjectURL(blob)
+        imageUrls.set(key, url)
+        return url
+      }).finally(() => {
+        if (pendingImages.get(key) === task) pendingImages.delete(key)
+      })
+      pendingImages.set(key, task)
+    }
+    const url = imageUrls.get(key) || await task
+    if (isLatest() && url) previewUrl.value = url
   } catch (error) {
     if (isLatest()) notifyApiError(error, { messages: { default: '打开图片失败' } })
   }
@@ -172,8 +234,12 @@ onActivated(() => {
   load()
 })
 onBeforeUnmount(() => {
+  disposed = true
   listRequest.cancel()
   closeImage()
+  for (const url of imageUrls.values()) URL.revokeObjectURL(url)
+  imageUrls.clear()
+  pendingImages.clear()
 })
 </script>
 
@@ -181,7 +247,7 @@ onBeforeUnmount(() => {
   <div class="workbench-list-page library-inbound-page">
     <WorkbenchPageHeader
       title="NGS入库记录"
-      :subtitle="canEdit ? '按入库批次分组，可按库批次号补传图片。原有位置按日期分组。' : '按入库批次分组，原有位置按日期分组。'"
+      :summary="`共 ${filteredGroups.length} 组`"
     >
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </WorkbenchPageHeader>
@@ -192,7 +258,7 @@ onBeforeUnmount(() => {
       @search="search()"
       @reset="search(true)"
     >
-      <span class="text-hint">按组分页，匹配后显示整组记录</span>
+      <span v-if="filter" class="text-hint">显示匹配的完整批次，明细中标出匹配行</span>
     </WorkbenchKeywordFilter>
     <ElImageViewer
       v-if="previewUrl"
@@ -201,125 +267,220 @@ onBeforeUnmount(() => {
       @close="closeImage"
     />
 
-    <section v-loading="loading" class="inbound-groups">
+    <WorkbenchTableCard
+      v-loading="loading"
+      class="inbound-card"
+      :query="query"
+      :total="filteredGroups.length"
+      :page-sizes="[10, 20, 50]"
+      total-unit="组"
+      show-jumper
+      @current-change="changePage"
+      @size-change="changePage(1, $event)"
+    >
       <p v-if="loadFailed" class="empty-line" role="alert">入库记录加载失败，请点击刷新重试。</p>
-      <p v-else-if="!loading && !pageGroups.length" class="empty-line">
-        {{ groups.length ? '没有符合筛选条件的入库记录' : '暂无入库记录' }}
-      </p>
-      <article v-for="(group, index) in pageGroups" :key="`${group.inbound_on}-${group.batch_key || 'legacy'}-${index}`" class="inbound-day">
-        <header class="inbound-day-head">
-          <strong>{{ dayLabel(group) }}</strong>
-          <span v-if="group.legacy" class="legacy-tag">原有位置</span>
-          <span v-else class="text-hint">入库批次 {{ group.batch_key }} · {{ group.items.length }} 条</span>
-          <ElButton
-            v-if="canEdit && !group.legacy"
-            class="list-table-action-btn"
-            type="danger"
-            plain
-            :icon="Delete"
-            :disabled="deleting"
-            @click="removeBatch(group)"
-          >
-            删除整批
-          </ElButton>
-        </header>
-        <div v-if="group.images?.length" class="image-line">
-          <button
-            v-for="image in group.images"
-            :key="image.id"
-            type="button"
-            class="image-link"
-            @click="openImage(image)"
-          >
-            {{ image.original_name }}
-          </button>
-        </div>
-        <div
-          v-for="batch in group.batch_uploads || []"
-          :key="batch.batch_key"
-          class="batch-upload-row"
-        >
-          <span class="batch-label">{{ batchLabel(batch) }}</span>
-          <ElUpload
-            v-if="canEdit && !group.legacy"
-            accept=".png,.jpg,.jpeg,.gif,.webp,.bmp"
-            multiple
-            :show-file-list="false"
-            :http-request="(request) => uploadImages(batch, request)"
-          >
-            <ElButton class="list-table-action-btn" type="primary" plain :icon="Upload">上传图片</ElButton>
-          </ElUpload>
-          <button
-            v-for="image in batch.images || []"
-            :key="image.id"
-            type="button"
-            class="image-link"
-            @click="openImage(image)"
-          >
-            {{ image.original_name }}
-          </button>
-        </div>
-        <ElTable :data="group.items" size="large" border class="list-data-table" empty-text="这一天没有记录">
-          <ElTableColumn prop="library_code" label="建库编号" min-width="140" show-overflow-tooltip />
-          <ElTableColumn label="库位置" min-width="180">
-            <template #default="{ row }">
-              <span class="inbound-location">{{ row.location_text || row.fridge_location }}</span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" show-overflow-tooltip />
-          <ElTableColumn prop="inbound_on" label="入库日期" width="120" />
-          <ElTableColumn v-if="canEdit && !group.legacy" label="操作" width="108" align="center" fixed="right">
-            <template #default="{ row }">
-              <ElButton
-                class="list-table-action-btn"
-                type="danger"
-                plain
-                :icon="Delete"
-                :disabled="deleting"
-                @click="removeRow(row)"
+      <ElTable
+        v-else
+        :data="pageGroups"
+        size="large"
+        border
+        class="list-data-table group-summary-table"
+        :empty-text="loading ? '加载中…' : groups.length ? '没有符合筛选条件的入库记录' : '暂无入库记录'"
+        :row-key="groupKey"
+        :expand-row-keys="expandedGroup ? [expandedGroupKey] : []"
+      >
+        <ElTableColumn label="查看" width="100" align="center" fixed="left" :resizable="false">
+          <template #default="{ row }">
+            <ElButton
+              class="list-table-action-btn"
+              type="primary"
+              plain
+              :icon="expandedGroupKey === groupKey(row) ? ArrowUp : ArrowDown"
+              :aria-expanded="expandedGroupKey === groupKey(row)"
+              @click.stop="toggleDetails(row)"
+            >
+              {{ expandedGroupKey === groupKey(row) ? '收起' : '明细' }}
+            </ElButton>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="入库日期" width="124">
+          <template #default="{ row }">{{ dayLabel(row) }}</template>
+        </ElTableColumn>
+        <ElTableColumn label="入库批次" min-width="210" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.legacy">—</span>
+            <span v-else>{{ row.batch_key }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="条数" width="88" align="center">
+          <template #default="{ row }">{{ row.items?.length || 0 }} 条</template>
+        </ElTableColumn>
+        <ElTableColumn label="附件数" width="92" align="center">
+          <template #default="{ row }">{{ attachmentCount(row) }} 个</template>
+        </ElTableColumn>
+        <ElTableColumn label="历史标记" width="112" align="center">
+          <template #default="{ row }">
+            <span v-if="row.legacy" class="legacy-tag">原有位置</span>
+            <span v-else>—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn type="expand" width="1" class-name="inbound-expander" :resizable="false">
+          <template #default="{ row }">
+            <section v-if="expandedGroup && groupKey(row) === expandedGroupKey" class="detail-panel" aria-live="polite" @click.stop>
+              <header class="detail-head">
+                <div>
+                  <strong>批次明细</strong>
+                  <span>{{ dayLabel(expandedGroup) }}</span>
+                  <span v-if="expandedGroup.legacy" class="legacy-tag">原有位置</span>
+                  <span v-else>入库批次 {{ expandedGroup.batch_key }}</span>
+                </div>
+                <ElButton
+                  v-if="canEdit && !expandedGroup.legacy"
+                  type="danger"
+                  link
+                  :icon="Delete"
+                  :disabled="deleting || !!uploading"
+                  @click.stop="removeBatch(expandedGroup)"
+                >删除整批</ElButton>
+              </header>
+
+              <p v-if="expandedGroup.legacy" class="history-note">原有位置是只读历史组，不提供上传、整批删除或行删除。</p>
+              <div v-else class="attachment-panel">
+                <div v-if="expandedGroup.images?.length" class="batch-upload-row">
+                  <span class="batch-label">本次入库附件</span>
+                  <button
+                    v-for="image in expandedGroup.images"
+                    :key="image.id"
+                    type="button"
+                    class="image-link"
+                    @click.stop="openImage(image)"
+                  >
+                    {{ image.original_name }}
+                  </button>
+                </div>
+                <div
+                  v-for="batch in expandedGroup.batch_uploads || []"
+                  :key="batch.batch_key"
+                  class="batch-upload-row"
+                >
+                  <span class="batch-label">{{ batchLabel(batch) }}</span>
+                  <ElUpload
+                    v-if="canEdit"
+                    accept=".png,.jpg,.jpeg,.gif,.webp,.bmp"
+                    multiple
+                    :disabled="deleting || !!uploading"
+                    :show-file-list="false"
+                    :http-request="(request) => uploadImages(batch, request)"
+                  >
+                    <ElButton class="list-table-action-btn" type="primary" plain :icon="Upload">上传图片</ElButton>
+                  </ElUpload>
+                  <button
+                    v-for="image in batch.images || []"
+                    :key="image.id"
+                    type="button"
+                    class="image-link"
+                    @click.stop="openImage(image)"
+                  >
+                    {{ image.original_name }}
+                  </button>
+                  <span v-if="!batch.images?.length" class="text-hint">暂无附件</span>
+                </div>
+                <p v-if="!expandedGroup.batch_uploads?.length && !hasAttachments(expandedGroup)" class="attachment-empty">暂无附件</p>
+              </div>
+
+              <ElTable
+                :data="expandedGroup.items"
+                size="large"
+                border
+                class="list-data-table detail-table"
+                empty-text="本组没有记录"
+                :row-class-name="detailRowClassName"
               >
-                删除
-              </ElButton>
-            </template>
-          </ElTableColumn>
-        </ElTable>
-      </article>
-      <WorkbenchPagination
-        v-if="filteredGroups.length"
-        :query="query"
-        :total="filteredGroups.length"
-        :page-sizes="[10, 20, 50]"
-        @current-change="changePage"
-        @size-change="changePage(1, $event)"
-      />
-    </section>
+                <ElTableColumn label="建库编号" min-width="160">
+                  <template #default="{ row }">
+                    <div class="code-cell">
+                      <span>{{ row.library_code || '—' }}</span>
+                      <span v-if="rowMatches(row)" class="match-tag">命中</span>
+                    </div>
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn label="库位置" min-width="180">
+                  <template #default="{ row }">
+                    <span class="inbound-location">{{ row.location_text || row.fridge_location }}</span>
+                  </template>
+                </ElTableColumn>
+                <ElTableColumn prop="library_batch_no" label="库批次号" min-width="140" show-overflow-tooltip />
+                <ElTableColumn prop="inbound_on" label="入库日期" width="120" />
+                <ElTableColumn v-if="canEdit && !expandedGroup.legacy" label="操作" width="108" align="center" fixed="right">
+                  <template #default="{ row }">
+                    <ElButton
+                      class="list-table-action-btn"
+                      type="danger"
+                      plain
+                      :icon="Delete"
+                      :disabled="deleting || !!uploading"
+                      @click="removeRow(row)"
+                    >
+                      删除
+                    </ElButton>
+                  </template>
+                </ElTableColumn>
+              </ElTable>
+            </section>
+          </template>
+        </ElTableColumn>
+      </ElTable>
+    </WorkbenchTableCard>
   </div>
 </template>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.inbound-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--list-page-gap);
+.inbound-card {
   min-width: 0;
-  min-height: 100px;
-  font-size: 14px;
 }
 
-.inbound-day {
-  background: var(--el-bg-color);
-  border-radius: var(--list-surface-radius);
-  box-shadow: var(--list-surface-shadow);
-  padding: 12px 12px 4px;
+.group-summary-table {
+  container-type: inline-size;
 }
 
-.inbound-day-head {
+.group-summary-table :deep(.inbound-expander .cell) {
+  display: none;
+}
+
+.group-summary-table :deep(.el-table__expanded-cell) {
+  padding: 0 !important;
+}
+
+.group-summary-table,
+.detail-table {
+  width: 100%;
+}
+
+.detail-panel {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+  max-width: 100%;
+  padding: 14px 16px;
+  min-width: 0;
+  background: var(--list-page-bg);
+}
+
+.detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.detail-head > div {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: 8px 12px;
 }
 
 .legacy-tag {
@@ -327,11 +488,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
 }
 
-.image-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 8px;
+.attachment-panel,
+.history-note {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: var(--el-border-radius-base);
+  background: var(--el-fill-color-lighter);
+}
+
+.history-note,
+.attachment-empty {
+  color: var(--el-text-color-secondary);
 }
 
 .batch-upload-row {
@@ -339,7 +506,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
+  min-height: 34px;
+}
+
+.batch-upload-row + .batch-upload-row {
+  margin-top: 6px;
 }
 
 .batch-label {
@@ -357,9 +528,35 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--el-color-primary);
   cursor: pointer;
-  padding: 0;
+  padding: 4px 2px;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+.image-link:hover,
+.image-link:focus-visible {
+  text-decoration: underline;
+}
+
+.code-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.match-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.detail-table :deep(.is-search-match > td.el-table__cell) {
+  background: var(--el-color-primary-light-9);
 }
 
 .empty-line {
@@ -368,5 +565,19 @@ onBeforeUnmount(() => {
   background: var(--list-surface-bg);
   border-radius: var(--list-surface-radius);
   color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 700px) {
+  .detail-panel {
+    padding: 10px;
+  }
+
+  .detail-head {
+    align-items: flex-start;
+  }
+
+  .batch-label {
+    flex-basis: 100%;
+  }
 }
 </style>

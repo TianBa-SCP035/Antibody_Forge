@@ -33,6 +33,7 @@
           :key="item.id"
           type="button"
           class="existing-link"
+          :disabled="!canOpenRecord(item)"
           @click="openExisting(item)"
         >
           {{ item.library_code || item.library_order_id }}
@@ -147,7 +148,7 @@
       </p>
     </div>
     <template #footer>
-      <el-button @click="close">取消</el-button>
+      <el-button :disabled="saving" @click="close">取消</el-button>
       <el-button type="primary" :disabled="!canSubmit" :loading="saving" @click="confirm">
         创建并继续
       </el-button>
@@ -297,6 +298,9 @@ export default {
       },
     },
   },
+  beforeUnmount() {
+    this.loadRequestId += 1
+  },
   methods: {
     sourceLabel: sampleSourceLabel,
     pickLabel(pick) {
@@ -343,12 +347,14 @@ export default {
       this.selectedIds = next
     },
     close() {
+      if (this.saving) return
       this.loadedDiscoveryId = null
       this.$emit('update:modelValue', false)
     },
     async load() {
       const requestId = ++this.loadRequestId
       const id = this.activeDiscoveryId
+      this.saving = false
       this.loadedDiscoveryId = null
       this.buildTypeEditScope = []
       this.selectedIds = []
@@ -405,7 +411,11 @@ export default {
     pickFor(buildType, source) {
       return this.picks.find((item) => item.buildType === buildType && item.source === source)
     },
+    canOpenRecord(row) {
+      return Boolean(row?.id && this.canOpenLibrary && this.$router.hasRoute('LibraryConstructionList'))
+    },
     openExisting(row) {
+      if (this.loading || this.saving || !this.canOpenRecord(row)) return
       this.close()
       this.$router.push({
         path: '/molecular-cell/library-construction',
@@ -482,8 +492,9 @@ export default {
         const created = result?.items || []
         ElMessage.success(`已创建 ${created.length} 条建库工单`)
         this.$emit('created', created)
+        this.saving = false
         this.close()
-        if (this.canOpenLibrary && created[0]?.id) {
+        if (this.canOpenRecord(created[0])) {
           sessionStorage.setItem(LIBRARY_CREATED_KEY, JSON.stringify(created[0]))
           this.$router.push({
             path: '/molecular-cell/library-construction',
@@ -494,7 +505,7 @@ export default {
         if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
         notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
-        this.saving = false
+        if (requestId === this.loadRequestId) this.saving = false
       }
     },
   },
@@ -674,6 +685,7 @@ export default {
   color: #7c5cf0;
 }
 
+.existing-link:disabled,
 .handoff-chip:disabled,
 .handoff-chip.on.tone-primary:disabled,
 .handoff-chip.on.tone-success:disabled,

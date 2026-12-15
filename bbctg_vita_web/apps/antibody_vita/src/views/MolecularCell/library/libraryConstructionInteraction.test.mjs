@@ -4,6 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { h, reactive } from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+import { hasAccessCode } from '#/utils/accessCode'
 
 // 只运行这三个组件的交互方法；请求、确认框均由用例控制。
 function component(filename) {
@@ -36,6 +37,30 @@ function component(filename) {
 const list = component('LibraryConstructionList.vue')
 const detail = component('LibraryConstructionResult.vue')
 const handoff = component('LibraryHandoffDialog.vue')
+
+test('已有记录按原页面权限和当前路由判断，不能跳转时保留弹窗', () => {
+  const calls = []
+  const userInfo = { accessCodes: ['molecular.page.library_detail'] }
+  const routes = new Set(['LibraryConstructionList'])
+  const vm = handoff({
+    $router: { hasRoute: name => routes.has(name), push: target => calls.push(structuredClone(target)) },
+    $emit: (...args) => calls.push(args),
+    loadedDiscoveryId: 42,
+  }, { useUserStore: () => ({ userInfo }), hasAccessCode, LIBRARY_PAGE: 'molecular.page.library' })
+  vm.openExisting({ id: 7 })
+  userInfo.accessCodes.push('molecular.page.library')
+  routes.clear()
+  vm.openExisting({ id: 7 })
+  routes.add('LibraryConstructionList')
+  vm.openExisting({})
+  assert.equal(vm.loadedDiscoveryId, 42)
+  assert.deepEqual(calls, [])
+  vm.openExisting({ id: 7 })
+  assert.deepEqual(calls, [
+    ['update:modelValue', false],
+    { path: '/molecular-cell/library-construction', query: { created: 7 } },
+  ])
+})
 
 test('类型范围未就绪时不开放写入；编辑和管理分别按返回范围判断', () => {
   const order = { id: 1, build_type: 'A' }
@@ -159,8 +184,42 @@ test('交接换来源清空上次选中，旧响应不解锁，保存期间不�
   assert.equal(vm.canSubmit, true)
   const submit = vm.confirm()
   await vm.confirm()
+  vm.close()
+  assert.equal(vm.loadedDiscoveryId, 2)
   vm.discoveryRow = { id: 3 }
   saving.resolve({ items: [] })
   await submit
   assert.deepEqual(calls, [2])
+})
+
+test('交接强制关窗后重开同一记录，旧响应不能解锁新请求，当前提交成功仍会关闭', async () => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const writes = [first, second]
+  const calls = []
+  const vm = handoff({
+    loadRequestId: 0, modelValue: true, discoveryRow: { id: 1 }, canOpenLibrary: false,
+    selectedPicks: [{ id: 'test' }], needsInstrumentDate: false, showCellGroups: false,
+    showPlasmaGroups: false, showWholeCellGroups: false, pickOpen: () => true, rowOf() {},
+    $emit: event => calls.push(event),
+  }, {
+    fetchLibraryOrdersByDiscovery: async () => ({ build_type_edit_scope: null }),
+    handoffLibraryOrders: () => writes.shift().promise,
+  })
+  await vm.load()
+  const old = vm.confirm()
+  vm.modelValue = false
+  await vm.load()
+  vm.modelValue = true
+  await vm.load()
+  assert.equal(vm.canSubmit, true)
+  const current = vm.confirm()
+  first.resolve({ items: [] })
+  await old
+  assert.equal(vm.saving, true)
+  assert.deepEqual(calls, [])
+  second.resolve({ items: [] })
+  await current
+  assert.equal(vm.saving, false)
+  assert.deepEqual(calls, ['created', 'update:modelValue'])
 })

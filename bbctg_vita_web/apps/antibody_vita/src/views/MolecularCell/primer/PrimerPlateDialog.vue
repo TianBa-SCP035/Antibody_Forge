@@ -1,6 +1,16 @@
 <template>
-  <ElDialog v-model="visible" title="引物板" width="min(980px, 94vw)" append-to-body @open="loadPlates">
-    <div class="plate-tools">
+  <ElDialog
+    v-model="visible"
+    title="引物板"
+    width="min(980px, 94vw)"
+    append-to-body
+    :close-on-click-modal="false"
+    :close-on-press-escape="!busy"
+    :show-close="!busy"
+    @open="onOpen"
+    @close="onClose"
+  >
+    <div class="plate-tools" :inert="busy">
       <ElButton v-if="canEdit" :loading="uploading" @click="pickUpload">批量上传</ElButton>
       <ElButton :disabled="uploading" @click="downloadTemplate">下载模板</ElButton>
       <p v-if="canEdit" class="plate-hint">第 1 行从第 2 列起填板名，多块板往右加列。第 1 列是 A1 到 H12，空格子会清掉该孔。</p>
@@ -12,7 +22,7 @@
         @change="onUploadFile"
       />
     </div>
-    <div class="plate-layout">
+    <div class="plate-layout" :inert="busy">
       <aside class="plate-list">
         <div v-if="canEdit" class="plate-create">
           <ElInput
@@ -51,12 +61,20 @@
       </section>
       <p v-else class="plate-empty plate-board">{{ canEdit ? '选一块板，或左边新建。板名只用来认出是哪块板。' : '选择一块板查看。' }}</p>
     </div>
-    <ElDialog v-model="wellVisible" :title="wellTitle" width="min(420px, 94vw)" append-to-body>
-      <ElSelect v-model="wellPrimer" filterable clearable placeholder="选择引物库里的引物" style="width: 100%">
+    <ElDialog
+      v-model="wellVisible"
+      :title="wellTitle"
+      width="min(420px, 94vw)"
+      append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!savingWell"
+      :show-close="!savingWell"
+    >
+      <ElSelect v-model="wellPrimer" :disabled="savingWell" filterable clearable placeholder="选择引物库里的引物" style="width: 100%">
         <ElOption v-for="item in primerOptions" :key="item.id" :label="item.name" :value="item.name" />
       </ElSelect>
       <template #footer>
-        <ElButton @click="wellVisible = false">取消</ElButton>
+        <ElButton :disabled="savingWell" @click="wellVisible = false">取消</ElButton>
         <ElButton type="primary" :disabled="!canEdit" :loading="savingWell" @click="saveWell">保存</ElButton>
       </template>
     </ElDialog>
@@ -64,7 +82,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import {
   ElButton,
@@ -85,6 +103,7 @@ import {
   savePrimerPlate,
   savePrimerPlateWells,
 } from '#/api/primerCatalog'
+import { createLatestRequest } from '#/utils/latestRequest'
 import { loadPrimerCatalog } from '../library/primerCatalogOptions'
 
 import PrimerPlateGrid from './PrimerPlateGrid.vue'
@@ -113,6 +132,9 @@ const wellVisible = ref(false)
 const wellTarget = ref(null)
 const wellPrimer = ref('')
 const primers = ref([])
+const busy = computed(() => saving.value || savingWell.value || uploading.value)
+const dialogSession = createLatestRequest()
+const plateRequest = createLatestRequest()
 
 const wellTitle = computed(() => {
   const well = wellTarget.value
@@ -127,15 +149,41 @@ const primerOptions = computed(() => {
   return items
 })
 
+function onClose() {
+  dialogSession.cancel()
+  plateRequest.cancel()
+  saving.value = false
+  savingWell.value = false
+  uploading.value = false
+  wellVisible.value = false
+  wellTarget.value = null
+  wellPrimer.value = ''
+}
+onBeforeUnmount(onClose)
+
+function onOpen() {
+  plates.value = []
+  detail.value = null
+  primers.value = []
+  return loadPlates()
+}
+
 async function loadPlates() {
+  const isCurrent = plateRequest.begin()
+  let data
   try {
-    const data = await fetchPrimerPlates()
-    plates.value = data?.items || []
-    if (!primers.value.length) primers.value = await loadPrimerCatalog()
+    data = await fetchPrimerPlates()
+    if (!isCurrent()) return
+    const catalog = await loadPrimerCatalog()
+    if (!isCurrent()) return
+    primers.value = catalog
   } catch (error) {
+    if (!isCurrent()) return
+    if (data) plates.value = data.items || []
     notifyApiError(error, { messages: { default: '加载引物板失败' } })
     return
   }
+  plates.value = data?.items || []
   if (currentId.value && plates.value.some((plate) => plate.id === currentId.value)) {
     await openPlate(currentId.value)
     return
@@ -146,15 +194,16 @@ async function loadPlates() {
 }
 
 async function openPlate(id) {
+  const isCurrent = plateRequest.begin()
   currentId.value = id
   detail.value = null
   try {
     const result = await fetchPrimerPlate(id)
-    if (id !== currentId.value) return
+    if (!isCurrent() || id !== currentId.value) return
     detail.value = result
     rename.value = detail.value?.name || ''
   } catch (error) {
-    if (id !== currentId.value) return
+    if (!isCurrent() || id !== currentId.value) return
     detail.value = null
     notifyApiError(error, { messages: { default: '加载这块板失败' } })
   }
@@ -166,37 +215,43 @@ async function createPlate() {
     return
   }
   const name = newName.value.trim()
-  if (!name) return
+  if (!name || busy.value) return
+  const isCurrent = dialogSession.peek()
   saving.value = true
   try {
     const saved = await savePrimerPlate({ name })
+    if (!isCurrent()) return
     newName.value = ''
     await loadPlates()
-    await openPlate(saved.id)
+    if (isCurrent()) await openPlate(saved.id)
   } catch (error) {
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '新建引物板失败' } })
   } finally {
-    saving.value = false
+    if (isCurrent()) saving.value = false
   }
 }
 
 async function renamePlate() {
-  if (!props.canEdit || !detail.value) return
+  if (!props.canEdit || !detail.value || busy.value) return
   const name = rename.value.trim()
   if (!name || name === detail.value.name) return
+  const isCurrent = dialogSession.peek()
   saving.value = true
   try {
     await savePrimerPlate({ id: detail.value.id, name })
-    await loadPlates()
+    if (isCurrent()) await loadPlates()
   } catch (error) {
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '改板名失败' } })
   } finally {
-    saving.value = false
+    if (isCurrent()) saving.value = false
   }
 }
 
 async function removePlate() {
-  if (!props.canEdit || !detail.value) return
+  if (!props.canEdit || !detail.value || busy.value) return
+  const isCurrent = dialogSession.peek()
   const id = detail.value.id
   try {
     await ElMessageBox.confirm(`删除引物板「${detail.value.name}」？孔上的引物名会一起去掉，引物库本身不删。`, '删除引物板', {
@@ -206,17 +261,19 @@ async function removePlate() {
   } catch {
     return
   }
-  if (!props.canEdit || detail.value?.id !== id) return
+  if (!isCurrent() || !props.canEdit || detail.value?.id !== id || busy.value) return
   saving.value = true
   try {
     await deletePrimerPlate(id)
+    if (!isCurrent()) return
     currentId.value = null
     detail.value = null
     await loadPlates()
   } catch (error) {
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '删除引物板失败' } })
   } finally {
-    saving.value = false
+    if (isCurrent()) saving.value = false
   }
 }
 
@@ -289,20 +346,24 @@ async function onUploadFile(event) {
   const input = event?.target
   const file = input?.files?.[0]
   if (input) input.value = ''
-  if (!file || uploading.value) return
+  if (!file || busy.value) return
   if (!props.canEdit) {
     ElMessage.warning('您没有权限编辑引物库')
     return
   }
+  const isCurrent = dialogSession.peek()
   uploading.value = true
   try {
     const rows = await readPlateSheet(file)
+    if (!isCurrent()) return
     const result = await importPrimerPlates(rows)
+    if (!isCurrent()) return
     const first = result?.items?.[0]
     if (first?.id) currentId.value = first.id
     await loadPlates()
-    ElMessage.success(importSummary(result || {}))
+    if (isCurrent()) ElMessage.success(importSummary(result || {}))
   } catch (error) {
+    if (!isCurrent()) return
     const message = error?.localSheet
       ? error.message
       : resolveUserMessage(error, { messages: { default: '批量上传失败' } }).message
@@ -311,7 +372,7 @@ async function onUploadFile(event) {
       confirmButtonText: '知道了',
     })
   } finally {
-    uploading.value = false
+    if (isCurrent()) uploading.value = false
   }
 }
 
@@ -333,10 +394,11 @@ async function downloadTemplate() {
 }
 
 async function saveWell() {
-  if (!props.canEdit || !detail.value || !wellTarget.value) return
+  if (!props.canEdit || !detail.value || !wellTarget.value || busy.value) return
+  const isCurrent = dialogSession.peek()
   savingWell.value = true
   try {
-    detail.value = await savePrimerPlateWells({
+    const result = await savePrimerPlateWells({
       id: detail.value.id,
       wells: [{
         row: wellTarget.value.row,
@@ -344,15 +406,18 @@ async function saveWell() {
         primer_name: wellPrimer.value || null,
       }],
     })
+    if (!isCurrent()) return
+    detail.value = result
     wellVisible.value = false
     const listed = plates.value.find((plate) => plate.id === detail.value.id)
     if (listed) {
       listed.filled = detail.value.wells.filter((well) => well.primer_name).length
     }
   } catch (error) {
+    if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '保存孔位失败' } })
   } finally {
-    savingWell.value = false
+    if (isCurrent()) savingWell.value = false
   }
 }
 </script>

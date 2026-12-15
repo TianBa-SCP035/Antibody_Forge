@@ -260,16 +260,12 @@
       </WorkbenchSheet>
       </div>
 
-      <ElPagination
-        v-show="total > 0"
-        v-model:current-page="listQuery.page"
-        v-model:page-size="listQuery.limit"
+      <WorkbenchPagination
+        :query="listQuery"
         :total="total"
-        :page-sizes="[20, 50, 100, 200, 500]"
-        layout="total, sizes, prev, pager, next, jumper"
-        class="list-pagination"
-        @size-change="changePageSize"
-        @current-change="load"
+        show-jumper
+        @size-change="changePage(1, $event)"
+        @current-change="changePage"
       />
     </ElCard>
 
@@ -314,7 +310,6 @@ import {
   ElMessage,
   ElMessageBox,
   ElOption,
-  ElPagination,
   ElSelect,
   ElTag,
 } from 'element-plus';
@@ -330,6 +325,7 @@ import {
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   workbenchHeaderMenuMixin,
+  WorkbenchPagination,
   WorkbenchRowActionGroup,
   WorkbenchSheet,
 } from '#/components/workbench';
@@ -441,7 +437,6 @@ export default {
     ElIcon,
     ElInput,
     ElOption,
-    ElPagination,
     ElSelect,
     ElTag,
     ListFilterSelect,
@@ -453,6 +448,7 @@ export default {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
+    WorkbenchPagination,
     WorkbenchRowActionGroup,
     WorkbenchSheet,
   },
@@ -765,9 +761,10 @@ export default {
       if (this.headerFilters.family) this.dropHeaderFilter('family');
       this.handleFilter();
     },
-    changePageSize() {
-      this.listQuery.page = 1;
-      this.load();
+    changePage(page, limit = this.listQuery.limit) {
+      this.listQuery.page = page;
+      this.listQuery.limit = limit;
+      return this.load();
     },
     editable() {
       if (this.canEdit) return true;

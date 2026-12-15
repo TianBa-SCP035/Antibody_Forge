@@ -20,14 +20,16 @@
         v-loading="loading"
         :query="listQuery"
         :total="total"
+        :page-sizes="[20, 50, 100, 200]"
+        show-jumper
         @current-change="changePage"
         @size-change="changePage(1, $event)"
       >
       <div class="table-meta">
         <span class="meta-hint">
-          点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
+          点「明细 / 收起」或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
         </span>
-        <span>勾选和导出仅限当前页</span>
+        <span class="meta-hint">勾选和导出仅限当前页</span>
       </div>
 
       <el-table
@@ -38,15 +40,14 @@
         row-key="id"
         :expand-row-keys="expandedRowKeys"
         :empty-text="loading ? '加载中…' : status ? '当前状态下暂无出库申请' : '暂无出库申请'"
-        @row-click="toggleExpand"
         @selection-change="onSelectionChange"
         @expand-change="onExpandChange"
       >
         <el-table-column type="selection" width="48" align="center" />
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
-            <div class="expand-panel" @click.stop>
-              <div v-if="canReview && row.status === '待审核'" class="review-bar">
+            <div class="expand-panel" @click.stop @mousedown.stop>
+              <div v-if="canReview && row.status === '待审核'" class="review-bar" @click.stop @mousedown.stop>
                 <el-input
                   v-model="reviewNotes[row.id]"
                   maxlength="500"
@@ -54,22 +55,6 @@
                   clearable
                   class="review-note-input"
                 />
-                <el-button
-                  class="list-table-action-btn"
-                  type="success"
-                  :loading="Boolean(reviewing[row.id])"
-                  @click="approveRequest(row)"
-                >
-                  通过并出库
-                </el-button>
-                <el-button
-                  class="list-table-action-btn"
-                  plain
-                  :loading="Boolean(reviewing[row.id])"
-                  @click="rejectRequest(row)"
-                >
-                  驳回
-                </el-button>
               </div>
 
               <div
@@ -123,6 +108,8 @@
                 border
                 class="list-data-table detail-table"
                 empty-text="无明细"
+                @click.stop
+                @mousedown.stop
               >
                 <el-table-column prop="library_code" label="建库编号" width="110" show-overflow-tooltip />
                 <el-table-column prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
@@ -149,7 +136,7 @@
                           effect="plain"
                         >{{ item.qc_result }}</el-tag>
                         <span v-else class="qc-empty">未质控</span>
-                        <el-button v-if="canReview" link type="primary" @click="editQc(item)">编辑</el-button>
+                        <el-button v-if="canReview" link type="primary" @click.stop="editQc(item)">编辑</el-button>
                       </div>
                       <span v-if="item.qc_note" class="qc-note-text">{{ item.qc_note }}</span>
                       <div v-if="canReview || item.qc_images?.length" class="qc-images">
@@ -215,12 +202,12 @@
         <el-table-column label="操作" :width="actionWidth" align="center" fixed="right">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
-              <el-button class="list-table-action-btn" plain type="primary" :icon="View" @click="toggleExpand(row)">
+              <el-button class="list-table-action-btn" plain type="primary" :icon="View" @click.stop="toggleExpand(row, $event)">
                 {{ expandedRowKeys.includes(row.id) ? '收起' : '明细' }}
               </el-button>
               <template v-if="canReview && row.status === '待审核'">
-                <el-button class="list-table-action-btn" plain type="success" :icon="Check" :disabled="reviewing[row.id]" @click="approveRequest(row)">通过</el-button>
-                <el-button class="list-table-action-btn" plain :icon="Close" :disabled="reviewing[row.id]" @click="rejectRequest(row)">驳回</el-button>
+                <el-button class="list-table-action-btn" plain type="success" :icon="Check" :disabled="reviewing[row.id] || confirming[row.id]" @click.stop="approveRequest(row)">通过</el-button>
+                <el-button class="list-table-action-btn" plain :icon="Close" :disabled="reviewing[row.id] || confirming[row.id]" @click.stop="rejectRequest(row)">驳回</el-button>
               </template>
             </WorkbenchRowActionGroup>
           </template>
@@ -332,6 +319,7 @@ export default {
   data() {
     return {
       status: '待审核',
+      listEpoch: 0,
       listQuery: { page: 1, limit: 50 },
       loading: true,
       loaded: false,
@@ -342,6 +330,8 @@ export default {
       expandedRowKeys: [],
       reviewNotes: {},
       reviewing: {},
+      confirming: {},
+      qcSession: 0,
       qcDraft: null,
       qcSaving: false,
       uploading: {},
@@ -439,21 +429,42 @@ export default {
         this.exporting = false
       })
     },
-    toggleExpand(row, column) {
-      if (column?.type === 'selection') return
-      const idx = this.expandedRowKeys.indexOf(row.id)
-      if (idx >= 0) {
-        this.expandedRowKeys = this.expandedRowKeys.filter((id) => id !== row.id)
-      } else {
-        this.expandedRowKeys = [...this.expandedRowKeys, row.id]
-        this.loadThumbsForRequest(row)
+    textSelectionOpen(event) {
+      try {
+        const selection = event?.view?.getSelection?.() || globalThis.getSelection?.()
+        if (!selection || selection.isCollapsed || !String(selection.toString() || '')) return false
+        const target = event?.target
+        if (!target || !selection.containsNode) return false
+        return selection.containsNode(target, true)
+      } catch {
+        return false
       }
     },
-    onExpandChange(row, expandedRows) {
-      this.expandedRowKeys = expandedRows.map((item) => item.id)
+    releasePasteTarget(row) {
+      if (!row) return
+      if (this.pasteRequestId === row.id) this.pasteRequestId = null
+      if ((row.items || []).some((item) => item.id === this.pasteItemId)) this.pasteItemId = null
+    },
+    toggleExpand(row, event) {
+      if (!row?.id || this.textSelectionOpen(event)) return
       if (this.expandedRowKeys.includes(row.id)) {
-        this.loadThumbsForRequest(row)
+        this.expandedRowKeys = this.expandedRowKeys.filter((id) => id !== row.id)
+        this.releasePasteTarget(row)
+        return
       }
+      this.expandedRowKeys = [...this.expandedRowKeys, row.id]
+      this.loadThumbsForRequest(row)
+    },
+    onExpandChange(row, expandedRows) {
+      const next = (expandedRows || []).map((item) => item && item.id).filter((id) => id !== undefined && id !== null)
+      for (const id of this.expandedRowKeys) {
+        if (next.includes(id)) continue
+        const closed = row && id === row.id ? row : this.pageRequests.find((item) => item.id === id)
+        this.releasePasteTarget(closed)
+      }
+      const opening = Boolean(row && next.includes(row.id) && !this.expandedRowKeys.includes(row.id))
+      this.expandedRowKeys = next
+      if (opening) this.loadThumbsForRequest(row)
     },
     setStatus(status) {
       this.status = status
@@ -464,7 +475,6 @@ export default {
     },
     resetSelection() {
       this.selectedRequests = []
-      this.qcDraft = null
       this.pasteItemId = null
       this.pasteRequestId = null
     },
@@ -474,6 +484,7 @@ export default {
       return this.load()
     },
     load() {
+      this.listEpoch += 1
       this.resetSelection()
       this.loaded = false
       this.pageRequests = []
@@ -483,10 +494,10 @@ export default {
         this.listQuery.page = data?.page ?? this.listQuery.page
         this.loaded = true
         this.pruneThumbs()
+        this.adoptQcDraft()
         const kept = this.pageRequests.filter((row) => this.expandedRowKeys.includes(row.id))
-        const expanded = kept.length ? kept : this.pageRequests.slice(0, 1)
-        this.expandedRowKeys = expanded.map((row) => row.id)
-        for (const row of expanded) this.loadThumbsForRequest(row)
+        this.expandedRowKeys = kept.map((row) => row.id)
+        for (const row of kept) this.loadThumbsForRequest(row)
       }, '加载出库申请失败')
     },
     pruneThumbs() {
@@ -567,11 +578,25 @@ export default {
       )
       return Math.max(0, loaded.findIndex((img) => img.file === target.file))
     },
+    locateQcItem(itemId) {
+      for (const req of this.pageRequests) {
+        const found = (req.items || []).find((item) => item.id === itemId)
+        if (found) return found
+      }
+      return null
+    },
+    adoptQcDraft() {
+      const draft = this.qcDraft
+      if (!draft?.item) return
+      const current = this.locateQcItem(draft.item.id)
+      if (current) draft.item = current
+    },
     editQc(item) {
       if (!this.canReview || this.qcSaving || this.qcDraft) return
       this.pasteItemId = null
       this.pasteRequestId = null
-      this.qcDraft = { item, result: item.qc_result || '', note: item.qc_note || '' }
+      this.qcSession += 1
+      this.qcDraft = { item, session: this.qcSession, result: item.qc_result || '', note: item.qc_note || '' }
     },
     cancelQc() {
       if (!this.qcSaving) this.qcDraft = null
@@ -579,6 +604,7 @@ export default {
     async saveQc() {
       const draft = this.qcDraft
       if (!this.canReview || !draft || this.qcSaving) return
+      const session = draft.session
       const { item, result } = draft
       const note = draft.note.trim()
       if (result === (item.qc_result || '') && note === (item.qc_note || '').trim()) {
@@ -591,9 +617,17 @@ export default {
           qc_result: result || null,
           qc_note: note || null,
         })
-        if (draft !== this.qcDraft) return
-        item.qc_result = updated?.qc_result ?? (result || null)
-        item.qc_note = updated?.qc_note ?? (note || null)
+        if (draft !== this.qcDraft || this.qcDraft?.session !== session) return
+        const target = this.locateQcItem(item.id) || item
+        if (!target || target.id !== item.id) return
+        const qcResult = updated?.qc_result ?? (result || null)
+        const qcNote = updated?.qc_note ?? (note || null)
+        target.qc_result = qcResult
+        target.qc_note = qcNote
+        if (target !== item) {
+          item.qc_result = qcResult
+          item.qc_note = qcNote
+        }
         this.qcDraft = null
         ElMessage.success('质控信息已保存')
       } catch (error) {
@@ -711,48 +745,62 @@ export default {
         notifyApiError(error, { messages: { default: '删除质控图片失败' } })
       }
     },
-    async approveRequest(row) {
-      if (!this.canReview) return
-      const note = String(this.reviewNotes[row.id] || '').trim()
+    reviewReady(row) {
+      return Boolean(
+        this.canReview
+        && row
+        && row.status === '待审核'
+        && !this.reviewing[row.id]
+        && !this.confirming[row.id]
+        && this.pageRequests.some((item) => item.id === row.id && item.status === '待审核'),
+      )
+    },
+    async confirmReview(row, run) {
+      if (!this.reviewReady(row)) return false
+      const epoch = this.listEpoch
+      this.confirming = { ...this.confirming, [row.id]: true }
       try {
-        await ElMessageBox.confirm(
-          `确认通过 ${row.request_no}？${row.item_count} 条冻存细胞将记为已出库，出库人 ${row.applicant || '申请人'}。`,
-          '通过并出库',
-          { type: 'warning', confirmButtonText: '通过并出库' },
-        )
+        await run()
       } catch {
-        return
+        return false
+      } finally {
+        this.confirming = { ...this.confirming, [row.id]: false }
       }
+      return Boolean(this.reviewReady(row) && epoch === this.listEpoch)
+    },
+    async approveRequest(row) {
+      const note = String(this.reviewNotes[row.id] || '').trim()
+      const ok = await this.confirmReview(row, () => ElMessageBox.confirm(
+        `确认通过 ${row.request_no}？${row.item_count} 条冻存细胞将记为已出库，出库人 ${row.applicant || '申请人'}。`,
+        '通过并出库',
+        { type: 'warning', confirmButtonText: '通过并出库' },
+      ))
+      if (!ok) return
       await this.submitReview(row, true, note)
     },
     async rejectRequest(row) {
-      if (!this.canReview) return
       let note = String(this.reviewNotes[row.id] || '').trim()
-      if (!note) {
-        try {
+      const ok = await this.confirmReview(row, async () => {
+        if (!note) {
           const result = await ElMessageBox.prompt('驳回原因（可不填）', `驳回 ${row.request_no}`, {
             inputPlaceholder: '驳回原因',
             confirmButtonText: '驳回',
             inputValidator: (value) => String(value || '').length <= 500 || '不能超过 500 个字',
           })
           note = String(result.value || '').trim()
-        } catch {
           return
         }
-      } else {
-        try {
-          await ElMessageBox.confirm(`确认驳回 ${row.request_no}？`, '驳回出库申请', {
-            type: 'warning',
-            confirmButtonText: '驳回',
-          })
-        } catch {
-          return
-        }
-      }
+        await ElMessageBox.confirm(`确认驳回 ${row.request_no}？`, '驳回出库申请', {
+          type: 'warning',
+          confirmButtonText: '驳回',
+        })
+      })
+      if (!ok) return
       await this.submitReview(row, false, note)
     },
     async submitReview(row, approve, note = '') {
       if (!this.canReview || row.status !== '待审核' || this.reviewing[row.id]) return
+      if (!this.pageRequests.some((item) => item.id === row.id && item.status === '待审核')) return
       this.reviewing = { ...this.reviewing, [row.id]: true }
       try {
         await reviewCellCheckout({ id: row.id, approve, note })
@@ -771,19 +819,36 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.cell-checkout-page {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .table-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   margin-bottom: 10px;
   font-size: 12px;
   color: var(--el-text-color-secondary);
 }
 
+.meta-hint {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .expand-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  box-sizing: border-box;
+  max-width: 100%;
   padding: 10px 14px 12px 24px;
+  overflow-x: auto;
   background: var(--el-fill-color-lighter);
 }
 
@@ -817,11 +882,28 @@ export default {
 }
 
 .review-note-input {
-  max-width: 420px;
+  width: min(420px, 100%);
+  max-width: 100%;
 }
 
 .detail-table {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   background: var(--el-bg-color);
+}
+
+.list-data-table :deep(.el-table__empty-block) {
+  width: 100% !important;
+  max-width: 100%;
+}
+
+.list-data-table :deep(.el-table__empty-text) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .review-bar :deep(.el-button + .el-button) {

@@ -36,6 +36,11 @@ defineEmits(['filter', 'export', 'refresh'])
 </template>
 
 <style scoped>
+.checkout-block {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .checkout-block + .checkout-block {
   margin-top: var(--list-page-gap);
 }
@@ -46,6 +51,8 @@ header,
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
 }
 
 header {
@@ -54,19 +61,40 @@ header {
 }
 
 h2 {
+  min-width: 0;
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: 16px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 p {
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 16px;
   border-radius: var(--list-surface-radius);
   background: var(--list-surface-bg);
   color: var(--el-text-color-secondary);
   font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.actions :deep(.el-radio-group) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.actions :deep(.el-button) {
+  max-width: 100%;
+}
+
+.checkout-block :deep(.list-table-card),
+.checkout-block :deep(.el-table) {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .actions :deep(.el-button + .el-button) {

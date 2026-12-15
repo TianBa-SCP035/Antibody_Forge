@@ -69,7 +69,7 @@ test('细胞按服务端分页超过 200 单，切页清空勾选与粘贴对象
   await vm.changePage(5)
   assert.equal(vm.selectedRequests.length, 0)
   assert.equal(vm.pasteRequestId, null)
-  assert.deepEqual(vm.expandedRowKeys, [201])
+  assert.deepEqual(vm.expandedRowKeys, [])
   vm.onSelectionChange([first, vm.pageRequests[0]])
   vm.exportSelected()
   assert.deepEqual(exports, [[201]])
@@ -181,6 +181,223 @@ test('mRNA 请求不串页；仅当前页有待审核且可审核时显示操作
   assert.equal(vm.selected.length, 0)
 })
 
+test('细胞默认收起，勾选和复制不展开，收起清掉粘贴目标，切单保留质控草稿', async () => {
+  const calls = []
+  let release
+  const vm = checkout('CellCheckoutReviewPage.vue', {
+    ElMessage: { success() {} },
+    notifyApiError() {},
+    fetchCellCheckoutRequests: async () => ({
+      items: [{
+        id: 1,
+        status: '待审核',
+        items: [
+          { id: 11, library_code: 'A', qc_result: '', qc_note: '' },
+          { id: 22, library_code: 'B', qc_result: '合格', qc_note: '保持' },
+        ],
+      }],
+      total: 1,
+      page: 1,
+    }),
+    saveCellCheckoutItemQc: (id, data) => new Promise((resolve) => {
+      calls.push([id, data])
+      release = () => resolve(data)
+    }),
+  })
+  await vm.load()
+  assert.deepEqual(vm.expandedRowKeys, [])
+  const row = vm.pageRequests[0]
+  vm.onSelectionChange([row])
+  assert.deepEqual(vm.expandedRowKeys, [])
+  const copied = {
+    target: {},
+    view: { getSelection: () => ({ isCollapsed: false, toString: () => '单号', containsNode: () => true }) },
+  }
+  vm.toggleExpand(row, copied)
+  assert.deepEqual(vm.expandedRowKeys, [])
+
+  vm.toggleExpand(row)
+  assert.deepEqual(vm.expandedRowKeys, [1])
+  vm.pasteRequestId = 1
+  vm.pasteItemId = 11
+  vm.toggleExpand(row)
+  assert.deepEqual(vm.expandedRowKeys, [])
+  assert.equal(vm.pasteRequestId, null)
+  assert.equal(vm.pasteItemId, null)
+
+  vm.onExpandChange(row, [row])
+  assert.deepEqual(vm.expandedRowKeys, [1])
+  vm.pasteRequestId = 1
+  vm.pasteItemId = 11
+  vm.onExpandChange(row, [])
+  assert.deepEqual(vm.expandedRowKeys, [])
+  assert.equal(vm.pasteRequestId, null)
+  assert.equal(vm.pasteItemId, null)
+
+  vm.canReview = true
+  vm.onExpandChange(row, [row])
+  const item = vm.pageRequests[0].items[0]
+  const other = vm.pageRequests[0].items[1]
+  vm.editQc(item)
+  vm.qcDraft.note = '草稿'
+  vm.toggleExpand(row)
+  vm.editQc(other)
+  assert.equal(vm.qcDraft.item.id, 11)
+  assert.equal(vm.qcDraft.note, '草稿')
+  assert.equal(other.qc_note, '保持')
+
+  vm.onExpandChange(row, [row])
+  const pending = vm.saveQc()
+  vm.qcDraft = { item: other, session: vm.qcSession + 1, result: '合格', note: '保持' }
+  release()
+  await pending
+  assert.equal(other.qc_note, '保持')
+  assert.equal(other.qc_result, '合格')
+  assert.equal(vm.qcDraft.note, '保持')
+  assert.deepEqual(calls, [[11, { qc_result: null, qc_note: '草稿' }]])
+
+  vm.expandedRowKeys = []
+  vm.qcDraft = { item, session: vm.qcSession, result: '不合格', note: '草稿' }
+  await vm.load()
+  assert.equal(vm.qcDraft.note, '草稿')
+  assert.equal(vm.qcDraft.result, '不合格')
+  assert.equal(vm.qcDraft.item.id, 11)
+  assert.deepEqual(vm.expandedRowKeys, [])
+})
+
+test('细胞通过驳回先查权限和状态，取消、重复点击和翻页过期都不提交', async () => {
+  const calls = []
+  const dialogs = []
+  let pendingDialog
+  const vm = checkout('CellCheckoutReviewPage.vue', {
+    ElMessage: { success() {}, warning() {} },
+    notifyApiError() {},
+    ElMessageBox: {
+      confirm(message, title) {
+        dialogs.push({ message, title })
+        return new Promise((resolve, reject) => { pendingDialog = { resolve, reject } })
+      },
+      prompt(message, title) {
+        dialogs.push({ message, title, prompt: true })
+        return new Promise((resolve, reject) => { pendingDialog = { resolve, reject } })
+      },
+    },
+    fetchCellCheckoutRequests: async (_, query) => ({
+      items: [{ id: query.page, request_no: `CKO-${query.page}`, status: '待审核', item_count: 2, applicant: '甲' }],
+      total: 2,
+      page: query.page,
+    }),
+    reviewCellCheckout: async (data) => { calls.push(data) },
+  })
+  await vm.load()
+  const row = vm.pageRequests[0]
+  await vm.approveRequest(row)
+  assert.equal(dialogs.length, 0)
+  vm.canReview = true
+  row.status = '已通过'
+  await vm.rejectRequest(row)
+  assert.equal(dialogs.length, 0)
+  row.status = '待审核'
+  const cancelled = vm.approveRequest(row)
+  assert.match(dialogs[0].message, /CKO-1/)
+  assert.match(dialogs[0].title, /通过并出库/)
+  const duplicate = vm.approveRequest(row)
+  assert.equal(dialogs.length, 1)
+  pendingDialog.reject('cancel')
+  await cancelled
+  await duplicate
+  assert.deepEqual(calls, [])
+
+  const pending = vm.approveRequest(row)
+  assert.equal(dialogs.length, 2)
+  await vm.changePage(2)
+  pendingDialog.resolve()
+  await pending
+  assert.deepEqual(calls, [])
+})
+
+test('mRNA 通过驳回确认单号，取消、无权限、非待审核、重复和过期都不提交', async () => {
+  const calls = []
+  const dialogs = []
+  let pendingDialog
+  const vm = checkout('MrnaCheckoutReviewSection.vue', {
+    ElMessage: { success() {}, warning() {} },
+    notifyApiError() {},
+    ElMessageBox: {
+      confirm(message, title, options) {
+        dialogs.push({ message, title, options })
+        return new Promise((resolve, reject) => { pendingDialog = { resolve, reject } })
+      },
+    },
+    fetchMrnaCheckouts: async () => ({
+      total: 1,
+      items: [{ id: 9, request_no: 'MR-9', status: '待审核', target_name: 'PD-1', batch_no: 'B9' }],
+    }),
+    reviewMrnaCheckout: async (data) => { calls.push(data) },
+  })
+  await vm.getList()
+  const row = vm.list[0]
+  await vm.review(row, '已通过')
+  assert.equal(dialogs.length, 0)
+  vm.canReview = true
+  row.status = '已通过'
+  await vm.review(row, '已驳回')
+  assert.equal(dialogs.length, 0)
+  row.status = '待审核'
+  const cancelled = vm.review(row, '已通过')
+  assert.match(dialogs[0].message, /MR-9/)
+  assert.match(dialogs[0].message, /PD-1/)
+  assert.match(dialogs[0].message, /B9/)
+  assert.match(dialogs[0].title, /通过出库申请/)
+  pendingDialog.reject('cancel')
+  await cancelled
+  assert.deepEqual(calls, [])
+
+  const first = vm.review(row, '已通过')
+  const second = vm.review(row, '已驳回')
+  assert.equal(dialogs.length, 2)
+  await vm.getList()
+  pendingDialog.resolve()
+  await first
+  await second
+  assert.deepEqual(calls, [])
+
+  const again = vm.review(vm.list[0], '已驳回')
+  assert.match(dialogs.at(-1).message, /MR-9/)
+  assert.match(dialogs.at(-1).title, /驳回出库申请/)
+  pendingDialog.resolve()
+  await again
+  assert.deepEqual(calls, [{ id: 9, decision: '已驳回' }])
+})
+
+test('两个分区保留默认状态、当页范围和独立分页档', () => {
+  const cell = component('CellCheckoutReviewPage.vue')
+  const mrna = component('MrnaCheckoutReviewSection.vue')
+  const cellVm = checkout('CellCheckoutReviewPage.vue')
+  const mrnaVm = checkout('MrnaCheckoutReviewSection.vue')
+  assert.equal(cellVm.status, '待审核')
+  assert.equal(cellVm.listQuery.limit, 50)
+  assert.equal(mrnaVm.listQuery.status, '')
+  assert.equal(mrnaVm.listQuery.limit, 50)
+  assert.notEqual(cellVm.listQuery, mrnaVm.listQuery)
+  assert.doesNotMatch(cell.source, /@row-click/)
+  assert.doesNotMatch(cell.source, /通过并出库/)
+  assert.match(cell.source, /type="expand"/)
+  assert.match(cell.source, /@click\.stop="toggleExpand\(row, \$event\)"/)
+  assert.match(cell.source, /expandedRowKeys\.includes\(row\.id\) \? '收起' : '明细'/)
+  assert.equal(cell.source.match(/@click\.stop="approveRequest\(row\)"/g).length, 1)
+  assert.equal(cell.source.match(/@click\.stop="rejectRequest\(row\)"/g).length, 1)
+  assert.match(cell.source, /class="expand-panel" @click\.stop @mousedown\.stop/)
+  assert.match(cell.source, /class="list-data-table detail-table"[\s\S]{0,80}@click\.stop/)
+  for (const source of [cell.source, mrna.source]) {
+    assert.match(source, /:page-sizes="\[20, 50, 100, 200\]"/)
+    assert.match(source, /\sshow-jumper\b/)
+    assert.match(source, /勾选和导出仅限当前页/)
+  }
+  assert.match(mrna.source, /@click\.stop="review\(row, '已通过'\)"/)
+  assert.match(mrna.source, /@click\.stop="review\(row, '已驳回'\)"/)
+})
+
 test('出库分区复用状态筛选、导出选中、失败和刷新入口', () => {
   const { source } = component('CheckoutSection.vue')
   assert.match(source, /@change="\$emit\('filter', \$event\)"/)
@@ -200,7 +417,7 @@ test('入库查询匹配整组，重置回第一页；刷新越界回退、加�
       return { groups }
     },
   })
-  assert.match(source, /v-if="canEdit && !group.legacy" label="操作"/)
+  assert.match(source, /v-if="canEdit && !expandedGroup\.legacy" label="操作"/)
   const vm = page.setup({}, { expose() {} })
   await vm.load()
   vm.changePage(2)
@@ -243,7 +460,8 @@ test('同日入库可按批次定位，确认显示批次和整组条数，重�
     },
     notifyApiError: assert.fail,
   })
-  assert.match(source, /入库批次 {{ group.batch_key }}/)
+  assert.match(source, /{{ row\.batch_key }}/)
+  assert.match(source, /入库批次 {{ expandedGroup\.batch_key }}/)
   const vm = page.setup({}, { expose() {} })
   await vm.load()
   vm.keyword.value = 'ib-261215-bbb'

@@ -279,6 +279,7 @@ HEADER_COLUMNS = {
     "synthesis_code": HeaderColumn(_O.synthesis_code),
     "batch_label": HeaderColumn(_O.batch_label),
     "project_code": HeaderColumn(_O.project_code),
+    "target_name": HeaderColumn(_O.target_name),
     "pm": HeaderColumn(_O.pm),
     "start_date": HeaderColumn(_O.start_date, "date"),
     "conclude_date": HeaderColumn(_O.conclude_date, "date"),
@@ -297,6 +298,7 @@ def _filters(data: dict[str, Any], *, header_except: str | None = None) -> list[
         filters.append(or_(
             like_contains(_O.group_a_order_id, keyword),
             like_contains(_O.system_order_no, keyword),
+            like_contains(_O.source_order_no, keyword),
             like_contains(_O.project_code, keyword),
             like_contains(_O.target_name, keyword),
             like_contains(_O.pm, keyword),

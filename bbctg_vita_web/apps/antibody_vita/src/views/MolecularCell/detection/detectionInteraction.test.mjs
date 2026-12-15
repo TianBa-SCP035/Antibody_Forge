@@ -9,6 +9,7 @@ import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 import { cleanFieldValue } from '../../../components/workbench/fieldSchema.js'
 import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerMixin.js'
+import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
 import { groupDetectionFiles } from './detectionFiles.js'
 
@@ -109,6 +110,44 @@ test('高级操作只用关键词栏的开关，表头筛选在查询前，视�
     assert.equal(layout.at(-1).fixed, 'right')
     assert.equal(layout.at(-1).width, manage ? 240 : 88)
   }
+})
+
+test('工作台和 Excel 使用同一查询：快捷筛选不覆盖状态卡，不能表达的精确单值保留在表头', () => {
+  const vm = pageVm(list, { workbenchHeaderMenuMixin })
+  const { fields } = vm.quickFilterBind
+  assert.deepEqual(fields.map(f => f.label), ['项目编号', '靶点', 'PM'])
+  assert.equal(vm.hasListConditions, false)
+  Object.assign(vm.listQuery, { status: '进行中', keyword: 'TX', page: 3, limit: 50 })
+  vm.changeQuickFilter('project_code', 'P1、P2\nP3')
+  vm.changeQuickFilter('target_name', '  甲 乙  ')
+  vm.changeQuickFilter('pm', ['甲', '乙'])
+  const query = vm.buildQuery()
+  assert.deepEqual(query.field_filters, [
+    { field: 'project_code', values: ['P1', 'P2', 'P3'] },
+    { field: 'target_name', condition: { op: 'contains', value: '甲 乙' } },
+    { field: 'pm', values: ['甲', '乙'] },
+  ])
+  assert.equal(query.project_code, undefined)
+  assert.equal(query.status, '进行中')
+  assert.equal(query.keyword, 'TX')
+  assert.equal(vm.headerFilterCount, 0)
+  vm.viewMode = 'excel'
+  assert.deepEqual(vm.buildQuery(), query)
+  vm.headerMenu.key = 'project_code'
+  vm.onHeaderMenuApply({ values: ['P1'] })
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(vm.listQuery.project_code, '')
+  assert.match(vm.quickFilterBind.fields[0].placeholder, /表头：P1/)
+  assert.equal(vm.headerFilterCount, 1)
+  assert.deepEqual(vm.buildQuery().field_filters[0], { field: 'project_code', values: ['P1'] })
+  vm.changeQuickFilter('project_code', 'P')
+  assert.equal(vm.headerFilterCount, 0)
+  assert.equal(vm.buildQuery().field_filters[0].condition.op, 'contains')
+  vm.persistListFilters = () => {}
+  vm.reset()
+  assert.equal(vm.hasListConditions, false)
+  assert.equal(vm.buildQuery().field_filters, undefined)
+  assert.equal(vm.listQuery.limit, 50)
 })
 
 test('取消保留原值，正式保存才提交；无权限时不能进入编辑', async () => {

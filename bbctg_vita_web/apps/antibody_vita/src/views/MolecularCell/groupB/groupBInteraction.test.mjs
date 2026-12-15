@@ -61,6 +61,8 @@ test('B组每页50条起锁表头，表头筛选胶囊在查询前，右侧操�
   assert.match(template, /ref="listTableBody" class="list-table-body"/)
   assert.match(template, /:height="listTableHeight"/)
   assert.doesNotMatch(template, /page-sizes/)
+  assert.match(template, /<WorkbenchKeywordFilter[\s\S]*?v-bind="quickFilterBind"[\s\S]*?placeholder="工单号 \/ 关键词"[\s\S]*?title="搜索内部工单号、项目号、靶点名称、下单人、改造类型、质粒去向"/)
+  assert.match(template, /<ElTableColumn column-key="target_name" label="靶点名称" min-width="140">[\s\S]*?<WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates\.target_name" \/>/)
   assert.match(template, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
   assert.match(template, /<ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center" :resizable="false" class-name="action-column-cell">/)
   assert.match(script, /listTableLockMixin/)

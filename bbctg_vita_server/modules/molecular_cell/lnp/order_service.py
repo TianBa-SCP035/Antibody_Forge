@@ -394,6 +394,7 @@ HEADER_COLUMNS = {
     "order_kind": HeaderColumn(_O.order_kind, order=KIND_OPTIONS),
     "project_code": HeaderColumn(_O.project_code),
     "project_level": HeaderColumn(_O.project_level, order=("普通", "加急")),
+    "target_name": HeaderColumn(_O.target_name),
     "owner_name": HeaderColumn(_O.owner_name),
     "status": HeaderColumn(_O.status, order=STATUS_OPTIONS),
     **{key: HeaderColumn(getattr(_O, key), "date") for key in _STAMP_DATES},

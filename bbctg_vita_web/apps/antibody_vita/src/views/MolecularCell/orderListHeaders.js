@@ -11,7 +11,7 @@ export function orderListHeaders(path, columns, defaults = {}, keywordFields) {
     },
     methods: {
       buildQuery() {
-        return { ...this.listQuery, field_filters: this.headerFilterPayload() }
+        return this.buildHeaderQuery()
       },
       listPayload() {
         return this.buildQuery()
@@ -21,7 +21,7 @@ export function orderListHeaders(path, columns, defaults = {}, keywordFields) {
       },
       async refreshAfterSave(...fields) {
         const { keyword, sort_field } = this.listQuery
-        const affectsQuery = fields.some((key) => this.headerFilters[key] || sort_field === key)
+        const affectsQuery = fields.some((key) => this.headerFilterState(key) || sort_field === key)
         const affectsStats = fields.includes('status') && 'status' in defaults
         const affectsKeyword = keyword?.trim() && (!keywordFields || fields.some((key) => keywordFields.includes(key)))
         if (!affectsQuery && !affectsStats && !affectsKeyword) return
@@ -41,9 +41,10 @@ export function orderListHeaders(path, columns, defaults = {}, keywordFields) {
         }
       },
       reset() {
+        this.closeHeaderMenu()
         this.clearHeaderFilters()
         this.listQuery = emptyQuery(this.listQuery.limit)
-        this.getList()
+        return this.getList()
       },
     },
   }

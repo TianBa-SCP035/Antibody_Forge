@@ -29,8 +29,10 @@
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
       v-model:advanced="showAdvancedOps"
+      v-bind="quickFilterBind"
       :advanced-title="canEdit ? '高级操作：模板与批量上传' : '高级操作：下载模板'"
-      placeholder="编号、靶点、抗体名称、链名称、下单人"
+      placeholder="名称 / 关键词"
+      title="搜索内部编号、靶点、抗体名称、重链名称、轻链名称、下单人"
       @search="handleFilter"
       @reset="reset"
     >
@@ -58,7 +60,7 @@
           row-key="id"
           class="list-data-table"
           style="width: 100%"
-          empty-text="还没有对照药"
+          :empty-text="hasListConditions ? '没有符合条件的对照药' : '还没有对照药'"
           :header-cell-class-name="headerCellClassName"
           @header-click="onTableHeaderClick"
           @selection-change="onSelectionChange"
@@ -80,6 +82,20 @@
               :editable="canEditCells"
               :options="['普通', '加急']"
               @commit="commitCell(row, 'project_level')"
+            />
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="target_name" label="靶点" min-width="120">
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
+          </template>
+          <template #default="{ row }">
+            <OrderListCell
+              v-model="row.target_name"
+              label="靶点"
+              :editable="canEditCells"
+              :maxlength="128"
+              @commit="commitCell(row, 'target_name')"
             />
           </template>
         </ElTableColumn>
@@ -237,19 +253,19 @@ import { orderListHeaders } from '../orderListHeaders'
 import OrderListCell from '../OrderListCell.vue'
 
 const HEADER_COLUMNS = {
-  ref_no: { label: '内部编号', type: 'text', values: 'recent' },
+  ref_no: { label: '内部编号', type: 'text', values: 'recent', top: { query: 'ref_no', kind: 'codes', viaHeader: true } },
   project_level: { label: '项目等级', type: 'enum' },
-  ordered_by: { label: '下单人', type: 'text' },
+  target_name: { label: '靶点', type: 'text', values: 'recent', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
+  ordered_by: { label: '下单人', type: 'text', top: { query: 'ordered_by', viaHeader: true } },
   ordered_at: { label: '下单时间', type: 'date' },
   synthesis_started_at: { label: '合成开始时间', type: 'date' },
   synthesis_ended_at: { label: '合成结束时间', type: 'date' },
-  status: { label: '状态', type: 'enum' },
+  status: { label: '状态', type: 'enum', top: { query: 'status', viaHeader: true } },
   remark: { label: '备注', type: 'text', values: 'recent' },
 }
 const KEYWORD_FIELDS = ['ref_no', 'target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by']
 
 const TEXT_COLUMNS = [
-  { key: 'target_name', label: '靶点', width: 120, max: 128 },
   { key: 'antibody_name', label: '抗体名称', width: 140, max: 255 },
   { key: 'heavy_chain_name', label: '重链名称', width: 140, max: 255 },
   { key: 'heavy_chain_seq', label: '重链序列', width: 180, max: 20000, long: true },
@@ -257,6 +273,7 @@ const TEXT_COLUMNS = [
   { key: 'light_chain_seq', label: '轻链序列', width: 180, max: 20000, long: true },
 ]
 const CELL_KEYS = [
+  'target_name',
   ...TEXT_COLUMNS.map((col) => col.key),
   'ordered_by',
   'ordered_at',

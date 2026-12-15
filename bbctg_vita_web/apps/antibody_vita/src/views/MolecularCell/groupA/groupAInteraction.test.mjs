@@ -280,12 +280,14 @@ test('新建请求返回前切到另一条，保留新记录的输入和焦点�
   assert.equal(vm.editingRow.system_order_no, '正在填')
 })
 
-test('A组每页50条起锁表头，表头筛选在查询前，固定操作与窄屏抽屉不越界，拖选文字不切抽屉', async () => {
+test('A组每页50条起锁表头，表头筛选在查询前，固定操作与窄屏抽屉不越界，拖选文字和留白拖动均不误切抽屉', async (t) => {
   const tpl = descriptor.template.content
   assert.match(tpl, /'is-list-table-locked': listTableLocked/)
   assert.match(tpl, /ref="listTableBody" class="list-table-body"/)
   assert.match(tpl, /:height="listTableHeight"/)
   assert.doesNotMatch(tpl, /page-sizes/)
+  assert.match(tpl, /<WorkbenchKeywordFilter[\s\S]*?v-bind="quickFilterBind"[\s\S]*?placeholder="工单号 \/ 关键词"[\s\S]*?title="搜索内部工单号、系统订单号、原订单号、项目编号、靶点、PM、小鼠品系、转染单号、来源改造单号"/)
+  assert.match(tpl, /<ElTableColumn column-key="target_name" prop="target_name" label="靶点"/)
   assert.match(tpl, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
   assert.match(tpl, /label="操作" width="240" align="center" fixed="right" :resizable="false" class-name="action-column-cell"/)
   assert.match(tpl, /size="min\(560px, 100vw\)"/)
@@ -308,9 +310,29 @@ test('A组每页50条起锁表头，表头筛选在查询前，固定操作与�
   })
   assert.equal(vm.editingId, 1)
 
-  await vm.openDrawer(vm.list[1], {}, {
-    target,
-    view: { getSelection: () => ({ isCollapsed: true, containsNode: () => true }) },
-  })
+  class FakeNode {
+    constructor(row) { this.row = row }
+    closest(selector) { return selector.includes('.el-table__row') ? this.row : null }
+  }
+  globalThis.Element = FakeNode
+  t.after(() => { delete globalThis.Element })
+
+  const tr = { ownerDocument: { getSelection: () => ({ rangeCount: 0, isCollapsed: true }) } }
+  const cellBlank = new FakeNode(tr)
+  const filterArea = new FakeNode(null)
+  vm.$el = { contains: node => node === cellBlank || node === filterArea }
+
+  // 页内居中格留白处按下拖动 > 5px，不产生非空选区也不误切抽屉；页内筛选区按下不关当前抽屉。
+  vm.onDocumentPointerDown({ target: cellBlank, button: 0, clientX: 10, clientY: 10 })
+  await vm.openDrawer(vm.list[1], {}, { target: cellBlank, detail: 1, clientX: 30, clientY: 10 })
+  assert.equal(vm.editingId, 1)
+  assert.equal(vm.drawerVisible, true)
+
+  vm.onDocumentPointerDown({ target: filterArea, button: 0, clientX: 10, clientY: 10 })
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.rowPress, null)
+
+  vm.onDocumentPointerDown({ target: cellBlank, button: 0, clientX: 10, clientY: 10 })
+  await vm.openDrawer(vm.list[1], {}, { target: cellBlank, detail: 1, clientX: 12, clientY: 10 })
   assert.equal(vm.editingId, 2)
 })

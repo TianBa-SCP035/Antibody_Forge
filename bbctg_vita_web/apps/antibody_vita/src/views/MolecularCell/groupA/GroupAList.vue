@@ -18,7 +18,9 @@
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      placeholder="工单号、系统订单号、项目、靶点、PM"
+      v-bind="quickFilterBind"
+      placeholder="工单号 / 关键词"
+      title="搜索内部工单号、系统订单号、原订单号、项目编号、靶点、PM、小鼠品系、转染单号、来源改造单号"
       @search="handleFilter"
       @reset="reset"
     >
@@ -45,7 +47,7 @@
           highlight-current-row
           class="list-data-table"
           style="width: 100%"
-          empty-text="还没有 A组单"
+          :empty-text="hasListConditions ? '没有符合条件的 A组单' : '还没有 A组单'"
           :header-cell-class-name="headerCellClassName"
           :row-class-name="workbenchRowClassName"
           @header-click="onTableHeaderClick"
@@ -83,7 +85,11 @@
             <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="100" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="mouse_strain" label="小鼠品系" width="100" show-overflow-tooltip />
         <ElTableColumn column-key="pm" prop="pm" label="PM" width="88" show-overflow-tooltip>
           <template #header>
@@ -380,8 +386,9 @@ const HEADER_COLUMNS = {
   source_order_no: { label: '原订单号', type: 'text', values: 'recent' },
   synthesis_code: { label: '测转码', type: 'text', values: 'recent' },
   batch_label: { label: '工单批次', type: 'text', values: 'recent' },
-  project_code: { label: '项目编号', type: 'text', values: 'recent' },
-  pm: { label: 'PM', type: 'text' },
+  project_code: { label: '项目编号', type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
+  target_name: { label: '靶点', type: 'text', values: 'recent', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
+  pm: { label: 'PM', type: 'text', top: { query: 'pm', viaHeader: true } },
   start_date: { label: '开始时间', type: 'date' },
   conclude_date: { label: '结束时间', type: 'date' },
   transfection_order_id: { label: '转染单号', type: 'text', values: 'recent' },
@@ -563,7 +570,7 @@ export default {
       // 查询已在等补存就沿用那次查询；字段自动刷新不可让用户刚聚焦的下一格失焦。
       if (this.waitingForEdits) return
       const { keyword, sort_field } = this.listQuery
-      const filtered = fields.some((key) => this.headerFilters[key] || sort_field === key)
+      const filtered = fields.some((key) => this.headerFilterState(key) || sort_field === key)
       if (this.loading || filtered || keyword?.trim() || fields.includes('status')) {
         return this.loadListPage(fetchGroupAList, '加载 A组构建失败')
       }
@@ -587,8 +594,12 @@ export default {
       this.handleFilter()
     },
     onDocumentPointerDown(event) {
-      // 页内筛选、翻页由列表回包决定是否关抽屉。
-      if (!this.$el.contains(event.target)) workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+      // 页内筛选、翻页由列表回包决定是否关抽屉；行内按下仍由共用逻辑记起点防留白拖选误触。
+      if (!this.$el?.contains?.(event?.target) || event?.target?.closest?.('.el-table__row, .vxe-body--row')) {
+        workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+        return
+      }
+      this.rowPress = null
     },
     async openDrawer(row, _column, event) {
       if (event && this.workbenchRowClickIgnored?.(event)) return

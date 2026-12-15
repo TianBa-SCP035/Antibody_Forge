@@ -42,23 +42,25 @@
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
       v-model:advanced="showAdvancedOps"
+      v-bind="quickFilterBind"
       :advanced-title="canEdit ? '高级操作：批量上传、回库与计算' : '高级操作：回库预览与查看公式'"
-      placeholder="项目编号、靶点、种属、负责人、mRNA类型"
+      placeholder="项目编号 / 关键词"
+      title="搜索项目编号、靶点、种属、负责人、mRNA类型"
       @search="handleFilter"
       @reset="resetFilters"
     >
       <template #conditions>
-        <ElSelect v-model="year" class="week-year" clearable placeholder="年份" @change="onYearChange">
+        <ElSelect v-model="year" class="week-year" clearable placeholder="年份" title="清空回到默认周" @change="onMonthChange">
           <ElOption v-for="item in yearOptions" :key="item" :label="String(item)" :value="item" />
         </ElSelect>
-        <ElSelect v-model="month" class="week-month" clearable placeholder="月份" :disabled="!year" @change="onMonthChange">
+        <ElSelect v-model="month" class="week-month" clearable placeholder="月份" title="清空回到默认周" @change="onMonthChange">
           <ElOption v-for="item in 12" :key="item" :label="`${item}月`" :value="item" />
         </ElSelect>
         <ElSelect
           v-model="pickedWeek"
           class="week-pick"
-          clearable
           placeholder="周"
+          title="所选月份里的自然周。含当前默认周时用默认周，否则用该月第一个周一"
           :disabled="!year || !month"
           @change="onWeekChange"
         >
@@ -79,7 +81,7 @@
       @current-change="handleCurrentChange"
     >
       <p class="list-scope-hint">勾选和导出只针对本页已确认且未导出的行。批量确认按你负责的待确认行，与这些勾选无关。</p>
-      <div ref="listTableBody" class="list-table-body">
+      <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
       <ElTable
         v-loading="loading"
         :height="listTableHeight"
@@ -457,7 +459,7 @@ import {
 } from '#/api/molecularLnpWeekly'
 import {
   WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
-  WorkbenchStatusEditor, workbenchHeaderMenuMixin,
+  WorkbenchStatusEditor, workbenchHeaderMenuMixin, workbenchRowClickMixin,
 } from '#/components/workbench'
 import { orderListHeaders } from '../orderListHeaders'
 import { hasAccessCode } from '#/utils/accessCode'
@@ -478,7 +480,7 @@ const HEADER_COLUMNS = {
   project_code: { label: '项目编号', type: 'text', values: 'recent' },
   target_name: { label: '靶点', type: 'text', values: 'recent' },
   species: { label: '种属', type: 'text' },
-  owner_name: { label: '项目负责人', type: 'text' },
+  owner_name: { label: '项目负责人', type: 'text', top: { query: 'owner_name', viaHeader: true } },
 }
 const WEEKLY_REJECT_JOBS = new Set(['BJ1404', 'BJ2300', 'BJ1308'])
 
@@ -502,7 +504,7 @@ function weeksOverlapping(year, month) {
 
 export default {
   name: 'LnpWeekly',
-  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
   components: {
     AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
@@ -621,7 +623,7 @@ export default {
       return weekRangeLabel(this.weekStart) || (this.loading ? '加载中…' : '未加载')
     },
     filtered() {
-      return Boolean(this.listQuery.keyword.trim() || this.listQuery.export_status || Object.keys(this.headerFilters).length)
+      return Boolean(this.hasListConditions || this.listQuery.export_status)
     },
     pendingReturnRows() {
       return this.returnRows.filter((row) => !row.returned)
@@ -757,8 +759,7 @@ export default {
       return [item?.project_code, item?.target_name, item?.dose_date, item?.reason].filter((part) => part != null && part !== '').join(' ')
     },
     buildQuery() {
-      const payload = { ...this.listQuery }
-      if (Object.keys(this.headerFilters).length) payload.field_filters = this.headerFilterPayload()
+      const payload = this.buildHeaderQuery()
       if (this.pickedWeek || this.weekStart) payload.week_start = this.pickedWeek || this.weekStart
       return payload
     },
@@ -768,6 +769,7 @@ export default {
       delete this.listQuery.sort_dir
       this.listQuery.keyword = ''
       this.listQuery.export_status = ''
+      this.listQuery.owner_name = ''
       this.handleFilter()
     },
     rowClassName({ row }) {
@@ -790,6 +792,7 @@ export default {
       if (!fresh) this.drawerVisible = false
     },
     openDrawer(row, _column, event) {
+      if (event && this.workbenchRowClickIgnored(event)) return
       const selection = event?.view?.getSelection()
       if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
       this.editingRow = { ...row }
@@ -799,15 +802,20 @@ export default {
       const next = this.list[this.editorIndex + step]
       if (next) this.editingRow = { ...next }
     },
-    onYearChange() {
-      if (!this.year) this.month = null
-      this.onMonthChange()
-    },
     onMonthChange() {
-      this.pickedWeek = ''
+      const preferred = defaultWeekMonday(new Date())
+      if (!this.year || !this.month) {
+        this.year = preferred.getFullYear()
+        this.month = preferred.getMonth() + 1
+      }
+      // 月初的跨月周属于上个月；自动定位只选本月的周一，仍可手动选跨月周。
+      const prefix = isoDate(new Date(this.year, this.month - 1, 1)).slice(0, 7)
+      const monday = isoDate(preferred)
+      this.pickedWeek = monday.startsWith(prefix) ? monday : this.weekOptions.find(item => item.start.startsWith(prefix)).start
       this.onWeekChange()
     },
     onWeekChange() {
+      if (this.pickedWeek === this.weekStart) return
       this.uncheckedIds.clear()
       this.clearWeek()
       this.handleFilter()

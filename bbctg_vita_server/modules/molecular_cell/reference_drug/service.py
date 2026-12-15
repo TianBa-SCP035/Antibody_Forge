@@ -271,6 +271,7 @@ def _sync_status(row: _Row, *, mark_stored: bool = False) -> None:
 HEADER_COLUMNS = {
     "ref_no": HeaderColumn(_Row.ref_no),
     "project_level": HeaderColumn(_Row.project_level, order=("普通", "加急")),
+    "target_name": HeaderColumn(_Row.target_name),
     "ordered_by": HeaderColumn(_Row.ordered_by),
     "ordered_at": HeaderColumn(func.date(_Row.ordered_at), "date"),
     "synthesis_started_at": HeaderColumn(func.date(_Row.synthesis_started_at), "date"),

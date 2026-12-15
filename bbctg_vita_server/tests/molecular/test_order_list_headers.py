@@ -53,6 +53,7 @@ class OrderListHeaderTests(unittest.TestCase):
                 "field_filters": [
                     {"field": owner, "values": ["OWNER"]},
                     {"field": number, "exclude": ["OMITTED"]},
+                    {"field": "target_name", "condition": {"op": "contains", "value": "LABEL"}},
                 ],
             }
             page.service.get_list(db, payload)
@@ -62,6 +63,9 @@ class OrderListHeaderTests(unittest.TestCase):
                 self.assertIn("SEARCH", stmt)
                 self.assertIn("OWNER", stmt)
                 self.assertIn("OMITTED", stmt)
+                self.assertIn("LABEL", stmt)
+            if page is group_a:
+                self.assertIn(".source_order_no LIKE", rows)
             self.assertIn(f".{number} ASC", rows)
             self.assertIn(".id DESC", rows)
             self.assertIn("LIMIT 10, 10", rows)
@@ -70,8 +74,13 @@ class OrderListHeaderTests(unittest.TestCase):
             choices = sql(db.execute.call_args.args[0])
             self.assertIn("SEARCH", choices)
             self.assertIn("OMITTED", choices)
+            self.assertIn("LABEL", choices)
             self.assertNotIn("OWNER", choices)
             self.assertNotIn("LIMIT 10, 10", choices)
+            page.service.get_column_values(db, {**payload, "field": "target_name"})
+            choices = sql(db.execute.call_args.args[0])
+            self.assertNotIn("LABEL", choices)
+            self.assertIn("OWNER", choices)
 
     def test_group_stats_keep_other_columns_but_ignore_status(self):
         for page, status in ((group_a, "待交接"), (group_b, "已完成")):

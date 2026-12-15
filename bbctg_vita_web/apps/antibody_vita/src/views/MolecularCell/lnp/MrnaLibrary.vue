@@ -26,8 +26,10 @@
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
       v-model:advanced="showAdvancedOps"
+      v-bind="quickFilterBind"
       :advanced-title="canEdit ? '高级操作：模板与批量操作' : '高级操作：下载模板'"
-      placeholder="项目编号、库编号、靶点、种属、区段、批号"
+      placeholder="种属、区段 / 关键词"
+      title="搜索项目编号、库编号、靶点、种属、区段、批号"
       @search="handleFilter"
       @reset="reset"
     >
@@ -59,7 +61,7 @@
         stripe
         highlight-current-row
         class="list-data-table"
-        empty-text="还没有 mRNA 库存"
+        :empty-text="hasListConditions ? '没有符合条件的 mRNA 库存' : '还没有 mRNA 库存'"
         :header-cell-class-name="headerCellClassName"
         @header-click="onTableHeaderClick"
         @row-click="openDrawer"
@@ -74,7 +76,11 @@
             <WorkbenchHeaderLabel label="库编号" v-bind="headerMenuStates.library_no" />
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates.target_name" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="species" label="种属" width="80" />
         <ElTableColumn prop="segment" label="区段" width="100" show-overflow-tooltip />
         <ElTableColumn column-key="batch_no" prop="batch_no" label="批号" width="100">
@@ -114,7 +120,7 @@
           </template>
         </ElTableColumn>
       </ElTable>
-      <WorkbenchSheet v-else empty-text="还没有 mRNA 库存" :actions-width="canManage ? 172 : 108">
+      <WorkbenchSheet v-else :empty-text="hasListConditions ? '没有符合条件的 mRNA 库存' : '还没有 mRNA 库存'" :actions-width="canManage ? 172 : 108">
         <template #actions="{ row }">
           <WorkbenchRowActionGroup @mousedown.stop @dblclick.stop>
             <ElButton
@@ -553,7 +559,7 @@ export default {
         this.editingRow[key] = this.cloneSheetValue(saved[key])
       }
       const { keyword, sort_field } = this.listQuery
-      const refresh = QUANTITY_FIELDS.has(key) || this.headerFilters[key] || sort_field === key
+      const refresh = QUANTITY_FIELDS.has(key) || this.headerFilterState(key) || sort_field === key
         || (keyword?.trim() && KEYWORD_FIELDS.has(key))
       // 翻页本身会拉新列表；失焦后的静默刷新不能再去 blur 刚接手输入的控件。
       if ((refresh || this.stockReload) && !this.loading) await this.getList({ flushEditor: false, silent: true })
@@ -681,6 +687,7 @@ export default {
       if (!this.rowBaselines.has(row.id)) this.updateRowBaseline(row)
     },
     async openDrawer(row, _column, event) {
+      if (event && this.workbenchRowClickIgnored?.(event)) return
       const selection = event?.view?.getSelection()
       if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
       if (!row?.id) return

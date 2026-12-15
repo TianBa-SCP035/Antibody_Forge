@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowUp, Delete, Refresh, Upload } from '@element-plus/icons-vue'
-import { ElButton, ElImageViewer, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
+import { ElButton, ElDatePicker, ElImageViewer, ElInput, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElUpload } from 'element-plus'
 
 import {
   deleteLibraryInbound,
@@ -25,6 +25,11 @@ const loadFailed = ref(false)
 const groups = ref([])
 const keyword = ref('')
 const filter = ref('')
+const dateRange = ref([])
+const dateFilter = ref(['', ''])
+const batchNo = ref('')
+const batchFilter = ref('')
+const batchComposing = ref(false)
 const query = reactive({ page: 1, limit: 10 })
 const previewUrl = ref('')
 const expandedGroupKey = ref('')
@@ -37,25 +42,54 @@ const pendingImages = new Map()
 let needsRefresh = false
 let disposed = false
 
+const hasDateFilter = computed(() => Boolean(dateFilter.value[0] || dateFilter.value[1]))
+const hasRowFilter = computed(() => Boolean(filter.value || batchFilter.value))
+const hasFilter = computed(() => hasRowFilter.value || hasDateFilter.value)
+
 // 整批操作作用于整个分组，命中某一行时也展示完整分组。
 const filteredGroups = computed(() => {
-  if (!filter.value) return groups.value
+  if (!hasFilter.value) return groups.value
   return groups.value.filter((group) => groupMatches(group))
 })
 const pageGroups = computed(() => filteredGroups.value.slice((query.page - 1) * query.limit, query.page * query.limit))
 const expandedGroup = computed(() => pageGroups.value.find((group) => groupKey(group) === expandedGroupKey.value))
 
+function normalizeDateRange(value) {
+  if (!Array.isArray(value)) return ['', '']
+  const start = String(value[0] ?? '').trim()
+  const end = String(value[1] ?? '').trim()
+  return start && end && start > end ? [end, start] : [start, end]
+}
+
+function clampPage(page, limit = query.limit) {
+  const safeLimit = Math.max(1, Math.trunc(Number(limit) || 10))
+  const maxPage = Math.max(1, Math.ceil(filteredGroups.value.length / safeLimit))
+  const safePage = Math.max(1, Math.trunc(Number(page) || 1))
+  return Math.min(safePage, maxPage)
+}
+
 function changePage(page, limit = query.limit) {
   closeImage()
   expandedGroupKey.value = ''
-  query.limit = limit
-  query.page = Math.min(page, Math.max(1, Math.ceil(filteredGroups.value.length / limit)))
+  query.limit = Math.max(1, Math.trunc(Number(limit) || 10))
+  query.page = clampPage(page, query.limit)
 }
 
 function search(reset = false) {
-  if (reset) keyword.value = ''
+  if (reset) {
+    keyword.value = ''
+    dateRange.value = []
+    batchNo.value = ''
+  }
   filter.value = keyword.value.trim().toLowerCase()
+  dateFilter.value = normalizeDateRange(dateRange.value)
+  batchFilter.value = batchNo.value.trim().toLowerCase()
   changePage(1)
+}
+
+function onBatchEnter(event) {
+  if (batchComposing.value || event?.isComposing || event?.keyCode === 229) return
+  search()
 }
 
 function dayLabel(group) {
@@ -70,16 +104,45 @@ function groupKey(group) {
   return group.legacy ? `legacy:${group.inbound_on || 'undated'}` : `batch:${group.batch_key}`
 }
 
-function matches(value) {
-  return Boolean(filter.value) && String(value ?? '').toLowerCase().includes(filter.value)
+function contains(value, needle) {
+  return Boolean(needle) && String(value ?? '').toLowerCase().includes(needle)
 }
 
-function rowMatches(row) {
-  return matches(row.library_code) || matches(row.library_batch_no)
+function dateMatches(group) {
+  if (!hasDateFilter.value) return true
+  const day = String(group?.inbound_on ?? '').trim()
+  if (!day) return false
+  const [start, end] = dateFilter.value
+  if (start && day < start) return false
+  if (end && day > end) return false
+  return true
+}
+
+function groupHeaderMatches(group) {
+  return Boolean(group) && (contains(group.inbound_on, filter.value) || contains(group.batch_key, filter.value))
+}
+
+function rowKeywordMatches(row) {
+  return contains(row.library_code, filter.value) || contains(row.library_batch_no, filter.value)
+}
+
+function rowBatchMatches(row) {
+  return contains(row.library_batch_no, batchFilter.value)
+}
+
+function rowMatches(row, group = expandedGroup.value) {
+  if (!hasRowFilter.value) return false
+  if (batchFilter.value && !rowBatchMatches(row)) return false
+  if (!filter.value) return true
+  if (rowKeywordMatches(row)) return true
+  return Boolean(batchFilter.value && groupHeaderMatches(group))
 }
 
 function groupMatches(group) {
-  return matches(group.inbound_on) || matches(group.batch_key) || group.items?.some(rowMatches)
+  if (!dateMatches(group)) return false
+  if (!hasRowFilter.value) return true
+  if (!batchFilter.value && groupHeaderMatches(group)) return true
+  return Boolean(group.items?.some((row) => rowMatches(row, group)))
 }
 
 function detailRowClassName({ row }) {
@@ -111,7 +174,7 @@ async function load() {
     const data = await fetchLibraryInboundRecords()
     if (!isLatest()) return
     groups.value = Array.isArray(data?.groups) ? data.groups : []
-    query.page = Math.min(query.page, Math.max(1, Math.ceil(filteredGroups.value.length / query.limit)))
+    query.page = clampPage(query.page, query.limit)
     if (expandedGroupKey.value && !expandedGroup.value) expandedGroupKey.value = ''
   } catch (error) {
     if (!isLatest()) return
@@ -254,11 +317,38 @@ onBeforeUnmount(() => {
 
     <WorkbenchKeywordFilter
       v-model="keyword"
-      placeholder="入库日期、入库批次、建库编号或库批次号"
+      placeholder="入库批次 / 建库编号"
+      title="搜索入库批次、建库编号、入库日期或库批次号"
       @search="search()"
       @reset="search(true)"
     >
-      <span v-if="filter" class="text-hint">显示匹配的完整批次，明细中标出匹配行</span>
+      <template #conditions>
+        <ElDatePicker
+          v-model="dateRange"
+          class="filter-date-range"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="入库日起"
+          end-placeholder="入库日止"
+          aria-label="入库日期范围"
+          clearable
+          @change="search()"
+        />
+        <ElInput
+          v-model="batchNo"
+          class="filter-batch"
+          clearable
+          placeholder="库批次号"
+          aria-label="库批次号"
+          @compositionstart="batchComposing = true"
+          @compositionend="batchComposing = false"
+          @blur="batchComposing = false"
+          @keydown.enter="onBatchEnter"
+          @clear="search()"
+        />
+      </template>
+      <span v-if="hasRowFilter" class="text-hint">显示完整批次，明细标出匹配行</span>
     </WorkbenchKeywordFilter>
     <ElImageViewer
       v-if="previewUrl"
@@ -440,6 +530,24 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
+.library-inbound-page :deep(.filter-keyword) {
+  width: min(194px, 100%);
+}
+
+.library-inbound-page :deep(.filter-date-range) {
+  flex: 0 1 240px;
+  width: min(240px, 100%);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.filter-batch {
+  flex: 0 1 148px;
+  width: min(148px, 100%);
+  max-width: 100%;
+  min-width: 0;
+}
+
 .group-summary-table {
   container-type: inline-size;
 }
@@ -568,6 +676,18 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 700px) {
+  .library-inbound-page :deep(.filter-keyword),
+  .library-inbound-page :deep(.filter-date-range),
+  .filter-batch {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .library-inbound-page :deep(.list-filter-actions) {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   .detail-panel {
     padding: 10px;
   }

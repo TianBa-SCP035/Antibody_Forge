@@ -206,6 +206,7 @@ HEADER_COLUMNS = {
     "group_b_order_id": HeaderColumn(_O.group_b_order_id),
     "project_code": HeaderColumn(_O.project_code),
     "project_level": HeaderColumn(_O.project_level, order=LEVEL_OPTIONS),
+    "target_name": HeaderColumn(_O.target_name),
     "ordered_by": HeaderColumn(_O.ordered_by),
     "order_date": HeaderColumn(_O.order_date, "date"),
     "status": HeaderColumn(_O.status, order=STATUS_OPTIONS),

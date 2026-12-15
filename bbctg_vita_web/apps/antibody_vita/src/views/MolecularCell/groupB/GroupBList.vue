@@ -17,7 +17,9 @@
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      placeholder="工单号、项目号、靶点、下单人"
+      v-bind="quickFilterBind"
+      placeholder="工单号 / 关键词"
+      title="搜索内部工单号、项目号、靶点名称、下单人、改造类型、质粒去向"
       @search="handleFilter"
       @reset="reset"
     >
@@ -43,7 +45,7 @@
           row-key="id"
           class="list-data-table"
           style="width: 100%"
-          empty-text="还没有 B组单"
+          :empty-text="hasListConditions ? '没有符合条件的 B组单' : '还没有 B组单'"
           :header-cell-class-name="headerCellClassName"
           @header-click="onTableHeaderClick"
         >
@@ -80,7 +82,10 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="靶点名称" min-width="140">
+        <ElTableColumn column-key="target_name" label="靶点名称" min-width="140">
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates.target_name" />
+          </template>
           <template #default="{ row }">
             <OrderListCell
               v-model="row.target_name"
@@ -322,9 +327,10 @@ const EDIT_ONLY_KEYS = new Set(['eng_requirement', 'plasmid_destination'])
 
 const HEADER_COLUMNS = {
   group_b_order_id: { label: '内部工单号', type: 'text', values: 'recent' },
-  project_code: { label: '项目号', type: 'text', values: 'recent' },
+  project_code: { label: '项目号', type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
   project_level: { label: '项目等级', type: 'enum' },
-  ordered_by: { label: '下单人', type: 'text' },
+  target_name: { label: '靶点名称', type: 'text', values: 'recent', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
+  ordered_by: { label: '下单人', type: 'text', top: { query: 'ordered_by', viaHeader: true } },
   order_date: { label: '下单日期', type: 'date' },
   status: { label: '状态', type: 'enum', top: { query: 'status', topOnly: ['进行中', '已完成'] } },
   start_date: { label: '开始时间', type: 'date' },

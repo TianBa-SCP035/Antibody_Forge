@@ -214,6 +214,7 @@ def _alert_ids(db: Session) -> list[int]:
 HEADER_COLUMNS = {
     "project_code": HeaderColumn(_S.project_code),
     "library_no": HeaderColumn(_S.library_no),
+    "target_name": HeaderColumn(_S.target_name),
     "batch_no": HeaderColumn(_S.batch_no),
 }
 

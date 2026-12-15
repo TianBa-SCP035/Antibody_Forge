@@ -37,13 +37,14 @@ class LnpListHeaderTests(unittest.TestCase):
                         {"field": key, "exclude": ["OMITTED"]},
                         {"field": other, "values": ["OTHER"]},
                         {"field": "project_code", "condition": {"op": "starts", "value": "P01"}},
+                        {"field": "target_name", "condition": {"op": "contains", "value": "LABEL"}},
                     ],
                 }
                 page.service.get_list(self.db, data)
                 rows = sql(self.db.scalars.call_args.args[0])
                 count = sql(self.db.scalar.call_args.args[0])
                 for stmt in (rows, count):
-                    for term in ("SEARCH", "OMITTED", "OTHER", "P01"):
+                    for term in ("SEARCH", "OMITTED", "OTHER", "P01", "LABEL"):
                         self.assertIn(term, stmt)
                 self.assertIn(f".{key} ASC", rows)
                 self.assertIn(".id DESC", rows)
@@ -55,10 +56,14 @@ class LnpListHeaderTests(unittest.TestCase):
                 request = ColumnValuesRequest(**data, field=key, value_keyword="NEEDLE")
                 route.endpoint(request, self.db)
                 choices = sql(self.db.execute.call_args.args[0])
-                for term in ("SEARCH", "OTHER", "P01", "NEEDLE"):
+                for term in ("SEARCH", "OTHER", "P01", "LABEL", "NEEDLE"):
                     self.assertIn(term, choices)
                 self.assertNotIn("OMITTED", choices)
                 self.assertNotIn("LIMIT 10, 10", choices)
+                route.endpoint(ColumnValuesRequest(**data, field="target_name"), self.db)
+                choices = sql(self.db.execute.call_args.args[0])
+                self.assertNotIn("LABEL", choices)
+                self.assertIn("P01", choices)
 
     def test_order_date_range_and_status_counts(self):
         for key in ("build_started_on", "build_finished_on", "linear_started_on", "linear_finished_on"):

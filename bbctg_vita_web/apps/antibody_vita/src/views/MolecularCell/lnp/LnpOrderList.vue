@@ -12,7 +12,9 @@
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      placeholder="下单号、项目、靶点、种属、笼位"
+      v-bind="quickFilterBind"
+      placeholder="下单号 / 关键词"
+      title="搜索下单号、项目、靶点、种属、笼位"
       @search="handleFilter"
       @reset="reset"
     >
@@ -27,7 +29,7 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <div ref="listTableBody" class="list-table-body">
+      <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
       <ElTable
         v-loading="loading"
         :height="listTableHeight"
@@ -37,7 +39,7 @@
         stripe
         highlight-current-row
         class="list-data-table"
-        empty-text="还没有 LNP 下单"
+        :empty-text="hasListConditions ? '没有符合条件的 LNP 下单' : '还没有 LNP 下单'"
         :header-cell-class-name="headerCellClassName"
         :row-class-name="rowClassName"
         @header-click="onTableHeaderClick"
@@ -63,7 +65,11 @@
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="100" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
         <ElTableColumn label="mRNA类型" min-width="148">
           <template #default="{ row }">
@@ -374,6 +380,7 @@ import {
   WorkbenchHeaderMenu,
   WorkbenchStatusEditor,
   workbenchHeaderMenuMixin,
+  workbenchRowClickMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -383,10 +390,11 @@ import { showPrepVolume } from './prepVolumeText.js'
 const HEADER_COLUMNS = {
   lnp_order_id: { label: '下单号', type: 'text', values: 'recent' },
   order_kind: { label: '类型', type: 'enum' },
-  project_code: { label: '项目编号', type: 'text', values: 'recent' },
+  project_code: { label: '项目编号', type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
   project_level: { label: '项目等级', type: 'enum' },
-  owner_name: { label: '项目负责人', type: 'text' },
-  status: { label: '状态', type: 'enum' },
+  target_name: { label: '靶点', type: 'text', values: 'all', search: 'target', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
+  owner_name: { label: '项目负责人', type: 'text', top: { query: 'owner_name', viaHeader: true } },
+  status: { label: '状态', type: 'enum', top: { query: 'record_status', viaHeader: true } },
   build_started_on: { label: '构建开始', type: 'date' },
   build_finished_on: { label: '构建结束', type: 'date' },
   linear_started_on: { label: '线性开始', type: 'date' },
@@ -435,7 +443,7 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 export default {
   name: 'LnpOrderList',
   listFilterKey: 'lnpOrderList',
-  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
@@ -601,7 +609,7 @@ export default {
       return selection && !selection.isCollapsed && selection.containsNode(event.target, true)
     },
     async openDrawer(row, _column, event) {
-      if (this.hasCellSelection(event)) return
+      if (event && (this.workbenchRowClickIgnored(event) || this.hasCellSelection(event))) return
       if (this.drawerVisible && this.editingRow?.id === row.id) return
       const seq = ++this.navigationSeq
       if (this.drawerVisible || this.pendingSaves?.size) {

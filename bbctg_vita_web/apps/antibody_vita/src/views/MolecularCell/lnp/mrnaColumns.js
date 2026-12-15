@@ -7,20 +7,21 @@ const readonly = (hint, width) => ({ readonly: true, width, lockHint: hint })
 export const FIELDS = defineFields({
   project_code: {
     label: '项目编号',
-    header: { type: 'text', values: 'recent' },
+    header: { type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
     max: 64,
     list: { show: true, minWidth: 116 },
     sheet: { minWidth: 116 },
   },
   library_no: {
     label: '库编号',
-    header: { type: 'text', values: 'recent' },
+    header: { type: 'text', values: 'recent', top: { query: 'library_no', kind: 'codes', viaHeader: true } },
     max: 64,
     list: { show: true, width: 110 },
     sheet: { width: 110 },
   },
   target_name: {
     label: '靶点名称',
+    header: { type: 'text', values: 'all', search: 'target', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
     max: 128,
     list: { show: true, minWidth: 110 },
     sheet: { minWidth: 110 },
@@ -39,7 +40,7 @@ export const FIELDS = defineFields({
   },
   batch_no: {
     label: '批号',
-    header: { type: 'text', values: 'recent' },
+    header: { type: 'text', values: 'recent', top: { query: 'batch_no', kind: 'codes', viaHeader: true } },
     max: 64,
     list: { show: true, width: 100 },
     sheet: { width: 100 },

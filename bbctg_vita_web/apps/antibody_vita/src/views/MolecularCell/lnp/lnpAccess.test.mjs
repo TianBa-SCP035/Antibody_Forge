@@ -37,14 +37,14 @@ function loadPage(filename, key) {
     const userInfo = { accessCodes, ...info }
     const page = runInNewContext(`${body}\npage`, {
       ...bindings, ...calendar, hasAccessCode, canHold, canManageModule, workbenchExcelMixin,
-      useUserStore: () => ({ userInfo }), orderListHeaders: () => ({}), showPrepVolume: String,
+      useUserStore: () => ({ userInfo }), orderListHeaders: (_, headerMenuColumns) => ({ headerMenuColumns }), showPrepVolume: String,
       SHEET_EDITABLE: new Set(['library_no']), ElMessage: { success() {} },
       notifyApiError(error) { throw error },
       ...services,
     })
     const vm = {
       $options: page, render, listQuery: {}, viewMode: 'workbench', ...page.data(),
-      headerFilters: {}, ...workbenchHeaderMenuMixin.methods,
+      headerMenuColumns: page.mixins.at(-1).headerMenuColumns, headerFilters: {}, ...workbenchHeaderMenuMixin.methods,
       ...workbenchExcelMixin.methods, ...page.methods, getList() {},
     }
     for (const [name, get] of Object.entries(page.computed)) Object.defineProperty(vm, name, { get })
@@ -393,6 +393,57 @@ test('每周检索沿用服务端分页，重置保留所选周，迟到响应�
   assert.equal(vm.uncheckedIds.size, 0)
   await reset
   assert.equal(vm.weekStart, '2026-01-12')
+})
+
+test('改年月后周落在所选月份，查询使用同一周', () => {
+  const vm = weekly.create()
+  vm.handleFilter = () => { vm.sent = vm.buildQuery().week_start }
+  const preferred = (() => {
+    const today = new Date()
+    const monday = calendar.mondayOf(today)
+    const dow = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getDay()
+    if (dow === 0 || dow === 6) monday.setDate(monday.getDate() + 7)
+    return calendar.isoDate(monday)
+  })()
+  const expectWeek = (year, month) => {
+    const owned = vm.weekOptions.map((item) => item.start).filter((start) => {
+      const [weekYear, weekMonth] = start.split('-').map(Number)
+      return weekYear === year && weekMonth === month
+    })
+    return owned.includes(preferred) ? preferred : owned[0]
+  }
+  vm.year = 2032
+  vm.month = 3
+  vm.onMonthChange()
+  assert.equal(vm.pickedWeek, expectWeek(2032, 3))
+  assert.equal(vm.pickedWeek.split('-')[1], '03')
+  assert.equal(vm.sent, vm.pickedWeek)
+  vm.year = Number(preferred.slice(0, 4))
+  vm.month = Number(preferred.slice(5, 7))
+  vm.onMonthChange()
+  assert.equal(vm.pickedWeek, preferred)
+  assert.equal(vm.sent, preferred)
+  for (const key of ['month', 'year']) {
+    vm.year = 2032
+    vm.month = 3
+    vm[key] = null
+    vm.onMonthChange()
+    assert.equal(vm.pickedWeek, preferred)
+    assert.equal(vm.sent, preferred)
+    assert.equal(vm.year, Number(preferred.slice(0, 4)))
+    assert.equal(vm.month, Number(preferred.slice(5, 7)))
+  }
+  vm.weekStart = preferred
+  vm.uncheckedIds.add(7)
+  vm.onMonthChange()
+  assert.ok(vm.uncheckedIds.has(7))
+  vm.pickedWeek = '2026-01-12'
+  vm.year = 2026
+  vm.month = 1
+  vm.onWeekChange()
+  assert.equal(vm.pickedWeek, '2026-01-12')
+  assert.equal(vm.sent, '2026-01-12')
+  assert.equal(vm.uncheckedIds.size, 0)
 })
 
 test('每周只读可看公式和回库预览，不提交计算；确认单独检查权限和负责人', async () => {

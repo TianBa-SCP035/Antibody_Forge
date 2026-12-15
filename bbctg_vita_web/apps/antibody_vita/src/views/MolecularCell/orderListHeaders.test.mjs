@@ -7,12 +7,26 @@ import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu'
 import { listPageMixin, listRequestMixin } from '#/utils/listPage'
 
-for (const [name, path, count, width] of [
-  ['A组', 'groupA/GroupAList.vue', 10, 240],
-  ['B组', 'groupB/GroupBList.vue', 9, 172],
-  ['对照药', 'referenceDrug/ReferenceDrugList.vue', 8, 108],
+for (const [name, path, count, width, quickTop, titleTerms] of [
+  ['A组', 'groupA/GroupAList.vue', 11, 240, {
+    project_code: { query: 'project_code', kind: 'codes', viaHeader: true },
+    target_name: { query: 'target_name', kind: 'contains', viaHeader: true },
+    pm: { query: 'pm', viaHeader: true },
+  }, ['内部工单号', '小鼠品系', '来源改造单号']],
+  ['B组', 'groupB/GroupBList.vue', 10, 172, {
+    project_code: { query: 'project_code', kind: 'codes', viaHeader: true },
+    target_name: { query: 'target_name', kind: 'contains', viaHeader: true },
+    ordered_by: { query: 'ordered_by', viaHeader: true },
+    status: { query: 'status', topOnly: ['进行中', '已完成'] },
+  }, ['内部工单号', '改造类型', '质粒去向']],
+  ['对照药', 'referenceDrug/ReferenceDrugList.vue', 9, 108, {
+    ref_no: { query: 'ref_no', kind: 'codes', viaHeader: true },
+    target_name: { query: 'target_name', kind: 'contains', viaHeader: true },
+    ordered_by: { query: 'ordered_by', viaHeader: true },
+    status: { query: 'status', viaHeader: true },
+  }, ['内部编号', '重链名称', '轻链名称']],
 ]) {
-  test(`${name}：只有登记的管理列显示工作台表头，列键和筛选状态一一对应`, () => {
+  test(`${name}：只有登记的管理列显示工作台表头，列键、顶部快捷筛选和初始查询一致`, () => {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8')
     const { descriptor, errors } = parse(source, { filename: path })
     assert.deepEqual(errors, [])
@@ -22,14 +36,33 @@ for (const [name, path, count, width] of [
     const template = descriptor.template.content
     assert.deepEqual(compileTemplate({ source: template, filename: path, id: path }).errors, [])
     assert.equal(fields.length, count)
+    assert.ok(fields.includes('target_name'))
     assert.deepEqual([...template.matchAll(/column-key="(\w+)"/g)].map((match) => match[1]), fields)
     assert.deepEqual([...template.matchAll(/headerMenuStates\.(\w+)/g)].map((match) => match[1]), fields)
     assert.match(template, /@header-click="onTableHeaderClick"/)
     assert.match(template, /WorkbenchHeaderFilterChip v-bind="headerChipBind"/)
     assert.match(template, /WorkbenchHeaderMenu v-bind="headerMenuBind"/)
+    const keywordFilter = template.match(/<WorkbenchKeywordFilter\b[\s\S]*?>/)[0]
+    assert.match(keywordFilter, /v-bind="quickFilterBind"/)
+    assert.match(keywordFilter, /placeholder="[^"]*\/ 关键词"/)
+    for (const term of titleTerms) assert.match(keywordFilter, new RegExp(`title="[^"]*${term}`))
     assert.ok(template.includes(`label="操作" width="${width}"`))
     assert.doesNotMatch(template, /mol-round-action|\bround\b/)
     assert.equal([...template.matchAll(/class="list-table-action-btn" plain[^>]+>(开始|完成)</g)].length, 2)
+
+    const vm = listPage(path, {})
+    assert.equal(vm.headerMenuColumns.target_name.type, 'text')
+    assert.equal(vm.headerMenuColumns.target_name.values, 'recent')
+    const tops = Object.fromEntries(
+      Object.entries(vm.headerMenuColumns).filter(([, col]) => col.top).map(([key, col]) => [key, col.top]),
+    )
+    assert.deepEqual(JSON.parse(JSON.stringify(tops)), quickTop)
+    assert.deepEqual(
+      Object.keys(vm.listQuery),
+      name === '对照药'
+        ? ['page', 'limit', 'keyword', 'sort_field', 'sort_dir']
+        : ['page', 'limit', 'keyword', 'sort_field', 'sort_dir', 'status'],
+    )
   })
 }
 
@@ -119,6 +152,22 @@ test('A组无筛选时点击开始也会重新取状态卡计数', async () => {
   vm.list = [{ id: 1, status: '待构建' }]
   await vm.stampList(vm.list[0], 'start_date')
   assert.equal(vm.stats.构建中, 1)
+})
+
+test('A组编辑后按 headerFilterState 判断是否重查，顶部条件生效时刷新，无关字段不重查', async () => {
+  let queries = 0
+  const vm = listPage('groupA/GroupAList.vue', {
+    fetchGroupAList: async () => { queries++; return { items: [], total: 0, stats: {} } },
+  })
+  vm.listQuery.project_code = 'PRJ-1'
+  vm.listQuery.target_name = 'HER2'
+  vm.listQuery.pm = '甲'
+  await vm.refreshAfterSave('mouse_strain')
+  assert.equal(queries, 0)
+  for (const key of ['project_code', 'target_name', 'pm']) {
+    await vm.refreshAfterSave(key)
+  }
+  assert.equal(queries, 3)
 })
 
 for (const [action, field] of [

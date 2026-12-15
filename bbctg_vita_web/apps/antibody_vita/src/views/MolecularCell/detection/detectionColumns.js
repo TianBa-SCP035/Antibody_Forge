@@ -63,13 +63,13 @@ export const FIELDS = defineFields({
   },
   project_code: {
     label: '项目编号',
-    header: { type: 'text', values: 'recent' },
+    header: { type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
     list: { show: true, minWidth: 120, tooltip: false },
     sheet: readonly('项目编号不能改。点这一格看板号、重链、轻链和数量', 120),
   },
   target_name: {
     label: '靶点',
-    header: { type: 'text', values: 'all' },
+    header: { type: 'text', values: 'all', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
     list: { show: true, minWidth: 110, tooltip: false },
     sheet: readonly('靶点不能在表格里改。点这一格看产物实验详情', 140),
   },
@@ -90,7 +90,7 @@ export const FIELDS = defineFields({
   },
   pm: {
     label: 'PM',
-    header: { type: 'text', values: 'all' },
+    header: { type: 'text', values: 'all', top: { query: 'pm', viaHeader: true } },
     list: { show: true, width: 88 },
     sheet: readonly('PM 不能在这里改', 88),
   },

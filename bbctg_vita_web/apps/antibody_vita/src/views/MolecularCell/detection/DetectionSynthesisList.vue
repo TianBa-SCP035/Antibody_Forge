@@ -20,8 +20,10 @@
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
       v-model:advanced="showAdvancedOps"
+      v-bind="quickFilterBind"
       advanced-title="高级操作"
-      placeholder="检测/转染单号、项目、靶点、PM、来源发现 ID"
+      placeholder="单号 / 关键词"
+      title="搜索检测单号、转染单号、项目编号、靶点、PM、来源发现 ID"
       @search="handleFilter"
       @reset="reset"
     >
@@ -46,6 +48,7 @@
           v-if="viewMode === 'workbench'"
           ref="workbenchTable"
           v-loading="loading"
+          :empty-text="hasListConditions ? '没有符合条件的检测单' : '还没有检测单'"
           :height="listTableHeight"
           :storage-key="viewPrefsStorageKey"
           pin-first="detection_order_id"
@@ -152,7 +155,7 @@
           </template>
         </WorkbenchDataTable>
 
-        <WorkbenchSheet v-else :actions-width="tableLayout.sheetActionsWidth">
+        <WorkbenchSheet v-else :empty-text="hasListConditions ? '没有符合条件的检测单' : '还没有检测单'" :actions-width="tableLayout.sheetActionsWidth">
           <template #cell-project_code="{ row }">
             <button
               type="button"
@@ -516,10 +519,7 @@ export default {
   },
   methods: {
     buildQuery() {
-      const payload = { ...this.listQuery }
-      const filters = this.headerFilterPayload()
-      if (filters.length) payload.field_filters = filters
-      return payload
+      return this.buildHeaderQuery()
     },
     headerWriteTop(key, state) {
       // 状态卡只能选一张；多选、没有对应卡片的进度和跨列叠加条件都留在表头。
@@ -720,6 +720,7 @@ export default {
       this.productRow = null
     },
     reset() {
+      this.closeHeaderMenu()
       this.listQuery = emptyQuery(this.listQuery.limit)
       this.clearHeaderFilters()
       this.persistListFilters()

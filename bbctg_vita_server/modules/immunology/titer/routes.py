@@ -338,6 +338,25 @@ def blocking_list(
     return success(blocking.get_blocking_list(db, data or {}))
 
 
+@router.get("/blocking/meta", dependencies=[require("serum.page.titer_order")])
+def blocking_meta(db: Session = Depends(get_db)) -> dict:
+    return success(blocking.get_blocking_meta(db))
+
+
+@router.get("/blocking/recorded_targets", dependencies=[require("serum.page.titer_order")])
+def blocking_recorded_targets(
+    keyword: str = Query(default="", max_length=128),
+    limit: int = Query(default=DEFAULT_RECORDED_TARGET_LIMIT, ge=1, le=MAX_RECORDED_TARGET_LIMIT),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success({"items": blocking.search_blocking_targets(db, keyword, limit)})
+
+
+@router.post("/blocking/column_values", dependencies=[require("serum.page.titer_order")])
+def blocking_column_values(data: dict, db: Session = Depends(get_db)) -> dict:
+    return success(blocking.get_blocking_column_values(db, data))
+
+
 @router.get("/blocking/detail", dependencies=[require("serum.page.titer_order")])
 def blocking_detail(
     id: int = Query(...),

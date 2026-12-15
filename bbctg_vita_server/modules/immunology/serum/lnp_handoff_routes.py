@@ -99,5 +99,5 @@ def export_rows(
     db: Session = Depends(get_db),
 ):
     payload = data.model_dump() if data else {}
-    output, filename = handoff.export_handoff(db, payload.get("week_start"), payload.get("source_keys"))
+    output, filename = handoff.export_handoff(db, payload.get("week_start"), payload.get("source_keys"), require_all=True)
     return xlsx_response(output, filename)

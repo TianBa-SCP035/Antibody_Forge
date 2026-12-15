@@ -15,7 +15,7 @@ import {
   loginApi,
   logoutApi,
   yunzhijiaLoginApi,
-} from '#/api';
+} from '#/api/core';
 import { clearWorkbenchViewModes } from '#/components/workbench/viewMode';
 import { RECENT_LOGIN_ACCOUNTS_KEY } from '#/constants/storageKeys';
 import { $t } from '#/locales';

@@ -137,9 +137,9 @@ export function submitCellCheckout(data: CellCheckoutSelection & { cell_bank_ids
   });
 }
 
-export function fetchCellCheckoutRequests(status = '') {
+export function fetchCellCheckoutRequests(status = '', pagination?: { page: number; limit: number }) {
   return requestClient.get('/molecular-cell/library-orders/cell_checkout/list', {
-    params: status ? { status } : undefined,
+    params: status ? { ...pagination, status } : pagination,
     ...skipGlobalErrorHandler,
   });
 }

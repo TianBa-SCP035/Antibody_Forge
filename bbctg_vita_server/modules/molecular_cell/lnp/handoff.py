@@ -350,8 +350,8 @@ _EXPORT_COLUMNS = (
 )
 
 
-def export_handoff(db: Session, week_start: Any, source_keys: Any):
-    """只导出这一周、调用方筛完后还留在列表上的行。顺序跟传入的键。不含操作列和实验 ID。"""
+def export_handoff(db: Session, week_start: Any, source_keys: Any, *, require_all: bool = False):
+    """按传入顺序导出。页面所选必须与本周列表一一对应，旧内部调用仍取有效键的交集。"""
     from utils.excel import build_list_workbook
 
     listed = list_handoff(db, week_start)
@@ -368,6 +368,11 @@ def export_handoff(db: Session, week_start: Any, source_keys: Any):
             continue
         seen.add(key)
         chosen.append(by_key[key])
+    if require_all and (
+        len(chosen) != len(source_keys or [])
+        or sum(item.get("source_key") in seen for item in listed["items"]) != len(chosen)
+    ):
+        raise ValueError("所选记录与本周列表不一致，请刷新后重新勾选导出")
     if not chosen:
         raise ValueError("没有可导出的行")
     rows = [[item.get(field) for field, _label in _EXPORT_COLUMNS] for item in chosen]

@@ -1,9 +1,10 @@
 """阻断实验：方案选了测阻断，并且选鼠确定后才进列表。板位写小鼠ID，结论挂在原工单上。"""
 
 import re
+from dataclasses import replace
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -16,6 +17,8 @@ from models.immunology import (
     SerumImmProject,
     SerumTiterOrder,
 )
+from utils.filter_values import catalog_names_for_pairs, recorded_target_search, target_select_options
+from utils.header_filters import header_column_values, target_value_items
 
 _LEGACY_SEX_PREFIX = re.compile(r"^[FM]：(.+)$")
 _LEGACY_SPLIT = re.compile(r"[，\n]+")
@@ -219,6 +222,74 @@ def get_blocking_list(db: Session, data: dict[str, Any] | None) -> dict:
         else:
             item["project_id"] = project_id
     return result
+
+
+def _blocking_options(stmt):
+    """同列表 blocking_only 的范围，不接受客户端指定范围。"""
+    return (
+        stmt.select_from(SerumTiterOrder)
+        .join(SerumImmProject, SerumImmProject.experiment_id == SerumTiterOrder.experiment_id)
+        .where(
+            or_(SerumImmProject.project_status.is_(None), SerumImmProject.project_status != "deleted"),
+            SerumImmProject.measure_blocking == "是",
+            SerumTiterOrder.blocking_sample_ids.is_not(None),
+        )
+    )
+
+
+def get_blocking_meta(db: Session) -> dict:
+    from modules.immunology.titer.service import HEADER_COLUMNS
+
+    rows = db.execute(_blocking_options(select(
+        SerumTiterOrder.titer_owners,
+        HEADER_COLUMNS["assay_method"].column,
+        SerumTiterOrder.serum_status,
+        SerumImmProject.owner,
+        SerumTiterOrder.priority,
+    )))
+    options = {key: set() for key in ("owners", "assay_methods", "serum_statuses", "immune_owners", "priorities")}
+    for owners, method, status, owner, priority in rows:
+        if isinstance(owners, list):
+            options["owners"].update(str(name).strip() for name in owners if name and str(name).strip())
+        for key, value in (("assay_methods", method), ("serum_statuses", status), ("immune_owners", owner), ("priorities", priority)):
+            if value:
+                options[key].add(value)
+    return {key: sorted(values) for key, values in options.items()}
+
+
+def search_blocking_targets(db: Session, keyword: str, limit: int) -> list[dict]:
+    pairs = _blocking_options(select(SerumImmProject.target_name, SerumImmProject.target_codes))
+    return recorded_target_search(db, pairs, keyword, limit)
+
+
+def _blocking_target_values(db: Session, scoped, keyword: str) -> list[dict]:
+    # 别名和编号也只用阻断范围里的配对，不能从其他项目补入。
+    name = SerumImmProject.target_name
+    pairs = db.execute(scoped(select(name, SerumImmProject.target_codes).distinct())).all()
+    options = target_select_options(pairs, catalog_names_for_pairs(db, pairs))
+    counts = db.execute(scoped(select(name, func.count()).group_by(name))).all()
+    return target_value_items(options, counts, keyword)
+
+
+def get_blocking_column_values(db: Session, data: dict[str, Any]) -> dict:
+    from modules.immunology.titer import service
+
+    fields = (
+        "project_code", "target_name", "mouse_count", "assay_method", "facs_plate_count", "elisa_plate_count",
+        "immune_owner", "titer_owners", "test_dates", "serum_status", "priority", "remark",
+    )
+    columns = {key: service.HEADER_COLUMNS[key] for key in fields}
+    columns["target_name"] = replace(columns["target_name"], values=_blocking_target_values)
+    field = str(data.get("field") or "").strip()
+    blood_clause = service._blood_range_clause(db, data, header_except=field)
+
+    def apply_filters(stmt, scope, key):
+        stmt = _blocking_options(stmt)
+        if blood_clause is not None:
+            stmt = stmt.where(blood_clause)
+        return service._apply_titer_order_list_filters(stmt, scope, db=db, header_except=key)
+
+    return header_column_values(db, columns, data, apply_filters, id_column=SerumTiterOrder.id)
 
 
 def _conclusion_rows(db: Session, titer_order_id: str) -> list[dict]:

@@ -312,6 +312,18 @@ export function fetchBlockingList(data: Record<string, unknown>) {
   return requestClient.post('/serum/titer/blocking/list', data);
 }
 
+export function fetchBlockingMeta() {
+  return requestClient.get('/serum/titer/blocking/meta', skipGlobalErrorHandler);
+}
+
+export function fetchBlockingRecordedTargets(keyword = '') {
+  return fetchRecordedTargets('/serum/titer/blocking/recorded_targets', keyword);
+}
+
+export function fetchBlockingColumnValues(data: Record<string, unknown>) {
+  return requestClient.post('/serum/titer/blocking/column_values', data, skipGlobalErrorHandler);
+}
+
 export function fetchBlockingDetail(id: number | string) {
   return requestClient.get('/serum/titer/blocking/detail', {
     params: { id },

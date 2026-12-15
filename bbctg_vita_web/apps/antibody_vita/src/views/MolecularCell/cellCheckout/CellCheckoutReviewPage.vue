@@ -19,7 +19,7 @@
       <WorkbenchTableCard
         v-loading="loading"
         :query="listQuery"
-        :total="requests.length"
+        :total="total"
         @current-change="changePage"
         @size-change="changePage(1, $event)"
       >
@@ -27,7 +27,7 @@
         <span class="meta-hint">
           点击申请单行或左侧箭头展开明细{{ canReview ? '；点中整批质控图或某条明细的质控区后可直接 Ctrl+V 粘贴图片' : '' }}
         </span>
-        <span>仅显示最近 200 张申请单</span>
+        <span>勾选和导出仅限当前页</span>
       </div>
 
       <el-table
@@ -337,7 +337,8 @@ export default {
       loaded: false,
       exporting: false,
       selectedRequests: [],
-      requests: [],
+      pageRequests: [],
+      total: 0,
       expandedRowKeys: [],
       reviewNotes: {},
       reviewing: {},
@@ -354,11 +355,6 @@ export default {
     }
   },
   computed: {
-    pageRequests() {
-      if (!this.loaded) return []
-      const { page, limit } = this.listQuery
-      return this.requests.slice((page - 1) * limit, page * limit)
-    },
     actionWidth() {
       return this.canReview && this.pageRequests.some((row) => row.status === '待审核') ? 240 : 108
     },
@@ -462,7 +458,7 @@ export default {
     setStatus(status) {
       this.status = status
       this.listQuery.page = 1
-      this.requests = []
+      this.total = 0
       this.expandedRowKeys = []
       return this.load()
     },
@@ -473,36 +469,29 @@ export default {
       this.pasteRequestId = null
     },
     changePage(page, limit = this.listQuery.limit) {
-      this.resetSelection()
       this.listQuery.limit = limit
-      this.listQuery.page = Math.min(page, Math.max(1, Math.ceil(this.requests.length / limit)))
-      const kept = this.pageRequests.filter((row) => this.expandedRowKeys.includes(row.id))
-      const expanded = kept.length ? kept : this.pageRequests.slice(0, 1)
-      this.expandedRowKeys = expanded.map((row) => row.id)
-      for (const row of expanded) this.loadThumbsForRequest(row)
+      this.listQuery.page = page
+      return this.load()
     },
     load() {
       this.resetSelection()
       this.loaded = false
-      return this.loadLatestList(() => fetchCellCheckoutRequests(this.status), (data) => {
-        const list = Array.isArray(data?.items) ? data.items : []
-        this.requests = list
-        const nextReviewNotes = { ...this.reviewNotes }
-        for (const req of list) {
-          if (nextReviewNotes[req.id] === undefined) {
-            nextReviewNotes[req.id] = ''
-          }
-        }
-        this.reviewNotes = nextReviewNotes
-
+      this.pageRequests = []
+      return this.loadLatestList(() => fetchCellCheckoutRequests(this.status, { ...this.listQuery }), (data) => {
+        this.pageRequests = Array.isArray(data?.items) ? data.items : []
+        this.total = data?.total ?? this.pageRequests.length
+        this.listQuery.page = data?.page ?? this.listQuery.page
         this.loaded = true
         this.pruneThumbs()
-        this.changePage(this.listQuery.page)
+        const kept = this.pageRequests.filter((row) => this.expandedRowKeys.includes(row.id))
+        const expanded = kept.length ? kept : this.pageRequests.slice(0, 1)
+        this.expandedRowKeys = expanded.map((row) => row.id)
+        for (const row of expanded) this.loadThumbsForRequest(row)
       }, '加载出库申请失败')
     },
     pruneThumbs() {
       const validKeys = new Set()
-      for (const req of this.requests) {
+      for (const req of this.pageRequests) {
         for (const img of req.qc_images || []) {
           validKeys.add(this.batchThumbKey(req.id, img.file))
         }
@@ -763,6 +752,7 @@ export default {
       await this.submitReview(row, false, note)
     },
     async submitReview(row, approve, note = '') {
+      if (!this.canReview || row.status !== '待审核' || this.reviewing[row.id]) return
       this.reviewing = { ...this.reviewing, [row.id]: true }
       try {
         await reviewCellCheckout({ id: row.id, approve, note })

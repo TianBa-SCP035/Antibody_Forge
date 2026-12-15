@@ -810,7 +810,7 @@
                   <span v-else class="blur-field" :data-field-key="field.key">
                     <el-input
                       v-model="order[field.key]"
-                      :disabled="!canEdit"
+                      :disabled="!canEditField(field.key)"
                       :type="field.sync || field.type === 'textarea' ? 'textarea' : 'text'"
                       :rows="field.sync ? 1 : undefined"
                       :autosize="field.sync ? false : (field.type === 'textarea' ? { minRows: 2, maxRows: 5 } : undefined)"
@@ -1022,6 +1022,7 @@ export default {
       peopleOptions: [],
       buildTypeScope: null,
       buildTypeEditScope: null,
+      buildTypeManageScope: [],
       phageNgsSampleOnly: false,
       editScopeReady: false,
       activeInspector: 'summary',
@@ -1077,8 +1078,8 @@ export default {
       return this.orderTypeEditable
     },
     orderTypeEditable() {
-      if (!this.editScopeReady || !this.order?.build_type) return true
-      return inBuildTypeScope(this.buildTypeEditScope, this.order.build_type)
+      return this.editScopeReady && Boolean(this.order?.build_type)
+        && inBuildTypeScope(this.buildTypeEditScope, this.order.build_type)
     },
     canEditQc() {
       return this.canEdit || this.canManageFiles
@@ -1461,6 +1462,7 @@ export default {
       this.$router.push('/molecular-cell/library-construction')
     },
     async loadOptions() {
+      this.editScopeReady = false
       try {
         const data = await fetchLibraryOrderOptions()
         this.peopleOptions = Array.isArray(data?.people) ? data.people : []
@@ -1468,16 +1470,22 @@ export default {
           this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
         }
         this.buildTypeScope = data?.build_type_scope ?? null
-        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
-          ? data.build_type_edit_scope
-          : this.buildTypeScope
+        const edit = data?.build_type_edit_scope
+        const manage = data?.build_type_manage_scope
+        if (edit !== null && !Array.isArray(edit)) throw new Error('缺少编辑范围')
+        this.buildTypeEditScope = edit
+        this.buildTypeManageScope = manage === null || Array.isArray(manage) ? manage : []
         this.editScopeReady = true
-      } catch {
-        // 拿不到常用人员不影响输入关键字搜索；建库类型范围以后端校验为准
+      } catch (error) {
         this.peopleOptions = []
+        notifyApiError(error, { messages: { default: '权限范围加载失败，当前只读，请刷新重试' } })
       }
     },
     canEditField(key) {
+      if (key === 'remark') {
+        return this.editScopeReady && Boolean(this.order?.build_type)
+          && inBuildTypeScope(this.buildTypeManageScope, this.order.build_type)
+      }
       if (!this.canEdit) return false
       if (key === 'build_type') return this.order.status === '待处理'
       return true
@@ -2453,6 +2461,7 @@ export default {
       }
     },
     canPersistField(field) {
+      if (field === 'remark') return Boolean(this.order?.id) && this.canEditField(field)
       const qcConclusion = QC_CONCLUSION_FIELDS.includes(field)
       return (qcConclusion ? this.canEditQc : this.canEdit) && Boolean(this.order?.id)
     },

@@ -173,7 +173,7 @@
             :order-id="row.id"
             :rows="pcrRowsFor(row)"
             :can-edit="canEdit"
-            @change="onPcrRowsChange"
+            @change="onPcrRowsChange(row, $event)"
           />
         </template>
         <template #priority="{ row }">
@@ -303,7 +303,7 @@
         <div v-else class="drawer-field-stack">
           <WorkbenchDrawerField v-bind="drawerFieldBind(field)" />
           <div
-            v-if="field.key === 'synthesis_code' && (synthesisMatchHint || synthesisMatches.length)"
+            v-if="field.key === 'synthesis_code' && matchesCurrentOrder && (synthesisMatchHint || synthesisMatches.length)"
             class="synthesis-match-box"
           >
             <p v-if="synthesisMatchHint" class="synthesis-match-hint">{{ synthesisMatchHint }}</p>
@@ -588,7 +588,8 @@ export default {
       plateDraft: '',
       synthesisMatches: [],
       synthesisMatchHint: '',
-      synthesisMatchRowId: null,
+      synthesisMatchRequest: null,
+      orderActionBusy: false,
       createVisible: false,
       createType: TYPE_PLASMID,
       creating: false,
@@ -604,6 +605,11 @@ export default {
     },
     canOperateSchedule() {
       return canManageModule(useUserStore().userInfo, 'molecular.transfection.manage')
+    },
+    matchesCurrentOrder() {
+      const request = this.synthesisMatchRequest
+      return this.canEdit && Boolean(request) && request.row === this.editingRow
+        && request.code === String(this.editingRow?.synthesis_code || '').trim()
     },
     statusTiles() {
       return STATUS_TILES
@@ -787,8 +793,8 @@ export default {
     },
     onDrawerRowSynced(row) {
       this.plateDraft = plateNumbersText(row?.plate_nos)
-      if (this.synthesisMatchRowId !== row?.id) {
-        this.synthesisMatchRowId = row?.id || null
+      if (!this.matchesCurrentOrder) {
+        this.synthesisMatchRequest = null
         this.synthesisMatches = []
         this.synthesisMatchHint = ''
       }
@@ -823,7 +829,8 @@ export default {
       }
       this.openDrawer(row)
     },
-    onPcrRowsChange(rows) {
+    onPcrRowsChange(row, rows) {
+      if (!this.canEdit || row.id !== this.pcrExpandedId) return
       const source = this.editingRow?.id === this.pcrExpandedId
         ? this.editingRow
         : this.list.find((item) => item.id === this.pcrExpandedId)
@@ -839,16 +846,12 @@ export default {
     async saveRowField(row, field, { force = false } = {}) {
       if (!row?.id) return
       const fields = this.drawerValueKeys(field)
-      const scheduleOnly = fields.length > 0 && fields.every((key) => SCHEDULE_DATE_KEYS.has(key))
-      if (scheduleOnly) {
-        if (!this.canOperateSchedule) return
-      } else if (!this.canEdit) {
-        return
-      }
+      if (!fields.length || fields.some((key) => !this.canEditField(row, key))) return
       if (!this.normalizeDrawerValue(row, field)) return
       if (!force && this.rowFieldsUnchanged(row, fields)) return
+      const code = row.synthesis_code
       const saved = await this.submitRowFields(row, fields)
-      if (saved && field === 'synthesis_code' && this.editingId === row.id) {
+      if (saved && field === 'synthesis_code' && this.editingRow === row && code === row.synthesis_code) {
         await this.refreshSynthesisMatches(row)
       }
       return saved
@@ -870,31 +873,28 @@ export default {
       ].join(' · ')
     },
     async refreshSynthesisMatches(row) {
+      if (row !== this.editingRow || !this.canEdit) return
       const code = String(row?.synthesis_code || '').trim()
-      if (!code) {
-        this.synthesisMatches = []
-        this.synthesisMatchHint = ''
-        return
-      }
+      this.synthesisMatches = []
+      this.synthesisMatchHint = ''
+      this.synthesisMatchRequest = code ? { row, code } : null
+      const request = this.synthesisMatchRequest
+      if (!request) return
       try {
         const data = await fetchTransfectionSynthesisMatches(code)
+        if (request !== this.synthesisMatchRequest || !this.matchesCurrentOrder) return
         const items = Array.isArray(data?.items) ? data.items : []
-        if (items.length === 1) {
-          this.synthesisMatches = []
-          this.synthesisMatchHint = ''
-          return
-        }
         this.synthesisMatches = items.length > 1 ? items : []
         this.synthesisMatchHint = items.length ? '' : '这个送测转码没有对上合成单'
       } catch (error) {
-        this.synthesisMatches = []
-        this.synthesisMatchHint = ''
+        if (request !== this.synthesisMatchRequest || !this.matchesCurrentOrder) return
         notifyApiError(error, { messages: { default: '查询合成单失败' } })
       }
     },
     async applySynthesisMatch(item) {
       const row = this.editingRow
-      if (!this.canEdit || !row?.id || !item) return
+      if (!row?.id || !this.matchesCurrentOrder || !this.synthesisMatches.includes(item)) return
+      this.synthesisMatchRequest = null
       row.target_codes = Array.isArray(item.target_codes) ? [...item.target_codes] : []
       row.synthetic_count = item.synthetic_count ?? null
       row.synthetic_date = item.synthetic_date || null
@@ -940,6 +940,7 @@ export default {
       }
     },
     async handleConclude(row) {
+      if (this.orderActionBusy) return
       if (row.status === STATUS_CONCLUDED) {
         ElMessage.info('这张转染工单已经结题')
         return
@@ -948,26 +949,27 @@ export default {
         ElMessage.warning('您没有权限结题')
         return
       }
+      this.orderActionBusy = true
       try {
         await ElMessageBox.confirm(
           `把 ${row.transfection_order_id} 标成结题？只改这一张的状态，不补日期，不新建检测与合成单，也不新建合成与验证单。已经交出去的单不动。`,
           '结题',
           { type: 'warning', confirmButtonText: '结题' },
         )
-      } catch {
-        return
-      }
-      if (!await this.flushEditorForAction(row)) return
-      try {
+        if (!await this.flushEditorForAction(row) || !this.canOperateSchedule) return
         const saved = await concludeTransfectionOrder(row.id)
         this.applySavedFields(saved, ['status'])
         ElMessage.success('已结题')
       } catch (error) {
+        if (error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '结题失败' } })
         await this.getList({ flushEditor: false, silent: true })
+      } finally {
+        this.orderActionBusy = false
       }
     },
     async handleHandoff(row) {
+      if (this.orderActionBusy) return
       const pcr = row.transfection_type === TYPE_PCR
       if (pcr && row.detection_order_id) {
         ElMessage.info(`已交接到检测与合成 ${row.detection_order_id}`)
@@ -989,16 +991,13 @@ export default {
         ElMessage.warning('请先在详情里导入转染蛋白')
         return
       }
+      this.orderActionBusy = true
       try {
         const message = pcr
           ? `把 ${row.transfection_order_id} 交到检测与合成？状态会改成已完成。完成日期空着会补成今天，并先补上转染日期。已有检测单不覆盖，也不会建合成与验证单。交接后不能再改转染类型、状态、转染日期和完成日期。`
           : `把 ${row.transfection_order_id} 交到合成与验证？状态会改成已完成。完成日期空着会补成今天。没有来源序列改造单时，新建一条内部转染的合成单（${row.protein_count} 个蛋白），合成日期取转染日期，发货日期取完成日期。来自序列改造下到 A 组的，用原来的那张单，只把状态改成待检测，不再新建。检测备注整段是「只检测流式」或「只检测亲和力」时，合成单状态列只显示这一项。交接后不能再改转染类型、状态、转染日期、完成日期和蛋白清单。`
         await ElMessageBox.confirm(message, '交接确认', { type: 'warning', confirmButtonText: '交接' })
-      } catch {
-        return
-      }
-      if (!await this.flushEditorForAction(row)) return
-      try {
+        if (!await this.flushEditorForAction(row) || !this.canOperateSchedule) return
         if (pcr) {
           const result = await handoffTransfectionToDetection(row.id)
           this.applySavedFields(result.order, ['detection_order_id'])
@@ -1009,8 +1008,11 @@ export default {
         this.applySavedFields(result.order, ['synthesis_order_id'])
         ElMessage.success(`已交接为合成与验证单 ${result.synthesis_order_id}`)
       } catch (error) {
+        if (error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '交接失败' } })
         await this.getList({ flushEditor: false, silent: true })
+      } finally {
+        this.orderActionBusy = false
       }
     },
     drawerDirtyFields(row) {
@@ -1199,6 +1201,7 @@ export default {
 
 .drawer-field-stack {
   width: 100%;
+  min-width: 0;
 }
 
 .source-link.is-link {
@@ -1230,6 +1233,8 @@ export default {
 }
 
 .synthesis-match-item {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 4px 8px;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
@@ -1258,11 +1263,14 @@ html.dark .drawer-header-facts .is-type {
 }
 
 .handoff-sheet-label {
+  flex: none;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 
 .handoff-sheet-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: transparent;

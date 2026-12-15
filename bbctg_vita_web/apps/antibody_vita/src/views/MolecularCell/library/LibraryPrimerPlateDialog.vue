@@ -1,14 +1,14 @@
 <template>
-  <ElDialog v-model="visible" title="按孔选引物" width="980px" append-to-body @open="onOpen">
+  <ElDialog v-model="visible" title="按孔选引物" width="min(980px, 94vw)" append-to-body @open="onOpen">
     <p class="plate-lead">
       已勾选 {{ rows.length }} 条，按勾选顺序一行一孔。板名不写入引物格。
       <span v-if="orderText">顺序：{{ orderText }}</span>
     </p>
     <div class="plate-picks">
-      <ElSelect v-model="field" placeholder="要填的格子" @change="resetFill">
+      <ElSelect v-model="field" :disabled="!!busyKey" placeholder="要填的格子" @change="resetFill">
         <ElOption v-for="slot in slots" :key="slot.field" :label="slot.label" :value="slot.field" />
       </ElSelect>
-      <ElSelect v-model="plateId" placeholder="选择引物板" filterable @change="loadPlate">
+      <ElSelect v-model="plateId" :disabled="!!busyKey" placeholder="选择引物板" filterable @change="loadPlate">
         <ElOption v-for="plate in plates" :key="plate.id" :label="plate.name" :value="plate.id" />
       </ElSelect>
     </div>
@@ -92,14 +92,14 @@ async function onOpen() {
 
 async function loadPlate() {
   picked.value = {}
-  if (!plateId.value) {
-    detail.value = null
-    return
-  }
+  detail.value = null
+  const id = plateId.value
+  if (!id) return
   try {
-    detail.value = await fetchPrimerPlate(plateId.value)
+    const result = await fetchPrimerPlate(id)
+    if (id === plateId.value) detail.value = result
   } catch (error) {
-    detail.value = null
+    if (id !== plateId.value) return
     notifyApiError(error, { messages: { default: '加载这块板失败' } })
   }
 }
@@ -139,16 +139,18 @@ async function onPick(well) {
 <style scoped>
 .plate-lead {
   margin: 0 0 10px;
+  overflow-wrap: anywhere;
   color: var(--el-text-color-regular);
   font-size: 13px;
   line-height: 1.5;
 }
 .plate-picks {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
 }
 .plate-picks .el-select {
-  width: 240px;
+  width: min(240px, 100%);
 }
 </style>

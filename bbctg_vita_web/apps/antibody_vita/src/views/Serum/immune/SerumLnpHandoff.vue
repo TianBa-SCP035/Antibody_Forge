@@ -14,12 +14,12 @@
       <span v-if="selectedCount" class="selection-summary">
         跨页已选 {{ selectedCount }} 条<template v-if="canEdit">，可确认 {{ visibleSelectedCount }} 条</template>
       </span>
-      <ElButton v-if="canEdit" type="primary" plain @click="openManual">加入项目</ElButton>
+      <ElButton v-if="canEdit" type="primary" plain :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
       <ElButton
         v-if="canEdit"
         plain
         type="success"
-        :disabled="confirming || !visibleSelectedCount"
+        :disabled="adding || confirming || !visibleSelectedCount"
         :loading="confirming && !confirmingKey"
         @click="confirmSelected"
       >
@@ -158,6 +158,7 @@
               v-if="canEdit && row.manual && row.source_key"
               class="list-table-action-btn"
               plain
+              :disabled="adding || confirming"
               @click.stop="onManualRow(row)"
             >
               修改
@@ -168,13 +169,14 @@
               type="success"
               plain
               :loading="confirmingKey === row.source_key"
-              :disabled="confirming && confirmingKey !== row.source_key"
+              :disabled="adding || (confirming && confirmingKey !== row.source_key)"
               @click.stop="confirmRow(row)"
             >
               确认
             </ElButton>
             <span v-else-if="row.confirmed" class="done-text">已确认</span>
             <span v-else-if="!canEdit" class="done-text">待确认</span>
+            <span v-else class="done-text" title="当前账号不能确认此行">待确认</span>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -627,13 +629,13 @@ export default {
       return this.canEdit && row?.manual && row.source_key ? 'is-manual-row' : ''
     },
     openManual() {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.adding || this.confirming) return
       this.manualSourceKey = ''
       this.manual = emptyManual()
       this.manualOpen = true
     },
     onManualRow(row, _column, event) {
-      if (!this.canEdit || !row?.manual || !row.source_key) return
+      if (!this.canEdit || this.adding || this.confirming || !row?.manual || !row.source_key) return
       const target = event?.target
       if (target && typeof target.closest === 'function' && target.closest('button, a, .el-checkbox')) return
       this.manualSourceKey = row.source_key
@@ -641,7 +643,7 @@ export default {
       this.manualOpen = true
     },
     async addManual() {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.adding || this.confirming) return
       const projectCode = String(this.manual.project_code || '').trim()
       if (!projectCode) {
         ElMessage.warning('先填项目号')
@@ -701,21 +703,23 @@ export default {
       return this.confirmRows(this.confirmableRows.filter((row) => picked.has(row.source_key)))
     },
     async confirmRows(list) {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.adding) return
       const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
       if (!targets.length || this.confirming) return
       const week = this.weekStart
       this.confirming = true
       this.confirmingKey = targets.length === 1 ? targets[0].source_key : ''
       const failed = []
-      if (targets.some((row) => row.type_mismatch)) {
-        try {
-          await ElMessageBox.alert('不一致', 'mRNA类型', { confirmButtonText: '继续确认' })
-        } catch {
-          // 关掉提示也继续确认，不拦保存
-        }
-      }
       try {
+        if (targets.some((row) => row.type_mismatch)) {
+          try {
+            await ElMessageBox.confirm(`所选记录中存在 mRNA 类型不一致的项目，继续确认 ${targets.length} 条记录？`, 'mRNA类型', {
+              type: 'warning', confirmButtonText: '继续确认', cancelButtonText: '取消',
+            })
+          } catch {
+            return
+          }
+        }
         for (const row of targets) {
           try {
             await confirmSerumLnpHandoff({

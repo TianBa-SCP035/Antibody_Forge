@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import quote
 
 from fastapi import (
@@ -173,6 +173,8 @@ class CellCheckoutSubmitRequest(CellCheckoutSelection):
 
 class CellCheckoutListRequest(BaseModel):
     status: str | None = Field(default=None, max_length=16)
+    page: int | None = Field(default=None, ge=1)
+    limit: int | None = Field(default=None, ge=1, le=cell_checkout.MAX_REQUESTS)
 
 
 class CellCheckoutReviewRequest(BaseModel):
@@ -488,15 +490,17 @@ def cell_checkout_submit(
 
 @router.get("/cell_checkout/list", dependencies=[require_managed_view(*CELL_CHECKOUT_READ)])
 def cell_checkout_list_get(
-    status: str | None = Query(default=None, max_length=16),
+    status: Annotated[str | None, Query(max_length=16)] = None,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
+    page: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=cell_checkout.MAX_REQUESTS)] = None,
 ) -> dict:
     return success(
         cell_checkout.list_requests(
             db,
-            {"status": status},
+            {"status": status, "page": page, "limit": limit},
             scope,
             include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
             closed=_closed(context),

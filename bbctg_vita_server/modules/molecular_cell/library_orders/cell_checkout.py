@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 import secrets
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from modules.molecular_cell.menu_unread.service import remember_new
@@ -22,6 +23,7 @@ from modules.molecular_cell.library_orders import service
 from utils.clock import now_local, today_local
 from utils.excel import build_list_workbook, xlsx_response
 from utils.normalize import parse_date
+from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
 
 STATUS_PENDING = "待审核"
@@ -250,11 +252,26 @@ def list_requests(
     *,
     include_location: bool = True,
 ) -> dict[str, Any]:
-    stmt = select(MolecularCellCheckoutRequest).where(*_scope_filters(scope))
+    filters = _scope_filters(scope)
     status = str(data.get("status") or "").strip()
     if status:
-        stmt = stmt.where(MolecularCellCheckoutRequest.status == status)
-    requests = db.scalars(stmt.order_by(MolecularCellCheckoutRequest.id.desc()).limit(MAX_REQUESTS)).all()
+        filters.append(MolecularCellCheckoutRequest.status == status)
+    stmt = select(MolecularCellCheckoutRequest).where(*filters)
+    order = MolecularCellCheckoutRequest.id.desc()
+    if data.get("page") is None and data.get("limit") is None:
+        # 旧调用不传分页参数，仍只返回最近 200 张申请单。
+        rows = db.scalars(stmt.order_by(order).limit(MAX_REQUESTS)).all()
+        return {"items": _list_payloads(db, rows, include_location)}
+    return paginate_select(
+        db, stmt, select(func.count()).select_from(MolecularCellCheckoutRequest).where(*filters), data,
+        order_by=(order,), clamp_page=True, default_limit=50, max_limit=MAX_REQUESTS,
+        serialize_rows=lambda rows: _list_payloads(db, rows, include_location),
+    )
+
+
+def _list_payloads(
+    db: Session, requests: Sequence[MolecularCellCheckoutRequest], include_location: bool
+) -> list[dict[str, Any]]:
     by_request: dict[int, list[MolecularCellCheckoutItem]] = {}
     if requests:
         items = db.scalars(
@@ -264,12 +281,10 @@ def list_requests(
         ).all()
         for item in items:
             by_request.setdefault(item.request_id, []).append(item)
-    return {
-        "items": [
-            _request_payload(row, by_request.get(row.id, []), include_location=include_location)
-            for row in requests
-        ]
-    }
+    return [
+        _request_payload(row, by_request.get(row.id, []), include_location=include_location)
+        for row in requests
+    ]
 
 
 def _export_ids(raw: Any) -> list[int]:
@@ -382,7 +397,10 @@ def review(
     scope: service.TypeScope = None,
 ) -> dict[str, Any]:
     request = db.scalar(
-        select(MolecularCellCheckoutRequest).where(MolecularCellCheckoutRequest.id == request_id, *_scope_filters(scope))
+        select(MolecularCellCheckoutRequest)
+        .where(MolecularCellCheckoutRequest.id == request_id, *_scope_filters(scope))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if not request:
         raise NotFoundError("出库申请单不存在")

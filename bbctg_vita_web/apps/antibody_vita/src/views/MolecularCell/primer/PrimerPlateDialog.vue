@@ -1,9 +1,9 @@
 <template>
-  <ElDialog v-model="visible" title="引物板" width="980px" append-to-body @open="loadPlates">
+  <ElDialog v-model="visible" title="引物板" width="min(980px, 94vw)" append-to-body @open="loadPlates">
     <div class="plate-tools">
-      <ElButton :disabled="!canEdit" :loading="uploading" @click="pickUpload">批量上传</ElButton>
+      <ElButton v-if="canEdit" :loading="uploading" @click="pickUpload">批量上传</ElButton>
       <ElButton :disabled="uploading" @click="downloadTemplate">下载模板</ElButton>
-      <p class="plate-hint">第 1 行从第 2 列起填板名，多块板往右加列。第 1 列是 A1 到 H12，空格子会清掉该孔。</p>
+      <p v-if="canEdit" class="plate-hint">第 1 行从第 2 列起填板名，多块板往右加列。第 1 列是 A1 到 H12，空格子会清掉该孔。</p>
       <input
         ref="fileInput"
         class="plate-file"
@@ -14,7 +14,7 @@
     </div>
     <div class="plate-layout">
       <aside class="plate-list">
-        <div class="plate-create">
+        <div v-if="canEdit" class="plate-create">
           <ElInput
             v-model="newName"
             maxlength="64"
@@ -40,17 +40,18 @@
         <p v-if="!plates.length" class="plate-empty">还没有引物板。规格固定 8 行 12 列。</p>
       </aside>
       <section v-if="detail" class="plate-board">
-        <div class="plate-head">
+        <div v-if="canEdit" class="plate-head">
           <ElInput v-model="rename" maxlength="64" :disabled="!canEdit" />
           <ElButton :disabled="!canEdit || !rename.trim()" :loading="saving" @click="renamePlate">改名</ElButton>
           <ElButton :disabled="!canEdit" :loading="saving" @click="removePlate">删除这块板</ElButton>
         </div>
-        <p class="plate-hint">点一个孔，指定引物库里已有的引物。空着就是没填。</p>
-        <PrimerPlateGrid mode="edit" :wells="detail.wells" @pick="onEditWell" />
+        <p v-if="canEdit" class="plate-hint">点一个孔，指定引物库里已有的引物。空着就是没填。</p>
+        <strong v-else>{{ detail.name }}</strong>
+        <PrimerPlateGrid mode="edit" :readonly="!canEdit" :wells="detail.wells" @pick="onEditWell" />
       </section>
-      <p v-else class="plate-empty plate-board">选一块板，或左边新建。板名只用来认出是哪块板。</p>
+      <p v-else class="plate-empty plate-board">{{ canEdit ? '选一块板，或左边新建。板名只用来认出是哪块板。' : '选择一块板查看。' }}</p>
     </div>
-    <ElDialog v-model="wellVisible" :title="wellTitle" width="420px" append-to-body>
+    <ElDialog v-model="wellVisible" :title="wellTitle" width="min(420px, 94vw)" append-to-body>
       <ElSelect v-model="wellPrimer" filterable clearable placeholder="选择引物库里的引物" style="width: 100%">
         <ElOption v-for="item in primerOptions" :key="item.id" :label="item.name" :value="item.name" />
       </ElSelect>
@@ -146,10 +147,14 @@ async function loadPlates() {
 
 async function openPlate(id) {
   currentId.value = id
+  detail.value = null
   try {
-    detail.value = await fetchPrimerPlate(id)
+    const result = await fetchPrimerPlate(id)
+    if (id !== currentId.value) return
+    detail.value = result
     rename.value = detail.value?.name || ''
   } catch (error) {
+    if (id !== currentId.value) return
     detail.value = null
     notifyApiError(error, { messages: { default: '加载这块板失败' } })
   }
@@ -192,6 +197,7 @@ async function renamePlate() {
 
 async function removePlate() {
   if (!props.canEdit || !detail.value) return
+  const id = detail.value.id
   try {
     await ElMessageBox.confirm(`删除引物板「${detail.value.name}」？孔上的引物名会一起去掉，引物库本身不删。`, '删除引物板', {
       type: 'warning',
@@ -200,9 +206,10 @@ async function removePlate() {
   } catch {
     return
   }
+  if (!props.canEdit || detail.value?.id !== id) return
   saving.value = true
   try {
-    await deletePrimerPlate(detail.value.id)
+    await deletePrimerPlate(id)
     currentId.value = null
     detail.value = null
     await loadPlates()
@@ -401,6 +408,18 @@ async function saveWell() {
   display: flex;
   gap: 8px;
   margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .plate-layout {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .plate-list {
+    max-height: 28vh;
+  }
+  .plate-head {
+    flex-wrap: wrap;
+  }
 }
 .plate-hint,
 .plate-empty {

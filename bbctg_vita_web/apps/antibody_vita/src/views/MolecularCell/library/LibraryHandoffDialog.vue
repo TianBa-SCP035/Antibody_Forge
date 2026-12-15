@@ -2,13 +2,15 @@
   <el-dialog
     :model-value="modelValue"
     title="交接至文库构建"
-    :width="showPlasmaGroups ? '960px' : '720px'"
+    :width="showPlasmaGroups ? 'min(960px, 94vw)' : 'min(720px, 94vw)'"
     append-to-body
     draggable
-    overflow
+    :close-on-click-modal="false"
+    :close-on-press-escape="!saving"
+    :show-close="!saving"
     @close="close"
   >
-    <div v-loading="loading" class="handoff-body">
+    <div v-loading="loading" class="handoff-body" :inert="loading || saving">
       <div class="handoff-meta">
         <div class="meta-title">
           <strong>{{ preview.project_code || '未填项目编号' }}</strong>
@@ -203,9 +205,8 @@ export default {
       saving: false,
       preview: {},
       existing: [],
-      buildTypeScope: null,
-      buildTypeEditScope: null,
-      editScopeReady: false,
+      buildTypeEditScope: [],
+      loadedDiscoveryId: null,
       selectedIds: [],
       cellGroups: [],
       plasmaGroups: [],
@@ -214,6 +215,9 @@ export default {
     }
   },
   computed: {
+    activeDiscoveryId() {
+      return this.modelValue ? this.discoveryRow?.id : null
+    },
     canOpenLibrary() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_PAGE)
     },
@@ -233,7 +237,7 @@ export default {
       ]
     },
     rows() {
-      return handoffRowsInScope(this.editScopeReady ? this.buildTypeEditScope : this.buildTypeScope)
+      return handoffRowsInScope(this.buildTypeEditScope)
     },
     picks() {
       return this.rows.flatMap((row) => row.picks)
@@ -274,6 +278,9 @@ export default {
     canSubmit() {
       return (
         !this.saving
+        && !this.loading
+        && Boolean(this.activeDiscoveryId)
+        && this.loadedDiscoveryId === this.activeDiscoveryId
         && this.selectedPicks.length > 0
         && !(this.needsInstrumentDate && !this.preview.instrument_on)
         && (!this.showCellGroups || this.checkedCellGroups.length > 0)
@@ -283,8 +290,11 @@ export default {
     },
   },
   watch: {
-    modelValue(value) {
-      if (value) this.load()
+    activeDiscoveryId: {
+      immediate: true,
+      handler() {
+        this.load()
+      },
     },
   },
   methods: {
@@ -333,23 +343,31 @@ export default {
       this.selectedIds = next
     },
     close() {
+      this.loadedDiscoveryId = null
       this.$emit('update:modelValue', false)
     },
     async load() {
-      const row = this.discoveryRow
-      if (!row?.id) return
       const requestId = ++this.loadRequestId
+      const id = this.activeDiscoveryId
+      this.loadedDiscoveryId = null
+      this.buildTypeEditScope = []
+      this.selectedIds = []
+      this.cellGroups = []
+      this.plasmaGroups = []
+      this.wholeCellGroups = []
+      this.preview = {}
+      this.existing = []
+      this.loading = false
+      if (!id) return
       this.loading = true
       try {
-        const data = await fetchLibraryOrdersByDiscovery({ discovery_workbench_id: row.id })
-        if (requestId !== this.loadRequestId || !this.modelValue) return
+        const data = await fetchLibraryOrdersByDiscovery({ discovery_workbench_id: id })
+        if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
+        const edit = data?.build_type_edit_scope
+        if (edit !== null && !Array.isArray(edit)) throw new Error('缺少编辑范围')
         this.preview = data?.discovery || {}
         this.existing = data?.items || []
-        this.buildTypeScope = data?.build_type_scope ?? null
-        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
-          ? data.build_type_edit_scope
-          : this.buildTypeScope
-        this.editScopeReady = true
+        this.buildTypeEditScope = edit
         this.plasmaGroups = (data?.plasma_cell_groups || []).map((item) => ({
           ...item,
           checked: true,
@@ -375,8 +393,9 @@ export default {
           checked: true,
           text,
         }))
+        this.loadedDiscoveryId = id
       } catch (error) {
-        if (requestId !== this.loadRequestId || !this.modelValue) return
+        if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
         notifyApiError(error, { messages: { default: '加载交接信息失败' } })
         this.close()
       } finally {
@@ -410,6 +429,8 @@ export default {
     },
     async confirm() {
       if (!this.canSubmit) return
+      const requestId = this.loadRequestId
+      const id = this.loadedDiscoveryId
       this.saving = true
       try {
         const items = []
@@ -454,9 +475,10 @@ export default {
         })
         if (!items.length) return
         const result = await handoffLibraryOrders({
-          discovery_workbench_id: this.discoveryRow.id,
+          discovery_workbench_id: id,
           items,
         })
+        if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
         const created = result?.items || []
         ElMessage.success(`已创建 ${created.length} 条建库工单`)
         this.$emit('created', created)
@@ -469,6 +491,7 @@ export default {
           })
         }
       } catch (error) {
+        if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
         notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
         this.saving = false
@@ -480,7 +503,10 @@ export default {
 
 <style scoped>
 .handoff-body {
-  min-height: 280px;
+  min-height: min(280px, 50vh);
+  max-height: 60vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .handoff-meta {
@@ -674,6 +700,8 @@ export default {
 
 .cell-groups-head {
   display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
@@ -727,6 +755,20 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .cell-group-row {
+    flex-wrap: wrap;
+  }
+  .cell-group-row .el-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .meta-line > span {
+    min-width: 0;
+    white-space: normal;
+  }
 }
 
 .gate-hint {

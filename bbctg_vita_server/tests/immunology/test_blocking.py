@@ -21,6 +21,7 @@ from models.immunology import (
     SerumTiterTarget,
 )
 from models.mega_automation import MegaFlowWorkOrder
+from models.target import Target
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.immunology.titer import blocking
@@ -70,6 +71,7 @@ class BlockingListTests(DbTestCase):
         SerumTiterTarget,
         SerumFile,
         MegaFlowWorkOrder,
+        Target,
     )
 
     def _project(self, experiment_id="E1", project_code="P1", measure_blocking="否"):
@@ -167,6 +169,74 @@ class BlockingListTests(DbTestCase):
         self.assertEqual(items[0]["project_code"], "26D177507")
         self.assertEqual(items[0]["project_id"], matched.id)
         self.assertNotEqual(items[0]["project_id"], other.id)
+
+    def test_blocking_candidates_exclude_unconfirmed_disabled_and_deleted_orders(self):
+        for code in ("OK", "WAIT", "OFF", "DEL"):
+            self.db.add(SerumImmProject(
+                project_code=code, experiment_id=code, target_name=f"NAME-{code}", target_codes=["C1"],
+                project_status="deleted" if code == "DEL" else "已采血",
+                measure_blocking="否" if code == "OFF" else "是",
+                owner=f"负责人-{code}", assay_method=f"方法-{code}",
+            ))
+            order = self._order(f"T-{code}", experiment_id=code, serum_status=f"状态-{code}")
+            order.titer_owners = [f"成员-{code}"]
+            order.priority = "正常" if code == "OK" else "加急"
+            if code != "WAIT":
+                order.blocking_sample_ids = ["样例"]
+        self.db.commit()
+
+        self.assertEqual(blocking.get_blocking_meta(self.db), {
+            "owners": ["成员-OK"], "assay_methods": ["方法-OK"], "serum_statuses": ["状态-OK"],
+            "immune_owners": ["负责人-OK"], "priorities": ["正常"],
+        })
+        targets = blocking.search_blocking_targets(self.db, "NAME", 50)
+        self.assertEqual([item["value"] for item in targets], ["NAME-OK"])
+        for field, expected in (
+            ("project_code", "OK"), ("target_name", "NAME-OK"), ("titer_owners", "成员-OK"),
+            ("immune_owner", "负责人-OK"), ("assay_method", "方法-OK"), ("serum_status", "状态-OK"),
+        ):
+            result = blocking.get_blocking_column_values(self.db, {"field": field, "blocking_only": False})
+            self.assertEqual([(item["value"], item["count"]) for item in result["items"]], [(expected, 1)])
+            self.assertEqual(result["items"][0].get("aliases", []), [])
+        with self.assertRaisesRegex(ValueError, "不支持"):
+            blocking.get_blocking_column_values(self.db, {"field": "summary"})
+
+    def test_blocking_header_scope_ignores_own_column_and_sorts_before_pagination(self):
+        self._project(measure_blocking="是")
+        for index, (day, owner, status, count) in enumerate((
+            ("09", "甲", "已检测", 5), ("01", "乙", "已交接", 2), ("05", "丙", "已检测", 3),
+            ("02", "甲", "已销毁", 7), ("18", "丁", "已检测", 8), ("06", "戊", "已检测", 1),
+        )):
+            order = self._order(f"ROW-{index}", serum_status=status)
+            order.blocking_sample_ids = ["样例"]
+            order.blood_collection_date = f"2026-01-{day}"
+            order.titer_owners = [owner]
+            order.mouse_count = count
+        self.db.commit()
+
+        query = {
+            "project_codes": ["E1", "P2"], "blood_collection_start": "2026-01-01",
+            "blood_collection_end": "2026-01-10", "page": 1, "limit": 1,
+            "field_filters": [
+                {"field": "serum_status", "exclude": ["已销毁"]},
+                {"field": "mouse_count", "condition": {"op": "gte", "value": 2}},
+            ],
+            "sort_field": "blood_collection_date", "sort_dir": "asc",
+        }
+        first = blocking.get_blocking_list(self.db, query)
+        self.assertEqual(first["total"], 3)
+        self.assertEqual(first["items"][0]["titer_order_id"], "ROW-1")
+        second = blocking.get_blocking_list(self.db, {**query, "page": 2})
+        self.assertEqual(second["items"][0]["titer_order_id"], "ROW-2")
+        descending = blocking.get_blocking_list(self.db, {**query, "sort_field": "mouse_count", "sort_dir": "desc"})
+        self.assertEqual(descending["items"][0]["titer_order_id"], "ROW-0")
+        values = blocking.get_blocking_column_values(self.db, {**query, "field": "serum_status"})
+        self.assertEqual({item["value"]: item["count"] for item in values["items"]}, {"已检测": 2, "已交接": 1, "已销毁": 1})
+        owners = blocking.get_blocking_column_values(self.db, {**query, "field": "titer_owners", "value_keyword": "丙"})
+        self.assertEqual(owners["items"], [{"value": "丙", "count": 1}])
+        filtered = blocking.get_blocking_list(self.db, {**query, "titer_owner": ["乙", "丙"], "page": 2})
+        self.assertEqual(filtered["total"], 2)
+        self.assertEqual(filtered["items"][0]["titer_order_id"], "ROW-2")
 
     def test_conclusions_save_mouse_concentration_and_manual_judgment(self):
         self._project()
@@ -395,10 +465,17 @@ class BlockingListTests(DbTestCase):
         self.addCleanup(client.close)
 
         self.assertEqual(client.post("/api/serum/titer/blocking/list", json={}).status_code, 403)
+        candidates = "/api/serum/titer/blocking/column_values"
+        self.assertEqual(client.post(candidates, json={"field": "project_code"}).status_code, 403)
+        self.assertEqual(client.get("/api/serum/titer/blocking/meta").status_code, 403)
+        self.assertEqual(client.get("/api/serum/titer/blocking/recorded_targets").status_code, 403)
         perms["codes"] = frozenset({"serum.page.titer_order"})
         listed = client.post("/api/serum/titer/blocking/list", json={})
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.json()["data"]["total"], 0)
+        self.assertEqual(client.post(candidates, json={"field": "project_code"}).json()["data"]["items"], [])
+        self.assertEqual(client.get("/api/serum/titer/blocking/meta").json()["data"]["owners"], [])
+        self.assertEqual(client.get("/api/serum/titer/blocking/recorded_targets").json()["data"]["items"], [])
         self.assertEqual(
             client.post("/api/serum/titer/blocking/flag", json={"id": order.id, "blocking": True}).status_code,
             403,

@@ -26,6 +26,7 @@ import { computed } from 'vue'
 const props = defineProps({
   wells: { type: Array, default: () => [] },
   mode: { type: String, default: 'edit' },
+  readonly: Boolean,
   picked: { type: Object, default: () => ({}) },
   busyKey: { type: String, default: '' },
 })
@@ -56,9 +57,7 @@ function isPicked(well) {
   return Boolean(props.picked[wellKey(well)])
 }
 function isDisabled(well) {
-  if (props.mode === 'pick' && !well.primer_name) return true
-  if (props.busyKey && props.busyKey !== wellKey(well) && props.mode === 'pick') return false
-  return false
+  return props.readonly || (props.mode === 'pick' && (!well.primer_name || Boolean(props.busyKey)))
 }
 function wellClass(well) {
   if (props.mode !== 'pick') {
@@ -75,7 +74,7 @@ function wellTitle(well) {
   return `${where} ${well.primer_name}`
 }
 function onClick(well) {
-  if (props.mode === 'pick' && !well.primer_name) return
+  if (isDisabled(well)) return
   emit('pick', well)
 }
 </script>
@@ -83,7 +82,9 @@ function onClick(well) {
 <style scoped>
 .primer-plate-grid {
   display: grid;
-  grid-template-columns: 28px repeat(12, minmax(0, 1fr));
+  grid-template-columns: 28px repeat(12, minmax(44px, 1fr));
+  max-width: 100%;
+  overflow-x: auto;
   gap: 4px;
   align-items: stretch;
 }
@@ -103,7 +104,7 @@ function onClick(well) {
   border-radius: 4px;
   background: var(--el-fill-color-blank);
   color: var(--el-text-color-primary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.2;
   word-break: break-all;
   cursor: pointer;

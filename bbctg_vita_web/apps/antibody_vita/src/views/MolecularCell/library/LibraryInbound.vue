@@ -19,6 +19,7 @@ import { canManageModule, INBOUND_MANAGE } from '#/utils/molecularManage'
 import { useUserStore } from '@vben/stores'
 
 const loading = ref(true)
+const deleting = ref(false)
 const loadFailed = ref(false)
 const groups = ref([])
 const keyword = ref('')
@@ -35,7 +36,7 @@ let needsRefresh = false
 const filteredGroups = computed(() => {
   if (!filter.value) return groups.value
   const matches = (value) => String(value ?? '').toLowerCase().includes(filter.value)
-  return groups.value.filter((group) => matches(group.inbound_on) || group.items?.some(
+  return groups.value.filter((group) => matches(group.inbound_on) || matches(group.batch_key) || group.items?.some(
     (row) => matches(row.library_code) || matches(row.library_batch_no),
   ))
 })
@@ -98,7 +99,7 @@ async function reportDelete(result) {
     const lines = []
     if (deleted.length) lines.push(`已删除 ${deleted.length} 行`)
     skipped.forEach((item) => lines.push(item.reason))
-    await ElMessageBox.alert(lines.join('\n'), '删除入库记录')
+    await ElMessageBox.alert(lines.join('\n'), '删除入库记录').catch(() => {})
   } else if (deleted.length) {
     ElMessage.success('已删除，工单回到待入库')
   }
@@ -106,27 +107,32 @@ async function reportDelete(result) {
 }
 
 async function removeInbound(payload, confirmText) {
+  if (!canEdit.value || loading.value || deleting.value) return
+  deleting.value = true
   try {
-    await ElMessageBox.confirm(confirmText, '删除入库记录', {
-      type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  try {
+    try {
+      await ElMessageBox.confirm(confirmText, '删除入库记录', {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
     const result = await deleteLibraryInbound(payload)
     await reportDelete(result)
   } catch (error) {
     notifyApiError(error, { messages: { default: '删除入库记录失败' } })
+  } finally {
+    deleting.value = false
   }
 }
 
 function removeBatch(group) {
+  if (group.legacy || !group.batch_key) return
   return removeInbound(
     { batch_key: group.batch_key },
-    `删除 ${dayLabel(group)} 这一整批入库记录？待入库、已完成或待交接的工单会回到待入库，库位置清空，可以再一键入库。`,
+    `删除 ${dayLabel(group)} 的入库批次 ${group.batch_key}（本组 ${group.items.length} 条）？待入库、已完成或待交接的工单会回到待入库，库位置清空，可以再一键入库。`,
   )
 }
 
@@ -175,14 +181,14 @@ onBeforeUnmount(() => {
   <div class="workbench-list-page library-inbound-page">
     <WorkbenchPageHeader
       title="NGS入库记录"
-      :subtitle="canEdit ? '按日期分组，可按库批次号补传图片。历史孔位标为「原有位置」。' : '按日期分组，历史孔位标为「原有位置」。'"
+      :subtitle="canEdit ? '按入库批次分组，可按库批次号补传图片。原有位置按日期分组。' : '按入库批次分组，原有位置按日期分组。'"
     >
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="keyword"
-      placeholder="入库日期、建库编号或库批次号"
+      placeholder="入库日期、入库批次、建库编号或库批次号"
       @search="search()"
       @reset="search(true)"
     >
@@ -204,12 +210,14 @@ onBeforeUnmount(() => {
         <header class="inbound-day-head">
           <strong>{{ dayLabel(group) }}</strong>
           <span v-if="group.legacy" class="legacy-tag">原有位置</span>
+          <span v-else class="text-hint">入库批次 {{ group.batch_key }} · {{ group.items.length }} 条</span>
           <ElButton
             v-if="canEdit && !group.legacy"
             class="list-table-action-btn"
             type="danger"
             plain
             :icon="Delete"
+            :disabled="deleting"
             @click="removeBatch(group)"
           >
             删除整批
@@ -267,6 +275,7 @@ onBeforeUnmount(() => {
                 type="danger"
                 plain
                 :icon="Delete"
+                :disabled="deleting"
                 @click="removeRow(row)"
               >
                 删除

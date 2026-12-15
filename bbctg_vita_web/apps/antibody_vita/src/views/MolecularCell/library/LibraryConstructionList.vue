@@ -86,10 +86,23 @@
         <el-button v-if="canOpenCheckoutReview()" :icon="Stamp" @click="openCheckoutReview">出库审核</el-button>
       </div>
       <div v-if="canEdit || canNgs" class="action-pair">
-        <el-button v-if="canEdit" title="仅处理勾选的待入库工单" @click="inboundSelected">一键入库</el-button>
-        <el-button v-if="canNgs" title="仅处理勾选且已有库位置的工单" @click="handoffSelectedNgs">一键交NGS</el-button>
+        <el-button
+          v-if="canEdit"
+          :disabled="!scopesReady || loading || Boolean(batchAction)"
+          :loading="batchAction === 'inbound'"
+          title="仅处理勾选的待入库工单"
+          @click="inboundSelected"
+        >一键入库</el-button>
+        <el-button
+          v-if="canNgs"
+          :disabled="!scopesReady || loading || Boolean(batchAction)"
+          :loading="batchAction === 'ngs'"
+          title="提交前核对勾选的工单"
+          @click="handoffSelectedNgs"
+        >一键交NGS</el-button>
         <el-button
           v-if="canEdit && showPrimerPlateButton"
+          :disabled="!scopesReady || loading || Boolean(batchAction)"
           title="按勾选的同类工单填写当前单元格"
           @click="openPrimerPlate"
         >
@@ -513,7 +526,7 @@
         <el-button type="primary" :disabled="!createPick" :loading="creating" @click="confirmCreate">创建</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="capacityVisible" title="库容计算" width="420px" append-to-body>
+    <el-dialog v-model="capacityVisible" title="库容计算" width="min(420px, 94vw)" append-to-body :close-on-click-modal="false">
       <div v-if="capacityHasInitial" class="capacity-form">
         <div class="capacity-label">连接率（0.8 表示 80%）</div>
         <el-input v-model="capacityForm.rate" placeholder="例如 0.8" />
@@ -564,6 +577,7 @@ import {
 import { VxeInput, VxeSelect } from 'vxe-pc-ui'
 import { VxeColumn } from 'vxe-table'
 import { useUserStore } from '@vben/stores'
+import { h } from 'vue'
 
 import {
   batchSaveLibraryOrders,
@@ -832,6 +846,7 @@ export default {
       sheetCheckbox: true,
       selectedRows: [],
       checkedOrder: [],
+      batchAction: '',
       primerPlateVisible: false,
       primerPlateRows: [],
       primerPlateType: '',
@@ -893,7 +908,7 @@ export default {
       return !isSuperuser(info) && canHold(info, 'molecular.library.manage', 'molecular.library.manage_type.phage_display')
     },
     canNgs() {
-      return this.canManage
+      return this.canManage && this.scopesReady && this.buildTypeManageScope?.length !== 0
     },
     canViewNgs() {
       return hasAccessCode(useUserStore().userInfo, NGS_PAGE)
@@ -970,7 +985,7 @@ export default {
       ))
     },
     createRows() {
-      return handoffRowsInScope(this.scopesReady ? this.buildTypeEditScope : this.buildTypeScope)
+      return this.scopesReady ? handoffRowsInScope(this.buildTypeEditScope) : []
     },
     createPicks() {
       return this.createRows.flatMap((row) => row.picks)
@@ -1081,13 +1096,12 @@ export default {
       return this.persistRow(row, field.key, { force: true })
     },
     canEditRow(row) {
-      if (!this.canEdit) return false
-      if (!this.scopesReady) return true
-      return inBuildTypeScope(this.buildTypeEditScope, row?.build_type)
+      return this.scopesReady && this.canEdit && Boolean(row?.build_type)
+        && inBuildTypeScope(this.buildTypeEditScope, row.build_type)
     },
     canManageRow(row) {
-      if (!this.scopesReady) return this.canManage
-      return inBuildTypeScope(this.buildTypeManageScope, row?.build_type)
+      return this.scopesReady && Boolean(row?.build_type)
+        && inBuildTypeScope(this.buildTypeManageScope, row.build_type)
     },
     canEditField(row, key) {
       if (key === 'remark') return this.canManageRow(row) && isSheetFieldApplicable(row?.build_type, key)
@@ -1286,15 +1300,15 @@ export default {
       return (row && libraryFieldOptions(field, row)) ?? this.optionLists[field.key] ?? field.options ?? []
     },
     async loadOptionLists() {
+      this.scopesReady = false
       try {
         const data = await fetchLibraryOrderOptions()
+        const edit = data?.build_type_edit_scope
+        const manage = data?.build_type_manage_scope
+        if (edit !== null && !Array.isArray(edit)) throw new Error('缺少编辑范围')
         this.buildTypeScope = data?.build_type_scope ?? null
-        this.buildTypeEditScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_edit_scope')
-          ? data.build_type_edit_scope
-          : this.buildTypeScope
-        this.buildTypeManageScope = Object.prototype.hasOwnProperty.call(data || {}, 'build_type_manage_scope')
-          ? data.build_type_manage_scope
-          : (this.canManage ? this.buildTypeScope : [])
+        this.buildTypeEditScope = edit
+        this.buildTypeManageScope = manage === null || Array.isArray(manage) ? manage : []
         if (data && Object.prototype.hasOwnProperty.call(data, 'phage_ngs_sample_only')) {
           this.phageNgsSampleOnly = Boolean(data.phage_ngs_sample_only)
         }
@@ -1304,7 +1318,7 @@ export default {
         PEOPLE_FIELDS.forEach((key) => { this.optionLists[key] = people })
         applyOptionLists(this.optionLists, data, OPTION_SOURCES)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '加载文库选项失败，暂用本地默认选项' } })
+        notifyApiError(error, { messages: { default: '文库选项加载失败，请刷新重试' } })
       }
     },
     sheetColumnStore() {
@@ -1436,7 +1450,7 @@ export default {
     },
     async confirmCapacity() {
       const row = this.capacityRow
-      if (!row) return
+      if (!this.capacityVisible || !this.canEditRow(row)) return
       if (!this.capacityHasInitial) {
         const result = initialLibrarySize(
           this.capacityForm.plate,
@@ -1623,63 +1637,61 @@ export default {
       skipped.forEach((item) => lines.push(item.reason))
       return lines.join('\n')
     },
-    async inboundSelected() {
-      if (!this.canEdit) {
-        ElMessage.warning('您没有权限入库')
-        return
-      }
-      const rows = this.selectedOrderRows()
-      if (!rows.length) {
-        ElMessage.info('先勾选要入库的工单')
-        return
-      }
-      let result
-      try {
-        result = await inboundLibraryOrders(rows.map((row) => row.id))
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '入库失败' } })
-        return
-      }
-      this.clearOrderSelection()
-      await this.getList()
-      const skipped = result?.skipped || []
-      const done = result?.inbound?.length || 0
-      if (skipped.length) {
-        await ElMessageBox.alert(this.skippedText('已入库', done, skipped), '一键入库', {
-          confirmButtonText: '知道了',
-        }).catch(() => {})
-        return
-      }
-      ElMessage.success(`已入库 ${done} 条`)
+    inboundSelected() {
+      return this.runOrderBatch('inbound')
     },
-    async handoffSelectedNgs() {
-      if (!this.canNgs) {
-        ElMessage.warning('您没有权限交到 NGS')
+    handoffSelectedNgs() {
+      return this.runOrderBatch('ngs')
+    },
+    async runOrderBatch(action) {
+      if (this.batchAction || this.loading || !this.scopesReady) return
+      const inbound = action === 'inbound'
+      const title = inbound ? '一键入库' : '一键交NGS'
+      const ids = [...new Set(this.selectedOrderRows().map((row) => row.id))]
+      if (!ids.length) {
+        ElMessage.info('请先勾选要处理的工单')
         return
       }
-      const rows = this.selectedOrderRows()
-      if (!rows.length) {
-        ElMessage.info('先勾选要交到 NGS 的工单')
-        return
+      const checkedRows = () => {
+        const currentIds = new Set(this.selectedOrderRows().map((row) => row.id))
+        const page = new Map(this.list.map((row) => [row.id, row]))
+        const rows = ids.map((id) => page.get(id))
+        if (this.loading || ids.length !== currentIds.size || ids.some((id) => !id || !currentIds.has(id) || !page.has(id))) {
+          ElMessage.warning('勾选范围已变化，请重新核对')
+          return null
+        }
+        if (rows.some((row) => inbound ? !this.canEditRow(row) : !this.canNgs || !this.canManageRow(row))) {
+          ElMessage.warning('勾选中包含无权操作的工单，请重新选择')
+          return null
+        }
+        return rows
       }
-      let result
+      this.batchAction = action
       try {
-        result = await handoffLibraryOrdersToNgs(rows.map((row) => row.id))
+        if (!checkedRows() || !await this.flushAllEdits()) return
+        const rows = checkedRows()
+        if (!rows) return
+        const labels = rows.map((row) => [row.library_order_id || `ID ${row.id}`, row.library_code].filter(Boolean).join(' · '))
+        await ElMessageBox.confirm(h('div', [
+          h('p', `仅提交当前勾选的 ${ids.length} 条工单，确认${inbound ? '入库' : '交到 NGS'}？`),
+          h('div', { style: { maxHeight: '40vh', overflow: 'auto', overflowWrap: 'anywhere' } },
+            labels.map((label) => h('div', label))),
+        ]), title, { type: 'warning', confirmButtonText: inbound ? '确认入库' : '确认交接', closeOnClickModal: false })
+        if (!checkedRows()) return
+        const result = inbound ? await inboundLibraryOrders(ids) : await handoffLibraryOrdersToNgs(ids)
+        this.clearOrderSelection()
+        await this.getList()
+        const skipped = result?.skipped || []
+        const done = (inbound ? result?.inbound : result?.handed)?.length || 0
+        const message = this.skippedText(inbound ? '已入库' : '已交接', done, skipped)
+        if (skipped.length) await ElMessageBox.alert(message, title, { confirmButtonText: '知道了' })
+        else ElMessage.success(message)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '交接失败' } })
-        return
+        if (error === 'cancel' || error === 'close') return
+        notifyApiError(error, { messages: { default: inbound ? '入库失败' : '交接失败' } })
+      } finally {
+        this.batchAction = ''
       }
-      this.clearOrderSelection()
-      await this.getList()
-      const skipped = result?.skipped || []
-      const done = result?.handed?.length || 0
-      if (skipped.length) {
-        await ElMessageBox.alert(this.skippedText('已交接', done, skipped), '一键交NGS', {
-          confirmButtonText: '知道了',
-        }).catch(() => {})
-        return
-      }
-      ElMessage.success(`已交到 NGS ${done} 条`)
     },
     onCheckoutSubmitted() {
       if (canViewManaged(useUserStore().userInfo, ...CELL_CHECKOUT_READ)) {

@@ -44,36 +44,70 @@ function checkout(filename, mocks) {
   return vm
 }
 
-test('细胞切页清空勾选与粘贴对象，导出只取当前页；切状态失败不显示旧行', async () => {
-  const items = Array.from({ length: 51 }, (_, id) => ({ id: id + 1, status: '待审核' }))
+test('细胞按服务端分页超过 200 单，切页清空勾选与粘贴对象，导出只取当前页', async () => {
+  const items = Array.from({ length: 201 }, (_, id) => ({ id: id + 1, status: '待审核' }))
+  const queries = []
   const exports = []
   const vm = checkout('CellCheckoutReviewPage.vue', {
-    fetchCellCheckoutRequests: async (status) => {
+    fetchCellCheckoutRequests: async (status, { page, limit }) => {
+      queries.push([status, page, limit])
       if (status === '已通过') throw new Error()
-      return { items }
+      page = Math.min(page, Math.ceil(items.length / limit))
+      return { items: items.slice((page - 1) * limit, page * limit), total: items.length, page, limit }
     },
     exportCellCheckoutRequests: ({ ids }) => exports.push(ids),
   })
   await vm.load()
   assert.equal(vm.pageRequests.length, 50)
+  assert.equal(vm.total, 201)
   assert.equal(vm.actionWidth, 108)
   vm.canReview = true
   assert.equal(vm.actionWidth, 240)
   const first = vm.pageRequests[0]
   vm.onSelectionChange([first])
   vm.pasteRequestId = first.id
-  vm.changePage(2)
+  await vm.changePage(5)
   assert.equal(vm.selectedRequests.length, 0)
   assert.equal(vm.pasteRequestId, null)
-  assert.deepEqual(vm.expandedRowKeys, [51])
+  assert.deepEqual(vm.expandedRowKeys, [201])
   vm.onSelectionChange([first, vm.pageRequests[0]])
   vm.exportSelected()
-  assert.deepEqual(exports, [[51]])
+  assert.deepEqual(exports, [[201]])
+  items.pop()
+  await vm.load()
+  assert.equal(vm.listQuery.page, 4)
+  assert.equal(vm.pageRequests[0].id, 151)
   await vm.setStatus('已通过')
+  assert.deepEqual(queries, [['待审核', 1, 50], ['待审核', 5, 50], ['待审核', 5, 50], ['已通过', 1, 50]])
   assert.equal(vm.listQuery.page, 1)
   assert.equal(vm.loaded, false)
   assert.equal(vm.pageRequests.length, 0)
   assert.equal(vm.selectedRequests.length, 0)
+})
+
+test('细胞翻页过期响应不能覆盖新页；同一单的审核提交防重入', async () => {
+  const calls = []
+  let complete
+  const vm = checkout('CellCheckoutReviewPage.vue', {
+    ElMessage: { success() {} },
+    fetchCellCheckoutRequests: async (_, { page }) => {
+      if (page === 2) await new Promise((resolve) => { complete = resolve })
+      return { items: [{ id: page, status: '待审核' }], total: 150, page }
+    },
+    reviewCellCheckout: async (data) => calls.push(data),
+  })
+  const old = vm.changePage(2)
+  await vm.changePage(3)
+  complete()
+  await old
+  const row = vm.pageRequests[0]
+  assert.equal(row.id, 3)
+  assert.equal(vm.listQuery.page, 3)
+  await vm.submitReview(row, false)
+  assert.equal(calls.length, 0)
+  vm.canReview = true
+  await Promise.all([vm.submitReview(row, true), vm.submitReview(row, false)])
+  assert.deepEqual(calls, [{ id: 3, approve: true, note: '' }])
 })
 
 test('明细只读不能编辑；选择、清空、取消和无变更不写入，保存时一次提交', async () => {
@@ -191,4 +225,34 @@ test('入库查询匹配整组，重置回第一页；刷新越界回退、加�
   groups = []
   await vm.load()
   assert.equal(vm.loadFailed.value, false)
+})
+
+test('同日入库可按批次定位，确认显示批次和整组条数，重复点击只删一次', async () => {
+  const groups = ['IB-261215-AAAAAA', 'IB-261215-BBBBBB'].map((batch_key) => ({
+    inbound_on: '2026-12-15', batch_key, items: [{}, {}],
+  }))
+  const prompts = []
+  const calls = []
+  const { page, source } = component('../library/LibraryInbound.vue', {
+    computed, reactive, ref, createLatestRequest, useUserStore: () => ({}), canManageModule: () => true,
+    fetchLibraryInboundRecords: async () => ({ groups }),
+    ElMessageBox: { confirm: async (text) => prompts.push(text), alert: async () => { throw new Error('close') } },
+    deleteLibraryInbound: async (data) => {
+      calls.push(data)
+      return { deleted: [1], skipped: [{ reason: '跳过' }] }
+    },
+    notifyApiError: assert.fail,
+  })
+  assert.match(source, /入库批次 {{ group.batch_key }}/)
+  const vm = page.setup({}, { expose() {} })
+  await vm.load()
+  vm.keyword.value = 'ib-261215-bbb'
+  vm.search()
+  assert.equal(vm.pageGroups.value.length, 1)
+  const group = vm.pageGroups.value[0]
+  await Promise.all([vm.removeBatch(group), vm.removeBatch(group)])
+  assert.equal(prompts.length, 1)
+  assert.match(prompts[0], /2026-12-15.*IB-261215-BBBBBB.*2 条/)
+  assert.deepEqual(calls, [{ batch_key: groups[1].batch_key }])
+  assert.equal(vm.deleting.value, false)
 })

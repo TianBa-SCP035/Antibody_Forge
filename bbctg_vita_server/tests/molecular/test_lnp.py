@@ -2782,16 +2782,21 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(saved["concentration"])
         single = order_service.reverse_single_mrna("100", "SM102")
         alc = order_service.reverse_single_mrna("100", "ALC")
-        self.assertIsNotNone(single)
-        self.assertGreater(single, 32)
-        self.assertNotEqual(single, alc)
+        self.assertEqual(amount.format_quantity(single), "391")
+        self.assertEqual(amount.format_quantity(alc), "336")
+        self.assertEqual(amount.format_quantity(order_service.reverse_single_mrna("10", "ALC")), "156")
+        self.assertEqual(amount.format_quantity(order_service.reverse_single_mrna("10", "Z9")), "166")
+        self.assertEqual(amount.format_quantity(order_service.reverse_single_mrna("100", " ALC ")), "336")
+        self.assertEqual(amount.format_quantity(order_service.reverse_single_mrna("100", "ALC-0315")), "391")
+        self.assertIsNone(order_service.reverse_single_mrna("abc", "ALC"))
+        self.assertIsNone(order_service.reverse_single_mrna("100", "  "))
+        self.assertEqual(saved["mrna_total"], "782")
         self.assertEqual(saved["mrna_total"], order_service.mrna_total_text("100", 2, "SM102"))
         custom = order_service.save(self.db, {"id": saved["id"], "lipid": "Z9"})
         self.assertEqual(custom["lipid"], "Z9")
-        self.assertEqual(custom["mrna_total"], order_service.mrna_total_text("100", 2, "SM102"))
+        self.assertEqual(custom["mrna_total"], "782")
         blank = order_service.save(self.db, {"id": saved["id"], "lipid": "", "immune_times": None})
         self.assertIsNone(blank["mrna_total"])
-        self.assertIsNone(order_service.reverse_single_mrna("10", "ALC"))
         with self.assertRaisesRegex(ValueError, "项目等级"):
             order_service.save(self.db, {"id": saved["id"], "project_level": "特急"})
         for kind in order_service.MRNA_TYPES:
@@ -3315,7 +3320,7 @@ class YieldCheckoutTests(DbTestCase):
             target_name="PD1",
             dose_date=date(2026, 12, 9),
             lipid="没有公式",
-            single_amount="10",
+            single_amount="不是数",
             mrna_amount="旧值",
             mrna_conc="旧浓度",
         )
@@ -3346,8 +3351,7 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(good)
         self.db.refresh(bad)
         self.db.refresh(other_week)
-        expected = amount.format_quantity(order_service.reverse_single_mrna("100", "SM102"))
-        self.assertEqual(good.mrna_amount, expected)
+        self.assertEqual(good.mrna_amount, "391")
         self.assertNotEqual(good.mrna_amount, "2000")
         self.assertIsNone(bad.mrna_amount)
         self.assertEqual(bad.mrna_conc, "旧浓度")

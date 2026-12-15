@@ -1098,7 +1098,7 @@ def save_formulas(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def calculate_week(db: Session, week_start: Any, formulas: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    """只算这一周。mRNA 量走单次反推，不用脂质公式表覆盖。解不出的行留空，不让整周失败。"""
+    """只算这一周。mRNA 量用单次质量，不用脂质公式表覆盖。算不出的行留空，不让整周失败。"""
     monday = parse_week_start(week_start)
     saved = save_formulas(db, formulas) if formulas is not None else {"formula_errors": []}
     lock_queue(db, _W)
@@ -1669,7 +1669,7 @@ def _pick_return_stock(
 
 
 def _usage_gap(row: _W, orders: list[MolecularLnpOrder]) -> tuple[Decimal | None, str | None, str | None]:
-    """退回量 = 对上下单反推的单次 mRNA − 这一周的 mrna_amount。算不出就说明缺什么。"""
+    """退回量 = 对上下单的单次 mRNA 质量 − 这一周的 mrna_amount。算不出就说明缺什么。"""
     chosen = _choose_order(orders, row.target_name, row.species, row.antigen_name)
     reasons: list[str] = []
     single: Decimal | None = None

@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 import secrets
 import string
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -76,8 +75,6 @@ STAMP_ACTIONS = {
     "linear_start": ("linear_started_on", STATUS_LINEAR),
     "linear_finish": ("linear_finished_on", STATUS_LINEAR_DONE),
 }
-# x = A/160 - 0.2 在 A = 960/11 处取到极小。极小值右侧，LNP 需求越大，反推的 mRNA 越大。
-_A_MIN = 960 / 11
 KIND_OPTIONS = ("常规", "冲击")
 EDITABLE = (
     "order_kind",
@@ -144,52 +141,21 @@ def _quantity_text(value: Any, label: str) -> str | None:
     return format_quantity(number)
 
 
-def _lnp_side(amount: float) -> float:
-    """按原式算 (x * x^0.7) / (x * x^(4/3)) * A。x = A/160 - 0.2，A 必须大于 32。"""
-    x = amount / 160 - 0.2
-    return (x * (x ** 0.7)) / (x * (x ** (4 / 3))) * amount
-
-
 def reverse_single_mrna(single_amount: Any, lipid: Any) -> Decimal | None:
-    """单次 LNP 需求量 B 反推单次 mRNA 质量 A。解不出正数就空。脂质体整段等于 ALC 时 k=0.5，其余 k=0.4。"""
+    """单次 mRNA 质量。脂质体去掉首尾空格后整段等于 ALC：单次 LNP 需求量 × 2 + 136。其它脂质 × 2.5 + 141。脂质空或单次量不是数字就空。"""
     lipid_text = str(lipid or "").strip()
     if not lipid_text:
         return None
     base = parse_quantity(single_amount)
     if base is None:
         return None
-    scale = 0.5 if lipid_text == "ALC" else 0.4
-    target = float(base + 10)
-    floor = _lnp_side(_A_MIN) * scale
-    if target < floor - 1e-6:
-        return None
-    lo = _A_MIN
-    hi = max(_A_MIN * 2, 200.0)
-    for _ in range(40):
-        if _lnp_side(hi) * scale >= target or hi > 1e12:
-            break
-        hi *= 2
-    else:
-        return None
-    if _lnp_side(hi) * scale < target:
-        return None
-    if abs(_lnp_side(lo) * scale - target) <= 1e-4:
-        solved = lo
-    else:
-        for _ in range(60):
-            mid = (lo + hi) / 2
-            if _lnp_side(mid) * scale < target:
-                lo = mid
-            else:
-                hi = mid
-        solved = (lo + hi) / 2
-    if not math.isfinite(solved) or solved <= 32:
-        return None
-    return Decimal(str(solved)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+    if lipid_text == "ALC":
+        return base * 2 + Decimal(136)
+    return base * Decimal("2.5") + Decimal(141)
 
 
 def mrna_total_text(single_amount: Any, immune_times: Any, lipid: Any) -> str | None:
-    """单次 mRNA 质量乘免疫次数。次数空、单次量不是数字、脂质体空或反推不出，就空。"""
+    """单次 mRNA 质量乘免疫次数。次数空、单次量不是数字或脂质体空，就空。"""
     if immune_times is None:
         return None
     single = reverse_single_mrna(single_amount, lipid)

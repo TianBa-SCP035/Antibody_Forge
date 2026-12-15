@@ -365,7 +365,7 @@ const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
 const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no'])
-const QUANTITY_FIELDS = new Set(['conc', 'tube_volume', 'tube_count'])
+const QUANTITY_FIELDS = new Set(['conc', 'inbound_total'])
 const ORDER_QTY_KEYS = new Set(['project_code', 'target_name', 'species', 'segment'])
 
 export default {
@@ -456,7 +456,7 @@ export default {
       drawerSeq: 0,
       stockSaves: new Map(),
       stockReload: null,
-      readonlyKeys: new Set(['location_text', 'inbound_total', 'outbound_total', 'stock_total', 'stock_alert']),
+      readonlyKeys: new Set(['location_text', 'tube_volume', 'tube_count', 'outbound_total', 'stock_total', 'stock_alert']),
     }
   },
   computed: {
@@ -490,6 +490,7 @@ export default {
           fields: [
             { key: 'order_qty', label: '下单量' },
             { key: 'conc', label: '入库浓度' },
+            { key: 'inbound_total', label: '入库总量' },
             { key: 'tube_volume', label: '单管体积' },
             { key: 'tube_count', label: '管数' },
             { key: 'locations', label: '库存位置', wide: true },
@@ -498,7 +499,6 @@ export default {
         {
           title: '库存汇总',
           fields: [
-            { key: 'inbound_total', label: '入库总量' },
             { key: 'outbound_total', label: '出库总量' },
             { key: 'stock_total', label: '库存总量' },
             { key: 'stock_alert', label: '库存预警' },
@@ -628,19 +628,19 @@ export default {
     },
     savedFieldKeys(fields) {
       const keys = new Set(fields.flatMap((key) => this.drawerValueKeys(key)))
-      if (keys.has('tube_count')) {
+      if (fields.some((key) => ORDER_QTY_KEYS.has(key))) keys.add('order_qty')
+      if (fields.some((key) => ORDER_QTY_KEYS.has(key) || QUANTITY_FIELDS.has(key))) {
+        for (const key of ['tube_volume', 'tube_count', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
+      }
+      if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
         keys.add('locations')
         keys.add('location_text')
-      }
-      if (fields.some((key) => ORDER_QTY_KEYS.has(key))) keys.add('order_qty')
-      if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
-        for (const key of ['inbound_total', 'outbound_total', 'stock_total', 'stock_alert']) keys.add(key)
       }
       return keys
     },
     applySavedFields(saved, fields) {
       if (!saved?.id) return
-      // 只推进已经回填到页面的基线；同一行另一格仍可能在输入。
+      // 基线只推进这次保存涉及的键。另一格的未存输入由 syncDrawerRowFields 按脏字段挡住，不写进副本。
       const next = { ...this.rowBaselines.get(saved.id), id: saved.id }
       for (const key of this.savedFieldKeys(fields)) {
         if (key in saved) next[key] = saved[key]

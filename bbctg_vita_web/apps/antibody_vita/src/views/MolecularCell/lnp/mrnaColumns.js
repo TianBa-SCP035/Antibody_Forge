@@ -72,19 +72,19 @@ export const FIELDS = defineFields({
   },
   tube_volume: {
     label: '单管体积',
-    max: 64,
     list: { show: true, width: 90 },
-    sheet: { width: 90 },
+    sheet: readonly('单管体积按单次 mRNA 量和浓度计算', 90),
   },
   tube_count: {
     label: '管数',
-    max: 64,
     list: { show: true, width: 70 },
-    sheet: { width: 70 },
+    sheet: readonly('管数按入库总量和单次 mRNA 量计算', 70),
   },
   inbound_total: {
     label: '入库总量',
-    sheet: readonly('入库总量按浓度、单管体积和管数计算', 90),
+    max: 64,
+    list: { show: true, width: 90 },
+    sheet: { width: 90 },
   },
   outbound_total: {
     label: '出库总量',
@@ -130,8 +130,7 @@ export const SHEET_EDITABLE = new Set([
   'location_text',
   'order_qty',
   'conc',
-  'tube_volume',
-  'tube_count',
+  'inbound_total',
 ])
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)

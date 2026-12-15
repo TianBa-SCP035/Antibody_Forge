@@ -41,6 +41,27 @@ from support import DbTestCase
 from utils.clock import today_local
 from utils.excel import excel_value
 
+def _seed_stock_order(db, *, code, target, species, segment, lipid, single_amount, order_no):
+    """给库存对上唯一一张下单。区段空时方案步骤也空，两边空算对上。"""
+    experiment = f"E-{order_no}"
+    db.add(SerumImmProject(experiment_id=experiment, project_code=code, target_name=target))
+    db.add(SerumImmAntigen(
+        experiment_id=experiment, antigen_id="A1", antigen_name=f"{target}-LNP",
+        antigen_type="LNP", species=species,
+    ))
+    db.add(SerumImmStep(
+        experiment_id=experiment, group_id="G1", antigen_id="A1", antigen_dose="1",
+        stage_name="初免", segment_choice=segment if str(segment or "").strip() else " ",
+    ))
+    db.add(MolecularLnpOrder(
+        lnp_order_id=order_no, order_kind="常规", status="未开始",
+        project_code=code, target_name=target, species=species,
+        source_key=f"regular:{code}|{target}-LNP",
+        lipid=lipid, single_amount=single_amount,
+    ))
+    db.commit()
+
+
 SCHEME_TABLES = (
     SerumImmProject,
     SerumImmMouse,
@@ -138,6 +159,18 @@ class QuantityTests(unittest.TestCase):
         self.assertEqual(amount.whole_tube_count("0.1"), 1)
         self.assertIsNone(amount.whole_tube_count("0"))
         self.assertIsNone(amount.inbound_from_parts("100", None, "1"))
+        single = order_service.reverse_single_mrna("0", "SM102")
+        self.assertEqual(amount.tube_volume_from_mrna(single, "100"), "1410")
+        self.assertEqual(amount.tube_count_from_mrna(single, "648.6"), "4.6")
+        self.assertEqual(amount.tube_count_from_mrna(single, "0"), "0")
+        self.assertIsNone(amount.tube_volume_from_mrna(single, None))
+        self.assertIsNone(amount.tube_volume_from_mrna(single, "0"))
+        self.assertIsNone(amount.tube_count_from_mrna(single, None))
+        self.assertIsNone(amount.tube_volume_from_mrna(None, "100"))
+        alc = order_service.reverse_single_mrna("10", " ALC ")
+        self.assertEqual(amount.tube_volume_from_mrna(alc, "200"), "780")
+        other = order_service.reverse_single_mrna("10", "ALC-0315")
+        self.assertEqual(amount.tube_count_from_mrna(other, "166"), "1")
 
     def test_boost_uses_one_dose_and_leaves_mixed_doses_empty(self):
         mice = [{"group_id": "G1", "mouse_count": "10", "cage_position": "笼A"}]
@@ -950,20 +983,29 @@ class LnpServiceTests(DbTestCase):
     def test_location_inserts_only_a_larger_gap_and_warns_under_600(self):
         first = library_service.save(self.db, {
             "target_name": "VISTA", "batch_no": "B1", "locations": ["1-1-1-A1"],
-            "conc": "100000", "tube_volume": "6", "tube_count": "1",
+            "conc": "100000", "inbound_total": "600",
+            "tube_volume": "6", "tube_count": "1",
         })
         self.assertEqual(first["locations"], ["1-1-1-A1"])
         self.assertEqual(first["inbound_total"], "600.0")
         self.assertEqual(first["conc"], "100000.0")
+        self.assertIsNone(first["tube_volume"])
+        self.assertIsNone(first["tube_count"])
         self.assertFalse(first["stock_alert"])
         library_service.save(self.db, {
             "target_name": "PD1", "batch_no": "B1", "locations": ["1-1-1-A5"],
         })
+        _seed_stock_order(
+            self.db, code="P-GAP", target="KLK5", species="人", segment="",
+            lipid="SM102", single_amount="43.6", order_no="LNP-GAP",
+        )
         placed = library_service.save(self.db, {
-            "target_name": "KLK5", "batch_no": "B9", "tube_count": "2",
-            "conc": "100000", "tube_volume": "2.5",
+            "project_code": "P-GAP", "target_name": "KLK5", "species": "人",
+            "batch_no": "B9", "conc": "100", "inbound_total": "500", "tube_count": "9",
         })
         self.assertEqual(placed["locations"], ["1-1-1-A2", "1-1-1-A3"])
+        self.assertEqual(placed["tube_count"], "2")
+        self.assertEqual(placed["tube_volume"], "2500.0")
         self.assertEqual(placed["stock_total"], "500.0")
         self.assertTrue(placed["stock_alert"])
         with self.assertRaisesRegex(ValueError, "同一条库存"):
@@ -983,28 +1025,35 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(held["inbound_total"], "600.0")
         self.assertEqual(held["species"], "人")
         cleared = library_service.save(self.db, {"id": first["id"], "conc": ""})
-        self.assertIsNone(cleared["inbound_total"])
+        self.assertEqual(cleared["inbound_total"], "600.0")
+        self.assertIsNone(cleared["conc"])
         self.assertFalse(cleared["stock_alert"])
         self.assertEqual(cleared["locations"], ["1-1-1-A1"])
 
     def test_fractional_tubes_take_extra_slots_without_rounding_the_total(self):
+        _seed_stock_order(
+            self.db, code="P46", target="VISTA", species="人", segment="1-100",
+            lipid="SM102", single_amount="0", order_no="LNP-P46",
+        )
         saved = library_service.save(self.db, {
             "library_no": "M46",
+            "project_code": "P46",
             "target_name": "VISTA",
             "species": "人",
             "segment": "1-100",
             "batch_no": "B46",
             "order_qty": "12",
             "conc": "100",
+            "inbound_total": "648.6",
             "tube_volume": "50",
-            "tube_count": "4.6",
+            "tube_count": "9",
         })
         self.assertEqual(saved["locations"], ["1-1-1-A1", "1-1-1-A2", "1-1-1-A3", "1-1-1-A4", "1-1-1-A5"])
         self.assertEqual(saved["tube_count"], "4.6")
-        self.assertEqual(saved["inbound_total"], "23.0")
-        self.assertEqual(saved["stock_total"], "23.0")
+        self.assertEqual(saved["inbound_total"], "648.6")
+        self.assertEqual(saved["stock_total"], "648.6")
         self.assertEqual(saved["conc"], "100.0")
-        self.assertEqual(saved["tube_volume"], "50.0")
+        self.assertEqual(saved["tube_volume"], "1410.0")
         legacy = MolecularMrnaStock(
             target_name="OLD",
             batch_no="B1",
@@ -1016,12 +1065,19 @@ class LnpServiceTests(DbTestCase):
         )
         self.db.add(legacy)
         self.db.commit()
+        library_service.get_list(self.db, {})
+        self.db.refresh(legacy)
+        self.assertEqual(legacy.tube_volume, "6")
+        self.assertEqual(legacy.tube_count, "4.6")
+        self.assertEqual(legacy.inbound_total, "2760")
         held = library_service.save(self.db, {"id": legacy.id, "species": "鼠"})
         self.assertEqual(held["locations"], ["1-1-1-C1", "1-1-1-C2"])
         self.assertEqual(held["inbound_total"], "2760.0")
         self.db.refresh(legacy)
         self.assertEqual(list(legacy.locations), ["1-1-1-C1", "1-1-1-C2"])
         self.assertEqual(legacy.inbound_total, "2760")
+        self.assertEqual(legacy.tube_volume, "6")
+        self.assertEqual(legacy.tube_count, "4.6")
         exported = library_service.export_stocks(self.db, {"ids": [saved["id"], legacy.id]})
         book = load_workbook(io.BytesIO(exported.body))
         header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
@@ -1040,6 +1096,33 @@ class LnpServiceTests(DbTestCase):
             library_service.export_stocks(self.db, {"ids": [library_service.save(self.db, {
                 "target_name": "EMPTY", "batch_no": "B0",
             })["id"]]})
+        partial = library_service.save(self.db, {
+            "project_code": "P46", "target_name": "VISTA", "species": "人",
+            "segment": "1-100", "batch_no": "B-CONC", "conc": "100",
+        })
+        self.assertEqual(partial["tube_volume"], "1410.0")
+        self.assertIsNone(partial["tube_count"])
+        self.assertEqual(partial["locations"], [])
+        counted = library_service.save(self.db, {"id": partial["id"], "inbound_total": "141"})
+        self.assertEqual(counted["tube_count"], "1")
+        self.assertEqual(counted["inbound_total"], "141.0")
+        self.assertEqual(len(counted["locations"]), 1)
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-P46-B", order_kind="常规", status="未开始",
+            project_code="P46", target_name="VISTA", species="人",
+            source_key="regular:P46",
+            lipid="ALC", single_amount="10",
+        ))
+        self.db.commit()
+        ambiguous = library_service.save(self.db, {
+            "project_code": "P46", "target_name": "VISTA", "species": "人",
+            "segment": "1-100", "batch_no": "B-MANY",
+            "conc": "100", "inbound_total": "141",
+        })
+        self.assertEqual(ambiguous["inbound_total"], "141.0")
+        self.assertIsNone(ambiguous["tube_volume"])
+        self.assertIsNone(ambiguous["tube_count"])
+        self.assertEqual(ambiguous["locations"], [])
 
     def test_weekly_confirm_locks_and_keeps_blanks(self):
         self._scheme()
@@ -2444,12 +2527,20 @@ class LnpServiceTests(DbTestCase):
         self.assertIn("粒径", exported)
 
     def test_batch_stock_places_holes_and_checkout_does_not_deduct(self):
+        _seed_stock_order(
+            self.db, code="P1", target="VISTA", species="人", segment="",
+            lipid="SM102", single_amount="0", order_no="LNP-P1",
+        )
+        _seed_stock_order(
+            self.db, code="P2", target="PD1", species="鼠", segment="",
+            lipid="SM102", single_amount="0", order_no="LNP-P2",
+        )
         content = _xlsx(
-            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量", "库存位置"],
+            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量", "库存位置"],
             [
-                ["P1", "VISTA", "人", "", "B1", "10", "2", "2", "", "9-9-9-Z9"],
-                ["", "PD1", "鼠", "", "B2", "10", "1", "1", "", ""],
-                ["P9", "VISTA", "人", "", "B1", "1", "1", "1", "", ""],
+                ["P1", "VISTA", "人", "", "B1", "100", "282", "", "9-9-9-Z9"],
+                ["P2", "PD1", "鼠", "", "B2", "100", "141", "", ""],
+                ["P9", "VISTA", "人", "", "B1", "100", "141", "", ""],
             ],
         )
         result = library_service.import_stocks(self.db, content, "in.xlsx", created_by="杨静")
@@ -2459,7 +2550,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(vista.project_code, "P1")
         self.assertEqual(list(vista.locations), ["1-1-1-A1", "1-1-1-A2"])
         pd1 = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "PD1"))
-        self.assertIsNone(pd1.project_code)
+        self.assertEqual(pd1.project_code, "P2")
         self.assertEqual(list(pd1.locations), ["1-1-1-A3"])
         self.assertIsNone(vista.outbound_total)
         requested = library_service.import_checkouts(self.db, _xlsx(
@@ -2575,11 +2666,11 @@ class LnpServiceTests(DbTestCase):
         cleared = library_service.save(self.db, {"id": created["id"], "order_qty": ""})
         self.assertIsNone(cleared["order_qty"])
         imported = library_service.import_stocks(self.db, _xlsx(
-            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量"],
+            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量"],
             [
-                ["PQ", "VISTA", "人", "（1-100）", "IM1", "1", "1", "1", ""],
-                ["PQ", "VISTA", "人", "（1-100）", "IM2", "1", "1", "1", "6"],
-                ["PQ", "VISTA", "人", "没有", "IM3", "1", "1", "1", ""],
+                ["PQ", "VISTA", "人", "（1-100）", "IM1", "1", "1", ""],
+                ["PQ", "VISTA", "人", "（1-100）", "IM2", "1", "1", "6"],
+                ["PQ", "VISTA", "人", "没有", "IM3", "1", "1", ""],
             ],
         ), "in.xlsx", created_by="杨静")
         self.assertEqual(imported["created"], 3)
@@ -2724,11 +2815,11 @@ class LnpServiceTests(DbTestCase):
         stepped = library_service.save(self.db, {"id": created["id"], "species": "人"})
         self.assertEqual(stepped["order_qty"], "21")
         imported = library_service.import_stocks(self.db, _xlsx(
-            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量"],
+            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量"],
             [
-                ["PE", "VISTA", "人", "", "IM1", "1", "1", "1", ""],
-                ["PE", "VISTA", "人", "", "IM2", "1", "1", "1", "6"],
-                ["PE", "VISTA", "人", "S9", "IM3", "1", "1", "1", ""],
+                ["PE", "VISTA", "人", "", "IM1", "1", "1", ""],
+                ["PE", "VISTA", "人", "", "IM2", "1", "1", "6"],
+                ["PE", "VISTA", "人", "S9", "IM3", "1", "1", ""],
             ],
         ), "in.xlsx", created_by="杨静")
         self.assertEqual(imported["created"], 3)
@@ -2848,7 +2939,7 @@ class LnpServiceTests(DbTestCase):
         headers = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
         self.assertEqual(
             headers,
-            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量"],
+            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量"],
         )
         self.assertNotIn("库编号", headers)
         with tempfile.TemporaryDirectory() as folder:
@@ -2933,12 +3024,15 @@ class LnpServiceTests(DbTestCase):
 
     def test_mrna_category_is_six_options_and_old_rows_stay_empty(self):
         saved = library_service.save(self.db, {
-            "target_name": "VISTA", "batch_no": "B1", "conc": "10", "tube_volume": "10", "tube_count": "1",
+            "target_name": "VISTA", "batch_no": "B1", "conc": "10", "inbound_total": "10",
+            "tube_volume": "10", "tube_count": "1",
             "mrna_category": " mRNA加尾 ",
         })
         self.assertEqual(saved["mrna_category"], "mRNA加尾")
+        self.assertEqual(saved["inbound_total"], "10.0")
+        self.assertIsNone(saved["tube_volume"])
+        self.assertIsNone(saved["tube_count"])
         total = saved["inbound_total"]
-        self.assertIsNotNone(total)
         again = library_service.save(self.db, {"id": saved["id"], "mrna_category": "CircRNA"})
         self.assertEqual(again["mrna_category"], "CircRNA")
         self.assertEqual(again["inbound_total"], total)
@@ -4467,7 +4561,9 @@ class LnpPermissionTests(DbTestCase):
         editor = self._make_client(pages | {"molecular.mrna_library.edit", "molecular.lnp_weekly.edit"})
         self.assertEqual(page.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 200)
         self.assertEqual(page.post("/api/molecular-cell/mrna-library/list", json={}).status_code, 200)
-        saved = editor.post("/api/molecular-cell/mrna-library/save", json={"target_name": "VISTA", "tube_count": "1"})
+        saved = editor.post("/api/molecular-cell/mrna-library/save", json={
+            "target_name": "VISTA", "locations": ["1-1-1-A1"],
+        })
         self.assertEqual(saved.status_code, 200, saved.text)
         stock_id = saved.json()["data"]["id"]
         checkout = editor.post("/api/molecular-cell/mrna-library/checkout/submit", json={

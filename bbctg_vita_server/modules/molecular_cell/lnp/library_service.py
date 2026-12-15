@@ -31,10 +31,11 @@ from models.molecular_cell import (
 from modules.molecular_cell.lnp.amount import (
     display_one_decimal,
     format_quantity,
-    inbound_from_parts,
     parse_quantity,
     stock_alert,
     stock_remaining,
+    tube_count_from_mrna,
+    tube_volume_from_mrna,
     whole_tube_count,
 )
 from modules.molecular_cell.lnp.caption import match_stock, parse_caption_lines
@@ -69,12 +70,12 @@ IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
 GEL_IMAGE_KINDS = frozenset({"mRNA胶图", "线性胶图"})
 DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
-STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "单管体积", "管数", "下单量")
+STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
 EDITABLE = (
     "project_code", "library_no", "target_name", "species", "segment", "batch_no",
-    "mrna_category", "order_qty", "conc", "tube_volume", "tube_count",
+    "mrna_category", "order_qty", "conc", "inbound_total",
 )
 MRNA_CATEGORIES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
 MRNA_CATEGORY_ERROR = "mRNA分类只能是 mRNA、mRNA加尾、mRNA-3340、mRNA加尾-3340、CircRNA、saRNA"
@@ -231,7 +232,7 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
         if key == "mrna_category":
             row.mrna_category = clean_mrna_category(payload.get(key))
             continue
-        if key in {"order_qty", "conc", "tube_volume", "tube_count"}:
+        if key in {"order_qty", "conc", "inbound_total"}:
             text = payload.get(key)
             if text is None or str(text).strip() == "":
                 setattr(row, key, None)
@@ -243,19 +244,6 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
                 setattr(row, key, format_quantity(number))
         else:
             setattr(row, key, clean_field(FIELDS[key], payload.get(key)))
-    part_keys = ("conc", "tube_volume", "tube_count")
-    if any(key in payload for key in part_keys):
-        # 只在这次改了浓度、体积或管数时重算。改种属、批号不把旧总量按新公式改写。
-        row.inbound_total = inbound_from_parts(row.conc, row.tube_volume, row.tube_count)
-    elif "inbound_total" in payload:
-        text = payload.get("inbound_total")
-        if text is None or str(text).strip() == "":
-            row.inbound_total = None
-        else:
-            number = parse_quantity(text)
-            if number is None or number < 0:
-                raise ValueError("入库总量要写成不小于 0 的数字")
-            row.inbound_total = format_quantity(number)
 
 
 def _alert_ids(db: Session) -> list[int]:
@@ -411,22 +399,14 @@ def _scheme_segments(db: Session, orders: list[MolecularLnpOrder]) -> dict[int, 
     return found
 
 
-def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
-    """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
-
-    方案区段和入库区段都空，也算对上。
-    """
-    if "order_qty" in payload or _text(row.order_qty):
-        return
-    match_keys = ("project_code", "target_name", "species", "segment")
-    if not creating and not any(key in payload for key in match_keys):
-        return
+def _matching_lnp_orders(db: Session, row: _S) -> list[MolecularLnpOrder]:
+    """项目编号、靶点、种属、区段去空白后整段相等。区段用方案，两边空也算对上。"""
     project = _text(row.project_code) or ""
     target = _text(row.target_name) or ""
     species = _text(row.species) or ""
     segment = _text(row.segment) or ""
     if not project or not target or not species:
-        return
+        return []
     orders = [
         order for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == project)).all()
         if (_text(order.project_code) or "") == project
@@ -434,15 +414,52 @@ def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, crea
         and (_text(order.species) or "") == species
     ]
     if not orders:
-        return
+        return []
     segments = _scheme_segments(db, orders)
-    matched = [order for order in orders if segments.get(int(order.id)) == segment]
+    return [order for order in orders if segments.get(int(order.id)) == segment]
+
+
+def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
+    """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
+
+    方案区段和入库区段都空，也算对上。
+    """
+    if "order_qty" in payload or _text(row.order_qty):
+        return
+    if not creating and not any(key in payload for key in _LIBRARY_GROUP):
+        return
+    matched = _matching_lnp_orders(db, row)
     if len(matched) != 1:
         return
     number = parse_quantity(matched[0].mrna_total)
     if number is None or number < 0:
         return
     row.order_qty = format_quantity(number)
+
+
+def _should_measure_tubes(row: _S, payload: dict[str, Any], *, creating: bool) -> bool:
+    """这次交了浓度或入库总量才重算。四项后补上、体积和管数都还空时也补算。改种属不改旧管数。"""
+    if any(key in payload for key in ("conc", "inbound_total")):
+        return True
+    if creating or not any(key in payload for key in _LIBRARY_GROUP):
+        return False
+    if _text(row.tube_volume) or _text(row.tube_count):
+        return False
+    return bool(_text(row.conc) or _text(row.inbound_total))
+
+
+def _fill_tube_measures(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> bool:
+    """单管体积和管数只从唯一一张下单的单次 mRNA 量来。多张或对不上就留空。返回要不要按新管数占孔。"""
+    if not _should_measure_tubes(row, payload, creating=creating):
+        return False
+    from modules.molecular_cell.lnp.order_service import reverse_single_mrna
+
+    matched = _matching_lnp_orders(db, row)
+    single = reverse_single_mrna(matched[0].single_amount, matched[0].lipid) if len(matched) == 1 else None
+    previous = row.tube_count
+    row.tube_volume = tube_volume_from_mrna(single, row.conc)
+    row.tube_count = tube_count_from_mrna(single, row.inbound_total)
+    return row.tube_count != previous and whole_tube_count(row.tube_count) is not None
 
 
 def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_by: str | None) -> _S:
@@ -461,7 +478,8 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
             raise ValueError("同一批同一靶点要放在同一条库存上")
     _apply_parts(row, payload)
     _maybe_fill_order_qty(db, row, payload, creating=creating)
-    if "locations" in payload or "tube_count" in payload:
+    reallocate = _fill_tube_measures(db, row, payload, creating=creating)
+    if "locations" in payload or reallocate:
         _place(row, payload, _occupied(db, row.id))
     try:
         db.flush()
@@ -1151,8 +1169,7 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
             "segment": _text(_at(values, indexes["区段"])),
             "batch_no": _text(_at(values, indexes["批号"])),
             "conc": _text(_at(values, indexes["入库浓度"])),
-            "tube_volume": _text(_at(values, indexes["单管体积"])),
-            "tube_count": _text(_at(values, indexes["管数"])),
+            "inbound_total": _text(_at(values, indexes["入库总量"])),
             "order_qty": _text(_at(values, indexes["下单量"])),
         }
         payload = {key: value for key, value in payload.items() if value}

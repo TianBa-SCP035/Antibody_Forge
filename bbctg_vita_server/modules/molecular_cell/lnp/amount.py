@@ -65,13 +65,33 @@ def display_one_decimal(value: Any) -> Any:
 
 
 def inbound_from_parts(conc: Any, volume: Any, tubes: Any) -> str | None:
-    """入库总量 ug = 浓度 ng/ul × 单管体积 ul × 管数 ÷ 1000。管数不进位。浓度和体积先按显示的一位小数算。缺一项就不算。"""
+    """旧的乘积。入库不再用它覆盖手填总量。"""
     parts = [parse_quantity(conc), parse_quantity(volume), parse_quantity(tubes)]
     if any(part is None for part in parts):
         return None
     shown_conc = parts[0].quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
     shown_volume = parts[1].quantize(_ONE_DECIMAL, rounding=ROUND_HALF_UP)
     return format_one_decimal(shown_conc * shown_volume * parts[2] / _UG_PER_NG)
+
+
+def tube_volume_from_mrna(single: Decimal | None, conc: Any) -> str | None:
+    """单管体积 ul = 单次 mRNA ug × 1000 ÷ 浓度 ng/ul。浓度空或不是正数就空。"""
+    if single is None:
+        return None
+    number = parse_quantity(conc)
+    if number is None or number <= 0:
+        return None
+    return format_quantity(single * _UG_PER_NG / number)
+
+
+def tube_count_from_mrna(single: Decimal | None, inbound: Any) -> str | None:
+    """管数 = 入库总量 ug ÷ 单次 mRNA ug。不进位。总量空或单次量为空就空。"""
+    if single is None or single == 0:
+        return None
+    number = parse_quantity(inbound)
+    if number is None:
+        return None
+    return format_quantity(number / single)
 
 
 def stock_remaining(inbound: Any, outbound: Any) -> Decimal | None:

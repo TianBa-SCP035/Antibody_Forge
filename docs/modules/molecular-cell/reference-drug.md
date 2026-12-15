@@ -21,7 +21,7 @@
 | `molecular.reference_drug.edit` | `action` | 下单、按模板上传，修改靶点、抗体名称、重链名称、重链序列、轻链名称、轻链序列、项目等级。修改下单人还需符合原有人员限制 |
 | `molecular.reference_drug.manage` | `action` | 开始、完成、结题、删除，修改合成时间和备注。只登记，不进角色包，不在这里授予 |
 
-页面码和编辑码加进 `molecular_admin`。不进 `visitor_readonly`，不给 `system.*`。
+按[权限包约定](../../auth-permissions.md#28-分子与细胞附加角色按环境配置)，`molecular_admin` 和 `molecular_collab` 包含页面和普通编辑码，不含对照药管理码。普通编辑不随访客或系统管理权限授予。
 
 修改下单人必须有 `molecular.reference_drug.edit` 且登录显示名是杨静或王雅洁。仅符合姓名或仅有管理权限都不能改。新建时下单人仍是登录显示名。下单时间 `ordered_at` 只在新建和上传时写成当时，之后不能改。
 

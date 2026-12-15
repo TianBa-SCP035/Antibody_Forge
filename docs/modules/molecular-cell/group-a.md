@@ -23,7 +23,9 @@
 | `molecular.group_a.handoff` | `action` | 旧码。结题、删除、交质粒已改由 `molecular.group_a.manage` 控制 |
 | `molecular.group_a.place_from_synthesis` | `action` | 在合成与验证把改造单下到 A组 |
 
-普通编辑要求有页面码，且有编辑码或 A组模块管理能力。超级管理员沿用普通编辑权限，不因此成为模块管理人。点开始、点完成、修改开始日期或结题日期、直接结题、删除这一张、交质粒转染仍按原管理权限判断，编辑码不放行。模块管理能力沿用 `molecular.group_a.manage` 和总管理杨静（工号 BJ1404）的原判定。仅持管理码、没有页面码时，保存只允许对已有单执行原管理日期动作，不能新建、夹带普通字段或写附件。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`。页面码补进已经有 `molecular.page.transfection` 或 `molecular.page.library` 的权限包。管理人码只登记，不进角色包，不在这里授予。下单码不进角色权限包。不新建角色，不加给 `system.*`。
+普通编辑要求有页面码，且有编辑码或 A组模块管理能力。超级管理员沿用普通编辑权限，不因此成为模块管理人。点开始、点完成、修改开始日期或结题日期、直接结题、删除这一张、交质粒转染仍按原管理权限判断，编辑码不放行。模块管理能力沿用 `molecular.group_a.manage` 和总管理杨静（工号 BJ1404）的原判定。仅持管理码、没有页面码时，保存只允许对已有单执行原管理日期动作，不能新建、夹带普通字段或写附件。下单按钮和 `POST /handoff_synthesis` 只认 `molecular.group_a.place_from_synthesis`。
+
+按[附加角色约定](../../auth-permissions.md#28-分子与细胞附加角色按环境配置)，`molecular_collab` 同时含 A 组页面和普通编辑。已有页面且只缺 A 组编辑时按需补 `molecular.group_a.edit`，不要授整包。转染编辑附加角色不含 A 组权限。管理人码和下单码不进角色包。
 
 ## 2. 两种下单
 

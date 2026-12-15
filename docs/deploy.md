@@ -175,6 +175,10 @@ sudo apt install -y libreoffice
 3. 启动前 `LD_LIBRARY_PATH=…/integrations/drm/lib`（`start_dev.sh` 已配则可省略）。备选：`patchelf --set-rpath '$ORIGIN' libdrmedi.so`。
 4. 行为：上传密文可解密；Office 附件下载（非 preview）可加密；失败只记日志，不阻断传输。
 
+轮换 DRM 账号或密码时，逐台更新对应环境 `vita_server.env` 的 `DRM_USER_ID`、`DRM_PASSWORD`。建议给 `DRM_CONFIG_PATH` 指定新的可写目录，如 `repository/cache/drm/<轮换批次>/policy`，避免沿用旧策略缓存。相对路径按项目根目录解析，集成模块创建目录后将路径传给 SDK 的 `Authenticate`。环境文件和策略缓存不随 Git 部署。
+
+重启后端后，用测试文件验证实际加解密结果和新目录中的策略文件。仅凭上传或下载成功不能判断 DRM 已生效。更换账号时，所有实例验证通过后再停用旧账号。
+
 ## 定时任务
 
 | ID | 默认时间 | 作用 |

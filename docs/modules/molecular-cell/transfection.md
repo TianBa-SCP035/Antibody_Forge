@@ -19,6 +19,8 @@
 | `molecular.transfection.manage` | `action` | 转染日期、完成日期、删除、结题、交接。只登记，不进角色包，不在这里授予 |
 | `molecular.library.manage` | `action` | 在文库构建把单细胞孔板交过来（`/handoff_library`）。编辑码留在依赖里，处理前仍要管理人。有 `molecular.library.manage_type.phage_display`、没有这个码的人只能管噬菌体展示，孔板交接会被拒绝 |
 
+按[附加角色约定](../../auth-permissions.md#28-分子与细胞附加角色按环境配置)，`molecular_transfection_edit` 仅包含转染页面和普通编辑。`molecular_collab` 不含转染权限，确需两个角色的完整范围时分别追加，保留原角色。
+
 文库交接还受文库构建的建库类型数据范围（`molecular.library.type.*`）约束：范围外的文库工单按「不存在」处理。
 
 ## 2. 数据与编号

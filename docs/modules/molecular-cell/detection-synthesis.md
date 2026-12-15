@@ -30,7 +30,7 @@
 
 删除整张检测单、结题、交接和开始日期用 `molecular.detection_synthesis.manage`。总管理杨静（工号 BJ1404）也能点。编辑码不够。测序文件的删除仍用编辑码。
 
-已经有 `molecular.page.transfection` 的权限包加上页面码，已经有 `molecular.transfection.edit` 的权限包加上编辑码。
+页面和编辑权限分别按需授予，不随转染权限自动获得。按[附加角色约定](../../auth-permissions.md#28-分子与细胞附加角色按环境配置)，`molecular_collab` 仅包含本页查看权限，`molecular_transfection_edit` 不含本页权限。
 
 ## 2. 什么时候建单
 

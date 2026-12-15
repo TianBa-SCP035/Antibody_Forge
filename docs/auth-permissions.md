@@ -178,9 +178,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.transfection.edit` | action | 转染工单新建、编辑，导入和删除蛋白清单。转染日期、完成日期、删除、结题、交接要 `molecular.transfection.manage`。文库单交过来要 `molecular.library.manage` |
 | `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载。发现工作台页面码也能看某一张检测单详情和测序文件，以及产物实验详情和 ELISA / FACS 下载，不能打开检测列表 |
 | `molecular.transfection.manage` | action | 转染与表达模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
-| `molecular.detection_synthesis.edit` | action | 手填种属、合成亚型、项目缩写、备注，上传和删除测序文件，手填产物实验详情并上传 ELISA / FACS 结果。送测日期、合成日期、结题、交接和删除工单要 `molecular.detection_synthesis.manage` |
+| `molecular.detection_synthesis.edit` | action | 普通字段、进度、测序文件及产物详情编辑，不含管理备注 |
 | `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。不进角色和权限包 |
-| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
+| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注、删除、结题、交接。不进角色包，不授予 |
 | `molecular.page.group_a` | page | A组构建查询、策略表格下载 |
 | `molecular.group_a.edit` | action | 新建、改手填字段、上传策略表格。须有页面码和此码或原模块管理能力；不自动授予 |
 | `molecular.group_a.manage` | action | A组构建模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |
@@ -207,7 +207,15 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。NGS 入库记录按 `batch_key` 去重，同一批算 1，整批未读清完才减 1；批次为空、仅含空格或找不到关联入库记录时逐行计数。
 
-写接口 `POST /api/molecular-cell/library-orders/save`、`/batch_save`、`/delete`、`/handoff`、`/cell_checkout/submit`、`/cell_checkout/review`、`/cell_checkout/items/{item_id}/qc`、`/cell_checkout/items/{item_id}/qc_images`、`DELETE /cell_checkout/items/{item_id}/qc_images/{file_name}`、`/cell_checkout/requests/{request_id}/qc_images`、`DELETE /cell_checkout/requests/{request_id}/qc_images/{file_name}`、`/files/upload_batch`、`/files/update`、`/files/delete`、`/catalog/save`、`/catalog/delete`、`/catalog/batch_update`、`/catalog/batch_delete`、`/catalog/batch_save` 在路由上声明操作日志名称；使用 POST 返回文件的 `/catalog/export` 按页面权限检查，和其他导出一样不记日志。上传前的路径预检 `/files/preflight` 和出库候选查询 `/cell_checkout/candidates` 不写库，用 `audit_quiet()` 不记日志。查询 `/catalog/list`、`/catalog/column_values` 和全选 `/catalog/ids` 不记操作日志。取消统一通过 `/save` 更新状态。只改质检结论、质检人、质检日期、质检说明时，`/save` 也接受 `molecular.library.file.manage`；`/batch_save` 在每一条都只改这些字段时同样接受。`POST /handoff` 与 `GET /by-discovery` 同时接受 `discovery.workbench.edit`。字段、类型 profile 与交接规则见 [modules/molecular-cell/library-construction.md](./modules/molecular-cell/library-construction.md)。转染与表达的写接口 `POST /api/molecular-cell/transfection/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`、`/proteins/import`、`/proteins/clear` 声明操作日志名称；`/handoff_library` 同时接受 `molecular.library.edit`，并按文库构建的建库类型范围收窄；查询与导出不记日志，见 [modules/molecular-cell/transfection.md](./modules/molecular-cell/transfection.md)。检测与合成写接口 `POST /api/molecular-cell/detection-synthesis/save`、`/conclude`、`/handoff_plasmid`、`/files/upload`、`/files/delete` 声明操作日志；查询和文件下载不记日志，见 [modules/molecular-cell/detection-synthesis.md](./modules/molecular-cell/detection-synthesis.md)。A组构建的 `POST /api/molecular-cell/group-a/save`、`/files/upload`、`/files/delete` 用页面权限，审计走 `audit_quiet`；点开始、点完成、`/conclude`、`/handoff_transfection` 要 `molecular.group_a.manage`；`/handoff_synthesis` 只要 `molecular.group_a.place_from_synthesis`，见 [modules/molecular-cell/group-a.md](./modules/molecular-cell/group-a.md)。B组抗原细胞系质粒构建的 `POST /api/molecular-cell/group-b/save` 接受页面或编辑权限：红框字段页面权限即可改，备注只认显示名杨静或王雅洁；新建仍要 `molecular.group_b.edit`。点开始、点完成、结题和删除要 `molecular.group_b.manage`。查询只要 `molecular.page.group_b`，见 [modules/molecular-cell/group-b.md](./modules/molecular-cell/group-b.md)。对照药合成的 `POST /api/molecular-cell/reference-drug/save` 接受页面或编辑权限并记操作日志：新建和上传仍要 `molecular.reference_drug.edit`，合成时间、结题和删除要 `molecular.reference_drug.manage`，靶点、抗体、重轻链和项目等级有页面权限即可，下单人、下单时间只认显示名杨静或王雅洁；备注接口不按人名拦，页面上只有这两人能改；`/conclude`、`/import` 要编辑权限并记操作日志；`/list`、`/export`、`GET /template` 按页面权限，不记日志。`/export` 只下载请求里的 `ids`，没有勾选不下。页面码和编辑码只进 `molecular_admin`，不进 `visitor_readonly`，也不给 `system.*`。见 [modules/molecular-cell/reference-drug.md](./modules/molecular-cell/reference-drug.md)。权限码和菜单开关（`menu.molecular_cell` / `menu.molecular_cell.library` / `menu.molecular_cell.cell_checkout` / `menu.molecular_cell.primer` / `menu.molecular_cell.transfection` / `menu.molecular_cell.detection_synthesis` / `menu.molecular_cell.group_a` / `menu.molecular_cell.group_b` / `menu.molecular_cell.reference_drug` / `menu.molecular_cell.lnp_order` / `menu.molecular_cell.mrna_library` / `menu.molecular_cell.lnp_weekly`）在 `modules/molecular_cell/permissions.py`。不新建角色，也不把示例权限包写进建库脚本；检测与合成的页面码和编辑码在上线时补进已经包含转染页面或转染编辑的权限包。抗原 LNP 下单、mRNA 库、每周需求见 [modules/molecular-cell/lnp.md](./modules/molecular-cell/lnp.md)，页面码同样补进已有转染或文库页面的权限包，出库审核和每周确认不进角色包。已录入靶点搜索用本模块的 `GET /api/molecular-cell/library-orders/recorded_targets`；选靶点 / 人名用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`。
+[文库构建](./modules/molecular-cell/library-construction.md) 的 `/api/molecular-cell/library-orders` 写接口在路由上声明操作日志名称，包括单据、出库审核及质控、文件和目录的写入。`/catalog/export` 虽用 POST，仍按页面权限检查，不记操作日志。路径预检 `/files/preflight` 和候选查询 `/cell_checkout/candidates` 使用 `audit_quiet()`，目录查询和全选 ID 也不记操作日志。取消通过 `/save` 更新状态。仅改质检结论、质检人、质检日期、质检说明时，`/save` 也接受 `molecular.library.file.manage`；`/batch_save` 要求每条都满足该条件。`POST /handoff` 与 `GET /by-discovery` 同时接受 `discovery.workbench.edit`。
+
+[转染与表达](./modules/molecular-cell/transfection.md) 和 [检测与合成](./modules/molecular-cell/detection-synthesis.md) 的保存、批量保存、删除、结题、交接及文件变更记录操作日志，查询、导出和下载不记操作日志。转染 `/handoff_library` 在路由依赖之后还会检查文库管理能力和类型范围，仅有普通编辑码不够。
+
+[A组构建](./modules/molecular-cell/group-a.md) 的普通保存和附件变更要求页面权限，另须 `molecular.group_a.edit` 或 A 组管理能力，审计走 `audit_quiet`。开始、完成、结题、删除和交出仍要求管理能力；`/handoff_synthesis` 单独检查 `molecular.group_a.place_from_synthesis`。
+
+[B组构建](./modules/molecular-cell/group-b.md) 与 [对照药合成](./modules/molecular-cell/reference-drug.md) 的页面码不授予普通编辑，新建和普通字段修改分别需要 `molecular.group_b.edit` 和 `molecular.reference_drug.edit`。仅修改已有记录的管理字段时按对应管理能力检查，不要求普通编辑码。管理备注、结题和删除不能只凭编辑码操作。对照药下单人另有人员限制；`/import` 要编辑权限；`/list`、`/export`、`GET /template` 按页面权限，不记日志，导出仅限勾选的 `ids`。
+
+权限码和菜单开关在 `modules/molecular_cell/permissions.py` 登记，附加角色见 §2.8。不因角色含转染或文库页面就自动授予检测编辑或 [LNP](./modules/molecular-cell/lnp.md) 页面。出库审核和每周确认不进角色包。已录入靶点搜索用本模块的 `GET /api/molecular-cell/library-orders/recorded_targets`；选靶点 / 人名用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`。
 
 ### 2.6 系统模块（`system.*`）
 
@@ -243,6 +251,15 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 **超级管理员**不走上表：`sys_user.is_superuser=TRUE` 无需绑定角色或权限包，默认拥有全部登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮）。
 
 实际授权流程：**给用户分配角色** → 角色绑权限包 → 展开为权限点；另可对单用户设置 `allow` / `deny` 覆盖。
+
+### 2.8 分子与细胞附加角色（按环境配置）
+
+以下为附加角色的配置约定，不是建库脚本的种子，也不会随代码发布自动创建或分配。两个角色各绑定同名权限包，可独立追加，不继承 PM、访客或文库管理员角色。授权前在目标环境核对实际绑定和包内权限。
+
+- `molecular_collab`（分子协作）：A 组、B 组、对照药各自的页面和普通编辑，检测与合成仅页面，另含 `molecular.page.library`、`molecular.library.edit`、`molecular.library.type.phage_display`，共 10 码。单独使用时，文库范围限「噬菌体展示」，包含普通编辑，并非只读。
+- `molecular_transfection_edit`（转染与表达编辑）：仅 `molecular.page.transfection` 和 `molecular.transfection.edit`，共 2 码。两个包都不含管理、审核和系统权限。
+
+先核对工号与完整申请范围，批量设置选「追加到原有角色」。普通账号的文库类型码取并集，但从未指定类型变为指定类型可能收窄范围，七种全选则范围为空。追加前后都要核对有效查看和编辑范围。只需部分能力时不授整包。角色接管已有个人允许时，确认权限与范围后再移除重复允许，保留原审批审计、其他特批和个人禁止。
 
 ## 3. 后端：权限如何计算
 

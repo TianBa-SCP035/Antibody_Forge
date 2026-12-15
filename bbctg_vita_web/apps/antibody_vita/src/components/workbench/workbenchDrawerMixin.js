@@ -25,6 +25,20 @@ const DRAWER_KEEP_OPEN_SELECTOR = [
 ].join(', ')
 const DRAWER_ROW_SELECTOR = '.el-table__row, .vxe-body--row, .action-cell, .sort-column-cell, .sort-cell'
 const ROW_CLICK_IGNORE_SELECTOR = [
+  'a',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  '[role="button"]',
+  '[role="menu"]',
+  '[contenteditable="true"]',
+  '.el-table-column--selection',
+  '.el-dropdown',
+  '.el-popper',
+  '.wb-expand-trigger-col',
+  '.wb-row-expand-col',
+  '.action-column-cell',
   '.el-button',
   '.el-checkbox',
   '.el-input',
@@ -125,6 +139,7 @@ export default {
     document.addEventListener('mousedown', this.onDocumentPointerDown, true)
   },
   deactivated() {
+    this.rowPress = null
     this.closeDrawer()
     document.removeEventListener('mousedown', this.onDocumentPointerDown, true)
   },
@@ -426,7 +441,17 @@ export default {
       return row.id === this.editingId ? 'is-editing' : ''
     },
     workbenchRowClickIgnored(event) {
-      return Boolean(event?.target?.closest?.(ROW_CLICK_IGNORE_SELECTOR))
+      const target = event?.target
+      if (target?.closest?.(ROW_CLICK_IGNORE_SELECTOR)) return true
+      const row = target?.closest?.('.el-table__row, .vxe-body--row')
+      // 居中单元格从留白开始拖动时浏览器可能没有形成选区，也不能当成单击。
+      const start = this.rowPress
+      this.rowPress = null
+      if (row && start?.row === row && event.detail > 0
+        && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return true
+      const selection = row?.ownerDocument?.getSelection?.()
+      if (!selection?.rangeCount || selection.isCollapsed) return false
+      return selection.getRangeAt(0).intersectsNode(row)
     },
     onWorkbenchRowClick(row, _column, event) {
       if (this.workbenchRowClickIgnored(event)) return
@@ -439,9 +464,11 @@ export default {
       this.closeDrawer()
     },
     onDocumentPointerDown(event) {
-      if (!this.drawerVisible) return
       const target = event.target
       if (!(target instanceof Element)) return
+      const row = event.button === 0 && target.closest('.el-table__row, .vxe-body--row')
+      this.rowPress = row ? { row, x: event.clientX, y: event.clientY } : null
+      if (!this.drawerVisible) return
       if (target.closest(DRAWER_KEEP_OPEN_SELECTOR) || target.closest(DRAWER_ROW_SELECTOR)) return
       this.closeDrawer()
     },

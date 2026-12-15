@@ -2,28 +2,15 @@
   <div
     ref="wrap"
     class="workbench-data-table"
-    :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': Boolean($slots.expand) }"
+    :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': hasRowExpand }"
   >
     <el-table
       ref="table"
-      v-bind="$attrs"
+      v-bind="tableAttrs"
       :header-cell-class-name="headerCellClassName"
       @header-click="onHeaderClick"
       @header-dragend="onHeaderDragEnd"
     >
-      <el-table-column
-        v-if="$slots.expand"
-        type="expand"
-        width="1"
-        class-name="wb-row-expand-col"
-        :resizable="false"
-      >
-        <template #default="scope">
-          <div class="wb-row-expand" @click.stop @mousedown.stop>
-            <slot name="expand" v-bind="scope" />
-          </div>
-        </template>
-      </el-table-column>
       <el-table-column
         v-if="selectable"
         type="selection"
@@ -32,6 +19,55 @@
         fixed="left"
         :resizable="false"
       />
+      <el-table-column
+        v-if="hasRowExpand"
+        column-key="__wb_expand_trigger"
+        width="36"
+        align="center"
+        fixed="left"
+        class-name="wb-expand-trigger-col"
+        :resizable="false"
+      >
+        <template #default="scope">
+          <div
+            v-if="canExpandRow(scope.row, scope.$index)"
+            class="wb-expand-cell"
+            @mousedown.stop="onExpandAreaMouseDown"
+            @click.stop
+            @dblclick.stop
+          >
+            <button
+              type="button"
+              class="wb-expand-btn"
+              :class="{ 'is-expanded': isRowExpanded(scope.row) }"
+              :aria-expanded="isRowExpanded(scope.row)"
+              :aria-label="expandTriggerLabel(scope.row, isRowExpanded(scope.row))"
+              :title="expandTriggerLabel(scope.row, isRowExpanded(scope.row))"
+              @click.stop="onExpandTriggerClick(scope.row, $event)"
+            >
+              <el-icon class="wb-expand-icon"><ArrowRight /></el-icon>
+            </button>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column
+        v-if="hasRowExpand"
+        type="expand"
+        width="1"
+        class-name="wb-row-expand-col"
+        :resizable="false"
+      >
+        <template #default="scope">
+          <div
+            class="wb-row-expand"
+            @mousedown.stop="onExpandAreaMouseDown"
+            @click.stop
+            @dblclick.stop
+          >
+            <slot name="expand" v-bind="scope" />
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column
         v-for="col in displayColumns"
         :key="col.key"
@@ -124,7 +160,7 @@
 
 <script>
 import { defineComponent, h } from 'vue'
-import { ArrowDown, Calendar } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Calendar } from '@element-plus/icons-vue'
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDialog, ElIcon, ElOption, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
 
 import { COLUMN_TEXT_COLORS, columnTextClass, createColumnOrder } from './columnOrder'
@@ -359,7 +395,7 @@ const WorkbenchBreakTooltip = defineComponent({
 
 export default {
   name: 'WorkbenchDataTable',
-  components: { ElButton, ElCheckbox, ElCheckboxGroup, ElDialog, ElTable, ElTableColumn, WorkbenchBreakTooltip, WorkbenchHeaderLabel },
+  components: { ArrowRight, ElButton, ElCheckbox, ElCheckboxGroup, ElDialog, ElIcon, ElTable, ElTableColumn, WorkbenchBreakTooltip, WorkbenchHeaderLabel },
   inheritAttrs: false,
   props: {
     columns: { type: Array, required: true },
@@ -372,12 +408,13 @@ export default {
     anchorColumns: { type: Array, default: () => [] },
     headerMenuStates: { type: Object, default: null },
     selectable: { type: Boolean, default: false },
+    expand: { type: [Boolean, Object], default: false },
     pickerHint: {
       type: String,
       default: '与 Excel 相同的字段。拖动可调序，序号和操作固定。点字段后的圆点切换字体颜色，只对自己生效。',
     },
   },
-  emits: ['reorder', 'header-menu'],
+  emits: ['reorder', 'header-menu', 'expand-toggle'],
   data() {
     return {
       orderedColumns: [],
@@ -393,6 +430,19 @@ export default {
     }
   },
   computed: {
+    hasRowExpand() {
+      return Boolean(this.expand && this.$slots.expand)
+    },
+    activeExpandKeys() {
+      if (!this.hasRowExpand) return undefined
+      if (Array.isArray(this.expand?.keys)) return this.expand.keys
+      const fallback = this.$attrs['expand-row-keys'] ?? this.$attrs.expandRowKeys
+      return Array.isArray(fallback) ? fallback : []
+    },
+    tableAttrs() {
+      if (!this.hasRowExpand) return this.$attrs
+      return { ...this.$attrs, expandRowKeys: this.activeExpandKeys }
+    },
     anchoredKeys() {
       const keys = new Set(this.anchorColumns?.map((item) => item?.key))
       for (const column of this.columns) {
@@ -424,9 +474,16 @@ export default {
     columns() {
       this.reloadColumns()
     },
+    hasRowExpand() {
+      this.$nextTick(() => this.layoutExpandPanel())
+    },
+    activeExpandKeys() {
+      this.$nextTick(() => this.layoutExpandPanel())
+    },
   },
   beforeUnmount() {
     this.unbindDrag()
+    this.clearExpandDragGuard()
     this.expandObserver?.disconnect()
     if (this.expandFrame) cancelAnimationFrame(this.expandFrame)
   },
@@ -566,41 +623,98 @@ export default {
       })
       return next
     },
-    // 展开区只在主表里排版。右侧固定列会再画一份，藏掉并撑到同样高，避免挡住内容、也避免下面的操作列错位。
+    rowIdentity(row) {
+      if (!row) return undefined
+      const rowKey = this.$attrs['row-key'] ?? this.$attrs.rowKey ?? 'id'
+      return typeof rowKey === 'function' ? rowKey(row) : row[rowKey]
+    },
+    canExpandRow(row, index) {
+      if (!this.hasRowExpand || !row) return false
+      const fn = typeof this.expand === 'object'
+        ? (this.expand?.expandable || this.expand?.rowExpandable)
+        : null
+      return typeof fn === 'function' ? Boolean(fn(row, index)) : true
+    },
+    isRowExpanded(row) {
+      const key = this.rowIdentity(row)
+      if (key == null) return false
+      const target = String(key)
+      return (this.activeExpandKeys || []).some((item) => String(item) === target)
+    },
+    expandTriggerLabel(row, expanded) {
+      const label = typeof this.expand === 'object' ? this.expand?.label : ''
+      if (typeof label === 'function') return label(row, expanded)
+      if (typeof label === 'string' && label) return `${expanded ? '收起' : '展开'}${label}`
+      return expanded ? '收起明细' : '展开明细'
+    },
+    onExpandTriggerClick(row, event) {
+      event?.stopPropagation?.()
+      if (!this.canExpandRow(row)) return
+      this.$emit('expand-toggle', row, !this.isRowExpanded(row))
+    },
+    onExpandAreaMouseDown(event) {
+      if (typeof window === 'undefined') return
+      this.clearExpandDragGuard()
+      if (event.button !== 0) return
+      const onUp = () => {
+        cancel()
+        const swallow = (clickEvent) => {
+          const target = clickEvent.target
+          if (!(target instanceof Element) || !target.closest('.wb-row-expand, .wb-expand-cell')) {
+            clickEvent.stopPropagation()
+            clickEvent.preventDefault()
+          }
+          cleanup()
+        }
+        const cleanup = () => {
+          window.removeEventListener('click', swallow, true)
+          clearTimeout(timer)
+          if (this.expandDragCleanup === cleanup) this.expandDragCleanup = null
+        }
+        const timer = setTimeout(cleanup, 0)
+        this.expandDragCleanup = cleanup
+        window.addEventListener('click', swallow, true)
+      }
+      const cancel = () => {
+        window.removeEventListener('mouseup', onUp, true)
+        window.removeEventListener('mousedown', cancel, true)
+        window.removeEventListener('contextmenu', cancel, true)
+        window.removeEventListener('blur', cancel)
+        if (this.expandDragCleanup === cancel) this.expandDragCleanup = null
+      }
+      this.expandDragCleanup = cancel
+      window.addEventListener('mouseup', onUp, true)
+      window.addEventListener('mousedown', cancel, true)
+      window.addEventListener('contextmenu', cancel, true)
+      window.addEventListener('blur', cancel)
+    },
+    clearExpandDragGuard() {
+      this.expandDragCleanup?.()
+      this.expandDragCleanup = null
+    },
+    // Element Plus 固定列采用同表 sticky 单元格，展开行整列横跨主表；将展开区钉在横向滚动视口左缘并限制在可视宽度内。
     layoutExpandPanel() {
-      if (!this.$slots.expand || this.expandLayoutLock) return
+      if (!this.hasRowExpand || this.expandLayoutLock) return
       const wrap = this.$refs.wrap
       if (!wrap) return
       this.expandLayoutLock = true
       try {
-        const body = wrap.querySelector('.el-table__body-wrapper')
-        const fixedRight = wrap.querySelector('.el-table__fixed-right')
-        const fixedLeft = wrap.querySelector('.el-table__fixed:not(.el-table__fixed-right)')
-        const bodyWidth = body?.clientWidth || 0
-        let right = fixedRight?.getBoundingClientRect().width || 0
-        let left = fixedLeft && fixedLeft !== fixedRight ? fixedLeft.getBoundingClientRect().width || 0 : 0
-        if (left + right >= bodyWidth) {
-          left = 0
-          if (right >= bodyWidth) right = 0
-        }
-        const visible = Math.max(0, bodyWidth - right - left)
-        const nextWidth = `${Math.floor(visible)}px`
+        const tableEl = this.$refs.table?.$el || wrap.querySelector(':scope > .el-table')
+        const body = tableEl?.querySelector(':scope > .el-table__inner-wrapper > .el-table__body-wrapper')
+          || wrap.querySelector('.el-table__body-wrapper')
+        const scrollWrap = body?.querySelector(':scope > .el-scrollbar > .el-scrollbar__wrap') || body
+        const visible = Math.max(0, Math.floor(scrollWrap?.clientWidth || body?.clientWidth || 0))
+        const nextWidth = `${visible}px`
         if (visible > 0 && wrap.style.getPropertyValue('--wb-expand-width').trim() !== nextWidth) {
           wrap.style.setProperty('--wb-expand-width', nextWidth)
         }
-        const mainCell = wrap.querySelector('.el-table__body-wrapper .el-table__expanded-cell')
-        const fixedCells = [...wrap.querySelectorAll('.el-table__fixed-right .el-table__expanded-cell, .el-table__fixed:not(.el-table__fixed-right) .el-table__expanded-cell')]
-        const height = Math.round(mainCell?.getBoundingClientRect().height || 0)
-        fixedCells.forEach((fixedCell) => {
-          if (!height || Math.abs((parseFloat(fixedCell.style.height) || 0) - height) <= 1) return
-          fixedCell.style.height = `${height}px`
-          if (fixedCell.parentElement) fixedCell.parentElement.style.height = `${height}px`
-        })
+        const mainCell = body?.querySelector(':scope > .el-scrollbar > .el-scrollbar__wrap > .el-scrollbar__view > .el-table__body > tbody > tr > .el-table__expanded-cell')
+          || body?.querySelector('.el-table__expanded-cell')
         if (typeof ResizeObserver === 'undefined') return
         if (!this.expandObserver) {
           this.expandObserver = new ResizeObserver(() => this.scheduleExpandLayout())
         }
-        const watch = [body, fixedRight, fixedLeft, mainCell].filter(Boolean)
+        const watch = [wrap, body, scrollWrap, mainCell].filter(Boolean)
         const prev = this.expandWatching || []
         if (watch.length === prev.length && watch.every((el, index) => el === prev[index])) return
         this.expandObserver.disconnect()
@@ -750,11 +864,72 @@ export default {
   user-select: none;
 }
 
+.workbench-data-table.has-row-expand :deep(.wb-expand-trigger-col) {
+  padding: 0;
+}
+
+.workbench-data-table.has-row-expand :deep(.wb-expand-trigger-col .cell) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  overflow: visible;
+}
+
+.wb-expand-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+
+.wb-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 5px;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.wb-expand-btn:hover,
+.wb-expand-btn.is-expanded {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.wb-expand-btn:focus-visible {
+  color: var(--el-color-primary);
+  outline: 2px solid var(--el-color-primary-light-5);
+  outline-offset: 1px;
+}
+
+.wb-expand-icon {
+  font-size: 12px;
+  transition: transform 0.18s ease;
+}
+
+.wb-expand-btn.is-expanded .wb-expand-icon {
+  transform: rotate(90deg);
+}
+
 .workbench-data-table.has-row-expand :deep(.el-table__expand-column) {
   width: 0 !important;
   min-width: 0 !important;
   padding: 0 !important;
-  border: none !important;
+  border-right: none !important;
+  border-left: none !important;
 }
 
 .workbench-data-table.has-row-expand :deep(.el-table__expand-column .cell),
@@ -765,31 +940,26 @@ export default {
   overflow: hidden;
 }
 
-.workbench-data-table.has-row-expand :deep(.el-table__expanded-cell) {
+.workbench-data-table.has-row-expand :deep(td.el-table__cell.el-table__expanded-cell) {
   padding: 0;
-  background: var(--el-fill-color-lighter);
+  background-color: var(--el-fill-color-lighter) !important;
 }
 
 .wb-row-expand {
   position: sticky;
   left: 0;
-  z-index: 2;
+  z-index: 1;
   box-sizing: border-box;
   width: var(--wb-expand-width, 100%);
   max-width: 100%;
-  padding: 8px 12px 10px;
+  padding: 8px 14px 10px 36px;
+  overflow-x: auto;
 }
 
-.workbench-data-table.has-row-expand :deep(.el-table__fixed-right .wb-row-expand),
-.workbench-data-table.has-row-expand :deep(.el-table__fixed .wb-row-expand) {
-  display: none !important;
-}
-
-.workbench-data-table.has-row-expand :deep(.el-table__fixed-right .el-table__expanded-cell),
-.workbench-data-table.has-row-expand :deep(.el-table__fixed .el-table__expanded-cell) {
-  padding: 0 !important;
-  pointer-events: none;
-  background: var(--el-fill-color-lighter) !important;
+@media (max-width: 640px) {
+  .wb-row-expand {
+    padding-left: 12px;
+  }
 }
 
 .wb-cell-clip {

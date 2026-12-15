@@ -65,9 +65,11 @@
 
 ## 抽屉保存约定
 
-全站只有一种保存方式：**字段改完就保存这一个字段**（选择类 `@change`、输入类 `@blur`；`WorkbenchDrawerField` 的单行文本回车、多行文本 Ctrl+回车即失焦），不在关闭时攒一批再提交。关闭、切行、做行操作、刷新列表、切换视图前，`flushDrawer` 兜底：先让正在输入的框失焦走自己的保存，再把副本里和基线不同的字段补存，最后等这一行的保存全部完成。
+工作台抽屉采用**字段改完就保存这一个字段**（选择类 `@change`、输入类 `@blur`；`WorkbenchDrawerField` 的单行文本回车、多行文本 Ctrl+回车即失焦），不在关闭时攒一批再提交。关闭、切行、做行操作、刷新列表、切换视图前，`flushDrawer` 兜底：先让正在输入的框失焦走自己的保存，再把副本里和基线不同的字段补存，最后等这一行的保存全部完成。需要分区查看、编辑和取消的复杂记录用独立详情页，列表提供明确的「详情」入口。
 
-`WorkbenchDataTable` 只有页面传入 `#expand` 才多一列展开（默认没有，其它页面不出现、点行仍直接开抽屉）。展开内容包在 `.wb-row-expand`：点这块不算点行、不开关抽屉；`flushDrawer` 也会先让这块里正在输入的框失焦。转染与表达的 `PCR转染` 用它：点一下只展开板号与重轻链，再点同一行才开详情。
+`WorkbenchDataTable` 只有同时传入 `expand` 和 `#expand` 才显示独立展开列。转染与表达用箭头展开或收起明细，普通行单击直接打开抽屉。复制选区、点勾选列、操作列、链接、菜单或展开区都不切换抽屉。展开内容包在 `.wb-row-expand`，`flushDrawer` 会让其中正在输入的框先失焦。
+
+工作台和 Excel 的行操作按实际可见项留宽。合成与验证最多保留「详情、认领、更多」，无可用菜单项时不显示「更多」；菜单按当前行和权限生成。抽屉的关闭、上一条和下一条独立于行操作。
 
 选逐字段保存是因为：改完即入库，别人刷新就能看到；保存失败能定位到具体字段并当场退回；和 Excel 单格编辑、行内下拉走同一个入口，不会出现两条保存路径各管一部分。
 
@@ -273,9 +275,9 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 
 - [ ] 混入 `listPageMixin`（`utils/listPage.js`）。按需在前面加 `listTableLockMixin`、后面加 `workbenchHeaderMenuMixin`。
 - [ ] 要保留筛选的页面写独立 `listFilterKey`，`listQuery` 和表头条件自动存取，日期区间等用 `listFilterExtras()` / `restoreListFilterExtras(state)`。只在当前标签页记忆，退出登录清空。每次打开要按当天日期定位的页面不恢复旧周。
-- [ ] `show-jumper` 完整分页沿用原列表左对齐和间距；紧凑分页靠右。发现工作台、合成与验证传 `show-when-empty`，无结果时仍保留分页，其他页面默认隐藏空表分页。
+- [ ] `WorkbenchTableCard` 默认左对齐并带跳页；显式传 `:show-jumper="false"` 使用紧凑分页。发现工作台、合成与验证传 `show-when-empty`，无结果时仍保留分页，其他页面默认隐藏空表分页。
 - [ ] 普通分页在 `getList()` 返回 `this.loadListPage(列表接口, 错误文案, options)`，默认发送 `listQuery` 快照，可覆写 `listPayload()`。仅最后一次成功响应更新 `list`、`total`，再调用 `onPageLoaded(data)` 同步统计、抽屉或勾选。非分页区块可单独用 `listRequestMixin.loadLatestList`。过期请求不报错、不结束新请求的加载状态。需要先补存的工作台仍用 `workbenchCrudMixin`。
-- [ ] 单关键词筛选用 `WorkbenchKeywordFilter`，回车或清空输入触发查询，重置和右键查询清空条件。分页用 `WorkbenchPagination`，默认 20/50/100，可传 `page-sizes`。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
+- [ ] 单关键词筛选用 `WorkbenchKeywordFilter`，回车或清空输入触发查询，重置和右键查询清空条件。`WorkbenchPagination` 默认 20/50/100/200/500；按接口上限覆盖 `page-sizes`，分组分页可传 `total-unit="组"`，总数与每页单位一致。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
 - [ ] 统计卡用 `WorkbenchStatusTiles`；`single-row` 保持窄屏一排。`WorkbenchRowActionGroup` 只处理行按钮布局和阻止点击冒泡，权限、事件和文案留在各页。
 - [ ] 顶部筛选调 `handleFilter()`，分页绑 `handleCurrentChange` / `handleSizeChange`；重置清空 `listQuery` 并调 `clearHeaderFilters()`。
 - [ ] `el-table` 绑 `:header-cell-class-name="headerCellClassName"` 和 `@header-click="onTableHeaderClick"`，有菜单的列写 `column-key`，表头插槽放 `WorkbenchHeaderLabel`；页面放 `WorkbenchHeaderMenu`，工具栏放 `WorkbenchHeaderFilterChip`。

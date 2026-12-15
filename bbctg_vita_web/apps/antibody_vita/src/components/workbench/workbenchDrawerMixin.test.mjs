@@ -3,6 +3,40 @@ import test from 'node:test'
 
 import mixin from './workbenchDrawerMixin.js'
 
+test('普通行单击开抽屉，当前行拖选、勾选和操作列留白都不跳转', () => {
+  const opened = []
+  const vm = { ...mixin.methods, openDrawer: row => opened.push(row.id) }
+  let selectedRow
+  const selection = {
+    rangeCount: 1, isCollapsed: false,
+    getRangeAt: () => ({ intersectsNode: node => node === selectedRow }),
+  }
+  const tr = { ownerDocument: { getSelection: () => selection } }
+  function click(id, element, detail = 1) {
+    const target = {
+      closest: selector => selector.split(', ').includes(element) ? {} : selector.includes('.el-table__row') ? tr : null,
+    }
+    vm.onWorkbenchRowClick({ id }, {}, { target, detail, clientX: 50, clientY: 10 })
+  }
+  selectedRow = tr
+  click(1)
+  selectedRow = {}
+  click(2)
+  selectedRow = tr
+  selection.isCollapsed = true
+  click(3)
+  for (const element of ['a', 'button', 'input', '.el-table-column--selection', '.action-column-cell',
+    '.wb-expand-trigger-col', '.wb-row-expand', '.el-dropdown', '.el-table__expanded-cell']) click(4, element)
+  vm.rowPress = { row: tr, x: 12, y: 10 }
+  click(5)
+  vm.rowPress = { row: tr, x: 48, y: 10 }
+  click(6)
+  vm.rowPress = { row: tr, x: 12, y: 10 }
+  click(7, undefined, 0)
+  assert.deepEqual(opened, [2, 3, 6, 7])
+  assert.equal(vm.workbenchRowClickIgnored(), false)
+})
+
 function page() {
   const row = { id: 1, title: '旧标题', labels: ['旧值'], note: '原文', extra: '旧附注' }
   const vm = {

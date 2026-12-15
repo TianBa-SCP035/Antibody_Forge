@@ -7,7 +7,8 @@ defineProps({
   query: { type: Object, required: true },
   total: { type: Number, required: true },
   pageSizes: { type: Array, default: undefined },
-  showJumper: Boolean,
+  totalUnit: { type: String, default: '' },
+  showJumper: { type: Boolean, default: true },
   showWhenEmpty: Boolean,
 })
 defineEmits(['size-change', 'current-change'])
@@ -20,6 +21,7 @@ defineEmits(['size-change', 'current-change'])
       :query="query"
       :total="total"
       :page-sizes="pageSizes"
+      :total-unit="totalUnit"
       :show-jumper="showJumper"
       :show-when-empty="showWhenEmpty"
       @size-change="$emit('size-change', $event)"
@@ -42,7 +44,7 @@ defineEmits(['size-change', 'current-change'])
 
   .list-table-card :deep(.el-pager) {
     flex-wrap: wrap;
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
 }
 </style>

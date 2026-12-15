@@ -159,9 +159,10 @@
         class="list-data-table"
         style="width: 100%"
         row-key="id"
-        :expand-row-keys="pcrExpandKeys"
+        :expand="pcrExpand"
         :header-menu-states="headerMenuStates"
         :row-class-name="workbenchRowClassName"
+        @expand-toggle="togglePcrExpand"
         @header-menu="openHeaderMenu"
         @row-click="onWorkbenchRowClick"
         @row-contextmenu="onWorkbenchRowContextMenu"
@@ -169,7 +170,7 @@
         <template #expand="{ row }">
           <TransfectionPcrRows
             v-if="pcrExpandKeys.includes(row.id)"
-            :key="row.id"
+            :key="`${row.id}-${pcrRowVersions[row.id] || 0}`"
             :order-id="row.id"
             :rows="pcrRowsFor(row)"
             :can-edit="canEdit"
@@ -596,6 +597,7 @@ export default {
       listLoaded: false,
       consumingFocus: false,
       pcrExpandedId: null,
+      pcrRowVersions: {},
       fillReservedByOrder: {},
     }
   },
@@ -655,11 +657,16 @@ export default {
     },
     pcrExpandKeys() {
       if (this.pcrExpandedId == null) return []
-      const row = this.editingRow?.id === this.pcrExpandedId
-        ? this.editingRow
-        : this.list.find((item) => item.id === this.pcrExpandedId)
-      if (!row || row.transfection_type !== TYPE_PCR) return []
+      const row = this.list.find((item) => item.id === this.pcrExpandedId)
+      if (!this.isPcrOrder(row)) return []
       return [this.pcrExpandedId]
+    },
+    pcrExpand() {
+      return {
+        keys: this.pcrExpandKeys,
+        expandable: this.isPcrOrder,
+        label: '板号与重轻链',
+      }
     },
   },
   watch: {
@@ -799,44 +806,93 @@ export default {
         this.synthesisMatchHint = ''
       }
     },
-    pcrRowsFor(row) {
-      if (this.editingRow?.id === row?.id) return this.editingRow.pcr_rows
-      return row?.pcr_rows
+    isPcrOrder(row) {
+      return row?.transfection_type === TYPE_PCR
     },
-    onDrawerOpened(row) {
-      this.pcrExpandedId = row?.transfection_type === TYPE_PCR ? row.id : null
+    pcrRowsFor(row) {
+      const current = this.list.find((item) => item.id === row?.id) || row
+      return current?.pcr_rows
     },
     blurPcrExpand() {
+      if (typeof document === 'undefined' || typeof HTMLElement === 'undefined') return
       const active = document.activeElement
       if (active instanceof HTMLElement && active.closest('.wb-row-expand')) active.blur()
     },
-    onWorkbenchRowClick(row, _column, event) {
-      if (this.workbenchRowClickIgnored(event)) return
-      if (row?.transfection_type !== TYPE_PCR) {
-        this.blurPcrExpand()
-        this.pcrExpandedId = null
-        this.openDrawer(row)
-        return
+    hasInvalidPcrExpandInput() {
+      if (typeof document === 'undefined' || this.pcrExpandedId == null) return false
+      const root = this.$refs?.workbenchTable?.$el || document
+      const limits = [64, 128, 128]
+      for (const cell of root.querySelectorAll?.('.wb-row-expand [data-pcr-col]') || []) {
+        const col = Number(cell.getAttribute('data-pcr-col'))
+        const input = cell.querySelector?.('input')
+        const text = String(input?.value ?? '').trim()
+        if (!text) continue
+        if (col === 3 && !/^\d+$/.test(text)) return true
+        if (limits[col] && text.length > limits[col]) return true
       }
-      this.onPcrRowClick(row)
+      return false
     },
-    onPcrRowClick(row) {
-      this.blurPcrExpand()
-      if (this.pcrExpandedId !== row.id) {
-        if (this.drawerVisible) this.closeDrawer()
-        this.pcrExpandedId = row.id
-        return
+    workbenchRowClickIgnored(event) {
+      return workbenchDrawerMixin.methods.workbenchRowClickIgnored.call(this, event)
+        || Boolean(event?.target?.closest?.('.wb-expand-trigger-col, .wb-expand-cell, .wb-expand-btn'))
+    },
+    async togglePcrExpand(row) {
+      if (!row?.id || !this.isPcrOrder(row)) return
+      const currentId = this.pcrExpandedId
+      if (currentId != null) {
+        if (this.hasInvalidPcrExpandInput()) {
+          this.blurPcrExpand()
+          return
+        }
+        this.blurPcrExpand()
+        if (!await this.awaitRowSaves(currentId)) return
       }
-      this.openDrawer(row)
+      if (this.pcrExpandedId !== currentId) return
+      if (!this.isPcrOrder(this.list.find((item) => item.id === row.id) || row)) return
+      this.pcrExpandedId = currentId === row.id ? null : row.id
     },
     onPcrRowsChange(row, rows) {
-      if (!this.canEdit || row.id !== this.pcrExpandedId) return
-      const source = this.editingRow?.id === this.pcrExpandedId
-        ? this.editingRow
-        : this.list.find((item) => item.id === this.pcrExpandedId)
-      if (!source || source.transfection_type !== TYPE_PCR) return
+      if (!this.canEdit || row?.id !== this.pcrExpandedId) return
+      const source = this.list.find((item) => item.id === row.id) || row
+      if (!this.isPcrOrder(source)) return
       source.pcr_rows = rows
-      this.persistRow(source, 'pcr_rows')
+      return this.persistRow(source, 'pcr_rows')
+    },
+    onListLoaded(data, options) {
+      workbenchCrudMixin.methods.onListLoaded.call(this, data, options)
+      if (this.pcrExpandedId != null && !this.list.some((row) => row.id === this.pcrExpandedId && this.isPcrOrder(row))) {
+        this.pcrExpandedId = null
+      }
+    },
+    applySavedFields(saved, fields) {
+      workbenchDrawerMixin.methods.applySavedFields.call(this, saved, fields)
+      if (saved?.id === this.pcrExpandedId && !this.isPcrOrder(saved)) {
+        this.pcrExpandedId = null
+      }
+    },
+    async flushAllEdits() {
+      if (this.hasInvalidPcrExpandInput()) {
+        this.blurPcrExpand()
+        return false
+      }
+      return workbenchDrawerMixin.methods.flushAllEdits.call(this)
+    },
+    async flushEditorForAction(row) {
+      if (row?.id && row.id === this.pcrExpandedId) {
+        if (this.hasInvalidPcrExpandInput()) {
+          this.blurPcrExpand()
+          return false
+        }
+        this.blurPcrExpand()
+      }
+      return workbenchDrawerMixin.methods.flushEditorForAction.call(this, row)
+    },
+    async toggleViewMode() {
+      if (!this.isExcelMode) {
+        if (!await this.flushAllEdits()) return
+        this.pcrExpandedId = null
+      }
+      return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     onPlateDraftInput(value) {
       if (!this.editingRow) return
@@ -850,7 +906,11 @@ export default {
       if (!this.normalizeDrawerValue(row, field)) return
       if (!force && this.rowFieldsUnchanged(row, fields)) return
       const code = row.synthesis_code
+      const pcrSnapshot = field === 'pcr_rows' ? this.drawerComparable('pcr_rows', row) : ''
       const saved = await this.submitRowFields(row, fields)
+      if (saved === null && field === 'pcr_rows' && this.drawerComparable('pcr_rows', row) !== pcrSnapshot) {
+        this.pcrRowVersions = { ...this.pcrRowVersions, [row.id]: (this.pcrRowVersions[row.id] || 0) + 1 }
+      }
       if (saved && field === 'synthesis_code' && this.editingRow === row && code === row.synthesis_code) {
         await this.refreshSynthesisMatches(row)
       }

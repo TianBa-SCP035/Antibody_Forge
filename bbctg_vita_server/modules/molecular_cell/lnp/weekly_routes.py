@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy.orm import Session
 
 from core.response import success
@@ -10,6 +10,7 @@ from modules.auth.permissions import UserContext, get_user_context, require, req
 from modules.molecular_cell.lnp import weekly_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.module_manage import can_manage
+from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.system.audit_routes import audit_quiet
 from utils.uploads import read_limited, upload_filename
 
@@ -47,6 +48,15 @@ class ConfirmBatchRequest(BaseModel):
     week_start: str | None = None
 
 
+class ConfirmPreviewRequest(BaseModel):
+    week_start: str
+
+
+class ScopedConfirmRequest(ConfirmPreviewRequest):
+    ids: list[StrictInt] = Field(min_length=1)
+    preview_token: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class RemarkRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: int = Field(gt=0)
@@ -67,6 +77,11 @@ class YieldRequest(BaseModel):
 
 def _viewer_name(user: SysUser) -> str:
     return (user.display_name or "").strip()
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def weekly_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
@@ -193,14 +208,30 @@ def confirm_row(
     return success(service.confirm(db, data.model_dump(), confirmed_by=_viewer_name(current_user)))
 
 
-@router.post("/confirm-batch", dependencies=[require(CONFIRM_PERMISSION, audit="批量确认每周LNP需求")])
-def confirm_rows(
-    data: ConfirmBatchRequest | None = None,
+@router.post(
+    "/confirm-preview",
+    dependencies=[require(CONFIRM_PERMISSION), audit_quiet("预览每周LNP待确认行", "lnp_weekly")],
+)
+def preview_confirm_rows(
+    data: ConfirmPreviewRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    payload = data.model_dump() if data else {}
-    return success(service.confirm_batch(db, payload.get("week_start"), actor=_viewer_name(current_user)))
+    return success(service.preview_confirm_batch(
+        db, data.week_start, actor=_viewer_name(current_user), actor_id=current_user.id,
+    ))
+
+
+@router.post("/confirm-batch", dependencies=[require(CONFIRM_PERMISSION, audit="批量确认每周LNP需求")])
+def confirm_rows(
+    data: ScopedConfirmRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.confirm_batch(
+        db, data.week_start, actor=_viewer_name(current_user), actor_id=current_user.id,
+        ids=data.ids, preview_token=data.preview_token,
+    ))
 
 
 @router.post("/return/list", dependencies=[require(PAGE_PERMISSION)])

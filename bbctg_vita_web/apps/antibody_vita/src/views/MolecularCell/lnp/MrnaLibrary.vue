@@ -1,10 +1,6 @@
 <template>
   <div class="workbench-list-page lnp-page">
-    <WorkbenchPageHeader
-      title="mRNA 库"
-      subtitle="批量入库无需填写位置，批量出库审核通过后扣减库存。"
-      :summary="`预警 ${alertCount} 条`"
-    >
+    <AdvancedOpsBar v-model="showAdvancedOps">
       <div class="action-pair">
         <ElButton @click="downloadStockTemplate">入库模板</ElButton>
         <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
@@ -17,12 +13,20 @@
           <ElButton :loading="importingCheckout">批量出库</ElButton>
         </ElUpload>
       </div>
-      <ElButton v-if="canEdit" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
+      <ElButton v-if="canEdit" :icon="Upload" @click="showAdvancedOps = false; qcBatchVisible = true">批量上传</ElButton>
+    </AdvancedOpsBar>
+    <WorkbenchPageHeader
+      title="mRNA 库"
+      subtitle="模板与批量操作在查询旁的高级操作中。"
+      :summary="`预警 ${alertCount} 条`"
+    >
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
+      v-model:advanced="showAdvancedOps"
+      :advanced-title="canEdit ? '高级操作：模板与批量操作' : '高级操作：下载模板'"
       placeholder="项目编号、库编号、靶点、种属、区段、批号"
       @search="handleFilter"
       @reset="reset"
@@ -139,14 +143,14 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="640px"
+      size="min(640px, 100vw)"
       label-width="108px"
       title-mark
       :title="editingRow?.target_name || 'mRNA 入库'"
       :row="editingRow"
       :sections="editorSections"
-      :has-prev="hasPrev"
-      :has-next="hasNext"
+      :has-prev="hasPrevEditor"
+      :has-next="hasNextEditor"
       @shift="shiftEditor"
     >
       <template v-if="canEdit" #actions>
@@ -155,9 +159,17 @@
       <template #field="{ field }">
         <span v-if="!canEdit || readonlyKeys.has(field.key)">{{ display(field.key) }}</span>
         <ElInput
-          v-else-if="editingRow"
-          v-model="editingRow[field.key]"
+          v-else-if="field.key === 'locations'"
+          :model-value="stockInputValue(editingRow, field.key)"
           clearable
+          @update:model-value="editingRow.locations = $event"
+          @blur="saveManual(field.key)"
+        />
+        <WorkbenchDrawerField
+          v-else
+          :field="field"
+          :value="editingRow[field.key]"
+          @input="editingRow[field.key] = $event"
           @blur="saveManual(field.key)"
         />
       </template>
@@ -192,7 +204,7 @@
       v-if="canEdit"
       v-model="qcBatchVisible"
       title="批量上传"
-      width="480px"
+      width="min(480px, 94vw)"
       append-to-body
       :close-on-click-modal="!uploading"
       :close-on-press-escape="!uploading"
@@ -243,6 +255,7 @@ import {
   ElUpload,
 } from 'element-plus'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -267,11 +280,14 @@ import {
 } from '#/api/molecularMrna'
 import {
   WorkbenchDrawer,
+  WorkbenchDrawerField,
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   WorkbenchSheet,
   WorkbenchViewToggle,
+  workbenchCrudMixin,
+  workbenchDrawerMixin,
   workbenchExcelMixin,
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
@@ -285,12 +301,14 @@ import { FIELDS, HEADER_MENU_COLUMNS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, S
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
-const EDITABLE = ['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no', 'order_qty', 'conc', 'tube_volume', 'tube_count', 'locations']
+const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no'])
+const QUANTITY_FIELDS = new Set(['conc', 'tube_volume', 'tube_count'])
 
 export default {
   name: 'MrnaLibrary',
   listFilterKey: 'mrnaLibrary',
   components: {
+    AdvancedOpsBar,
     ElButton,
     ElImage,
     ElInput,
@@ -306,6 +324,7 @@ export default {
     ElDialog,
     ElUpload,
     WorkbenchDrawer,
+    WorkbenchDrawerField,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
@@ -315,6 +334,8 @@ export default {
   mixins: [
     listPageMixin,
     workbenchExcelMixin,
+    workbenchDrawerMixin,
+    workbenchCrudMixin,
     workbenchHeaderMenuMixin,
     orderListHeaders('mrna-library', HEADER_MENU_COLUMNS),
   ],
@@ -338,6 +359,7 @@ export default {
       excelRowSelectKey: 'id',
       listTableHeight: 480,
       loading: false,
+      showAdvancedOps: false,
       creating: false,
       deletingId: null,
       uploading: false,
@@ -356,9 +378,9 @@ export default {
       detailQcFailed: false,
       detailQcSeq: 0,
       listQuery: { page: 1, limit: 50, keyword: '', sort_field: '', sort_dir: '' },
-      drawerVisible: false,
-      editingRow: null,
-      manualSnapshot: {},
+      drawerSeq: 0,
+      stockSaves: new Map(),
+      stockReload: null,
       readonlyKeys: new Set(['location_text', 'inbound_total', 'outbound_total', 'stock_total', 'stock_alert']),
     }
   },
@@ -398,16 +420,6 @@ export default {
         },
       ]
     },
-    editorIndex() {
-      if (!this.editingRow?.id) return -1
-      return this.list.findIndex((item) => item.id === this.editingRow.id)
-    },
-    hasPrev() {
-      return this.editorIndex > 0
-    },
-    hasNext() {
-      return this.editorIndex >= 0 && this.editorIndex < this.list.length - 1
-    },
     detailQcGroups() {
       const order = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
       return order
@@ -420,11 +432,14 @@ export default {
   },
   watch: {
     drawerVisible(open) {
-      if (!open) this.clearDetailQc()
+      if (!open) {
+        this.drawerSeq += 1
+        this.clearDetailQc()
+      }
     },
   },
   created() {
-    this.getList()
+    this.getList({ flushEditor: false })
   },
   beforeUnmount() {
     this.clearDetailQc()
@@ -458,26 +473,90 @@ export default {
       if (reason === 'length' && key === 'library_no') return `${label}不能超过 64 个字符`
       return ''
     },
-    rowSavePayload(row, fields) {
-      const payload = workbenchExcelMixin.methods.rowSavePayload.call(this, row, fields)
+    // 这里只维护靶点名称，没有与之成对的靶点编号。
+    applySheetTargetText() {
+      return true
+    },
+    canEditField(_row, key) {
+      return this.canEdit && (key === 'locations' || SHEET_EDITABLE.has(key))
+    },
+    drawerValueKeys(key) {
+      return key === 'locations' || key === 'location_text' ? ['locations', 'location_text'] : [key]
+    },
+    drawerComparable(key, row) {
+      return String(this.stockInputValue(row, key))
+    },
+    rowPayload(row, fields) {
+      const payload = workbenchExcelMixin.methods.rowPayload.call(this, row, fields)
+      // 在公共 rowSavePayload 取基线之前换成接口键，旧值始终是列表里的位置数组。
       if (Object.prototype.hasOwnProperty.call(payload, 'location_text')) {
         payload.locations = payload.location_text
         delete payload.location_text
+      } else if (fields.includes('locations')) {
+        payload.locations = this.stockInputValue(row, 'locations').split(/[、,，\s]+/).filter(Boolean)
       }
       return payload
     },
-    async persistRow(row, key) {
-      if (!row?.id || this.sheetCellLockReason(row, key)) return null
-      try {
-        const saved = await saveMrnaStock(this.rowSavePayload(row, [key]))
-        this.patchExistingListRow(saved)
-        if (this.editingRow?.id === saved.id) this.syncEditingStock(saved, key, row[key])
-        return saved
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '保存失败' } })
-        await this.getList()
-        return null
+    savedFieldKeys(fields) {
+      const keys = new Set(fields.flatMap((key) => this.drawerValueKeys(key)))
+      if (keys.has('tube_count')) {
+        keys.add('locations')
+        keys.add('location_text')
       }
+      if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
+        for (const key of ['inbound_total', 'outbound_total', 'stock_total', 'stock_alert']) keys.add(key)
+      }
+      return keys
+    },
+    applySavedFields(saved, fields) {
+      if (!saved?.id) return
+      // 只推进已经回填到页面的基线；同一行另一格仍可能在输入。
+      const next = { ...this.rowBaselines.get(saved.id), id: saved.id }
+      for (const key of this.savedFieldKeys(fields)) {
+        if (key in saved) next[key] = saved[key]
+      }
+      workbenchDrawerMixin.methods.applySavedFields.call(this, next, fields)
+    },
+    syncDrawerRowFields(source, keys = Object.keys(source)) {
+      // 刚改回旧值时和基线相同，也不能被前一笔回包覆盖。正在提交的格子由 saveRowField 核对后回填。
+      const available = [...keys].filter((key) => !this.stockSaves.has(`${source.id}:${key}`))
+      workbenchDrawerMixin.methods.syncDrawerRowFields.call(this, source, available)
+    },
+    persistRow(row, field) {
+      const key = field === 'target_codes' ? 'target_name' : field
+      if (!row?.id || !this.canEditField(row, key)) return null
+      // 失焦和切行补存可能同时触发；同一笔只排队一次，失败也不能被重复提交掩盖。
+      const id = `${row.id}:${key}`
+      const pending = this.stockSaves.get(id)
+      const value = this.drawerComparable(key, row)
+      if (pending?.value === value) return pending.task
+      const task = workbenchDrawerMixin.methods.persistRow.call(this, row, key).finally(() => {
+        if (this.stockSaves.get(id)?.task === task) this.stockSaves.delete(id)
+      })
+      this.stockSaves.set(id, { value, task })
+      return task
+    },
+    async saveRowField(row, key) {
+      if (!this.canEditField(row, key)) return null
+      if (key !== 'locations' && !this.normalizeDrawerValue(row, key)) return null
+      if (this.rowFieldsUnchanged(row, [key])) return
+      const sent = this.drawerComparable(key, row)
+      const saved = await this.submitRowFields(row, [key], { reload: { failedRowId: row.id, failedKey: key } })
+      if (!saved) return null
+      if (this.editingId === row.id && this.drawerComparable(key, this.editingRow) === sent) {
+        this.editingRow[key] = this.cloneSheetValue(saved[key])
+      }
+      const { keyword, sort_field } = this.listQuery
+      const refresh = QUANTITY_FIELDS.has(key) || this.headerFilters[key] || sort_field === key
+        || (keyword?.trim() && KEYWORD_FIELDS.has(key))
+      // 翻页本身会拉新列表；失焦后的静默刷新不能再去 blur 刚接手输入的控件。
+      if ((refresh || this.stockReload) && !this.loading) await this.getList({ flushEditor: false, silent: true })
+      return saved
+    },
+    saveSheetCells(cells, options) {
+      const operation = workbenchExcelMixin.methods.saveSheetCells.call(this, cells, options)
+      this.pendingSheetOps.add(operation)
+      return operation.finally(() => this.pendingSheetOps.delete(operation))
     },
     async saveSheetPasteItems(entries) {
       if (!this.canEdit) return null
@@ -488,7 +567,8 @@ export default {
       return workbenchExcelMixin.methods.resetSheetColumnOrder.call(this)
     },
     async toggleViewMode() {
-      if (!this.isExcelMode) this.drawerVisible = false
+      if (!await this.flushAllEdits()) return
+      this.discardDrawer()
       return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     display(key) {
@@ -499,15 +579,31 @@ export default {
       const value = row[key]
       return value == null || value === '' ? '—' : value
     },
-    getList(options = {}) {
-      return this.loadListPage(fetchMrnaStocks, '加载 mRNA 库失败', options)
-    },
-    onPageLoaded(data) {
-      this.alertCount = data?.stats?.alert || 0
-      if (this.editingRow?.id) {
-        const fresh = this.list.find((item) => item.id === this.editingRow.id)
-        if (fresh) this.syncEditingStock(fresh)
+    async getList(options = {}) {
+      const request = workbenchCrudMixin.methods.getList.call(this, options)
+      this.stockReload = options.silent ? { request, ...options } : null
+      try {
+        return await request
+      } finally {
+        if (this.stockReload?.request === request) this.stockReload = null
       }
+    },
+    acceptListRows() {
+      // 静默回读期间用户可能正在改另一格。保留那一格开始编辑时看到的值，不能把别人的更新当成已确认。
+      const row = this.editingRow
+      const before = this.rowBaselines.get(row?.id)
+      const dirty = this.drawerDirtyFields(row)
+      workbenchDrawerMixin.methods.acceptListRows.call(this)
+      if (!before || this.editingRow !== row) return
+      const current = this.rowBaselines.get(row.id)
+      const { failedRowId, failedKey } = this.stockReload || {}
+      const reverted = row.id === failedRowId ? this.drawerValueKeys(failedKey) : []
+      for (const key of dirty.flatMap((field) => this.drawerValueKeys(field))) {
+        if (!reverted.includes(key)) current[key] = before[key]
+      }
+    },
+    onListLoaded(data) {
+      this.alertCount = data?.stats?.alert || 0
     },
     clearDetailQc() {
       this.detailQcSeq += 1
@@ -573,91 +669,49 @@ export default {
       }
       return row?.[key] ?? ''
     },
-    updateListRow(saved) {
-      if (!saved?.id) return
-      const index = this.list.findIndex((item) => item.id === saved.id)
-      if (index < 0) return
-      this.list.splice(index, 1, { ...this.list[index], ...saved })
-    },
     applyStock(row) {
-      this.editingRow = {
-        ...row,
-        locations: this.stockInputValue(row, 'locations'),
-      }
-      this.manualSnapshot = Object.fromEntries(EDITABLE.map((key) => [key, this.editingRow[key] ?? '']))
+      this.editingId = row.id
+      this.editingRow = this.cloneSheetValue(row)
+      if (!this.rowBaselines.has(row.id)) this.updateRowBaseline(row)
     },
-    syncEditingStock(saved, savedKey = null, sentValue = undefined) {
-      this.updateListRow(saved)
-      if (!this.editingRow || this.editingRow.id !== saved.id) return
-      const next = {
-        ...this.editingRow,
-        ...saved,
-        locations: this.stockInputValue(saved, 'locations'),
-      }
-      for (const key of EDITABLE) {
-        const currentVal = this.editingRow[key] ?? ''
-        const snapVal = this.manualSnapshot[key] ?? ''
-        const serverVal = this.stockInputValue(saved, key)
-        if (key === savedKey) {
-          this.manualSnapshot[key] = serverVal
-          if (String(currentVal) !== String(sentValue ?? '')) {
-            next[key] = this.editingRow[key]
-          }
-        } else if (String(currentVal) !== String(snapVal)) {
-          next[key] = this.editingRow[key]
-        } else {
-          this.manualSnapshot[key] = serverVal
-        }
-      }
-      this.editingRow = next
-    },
-    shiftEditor(step) {
-      const next = this.list[this.editorIndex + step]
-      if (!next) return
-      this.applyStock(next)
-      this.loadDetailQc(next.id)
-    },
-    openDrawer(row, _column, event) {
+    async openDrawer(row, _column, event) {
       const selection = event?.view?.getSelection()
       if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
+      if (!row?.id) return
+      const seq = ++this.drawerSeq
+      if (this.drawerVisible || this.isExcelMode || this.rowSaveChains?.size) {
+        if (!await this.flushAllEdits() || seq !== this.drawerSeq || this.listDisposed) return
+        row = this.list.find((item) => item.id === row.id)
+        if (!row) return
+      }
       this.applyStock(row)
       this.drawerVisible = true
-      this.loadDetailQc(row?.id)
+      this.loadDetailQc(row.id)
     },
     async createStock() {
       if (!this.canEdit || this.creating) return
       this.creating = true
       try {
+        if (!await this.flushAllEdits()) return
+        const seq = this.drawerSeq
+        const current = this.listRequest.peek()
         const saved = await saveMrnaStock({})
-        await this.getList()
-        const fresh = this.list.find((item) => item.id === saved.id) || saved
-        this.openDrawer(fresh)
         ElMessage.success('已建一条空库存')
+        if (!current() || seq !== this.drawerSeq) return
+        this.listQuery.page = 1
+        if (!await this.getList() || seq !== this.drawerSeq) return
+        const fresh = this.list.find((item) => item.id === saved.id) || saved
+        this.applyStock(fresh)
+        this.drawerVisible = true
+        this.loadDetailQc(fresh.id)
       } catch (error) {
         notifyApiError(error, { messages: { default: '入库失败' } })
       } finally {
         this.creating = false
       }
     },
-    async saveManual(key) {
-      const row = this.editingRow
-      if (!this.canEdit || !row?.id) return
-      const rowId = row.id
-      const prevSnap = this.manualSnapshot[key] ?? ''
-      const value = row[key] ?? ''
-      if (String(value) === String(prevSnap)) return
-      const payload = { id: rowId, [key]: value }
-      if (key === 'locations') payload.locations = String(value || '').split(/[、,，\s]+/).filter(Boolean)
-      try {
-        const saved = await saveMrnaStock(payload)
-        this.syncEditingStock(saved, key, value)
-        this.getList()
-      } catch (error) {
-        if (this.editingRow?.id === rowId) {
-          this.editingRow[key] = prevSnap
-        }
-        notifyApiError(error, { messages: { default: '保存失败' } })
-      }
+    saveManual(key) {
+      return this.persistRow(this.editingRow, key)
     },
     async deleteRow(row) {
       if (!this.canManage || !row?.id || this.deletingId) return
@@ -672,11 +726,9 @@ export default {
       }
       this.deletingId = row.id
       try {
+        if (!await this.flushEditorForAction(row)) return
         await deleteMrnaStock(row.id)
-        if (this.editingRow?.id === row.id) {
-          this.drawerVisible = false
-          this.editingRow = null
-        }
+        this.discardDrawer(row.id)
         ElMessage.success('已删除')
         await this.getList()
       } catch (error) {
@@ -687,13 +739,15 @@ export default {
     },
     async askCheckout() {
       if (!this.canEdit || !this.editingRow?.id) return
+      const row = this.editingRow
+      if (!await this.flushEditorForAction(row) || row !== this.editingRow) return
       try {
         const { value } = await ElMessageBox.prompt('出库量', '申请出库', {
           inputPattern: /^(?:0|[1-9]\d*)(?:\.\d+)?$/,
           inputErrorMessage: '出库量要写成大于 0 的数字',
         })
-        if (!this.canEdit) return
-        await submitMrnaCheckout({ stock_id: this.editingRow.id, quantity: value })
+        if (!this.canEdit || row !== this.editingRow) return
+        await submitMrnaCheckout({ stock_id: row.id, quantity: value })
         ElMessage.success('已提交审核')
       } catch (error) {
         if (error === 'cancel' || error === 'close') return

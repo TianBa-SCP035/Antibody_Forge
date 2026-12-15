@@ -33,6 +33,7 @@ from modules.molecular_cell.lnp.amount import (
 from modules.molecular_cell.lnp.caption import match_stock, parse_caption_lines
 from modules.molecular_cell.lnp.location import extend_locations, parse_location_text, require_consecutive
 from modules.molecular_cell.order_list_headers import list_order
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local
 from utils.excel import build_list_workbook, xlsx_response
 from utils.filter_values import like_contains
@@ -262,13 +263,31 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _write_stock(db: Session, data: dict[str, Any], created_by: str | None = None) -> _S:
-    payload = dict(data or {})
-    row_id = parse_row_id(payload.get("id"))
-    if payload.get("id") not in (None, "") and row_id is None:
-        raise ValueError("库存 ID 不正确")
+def _write_stocks(db: Session, items: list[dict[str, Any]], created_by: str | None) -> list[_S]:
+    payloads, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="库存 ID 不正确",
+        duplicate_message="同一条库存不能重复提交",
+        allow_empty=False,
+        empty_message="没有要保存的库存",
+    )
+    # 位置分配仍先锁住整库。整批旧值核对完毕后才逐条写入，保留原有的位置占用检查。
     lock_queue(db, _S)
-    if row_id is None:
+    locked = lock_rows_by_id(db, _S, row_ids, missing_message=MISSING_STOCK)
+    prepared = []
+    for payload in payloads:
+        row_id = parse_row_id(payload.get("id"))
+        row = locked[row_id] if row_id is not None else None
+        expected = payload.pop("_expected", None)
+        if row is not None and expected:
+            check_expected(serialize_stock(row), expected, fields=(*EDITABLE, "locations", "inbound_total"))
+        prepared.append((row, payload))
+    return [_write_stock(db, row, payload, created_by) for row, payload in prepared]
+
+
+def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_by: str | None) -> _S:
+    creating = row is None
+    if row is None:
         target = clean_field(FIELDS["target_name"], payload.get("target_name")) if "target_name" in payload else None
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else None
         if _same_batch_exists(db, target, batch, None):
@@ -276,7 +295,6 @@ def _write_stock(db: Session, data: dict[str, Any], created_by: str | None = Non
         row = _S(created_by=(created_by or "").strip() or None, locations=[])
         db.add(row)
     else:
-        row = load_stock(db, row_id, lock=True)
         target = clean_field(FIELDS["target_name"], payload.get("target_name")) if "target_name" in payload else row.target_name
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else row.batch_no
         if _same_batch_exists(db, target, batch, row.id):
@@ -289,7 +307,7 @@ def _write_stock(db: Session, data: dict[str, Any], created_by: str | None = Non
     except IntegrityError:
         db.rollback()
         raise ValueError("库编号不能重复") from None
-    if row_id is None:
+    if creating:
         remember_new(db, "mrna_library", row.id)
     return row
 
@@ -309,7 +327,7 @@ def _sync_lnp_prep(db: Session) -> None:
 
 
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
-    row = _write_stock(db, data, created_by)
+    row = _write_stocks(db, [data or {}], created_by)[0]
     _commit_stock(db)
     _sync_lnp_prep(db)
     db.refresh(row)
@@ -318,12 +336,8 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
 
 def save_batch(db: Session, items: list[dict[str, Any]], created_by: str | None = None) -> dict[str, Any]:
     """Excel 一次改多行。任一格不合法就整批不写。"""
-    if not items:
-        raise ValueError("没有要保存的库存")
-    saved: list[_S] = []
     try:
-        for item in items:
-            saved.append(_write_stock(db, item or {}, created_by))
+        saved = _write_stocks(db, items, created_by)
         _commit_stock(db)
         _sync_lnp_prep(db)
     except Exception:

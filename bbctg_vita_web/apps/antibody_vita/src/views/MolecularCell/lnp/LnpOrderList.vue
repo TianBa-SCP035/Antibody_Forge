@@ -201,7 +201,7 @@
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" class-name="action-column-cell">
+        <ElTableColumn v-if="canManage" label="操作" fixed="right" width="96" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
@@ -231,13 +231,16 @@
       :sections="editorSections"
       :has-prev="hasPrev"
       :has-next="hasNext"
+      :before-close="closeOrder"
       @shift="shiftEditor"
     >
       <template #meta>
         <p v-if="editingRow" class="drawer-header-meta">
           {{ editingRow.order_kind }} · {{ editingRow.status }}
-          <template v-if="editingRow.gap_note"> · {{ editingRow.gap_note }}</template>
         </p>
+      </template>
+      <template v-if="saveFailed" #actions>
+        <ElButton size="small" @click="discardDraft">放弃修改并刷新</ElButton>
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'progress' && editingRow" class="stamp-cell">
@@ -278,14 +281,6 @@
           {{ display(field.key) }}
           <span v-if="field.key === 'mrna_type' && editingRow?.type_mismatch" class="type-mismatch">不一致</span>
         </span>
-        <ElSelect
-          v-else-if="field.key === 'project_level' && editingRow"
-          v-model="editingRow.project_level"
-          clearable
-          @change="saveManual('project_level')"
-        >
-          <ElOption v-for="item in levels" :key="item" :label="item" :value="item" />
-        </ElSelect>
         <div v-else-if="field.key === 'lipid' && editingRow" class="lipid-editor">
           <ElSelect :model-value="lipidChoice" clearable placeholder="选择脂质体" @change="pickLipid">
             <ElOption v-for="item in lipidPresets" :key="item" :label="item" :value="item" />
@@ -299,21 +294,6 @@
             @blur="saveCustomLipid"
           />
         </div>
-        <ElSelect
-          v-else-if="field.key === 'status' && editingRow"
-          v-model="editingRow.status"
-          @change="saveManual('status')"
-        >
-          <ElOption v-for="item in statuses" :key="item" :label="item" :value="item" />
-        </ElSelect>
-        <ElSelect
-          v-else-if="field.key === 'order_kind' && editingRow"
-          v-model="editingRow.order_kind"
-          @change="saveManual('order_kind')"
-        >
-          <ElOption label="常规" value="常规" />
-          <ElOption label="冲击" value="冲击" />
-        </ElSelect>
         <div v-else-if="field.key === 'mrna_type' && editingRow" class="mrna-cell">
           <ElSelect
             class="mrna-cell-control"
@@ -340,10 +320,16 @@
           />
           <span v-if="editingRow.type_mismatch" class="type-mismatch">不一致</span>
         </div>
-        <ElInput
+        <WorkbenchDrawerField
           v-else-if="editingRow && editableKeys.has(field.key)"
-          v-model="editingRow[field.key]"
-          clearable
+          :field="field"
+          :value="editingRow[field.key]"
+          :kind="field.options ? 'select' : field.wide ? 'textarea' : 'text'"
+          :options="field.options"
+          :filterable="field.key === 'status'"
+          :clearable="field.key === 'project_level'"
+          @input="editingRow[field.key] = $event"
+          @change="editingRow[field.key] = $event; saveManual(field.key)"
           @blur="saveManual(field.key)"
         />
         <span v-else>{{ display(field.key) }}</span>
@@ -376,6 +362,7 @@ import { notifyApiError } from '#/api/errors'
 import { LNP_ORDER_EDIT, LNP_ORDER_PAGE, deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import {
   WorkbenchDrawer,
+  WorkbenchDrawerField,
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
@@ -459,6 +446,7 @@ export default {
     ElTable,
     ElTableColumn,
     WorkbenchDrawer,
+    WorkbenchDrawerField,
     WorkbenchStatusEditor,
   },
   setup() {
@@ -474,10 +462,10 @@ export default {
       lipidCustom: '',
       lipidOther: false,
       listMrnaUi: {},
-      listMrnaConfirmed: {},
-      mrnaSaveSeq: 0,
       mrnaQueued: {},
-      mrnaDraining: {},
+      pendingSaves: new Map(),
+      saveFailed: false,
+      navigationSeq: 0,
       mrnaSelectOpenId: null,
       mrnaBlurWaitingId: null,
       list: [],
@@ -513,9 +501,9 @@ export default {
           title: '下单',
           fields: [
             { key: 'lnp_order_id', label: '下单号' },
-            { key: 'order_kind', label: '类型' },
-            { key: 'project_level', label: '项目等级' },
-            { key: 'status', label: '状态' },
+            { key: 'order_kind', label: '类型', options: ['常规', '冲击'] },
+            { key: 'project_level', label: '项目等级', options: this.levels },
+            { key: 'status', label: '状态', options: this.statuses },
             { key: 'progress', label: '构建线性', wide: true },
             { key: 'project_code', label: '项目编号' },
             { key: 'target_name', label: '靶点' },
@@ -578,15 +566,22 @@ export default {
       if (text.includes('中')) return 'primary'
       return 'info'
     },
-    getList() {
-      this.invalidateMrnaDrafts()
+    async getList() {
+      if (!(await this.flushOrderEdits())) return false
       return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
+      if (!this.pendingSaves.size) this.listMrnaUi = {}
       if (this.editingRow?.id) {
         const fresh = this.list.find((item) => item.id === this.editingRow.id)
         if (fresh) this.syncEditingOrder(fresh)
+        else if (!this.dirtyKeys().length && !this.pendingSaves.size) {
+          this.drawerVisible = false
+          this.editingRow = null
+        } else {
+          ElMessage.warning('当前记录已不在列表中，仍保留未保存的修改')
+        }
       }
     },
     updateListRow(order) {
@@ -599,14 +594,54 @@ export default {
       const selection = event?.view?.getSelection()
       return selection && !selection.isCollapsed && selection.containsNode(event.target, true)
     },
-    openDrawer(row, _column, event) {
+    async openDrawer(row, _column, event) {
       if (this.hasCellSelection(event)) return
+      if (this.drawerVisible && this.editingRow?.id === row.id) return
+      const seq = ++this.navigationSeq
+      if (this.drawerVisible || this.pendingSaves?.size) {
+        if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
+        row = this.list.find((item) => item.id === row.id)
+        if (!row) return
+      }
       this.applyOrder(row)
       this.drawerVisible = true
+    },
+    async closeOrder(done) {
+      const seq = ++this.navigationSeq
+      if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
+      done()
+      this.editingRow = null
+    },
+    discardDraft() {
+      if (this.pendingSaves.size) return
+      this.saveFailed = false
+      this.drawerVisible = false
+      this.editingRow = null
+      this.listMrnaUi = {}
+      this.getList()
+    },
+    dirtyKeys() {
+      if (!this.canEdit || !this.editingRow) return []
+      return EDITABLE.filter((key) => String(this.editingRow[key] ?? '') !== String(this.manualSnapshot[key] ?? ''))
+    },
+    async flushOrderEdits() {
+      // 自定义输入框的 blur 可能还在等待下拉收起，不能在翻页时清空它的草稿。
+      if (this.canEdit) {
+        for (const row of this.list) {
+          if (this.listMrnaUi[row.id]?.dirty) this.commitCustomMrna(row)
+        }
+        for (const key of this.dirtyKeys()) this.saveManual(key)
+      }
+      while (this.pendingSaves.size) {
+        const results = await Promise.all([...this.pendingSaves.values()])
+        if (results.includes(false)) return false
+      }
+      return !this.dirtyKeys().length
     },
     applyOrder(order) {
       const next = { ...order }
       this.editingRow = next
+      this.saveFailed = false
       const lipid = String(next.lipid || '')
       this.lipidOther = Boolean(lipid) && !this.lipidPresets.includes(lipid)
       this.lipidCustom = this.lipidOther ? lipid : ''
@@ -620,6 +655,7 @@ export default {
       for (const key of EDITABLE) {
         const currentVal = this.editingRow[key] ?? ''
         const snapVal = this.manualSnapshot[key] ?? ''
+        if (!(key in order)) continue
         const serverVal = order[key] ?? ''
         if (key === savedKey) {
           this.manualSnapshot[key] = serverVal
@@ -636,12 +672,13 @@ export default {
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
-      if (next) this.applyOrder(next)
+      if (next) return this.openDrawer(next)
     },
     async pullOrders() {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.pulling) return
       this.pulling = true
       try {
+        if (!(await this.flushOrderEdits())) return
         const result = await pullLnpOrders()
         ElMessage.success(`带出 ${result?.created || 0} 张，更新 ${result?.updated || 0} 张`)
         this.getList()
@@ -655,8 +692,11 @@ export default {
       if (!this.canEdit || this.creating) return
       this.creating = true
       try {
+        if (!(await this.flushOrderEdits())) return
+        const seq = ++this.navigationSeq
         const saved = await saveLnpOrder({})
         await this.getList()
+        if (seq !== this.navigationSeq || this.dirtyKeys().length) return
         const fresh = this.list.find((item) => item.id === saved.id) || saved
         this.applyOrder(fresh)
         this.drawerVisible = true
@@ -667,31 +707,47 @@ export default {
         this.creating = false
       }
     },
-    async saveManual(key) {
+    saveManual(key) {
       const row = this.editingRow
       if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
-      const rowId = row.id
-      const prevSnap = this.manualSnapshot[key] ?? ''
-      const value = row[key] ?? ''
-      if (String(value) === String(prevSnap)) return
-      try {
-        const saved = await saveLnpOrder({ id: rowId, [key]: value })
-        this.syncEditingOrder(saved, key, value)
-      } catch (error) {
-        if (this.editingRow?.id === rowId) {
-          this.editingRow[key] = prevSnap
-        }
-        notifyApiError(error, { messages: { default: '保存失败' } })
-      }
+      return this.saveOrderField(row, key, row[key] ?? '')
     },
-    invalidateMrnaDrafts() {
-      this.mrnaSaveSeq += 1
-      this.mrnaQueued = {}
-      this.mrnaDraining = {}
-      this.listMrnaUi = {}
-      this.listMrnaConfirmed = {}
-      this.mrnaSelectOpenId = null
-      this.mrnaBlurWaitingId = null
+    saveOrderField(row, key, value) {
+      if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
+      const id = row.id
+      const pending = this.pendingSaves.get(id)
+      const drawer = this.editingRow?.id === id
+      const snapshot = drawer ? this.manualSnapshot : row
+      if (pending?.field === key && pending.value === value) return pending
+      if (!pending && String(value) === String(snapshot[key] ?? '')) return
+      if (drawer) this.editingRow[key] = value
+      // 同一行的响应包含整条记录。串行写入，让后一次修改以已确认的值为基线。
+      const save = Promise.resolve(pending).then(async () => {
+        const current = this.list.find((item) => item.id === id) || row
+        const expected = (drawer ? snapshot : current)[key] ?? ''
+        if (String(value) === String(expected)) return true
+        try {
+          const saved = await saveLnpOrder({ id, [key]: value, _expected: { [key]: expected } })
+          if (saved.id !== id) return false
+          const statusChanged = current.status !== saved.status
+          if (drawer && snapshot === this.manualSnapshot) this.syncEditingOrder(saved, key, value)
+          else this.syncEditingOrder(saved)
+          if (key === 'mrna_type' && this.mrnaQueued[id] === value && this.listMrnaUi[id]?.custom === value) {
+            this.clearListMrnaPending(id)
+          }
+          if (drawer && !this.dirtyKeys().length) this.saveFailed = false
+          this.refreshAfterSave(...new Set(statusChanged ? [key, 'status'] : [key]))
+          return true
+        } catch (error) {
+          if (drawer && snapshot === this.manualSnapshot) this.saveFailed = true
+          notifyApiError(error, { messages: { default: '保存失败' } })
+          return false
+        }
+      }).finally(() => {
+        if (this.pendingSaves.get(id) === save) this.pendingSaves.delete(id)
+      })
+      this.pendingSaves.set(id, Object.assign(save, { field: key, value }))
+      return save
     },
     listMrnaChoice(row) {
       const ui = this.listMrnaUi[row?.id]
@@ -720,19 +776,7 @@ export default {
     setListMrnaCustom(row, value) {
       if (!this.canEdit || !row?.id) return
       this.setListMrnaPending(row.id, value ?? '')
-    },
-    rememberConfirmedMrna(row) {
-      if (!row?.id) return
-      if (Object.prototype.hasOwnProperty.call(this.listMrnaConfirmed, row.id)) return
-      this.listMrnaConfirmed = { ...this.listMrnaConfirmed, [row.id]: row.mrna_type ?? '' }
-    },
-    restoreMrnaRow(row, previous) {
-      if (!row?.id) return
-      const current = this.list.find((item) => item.id === row.id) || row
-      current.mrna_type = previous ?? ''
-      const text = String(previous ?? '')
-      if (!text || this.mrnaTypes.includes(text)) this.clearListMrnaPending(row.id)
-      else this.setListMrnaPending(row.id, text)
+      this.listMrnaUi[row.id].dirty = true
     },
     markMrnaSelect(row) {
       if (!row?.id) return
@@ -775,66 +819,16 @@ export default {
     commitCustomMrna(row) {
       if (!this.canEdit || !row?.id) return
       const ui = this.listMrnaUi[row.id]
-      const stored = String(row.mrna_type || '')
-      const showingOther = Boolean(ui?.other) || (Boolean(stored) && !this.mrnaTypes.includes(stored))
-      if (!showingOther) return
-      const text = String((ui?.other ? ui.custom : stored) || '').trim()
+      if (!ui?.dirty) return
+      const text = String(ui.custom ?? '').trim()
       if (!text || this.mrnaTypes.includes(text)) this.clearListMrnaPending(row.id)
       else this.setListMrnaPending(row.id, text)
       this.enqueueMrnaSave(row, text)
     },
     enqueueMrnaSave(row, value) {
       if (!this.canEdit || !row?.id) return
-      this.rememberConfirmedMrna(row)
-      this.mrnaQueued = { ...this.mrnaQueued, [row.id]: value ?? '' }
-      this.drainMrnaSave(row.id)
-    },
-    async drainMrnaSave(id) {
-      if (!this.canEdit || this.mrnaDraining[id]) return
-      const epoch = this.mrnaSaveSeq
-      this.mrnaDraining = { ...this.mrnaDraining, [id]: true }
-      try {
-        while (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) {
-          if (!this.canEdit || this.mrnaSaveSeq !== epoch) return
-          const normalized = this.mrnaQueued[id] ?? ''
-          const queued = { ...this.mrnaQueued }
-          delete queued[id]
-          this.mrnaQueued = queued
-          const row = this.list.find((item) => item.id === id)
-          if (!row) continue
-          const previous = this.listMrnaConfirmed[id] ?? ''
-          if (String(normalized) === String(previous ?? '')) {
-            this.restoreMrnaRow(row, previous)
-            continue
-          }
-          row.mrna_type = normalized
-          try {
-            const saved = await saveLnpOrder({ id, mrna_type: normalized })
-            if (this.mrnaSaveSeq !== epoch) return
-            if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) continue
-            const savedType = saved?.mrna_type ?? ''
-            this.listMrnaConfirmed = { ...this.listMrnaConfirmed, [id]: savedType }
-            this.updateListRow(saved)
-            if (this.editingRow && !this.editingRow.sample && this.editingRow.id === id) {
-              this.syncEditingOrder(saved, 'mrna_type', normalized)
-            }
-            const fresh = this.list.find((item) => item.id === id) || row
-            this.restoreMrnaRow(fresh, savedType)
-          } catch (error) {
-            if (this.mrnaSaveSeq !== epoch) return
-            if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) continue
-            this.restoreMrnaRow(row, previous)
-            notifyApiError(error, { messages: { default: '保存失败' } })
-            break
-          }
-        }
-      } finally {
-        if (this.mrnaSaveSeq !== epoch) return
-        const draining = { ...this.mrnaDraining }
-        delete draining[id]
-        this.mrnaDraining = draining
-        if (Object.prototype.hasOwnProperty.call(this.mrnaQueued, id)) this.drainMrnaSave(id)
-      }
+      this.mrnaQueued[row.id] = value
+      return this.saveOrderField(row, 'mrna_type', value)
     },
     pickLipid(value) {
       if (!this.canEdit || !this.editingRow) return
@@ -883,18 +877,13 @@ export default {
       }
     },
     async stamp(row, action) {
-      if (!this.canEdit || !row?.id) return
+      if (!this.canEdit || !row?.id || this.stamping) return
       const key = `${row.id}:${action}`
-      if (this.stamping === key) return
       this.stamping = key
       try {
+        if (this.pendingSaves.size && !(await this.flushOrderEdits())) return
         const saved = await stampLnpOrder({ id: row.id, action })
-        this.updateListRow(saved)
-        if (this.editingRow && this.editingRow.id === row.id) {
-          this.syncEditingOrder(saved)
-          const lipid = String(saved.lipid || '')
-          this.lipidCustom = this.lipidPresets.includes(lipid) ? '' : lipid
-        }
+        this.syncEditingOrder(saved)
         return this.refreshAfterSave(STAMP_FIELDS[action], 'status')
       } catch (error) {
         notifyApiError(error, { messages: { default: '记录日期失败' } })
@@ -902,21 +891,9 @@ export default {
         if (this.stamping === key) this.stamping = ''
       }
     },
-    async saveStatus(row, value) {
+    saveStatus(row, value) {
       if (!this.canEdit || !row?.id) return
-      const previous = row.status
-      if (String(value) === String(previous)) return
-      row.status = value
-      try {
-        const saved = await saveLnpOrder({ id: row.id, status: value })
-        this.updateListRow(saved)
-        if (this.editingRow && !this.editingRow.sample && this.editingRow.id === row.id) {
-          this.syncEditingOrder(saved, 'status', value)
-        }
-      } catch (error) {
-        if (row.status === value) row.status = previous
-        notifyApiError(error, { messages: { default: '保存失败' } })
-      }
+      return this.saveOrderField(row, 'status', value)
     },
   },
 }

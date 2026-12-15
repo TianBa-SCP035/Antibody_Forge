@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hmac
+import json
 import shutil
 import tempfile
 from datetime import date, datetime, timedelta
@@ -13,9 +15,10 @@ from typing import Any
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
-from core.errors import ForbiddenError, NotFoundError
+from core.config import get_settings
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.immunology import SerumImmAntigen, SerumImmProject, SerumImmStep
 from models.molecular_cell import (
@@ -62,6 +65,7 @@ from utils.excel import (
     xlsx_response,
 )
 from utils.filter_values import like_contains
+from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses, header_sort_clauses
 from utils.model_fields import clean_field, model_fields
 from utils.normalize import parse_row_id
 from utils.pagination import paginate_select, parse_page_limit
@@ -200,7 +204,18 @@ def sees_confirmed_only(name: str | None) -> bool:
     return (name or "").strip() in CONFIRMED_ONLY_NAMES
 
 
-def _filters(data: dict[str, Any], monday: date, _viewer: str | None = None) -> list[Any]:
+HEADER_COLUMNS = {
+    "dose_date": HeaderColumn(_W.dose_date, "date"),
+    "project_code": HeaderColumn(_W.project_code),
+    "target_name": HeaderColumn(_W.target_name),
+    "species": HeaderColumn(_W.species),
+    "owner_name": HeaderColumn(_W.owner_name),
+}
+
+
+def _filters(
+    data: dict[str, Any], monday: date, _viewer: str | None = None, *, header_except: str | None = None,
+) -> list[Any]:
     filters = [_W.week_start == monday, _W.status == STATUS_DONE]
     keyword = str(data.get("keyword") or "").strip()
     if keyword:
@@ -210,8 +225,35 @@ def _filters(data: dict[str, Any], monday: date, _viewer: str | None = None) -> 
             like_contains(_W.species, keyword),
             like_contains(_W.antigen_name, keyword),
             like_contains(_W.lipid, keyword),
+            like_contains(_W.owner_name, keyword),
+            like_contains(_W.rna_kind, keyword),
         ))
+    exported = data.get("export_status")
+    if exported == "已导出":
+        filters.append(_W.exported_on.is_not(None))
+    elif exported == "未导出":
+        filters.append(_W.exported_on.is_(None))
+    elif exported:
+        raise ValueError("导出状态不正确")
+    filters.extend(header_filter_clauses(None, HEADER_COLUMNS, data.get("field_filters"), except_field=header_except))
     return filters
+
+
+def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    monday = parse_week_start(data.get("week_start"))
+    return header_column_values(
+        db, HEADER_COLUMNS, data,
+        lambda stmt, payload, field: stmt.where(*_filters(payload, monday, header_except=field)),
+        id_column=_W.id,
+    )
+
+
+def _header_order(data: dict[str, Any]) -> tuple:
+    column = HEADER_COLUMNS.get(str(data.get("sort_field") or ""))
+    direction = data.get("sort_dir")
+    if column is not None and direction in ("asc", "desc"):
+        return header_sort_clauses(column, direction, _W.id)
+    return ()
 
 
 def _stats(db: Session, data: dict[str, Any], monday: date, viewer: str | None = None) -> dict[str, int]:
@@ -409,9 +451,11 @@ def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
 
 
 def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any]) -> dict[str, Any]:
-    rows = list(db.scalars(select(_W).where(*filters)).all())
+    order = _header_order(payload)
+    rows = list(db.scalars(select(_W).where(*filters).order_by(*order)).all())
     boost_ids = boost_row_ids(db, rows)
-    rows.sort(key=lambda row: _confirmed_only_sort_key(row, row.id in boost_ids))
+    if not order:
+        rows.sort(key=lambda row: _confirmed_only_sort_key(row, row.id in boost_ids))
     page, limit = parse_page_limit(payload)
     total = len(rows)
     last_page = max(1, (total + limit - 1) // limit)
@@ -442,7 +486,7 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None, *, re
             select(_W).where(*filters),
             select(func.count()).select_from(_W).where(*filters),
             payload,
-            order_by=(_W.dose_date.asc(), _W.id.asc()),
+            order_by=_header_order(payload) or (_W.dose_date.asc(), _W.id.asc()),
             serialize_rows=lambda rows: [row.to_dict() for row in rows],
             clamp_page=True,
             stats=_stats(db, payload, monday, viewer),
@@ -505,23 +549,76 @@ def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) 
     return row.to_dict()
 
 
-def confirm_batch(db: Session, week_start: Any, actor: str | None = None) -> dict[str, Any]:
-    """确认当前周里负责人等于登录显示名、且还不是已确认的行。别人的行不动。"""
+def _confirm_week(week_start: Any) -> date:
     monday = parse_week_start(week_start)
-    name = (actor or "").strip()
-    if not name:
-        return {"confirmed": 0, "week_start": monday.isoformat()}
-    rows = db.scalars(
+    if week_start != monday.isoformat():
+        raise ValueError("请指定预览周的周一日期")
+    return monday
+
+
+def _pending_query(monday: date, name: str):
+    return (
         select(_W)
+        .options(load_only(
+            _W.id, _W.source_key, _W.updated_at, _W.status, _W.owner_name,
+            _W.project_code, _W.dose_date, _W.target_name, _W.species,
+        ))
         .where(
             _W.week_start == monday,
-            _W.status != STATUS_DONE,
+            _W.status.in_((STATUS_OPEN, "未确认")),
             _W.owner_name == name,
             ~_W.source_key.like("manual|%"),
         )
         .order_by(_W.id.asc())
-        .with_for_update()
-    ).all()
+        .execution_options(populate_existing=True)
+    )
+
+
+def _preview_token(monday: date, actor_id: int, name: str, rows: list[_W]) -> str:
+    # 无需保存预览状态。签名只覆盖预览过的行，新来的行不参与确认。
+    versions = [
+        (r.id, r.source_key, r.updated_at, r.status, r.project_code, r.dose_date, r.target_name, r.species)
+        for r in rows
+    ]
+    payload = json.dumps(["lnp-weekly-confirm", monday, actor_id, name, versions], default=str)
+    return hmac.digest(get_settings().secret_key.encode(), payload.encode(), "sha256").hex()
+
+
+def preview_confirm_batch(db: Session, week_start: str, *, actor: str, actor_id: int) -> dict[str, Any]:
+    monday = _confirm_week(week_start)
+    name = actor.strip()
+    rows = [r for r in db.scalars(_pending_query(monday, name)) if _owns(r, name)] if name else []
+    return {
+        "week_start": monday.isoformat(),
+        "items": [
+            {
+                "id": r.id, "project_code": r.project_code, "dose_date": r.dose_date.isoformat() if r.dose_date else None,
+                "target_name": r.target_name, "species": r.species,
+            }
+            for r in rows
+        ],
+        "preview_token": _preview_token(monday, actor_id, name, rows) if rows else None,
+    }
+
+
+def confirm_batch(
+    db: Session, week_start: str, *, actor: str, actor_id: int, ids: list[int], preview_token: str,
+) -> dict[str, Any]:
+    """事务内只锁定、校验预览的明确范围，任何一行失效都不写。"""
+    monday = _confirm_week(week_start)
+    name = actor.strip()
+    if not name or not preview_token or not ids:
+        raise ValueError("请先预览待确认行")
+    if any(type(i) is not int or not 0 < i < 2**63 for i in ids) or len(set(ids)) != len(ids):
+        raise ValueError("待确认行 ID 无效或重复，请重新预览")
+    rows = list(db.scalars(_pending_query(monday, name).where(_W.id.in_(ids)).with_for_update()))
+    if (
+        len(rows) != len(ids)
+        or any(not _owns(row, name) for row in rows)
+        or not hmac.compare_digest(_preview_token(monday, actor_id, name, rows), preview_token)
+    ):
+        db.rollback()
+        raise ConflictError("待确认范围已变化，未确认任何行，请重新预览")
     now = now_local()
     for row in rows:
         row.status = STATUS_DONE
@@ -626,9 +723,9 @@ def _export_ids(value: Any) -> list[int]:
     return ids
 
 
-def _handover_value(item: dict[str, Any], key: str, handover_on: date) -> Any:
+def _handover_value(item: dict[str, Any], key: str, handover_on: date | None) -> Any:
     if key == "handover_date":
-        return handover_on.isoformat()
+        return handover_on.isoformat() if handover_on else item.get("exported_on")
     value = item.get(key)
     if isinstance(value, datetime):
         return value.date().isoformat()
@@ -637,7 +734,7 @@ def _handover_value(item: dict[str, Any], key: str, handover_on: date) -> Any:
     return value
 
 
-def _handover_book(items: list[dict[str, Any]], stamp: str, handover_on: date) -> BytesIO:
+def _handover_book(items: list[dict[str, Any]], stamp: str, handover_on: date | None) -> BytesIO:
     headers = [label for _key, label in EXPORT_COLUMNS] + ["交接日期"]
     keys = [key for key, _label in EXPORT_COLUMNS] + ["handover_date"]
     book = Workbook()
@@ -677,11 +774,20 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
     """只读副本沿用已保存的数据，不加写锁、不回填、不登记导出。"""
     ids = _export_ids((data or {}).get("ids"))
     query = select(_W).where(_W.id.in_(ids), _W.status == STATUS_DONE).order_by(_W.dose_date.asc(), _W.id.asc())
+    if data.get("week_start"):
+        query = query.where(_W.week_start == parse_week_start(data["week_start"]))
+    query = query.execution_options(populate_existing=True)
     chosen = db.scalars(query.with_for_update() if record_export else query).all()
     if not chosen:
         raise ValueError("没有可导出的已确认行")
+    if data.get("week_start") and len(chosen) != len(ids):
+        raise ConflictError("导出范围已变化，请刷新后重试")
+    if record_export and any(row.exported_on is not None for row in chosen):
+        raise ConflictError("所选行中已有导出记录，请刷新后下载当前数据副本")
     handover_on = today_local()
     stamp = f"{handover_on.strftime('%Y%m%d')}{HANDOVER_SUFFIX}"
+    if not record_export:
+        stamp += "-当前数据副本"
     if record_export:
         drafts = _draft_map(db, chosen[0].week_start)
         stocks = list(db.scalars(select(_S)).all())
@@ -690,12 +796,12 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
     items = [row.to_dict() for row in chosen]
     attach_order_components(db, items)
     attach_type_mismatch(db, items)
-    output = _handover_book(items, stamp, handover_on)
+    output = _handover_book(items, stamp, handover_on if record_export else None)
     if record_export:
         for row in chosen:
             row.exported_on = handover_on
         db.commit()
-    return xlsx_response(output, f"{stamp}.xlsx" if record_export else f"{stamp}-副本.xlsx")
+    return xlsx_response(output, f"{stamp}.xlsx")
 
 
 def _cell_filled(value: Any) -> bool:

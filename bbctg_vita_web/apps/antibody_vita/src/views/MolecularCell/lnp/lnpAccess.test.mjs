@@ -8,7 +8,9 @@ import { compileScript, parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 
 import { hasAccessCode } from '../../../utils/accessCode.ts'
+import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as calendar from '../../../utils/calendarWeek.js'
+import { listPageMixin, listRequestMixin } from '../../../utils/listPage.js'
 import { canHold, canManageModule } from '../../../utils/molecularManage.ts'
 
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -42,6 +44,7 @@ function loadPage(filename, key) {
     })
     const vm = {
       $options: page, render, listQuery: {}, viewMode: 'workbench', ...page.data(),
+      headerFilters: {}, ...workbenchHeaderMenuMixin.methods,
       ...workbenchExcelMixin.methods, ...page.methods, getList() {},
     }
     for (const [name, get] of Object.entries(page.computed)) Object.defineProperty(vm, name, { get })
@@ -167,6 +170,7 @@ test('只读下载副本，正式导出需确认且取消不发送请求', async
   const viewer = weekly.create([weekly.view], services)
   const editor = weekly.create([weekly.view, weekly.edit], services)
   for (const vm of [viewer, editor]) {
+    vm.weekStart = '2026-01-05'
     vm.list = [{ id: 1, status: '已确认' }, { id: 2, status: '已确认', exported_on: '2026-01-05' }]
     vm.checkedIds = [1, 2]
     await vm.exportSheet()
@@ -179,6 +183,216 @@ test('只读下载副本，正式导出需确认且取消不发送请求', async
   await editor.exportSheet()
   assert.equal(sent.length, 2)
   assert.equal(sent[1].copy_only, false)
+})
+
+test('已导出行：查看者和编辑者都能单独下载当前副本，取消、重复点击及切周不误发', async () => {
+  const row = { id: 8, status: '已确认', exported_on: '2026-01-06', project_code: 'P8' }
+  for (const codes of [[weekly.view], [weekly.view, weekly.edit]]) {
+    const sent = []
+    const names = []
+    let dialog = Promise.withResolvers()
+    const vm = weekly.create(codes, {
+      ElMessageBox: { confirm: (text) => {
+        assert.match(text, /当前数据.*不是历史文件.*2026-01-06/)
+        return dialog.promise
+      } },
+      downloadListExcel: (request, name) => { names.push(name); return request() },
+      exportLnpWeekly: (payload) => sent.push(payload),
+    })
+    vm.weekStart = '2026-01-05'
+    const { buttons, html } = await display(vm, row)
+    assert.match(html, /已导出/)
+    assert.equal(buttons.filter((text) => text === '下载副本').length, vm.canEdit ? 1 : 2)
+    vm.checkedIds = [5]
+    const cancelled = vm.exportSheet(row)
+    dialog.reject(new Error('取消'))
+    await cancelled
+    assert.equal(sent.length, 0)
+    dialog = Promise.withResolvers()
+    const stale = vm.exportSheet(row)
+    vm.clearWeek()
+    vm.weekStart = '2026-01-05'
+    vm.list = [row]
+    dialog.resolve()
+    await stale
+    assert.equal(sent.length, 0)
+    dialog = Promise.withResolvers()
+    vm.checkedIds = [5]
+    const download = vm.exportSheet(row)
+    await vm.exportSheet(row)
+    assert.equal(vm.exporting, true)
+    dialog.resolve()
+    await download
+    assert.equal(sent.length, 1)
+    assert.deepEqual([...sent[0].ids], [8])
+    assert.equal(sent[0].copy_only, true)
+    assert.equal(sent[0].week_start, vm.weekStart)
+    assert.match(names[0], /-当前数据副本\.xlsx$/)
+    assert.deepEqual(vm.checkedIds, [5])
+    assert.equal(vm.exporting, false)
+  }
+})
+
+test('每周批量确认先只读预览，提交仅含预览范围；回车连点不重复提交', async () => {
+  const week = '2026-01-05'
+  const pending = Promise.withResolvers()
+  const submitted = Promise.withResolvers()
+  const calls = []
+  const services = {
+    fetchLnpWeeklyConfirmPreview: (data) => { calls.push(data); return pending.promise },
+    confirmLnpWeeklyBatch: (data) => { calls.push(data); return submitted.promise },
+  }
+  const editor = weekly.create([weekly.view, weekly.edit], services)
+  editor.weekStart = week
+  await editor.confirmBatch()
+  assert.equal(calls.length, 0)
+  const vm = weekly.create([weekly.view, confirm], services)
+  vm.weekStart = week
+  vm.checkedIds = [99]
+  vm.listQuery.keyword = '其他项目'
+  await vm.submitPreview()
+  const opening = vm.confirmBatch()
+  await vm.confirmBatch()
+  await vm.submitPreview()
+  assert.equal(calls.length, 1)
+  assert.deepEqual({ ...calls[0] }, { week_start: week })
+  pending.resolve({ week_start: week, items: [{ id: 2 }, { id: 5 }], preview_token: 'proof' })
+  await opening
+  assert.equal(vm.canSubmitPreview, true)
+  const { html } = await display(vm, { id: 99, status: '已确认' })
+  assert.match(html, /仅确认你负责的下列待确认行/)
+  assert.match(html, /确认以上 2 行/)
+  const saving = vm.submitPreview()
+  await vm.submitPreview()
+  assert.equal(calls.length, 2)
+  assert.deepEqual({ ...calls[1], ids: [...calls[1].ids] }, { week_start: week, ids: [2, 5], preview_token: 'proof' })
+  submitted.resolve({ week_start: week, confirmed: 2 })
+  await saving
+  assert.equal(vm.confirming, false)
+  assert.equal(vm.previewVisible, false)
+  await vm.submitPreview()
+  assert.equal(calls.length, 2)
+})
+
+test('切周后再切回，迟到预览和提交结果都不覆盖新周；空范围、异常、取消均不能盲确认', async () => {
+  const week = '2026-01-05'
+  const stale = Promise.withResolvers()
+  const saving = Promise.withResolvers()
+  const valid = { week_start: week, items: [{ id: 7 }], preview_token: 'proof' }
+  const previews = [
+    stale.promise, { ...valid, items: [] }, { ...valid, week_start: '2026-01-12' },
+    { ...valid, preview_token: null }, { ...valid, items: [{ id: 7 }, { id: 7 }] }, valid, valid,
+  ]
+  let writes = 0
+  const notices = []
+  const vm = weekly.create([weekly.view, confirm], {
+    fetchLnpWeeklyConfirmPreview: () => previews.shift(),
+    confirmLnpWeeklyBatch: () => { writes++; return saving.promise },
+    ElMessage: { success: (message) => notices.push(message), warning() {} },
+  })
+  vm.weekStart = week
+  vm.handleFilter = () => {}
+  const old = vm.confirmBatch()
+  vm.onWeekChange()
+  vm.weekStart = week
+  for (let i = 0; i < 4; i++) {
+    await vm.confirmBatch()
+    assert.equal(vm.canSubmitPreview, false)
+    await vm.submitPreview()
+    vm.closePreview()
+  }
+  await vm.confirmBatch()
+  stale.resolve({ ...valid, items: [{ id: 10 }] })
+  await old
+  assert.equal(vm.previewRows[0].id, 7)
+  vm.closePreview()
+  await vm.submitPreview()
+  assert.equal(writes, 0)
+  await vm.confirmBatch()
+  const request = vm.submitPreview()
+  vm.onWeekChange()
+  vm.weekStart = '2026-01-12'
+  vm.getList = () => assert.fail('旧周提交不能触发新周刷新')
+  saving.resolve({ confirmed: 1 })
+  await request
+  assert.equal(writes, 1)
+  assert.deepEqual(notices, [])
+  assert.equal(vm.confirming, false)
+})
+
+test('预览加载失败及范围冲突均废弃预览，重试要重新获取', async () => {
+  const errors = []
+  let attempts = 0
+  let writes = 0
+  const vm = weekly.create([weekly.view, confirm], {
+    fetchLnpWeeklyConfirmPreview({ week_start }) {
+      if (!attempts++) throw new Error('预览失败')
+      return { week_start, items: [{ id: 12 }], preview_token: 'proof' }
+    },
+    confirmLnpWeeklyBatch() { writes++; throw new Error('范围已变化') },
+    notifyApiError(error) { errors.push(error.message) },
+  })
+  vm.weekStart = '2026-01-05'
+  await vm.confirmBatch()
+  await vm.submitPreview()
+  assert.equal(writes, 0)
+  await vm.confirmBatch()
+  await vm.submitPreview()
+  await vm.submitPreview()
+  assert.equal(writes, 1)
+  assert.equal(vm.previewVisible, false)
+  assert.deepEqual(errors, ['预览失败', '范围已变化'])
+})
+
+test('每周检索沿用服务端分页，重置保留所选周，迟到响应不扩大当前页勾选', async () => {
+  const requests = []
+  const old = Promise.withResolvers()
+  const week = '2026-01-05'
+  const vm = weekly.create([weekly.view], {
+    fetchLnpWeekly(payload) {
+      requests.push(payload)
+      if (requests.length === 1) return old.promise
+      if (requests.length === 3) return { week_start: week, total: 0, items: [] }
+      return { week_start: payload.week_start, total: 201, items: [
+        { id: 201, status: '已确认' }, { id: 202, status: '已确认', exported_on: week },
+      ] }
+    },
+  })
+  Object.assign(vm, listRequestMixin.methods, listPageMixin.methods, vm.$options.methods, {
+    listPayload: vm.buildQuery,
+  })
+  listRequestMixin.created.call(vm)
+  vm.pickedWeek = week
+  vm.listQuery.keyword = '甲'
+  vm.listQuery.export_status = '未导出'
+  const stale = vm.getList()
+  vm.listQuery.page = 2
+  await vm.getList()
+  assert.deepEqual({ ...requests[1] }, { week_start: week, page: 2, limit: 100, keyword: '甲', export_status: '未导出' })
+  old.resolve({ week_start: week, total: 1, items: [{ id: 1, status: '已确认' }] })
+  await stale
+  assert.deepEqual([...vm.checkedIds], [201])
+  assert.equal(vm.total, 201)
+  vm.toggleExportRow(vm.list[0], false)
+  assert.equal(vm.checkedIds.length, 0)
+  await vm.getList()
+  assert.equal(vm.list.length, 0)
+  assert.equal(vm.checkedIds.length, 0)
+  let reset
+  vm.getList = () => { reset = vm.$options.methods.getList.call(vm) }
+  vm.resetFilters()
+  await reset
+  assert.deepEqual({ ...requests[3] }, { week_start: week, page: 1, limit: 100, keyword: '', export_status: '' })
+  assert.equal(vm.checkedIds.length, 0, '清空筛选不能重新勾上手动取消的行')
+  vm.toggleExportAll(true)
+  assert.deepEqual([...vm.checkedIds], [201])
+  vm.toggleExportAll(false)
+  assert.equal(vm.checkedIds.length, 0)
+  vm.pickedWeek = '2026-01-12'
+  vm.onWeekChange()
+  assert.equal(vm.uncheckedIds.size, 0)
+  await reset
+  assert.equal(vm.weekStart, '2026-01-12')
 })
 
 test('每周只读可看公式和回库预览，不提交计算；确认单独检查权限和负责人', async () => {
@@ -196,7 +410,7 @@ test('每周只读可看公式和回库预览，不提交计算；确认单独�
   assert.equal(vm.yieldReady, false)
   assert.equal(vm.pendingReturnRows.length, 1)
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, ['下载副本', '查看公式', '回库预览'])
+  assert.deepEqual(read.buttons, ['查看公式', '回库预览', '下载副本'])
   assert.match(read.html, /未回库/)
   await vm.uploadSheet({})
   await vm.generate()
@@ -213,7 +427,7 @@ test('每周只读可看公式和回库预览，不提交计算；确认单独�
   const reviewer = weekly.create([weekly.view, confirm], {}, { realName: '乙' })
   assert.equal(reviewer.canEdit, false)
   const review = await display(reviewer, row)
-  assert.ok(review.buttons.includes('确认') && review.buttons.includes('批量确认'))
+  assert.ok(!review.buttons.includes('确认') && review.buttons.includes('批量确认'))
   assert.equal(reviewer.ownsEditing, false)
   await reviewer.confirmRow()
   const owner = weekly.create([weekly.view, confirm], { confirmLnpWeekly: () => ({ ...row, status: '已确认' }) }, { realName: '甲' })

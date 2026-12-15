@@ -1146,7 +1146,10 @@ class LnpServiceTests(DbTestCase):
             weekly_service.confirm(self.db, {"id": blank.id}, confirmed_by="李婉绮")
         self.db.refresh(other)
         self.assertEqual(other.status, "待确认")
-        result = weekly_service.confirm_batch(self.db, "2026-12-07", actor="李婉绮")
+        scope = dict(week_start="2026-12-07", actor="李婉绮", actor_id=2)
+        preview = weekly_service.preview_confirm_batch(self.db, **scope)
+        self.assertEqual([item["id"] for item in preview["items"]], [own.id])
+        result = weekly_service.confirm_batch(self.db, **scope, ids=[own.id], preview_token=preview["preview_token"])
         self.assertEqual(result["confirmed"], 1)
         self.db.refresh(own)
         self.db.refresh(other)
@@ -1180,7 +1183,110 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(own)
         self.assertEqual(own.owner_name, "李婉绮")
         self.assertEqual(own.single_amount, "37")
-        self.assertEqual(weekly_service.confirm_batch(self.db, "2026-12-07", actor="")["confirmed"], 0)
+        self.assertEqual(weekly_service.preview_confirm_batch(self.db, "2026-12-07", actor="", actor_id=2)["items"], [])
+
+    def test_weekly_confirmation_requires_exact_preview_and_does_not_expand(self):
+        first = _seed_open_weekly(self.db)
+        second = _seed_open_weekly(self.db, source_key="second", project_code="P2")
+        _seed_open_weekly(self.db, source_key="manual|skip")
+        _seed_open_weekly(self.db, source_key="done", status="已确认")
+        scope = dict(week_start="2026-12-07", actor="李婉绮", actor_id=2)
+        with patch.object(self.db, "commit", wraps=self.db.commit) as commit:
+            preview = weekly_service.preview_confirm_batch(self.db, **scope)
+            commit.assert_not_called()
+            self.assertFalse(self.db.dirty)
+        self.assertEqual([item["id"] for item in preview["items"]], [first.id, second.id])
+        self.assertEqual(set(preview["items"][0]), {"id", "dose_date", "project_code", "target_name", "species"})
+        late = _seed_open_weekly(self.db, source_key="late")
+        request = dict(**scope, ids=[first.id, second.id], preview_token=preview["preview_token"])
+        for changes in (
+            {"ids": []}, {"ids": [first.id, first.id]}, {"ids": [True, second.id]}, {"ids": [2**63]},
+            {"ids": [first.id]}, {"ids": [first.id, late.id]}, {"ids": [first.id, second.id, late.id]},
+            {"week_start": ""}, {"week_start": "2026-12-14"}, {"actor": ""}, {"actor_id": 3},
+            {"preview_token": ""}, {"preview_token": "0" * 64},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                weekly_service.confirm_batch(self.db, **(request | changes))
+        self.assertEqual(first.status, "待确认")
+        self.assertEqual(second.status, "待确认")
+        result = weekly_service.confirm_batch(self.db, **request)
+        self.assertEqual(result["confirmed"], 2)
+        self.assertEqual(late.status, "待确认")
+        with self.assertRaises(ConflictError):
+            weekly_service.confirm_batch(self.db, **request)
+
+    def test_weekly_confirmation_rereads_locked_targets_before_any_write(self):
+        first = _seed_open_weekly(self.db)
+        scope = dict(week_start="2026-12-07", actor="李婉绮", actor_id=2)
+        for index, changes in enumerate((
+            {"owner_name": "别人"}, {"week_start": date(2026, 12, 14)}, {"status": "已确认"},
+            {"source_key": "manual|changed"}, {"project_code": "已修改"}, None,
+        )):
+            with self.subTest(changes=changes):
+                second = _seed_open_weekly(self.db, source_key=f"second-{index}")
+                preview = weekly_service.preview_confirm_batch(self.db, **scope)
+                ids = [item["id"] for item in preview["items"]]
+                self.assertEqual(ids, [first.id, second.id])
+                with self.Session() as writer:
+                    stale = writer.get(MolecularLnpWeekly, second.id)
+                    if changes is None:
+                        writer.delete(stale)
+                    else:
+                        for key, value in changes.items():
+                            setattr(stale, key, value)
+                    writer.commit()
+                with self.assertRaisesRegex(ConflictError, "重新预览"):
+                    weekly_service.confirm_batch(self.db, **scope, ids=ids, preview_token=preview["preview_token"])
+                self.db.refresh(first)
+                self.assertEqual(first.status, "待确认")
+                self.assertIsNone(first.confirmed_at)
+                if changes is not None:
+                    self.db.delete(second)
+                    self.db.commit()
+
+    def test_weekly_search_filters_before_paging_and_preserves_week_grouping(self):
+        def add(key, **fields):
+            return _seed_open_weekly(self.db, **({"source_key": key, "status": "已确认", "owner_name": "王_五"} | fields))
+
+        normal = add("normal")
+        boost = add("manual|2026-12-07|冲击|A")
+        exported = add("exported", exported_on=date(2026, 12, 8))
+        add("other", owner_name="王小五")
+        add("pending", status="待确认")
+        add("next", week_start=date(2026, 12, 14))
+        query = dict(week_start="2026-12-07", keyword="王_", export_status="未导出", limit=1, page=2)
+        for viewer, last in (("杨静", normal), ("别人", boost)):
+            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False)
+            self.assertEqual(page["total"], 2)
+            self.assertEqual(page["stats"]["已确认"], 2)
+            self.assertEqual([r["id"] for r in page["items"]], [last.id])
+            if viewer == "杨静":
+                self.assertEqual(page["progress"]["pending_owners"], [{"owner_name": "王_五", "count": 1}])
+            else:
+                self.assertNotIn("progress", page)
+        page = weekly_service.get_list(self.db, query | {"export_status": "已导出"}, refresh=False)
+        self.assertEqual([r["id"] for r in page["items"]], [exported.id])
+
+    def test_weekly_column_scope_and_sort_across_pages(self):
+        for key, code, extras in [
+            ("first", "B", {}), ("second", "A", {}), ("other", "C", {"owner_name": "乙"}),
+            ("past", "D", {"week_start": date(2026, 11, 30)}), ("pending", "E", {"status": "待确认"}),
+        ]:
+            _seed_open_weekly(self.db, **({
+                "source_key": key, "project_code": code, "status": "已确认", "owner_name": "甲",
+            } | extras))
+        query = {
+            "week_start": "2026-12-07", "page": 2, "limit": 1,
+            "sort_field": "project_code", "sort_dir": "asc",
+            "field_filters": [{"field": "owner_name", "values": ["甲"]}],
+        }
+        for viewer in ("杨静", "普通查看者"):
+            page = weekly_service.get_list(self.db, query, viewer=viewer, refresh=False)
+            self.assertEqual(page["total"], 2)
+            self.assertEqual([r["project_code"] for r in page["items"]], ["B"])
+        query["field_filters"].append({"field": "project_code", "values": ["B"]})
+        options = weekly_service.get_column_values(self.db, query | {"field": "project_code"})
+        self.assertEqual({item["value"] for item in options["items"]}, {"A", "B"})
 
     def test_week_progress_sorts_by_name_for_the_selected_week(self):
         monday = date(2026, 12, 7)
@@ -1427,7 +1533,9 @@ class LnpServiceTests(DbTestCase):
         self.assertNotIn("P-HAND", [item["project_code"] for item in hidden["items"]])
         self.assertTrue(hidden["progress"]["all_confirmed"])
         self.assertEqual(hidden["progress"]["pending_owners"], [])
-        self.assertEqual(weekly_service.confirm_batch(self.db, "2026-12-07", actor="李婉绮")["confirmed"], 0)
+        preview = weekly_service.preview_confirm_batch(self.db, "2026-12-07", actor="李婉绮", actor_id=2)
+        self.assertEqual(preview["items"], [])
+        self.assertIsNone(preview["preview_token"])
         pending = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"]))
         self.assertEqual(pending.status, "待确认")
         with self.assertRaisesRegex(ValueError, "手填的行要在免疫LNP下单中转确认"):
@@ -3242,6 +3350,36 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(row)
         self.assertEqual(row.exported_on, today_local())
 
+    def test_weekly_repeated_download_is_current_copy_and_keeps_first_date(self):
+        first = date(2026, 1, 5)
+        old = self._week(status="已确认", exported_on=first, project_code="最新项目")
+        fresh = self._week(source_key="fresh", status="已确认")
+        viewer = _user([weekly_routes.PAGE_PERMISSION])
+        editor = _user([weekly_routes.PAGE_PERMISSION, weekly_routes.EDIT_PERMISSION])
+        with (
+            patch.object(weekly_service, "_assign_plan_fields") as assign,
+            patch.object(self.db, "commit", wraps=self.db.commit) as commit,
+        ):
+            for user in (viewer, editor):
+                data = weekly_routes.ListRequest(week_start="2026-12-07", ids=[old.id], copy_only=True)
+                response = weekly_routes.export_rows(data, self.db, user)
+                self.assertIn("当前数据副本.xlsx", unquote(response.headers["content-disposition"]))
+                sheet = load_workbook(io.BytesIO(response.body)).active
+                self.assertIn("当前数据副本", sheet["A1"].value)
+                self.assertEqual(sheet["B3"].value, "最新项目")
+                self.assertEqual(sheet.cell(3, sheet.max_column).value, first.isoformat())
+            for ids in ([old.id], [fresh.id, old.id]):
+                with self.assertRaisesRegex(ConflictError, "已有导出记录"):
+                    weekly_routes.export_rows(weekly_routes.ListRequest(ids=ids), self.db, editor)
+            with self.assertRaisesRegex(ValueError, "没有可导出"):
+                weekly_service.export_week(self.db, {"week_start": "2026-12-14", "ids": [old.id]}, record_export=False)
+            assign.assert_not_called()
+            commit.assert_not_called()
+        self.db.refresh(old)
+        self.db.refresh(fresh)
+        self.assertEqual(old.exported_on, first)
+        self.assertIsNone(fresh.exported_on)
+
     def test_export_appends_mrna_columns(self):
         confirmed = self._week(status="已确认", mrna_amount="200", mrna_conc="12.5", owner_name="李婉绮")
         pending = self._week(source_key="pending", project_code="P2", status="待确认", owner_name="李婉绮")
@@ -3845,7 +3983,20 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(blocked_other.status_code, 403, blocked_other.text)
         self.db.refresh(other)
         self.assertEqual(other.status, "待确认")
-        batched = confirmer.post("/api/molecular-cell/lnp-weekly/confirm-batch", json={"week_start": "2026-12-07"})
+        preview_path = "/api/molecular-cell/lnp-weekly/confirm-preview"
+        batch_path = "/api/molecular-cell/lnp-weekly/confirm-batch"
+        week = {"week_start": "2026-12-07"}
+        self.assertEqual(page.post(preview_path, json=week).status_code, 403)
+        self.assertEqual(editor.post(preview_path, json=week).status_code, 403)
+        self.assertEqual(confirmer.post(batch_path, json=week).status_code, 422)
+        self.assertEqual(confirmer.post(batch_path, json={**week, "ids": [weekly.id]}).status_code, 422)
+        preview = confirmer.post(preview_path, json={**week, "owner_name": other.owner_name}).json()["data"]
+        self.assertEqual([r["id"] for r in preview["items"]], [weekly.id])
+        scope = {**week, "preview_token": preview["preview_token"], "ids": [weekly.id]}
+        self.assertEqual(confirmer.post(batch_path, json={**scope, "ids": [weekly.id, other.id]}).status_code, 409)
+        self.db.refresh(weekly)
+        self.assertEqual(weekly.status, "待确认")
+        batched = confirmer.post(batch_path, json=scope)
         self.assertEqual(batched.status_code, 200, batched.text)
         self.assertEqual(batched.json()["data"]["confirmed"], 1)
         self.db.refresh(weekly)

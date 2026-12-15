@@ -19,6 +19,7 @@ from modules.molecular_cell.lnp.drafts import project_step_labels, regular_draft
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.order_list_headers import list_order
+from utils.batch_save import check_expected
 from utils.clock import now_local, today_local
 from utils.filter_values import like_contains
 from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
@@ -527,6 +528,8 @@ def save(
         db.add(row)
     else:
         row = load_order(db, row_id, lock=True)
+        if "_expected" in payload:
+            check_expected(row.to_dict(), payload.pop("_expected"), fields=payload.keys() & set(EDITABLE))
     _apply_manual(row, payload, can_manage_remark=can_manage_remark)
     _assign_mrna_total(row)
     if row.status == STATUS_NOT_STARTED:

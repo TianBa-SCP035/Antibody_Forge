@@ -8,12 +8,13 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from openpyxl import Workbook
 from sqlalchemy import event, func, select
 
 from core.config import get_settings
-from core.errors import ForbiddenError, NotFoundError
+from core.errors import ForbiddenError, NotFoundError, setup_exception_handlers
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
 from models.molecular_cell import (
@@ -1182,6 +1183,128 @@ class DetectionSynthesisTests(DbTestCase):
         return int(self.db.scalar(
             select(func.count()).select_from(model).where(model.order_id == order_id)
         ) or 0)
+
+
+class DetectionSaveTests(DbTestCase):
+    tables = (MolecularDetectionOrder, MolecularDetectionFile, MolecularTransfectionOrder)
+
+    def setUp(self):
+        super().setUp()
+        for key in (1, 2):
+            self.db.add(MolecularDetectionOrder(
+                id=key, detection_order_id=f"DET-{key}", source_transfection_id=key,
+                source_transfection_order_id=f"T-{key}", source_status=detection.PROGRESS_AWAIT,
+            ))
+        self.db.commit()
+        self.context = _user({routes.EDIT_PERMISSION})
+        app = FastAPI()
+        setup_exception_handlers(app)
+        app.include_router(routes.router)
+        app.dependency_overrides[routes.get_db] = lambda: self.db
+        app.dependency_overrides[routes.get_user_context] = lambda: self.context
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def test_single_save_keeps_legacy_response_and_checks_only_submitted_fields(self):
+        legacy = self.client.post("/save", json={"id": 1, "project_abbr": "A"})
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertEqual(legacy.json()["data"]["project_abbr"], "A")
+        stale = self.client.post("/save", json={
+            "id": 1, "project_abbr": "B", "_expected": {"project_abbr": None},
+        })
+        self.assertEqual(stale.status_code, 409, stale.text)
+        saved = self.client.post("/save", json={
+            "id": 1, "sequence_analyst": "  甲  ",
+            "_expected": {"sequence_analyst": "", "project_abbr": None, "test_sent_on": "2026-12-01"},
+        })
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()["data"]["project_abbr"], "A")
+        self.assertEqual(saved.json()["data"]["sequence_analyst"], "甲")
+
+    def test_batch_locks_once_commits_once_and_returns_request_order(self):
+        items = [
+            {"id": 2, "project_abbr": "B", "_expected": {"project_abbr": None, "remark": "无关"}},
+            {"id": 1, "project_abbr": "A"},
+        ]
+        with patch.object(detection, "lock_rows_by_id", wraps=detection.lock_rows_by_id) as lock, \
+                patch.object(self.db, "commit", wraps=self.db.commit) as commit:
+            saved = self.client.post("/batch_save", json={"items": items})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        lock.assert_called_once()
+        commit.assert_called_once()
+        rows = saved.json()["data"]["items"]
+        self.assertEqual([(row["id"], row["project_abbr"]) for row in rows], [(2, "B"), (1, "A")])
+        self.assertIn("files", rows[0])
+        self.assertIn("pcr_rows", rows[0])
+        self.db.expire_all()
+        self.assertEqual(self.db.get(MolecularDetectionOrder, 1).project_abbr, "A")
+        self.assertEqual(self.db.get(MolecularDetectionOrder, 2).project_abbr, "B")
+        route = next(route for route in routes.router.routes if route.path == "/batch_save")
+        self.assertEqual(route_audit(route).actions[0].name, "批量保存检测与合成")
+
+    def test_batch_rejects_invalid_or_stale_later_rows_without_writing_the_first(self):
+        first = {"id": 1, "project_abbr": "A"}
+        for items, expected_status in (
+            ([first, {"id": 2, "project_abbr": "B", "_expected": {"project_abbr": "旧值"}}], 409),
+            ([first, {"id": 2, "sequence_analyst": "长" * 65}], 422),
+            ([first, {"id": 2, "source_status": "无效"}], 422),
+            ([first, {"id": 3, "project_abbr": "C"}], 404),
+            ([first, first], 422),
+            ([], 422),
+        ):
+            with self.subTest(items=items):
+                result = self.client.post("/batch_save", json={"items": items})
+                self.assertEqual(result.status_code, expected_status, result.text)
+                self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                self.assertIsNone(self.db.get(MolecularDetectionOrder, 1).project_abbr)
+                self.assertIsNone(self.db.get(MolecularDetectionOrder, 2).project_abbr)
+
+    def test_batch_rejects_unauthorized_fields_on_any_row(self):
+        progress = {"id": 1, "source_status": "检测中"}
+        for permission, first, second in (
+            (routes.PAGE_PERMISSION, progress, {"project_abbr": "B"}),
+            (routes.STATUS_PERMISSION, progress, {"source_status": "检测中", "project_abbr": "B"}),
+            (routes.EDIT_PERMISSION, progress, {"remark": "越权"}),
+            (routes.EDIT_PERMISSION, progress, {"test_sent_on": None}),
+            (routes.MANAGE_PERMISSION, {"id": 1, "remark": "备注"}, {"project_abbr": "B"}),
+        ):
+            with self.subTest(permission=permission, second=second):
+                self.context = _user({permission})
+                result = self.client.post("/batch_save", json={"items": [first, {"id": 2, **second}]})
+                self.assertEqual(result.status_code, 403, result.text)
+                self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                row = self.db.get(MolecularDetectionOrder, 1)
+                self.assertEqual(row.source_status, detection.PROGRESS_AWAIT)
+                self.assertIsNone(row.remark)
+
+    def test_status_and_manager_saves_keep_their_scope_with_expected(self):
+        self.context = _user({routes.STATUS_PERMISSION})
+        progress = self.client.post("/batch_save", json={"items": [
+            {"id": 1, "source_status": "检测中", "_expected": {"source_status": detection.PROGRESS_AWAIT}},
+        ]})
+        self.assertEqual(progress.status_code, 200, progress.text)
+        self.assertEqual(progress.json()["data"]["items"][0]["source_status"], "检测中")
+        self.context = _user({routes.MANAGE_PERMISSION})
+        note = self.client.post("/save", json={"id": 1, "remark": "原备注", "_expected": {"remark": None}})
+        self.assertEqual(note.status_code, 200, note.text)
+        with patch.object(routes, "forget_now") as forget:
+            items = [
+                {"id": 1, "test_sent_on": "2026-12-01", "_expected": {"test_sent_on": None}},
+                {"id": 2, "remark": "新备注", "_expected": {"remark": "已过期"}},
+            ]
+            self.assertEqual(self.client.post("/batch_save", json={"items": items}).status_code, 409)
+            forget.assert_not_called()
+            self.assertIsNone(self.db.get(MolecularDetectionOrder, 1).test_sent_on)
+            items[1]["_expected"]["remark"] = None
+            saved = self.client.post("/batch_save", json={"items": items})
+            self.assertEqual(saved.status_code, 200, saved.text)
+            forget.assert_called_once_with(self.db, "detection_synthesis", [1])
+        rows = saved.json()["data"]["items"]
+        self.assertEqual(rows[0]["test_sent_on"], "2026-12-01")
+        self.assertEqual(rows[0]["remark"], "原备注")
+        self.assertEqual(rows[1]["remark"], "新备注")
 
 
 def _user(permissions, *, name="测试员", job_no=None) -> UserContext:

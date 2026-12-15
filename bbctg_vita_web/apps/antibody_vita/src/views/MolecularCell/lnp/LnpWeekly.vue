@@ -1,24 +1,8 @@
 <template>
   <div class="workbench-list-page lnp-page">
-    <WorkbenchPageHeader
-      title="每周需求推送"
-      :subtitle="`当前周：${weekText}。周末默认显示下周。`"
-      :total="weekStart ? total : undefined"
-      :summary="weekStart && !total ? '暂无数据，以下为示例' : ''"
-    >
-      <template #extra>
-        <details v-if="canEdit" class="page-subtitle">
-          <summary>批量上传说明</summary>
-          包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
-        </details>
-        <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
-      </template>
-      <ElButton :icon="Download" :disabled="loading" :loading="exporting" @click="exportSheet">
-        {{ canEdit ? '导出' : '下载副本' }}
-      </ElButton>
-      <ElButton v-if="canConfirm" :disabled="!weekStart || loading" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
-      <ElButton @click="openYield">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
-      <ElButton :disabled="!weekStart || loading" @click="openReturn">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
+    <AdvancedOpsBar v-model="showAdvancedOps">
+      <ElButton @click="showAdvancedOps = false; openYield()">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
+      <ElButton :disabled="!weekStart || loading" @click="showAdvancedOps = false; openReturn()">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
       <ElUpload
         v-if="canEdit"
         accept=".xlsx"
@@ -28,27 +12,59 @@
       >
         <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
       </ElUpload>
+      <details v-if="canEdit" class="page-subtitle">
+        <summary>批量上传说明</summary>
+        包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
+      </details>
+    </AdvancedOpsBar>
+    <WorkbenchPageHeader
+      title="每周需求推送"
+      :subtitle="`当前周：${weekText}。周末默认显示下周。`"
+      :total="weekStart ? total : undefined"
+      :summary="weekStart && !total && !filtered ? '暂无数据' : ''"
+    >
+      <template #extra>
+        <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
+      </template>
+      <ElButton :icon="Download" :disabled="!weekStart || loading || !checkedIds.length" :loading="exporting" @click="exportSheet()">
+        {{ canEdit ? '导出' : '下载副本' }}
+      </ElButton>
+      <ElButton v-if="canConfirm" :disabled="!weekStart || loading || previewVisible" :loading="confirming" @click="confirmBatch">批量确认</ElButton>
       <ElButton v-if="canEdit" type="primary" :loading="generating" @click="generate">{{ generateLabel }}</ElButton>
     </WorkbenchPageHeader>
 
-    <div class="filter-strip list-filter-controls">
-      <ElSelect v-model="year" class="week-year" clearable placeholder="年份" @change="onYearChange">
-        <ElOption v-for="item in yearOptions" :key="item" :label="String(item)" :value="item" />
-      </ElSelect>
-      <ElSelect v-model="month" class="week-month" clearable placeholder="月份" :disabled="!year" @change="onMonthChange">
-        <ElOption v-for="item in 12" :key="item" :label="`${item}月`" :value="item" />
-      </ElSelect>
-      <ElSelect
-        v-model="pickedWeek"
-        class="week-pick"
-        clearable
-        placeholder="周"
-        :disabled="!year || !month"
-        @change="onWeekChange"
-      >
-        <ElOption v-for="item in weekOptions" :key="item.start" :label="item.label" :value="item.start" />
-      </ElSelect>
-    </div>
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      v-model:advanced="showAdvancedOps"
+      :advanced-title="canEdit ? '高级操作：批量上传、回库与计算' : '高级操作：回库预览与查看公式'"
+      placeholder="项目编号、靶点、种属、负责人、mRNA类型"
+      @search="handleFilter"
+      @reset="resetFilters"
+    >
+      <template #conditions>
+        <ElSelect v-model="year" class="week-year" clearable placeholder="年份" @change="onYearChange">
+          <ElOption v-for="item in yearOptions" :key="item" :label="String(item)" :value="item" />
+        </ElSelect>
+        <ElSelect v-model="month" class="week-month" clearable placeholder="月份" :disabled="!year" @change="onMonthChange">
+          <ElOption v-for="item in 12" :key="item" :label="`${item}月`" :value="item" />
+        </ElSelect>
+        <ElSelect
+          v-model="pickedWeek"
+          class="week-pick"
+          clearable
+          placeholder="周"
+          :disabled="!year || !month"
+          @change="onWeekChange"
+        >
+          <ElOption v-for="item in weekOptions" :key="item.start" :label="item.label" :value="item.start" />
+        </ElSelect>
+        <ElSelect v-model="listQuery.export_status" class="week-export" clearable placeholder="导出状态" @change="handleFilter">
+          <ElOption label="未导出" value="未导出" />
+          <ElOption label="已导出" value="已导出" />
+        </ElSelect>
+      </template>
+      <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+    </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
@@ -59,45 +75,69 @@
     >
       <ElTable
         v-loading="loading"
-        :data="tableRows"
+        :data="list"
         size="large"
         border
         stripe
         highlight-current-row
         class="list-data-table"
-        empty-text="这周还没有 LNP 需求"
+        :empty-text="filtered ? '本周没有符合条件的已确认记录' : '这周还没有 LNP 需求'"
         :row-class-name="rowClassName"
+        :header-cell-class-name="headerCellClassName"
+        @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn width="88" align="center" label="导出">
+        <ElTableColumn width="144" align="center" label="导出">
           <template #header>
             <ElCheckbox
               :model-value="allExportableChecked"
               :indeterminate="exportableIndeterminate"
-              :disabled="!exportableRows.length"
+              :disabled="loading || exporting || !exportableRows.length"
+              aria-label="全选本页未导出行"
               @change="toggleExportAll"
+              @mousedown.stop
               @click.stop
             />
           </template>
           <template #default="{ row }">
-            <span v-if="row.exported_on" @click.stop>已导出</span>
+            <span v-if="row.exported_on" class="exported-cell" @mousedown.stop @click.stop>
+              <span :title="`首次导出：${row.exported_on}`">已导出</span>
+              <ElButton
+                v-if="canView && row.id && row.status === '已确认' && !row.sample"
+                link
+                type="primary"
+                title="下载当前数据副本，不改变首次导出日期"
+                :disabled="loading || exporting"
+                @mousedown.stop
+                @click.stop="exportSheet(row)"
+              >下载副本</ElButton>
+            </span>
             <ElCheckbox
               v-else-if="canExportRow(row)"
               :model-value="checkedIds.includes(row.id)"
+              :disabled="loading || exporting"
               @change="(checked) => toggleExportRow(row, checked)"
+              @mousedown.stop
               @click.stop
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="要打的日期" width="168">
+        <ElTableColumn column-key="dose_date" label="要打的日期" width="168">
+          <template #header><WorkbenchHeaderLabel label="要打的日期" v-bind="headerMenuStates.dose_date" /></template>
           <template #default="{ row }">
             <span>{{ showText(row.dose_date) }}</span>
             <span v-if="row.boost_label" class="boost-tag">冲击免</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="project_code" label="项目编号" min-width="110" />
-        <ElTableColumn prop="target_name" label="靶点" min-width="100" show-overflow-tooltip />
-        <ElTableColumn prop="species" label="种属" width="80" />
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="120" show-overflow-tooltip>
+          <template #header><WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" /></template>
+        </ElTableColumn>
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="108" show-overflow-tooltip>
+          <template #header><WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" /></template>
+        </ElTableColumn>
+        <ElTableColumn column-key="species" prop="species" label="种属" min-width="92" show-overflow-tooltip>
+          <template #header><WorkbenchHeaderLabel label="种属" v-bind="headerMenuStates.species" /></template>
+        </ElTableColumn>
         <ElTableColumn prop="single_amount" label="单次免疫量" width="110" />
         <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
@@ -113,7 +153,8 @@
         </ElTableColumn>
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn prop="stock_location" label="库存位置" min-width="140" show-overflow-tooltip />
-        <ElTableColumn label="项目负责人" min-width="120" show-overflow-tooltip>
+        <ElTableColumn column-key="owner_name" label="项目负责人" min-width="132" show-overflow-tooltip>
+          <template #header><WorkbenchHeaderLabel label="项目负责人" v-bind="headerMenuStates.owner_name" /></template>
           <template #default="{ row }">{{ showText(row.owner_name) }}</template>
         </ElTableColumn>
         <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
@@ -175,10 +216,11 @@
         </ElTableColumn>
       </ElTable>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="640px"
+      size="min(640px, 100vw)"
       label-width="108px"
       title-mark
       :title="editingRow?.project_code || '每周需求推送'"
@@ -188,7 +230,7 @@
       :has-next="hasNext"
       @shift="shiftEditor"
     >
-      <template v-if="canConfirm" #actions>
+      <template v-if="canConfirm && ownsEditing && editingRow?.status !== '已确认'" #actions>
         <ElButton
           class="list-table-action-btn"
           type="primary"
@@ -214,7 +256,45 @@
       </template>
     </WorkbenchDrawer>
 
-    <ElDialog v-model="returnVisible" :title="canEdit ? '回库' : '回库预览'" width="1100px" append-to-body>
+    <ElDialog
+      v-if="canConfirm && previewVisible"
+      :model-value="previewVisible"
+      title="批量确认预览"
+      class="lnp-weekly-dialog"
+      width="min(680px, calc(100vw - 24px))"
+      top="5vh"
+      append-to-body
+      :close-on-click-modal="!confirming"
+      :close-on-press-escape="!confirming"
+      :show-close="!confirming"
+      @update:model-value="closePreview"
+    >
+      <p class="page-subtitle">
+        {{ weekStart }} 起这一周，仅确认你负责的下列待确认行。与已确认清单的筛选、导出勾选无关。
+      </p>
+      <ElTable
+        v-loading="previewLoading"
+        :data="previewRows"
+        border
+        class="list-data-table"
+        :empty-text="previewLoading ? '正在加载…' : '这周没有你负责的待确认行'"
+        max-height="48vh"
+      >
+        <ElTableColumn prop="id" label="记录 ID" width="90" />
+        <ElTableColumn prop="dose_date" label="要打的日期" width="124" />
+        <ElTableColumn prop="project_code" label="项目编号" min-width="120" />
+        <ElTableColumn prop="target_name" label="靶点" min-width="120" />
+        <ElTableColumn prop="species" label="种属" min-width="84" />
+      </ElTable>
+      <template #footer>
+        <ElButton :disabled="confirming" @click="closePreview">取消</ElButton>
+        <ElButton type="primary" :disabled="!canSubmitPreview" :loading="confirming" @click="submitPreview">
+          确认以上 {{ previewRows.length }} 行
+        </ElButton>
+      </template>
+    </ElDialog>
+
+    <ElDialog v-model="returnVisible" :title="canEdit ? '回库' : '回库预览'" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body>
       <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。<template v-if="canEdit">点确认才从出库总量里减，库存位置不动。</template></p>
       <ul v-if="returnNotes.length" class="yield-notes">
         <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
@@ -300,7 +380,7 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="yieldVisible" :title="canEdit ? '得率计算' : '查看公式'" width="640px" append-to-body>
+    <ElDialog v-model="yieldVisible" :title="canEdit ? '得率计算' : '查看公式'" class="lnp-weekly-dialog" width="min(640px, calc(100vw - 24px))" top="5vh" append-to-body>
       <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库。</template></p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
@@ -337,6 +417,8 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
+import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
@@ -352,6 +434,7 @@ import {
   deleteLnpWeekly,
   exportLnpWeekly,
   fetchLnpWeekly,
+  fetchLnpWeeklyConfirmPreview,
   fetchLnpWeeklyReturns,
   fetchLnpYieldFormulas,
   generateLnpWeekly,
@@ -361,7 +444,11 @@ import {
   LNP_WEEKLY_EDIT,
   LNP_WEEKLY_PAGE,
 } from '#/api/molecularLnpWeekly'
-import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
+import {
+  WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
+  WorkbenchStatusEditor, workbenchHeaderMenuMixin,
+} from '#/components/workbench'
+import { orderListHeaders } from '../orderListHeaders'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
 import { canHold, canManageModule } from '#/utils/molecularManage'
@@ -375,11 +462,18 @@ function defaultWeekMonday(day) {
   return monday
 }
 
+const HEADER_COLUMNS = {
+  dose_date: { label: '要打的日期', type: 'date' },
+  project_code: { label: '项目编号', type: 'text', values: 'recent' },
+  target_name: { label: '靶点', type: 'text', values: 'recent' },
+  species: { label: '种属', type: 'text' },
+  owner_name: { label: '项目负责人', type: 'text' },
+}
 const WEEKLY_REJECT_JOBS = new Set(['BJ1404', 'BJ2300', 'BJ1308'])
 
-function handoverFileName() {
+function handoverFileName(copyOnly) {
   const day = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10).replace(/-/g, '')
-  return `${day}LNP-mRNA交接单.xlsx`
+  return `${day}LNP-mRNA交接单${copyOnly ? '-当前数据副本' : ''}.xlsx`
 }
 
 function weeksOverlapping(year, month) {
@@ -397,13 +491,18 @@ function weeksOverlapping(year, month) {
 
 export default {
   name: 'LnpWeekly',
-  mixins: [listPageMixin],
+  mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
   components: {
+    AdvancedOpsBar,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     ElButton,
     ElCheckbox,
     ElDialog,
     ElInput,
     ElOption,
+    WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
@@ -427,14 +526,18 @@ export default {
     yearChoices.sort((left, right) => left - right)
     return {
       loading: false,
+      showAdvancedOps: false,
       generating: false,
       exporting: false,
       confirming: false,
+      preview: null,
+      previewLoading: false,
       deletingId: null,
       rejectingId: null,
       importing: false,
       list: [],
       checkedIds: [],
+      uncheckedIds: new Set(),
       progress: null,
       total: 0,
       weekStart: '',
@@ -442,7 +545,7 @@ export default {
       month: monday.getMonth() + 1,
       pickedWeek: isoDate(monday),
       yearChoices,
-      listQuery: { page: 1, limit: 100 },
+      listQuery: { page: 1, limit: 100, keyword: '', export_status: '' },
       drawerVisible: false,
       editingRow: null,
       yieldVisible: false,
@@ -466,12 +569,25 @@ export default {
     viewerName() {
       return String(this.userInfo.realName || this.userInfo.display_name || this.userInfo.displayName || '').trim()
     },
+    canView() {
+      return hasAccessCode(this.userInfo, LNP_WEEKLY_PAGE)
+    },
     canEdit() {
       const info = this.userInfo
-      return hasAccessCode(info, LNP_WEEKLY_PAGE) && (hasAccessCode(info, LNP_WEEKLY_EDIT) || canManageModule(info, 'molecular.lnp.manage'))
+      return this.canView && (hasAccessCode(info, LNP_WEEKLY_EDIT) || canManageModule(info, 'molecular.lnp.manage'))
     },
     canConfirm() {
       return hasAccessCode(this.userInfo, LNP_WEEKLY_CONFIRM)
+    },
+    previewVisible() {
+      return Boolean(this.preview)
+    },
+    previewRows() {
+      return this.preview?.items || []
+    },
+    canSubmitPreview() {
+      return Boolean(this.canConfirm && this.weekStart && this.preview?.week_start === this.weekStart
+        && this.preview.preview_token && this.previewRows.length && !this.previewLoading && !this.confirming && !this.loading)
     },
     canManage() {
       return canHold(this.userInfo, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage')
@@ -492,6 +608,9 @@ export default {
     },
     weekText() {
       return weekRangeLabel(this.weekStart) || (this.loading ? '加载中…' : '未加载')
+    },
+    filtered() {
+      return Boolean(this.listQuery.keyword.trim() || this.listQuery.export_status || Object.keys(this.headerFilters).length)
     },
     pendingReturnRows() {
       return this.returnRows.filter((row) => !row.returned)
@@ -524,25 +643,6 @@ export default {
       const blank = Number(progress.blank_owner) || 0
       if (blank) parts.push(`未填负责人 ${blank}条`)
       return parts.join('。')
-    },
-    tableRows() {
-      if (this.list.length || !this.weekStart) return this.list
-      return [
-        {
-          sample: true,
-          dose_date: '—',
-          project_code: '示例行',
-          target_name: '—',
-          species: '—',
-          single_amount: '—',
-          immune_times: '—',
-          lipid: '—',
-          cage_position: '—',
-          stock_location: '—',
-          status: '示例',
-          gap_note: '没有清单时用来看版式，不会入库',
-        },
-      ]
     },
     editorSections() {
       return [
@@ -600,6 +700,9 @@ export default {
   created() {
     this.getList()
   },
+  beforeUnmount() {
+    this.closePreview()
+  },
   methods: {
     showPrepVolume,
     display(key) {
@@ -616,16 +719,23 @@ export default {
       return Boolean(owner) && owner === this.viewerName
     },
     canExportRow(row) {
-      return Boolean(row && !row.sample && row.status === '已确认' && !row.exported_on)
+      return Boolean(row?.id && !row.sample && row.status === '已确认' && !row.exported_on)
     },
     toggleExportRow(row, checked) {
-      const ids = new Set(this.checkedIds)
-      if (checked) ids.add(row.id)
-      else ids.delete(row.id)
-      this.checkedIds = [...ids]
+      if (!this.canExportRow(row)) return
+      if (checked) this.uncheckedIds.delete(row.id)
+      else this.uncheckedIds.add(row.id)
+      this.syncCheckedIds()
     },
     toggleExportAll(checked) {
-      this.checkedIds = checked ? this.exportableRows.map((row) => row.id) : []
+      for (const row of this.exportableRows) {
+        if (checked) this.uncheckedIds.delete(row.id)
+        else this.uncheckedIds.add(row.id)
+      }
+      this.syncCheckedIds()
+    },
+    syncCheckedIds() {
+      this.checkedIds = this.exportableRows.filter((row) => !this.uncheckedIds.has(row.id)).map((row) => row.id)
     },
     statusTone(status) {
       if (status === '已确认') return 'success'
@@ -635,25 +745,35 @@ export default {
     noteText(item) {
       return [item?.project_code, item?.target_name, item?.dose_date, item?.reason].filter((part) => part != null && part !== '').join(' ')
     },
-    listPayload() {
+    buildQuery() {
       const payload = { ...this.listQuery }
-      if (this.pickedWeek) payload.week_start = this.pickedWeek
+      if (Object.keys(this.headerFilters).length) payload.field_filters = this.headerFilterPayload()
+      if (this.pickedWeek || this.weekStart) payload.week_start = this.pickedWeek || this.weekStart
       return payload
     },
+    resetFilters() {
+      this.clearHeaderFilters()
+      delete this.listQuery.sort_field
+      delete this.listQuery.sort_dir
+      this.listQuery.keyword = ''
+      this.listQuery.export_status = ''
+      this.handleFilter()
+    },
     rowClassName({ row }) {
-      if (row?.sample) return 'is-sample-row'
       if (row?.boost_label) return 'is-boost-row'
       return ''
     },
-    getList() {
-      return this.loadListPage(fetchLnpWeekly, '加载每周需求失败')
+    async getList() {
+      const request = this.loadListPage(fetchLnpWeekly, '加载每周需求失败')
+      const isLatest = this.listRequest.peek()
+      if (!await request && isLatest()) this.clearWeek()
     },
     onPageLoaded(data) {
       this.weekStart = data?.week_start || ''
+      this.listQuery.page = data?.page || this.listQuery.page
       this.progress = data?.progress || null
-      this.checkedIds = this.list.filter((row) => this.canExportRow(row)).map((row) => row.id)
+      this.syncCheckedIds()
       if (!this.editingRow) return
-      if (this.editingRow.sample && !this.list.length) return
       const fresh = this.list.find((item) => item.id === this.editingRow.id)
       this.editingRow = fresh ? { ...fresh } : null
       if (!fresh) this.drawerVisible = false
@@ -677,6 +797,12 @@ export default {
       this.onWeekChange()
     },
     onWeekChange() {
+      this.uncheckedIds.clear()
+      this.clearWeek()
+      this.handleFilter()
+    },
+    clearWeek() {
+      this.closePreview()
       this.weekStart = ''
       this.list = []
       this.total = 0
@@ -684,37 +810,41 @@ export default {
       this.checkedIds = []
       this.drawerVisible = false
       this.editingRow = null
-      this.handleFilter()
     },
-    async exportSheet() {
-      if (this.exporting || this.loading) return
-      const ids = this.exportableRows.filter((row) => this.checkedIds.includes(row.id)).map((row) => row.id)
+    async exportSheet(row = null) {
+      if (!this.canView || this.exporting || this.loading || !this.weekStart) return
+      const list = this.list
+      if (row && !list.some((item) => item.id && item.id === row.id && !item.sample
+        && item.status === '已确认' && item.exported_on && item.exported_on === row.exported_on)) return
+      const ids = row ? [row.id] : this.exportableRows.filter((item) => this.checkedIds.includes(item.id)).map((item) => item.id)
       if (!ids.length) {
         ElMessage.warning('先勾选已确认、还没导出的行')
         return
       }
-      const copyOnly = !this.canEdit
+      const copyOnly = Boolean(row) || !this.canEdit
       const week = this.weekStart
+      const current = () => !this.listDisposed && this.list === list && this.weekStart === week
       this.exporting = true
       try {
-        if (!copyOnly) {
+        if (row || !copyOnly) {
           try {
-            await ElMessageBox.confirm(`导出后，这 ${ids.length} 行会标为「已导出」，其他人也能看到此状态。`, '确认导出', {
-              confirmButtonText: '导出',
-              cancelButtonText: '取消',
-            })
+            await ElMessageBox.confirm(
+              row
+                ? `${row.project_code || `记录 ${row.id}`}：按当前数据生成副本，不是历史文件。首次导出日期 ${row.exported_on} 不变。`
+                : `${week} 起这一周，本页勾选的 ${ids.length} 行将标为「已导出」，其他人也能看到此状态。`,
+              row ? '下载当前数据副本' : '确认导出',
+              { confirmButtonText: row ? '下载副本' : '导出', cancelButtonText: '取消' },
+            )
           } catch {
             return
           }
-          if (week !== this.weekStart || !this.canEdit) return
+          if (!current() || this.loading || !this.canView || (!copyOnly && !this.canEdit)) return
         }
-        const payload = { ids, copy_only: copyOnly }
-        if (week) payload.week_start = week
-        const name = handoverFileName()
-        await downloadListExcel(() => exportLnpWeekly(payload), copyOnly ? name.replace('.xlsx', '-副本.xlsx') : name)
-        if (!copyOnly) this.getList()
+        const payload = { ids, copy_only: copyOnly, week_start: week }
+        await downloadListExcel(() => exportLnpWeekly(payload), handoverFileName(copyOnly))
+        if (current() && !copyOnly) await this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '导出失败' } })
+        if (current()) notifyApiError(error, { messages: { default: '导出失败' } })
       } finally {
         this.exporting = false
       }
@@ -963,26 +1093,56 @@ export default {
         this.rejectingId = null
       }
     },
+    closePreview() {
+      this.preview = null
+      this.previewLoading = false
+    },
     async confirmBatch() {
-      if (!this.canConfirm || this.confirming || !this.weekStart || this.loading) return
+      if (!this.canConfirm || this.confirming || this.previewVisible || !this.weekStart || this.loading) return
       const week = this.weekStart
+      this.preview = { week_start: week, items: [] }
+      const preview = this.preview
+      this.previewLoading = true
       try {
-        await ElMessageBox.confirm('只确认你负责的、还没确认的行。别人的行不动。', '批量确认', {
-          type: 'warning',
-          confirmButtonText: '确认',
-          cancelButtonText: '取消',
-        })
-      } catch {
-        return
+        const data = await fetchLnpWeeklyConfirmPreview({ week_start: week })
+        if (this.preview !== preview) return
+        if (this.weekStart !== week || !this.canConfirm) return this.closePreview()
+        const rows = data?.items
+        if (data?.week_start !== week || !Array.isArray(rows)
+          || rows.some((row) => !Number.isSafeInteger(row?.id) || row.id <= 0)
+          || new Set(rows.map((row) => row.id)).size !== rows.length
+          || (rows.length && !data.preview_token)) {
+          this.closePreview()
+          ElMessage.warning('预览范围无效，请重新预览')
+          return
+        }
+        preview.items = rows
+        preview.preview_token = data.preview_token
+      } catch (error) {
+        if (this.preview !== preview) return
+        this.closePreview()
+        notifyApiError(error, { messages: { default: '加载待确认行失败' } })
+      } finally {
+        if (this.preview === preview) this.previewLoading = false
       }
-      if (week !== this.weekStart) return
+    },
+    async submitPreview() {
+      if (!this.canSubmitPreview) return
+      const preview = this.preview
       this.confirming = true
       try {
-        const result = await confirmLnpWeeklyBatch({ week_start: week })
-        const count = result?.confirmed || 0
-        ElMessage.success(count ? `已确认 ${count} 行` : '没有你负责的、还没确认的行')
-        this.getList()
+        const result = await confirmLnpWeeklyBatch({
+          week_start: preview.week_start,
+          ids: preview.items.map((row) => row.id),
+          preview_token: preview.preview_token,
+        })
+        if (this.preview !== preview || this.weekStart !== preview.week_start) return
+        this.closePreview()
+        ElMessage.success(`已确认 ${result.confirmed} 行`)
+        await this.getList()
       } catch (error) {
+        if (this.preview !== preview || this.weekStart !== preview.week_start) return
+        this.closePreview()
         notifyApiError(error, { messages: { default: '确认失败' } })
       } finally {
         this.confirming = false
@@ -1020,6 +1180,29 @@ summary {
 
 .week-pick {
   width: min(148px, 100%);
+}
+
+.week-export {
+  width: min(120px, 100%);
+}
+
+.exported-cell {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--el-text-color-secondary);
+}
+
+:global(.lnp-weekly-dialog.el-dialog) {
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+
+:global(.lnp-weekly-dialog .el-dialog__body) {
+  min-width: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 
 .confirm-progress {
@@ -1068,6 +1251,17 @@ summary {
   margin-bottom: 8px;
 }
 
+@media (max-width: 520px) {
+  .yield-row {
+    flex-wrap: wrap;
+  }
+
+  :global(.lnp-weekly-dialog .return-table .el-table-fixed-column--left),
+  :global(.lnp-weekly-dialog .return-table .el-table-fixed-column--right) {
+    position: static;
+  }
+}
+
 .yield-lipid {
   width: 140px;
   flex: none;
@@ -1078,7 +1272,4 @@ summary {
   padding-left: 18px;
 }
 
-:deep(.is-sample-row) {
-  --el-table-tr-bg-color: var(--el-fill-color-lighter);
-}
 </style>

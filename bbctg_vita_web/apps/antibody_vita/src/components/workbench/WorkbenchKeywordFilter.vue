@@ -1,9 +1,13 @@
 <script setup>
-import { Refresh, Search } from '@element-plus/icons-vue'
-import { ElButton, ElInput } from 'element-plus'
+import { Refresh, Search, Tools } from '@element-plus/icons-vue'
+import { ElButton, ElIcon, ElInput } from 'element-plus'
 
 const keyword = defineModel({ type: String, required: true })
-defineProps({ placeholder: { type: String, required: true } })
+const advanced = defineModel('advanced', { type: Boolean, default: false })
+defineProps({
+  placeholder: { type: String, required: true },
+  advancedTitle: { type: String, default: '' },
+})
 defineEmits(['search', 'reset'])
 </script>
 
@@ -18,7 +22,19 @@ defineEmits(['search', 'reset'])
       @keyup.enter="!$event.isComposing && $emit('search')"
       @clear="$emit('search')"
     />
+    <slot name="conditions" />
     <div class="list-filter-actions">
+      <button
+        v-if="advancedTitle"
+        type="button"
+        class="list-advanced-trigger"
+        :class="{ 'is-active': advanced }"
+        :aria-expanded="advanced"
+        :title="advancedTitle"
+        @click="advanced = !advanced"
+      >
+        <ElIcon><Tools /></ElIcon>
+      </button>
       <ElButton
         class="list-filter-action-button"
         type="primary"

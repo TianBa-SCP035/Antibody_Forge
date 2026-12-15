@@ -6,6 +6,7 @@ export const DETECTION_STATUS_EDIT = 'molecular.detection_synthesis.status_edit'
 
 const BASE = '/molecular-cell/detection-synthesis';
 const SAVE_TIMEOUT = 5000;
+const BATCH_SAVE_TIMEOUT = 120_000;
 const UPLOAD_TIMEOUT = 120_000;
 
 type PostConfig = Parameters<typeof requestClient.post>[2];
@@ -24,6 +25,14 @@ export function fetchDetectionOrder(id: number) {
 
 export function saveDetectionOrder(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function saveDetectionOrdersBatch(items: Array<Record<string, unknown>>) {
+  return requestClient.post<{ items: Array<Record<string, unknown>> }>(
+    `${BASE}/batch_save`,
+    { items },
+    { timeout: BATCH_SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function stampDetectionDate(id: number, field: 'test_sent_on' | 'synthesis_on') {

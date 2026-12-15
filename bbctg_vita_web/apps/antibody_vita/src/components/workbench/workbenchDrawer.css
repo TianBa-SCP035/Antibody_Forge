@@ -23,6 +23,9 @@
 .sheet-picker-popup .vxe-select-option.is--selected {
   background-color: var(--el-color-primary-light-9);
 }
+.workbench-drawer.el-drawer {
+  max-width: 100vw;
+}
 .workbench-drawer .el-drawer__header {
   margin-bottom: 0;
   padding: 10px 16px 6px;

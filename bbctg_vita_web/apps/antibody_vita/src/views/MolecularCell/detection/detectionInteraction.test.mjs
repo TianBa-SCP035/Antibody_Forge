@@ -1,9 +1,29 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
+import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+
+import { cleanFieldValue } from '../../../components/workbench/fieldSchema.js'
+import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerMixin.js'
+import * as columns from './detectionColumns.js'
+import { groupDetectionFiles } from './detectionFiles.js'
+
+// 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
+const hooks = registerHooks({
+  resolve(id, context, next) {
+    if (id === './shiftHeld') return { shortCircuit: true, url: 'data:text/javascript,' }
+    if (id === '#/constants/storageKeys' && context.parentURL.endsWith('/viewMode.ts')) {
+      return { shortCircuit: true, url: 'data:text/javascript,export const WORKBENCH_VIEW_MODE_PREFIX="test:"' }
+    }
+    return next(id, context)
+  },
+})
+const { default: workbenchExcelMixin } = await import('../../../components/workbench/workbenchExcelMixin.js')
+hooks.deregister()
 
 function component(filename) {
   const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
@@ -22,16 +42,48 @@ const list = component('DetectionSynthesisList.vue')
 const detail = component('DetectionOrderDrawer.vue')
 const product = component('DetectionProductDrawer.vue')
 const actions = component('DetectionRowActions.vue')
+const field = component('DetectionDrawerField.vue')
+const files = component('DetectionOrderFiles.vue')
 
-function productPage(services = {}) {
-  const { scriptAst } = compileScript(product, { id: 'product' })
+function optionsOf(descriptor, services = {}) {
+  const { scriptAst } = compileScript(descriptor, { id: descriptor.filename })
   const imports = scriptAst.filter((node) => node.type === 'ImportDeclaration')
   const bindings = Object.fromEntries(imports.flatMap((node) => node.specifiers.map(({ local }) => [local.name, {}])))
-  const body = product.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
-  const page = runInNewContext(`${body}\npage`, {
-    ...bindings, ElMessage: { success() {} }, notifyApiError(error) { throw error }, ...services,
+  const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
+  return runInNewContext(`${body}\npage`, {
+    ...bindings, ...columns, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles,
+    ElMessage: { success() {} }, notifyApiError(error) { throw error }, isUnauthorizedError: () => false, ...services,
   })
+}
+
+function productPage(services = {}) {
+  const page = optionsOf(product, services)
   return { ...page.data(), ...page.methods, modelValue: true, embedded: true, row: { id: 1 }, canEdit: true }
+}
+
+const sample = id => ({ id, species: null, remark: '旧备注', source_status: '待检测', project_abbr: 'A' })
+
+function pageVm(component, services = {}) {
+  const page = optionsOf(component, services)
+  const vm = Vue.reactive({
+    $options: page, $refs: {}, modelValue: true, orderId: 1,
+    canEdit: true, canManage: true, canEditStatus: true,
+  })
+  const mixins = component === list ? [workbenchExcelMixin.mixins[0], ...page.mixins] : []
+  for (const mixin of [...mixins, page]) {
+    Object.assign(vm, mixin.data?.call(vm), mixin.methods)
+    for (const [key, get] of Object.entries(mixin.computed || {})) {
+      if (!(key in vm)) Object.defineProperty(vm, key, { get, configurable: true })
+    }
+  }
+  if (component === list) {
+    Object.assign(vm, {
+      sheetColumns: columns.SHEET_COLUMNS, list: [sample(1), sample(2)], sheetUndoStack: [],
+      async getList() {}, async selectTouchedSheetCells() {},
+    })
+    vm.acceptListRows()
+  }
+  return vm
 }
 
 test('取消保留原值，正式保存才提交；无权限时不能进入编辑', async () => {
@@ -85,7 +137,7 @@ test('上传队列阻止关闭和保存，换单后未开始的文件不能传�
   assert.equal(vm.orderFileUploading, false)
 })
 
-test('检测列表和两种详情默认显示文字，不再常驻输入框', () => {
+test('列表按需编辑备注，两种详情共用工作台表单和文件操作', () => {
   const listTemplate = list.template.content
   assert.match(listTemplate, /<OrderListCell[\s\S]*?label="备注"[\s\S]*?:editable="canManage"/)
   assert.doesNotMatch(listTemplate, /class="cell-control"/)
@@ -93,9 +145,11 @@ test('检测列表和两种详情默认显示文字，不再常驻输入框', ()
   assert.match(listTemplate, /v-if="editingRow && canManage"/)
 
   const detailTemplate = detail.template.content
-  assert.match(detailTemplate, /<OrderListCell/)
-  assert.match(detailTemplate, /:editable="canEditField\(item\.key\)"/)
-  assert.match(detailTemplate, /<WorkbenchStatusEditor[\s\S]*?:editable="canEditField\(field\.key\)"/)
+  for (const template of [detailTemplate, listTemplate.split('<WorkbenchDrawer')[1]]) {
+    assert.doesNotMatch(template, /<OrderListCell/)
+    assert.match(template, /<DetectionDrawerField/)
+    assert.match(template, /<DetectionOrderFiles/)
+  }
   assert.match(detailTemplate, /<DetectionRowActions\s+v-if="canManage"/)
 })
 
@@ -120,11 +174,253 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
 })
 
 test('检测只读用户不出现写操作，终态结题和交接按钮禁用', () => {
-  assert.match(list.template.content, /<ElUpload\s+v-if="canEdit"/)
-  assert.match(detail.template.content, /<ElUpload\s+v-if="canEdit"/)
+  assert.match(files.template.content, /<div v-if="canEdit"[^>]*>[\s\S]*?<ElUpload/)
 
   const actionTemplate = actions.template.content
   assert.equal(actionTemplate.match(/:disabled="!canEdit \|\| row\.status/g)?.length, 2)
   assert.match(actionTemplate, /row\.status === '已合成'/)
   assert.match(actionTemplate, /Boolean\(row\.synthesis_order_id\)/)
+})
+
+test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持一致', async () => {
+  const vm = pageVm(detail, { fetchDetectionOrder: async () => sample(1) })
+  await vm.load()
+  const table = pageVm(list)
+  const { code } = compileTemplate({
+    source: field.template.content, filename: field.filename, id: 'field', compilerOptions: { mode: 'function' },
+  })
+  const render = runInNewContext(`(function () { ${code} })()`, {
+    Vue: { ...Vue, resolveComponent: name => ({ name }) },
+  })
+  const fieldSetup = optionsOf(field).setup()
+  for (const [canEdit, canManage, canEditStatus] of [
+    [false, false, false], [false, false, true], [true, false, true], [false, true, false],
+  ]) {
+    Object.assign(vm, { canEdit, canManage, canEditStatus })
+    Object.assign(table, { canEdit, canManage, canEditStatus })
+    for (const definition of columns.DETECTION_DRAWER_SECTIONS.flatMap(section => section.fields)) {
+      const key = definition.key
+      const props = vm.fieldBind(definition)
+      const node = render({ ...props, ...fieldSetup }, [])
+      assert.equal(props.editable, table.canEditField(table.list[0], key))
+      assert.equal(props.editable, !table.isSheetCellLocked(table.list[0], key))
+      if (key === 'source_status') {
+        assert.equal(node.type.name, 'WorkbenchStatusEditor')
+        assert.equal(node.props.editable, canEditStatus)
+      } else if (columns.DATE_STAMP_KEYS.includes(key)) {
+        assert.equal(node.children.some(child => child.type?.name === 'ElButton'), canManage)
+      } else if ((key === 'remark' ? canManage : canEdit) && columns.EDITABLE_KEYS.includes(key)) {
+        assert.equal(node.type.name, 'WorkbenchDrawerField')
+        assert.equal(node.props.kind, key === 'remark' ? 'textarea' : 'text')
+        assert.equal(node.props.field.maxlength, key === 'remark' ? 1000 : 64)
+      } else {
+        assert.equal(node.type, 'span')
+      }
+    }
+  }
+})
+
+test('Excel 真实多行粘贴一次提交，附各格旧值，非法值整批拦下，接口拒绝不部分回填', async () => {
+  const submitted = []
+  let fail = false
+  const vm = pageVm(list, {
+    saveDetectionOrder: () => assert.fail('不能退回逐行保存'),
+    async saveDetectionOrdersBatch(items) {
+      submitted.push(structuredClone(items))
+      if (fail) throw new Error('冲突')
+      return { items: items.map(({ id, species, project_abbr }) => ({ id, species, project_abbr })) }
+    },
+  })
+  await vm.onSheetPaste({
+    clipboardData: { getData: type => type === 'text/plain' ? '种属\t项目缩写\n甲\tB\n乙\tC' : '' },
+    preventDefault() {},
+  })
+  assert.deepEqual(submitted, [[
+    { id: 1, species: '甲', project_abbr: 'B', _expected: { species: null, project_abbr: 'A' } },
+    { id: 2, species: '乙', project_abbr: 'C', _expected: { species: null, project_abbr: 'A' } },
+  ]])
+  assert.equal(vm.sheetUndoStack.length, 1)
+  const cells = [{ rowIndex: 0, key: 'species', text: '新' }, { rowIndex: 1, key: 'species', text: 'x'.repeat(65) }]
+  assert.equal(await vm.saveSheetCells(cells, { action: '粘贴' }), false)
+  assert.equal(submitted.length, 1)
+  cells[1].text = '新'
+  fail = true
+  assert.equal(await vm.saveSheetCells(cells, { action: '粘贴' }), false)
+  assert.equal(submitted.length, 2)
+  assert.deepEqual(submitted[1][1]._expected, { species: '乙' })
+  assert.deepEqual(vm.list.map(row => row.species), ['甲', '乙'])
+  assert.equal(vm.sheetUndoStack.length, 1)
+  assert.equal(vm.pendingSheetOps.size, 0)
+})
+
+test('工作台与 Excel 单格按行排队，迟到回包不能修改其他字段的基线或草稿', async () => {
+  const pending = Promise.withResolvers()
+  const requests = []
+  const vm = pageVm(list, {
+    saveDetectionOrder(payload) {
+      requests.push(structuredClone(payload))
+      if (requests.length === 1) return pending.promise
+      return { ...sample(1), species: payload.species, remark: '旧响应' }
+    },
+  })
+  const row = vm.list[0]
+  vm.editingId = row.id
+  vm.editingRow = { ...row, remark: '未提交的草稿' }
+  const first = vm.persistRowValue(row, 'species', '第一版')
+  await Vue.nextTick()
+  vm.sheetEditOriginal = vm.createSheetEditOriginal(row, 'species')
+  row.species = '第二版'
+  const second = vm.finishSheetEdit({ row, column: { field: 'species' } })
+  pending.resolve({ ...sample(1), species: '第一版', remark: '无关回包' })
+  await Promise.all([first, second])
+  assert.deepEqual(requests, [
+    { id: 1, species: '第一版', _expected: { species: null } },
+    { id: 1, species: '第二版', _expected: { species: '第一版' } },
+  ])
+  assert.equal(vm.list[0], row)
+  assert.equal(row.species, '第二版')
+  assert.equal(vm.editingRow.remark, '未提交的草稿')
+  assert.equal(vm.rowBaselines.get(1).remark, '旧备注')
+  vm.applyOrder({ id: 1, species: '过期', files: [{ id: 8 }] }, ['files'])
+  assert.equal(vm.editingRow.species, '第二版')
+  assert.equal(vm.editingRow.files[0].id, 8)
+})
+
+test('全屏同字段连续提交按成功值更新预期，其他草稿、日期、附件互不覆盖', async () => {
+  const pending = Promise.withResolvers()
+  const requests = []
+  const vm = pageVm(detail, {
+    fetchDetectionOrder: async id => sample(id),
+    stampDetectionDate: async id => ({ ...sample(id), test_sent_on: '2026-01-01' }),
+    saveDetectionOrder(payload) {
+      requests.push(structuredClone(payload))
+      if (requests.length === 1) return pending.promise
+      return { ...sample(1), species: payload.species }
+    },
+  })
+  await vm.load()
+  const control = vm.fieldBind({ key: 'species' })
+  control['onUpdate:modelValue']('第一版')
+  const first = control.onCommit()
+  await Vue.nextTick()
+  control['onUpdate:modelValue']('第二版')
+  const second = control.onCommit()
+  vm.order.remark = '草稿'
+  vm.onProductOrder({ ...sample(1), files: [{ id: 7 }] })
+  await vm.stampDate('test_sent_on')
+  pending.resolve({ ...sample(1), species: '第一版' })
+  await Promise.all([first, second])
+  assert.deepEqual(requests.map(payload => payload._expected), [{ species: null }, { species: '第一版' }])
+  assert.equal(vm.order.species, '第二版')
+  assert.equal(vm.order.remark, '草稿')
+  assert.equal(vm.order.test_sent_on, '2026-01-01')
+  assert.equal(vm.order.files[0].id, 7)
+})
+
+test('全屏换单和同单重开后忽略迟到的加载、保存、日期和旧控件事件', async () => {
+  const lateLoad = Promise.withResolvers()
+  const lateSave = Promise.withResolvers()
+  const lateStamp = Promise.withResolvers()
+  const vm = pageVm(detail, {
+    fetchDetectionOrder: async id => id === 2 ? lateLoad.promise : sample(id),
+    saveDetectionOrder: () => lateSave.promise,
+    stampDetectionDate: () => lateStamp.promise,
+  })
+  await vm.load()
+  const old = vm.fieldBind({ key: 'species' })
+  old['onUpdate:modelValue']('在途')
+  const saving = old.onCommit()
+  const stamping = vm.stampDate('test_sent_on')
+  await Vue.nextTick()
+  vm.orderId = 2
+  const loading = vm.load()
+  vm.orderId = 1
+  await vm.load()
+  vm.order.species = '新草稿'
+  old['onUpdate:modelValue']('旧控件')
+  lateLoad.resolve(sample(2))
+  lateSave.resolve({ ...sample(1), species: '过期' })
+  lateStamp.resolve({ ...sample(1), test_sent_on: '2026-01-01' })
+  await Promise.all([saving, stamping, loading])
+  assert.equal(vm.order.id, 1)
+  assert.equal(vm.order.species, '新草稿')
+  assert.equal(vm.order.test_sent_on, undefined)
+  assert.equal(vm.baseline.species, null)
+})
+
+test('冲突只回退失败的那一格，保留其他输入并阻止这次关闭', async () => {
+  const pending = Promise.withResolvers()
+  const messages = []
+  const vm = pageVm(detail, {
+    fetchDetectionOrder: async id => ({ ...sample(id), species: '服务端' }),
+    saveDetectionOrder: () => pending.promise,
+    notifyApiError: error => messages.push(error.message),
+  })
+  await vm.load()
+  vm.order.species = '未保存'
+  const closing = vm.confirmClose(() => assert.fail('冲突时不能关闭'))
+  vm.order.remark = '新草稿'
+  pending.reject(new Error('已被修改'))
+  await closing
+  assert.deepEqual(messages, ['已被修改'])
+  assert.equal(vm.order.species, '服务端')
+  assert.equal(vm.order.remark, '新草稿')
+  assert.equal(vm.baseline.remark, '旧备注')
+})
+
+test('按钮不触发行点击，快速切换只开最后一层，产物编辑中不能点穿', async () => {
+  const vm = pageVm(list)
+  const pending = Promise.withResolvers()
+  const opened = []
+  vm.openDrawer = row => opened.push(row.id)
+  vm.closeDrawer = () => {}
+  vm.flushAllEdits = () => pending.promise
+  vm.onWorkbenchRowClick(vm.list[0], {}, { target: { closest: selector => selector.includes('button') } })
+  assert.equal(vm.openSeq, 0)
+  const first = vm.openDetail(vm.list[0])
+  const second = vm.openPlate(vm.list[1])
+  pending.resolve(true)
+  await Promise.all([first, second])
+  assert.equal(vm.plateRow.id, 2)
+  await vm.openProduct(vm.list[0])
+  assert.equal(vm.plateVisible, false)
+  assert.equal(vm.productRow.id, 1)
+  vm.$refs.product = { editing: true }
+  await vm.openDetail(vm.list[1])
+  assert.equal(vm.productVisible, true)
+  assert.deepEqual(opened, [])
+})
+
+test('附件无路径的旧记录可独立下载，只有编辑者能写，换单后确认或回包不串单', async () => {
+  const list = [
+    { id: 1, file_kind: 'zip', storage_path: 'f.zip' },
+    { id: 2, file_kind: 'abi', storage_path: 'f/a.abi' },
+    { id: 3, file_kind: 'zip' }, { id: 4, file_kind: 'other' },
+  ]
+  const groups = groupDetectionFiles(list)
+  assert.deepEqual(groups.preview.map(file => file.id), [1, 3, 4])
+  assert.deepEqual(groups.loose.map(file => file.id), [4])
+  assert.deepEqual(groups.archives[0].files.map(file => file.id), [2])
+  const pending = Promise.withResolvers()
+  const calls = []
+  const page = optionsOf(files, {
+    ElMessageBox: { confirm: async () => {} },
+    uploadDetectionFile(id) { calls.push(id); return pending.promise },
+    deleteDetectionFile() { assert.fail('已切换记录') },
+    downloadDetectionFile: async () => 'blob',
+    Blob, downloadBlob() { calls.push('下载') },
+  })
+  const vm = { ...page.data(), ...page.methods, row: sample(1), canEdit: false, $emit: () => assert.fail('禁止回填旧附件') }
+  await vm.downloadFile(list[3])
+  await vm.uploadArchive({ file: 'a' })
+  await vm.removeFile(list[0], true)
+  vm.canEdit = true
+  const removing = vm.removeFile(list[0], true)
+  vm.row = sample(2)
+  await removing
+  const uploading = vm.uploadArchive({ file: 'b' })
+  vm.row = sample(3)
+  pending.resolve({ id: 2, files: list })
+  await uploading
+  assert.deepEqual(calls, ['下载', 2])
 })

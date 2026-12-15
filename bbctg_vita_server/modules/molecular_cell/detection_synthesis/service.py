@@ -34,6 +34,7 @@ from models.molecular_cell import (
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_INTERNAL
 from modules.molecular_cell.transfection.service import STATUS_CANCELLED, TYPE_PCR
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
@@ -95,6 +96,7 @@ EDITABLE = (
     "source_status",
 )
 DATE_FIELDS = ("test_sent_on", "synthesis_on")
+MAX_BATCH_SAVE_ITEMS = 500
 _EXACT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -411,19 +413,16 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def save(
-    db: Session,
-    data: dict[str, Any],
-    *,
-    status_only: bool = False,
-    can_manage_remark: bool = True,
-) -> dict[str, Any]:
-    row = load_order(db, int(data["id"]), lock=True)
-    present = [key for key in EDITABLE if key in data]
-    if status_only and set(present) != {"source_status"}:
+def require_status_only(data: dict[str, Any]) -> None:
+    if set(EDITABLE).intersection(data) != {"source_status"}:
         raise ForbiddenError(STATUS_ONLY_MESSAGE)
+
+
+def _prepare_updates(row: _O, data: dict[str, Any], *, can_manage_remark: bool) -> dict[str, Any]:
     updates: dict[str, Any] = {}
-    for key in present:
+    for key in EDITABLE:
+        if key not in data:
+            continue
         if key == "source_status":
             updates[key] = _clean_progress(data.get(key))
         elif key in DATE_FIELDS:
@@ -434,11 +433,52 @@ def save(
             updates[key] = cleaned
         else:
             updates[key] = clean_field(FIELDS[key], data.get(key))
-    for key, value in updates.items():
-        setattr(row, key, value)
+    if data.get("_expected"):
+        check_expected(row.to_dict(), data["_expected"], fields=updates)
+    return updates
+
+
+def save(
+    db: Session,
+    data: dict[str, Any],
+    *,
+    status_only: bool = False,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    if status_only:
+        require_status_only(data)
+    return batch_save(db, [data], can_manage_remark=can_manage_remark)["items"][0]
+
+
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    parsed, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="检测单 ID 不正确",
+        duplicate_message="同一检测单不能重复提交",
+        require_id=True,
+        allow_empty=False,
+        empty_message="没有需要保存的检测单",
+        max_items=MAX_BATCH_SAVE_ITEMS,
+    )
+    rows_by_id = lock_rows_by_id(db, _O, row_ids, missing_message=MISSING_ROW)
+    rows = [rows_by_id[row_id] for row_id in row_ids]
+    # 整批通过权限、字段和旧值校验后才改 ORM 对象。
+    changes = [
+        _prepare_updates(row, item, can_manage_remark=can_manage_remark)
+        for row, item in zip(rows, parsed)
+    ]
+    for row, updates in zip(rows, changes):
+        for key, value in updates.items():
+            setattr(row, key, value)
+    db.flush()
+    result = serialize_rows(db, rows)
     db.commit()
-    db.refresh(row)
-    return serialize_rows(db, [row])[0]
+    return {"items": result}
 
 
 def stamp_date(db: Session, row_id: int, field: str) -> dict[str, Any]:

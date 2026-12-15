@@ -8,8 +8,7 @@
     :title="order?.detection_order_id || (loading ? '加载中' : '检测与合成')"
     :row="order"
     :sections="sections"
-    :has-prev="false"
-    :has-next="false"
+    :navigation="false"
     heading-inline
     :before-close="confirmClose"
     @update:model-value="onVisible"
@@ -38,7 +37,7 @@
       <div class="source-headline">
         <div v-for="field in headlineFields" :key="field.key" class="source-headline-item">
           <span class="source-headline-label">{{ field.label }}</span>
-          <span class="source-headline-value">{{ display(field.key) }}</span>
+          <span class="source-headline-value">{{ detectionText(order[field.key]) }}</span>
         </div>
       </div>
     </template>
@@ -47,78 +46,19 @@
         <div v-for="item in handFillFields" :key="item.key" class="hand-fill-item">
           <span class="hand-fill-label">{{ item.label }}</span>
           <div class="hand-fill-control">
-            <div v-if="dateStampKeys.has(item.key)" class="date-stamp">
-              <span>{{ order[item.key] || '—' }}</span>
-              <ElButton
-                v-if="canManage"
-                size="small"
-                type="warning"
-                :disabled="isStamping(item.key)"
-                @click="stampDate(item.key)"
-              >
-                开始
-              </ElButton>
-            </div>
-            <OrderListCell
-              v-else
-              :model-value="String(order[item.key] ?? '')"
-              :label="item.label"
-              :editable="canEditField(item.key)"
-              :maxlength="64"
-              @update:model-value="order[item.key] = $event"
-              @commit="persistField(item.key)"
-            />
+            <DetectionDrawerField v-bind="fieldBind(item)" />
           </div>
         </div>
       </div>
-      <WorkbenchStatusEditor
-        v-else-if="field.key === 'source_status'"
-        :value="order.source_status"
-        :options="progressOptions"
-        :type="progressTone(order.source_status)"
-        :editable="canEditField(field.key)"
-        @change="(value) => persistValue('source_status', value)"
-      />
-      <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
-        <span>{{ order[field.key] || '—' }}</span>
-        <ElButton
-          v-if="canManage"
-          size="small"
-          type="warning"
-          :disabled="isStamping(field.key)"
-          @click="stampDate(field.key)"
-        >
-          开始
-        </ElButton>
-      </div>
-      <OrderListCell
-        v-else-if="field.key === 'remark'"
-        :model-value="String(order.remark ?? '')"
-        label="备注"
-        :editable="canEditField(field.key)"
-        multiline
-        :maxlength="1000"
-        @update:model-value="order.remark = $event"
-        @commit="persistField('remark')"
-      />
       <button
-        v-else-if="field.key === 'source_discovery_id' && order.source_discovery_id"
+        v-else-if="field.key === 'source_discovery_id' && String(order.source_discovery_id || '').trim()"
         type="button"
-        class="archive-name"
-        @click="openSourceDiscovery(order.source_discovery_id)"
+        class="source-link"
+        @click.stop="openSourceDiscovery(order.source_discovery_id)"
       >
         {{ order.source_discovery_id }} 查看
       </button>
-      <OrderListCell
-        v-else-if="editableKeys.has(field.key)"
-        :model-value="String(order[field.key] ?? '')"
-        :label="field.label"
-        :editable="canEditField(field.key)"
-        :maxlength="64"
-        @update:model-value="order[field.key] = $event"
-        @commit="persistField(field.key)"
-      />
-      <span v-else>{{ display(field.key) }}</span>
+      <DetectionDrawerField v-else v-bind="fieldBind(field)" />
     </template>
     <template #after-section="{ section }">
       <DetectionProductDrawer
@@ -132,58 +72,11 @@
       />
     </template>
     <template #after-fields>
-      <h3 class="file-title">测序文件</h3>
-      <div class="file-slot-head">
-        <span>上传 zip 或单个文件，后缀不限。再传一份会一起留着。</span>
-        <ElUpload
-          v-if="canEdit"
-          :show-file-list="false"
-          :disabled="uploading"
-          :http-request="uploadArchive"
-        >
-          <ElButton size="small" :loading="uploading">上传文件</ElButton>
-        </ElUpload>
-      </div>
-      <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
-        <div class="file-slot-head">
-          <button type="button" class="archive-name" @click="openArchivePreview(group)">
-            {{ group.zip.original_name }}
-          </button>
-          <span class="file-slot-actions">
-            <ElButton link type="primary" @click="downloadFile(group.zip)">下载</ElButton>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(group.zip, true)">删除压缩包</ElButton>
-          </span>
-        </div>
-      </div>
-      <div v-for="file in looseFiles" :key="file.id" class="file-row">
-        <button type="button" class="archive-name" @click="downloadFile(file)">
-          {{ kindLabel(file.file_kind) }} · {{ file.original_name }}
-        </button>
-        <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
-      </div>
+      <DetectionOrderFiles ref="files" :key="order.id" :row="order" :can-edit="canEdit" @files-change="onProductOrder" />
     </template>
   </WorkbenchDrawer>
 
-  <ElDialog
-    :model-value="Boolean(archivePreview)"
-    :title="archivePreview ? archivePreview.zip.original_name : '压缩包'"
-    width="520px"
-    append-to-body
-    @update:model-value="onArchivePreviewVisible"
-  >
-    <div v-if="archivePreview">
-      <div v-for="file in archivePreview.files" :key="file.id" class="file-row">
-        <span>{{ kindLabel(file.file_kind) }} · {{ file.original_name }}</span>
-        <span class="file-slot-actions">
-          <ElButton link type="primary" @click="downloadFile(file)">下载</ElButton>
-          <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
-        </span>
-      </div>
-      <p v-if="!archivePreview.files.length" class="file-hint">这个压缩包里没有列出文件。</p>
-    </div>
-  </ElDialog>
-
-  <ElDialog v-model="handoffVisible" title="交接" width="420px" append-to-body>
+  <ElDialog v-model="handoffVisible" title="交接" width="min(420px, 94vw)" append-to-body>
     <p class="file-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
     <div class="handoff-form">
       <label>送测转码</label>
@@ -201,37 +94,34 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox, ElUpload } from 'element-plus'
+import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import {
   concludeDetectionOrder,
-  deleteDetectionFile,
   deleteDetectionOrder,
-  downloadDetectionFile,
   fetchDetectionOrder,
   handoffDetectionPlasmid,
   saveDetectionOrder,
   stampDetectionDate,
-  uploadDetectionFile,
 } from '#/api/molecularDetection'
-import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
-import { WorkbenchDrawer, WorkbenchStatusEditor } from '#/components/workbench'
-import OrderListCell from '../OrderListCell.vue'
+import { WorkbenchDrawer } from '#/components/workbench'
+import { cleanFieldValue } from '#/components/workbench/fieldSchema'
 import {
+  canEditDetectionField,
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
+  detectionText,
   EDITABLE_KEYS,
-  PROGRESS_OPTIONS,
+  FIELDS,
 } from './detectionColumns'
+import DetectionDrawerField from './DetectionDrawerField.vue'
+import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 
-const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
-const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
-const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
 const HEADLINE_KEYS = [
   'detection_order_id',
   'source_transfection_order_id',
@@ -254,15 +144,14 @@ function sectionFields(title) {
 export default {
   name: 'DetectionOrderDrawer',
   components: {
+    DetectionDrawerField,
+    DetectionOrderFiles,
     DetectionProductDrawer,
     DetectionRowActions,
     ElButton,
     ElDialog,
     ElInput,
-    ElUpload,
-    OrderListCell,
     WorkbenchDrawer,
-    WorkbenchStatusEditor,
   },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -272,23 +161,26 @@ export default {
     canEditStatus: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'focus-discovery'],
+  setup() {
+    return { detectionText }
+  },
   data() {
     return {
       order: null,
       loading: false,
-      uploading: false,
+      baseline: {},
+      pendingSaves: new Map(),
       loadSeq: 0,
       stamping: {},
-      archivePreviewZipId: null,
       handoffVisible: false,
       handoffSaving: false,
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
-      editableKeys: EDITABLE,
-      dateStampKeys: DATE_STAMPS,
-      progressOptions: PROGRESS_OPTIONS,
     }
   },
   computed: {
+    activeOrderId() {
+      return this.modelValue ? Number(this.orderId) : 0
+    },
     headlineFields() {
       const byKey = new Map(sectionFields('来源').map((field) => [field.key, field]))
       return HEADLINE_KEYS.map((key) => byKey.get(key)).filter(Boolean)
@@ -315,83 +207,84 @@ export default {
         }
       })
     },
-    archiveGroups() {
-      const files = this.order?.files || []
-      return files.filter((item) => item.file_kind === 'zip').map((zip) => {
-        const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
-        const inner = files.filter((item) => item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix))
-        return { zip, files: inner }
-      })
-    },
-    looseFiles() {
-      const files = this.order?.files || []
-      const grouped = new Set()
-      this.archiveGroups.forEach((group) => {
-        grouped.add(group.zip.id)
-        group.files.forEach((file) => grouped.add(file.id))
-      })
-      return files.filter((item) => !grouped.has(item.id))
-    },
-    archivePreview() {
-      const id = this.archivePreviewZipId
-      if (id == null) return null
-      return this.archiveGroups.find((group) => group.zip.id === id) || null
-    },
   },
   watch: {
-    modelValue(open) {
-      if (open) this.load()
-      else this.archivePreviewZipId = null
+    activeOrderId: {
+      immediate: true,
+      handler() {
+        this.load()
+      },
     },
-    orderId() {
-      if (this.modelValue) this.load()
-    },
+  },
+  beforeUnmount() {
+    this.loadSeq++
+    this.order = null
   },
   methods: {
     onVisible(open) {
       this.$emit('update:modelValue', open)
     },
-    confirmClose(done) {
+    async confirmClose(done) {
+      const target = this.order
+      if (this.$refs.files?.busy || this.handoffSaving) return
+      if (target && !await this.flushFields(target)) return
+      const seq = this.loadSeq
+      const close = () => {
+        if (seq === this.loadSeq && this.order === target) done()
+      }
       const product = Array.isArray(this.$refs.product) ? this.$refs.product[0] : this.$refs.product
       if (product?.handleBeforeClose) {
-        product.handleBeforeClose(done)
+        product.handleBeforeClose(close)
         return
       }
-      done()
+      close()
     },
     async load() {
-      const id = Number(this.orderId)
+      const id = this.activeOrderId
+      const seq = ++this.loadSeq
+      this.pendingSaves.clear()
+      this.order = null
+      this.baseline = {}
+      this.stamping = {}
+      this.handoffVisible = false
+      this.handoffSaving = false
+      this.loading = Boolean(id)
       if (!id) return
-      if (this.order?.id !== id) this.order = null
-      const seq = (this.loadSeq || 0) + 1
-      this.loadSeq = seq
-      this.loading = true
       try {
         const order = await fetchDetectionOrder(id)
-        if (seq !== this.loadSeq) return
-        this.order = order
+        if (seq !== this.loadSeq || id !== this.activeOrderId) return
+        if (order?.id !== id) throw new Error('返回的检测单号不匹配')
+        this.baseline = { ...order }
+        this.order = { ...order }
       } catch (error) {
-        if (seq !== this.loadSeq) return
+        if (seq !== this.loadSeq || id !== this.activeOrderId) return
         notifyApiError(error, { messages: { default: '加载检测单详情失败' } })
         this.confirmClose(() => this.$emit('update:modelValue', false))
       } finally {
         if (seq === this.loadSeq) this.loading = false
       }
     },
-    kindLabel(kind) {
-      return FILE_KIND_LABELS[kind] || kind || '文件'
+    isCurrent(row) {
+      return Boolean(row?.id && this.order === row && this.activeOrderId === row.id)
     },
     canEditField(key) {
-      if (!EDITABLE.has(key)) return false
-      if (key === 'remark') return this.canManage
-      if (key === 'source_status') return this.canEditStatus
-      return this.canEdit
+      return canEditDetectionField(key, this)
     },
-    progressTone(status) {
-      if (status === '检测中' || status === '已送测') return 'primary'
-      if (status === '待检测') return 'warning'
-      if (status === '检测完成' || status === '可合成') return 'success'
-      return 'info'
+    fieldBind(field) {
+      const row = this.order
+      const { key } = field
+      return {
+        field,
+        modelValue: row[key],
+        editable: this.canEditField(key),
+        canManage: this.canManage,
+        stamping: Boolean(this.stamping[key]),
+        'onUpdate:modelValue': (value) => {
+          if (this.isCurrent(row) && this.canEditField(key)) row[key] = value
+        },
+        onCommit: () => this.isCurrent(row) && this.persistField(key),
+        onStamp: () => this.isCurrent(row) && this.stampDate(key),
+      }
     },
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
@@ -402,51 +295,70 @@ export default {
         this.$emit('update:modelValue', false)
       })
     },
-    display(key) {
+    dirtyFields(row) {
+      return EDITABLE_KEYS.filter(key => this.canEditField(key) && (row[key] ?? '') !== (this.baseline[key] ?? ''))
+    },
+    async flushFields(row) {
+      if (!this.isCurrent(row)) return false
+      this.dirtyFields(row).forEach(key => {
+        if (!this.pendingSaves.has(key)) this.persistField(key)
+      })
+      const results = await Promise.all(this.pendingSaves.values())
+      return results.every(Boolean) && this.isCurrent(row) && !this.dirtyFields(row).length
+    },
+    persistField(key) {
       const row = this.order
-      if (!row) return '—'
-      if (JOINED_KEYS.has(key)) {
-        const value = row[key]
-        return Array.isArray(value) && value.length ? value.join('、') : '—'
-      }
-      const value = row[key]
-      return value == null || value === '' ? '—' : value
+      if (!this.isCurrent(row) || !this.canEditField(key)) return false
+      const previous = this.pendingSaves.get(key)
+      if (!previous && (row[key] ?? '') === (this.baseline[key] ?? '')) return true
+      const value = cleanFieldValue(FIELDS[key], row[key])
+      row[key] = value
+      // 同一格按提交顺序取最新已保存值做预期，不让旧回包替换仍在输入的整单。
+      const task = Promise.resolve(previous).then(() => this.saveField(row, key, value))
+      this.pendingSaves.set(key, task)
+      return task.finally(() => {
+        if (this.pendingSaves.get(key) === task) this.pendingSaves.delete(key)
+      })
     },
-    isStamping(field) {
-      return Boolean(this.stamping[`${this.order?.id}:${field}`])
-    },
-    async persistValue(key, value) {
-      if (!this.order?.id || !this.canEditField(key)) return
-      this.order[key] = value
-      await this.persistField(key)
-    },
-    async persistField(key) {
-      const row = this.order
-      if (!row?.id || !this.canEditField(key)) return
+    async saveField(row, key, value) {
+      if (!this.isCurrent(row) || !this.canEditField(key)) return false
+      if ((this.baseline[key] ?? null) === value) return true
+      const payload = { id: row.id, [key]: value }
+      if (key in this.baseline) payload._expected = { [key]: this.baseline[key] ?? null }
       try {
-        this.order = await saveDetectionOrder({ id: row.id, [key]: row[key] })
+        const saved = await saveDetectionOrder(payload)
+        if (!this.isCurrent(row) || saved?.id !== row.id || !(key in saved)) return false
+        this.baseline[key] = saved[key]
+        if (row[key] === value) row[key] = saved[key]
+        return true
       } catch (error) {
+        if (!this.isCurrent(row)) return false
         notifyApiError(error, { messages: { default: '保存失败' } })
-        this.load()
+        if (row[key] === value) {
+          const fresh = await fetchDetectionOrder(row.id).catch(() => null)
+          if (this.isCurrent(row) && row[key] === value && fresh?.id === row.id) {
+            row[key] = this.baseline[key] = fresh[key]
+          }
+        }
+        return false
       }
     },
     async stampDate(field) {
-      if (!DATE_STAMPS.has(field) || !this.order?.id) return
+      const target = this.order
+      if (!DATE_STAMPS.has(field) || !this.isCurrent(target)) return
       if (!this.canManage) {
         ElMessage.warning('您没有权限填写日期')
         return
       }
-      const token = `${this.order.id}:${field}`
-      if (this.stamping[token]) return
-      this.stamping = { ...this.stamping, [token]: true }
+      if (this.stamping[field]) return
+      this.stamping[field] = true
       try {
-        this.order = await stampDetectionDate(this.order.id, field)
+        const saved = await stampDetectionDate(target.id, field)
+        if (this.isCurrent(target) && saved?.id === target.id) target[field] = saved[field]
       } catch (error) {
-        notifyApiError(error, { messages: { default: '保存失败' } })
+        if (this.isCurrent(target)) notifyApiError(error, { messages: { default: '保存失败' } })
       } finally {
-        const next = { ...this.stamping }
-        delete next[token]
-        this.stamping = next
+        if (this.isCurrent(target)) delete this.stamping[field]
       }
     },
     async confirmDelete() {
@@ -461,13 +373,22 @@ export default {
       } catch {
         return
       }
+      if (!this.canManage || !await this.flushFields(target)) return
       try {
         await deleteDetectionOrder(target.id)
+        if (!this.isCurrent(target)) return
         ElMessage.success('已删除')
         this.$emit('update:modelValue', false)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
+        if (this.isCurrent(target)) notifyApiError(error, { messages: { default: '删除失败' } })
       }
+    },
+    applyStatus(target, saved) {
+      if (!this.isCurrent(target) || saved?.id !== target.id) return false
+      for (const key of ['status', 'conclusion', 'synthesis_order_id']) {
+        if (key in saved) target[key] = saved[key]
+      }
+      return true
     },
     async confirmConclude() {
       const target = this.order
@@ -489,11 +410,13 @@ export default {
       } catch {
         return
       }
+      if (!this.canManage || !await this.flushFields(target)) return
       try {
-        this.order = await concludeDetectionOrder(target.id)
+        const saved = await concludeDetectionOrder(target.id)
+        if (!this.applyStatus(target, saved)) return
         ElMessage.success('已结题')
       } catch (error) {
-        notifyApiError(error, { messages: { default: '结题失败' } })
+        if (this.isCurrent(target)) notifyApiError(error, { messages: { default: '结题失败' } })
       }
     },
     openHandoff() {
@@ -538,66 +461,24 @@ export default {
       }
       this.handoffSaving = true
       try {
+        if (!await this.flushFields(target)) return
         const saved = await handoffDetectionPlasmid(target.id, {
           synthesis_code: synthesisCode,
           synthetic_count: Number(countText),
           batch_label: batchLabel,
         })
+        if (!this.applyStatus(target, saved.order || saved)) return
         this.handoffVisible = false
-        this.order = saved.order || saved
         ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '交接失败' } })
+        if (this.isCurrent(target)) notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
-        this.handoffSaving = false
+        if (this.isCurrent(target)) this.handoffSaving = false
       }
     },
     onProductOrder(saved) {
-      if (saved?.id && this.order?.id === saved.id) this.order = saved
-    },
-    async uploadArchive(options) {
-      if (!this.canEdit || !this.order) return
-      this.uploading = true
-      try {
-        this.order = await uploadDetectionFile(this.order.id, options.file)
-        options.onSuccess?.(this.order)
-      } catch (error) {
-        options.onError?.(error)
-        notifyApiError(error, { messages: { default: '上传失败' } })
-      } finally {
-        this.uploading = false
-      }
-    },
-    async removeFile(file, wholePackage = false) {
-      if (!this.canEdit) return
-      const title = wholePackage ? '删除压缩包' : '删除文件'
-      const message = wholePackage
-        ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
-        : `删除 ${file.original_name}？`
-      try {
-        await ElMessageBox.confirm(message, title, { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
-        this.order = await deleteDetectionFile(file.id)
-        if (wholePackage && this.archivePreviewZipId === file.id) this.archivePreviewZipId = null
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
-      }
-    },
-    openArchivePreview(group) {
-      this.archivePreviewZipId = group?.zip?.id ?? null
-    },
-    onArchivePreviewVisible(open) {
-      if (!open) this.archivePreviewZipId = null
-    },
-    async downloadFile(file) {
-      try {
-        const blob = await downloadDetectionFile(file.id)
-        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '下载失败' } })
+      if (this.isCurrent(this.order) && saved?.id === this.order.id && Array.isArray(saved.files)) {
+        this.order.files = saved.files
       }
     },
   },
@@ -613,6 +494,9 @@ export default {
 }
 .el-drawer.detection-order-fullscreen .el-form-item[data-field-key='hand_fill_row'] .el-form-item__content {
   margin-left: 0 !important;
+}
+.el-drawer.detection-order-fullscreen .drawer-title {
+  max-width: 100%;
 }
 </style>
 
@@ -630,10 +514,11 @@ export default {
   min-width: 0;
 }
 .header-status {
+  min-width: 0;
   color: var(--el-text-color-secondary);
   font-size: 13px;
   line-height: 1.3;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .header-side :deep(.action-cell) {
   width: auto;
@@ -694,34 +579,7 @@ export default {
 .hand-fill-control :deep(.el-input) {
   width: 100%;
 }
-.date-stamp {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-}
-.file-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 650;
-}
-.file-slot {
-  margin-bottom: 10px;
-}
-.file-slot-head,
-.file-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-.file-slot-actions {
-  display: inline-flex;
-  flex: none;
-  gap: 4px;
-  align-items: center;
-}
-.archive-name {
+.source-link {
   min-width: 0;
   overflow-wrap: anywhere;
   padding: 0;
@@ -731,9 +589,6 @@ export default {
   font: inherit;
   text-align: left;
   cursor: pointer;
-}
-.file-row {
-  margin-top: 4px;
 }
 .file-hint {
   margin: 0 0 8px;

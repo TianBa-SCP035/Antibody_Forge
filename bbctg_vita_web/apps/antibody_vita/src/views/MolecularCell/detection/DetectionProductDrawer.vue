@@ -253,7 +253,7 @@
       </section>
     </div>
 
-    <ElDialog v-model="previewVisible" :title="previewName || 'FACS 结果'" width="720px" append-to-body @closed="clearPreview">
+    <ElDialog v-model="previewVisible" :title="previewName || 'FACS 结果'" width="min(720px, 94vw)" append-to-body @closed="clearPreview">
       <img v-if="previewUrl" :src="previewUrl" alt="FACS 结果" class="facs-preview" />
       <template #footer>
         <ElButton link type="primary" @click="downloadPreview">下载原文件</ElButton>
@@ -280,6 +280,7 @@ import {
   uploadDetectionFile,
 } from '#/api/molecularDetection'
 import { downloadBlob } from '#/utils/file-resource'
+import { groupDetectionFiles } from './detectionFiles'
 
 const PLATE_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
@@ -290,19 +291,6 @@ function blankTarget() {
 
 function blankControl() {
   return { name: '', catalog_batch: '', source: '', concentration: '' }
-}
-
-function visibleOrderFiles(files) {
-  const list = Array.isArray(files) ? files : []
-  const grouped = new Set()
-  list.filter((item) => item.file_kind === 'zip').forEach((zip) => {
-    grouped.add(zip.id)
-    const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
-    list.forEach((item) => {
-      if (item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix)) grouped.add(item.id)
-    })
-  })
-  return list.filter((item) => item.file_kind === 'zip' || !grouped.has(item.id))
 }
 
 function extensionOf(name) {
@@ -375,7 +363,7 @@ export default {
       return `${name} 产物实验详情`
     },
     previewFiles() {
-      return visibleOrderFiles(this.row?.files)
+      return groupDetectionFiles(this.row?.files).preview
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -383,8 +371,12 @@ export default {
         modelValue: this.modelValue,
         class: 'product-drawer',
         title: this.title,
-        size: 'min(1080px, 100%)',
+        size: 'min(1080px, 100vw)',
         appendToBody: true,
+        // 查看时允许切换列表；进入编辑后由抽屉确认放弃，不能点穿丢稿。
+        modal: this.editing,
+        modalClass: this.editing ? '' : 'workbench-drawer-overlay',
+        lockScroll: false,
         beforeClose: this.handleBeforeClose,
         'onUpdate:modelValue': (value) => this.$emit('update:modelValue', value),
       }
@@ -392,6 +384,10 @@ export default {
   },
   mounted() {
     if (this.modelValue && this.row?.id) this.load()
+  },
+  beforeUnmount() {
+    this.openSeq++
+    this.clearPreview()
   },
   watch: {
     canEdit(allowed) {
@@ -405,6 +401,8 @@ export default {
         this.load()
       } else {
         this.openSeq = (this.openSeq || 0) + 1
+        this.previewVisible = false
+        this.clearPreview()
         this.editing = false
         this.saving = false
         this.uploading = ''
@@ -574,6 +572,8 @@ export default {
     async load() {
       this.openSeq = (this.openSeq || 0) + 1
       const seq = this.openSeq
+      this.previewVisible = false
+      this.clearPreview()
       if (!this.row?.id) return
       const orderId = this.row.id
       this.editing = false
@@ -810,8 +810,10 @@ export default {
       return mime.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(name)
     },
     async viewFacs(file) {
+      const seq = this.openSeq
       try {
         const blob = await downloadDetectionFacs(file.id)
+        if (seq !== this.openSeq || !this.modelValue) return
         const body = blob instanceof Blob ? blob : new Blob([blob])
         if (!this.isImage(file)) {
           downloadBlob(body, file.original_name || 'facs')
@@ -823,7 +825,7 @@ export default {
         this.previewUrl = URL.createObjectURL(body)
         this.previewVisible = true
       } catch (error) {
-        notifyApiError(error, { messages: { default: '查看失败' } })
+        if (seq === this.openSeq) notifyApiError(error, { messages: { default: '查看失败' } })
       }
     },
     downloadPreview() {
@@ -864,6 +866,22 @@ export default {
 </script>
 
 <style scoped>
+:global(.el-drawer.product-drawer .el-drawer__header) {
+  margin-bottom: 0;
+  padding: 10px 16px 6px;
+}
+
+:global(.el-drawer.product-drawer .el-drawer__title) {
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+:global(.el-drawer.product-drawer .el-drawer__body) {
+  padding: 4px 16px 16px;
+}
+
 .product-embedded {
   margin: 4px 0 12px;
   padding-bottom: 8px;
@@ -1060,7 +1078,7 @@ export default {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--el-text-color-primary);
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 650;
   line-height: 1.3;
 }
@@ -1081,6 +1099,7 @@ export default {
 .product-meta {
   color: var(--el-text-color-secondary);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 p.product-hint {
@@ -1093,6 +1112,7 @@ p.product-hint {
 .facs-row,
 .sheet-switch {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -1258,6 +1278,7 @@ p.product-hint {
   justify-content: space-between;
   margin-top: 4px;
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .facs-preview {

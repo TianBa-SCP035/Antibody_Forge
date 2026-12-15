@@ -2,6 +2,7 @@
 import { ElButton, ElDrawer, ElForm, ElFormItem } from 'element-plus'
 
 import { syncDrawerControlTooltip } from './drawerOverflowTooltip'
+import './workbenchDrawer.css'
 
 /**
  * 工作台抽屉外壳：标题栏、操作栏（上一条 / 下一条）、按 sections 分卡片排字段。
@@ -23,6 +24,7 @@ defineProps({
   labelWidth: { type: String, default: '80px' },
   titleMark: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
+  navigation: { type: Boolean, default: true },
   hasPrev: { type: Boolean, default: false },
   hasNext: { type: Boolean, default: false },
   headingInline: { type: Boolean, default: false },
@@ -71,11 +73,11 @@ function fieldClasses(field) {
       </div>
     </template>
     <template v-if="row">
-      <div class="drawer-toolbar">
+      <div v-if="navigation || $slots.actions" class="drawer-toolbar">
         <div class="drawer-toolbar-actions">
           <slot name="actions" />
         </div>
-        <div class="drawer-nav">
+        <div v-if="navigation" class="drawer-nav">
           <ElButton size="small" :disabled="!hasPrev" @click="emit('shift', -1)">上一条</ElButton>
           <ElButton size="small" :disabled="!hasNext" @click="emit('shift', 1)">下一条</ElButton>
         </div>
@@ -128,6 +130,7 @@ function fieldClasses(field) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .drawer-heading.is-inline {
   flex-direction: row;
@@ -169,6 +172,7 @@ function fieldClasses(field) {
 }
 .drawer-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
@@ -181,6 +185,13 @@ function fieldClasses(field) {
   align-items: center;
   flex-shrink: 0;
   gap: 4px;
+}
+.drawer-toolbar-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.drawer-nav {
+  margin-left: auto;
 }
 .drawer-toolbar-actions :deep(.action-cell) {
   width: auto;
@@ -297,6 +308,15 @@ function fieldClasses(field) {
   min-width: 0;
   align-items: flex-start;
   justify-content: flex-start;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 500px) {
+  .drawer-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .drawer-field-break {
+    display: none;
+  }
 }
 html.dark .drawer-card.is-accent {
   background: var(--vita-king-bg);

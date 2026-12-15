@@ -54,7 +54,11 @@ export function rejectLnpWeekly(id: number) {
   return requestClient.post(`${BASE}/reject`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
 }
 
-export function confirmLnpWeeklyBatch(data: Record<string, unknown> = {}) {
+export function fetchLnpWeeklyConfirmPreview(data: { week_start: string }) {
+  return requestClient.post(`${BASE}/confirm-preview`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function confirmLnpWeeklyBatch(data: { ids: number[]; preview_token: string; week_start: string }) {
   return requestClient.post(`${BASE}/confirm-batch`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 

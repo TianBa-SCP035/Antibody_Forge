@@ -1,5 +1,11 @@
 <template>
   <div class="workbench-list-page detection-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <AdvancedOpsBar v-model="showAdvancedOps">
+      <template #actions>
+        <ElButton v-if="!isExcelMode" @click="openColumnPicker">显示字段</ElButton>
+        <ElButton @click="resetSheetColumnOrder">{{ isExcelMode ? '恢复默认列序' : '恢复默认列序和显示字段' }}</ElButton>
+      </template>
+    </AdvancedOpsBar>
     <WorkbenchPageHeader title="检测与合成" :total="total" />
     <WorkbenchStatusTiles
       :items="statusTiles"
@@ -14,6 +20,16 @@
       @reset="reset"
     >
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <button
+        type="button"
+        class="list-advanced-trigger"
+        :class="{ 'is-active': showAdvancedOps }"
+        :aria-expanded="showAdvancedOps"
+        title="高级操作"
+        @click.stop="showAdvancedOps = !showAdvancedOps"
+      >
+        <ElIcon><Tools /></ElIcon>
+      </button>
       <WorkbenchViewToggle
         :model-value="viewMode"
         @toggle="toggleViewMode"
@@ -49,6 +65,7 @@
           :row-class-name="workbenchRowClassName"
           @header-menu="openHeaderMenu"
           @row-click="onWorkbenchRowClick"
+          @row-contextmenu="onWorkbenchRowContextMenu"
         >
           <template #project_code="{ row }">
             <button type="button" class="list-code-text is-clickable project-code-btn" @click.stop="openPlate(row)">
@@ -76,10 +93,11 @@
                 v-if="canManage"
                 size="small"
                 type="warning"
+                :title="row.test_sent_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'test_sent_on')"
                 @click.stop="stampDate(row, 'test_sent_on')"
               >
-                开始
+                {{ row.test_sent_on ? '更新' : '开始' }}
               </ElButton>
             </div>
           </template>
@@ -90,10 +108,11 @@
                 v-if="canManage"
                 size="small"
                 type="warning"
+                :title="row.synthesis_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'synthesis_on')"
                 @click.stop="stampDate(row, 'synthesis_on')"
               >
-                开始
+                {{ row.synthesis_on ? '更新' : '开始' }}
               </ElButton>
             </div>
           </template>
@@ -105,7 +124,7 @@
               multiline
               :maxlength="1000"
               @update:model-value="row.remark = $event"
-              @commit="saveRowField(row, 'remark')"
+              @commit="persistRow(row, 'remark')"
             />
           </template>
           <template #actions="{ row }">
@@ -162,10 +181,11 @@
                 v-if="canManage"
                 size="small"
                 type="warning"
+                :title="row.test_sent_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'test_sent_on')"
-                @click="stampDate(row, 'test_sent_on')"
+                @click.stop="stampDate(row, 'test_sent_on')"
               >
-                开始
+                {{ row.test_sent_on ? '更新' : '开始' }}
               </ElButton>
             </div>
           </template>
@@ -176,10 +196,11 @@
                 v-if="canManage"
                 size="small"
                 type="warning"
+                :title="row.synthesis_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'synthesis_on')"
-                @click="stampDate(row, 'synthesis_on')"
+                @click.stop="stampDate(row, 'synthesis_on')"
               >
-                开始
+                {{ row.synthesis_on ? '更新' : '开始' }}
               </ElButton>
             </div>
           </template>
@@ -211,7 +232,7 @@
       :sections="editorSections"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
-      @shift="shiftEditor"
+      @shift="openDetail(list[editingIndex + $event])"
     >
       <template #meta>
         <p v-if="editingRow" class="drawer-header-meta">
@@ -231,95 +252,46 @@
         />
       </template>
       <template #field="{ field }">
-        <WorkbenchStatusEditor
-          v-if="field.key === 'source_status'"
-          :value="editingRow.source_status"
-          :options="progressOptions"
-          :type="progressTone(editingRow.source_status)"
-          :editable="canEditStatus"
-          @change="(value) => persistRowValue(editingRow, 'source_status', value)"
-        />
-        <div v-else-if="dateStampKeys.has(field.key)" class="date-stamp">
-          <span>{{ editingRow[field.key] || '—' }}</span>
-          <ElButton
-            v-if="canManage"
-            size="small"
-            type="warning"
-            :disabled="isStamping(editingRow, field.key)"
-            @click="stampDate(editingRow, field.key)"
-          >
-            开始
-          </ElButton>
-        </div>
-        <OrderListCell
-          v-else-if="field.key === 'remark'"
-          :model-value="String(editingRow.remark ?? '')"
-          label="备注"
-          :editable="canManage"
-          multiline
-          :maxlength="1000"
-          @update:model-value="editingRow.remark = $event"
-          @commit="persistRow(editingRow, 'remark')"
-        />
-        <OrderListCell
-          v-else-if="editableKeys.has(field.key)"
-          :model-value="String(editingRow[field.key] ?? '')"
-          :label="field.label"
-          :editable="canEdit"
-          :maxlength="64"
-          @update:model-value="editingRow[field.key] = $event"
-          @commit="persistRow(editingRow, field.key)"
-        />
         <button
-          v-else-if="field.key === 'source_discovery_id' && canOpenDiscovery && String(editingRow.source_discovery_id || '').trim()"
+          v-if="field.key === 'source_discovery_id' && canOpenDiscovery && String(editingRow.source_discovery_id || '').trim()"
           type="button"
-          class="list-code-text is-clickable"
+          class="list-code-text is-clickable discovery-id-text"
           @click="openSourceDiscovery(editingRow.source_discovery_id)"
         >
           {{ editingRow.source_discovery_id }} 查看
         </button>
-        <span v-else>{{ display(field.key) }}</span>
+        <span v-else-if="field.key === 'source_discovery_id'" class="discovery-id-text">{{ editingRow.source_discovery_id || '—' }}</span>
+        <DetectionDrawerField
+          v-else
+          :key="editingRow.id"
+          v-model="editingRow[field.key]"
+          :field="field"
+          :editable="canEditField(editingRow, field.key)"
+          :can-manage="canManage"
+          :stamping="isStamping(editingRow, field.key)"
+          @commit="persistRow(editingRow, field.key)"
+          @stamp="stampDate(editingRow, field.key)"
+        />
       </template>
       <template #after-fields>
-        <h3 class="file-title">测序文件</h3>
-        <div class="file-slot-head">
-          <span>上传 zip 或单个文件，后缀不限。再传一份会一起留着。</span>
-          <ElUpload
-            v-if="canEdit"
-            :show-file-list="false"
-            :disabled="uploading"
-            :http-request="uploadArchive"
-          >
-            <ElButton size="small" :loading="uploading">上传文件</ElButton>
-          </ElUpload>
-        </div>
-        <div v-for="group in archiveGroups" :key="group.zip.id" class="file-slot">
-          <div class="file-slot-head">
-            <button type="button" class="list-code-text is-clickable archive-name" @click="openArchivePreview(group)">
-              {{ group.zip.original_name }}
-            </button>
-            <span class="file-slot-actions">
-              <ElButton link type="primary" @click="downloadFile(group.zip)">下载</ElButton>
-              <ElButton v-if="canEdit" link type="danger" @click="removeFile(group.zip, true)">删除压缩包</ElButton>
-            </span>
-          </div>
-        </div>
-        <div v-for="file in looseFiles" :key="file.id" class="file-row">
-          <button type="button" class="list-code-text is-clickable" @click="downloadFile(file)">
-            {{ kindLabel(file.file_kind) }} · {{ file.original_name }}
-          </button>
-          <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
-        </div>
+        <DetectionOrderFiles
+          :key="editingRow.id"
+          :row="editingRow"
+          :can-edit="canEdit"
+          @files-change="applyOrder($event, ['files'])"
+        />
       </template>
     </WorkbenchDrawer>
 
     <ElDrawer
       v-model="plateVisible"
-      class="plate-drawer"
+      class="workbench-drawer plate-drawer"
+      modal-class="workbench-drawer-overlay"
       :title="plateTitle"
-      size="720px"
+      size="min(720px, 100vw)"
       append-to-body
       :modal="false"
+      :lock-scroll="false"
     >
       <p class="plate-hint">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
       <TransfectionPcrRows
@@ -332,28 +304,9 @@
       />
     </ElDrawer>
 
-    <DetectionProductDrawer v-model="productVisible" :row="productRow" :can-edit="canEdit" />
+    <DetectionProductDrawer ref="product" v-model="productVisible" :row="productRow" :can-edit="canEdit" />
 
-    <ElDialog
-      :model-value="Boolean(archivePreview)"
-      :title="archivePreview ? archivePreview.zip.original_name : '压缩包'"
-      width="520px"
-      append-to-body
-      @update:model-value="onArchivePreviewVisible"
-    >
-      <div v-if="archivePreview">
-        <div v-for="file in archivePreview.files" :key="file.id" class="file-row">
-          <span>{{ kindLabel(file.file_kind) }} · {{ file.original_name }}</span>
-          <span class="file-slot-actions">
-            <ElButton link type="primary" @click="downloadFile(file)">下载</ElButton>
-            <ElButton v-if="canEdit" link type="danger" @click="removeFile(file)">删除</ElButton>
-          </span>
-        </div>
-        <p v-if="!archivePreview.files.length" class="plate-hint">这个压缩包里没有列出文件。</p>
-      </div>
-    </ElDialog>
-
-    <ElDialog v-model="handoffVisible" title="交接" width="420px" append-to-body>
+    <ElDialog v-model="handoffVisible" title="交接" width="min(420px, 94vw)" append-to-body>
       <p class="plate-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
       <div class="handoff-form">
         <label>送测转码</label>
@@ -373,25 +326,25 @@
 </template>
 
 <script>
-import { View } from '@element-plus/icons-vue'
-import { ElButton, ElDialog, ElDrawer, ElInput, ElMessage, ElMessageBox, ElUpload } from 'element-plus'
+import { Tools, View } from '@element-plus/icons-vue'
+import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 import { useAccessStore, useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import {
   concludeDetectionOrder,
-  deleteDetectionFile,
   deleteDetectionOrder,
   DETECTION_EDIT,
   DETECTION_STATUS_EDIT,
-  downloadDetectionFile,
   fetchDetectionColumnValues,
   fetchDetectionList,
+  fetchDetectionOrder,
   handoffDetectionPlasmid,
   saveDetectionOrder,
+  saveDetectionOrdersBatch,
   stampDetectionDate,
-  uploadDetectionFile,
 } from '#/api/molecularDetection'
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import {
   WorkbenchDataTable,
   WorkbenchDrawer,
@@ -410,17 +363,20 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { isUnauthorizedError } from '#/utils/auth-session'
 import { canManageModule, routeAccessRoles } from '#/utils/molecularManage'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
-import { downloadBlob } from '#/utils/file-resource'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
 import OrderListCell from '../OrderListCell.vue'
+import DetectionDrawerField from './DetectionDrawerField.vue'
+import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 import {
+  canEditDetectionField,
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
   DETECTION_VIEW_PREFS_KEY,
@@ -430,11 +386,11 @@ import {
   HEADER_MENU_COLUMNS,
   PLACE_MISSING_AFTER,
   PROGRESS_OPTIONS,
+  progressTone,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
 } from './detectionColumns'
 
-const FILE_KIND_LABELS = { abi: 'ABI', fast: 'fast', table: '表格', clc: 'CLC', other: '其他' }
 const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
 const JOINED_KEYS = new Set(['plate_nos', 'target_codes'])
@@ -447,14 +403,18 @@ export default {
   name: 'DetectionSynthesisList',
   listFilterKey: 'detectionSynthesisList',
   components: {
+    AdvancedOpsBar,
     ElButton,
     ElDialog,
     ElDrawer,
+    ElIcon,
     ElInput,
-    ElUpload,
+    DetectionDrawerField,
+    DetectionOrderFiles,
     DetectionProductDrawer,
     DetectionRowActions,
     OrderListCell,
+    Tools,
     TransfectionPcrRows,
     WorkbenchDataTable,
     WorkbenchDrawer,
@@ -488,7 +448,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { View }
+    return { progressTone, View }
   },
   data() {
     return {
@@ -496,7 +456,9 @@ export default {
       placeMissingAfter: PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
       loading: false,
-      uploading: false,
+      showAdvancedOps: false,
+      batchSaving: false,
+      openSeq: 0,
       list: [],
       total: 0,
       stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0, 可合成: 0 },
@@ -511,9 +473,6 @@ export default {
       plateRow: null,
       productVisible: false,
       productRow: null,
-      archivePreviewZipId: null,
-      editableKeys: EDITABLE,
-      dateStampKeys: DATE_STAMPS,
       progressOptions: PROGRESS_OPTIONS,
     }
   },
@@ -554,36 +513,6 @@ export default {
       if (!row) return '板号与重轻链'
       return `${row.project_code || row.detection_order_id || ''} 板号与重轻链`.trim()
     },
-    archiveGroups() {
-      const files = this.editingRow?.files || []
-      return files.filter((item) => item.file_kind === 'zip').map((zip) => {
-        const prefix = String(zip.storage_path || '').replace(/\.zip$/i, '/')
-        const inner = files.filter((item) => item.file_kind !== 'zip' && String(item.storage_path || '').startsWith(prefix))
-        return { zip, files: inner }
-      })
-    },
-    looseFiles() {
-      const files = this.editingRow?.files || []
-      const grouped = new Set()
-      this.archiveGroups.forEach((group) => {
-        grouped.add(group.zip.id)
-        group.files.forEach((file) => grouped.add(file.id))
-      })
-      return files.filter((item) => !grouped.has(item.id))
-    },
-    archivePreview() {
-      const id = this.archivePreviewZipId
-      if (id == null) return null
-      return this.archiveGroups.find((group) => group.zip.id === id) || null
-    },
-  },
-  watch: {
-    drawerVisible(open) {
-      if (!open) this.archivePreviewZipId = null
-    },
-    editingId() {
-      this.archivePreviewZipId = null
-    },
   },
   created() {
     this.getList()
@@ -603,26 +532,14 @@ export default {
       }
       return workbenchHeaderMenuMixin.methods.headerWriteTop.call(this, key, state)
     },
-    progressTone(status) {
-      if (status === '检测中' || status === '已送测') return 'primary'
-      if (status === '待检测') return 'warning'
-      if (status === '检测完成' || status === '可合成') return 'success'
-      return 'info'
-    },
     statusTone(status) {
       if (status === '进行中') return 'primary'
       if (status === '结题' || status === '已结题') return 'success'
       if (status === '已合成') return 'warning'
       return 'info'
     },
-    kindLabel(kind) {
-      return FILE_KIND_LABELS[kind] || kind || '文件'
-    },
     canEditField(_row, key) {
-      if (!EDITABLE.has(key)) return false
-      if (key === 'remark') return this.canManage
-      if (key === 'source_status') return this.canEditStatus
-      return this.canEdit
+      return canEditDetectionField(key, this)
     },
     sheetCellLockReason(_row, key) {
       if (!EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
@@ -652,23 +569,84 @@ export default {
       }
       return this.sheetTypeFormatter(column)
     },
-    async saveSheetPasteItems(entries) {
-      const items = []
-      for (const { payload } of entries) {
-        items.push(await saveDetectionOrder(payload))
+    sheetBeforeEdit(context) {
+      return !this.batchSaving && workbenchExcelMixin.methods.sheetBeforeEdit.call(this, context)
+    },
+    async saveSheetCells(cells, options) {
+      if (this.batchSaving) return false
+      this.batchSaving = true
+      const task = workbenchExcelMixin.methods.saveSheetCells.call(this, cells, options)
+      this.pendingSheetOps.add(task)
+      try {
+        return await task
+      } finally {
+        this.pendingSheetOps.delete(task)
+        this.batchSaving = false
       }
-      return { items }
+    },
+    saveSheetPasteItems(entries) {
+      return saveDetectionOrdersBatch(entries.map(({ payload }) => payload))
     },
     async saveRowField(row, field) {
       if (!row?.id || !this.canEditField(row, field)) return null
       if (!this.normalizeDrawerValue(row, field)) return null
       const fields = this.drawerValueKeys(field)
       if (this.rowFieldsUnchanged(row, fields)) return row
-      return this.submitRowFields(row, fields)
+      const current = this.list.find(item => item.id === row.id)
+      if (!current) return null
+      const payload = this.rowSavePayload(row, fields)
+      const stillCurrent = () => !this.listDisposed && this.list.includes(current)
+      try {
+        const saved = await this.$options.workbenchApi.save(payload)
+        if (!stillCurrent() || saved?.id !== row.id || !(field in saved)) return null
+        this.applySavedFields(saved, fields, row, payload)
+        return saved
+      } catch (error) {
+        if (!stillCurrent()) return null
+        notifyApiError(error, { messages: this.$options.workbenchApi.errors.save })
+        if (isUnauthorizedError(error)) return null
+        // 只回退本次提交的值；不要重载整页、丢掉其它草稿或覆盖正在重输的格子。
+        const fresh = await fetchDetectionOrder(row.id).catch(() => null)
+        if (stillCurrent() && row[field] === payload[field] && !this.queuedSaveKeys(row.id).has(field)) {
+          const source = fresh?.id === row.id ? fresh : this.rowBaselines.get(row.id)
+          if (source && field in source) this.applySavedFields(source, fields, row, payload)
+        }
+        return null
+      }
+    },
+    applySavedFields(saved, fields, origin, payload) {
+      const current = this.list.find(item => item.id === saved?.id)
+      if (!current || !fields?.length) return
+      const drawer = this.editingId === current.id ? this.editingRow : null
+      const baseline = { ...(this.rowBaselines.get(current.id) || current) }
+      for (const key of fields) {
+        if (!(key in saved)) continue
+        // 完整回包中未提交的字段可能已经过期，不能把它们变成下一次的 _expected。
+        const writable = (target) => target === origin
+          ? target[key] === payload[key]
+          : !EDITABLE.has(key) || this.drawerComparable(key, target) === this.drawerComparable(key, baseline)
+        if (!this.sheetEditRecordFor(current, key) && writable(current)) current[key] = saved[key]
+        if (drawer && writable(drawer)) drawer[key] = this.cloneSheetValue(saved[key])
+        baseline[key] = saved[key]
+      }
+      this.updateRowBaseline(baseline)
+    },
+    acceptListRows() {
+      const row = this.editingRow
+      const old = this.rowBaselines.get(row?.id)
+      const dirty = this.drawerDirtyFields()
+      workbenchDrawerMixin.methods.acceptListRows.call(this)
+      if (!old || row !== this.editingRow) return
+      const next = this.rowBaselines.get(row.id)
+      for (const key of dirty) next[key] = old[key]
     },
     async toggleViewMode() {
+      if (this.$refs.product?.editing || !await this.flushAllEdits()) return
+      this.openSeq++
+      this.showAdvancedOps = false
       this.closePlate()
       this.closeProduct()
+      this.closeDrawer()
       return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     onListLoaded(data, options) {
@@ -686,14 +664,16 @@ export default {
     },
     onDocumentPointerDown(event) {
       workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
-      if (!this.plateVisible) return
+      if (!this.plateVisible && !this.productVisible) return
       const target = event.target
       if (!(target instanceof Element)) return
-      if (target.closest('.el-drawer') || target.closest('.project-code-btn')) return
+      if (target.closest('.el-drawer, .el-popper, .el-overlay-dialog, [role="dialog"], .project-code-btn')) return
       this.closePlate()
+      if (!this.$refs.product?.editing) this.closeProduct()
     },
     onWorkbenchRowClick(row, column, event) {
       if (this.workbenchRowClickIgnored(event)) return
+      if (event?.target?.closest?.('button, a, input, textarea, .cell-editor, .date-stamp, .el-popper')) return
       const key = column?.columnKey || column?.property
       if (key === 'project_code') {
         this.openPlate(row)
@@ -705,27 +685,37 @@ export default {
       }
       this.openDetail(row)
     },
-    openPlate(row) {
-      if (!row?.id) return
+    async rowToOpen(row) {
+      const seq = ++this.openSeq
+      if (!row?.id || this.$refs.product?.editing || !await this.flushAllEdits()) return null
+      if (seq !== this.openSeq || this.listDisposed) return null
+      return this.list.find(item => item.id === row.id)
+    },
+    async openPlate(row) {
+      const target = await this.rowToOpen(row)
+      if (!target) return
       this.closeProduct()
-      if (!(this.plateVisible && this.plateRow?.id === row.id)) this.closeDrawer()
-      this.plateRow = this.list.find((item) => item.id === row.id) || row
+      this.closeDrawer()
+      this.plateRow = target
       this.plateVisible = true
     },
     closePlate() {
       this.plateVisible = false
       this.plateRow = null
     },
-    openDetail(row) {
+    async openDetail(row) {
+      const target = await this.rowToOpen(row)
+      if (!target) return
       this.closePlate()
       this.closeProduct()
-      this.openDrawer(row)
+      this.openDrawer(target)
     },
-    openProduct(row) {
-      if (!row?.id) return
+    async openProduct(row) {
+      const target = await this.rowToOpen(row)
+      if (!target) return
       this.closePlate()
       this.closeDrawer()
-      this.productRow = this.list.find((item) => item.id === row.id) || row
+      this.productRow = target
       this.productVisible = true
     },
     closeProduct() {
@@ -747,29 +737,8 @@ export default {
       if (this.headerFilters[field]) this.dropHeaderFilter(field)
       this.handleFilter()
     },
-    display(key) {
-      const row = this.editingRow
-      if (!row) return '—'
-      if (JOINED_KEYS.has(key)) {
-        const value = row[key]
-        return Array.isArray(value) && value.length ? value.join('、') : '—'
-      }
-      const value = row[key]
-      return value == null || value === '' ? '—' : value
-    },
-    applyOrder(saved) {
-      if (!saved?.id) return
-      const current = this.list.find((item) => item.id === saved.id)
-      if (current) Object.assign(current, saved)
-      if (this.editingId === saved.id && this.editingRow) {
-        const dirty = new Set(this.drawerDirtyFields())
-        Object.keys(saved).forEach((key) => {
-          if (key === 'id' || dirty.has(key)) return
-          this.editingRow[key] = saved[key]
-        })
-      }
-      if (this.plateRow?.id === saved.id) this.plateRow = current || saved
-      this.updateRowBaseline(current || saved)
+    applyOrder(saved, fields = ['status', 'conclusion', 'synthesis_order_id']) {
+      this.applySavedFields(saved, fields)
     },
     canVisitDiscovery() {
       const name = 'DiscoveryWorkbench'
@@ -794,7 +763,7 @@ export default {
       this.stamping = { ...this.stamping, [token]: true }
       try {
         const saved = await stampDetectionDate(row.id, field)
-        this.applyOrder(saved)
+        if (saved?.id === row.id) this.applyOrder(saved, [field])
       } catch (error) {
         notifyApiError(error, { messages: { default: '保存失败' } })
       } finally {
@@ -817,11 +786,12 @@ export default {
       } catch {
         return
       }
+      if (!this.canManage || !await this.flushEditorForAction(target)) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
         await deleteDetectionOrder(target.id)
         ElMessage.success('已删除')
-        if (this.editingId === target.id) this.closeDrawer()
+        this.discardDrawer(target.id)
         if (this.plateRow?.id === target.id) {
           this.plateVisible = false
           this.plateRow = null
@@ -830,7 +800,7 @@ export default {
           this.productVisible = false
           this.productRow = null
         }
-        this.getList({ flushEditor: false })
+        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
       } finally {
@@ -859,11 +829,12 @@ export default {
       } catch {
         return
       }
+      if (!this.canManage || !await this.flushEditorForAction(target)) return
       try {
         const saved = await concludeDetectionOrder(target.id)
-        this.applyOrder(saved)
+        if (saved?.id === target.id) this.applyOrder(saved)
         ElMessage.success('已结题')
-        this.getList({ flushEditor: false })
+        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '结题失败' } })
       }
@@ -911,66 +882,21 @@ export default {
       }
       this.handoffSaving = true
       try {
+        if (!await this.flushEditorForAction(target)) return
         const saved = await handoffDetectionPlasmid(target.id, {
           synthesis_code: synthesisCode,
           synthetic_count: Number(countText),
           batch_label: batchLabel,
         })
-        this.handoffVisible = false
-        this.applyOrder(saved.order || saved)
+        if (this.handoffRow === target) this.handoffVisible = false
+        const order = saved.order || saved
+        if (order?.id === target.id) this.applyOrder(order)
         ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
-        this.getList({ flushEditor: false })
+        this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
         this.handoffSaving = false
-      }
-    },
-    async uploadArchive(options) {
-      if (!this.canEdit || !this.editingRow) return
-      this.uploading = true
-      try {
-        const saved = await uploadDetectionFile(this.editingRow.id, options.file)
-        this.applyOrder(saved)
-        options.onSuccess?.(saved)
-      } catch (error) {
-        options.onError?.(error)
-        notifyApiError(error, { messages: { default: '上传失败' } })
-      } finally {
-        this.uploading = false
-      }
-    },
-    async removeFile(file, wholePackage = false) {
-      if (!this.canEdit) return
-      const title = wholePackage ? '删除压缩包' : '删除文件'
-      const message = wholePackage
-        ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
-        : `删除 ${file.original_name}？`
-      try {
-        await ElMessageBox.confirm(message, title, { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
-        const saved = await deleteDetectionFile(file.id)
-        if (wholePackage && this.archivePreviewZipId === file.id) this.archivePreviewZipId = null
-        this.applyOrder(saved)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
-      }
-    },
-    openArchivePreview(group) {
-      this.archivePreviewZipId = group?.zip?.id ?? null
-    },
-    onArchivePreviewVisible(open) {
-      if (!open) this.archivePreviewZipId = null
-    },
-    async downloadFile(file) {
-      try {
-        const blob = await downloadDetectionFile(file.id)
-        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '下载失败' } })
       }
     },
   },
@@ -986,10 +912,6 @@ export default {
   justify-content: center;
 }
 
-.remark-text {
-  white-space: pre-wrap;
-}
-
 .handoff-form {
   display: grid;
   grid-template-columns: 72px 1fr;
@@ -1003,45 +925,27 @@ export default {
   font-size: 12px;
 }
 
-.file-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 650;
-}
-
-.file-slot {
-  margin-bottom: 10px;
-}
-
-.file-slot-head,
-.file-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.file-slot-actions {
-  display: inline-flex;
-  flex: none;
-  gap: 4px;
-  align-items: center;
-}
-
-.archive-name {
-  min-width: 0;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-
-.file-row {
-  margin-top: 4px;
+.drawer-header-meta {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .discovery-id-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: text;
   user-select: text;
+}
+
+:global(.el-drawer.plate-drawer .el-drawer__title) {
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
 
 .list-code-text.is-clickable {

@@ -17,13 +17,67 @@ function declarations(descriptor) {
     .map(({ id, init }) => [id.name, init]))
 }
 
-function pageMethods(filename) {
+function pageMethods(filename, bindings = {}) {
   const { descriptor } = parse(source(filename), { filename })
   const { scriptAst } = compileScript(descriptor, { id: filename })
   const page = scriptAst.find((node) => node.type === 'ExportDefaultDeclaration').declaration
   const methods = page.properties.find((prop) => prop.key.name === 'methods').value
-  return runInNewContext(`(${descriptor.script.content.slice(methods.start, methods.end)})`, { showPrepVolume: String })
+  return runInNewContext(`(${descriptor.script.content.slice(methods.start, methods.end)})`, { showPrepVolume: String, ...bindings })
 }
+
+function orderEditor(saveLnpOrder) {
+  const EDITABLE = ['project_code', 'status', 'mrna_type']
+  const vm = {
+    ...pageMethods('LnpOrderList.vue', { EDITABLE, saveLnpOrder, notifyApiError() {} }),
+    canEdit: true, editableKeys: new Set(EDITABLE), listQuery: { page: 3 },
+    list: [{ id: 1, project_code: '原值', status: '甲' }, { id: 2, project_code: '下一行' }],
+    pendingSaves: new Map(), listMrnaUi: {}, lipidPresets: [], mrnaQueued: {}, navigationSeq: 0,
+    refreshAfterSave(...keys) { this.refreshed = keys },
+    drawerVisible: true,
+  }
+  vm.applyOrder(vm.list[0])
+  return vm
+}
+
+test('下单连续修改时只使用确认后的基线，切行等保存，翻页关闭离开列表的详情', async () => {
+  const calls = []
+  const vm = orderEditor(async ({ id, project_code, _expected }) => {
+    calls.push([project_code, _expected.project_code])
+    return { id, project_code, status: '甲' }
+  })
+  vm.editingRow.project_code = '第一版'
+  const first = vm.saveManual('project_code')
+  vm.editingRow.project_code = '最终版'
+  const next = vm.openDrawer(vm.list[1])
+  assert.equal(vm.editingRow.id, 1)
+  await Promise.all([first, next])
+  assert.deepEqual(calls, [['第一版', '原值'], ['最终版', '第一版']])
+  assert.deepEqual(vm.refreshed, ['project_code'])
+  assert.equal(vm.editingRow.id, 2)
+  vm.list = []
+  vm.onPageLoaded({ page: 1 })
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(vm.drawerVisible, false)
+  assert.equal(vm.editingRow, null)
+})
+
+test('下单保存失败不丢草稿、不切行、不把旧值写进新行', async () => {
+  const vm = orderEditor(async () => { throw new Error('冲突') })
+  vm.editingRow.project_code = '草稿'
+  await vm.openDrawer(vm.list[1])
+  assert.equal(vm.editingRow.project_code, '草稿')
+  assert.equal(vm.manualSnapshot.project_code, '原值')
+  assert.equal(vm.list[1].project_code, '下一行')
+  assert.equal(vm.saveFailed, true)
+})
+
+test('列表快捷修改同步当前详情，并按状态重查', async () => {
+  const vm = orderEditor(async ({ id, status }) => ({ id, status }))
+  await vm.saveStatus(vm.list[0], '乙')
+  assert.equal(vm.editingRow.status, '乙')
+  assert.equal(vm.manualSnapshot.status, '乙')
+  assert.deepEqual(vm.refreshed, ['status'])
+})
 
 test('三张普通表拖选当前格不打开详情；其他选区、单击和直接查看不受影响', () => {
   for (const file of ['LnpWeekly.vue', 'MrnaLibrary.vue', 'LnpOrderList.vue']) {
@@ -63,6 +117,20 @@ function checkPage(filename, path, keys) {
   return descriptor
 }
 
+test('每周表头按当前周、关键词、导出状态与其他列联合查询，候选不含分页限制', () => {
+  const keys = ['dose_date', 'project_code', 'target_name', 'species', 'owner_name']
+  checkPage('LnpWeekly.vue', 'lnp-weekly', keys)
+  const vm = {
+    ...pageMethods('LnpWeekly.vue'), pickedWeek: '2026-12-07',
+    listQuery: { page: 3, limit: 50, keyword: '甲', export_status: '已导出', sort_field: 'project_code', sort_dir: 'desc' },
+    headerFilters: { owner_name: { values: ['甲'] } },
+    headerFilterPayload: () => [{ field: 'owner_name', values: ['甲'] }],
+  }
+  const query = vm.buildQuery()
+  assert.deepEqual({ ...query }, { ...vm.listQuery, week_start: vm.pickedWeek, field_filters: vm.headerFilterPayload() })
+  assert.equal(vm.listQuery.field_filters, undefined)
+})
+
 test('下单管理列与四个日期分别绑定表头', () => {
   const keys = ['lnp_order_id', 'order_kind', 'project_code', 'project_level', 'owner_name', 'status',
     'build_started_on', 'build_finished_on', 'linear_started_on', 'linear_finished_on']
@@ -92,7 +160,7 @@ test('库存抽屉只读时保留位置文字，有权限也不编辑只读字�
   const render = compile(slot, { prefixIdentifiers: true })
   const { display, stockInputValue } = pageMethods('MrnaLibrary.vue')
   const field = (key, canEdit) => renderToString(h({
-    components: { ElInput: () => h('input') },
+    components: { ElInput: () => h('input'), WorkbenchDrawerField: () => h('input') },
     methods: { display, stockInputValue },
     data: () => ({
       canEdit, field: { key }, readonlyKeys: new Set(['stock_total']),

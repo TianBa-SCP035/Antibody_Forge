@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
@@ -12,7 +12,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.detection_synthesis import product, service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, remark_only_payload, require_module_manage, touches_manage
+from modules.molecular_cell.module_manage import can_manage, require_module_manage, touches_manage
 from modules.system.audit_routes import audit, audit_quiet, permission_action
 
 router = APIRouter()
@@ -37,6 +37,7 @@ class ColumnValuesRequest(ListRequest):
 
 class SaveRequest(BaseModel):
     id: int = Field(gt=0)
+    expected: dict[str, Any] | None = Field(default=None, alias="_expected")
     species: str | None = None
     synthesis_subtype: str | None = None
     project_abbr: str | None = None
@@ -45,6 +46,10 @@ class SaveRequest(BaseModel):
     remark: str | None = None
     sequence_analyst: str | None = None
     source_status: str | None = None
+
+
+class BatchSaveRequest(BaseModel):
+    items: list[SaveRequest] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
 
 class OrderIdRequest(BaseModel):
@@ -115,30 +120,46 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
     return success(service.get_column_values(db, data.model_dump()))
 
 
+def _save_access(context: UserContext, items: list[dict]) -> tuple[bool, list[int]]:
+    manages = can_manage(context, "detection_synthesis")
+    managed_ids = [item["id"] for item in items if touches_manage(item, *_DATE_KEYS)]
+    if managed_ids:
+        require_module_manage(context, "detection_synthesis")
+    if not context.allows(EDIT_PERMISSION):
+        for item in items:
+            if manages and (set(item) - {"id", "_expected"}) <= {*_DATE_KEYS, "remark"}:
+                continue
+            if not context.allows(STATUS_PERMISSION):
+                context.require(EDIT_PERMISSION)
+            service.require_status_only(item)
+    return manages, managed_ids
+
+
 @router.post("/save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="保存检测与合成")])
 def save_order(
     data: SaveRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    payload = data.model_dump(exclude_unset=True)
-    managed = touches_manage(payload, *_DATE_KEYS)
-    manages = can_manage(context, "detection_synthesis")
-    remark_only = remark_only_payload(payload)
-    manage_fields_only = bool(payload.get("id")) and (set(payload) - {"id"}) <= {*_DATE_KEYS, "remark"}
-    if managed:
-        require_module_manage(context, "detection_synthesis")
-    if not context.allows(EDIT_PERMISSION, STATUS_PERMISSION):
-        if not ((manage_fields_only or remark_only) and manages):
-            context.require(EDIT_PERMISSION)
-    result = service.save(
-        db,
-        payload,
-        status_only=not context.allows(EDIT_PERMISSION) and not ((manage_fields_only or remark_only) and manages),
-        can_manage_remark=manages,
-    )
-    if managed:
-        forget_now(db, "detection_synthesis", [result.get("id")])
+    payload = data.model_dump(exclude_unset=True, by_alias=True)
+    manages, managed_ids = _save_access(context, [payload])
+    result = service.save(db, payload, can_manage_remark=manages)
+    if managed_ids:
+        forget_now(db, "detection_synthesis", managed_ids)
+    return success(result)
+
+
+@router.post("/batch_save", dependencies=[require(EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="批量保存检测与合成")])
+def batch_save_orders(
+    data: BatchSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    items = [item.model_dump(exclude_unset=True, by_alias=True) for item in data.items]
+    manages, managed_ids = _save_access(context, items)
+    result = service.batch_save(db, items, can_manage_remark=manages)
+    if managed_ids:
+        forget_now(db, "detection_synthesis", managed_ids)
     return success(result)
 
 

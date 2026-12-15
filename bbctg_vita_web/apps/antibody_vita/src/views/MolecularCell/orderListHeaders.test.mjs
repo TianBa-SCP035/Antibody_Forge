@@ -127,7 +127,7 @@ for (const [action, field] of [
   ['linear_start', 'linear_started_on'],
   ['linear_finish', 'linear_finished_on'],
 ]) {
-  test(`LNP：${field} 记日期后按空白筛选重查，采用返回的末页和总数`, async () => {
+  test(`LNP：${field} 记日期后按空白筛选重查，采用返回的末页和总数并关闭旧详情`, async () => {
     const queries = []
     const vm = listPage('lnp/LnpOrderList.vue', {
       stampLnpOrder: async ({ id }) => ({ id, [field]: '2026-12-14' }),
@@ -140,7 +140,9 @@ for (const [action, field] of [
     vm.total = 2
     Object.assign(vm.listQuery, { page: 2, limit: 1, sort_field: 'project_code', sort_dir: 'desc' })
     vm.headerFilters[field] = { values: [''] }
-    vm.openDrawer(vm.list[0])
+    await vm.openDrawer(vm.list[0])
+    assert.equal(vm.drawerVisible, true)
+    assert.equal(vm.editingRow.id, 1)
     await vm.stamp(vm.editingRow, action)
     assert.equal(queries.length, 1)
     assert.equal(queries[0].page, 2)
@@ -151,7 +153,9 @@ for (const [action, field] of [
     assert.equal(vm.listQuery.page, 1)
     assert.equal(vm.total, 1)
     assert.equal(vm.list[0].id, 2)
-    assert.equal(vm.editingRow[field], '2026-12-14')
+    assert.equal(vm.list[0][field], undefined)
+    assert.equal(vm.editingRow, null)
+    assert.equal(vm.drawerVisible, false)
   })
 }
 

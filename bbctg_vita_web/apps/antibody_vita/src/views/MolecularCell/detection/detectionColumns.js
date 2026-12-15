@@ -1,6 +1,7 @@
 import { createColumnOrder } from '#/components/workbench/columnOrder'
 import {
   defineFields,
+  editorSections,
   headerMenuColumns,
   sheetColumns,
   workbenchColumns,
@@ -12,6 +13,25 @@ export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已�
 
 export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst']
 export const DATE_STAMP_KEYS = ['test_sent_on', 'synthesis_on']
+
+export function canEditDetectionField(key, permissions) {
+  if (!EDITABLE_KEYS.includes(key)) return false
+  if (key === 'remark') return permissions.canManage
+  if (key === 'source_status') return permissions.canEditStatus
+  return permissions.canEdit
+}
+
+export function progressTone(status) {
+  if (status === '检测中' || status === '已送测') return 'primary'
+  if (status === '待检测') return 'warning'
+  if (status === '检测完成' || status === '可合成') return 'success'
+  return 'info'
+}
+
+export function detectionText(value) {
+  if (Array.isArray(value)) return value.join('、') || '—'
+  return value == null || value === '' ? '—' : value
+}
 
 const COLUMN_KEYS = [
   'detection_order_id',
@@ -167,34 +187,34 @@ export function detectionTableLayout(canManage) {
   }
 }
 
-export const DETECTION_DRAWER_SECTIONS = [
+export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
   {
     title: '来源',
     fields: [
-      { key: 'detection_order_id', label: '检测单号' },
+      'detection_order_id',
       { key: 'source_transfection_order_id', label: '转染单号' },
-      { key: 'project_code', label: '项目编号' },
-      { key: 'target_name', label: '靶点' },
+      'project_code',
+      'target_name',
       { key: 'target_codes', label: '靶点编号', wide: true },
       { key: 'transfection_type', label: '转染类型' },
       { key: 'instrument_on', label: '上机日期' },
-      { key: 'source_status', label: '状态' },
-      { key: 'pm', label: 'PM' },
-      { key: 'mouse_strain', label: '鼠型' },
-      { key: 'plate_nos', label: '板号', wide: true },
-      { key: 'source_discovery_id', label: '来源发现 ID', wide: true },
+      'source_status',
+      'pm',
+      'mouse_strain',
+      { key: 'plate_nos', wide: true },
+      { key: 'source_discovery_id', wide: true },
     ],
   },
   {
     title: '手填',
     fields: [
-      { key: 'species', label: '种属' },
-      { key: 'synthesis_subtype', label: '合成亚型' },
-      { key: 'project_abbr', label: '项目缩写' },
-      { key: 'test_sent_on', label: '送测日期' },
-      { key: 'synthesis_on', label: '合成日期' },
-      { key: 'remark', label: '备注', wide: true },
-      { key: 'sequence_analyst', label: '序列分析人' },
+      'species',
+      'synthesis_subtype',
+      'project_abbr',
+      'test_sent_on',
+      'synthesis_on',
+      { key: 'remark', wide: true },
+      'sequence_analyst',
     ],
   },
-]
+])

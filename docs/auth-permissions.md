@@ -134,6 +134,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.workbench.immune_edit` | action | 发现工作台免疫编辑：可新增、保存其他字段（含血清效价）、删除、冻存和既往筛选，可从效价下发。不能改状态、优先级、负责人、排序、筛选抗原、阳性细胞数、板号，不能排序，不能交接文库 |
 | `discovery.page.ngs` | page | NGS测序列表 |
 | `discovery.ngs.edit` | action | NGS测序编辑：新建、保存、删除、送合成；也可从文库构建交接 |
+| `discovery.page.package_stats` | page | 分包统计。只有这个码能看见并打开页面、拉列表和单行刷新 |
+| `discovery.package_stats.edit` | action | 编辑分包统计的预期包数、负责人、课题状态和 PM 反馈 |
 | `discovery.page.synthesis_progress` | page | 合成与验证列表与外部订单比对 |
 | `discovery.synthesis_progress.edit` | action | 合成与验证全部编辑：新增、保存、批量粘贴、把负责人标记为「无人问津」（或取消标记）、删除、采用来源变更及手动同步合成订单；只有此权限能看到全部合成公司（其他人看到 `***`，改造实验员只能看到改造类工单的） |
 | `discovery.synthesis_progress.pm_edit` | action | PM操作合成与验证：新建工单（PM 自动填本人且不可改，负责人不可填）、认领「无人问津」合成结果（不限工单归属），认领 7 天内可改回「无人问津」，不能改给他人；仅限归属本人的工单（有负责人时只归负责人，负责人为空或「无人问津」时归 PM）可编辑项目与改造需求字段（项目编号、课题类型、靶点、小鼠品系、优先级、排序、订单性质、供应方式、改造类型/方式/母本/要求、备注）、调整排序及删除待下单工单；不能改 PM、实验号、靶点类型 |
@@ -142,7 +144,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.synthesis_progress.flow_edit` | action | 流式操作合成与验证：在状态列往返修改流式实验状态（待检测/已完成/不做），并编辑流式日期、流式说明；不能打回已完成的工单。与亲和力权限同时具备时，可在有未出原因时把亲和力标为已完成（结案），也可把已完成的工单打回待检测重做，或把任何未取消的工单改为已取消（不能从已取消改回） |
 | `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进默认角色包。按有效权限列表判断，超管默认可看，个人显式 deny 时隐藏 |
 
-写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。权限码和菜单开关（`menu.discovery` / `menu.discovery.workbench` / `menu.discovery.legacy_workbench` / `menu.discovery.ngs` / `menu.discovery.synthesis_progress`）在 `modules/discovery/permissions.py`。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
+写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。权限码和菜单开关（`menu.discovery` / `menu.discovery.workbench` / `menu.discovery.legacy_workbench` / `menu.discovery.ngs` / `menu.discovery.package_stats` / `menu.discovery.synthesis_progress`）在 `modules/discovery/permissions.py`。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
 
 ### 2.5 分子与细胞（`molecular.*`）
 
@@ -430,12 +432,13 @@ flowchart LR
 | `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现总开关及两个工作台。「噬菌体」仅保留旧链接，沿用发现工作台的权限与开关 |
 | `menu` | `menu.discovery.ngs` | 抗体发现下的 NGS测序。分子与细胞的 NGS 入库记录不归这个开关 |
 | `menu` | `menu.discovery.synthesis_progress` | 抗体发现下的合成与验证。流式待检测、细胞系下单和旧分组链接不单列菜单，沿用同一权限与开关。父开关 `menu.discovery` 对这些入口均生效 |
+| `menu` | `menu.discovery.package_stats` | 抗体发现侧栏的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |
 | `feature` | `feature.drm_file_security` | DRM 上传解密 / 下载加密（请求时读库，立即生效；另需 env 与 SDK） |
 | `feature` | `feature.yunzhijia_auto_provision` | 云之家登录自动开户（请求时读库，立即生效） |
-| `job` | `job.employee_profile_sync`、`job.target_master_sync`、`job.serum_auto_update_status`、`job.discovery_auto_update_status`、`job.mega_labillion_status_sync`、`job.discovery_synthesis_order_sync`、`job.discovery_supernatant_pull`、`job.lnp_weekly_push` | 定时任务开关与执行时间；各任务作用与默认时间见 [deploy.md](./deploy.md)「定时任务」 |
+| `job` | `job.employee_profile_sync`、`job.target_master_sync`、`job.serum_auto_update_status`、`job.discovery_auto_update_status`、`job.mega_labillion_status_sync`、`job.discovery_synthesis_order_sync`、`job.discovery_supernatant_pull`、`job.lnp_weekly_push`、`job.discovery_package_statistics` | 定时任务开关与执行时间；各任务作用与默认时间见 [deploy.md](./deploy.md)「定时任务」 |
 
 **定时任务页（系统功能）**：启用开关与执行时间改完即写库，并立即重排正在运行的调度，无需重启。「立即执行」随时可点，直接调对应 job 函数，local 未开 scheduler 也可用。
 

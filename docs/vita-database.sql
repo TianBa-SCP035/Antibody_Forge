@@ -815,6 +815,35 @@ CREATE TABLE IF NOT EXISTS discovery_ngs_run (
   KEY idx_discovery_ngs_run_sequencing_date (sequencing_date)
 ) COMMENT='NGS测序';
 
+CREATE TABLE IF NOT EXISTS target_project_statistics (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  snum VARCHAR(100) NOT NULL COMMENT '靶点编码',
+  name VARCHAR(100) NOT NULL COMMENT '靶点',
+  mouse_type VARCHAR(20) NOT NULL COMMENT '鼠型',
+  human_binding_clone_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '结合克隆数量（人）',
+  human_monkey_binding_clone_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '结合克隆数量（人、猴）',
+  human_expected_package_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '人预期数据包',
+  human_existing_package_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '人现有数据包',
+  human_package_gap INT NOT NULL DEFAULT 0 COMMENT '人数据包缺口',
+  human_monkey_expected_package_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '人猴预期数据包',
+  human_monkey_existing_package_count INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '人猴现有数据包',
+  human_monkey_package_gap INT NOT NULL DEFAULT 0 COMMENT '人猴数据包缺口',
+  project_status VARCHAR(50) NULL COMMENT '课题状态',
+  owner VARCHAR(64) NULL COMMENT '负责人',
+  reminder TEXT NULL COMMENT '提示',
+  pm_feedback TEXT NULL COMMENT 'PM反馈信息',
+  statistics_time DATETIME(3) NULL COMMENT '最近一次成功统计或确认无记录的时间',
+  statistics_status VARCHAR(16) NOT NULL DEFAULT 'PENDING' COMMENT '最近一次统计状态',
+  statistics_error VARCHAR(500) NULL COMMENT '最近一次失败原因',
+  statistics_version BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '领取任务时递增的版本',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_snum_mouse_type (snum, mouse_type),
+  KEY idx_target (name),
+  KEY idx_project_status (project_status)
+) COMMENT='靶点项目数据包统计表';
+
 CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   synthesis_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',

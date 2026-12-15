@@ -41,7 +41,8 @@ Windows： 无需路径约定，固定环境为 local。
 | `SUPERNATANT_RECEIVE_TOKEN` / `SUPERNATANT_RECEIVE_IPS` | 上清板布局接收 `POST /api/protein-supernatant/receive` 的同类校验；对接合成公司后应配置令牌 |
 | `SUPERNATANT_QUERY_URLS` | 合成公司上清板布局查询地址，`合成公司=地址`，英文分号分隔（如 `擎科=http://…/query-protein-clear-plate-layout-push`）；留空则不补查 |
 | `SUPERNATANT_QUERY_TOKENS` | 各合成公司查询接口令牌，`合成公司=令牌`，英文分号分隔（君跻的查询令牌与推送令牌不同）；没配的沿用 `SUPERNATANT_RECEIVE_TOKEN` |
-| `PROTEIN_GENE_API_URL` / `PROTEIN_GENE_API_KEY` | 蛋白基因名接口（李宗强，`POST {"protein_names":[...]}`，密钥放请求头 `X-API-Key`）；转染导入只填蛋白名称、转染表里又没有时按名称查重轻链。留空则只查转染表 |
+| `PROTEIN_GENE_API_URL` / `PROTEIN_GENE_API_KEY` | 蛋白基因名接口（李宗强，`POST {"protein_names":[...]}`，密钥放请求头 `X-API-Key`）；转染导入只填蛋白名称、转染表里又没有时按名称查重轻链。留空则只查转染表。分包统计复用这把密钥 |
+| `ONE_AFFINITY_BIND_BASE_URL` | ONE 亲和力分包统计前缀，例如 `http://主机:端口/api/affinity-bind-search`。留空则每日任务跳过，页面单行刷新会提示未配置 |
 | `YUNZHIJIA_*` | 云之家（可选） |
 | `CELL_DB_URL` / `EMPLOYEE_DB_URL` / `ONE_DB_URL` | 外部只读库（可选）；分别提供细胞库存、员工与靶点主数据、One 合成订单与交付进度 |
 | `LABILLION_BASE_URL` / `LABILLION_USERNAME` / `LABILLION_PASSWORD` / `LABILLION_PLATFORM_ID` | 镁伽 Labillion（可选；URL 留空则不推送。配了 URL 后用户名、密码和 `PUBLIC_API_BASE_URL` 必填。`PLATFORM_ID` 是登录后请求头 `Platform`） |
@@ -186,6 +187,7 @@ sudo apt install -y libreoffice
 | `discovery_synthesis_order_sync` | 每隔 1 小时 | One 合成订单与交付进度同步，并把 One 新订单建成合成与验证工单；未配 `ONE_DB_URL` 时 skip 并记日志 |
 | `discovery_supernatant_pull` | 每隔 2 小时 | 合成日期过了 7 天仍没收到上清推送的合成到货工单，向合成公司查询上清板布局并入库，每次最多 40 单；未配 `SUPERNATANT_QUERY_URLS` 或令牌时 skip |
 | `lnp_weekly_push` | 每周一 09:00 | 刷新库里已有的未确认 LNP 行，不新建、不删除；已确认的不改。新行在免疫 LNP 下单中转确认后才写入，状态为已确认 |
+| `discovery_package_statistics` | 03:10 | 按靶点补三种鼠型，向 ONE 拉取亲和力分包四项计数。未配 `ONE_AFFINITY_BIND_BASE_URL` 或清单失败时不改已有计数 |
 
 每个任务（含「立即执行」）运行前先取 MySQL `GET_LOCK`，取不到就跳过并记日志，所以即使误开了多个后端进程也不会重复执行；但仍建议只让一个进程开调度。
 

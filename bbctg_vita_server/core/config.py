@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     # 蛋白基因名接口：转染导入只填蛋白名称、转染表里又没有时，按名称查重轻链；密钥放请求头 X-API-Key。
     protein_gene_api_url: str = ""
     protein_gene_api_key: str = ""
+    # ONE 亲和力分包统计。密钥与蛋白基因名接口相同，放请求头 X-API-Key。地址留空则不统计。
+    one_affinity_bind_base_url: str = ""
 
     model_config = SettingsConfigDict(
         env_file=DEFAULT_ENV_FILE,

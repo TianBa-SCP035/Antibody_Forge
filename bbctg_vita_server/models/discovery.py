@@ -537,3 +537,92 @@ class DiscoveryLegacyWorkbench(Base):
             "sequencing_uploaded": self.sequencing_uploaded,
         }
 
+
+class TargetProjectStatistics(Base):
+    __tablename__ = "target_project_statistics"
+    __log_label__ = "分包统计"
+    __audit_label__ = ("snum", "name", "mouse_type")
+    __table_args__ = (
+        UniqueConstraint("snum", "mouse_type", name="uk_snum_mouse_type"),
+        Index("idx_target", "name"),
+        Index("idx_project_status", "project_status"),
+        {"comment": "靶点项目数据包统计表"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键")
+    snum: Mapped[str] = mapped_column(String(100), nullable=False, comment="靶点编码")
+    name: Mapped[str] = mapped_column(String(100), nullable=False, comment="靶点")
+    mouse_type: Mapped[str] = mapped_column(String(20), nullable=False, comment="鼠型")
+    human_binding_clone_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="结合克隆数量（人）"
+    )
+    human_monkey_binding_clone_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="结合克隆数量（人、猴）"
+    )
+    human_expected_package_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="人预期数据包"
+    )
+    human_existing_package_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="人现有数据包"
+    )
+    human_package_gap: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"), comment="人数据包缺口")
+    human_monkey_expected_package_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="人猴预期数据包"
+    )
+    human_monkey_existing_package_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="人猴现有数据包"
+    )
+    human_monkey_package_gap: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("0"), comment="人猴数据包缺口"
+    )
+    project_status: Mapped[str | None] = mapped_column(String(50), comment="课题状态")
+    owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
+    reminder: Mapped[str | None] = mapped_column(Text, comment="提示")
+    pm_feedback: Mapped[str | None] = mapped_column(Text, comment="PM反馈信息")
+    statistics_time: Mapped[object | None] = mapped_column(DateTime, comment="最近一次成功统计或确认无记录的时间")
+    statistics_status: Mapped[str] = mapped_column(
+        String(16), nullable=False, server_default=text("'PENDING'"), comment="最近一次统计状态"
+    )
+    statistics_error: Mapped[str | None] = mapped_column(String(500), comment="最近一次失败原因")
+    statistics_version: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, server_default=text("0"), comment="领取任务时递增的版本"
+    )
+    created_at: Mapped[object | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[object | None] = mapped_column(
+        DateTime,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+        comment="更新时间",
+    )
+
+    def to_dict(self) -> dict:
+        def format_time(dt):
+            if dt is None:
+                return None
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        return {
+            "id": self.id,
+            "snum": self.snum,
+            "name": self.name,
+            "mouse_type": self.mouse_type,
+            "human_binding_clone_count": self.human_binding_clone_count,
+            "human_monkey_binding_clone_count": self.human_monkey_binding_clone_count,
+            "human_expected_package_count": self.human_expected_package_count,
+            "human_existing_package_count": self.human_existing_package_count,
+            "human_package_gap": self.human_package_gap,
+            "human_monkey_expected_package_count": self.human_monkey_expected_package_count,
+            "human_monkey_existing_package_count": self.human_monkey_existing_package_count,
+            "human_monkey_package_gap": self.human_monkey_package_gap,
+            "project_status": self.project_status,
+            "owner": self.owner,
+            "reminder": self.reminder,
+            "pm_feedback": self.pm_feedback,
+            "statistics_time": format_time(self.statistics_time),
+            "statistics_status": self.statistics_status or "PENDING",
+            "statistics_error": self.statistics_error,
+            "statistics_version": self.statistics_version or 0,
+            "created_at": format_time(self.created_at),
+            "updated_at": format_time(self.updated_at),
+        }
+

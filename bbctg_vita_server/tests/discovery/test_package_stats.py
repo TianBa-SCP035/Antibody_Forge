@@ -1,0 +1,174 @@
+"""分包统计：建行、缺口、版本和 ONE 结果写回。"""
+
+from datetime import datetime
+from types import SimpleNamespace
+import unittest
+
+from fastapi.testclient import TestClient
+
+from db.session import get_db
+from integrations import affinity_bind
+from models.discovery import TargetProjectStatistics
+from models.target import Target
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import PERMISSIONS, UserContext, get_user_context
+from modules.discovery.package_stats import service
+from modules.discovery.permissions import ACCESS
+from server import app
+from support import DbTestCase
+
+
+class PackageStatsTests(DbTestCase):
+    tables = (Target, TargetProjectStatistics)
+
+    def _row(self, **fields):
+        payload = {
+            "snum": "20R241",
+            "name": "GUCY2C",
+            "mouse_type": "RL",
+            "human_binding_clone_count": 84,
+            "human_monkey_binding_clone_count": 36,
+            "human_existing_package_count": 8,
+            "human_expected_package_count": 10,
+            "human_package_gap": 2,
+            "human_monkey_existing_package_count": 3,
+            "human_monkey_expected_package_count": 8,
+            "human_monkey_package_gap": 5,
+            "project_status": "可补挑的都补完",
+            "statistics_status": "SUCCESS",
+            "statistics_time": datetime(2026, 12, 14, 8, 0, 0),
+        }
+        payload.update(fields)
+        row = TargetProjectStatistics(**payload)
+        self.db.add(row)
+        self.db.commit()
+        return row
+
+    def test_permissions_registered(self):
+        self.assertIn("discovery.page.package_stats", PERMISSIONS)
+        self.assertIn("discovery.package_stats.edit", PERMISSIONS)
+        self.assertIn("job.discovery_package_statistics", {flag["code"] for flag in ACCESS.features})
+
+    def test_pending_gap_does_not_need_linkage(self):
+        self._row(statistics_status="PENDING", statistics_time=None)
+        self._row(snum="21R011", name="CD28", mouse_type="RN", project_status="可补未挑")
+        listed = service.list_rows(self.db, {"limit": 50})
+        by_name = {item["name"]: item for item in listed["items"]}
+        self.assertFalse(by_name["GUCY2C"]["counts_confirmed"])
+        self.assertFalse(by_name["GUCY2C"]["needs_linkage"])
+        self.assertTrue(by_name["CD28"]["needs_linkage"] is False)
+        self.assertTrue(by_name["CD28"]["counts_confirmed"])
+
+    def test_confirmed_exhausted_gap_needs_linkage(self):
+        self._row()
+        item = service.list_rows(self.db)["items"][0]
+        self.assertTrue(item["needs_linkage"])
+        self.assertEqual(item["gap_hint"], "人猴数据包缺 5 个，人数据包缺 2 个")
+
+    def test_expected_below_existing_gap_is_zero(self):
+        row = self._row(human_existing_package_count=10, human_expected_package_count=0, human_package_gap=0)
+        saved = service.save_business(self.db, {"id": row.id, "human_expected_package_count": 4})
+        self.assertEqual(saved["human_package_gap"], 0)
+        saved = service.save_business(self.db, {"id": row.id, "human_expected_package_count": 12})
+        self.assertEqual(saved["human_package_gap"], 2)
+
+    def test_sync_inserts_three_mouse_types_once(self):
+        self.db.add(Target(external_id=1, snum="26R133", name="CD28"))
+        self.db.commit()
+        first = service.sync_base_rows(self.db)
+        second = service.sync_base_rows(self.db)
+        self.assertEqual(first["inserted"], 3)
+        self.assertEqual(second["inserted"], 0)
+        self.db.query(Target).filter_by(snum="26R133").one().name = "CD28新"
+        self.db.commit()
+        renamed = service.sync_base_rows(self.db)
+        self.assertEqual(renamed["renamed"], 3)
+
+    def test_refresh_writes_counts_and_rejects_stale_claim(self):
+        row = self._row(statistics_version=0)
+
+        def fetch(_snum, _mouse):
+            return {
+                "human_binding_clone_count": 4,
+                "human_monkey_binding_clone_count": 2,
+                "human_existing_package_count": 1,
+                "human_monkey_existing_package_count": 2,
+            }
+
+        saved = service.refresh_row(self.db, row.id, fetcher=fetch)
+        self.assertEqual(saved["item"]["human_existing_package_count"], 1)
+        self.assertEqual(saved["item"]["human_monkey_existing_package_count"], 2)
+        self.assertEqual(saved["item"]["human_package_gap"], 9)
+        self.assertEqual(saved["item"]["statistics_status"], "SUCCESS")
+        current = self.db.get(TargetProjectStatistics, row.id)
+        self.assertFalse(service._claim(self.db, current, 0))
+
+    def test_empty_candidate_list_does_not_clear(self):
+        self.db.add(Target(external_id=2, snum="20R241", name="GUCY2C"))
+        self.db.commit()
+        self._row(human_existing_package_count=8)
+
+        class Client:
+            def configured(self):
+                return True
+
+            def available_targets(self):
+                return []
+
+            def package_statistics(self, *_args):
+                raise AssertionError("清单为空不应逐行请求")
+
+        result = service.run_batch(self.db, client=Client())
+        self.assertTrue(result["skipped"])
+        kept = self.db.query(TargetProjectStatistics).filter_by(snum="20R241", mouse_type="RL").one()
+        self.assertEqual(kept.human_existing_package_count, 8)
+        self.assertEqual(kept.statistics_status, "SUCCESS")
+
+    def test_counts_allow_dual_packages_above_human_packages(self):
+        counts = affinity_bind.validate_counts({
+            "human_binding_clone_count": 3,
+            "human_monkey_binding_clone_count": 2,
+            "human_existing_package_count": 1,
+            "human_monkey_existing_package_count": 2,
+        })
+        self.assertEqual(counts["human_monkey_existing_package_count"], 2)
+
+    def test_http_requires_page_permission(self):
+        self._row(project_status="不可补挑")
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        self.assertEqual(client.post("/api/discovery/package-stats/list", json={}).status_code, 403)
+        perms["codes"] = frozenset({"discovery.page.workbench"})
+        self.assertEqual(client.post("/api/discovery/package-stats/list", json={}).status_code, 403)
+        perms["codes"] = frozenset({"discovery.page.package_stats"})
+        res = client.post("/api/discovery/package-stats/list", json={})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json()["data"]["items"][0]["needs_linkage"])
+
+
+if __name__ == "__main__":
+    unittest.main()

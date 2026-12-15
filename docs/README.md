@@ -27,6 +27,7 @@
 | 抗体发现 · 发现工作台 | [modules/discovery/workbench.md](./modules/discovery/workbench.md) |
 | 抗体发现 · 发现旧工作台 | [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md) |
 | 抗体发现 · 合成与验证 | [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md) |
+| 抗体发现 · 分包统计 | [modules/discovery/ngs.md](./modules/discovery/ngs.md) |
 | 抗体发现 · NGS测序 | [modules/discovery/ngs.md](./modules/discovery/ngs.md) |
 | 分子与细胞 · 文库构建 | [modules/molecular-cell/library-construction.md](./modules/molecular-cell/library-construction.md) |
 | 分子与细胞 · 引物库 | [modules/molecular-cell/primer-library.md](./modules/molecular-cell/primer-library.md) |

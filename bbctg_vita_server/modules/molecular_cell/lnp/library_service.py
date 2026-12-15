@@ -341,8 +341,11 @@ def _order_pairs(order: MolecularLnpOrder, projects: list[dict], antigens: list[
 
 
 def _scheme_segments(db: Session, orders: list[MolecularLnpOrder]) -> dict[int, str]:
-    """下单自己没有区段。用对应免疫方案里各步一致的区段，不一致或空着就不算。"""
-    from modules.molecular_cell.lnp.amount import filled_label
+    """下单自己没有区段。用对应免疫方案里各步一致的区段。
+
+    各步都空记成空字符串，入库区段也空时算对上。没有步骤，或各步写法不一致，不算。
+    """
+    from modules.molecular_cell.lnp.amount import _agreed
     from modules.molecular_cell.lnp.order_service import _scheme_dicts
 
     codes = {_text(order.project_code) or "" for order in orders}
@@ -356,14 +359,17 @@ def _scheme_segments(db: Session, orders: list[MolecularLnpOrder]) -> dict[int, 
     )
     found: dict[int, str] = {}
     for order in orders:
-        segment = filled_label(_order_pairs(order, projects, antigens, steps), "segment_choice")
-        if segment and order.id is not None:
+        segment = _agreed(_order_pairs(order, projects, antigens, steps), "segment_choice")
+        if segment is not None and order.id is not None:
             found[int(order.id)] = segment
     return found
 
 
 def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
-    """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。"""
+    """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
+
+    方案区段和入库区段都空，也算对上。
+    """
     if "order_qty" in payload or _text(row.order_qty):
         return
     match_keys = ("project_code", "target_name", "species", "segment")
@@ -373,7 +379,7 @@ def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, crea
     target = _text(row.target_name) or ""
     species = _text(row.species) or ""
     segment = _text(row.segment) or ""
-    if not project or not target or not species or not segment:
+    if not project or not target or not species:
         return
     orders = [
         order for order in db.scalars(select(MolecularLnpOrder).where(MolecularLnpOrder.project_code == project)).all()

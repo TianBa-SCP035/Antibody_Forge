@@ -314,6 +314,10 @@ class LegacyWorkbenchTests(DbTestCase):
         self.assertEqual(matched["items"][0]["run_on"], "2022-09-07")
         also = service.get_list(self.db, {"run_on": "09-07-22"})
         self.assertEqual([item["target_name"] for item in also["items"]], ["CCR4"])
+        self.assertEqual(service.get_list(self.db, {"run_on": "2022-09"})["total"], 2)
+        self.assertEqual(service.get_list(self.db, {"run_on": "07-22"})["total"], 1)
+        options = service.get_column_values(self.db, {"field": "target_name", "run_on": "2022-09"})
+        self.assertEqual({item["value"] for item in options["items"]}, {"CCR4", "另一天"})
 
     def test_save_run_on_writes_ymd_text_only_on_that_cell(self):
         row = self._seed()

@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 from openpyxl import load_workbook
-from sqlalchemy import case, func, insert, select
+from sqlalchemy import case, func, insert, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ConflictError, NotFoundError
@@ -165,7 +165,9 @@ def _query_columns(db: Session, data: dict[str, Any], *, taking_values: bool = F
         isinstance(item, dict) and str(item.get("field")).strip() == "run_on" for item in fields
     )
     key = str(data.get("field" if taking_values else "sort_field") or "").strip()
-    if not by_date and key != "run_on":
+    term = str(data.get("run_on") or "").strip()
+    partial_date = term and parse_run_on(term) is None
+    if not by_date and key != "run_on" and not partial_date:
         return HEADER_COLUMNS
     aliases = {}
     invalid = []
@@ -191,7 +193,8 @@ def _filters(db: Session, data: dict[str, Any], columns: dict[str, HeaderColumn]
         if field == "run_on":
             parsed = parse_run_on(text)
             if parsed is None:
-                filters.append(like_contains(_Row.run_on, text))
+                # 搜索页面看到的年月也能找到旧记录，仍允许输入旧格式的片段。
+                filters.append(or_(like_contains(_Row.run_on, text), like_contains(columns[field].column, text)))
             else:
                 filters.append(_Row.run_on.in_(_run_on_lookup_values(parsed)))
             continue

@@ -84,7 +84,7 @@ test('细胞系弹层按行和字段决定只读或可编辑，详情不拦查�
 
 test('附件按钮区分无文件、查看、上传，状态图标仍显示', async () => {
   const buttons = sfc('./synthesis/SynthesisResultButtons.vue')
-  const computed = options(buttons, 'computed', ['dateText', 'hasFile'])
+  const computed = options(buttons, 'computed', ['dateText', 'hasFile', 'weatherTitle'])
   const methods = options(buttons, 'methods', ['fileOf', 'onSplit', 'onToggle', 'onWeather'])
   const { canUploadGroup } = options(synthesis, 'methods', ['canUploadGroup'])
   const bindings = [...synthesis.template.content.matchAll(/<SynthesisResultButtons[\s\S]*?\/>/g)]
@@ -101,6 +101,7 @@ test('附件按钮区分无文件、查看、上传，状态图标仍显示', as
     const view = await render(source, { ...data, canManage: manage() }, { computed, methods })
     assert.match(view, /<button[^>]* disabled[^>]*>无文件<\/button>/)
     assert.match(view, /<button[^>]*flow-weather[^>]* disabled/)
+    assert.match(view, /aria-label="当前仅可查看"/)
     assert.match(view, /2026-12-01/)
     for (const { kind } of group.slots) {
       const row = { [`${kind}_file`]: { id: 1 } }
@@ -110,6 +111,7 @@ test('附件按钮区分无文件、查看、上传，状态图标仍显示', as
     const canManage = manage({ canFullEdit: true })
     const edit = await render(source, { ...data, canManage, canChangeWeather: true }, { computed, methods })
     assert.match(edit, /<button(?:(?! disabled)[^>])*?>待上传<\/button>/)
+    assert.match(edit, /aria-label="重新检测"/)
   }
 })
 

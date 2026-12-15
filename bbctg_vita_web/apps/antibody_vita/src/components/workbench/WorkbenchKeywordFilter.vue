@@ -131,7 +131,7 @@ function pasteCodes(field, event) {
       </ListFilterSelect>
     </template>
     <slot name="conditions" />
-    <div class="list-filter-actions">
+    <div class="filter-actions list-filter-actions">
       <button
         v-if="advancedTitle"
         type="button"
@@ -152,12 +152,18 @@ function pasteCodes(field, event) {
         @contextmenu.prevent="$emit('reset')"
       >查询</ElButton>
       <ElButton class="list-filter-action-button" :icon="Refresh" @click="$emit('reset')">重置</ElButton>
+      <slot />
     </div>
-    <slot />
   </div>
 </template>
 
 <style scoped>
+.filter-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
 .filter-keyword {
   width: min(320px, 100%);
 }

@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
+import { createLatestRequest } from '../../../utils/latestRequest.ts'
 import { cancelledMode, flowPageStatusText, flowPageStatusTone, synthesisActionLayout, withCancelledMode } from './synthesisColumns.js'
 
 const filename = 'SynthesisProgress.vue'
@@ -15,9 +16,13 @@ const methods = scriptAst.find(node => node.type === 'ExportDefaultDeclaration')
 const navigation = methods.filter(node => [
   'switchRecordView', 'listFilterStorageKey', 'buildQuery', 'toggleQuickFilter',
   'rowActionLayout', 'openRecordDetail', 'onSheetKeydownCapture',
+  'loadAssayBreakdown', 'assayCount', 'pickAssayBreakdown', 'handleViewGroup',
+  'beginFlowCell', 'onFlowCellKeydown', 'commitFlowCell',
 ].includes(node.key.name))
   .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
-const actions = runInNewContext(`({${navigation}})`, { cancelledMode, withCancelledMode, synthesisActionLayout })
+const actions = runInNewContext(`({${navigation}})`, {
+  cancelledMode, withCancelledMode, synthesisActionLayout, setTimeout, clearTimeout, notifyApiError: assert.fail,
+})
 
 const rowFile = 'SynthesisRowActions.vue'
 const { descriptor: rowActions } = parse(readFileSync(new URL(rowFile, import.meta.url), 'utf8'), { filename: rowFile })
@@ -44,8 +49,8 @@ test('工作台与 Excel 详情事件分开，待办先保存再打开本单抽�
   assert.equal(descriptor.template.content.match(/@record="openRecordDetail"/g).length, 2)
   assert.equal(descriptor.template.content.match(/@detail="openSerumProject"/g).length, 3)
   vm.flowPending = true
-  assert.deepEqual(vm.rowActionLayout(row), { detail: 'record', claim: false, menu: [] })
-  assert.deepEqual(vm.rowActionLayout(row, true), { detail: null, claim: false, menu: [] })
+  assert.deepEqual(vm.rowActionLayout(row), { detail: 'record', claim: false, direct: [], menu: [] })
+  assert.deepEqual(vm.rowActionLayout(row, true), { detail: null, claim: false, direct: [], menu: [] })
   const opened = []
   vm.openDrawer = record => opened.push(record)
   for (const saved of [false, true]) {
@@ -57,18 +62,21 @@ test('工作台与 Excel 详情事件分开，待办先保存再打开本单抽�
   vm.onSheetKeydownCapture({ key: ' ', target: { closest: selector => selector === '.synthesis-row-actions' } })
 })
 
-test('同一点击菜单按抽屉和权限补项，草稿锁定，上一条下一条仍独立', () => {
+test('抽屉优先直出版布局，最多四键，不留单项菜单；草稿锁定，上下条独立', () => {
   const row = { id: 2, source_one_id: 1, order_kind: '改造', order_no: 'TRF-2', has_drift: true }
   const vm = {
     ...actions, canClaim: true, canCreate: true, canFullEdit: true, canPlaceGroupA: true,
     engCoversRow: () => false, showPlateLayout: record => Boolean(record.id),
   }
   assert.deepEqual(vm.rowActionLayout(row).menu, ['pairing', 'place', 'cancel'])
-  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'place', 'layout', 'duplicate', 'adopt', 'cancel'])
+  assert.deepEqual(vm.rowActionLayout(row, true).direct, ['layout'])
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'place', 'duplicate', 'adopt', 'cancel'])
   vm.flowPending = true
-  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'place', 'layout', 'duplicate', 'adopt'])
+  assert.deepEqual(vm.rowActionLayout(row, true).direct, ['layout', 'pairing', 'place'])
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['duplicate', 'adopt'])
   Object.assign(vm, { flowPending: false, canFullEdit: false, canPlaceGroupA: false, canPmEdit: true })
-  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'layout', 'duplicate'])
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'duplicate'])
+  assert.deepEqual(vm.rowActionLayout({ id: 8, source_one_id: 1 }, true).direct, ['layout', 'duplicate'])
   vm.canAssayMainEdit = true
   assert.deepEqual(vm.rowActionLayout(row).menu, ['pairing', 'cancel'])
   const template = rowActions.template.content
@@ -86,7 +94,7 @@ test('切行或动作变化后丢弃旧菜单命令，禁用项不触发，删�
   const calls = []
   const row = { id: 3 }
   const vm = {
-    row, layout: { menu: ['duplicate', 'cancel'] }, canDelete: false,
+    row, layout: { direct: [], menu: ['duplicate', 'cancel'] }, canDelete: false,
     items: { duplicate: {}, cancel: { destructive: true }, delete: { destructive: true } },
     $emit: (name, record) => calls.push([name, record]),
   }
@@ -97,9 +105,12 @@ test('切行或动作变化后丢弃旧菜单命令，禁用项不触发，删�
   onCommand.call(vm, { key: 'duplicate', id: 3 })
   vm.canDelete = true
   onCommand.call(vm, { key: 'cancel', id: 3 })
-  vm.layout.menu = ['delete']
+  vm.layout = { direct: ['delete'], menu: [] }
   onCommand.call(vm, { key: 'cancel', id: 3 })
   onCommand.call(vm, { key: 'delete', id: 3 })
+  onCommand.call(vm, { key: 'delete', id: 3 }, true)
+  vm.canDelete = false
+  onCommand.call(vm, { key: 'delete', id: 3 }, true)
   assert.deepEqual(calls, [['duplicate', row], ['delete', row], ['delete', row]])
 })
 
@@ -121,6 +132,88 @@ test('主列表与导出使用服务端默认分组，点击表头、切队列�
   vm.listQuery = {}
   assert.equal(vm.buildQuery().flow_pending, true)
   assert.ok(!('sort_field' in vm.buildQuery()))
+})
+
+test('二次点击不重置视图，交叉统计只移除状态条件，旧响应不覆盖新计数', async () => {
+  const requests = []
+  const vm = {
+    ...actions, assayBreakdownRequest: createLatestRequest(), flowPending: true,
+    listQuery: { page: 3, limit: 20, status: '流-完成', view_group: 'assay', quick_filter: 'unassigned' },
+    activeViewGroup: 'assay',
+    headerFilterPayload: () => [{ field: 'status', exclude: ['待检测'] }, { field: 'owner', values: ['甲'] }],
+    fetchHeaderValues(query) { return new Promise(resolve => requests.push({ query, resolve })) },
+    handleFilter: assert.fail,
+  }
+  vm.handleViewGroup('assay')
+  assert.equal(vm.listQuery.status, '流-完成')
+  const old = vm.loadAssayBreakdown()
+  const next = vm.loadAssayBreakdown()
+  assert.deepEqual(structuredClone(requests[1].query), {
+    field: 'status_breakdown', view_group: 'assay', flow_pending: true, quick_filter: 'unassigned',
+    field_filters: [{ field: 'owner', values: ['甲'] }],
+  })
+  requests[1].resolve({ items: [{ value: '待检测', count: 2 }, { value: '检测中', count: 1 }] })
+  await next
+  requests[0].resolve({ items: [] })
+  await old
+  assert.equal(vm.assayCount(''), 3)
+  assert.equal(vm.assayBreakdownLoading, false)
+  assert.equal(vm.assayBreakdownSlow, false)
+})
+
+test('待办文本先显示原值，单格编辑可撤回，换行和输入法不误提交，失焦重新核权', () => {
+  const calls = []
+  const row = { id: 7, flow_detect_item: '原值' }
+  const key = 'flow_detect_item'
+  const vm = {
+    ...actions, flowPending: true, flowCell: null, canEdit: false, $nextTick() {},
+    canEditField() { return this.canEdit },
+    persistRowValue(...args) { calls.push(args) },
+  }
+  vm.beginFlowCell(row, key)
+  assert.equal(vm.flowCell, null)
+  vm.canEdit = true
+  vm.beginFlowCell(row, key)
+  vm.flowCell.text = '新值'
+  assert.equal(row[key], '原值')
+  const event = { key: 'Enter', target: { tagName: 'TEXTAREA', blur: () => vm.commitFlowCell(row, key) }, preventDefault() {} }
+  vm.onFlowCellKeydown(event)
+  vm.onFlowCellKeydown({ ...event, ctrlKey: true, isComposing: true })
+  vm.onFlowCellKeydown({ key: 'Escape', stopPropagation() {} })
+  vm.commitFlowCell(row, key)
+  assert.deepEqual(calls, [])
+  for (const allowed of [false, true]) {
+    vm.canEdit = true
+    vm.beginFlowCell(row, key)
+    vm.flowCell.text = '两\n行'
+    vm.canEdit = allowed
+    vm.onFlowCellKeydown({ ...event, ctrlKey: true })
+    vm.commitFlowCell(row, key)
+    assert.equal(vm.flowCell, null)
+  }
+  assert.deepEqual(calls, [[row, key, '两\n行']])
+})
+
+test('交叉项左键替换、再次取消，右键增减，总合计也会清除同列表头排除条件', () => {
+  const vm = {
+    ...actions, listQuery: { status: '' }, headerFilters: { status: { exclude: ['待检测'] }, pm: {} },
+    get statusTerms() { return [this.listQuery.status].flat().filter(Boolean) },
+    dropHeaderFilter(key) { delete this.headerFilters[key] },
+    handleFilter() {},
+  }
+  const a = '亲和力已完成且流-重测'
+  const b = '亲和力已完成且流-测中'
+  vm.pickAssayBreakdown(a)
+  assert.equal(vm.listQuery.status, a)
+  vm.pickAssayBreakdown(b, true)
+  assert.deepEqual([...vm.listQuery.status], [a, b])
+  vm.pickAssayBreakdown(a, true)
+  assert.equal(vm.listQuery.status, b)
+  vm.pickAssayBreakdown(b)
+  assert.equal(vm.listQuery.status, '')
+  vm.headerFilters.status = { exclude: ['检测中'] }
+  vm.pickAssayBreakdown('')
+  assert.deepEqual(vm.headerFilters, { pm: {} })
 })
 
 test('取消单只用原状态筛选，点待认领时保留其他状态和筛选', () => {

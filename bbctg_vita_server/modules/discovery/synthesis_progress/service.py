@@ -771,13 +771,7 @@ def _assay_combo_term(affinity: Any, flow: Any) -> str:
     return f"{affinity}且{flow}"
 
 
-ASSAY_COMBO_TERMS = {
-    _assay_combo_term(affinity, flow): (affinity, flow)
-    for affinity in AFFINITY_STATUS_OPTIONS
-    for flow in FLOW_STATUS_OPTIONS
-}
-
-# 表头和顶部筛选用显示文案。存库值不动，点标签写回也不用这五句。
+# 表头、顶部筛选与统计交叉表用同一组显示文案，不改存库值。
 _FLOW_FILTER_LABELS = (
     ("流-待测", (FLOW_PAGE_UNCHECKED, FLOW_STATUS_WAIT, FLOW_PAGE_PLANNED)),
     ("流-测中", (FLOW_PAGE_RUNNING,)),
@@ -787,6 +781,13 @@ _FLOW_FILTER_LABELS = (
     ("流·不做", (FLOW_STATUS_NOT_REQUIRED,)),
 )
 _FLOW_FILTER_TO_STORED = {label: stored for label, stored in _FLOW_FILTER_LABELS}
+_FLOW_LABEL_BY_VALUE = {value: label for label, stored in _FLOW_FILTER_LABELS for value in stored}
+# 旧版缓存的组合仍精确匹配原值；新交叉表按显示组匹配。
+ASSAY_COMBO_TERMS = {
+    _assay_combo_term(affinity, flow): (affinity, flow)
+    for affinity in AFFINITY_STATUS_OPTIONS
+    for flow in (*_FLOW_FILTER_TO_STORED, *FLOW_STATUS_OPTIONS)
+}
 
 
 def _status_terms_clause(raw_terms: list[str]):
@@ -820,7 +821,7 @@ def _status_terms_clause(raw_terms: list[str]):
         branches.append(and_(
             in_assay,
             DiscoverySynthesisOrder.affinity_status == affinity,
-            DiscoverySynthesisOrder.flow_status == flow,
+            DiscoverySynthesisOrder.flow_status.in_(_FLOW_FILTER_TO_STORED.get(flow, (flow,))),
         ))
     if aff_vals or flow_vals:
         assay_parts = [in_assay]
@@ -910,30 +911,24 @@ def _status_values(db: Session, scoped, keyword: str, *, combos: bool) -> list[d
         DiscoverySynthesisOrder.flow_status,
     )
     counts: Counter[str] = Counter()
-    flow_counts: Counter[str] = Counter()
     for status, affinity, flow, count in db.execute(scoped(select(*columns, func.count()).group_by(*columns))).all():
         counts[status] += count
         if status in (STATUS_WAIT_ASSAY, STATUS_ASSAYING):
             counts[affinity] += count
-            flow_counts[str(flow or "")] += count
-            counts[_assay_combo_term(affinity, flow)] += count
+            label = _FLOW_LABEL_BY_VALUE.get(flow)
+            if label:
+                counts[label] += count
+                if combos:
+                    counts[_assay_combo_term(affinity, label)] += count
     text = keyword.lower()
-    items = [
+    values = [*STATUS_OPTIONS, *AFFINITY_STATUS_OPTIONS, *_FLOW_FILTER_TO_STORED]
+    if combos:
+        values.extend(ASSAY_COMBO_TERMS)
+    return [
         {"value": value, "count": counts[value]}
-        for value in (*STATUS_OPTIONS, *AFFINITY_STATUS_OPTIONS)
+        for value in values
         if counts.get(value) and (not text or text in value.lower())
     ]
-    for label, stored in _FLOW_FILTER_LABELS:
-        total = sum(flow_counts[item] for item in stored)
-        if total and (not text or text in label.lower()):
-            items.append({"value": label, "count": total})
-    if combos:
-        items.extend(
-            {"value": value, "count": counts[value]}
-            for value in ASSAY_COMBO_TERMS
-            if counts.get(value) and (not text or text in value.lower())
-        )
-    return items
 
 
 _O = DiscoverySynthesisOrder
@@ -1496,6 +1491,8 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _advance_passed_plan_dates(db)
+    if data.get("field") == STATUS_BREAKDOWN_FIELD:
+        data = {key: value for key, value in data.items() if key not in {"status", "affinity_status", "flow_status"}}
     return header_column_values(
         db,
         VALUE_COLUMNS,

@@ -1,6 +1,6 @@
 <template>
   <div class="workbench-list-page cell-checkout-page">
-    <WorkbenchPageHeader title="出库审核" />
+    <WorkbenchPageHeader title="出库审核" :subtitle="pageSubtitle" />
 
     <MrnaCheckoutReviewSection v-if="canSeeMrna" ref="mrnaSection" :can-review="canReviewMrna" />
 
@@ -345,6 +345,14 @@ export default {
     }
   },
   computed: {
+    pageSubtitle() {
+      const types = (mrna, cell) => [mrna && 'mRNA', cell && '细胞'].filter(Boolean).join('、')
+      const visible = types(this.canSeeMrna, this.canSeeCell)
+      const reviewable = types(this.canSeeMrna && this.canReviewMrna, this.canSeeCell && this.canReview)
+      const scope = !reviewable ? '当前仅可查看和导出'
+        : reviewable === visible ? '可通过或驳回待审核的申请' : `仅可审核${reviewable}出库申请`
+      return `按状态查看${visible}出库申请，${scope}。`
+    },
     actionWidth() {
       return this.canReview && this.pageRequests.some((row) => row.status === '待审核') ? 240 : 108
     },

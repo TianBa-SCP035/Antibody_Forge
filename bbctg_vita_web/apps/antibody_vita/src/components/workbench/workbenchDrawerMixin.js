@@ -391,10 +391,10 @@ export default {
         if (active instanceof HTMLElement && active.closest('.el-drawer')) active.blur()
       }
       const dirty = this.drawerDirtyFields(row)
-      const targetDirty = dirty.some((key) => TARGET_KEYS.includes(key))
-      dirty
-        .filter((key) => key !== 'target_name' || !dirty.includes('target_codes'))
-        .forEach((key) => this.persistRow(row, targetDirty && key === 'target_name' ? 'target_codes' : key))
+      // 旧工作台只有名称文本；仅在页面把名称和编号绑定时合并保存。
+      const paired = dirty.includes('target_name') && this.drawerValueKeys('target_name').includes('target_codes')
+      const keys = paired ? new Set(dirty.map(key => key === 'target_name' ? 'target_codes' : key)) : dirty
+      keys.forEach(key => this.persistRow(row, key))
       return this.awaitRowSaves(row.id)
     },
     /** 操作某一行前：表格里的编辑和这一行的抽屉都先存完，失败返回 false。 */

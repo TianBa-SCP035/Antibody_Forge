@@ -1187,8 +1187,49 @@ class SynthesisHeaderFilterTests(DbTestCase):
         self.assertEqual(self.codes(status=["亲和力已完成且流式已完成", "待下单"]), ["S001"])
         breakdown = self.values("status_breakdown", field_filters=[{"field": "status", "values": ["合成中"]}])
         self.assertEqual([(item["value"], item["count"]) for item in breakdown["items"]], [
-            *listed, ("亲和力待检测且流式待检测", 1), ("亲和力已完成且流式待检测", 1),
+            *listed, ("亲和力待检测且流-待测", 1), ("亲和力已完成且流-待测", 1),
         ])
+
+    def test_status_breakdown_matches_list_for_each_display_group(self):
+        groups = {
+            "流-待测": ["未检测", "流式待检测", "待检测"],
+            "流-测中": ["检测中"],
+            "流-PPTing": ["待做PPT"],
+            "流-重测": ["需重检", "未检测（重检）"],
+            "流-完成": ["已完成", "流式已完成"],
+            "流·不做": ["流式不适用"],
+        }
+        for i, value in enumerate([v for values in groups.values() for v in values]):
+            self.db.add(DiscoverySynthesisOrder(
+                synthesis_order_id=f"SO-B{i}", synthesis_code=f"B{i}", owner="甲",
+                order_kind="常规", supply_mode="自合成", status="检测中",
+                affinity_status="亲和力已完成", flow_status=value,
+            ))
+        self.db.add(DiscoverySynthesisOrder(
+            synthesis_order_id="SO-C0", synthesis_code="C0", owner="乙", order_kind="常规",
+            supply_mode="自合成", status="待检测", affinity_status="亲和力已完成", flow_status="检测中",
+        ))
+        self.db.commit()
+
+        owner = {"field": "owner", "values": ["甲"]}
+        for pending in (False, True):
+            scope = {"view_group": "assay", "flow_pending": pending}
+            items = self.values("status_breakdown", status="已完成", **scope,
+                                field_filters=[owner, {"field": "status", "values": ["合成中"]}])["items"]
+            counts = {item["value"]: item["count"] for item in items}
+            self.assertEqual(counts["检测中"], len(self.codes(owner, **scope)))
+            self.assertNotIn("待检测", counts)
+            self.assertEqual(sum(counts.get(label, 0) for label in groups), counts["检测中"])
+            for label, stored in groups.items():
+                combo = f"亲和力已完成且{label}"
+                if not pending:
+                    self.assertEqual(counts[label], len(stored))
+                self.assertEqual(counts.get(label), counts.get(combo))
+                self.assertEqual(counts.get(combo, 0), len(self.codes(owner, status=combo, **scope)))
+                self.assertEqual(self.codes(owner, status=label, **scope), self.codes(owner, status=combo, **scope))
+        self.assertEqual(self.codes(status="亲和力已完成且流式待检测"), ["B1"])
+        self.assertEqual(self.codes(status=["亲和力已完成且流-完成", "亲和力已完成且流-重测"]),
+                         ["B5", "B6", "B7", "B8"])
 
     def test_value_list_ignores_own_header_filter_and_keeps_others(self):
         own = {"field": "owner", "values": ["甲"]}

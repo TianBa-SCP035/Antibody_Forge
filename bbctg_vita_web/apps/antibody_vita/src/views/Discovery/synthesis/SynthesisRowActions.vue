@@ -1,6 +1,6 @@
 <template>
   <WorkbenchRowActionGroup
-    v-if="layout.detail || layout.claim || layout.menu.length"
+    v-if="layout.detail || layout.claim || layout.direct.length || layout.menu.length"
     class="synthesis-row-actions"
     @mousedown.stop
     @dblclick.stop
@@ -30,6 +30,19 @@
     >
       认领
     </el-button>
+    <el-button
+      v-for="key in layout.direct"
+      :key="key"
+      class="list-table-action-btn"
+      plain
+      :type="items[key].destructive || key === 'adopt' ? 'warning' : 'primary'"
+      :icon="items[key].icon"
+      :title="disabled ? disabledTitle : items[key].title"
+      :disabled="disabled || (items[key].destructive && !canDelete)"
+      @click="onCommand({ key, id: row.id }, true)"
+    >
+      {{ items[key].label }}
+    </el-button>
     <el-dropdown
       v-if="layout.menu.length"
       trigger="click"
@@ -37,7 +50,7 @@
       placement="bottom-end"
       :teleported="true"
       :disabled="disabled"
-      @command="onCommand"
+      @command="onCommand($event)"
     >
       <el-button
         class="list-table-action-btn"
@@ -112,8 +125,9 @@ export default {
     },
   },
   methods: {
-    onCommand({ key, id }) {
-      if (this.disabled || !id || id !== this.row.id || !this.layout.menu.includes(key)) return
+    onCommand({ key, id }, direct = false) {
+      const available = direct ? this.layout.direct : this.layout.menu
+      if (this.disabled || !id || id !== this.row.id || !available.includes(key)) return
       if (this.items[key].destructive) {
         if (this.canDelete) this.$emit('delete', this.row)
         return
@@ -132,6 +146,7 @@ export default {
 .synthesis-row-actions :deep(.el-button-group) {
   max-width: 100%;
   flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .synthesis-row-actions :deep(.el-button .el-icon + span) {

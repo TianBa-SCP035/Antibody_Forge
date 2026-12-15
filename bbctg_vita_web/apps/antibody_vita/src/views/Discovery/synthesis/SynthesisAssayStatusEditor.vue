@@ -2,7 +2,7 @@
   <span class="assay-split-pill" :class="{ 'is-compact': compact }" @click.stop>
     <template v-for="badge in badges" :key="badge.key">
       <el-popover
-        v-if="activeKey === badge.key"
+        v-if="activeKey === badge.key && canOpen(badge)"
         v-model:visible="visible"
         :placement="popoverPlacement(badge)"
         trigger="click"
@@ -25,21 +25,33 @@
           </button>
         </div>
         <template #reference>
-          <span
+          <button
+            type="button"
             class="assay-split-half is-editable"
             :class="`is-${badge.tone}`"
             :title="`${badge.full}（点击修改）`"
+            @keydown.esc.stop="visible = false"
           >
             {{ badge.text }}
-          </span>
+          </button>
         </template>
       </el-popover>
+      <button
+        v-else-if="canOpen(badge)"
+        type="button"
+        class="assay-split-half is-editable"
+        :class="`is-${badge.tone}`"
+        :title="`${badge.full}（点击修改）`"
+        @click.stop="activateAndOpen(badge)"
+      >
+        {{ badge.text }}
+      </button>
       <span
         v-else
         class="assay-split-half"
-        :class="[`is-${badge.tone}`, { 'is-editable': canOpen(badge) }]"
-        :title="canOpen(badge) ? `${badge.full}（点击修改）` : badge.full"
-        @click.stop="activateAndOpen(badge)"
+        :class="`is-${badge.tone}`"
+        :title="badge.lockReason ? `${badge.full}（${badge.lockReason}）` : badge.full"
+        @click.stop="$emit('locked', badge)"
       >
         {{ badge.text }}
       </span>
@@ -120,7 +132,7 @@ export default {
     },
     choose(badge, option) {
       this.visible = false
-      if (option.value !== badge.full) {
+      if (this.canOpen(badge) && option.value !== badge.full) {
         this.$emit('change', { key: badge.key, value: option.value })
       }
     },
@@ -163,6 +175,11 @@ export default {
 
 .assay-split-half.is-editable {
   cursor: pointer;
+}
+
+.assay-split-half.is-editable:hover,
+.assay-split-half.is-editable:focus-visible {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .assay-split-pill.is-compact .assay-split-half {

@@ -74,9 +74,6 @@ export const FLOW_STATUS_OPTIONS = [
 ];
 /** 状态筛选的组合项「亲和力X且流式Y」：两项都满足，与后端 _assay_combo_term 一致。 */
 export const assayComboTerm = (affinity, flow) => `${affinity}且${flow}`;
-const ASSAY_COMBO_TERMS = AFFINITY_STATUS_OPTIONS.flatMap((affinity) =>
-  FLOW_STATUS_OPTIONS.map((flow) => assayComboTerm(affinity, flow)),
-);
 /** 表头和顶部状态筛选的流式项。只改筛选项文字，点标签写回仍用 FLOW_STATUS_OPTIONS。 */
 export const FLOW_FILTER_OPTIONS = [
   '流-待测',
@@ -86,6 +83,10 @@ export const FLOW_FILTER_OPTIONS = [
   '流-完成',
   '流·不做',
 ];
+// 旧收藏条件仍按旧值精确匹配。新统计交叉项使用与表头相同的显示分组。
+const ASSAY_COMBO_TERMS = AFFINITY_STATUS_OPTIONS.flatMap((affinity) =>
+  [...FLOW_FILTER_OPTIONS, ...FLOW_STATUS_OPTIONS].map((flow) => assayComboTerm(affinity, flow)),
+);
 export const STATUS_FILTER_GROUPS = [
   { label: '主状态', options: STATUS_OPTIONS },
   { label: '亲和力', options: AFFINITY_STATUS_OPTIONS },
@@ -455,8 +456,8 @@ export const FIELDS = defineFields({
     label: '流式日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'flowDateRange' } },
-    list: { show: true, minWidth: 184, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 184 },
+    list: { show: true, minWidth: 204, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 204 },
   },
   owner: {
     label: '负责人',
@@ -869,25 +870,27 @@ export function showPairingButton(row) {
 export function synthesisActionLayout(row, {
   flowPending, canClaim, canPlace, showDelete, drawer, showLayout, canCreate, canFullEdit,
 }) {
-  const menu = [];
-  if (showPairingButton(row)) menu.push('pairing');
-  if (showGroupAPlaceButton(row, canPlace)) menu.push('place');
-  if (drawer && showLayout) menu.push('layout');
-  if (drawer && canCreate) menu.push('duplicate');
-  if (drawer && row.has_drift && canFullEdit) menu.push('adopt');
-  if (!flowPending && showDelete) menu.push(row.source_one_id ? 'cancel' : 'delete');
-  return {
-    detail: flowPending ? (drawer ? null : 'record') : 'detail',
-    claim: !flowPending && canClaim,
-    menu,
-  };
+  const detail = flowPending ? (drawer ? null : 'record') : 'detail';
+  const claim = !flowPending && Boolean(canClaim);
+  const extra = [];
+  if (drawer && showLayout) extra.push('layout');
+  if (showPairingButton(row)) extra.push('pairing');
+  if (showGroupAPlaceButton(row, canPlace)) extra.push('place');
+  if (drawer && canCreate) extra.push('duplicate');
+  if (drawer && row.has_drift && canFullEdit) extra.push('adopt');
+  if (!flowPending && showDelete) extra.push(row.source_one_id ? 'cancel' : 'delete');
+
+  // 列表只有一个附加按钮位；抽屉最多四个按钮，版布局优先，导航独立。
+  const slots = drawer ? 4 - Number(Boolean(detail)) - Number(claim) : 1;
+  const count = extra.length <= slots ? extra.length : slots - 1;
+  return { detail, claim, direct: extra.slice(0, count), menu: extra.slice(count) };
 }
 
 export function synthesisActionWidth(rows, layoutFor) {
-  // 详情固定一格，整张下拉菜单只算一格。按当前页单行最大值留宽。
+  // 详情固定一格，单个操作和「更多」共用一个位置。
   const extra = rows.reduce((max, row) => {
-    const { claim, menu } = layoutFor(row);
-    return Math.max(max, Number(Boolean(claim)) + Number(menu.length > 0));
+    const { claim, direct, menu } = layoutFor(row);
+    return Math.max(max, Number(claim) + direct.length + Number(menu.length > 0));
   }, 0);
   return 88 + extra * 66;
 }

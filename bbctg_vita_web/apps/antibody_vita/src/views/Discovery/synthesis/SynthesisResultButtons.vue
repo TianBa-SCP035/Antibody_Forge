@@ -3,7 +3,6 @@
     <span v-if="withDate" class="date-result-text">{{ dateText }}</span>
     <span
       class="synthesis-result-buttons"
-      :class="{ 'has-weather': weather }"
       @mousedown.stop
       @click.stop
       @dblclick.stop
@@ -53,7 +52,8 @@
         class="flow-weather"
         :class="weather === 'cloud' ? 'is-cloud' : 'is-sun'"
         :disabled="weather !== 'sun' || !canChangeWeather"
-        :title="weather === 'cloud' ? '已要求重新检测' : canChangeWeather ? '重新检测' : '当前仅可查看'"
+        :title="weatherTitle"
+        :aria-label="weatherTitle"
         @click.stop="onWeather"
       >
         <el-icon><Cloudy v-if="weather === 'cloud'" /><Sunny v-else /></el-icon>
@@ -80,6 +80,9 @@ export default {
   },
   emits: ['split', 'toggle', 'open', 'weather'],
   computed: {
+    weatherTitle() {
+      return this.weather === 'cloud' ? '已要求重新检测' : this.canChangeWeather ? '重新检测' : '当前仅可查看'
+    },
     dateText() {
       return this.date == null ? '' : String(this.date).trim()
     },
@@ -115,38 +118,32 @@ export default {
   max-width: 100%;
 }
 .synthesis-result-buttons {
-  position: relative;
   display: inline-flex;
   flex: none;
   gap: 4px;
   align-items: center;
 }
-.synthesis-result-buttons.has-weather {
-  padding: 16px 16px 0 0;
-}
 .flow-weather {
-  position: absolute;
-  top: 0;
-  right: -4px;
-  z-index: 4;
   display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  width: 21px;
-  height: 21px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   color: var(--el-color-warning-dark-2);
   cursor: pointer;
-  background: var(--el-color-warning-light-7);
+  background: var(--el-color-warning-light-9);
   border: 0;
   border-radius: 50%;
-  box-shadow: 0 0 0 2px var(--el-color-warning);
   line-height: 1;
 }
+.flow-weather:enabled:hover {
+  background: var(--el-color-warning-light-7);
+}
 .flow-weather.is-cloud {
-  color: var(--el-color-white);
-  background: var(--el-text-color-secondary);
-  box-shadow: 0 0 0 2px var(--el-text-color-primary);
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color);
 }
 .flow-weather:disabled {
   cursor: default;
@@ -160,8 +157,10 @@ export default {
   vertical-align: middle;
 }
 .date-result-text {
-  flex: none;
-  min-width: 84px;
+  flex: 0 1 84px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.2;
   white-space: nowrap;
 }

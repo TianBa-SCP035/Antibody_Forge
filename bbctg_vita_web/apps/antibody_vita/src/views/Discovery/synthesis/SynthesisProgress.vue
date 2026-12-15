@@ -262,6 +262,8 @@
           class="lifecycle-item"
           :class="[`stage-${item.tone}`, { 'is-active': activeViewGroup === item.key }]"
           :aria-pressed="activeViewGroup === item.key"
+          :aria-expanded="item.key === 'assay' ? assayBreakdownVisible : undefined"
+          @keydown.esc="assayBreakdownVisible = false"
           :title="item.key === 'assay' ? `${item.hint}；选中后再点一次看子状态分布` : item.hint"
           @click="handleViewGroup(item.key)"
         >
@@ -280,11 +282,15 @@
         virtual-triggering
         trigger="click"
         placement="bottom"
-        :width="360"
+        width="min(610px, calc(100vw - 24px))"
         transition="el-zoom-in-top"
-        @show="loadAssayBreakdown"
       >
-        <div v-loading="assayBreakdownSlow" class="assay-breakdown" :class="{ 'is-loading': assayBreakdownLoading }">
+        <div
+          v-loading="assayBreakdownSlow"
+          class="assay-breakdown"
+          :aria-busy="assayBreakdownLoading"
+          @keydown.esc.stop="assayBreakdownVisible = false; assayCardEl?.focus()"
+        >
           <div class="assay-breakdown-main">
             <button
               v-for="item in assayBreakdown.main"
@@ -297,7 +303,7 @@
               <strong :class="assayCountClass(item.value)">{{ assayCount(item.value) }}</strong>
             </button>
           </div>
-          <div class="assay-breakdown-table">
+          <div class="assay-breakdown-table" :style="{ '--flow-count': assayBreakdown.flows.length }">
             <span class="assay-breakdown-cell is-corner"><i>流式</i><i>亲和力</i></span>
             <button
               v-for="item in assayBreakdown.flows"
@@ -310,7 +316,7 @@
             </button>
             <span class="assay-breakdown-cell is-head">合计</span>
             <template v-for="row in assayBreakdown.affinities" :key="row.value">
-              <button type="button" class="assay-breakdown-cell is-head" v-bind="assayPick(row)">{{ row.label }}</button>
+              <button type="button" class="assay-breakdown-cell is-head is-row-label" v-bind="assayPick(row)">{{ row.label }}</button>
               <button
                 v-for="item in row.combos"
                 :key="item.value"
@@ -325,7 +331,7 @@
                 <strong :class="assayCountClass(row.value)">{{ assayCount(row.value) }}</strong>
               </button>
             </template>
-            <span class="assay-breakdown-cell is-head">合计</span>
+            <span class="assay-breakdown-cell is-head is-row-label">合计</span>
             <button
               v-for="item in [...assayBreakdown.flows, assayBreakdown.all]"
               :key="item.value"
@@ -337,7 +343,10 @@
               <strong :class="assayCountClass(item.value)">{{ assayCount(item.value) }}</strong>
             </button>
           </div>
-          <p class="assay-breakdown-tip">格子要两项都满足；左键只看这一项，右键追加或取消</p>
+          <p v-if="!assayBreakdownCounts && !assayBreakdownLoading" class="assay-breakdown-tip" role="alert">
+            统计加载失败，<el-button link type="primary" @click="loadAssayBreakdown">重新加载</el-button>
+          </p>
+          <p v-else class="assay-breakdown-tip">按其他筛选条件统计，不受当前状态筛选限制。左键单选，右键追加或取消。</p>
         </div>
       </el-popover>
     </section>
@@ -539,6 +548,7 @@
             />
             <SynthesisAssayStatusEditor
               v-else-if="assayStatusBadges(row).length"
+              :key="row.id"
               :badges="assayStatusBadges(row)"
               :editable="canEditAssayStatuses(row)"
               compact
@@ -563,37 +573,29 @@
               @click.stop
             />
           </template>
-          <template #flow_recheck_note="{ row }">
+          <template v-for="key in flowTextKeys" :key="key" #[key]="{ row }">
             <el-input
-              v-model="row.flow_recheck_note"
-              class="flow-cell-editor"
-              :disabled="!canEditField(row, 'flow_recheck_note')"
-              placeholder="备注"
-              @change="persistRow(row, 'flow_recheck_note')"
+              v-if="flowCell?.id === row.id && flowCell.key === key && canEditField(row, key)"
+              v-model="flowCell.text"
+              class="flow-cell-editor flow-text-editor"
+              :class="{ 'flow-detect-text': key === 'flow_detect_item' }"
+              :type="key === 'flow_detect_item' ? 'textarea' : 'text'"
+              :autosize="key === 'flow_detect_item' ? { minRows: 1 } : false"
+              :aria-label="workbenchField(key).label"
+              size="small"
+              @blur="commitFlowCell(row, key)"
+              @keydown="onFlowCellKeydown"
               @click.stop
             />
-          </template>
-          <template #flow_detect_item="{ row }">
-            <el-input
-              v-model="row.flow_detect_item"
-              class="flow-cell-editor flow-detect-text"
-              type="textarea"
-              :autosize="{ minRows: 1 }"
-              :disabled="!canEditField(row, 'flow_detect_item')"
-              placeholder="检测项目"
-              @change="persistRow(row, 'flow_detect_item')"
-              @click.stop
-            />
-          </template>
-          <template #flow_tumor_line="{ row }">
-            <el-input
-              v-model="row.flow_tumor_line"
-              class="flow-cell-editor"
-              :disabled="!canEditField(row, 'flow_tumor_line')"
-              placeholder="肿瘤细胞系"
-              @change="persistRow(row, 'flow_tumor_line')"
-              @click.stop
-            />
+            <button
+              v-else-if="canEditField(row, key)"
+              type="button"
+              class="flow-cell-text"
+              :class="{ 'is-empty': !row[key], 'is-multiline': key === 'flow_detect_item' }"
+              :title="`${row[key] || workbenchField(key).label}（点击编辑）`"
+              @click.stop="beginFlowCell(row, key)"
+            >{{ row[key] || '填写' + workbenchField(key).label }}</button>
+            <span v-else class="flow-cell-text" :class="{ 'is-multiline': key === 'flow_detect_item' }" :title="row[key]">{{ row[key] || '—' }}</span>
           </template>
           <template #flow_has_cell="{ row }">
             <span class="flow-has-cell" @click.stop>
@@ -779,15 +781,6 @@
               @click.stop
             />
           </template>
-          <template #cell-flow_recheck_note="{ row }">
-            <el-input
-              v-if="flowPending"
-              v-model="row.flow_recheck_note"
-              :disabled="!canEditField(row, 'flow_recheck_note')"
-              @change="persistRow(row, 'flow_recheck_note')"
-              @click.stop
-            />
-          </template>
           <template #cell-flow_has_cell="{ row }">
             <span v-if="flowPending" class="flow-has-cell" @click.stop>
               <el-checkbox
@@ -905,6 +898,7 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      size="min(520px, 100vw)"
       :title="drawerTitle"
       :meta="drawerMeta"
       :row="editingRow"
@@ -983,6 +977,7 @@
             />
             <SynthesisAssayStatusEditor
               v-else-if="field.key === 'status' && assayStatusBadges(editingRow).length"
+              :key="editingRow.id"
               :badges="assayStatusBadges(editingRow)"
               :editable="canEditAssayStatuses(editingRow)"
               @change="(change) => updateAssayStatus(editingRow, change)"
@@ -1293,6 +1288,7 @@ import { SERUM_PAGE_DETAIL } from '#/api/serum'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { listPageMixin } from '#/utils/listPage'
+import { createLatestRequest } from '#/utils/latestRequest'
 import { loadListFilters, saveListFilters } from '#/utils/listFilterStorage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { copyToClipboard } from '#/utils/clipboard'
@@ -1354,6 +1350,7 @@ import {
   withFlowAssayCellLines,
   withFlowPageColumns,
   flowPendingPlaceAfter,
+  FLOW_FILTER_OPTIONS,
   FLOW_STATUS_OPTIONS,
   HEADER_MENU_COLUMNS,
   isEngineeringRow,
@@ -1437,11 +1434,8 @@ function badgeTone(status) {
   return 'wait'
 }
 const breakdownItem = (value, label, tone = badgeTone(value)) => ({ value, label, tone })
-const ASSAY_FLOW_ITEMS = [
-  breakdownItem('流式待检测', '流·待检'),
-  breakdownItem('流式不适用', '流·不做', 'skip'),
-  breakdownItem('流式已完成', '流·完成'),
-]
+const FLOW_TONES = { '流-待测': 'wait', '流-完成': 'done', '流·不做': 'skip' }
+const ASSAY_FLOW_ITEMS = FLOW_FILTER_OPTIONS.map(value => breakdownItem(value, value, FLOW_TONES[value] || 'run'))
 /** 子弹窗：整单一排按钮，其下亲和力（行）× 流式（列）交叉表，格子是两项同时满足的组合，末行末列是合计。 */
 const ASSAY_BREAKDOWN = Object.freeze({
   main: [breakdownItem('待检测', '待检测'), breakdownItem('检测中', '检测中')],
@@ -1623,9 +1617,12 @@ export default {
         affinity_owner: [],
       },
       statusViews: STATUS_VIEWS,
+      flowTextKeys: ['flow_recheck_note', 'flow_detect_item', 'flow_tumor_line'],
+      flowCell: null,
       assayCardEl: null,
       assayBreakdownVisible: false,
       assayBreakdown: ASSAY_BREAKDOWN,
+      assayBreakdownRequest: createLatestRequest(),
       assayBreakdownCounts: null,
       assayBreakdownLoading: false,
       assayBreakdownSlow: false,
@@ -1724,6 +1721,7 @@ export default {
       const ready = this.flowPending ? linedReady : withSynthesisPlanDate(linedReady, 'assay_cell_lines')
       return ready.map((column) => {
         if (column.key === 'actions') return { ...column, width: this.actionColumnWidth }
+        if (!this.flowPending && column.key === 'status') return { ...column, minWidth: 144 }
         if (!this.flowPending && column.key === 'assay_cell_lines') return { ...column, minWidth: this.assayCellLineMinWidth }
         return column
       })
@@ -2002,14 +2000,28 @@ export default {
     this.$nextTick(() => this.restoreAffinityResultColumn())
   },
   deactivated() {
+    this.assayBreakdownVisible = false
     this.closeResultStage()
     this.affinityFileRequest++
   },
   beforeUnmount() {
+    this.assayBreakdownRequest.cancel()
     this.closeResultStage()
     this.affinityFileRequest++
   },
   watch: {
+    activeViewGroup(group) {
+      if (group !== 'assay') this.assayBreakdownVisible = false
+    },
+    assayBreakdownVisible(open) {
+      if (open) {
+        this.loadAssayBreakdown()
+      } else {
+        this.assayBreakdownRequest.cancel()
+        this.assayBreakdownSlow = false
+        this.assayBreakdownLoading = false
+      }
+    },
     viewMode() {
       this.$nextTick(() => this.restoreAffinityResultColumn())
     },
@@ -2022,6 +2034,37 @@ export default {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    beginFlowCell(row, key) {
+      if (!this.flowPending || !row.id || !this.canEditField(row, key)) return
+      const original = row[key] ?? ''
+      this.flowCell = { id: row.id, key, original, text: original }
+      this.$nextTick(() => this.$el.querySelector('.flow-text-editor :is(input, textarea)')?.focus())
+    },
+    onFlowCellKeydown(event) {
+      if (event.isComposing || event.keyCode === 229) return
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        this.flowCell = null
+      } else if (event.key === 'Enter' && (event.target.tagName !== 'TEXTAREA' || event.ctrlKey || event.metaKey)) {
+        event.preventDefault()
+        event.target.blur()
+      }
+    },
+    commitFlowCell(row, key) {
+      const cell = this.flowCell
+      if (!cell || cell.id !== row.id || cell.key !== key) return
+      this.flowCell = null
+      if (cell.text === cell.original || !this.canEditField(row, key)) return
+      if ((row[key] ?? '') !== cell.original) {
+        ElMessage.warning('该字段已更新，请核对后重新编辑')
+        return
+      }
+      return this.persistRowValue(row, key, cell.text)
+    },
+    flushDrawer() {
+      if (this.flowCell && document.activeElement?.closest('.flow-text-editor')) document.activeElement.blur()
+      return workbenchDrawerMixin.methods.flushDrawer.call(this)
+    },
     rowActionLayout(row, drawer = false) {
       return synthesisActionLayout(row, {
         flowPending: this.flowPending,
@@ -3206,33 +3249,41 @@ export default {
     setAssayCardEl(el) {
       if (el && el !== this.assayCardEl) this.assayCardEl = el
     },
-    /** 重开时保留上次的数字淡显着刷新，超过 300ms 才转圈，快的时候不闪。 */
+    /** 重开时筛选范围可能已改变，不用上一次的结果占位。 */
     async loadAssayBreakdown() {
+      const current = this.assayBreakdownRequest.begin()
+      this.assayBreakdownCounts = null
       this.assayBreakdownLoading = true
+      this.assayBreakdownSlow = false
       const slowTimer = setTimeout(() => {
-        this.assayBreakdownSlow = true
+        if (current()) this.assayBreakdownSlow = true
       }, 300)
       try {
         const query = this.buildQuery()
         delete query.page
         delete query.limit
         delete query.status
+        if (query.field_filters) query.field_filters = query.field_filters.filter(item => item.field !== 'status')
         const data = await this.fetchHeaderValues({ ...query, field: 'status_breakdown' })
+        if (!current()) return
         this.assayBreakdownCounts = Object.fromEntries((data?.items || []).map((item) => [item.value, item.count]))
       } catch (error) {
-        this.assayBreakdownCounts = null
-        notifyApiError(error, { messages: { default: '子状态统计加载失败' } })
+        if (current()) notifyApiError(error, { messages: { default: '子状态统计加载失败' } })
       } finally {
         clearTimeout(slowTimer)
-        this.assayBreakdownLoading = false
-        this.assayBreakdownSlow = false
+        if (current()) {
+          this.assayBreakdownLoading = false
+          this.assayBreakdownSlow = false
+        }
       }
     },
     /** 总合计的 value 为空：左右键都清空状态条件看全部。 */
     assayPick(item) {
-      const active = item.value ? this.statusTerms.includes(item.value) : !this.statusTerms.length
+      const active = item.value ? this.statusTerms.includes(item.value) : !this.statusFilter
       return {
         class: [`tone-${item.tone}`, { 'is-active': active }],
+        'aria-pressed': active,
+        'aria-label': `${item.label} ${this.assayCount(item.value)}`,
         onClick: () => this.pickAssayBreakdown(item.value),
         onContextmenu: (event) => {
           event.preventDefault()
@@ -3254,6 +3305,7 @@ export default {
       const picked = terms.includes(value)
       let next = !value || (picked && terms.length === 1) ? [] : [value]
       if (append) next = picked ? terms.filter((term) => term !== value) : [...terms, value]
+      this.dropHeaderFilter('status')
       this.listQuery.status = next.length > 1 ? next : next[0] || ''
       if (!append) this.assayBreakdownVisible = false
       this.handleFilter()
@@ -3855,6 +3907,33 @@ html.dark .app-container {
   min-width: 0;
   --el-date-editor-width: 100%;
 }
+.flow-cell-text {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 4px;
+  overflow: hidden;
+  line-height: 20px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: var(--el-border-radius-base);
+}
+.flow-cell-text.is-multiline {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.flow-cell-text.is-empty {
+  color: var(--el-text-color-placeholder);
+}
+button.flow-cell-text:hover,
+button.flow-cell-text:focus-visible {
+  color: var(--el-color-primary);
+  cursor: text;
+  background: var(--el-fill-color-light);
+}
 .list-data-table.is-flow-pending :deep(.el-date-editor.flow-plan-date) {
   --el-date-editor-width: 100%;
   width: 100% !important;
@@ -4013,12 +4092,11 @@ html.dark .app-container {
   background: var(--el-color-primary-light-9);
   border-color: var(--el-color-primary);
 }
-/* 1px 间隙露出底色当表格线，所有格子同宽同高 */
 .assay-breakdown-table {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: 76px repeat(var(--flow-count), minmax(70px, 1fr)) 54px;
   gap: 1px;
-  overflow: hidden;
+  overflow-x: auto;
   background: var(--el-border-color-lighter);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
@@ -4044,8 +4122,14 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
   background: var(--el-fill-color-light);
 }
 .assay-breakdown-cell.is-total { background: var(--el-fill-color-lighter); }
+.assay-breakdown-cell.is-corner,
+.assay-breakdown-cell.is-row-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  border-right: 1px solid var(--el-border-color-lighter);
+}
 .assay-breakdown-cell.is-corner {
-  position: relative;
   background: linear-gradient(
     to top right,
     var(--el-fill-color-light) calc(50% - 0.5px),
@@ -4072,7 +4156,6 @@ button.assay-breakdown-cell:hover { background: var(--el-fill-color); }
 .assay-breakdown .tone-skip strong { color: var(--el-color-primary-light-3); }
 .assay-breakdown strong.is-zero { color: var(--el-text-color-placeholder); }
 .assay-breakdown strong.is-pending { opacity: 0; }
-.assay-breakdown.is-loading strong:not(.is-pending) { opacity: 0.35; }
 .assay-breakdown-cell.is-active,
 .assay-breakdown-cell.is-active:hover {
   color: var(--el-color-primary);

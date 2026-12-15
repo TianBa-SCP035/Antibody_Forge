@@ -99,6 +99,25 @@ test('等待切行时追加的保存也要完成；同一队列后面的成功�
   assert.equal(await vm.awaitRowSaves(row.id), true)
 })
 
+test('关闭抽屉补存：独立名称不改写为不存在的编号，关联字段仍合并一次', async t => {
+  globalThis.HTMLElement = class {}
+  globalThis.document = { activeElement: null }
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.HTMLElement
+  })
+  for (const paired of [false, true]) {
+    const vm = page()
+    const saved = []
+    if (paired) vm.drawerValueKeys = mixin.methods.drawerValueKeys
+    vm.takeTypedDrawerDate = () => {}
+    vm.drawerDirtyFields = () => paired ? ['target_codes', 'target_name'] : ['target_name']
+    vm.persistRow = (_, key) => saved.push(key)
+    await vm.flushDrawer()
+    assert.deepEqual(saved, [paired ? 'target_codes' : 'target_name'])
+  }
+})
+
 test('展开区输入只失焦一次，抽屉开关两种状态均等待保存', async (t) => {
   class Input {
     blurs = 0

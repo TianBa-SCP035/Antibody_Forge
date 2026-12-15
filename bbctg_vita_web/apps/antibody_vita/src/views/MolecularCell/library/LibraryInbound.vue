@@ -347,8 +347,8 @@ onBeforeUnmount(() => {
           @keydown.enter="onBatchEnter"
           @clear="search()"
         />
+        <span v-if="hasRowFilter" class="text-hint">显示完整批次，明细标出匹配行</span>
       </template>
-      <span v-if="hasRowFilter" class="text-hint">显示完整批次，明细标出匹配行</span>
     </WorkbenchKeywordFilter>
     <ElImageViewer
       v-if="previewUrl"

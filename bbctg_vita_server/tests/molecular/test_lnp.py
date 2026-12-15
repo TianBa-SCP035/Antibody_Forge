@@ -2638,7 +2638,7 @@ class LnpServiceTests(DbTestCase):
             source_key="regular:PQ|vista-LNP-again", antigen_name="vista-LNP", mrna_total="12",
         ))
         self.db.commit()
-        # 来源键里的抗原名对不上方案，这张没有区段，不算第二张。原来那张仍是唯一。
+        # 来源键里的抗原名对不上方案，这张区段按空。入库区段是（1-100），对不上，不算第二张。
         still = library_service.save(self.db, {
             "project_code": "PQ", "target_name": "VISTA", "species": "人",
             "segment": "（1-100）", "batch_no": "B6", "tube_count": "1",
@@ -2660,9 +2660,11 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(created["order_qty"])
         library_service.save(self.db, {"id": created["id"], "project_code": "PQ", "batch_no": "STEP"})
         library_service.save(self.db, {"id": created["id"], "target_name": "VISTA"})
-        library_service.save(self.db, {"id": created["id"], "species": "人"})
+        # 区段还空，只对上抗原名对不上的那张（区段按空）。已经写入的下单量，后面改区段也不覆盖。
+        named = library_service.save(self.db, {"id": created["id"], "species": "人"})
+        self.assertEqual(named["order_qty"], "12")
         stepped = library_service.save(self.db, {"id": created["id"], "segment": "（1-100）"})
-        self.assertEqual(stepped["order_qty"], "48")
+        self.assertEqual(stepped["order_qty"], "12")
         cleared = library_service.save(self.db, {"id": created["id"], "order_qty": ""})
         self.assertIsNone(cleared["order_qty"])
         imported = library_service.import_stocks(self.db, _xlsx(
@@ -2766,11 +2768,6 @@ class LnpServiceTests(DbTestCase):
             project_code="PE", target_name="VISTA", species="人",
             source_key="regular:PE|mixed-LNP", mrna_total="33",
         ))
-        self.db.add(MolecularLnpOrder(
-            lnp_order_id="LNP-261215-GHOST", order_kind="常规", status="未开始",
-            project_code="PE", target_name="VISTA", species="人",
-            source_key="regular:PE|ghost-LNP", mrna_total="44",
-        ))
         self.db.commit()
         blank = library_service.save(self.db, {
             "project_code": " PE ", "target_name": "VISTA", "species": "人",
@@ -2851,6 +2848,136 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(many["order_qty"])
         self.db.refresh(self.db.get(MolecularMrnaStock, blank["id"]))
         self.assertEqual(self.db.get(MolecularMrnaStock, blank["id"]).order_qty, "21")
+
+    def test_order_without_scheme_matches_blank_segment_for_qty_and_tubes(self):
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-HAND-1", order_kind="常规", status="未开始",
+            project_code="PH", target_name="VISTA", species="人",
+            source_key=None, experiment_id=None,
+            lipid="SM102", single_amount="10", mrna_total="30",
+        ))
+        self.db.add(SerumImmProject(experiment_id="E-N", project_code="PN", target_name="VISTA"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-N", antigen_id="A1", antigen_name="boost-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-N", group_id="G1", antigen_id="A1", antigen_dose="1",
+            stage_name="冲击", segment_choice="冲击段",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-NOSTEP", order_kind="常规", status="未开始",
+            project_code="PN", target_name="VISTA", species="人",
+            source_key=None, experiment_id=None,
+            lipid="ALC", single_amount="10", mrna_total="40",
+        ))
+        self.db.add(SerumImmProject(experiment_id="E-I", project_code="PI", target_name="VISTA"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-I", antigen_id="A1", antigen_name="a-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-I", antigen_id="A2", antigen_name="b-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-I", group_id="G1", antigen_id="A1", antigen_dose="1",
+            stage_name="初免", segment_choice="S1",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-I", group_id="G1", antigen_id="A2", antigen_dose="1",
+            stage_name="加强", segment_choice="S2",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-MIXED", order_kind="常规", status="未开始",
+            project_code="PI", target_name="VISTA", species="人",
+            source_key="regular:PI", lipid="SM102", single_amount="10", mrna_total="50",
+        ))
+        self.db.commit()
+        saved = library_service.save(self.db, {
+            "project_code": " PH ", "target_name": "VISTA", "species": "人",
+            "segment": "  ", "batch_no": "H1", "conc": "100", "inbound_total": "166",
+        })
+        self.assertEqual(saved["order_qty"], "30")
+        self.assertIsNone(saved["segment"])
+        self.assertEqual(saved["tube_volume"], "1660.0")
+        self.assertEqual(saved["tube_count"], "1")
+        missed = library_service.save(self.db, {
+            "project_code": "PH", "target_name": "VISTA", "species": "人",
+            "segment": "S1", "batch_no": "H2", "conc": "100", "inbound_total": "166",
+        })
+        self.assertIsNone(missed["order_qty"])
+        self.assertIsNone(missed["tube_volume"])
+        self.assertIsNone(missed["tube_count"])
+        hand = library_service.save(self.db, {
+            "project_code": "PH", "target_name": "VISTA", "species": "人",
+            "batch_no": "H3", "order_qty": "0", "conc": "100", "inbound_total": "166",
+        })
+        self.assertEqual(hand["order_qty"], "0")
+        self.assertEqual(hand["tube_volume"], "1660.0")
+        self.assertEqual(hand["tube_count"], "1")
+        cleared = library_service.save(self.db, {"id": saved["id"], "order_qty": ""})
+        self.assertIsNone(cleared["order_qty"])
+        self.assertEqual(cleared["tube_volume"], "1660.0")
+        self.assertEqual(cleared["tube_count"], "1")
+        old = MolecularMrnaStock(
+            project_code="PH", target_name="VISTA", species="人", batch_no="HOLD",
+            conc="100", inbound_total="166",
+        )
+        self.db.add(old)
+        self.db.commit()
+        library_service.get_list(self.db, {})
+        self.db.refresh(old)
+        self.assertIsNone(old.order_qty)
+        self.assertIsNone(old.tube_volume)
+        self.assertIsNone(old.tube_count)
+        imported = library_service.import_stocks(self.db, _xlsx(
+            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量"],
+            [["PH", "VISTA", "人", "", "H4", "100", "166", ""]],
+        ), "in.xlsx", created_by="杨静")
+        self.assertEqual(imported["created"], 1)
+        self.assertEqual(imported["failed"], [])
+        brought = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.batch_no == "H4"))
+        self.assertEqual(brought.order_qty, "30")
+        self.assertEqual(brought.tube_volume, "1660")
+        self.assertEqual(brought.tube_count, "1")
+        nostep = library_service.save(self.db, {
+            "project_code": "PN", "target_name": "VISTA", "species": "人",
+            "batch_no": "N1", "conc": "200", "inbound_total": "312",
+        })
+        self.assertEqual(nostep["order_qty"], "40")
+        self.assertEqual(nostep["tube_volume"], "780.0")
+        self.assertEqual(nostep["tube_count"], "2")
+        mixed = library_service.save(self.db, {
+            "project_code": "PI", "target_name": "VISTA", "species": "人",
+            "batch_no": "I1", "conc": "100", "inbound_total": "166",
+        })
+        self.assertIsNone(mixed["order_qty"])
+        self.assertIsNone(mixed["tube_volume"])
+        self.assertIsNone(mixed["tube_count"])
+        mixed_named = library_service.save(self.db, {
+            "project_code": "PI", "target_name": "VISTA", "species": "人",
+            "segment": "S1", "batch_no": "I2", "conc": "100", "inbound_total": "166",
+        })
+        self.assertIsNone(mixed_named["order_qty"])
+        self.assertIsNone(mixed_named["tube_volume"])
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-HAND-2", order_kind="常规", status="未开始",
+            project_code="PH", target_name="VISTA", species="人",
+            source_key="hand:PH-2", experiment_id=None,
+            lipid="ALC", single_amount="8", mrna_total="99",
+        ))
+        self.db.commit()
+        many = library_service.save(self.db, {
+            "project_code": "PH", "target_name": "VISTA", "species": "人",
+            "batch_no": "H5", "conc": "100", "inbound_total": "166",
+        })
+        self.assertIsNone(many["order_qty"])
+        self.assertIsNone(many["tube_volume"])
+        self.assertIsNone(many["tube_count"])
+        self.db.refresh(self.db.get(MolecularMrnaStock, hand["id"]))
+        self.assertEqual(self.db.get(MolecularMrnaStock, hand["id"]).order_qty, "0")
+        self.db.refresh(brought)
+        self.assertEqual(brought.order_qty, "30")
+        self.db.refresh(old)
+        self.assertIsNone(old.order_qty)
 
     def test_qc_image_kind_rejects_unknown_and_null_displays_as_flow(self):
         library_service.save(self.db, {

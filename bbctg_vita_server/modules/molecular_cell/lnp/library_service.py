@@ -377,30 +377,40 @@ def _order_pairs(order: MolecularLnpOrder, projects: list[dict], antigens: list[
 def _scheme_segments(db: Session, orders: list[MolecularLnpOrder]) -> dict[int, str]:
     """下单自己没有区段。用对应免疫方案里各步一致的区段。
 
-    各步都空记成空字符串，入库区段也空时算对上。没有步骤，或各步写法不一致，不算。
+    各步都空、没有方案、或没有可用步骤，都记成空字符串，入库区段也空时算对上。
+    各步写法不一致不算。
     """
     from modules.molecular_cell.lnp.amount import _agreed
     from modules.molecular_cell.lnp.order_service import _scheme_dicts
 
+    found: dict[int, str] = {}
     codes = {_text(order.project_code) or "" for order in orders}
     codes.discard("")
     experiment_ids = {_text(order.experiment_id) or "" for order in orders}
     experiment_ids.discard("")
     if not codes and not experiment_ids:
-        return {}
+        for order in orders:
+            if order.id is not None:
+                found[int(order.id)] = ""
+        return found
     projects, _mice, antigens, steps = _scheme_dicts(
         db, codes=codes or None, experiment_ids=experiment_ids or None,
     )
-    found: dict[int, str] = {}
     for order in orders:
-        segment = _agreed(_order_pairs(order, projects, antigens, steps), "segment_choice")
-        if segment is not None and order.id is not None:
+        if order.id is None:
+            continue
+        pairs = _order_pairs(order, projects, antigens, steps)
+        if not pairs:
+            found[int(order.id)] = ""
+            continue
+        segment = _agreed(pairs, "segment_choice")
+        if segment is not None:
             found[int(order.id)] = segment
     return found
 
 
 def _matching_lnp_orders(db: Session, row: _S) -> list[MolecularLnpOrder]:
-    """项目编号、靶点、种属、区段去空白后整段相等。区段用方案，两边空也算对上。"""
+    """项目编号、靶点、种属、区段去空白后整段相等。没有方案或没有可用步骤时区段按空，两边空也算对上。"""
     project = _text(row.project_code) or ""
     target = _text(row.target_name) or ""
     species = _text(row.species) or ""
@@ -422,7 +432,7 @@ def _matching_lnp_orders(db: Session, row: _S) -> list[MolecularLnpOrder]:
 def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
     """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
 
-    方案区段和入库区段都空，也算对上。
+    没有方案、没有可用步骤，或方案各步区段都空，入库区段也空时算对上。各步写法不一致不算。
     """
     if "order_qty" in payload or _text(row.order_qty):
         return

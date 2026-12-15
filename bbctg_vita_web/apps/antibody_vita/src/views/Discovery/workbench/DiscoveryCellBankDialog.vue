@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     title="留存细胞冻存入库"
-    width="960px"
+    width="min(960px, 94vw)"
     append-to-body
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
@@ -10,7 +10,7 @@
     @closed="closePreview"
   >
     <p class="bank-meta">{{ headline }}</p>
-    <el-form label-width="88px" class="bank-form" :disabled="!canEdit">
+    <el-form v-if="canEdit" label-width="88px" class="bank-form" :disabled="saving || importing || confirming">
       <el-row :gutter="12">
         <el-col :span="8">
           <el-form-item label="细胞类型">
@@ -102,13 +102,13 @@
     <el-dialog
       :model-value="previewVisible"
       title="确认导入冻存记录"
-      width="1080px"
+      width="min(1080px, 94vw)"
       append-to-body
       destroy-on-close
       @update:model-value="onPreviewVisible"
       @opened="applyDefaultSelection"
     >
-      <p class="bank-meta">{{ previewHint }}</p>
+      <p class="bank-meta">{{ headline }} · {{ previewHint }}</p>
       <el-table
         ref="previewTable"
         :data="previewRows"
@@ -213,6 +213,8 @@ export default {
       importing: false,
       confirming: false,
       previewVisible: false,
+      requestSeq: 0,
+      previewOwner: null,
       pendingFile: null,
       previewRows: [],
       previewLayout: '',
@@ -231,6 +233,14 @@ export default {
         remark: '',
       },
     }
+  },
+  watch: {
+    'row.id'() {
+      if (this.modelValue) this.onOpen()
+    },
+    modelValue(visible) {
+      if (!visible) this.requestSeq++
+    },
   },
   computed: {
     headline() {
@@ -277,35 +287,41 @@ export default {
       this.form = this.emptyForm()
     },
     onOpen() {
+      this.closePreview()
+      this.items = []
       this.resetForm()
       this.load()
     },
     async load() {
+      const seq = ++this.requestSeq
       const id = this.row?.id
       if (!id) {
+        this.loading = false
         this.items = []
         return
       }
       this.loading = true
       try {
         const data = await fetchDiscoveryCellBank(id)
-        this.items = data?.items || []
+        if (seq === this.requestSeq) this.items = data?.items || []
       } catch (error) {
-        notifyApiError(error, { messages: { default: '冻存记录加载失败' } })
+        if (seq === this.requestSeq) notifyApiError(error, { messages: { default: '冻存记录加载失败' } })
       } finally {
-        this.loading = false
+        if (seq === this.requestSeq) this.loading = false
       }
     },
     async save() {
       if (!this.canEdit || !this.row?.id || this.saving) return
       this.saving = true
       const editing = Boolean(this.form.id)
+      const id = this.row.id
       try {
         await saveDiscoveryCellBank({
-          workbench_id: this.row.id,
+          workbench_id: id,
           ...this.form,
           tube_count: this.form.tube_count === '' ? null : this.form.tube_count,
         })
+        if (this.row?.id !== id || !this.modelValue) return
         ElMessage.success(editing ? '已保存' : '已入库')
         this.resetForm()
         await this.load()
@@ -348,16 +364,20 @@ export default {
       const input = event?.target
       const file = input?.files?.[0]
       if (input) input.value = ''
-      if (!file || !this.row?.id || this.importing) return
+      if (!this.canEdit || !file || !this.row?.id || this.importing) return
+      const id = this.row.id
+      const seq = this.requestSeq
       this.importing = true
       try {
-        const res = await previewDiscoveryCellBank(this.row.id, file)
+        const res = await previewDiscoveryCellBank(id, file)
+        if (!this.modelValue || !this.canEdit || id !== this.row?.id || seq !== this.requestSeq) return
         const rows = res?.rows || []
         if (!rows.length) {
           ElMessage.warning('Excel 中没有可导入的行')
           return
         }
         this.pendingFile = file
+        this.previewOwner = id
         this.previewRows = rows
         this.previewLayout = res?.layout || ''
         this.previewTarget = res?.target_name || ''
@@ -373,6 +393,8 @@ export default {
       this.previewVisible = open
       if (!open) {
         this.pendingFile = null
+        this.previewOwner = null
+        this.previewRows = []
         this.previewSelected = []
       }
     },
@@ -400,10 +422,13 @@ export default {
     },
     async confirmImport() {
       if (!this.canEdit || !this.row?.id || !this.pendingFile || !this.previewSelected.length || this.confirming) return
+      if (!this.previewVisible || this.previewOwner !== this.row.id) return
+      const id = this.previewOwner
       this.confirming = true
       const indexes = this.previewSelected.map((row) => row.index)
       try {
-        const res = await importDiscoveryCellBank(this.row.id, this.pendingFile, indexes)
+        const res = await importDiscoveryCellBank(id, this.pendingFile, indexes)
+        if (!this.modelValue || id !== this.row?.id) return
         ElMessage.success(`已导入 ${res?.imported ?? 0} 条冻存记录`)
         this.closePreview()
         await this.load()
@@ -435,6 +460,7 @@ export default {
 <style scoped>
 .bank-meta {
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
@@ -447,11 +473,18 @@ export default {
 }
 .bank-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   margin-bottom: 12px;
 }
 .bank-file-input {
   display: none;
+}
+@media (max-width: 760px) {
+  .bank-form :deep(.el-col) {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
 }
 </style>

@@ -2,7 +2,7 @@
   <div class="workbench-list-page group-b-page">
     <WorkbenchPageHeader
       title="B组抗原细胞系质粒构建"
-      :subtitle="canEdit || canManage ? '点击可编辑的单元格，回车或移开焦点保存，Esc 取消。结题和已完成的工单只读。' : '只读，可查询和复制工单内容。'"
+      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。结题和已完成的工单只读。' : '只读，可查询和复制工单内容。'"
       :total="total"
     >
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
@@ -132,7 +132,7 @@
               v-model="row.eng_requirement"
               label="具体改造要求"
               :editable="openDetail(row)"
-              multiline
+              detail
               :maxlength="1000"
               @commit="commitCell(row, 'eng_requirement')"
             />
@@ -225,7 +225,7 @@
               v-model="row.remark"
               label="备注"
               :editable="openRemark(row)"
-              multiline
+              detail
               :maxlength="1000"
               @commit="commitCell(row, 'remark')"
             />

@@ -1,36 +1,101 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
-import { compileTemplate, parse } from 'vue/compiler-sfc'
+import * as Vue from 'vue'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+
+import workbenchDrawerMixin from '#/components/workbench/workbenchDrawerMixin'
+import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu'
+import { hasAccessCode } from '#/utils/accessCode'
+import { listPageMixin, listRequestMixin } from '#/utils/listPage'
+import { canManageModule } from '#/utils/molecularManage'
 
 const filename = 'GroupAList.vue'
 const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
 const { descriptor, errors } = parse(source, { filename })
+assert.deepEqual(errors, [])
+const { scriptAst } = compileScript(descriptor, { id: filename })
+const imports = scriptAst.filter((node) => node.type === 'ImportDeclaration')
+const script = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
+const headers = readFileSync(new URL('../orderListHeaders.js', import.meta.url), 'utf8')
+const template = compileTemplate({
+  source: descriptor.template.content, filename, id: filename, compilerOptions: { mode: 'function' },
+})
+assert.deepEqual(template.errors, [])
+const render = runInNewContext(`(function () { ${template.code} })()`, {
+  Vue: { ...Vue, resolveComponent: name => ({ name }), resolveDirective() {}, withDirectives: node => node },
+})
+const PAGE = 'molecular.page.group_a'
+const EDIT = 'molecular.group_a.edit'
+const MANAGE = 'molecular.group_a.manage'
 
-test('A组详情默认显示文字，编辑时才由现有单元格组件接管', () => {
-  assert.deepEqual(errors, [])
-  const compiled = compileTemplate({
-    source: descriptor.template.content,
-    filename,
-    id: 'group-a-interaction',
+// 运行页面、真实工作台队列和分页；不挂载 Element Plus，不访问接口。
+function page(accessCodes = [PAGE, EDIT], api = {}) {
+  const options = runInNewContext(`${script}\npage`, {
+    ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(item => [item.local.name, {}]))),
+    listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, hasAccessCode, canManageModule,
+    orderListHeaders: runInNewContext(`(${headers.slice(headers.indexOf('function orderListHeaders'))})`),
+    GROUP_A_PAGE: PAGE, GROUP_A_EDIT: EDIT, useUserStore: () => ({ userInfo: { accessCodes } }),
+    document: { activeElement: null }, notifyApiError(error) { throw error },
+    ...api,
   })
-  assert.deepEqual(compiled.errors, [])
+  const vm = { canOpenSynthesis: false, canOpenTransfection: false }
+  for (const part of [listRequestMixin, ...options.mixins, options]) {
+    Object.assign(vm, part.data?.())
+    for (const [key, method] of Object.entries(part.methods)) vm[key] = method.bind(vm)
+    for (const [key, getter] of Object.entries(part.computed || {})) {
+      if (!(key in vm)) Object.defineProperty(vm, key, { get: getter.bind(vm) })
+    }
+  }
+  listRequestMixin.created.call(vm)
+  vm.list = [
+    { id: 1, system_order_no: 'A', target_name: '名称', target_codes: ['X', 'Y'], conclude_date: null,
+      detection_remark: '第一行\n第二行', strategy_url: 'https://example.test', files: [] },
+    { id: 2, system_order_no: 'B' },
+  ]
+  vm.openDrawer(vm.list[0])
+  vm.field = (key) => {
+    const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+    const field = vm.drawerFieldDefs.find(item => item.key === key)
+    return drawer.children.field({ field })[0]
+  }
+  return vm
+}
 
-  const fieldSlot = descriptor.template.content.match(/<template #field="\{ field \}">([\s\S]*?)<\/template>/)?.[1] || ''
-  assert.match(fieldSlot, /<OrderListCell/)
-  assert.doesNotMatch(fieldSlot, /<ElInput|<ElDatePicker/)
-  assert.match(fieldSlot, /:editable="canEdit"/)
-  assert.match(fieldSlot, /v-else-if="canManage && dateKeys\.has\(field\.key\)"/)
+test('A组普通字段直接用抽屉控件，保留长文本、编号和日期的权限及上限', () => {
+  const vm = page()
+  assert.equal(vm.field('system_order_no').type.name, 'WorkbenchDrawerField')
+  assert.equal(vm.field('system_order_no').props.field.maxlength, 64)
+  for (const [key, max] of [['detection_remark', 1000], ['eng_requirement', 1000], ['eng_parent_seq', 500]]) {
+    const { props } = vm.field(key)
+    assert.equal(props.kind, 'textarea')
+    assert.equal(props.field.wide, true)
+    assert.equal(props.field.maxlength, max)
+  }
+  assert.equal(vm.field('target_codes').props.value, 'X&Y')
+  assert.equal(vm.field('conclude_date').type, 'span')
+  assert.equal(vm.field('status').type, 'span')
+  const manager = page([MANAGE])
+  assert.equal(manager.field('system_order_no').type, 'span')
+  assert.equal(manager.field('conclude_date').children[0].props.kind, 'date')
+  assert.equal(page([PAGE, MANAGE]).canEdit, true)
 })
 
-test('A组普通编辑需要页面码及编辑码或模块管理能力，管理动作不随编辑码开放', () => {
-  const api = readFileSync(new URL('../../../api/molecularGroupA.ts', import.meta.url), 'utf8')
-  assert.match(api, /export const GROUP_A_EDIT = 'molecular\.group_a\.edit'/)
-  const script = descriptor.script.content
-  assert.match(script, /return hasAccessCode\(userInfo, GROUP_A_PAGE\) && \(hasAccessCode\(userInfo, GROUP_A_EDIT\) \|\| this\.canManage\)/)
-  assert.match(script, /canManage\(\) \{\s+return canManageModule\(useUserStore\(\)\.userInfo, 'molecular\.group_a\.manage'\)/)
-  assert.match(script, /canHandoff\(\) \{\s+return this\.canManage/)
+test('只读值可复制，地址只显示一次，不能在只读或普通编辑身份提交管理日期', async () => {
+  const vm = page([PAGE])
+  assert.equal(vm.field('detection_remark').children, '第一行\n第二行')
+  assert.equal(vm.field('target_codes').children, 'X&Y')
+  assert.equal(vm.field('strategy_url').children.find(node => node.type === 'a').props.href, 'https://example.test')
+  vm.editingRow.strategy_url = 'java\nscript:alert(1)'
+  assert.ok(!vm.field('strategy_url').children.some(node => node.type === 'a'))
+  vm.editingRow.system_order_no = '不允许'
+  assert.equal(await vm.saveRowField(vm.editingRow, 'system_order_no'), null)
+  const editor = page()
+  assert.equal(editor.canHandoff, false)
+  editor.editingRow.conclude_date = '2026-01-01'
+  assert.equal(await editor.saveRowField(editor.editingRow, 'conclude_date'), null)
 })
 
 test('A组只读态不渲染新建、上传和删除写操作，保存方法也复核权限', () => {
@@ -43,7 +108,173 @@ test('A组只读态不渲染新建、上传和删除写操作，保存方法也�
 
   const script = descriptor.script.content
   assert.match(script, /if \(!this\.canEdit \|\| this\.creating\) return/)
-  assert.match(script, /if \(this\.dateKeys\.has\(key\) \? !this\.canManage : !this\.canEdit\) return/)
   assert.match(script, /if \(!this\.canEdit \|\| !this\.editingRow\?\.id\) return/)
   assert.match(script, /async removeFile\(file\) \{\s+if \(!this\.canEdit\) return/)
+})
+
+test('基线不变不发请求，清空编号、改名称和多行文本各自保存，切换等它们完成', async () => {
+  const calls = []
+  const vm = page(undefined, {
+    saveGroupAOrder: async payload => {
+      calls.push(structuredClone(payload))
+      return { ...payload, target_codes: [], target_name: '新名称' }
+    },
+  })
+  await vm.field('system_order_no').props.onBlur()
+  vm.field('target_codes').props.onInput('')
+  vm.field('target_name').props.onInput('新名称')
+  vm.field('detection_remark').props.onInput('一\n二')
+  await vm.shiftEditor(1)
+  assert.equal(vm.editingId, 2)
+  assert.deepEqual(calls, [
+    { id: 1, detection_remark: '一\n二' }, { id: 1, target_name: '新名称' }, { id: 1, target_codes: '' },
+  ])
+  assert.deepEqual(vm.list[0].target_codes, [])
+})
+
+test('同一条的回包不盖掉继续键入的值，已切走的控件不写入新记录', async () => {
+  const first = Promise.withResolvers()
+  const calls = []
+  const vm = page(undefined, {
+    saveGroupAOrder: payload => {
+      calls.push(payload.system_order_no)
+      return calls.length === 1 ? first.promise : payload
+    },
+  })
+  const field = vm.field('system_order_no').props
+  field.onInput('第一次')
+  const pending = field.onBlur()
+  await Promise.resolve()
+  field.onInput('第二次')
+  first.resolve({ id: 1, system_order_no: '第一次' })
+  await pending
+  assert.equal(vm.editingRow.system_order_no, '第二次')
+  assert.equal(vm.rowBaselines.get(1).system_order_no, '第一次')
+  await vm.openDrawer(vm.list[1])
+  field.onInput('迟到的输入')
+  await field.onBlur()
+  assert.deepEqual(calls, ['第一次', '第二次'])
+  assert.equal(vm.editingRow.system_order_no, 'B')
+})
+
+test('保存失败保留输入与基线，不切换、不发起查询、不关闭；重试成功后再翻页', async () => {
+  let fail = true
+  const pages = []
+  const vm = page(undefined, {
+    notifyApiError() {},
+    saveGroupAOrder: async payload => {
+      if (fail) throw Error('保存失败')
+      return payload
+    },
+    fetchGroupAList: async query => {
+      pages.push(query.page)
+      return { page: query.page, total: 22, items: [{ id: 2 }] }
+    },
+  })
+  vm.onPageLoaded({ page: 1 })
+  vm.field('system_order_no').props.onInput('草稿')
+  await vm.openDrawer(vm.list[1])
+  assert.equal(await vm.closeDrawer(), false)
+  vm.listQuery.page = 2
+  assert.equal(await vm.getList(), false)
+  assert.deepEqual(pages, [])
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(vm.editingRow.system_order_no, '草稿')
+  assert.equal(vm.rowBaselines.get(1).system_order_no, 'A')
+  fail = false
+  vm.listQuery.page = 2
+  assert.equal(await vm.getList(), true)
+  assert.deepEqual(pages, [2])
+  assert.equal(vm.editingRow, null)
+  assert.equal(vm.drawerVisible, false)
+})
+
+test('管理日期可清空，按服务端重算后的状态筛选关闭已移出结果的记录', async () => {
+  const calls = []
+  const vm = page([PAGE, MANAGE], {
+    saveGroupAOrder: async payload => {
+      calls.push(structuredClone(payload))
+      return { id: 1, conclude_date: null, status: '待构建' }
+    },
+    fetchGroupAList: async query => {
+      calls.push(query.status)
+      return { items: [], total: 0 }
+    },
+  })
+  vm.listQuery.status = '待交接'
+  vm.applyOrder({ ...vm.list[0], conclude_date: '2026-01-01' })
+  const picker = vm.field('conclude_date').children[0].props
+  picker.onInput(null)
+  await picker.onChange(null)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, [{ id: 1, conclude_date: '' }, '待交接'])
+  assert.equal(vm.editingId, null)
+})
+
+test('未完成的失焦保存只发一次，切换到下一条等失败结果，不丢后续输入', async () => {
+  const result = Promise.withResolvers()
+  let saves = 0
+  const vm = page(undefined, {
+    saveGroupAOrder() { saves++; return result.promise },
+    notifyApiError() {},
+  })
+  const field = vm.field('target_codes').props
+  field.onInput('新编号')
+  const pending = field.onBlur()
+  await Promise.resolve()
+  const switching = vm.shiftEditor(1)
+  field.onInput('最后输入')
+  result.reject(Error('保存失败'))
+  await Promise.all([pending, switching])
+  assert.equal(saves, 1)
+  assert.equal(vm.editingId, 1)
+  assert.equal(vm.field('target_codes').props.value, '最后输入')
+  assert.equal(vm.rowBaselines.get(1).target_codes.join('&'), 'X&Y')
+})
+
+test('新查询先返回时，旧列表不关新抽屉；迟到的附件回包只更新原单附件', async () => {
+  const first = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const upload = Promise.withResolvers()
+  const uploading = Promise.withResolvers()
+  const vm = page(undefined, {
+    fetchGroupAList(query) {
+      if (query.keyword === 'B') return { items: [{ id: 2, system_order_no: 'B' }], total: 1 }
+      started.resolve()
+      return first.promise
+    },
+    uploadGroupAFile() { uploading.resolve(); return upload.promise },
+  })
+  const pendingFile = vm.uploadKind('', { file: {} })
+  await uploading.promise
+  const old = vm.getList()
+  await started.promise
+  vm.listQuery.keyword = 'B'
+  await vm.getList()
+  await vm.openDrawer(vm.list[0])
+  vm.field('system_order_no').props.onInput('B1')
+  first.resolve({ items: [{ id: 1, system_order_no: '旧单' }], total: 1 })
+  upload.resolve({ id: 1, system_order_no: '旧单', files: [{ id: 3 }] })
+  await Promise.all([old, pendingFile])
+  assert.equal(vm.list[0].id, 2)
+  assert.equal(vm.editingId, 2)
+  assert.equal(vm.editingRow.system_order_no, 'B1')
+  assert.equal(vm.rowBaselines.get(2).system_order_no, 'B')
+})
+
+test('新建请求返回前切到另一条，保留新记录的输入和焦点行', async () => {
+  const created = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const vm = page(undefined, {
+    saveGroupAOrder() { started.resolve(); return created.promise },
+    ElMessage: { success() {} },
+  })
+  const creating = vm.createOrder()
+  await started.promise
+  await vm.shiftEditor(1)
+  vm.field('system_order_no').props.onInput('正在填')
+  created.resolve({ id: 3, group_a_order_id: 'AGR-3' })
+  await creating
+  assert.equal(vm.editingId, 2)
+  assert.equal(vm.editingRow.system_order_no, '正在填')
 })

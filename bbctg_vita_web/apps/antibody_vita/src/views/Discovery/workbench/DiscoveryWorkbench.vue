@@ -408,18 +408,7 @@
           />
         </template>
         <template #plate_nos="{ row }">
-          <div class="plate-nos-blocks" :class="{ 'has-view': plateHasView(row) }">
-            <el-button
-              v-if="plateHasView(row)"
-              class="plate-cell-view"
-              round
-              size="small"
-              type="success"
-              @click.stop="openPlateOrders(row)"
-              @mousedown.stop
-            >查看</el-button>
-            <span class="plate-nos-text">{{ plateCellText(row.plate_nos) }}</span>
-          </div>
+          <DiscoveryPlateCell :value="row.plate_nos" @view="openPlateOrders(row)" />
         </template>
         <template #actions="{ row }">
           <DiscoveryRowActions
@@ -435,6 +424,9 @@
       </WorkbenchDataTable>
 
       <WorkbenchSheet v-else :row-class-name="workbenchRowClassName" actions-width="288">
+        <template #cell-plate_nos="{ row }">
+          <DiscoveryPlateCell :value="row.plate_nos" @view="openPlateOrders(row)" />
+        </template>
         <template #cell-prior_screening="{ row }">
           <DiscoveryPriorScreeningCell
             :row="row"
@@ -544,8 +536,8 @@
     <el-dialog
       v-model="plateChoiceVisible"
       class="plate-choice-dialog"
-      title="这格板号对上多张检测单"
-      width="640px"
+      title="选择关联检测单"
+      width="min(640px, 94vw)"
       append-to-body
     >
       <p class="plate-choice-hint">选一张打开检测与合成详情。</p>
@@ -593,6 +585,7 @@ import { useUserStore } from '@vben/stores'
 
 import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import LibraryHandoffDialog from '#/views/MolecularCell/library/LibraryHandoffDialog.vue'
+import DiscoveryPlateCell from './DiscoveryPlateCell.vue'
 import DiscoveryPriorScreeningCell from './DiscoveryPriorScreeningCell.vue'
 import {
   fieldOptionLists,
@@ -666,7 +659,6 @@ import {
   SHEET_HEADER_ALIASES,
   VIEW_PREFS_KEY,
   WORKBENCH_COLUMNS,
-  plateCellText,
   plateViewKeys,
 } from './discoveryColumns'
 
@@ -765,6 +757,7 @@ export default {
     AdvancedOpsBar,
     DetectionOrderDrawer,
     DiscoveryCellBankDialog,
+    DiscoveryPlateCell,
     DiscoveryRowActions,
     DiscoveryPriorScreeningCell,
     LibraryHandoffDialog,
@@ -1265,10 +1258,6 @@ export default {
     onLibraryHandoffCreated() {
       this.getList({ flushEditor: false })
     },
-    plateCellText,
-    plateHasView(row) {
-      return plateViewKeys(row?.plate_nos).length > 0
-    },
     plateChoicePlates(item) {
       const plates = Array.isArray(item?.plate_nos) ? item.plate_nos.filter(Boolean) : []
       return plates.length ? plates.join('、') : '—'
@@ -1420,35 +1409,6 @@ td.plate-nos-cell .cell {
   line-height: 1.4;
   text-align: left;
 }
-.plate-nos-blocks {
-  position: relative;
-  white-space: normal;
-}
-.plate-nos-blocks.has-view {
-  padding-right: 64px;
-}
-.plate-nos-text {
-  display: block;
-  white-space: pre-line;
-  line-height: 1.4;
-  word-break: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
-}
-/* 只改板号这一颗查看。在高 12、字号 10、左右 5.5px 上放大三分之一：高 16、字号 13、左右 7px。绿底白字和右上位置不动。 */
-.plate-nos-blocks > .plate-cell-view.el-button {
-  --el-button-size: 16px;
-  position: absolute;
-  top: 0;
-  right: 0;
-  z-index: 1;
-  height: 16px;
-  min-height: 16px;
-  padding: 0 7px;
-  font-size: 13px;
-  line-height: 13px;
-  white-space: nowrap;
-}
 </style>
 
 <style>
@@ -1458,7 +1418,8 @@ td.plate-nos-cell .cell {
 }
 .plate-choice-dialog .plate-choice-item {
   display: grid;
-  grid-template-columns: 1.2fr 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  overflow-wrap: anywhere;
   gap: 2px 12px;
   width: 100%;
   margin: 0 0 6px;

@@ -1,5 +1,33 @@
 <template>
-  <span v-if="!editable" class="cell-value" :class="{ 'is-multiline': multiline }" :title="modelValue">{{ modelValue || '—' }}</span>
+  <div v-if="detail && (editable || modelValue)" class="cell-detail" @click.stop>
+    <span class="cell-value">{{ modelValue || '—' }}</span>
+    <ElButton link type="primary" :aria-label="`${editable ? '编辑' : '查看'}${label}`" @click="openDetail">
+      {{ editable ? '编辑' : '查看' }}
+    </ElButton>
+    <ElDialog
+      v-if="active"
+      :model-value="true"
+      :title="label"
+      width="min(640px, 94vw)"
+      append-to-body
+      @close="finish(true)"
+    >
+      <ElInput
+        ref="editor"
+        v-model="draft"
+        type="textarea"
+        :aria-label="label"
+        :readonly="!editable"
+        :maxlength="maxlength"
+        :autosize="{ minRows: 5, maxRows: 14 }"
+      />
+      <template #footer>
+        <ElButton @click="finish(true)">{{ editable ? '取消' : '关闭' }}</ElButton>
+        <ElButton v-if="editable" type="primary" :disabled="draft === (modelValue ?? '')" @click="finish()">保存</ElButton>
+      </template>
+    </ElDialog>
+  </div>
+  <span v-else-if="!editable" class="cell-value" :class="{ 'is-multiline': multiline }" :title="modelValue">{{ modelValue || '—' }}</span>
   <button
     v-else-if="!active"
     ref="trigger"
@@ -55,23 +83,24 @@
 </template>
 
 <script>
-import { ElDatePicker, ElInput, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelect } from 'element-plus'
 
 export default {
   name: 'OrderListCell',
-  components: { ElDatePicker, ElInput, ElOption, ElSelect },
+  components: { ElButton, ElDatePicker, ElDialog, ElInput, ElOption, ElSelect },
   props: {
     modelValue: String,
     label: { type: String, required: true },
     editable: Boolean,
     options: Array,
     date: Boolean,
+    detail: Boolean,
     multiline: Boolean,
     maxlength: Number,
   },
   emits: ['update:modelValue', 'commit'],
   data() {
-    return { active: false, draft: '' }
+    return { active: false, draft: '', original: '' }
   },
   watch: {
     editable(allowed) {
@@ -79,6 +108,11 @@ export default {
     },
   },
   methods: {
+    openDetail() {
+      this.original = this.modelValue ?? ''
+      this.draft = this.original
+      this.active = true
+    },
     activate(event) {
       if (!this.editable || this.active) return
       // 拖选文字结束时浏览器也可能派发 click；键盘激活不受已有选区影响。
@@ -104,6 +138,10 @@ export default {
     },
     finish(cancel = false) {
       if (!this.active) return
+      if (!cancel && this.detail && this.original !== (this.modelValue ?? '')) {
+        ElMessage.warning('内容已更新，请复制草稿后重新打开核对')
+        return
+      }
       this.active = false
       const value = this.draft ?? ''
       if (cancel || !this.editable || value === (this.modelValue ?? '')) return
@@ -115,6 +153,19 @@ export default {
 </script>
 
 <style scoped>
+.cell-detail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+}
+.cell-detail .cell-value {
+  min-width: 0;
+  user-select: text;
+}
+.cell-detail .el-button {
+  flex-shrink: 0;
+}
 .cell-value {
   display: block;
   width: 100%;

@@ -253,7 +253,7 @@ export const FIELDS = defineFields({
     max: 1000,
     header: { type: 'text', values: 'search', top: { query: 'plate_nos', kind: 'contains' } },
     list: { show: true, minWidth: 200, tooltip: false, className: 'plate-nos-cell' },
-    sheet: { minWidth: 140 },
+    sheet: { minWidth: 180, wrap: true },
     drawer: { wide: true, nowrap: true },
   },
 })

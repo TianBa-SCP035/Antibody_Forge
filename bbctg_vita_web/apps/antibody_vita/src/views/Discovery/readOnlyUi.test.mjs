@@ -70,7 +70,7 @@ test('细胞系弹层按行和字段决定只读或可编辑，详情不拦查�
   const row = { id: 1, transient_cell_line: '第一行\n第二行' }
   const field = 'transient_cell_line'
   for (const canEdit of [false, true]) {
-    const data = { editingRow: row, canEditField: (r, k) => r.id === row.id && k === field && canEdit }
+    const data = { editingRow: row, cellLineSaving: false, canEditField: (r, k) => r.id === row.id && k === field && canEdit }
     methods.openCellLineDialog.call(data, row, field)
     assert.equal(data.cellLineVisible, true)
     assert.equal(methods.drawerLockReason.call(data, { key: field }), '')
@@ -126,6 +126,78 @@ test('只读附件弹窗保留预览和下载，不展示上传或删除', async
   assert.match(html, /file-preview/)
   assert.match(html, /下载/)
   assert.doesNotMatch(html, /上传文件|删除/)
+})
+
+test('附件切单、同单重开时旧请求和旧删除确认不得改写新详情', async () => {
+  const dialog = sfc('./synthesis/SynthesisResultDialog.vue')
+  const pending = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const confirm = Promise.withResolvers()
+  const applied = []
+  const vm = {
+    row: { id: 1 }, viewSeq: 0, canManage: true,
+    $emit: (_event, data) => applied.push(data.files),
+    ...options(dialog, 'methods', ['open', 'remove', 'applyFiles'], {
+      listSynthesisFiles: (id) => id === 1 ? pending.promise : second.promise,
+      ElMessageBox: { confirm: () => confirm.promise },
+      deleteSynthesisFile: () => assert.fail('已切单，不能继续删除'),
+      notifyApiError: (error) => { throw error },
+    }),
+  }
+  const firstOpen = vm.open()
+  vm.row = { id: 2 }
+  const secondOpen = vm.open()
+  pending.resolve([{ id: 12 }])
+  await firstOpen
+  assert.equal(vm.loading, true)
+  assert.equal(vm.files.length, 0)
+  second.resolve([{ id: 21 }])
+  await secondOpen
+  assert.deepEqual(applied, [[{ id: 21 }]])
+  const remove = vm.remove({ id: 21, original_name: '演示.txt' })
+  await vm.open()
+  confirm.resolve()
+  await remove
+  assert.equal(vm.files[0].id, 21)
+})
+
+test('发现工作台和 Excel 共用板号原文与查看入口，迟到的多选查询不盖住最后选中的单', async () => {
+  assert.equal(workbench.template.content.match(/<DiscoveryPlateCell :value="row.plate_nos" @view="openPlateOrders\(row\)"/g)?.length, 2)
+  const pending = Promise.withResolvers()
+  const vm = {
+    ...options(workbench, 'methods', ['openPlateOrders', 'openDetectionDetail'], {
+      plateViewKeys: (value) => [value],
+      fetchDiscoveryPlateDetections: ([value]) => value === '旧' ? pending.promise : { items: [{ id: 3 }] },
+    }),
+  }
+  const previous = vm.openPlateOrders({ plate_nos: '旧' })
+  await vm.openPlateOrders({ plate_nos: '新' })
+  pending.resolve({ items: [{ id: 1 }, { id: 2 }] })
+  await previous
+  assert.equal(vm.detectionOrderId, 3)
+  assert.equal(vm.detectionDetailVisible, true)
+  assert.ok(!vm.plateChoiceVisible)
+})
+
+test('导入预览切换记录后作废，无法向新记录确认旧选择', async () => {
+  const dialog = sfc('./workbench/DiscoveryCellBankDialog.vue')
+  const pending = Promise.withResolvers()
+  const vm = {
+    ...options(dialog, 'methods', ['onImportFile', 'confirmImport'], {
+      previewDiscoveryCellBank: () => pending.promise,
+      importDiscoveryCellBank: () => assert.fail('不能把来源不一致的行写入当前记录'),
+      notifyApiError: (error) => { throw error },
+    }),
+    modelValue: true, canEdit: true, row: { id: 1 }, requestSeq: 1, previewVisible: false,
+  }
+  const reading = vm.onImportFile({ target: { files: [{}] } })
+  vm.row.id = 2
+  pending.resolve({ rows: [{ index: 1 }] })
+  await reading
+  assert.equal(vm.previewVisible, false)
+  Object.assign(vm, { previewVisible: true, previewOwner: 1, pendingFile: {}, previewSelected: [{ index: 1 }] })
+  await vm.confirmImport()
+  assert.ok(!vm.confirming)
 })
 
 test('详情里的既往筛选按钮不被禁用，只读文本保留换行与图片', async () => {

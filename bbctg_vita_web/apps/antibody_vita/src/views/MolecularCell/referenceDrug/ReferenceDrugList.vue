@@ -1,11 +1,7 @@
 <template>
   <div class="workbench-list-page reference-drug-page">
-    <WorkbenchPageHeader
-      title="对照药合成"
-      :subtitle="canEdit || canManage ? '点击可编辑的单元格，回车或移开焦点保存，Esc 取消。勾选记录后下载。' : '只读，可查询、复制内容或勾选记录后下载。'"
-      :total="total"
-    >
-      <div class="action-pair">
+    <AdvancedOpsBar v-model="showAdvancedOps">
+      <template #actions>
         <ElButton @click="downloadTemplate">下载模板</ElButton>
         <ElUpload
           v-if="canEdit"
@@ -14,15 +10,25 @@
           :disabled="importing"
           :http-request="uploadSheet"
         >
-          <ElButton :icon="Upload" :loading="importing">上传</ElButton>
+          <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
         </ElUpload>
-      </div>
-      <ElButton :icon="Download" :loading="exporting" :disabled="loading" @click="downloadList">下载所选</ElButton>
+      </template>
+    </AdvancedOpsBar>
+    <WorkbenchPageHeader
+      title="对照药合成"
+      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。' : '只读，可查询、复制内容或勾选记录后下载。'"
+      :total="total"
+    >
+      <ElButton :icon="Download" :loading="exporting" :disabled="loading || !selectedRows.length" @click="downloadList">
+        下载所选{{ selectedRows.length ? `（${selectedRows.length}）` : '' }}
+      </ElButton>
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createRow">下单</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
+      v-model:advanced="showAdvancedOps"
+      :advanced-title="canEdit ? '高级操作：模板与批量上传' : '高级操作：下载模板'"
       placeholder="编号、靶点、抗体名称、链名称、下单人"
       @search="handleFilter"
       @reset="reset"
@@ -82,7 +88,7 @@
               v-model="row[col.key]"
               :label="col.label"
               :editable="canEditCells"
-              :multiline="col.long"
+              :detail="col.long"
               :maxlength="col.max"
               @commit="commitCell(row, col.key)"
             />
@@ -144,7 +150,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center">
+        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" fixed="right">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
@@ -168,7 +174,7 @@
               v-model="row.remark"
               label="备注"
               :editable="canManage"
-              multiline
+              detail
               :maxlength="remarkMax"
               @commit="commitCell(row, 'remark')"
             />
@@ -192,6 +198,7 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -254,6 +261,7 @@ export default {
   listFilterKey: 'referenceDrugList',
   mixins: [listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
+    AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
@@ -274,6 +282,7 @@ export default {
   data() {
     return {
       loading: false,
+      showAdvancedOps: false,
       creating: false,
       importing: false,
       exporting: false,
@@ -471,6 +480,7 @@ export default {
       }
     },
     async downloadList() {
+      if (this.loading || this.exporting) return
       const ids = this.selectedRows.map((row) => row.id).filter(Boolean)
       if (!ids.length) {
         ElMessage.warning('请先勾选要下载的行')
@@ -489,12 +499,13 @@ export default {
       }
     },
     async uploadSheet(options) {
-      if (!this.canEdit) return
+      if (!this.canEdit || this.importing) return
       this.importing = true
       try {
         const saved = await importReferenceDrugs(options.file)
         options.onSuccess?.(saved)
         ElMessage.success(`已上传 ${saved?.created || 0} 条`)
+        this.showAdvancedOps = false
         this.handleFilter()
       } catch (error) {
         options.onError?.(error)

@@ -1,5 +1,8 @@
 <template>
   <div class="workbench-list-page legacy-workbench-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <AdvancedOpsBar v-if="!isExcelMode" v-model="showAdvancedOps">
+      <ElButton @click="showAdvancedOps = false; openColumnPicker()">显示字段</ElButton>
+    </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="发现旧工作台"
       :subtitle="`千鼠万抗 2021–2024 年 Beacon 上机记录。${canEdit ? '双击单元格编辑。' : '仅可查看和复制。'}`"
@@ -19,8 +22,19 @@
       />
       <div class="list-filter-actions">
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
-        <ElButton type="primary" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="reset">查询</ElButton>
-        <ElButton @click="reset">重置</ElButton>
+        <button
+          v-if="!isExcelMode"
+          type="button"
+          class="list-advanced-trigger"
+          :class="{ 'is-active': showAdvancedOps }"
+          :aria-expanded="showAdvancedOps"
+          title="高级操作"
+          @click="showAdvancedOps = !showAdvancedOps"
+        >
+          <ElIcon><Tools /></ElIcon>
+        </button>
+        <ElButton class="list-filter-action-button" type="primary" :icon="Search" title="右键清空筛选" @click="handleFilter" @contextmenu.prevent="reset">查询</ElButton>
+        <ElButton class="list-filter-action-button" :icon="Refresh" @click="reset">重置</ElButton>
       </div>
       <WorkbenchViewToggle
         :model-value="viewMode"
@@ -50,7 +64,7 @@
           border
           stripe
           fit
-          size="small"
+          size="large"
           class="list-data-table"
           row-key="id"
           empty-text="还没有旧上机记录"
@@ -88,9 +102,11 @@
 </template>
 
 <script>
-import { ElButton, ElInput, ElMessage } from 'element-plus'
+import { Refresh, Search, Tools } from '@element-plus/icons-vue'
+import { ElButton, ElIcon, ElInput, ElMessage } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import {
   LEGACY_WORKBENCH_EDIT,
   batchSaveLegacyWorkbench,
@@ -239,8 +255,11 @@ export default {
   name: 'DiscoveryLegacyWorkbench',
   listFilterKey: 'discoveryLegacyWorkbench',
   components: {
+    AdvancedOpsBar,
     ElButton,
+    ElIcon,
     ElInput,
+    Tools,
     WorkbenchDataTable,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderMenu,
@@ -269,8 +288,12 @@ export default {
     },
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
+  setup() {
+    return { Refresh, Search }
+  },
   data() {
     return {
+      showAdvancedOps: false,
       viewPrefsStorageKey: 'discoveryLegacyWorkbenchViewColumnOrder',
       placeMissingAfter: PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
@@ -363,6 +386,7 @@ export default {
       })
     },
     onWorkbenchCellKeydown(event, key) {
+      if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         this.editingCell = null
         return

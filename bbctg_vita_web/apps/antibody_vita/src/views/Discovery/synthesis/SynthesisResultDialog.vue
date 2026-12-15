@@ -2,7 +2,7 @@
   <el-dialog
     :model-value="modelValue"
     :title="title"
-    width="920px"
+    width="min(920px, 94vw)"
     append-to-body
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
@@ -22,14 +22,14 @@
                 <el-upload
                   :show-file-list="false"
                   multiple
-                  :disabled="uploading || !row?.id"
+                  :disabled="loading || removing || uploading || !row?.id"
                   :accept="entry.accept || undefined"
                   :before-upload="(file) => checkFormat(file, entry)"
                   :http-request="(options) => upload(options, entry.kind)"
                 >
                   <el-button size="small" type="primary" :loading="uploading">上传文件</el-button>
                 </el-upload>
-                <el-button v-if="entry.directory" size="small" :disabled="uploading || !row?.id" @click="pickDirectory(entry.kind)">
+                <el-button v-if="entry.directory" size="small" :disabled="loading || removing || uploading || !row?.id" @click="pickDirectory(entry.kind)">
                   上传文件夹
                 </el-button>
               </div>
@@ -50,6 +50,7 @@
                   v-if="canManage"
                   type="button"
                   class="synthesis-result-link is-danger"
+                  :disabled="removing || uploading"
                   @click="remove(file)"
                 >
                   删除
@@ -116,6 +117,8 @@ export default {
   data() {
     return {
       loading: false,
+      removing: false,
+      viewSeq: 0,
       uploading: false,
       pendingUploads: 0,
       files: [],
@@ -137,10 +140,11 @@ export default {
     slots() {
       this.previewFile = null
     },
-    'row.id'(id) {
-      if (!this.modelValue || !id) return
-      this.previewFile = null
-      this.load()
+    'row.id'() {
+      if (this.modelValue) this.open()
+    },
+    modelValue(visible) {
+      if (!visible) this.viewSeq++
     },
   },
   methods: {
@@ -152,19 +156,21 @@ export default {
       return synthesisFilePreviewUrl(file.id)
     },
     async open() {
+      const seq = ++this.viewSeq
+      const id = this.row?.id
+      this.files = []
+      this.directoryKind = ''
       this.previewFile = null
-      await this.load()
-    },
-    async load() {
-      if (!this.row?.id) return
+      this.loading = false
+      if (!id) return
       this.loading = true
       try {
-        const saved = await listSynthesisFiles(this.row.id)
-        this.applyFiles(saved)
+        const saved = await listSynthesisFiles(id)
+        if (seq === this.viewSeq && id === this.row?.id) this.applyFiles(saved)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '结果文件加载失败' } })
+        if (seq === this.viewSeq) notifyApiError(error, { messages: { default: '结果文件加载失败' } })
       } finally {
-        this.loading = false
+        if (seq === this.viewSeq) this.loading = false
       }
     },
     applyFiles(saved) {
@@ -184,12 +190,13 @@ export default {
     },
     upload(options, kind) {
       const rowId = this.row?.id
-      if (!this.canManage || !rowId || !kind) return Promise.resolve()
+      const seq = this.viewSeq
+      if (!this.canManage || this.loading || this.removing || !rowId || !kind) return Promise.resolve()
       this.pendingUploads += 1
       this.uploading = true
       const task = this.uploadChain.then(async () => {
         const saved = await uploadSynthesisFile(rowId, options.file, kind)
-        if (this.row?.id === rowId) this.applyFiles(saved)
+        if (seq === this.viewSeq && this.row?.id === rowId) this.applyFiles(saved)
         options.onSuccess?.(saved)
       }).catch((error) => {
         options.onError?.(error)
@@ -210,7 +217,8 @@ export default {
       event.target.value = ''
       const kind = this.directoryKind
       const rowId = this.row?.id
-      if (!this.canManage || !rowId || !picked.length || !this.slots.some((slot) => slot.kind === kind && slot.directory)) return
+      const seq = this.viewSeq
+      if (!this.canManage || this.loading || this.removing || this.uploading || !rowId || !picked.length || !this.slots.some((slot) => slot.kind === kind && slot.directory)) return
       this.uploading = true
       let failed = 0
       let lastError = null
@@ -219,7 +227,7 @@ export default {
           if (!file.size) continue
           try {
             const saved = await uploadSynthesisFile(rowId, file, kind)
-            if (this.row?.id === rowId) this.applyFiles(saved)
+            if (seq === this.viewSeq && this.row?.id === rowId) this.applyFiles(saved)
           } catch (error) {
             failed += 1
             lastError = error
@@ -231,17 +239,22 @@ export default {
       if (lastError) notifyApiError(lastError, { messages: { default: failed > 1 ? `${failed} 个文件没传上` : '上传失败' } })
     },
     async remove(file) {
-      if (!this.canManage || !file?.id) return
+      if (!this.canManage || !file?.id || this.removing || this.uploading) return
+      const seq = this.viewSeq
       try {
         await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
       } catch {
         return
       }
+      if (!this.canManage || seq !== this.viewSeq || this.removing || this.uploading || !this.files.some((item) => item.id === file.id)) return
+      this.removing = true
       try {
         const saved = await deleteSynthesisFile(file.id)
-        this.applyFiles(saved)
+        if (seq === this.viewSeq) this.applyFiles(saved)
       } catch (error) {
         notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.removing = false
       }
     },
     async download(file) {
@@ -262,6 +275,7 @@ export default {
 }
 .synthesis-result-title {
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .synthesis-result-slot + .synthesis-result-slot {
@@ -269,6 +283,7 @@ export default {
 }
 .synthesis-result-head {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: flex-start;
   justify-content: space-between;
@@ -332,6 +347,10 @@ export default {
 .synthesis-result-link.is-danger {
   color: var(--el-color-danger);
 }
+.synthesis-result-link:disabled {
+  color: var(--el-text-color-disabled);
+  cursor: not-allowed;
+}
 .synthesis-result-view-head {
   display: flex;
   gap: 10px;
@@ -347,5 +366,16 @@ export default {
 }
 .synthesis-result-directory {
   display: none;
+}
+@media (max-width: 760px) {
+  .synthesis-result-body {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .synthesis-result-view {
+    padding: 12px 0 0;
+    border-top: 1px solid var(--el-border-color-lighter);
+    border-left: 0;
+  }
 }
 </style>

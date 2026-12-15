@@ -1095,6 +1095,7 @@
     <SynthesisPairingDialog v-model="pairingVisible" :row="pairingRow" />
     <SynthesisResultDialog
       v-if="resultGroup"
+      :key="`${resultRow?.id}:${resultKind}`"
       v-model="resultVisible"
       :row="resultRow"
       :title="resultGroup.label"
@@ -1106,20 +1107,21 @@
     <el-dialog
       v-model="cellLineVisible"
       :title="cellLineField === 'tumor_cell_line' ? '肿瘤细胞系' : '瞬转细胞系'"
-      width="420px"
+      width="min(420px, 94vw)"
       append-to-body
+      :close-on-click-modal="false"
       @closed="cellLineRow = null"
     >
       <el-input
         v-model="cellLineDraft"
         type="textarea"
         :autosize="{ minRows: 8, maxRows: 14 }"
-        :readonly="!canEditCellLineDialog"
+        :readonly="!canEditCellLineDialog || cellLineSaving"
         :placeholder="canEditCellLineDialog ? '一行一个细胞系，可以一次粘贴多行' : '暂无内容'"
       />
       <template #footer>
         <el-button @click="cellLineVisible = false">{{ canEditCellLineDialog ? '取消' : '关闭' }}</el-button>
-        <el-button v-if="canEditCellLineDialog" type="primary" @click="submitCellLineDialog">确定</el-button>
+        <el-button v-if="canEditCellLineDialog" :loading="cellLineSaving" type="primary" @click="submitCellLineDialog">确定</el-button>
       </template>
     </el-dialog>
     <input
@@ -1136,22 +1138,26 @@
       webkitdirectory
       @change="onRawFolderPicked"
     />
-    <div
-      v-if="resultStage"
-      ref="resultStageEl"
-      class="affinity-excel-stage"
-      tabindex="-1"
-      @keydown.esc="closeResultStage"
+    <ElDialog
+      :model-value="Boolean(resultStage)"
+      :title="resultStageTitle || '附件预览'"
+      :before-close="closeResultStage"
+      :show-close="false"
+      append-to-body
+      destroy-on-close
+      fullscreen
+      @open-auto-focus="$refs.resultCloseButton?.focus()"
     >
+    <div v-if="resultStage" class="affinity-excel-stage" :aria-busy="resultBusy">
       <div class="affinity-excel-stage-bar">
         <strong>{{ resultStageTitle }}</strong>
         <span class="affinity-excel-stage-actions">
-          <button v-if="stageBrowseAll && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
-          <button v-if="resultStage.entry?.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickRawFolder(resultStage)">上传文件夹</button>
-          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
-          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage && resultStage.file" type="button" class="affinity-file-link is-danger" @click="removeStageFile">删除</button>
+          <button v-if="stageBrowseAll && canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link" @click="pickStageFile">上传文件</button>
+          <button v-if="resultStage.entry?.directory && canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link" @click="pickRawFolder(resultStage)">上传文件夹</button>
+          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link" @click="pickStageFile">再上传</button>
+          <button v-if="!resultStage.split && !resultStage.directory && canUploadStage && resultStage.file" :disabled="resultBusy" type="button" class="affinity-file-link is-danger" @click="removeStageFile(resultStage.file)">删除</button>
           <button v-if="!resultStage.split && resultStage.file && !resultStage.directory" type="button" class="affinity-file-link" @click="downloadAffinityFile(resultStage.file)">下载</button>
-          <button type="button" class="affinity-file-link" @click="closeResultStage">关闭</button>
+          <button ref="resultCloseButton" type="button" class="affinity-file-link" @click="closeResultStage">关闭</button>
         </span>
       </div>
       <div class="affinity-excel-stage-body" :class="{ 'is-split': (resultStage.directory || resultStage.split) && !rawFolderStage }">
@@ -1159,7 +1165,7 @@
           <section v-for="entry in resultStage.group.slots" :key="entry.kind" class="affinity-excel-stage-slot">
             <div class="affinity-excel-stage-slot-head">
               <strong>{{ entry.label }}</strong>
-              <button v-if="canUploadStage" type="button" class="affinity-file-link" @click="pickSplitFile(entry)">上传文件</button>
+              <button v-if="canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link" @click="pickSplitFile(entry)">上传文件</button>
             </div>
             <div v-for="file in filesOfKind(entry.kind)" :key="file.id" class="affinity-excel-stage-file">
               <button
@@ -1169,7 +1175,7 @@
                 @click="resultStage.file = file"
               >{{ file.original_name }}</button>
               <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
-              <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
+              <button v-if="canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link is-danger" @click="removeStageFile(file)">删除</button>
             </div>
             <p v-if="!filesOfKind(entry.kind).length" class="synthesis-result-hint">还没有文件。</p>
           </section>
@@ -1183,7 +1189,7 @@
               @click="resultStage.file = file"
             >{{ file.original_name }}</button>
             <button type="button" class="affinity-file-link" @click="downloadAffinityFile(file)">下载</button>
-            <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFile(file)">删除</button>
+            <button v-if="canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link is-danger" @click="removeStageFile(file)">删除</button>
           </div>
           <p v-if="!stageFiles.length" class="synthesis-result-hint">还没有文件。</p>
         </div>
@@ -1191,7 +1197,7 @@
           <div v-for="folder in rawFolders" :key="folder.key" class="affinity-excel-stage-file">
             <span class="synthesis-raw-folder-name">{{ folder.label }}</span>
             <button type="button" class="affinity-file-link" @click="downloadRawFolder(folder)">下载</button>
-            <button v-if="canUploadStage" type="button" class="affinity-file-link is-danger" @click="removeRawFolder(folder)">删除</button>
+            <button v-if="canUploadStage" :disabled="resultBusy" type="button" class="affinity-file-link is-danger" @click="removeStageFile(folder.files[0], folder.label)">删除</button>
           </div>
           <p v-if="!rawFolders.length" class="synthesis-result-hint">还没有文件夹。</p>
         </div>
@@ -1205,13 +1211,14 @@
           :fit-sheet="resultStage.file.file_kind === 'affinity_excel' ? 'affinity' : ''"
           height="100%"
         />
-        <p v-else-if="!rawFolderStage" class="synthesis-result-hint">点文件名在这里预览。</p>
+        <p v-else-if="!rawFolderStage" class="synthesis-result-hint">{{ resultBusy ? '正在处理附件…' : '点文件名在这里预览。' }}</p>
       </div>
     </div>
+    </ElDialog>
     <ElDialog
       :model-value="Boolean(affinityArchivePreview)"
       :title="affinityArchivePreview ? affinityArchivePreview.zip.original_name : '压缩包'"
-      width="520px"
+      width="min(520px, 94vw)"
       append-to-body
       @update:model-value="onAffinityPreviewVisible"
     >
@@ -1635,7 +1642,10 @@ export default {
       flowDateRange: [],
       affinityDateRange: [],
       affinityPreviewZipId: null,
+      affinityFileRequest: 0,
+      removingAffinity: false,
       cellLineVisible: false,
+      cellLineSaving: false,
       cellLineField: '',
       cellLineDraft: '',
       cellLineRow: null,
@@ -1661,6 +1671,8 @@ export default {
       resultRow: null,
       resultKind: '',
       resultStage: null,
+      resultSession: 0,
+      resultBusy: false,
       pendingSlot: null,
       pendingFolder: null,
       plateLayoutVisible: false,
@@ -2024,6 +2036,14 @@ export default {
   },
   mounted() {
     this.$nextTick(() => this.restoreAffinityResultColumn())
+  },
+  deactivated() {
+    this.closeResultStage()
+    this.affinityFileRequest++
+  },
+  beforeUnmount() {
+    this.closeResultStage()
+    this.affinityFileRequest++
   },
   watch: {
     viewMode() {
@@ -2461,34 +2481,41 @@ export default {
     async loadAffinityFiles(row) {
       const target = row || this.editingRow
       if (!target?.id) return
+      const request = ++this.affinityFileRequest
       try {
         const saved = await listSynthesisFiles(target.id)
-        if (this.editingRow?.id === target.id) this.editingRow.files = saved?.files || []
+        if (request === this.affinityFileRequest && this.editingRow === target) target.files = saved?.files || []
       } catch (error) {
+        if (request !== this.affinityFileRequest || this.editingRow !== target) return
         notifyApiError(error, { messages: { default: '验证文件加载失败' } })
       }
     },
     async removeAffinityFile(file, wholePackage = false) {
-      if (!this.canManageAffinityFiles) return
+      const row = this.editingRow
+      if (this.removingAffinity || !this.canManageAffinityFiles || !row?.files?.includes(file)) return
       const title = wholePackage ? '删除压缩包' : '删除文件'
       const message = wholePackage
         ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
         : `删除 ${file.original_name}？`
+      this.removingAffinity = true
       try {
         await ElMessageBox.confirm(message, title, { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
+        if (row !== this.editingRow || !this.canManageAffinityFiles || !row.files.includes(file)) return
+        const request = ++this.affinityFileRequest
         const saved = await deleteSynthesisFile(file.id)
+        if (request !== this.affinityFileRequest || row !== this.editingRow) return
         if (wholePackage && this.affinityPreviewZipId === file.id) this.affinityPreviewZipId = null
-        if (this.editingRow) this.editingRow.files = saved?.files || []
+        row.files = saved?.files || []
       } catch (error) {
+        if (row !== this.editingRow || error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        this.removingAffinity = false
       }
     },
     openResultFiles(row, group) {
       if (!row?.id || !group?.key) return
+      this.closeResultStage()
       this.resultRow = row
       this.resultKind = group.key
       this.resultVisible = true
@@ -2536,6 +2563,7 @@ export default {
         row[`${kind}_file`] = this.latestOf(files, kind)
       })
       if (this.editingRow?.id && this.editingRow.id === row.id) {
+        this.affinityFileRequest++
         this.editingRow.files = files
         this.editingRow.flow_positive_rate = row.flow_positive_rate
         this.editingRow.affinity_positive_rate = row.affinity_positive_rate
@@ -2549,32 +2577,14 @@ export default {
       if (this.resultStage?.row?.id === row.id) this.resultStage.files = files
       return files
     },
-    focusResultStage() {
-      this.$nextTick(() => this.$refs.resultStageEl?.focus())
-    },
-    async openSplitResult(row, group) {
+    openSplitResult(row, group) {
       if (!row?.id || !group?.slots?.length) return
       if (!this.groupHasFile(row, group) && !this.canUploadGroup(group)) return
-      this.resultStage = {
-        row,
-        group,
-        entry: null,
-        split: true,
-        file: null,
-        files: [],
-        directory: false,
-      }
-      try {
-        const saved = await listSynthesisFiles(row.id)
-        this.applyResultFiles(row, saved)
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '结果文件加载失败' } })
-      }
-      this.focusResultStage()
+      return this.openResultStage(row, group, null)
     },
     pickSplitFile(entry) {
       const stage = this.resultStage
-      if (!stage?.split || !stage.row?.id || !entry || !this.canUploadGroup(stage.group)) return
+      if (this.resultBusy || !stage?.split || !stage.row?.id || !entry || !this.canUploadGroup(stage.group)) return
       this.pendingSlot = { row: stage.row, group: stage.group, entry }
       this.pickOfficeInput(entry)
     },
@@ -2589,6 +2599,8 @@ export default {
         this.openResultStage(row, group, entry)
         return
       }
+      if (this.resultBusy) return
+      this.closeResultStage()
       if (entry.directory) return this.pickRawFolder({ row, group, entry })
       this.pendingSlot = { row, group, entry }
       this.pickOfficeInput(entry)
@@ -2601,38 +2613,47 @@ export default {
       input.click()
     },
     async openResultStage(row, group, entry) {
-      const browseAll = entry.browse === 'all'
-      const directory = Boolean(entry.directory) || browseAll
+      this.closeResultStage()
+      const session = this.resultSession
+      const directory = Boolean(entry?.directory) || entry?.browse === 'all'
       this.resultStage = {
         row,
         group,
         entry,
-        file: directory ? null : this.slotFile(row, entry.kind),
+        split: !entry,
+        file: directory || !entry ? null : this.slotFile(row, entry.kind),
         files: [],
         directory,
       }
-      if (browseAll || entry.directory) {
-        try {
-          const saved = await listSynthesisFiles(row.id)
-          this.applyResultFiles(row, saved)
-        } catch (error) {
-          notifyApiError(error, { messages: { default: '结果文件加载失败' } })
-        }
+      if (!directory && entry) return
+      this.resultBusy = true
+      try {
+        const saved = await listSynthesisFiles(row.id)
+        if (session === this.resultSession) this.applyResultFiles(row, saved)
+      } catch (error) {
+        if (session !== this.resultSession) return
+        notifyApiError(error, { messages: { default: '结果文件加载失败' } })
+      } finally {
+        if (session === this.resultSession) this.resultBusy = false
       }
-      this.focusResultStage()
     },
     closeResultStage() {
+      // 同一工单也可连续开不同附件。关闭后旧请求不能重开窗口或操作下一次预览。
+      this.resultSession++
+      this.resultBusy = false
+      this.pendingSlot = null
+      this.pendingFolder = null
       this.resultStage = null
     },
     pickStageFile() {
       const stage = this.resultStage
-      if (!stage?.row?.id || !this.canUploadGroup(stage.group)) return
+      if (this.resultBusy || !stage?.row?.id || !this.canUploadGroup(stage.group)) return
       this.pendingSlot = stage
       this.pickOfficeInput(stage.entry)
     },
     pickRawFolder(stage) {
       const input = this.$refs.rawFolderInput
-      if (!input || !stage?.entry?.directory) return
+      if (this.resultBusy || !input || !stage?.entry?.directory || !this.canUploadGroup(stage.group)) return
       this.pendingFolder = { row: stage.row, group: stage.group, entry: stage.entry }
       input.value = ''
       input.click()
@@ -2640,18 +2661,23 @@ export default {
     async onOfficePicked(event) {
       const file = event.target.files?.[0]
       event.target.value = ''
-      const stage = this.resultStage?.entry ? this.resultStage : this.pendingSlot
+      const stage = this.pendingSlot
+      this.pendingSlot = null
       const row = stage?.row
       const entry = stage?.entry
-      if (!file || !row?.id || !entry || !this.canUploadGroup(stage.group)) return
+      if (this.resultBusy || !file || !row?.id || !entry || !this.canUploadGroup(stage.group)) return
       const accept = String(entry.accept || '').split(',').map((item) => item.trim().toLowerCase()).filter(Boolean)
       const name = String(file.name || '').toLowerCase()
       if (accept.length && !accept.some((suffix) => name.endsWith(suffix))) {
         ElMessage.warning(entry.hint || '这个文件格式不对')
         return
       }
+      const session = this.resultSession
+      const previousFile = this.resultStage?.file
+      this.resultBusy = true
       try {
         const saved = await uploadSynthesisFile(row.id, file, entry.kind)
+        if (session !== this.resultSession) return
         this.applyResultFiles(row, saved)
         if (entry.kind === 'affinity_excel' && saved?.raw_data_notice) {
           ElMessage.warning(saved.raw_data_notice)
@@ -2667,12 +2693,14 @@ export default {
             files: saved?.files || [],
             directory: browseAll,
           }
-        } else if (latest) {
+        } else if (latest && this.resultStage.file === previousFile) {
           this.resultStage.file = latest
         }
-        this.focusResultStage()
       } catch (error) {
+        if (session !== this.resultSession) return
         notifyApiError(error, { messages: { default: '上传失败' } })
+      } finally {
+        if (session === this.resultSession) this.resultBusy = false
       }
     },
     async onRawFolderPicked(event) {
@@ -2681,71 +2709,59 @@ export default {
       const stage = this.pendingFolder
       this.pendingFolder = null
       const row = stage?.row
-      if (!row?.id || !stage.entry?.directory || !this.canUploadGroup(stage.group) || !picked.length) return
+      if (this.resultBusy || !row?.id || !stage.entry?.directory || !this.canUploadGroup(stage.group) || !picked.length) return
       const kind = stage.entry.kind
       const batch = [...crypto.getRandomValues(new Uint8Array(8))].map((item) => item.toString(16).padStart(2, '0')).join('')
       const folderName = String(picked.find((file) => file.webkitRelativePath)?.webkitRelativePath || '').split('/')[0] || '文件夹'
       let failed = 0
       let lastError = null
       let saved = null
+      const session = this.resultSession
+      this.resultBusy = true
       for (const file of picked) {
         if (!file.size) continue
         try {
           saved = kind === 'affinity_raw'
             ? await uploadSynthesisFile(row.id, file, kind, { batch, folderName })
             : await uploadSynthesisFile(row.id, file, kind)
-          this.applyResultFiles(row, saved)
+          if (session === this.resultSession) this.applyResultFiles(row, saved)
         } catch (error) {
           failed += 1
           lastError = error
         }
       }
+      if (session !== this.resultSession) return
+      this.resultBusy = false
       if (lastError) notifyApiError(lastError, { messages: { default: failed > 1 ? `${failed} 个文件没传上` : '上传失败' } })
       if (!this.resultStage && this.slotFile(row, stage.entry.kind)) {
         this.resultStage = { row, group: stage.group, entry: stage.entry, file: null, files: saved?.files || [], directory: true }
       }
-      this.focusResultStage()
     },
-    async removeStageFile() {
-      const file = this.resultStage?.file
-      const row = this.resultStage?.row
-      const entry = this.resultStage?.entry
-      if (!this.canUploadStage || !file?.id || !row?.id) return
+    async removeStageFile(file, folderLabel) {
+      const stage = this.resultStage
+      if (this.resultBusy || !this.canUploadStage || !file?.id || !stage?.row?.id) return
+      const single = !stage.split && !stage.directory
+      if (single ? stage.file !== file : !stage.files.includes(file)) return
+      this.resultBusy = true
       try {
-        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
+        await ElMessageBox.confirm(`删除 ${folderLabel || file.original_name}？`, folderLabel ? '删除文件夹' : '删除文件', { type: 'warning' })
+        if (stage !== this.resultStage || !this.canUploadStage) return
         const saved = await deleteSynthesisFile(file.id)
-        this.applyResultFiles(row, saved)
-        const latest = entry ? this.slotFile(row, entry.kind) : null
-        if (latest) this.resultStage.file = latest
-        else this.closeResultStage()
+        if (stage !== this.resultStage) return
+        this.applyResultFiles(stage.row, saved)
+        const kind = stage.entry?.kind
+        if (single) stage.file = this.slotFile(stage.row, kind)
+        else if (stage.file?.id === file.id) stage.file = null
+        if (kind && !this.slotFile(stage.row, kind)) this.closeResultStage()
       } catch (error) {
+        if (stage !== this.resultStage || error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '删除失败' } })
-      }
-    },
-    async removeRawFile(file) {
-      const row = this.resultStage?.row
-      if (!this.canUploadStage || !file?.id || !row?.id) return
-      try {
-        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
-        const saved = await deleteSynthesisFile(file.id)
-        this.applyResultFiles(row, saved)
-        if (this.resultStage?.file?.id === file.id) this.resultStage.file = null
-        const kind = this.resultStage?.entry?.kind
-        if (kind && !this.slotFile(row, kind)) this.closeResultStage()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        if (stage === this.resultStage) this.resultBusy = false
       }
     },
     onResultFiles(payload) {
-      this.applyResultFiles(this.resultRow, payload)
+      if (this.resultVisible) this.applyResultFiles(this.resultRow, payload)
     },
     openAffinityPreview(group) {
       this.affinityPreviewZipId = group?.zip?.id ?? null
@@ -2770,24 +2786,6 @@ export default {
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), `${label}.zip`)
       } catch (error) {
         notifyApiError(error, { messages: { default: '下载失败' } })
-      }
-    },
-    async removeRawFolder(folder) {
-      const file = folder?.files?.[0]
-      const row = this.resultStage?.row
-      if (!this.canUploadStage || !file?.id || !row?.id) return
-      try {
-        await ElMessageBox.confirm(`删除 ${folder.label}？`, '删除文件夹', { type: 'warning' })
-      } catch {
-        return
-      }
-      try {
-        const saved = await deleteSynthesisFile(file.id)
-        this.applyResultFiles(row, saved)
-        const kind = this.resultStage?.entry?.kind
-        if (kind && !this.slotFile(row, kind)) this.closeResultStage()
-      } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
       }
     },
     async saveRowField(row, field, options = {}) {
@@ -3471,7 +3469,7 @@ export default {
     async submitCellLineDialog() {
       const row = this.cellLineRow
       const field = this.cellLineField
-      if (!row || !field) return
+      if (!row || !field || !this.cellLineVisible || this.cellLineSaving) return
       if (!this.canEditField(row, field)) {
         this.notifyLocked(this.fieldLockReason(row, field))
         return
@@ -3487,10 +3485,15 @@ export default {
         this.cellLineVisible = false
         return
       }
-      const saved = await this.persistRow(row, field, { force: true })
-      if (!saved) return
-      this.cellLineVisible = false
-      await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
+      this.cellLineSaving = true
+      try {
+        const saved = await this.persistRow(row, field, { force: true })
+        if (!saved || row !== this.cellLineRow || field !== this.cellLineField) return
+        this.cellLineVisible = false
+        await this.getList({ flushEditor: false, silent: true, skipRemoteCheck: true })
+      } finally {
+        this.cellLineSaving = false
+      }
     },
     flowWeatherFor(row) {
       if (this.flowPending || !row?.id) return ''
@@ -4297,6 +4300,7 @@ html.dark .drift-adopt-btn:hover {
   gap: 8px;
   align-items: flex-start;
   justify-content: space-between;
+  overflow-wrap: anywhere;
 }
 .affinity-file-name,
 .affinity-file-link {
@@ -4356,12 +4360,22 @@ html.dark .drift-adopt-btn:hover {
   border: 0;
 }
 .affinity-excel-stage {
-  position: fixed;
+  position: absolute;
   inset: 0;
-  z-index: 4000;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background: var(--el-bg-color);
+}
+.affinity-excel-stage .affinity-file-link {
+  flex: none;
+  padding: 3px 0;
+  background: transparent;
+  border: none;
+}
+.affinity-excel-stage .affinity-file-link:disabled {
+  color: var(--el-text-color-disabled);
+  cursor: not-allowed;
 }
 .affinity-excel-stage-bar {
   display: flex;
@@ -4382,10 +4396,13 @@ html.dark .drift-adopt-btn:hover {
 .affinity-excel-stage-actions {
   display: inline-flex;
   flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 12px;
 }
 .affinity-excel-stage-view {
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 .affinity-excel-stage-body {
@@ -4398,8 +4415,10 @@ html.dark .drift-adopt-btn:hover {
   flex-direction: row;
 }
 .affinity-excel-stage-files {
+  box-sizing: border-box;
   flex: none;
   width: 320px;
+  max-width: 100%;
   padding: 12px 16px;
   overflow: auto;
   border-right: 1px solid var(--el-border-color-lighter);
@@ -4408,6 +4427,21 @@ html.dark .drift-adopt-btn:hover {
   flex: 1;
   width: auto;
   border-right: 0;
+}
+@media (max-width: 720px) {
+  .affinity-excel-stage-bar {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .affinity-excel-stage-body.is-split {
+    flex-direction: column;
+  }
+  .affinity-excel-stage-body.is-split .affinity-excel-stage-files {
+    width: 100%;
+    max-height: 38%;
+    border-right: 0;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
 }
 .synthesis-raw-folder-name {
   flex: 1;

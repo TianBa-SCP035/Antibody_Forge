@@ -110,6 +110,36 @@ test('多行保留 Shift+Enter，离开后提交完整内容', () => {
   assert.deepEqual(view.events, [['update:modelValue', '甲\n乙'], ['commit']])
 })
 
+test('长文本只在详情明确保存，关闭、只读和已刷新内容不能回写', () => {
+  for (const editable of [false, true]) {
+    const { vm, render, events } = preview({ detail: true, editable, modelValue: '甲\n乙' })
+    render().children[1].props.onClick()
+    const dialog = render().children[2]
+    assert.equal(dialog.type.name, 'ElDialog')
+    const input = dialog.children.default()[0]
+    assert.equal(input.props.readonly, !editable)
+    assert.equal(input.props.modelValue, '甲\n乙')
+    assert.equal(input.props.onBlur, undefined)
+    input.props['onUpdate:modelValue']('草稿')
+    dialog.props.onClose()
+    assert.deepEqual(events, [])
+    vm.openDetail()
+    vm.draft = '确认'
+    vm.finish()
+    assert.deepEqual(events, editable ? [['update:modelValue', '确认'], ['commit']] : [])
+  }
+  const messages = []
+  const fresh = component('OrderListCell.vue', { ElMessage: { warning: (message) => messages.push(message) } })
+  const { vm, events } = preview({ detail: true })
+  vm.openDetail()
+  vm.draft = '草稿'
+  vm.modelValue = '另一版本'
+  fresh.methods.finish.call(vm)
+  assert.equal(vm.active, true)
+  assert.equal(messages.length, 1)
+  assert.deepEqual(events, [])
+})
+
 test('日期输入失焦时等待日期控件同步有效值', async () => {
   const view = edit({ date: true, modelValue: '' })
   view.editor.props.onBlur()

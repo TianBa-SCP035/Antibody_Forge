@@ -1,204 +1,337 @@
 <template>
   <div class="blocking-detail">
-    <header class="detail-panel detail-overview">
-      <el-button text :icon="ArrowLeft" :disabled="busy" @click="goBack">返回列表</el-button>
-      <h1>阻断实验详情</h1>
-      <span v-if="detail" class="detail-code">{{ detail.titer_order_id || `#${detail.id}` }}</span>
-      <span v-if="busy" role="status">{{ uploading ? '上传中…' : '保存中…' }}</span>
-      <span v-else-if="detail && !canEdit && !canUploadFiles">只读</span>
-      <dl v-if="detail" class="detail-summary">
-        <div><dt>项目编号</dt><dd>{{ detail.project_code || '—' }}</dd></div>
-        <div><dt>实验号</dt><dd>{{ detail.experiment_id || '—' }}</dd></div>
-        <div><dt>靶点</dt><dd>{{ detail.target_name || '—' }}</dd></div>
-        <div><dt>采血日期</dt><dd>{{ detail.blood_collection_date || '—' }}</dd></div>
-        <div><dt>免疫负责人</dt><dd>{{ detail.immune_owner || '—' }}</dd></div>
-        <div><dt>效价负责人</dt><dd>{{ (Array.isArray(detail.titer_owners) ? detail.titer_owners.join('、') : detail.titer_owners) || '—' }}</dd></div>
-        <div><dt>血清状态</dt><dd>{{ detail.serum_status || '—' }}</dd></div>
-      </dl>
+    <header class="detail-overview">
+      <div class="detail-topbar">
+        <el-button text :icon="ArrowLeft" class="back-button" :disabled="busy" @click="goBack">返回列表</el-button>
+        <div class="topbar-identity">
+          <h1 class="detail-title">阻断实验详情</h1>
+          <span v-if="detail" class="detail-code" :title="detail.titer_order_id || `#${detail.id}`">
+            {{ detail.titer_order_id || `#${detail.id}` }}
+          </span>
+        </div>
+        <div v-if="detail && (detail.serum_status || detail.priority)" class="topbar-state">
+          <span v-if="detail.serum_status" class="status-group">
+            <span class="status-label">血清状态</span>
+            <span class="status-badge" :class="`tone-${serumStatusTone}`">{{ detail.serum_status }}</span>
+          </span>
+          <span v-if="detail.priority" class="status-badge" :class="`tone-${priorityTone}`" title="优先级">
+            {{ detail.priority }}
+          </span>
+        </div>
+        <div class="topbar-right">
+          <span v-if="busy" class="save-hint is-busy" role="status">
+            <i />{{ uploading ? '上传中…' : '保存中…' }}
+          </span>
+          <span v-else-if="conclusionsEditing || materialsEditing" class="save-hint is-editing" role="status">
+            <i />草稿未保存
+          </span>
+          <span v-else-if="detail && !canEdit && !canUploadFiles" class="save-hint is-readonly">
+            <i />只读
+          </span>
+        </div>
+      </div>
+
+      <div v-if="detail" class="sample-strip">
+        <div class="strip-label">
+          <strong>记录概览</strong>
+        </div>
+        <dl class="detail-summary">
+          <div>
+            <dt>项目编号</dt>
+            <dd class="is-code" :title="detail.project_code || '—'">{{ detail.project_code || '—' }}</dd>
+          </div>
+          <div>
+            <dt>实验号</dt>
+            <dd class="is-code" :title="detail.experiment_id || '—'">{{ detail.experiment_id || '—' }}</dd>
+          </div>
+          <div>
+            <dt>靶点</dt>
+            <dd :title="detail.target_name || '—'">{{ detail.target_name || '—' }}</dd>
+          </div>
+          <div>
+            <dt>采血日期</dt>
+            <dd class="is-num">{{ detail.blood_collection_date || '—' }}</dd>
+          </div>
+          <div>
+            <dt>免疫负责人</dt>
+            <dd :title="detail.immune_owner || '—'">{{ detail.immune_owner || '—' }}</dd>
+          </div>
+          <div>
+            <dt>效价负责人</dt>
+            <dd :title="ownersText">{{ ownersText }}</dd>
+          </div>
+        </dl>
+      </div>
     </header>
-    <div v-if="detailLoading" class="detail-panel" role="status">正在加载阻断记录…</div>
-    <div v-else-if="loadError" class="detail-panel" role="alert">
-      {{ loadError }}
-      <el-button v-if="orderId" plain @click="loadDetail(orderId)">重新加载</el-button>
+
+    <div v-if="detailLoading" class="detail-section state-panel" role="status">
+      <span class="state-dot" aria-hidden="true" />
+      <span>正在加载阻断记录…</span>
     </div>
+    <div v-else-if="loadError" class="detail-section state-panel is-error" role="alert">
+      <span class="state-text">{{ loadError }}</span>
+      <el-button v-if="orderId" size="small" plain @click="loadDetail(orderId)">重新加载</el-button>
+    </div>
+
     <template v-else-if="detail">
-      <section class="detail-panel">
-        <div class="section-head">
-          <h2>结论</h2>
-          <el-button v-if="canEdit && !conclusionsEditing" plain @click="beginConclusionsEdit">编辑结论</el-button>
-          <el-button v-else-if="canEdit && conclusionsEditing" plain :disabled="saving" @click="addRow">加一行</el-button>
-        </div>
-        <template v-if="canEdit && conclusionsEditing">
-          <el-table :data="conclusionRows" border size="large" class="list-data-table" empty-text="还没有结论">
-            <el-table-column label="小鼠ID" min-width="180">
-              <template #default="{ row }">
-                <el-select v-if="mouseIds.length" v-model="row.mouse_id" filterable clearable placeholder="选择" :disabled="saving">
-                  <el-option v-for="mouseId in mouseIds" :key="mouseId" :label="mouseId" :value="mouseId" />
-                </el-select>
-                <el-input v-else v-model="row.mouse_id" maxlength="128" clearable placeholder="填写小鼠ID" :disabled="saving" />
-              </template>
-            </el-table-column>
-            <el-table-column label="阻断浓度" min-width="160">
-              <template #default="{ row }">
-                <el-input v-model="row.concentration" maxlength="128" clearable placeholder="手填" :disabled="saving" />
-              </template>
-            </el-table-column>
-            <el-table-column label="阻断判定" width="120" align="center">
-              <template #default="{ row }">
-                <el-checkbox v-model="row.judged" :disabled="saving" />
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="90" align="center">
-              <template #default="{ $index }">
-                <el-button link type="primary" :disabled="saving" @click="removeRow($index)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-          <div class="section-actions">
-            <el-button :disabled="saving" @click="cancelConclusionsEdit">取消</el-button>
-            <el-button type="primary" :loading="saving" @click="saveConclusions">保存</el-button>
+      <section class="detail-section">
+        <div class="section-bar is-open">
+          <div class="section-title-group">
+            <h2>结论</h2>
+            <span v-if="conclusionRows.length" class="section-count">{{ conclusionRows.length }} 条</span>
+            <span v-if="conclusionsEditing" class="editing-tag">编辑中</span>
           </div>
-        </template>
-        <ul v-else-if="conclusionRows.length" class="conclusion-list">
-          <li v-for="(row, index) in conclusionRows" :key="index">
-            <span>小鼠ID：{{ row.mouse_id || '—' }}</span>
-            <span>阻断浓度：{{ row.concentration || '—' }}</span>
-            <span>阻断判定：{{ row.judged ? '是' : '否' }}</span>
-          </li>
-        </ul>
-        <p v-else class="empty-text">还没有结论</p>
-      </section>
-
-      <section v-if="fileList.length || canUploadFiles" class="detail-panel">
-        <h2>
-          <button type="button" class="section-toggle" :aria-expanded="filesOpen" @click="filesOpen = !filesOpen">
-            原始数据（{{ fileList.length }}）
-          </button>
-        </h2>
-        <div v-if="filesOpen" class="section-body">
-          <div v-if="fileList.length" class="raw-file-list">
-            <button v-for="file in fileList" :key="file.id" type="button" class="raw-file" @click="downloadRaw(file)">
-              {{ file.file_name }}
-            </button>
+          <div class="section-bar-side">
+            <el-button v-if="canEdit && !conclusionsEditing" size="small" plain @click="beginConclusionsEdit">编辑结论</el-button>
+            <el-button v-else-if="canEdit && conclusionsEditing" size="small" plain :disabled="saving" @click="addRow">加一行</el-button>
           </div>
-          <el-upload
-            v-if="canUploadFiles"
-            class="raw-upload"
-            action=""
-            drag
-            multiple
-            :disabled="uploading > 0"
-            :show-file-list="false"
-            :http-request="uploadRawFile"
-          >
-            拖拽或点击上传
-          </el-upload>
         </div>
-      </section>
-
-      <section class="detail-panel">
-        <h2>
-          <button type="button" class="section-toggle" :aria-expanded="materialsOpen" @click="materialsOpen = !materialsOpen">
-            实验材料{{ materialsEditing ? '（编辑中）' : '' }}
-          </button>
-        </h2>
-        <div v-if="materialsOpen" class="section-body">
-          <el-button v-if="canEdit && !materialsEditing" plain @click="beginMaterialsEdit">编辑材料</el-button>
-          <div v-for="table in materialTables" :key="table.key" class="material-block">
-            <div class="section-head">
-              <h3>{{ table.title }}</h3>
-              <el-button v-if="canEdit && materialsEditing" plain :disabled="savingMaterials" @click="addMaterialRow(table.key)">加一行</el-button>
+        <div class="section-body">
+          <template v-if="canEdit && conclusionsEditing">
+            <div class="table-scroll">
+              <el-table :data="conclusionRows" border size="small" class="list-data-table refined-edit-table" empty-text="还没有结论">
+                <el-table-column label="小鼠ID" width="220">
+                  <template #default="{ row }">
+                    <el-select v-if="mouseIds.length" v-model="row.mouse_id" size="small" filterable clearable placeholder="选择小鼠ID" :disabled="saving">
+                      <el-option v-for="mouseId in mouseIds" :key="mouseId" :label="mouseId" :value="mouseId" />
+                    </el-select>
+                    <el-input v-else v-model="row.mouse_id" size="small" maxlength="128" clearable placeholder="填写小鼠ID" :disabled="saving" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="阻断浓度" min-width="200">
+                  <template #default="{ row }">
+                    <el-input v-model="row.concentration" size="small" maxlength="128" clearable placeholder="手填" :disabled="saving" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="阻断判定" width="108" align="center">
+                  <template #default="{ row }">
+                    <el-checkbox v-model="row.judged" :disabled="saving" />
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="84" align="center">
+                  <template #default="{ $index }">
+                    <el-button link type="primary" :disabled="saving" @click="removeRow($index)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
             </div>
-            <el-table :data="materials[table.key]" border size="large" class="list-data-table" empty-text="还没有">
-              <el-table-column v-for="column in table.columns" :key="column.key" :label="column.label" min-width="140">
-                <template #default="{ row }">
-                  <el-input v-if="canEdit && materialsEditing" v-model="row[column.key]" :maxlength="column.max" clearable :disabled="savingMaterials" />
-                  <span v-else>{{ row[column.key] }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column v-if="canEdit && materialsEditing" label="操作" width="90" align="center">
-                <template #default="{ $index }">
-                  <el-button link type="primary" :disabled="savingMaterials" @click="removeMaterialRow(table.key, $index)">删除</el-button>
-                </template>
-              </el-table-column>
-            </el-table>
+            <div class="section-actions">
+              <el-button size="small" :disabled="saving" @click="cancelConclusionsEdit">取消</el-button>
+              <el-button size="small" type="primary" :loading="saving" @click="saveConclusions">保存</el-button>
+            </div>
+          </template>
+          <div v-else-if="conclusionRows.length" class="conclusion-sheet">
+            <div class="conclusion-sheet-head" aria-hidden="true">
+              <span>序号</span>
+              <span>小鼠ID</span>
+              <span>阻断浓度</span>
+              <span>阻断判定</span>
+            </div>
+            <ul class="conclusion-list">
+              <li v-for="(row, index) in conclusionRows" :key="index" class="conclusion-row">
+                <span class="conclusion-index">{{ index + 1 }}</span>
+                <span class="conclusion-cell is-code" data-label="小鼠ID">{{ row.mouse_id || '—' }}</span>
+                <span class="conclusion-cell" data-label="阻断浓度">{{ row.concentration || '—' }}</span>
+                <span class="conclusion-cell is-judge" data-label="阻断判定">
+                  <span class="judge-pill" :class="row.judged ? 'is-yes' : 'is-no'">{{ row.judged ? '是' : '否' }}</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+          <p v-else class="empty-text">还没有结论</p>
+        </div>
+      </section>
+
+      <section v-if="fileList.length || canUploadFiles" class="detail-section">
+        <div class="section-bar" :class="{ 'is-open': filesOpen }">
+          <h2 class="section-heading-wrap">
+            <button type="button" class="section-toggle" :aria-expanded="filesOpen" @click="filesOpen = !filesOpen">
+              原始数据
+              <span class="section-summary">{{ fileList.length ? `${fileList.length} 个文件` : '暂无文件' }}</span>
+            </button>
+          </h2>
+        </div>
+        <div v-if="filesOpen" class="section-body">
+          <div class="raw-workspace" :class="{ 'has-both': canUploadFiles && fileList.length }">
+            <el-upload
+              v-if="canUploadFiles"
+              class="raw-upload"
+              action=""
+              drag
+              multiple
+              :disabled="uploading > 0"
+              :show-file-list="false"
+              :http-request="uploadRawFile"
+            >
+              <div class="raw-upload-inner">
+                <el-icon class="raw-upload-icon"><UploadFilled /></el-icon>
+                <strong class="raw-upload-title">{{ uploading > 0 ? '正在上传…' : '拖拽或点击上传' }}</strong>
+                <span class="raw-upload-hint">支持多选原始实验记录文件</span>
+              </div>
+            </el-upload>
+            <div v-if="fileList.length" class="raw-file-grid">
+              <div v-for="file in fileList" :key="file.id" class="raw-file-tile">
+                <span class="file-ext-badge" :class="fileExtTone(file.file_name)">{{ fileExtLabel(file.file_name) }}</span>
+                <div class="raw-file-copy">
+                  <button type="button" class="raw-file" :title="file.file_name" @click="downloadRaw(file)">
+                    {{ file.file_name }}
+                  </button>
+                  <small v-if="fileMetaText(file)" class="raw-file-meta">{{ fileMetaText(file) }}</small>
+                </div>
+                <span class="raw-file-download" aria-hidden="true">下载</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="detail-section">
+        <div class="section-bar" :class="{ 'is-open': materialsOpen }">
+          <h2 class="section-heading-wrap">
+            <button type="button" class="section-toggle" :aria-expanded="materialsOpen" @click="materialsOpen = !materialsOpen">
+              实验材料{{ materialsEditing ? '（编辑中）' : '' }}
+              <span v-if="!materialsOpen" class="section-summary">{{ materialSummaryText }}</span>
+            </button>
+          </h2>
+          <el-button v-if="materialsOpen && canEdit && !materialsEditing" size="small" plain @click="beginMaterialsEdit">编辑材料</el-button>
+        </div>
+        <div v-if="materialsOpen" class="section-body materials-body">
+          <div class="material-grid">
+            <div v-for="table in materialTables" :key="table.key" class="material-block" :class="{ 'is-wide': table.key === 'antigens' }">
+              <div class="material-head">
+                <div class="material-title-wrap">
+                  <h3>{{ table.title }}</h3>
+                  <span class="section-count">{{ materials[table.key].length }}</span>
+                </div>
+                <el-button v-if="canEdit && materialsEditing" size="small" plain :disabled="savingMaterials" @click="addMaterialRow(table.key)">加一行</el-button>
+              </div>
+              <div class="table-scroll">
+                <el-table :data="materials[table.key]" border size="small" class="list-data-table refined-edit-table" empty-text="还没有">
+                  <el-table-column v-for="column in table.columns" :key="column.key" :label="column.label" :min-width="column.minWidth || 96">
+                    <template #default="{ row }">
+                      <el-input v-if="canEdit && materialsEditing" v-model="row[column.key]" size="small" :maxlength="column.max" clearable :disabled="savingMaterials" />
+                      <span v-else>{{ row[column.key] || '—' }}</span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column v-if="canEdit && materialsEditing" label="操作" width="68" align="center">
+                    <template #default="{ $index }">
+                      <el-button link type="primary" :disabled="savingMaterials" @click="removeMaterialRow(table.key, $index)">删除</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </div>
           </div>
           <div v-if="canEdit && materialsEditing" class="section-actions">
-            <el-button :disabled="savingMaterials" @click="cancelMaterialsEdit">取消</el-button>
-            <el-button type="primary" :loading="savingMaterials" @click="saveMaterials">保存</el-button>
+            <el-button size="small" :disabled="savingMaterials" @click="cancelMaterialsEdit">取消</el-button>
+            <el-button size="small" type="primary" :loading="savingMaterials" @click="saveMaterials">保存</el-button>
           </div>
         </div>
       </section>
 
-      <section class="detail-panel">
-        <h2>
-          <button type="button" class="section-toggle" :aria-expanded="boardOpen" @click="boardOpen = !boardOpen">
-            阻断实验板管理
-          </button>
-        </h2>
+      <section class="detail-section">
+        <div class="section-bar" :class="{ 'is-open': boardOpen }">
+          <h2 class="section-heading-wrap">
+            <button type="button" class="section-toggle" :aria-expanded="boardOpen" @click="boardOpen = !boardOpen">
+              阻断实验板管理
+              <span v-if="!boardOpen" class="section-summary">{{ boardSummaryText }}</span>
+            </button>
+          </h2>
+          <div v-if="boardOpen && canEdit" class="board-header-actions">
+            <el-button size="small" plain :disabled="savingBoard" @click="addPlate('facs')">加 FACS 板</el-button>
+            <el-button size="small" plain :disabled="savingBoard" @click="addPlate('elisa')">加 ELISA 板</el-button>
+          </div>
+        </div>
         <div v-if="boardOpen" class="section-body">
-          <div v-if="canEdit" class="section-head">
-            <div>
+          <div v-if="canEdit" class="board-toolbar">
+            <span class="toolbar-label">启用板型</span>
+            <div class="assay-checks">
               <el-checkbox :model-value="board.facs" :disabled="savingBoard" @change="toggleAssay('facs', $event)">FACS</el-checkbox>
               <el-checkbox :model-value="board.elisa" :disabled="savingBoard" @change="toggleAssay('elisa', $event)">ELISA</el-checkbox>
             </div>
-            <div>
-              <el-button plain :disabled="savingBoard" @click="addPlate('facs')">加 FACS 板</el-button>
-              <el-button plain :disabled="savingBoard" @click="addPlate('elisa')">加 ELISA 板</el-button>
-            </div>
+            <span v-if="!board.facs && !board.elisa" class="toolbar-hint">勾选板型或点击右上角按钮添加实验板</span>
           </div>
           <p v-else-if="!board.facs && !board.elisa" class="empty-text">还没有实验板</p>
-          <template v-for="kind in boardKinds" :key="kind.key">
-            <div v-if="board[kind.key]">
-              <article v-for="(item, index) in board[kind.plates]" :key="`${kind.key}-${index}`" class="plate-block">
-                <div class="section-head">
-                  <h3>{{ kind.label }} 板 {{ index + 1 }}</h3>
-                  <el-button v-if="canEdit" link type="danger" :disabled="savingBoard" @click="removePlate(kind.key, index)">
-                    删除
-                  </el-button>
-                </div>
-                <div class="plate-scroll">
-                  <table class="blocking-plate">
-                    <thead>
-                      <tr>
-                        <th class="row-label" />
-                        <th v-for="(column, columnIndex) in plate.columns" :key="columnIndex">{{ column.dilution }}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr v-for="row in plate.rows" :key="`${kind.key}-${index}-${row.label}`">
-                        <th class="row-label">{{ row.label }}</th>
-                        <td v-for="(well, wellIndex) in row.wells" :key="`${row.label}-${wellIndex}`">{{ well.name }}</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-                <div class="plate-raw">
-                  <h3>原始数据</h3>
-                  <div v-if="filesFor(item).length" class="raw-file-list">
-                    <button v-for="file in filesFor(item)" :key="file.id" type="button" class="raw-file" @click="downloadRaw(file)">
-                      {{ file.file_name }}
-                    </button>
+
+          <div v-if="board.facs || board.elisa" class="plate-stack">
+            <template v-for="kind in boardKinds" :key="kind.key">
+              <div v-if="board[kind.key]" class="assay-group">
+                <article v-for="(item, index) in board[kind.plates]" :key="`${kind.key}-${index}`" class="plate-block">
+                  <div class="plate-head">
+                    <div class="plate-title-group">
+                      <span class="plate-kind-tag" :class="`is-${kind.key}`">{{ kind.label }}</span>
+                      <h3>{{ kind.label }} 板 {{ index + 1 }}</h3>
+                    </div>
+                    <el-button v-if="canEdit" link type="danger" :disabled="savingBoard" @click="removePlate(kind.key, index)">
+                      删除
+                    </el-button>
                   </div>
-                  <p v-else class="empty-text">还没有原始数据</p>
-                  <el-select
-                    v-if="canEdit"
-                    v-model="item.file_ids"
-                    multiple
-                    filterable
-                    collapse-tags
-                    clearable
-                    placeholder="选择这一块的原始数据"
-                    :disabled="savingBoard"
-                    @change="saveBoard"
-                  >
-                    <el-option v-for="file in fileList" :key="file.id" :label="file.file_name" :value="file.id" />
-                  </el-select>
-                </div>
-              </article>
-              <p v-if="!board[kind.plates].length" class="empty-text">还没有{{ kind.label }}板</p>
-            </div>
-          </template>
+                  <div class="plate-scroll">
+                    <table class="blocking-plate">
+                      <thead>
+                        <tr>
+                          <th class="row-label" />
+                          <th
+                            v-for="(column, columnIndex) in plate.columns"
+                            :key="columnIndex"
+                            :class="{ 'is-triplet-start': columnIndex > 0 && columnIndex % 3 === 0, 'is-control-col': columnIndex >= 9 }"
+                          >
+                            {{ column.dilution }}
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="row in plate.rows" :key="`${kind.key}-${index}-${row.label}`">
+                          <th class="row-label">{{ row.label }}</th>
+                          <td
+                            v-for="(well, wellIndex) in row.wells"
+                            :key="`${row.label}-${wellIndex}`"
+                            :class="wellCellClass(well, wellIndex)"
+                          >
+                            {{ well.name }}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="plate-raw">
+                    <div class="plate-raw-bar">
+                      <div class="plate-raw-heading">
+                        <h3>原始数据</h3>
+                        <span class="section-count">{{ filesFor(item).length }}</span>
+                      </div>
+                      <el-select
+                        v-if="canEdit"
+                        v-model="item.file_ids"
+                        size="small"
+                        class="plate-file-select"
+                        multiple
+                        filterable
+                        collapse-tags
+                        collapse-tags-tooltip
+                        clearable
+                        placeholder="选择这一块的原始数据"
+                        :disabled="savingBoard"
+                        @change="saveBoard"
+                      >
+                        <el-option v-for="file in fileList" :key="file.id" :label="file.file_name" :value="file.id" />
+                      </el-select>
+                    </div>
+                    <div v-if="filesFor(item).length" class="plate-file-chips">
+                      <div v-for="file in filesFor(item)" :key="file.id" class="plate-file-chip">
+                        <span class="file-ext-badge is-compact" :class="fileExtTone(file.file_name)">{{ fileExtLabel(file.file_name) }}</span>
+                        <button type="button" class="raw-file" :title="file.file_name" @click="downloadRaw(file)">
+                          {{ file.file_name }}
+                        </button>
+                      </div>
+                    </div>
+                    <p v-else class="empty-text is-compact">还没有原始数据</p>
+                  </div>
+                </article>
+                <p v-if="!board[kind.plates].length" class="empty-text">还没有{{ kind.label }}板</p>
+              </div>
+            </template>
+          </div>
         </div>
       </section>
     </template>
@@ -206,8 +339,10 @@
 </template>
 
 <script>
-import { ArrowLeft } from '@element-plus/icons-vue';
-import { ElButton, ElCheckbox, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload } from 'element-plus';
+import { ArrowLeft, UploadFilled } from '@element-plus/icons-vue';
+import {
+  ElButton, ElCheckbox, ElIcon, ElInput, ElMessage, ElMessageBox, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload,
+} from 'element-plus';
 import { useUserStore } from '@vben/stores';
 
 import { notifyApiError } from '#/api/errors';
@@ -216,6 +351,7 @@ import {
 } from '#/api/serum';
 import { downloadFile } from '#/utils/file-resource';
 import { canEditTiterOrderRecord, canManageSerumTiterFiles } from '#/utils/serumPermission';
+import { getSerumTiterStatusTagType, getTiterPriorityTone } from '#/utils/serumProjectStatus';
 
 const BOARD_KINDS = [
   { key: 'facs', plates: 'facs_plates', label: 'FACS' },
@@ -226,31 +362,31 @@ const MATERIAL_TABLES = [
     key: 'antigens',
     title: '抗原/细胞',
     columns: [
-      { key: 'material_name', label: '抗原/细胞', max: 255 },
-      { key: 'batch_no', label: '批次', max: 128 },
-      { key: 'passage', label: '代次', max: 64 },
-      { key: 'catalog_no', label: '货号', max: 128 },
-      { key: 'lot_no', label: '批号', max: 128 },
-      { key: 'amount', label: '使用量', max: 128 },
-      { key: 'vendor', label: '厂家', max: 128 },
+      { key: 'material_name', label: '抗原/细胞', max: 255, minWidth: 132 },
+      { key: 'batch_no', label: '批次', max: 128, minWidth: 90 },
+      { key: 'passage', label: '代次', max: 64, minWidth: 72 },
+      { key: 'catalog_no', label: '货号', max: 128, minWidth: 96 },
+      { key: 'lot_no', label: '批号', max: 128, minWidth: 90 },
+      { key: 'amount', label: '使用量', max: 128, minWidth: 84 },
+      { key: 'vendor', label: '厂家', max: 128, minWidth: 96 },
     ],
   },
   {
     key: 'pcs',
     title: 'PC信息',
     columns: [
-      { key: 'pc_info', label: 'PC信息', max: 255 },
-      { key: 'batch_no', label: '批次', max: 128 },
-      { key: 'source', label: '来源', max: 128 },
+      { key: 'pc_info', label: 'PC信息', max: 255, minWidth: 128 },
+      { key: 'batch_no', label: '批次', max: 128, minWidth: 92 },
+      { key: 'source', label: '来源', max: 128, minWidth: 96 },
     ],
   },
   {
     key: 'secondaries',
     title: '二抗',
     columns: [
-      { key: 'antibody_name', label: '二抗', max: 255 },
-      { key: 'catalog_no', label: '货号', max: 128 },
-      { key: 'dilution', label: '稀释倍比', max: 128 },
+      { key: 'antibody_name', label: '二抗', max: 255, minWidth: 128 },
+      { key: 'catalog_no', label: '货号', max: 128, minWidth: 92 },
+      { key: 'dilution', label: '稀释倍比', max: 128, minWidth: 96 },
     ],
   },
 ];
@@ -306,7 +442,9 @@ function parseId(value) {
 
 export default {
   name: 'SerumBlockingDetail',
-  components: { ElButton, ElCheckbox, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload },
+  components: {
+    ElButton, ElCheckbox, ElIcon, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElUpload, UploadFilled,
+  },
   setup() {
     return { ArrowLeft, userStore: useUserStore() };
   },
@@ -339,6 +477,30 @@ export default {
         reviewer: detail.reviewer,
         titer_owners: detail.titer_owners,
       });
+    },
+    ownersText() {
+      const owners = this.detail?.titer_owners;
+      if (Array.isArray(owners)) return owners.map((item) => String(item || '').trim()).filter(Boolean).join('、') || '—';
+      return String(owners || '').trim() || '—';
+    },
+    serumStatusTone() {
+      return this.detail?.serum_status ? getSerumTiterStatusTagType(this.detail.serum_status) : 'info';
+    },
+    priorityTone() {
+      return getTiterPriorityTone(this.detail?.priority);
+    },
+    materialSummaryText() {
+      const parts = MATERIAL_TABLES
+        .map((table) => ({ title: table.title, count: this.materials[table.key]?.length || 0 }))
+        .filter((item) => item.count > 0)
+        .map((item) => `${item.title} ${item.count}`);
+      return parts.length ? parts.join(' · ') : '未录入';
+    },
+    boardSummaryText() {
+      const parts = BOARD_KINDS
+        .filter((kind) => this.board[kind.key])
+        .map((kind) => `${kind.label} ${this.board[kind.plates]?.length || 0} 块`);
+      return parts.length ? parts.join(' · ') : '未启用板型';
     },
   },
   watch: {
@@ -649,12 +811,48 @@ export default {
         if (requestId === this.detailRequestId) this.savingMaterials = false;
       }
     },
+    fileExtLabel(filename) {
+      const text = String(filename || '').trim();
+      const dot = text.lastIndexOf('.');
+      if (dot <= 0 || dot === text.length - 1) return 'FILE';
+      return text.slice(dot + 1, dot + 6).toUpperCase();
+    },
+    fileExtTone(filename) {
+      const ext = this.fileExtLabel(filename).toLowerCase();
+      if (['xls', 'xlsx', 'csv'].includes(ext)) return 'is-excel';
+      if (['doc', 'docx'].includes(ext)) return 'is-word';
+      if (['ppt', 'pptx'].includes(ext)) return 'is-ppt';
+      if (ext === 'pdf') return 'is-pdf';
+      if (['zip', 'rar', '7z'].includes(ext)) return 'is-zip';
+      if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'svg'].includes(ext)) return 'is-image';
+      return '';
+    },
+    fileMetaText(file) {
+      const date = String(file?.created_time || '').trim().split(' ')[0];
+      const user = String(file?.upload_user || '').trim();
+      const source = file?.source === 'mega' ? '镁伽' : '';
+      return [source, date, user].filter(Boolean).join(' · ');
+    },
+    wellCellClass(well, wellIndex) {
+      const name = String(well?.name || '').trim();
+      return {
+        'is-triplet-start': wellIndex > 0 && wellIndex % 3 === 0,
+        'is-control-col': wellIndex >= 9,
+        'is-empty': !name,
+        'is-pc': name === 'PC',
+        'is-nc': name === '无关血清' || name.startsWith('NC'),
+      };
+    },
   },
 };
 </script>
 
 <style scoped>
 .blocking-detail {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--list-page-gap);
   min-width: 0;
   min-height: 100%;
   padding: var(--list-page-padding);
@@ -663,28 +861,14 @@ export default {
   font-size: 14px;
 }
 
-.detail-panel {
+.detail-overview,
+.detail-section {
   min-width: 0;
-  margin-bottom: var(--list-page-gap);
-  padding: 12px 16px;
+  overflow: hidden;
+  background: var(--list-surface-bg);
   border: var(--list-surface-border);
   border-radius: var(--list-surface-radius);
-  background: var(--list-surface-bg);
   box-shadow: var(--list-surface-shadow);
-}
-
-.detail-overview,
-.section-head,
-.raw-file-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-}
-
-.section-head {
-  justify-content: space-between;
-  margin-bottom: 8px;
 }
 
 .blocking-detail h1,
@@ -695,112 +879,839 @@ export default {
   font-weight: 600;
 }
 
-.blocking-detail h1 { font-size: var(--list-page-title-size); }
-.blocking-detail h2 { font-size: 16px; }
-.blocking-detail h3 { font-size: 14px; }
+/* 顶栏：返回、标题单号、状态胶囊与保存提示 */
+.detail-topbar {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 60px;
+  padding: 10px 18px;
+  background: var(--el-bg-color);
+}
 
-.detail-code,
-.detail-summary dd,
-.conclusion-list span,
-.raw-file {
-  overflow-wrap: anywhere;
+.detail-overview .sample-strip {
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.back-button {
+  flex: none;
+  height: 32px;
+  padding: 0 14px 0 2px;
+  color: var(--el-text-color-regular);
+  border-right: 1px solid var(--el-border-color-light);
+  border-radius: 0;
+}
+
+.back-button:hover:not(:disabled) {
+  color: var(--el-color-primary);
+  background: transparent;
+}
+
+.topbar-identity {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.detail-title {
+  font-size: var(--list-page-title-size);
+  font-weight: var(--list-page-title-weight);
+  line-height: 1.25;
+}
+
+.detail-code {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: var(--list-page-subtitle-size);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-state {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.status-group {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.status-label {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--list-chip-radius);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+}
+
+.status-badge.tone-primary {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-7);
+}
+
+.status-badge.tone-success {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  border-color: var(--el-color-success-light-7);
+}
+
+.status-badge.tone-warning {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  border-color: var(--el-color-warning-light-7);
+}
+
+.status-badge.tone-danger {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border-color: var(--el-color-danger-light-7);
+}
+
+.status-badge.tone-king {
+  color: var(--vita-king-text);
+  background: var(--vita-king-bg);
+  border-color: var(--vita-king-border);
+}
+
+.topbar-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+}
+
+.save-hint {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 999px;
+}
+
+.save-hint i,
+.state-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.save-hint.is-busy {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-7);
+}
+
+.save-hint.is-busy i,
+.state-dot {
+  background: var(--el-color-primary);
+}
+
+.save-hint.is-editing {
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9);
+  border-color: var(--el-color-warning-light-7);
+}
+
+.save-hint.is-editing i {
+  background: var(--el-color-warning);
+}
+
+.save-hint.is-readonly {
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+  border-color: var(--el-border-color-light);
+}
+
+.save-hint.is-readonly i {
+  background: var(--el-text-color-placeholder);
+}
+
+/* 记录概览条 */
+.sample-strip {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  min-height: 54px;
+  padding: 9px 18px;
+  background: var(--el-fill-color-extra-light);
+}
+
+.strip-label {
+  flex: none;
+  padding-right: 16px;
+  border-right: 1px solid var(--el-border-color-light);
+}
+
+.strip-label strong {
+  display: block;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .detail-summary {
   display: grid;
-  flex-basis: 100%;
+  flex: 1;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px 18px;
   min-width: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
-  gap: 12px;
-  margin: 4px 0 0;
+  margin: 0;
 }
 
-.detail-summary dt,
+.detail-summary > div {
+  min-width: 0;
+}
+
+.detail-summary dt {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.detail-summary dd {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-summary dd.is-code,
+.conclusion-cell.is-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-weight: 600;
+}
+
+.detail-summary dd.is-num,
+.conclusion-index {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 加载与异常提示条 */
+.state-panel {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  min-height: 50px;
+  padding: 12px 18px;
+  color: var(--el-text-color-secondary);
+}
+
+.state-panel.is-error {
+  justify-content: space-between;
+  color: var(--el-color-danger);
+  border-color: var(--el-color-danger-light-7);
+}
+
+.state-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 分区标题栏与内容体 */
+.section-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
+  padding: 8px 16px;
+  background: var(--el-bg-color);
+  transition: background-color 0.16s ease;
+}
+
+.section-bar:not(.is-open):hover {
+  background: var(--el-fill-color-extra-light);
+}
+
+.section-bar.is-open {
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.section-title-group,
+.material-title-wrap,
+.plate-title-group,
+.plate-raw-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.section-heading-wrap {
+  display: flex;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.blocking-detail h2 {
+  font-size: 15px;
+}
+
+.blocking-detail h3 {
+  font-size: 13px;
+}
+
+.section-toggle {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.section-toggle::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  content: '';
+  border-right: 1.5px solid var(--el-text-color-secondary);
+  border-bottom: 1.5px solid var(--el-text-color-secondary);
+  transform: rotate(-45deg);
+  transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.section-toggle:hover::before {
+  border-color: var(--el-color-primary);
+}
+
+.section-toggle[aria-expanded='true']::before {
+  transform: rotate(45deg);
+}
+
+.section-toggle:focus-visible,
+.raw-file:focus-visible {
+  outline: 2px solid var(--el-color-primary-light-5);
+  outline-offset: 2px;
+  border-radius: var(--list-inner-radius);
+}
+
+.section-bar-side,
+.board-header-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.section-bar-side :deep(.el-button + .el-button),
+.board-header-actions :deep(.el-button + .el-button),
+.section-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.section-summary {
+  max-width: 55%;
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.section-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  background: var(--el-fill-color-light);
+  border-radius: 999px;
+}
+
+.editing-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  color: var(--el-color-warning);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--el-color-warning-light-9);
+  border: 1px solid var(--el-color-warning-light-7);
+  border-radius: 999px;
+}
+
+.section-body {
+  padding: 14px 16px;
+}
+
 .empty-text {
+  margin: 0;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 
-.detail-summary dd,
-.empty-text {
-  margin: 4px 0 0;
+.empty-text.is-compact {
+  font-size: 12px;
+}
+
+/* 结论只读表式清单 */
+.conclusion-sheet {
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--list-mid-radius);
+}
+
+.conclusion-sheet-head,
+.conclusion-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) minmax(0, 1fr) minmax(88px, 20%);
+  gap: 8px 16px;
+  align-items: center;
+  padding: 0 14px;
+}
+
+.conclusion-sheet-head {
+  height: 34px;
+  background: var(--list-table-header-bg);
+  color: var(--list-table-header-color);
+  font-size: 12px;
+  font-weight: var(--list-table-header-weight);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.conclusion-sheet-head span:last-child,
+.conclusion-cell.is-judge {
+  text-align: center;
 }
 
 .conclusion-list {
-  max-height: 36vh;
+  max-height: 38vh;
   margin: 0;
   padding: 0;
   overflow-y: auto;
   list-style: none;
 }
 
-.conclusion-list li {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
-  gap: 6px 12px;
-  padding: 8px 0;
+.conclusion-row {
+  min-height: 36px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  font-size: 13px;
 }
 
-.conclusion-list li + li {
+.conclusion-row + .conclusion-row {
   border-top: 1px solid var(--el-border-color-lighter);
 }
 
-.section-toggle {
-  display: flex;
+.conclusion-row:hover {
+  background: var(--el-fill-color-extra-light);
+}
+
+.conclusion-index {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.conclusion-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.judge-pill {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 4px 0;
-  border: 0;
-  color: inherit;
-  background: none;
-  font: inherit;
-  cursor: pointer;
+  justify-content: center;
+  min-width: 34px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
 }
 
-.section-toggle::after {
-  content: '';
-  width: 8px;
-  height: 8px;
-  margin-right: 4px;
-  border-right: 1px solid currentColor;
-  border-bottom: 1px solid currentColor;
-  transform: rotate(45deg);
+.judge-pill.is-yes {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+  border: 1px solid var(--el-color-success-light-7);
 }
 
-.section-toggle[aria-expanded='true']::after {
-  transform: rotate(225deg);
+.judge-pill.is-no {
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+  border: 1px solid var(--el-border-color-lighter);
 }
 
-.section-body,
-.section-actions,
-.material-block,
-.plate-block,
-.plate-raw,
-.raw-file-list + .raw-upload {
-  margin-top: 12px;
-}
-
-.material-block,
+/* 表格编辑与紧凑输入 */
+.table-scroll,
 .plate-scroll {
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
 }
 
+.refined-edit-table :deep(.el-select),
+.refined-edit-table :deep(.el-input) {
+  width: 100%;
+}
+
+.refined-edit-table :deep(.el-table__cell) {
+  padding: 5px 0;
+}
+
+.section-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+/* 原始数据上传与文件砖 */
+.raw-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.raw-workspace.has-both {
+  grid-template-columns: 236px minmax(0, 1fr);
+}
+
+.raw-upload :deep(.el-upload) {
+  display: block;
+  width: 100%;
+}
+
+.raw-upload :deep(.el-upload-dragger) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 14px;
+  background: var(--el-color-primary-light-9);
+  border: 1px dashed var(--el-color-primary-light-5);
+  border-radius: var(--list-chip-radius);
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.raw-upload :deep(.el-upload-dragger:hover) {
+  background: var(--el-color-primary-light-8);
+  border-color: var(--el-color-primary);
+}
+
+.raw-upload-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: center;
+  text-align: center;
+}
+
+.raw-upload-icon {
+  margin-bottom: 2px;
+  color: var(--el-color-primary);
+  font-size: 20px;
+}
+
+.raw-upload-title {
+  color: var(--el-color-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.raw-upload-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.raw-file-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr));
+  gap: 8px;
+}
+
+.raw-file-tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  padding: 8px 12px 8px 9px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--list-chip-radius);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.raw-file-tile:hover {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.file-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 5px;
+  overflow: hidden;
+  color: #fff;
+  font: 600 10px/1 Arial, sans-serif;
+  letter-spacing: 0.2px;
+  background: #7f8a99;
+  border-radius: var(--list-inner-radius);
+}
+
+.file-ext-badge.is-compact {
+  height: 18px;
+  padding: 0 4px;
+  font-size: 9px;
+}
+
+.file-ext-badge.is-excel { background: #217346; }
+.file-ext-badge.is-word { background: #2b579a; }
+.file-ext-badge.is-ppt { background: #d24726; }
+.file-ext-badge.is-pdf { background: #b30b00; }
+.file-ext-badge.is-zip { background: #c8841c; }
+.file-ext-badge.is-image { background: var(--el-color-primary); }
+
+.raw-file-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.raw-file {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.raw-file-tile .raw-file::after,
+.plate-file-chip .raw-file::after {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+
+.raw-file-meta {
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.raw-file-download {
+  color: var(--el-color-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 实验材料三表分组（宽屏三列并排，中屏上一下二，小屏单列） */
+.materials-body {
+  container-type: inline-size;
+}
+
+.material-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--list-page-gap);
+  align-items: start;
+}
+
+.material-block {
+  min-width: 0;
+  padding: 10px 12px 12px;
+  background: var(--list-mid-bg);
+  border: var(--list-mid-border);
+  border-radius: var(--list-mid-radius);
+}
+
+.material-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin-bottom: 8px;
+}
+
+@container (max-width: 1220px) {
+  .material-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .material-block.is-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 720px) {
+  .material-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 阻断实验板管理 */
+.board-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--list-mid-bg);
+  border: var(--list-mid-border);
+  border-radius: var(--list-mid-radius);
+}
+
+.toolbar-label {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.assay-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+}
+
+.toolbar-hint {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.plate-stack,
+.assay-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.board-toolbar + .plate-stack {
+  margin-top: 12px;
+}
+
+.plate-block {
+  min-width: 0;
+  overflow: hidden;
+  background: var(--el-bg-color);
+  border: var(--list-mid-border);
+  border-radius: var(--list-mid-radius);
+}
+
+.plate-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: 6px 12px;
+  background: var(--list-mid-bg);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.plate-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--list-inner-radius);
+}
+
+.plate-kind-tag.is-facs {
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+
+.plate-kind-tag.is-elisa {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+
 .blocking-plate {
   width: 100%;
-  min-width: 1080px;
+  min-width: 1020px;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .blocking-plate th,
 .blocking-plate td {
-  padding: 8px 6px;
-  border: 1px solid var(--el-border-color-lighter);
+  padding: 7px 6px;
   text-align: center;
   white-space: nowrap;
+  border: 1px solid var(--el-border-color-lighter);
+}
+
+.blocking-plate tr > :first-child {
+  border-left: 0;
+}
+
+.blocking-plate tr > :last-child {
+  border-right: 0;
+}
+
+.blocking-plate thead tr > th {
+  border-top: 0;
+}
+
+.blocking-plate tbody tr:last-child > * {
+  border-bottom: 0;
 }
 
 .blocking-plate thead th,
@@ -810,24 +1721,176 @@ export default {
   font-weight: var(--list-table-header-weight);
 }
 
-.plate-raw :deep(.el-select),
-.plate-raw .raw-file-list {
-  width: 100%;
-  margin-top: 8px;
+.blocking-plate .row-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 36px;
+  min-width: 36px;
 }
 
-.raw-upload :deep(.el-upload-dragger) {
-  padding: 16px;
+.blocking-plate .is-triplet-start {
+  border-left-color: var(--el-border-color);
 }
 
-.raw-file {
+.blocking-plate thead .is-control-col {
+  color: var(--el-text-color-secondary);
+}
+
+.blocking-plate td.is-empty {
+  background: var(--el-fill-color-extra-light);
+}
+
+.blocking-plate td.is-pc {
+  color: var(--el-color-success);
+  font-weight: 600;
+  background: var(--el-color-success-light-9);
+}
+
+.blocking-plate td.is-nc {
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+}
+
+.plate-raw {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--list-mid-bg);
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.plate-raw-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.plate-file-select {
+  width: min(360px, 100%);
+}
+
+.plate-file-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.plate-file-chip {
+  position: relative;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
   max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: var(--list-surface-radius);
+  min-height: 28px;
+  padding: 3px 10px 3px 6px;
   background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--list-chip-radius);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.plate-file-chip:hover {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-5);
+}
+
+.plate-file-chip .raw-file {
   color: var(--el-color-primary);
-  font-size: 13px;
-  cursor: pointer;
+  font-size: 12px;
+}
+
+/* 中屏与小屏自适应 */
+@media (max-width: 1120px) {
+  .detail-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .detail-topbar {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 10px 14px;
+  }
+
+  .sample-strip {
+    flex-direction: column;
+    gap: 8px;
+    align-items: stretch;
+    padding: 10px 14px;
+  }
+
+  .strip-label {
+    padding-right: 0;
+    border-right: 0;
+  }
+
+  .raw-workspace.has-both {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .toolbar-hint {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .blocking-detail {
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .detail-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+  }
+
+  .section-bar,
+  .section-body {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .conclusion-sheet-head,
+  .conclusion-index {
+    display: none;
+  }
+
+  .conclusion-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 10px 12px;
+  }
+
+  .conclusion-cell.is-judge {
+    text-align: left;
+  }
+
+  .conclusion-cell::before {
+    color: var(--el-text-color-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 400;
+    content: attr(data-label) '：';
+  }
+
+  .plate-file-select {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .section-bar,
+  .section-toggle::before,
+  .raw-upload :deep(.el-upload-dragger),
+  .raw-file-tile,
+  .plate-file-chip {
+    transition: none;
+  }
 }
 </style>

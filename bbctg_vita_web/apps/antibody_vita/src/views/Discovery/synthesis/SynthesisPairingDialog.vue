@@ -2,11 +2,10 @@
   <el-dialog
     :model-value="modelValue"
     title="转染配对"
-    width="760px"
+    width="min(760px, 94vw)"
     append-to-body
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
-    @open="load"
   >
     <p class="pair-meta">{{ headline }}</p>
     <el-table v-loading="loading" :data="items" size="small" max-height="420" empty-text="这张工单还没有转染配对">
@@ -39,33 +38,43 @@ export default {
   data() {
     return {
       loading: false,
+      viewSeq: 0,
       items: [],
       transfectionOrderId: '',
       message: '',
     }
   },
   computed: {
+    visibleId() {
+      return this.modelValue && this.row?.id
+    },
     headline() {
       const code = this.transfectionOrderId || this.row?.order_no || ''
       return [code, this.message].filter(Boolean).join(' · ')
     },
   },
+  watch: {
+    visibleId: { immediate: true, handler: 'load' },
+  },
   methods: {
     async load() {
+      const seq = ++this.viewSeq
+      this.loading = false
+      if (!this.visibleId) return
       this.items = []
       this.transfectionOrderId = ''
       this.message = ''
-      if (!this.row?.id) return
       this.loading = true
       try {
-        const data = await fetchSynthesisTransfectionPairs(this.row.id)
+        const data = await fetchSynthesisTransfectionPairs(this.visibleId)
+        if (seq !== this.viewSeq) return
         this.items = data?.items || []
         this.transfectionOrderId = data?.transfection_order_id || ''
         this.message = data?.message || ''
       } catch (error) {
-        notifyApiError(error, { messages: { default: '转染配对加载失败' } })
+        if (seq === this.viewSeq) notifyApiError(error, { messages: { default: '转染配对加载失败' } })
       } finally {
-        this.loading = false
+        if (seq === this.viewSeq) this.loading = false
       }
     },
     openTable() {

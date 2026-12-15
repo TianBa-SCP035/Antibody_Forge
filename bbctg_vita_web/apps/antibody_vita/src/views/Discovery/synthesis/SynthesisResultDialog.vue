@@ -6,7 +6,6 @@
     append-to-body
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
-    @open="open"
   >
     <div v-loading="loading" class="synthesis-result">
       <p v-if="headline" class="synthesis-result-title">{{ headline }}</p>
@@ -128,6 +127,9 @@ export default {
     }
   },
   computed: {
+    visibleId() {
+      return this.modelValue && this.row?.id
+    },
     headline() {
       const row = this.row || {}
       return [row.target_name, row.order_no || row.synthesis_order_id || row.synthesis_code]
@@ -140,12 +142,10 @@ export default {
     slots() {
       this.previewFile = null
     },
-    'row.id'() {
-      if (this.modelValue) this.open()
-    },
-    modelValue(visible) {
-      if (!visible) this.viewSeq++
-    },
+    visibleId: { immediate: true, handler: 'open' },
+  },
+  beforeUnmount() {
+    this.viewSeq++
   },
   methods: {
     filesOf(entry) {
@@ -157,7 +157,7 @@ export default {
     },
     async open() {
       const seq = ++this.viewSeq
-      const id = this.row?.id
+      const id = this.visibleId
       this.files = []
       this.directoryKind = ''
       this.previewFile = null

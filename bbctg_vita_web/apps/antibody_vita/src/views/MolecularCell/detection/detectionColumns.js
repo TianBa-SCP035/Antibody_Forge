@@ -187,14 +187,57 @@ export function detectionTableLayout(canManage) {
   }
 }
 
+export function detectionOrderTitle(row, fallback = '检测与合成') {
+  return String(row?.detection_order_id || '').trim() || fallback
+}
+
+export function detectionOrderMeta(row, title = '') {
+  if (!row) return ''
+  const seen = new Set(title ? [String(title).trim()] : [])
+  return [row.status, row.conclusion, row.synthesis_order_id]
+    .map((item) => String(item ?? '').trim())
+    .filter((item) => {
+      if (!item || seen.has(item)) return false
+      seen.add(item)
+      return true
+    })
+    .join(' · ')
+}
+
+export function plateDrawerTitle(row) {
+  return String(row?.detection_order_id || '').trim()
+    || String(row?.project_code || '').trim()
+    || '板号与重轻链'
+}
+
+export function plateDrawerMeta(row) {
+  if (!row) return ''
+  const title = plateDrawerTitle(row)
+  return ['板号与重轻链', '只读'].filter((item) => item !== title).join(' · ')
+}
+
+export function plateDrawerProjectCode(row) {
+  const code = String(row?.project_code || '').trim()
+  if (!code || code === plateDrawerTitle(row)) return ''
+  return code
+}
+
+export function productDrawerTitle(row) {
+  return String(row?.detection_order_id || '').trim() || '产物实验详情'
+}
+
+export function productDrawerMeta(row) {
+  if (!row) return ''
+  return productDrawerTitle(row) === '产物实验详情' ? '' : '产物实验详情'
+}
+
 export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
   {
     title: '来源',
     fields: [
-      'detection_order_id',
       { key: 'source_transfection_order_id', label: '转染单号' },
       'project_code',
-      'target_name',
+      { key: 'target_name', wide: true },
       { key: 'target_codes', label: '靶点编号', wide: true },
       { key: 'transfection_type', label: '转染类型' },
       { key: 'instrument_on', label: '上机日期' },
@@ -210,7 +253,7 @@ export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
     fields: [
       'species',
       'synthesis_subtype',
-      'project_abbr',
+      { key: 'project_abbr', wide: true },
       'test_sent_on',
       'synthesis_on',
       { key: 'remark', wide: true },

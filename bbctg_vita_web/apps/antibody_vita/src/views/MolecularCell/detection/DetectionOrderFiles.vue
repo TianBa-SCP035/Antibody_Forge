@@ -63,7 +63,7 @@ export default {
   },
   emits: ['files-change'],
   data() {
-    return { busy: false, previewId: null, disposed: false }
+    return { busy: false, previewId: null, disposed: false, active: true, sessionSeq: 0 }
   },
   computed: {
     groups() {
@@ -73,26 +73,48 @@ export default {
       return this.groups.archives.find(group => group.zip.id === this.previewId)
     },
   },
+  watch: {
+    'row.id'(next, prev) {
+      if (next !== prev) this.resetState()
+    },
+  },
+  activated() {
+    this.active = true
+  },
+  deactivated() {
+    this.active = false
+    this.resetState()
+  },
   beforeUnmount() {
     this.disposed = true
+    this.active = false
+    this.resetState()
   },
   methods: {
+    resetState() {
+      this.sessionSeq += 1
+      this.previewId = null
+      this.busy = false
+    },
     kindLabel(kind) {
       return FILE_KIND_LABELS[kind] || kind || '文件'
     },
     async changeFiles(row, request, message) {
-      if (this.disposed || !row?.id || this.row !== row || !this.canEdit || this.busy) return
+      const seq = this.sessionSeq
+      if (this.disposed || !this.active || !row?.id || this.row !== row || !this.canEdit || this.busy) return
       this.busy = true
       try {
         const saved = await request()
-        if (this.disposed || this.row !== row || saved?.id !== row.id) return
+        if (this.disposed || !this.active || seq !== this.sessionSeq || this.row !== row || saved?.id !== row.id) return
         this.$emit('files-change', { id: row.id, files: saved.files })
         return saved
       } catch (error) {
-        if (!this.disposed && this.row === row) notifyApiError(error, { messages: { default: message } })
+        if (!this.disposed && this.active && seq === this.sessionSeq && this.row === row) {
+          notifyApiError(error, { messages: { default: message } })
+        }
         throw error
       } finally {
-        this.busy = false
+        if (seq === this.sessionSeq) this.busy = false
       }
     },
     uploadArchive({ file }) {
@@ -102,6 +124,7 @@ export default {
     async removeFile(file, wholePackage = false) {
       if (!this.canEdit || this.busy) return
       const row = this.row
+      const seq = this.sessionSeq
       const title = wholePackage ? '删除压缩包' : '删除文件'
       const message = wholePackage
         ? `删除 ${file.original_name}？包里列出的文件会一起删掉。`
@@ -111,14 +134,20 @@ export default {
       } catch {
         return
       }
+      if (this.disposed || !this.active || seq !== this.sessionSeq || this.row !== row) return
       await this.changeFiles(row, () => deleteDetectionFile(file.id), '删除失败').catch(() => {})
     },
     async downloadFile(file) {
+      const seq = this.sessionSeq
+      const rowId = this.row?.id
       try {
         const blob = await downloadDetectionFile(file.id)
+        if (this.disposed || !this.active || seq !== this.sessionSeq || this.row?.id !== rowId) return
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '下载失败' } })
+        if (!this.disposed && this.active && seq === this.sessionSeq && this.row?.id === rowId) {
+          notifyApiError(error, { messages: { default: '下载失败' } })
+        }
       }
     },
   },

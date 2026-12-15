@@ -171,6 +171,7 @@ import {
   headerMenuColumns,
   sheetColumns,
   workbenchCrudMixin,
+  useDrawerRouteGuard,
   workbenchDrawerMixin,
   workbenchExcelMixin,
   workbenchHeaderMenuMixin,
@@ -405,6 +406,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
+    useDrawerRouteGuard()
     return { Document }
   },
   data() {
@@ -448,12 +450,12 @@ export default {
     drawerTitle() {
       const row = this.editingRow
       if (!row) return '记录详情'
-      return row.target_name || row.project_code || '记录详情'
+      return row.project_code || row.target_name || '记录详情'
     },
     drawerMeta() {
       const row = this.editingRow
       if (!row) return ''
-      return [row.target_name && row.project_code ? row.project_code : '', row.run_on, row.mouse_type, row.pm]
+      return [row.project_code ? row.target_name : '', row.run_on, row.mouse_type, row.pm]
         .filter(Boolean)
         .join(' · ')
     },
@@ -464,10 +466,17 @@ export default {
   activated() {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
-  beforeRouteLeave() {
-    return this.flushAllEdits()
-  },
   methods: {
+    prepareRouteLeave() {
+      return this.flushAllEdits()
+    },
+    finishRouteLeave() {
+      this.showAdvancedOps = false
+      this.discardDrawer()
+    },
+    onDocumentPointerDown(event) {
+      if (this.$el?.contains(event.target)) workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+    },
     buildQuery() {
       return this.buildHeaderQuery()
     },

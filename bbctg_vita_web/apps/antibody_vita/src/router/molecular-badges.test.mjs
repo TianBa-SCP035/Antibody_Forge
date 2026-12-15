@@ -36,6 +36,16 @@ test('父级只汇总可见子菜单，计数消失时清掉旧角标，不改�
   }
 })
 
+test('没有未读和未读数不变的菜单不会重复写入，变化时只更新对应角标', () => {
+  const empty = Object.freeze({ path: '/molecular-cell/group-a' })
+  const stable = Object.freeze({
+    path: '/molecular-cell/lnp-order', badge: '3', badgeType: 'normal', badgeVariants: 'destructive',
+  })
+  const updated = { path: '/molecular-cell/lnp-weekly' }
+  paintUnread([empty, stable, updated], { lnp_order: 3, lnp_weekly: 1 })
+  assert.equal(updated.badge, '1')
+})
+
 test('路由、入口和审核动作区分管理人、总管理与超管', () => {
   for (const user of [
     { job_no: ' BJ1404 ' },

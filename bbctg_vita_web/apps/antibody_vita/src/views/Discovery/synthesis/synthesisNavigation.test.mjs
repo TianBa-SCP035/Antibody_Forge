@@ -18,9 +18,11 @@ const navigation = methods.filter(node => [
   'rowActionLayout', 'openRecordDetail', 'onSheetKeydownCapture',
   'loadAssayBreakdown', 'assayCount', 'pickAssayBreakdown', 'handleViewGroup',
   'beginFlowCell', 'onFlowCellKeydown', 'commitFlowCell',
+  'prepareRouteLeave', 'finishRouteLeave', 'closeResultStage',
 ].includes(node.key.name))
   .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
 const actions = runInNewContext(`({${navigation}})`, {
+  ElMessage: { warning() {} },
   cancelledMode, withCancelledMode, synthesisActionLayout, setTimeout, clearTimeout, notifyApiError: assert.fail,
 })
 
@@ -34,11 +36,67 @@ test('待办在工作台、Excel 和抽屉中都能调用状态展示方法', ()
   const setup = scriptAst.find(node => node.type === 'ExportDefaultDeclaration')
     .declaration.properties.find(node => node.key.name === 'setup')
   const bindings = runInNewContext(`({${descriptor.script.content.slice(setup.start, setup.end)}}).setup()`, {
-    useUserStore: () => ({}), DRAFT_ACTION_TITLE: '', Download: {}, Refresh: {}, VHH_STATUS_OPTIONS: [],
+    useDrawerRouteGuard() {}, useUserStore: () => ({}), DRAFT_ACTION_TITLE: '', Download: {}, Refresh: {}, VHH_STATUS_OPTIONS: [],
     fetchSynthesisRecordedTargets: () => {}, flowPageStatusText, flowPageStatusTone,
   })
   for (const formatter of [flowPageStatusText, flowPageStatusTone]) {
     assert.equal(bindings[formatter.name]('待检测'), formatter('待检测'))
+  }
+})
+
+test('离开合成页前保留未提交的弹窗，离开后清理预览并使旧请求失效', () => {
+  const vm = {
+    ...actions, $refs: { resultDialog: { pendingUploads: 1 } },
+    cellLineVisible: true, cellLineRow: { text: '原值' }, cellLineField: 'text', cellLineDraft: '原值',
+    assayBreakdownRequest: createLatestRequest(), assayBreakdownVisible: true,
+    pairingVisible: true, plateLayoutVisible: true, resultVisible: true, resultStage: {},
+    affinityPreviewZipId: 7, affinityFileRequest: 10, resultSession: 2,
+  }
+  assert.equal(vm.prepareRouteLeave(), false)
+  vm.$refs.resultDialog.pendingUploads = 0
+  vm.cellLineDraft = '未提交'
+  assert.equal(vm.prepareRouteLeave(), false)
+  assert.equal(vm.cellLineVisible, true)
+  vm.cellLineDraft = '原值'
+  assert.equal(vm.prepareRouteLeave(), true)
+  assert.equal(vm.resultVisible, true)
+  vm.finishRouteLeave()
+  for (const key of ['cellLineVisible', 'assayBreakdownVisible', 'pairingVisible', 'plateLayoutVisible', 'resultVisible']) {
+    assert.equal(vm[key], false)
+  }
+  assert.equal(vm.affinityPreviewZipId, null)
+  assert.equal(vm.resultStage, null)
+  assert.equal(vm.affinityFileRequest, 11)
+  assert.equal(vm.resultSession, 3)
+})
+
+test('首次挂载即显示的预览也会加载；关闭再切单时，旧回包不会覆盖当前行', async () => {
+  for (const file of ['SynthesisPairingDialog.vue', 'SynthesisResultDialog.vue', 'SynthesisPlateLayoutDialog.vue']) {
+    const { descriptor: dialog } = parse(readFileSync(new URL(file, import.meta.url), 'utf8'), { filename: file })
+    const nodes = compileScript(dialog, { id: file }).scriptAst.find(n => n.type === 'ExportDefaultDeclaration').declaration.properties
+    const source = nodes.filter(n => ['computed', 'methods', 'watch', 'data'].includes(n.key.name))
+      .map(n => dialog.script.content.slice(n.start, n.end)).join(',')
+    const old = Promise.withResolvers()
+    const load = id => id === 1 ? old.promise : { id, items: [{ id }], files: [{ id }], plates: [{ id }] }
+    const options = runInNewContext(`({${source}})`, {
+      fetchSynthesisTransfectionPairs: load, listSynthesisFiles: load, fetchSynthesisPlateLayoutPreview: load,
+      notifyApiError: assert.fail,
+    })
+    const vm = { ...options.data(), ...options.methods, modelValue: true, row: { id: 1 }, $emit() {} }
+    for (const [key, get] of Object.entries(options.computed)) Object.defineProperty(vm, key, { get })
+    const watcher = options.watch.visibleId
+    assert.equal(watcher.immediate, true)
+    const first = vm[watcher.handler]()
+    assert.equal(vm.loading, true)
+    vm.modelValue = false
+    await vm[watcher.handler]()
+    vm.row = { id: 2 }
+    vm.modelValue = true
+    await vm[watcher.handler]()
+    old.resolve({ id: 1, items: [], files: [], plates: [] })
+    await first
+    assert.equal((vm.items || vm.files || vm.plates)[0]?.id, 2, file)
+    assert.equal(vm.loading, false)
   }
 })
 

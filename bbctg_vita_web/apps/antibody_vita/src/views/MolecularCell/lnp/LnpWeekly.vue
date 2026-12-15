@@ -235,7 +235,8 @@
       size="min(640px, 100vw)"
       label-width="108px"
       title-mark
-      :title="editingRow?.project_code || '每周需求推送'"
+      :title="editingRow?.project_code || '每周需求详情'"
+      :meta="[editingRow?.status, editingRow?.confirmed_by].filter(Boolean).join(' · ')"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrev"
@@ -254,12 +255,6 @@
         >
           确认
         </ElButton>
-      </template>
-      <template #meta>
-        <p v-if="editingRow" class="drawer-header-meta">
-          {{ editingRow.status }}
-          <template v-if="editingRow.confirmed_by"> · {{ editingRow.confirmed_by }}</template>
-        </p>
       </template>
       <template #field="{ field }">
         <span class="drawer-readonly">
@@ -307,7 +302,7 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="returnVisible" :title="canEdit ? '回库' : '回库预览'" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body>
+    <ElDialog :model-value="returnVisible" :title="canEdit ? '回库' : '回库预览'" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body @update:model-value="setReturnVisible">
       <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。<template v-if="canEdit">点确认才从出库总量里减，库存位置不动。</template></p>
       <ul v-if="returnNotes.length" class="yield-notes">
         <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
@@ -394,7 +389,18 @@
       </template>
     </ElDialog>
 
-    <ElDialog v-model="yieldVisible" :title="canEdit ? '得率计算' : '查看公式'" class="lnp-weekly-dialog" width="min(640px, calc(100vw - 24px))" top="5vh" append-to-body>
+    <ElDialog
+      :model-value="yieldVisible"
+      :title="canEdit ? '得率计算' : '查看公式'"
+      class="lnp-weekly-dialog"
+      width="min(640px, calc(100vw - 24px))"
+      top="5vh"
+      append-to-body
+      :close-on-click-modal="!yieldCalculating && !yieldCheckingOut"
+      :close-on-press-escape="!yieldCalculating && !yieldCheckingOut"
+      :show-close="!yieldCalculating && !yieldCheckingOut"
+      @update:model-value="setYieldVisible"
+    >
       <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库，按这一周已算出的行申请，不看清单勾选。</template></p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
@@ -402,12 +408,13 @@
         <span v-else>{{ showText(item.formula) }}</span>
         <span v-if="!item.in_week" class="sample-tag">这周没有</span>
       </div>
-      <p v-if="!yieldRows.length" class="page-subtitle">这一周还没有脂质，也没有存过公式。</p>
+      <p v-if="yieldLoading" class="page-subtitle" role="status">正在加载公式…</p>
+      <p v-else-if="!yieldRows.length" class="page-subtitle">这一周还没有脂质，也没有存过公式。</p>
       <ul v-if="yieldNotes.length" class="yield-notes">
         <li v-for="(item, index) in yieldNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
       <template v-if="canEdit" #footer>
-        <ElButton :loading="yieldCalculating" @click="runYield">计算</ElButton>
+        <ElButton :loading="yieldCalculating" :disabled="yieldLoading" @click="runYield">计算</ElButton>
         <ElButton type="primary" :disabled="!yieldReady" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
       </template>
     </ElDialog>
@@ -461,7 +468,7 @@ import {
 } from '#/api/molecularLnpWeekly'
 import {
   WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
-  WorkbenchStatusEditor, workbenchHeaderMenuMixin, workbenchRowClickMixin,
+  WorkbenchStatusEditor, useDrawerRouteGuard, workbenchHeaderMenuMixin, workbenchRowClickMixin,
 } from '#/components/workbench'
 import { orderListHeaders } from '../orderListHeaders'
 import { hasAccessCode } from '#/utils/accessCode'
@@ -529,6 +536,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
+    useDrawerRouteGuard()
     return { Delete, Download, Upload }
   },
   data() {
@@ -564,13 +572,18 @@ export default {
       listQuery: { page: 1, limit: 100, keyword: '', export_status: '' },
       drawerVisible: false,
       editingRow: null,
+      drawerSeq: 0,
       yieldVisible: false,
+      yieldSeq: 0,
+      yieldLoading: false,
+      yieldBaseline: new Map(),
       yieldCalculating: false,
       yieldCheckingOut: false,
       yieldReady: false,
       yieldRows: [],
       yieldNotes: [],
       returnVisible: false,
+      returnSeq: 0,
       returnLoading: false,
       returnBatching: false,
       returningId: null,
@@ -664,14 +677,12 @@ export default {
       return [
         {
           title: '当周信息',
-          queue: true,
           fields: [
             { key: 'week_start', label: '当周周一' },
             { key: 'dose_date', label: '计划日期' },
-            { key: 'project_code', label: '项目编号' },
-            { key: 'owner_name', label: '项目负责人' },
             { key: 'target_name', label: '靶点' },
             { key: 'species', label: '种属' },
+            { key: 'owner_name', label: '项目负责人' },
             ...(this.editingRow?.gap_note ? [{ key: 'gap_note', label: '说明', wide: true }] : []),
           ],
         },
@@ -682,9 +693,9 @@ export default {
             { key: 'single_amount', label: '单次免疫量' },
             { key: 'immune_times', label: '免疫次数' },
             { key: 'lipid', label: '脂质' },
-            { key: 'other_component', label: '其它添加组分' },
             { key: 'segment_choice', label: '区段选择' },
             { key: 'rna_kind', label: 'mRNA类型' },
+            { key: 'other_component', label: '其它添加组分', wide: true },
             { key: 'cage_position', label: '笼位', wide: true },
             { key: 'stock_location', label: '库存位置', wide: true },
             { key: 'lnp_prep_volume', label: 'LNP定容体积', wide: true },
@@ -723,11 +734,27 @@ export default {
   created() {
     this.getList()
   },
-  beforeUnmount() {
-    this.closePreview()
-  },
   methods: {
     showPrepVolume,
+    prepareRouteLeave() {
+      if (this.confirming || this.confirmingId || this.returnBatching || this.returningId
+        || this.yieldCalculating || this.yieldCheckingOut || this.importing || this.generating
+        || this.deletingId || this.rejectingId || this.exporting) {
+        ElMessage.warning('操作正在处理，请完成后再切页')
+        return false
+      }
+      if (this.canEdit && this.yieldVisible && this.yieldRows.some(({ lipid, formula }) => formula !== this.yieldBaseline.get(lipid))) {
+        ElMessage.warning('公式尚未保存，请先保存或关闭弹窗')
+        return false
+      }
+      return true
+    },
+    finishRouteLeave() {
+      this.setDrawerVisible(false)
+      this.closePreview()
+      this.setReturnVisible(false)
+      this.setYieldVisible(false)
+    },
     display(key) {
       const value = this.editingRow?.[key]
       if (key === 'lnp_prep_volume') return showPrepVolume(value)
@@ -798,23 +825,27 @@ export default {
       this.syncCheckedIds()
       if (!this.editingRow) return
       const fresh = this.list.find((item) => item.id === this.editingRow.id)
-      this.editingRow = fresh ? { ...fresh } : null
-      if (!fresh) this.drawerVisible = false
+      if (fresh) this.editingRow = { ...fresh }
+      else this.setDrawerVisible(false)
     },
     openDrawer(row, _column, event) {
       if (event && this.workbenchRowClickIgnored(event)) return
       const selection = event?.view?.getSelection()
       if (selection && !selection.isCollapsed && selection.containsNode(event.target, true)) return
+      this.drawerSeq += 1
       this.editingRow = { ...row }
       this.drawerVisible = true
     },
     setDrawerVisible(visible) {
       this.drawerVisible = visible
-      if (!visible) this.editingRow = null
+      if (!visible) {
+        this.drawerSeq += 1
+        this.editingRow = null
+      }
     },
     shiftEditor(step) {
       const next = this.list[this.editorIndex + step]
-      if (next) this.editingRow = { ...next }
+      if (next) this.openDrawer(next)
     },
     onMonthChange() {
       const preferred = defaultWeekMonday(new Date())
@@ -836,13 +867,13 @@ export default {
     },
     clearWeek() {
       this.closePreview()
+      this.setReturnVisible(false)
       this.weekStart = ''
       this.list = []
       this.total = 0
       this.progress = null
       this.checkedIds = []
-      this.drawerVisible = false
-      this.editingRow = null
+      this.setDrawerVisible(false)
     },
     async exportSheet(row = null) {
       if (!this.canView || this.exporting || this.loading || !this.weekStart) return
@@ -934,33 +965,57 @@ export default {
         ElMessage.warning('先等这周的清单加载完')
         return
       }
+      if (this.yieldVisible) return
+      const seq = ++this.yieldSeq
+      const week = this.weekStart
       this.yieldVisible = true
+      this.yieldLoading = true
       this.yieldReady = false
       this.yieldNotes = []
       try {
-        const data = await fetchLnpYieldFormulas({ week_start: this.weekStart })
+        const data = await fetchLnpYieldFormulas({ week_start: week })
+        if (seq !== this.yieldSeq || week !== this.weekStart) return
         this.yieldRows = (data?.items || []).map((item) => ({
           lipid: item.lipid,
           formula: item.formula || '',
           in_week: item.in_week !== false,
         }))
+        this.yieldBaseline = new Map(this.yieldRows.map(({ lipid, formula }) => [lipid, formula]))
       } catch (error) {
-        notifyApiError(error, { messages: { default: '加载得率公式失败' } })
+        if (seq === this.yieldSeq && week === this.weekStart) {
+          notifyApiError(error, { messages: { default: '加载得率公式失败' } })
+        }
+      } finally {
+        if (seq === this.yieldSeq) this.yieldLoading = false
       }
     },
+    setYieldVisible(visible) {
+      if (visible) return
+      this.yieldSeq += 1
+      this.yieldVisible = false
+      this.yieldLoading = false
+      this.yieldRows = []
+      this.yieldBaseline.clear()
+      this.yieldReady = false
+      this.yieldNotes = []
+    },
     async runYield() {
-      if (!this.canEdit || !this.weekStart || this.yieldCalculating) return
+      if (!this.canEdit || !this.weekStart || this.yieldCalculating || this.yieldLoading) return
+      const seq = this.yieldSeq
+      const formulas = this.yieldRows.map(({ lipid, formula }) => ({ lipid, formula }))
       this.yieldCalculating = true
       this.yieldNotes = []
       try {
         const result = await calculateLnpYield({
           week_start: this.weekStart,
-          formulas: this.yieldRows.map((item) => ({ lipid: item.lipid, formula: item.formula })),
+          formulas,
         })
+        if (seq !== this.yieldSeq) return
         const formulaErrors = (result?.formula_errors || []).map((item) => ({
           reason: [item.lipid, item.reason].filter(Boolean).join(' '),
         }))
         this.yieldNotes = [...formulaErrors, ...(result?.failed || [])]
+        if (!formulaErrors.length) this.yieldBaseline = new Map(formulas.map(({ lipid, formula }) => [lipid, formula]))
         const calcCount = Number(result?.calculated || 0)
         this.yieldReady = calcCount > 0
         const failed = this.yieldNotes.length
@@ -974,9 +1029,11 @@ export default {
     },
     async runCheckout() {
       if (!this.canEdit || !this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
+      const seq = this.yieldSeq
       this.yieldCheckingOut = true
       try {
         const result = await checkoutLnpYield({ week_start: this.weekStart })
+        if (seq !== this.yieldSeq) return
         this.yieldNotes = result?.notes || []
         this.yieldReady = false
         ElMessage.success(`提出库 ${result?.created || 0} 张`)
@@ -1013,31 +1070,43 @@ export default {
       this.returnVisible = true
       await this.loadReturns()
     },
-    async loadReturns() {
-      if (!this.weekStart) return
+    setReturnVisible(visible) {
+      if (visible) return
+      this.returnSeq += 1
+      this.returnVisible = false
+      this.returnLoading = false
+      this.returnRows = []
+      this.returnNotes = []
+    },
+    async loadReturns(extra = []) {
+      if (!this.returnVisible || !this.weekStart) return
+      const seq = ++this.returnSeq
+      const week = this.weekStart
       this.returnLoading = true
       try {
-        const data = await fetchLnpWeeklyReturns({ week_start: this.weekStart })
+        const data = await fetchLnpWeeklyReturns({ week_start: week })
+        if (seq !== this.returnSeq || week !== this.weekStart) return
         this.returnRows = data?.items || []
-        this.returnNotes = this.returnNoteList(data)
+        this.returnNotes = this.returnNoteList(data, extra)
       } catch (error) {
-        notifyApiError(error, { messages: { default: '加载回库清单失败' } })
+        if (seq === this.returnSeq && week === this.weekStart) {
+          notifyApiError(error, { messages: { default: '加载回库清单失败' } })
+        }
       } finally {
-        this.returnLoading = false
+        if (seq === this.returnSeq) this.returnLoading = false
       }
     },
     async confirmReturnRow(row) {
       if (!this.canEdit || !row?.weekly_id || row.returned || this.returningId) return
+      const seq = this.returnSeq
       this.returningId = row.weekly_id
       try {
         const result = await confirmLnpWeeklyReturn(row.weekly_id)
         if (result?.already) ElMessage.success('已经回库过')
         else if (result?.ok) ElMessage.success('已回库')
         else ElMessage.warning(this.noteText(result?.note) || '这一行没有回库')
-        const data = await fetchLnpWeeklyReturns({ week_start: this.weekStart })
-        this.returnRows = data?.items || []
         const extra = result?.note && !result?.ok ? [result.note] : []
-        this.returnNotes = this.returnNoteList(data, extra)
+        if (seq === this.returnSeq) await this.loadReturns(extra)
       } catch (error) {
         notifyApiError(error, { messages: { default: '回库失败' } })
       } finally {
@@ -1046,19 +1115,22 @@ export default {
     },
     async confirmReturnBatch() {
       if (!this.canEdit || !this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
-      try {
-        await ElMessageBox.confirm(
-          `这一周还有 ${this.pendingReturnRows.length} 行未回库、退回量大于 0。确认后从对应出库总量里减。对不上或减不掉的会跳过。`,
-          '批量回库',
-          { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
-        )
-      } catch {
-        return
-      }
-      if (!this.canEdit) return
+      const seq = this.returnSeq
+      const week = this.weekStart
       this.returnBatching = true
       try {
-        const result = await confirmLnpWeeklyReturnBatch({ week_start: this.weekStart })
+        try {
+          await ElMessageBox.confirm(
+            `这一周还有 ${this.pendingReturnRows.length} 行未回库、退回量大于 0。确认后从对应出库总量里减。对不上或减不掉的会跳过。`,
+            '批量回库',
+            { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
+          )
+        } catch {
+          return
+        }
+        if (!this.canEdit || seq !== this.returnSeq || week !== this.weekStart) return
+        const result = await confirmLnpWeeklyReturnBatch({ week_start: week })
+        if (seq !== this.returnSeq || week !== this.weekStart) return
         this.returnRows = result?.items || []
         this.returnNotes = this.returnNoteList(
           { notes: result?.missing || [], items: result?.items || [] },
@@ -1074,6 +1146,7 @@ export default {
     },
     async deleteRow(row) {
       if (!this.canManage || !row?.id || row.sample || this.deletingId) return
+      const seq = this.drawerSeq
       const label = row.project_code || '这一行'
       try {
         await ElMessageBox.confirm(
@@ -1084,12 +1157,12 @@ export default {
       } catch {
         return
       }
+      if (seq !== this.drawerSeq) return
       this.deletingId = row.id
       try {
         await deleteLnpWeekly(row.id)
         if (this.editingRow?.id === row.id) {
-          this.drawerVisible = false
-          this.editingRow = null
+          this.setDrawerVisible(false)
         }
         ElMessage.success('已删除')
         await this.getList()
@@ -1101,6 +1174,7 @@ export default {
     },
     async rejectRow(row) {
       if (!this.canReject || !row?.id || row.sample || this.rejectingId) return
+      const seq = this.drawerSeq
       const label = row.project_code || '这一行'
       try {
         await ElMessageBox.confirm(
@@ -1111,12 +1185,12 @@ export default {
       } catch {
         return
       }
+      if (seq !== this.drawerSeq) return
       this.rejectingId = row.id
       try {
         await rejectLnpWeekly(row.id)
         if (this.editingRow?.id === row.id) {
-          this.drawerVisible = false
-          this.editingRow = null
+          this.setDrawerVisible(false)
         }
         ElMessage.success('已驳回，中转可以再确认')
         await this.getList()
@@ -1184,10 +1258,11 @@ export default {
     async confirmRow() {
       if (this.confirmingId || this.confirming || this.previewVisible || !this.canConfirm || !this.ownsRow(this.editingRow) || this.editingRow?.status === '已确认') return
       const rowId = this.editingRow.id
+      const seq = this.drawerSeq
       this.confirmingId = rowId
       try {
         const saved = await confirmLnpWeekly(rowId)
-        if (this.editingRow?.id === rowId) {
+        if (seq === this.drawerSeq && this.editingRow?.id === rowId) {
           this.editingRow = { ...saved }
         }
         ElMessage.success('已确认，之后不能再改')

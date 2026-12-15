@@ -573,7 +573,7 @@ $namespace: vben;
       }
 
       & > .#{$namespace}-sub-menu {
-        & > .#{$namespace}-menu {
+        & > .menu-collapse > .#{$namespace}-menu {
           & > .#{$namespace}-menu-item {
             padding-left: calc(
               0px + var(--menu-item-indent) + var(--menu-level) *

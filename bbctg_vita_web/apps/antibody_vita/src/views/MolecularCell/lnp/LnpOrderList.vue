@@ -239,7 +239,6 @@
       label-width="108px"
       title-mark
       :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
-      :meta="[editingRow?.project_code, editingRow?.owner_name].filter(Boolean).join(' · ')"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrev"
@@ -381,6 +380,7 @@ import {
   WorkbenchHeaderMenu,
   WorkbenchStatusEditor,
   workbenchHeaderMenuMixin,
+  useDrawerRouteGuard,
   workbenchRowClickMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
@@ -465,6 +465,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
+    useDrawerRouteGuard()
     return { Delete, Plus }
   },
   data() {
@@ -514,7 +515,6 @@ export default {
       return [
         {
           title: '工单信息',
-          queue: true,
           fields: [
             { key: 'order_kind', label: '类型', options: ['常规', '冲击'] },
             { key: 'status', label: '状态', options: this.statuses },
@@ -543,7 +543,7 @@ export default {
             { key: 'lnp_prep_volume', label: 'LNP定容体积' },
             { key: 'adjuvant_name', label: '佐剂' },
             { key: 'lipid', label: '脂质体' },
-            { key: 'other_component', label: '其它添加组分', wide: true },
+            { key: 'other_component', label: '其它添加组分', wide: true, multiline: true },
             { key: 'gap_note', label: '说明', wide: true, multiline: true },
           ],
         },
@@ -565,6 +565,24 @@ export default {
   },
   methods: {
     showPrepVolume,
+    async prepareRouteLeave() {
+      if (this.creating || this.pulling || this.deletingId || this.stamping) {
+        ElMessage.warning('操作正在处理，请完成后再切页')
+        return false
+      }
+      if (this.saveFailed || !await this.flushOrderEdits()) {
+        ElMessage.warning('仍有修改未保存，请处理后再切页')
+        return false
+      }
+      return true
+    },
+    finishRouteLeave() {
+      this.navigationSeq += 1
+      this.drawerVisible = false
+      this.editingRow = null
+      this.mrnaSelectOpenId = null
+      this.mrnaBlurWaitingId = null
+    },
     display(key) {
       const value = this.editingRow?.[key]
       if (key === 'lnp_prep_volume') return showPrepVolume(value)
@@ -721,9 +739,9 @@ export default {
     async createOrder() {
       if (!this.canEdit || this.creating) return
       this.creating = true
+      const seq = ++this.navigationSeq
       try {
-        if (!(await this.flushOrderEdits())) return
-        const seq = ++this.navigationSeq
+        if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
         const saved = await saveLnpOrder({})
         await this.getList()
         if (seq !== this.navigationSeq || this.dirtyKeys().length) return
@@ -897,6 +915,7 @@ export default {
     },
     async deleteRow(row) {
       if (!this.canManage || !row?.id || this.deletingId) return
+      const seq = this.navigationSeq
       try {
         await ElMessageBox.confirm(
           `确认删除 ${row.lnp_order_id || '这一张'}？只删这一张下单，不能恢复。`,
@@ -906,6 +925,7 @@ export default {
       } catch {
         return
       }
+      if (seq !== this.navigationSeq) return
       this.deletingId = row.id
       try {
         await deleteLnpOrder(row.id)

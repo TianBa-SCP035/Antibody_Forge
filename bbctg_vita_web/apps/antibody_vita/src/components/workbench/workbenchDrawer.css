@@ -33,6 +33,10 @@
 .workbench-drawer .el-drawer__body {
   padding: 4px 16px 16px;
 }
+.workbench-drawer.is-compact-detail .el-drawer__header {
+  padding-block: 12px 10px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
 .workbench-drawer.is-compact-detail .drawer-header-meta {
   margin: 0;
   color: var(--el-text-color-secondary);
@@ -41,8 +45,6 @@
   overflow-wrap: anywhere;
 }
 .workbench-drawer.is-compact-detail .drawer-heading {
-  max-height: 20vh;
-  overflow-y: auto;
   user-select: text;
 }
 .workbench-drawer.is-compact-detail .drawer-record-actions,
@@ -68,14 +70,14 @@
   color: var(--el-text-color-primary);
 }
 .workbench-drawer-overlay,
-.el-overlay:has(.workbench-drawer) {
+.el-overlay:not(.workbench-drawer-modal):has(.workbench-drawer) {
   pointer-events: none !important;
   background: transparent !important;
 }
 .workbench-drawer-overlay .el-overlay-dialog,
 .workbench-drawer-overlay .el-drawer__container,
-.el-overlay:has(.workbench-drawer) .el-overlay-dialog,
-.el-overlay:has(.workbench-drawer) .el-drawer__container {
+.el-overlay:not(.workbench-drawer-modal):has(.workbench-drawer) .el-overlay-dialog,
+.el-overlay:not(.workbench-drawer-modal):has(.workbench-drawer) .el-drawer__container {
   pointer-events: none;
 }
 .workbench-drawer-overlay .el-drawer,

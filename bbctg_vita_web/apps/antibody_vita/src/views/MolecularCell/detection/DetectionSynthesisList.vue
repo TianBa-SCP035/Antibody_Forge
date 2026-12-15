@@ -227,24 +227,20 @@
     <WorkbenchDrawer
       v-model="drawerVisible"
       compact-detail
-      size="560px"
+      size="min(560px, 100vw)"
       label-width="96px"
       title-mark
-      :title="editingRow?.detection_order_id || '检测与合成'"
+      :title="detailDrawerTitle"
+      :meta="detailDrawerMeta"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
+      :before-close="closeDrawer"
       @shift="openDetail(list[editingIndex + $event])"
     >
-      <template #meta>
-        <p v-if="editingRow" class="drawer-header-meta">
-          {{ editingRow.status }}<template v-if="editingRow.conclusion"> · {{ editingRow.conclusion }}</template>
-          <template v-if="editingRow.synthesis_order_id"> · {{ editingRow.synthesis_order_id }}</template>
-        </p>
-      </template>
-      <template #actions>
-        <div v-if="editingRow && canManage" class="drawer-record-actions">
+      <template v-if="editingRow && canManage" #actions>
+        <div class="drawer-record-actions">
           <DetectionRowActions
             :row="editingRow"
             can-edit
@@ -267,7 +263,7 @@
         <span v-else-if="field.key === 'source_discovery_id'" class="drawer-readonly">{{ editingRow.source_discovery_id || '—' }}</span>
         <DetectionDrawerField
           v-else
-          :key="editingRow.id"
+          :key="`${detailOpenSeq}-${editingRow.id}`"
           v-model="editingRow[field.key]"
           :field="field"
           :editable="canEditField(editingRow, field.key)"
@@ -279,7 +275,8 @@
       </template>
       <template #after-fields>
         <DetectionOrderFiles
-          :key="editingRow.id"
+          ref="orderFiles"
+          :key="`${detailOpenSeq}-${editingRow.id}`"
           :row="editingRow"
           :can-edit="canEdit"
           @files-change="applyOrder($event, ['files'])"
@@ -288,22 +285,26 @@
     </WorkbenchDrawer>
 
     <WorkbenchDrawer
-      v-model="plateVisible"
+      :model-value="plateVisible"
       compact-detail
       class="plate-drawer"
       size="min(720px, 100vw)"
       :title="plateTitle"
+      :meta="plateMeta"
       :row="plateRow"
       :sections="plateSections"
       :navigation="false"
+      @update:model-value="onPlateVisible"
     >
-      <template #meta>
-        <p v-if="plateRow" class="drawer-header-meta">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
-      </template>
       <template #before-fields>
+        <div v-if="plateProjectCode" class="plate-summary">
+          <span class="plate-summary-label">项目编号</span>
+          <span class="drawer-readonly">{{ plateProjectCode }}</span>
+        </div>
+        <p class="plate-hint">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
         <TransfectionPcrRows
           v-if="plateRow"
-          :key="plateRow.id"
+          :key="`${plateOpenSeq}-${plateRow.id}`"
           :order-id="plateRow.id"
           :rows="plateRow.pcr_rows || []"
           :can-edit="false"
@@ -312,9 +313,25 @@
       </template>
     </WorkbenchDrawer>
 
-    <DetectionProductDrawer ref="product" v-model="productVisible" :row="productRow" :can-edit="canEdit" />
+    <DetectionProductDrawer
+      ref="product"
+      :model-value="productVisible"
+      :row="productRow"
+      :open-token="productOpenSeq"
+      :can-edit="canEdit"
+      @update:model-value="onProductVisible"
+    />
 
-    <ElDialog v-model="handoffVisible" title="交接" width="min(420px, 94vw)" append-to-body>
+    <ElDialog
+      :model-value="handoffVisible"
+      title="交接"
+      width="min(420px, 94vw)"
+      append-to-body
+      :close-on-click-modal="!handoffSaving"
+      :close-on-press-escape="!handoffSaving"
+      :show-close="!handoffSaving"
+      @update:model-value="onHandoffVisible"
+    >
       <p class="plate-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
       <div class="handoff-form">
         <label>送测转码</label>
@@ -325,7 +342,7 @@
         <ElInput v-model="handoffForm.batch_label" maxlength="255" />
       </div>
       <template #footer>
-        <ElButton @click="handoffVisible = false">取消</ElButton>
+        <ElButton :disabled="handoffSaving" @click="closeHandoff()">取消</ElButton>
         <ElButton type="primary" :loading="handoffSaving" @click="submitHandoff">交接</ElButton>
       </template>
     </ElDialog>
@@ -366,6 +383,7 @@ import {
   WorkbenchTableCard,
   WorkbenchViewToggle,
   workbenchCrudMixin,
+  useDrawerRouteGuard,
   workbenchDrawerMixin,
   workbenchExcelMixin,
   workbenchHeaderMenuMixin,
@@ -388,11 +406,16 @@ import {
   DATE_STAMP_KEYS,
   DETECTION_DRAWER_SECTIONS,
   DETECTION_VIEW_PREFS_KEY,
+  detectionOrderMeta,
+  detectionOrderTitle,
   detectionTableLayout,
   EDITABLE_KEYS,
   FIELDS,
   HEADER_MENU_COLUMNS,
   PLACE_MISSING_AFTER,
+  plateDrawerMeta,
+  plateDrawerProjectCode,
+  plateDrawerTitle,
   PROGRESS_OPTIONS,
   progressTone,
   SHEET_COLUMN_ORDER,
@@ -453,6 +476,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
+    useDrawerRouteGuard()
     return { progressTone, View }
   },
   data() {
@@ -461,9 +485,17 @@ export default {
       placeMissingAfter: PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
       loading: false,
+      listLoaded: false,
+      needsReloadOnActivate: false,
+      pageActive: true,
       showAdvancedOps: false,
       batchSaving: false,
       openSeq: 0,
+      detailOpenSeq: 0,
+      plateOpenSeq: 0,
+      productOpenSeq: 0,
+      leaveGuardPromise: null,
+      leaveApprovedSeq: -1,
       list: [],
       total: 0,
       stats: { 进行中: 0, 结题: 0, 已合成: 0, 已结题: 0, 可合成: 0 },
@@ -473,6 +505,7 @@ export default {
       handoffVisible: false,
       handoffSaving: false,
       handoffRow: null,
+      handoffInitial: null,
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
       plateVisible: false,
       plateRow: null,
@@ -514,14 +547,42 @@ export default {
     editorSections() {
       return DETECTION_DRAWER_SECTIONS
     },
+    detailDrawerTitle() {
+      return detectionOrderTitle(this.editingRow, '检测与合成')
+    },
+    detailDrawerMeta() {
+      return detectionOrderMeta(this.editingRow, this.detailDrawerTitle)
+    },
     plateTitle() {
-      const row = this.plateRow
-      if (!row) return '板号与重轻链'
-      return row.project_code || row.detection_order_id || '板号与重轻链'
+      return plateDrawerTitle(this.plateRow)
+    },
+    plateMeta() {
+      return plateDrawerMeta(this.plateRow)
+    },
+    plateProjectCode() {
+      return plateDrawerProjectCode(this.plateRow)
     },
   },
   created() {
     this.getList()
+  },
+  mounted() {
+    this.pageActive = true
+    if (typeof window !== 'undefined') window.addEventListener('beforeunload', this.onBeforeUnload)
+  },
+  activated() {
+    this.pageActive = true
+    if (typeof window !== 'undefined') window.addEventListener('beforeunload', this.onBeforeUnload)
+    if (this.needsReloadOnActivate || (this.listLoaded && this.isListDataStale?.())) {
+      this.needsReloadOnActivate = false
+      this.getList({ flushEditor: false })
+    }
+  },
+  deactivated() {
+    if (typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onBeforeUnload)
+  },
+  beforeUnmount() {
+    if (typeof window !== 'undefined') window.removeEventListener('beforeunload', this.onBeforeUnload)
   },
   methods: {
     buildQuery() {
@@ -643,36 +704,157 @@ export default {
       const next = this.rowBaselines.get(row.id)
       for (const key of dirty) next[key] = old[key]
     },
+    isHandoffDirty() {
+      if (!this.handoffVisible || !this.handoffInitial) return false
+      return ['synthesis_code', 'synthetic_count', 'batch_label'].some(
+        (key) => String(this.handoffForm?.[key] ?? '') !== String(this.handoffInitial[key] ?? ''),
+      )
+    },
+    onHandoffVisible(visible) {
+      if (!visible) this.closeHandoff()
+    },
+    closeHandoff(force = false) {
+      if (!force && this.handoffSaving) return
+      this.handoffVisible = false
+      this.handoffRow = null
+      this.handoffInitial = null
+    },
+    hasPendingLeaveWork() {
+      const product = this.$refs?.product
+      return Boolean(
+        this.handoffSaving
+        || this.batchSaving
+        || Object.keys(this.stamping || {}).length > 0
+        || this.$refs?.orderFiles?.busy
+        || product?.saving
+        || product?.uploading
+        || product?.orderFileUploading
+        || (product?.editing && product.isDirty?.())
+        || this.isHandoffDirty()
+        || this.drawerDirtyFields?.().length
+        || this.rowSaveChains?.size
+        || this.sheetEditOriginal
+        || this.pendingSheetOps?.size,
+      )
+    },
+    onBeforeUnload(event) {
+      if (!this.pageActive || !this.hasPendingLeaveWork()) return
+      event.preventDefault()
+      event.returnValue = ''
+    },
+    async prepareRouteLeave() {
+      if (this.leaveApprovedSeq === this.openSeq) return true
+      if (this.leaveGuardPromise) return this.leaveGuardPromise
+      const task = (async () => {
+        if (this.handoffSaving || this.batchSaving || Object.keys(this.stamping || {}).length > 0) {
+          ElMessage.warning('操作正在处理，请完成后再切页')
+          return false
+        }
+        if (this.$refs?.orderFiles?.busy) {
+          ElMessage.warning('测序文件操作进行中，请完成后再切页')
+          return false
+        }
+        const product = this.$refs?.product
+        if (product?.saving || product?.uploading || product?.orderFileUploading) {
+          ElMessage.warning(product.uploading || product.orderFileUploading ? '文件正在上传，请完成后再切页' : '正在保存，请完成后再切页')
+          return false
+        }
+        if (this.isHandoffDirty()) {
+          ElMessage.warning('请先提交或取消交接弹窗中的填写')
+          return false
+        }
+        const pending = this.awaitRowSaves()
+        if (!await this.flushAllEdits() || !await pending || this.drawerDirtyFields().length) {
+          ElMessage.warning('未能保存当前修改，请处理后再切页')
+          return false
+        }
+        if (product?.editing && product.isDirty?.()) {
+          return await product.confirmDiscardChanges('离开当前页面将放弃未保存的产物实验修改，是否继续？', '放弃并离开')
+        }
+        return true
+      })()
+      this.leaveGuardPromise = task
+      try {
+        return await task
+      } finally {
+        if (this.leaveGuardPromise === task) this.leaveGuardPromise = null
+      }
+    },
+    finishRouteLeave() {
+      this.pageActive = false
+      this.leaveApprovedSeq = -1
+      this.openSeq += 1
+      this.showAdvancedOps = false
+      if (this.loading || !this.tabDataFetchedAt) {
+        this.needsReloadOnActivate = true
+      }
+      this.listRequest?.cancel?.()
+      this.loading = false
+      this.discardDrawer()
+      this.closePlate()
+      this.closeProduct()
+      this.closeHandoff(true)
+      this.closeHeaderMenu?.()
+    },
+    async closeDrawer(done) {
+      if (this.editingRow) {
+        if (this.$refs?.orderFiles?.busy) {
+          ElMessage.warning('测序文件操作进行中，请稍后再关闭')
+          return
+        }
+        const seq = ++this.openSeq
+        if (this.drawerDirtyFields().length || this.rowSaveChains.size || this.sheetEditOriginal || this.pendingSheetOps.size) {
+          if (!await this.flushAllEdits() || seq !== this.openSeq || !this.pageActive) return
+        }
+        this.discardDrawer()
+      }
+      done?.()
+    },
+    discardDrawer(rowId) {
+      if (rowId != null && this.editingId !== rowId) return
+      this.openSeq += 1
+      this.detailOpenSeq += 1
+      this.$refs?.orderFiles?.resetState?.()
+      workbenchDrawerMixin.methods.discardDrawer.call(this, rowId)
+    },
     async toggleViewMode() {
-      if (this.$refs.product?.editing || !await this.flushAllEdits()) return
+      if (this.$refs?.product?.editing || this.$refs?.orderFiles?.busy || !await this.flushAllEdits()) return
       this.openSeq++
       this.showAdvancedOps = false
       this.closePlate()
       this.closeProduct()
-      this.closeDrawer()
+      this.discardDrawer()
       return workbenchExcelMixin.methods.toggleViewMode.call(this)
     },
     onListLoaded(data, options) {
       workbenchCrudMixin.methods.onListLoaded.call(this, data, options)
-      if (this.plateRow) {
+      this.listLoaded = true
+      this.needsReloadOnActivate = false
+      if (this.plateVisible && this.plateRow) {
         const fresh = this.list.find((item) => item.id === this.plateRow.id)
         if (fresh) this.plateRow = fresh
         else this.closePlate()
       }
-      if (this.productRow) {
+      if (this.productVisible && this.productRow) {
         const fresh = this.list.find((item) => item.id === this.productRow.id)
         if (fresh) this.productRow = fresh
         else this.closeProduct()
       }
     },
     onDocumentPointerDown(event) {
-      workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
-      if (!this.plateVisible && !this.productVisible) return
+      // 侧栏和标签页走路由守卫；不能在路由确认前被共用的抽屉外点击关闭。
+      if (!this.$el?.contains(event.target)) return
       const target = event.target
       if (!(target instanceof Element)) return
-      if (target.closest('.el-drawer, .el-popper, .el-overlay-dialog, [role="dialog"], .project-code-btn')) return
+      if (this.drawerVisible && this.$refs?.orderFiles?.busy) {
+        this.rememberRowPress(event)
+        return
+      }
+      workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+      if (!this.plateVisible && !this.productVisible) return
+      if (target.closest('.el-drawer, .el-popper, .el-overlay-dialog, .el-message-box, .el-overlay-message-box, [role="dialog"], .project-code-btn')) return
       this.closePlate()
-      if (!this.$refs.product?.editing) this.closeProduct()
+      if (!this.$refs?.product?.editing) this.closeProduct()
     },
     onWorkbenchRowClick(row, column, event) {
       if (this.workbenchRowClickIgnored(event)) return
@@ -690,40 +872,52 @@ export default {
     },
     async rowToOpen(row) {
       const seq = ++this.openSeq
-      if (!row?.id || this.$refs.product?.editing || !await this.flushAllEdits()) return null
-      if (seq !== this.openSeq || this.listDisposed) return null
+      if (!this.pageActive || !row?.id || this.$refs?.product?.editing || this.$refs?.orderFiles?.busy || !await this.flushAllEdits()) return null
+      if (seq !== this.openSeq || this.listDisposed || !this.pageActive) return null
       return this.list.find(item => item.id === row.id)
     },
     async openPlate(row) {
       const target = await this.rowToOpen(row)
       if (!target) return
       this.closeProduct()
-      this.closeDrawer()
+      this.discardDrawer()
+      this.plateOpenSeq += 1
       this.plateRow = target
       this.plateVisible = true
     },
     closePlate() {
+      this.plateOpenSeq += 1
       this.plateVisible = false
       this.plateRow = null
+    },
+    onPlateVisible(visible) {
+      if (!visible) this.closePlate()
     },
     async openDetail(row) {
       const target = await this.rowToOpen(row)
       if (!target) return
       this.closePlate()
       this.closeProduct()
+      this.detailOpenSeq += 1
       this.openDrawer(target)
     },
     async openProduct(row) {
       const target = await this.rowToOpen(row)
       if (!target) return
       this.closePlate()
-      this.closeDrawer()
+      this.discardDrawer()
+      this.productOpenSeq += 1
       this.productRow = target
       this.productVisible = true
     },
     closeProduct() {
+      this.productOpenSeq += 1
+      this.$refs?.product?.resetForClose?.()
       this.productVisible = false
       this.productRow = null
+    },
+    onProductVisible(visible) {
+      if (!visible) this.closeProduct()
     },
     reset() {
       this.closeHeaderMenu()
@@ -753,8 +947,23 @@ export default {
     openSourceDiscovery(discoveryId) {
       const id = String(discoveryId || '').trim()
       if (!id || !this.canVisitDiscovery()) return
+      if (this.hasPendingLeaveWork?.()) {
+        this.navigateSourceDiscovery(id)
+        return
+      }
       rememberDiscoveryFocus(id)
       this.$router.push({ name: 'DiscoveryWorkbench' })
+    },
+    async navigateSourceDiscovery(id) {
+      const seq = this.openSeq
+      if (!await this.prepareRouteLeave() || seq !== this.openSeq || !this.pageActive) return
+      this.leaveApprovedSeq = seq
+      try {
+        rememberDiscoveryFocus(id)
+        await this.$router.push({ name: 'DiscoveryWorkbench' })
+      } finally {
+        if (this.leaveApprovedSeq === seq) this.leaveApprovedSeq = -1
+      }
     },
     async stampDate(row, field) {
       if (!DATE_STAMPS.has(field) || !row?.id) return
@@ -767,9 +976,9 @@ export default {
       this.stamping = { ...this.stamping, [token]: true }
       try {
         const saved = await stampDetectionDate(row.id, field)
-        if (saved?.id === row.id) this.applyOrder(saved, [field])
+        if (!this.listDisposed && saved?.id === row.id) this.applyOrder(saved, [field])
       } catch (error) {
-        notifyApiError(error, { messages: { default: '保存失败' } })
+        if (!this.listDisposed && this.pageActive) notifyApiError(error, { messages: { default: '保存失败' } })
       } finally {
         const next = { ...this.stamping }
         delete next[token]
@@ -781,6 +990,7 @@ export default {
       if (!this.canManage || !target?.id) return
       const token = `${target.id}:delete`
       if (this.stamping[token]) return
+      const seq = this.openSeq
       try {
         await ElMessageBox.confirm(
           `确认删除 ${target.detection_order_id || '这一张'}？只删这一张检测单，不删来源转染单，也不改转染状态。`,
@@ -790,23 +1000,20 @@ export default {
       } catch {
         return
       }
-      if (!this.canManage || !await this.flushEditorForAction(target)) return
+      if (!this.canManage || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
+      if (!this.pageActive || this.listDisposed || seq !== this.openSeq) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
         await deleteDetectionOrder(target.id)
+        if (this.listDisposed) return
         ElMessage.success('已删除')
         this.discardDrawer(target.id)
-        if (this.plateRow?.id === target.id) {
-          this.plateVisible = false
-          this.plateRow = null
-        }
-        if (this.productRow?.id === target.id) {
-          this.productVisible = false
-          this.productRow = null
-        }
-        this.getList()
+        if (this.plateRow?.id === target.id) this.closePlate()
+        if (this.productRow?.id === target.id) this.closeProduct()
+        if (this.handoffRow?.id === target.id) this.closeHandoff(true)
+        if (this.pageActive) this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '删除失败' } })
+        if (!this.listDisposed && this.pageActive) notifyApiError(error, { messages: { default: '删除失败' } })
       } finally {
         const next = { ...this.stamping }
         delete next[token]
@@ -828,19 +1035,29 @@ export default {
         ElMessage.warning('您没有权限结题')
         return
       }
+      const token = `${target.id}:conclude`
+      if (this.stamping[token]) return
+      const seq = this.openSeq
       try {
         await ElMessageBox.confirm('结题后这张检测单标成结题，不建下游工单，也不改转染单。', '结题', { type: 'warning' })
       } catch {
         return
       }
-      if (!this.canManage || !await this.flushEditorForAction(target)) return
+      if (!this.canManage || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
+      if (!this.pageActive || this.listDisposed || seq !== this.openSeq) return
+      this.stamping = { ...this.stamping, [token]: true }
       try {
         const saved = await concludeDetectionOrder(target.id)
+        if (this.listDisposed) return
         if (saved?.id === target.id) this.applyOrder(saved)
         ElMessage.success('已结题')
-        this.getList()
+        if (this.pageActive) this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '结题失败' } })
+        if (!this.listDisposed && this.pageActive) notifyApiError(error, { messages: { default: '结题失败' } })
+      } finally {
+        const next = { ...this.stamping }
+        delete next[token]
+        this.stamping = next
       }
     },
     openHandoff(row) {
@@ -864,6 +1081,7 @@ export default {
         synthetic_count: target.source_synthetic_count == null ? '' : String(target.source_synthetic_count),
         batch_label: target.source_batch_label || '',
       }
+      this.handoffInitial = { ...this.handoffForm }
       this.handoffVisible = true
     },
     async submitHandoff() {
@@ -884,21 +1102,23 @@ export default {
         ElMessage.warning('请填写工单批次')
         return
       }
+      const seq = this.openSeq
       this.handoffSaving = true
       try {
-        if (!await this.flushEditorForAction(target)) return
+        if (!await this.flushEditorForAction(target) || seq !== this.openSeq || !this.pageActive || this.listDisposed) return
         const saved = await handoffDetectionPlasmid(target.id, {
           synthesis_code: synthesisCode,
           synthetic_count: Number(countText),
           batch_label: batchLabel,
         })
-        if (this.handoffRow === target) this.handoffVisible = false
+        if (this.listDisposed) return
+        if (this.handoffRow === target) this.closeHandoff(true)
         const order = saved.order || saved
         if (order?.id === target.id) this.applyOrder(order)
         ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
-        this.getList()
+        if (this.pageActive) this.getList()
       } catch (error) {
-        notifyApiError(error, { messages: { default: '交接失败' } })
+        if (!this.listDisposed && this.pageActive) notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
         this.handoffSaving = false
       }
@@ -951,6 +1171,23 @@ export default {
   color: inherit;
   font: inherit;
   text-align: inherit;
+}
+
+.plate-summary {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+}
+
+.plate-summary-label {
+  flex: none;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .plate-hint {

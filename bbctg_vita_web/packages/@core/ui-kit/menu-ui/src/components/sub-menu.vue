@@ -262,9 +262,8 @@ onBeforeUnmount(() => {
           <slot name="title"></slot>
         </template>
       </SubMenuContent>
-      <CollapseTransition>
+      <CollapseTransition :opened="!!opened">
         <ul
-          v-show="opened"
           :class="[nsMenu.b(), is('rounded', rounded)]"
           :style="subMenuStyle"
         >

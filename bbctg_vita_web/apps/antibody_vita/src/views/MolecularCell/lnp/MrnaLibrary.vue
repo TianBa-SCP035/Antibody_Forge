@@ -177,12 +177,12 @@
       size="min(640px, 100vw)"
       label-width="108px"
       title-mark
-      :title="editingRow?.library_no || '库存详情'"
-      :meta="[editingRow?.project_code, editingRow?.batch_no].filter(Boolean).join(' · ')"
+      :title="editingRow?.library_no || 'mRNA 库存详情'"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrevEditor"
       :has-next="hasNextEditor"
+      :before-close="closeDrawer"
       @shift="shiftEditor"
     >
       <template v-if="canEdit" #actions>
@@ -226,6 +226,35 @@
         />
       </template>
     </WorkbenchDrawer>
+
+    <ElDialog
+      v-if="canEdit && checkoutVisible"
+      :model-value="checkoutVisible"
+      title="申请出库"
+      width="min(420px, 94vw)"
+      append-to-body
+      :close-on-click-modal="!checkoutSubmitting && !checkoutQuantity"
+      :close-on-press-escape="!checkoutSubmitting"
+      :show-close="!checkoutSubmitting"
+      @open-auto-focus="$refs.checkoutInput?.focus()"
+      @update:model-value="closeCheckout"
+    >
+      <form @submit.prevent="submitCheckout">
+        <ElInput
+          ref="checkoutInput"
+          v-model="checkoutQuantity"
+          aria-label="出库量"
+          placeholder="出库量"
+          :disabled="checkoutSubmitting"
+          @input="checkoutError = ''"
+        />
+        <p v-if="checkoutError" class="checkout-error" role="alert">{{ checkoutError }}</p>
+      </form>
+      <template #footer>
+        <ElButton :disabled="checkoutSubmitting" @click="closeCheckout">取消</ElButton>
+        <ElButton type="primary" :loading="checkoutSubmitting" @click="submitCheckout">确定</ElButton>
+      </template>
+    </ElDialog>
 
     <ElDialog
       v-if="canEdit"
@@ -316,6 +345,7 @@ import {
   WorkbenchSheet,
   WorkbenchViewToggle,
   workbenchCrudMixin,
+  useDrawerRouteGuard,
   workbenchDrawerMixin,
   workbenchExcelMixin,
   workbenchHeaderMenuMixin,
@@ -382,6 +412,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
+    useDrawerRouteGuard()
     return { Delete, Download, Plus, Upload, View }
   },
   data() {
@@ -399,6 +430,10 @@ export default {
       uploading: false,
       importingStock: false,
       importingCheckout: false,
+      checkoutVisible: false,
+      checkoutQuantity: '',
+      checkoutError: '',
+      checkoutSubmitting: false,
       qcBatchVisible: false,
       qcKind: '',
       qcBatchText: '',
@@ -436,7 +471,6 @@ export default {
       return [
         {
           title: '基本信息',
-          queue: true,
           fields: [
             { key: 'project_code', label: '项目编号' },
             { key: 'library_no', label: '库编号' },
@@ -483,14 +517,6 @@ export default {
         .filter((group) => group.items.length)
     },
   },
-  watch: {
-    drawerVisible(open) {
-      if (!open) {
-        this.drawerSeq += 1
-        this.clearDetailQc()
-      }
-    },
-  },
   created() {
     this.getList({ flushEditor: false })
   },
@@ -498,6 +524,51 @@ export default {
     this.clearDetailQc()
   },
   methods: {
+    async prepareRouteLeave() {
+      if (this.creating || this.deletingId || this.uploading || this.importingStock
+        || this.importingCheckout || this.checkoutSubmitting) {
+        ElMessage.warning('操作正在处理，请完成后再切页')
+        return false
+      }
+      if ((this.checkoutVisible && this.checkoutQuantity)
+        || (this.qcBatchVisible && (this.qcKind || this.qcBatchText || this.qcBatchFiles.length))) {
+        ElMessage.warning('请先提交或取消弹窗中的草稿')
+        return false
+      }
+      const pending = this.awaitRowSaves()
+      if (!await this.flushAllEdits() || !await pending || this.drawerDirtyFields().length) {
+        ElMessage.warning('未能保存当前修改，请处理后再切页')
+        return false
+      }
+      return true
+    },
+    finishRouteLeave() {
+      this.discardDrawer()
+      this.qcBatchVisible = false
+    },
+    onDocumentPointerDown(event) {
+      // 侧栏和标签页走路由守卫；不能在路由确认前被共用的抽屉外点击关闭。
+      if (!this.$el?.contains(event.target)) return
+      workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
+    },
+    async closeDrawer(done) {
+      if (this.editingRow) {
+        const seq = ++this.drawerSeq
+        if (this.checkoutSubmitting || (this.checkoutVisible && this.checkoutQuantity)) return
+        if (this.drawerDirtyFields().length || this.rowSaveChains.size || this.sheetEditOriginal || this.pendingSheetOps.size) {
+          if (!await this.flushAllEdits() || seq !== this.drawerSeq) return
+        }
+        this.discardDrawer()
+      }
+      done?.()
+    },
+    discardDrawer(rowId) {
+      if (rowId != null && this.editingId !== rowId) return
+      this.drawerSeq += 1
+      this.closeCheckout()
+      this.clearDetailQc()
+      workbenchDrawerMixin.methods.discardDrawer.call(this, rowId)
+    },
     sheetCellLockReason(_row, key) {
       if (!this.canEdit) return '你没有编辑权限'
       if (!SHEET_EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
@@ -773,6 +844,7 @@ export default {
         row = this.list.find((item) => item.id === row.id)
         if (!row) return
       }
+      this.closeCheckout()
       this.applyStock(row)
       this.drawerVisible = true
       this.loadDetailQc(row.id)
@@ -780,9 +852,9 @@ export default {
     async createStock() {
       if (!this.canEdit || this.creating) return
       this.creating = true
+      const seq = ++this.drawerSeq
       try {
-        if (!await this.flushAllEdits()) return
-        const seq = this.drawerSeq
+        if (!await this.flushAllEdits() || seq !== this.drawerSeq) return
         const current = this.listRequest.peek()
         const saved = await saveMrnaStock({})
         ElMessage.success('已建一条空库存')
@@ -804,6 +876,7 @@ export default {
     },
     async deleteRow(row) {
       if (!this.canManage || !row?.id || this.deletingId) return
+      const seq = this.drawerSeq
       try {
         await ElMessageBox.confirm(
           `确认删除 ${row.library_no || row.target_name || '这一条'}？只删这一条库存。有出库记录时删不掉。`,
@@ -813,6 +886,7 @@ export default {
       } catch {
         return
       }
+      if (seq !== this.drawerSeq) return
       this.deletingId = row.id
       try {
         if (!await this.flushEditorForAction(row)) return
@@ -827,20 +901,36 @@ export default {
       }
     },
     async askCheckout() {
-      if (!this.canEdit || !this.editingRow?.id) return
+      if (!this.canEdit || !this.editingRow?.id || this.checkoutVisible) return
       const row = this.editingRow
-      if (!await this.flushEditorForAction(row) || row !== this.editingRow) return
+      const seq = this.drawerSeq
+      if (!await this.flushEditorForAction(row) || seq !== this.drawerSeq || row !== this.editingRow) return
+      this.checkoutVisible = true
+    },
+    closeCheckout() {
+      if (this.checkoutSubmitting) return
+      this.checkoutVisible = false
+      this.checkoutQuantity = ''
+      this.checkoutError = ''
+    },
+    async submitCheckout() {
+      if (!this.canEdit || !this.checkoutVisible || this.checkoutSubmitting || !this.editingId) return
+      const quantity = this.checkoutQuantity
+      if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(quantity)) {
+        this.checkoutError = '出库量要写成大于 0 的数字'
+        return
+      }
+      let saved = false
+      this.checkoutSubmitting = true
       try {
-        const { value } = await ElMessageBox.prompt('出库量', '申请出库', {
-          inputPattern: /^(?:0|[1-9]\d*)(?:\.\d+)?$/,
-          inputErrorMessage: '出库量要写成大于 0 的数字',
-        })
-        if (!this.canEdit || row !== this.editingRow) return
-        await submitMrnaCheckout({ stock_id: row.id, quantity: value })
+        await submitMrnaCheckout({ stock_id: this.editingId, quantity })
+        saved = true
         ElMessage.success('已提交审核')
       } catch (error) {
-        if (error === 'cancel' || error === 'close') return
         notifyApiError(error, { messages: { default: '申请出库失败' } })
+      } finally {
+        this.checkoutSubmitting = false
+        if (saved) this.closeCheckout()
       }
     },
     async downloadStockTemplate() {
@@ -948,6 +1038,11 @@ export default {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.checkout-error {
+  margin: 4px 0 0;
+  color: var(--el-color-danger);
 }
 
 .qc-batch {

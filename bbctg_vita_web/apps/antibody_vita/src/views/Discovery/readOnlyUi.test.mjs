@@ -137,7 +137,7 @@ test('附件切单、同单重开时旧请求和旧删除确认不得改写新�
   const confirm = Promise.withResolvers()
   const applied = []
   const vm = {
-    row: { id: 1 }, viewSeq: 0, canManage: true,
+    row: { id: 1 }, modelValue: true, viewSeq: 0, canManage: true,
     $emit: (_event, data) => applied.push(data.files),
     ...options(dialog, 'methods', ['open', 'remove', 'applyFiles'], {
       listSynthesisFiles: (id) => id === 1 ? pending.promise : second.promise,
@@ -146,6 +146,7 @@ test('附件切单、同单重开时旧请求和旧删除确认不得改写新�
       notifyApiError: (error) => { throw error },
     }),
   }
+  Object.defineProperty(vm, 'visibleId', { get: options(dialog, 'computed', ['visibleId']).visibleId })
   const firstOpen = vm.open()
   vm.row = { id: 2 }
   const secondOpen = vm.open()

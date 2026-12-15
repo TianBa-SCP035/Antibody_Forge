@@ -1,8 +1,16 @@
 <template>
-  <component :is="embedded ? 'section' : 'ElDrawer'" v-bind="shellBind">
-    <div class="product-toolbar">
+  <component :is="embedded ? 'ProductSection' : 'ElDrawer'" v-bind="shellBind">
+    <template #header="{ close, titleId }">
+      <div class="drawer-header">
+        <div class="drawer-heading">
+          <h2 :id="titleId" class="drawer-title">{{ drawerTitle }}</h2>
+          <p v-if="drawerMeta" class="drawer-header-meta">{{ drawerMeta }}</p>
+        </div>
+        <button type="button" class="drawer-close" aria-label="关闭" @click="close">×</button>
+      </div>
+    </template>
+    <div v-if="embedded || canEdit" class="product-toolbar" :class="{ 'product-drawer-toolbar': !embedded }">
       <h3 v-if="embedded" class="product-title">{{ title }}</h3>
-      <span v-else-if="row" class="drawer-readonly product-meta">{{ row.detection_order_id }} · {{ row.project_code || '无项目编号' }}</span>
       <span v-if="canEdit" class="product-edit-actions">
         <ElButton v-if="!editing" size="small" type="primary" :disabled="loading || loadFailed" @click="beginEdit">编辑</ElButton>
         <template v-else>
@@ -10,6 +18,16 @@
           <ElButton size="small" type="primary" :disabled="loading || loadFailed || saving || Boolean(uploading) || orderFileUploading" :loading="saving" @click="save">保存</ElButton>
         </template>
       </span>
+    </div>
+    <div v-if="!embedded && (targetDisplay || projectDisplay)" class="product-facts">
+      <div v-if="targetDisplay" class="product-fact">
+        <span class="product-fact-label">靶点</span>
+        <span class="drawer-readonly">{{ targetDisplay }}</span>
+      </div>
+      <div v-if="projectDisplay" class="product-fact">
+        <span class="product-fact-label">项目编号</span>
+        <span class="drawer-readonly">{{ projectDisplay }}</span>
+      </div>
     </div>
     <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <p v-if="editing" class="product-hint">文件上传和删除即时生效，取消仅放弃未保存的修改。</p>
@@ -257,7 +275,14 @@
       </section>
     </div>
 
-    <ElDialog v-model="previewVisible" :title="previewName || 'FACS 结果'" width="min(720px, 94vw)" append-to-body @closed="clearPreview">
+    <ElDialog
+      :model-value="previewVisible"
+      :title="previewName || 'FACS 结果'"
+      width="min(720px, 94vw)"
+      append-to-body
+      @update:model-value="onPreviewVisible"
+      @closed="clearPreview"
+    >
       <img v-if="previewUrl" :src="previewUrl" alt="FACS 结果" class="facs-preview" />
       <template #footer>
         <ElButton link type="primary" @click="downloadPreview">下载原文件</ElButton>
@@ -269,6 +294,7 @@
 <script>
 import { Collection, Document, DocumentCopy, Files, FolderOpened, Grid, Monitor, UploadFilled } from '@element-plus/icons-vue'
 import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
+import { h } from 'vue'
 
 import { notifyApiError } from '#/api/errors'
 import {
@@ -284,7 +310,10 @@ import {
   uploadDetectionFile,
 } from '#/api/molecularDetection'
 import { downloadBlob } from '#/utils/file-resource'
+import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
+
+const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
 const PLATE_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
@@ -329,11 +358,13 @@ export default {
     FolderOpened,
     Grid,
     Monitor,
+    ProductSection,
     UploadFilled,
   },
   props: {
     modelValue: { type: Boolean, default: false },
     row: { type: Object, default: null },
+    openToken: { type: Number, default: 0 },
     canEdit: { type: Boolean, default: false },
     embedded: { type: Boolean, default: false },
   },
@@ -354,6 +385,9 @@ export default {
       plateRows: PLATE_ROWS,
       localKey: 0,
       openSeq: 0,
+      previewSeq: 0,
+      active: true,
+      discardConfirmPromise: null,
       savedSnapshot: '',
       contentVersion: '',
       previewVisible: false,
@@ -367,6 +401,20 @@ export default {
       const name = this.row?.target_name || '靶点'
       return `${name} 产物实验详情`
     },
+    drawerTitle() {
+      return productDrawerTitle(this.row)
+    },
+    drawerMeta() {
+      return productDrawerMeta(this.row)
+    },
+    targetDisplay() {
+      return String(this.row?.target_name || '').trim()
+    },
+    projectDisplay() {
+      const code = String(this.row?.project_code || '').trim()
+      if (!code || code === this.drawerTitle) return ''
+      return code
+    },
     previewFiles() {
       return groupDetectionFiles(this.row?.files).preview
     },
@@ -374,13 +422,15 @@ export default {
       if (this.embedded) return { class: 'product-embedded' }
       return {
         modelValue: this.modelValue,
-        class: 'product-drawer',
-        title: this.title,
+        class: 'workbench-drawer is-compact-detail product-drawer',
+        title: this.drawerTitle,
         size: 'min(1080px, 100vw)',
         appendToBody: true,
+        destroyOnClose: true,
+        showClose: false,
         // 查看时允许切换列表；进入编辑后由抽屉确认放弃，不能点穿丢稿。
         modal: this.editing,
-        modalClass: this.editing ? '' : 'workbench-drawer-overlay',
+        modalClass: this.editing ? 'workbench-drawer-modal' : 'workbench-drawer-overlay',
         lockScroll: false,
         beforeClose: this.handleBeforeClose,
         'onUpdate:modelValue': (value) => this.$emit('update:modelValue', value),
@@ -388,11 +438,20 @@ export default {
     },
   },
   mounted() {
+    this.active = true
     if (this.modelValue && this.row?.id) this.load()
   },
+  activated() {
+    this.active = true
+  },
+  deactivated() {
+    this.active = false
+    this.resetForClose()
+    if (!this.embedded && this.modelValue) this.$emit('update:modelValue', false)
+  },
   beforeUnmount() {
-    this.openSeq++
-    this.clearPreview()
+    this.active = false
+    this.resetForClose()
   },
   watch: {
     canEdit(allowed) {
@@ -403,18 +462,20 @@ export default {
     },
     modelValue(visible) {
       if (visible) {
-        this.load()
+        if (this.row?.id) this.load()
       } else {
-        this.openSeq = (this.openSeq || 0) + 1
-        this.previewVisible = false
-        this.clearPreview()
-        this.editing = false
-        this.saving = false
-        this.uploading = ''
+        this.resetForClose()
       }
     },
+    openToken() {
+      if (this.modelValue && this.row?.id) this.load()
+    },
     row(next, prev) {
-      if (this.modelValue && next?.id && next.id !== prev?.id) this.load()
+      if (!next?.id) {
+        this.resetForClose()
+        return
+      }
+      if (this.modelValue && next.id !== prev?.id) this.load()
     },
   },
   methods: {
@@ -446,6 +507,25 @@ export default {
       if (['zip', 'rar', '7z'].includes(ext)) return 'zip-color'
       return ''
     },
+    resetForClose() {
+      this.openSeq = (this.openSeq || 0) + 1
+      this.previewSeq = (this.previewSeq || 0) + 1
+      this.previewVisible = false
+      this.clearPreview()
+      this.loading = false
+      this.loadFailed = false
+      this.editing = false
+      this.saving = false
+      this.uploading = ''
+      this._fileUploadChain = null
+      this.orderFileUploading = false
+    },
+    onPreviewVisible(visible) {
+      if (visible) return
+      this.previewSeq = (this.previewSeq || 0) + 1
+      this.previewVisible = false
+      this.clearPreview()
+    },
     uploadOrderFile(options) {
       if (!this.embedded || !this.canEdit || !this.editing || !this.row?.id || this.saving) {
         options.onError?.(new Error('不能上传'))
@@ -456,9 +536,9 @@ export default {
       if (!this._fileUploadChain) this._fileUploadChain = Promise.resolve()
       this.orderFileUploading = true
       const run = this._fileUploadChain.then(async () => {
-        if (seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
+        if (!this.active || seq !== this.openSeq || this.row?.id !== orderId || !this.canEdit || !this.editing) return
         const saved = await uploadDetectionFile(orderId, options.file)
-        if (seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
+        if (this.active && seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
           this.$emit('order-change', saved)
         }
         return saved
@@ -466,18 +546,23 @@ export default {
       const last = run.then(() => {}, () => {})
       this._fileUploadChain = last
       return run.catch((error) => {
-        if (seq === this.openSeq) notifyApiError(error, { messages: { default: '上传失败' } })
+        if (this.active && seq === this.openSeq) notifyApiError(error, { messages: { default: '上传失败' } })
         throw error
       }).finally(() => {
         if (this._fileUploadChain === last) this.orderFileUploading = false
       })
     },
     async downloadOrderFile(file) {
+      const seq = this.openSeq
+      const orderId = this.row?.id
       try {
         const blob = await downloadDetectionFile(file.id)
+        if (!this.active || !this.modelValue || seq !== this.openSeq || this.row?.id !== orderId) return
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name || '文件')
       } catch (error) {
-        notifyApiError(error, { messages: { default: '下载失败' } })
+        if (this.active && this.modelValue && seq === this.openSeq && this.row?.id === orderId) {
+          notifyApiError(error, { messages: { default: '下载失败' } })
+        }
       }
     },
     serializeState() {
@@ -524,19 +609,37 @@ export default {
       this.editing = false
       await this.load()
     },
+    async confirmDiscardChanges(
+      message = '当前有未保存的靶标、阳性对照或 ELISA 板改动，确定放弃并关闭吗？',
+      confirmButtonText = '放弃并关闭',
+    ) {
+      if (this.saving || this.uploading || this.orderFileUploading) return false
+      if (!this.isDirty()) return true
+      if (this.discardConfirmPromise) return this.discardConfirmPromise
+      const seq = this.openSeq
+      const task = ElMessageBox.confirm(message, '未保存改动', {
+        type: 'warning',
+        confirmButtonText,
+        cancelButtonText: '继续编辑',
+      })
+        .then(() => seq === this.openSeq)
+        .catch(() => false)
+      this.discardConfirmPromise = task
+      try {
+        return await task
+      } finally {
+        if (this.discardConfirmPromise === task) this.discardConfirmPromise = null
+      }
+    },
     handleBeforeClose(done) {
       if (this.saving || this.uploading || this.orderFileUploading) return
       if (!this.isDirty()) {
         done()
         return
       }
-      ElMessageBox.confirm('当前有未保存的靶标、阳性对照或 ELISA 板改动，确定放弃并关闭吗？', '未保存改动', {
-        type: 'warning',
-        confirmButtonText: '放弃并关闭',
-        cancelButtonText: '继续编辑',
+      this.confirmDiscardChanges().then((confirmed) => {
+        if (confirmed) done()
       })
-        .then(() => done())
-        .catch(() => {})
     },
     applyProduct(data) {
       this.targets = (data?.targets || []).map((item) => ({ ...item }))
@@ -613,11 +716,16 @@ export default {
     },
     async load() {
       this.openSeq = (this.openSeq || 0) + 1
+      this.previewSeq = (this.previewSeq || 0) + 1
       const seq = this.openSeq
       this.previewVisible = false
       this.clearPreview()
       this.scrollToEntryTop()
-      if (!this.row?.id) return
+      if (!this.row?.id) {
+        this.loading = false
+        this.loadFailed = false
+        return
+      }
       const orderId = this.row.id
       this.editing = false
       this.saving = false
@@ -627,10 +735,10 @@ export default {
       this.resetLocal()
       try {
         const data = await fetchDetectionProduct(orderId)
-        if (seq !== this.openSeq || !this.modelValue || this.row?.id !== orderId) return
+        if (!this.active || seq !== this.openSeq || !this.modelValue || this.row?.id !== orderId) return
         this.applyProduct(data)
       } catch (error) {
-        if (seq === this.openSeq && this.row?.id === orderId) {
+        if (this.active && seq === this.openSeq && this.modelValue && this.row?.id === orderId) {
           this.loadFailed = true
           notifyApiError(error, { messages: { default: '加载产物详情失败' } })
         }
@@ -792,11 +900,16 @@ export default {
       }
     },
     async downloadElisa(plate) {
+      const seq = this.openSeq
+      const orderId = this.row?.id
       try {
         const blob = await downloadDetectionElisa(plate.id)
+        if (!this.active || !this.modelValue || seq !== this.openSeq || this.row?.id !== orderId) return
         downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), plate.original_name || 'elisa.xlsx')
       } catch (error) {
-        notifyApiError(error, { messages: { default: '下载失败' } })
+        if (this.active && this.modelValue && seq === this.openSeq && this.row?.id === orderId) {
+          notifyApiError(error, { messages: { default: '下载失败' } })
+        }
       }
     },
     sheetOptions(plate) {
@@ -849,9 +962,12 @@ export default {
     },
     async viewFacs(file) {
       const seq = this.openSeq
+      const previewSeq = (this.previewSeq || 0) + 1
+      this.previewSeq = previewSeq
+      const orderId = this.row?.id
       try {
         const blob = await downloadDetectionFacs(file.id)
-        if (seq !== this.openSeq || !this.modelValue) return
+        if (!this.active || seq !== this.openSeq || previewSeq !== this.previewSeq || !this.modelValue || this.row?.id !== orderId) return
         const body = blob instanceof Blob ? blob : new Blob([blob])
         if (!this.isImage(file)) {
           downloadBlob(body, file.original_name || 'facs')
@@ -863,7 +979,9 @@ export default {
         this.previewUrl = URL.createObjectURL(body)
         this.previewVisible = true
       } catch (error) {
-        if (seq === this.openSeq) notifyApiError(error, { messages: { default: '查看失败' } })
+        if (this.active && seq === this.openSeq && previewSeq === this.previewSeq && this.modelValue && this.row?.id === orderId) {
+          notifyApiError(error, { messages: { default: '查看失败' } })
+        }
       }
     },
     downloadPreview() {
@@ -905,18 +1023,95 @@ export default {
 <style scoped>
 :global(.el-drawer.product-drawer .el-drawer__header) {
   margin-bottom: 0;
-  padding: 10px 16px 6px;
-}
-
-:global(.el-drawer.product-drawer .el-drawer__title) {
-  color: var(--el-text-color-primary);
-  font-size: 16px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
+  padding: 12px 16px 8px;
 }
 
 :global(.el-drawer.product-drawer .el-drawer__body) {
   padding: 4px 16px 16px;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+
+.drawer-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-title {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.drawer-header-meta {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.drawer-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  margin: -2px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.drawer-close:hover {
+  color: var(--el-text-color-primary);
+}
+
+.product-drawer-toolbar {
+  position: sticky;
+  top: -4px;
+  z-index: 3;
+  padding-block: 4px 8px;
+  background: var(--el-bg-color);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.product-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: var(--el-fill-color-blank);
+}
+
+.product-fact {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.product-fact-label {
+  flex: none;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .product-embedded {

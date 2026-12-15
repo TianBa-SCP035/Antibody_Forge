@@ -1,4 +1,6 @@
 import { ElMessage } from 'element-plus'
+import { getCurrentInstance, onActivated, onBeforeUnmount, onDeactivated, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { getTiterPriorityTone } from '#/utils/serumProjectStatus'
 import { uniqueNames } from '#/utils/userOptions'
@@ -52,6 +54,31 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   '.wb-color-mark-btn',
   EXPANDED_ROW_SELECTOR,
 ].join(', ')
+// 页签外有一层路由包装。只为当前页注册守卫，等目标页加载完再检查最后一次输入；
+// 导航取消时不清草稿，实际离开视图才释放预览和抽屉。
+export const useDrawerRouteGuard = () => {
+  const page = getCurrentInstance().proxy
+  const router = useRouter()
+  let stop
+  function activate() {
+    if (stop) return
+    stop = router.beforeResolve((to, from) => {
+      if (to.path === from.path && (from.meta.fullPathKey === false || to.fullPath === from.fullPath)) return
+      return page.prepareRouteLeave()
+    })
+  }
+  function deactivate() {
+    if (!stop) return
+    stop()
+    stop = null
+    page.finishRouteLeave()
+  }
+  onMounted(activate)
+  onActivated(activate)
+  onDeactivated(deactivate)
+  onBeforeUnmount(deactivate)
+}
+
 // 自管抽屉的普通列表只需在表格容器捕获 mousedown，无需安装整套抽屉的保存和关闭逻辑。
 export const workbenchRowClickMixin = {
   methods: {

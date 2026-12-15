@@ -62,6 +62,9 @@ function page(accessCodes = [PAGE, EDIT], api = {}) {
     const field = vm.drawerFieldDefs.find(item => item.key === key)
     return drawer.children.field({ field })[0]
   }
+  vm.setupRoute = options.setup
+  vm.activate = options.activated.bind(vm)
+  vm.deactivate = options.deactivated.bind(vm)
   return vm
 }
 
@@ -87,8 +90,7 @@ test('A组普通字段直接用抽屉控件，保留分组层次、长文本纵�
   assert.equal(vm.field('target_codes').props.value, 'X&Y')
   assert.equal(vm.field('conclude_date').type, 'span')
   assert.equal(vm.field('conclude_date').props.class, 'drawer-readonly')
-  assert.equal(vm.field('status').type, 'span')
-  assert.equal(vm.field('status').props.class, 'drawer-readonly')
+  assert.equal(vm.canEditField(vm.editingRow, 'status'), false)
   const manager = page([MANAGE])
   assert.equal(manager.field('system_order_no').type, 'span')
   assert.equal(manager.field('system_order_no').props.class, 'drawer-readonly')
@@ -361,6 +363,9 @@ test('A组每页50条起锁表头，表头筛选在查询前，固定操作与�
   vm.onDocumentPointerDown({ target: filterArea, button: 0, clientX: 10, clientY: 10 })
   assert.equal(vm.drawerVisible, true)
   assert.equal(vm.rowPress, null)
+  vm.onDocumentPointerDown({ target: new FakeNode(null), button: 0 })
+  await Promise.resolve()
+  assert.equal(vm.drawerVisible, true)
 
   vm.onDocumentPointerDown({ target: cellBlank, button: 0, clientX: 10, clientY: 10 })
   await vm.openDrawer(vm.list[1], {}, { target: cellBlank, detail: 1, clientX: 12, clientY: 10 })
@@ -388,6 +393,7 @@ test('标题摘要展示状态、项目靶点PM与验证单/转染单；拖选�
   vm.canOpenTransfection = true
   vm.applyOrder({
     ...vm.list[0],
+    group_a_order_id: 'A-001',
     status: '构建中',
     project_code: 'PRJ-01',
     target_name: 'CD3',
@@ -398,8 +404,16 @@ test('标题摘要展示状态、项目靶点PM与验证单/转染单；拖选�
 
   assert.equal(vm.drawerMetaText(vm.editingRow), 'PRJ-01 · CD3 · 张三')
   const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
+  assert.equal(drawer.props.title, 'A-001')
+  assert.equal(drawer.children['title-side']()[0].props.value, '构建中')
+  assert.equal(drawer.children['title-side']()[0].props.editable, false)
+  for (const key of ['group_a_order_id', 'status', 'verification_order_no', 'transfection_order_id']) {
+    assert.equal(vm.drawerFieldDefs.some(field => field.key === key), false)
+  }
   const metaJson = JSON.stringify(drawer.children.meta())
   assert.match(metaJson, /PRJ-01 · CD3 · 张三/)
+  assert.doesNotMatch(metaJson, /WorkbenchStatusEditor/)
+  assert.match(metaJson, /drawer-related-orders/)
   assert.match(metaJson, /VER-09/)
   assert.match(metaJson, /TF-08/)
 
@@ -428,6 +442,46 @@ test('标题摘要展示状态、项目靶点PM与验证单/转染单；拖选�
   assert.equal(vm.checkSheetFile({ name: '转染单.xls' }), true)
   assert.equal(vm.checkSheetFile({ name: '策略.csv' }), false)
   assert.equal(warnings.length, 1)
+})
+
+test('A组缓存页通过组合式守卫等补存，失败留在原页，成功切出清理抽屉', async () => {
+  const hooks = {}
+  let save = Promise.withResolvers()
+  const vm = page(undefined, {
+    getCurrentInstance: () => ({ proxy: vm }),
+    onBeforeRouteLeave: (guard) => { hooks.leave = guard },
+    onBeforeRouteUpdate: (guard) => { hooks.update = guard },
+    saveGroupAOrder: () => save.promise,
+    notifyApiError() {},
+  })
+  vm.setupRoute()
+  vm.field('detection_remark').props.onInput('末次输入\n第二行')
+  const first = hooks.leave()
+  save.reject(Error('保存失败'))
+  assert.equal(await first, false)
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.editingRow.detection_remark, '末次输入\n第二行')
+  assert.equal(vm.saveFailed, true)
+
+  save = Promise.withResolvers()
+  const retry = hooks.update()
+  save.resolve({ id: 1, detection_remark: '末次输入\n第二行' })
+  assert.equal(await retry, true)
+  assert.equal(vm.drawerVisible, true)
+  vm.deactivate()
+  assert.equal(vm.drawerVisible, false)
+  assert.equal(vm.editingRow, null)
+  vm.activate()
+  assert.equal(vm.drawerVisible, false)
+
+  vm.applyOrder(vm.list[0])
+  assert.equal(await hooks.leave(), true)
+  vm.field('pm').props.onInput('切页完成前的输入')
+  vm.deactivate()
+  assert.equal(vm.drawerVisible, false)
+  vm.activate()
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.editingRow.pm, '切页完成前的输入')
 })
 
 test('并发冲突（409）：保留可复制草稿、不自动覆盖他人修改，支持放弃修改并刷新到最新值后再编辑或切行', async () => {

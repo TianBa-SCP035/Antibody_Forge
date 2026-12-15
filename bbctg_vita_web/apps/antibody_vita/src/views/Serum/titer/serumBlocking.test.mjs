@@ -9,7 +9,9 @@ import { renderToString } from 'vue/server-renderer'
 
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import { listPageMixin, listRequestMixin } from '../../../utils/listPage.js'
-import { mergeTiterSerumStatusOptions } from '../../../utils/serumProjectStatus.ts'
+import {
+  getSerumTiterStatusTagType, getTiterPriorityTone, mergeTiterSerumStatusOptions,
+} from '../../../utils/serumProjectStatus.ts'
 
 function readPage(filename) {
   const { descriptor, errors } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
@@ -20,7 +22,8 @@ function readPage(filename) {
   const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
   const stubs = imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))
   return services => runInNewContext(`${body}\nObject.assign(page, { render })`, {
-    ...Object.fromEntries(stubs), render, markRaw, mergeTiterSerumStatusOptions, workbenchHeaderMenuMixin,
+    ...Object.fromEntries(stubs), render, markRaw,
+    getSerumTiterStatusTagType, getTiterPriorityTone, mergeTiterSerumStatusOptions, workbenchHeaderMenuMixin,
     useUserStore: () => ({ userInfo: {} }), hasAccessCode: () => false, window: { scrollY: 0, history: {} }, FormData,
     requestAnimationFrame: fn => fn(), ...services,
   })
@@ -77,7 +80,10 @@ async function display(vm, row = {}) {
   const columns = []
   const controls = { selects: {}, headers: {} }
   function collectButtons(node) {
-    if (node?.type === 'button' && typeof node.children === 'string') controls[node.children.trim()] = node.props
+    if (node?.type === 'button') {
+      const label = Array.isArray(node.children) ? node.children[0]?.children : node.children
+      if (typeof label === 'string') controls[label.trim()] = node.props
+    }
     if (Array.isArray(node?.children)) node.children.forEach(collectButtons)
   }
   const app = createSSRApp({ render() {
@@ -391,12 +397,15 @@ test('结论和实验材料默认展示文字，分别进入编辑并可取消�
   assert.equal(initial.controls.inputs, undefined)
   assert.match(initial.html, /M-01/)
   assert.match(initial.html, /示例浓度/)
-  assert.match(initial.html, /阻断判定：是/)
+  assert.match(initial.html, /data-label="阻断判定"[^>]*><span class="judge-pill is-yes">是<\/span>/)
+  assert.match(initial.html, /抗原\/细胞 1/)
   assert.doesNotMatch(initial.html, /示例抗原|原始数据/)
   initial.controls.编辑结论.onClick()
   vm.conclusionRows[0].concentration = '未保存修改'
   vm.addRow()
-  ;(await display(vm, row)).controls.取消.onClick()
+  const editingConclusion = await display(vm, row)
+  assert.match(editingConclusion.html, /草稿未保存/)
+  editingConclusion.controls.取消.onClick()
   assert.equal(vm.conclusionsEditing, false)
   assert.equal(vm.conclusionRows.length, 1)
   assert.equal(vm.conclusionRows[0].mouse_id, 'M-01')
@@ -558,24 +567,36 @@ test('只读详情首屏没有上传和宽表，展开后可以查看和下载�
   const downloads = []
   const vm = detailPage({
     fetchBlockingDetail: async id => ({
-      order: { id },
-      files: [{ id: 7, file_name: '示例.txt' }],
+      order: { id, serum_status: '已检测', priority: '吉吉国王' },
+      files: [{ id: 7, file_name: '示例.xlsx', source: 'mega', created_time: '2026-12-01 09:00:00', upload_user: '实验员甲' }],
       board: { facs: true, facs_plates: [{ file_ids: [7] }] },
+      plate: {
+        columns: [{ dilution: '1:10倍' }],
+        rows: [{ label: '1', wells: [{ name: 'PC', dilution: '1:10倍' }] }],
+      },
     }),
     downloadFile: (...args) => downloads.push(args),
   })
   await vm.open('12')
   const first = await display(vm)
   assert.match(first.html, /只读/)
-  assert.doesNotMatch(first.html, /上传|示例.txt|<table|编辑/)
-  first.controls['原始数据（1）'].onClick()
+  assert.match(first.html, /tone-warning[^>]*>已检测/)
+  assert.match(first.html, /tone-king[^>]*>吉吉国王/)
+  assert.doesNotMatch(first.html, /上传|示例\.xlsx|<table|编辑/)
+  assert.equal(first.controls.原始数据['aria-expanded'], false)
+  assert.match(first.html, /1 个文件/)
+  first.controls.原始数据.onClick()
   const files = await display(vm)
-  await files.controls['示例.txt'].onClick()
-  assert.deepEqual(downloads, [['/api/serum/titer/blocking/file/download?order_id=12&id=7', '示例.txt']])
+  assert.equal(files.controls.原始数据['aria-expanded'], true)
+  assert.match(files.html, /is-excel[^>]*>XLSX/)
+  assert.match(files.html, /镁伽 · 2026-12-01 · 实验员甲/)
+  await files.controls['示例.xlsx'].onClick()
+  assert.deepEqual(downloads, [['/api/serum/titer/blocking/file/download?order_id=12&id=7', '示例.xlsx']])
   files.controls.阻断实验板管理.onClick()
   files.controls.实验材料.onClick()
   const expanded = await display(vm)
-  assert.match(expanded.html, /plate-scroll.*blocking-plate/s)
+  assert.match(expanded.html, /plate-scroll.*blocking-plate.*is-pc/s)
+  assert.match(expanded.html, /material-grid/)
   assert.doesNotMatch(expanded.html, /<input|<select|上传|编辑|加一行|加 FACS 板|删除/)
   assert.equal(expanded.controls.upload, undefined)
 })
@@ -599,7 +620,7 @@ test('上传权限与记录编辑权限独立，切换记录后旧上传成功�
   const first = await display(vm)
   assert.equal(first.controls.upload, undefined)
   assert.equal(first.controls.编辑结论, undefined)
-  first.controls['原始数据（0）'].onClick()
+  first.controls.原始数据.onClick()
   const upload = (await display(vm)).controls.upload['http-request']
   const uploads = [upload({ file: 'one' }), upload({ file: 'two' })]
   assert.equal(vm.uploading, 2)

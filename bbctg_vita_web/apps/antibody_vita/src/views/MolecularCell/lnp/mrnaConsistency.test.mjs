@@ -47,7 +47,7 @@ const row = (id) => ({ id, project_code: `P${id}`, library_no: `M${id}`, target_
 function page(api = {}) {
   const options = runInNewContext(`${script}\npage`, {
     ...bindings, ...columns, listPageMixin, workbenchDrawerMixin, workbenchCrudMixin, workbenchExcelMixin,
-    workbenchHeaderMenuMixin, orderListHeaders,
+    workbenchHeaderMenuMixin, orderListHeaders, ElMessage: { warning() {} },
   })
   options.workbenchApi = { ...options.workbenchApi, ...api }
   const vm = reactive({ $options: options, $nextTick: nextTick, sheetUndoStack: [] })
@@ -244,4 +244,23 @@ test('冲突时只发送一次，回读最新值并阻止切行', async () => {
   assert.equal(vm.editingId, 1)
   assert.equal(vm.editingRow.project_code, '别人修改')
   assert.deepEqual(copy(vm.drawerDirtyFields()), [])
+})
+
+test('库存路由切换复用现有保存队列，失败不自动重发或关闭详情', async () => {
+  const request = Promise.withResolvers()
+  let calls = 0
+  const vm = page({
+    save() { calls += 1; return request.promise },
+    list: () => ({ items: [row(1), row(2)], total: 2 }),
+  })
+  await vm.openDrawer(vm.list[0])
+  vm.editingRow.project_code = '未保存输入'
+  const saving = vm.saveManual('project_code')
+  const navigation = vm.prepareRouteLeave()
+  request.reject(new Error('保存失败'))
+  await saving
+  assert.equal(await navigation, false)
+  assert.equal(calls, 1)
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.editingId, 1)
 })

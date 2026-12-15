@@ -2,11 +2,10 @@
   <el-dialog
     :model-value="modelValue"
     title="上清板布局"
-    width="1080px"
+    width="min(1080px, 94vw)"
     append-to-body
     destroy-on-close
     @update:model-value="$emit('update:modelValue', $event)"
-    @open="open"
   >
     <div
       v-loading="loading || querying"
@@ -125,12 +124,16 @@ export default {
     return {
       loading: false,
       querying: false,
+      viewSeq: 0,
       tab: 'grid',
       preview: null,
       notice: '',
     }
   },
   computed: {
+    visibleId() {
+      return this.modelValue && this.row?.id
+    },
     plates() {
       return this.preview?.plates || []
     },
@@ -176,30 +179,45 @@ export default {
       return this.preview?.message || '还没收到合成公司的上清板布局'
     },
   },
+  watch: {
+    visibleId: { immediate: true, handler: 'open' },
+  },
+  beforeUnmount() {
+    this.viewSeq++
+  },
   methods: {
     async open() {
+      const seq = ++this.viewSeq
+      this.loading = false
+      this.querying = false
+      if (!this.visibleId) return
       this.preview = null
       this.notice = ''
       this.tab = 'grid'
       await this.load()
+      if (seq !== this.viewSeq) return
       if (this.preview && !this.plates.length && !this.missing.length && this.canQuery) await this.query()
     },
     async load() {
-      if (!this.row?.id) return
+      if (!this.visibleId) return
+      const seq = this.viewSeq
       this.loading = true
       try {
-        this.preview = await fetchSynthesisPlateLayoutPreview(this.row.id)
+        const preview = await fetchSynthesisPlateLayoutPreview(this.visibleId)
+        if (seq === this.viewSeq) this.preview = preview
       } catch (error) {
-        notifyApiError(error, { messages: { default: '版布局加载失败，请稍后再试' } })
+        if (seq === this.viewSeq) notifyApiError(error, { messages: { default: '版布局加载失败，请稍后再试' } })
       } finally {
-        this.loading = false
+        if (seq === this.viewSeq) this.loading = false
       }
     },
     async query() {
-      if (!this.row?.id || this.querying) return
+      if (!this.visibleId || this.querying) return
+      const seq = this.viewSeq
       this.querying = true
       try {
-        const res = await querySynthesisPlateLayout(this.row.id)
+        const res = await querySynthesisPlateLayout(this.visibleId)
+        if (seq !== this.viewSeq) return
         if (res?.row) this.$emit('refreshed', res.row)
         if (res?.state === 'found' && Number(res.wells) > 0) {
           const missing = Number(res.not_synthesized) || 0
@@ -210,9 +228,10 @@ export default {
           ElMessage({ type: res?.state === 'failed' ? 'warning' : 'info', message: this.notice, grouping: true })
         }
       } catch (error) {
+        if (seq !== this.viewSeq) return
         notifyApiError(error, { messages: { default: '向合成公司查询失败，请稍后再试' } })
       } finally {
-        this.querying = false
+        if (seq === this.viewSeq) this.querying = false
       }
       await this.load()
     },

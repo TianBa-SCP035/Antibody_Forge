@@ -5,27 +5,33 @@
       {{ editable ? '编辑' : '查看' }}
     </ElButton>
     <ElDialog
-      v-if="active && inDetail"
+      v-if="active && inDetail && (!detailSession || detailSession.visible)"
       :model-value="true"
       :title="label"
       width="min(640px, 94vw)"
       append-to-body
-      @close="finish(true)"
+      :close-on-click-modal="!detailChanged()"
+      :before-close="closeDetail"
     >
+      <template #header="{ titleId }">
+        <h2 :id="titleId" class="cell-detail-title">{{ label }}</h2>
+        <p v-if="detailContext" class="cell-detail-context">{{ detailContext }}</p>
+      </template>
       <ElInput
         v-if="editable"
         ref="editor"
         v-model="draft"
         type="textarea"
         :aria-label="label"
+        :readonly="detailSaving"
         :maxlength="maxlength"
         :autosize="{ minRows: 5, maxRows: 14 }"
       />
-      <div v-else class="cell-detail-readonly" role="region" :aria-label="label">{{ hasValue() ? modelValue : '—' }}</div>
+      <div v-else class="cell-detail-readonly" role="region" :aria-label="label">{{ detailText() || '—' }}</div>
       <template #footer>
-        <ElButton v-if="editable ? draft : hasValue()" @click="copyDetail">复制</ElButton>
-        <ElButton @click="finish(true)">{{ editable ? '取消' : '关闭' }}</ElButton>
-        <ElButton v-if="editable" type="primary" :disabled="draft === (modelValue ?? '')" @click="finish()">保存</ElButton>
+        <ElButton v-if="detailText()" @click="copyDetail">复制</ElButton>
+        <ElButton :disabled="detailSaving" @click="closeDetail()">{{ editable ? '取消' : '关闭' }}</ElButton>
+        <ElButton v-if="editable" type="primary" :loading="detailSaving" :disabled="!detailChanged()" @click="submitDetail">保存</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -110,8 +116,50 @@
 
 <script>
 import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelect } from 'element-plus'
+import { onActivated, onDeactivated, reactive } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
 import { copyToClipboard } from '#/utils/clipboard'
+
+// 每个列表页只跟踪打开的长文详情，不给表格单元格注册路由守卫。
+export function useOrderListDetailSession() {
+  let owner = null
+  let closed = null
+  let release = null
+  const session = reactive({
+    visible: true,
+    open(cell) {
+      if (owner) return false
+      owner = cell
+      closed = new Promise((resolve) => { release = resolve })
+      return true
+    },
+    close(cell) {
+      if (owner !== cell) return
+      owner = null
+      closed = null
+      release()
+    },
+    async afterDetail(data) {
+      // 避免列表回包移除仍打开的单元格。
+      while (closed) await closed
+      return data
+    },
+  })
+  const canLeave = () => {
+    if (!owner?.detailSaving && !owner?.detailChanged()) return true
+    ElMessage.warning('请先保存或取消当前详情的修改')
+    return false
+  }
+  onBeforeRouteLeave(canLeave)
+  onBeforeRouteUpdate(canLeave)
+  onActivated(() => { session.visible = true })
+  onDeactivated(() => {
+    session.visible = false
+    if (!owner?.detailSaving && !owner?.detailChanged()) owner?.closeDetail()
+  })
+  return session
+}
 
 export default {
   name: 'OrderListCell',
@@ -123,21 +171,26 @@ export default {
     options: Array,
     date: Boolean,
     detail: [Boolean, String],
+    detailContext: String,
+    detailSession: Object,
+    saveDetail: Function,
     multiline: Boolean,
     maxlength: Number,
   },
   emits: ['update:modelValue', 'commit'],
   data() {
-    return { active: false, inDetail: false, composing: false, draft: '', original: '' }
+    return { active: false, inDetail: false, composing: false, detailSaving: false, draft: '', original: '' }
   },
   watch: {
     editable(allowed) {
-      if (!allowed) {
+      if (!allowed && !this.inDetail) {
         this.active = false
-        this.inDetail = false
         this.composing = false
       }
     },
+  },
+  beforeUnmount() {
+    if (this.inDetail) this.detailSession?.close(this)
   },
   methods: {
     hasValue() {
@@ -165,8 +218,16 @@ export default {
     hasInlineConflict() {
       return this.active && this.editable && this.isInlineText() && this.original !== (this.modelValue ?? '')
     },
+    detailChanged() {
+      return this.draft !== this.original && this.draft !== (this.modelValue ?? '')
+    },
+    detailText() {
+      if (this.editable || this.detailChanged()) return this.draft
+      return this.hasValue() ? this.modelValue : ''
+    },
     openDetail() {
-      if (!this.editable && !this.hasValue()) return
+      if (this.active || (!this.editable && !this.hasValue())) return
+      if (this.detailSession && !this.detailSession.open(this)) return
       this.original = this.modelValue ?? ''
       this.draft = this.original
       this.inDetail = true
@@ -174,8 +235,23 @@ export default {
       this.active = true
       if (this.editable) this.$nextTick(() => this.$refs.editor?.focus?.())
     },
+    closeDetail(done) {
+      if (this.detailSaving) return
+      this.finish(true)
+      if (typeof done === 'function') done()
+    },
+    async submitDetail() {
+      if (this.detailSaving || !this.editable || !this.detailChanged()) return
+      if (!this.saveDetail || this.original !== (this.modelValue ?? '')) return this.finish()
+      this.detailSaving = true
+      try {
+        if (await this.saveDetail(this.draft)) this.finish(true)
+      } finally {
+        this.detailSaving = false
+      }
+    },
     async copyDetail() {
-      const text = this.editable ? this.draft : (this.modelValue ?? '')
+      const text = this.detailText()
       if (!text || typeof copyToClipboard !== 'function') return false
       const copied = await copyToClipboard(text)
       if (copied) ElMessage.success?.('已复制')
@@ -229,6 +305,7 @@ export default {
         return false
       }
       this.active = false
+      if (this.inDetail) this.detailSession?.close(this)
       this.inDetail = false
       if (cancel || !this.editable || value === current) return true
       this.$emit('update:modelValue', value)
@@ -251,6 +328,23 @@ export default {
 }
 .cell-detail .el-button {
   flex-shrink: 0;
+}
+.cell-detail-title,
+.cell-detail-context {
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.cell-detail-title {
+  color: var(--el-text-color-primary);
+  font-size: 16px;
+  font-weight: 650;
+}
+.cell-detail-context {
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 .cell-detail-readonly {
   max-height: min(52vh, 360px);

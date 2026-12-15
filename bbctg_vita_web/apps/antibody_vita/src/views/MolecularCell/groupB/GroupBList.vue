@@ -142,6 +142,9 @@
               label="具体改造要求"
               :editable="openDetail(row)"
               detail
+              :detail-context="`内部工单号 ${row.group_b_order_id || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, 'eng_requirement', value)"
               :maxlength="1000"
               @commit="commitCell(row, 'eng_requirement')"
             />
@@ -154,6 +157,9 @@
               label="质粒去向"
               :editable="openDetail(row)"
               detail="auto"
+              :detail-context="`内部工单号 ${row.group_b_order_id || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, 'plasmid_destination', value)"
               :maxlength="255"
               @commit="commitCell(row, 'plasmid_destination')"
             />
@@ -222,6 +228,9 @@
               label="入库质粒名称"
               :editable="openRemark(row)"
               detail="auto"
+              :detail-context="`内部工单号 ${row.group_b_order_id || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, 'inbound_plasmid_name', value)"
               :maxlength="255"
               @commit="commitCell(row, 'inbound_plasmid_name')"
             />
@@ -237,6 +246,9 @@
               label="备注"
               :editable="openRemark(row)"
               detail
+              :detail-context="`内部工单号 ${row.group_b_order_id || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, 'remark', value)"
               :maxlength="1000"
               @commit="commitCell(row, 'remark')"
             />
@@ -293,7 +305,7 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { orderListHeaders } from '../orderListHeaders'
-import OrderListCell from '../OrderListCell.vue'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import GroupBRowActions from './GroupBRowActions.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -360,7 +372,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Plus }
+    return { Plus, detailSession: useOrderListDetailSession() }
   },
   data() {
     return {
@@ -422,7 +434,10 @@ export default {
       this.baselines = next
     },
     getList() {
-      return this.loadListPage(fetchGroupBList, '加载 B组抗原细胞系质粒构建失败')
+      return this.loadListPage(
+        async (query) => this.detailSession.afterDetail(await fetchGroupBList(query)),
+        '加载 B组抗原细胞系质粒构建失败',
+      )
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
@@ -606,27 +621,34 @@ export default {
         [normalized.id]: nextBase,
       }
     },
-    async commitCell(row, key) {
-      if (!row?.id || this.isTerminalStatus(row.status)) return
+    async commitCell(row, key, detailValue) {
+      if (!row?.id || this.isTerminalStatus(row.status)) return false
       const allowed = key === 'remark' || key === 'inbound_plasmid_name'
         ? this.canEditRemark
         : EDIT_ONLY_KEYS.has(key)
           ? this.canEdit
           : this.canEditCells
-      if (!allowed) return
-      const value = this.shown(row[key])
+      if (!allowed) return false
+      const currentValue = this.shown(row[key])
+      const value = detailValue ?? currentValue
       const baseline = this.shown(this.baselines[row.id]?.[key])
-      if (value === baseline) return
+      if (value === baseline) return true
       try {
         const saved = await saveGroupBOrder({ id: row.id, [key]: value })
-        this.patchRow(saved, key, value)
+        this.patchRow(saved, key, currentValue)
+        if (detailValue !== undefined) {
+          // 列表回包等详情关闭，保存结果先交还给编辑框。
+          this.refreshAfterSave(key)
+          return true
+        }
         return this.refreshAfterSave(key)
       } catch (error) {
         const current = this.list.find((item) => item.id === row.id) || row
-        if (this.shown(current[key]) === value) {
+        if (detailValue === undefined && this.shown(current[key]) === value) {
           current[key] = this.baselines[row.id]?.[key] ?? ''
         }
         notifyApiError(error, { messages: { default: '保存失败' } })
+        return false
       }
     },
   },

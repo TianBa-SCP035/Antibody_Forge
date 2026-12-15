@@ -43,8 +43,12 @@ export function paintUnread(menus: BadgeMenu[], counts: Record<string, number>) 
           const childKey = unreadKey(child.path ?? '');
           return sum + (childKey ? Number(counts[childKey]) || 0 : 0);
         }, 0);
-    menu.badge = count > 0 ? String(count) : undefined;
-    menu.badgeType = count > 0 ? 'normal' : undefined;
-    menu.badgeVariants = count > 0 ? 'destructive' : undefined;
+    // 给没有角标的响应式菜单新增 undefined 属性，也会触发菜单树更新。
+    const badge = count > 0 ? String(count) : undefined;
+    const type = badge ? 'normal' : undefined;
+    const variant = badge ? 'destructive' : undefined;
+    if (menu.badge !== badge) menu.badge = badge;
+    if (menu.badgeType !== type) menu.badgeType = type;
+    if (menu.badgeVariants !== variant) menu.badgeVariants = variant;
   }
 }

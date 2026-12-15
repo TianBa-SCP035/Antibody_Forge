@@ -222,6 +222,25 @@ test('每周长说明独占正文；重复确认只发一次，切行后旧回�
   assert.equal(vm.editingRow, null)
 })
 
+test('三个紧凑详情以记录标识为标题，摘要不重复编号，长值独占一行', async () => {
+  const row = { id: 1, lnp_order_id: 'L1', library_no: 'M1', project_code: 'P1', gap_note: '说明\n'.repeat(20) }
+  const cases = [
+    [order, 'L1', ['antigen_name', 'cage_position', 'gap_note']],
+    [stock, 'M1', ['locations']],
+    [weekly, 'P1', ['antigen_name', 'gap_note', 'stock_location']],
+  ]
+  for (const [factory, title, wideKeys] of cases) {
+    const { controls } = await display(factory.create(), row)
+    const drawer = controls.WorkbenchDrawer
+    const fields = drawer.sections.flatMap((section) => section.fields)
+    assert.ok('compact-detail' in drawer)
+    assert.equal(drawer.title, title)
+    assert.doesNotMatch(drawer.meta || '', /P1|M1|L1/)
+    for (const key of wideKeys) assert.equal(fields.find((field) => field.key === key)?.wide, true)
+    if (factory === weekly) assert.ok(!fields.some((field) => field.key === 'project_code'))
+  }
+})
+
 test('只读下载副本，正式导出需确认且取消不发送请求', async () => {
   const sent = []
   let cancelled = true

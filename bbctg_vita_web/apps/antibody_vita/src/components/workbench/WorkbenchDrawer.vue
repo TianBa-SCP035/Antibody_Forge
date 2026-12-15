@@ -63,6 +63,7 @@ function fieldClasses(field) {
     :modal="false"
     :show-close="false"
     :lock-scroll="false"
+    :destroy-on-close="compactDetail"
     :title="title"
     :before-close="beforeClose"
     modal-class="workbench-drawer-overlay"
@@ -72,22 +73,31 @@ function fieldClasses(field) {
   >
     <template #header="{ close, titleId }">
       <div class="drawer-header">
-        <div class="drawer-heading" :class="{ 'is-inline': headingInline }">
-          <h2 :id="titleId" class="drawer-title">{{ title }}</h2>
+        <div class="drawer-heading" :class="{ 'is-inline': headingInline || compactDetail }">
+          <h2 :id="titleId" class="drawer-title" :title="compactDetail ? title : undefined">{{ title }}</h2>
           <slot name="title-side" />
-          <slot name="meta">
+          <slot v-if="!compactDetail" name="meta">
             <p v-if="meta" class="drawer-header-meta">{{ meta }}</p>
           </slot>
         </div>
+        <div v-if="compactDetail && row && navigation" class="drawer-nav">
+          <ElButton size="small" :disabled="!hasPrev" @click="emit('shift', -1)">上一条</ElButton>
+          <ElButton size="small" :disabled="!hasNext" @click="emit('shift', 1)">下一条</ElButton>
+        </div>
         <button type="button" class="drawer-close" aria-label="关闭" @click="close">×</button>
+        <div v-if="compactDetail && (meta || $slots.meta)" class="drawer-summary">
+          <slot name="meta">
+            <p class="drawer-header-meta">{{ meta }}</p>
+          </slot>
+        </div>
       </div>
     </template>
     <template v-if="row">
-      <div v-if="navigation || $slots.actions" class="drawer-toolbar">
+      <div v-if="(!compactDetail && navigation) || $slots.actions" class="drawer-toolbar">
         <div class="drawer-toolbar-actions">
           <slot name="actions" />
         </div>
-        <div v-if="navigation" class="drawer-nav">
+        <div v-if="!compactDetail && navigation" class="drawer-nav">
           <ElButton size="small" :disabled="!hasPrev" @click="emit('shift', -1)">上一条</ElButton>
           <ElButton size="small" :disabled="!hasNext" @click="emit('shift', 1)">下一条</ElButton>
         </div>
@@ -323,6 +333,34 @@ function fieldClasses(field) {
 .workbench-drawer:not(.is-compact-detail) .drawer-close {
   margin-right: -4px;
 }
+.is-compact-detail .drawer-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+}
+.is-compact-detail .drawer-heading.is-inline {
+  gap: 4px 8px;
+}
+.is-compact-detail .drawer-title {
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.is-compact-detail .drawer-close {
+  grid-column: 3;
+  margin: 0;
+}
+.drawer-summary {
+  grid-column: 1 / -1;
+  min-width: 0;
+  max-height: 15vh;
+  overflow-y: auto;
+  user-select: text;
+}
+.drawer-summary:empty,
+.is-compact-detail .drawer-toolbar:has(> .drawer-toolbar-actions:empty) {
+  display: none;
+}
 .is-compact-detail .drawer-toolbar {
   position: sticky;
   top: -4px;
@@ -331,9 +369,6 @@ function fieldClasses(field) {
   margin-bottom: 4px;
   background: var(--el-bg-color);
   border-bottom: 1px solid var(--el-border-color-lighter);
-}
-.is-compact-detail .drawer-toolbar-actions:empty {
-  display: none;
 }
 .is-compact-detail .drawer-form {
   container-type: inline-size;
@@ -353,6 +388,9 @@ function fieldClasses(field) {
   align-items: center;
   font-size: 13px;
   line-height: 1.55;
+}
+.is-compact-detail .drawer-field :deep(.drawer-readonly) {
+  padding-block: 2px;
 }
 .is-compact-detail .drawer-form :deep(.el-input),
 .is-compact-detail .drawer-form :deep(.el-select),

@@ -182,10 +182,12 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
+      class="group-a-detail-drawer"
       compact-detail
       size="min(560px, 100vw)"
       label-width="92px"
       title-mark
+      heading-inline
       :title="editingRow?.group_a_order_id || 'A组构建'"
       :row="editingRow"
       :sections="editorSections"
@@ -194,35 +196,39 @@
       :before-close="closeDrawer"
       @shift="shiftEditor"
     >
+      <template #title-side>
+        <WorkbenchStatusEditor
+          v-if="editingRow?.status"
+          :value="editingRow.status"
+          :type="statusTone(editingRow.status)"
+          :editable="false"
+        />
+      </template>
       <template #meta>
         <div v-if="editingRow" class="drawer-header-facts">
-          <WorkbenchStatusEditor
-            v-if="editingRow.status"
-            :value="editingRow.status"
-            :type="statusTone(editingRow.status)"
-            :editable="false"
-          />
-          <em v-if="drawerMetaText(editingRow)" class="drawer-meta-text">{{ drawerMetaText(editingRow) }}</em>
-          <small v-if="orderNumber(editingRow.verification_order_no)" class="drawer-meta-item">
-            验证单
-            <button
-              v-if="canOpenSynthesis"
-              type="button"
-              class="list-code-text is-clickable"
-              @click="openSourceSynthesis(editingRow.verification_order_no, $event)"
-            >{{ orderNumber(editingRow.verification_order_no) }}</button>
-            <span v-else class="drawer-readonly">{{ orderNumber(editingRow.verification_order_no) }}</span>
-          </small>
-          <small v-if="orderNumber(editingRow.transfection_order_id)" class="drawer-meta-item">
-            转染单
-            <button
-              v-if="canOpenTransfection"
-              type="button"
-              class="list-code-text is-clickable"
-              @click="openTransfection(editingRow.transfection_order_id, $event)"
-            >{{ orderNumber(editingRow.transfection_order_id) }}</button>
-            <span v-else class="drawer-readonly">{{ orderNumber(editingRow.transfection_order_id) }}</span>
-          </small>
+          <div v-if="drawerMetaText(editingRow)">{{ drawerMetaText(editingRow) }}</div>
+          <div v-if="orderNumber(editingRow.verification_order_no) || orderNumber(editingRow.transfection_order_id)" class="drawer-related-orders">
+            <small v-if="orderNumber(editingRow.verification_order_no)" class="drawer-meta-item">
+              验证单
+              <button
+                v-if="canOpenSynthesis"
+                type="button"
+                class="list-code-text is-clickable"
+                @click="openSourceSynthesis(editingRow.verification_order_no, $event)"
+              >{{ orderNumber(editingRow.verification_order_no) }}</button>
+              <span v-else class="drawer-readonly">{{ orderNumber(editingRow.verification_order_no) }}</span>
+            </small>
+            <small v-if="orderNumber(editingRow.transfection_order_id)" class="drawer-meta-item">
+              转染单
+              <button
+                v-if="canOpenTransfection"
+                type="button"
+                class="list-code-text is-clickable"
+                @click="openTransfection(editingRow.transfection_order_id, $event)"
+              >{{ orderNumber(editingRow.transfection_order_id) }}</button>
+              <span v-else class="drawer-readonly">{{ orderNumber(editingRow.transfection_order_id) }}</span>
+            </small>
+          </div>
         </div>
       </template>
       <template v-if="saveFailed" #actions>
@@ -337,6 +343,8 @@ import {
   ElUpload,
 } from 'element-plus'
 import { useAccessStore, useUserStore } from '@vben/stores'
+import { getCurrentInstance } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
@@ -420,6 +428,10 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
+    const page = getCurrentInstance().proxy
+    const flush = () => page.flushDrawer()
+    onBeforeRouteLeave(flush)
+    onBeforeRouteUpdate(flush)
     return { Plus }
   },
   data() {
@@ -435,6 +447,7 @@ export default {
       waitingForEdits: false,
       loadedFilters: null,
       editorVersion: 0,
+      drawerPageActive: true,
       stamping: {},
     }
   },
@@ -487,14 +500,10 @@ export default {
           title: '工单',
           queue: true,
           fields: [
-            { key: 'group_a_order_id', label: '内部工单号' },
-            { key: 'status', label: '状态' },
             { key: 'system_order_no', label: '系统订单号', maxlength: 64 },
             { key: 'source_order_no', label: '原订单号', maxlength: 64 },
             { key: 'synthesis_code', label: '测转码', maxlength: 64 },
-            { key: 'transfection_order_id', label: '转染单号' },
             { key: 'source_synthesis_no', label: '来源改造单' },
-            { key: 'verification_order_no', label: '验证单号' },
             { key: 'batch_label', label: '工单批次', wide: true, maxlength: 255 },
             { key: 'conclude_date', label: '结题日期', type: 'date', wide: true },
             { key: 'detection_remark', label: '检测备注', type: 'textarea', resize: 'vertical', wide: true, maxlength: 1000 },
@@ -526,8 +535,19 @@ export default {
   created() {
     this.getList()
   },
-  beforeRouteLeave() {
-    return this.flushDrawer()
+  activated() {
+    this.drawerPageActive = true
+    if (this.editingRow) this.drawerVisible = true
+  },
+  deactivated() {
+    this.drawerPageActive = false
+    if (this.rowSaveChains.has(this.editingId) || this.drawerDirtyFields().length) {
+      // 兜住守卫通过后、切页完成前才产生的输入，隐藏但不清空。
+      ++this.editorVersion
+      this.drawerVisible = false
+    } else {
+      this.discardDrawer()
+    }
   },
   methods: {
     drawerMetaText(row) {
@@ -672,8 +692,8 @@ export default {
       this.handleFilter()
     },
     onDocumentPointerDown(event) {
-      // 页内筛选、翻页由列表回包决定是否关抽屉；行内按下仍由共用逻辑记起点防留白拖选误触。
-      if (!this.$el?.contains?.(event?.target) || event?.target?.closest?.('.el-table__row, .vxe-body--row')) {
+      // 侧栏、页签等导航成功后才关抽屉；筛选和翻页则等列表回包。
+      if (this.$el?.contains?.(event?.target) && event.target.closest?.('.el-table__row, .vxe-body--row')) {
         workbenchDrawerMixin.methods.onDocumentPointerDown.call(this, event)
         return
       }
@@ -702,7 +722,7 @@ export default {
       if (this.editingId === row.id) return this.closeDrawer()
       const version = ++this.editorVersion
       if (this.editingRow && !await this.flushDrawer()) return
-      if (this.listDisposed || version !== this.editorVersion) return
+      if (this.listDisposed || !this.drawerPageActive || version !== this.editorVersion) return
       const next = this.list.find((item) => item.id === row.id)
       if (next) this.applyOrder(next)
     },
@@ -711,9 +731,10 @@ export default {
       if (next) return this.openDrawer(next)
     },
     async closeDrawer(done) {
+      if (!this.drawerPageActive) return false
       const version = ++this.editorVersion
       if (!await this.flushDrawer() || this.listDisposed || version !== this.editorVersion) {
-        if (this.editingRow) this.drawerVisible = true
+        if (version === this.editorVersion && this.editingRow) this.drawerVisible = this.drawerPageActive
         return false
       }
       this.discardDrawer()
@@ -752,7 +773,7 @@ export default {
     },
     flushDrawer() {
       const active = typeof document !== 'undefined' ? document.activeElement : null
-      if (active?.closest?.('.workbench-drawer, .el-drawer')) {
+      if (active?.closest?.('.group-a-detail-drawer')) {
         this.takeTypedDrawerDate()
         active.blur?.()
       }
@@ -1025,20 +1046,20 @@ export default {
 
 .drawer-header-facts {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: center;
-  min-width: 0;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 2px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 20px;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
-.drawer-meta-text {
-  min-width: 0;
-  font-style: normal;
-  overflow-wrap: anywhere;
+.drawer-related-orders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
 }
 
 .drawer-meta-item {

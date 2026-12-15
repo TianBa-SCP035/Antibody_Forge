@@ -111,6 +111,9 @@
               :label="col.label"
               :editable="canEditCells"
               :detail="col.detail"
+              :detail-context="`内部编号 ${row.ref_no || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, col.key, value)"
               :maxlength="col.max"
               @commit="commitCell(row, col.key)"
             />
@@ -182,6 +185,9 @@
               label="备注"
               :editable="canManage"
               detail
+              :detail-context="`内部编号 ${row.ref_no || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => commitCell(row, 'remark', value)"
               :maxlength="remarkMax"
               @commit="commitCell(row, 'remark')"
             />
@@ -250,7 +256,7 @@ import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { orderListHeaders } from '../orderListHeaders'
-import OrderListCell from '../OrderListCell.vue'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 
 const HEADER_COLUMNS = {
   ref_no: { label: '内部编号', type: 'text', values: 'recent', top: { query: 'ref_no', kind: 'codes', viaHeader: true } },
@@ -303,7 +309,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Delete, Download, Plus, Upload }
+    return { Delete, Download, Plus, Upload, detailSession: useOrderListDetailSession() }
   },
   data() {
     return {
@@ -360,7 +366,10 @@ export default {
     getList() {
       this.$refs.listTable?.clearSelection()
       this.selectedRows = []
-      return this.loadListPage(fetchReferenceDrugList, '加载对照药合成失败')
+      return this.loadListPage(
+        async (query) => this.detailSession.afterDetail(await fetchReferenceDrugList(query)),
+        '加载对照药合成失败',
+      )
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
@@ -453,23 +462,29 @@ export default {
         [saved.id]: nextBase,
       }
     },
-    async commitCell(row, key) {
-      if (!row?.id) return
-      if (key === 'ordered_by' && !this.canEditOrder) return
-      if (key === 'remark' ? !this.canManage : !this.canEditCells) return
-      const value = row[key] ?? ''
+    async commitCell(row, key, detailValue) {
+      if (!row?.id) return false
+      if (key === 'ordered_by' && !this.canEditOrder) return false
+      if (key === 'remark' ? !this.canManage : !this.canEditCells) return false
+      const currentValue = row[key] ?? ''
+      const value = detailValue ?? currentValue
       const previous = this.baselines[row.id]?.[key] ?? ''
-      if (this.shown(value) === this.shown(previous)) return
+      if (this.shown(value) === this.shown(previous)) return true
       try {
         const saved = await saveReferenceDrug({ id: row.id, [key]: value })
-        this.patchRow(saved, key, value)
+        this.patchRow(saved, key, currentValue)
+        if (detailValue !== undefined) {
+          this.refreshAfterSave(key)
+          return true
+        }
         return this.refreshAfterSave(key)
       } catch (error) {
         const current = this.list.find((item) => item.id === row.id) || row
-        if (this.shown(current[key]) === this.shown(value)) {
+        if (detailValue === undefined && this.shown(current[key]) === this.shown(value)) {
           current[key] = previous
         }
         notifyApiError(error, { messages: { default: '保存失败' } })
+        return false
       }
     },
     async downloadTemplate() {

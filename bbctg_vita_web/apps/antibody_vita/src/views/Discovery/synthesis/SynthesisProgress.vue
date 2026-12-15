@@ -1053,6 +1053,7 @@
     <SynthesisPairingDialog v-model="pairingVisible" :row="pairingRow" />
     <SynthesisResultDialog
       v-if="resultGroup"
+      ref="resultDialog"
       :key="`${resultRow?.id}:${resultKind}`"
       v-model="resultVisible"
       :row="resultRow"
@@ -1229,6 +1230,7 @@ import {
   fieldOptionLists,
   syncDrawerControlTooltip,
   uniqueTargetCodes,
+  useDrawerRouteGuard,
   WorkbenchColorMark,
   WorkbenchDataTable,
   WorkbenchDrawer,
@@ -1562,6 +1564,7 @@ export default {
     WorkbenchViewToggle,
   },
   setup() {
+    useDrawerRouteGuard()
     const userStore = useUserStore()
     return {
       DRAFT_ACTION_TITLE,
@@ -1998,16 +2001,6 @@ export default {
   },
   mounted() {
     this.$nextTick(() => this.restoreAffinityResultColumn())
-  },
-  deactivated() {
-    this.assayBreakdownVisible = false
-    this.closeResultStage()
-    this.affinityFileRequest++
-  },
-  beforeUnmount() {
-    this.assayBreakdownRequest.cancel()
-    this.closeResultStage()
-    this.affinityFileRequest++
   },
   watch: {
     activeViewGroup(group) {
@@ -2537,6 +2530,29 @@ export default {
       } finally {
         this.removingAffinity = false
       }
+    },
+    prepareRouteLeave() {
+      const dialog = this.$refs.resultDialog
+      if (this.cellLineSaving || dialog?.uploading || dialog?.pendingUploads || dialog?.removing) {
+        ElMessage.warning('操作正在处理，请完成后再切页')
+        return false
+      }
+      if (this.cellLineVisible && this.cellLineDraft !== String(this.cellLineRow?.[this.cellLineField] || '')) {
+        ElMessage.warning('请先确定或取消当前弹窗中的修改')
+        return false
+      }
+      return true
+    },
+    finishRouteLeave() {
+      this.assayBreakdownRequest.cancel()
+      this.assayBreakdownVisible = false
+      this.pairingVisible = false
+      this.plateLayoutVisible = false
+      this.cellLineVisible = false
+      this.resultVisible = false
+      this.affinityPreviewZipId = null
+      this.affinityFileRequest++
+      this.closeResultStage()
     },
     openResultFiles(row, group) {
       if (!row?.id || !group?.key) return

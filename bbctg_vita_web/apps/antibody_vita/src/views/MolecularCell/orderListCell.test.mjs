@@ -13,8 +13,10 @@ function component(filename, stubs = {}) {
   const { scriptAst } = compileScript(descriptor, { id: filename })
   const imports = scriptAst.filter((node) => node.type === 'ImportDeclaration')
   const bindings = imports.flatMap((node) => node.specifiers.map((item) => [item.local.name, {}]))
-  const script = descriptor.script.content.slice(imports.at(-1).end)
-  const options = runInNewContext(`${script.replace('export default', 'const page =')}\npage`, {
+  const script = descriptor.script.content.slice(imports.at(-1).end).replace('export function ', 'function ')
+  const options = runInNewContext(`${script.replace('export default', 'const page =')}\n
+    if (typeof useOrderListDetailSession === 'function') page.detailHook = useOrderListDetailSession
+    page`, {
     ...Object.fromEntries(bindings), orderListHeaders: () => ({}), ...stubs,
   })
   const { code, errors } = compileTemplate({
@@ -185,10 +187,14 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
     return { vm, events, render: () => withClipboard.render(vm, []) }
   }
 
-  const readonlyView = make({ editable: false })
+  const readonlyView = make({ editable: false, detailContext: '内部工单号 B-001' })
   readonlyView.render().children[1].props.onClick()
   const roDialog = readonlyView.render().children[2]
   assert.equal(roDialog.type.name, 'ElDialog')
+  const header = roDialog.children.header({ titleId: 'title-1' })
+  assert.equal(header[0].props.id, 'title-1')
+  assert.equal(header[0].children, '备注')
+  assert.equal(header[1].children, '内部工单号 B-001')
   const roBody = roDialog.children.default()[0]
   assert.equal(roBody.type, 'div')
   assert.match(roBody.props.class, /cell-detail-readonly/)
@@ -196,7 +202,7 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
   const roCopyBtn = roDialog.children.footer()[0]
   await roCopyBtn.props.onClick()
   assert.deepEqual(copied, ['甲\n乙'])
-  roDialog.props.onClose()
+  roDialog.props['before-close'](() => {})
   assert.deepEqual(readonlyView.events, [])
 
   const editableView = make({ editable: true })
@@ -204,13 +210,13 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
   const edDialog = editableView.render().children[2]
   const input = edDialog.children.default()[0]
   assert.equal(input.type.name, 'ElInput')
-  assert.equal(input.props.readonly, undefined)
+  assert.equal(input.props.readonly, false)
   assert.equal(input.props.modelValue, '甲\n乙')
   assert.equal(input.props.onBlur, undefined)
   input.props['onUpdate:modelValue']('草稿\n第二行')
   await edDialog.children.footer()[0].props.onClick()
   assert.equal(copied.at(-1), '草稿\n第二行')
-  edDialog.props.onClose()
+  edDialog.props['before-close'](() => {})
   assert.deepEqual(editableView.events, [])
   editableView.vm.openDetail()
   editableView.vm.draft = '确认'
@@ -227,6 +233,65 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
   assert.equal(vm.active, true)
   assert.equal(messages.length, 1)
   assert.deepEqual(events, [])
+})
+
+test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，挂起的列表回包不移除草稿', async () => {
+  const hooks = {}
+  const warnings = []
+  const fresh = component('OrderListCell.vue', {
+    reactive: Vue.reactive,
+    onBeforeRouteLeave: (fn) => { hooks.leave = fn },
+    onBeforeRouteUpdate: (fn) => { hooks.update = fn },
+    onActivated: (fn) => { hooks.activate = fn },
+    onDeactivated: (fn) => { hooks.deactivate = fn },
+    ElMessage: { warning: (message) => warnings.push(message) },
+  })
+  const detailSession = fresh.detailHook()
+  const first = Promise.withResolvers()
+  const submissions = []
+  const { vm, render, events } = preview({
+    detail: 'auto', detailSession, modelValue: '旧值\n第二行',
+    saveDetail: (value) => {
+      submissions.push(value)
+      return submissions.length === 1 ? first.promise : true
+    },
+  })
+  assert.notEqual(render().children[2].type.name, 'ElDialog')
+  vm.openDetail()
+  vm.draft = '待保存\n第二行'
+  assert.equal(hooks.leave(), false)
+  assert.equal(hooks.update(), false)
+  assert.equal(warnings.length, 2)
+
+  let applied = false
+  const received = detailSession.afterDetail({ items: [] }).then(() => { applied = true })
+  const saving = vm.submitDetail()
+  vm.closeDetail()
+  assert.equal(vm.active, true)
+  assert.equal(vm.detailSaving, true)
+  await Promise.resolve()
+  assert.equal(applied, false)
+  first.resolve(false)
+  await saving
+  assert.equal(vm.draft, '待保存\n第二行')
+  assert.equal(vm.detailSaving, false)
+  assert.equal(hooks.leave(), false)
+  assert.equal(applied, false)
+
+  // 缓存页被暂时隐藏时，弹层不留在别页，回来仍可重试。
+  hooks.deactivate()
+  assert.notEqual(render().children[2].type.name, 'ElDialog')
+  hooks.activate()
+  assert.equal(render().children[2].type.name, 'ElDialog')
+  await vm.submitDetail()
+  await received
+  assert.deepEqual(submissions, ['待保存\n第二行', '待保存\n第二行'])
+  assert.deepEqual(events, [])
+  assert.equal(hooks.leave(), true)
+  vm.openDetail()
+  hooks.deactivate()
+  hooks.activate()
+  assert.equal(vm.active, false)
 })
 
 test('按需详情 detail="auto"：短名称单击内联编辑无按钮，长值或换行显示详情弹窗', () => {
@@ -300,5 +365,31 @@ for (const [page, save] of [
     assert.deepEqual(calls, [{ id: 1, project_level: '加急' }])
     assert.equal(row.project_level, '普通')
     assert.equal(row.remark, '原备注')
+  })
+
+  test(`${page} 长文草稿不先写回列表，保存失败可重试`, async () => {
+    const calls = []
+    let refreshes = 0
+    const options = component(page, {
+      [save]: async (payload) => {
+        calls.push({ ...payload })
+        if (calls.length === 1) throw Error('模拟保存失败')
+        return payload
+      },
+      notifyApiError() {},
+    })
+    const vm = {
+      ...options.data(), ...options.methods, listQuery: {}, canEditRemark: true, canManage: true,
+      list: [{ id: 1, remark: '原备注' }],
+      refreshAfterSave() { refreshes++ },
+    }
+    vm.onPageLoaded({})
+    const row = vm.list[0]
+    assert.equal(await vm.commitCell(row, 'remark', ''), false)
+    assert.equal(row.remark, '原备注')
+    assert.equal(await vm.commitCell(row, 'remark', ''), true)
+    assert.equal(row.remark, '')
+    assert.equal(refreshes, 1)
+    assert.deepEqual(calls, [{ id: 1, remark: '' }, { id: 1, remark: '' }])
   })
 }

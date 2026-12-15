@@ -866,12 +866,30 @@ export function showPairingButton(row) {
   return String(row?.order_no || '').trim().toUpperCase().startsWith('TRF-');
 }
 
-export function synthesisActionWidth(rows, flowPending, canPlace) {
-  // 按单行最大按钮数计宽，不能把不同记录上才会出现的按钮累加。
-  const extra = rows.reduce((max, row) => Math.max(
-    max, Number(showPairingButton(row)) + Number(showGroupAPlaceButton(row, canPlace)),
-  ), 0);
-  return (flowPending ? 88 : 220) + extra * 66;
+export function synthesisActionLayout(row, {
+  flowPending, canClaim, canPlace, showDelete, drawer, showLayout, canCreate, canFullEdit,
+}) {
+  const menu = [];
+  if (showPairingButton(row)) menu.push('pairing');
+  if (showGroupAPlaceButton(row, canPlace)) menu.push('place');
+  if (drawer && showLayout) menu.push('layout');
+  if (drawer && canCreate) menu.push('duplicate');
+  if (drawer && row.has_drift && canFullEdit) menu.push('adopt');
+  if (!flowPending && showDelete) menu.push(row.source_one_id ? 'cancel' : 'delete');
+  return {
+    detail: flowPending ? (drawer ? null : 'record') : 'detail',
+    claim: !flowPending && canClaim,
+    menu,
+  };
+}
+
+export function synthesisActionWidth(rows, layoutFor) {
+  // 详情固定一格，整张下拉菜单只算一格。按当前页单行最大值留宽。
+  const extra = rows.reduce((max, row) => {
+    const { claim, menu } = layoutFor(row);
+    return Math.max(max, Number(Boolean(claim)) + Number(menu.length > 0));
+  }, 0);
+  return 88 + extra * 66;
 }
 
 const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [

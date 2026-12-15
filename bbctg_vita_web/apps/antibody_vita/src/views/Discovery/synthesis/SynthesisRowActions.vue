@@ -1,29 +1,25 @@
 <template>
-  <WorkbenchRowActionGroup>
+  <WorkbenchRowActionGroup
+    v-if="layout.detail || layout.claim || layout.menu.length"
+    class="synthesis-row-actions"
+    @mousedown.stop
+    @dblclick.stop
+    @keydown.stop
+  >
     <el-button
-      v-if="hideQueue && showRecord"
-      class="list-table-action-btn"
-      type="primary"
-      plain
-      :icon="Document"
-      @click="$emit('record', row)"
-    >
-      详情
-    </el-button>
-    <el-button
-      v-if="!hideQueue"
+      v-if="layout.detail"
       class="list-table-action-btn"
       type="primary"
       plain
       :icon="Document"
       :disabled="disabled"
       :title="disabled ? disabledTitle : ''"
-      @click="$emit('detail', row)"
+      @click="$emit(layout.detail, row)"
     >
       详情
     </el-button>
     <el-button
-      v-if="!hideQueue"
+      v-if="layout.claim"
       class="list-table-action-btn"
       type="success"
       plain
@@ -34,81 +30,120 @@
     >
       认领
     </el-button>
-    <el-button
-      v-if="showPlace"
-      class="list-table-action-btn"
-      type="primary"
-      plain
-      :icon="Promotion"
+    <el-dropdown
+      v-if="layout.menu.length"
+      trigger="click"
+      ref="more"
+      placement="bottom-end"
+      :teleported="true"
       :disabled="disabled"
-      :title="disabled ? disabledTitle : '把这张改造单下到 A组'"
-      @click="$emit('place', row)"
+      @command="onCommand"
     >
-      下单
-    </el-button>
-    <el-button
-      v-if="showPairing"
-      class="list-table-action-btn"
-      type="primary"
-      plain
-      :icon="Connection"
-      :disabled="disabled"
-      :title="disabled ? disabledTitle : '查看转染表里的重链、轻链配对'"
-      @click="$emit('pairing', row)"
-    >
-      配对
-    </el-button>
-    <el-button
-      v-if="!hideQueue"
-      class="list-table-action-btn"
-      type="warning"
-      plain
-      :icon="cancelMode ? CircleClose : Delete"
-      :disabled="disabled || !canDelete"
-      :title="disabled ? disabledTitle : deleteTitle || (!canDelete ? '您没有权限删除该工单' : '')"
-      @click="$emit('delete', row)"
-    >
-      {{ cancelMode ? '取消' : '删除' }}
-    </el-button>
+      <el-button
+        class="list-table-action-btn"
+        type="primary"
+        plain
+        :icon="ArrowDown"
+        :disabled="disabled"
+        :title="disabled ? disabledTitle : '更多操作'"
+        @keydown.esc.stop="$refs.more.handleClose()"
+      >
+        更多
+      </el-button>
+      <template #dropdown>
+        <el-dropdown-menu @mousedown.stop @click.stop>
+          <el-dropdown-item
+            v-for="(key, index) in layout.menu"
+            :key="key"
+            :command="{ key, id: row.id }"
+            :icon="items[key].icon"
+            :title="items[key].title"
+            :divided="index > 0 && items[key].destructive"
+            :disabled="disabled || (items[key].destructive && !canDelete)"
+            :class="{ 'synthesis-warning': items[key].destructive || key === 'adopt' }"
+          >
+            {{ items[key].label }}
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
   </WorkbenchRowActionGroup>
 </template>
 
 <script>
-import { CircleClose, Connection, Delete, Document, Promotion, User } from '@element-plus/icons-vue'
-import { ElButton } from 'element-plus'
+import { ArrowDown, Check, CircleClose, Connection, CopyDocument, Delete, Document, Download, Promotion, User } from '@element-plus/icons-vue'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu } from 'element-plus'
 
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
 
-import { showGroupAPlaceButton } from './groupAPlace'
-import { showPairingButton } from './synthesisColumns'
-
 export default {
   name: 'SynthesisRowActions',
-  components: { ElButton, WorkbenchRowActionGroup },
+  components: { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, WorkbenchRowActionGroup },
   props: {
     row: { type: Object, required: true },
+    layout: { type: Object, required: true },
+    layoutTitle: { type: String, default: '' },
     canClaim: { type: Boolean, default: false },
     claimTitle: { type: String, default: '' },
     canDelete: { type: Boolean, default: false },
     deleteTitle: { type: String, default: '' },
-    canPlace: { type: Boolean, default: false },
-    cancelMode: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     disabledTitle: { type: String, default: '' },
-    hideQueue: { type: Boolean, default: false },
-    showRecord: Boolean,
   },
-  emits: ['record', 'detail', 'claim', 'delete', 'pairing', 'place'],
+  emits: ['record', 'detail', 'claim', 'delete', 'pairing', 'place', 'layout', 'duplicate', 'adopt'],
   setup() {
-    return { CircleClose, Connection, Delete, Document, Promotion, User }
+    return { ArrowDown, Document, User }
   },
   computed: {
-    showPairing() {
-      return showPairingButton(this.row)
+    items() {
+      return {
+        pairing: { label: '配对', icon: Connection, title: '查看转染表里的重链、轻链配对' },
+        place: { label: '下单', icon: Promotion, title: '把这张改造单下到 A组' },
+        layout: { label: '版布局', icon: Download, title: this.layoutTitle },
+        duplicate: {
+          label: '加单',
+          icon: CopyDocument,
+          title: '复制当前工单的基础与改造需求信息，新建一笔合成单（若同转码在 One 库有未关联新单将自动拉取）',
+        },
+        adopt: { label: `全部采用 (${this.row.drift_fields?.length || 0})`, icon: Check },
+        delete: { label: '删除', icon: Delete, title: this.deleteTitle, destructive: true },
+        cancel: { label: '取消', icon: CircleClose, title: this.deleteTitle, destructive: true },
+      }
     },
-    showPlace() {
-      return showGroupAPlaceButton(this.row, this.canPlace)
+  },
+  methods: {
+    onCommand({ key, id }) {
+      if (this.disabled || !id || id !== this.row.id || !this.layout.menu.includes(key)) return
+      if (this.items[key].destructive) {
+        if (this.canDelete) this.$emit('delete', this.row)
+        return
+      }
+      this.$emit(key, this.row)
     },
   },
 }
 </script>
+
+<style scoped>
+.synthesis-row-actions {
+  max-width: 100%;
+}
+
+.synthesis-row-actions :deep(.el-button-group) {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.synthesis-row-actions :deep(.el-button .el-icon + span) {
+  margin-left: var(--list-filter-button-icon-gap);
+}
+
+.synthesis-row-actions :deep(.el-dropdown:only-child > .el-button) {
+  border-radius: var(--el-border-radius-base);
+  border-left-color: var(--el-button-border-color);
+}
+
+.synthesis-warning:not(.is-disabled) {
+  color: var(--el-color-warning);
+}
+</style>

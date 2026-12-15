@@ -3,18 +3,105 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-import { compileScript, parse } from 'vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
-import { cancelledMode, withCancelledMode } from './synthesisColumns.js'
+import { cancelledMode, flowPageStatusText, flowPageStatusTone, synthesisActionLayout, withCancelledMode } from './synthesisColumns.js'
 
 const filename = 'SynthesisProgress.vue'
 const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
 const { scriptAst } = compileScript(descriptor, { id: filename })
 const methods = scriptAst.find(node => node.type === 'ExportDefaultDeclaration')
   .declaration.properties.find(node => node.key.name === 'methods').value.properties
-const navigation = methods.filter(node => ['switchRecordView', 'listFilterStorageKey', 'buildQuery', 'toggleQuickFilter'].includes(node.key.name))
+const navigation = methods.filter(node => [
+  'switchRecordView', 'listFilterStorageKey', 'buildQuery', 'toggleQuickFilter',
+  'rowActionLayout', 'openRecordDetail', 'onSheetKeydownCapture',
+].includes(node.key.name))
   .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
-const actions = runInNewContext(`({${navigation}})`, { cancelledMode, withCancelledMode })
+const actions = runInNewContext(`({${navigation}})`, { cancelledMode, withCancelledMode, synthesisActionLayout })
+
+const rowFile = 'SynthesisRowActions.vue'
+const { descriptor: rowActions } = parse(readFileSync(new URL(rowFile, import.meta.url), 'utf8'), { filename: rowFile })
+const rowOptions = compileScript(rowActions, { id: rowFile }).scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
+const command = rowOptions.find(node => node.key.name === 'methods').value.properties.find(node => node.key.name === 'onCommand')
+const { onCommand } = runInNewContext(`({${rowActions.script.content.slice(command.start, command.end)}})`)
+
+test('待办在工作台、Excel 和抽屉中都能调用状态展示方法', () => {
+  const setup = scriptAst.find(node => node.type === 'ExportDefaultDeclaration')
+    .declaration.properties.find(node => node.key.name === 'setup')
+  const bindings = runInNewContext(`({${descriptor.script.content.slice(setup.start, setup.end)}}).setup()`, {
+    useUserStore: () => ({}), DRAFT_ACTION_TITLE: '', Download: {}, Refresh: {}, VHH_STATUS_OPTIONS: [],
+    fetchSynthesisRecordedTargets: () => {}, flowPageStatusText, flowPageStatusTone,
+  })
+  for (const formatter of [flowPageStatusText, flowPageStatusTone]) {
+    assert.equal(bindings[formatter.name]('待检测'), formatter('待检测'))
+  }
+})
+
+test('工作台与 Excel 详情事件分开，待办先保存再打开本单抽屉；操作键不交给 Excel 编辑', async () => {
+  const row = { id: 1 }
+  const vm = { ...actions, canClaim: false, engCoversRow: () => false, showPlateLayout: () => false }
+  assert.equal(vm.rowActionLayout(row).detail, 'detail')
+  assert.equal(descriptor.template.content.match(/@record="openRecordDetail"/g).length, 2)
+  assert.equal(descriptor.template.content.match(/@detail="openSerumProject"/g).length, 3)
+  vm.flowPending = true
+  assert.deepEqual(vm.rowActionLayout(row), { detail: 'record', claim: false, menu: [] })
+  assert.deepEqual(vm.rowActionLayout(row, true), { detail: null, claim: false, menu: [] })
+  const opened = []
+  vm.openDrawer = record => opened.push(record)
+  for (const saved of [false, true]) {
+    vm.flushAllEdits = async () => saved
+    await vm.openRecordDetail(row)
+    assert.equal(opened.length, Number(saved))
+  }
+  assert.equal(opened[0], row)
+  vm.onSheetKeydownCapture({ key: ' ', target: { closest: selector => selector === '.synthesis-row-actions' } })
+})
+
+test('同一点击菜单按抽屉和权限补项，草稿锁定，上一条下一条仍独立', () => {
+  const row = { id: 2, source_one_id: 1, order_kind: '改造', order_no: 'TRF-2', has_drift: true }
+  const vm = {
+    ...actions, canClaim: true, canCreate: true, canFullEdit: true, canPlaceGroupA: true,
+    engCoversRow: () => false, showPlateLayout: record => Boolean(record.id),
+  }
+  assert.deepEqual(vm.rowActionLayout(row).menu, ['pairing', 'place', 'cancel'])
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'place', 'layout', 'duplicate', 'adopt', 'cancel'])
+  vm.flowPending = true
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'place', 'layout', 'duplicate', 'adopt'])
+  Object.assign(vm, { flowPending: false, canFullEdit: false, canPlaceGroupA: false, canPmEdit: true })
+  assert.deepEqual(vm.rowActionLayout(row, true).menu, ['pairing', 'layout', 'duplicate'])
+  vm.canAssayMainEdit = true
+  assert.deepEqual(vm.rowActionLayout(row).menu, ['pairing', 'cancel'])
+  const template = rowActions.template.content
+  assert.deepEqual(compileTemplate({ source: template, filename: rowFile, id: rowFile }).errors, [])
+  assert.equal(template.match(/<el-dropdown\s/g).length, 1)
+  assert.match(template, /v-if="layout.menu.length"\s+trigger="click"/)
+  assert.match(template, /<el-dropdown-menu @mousedown.stop @click.stop>/)
+  assert.match(template, /:divided="index > 0 && items\[key\].destructive"/)
+  assert.match(descriptor.template.content, /@shift="shiftEditor"/)
+  assert.match(descriptor.template.content, /:key="editingRow.id"[^>]+:disabled="!editingRow.id"/)
+  onCommand.call({ row: {}, layout: vm.rowActionLayout({}, true), disabled: true, $emit: assert.fail }, { key: 'duplicate' })
+})
+
+test('切行或动作变化后丢弃旧菜单命令，禁用项不触发，删除和取消仍交由原确认入口', () => {
+  const calls = []
+  const row = { id: 3 }
+  const vm = {
+    row, layout: { menu: ['duplicate', 'cancel'] }, canDelete: false,
+    items: { duplicate: {}, cancel: { destructive: true }, delete: { destructive: true } },
+    $emit: (name, record) => calls.push([name, record]),
+  }
+  onCommand.call(vm, { key: 'duplicate', id: 2 })
+  onCommand.call(vm, { key: 'place', id: 3 })
+  onCommand.call(vm, { key: 'cancel', id: 3 })
+  assert.deepEqual(calls, [])
+  onCommand.call(vm, { key: 'duplicate', id: 3 })
+  vm.canDelete = true
+  onCommand.call(vm, { key: 'cancel', id: 3 })
+  vm.layout.menu = ['delete']
+  onCommand.call(vm, { key: 'cancel', id: 3 })
+  onCommand.call(vm, { key: 'delete', id: 3 })
+  assert.deepEqual(calls, [['duplicate', row], ['delete', row], ['delete', row]])
+})
 
 test('主列表与导出使用服务端默认分组，点击表头、切队列和流式视图不被覆盖', () => {
   const vm = {

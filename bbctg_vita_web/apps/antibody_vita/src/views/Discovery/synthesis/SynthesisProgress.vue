@@ -729,16 +729,14 @@
           </template>
           <template #actions="{ row }">
             <SynthesisRowActions
+              :key="row.id"
               :row="row"
-              show-record
+              :layout="rowActionLayout(row)"
               @record="openRecordDetail"
-              :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
               :delete-title="deleteButtonTitle(row)"
-              :can-place="canPlaceGroupA"
-              :cancel-mode="Boolean(row.source_one_id)"
               @detail="openSerumProject"
               @claim="handleClaim"
               @delete="handleDelete"
@@ -860,16 +858,14 @@
           </template>
           <template #actions="{ row }">
             <SynthesisRowActions
+              :key="row.id"
               :row="row"
-              show-record
+              :layout="rowActionLayout(row)"
               @record="openRecordDetail"
-              :hide-queue="flowPending"
               :can-claim="canClaimRow(row)"
               :claim-title="claimButtonTitle(row)"
               :can-delete="canDeleteRow(row)"
               :delete-title="deleteButtonTitle(row)"
-              :can-place="canPlaceGroupA"
-              :cancel-mode="Boolean(row.source_one_id)"
               @detail="openSerumProject"
               @claim="handleClaim"
               @delete="handleDelete"
@@ -921,58 +917,25 @@
     >
       <template #actions>
         <SynthesisRowActions
+          :key="editingRow.id"
           :row="editingRow"
-          :hide-queue="flowPending"
+          :layout="rowActionLayout(editingRow, true)"
+          :layout-title="plateLayoutTitle(editingRow)"
           :disabled="!editingRow.id"
           :disabled-title="DRAFT_ACTION_TITLE"
           :can-claim="canClaimRow(editingRow)"
           :claim-title="claimButtonTitle(editingRow)"
           :can-delete="canDeleteRow(editingRow)"
           :delete-title="deleteButtonTitle(editingRow)"
-          :can-place="canPlaceGroupA"
-          :cancel-mode="Boolean(editingRow.source_one_id)"
           @detail="openSerumProject"
           @claim="handleClaim"
           @delete="handleDelete"
           @pairing="openPairing"
           @place="placeGroupA"
+          @layout="openPlateLayout"
+          @duplicate="handleDuplicateTask"
+          @adopt="handleAdoptAll"
         />
-        <el-button
-          v-if="showPlateLayout(editingRow)"
-          class="list-table-action-btn"
-          type="primary"
-          plain
-          :icon="Download"
-          :title="plateLayoutTitle(editingRow)"
-          @click="openPlateLayout(editingRow)"
-        >
-          版布局
-        </el-button>
-        <el-button
-          v-if="canCreate"
-          class="list-table-action-btn"
-          type="primary"
-          plain
-          :icon="CopyDocument"
-          :disabled="!editingRow.id"
-          :title="
-            editingRow.id
-              ? '复制当前工单的基础与改造需求信息，新建一笔合成单（若同转码在 One 库有未关联新单将自动拉取）'
-              : DRAFT_ACTION_TITLE
-          "
-          @click="handleDuplicateTask(editingRow)"
-        >
-          加单
-        </el-button>
-        <el-button
-          v-if="editingRow.has_drift && canFullEdit"
-          class="list-table-action-btn"
-          type="warning"
-          plain
-          @click="handleAdoptAll(editingRow)"
-        >
-          全部采用 ({{ editingRow.drift_fields?.length || 0 }})
-        </el-button>
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'affinity_files'" class="affinity-files">
@@ -1242,7 +1205,6 @@
 
 <script>
 import {
-  CopyDocument,
   Download,
   Refresh,
   Search,
@@ -1412,6 +1374,7 @@ import {
   RESULT_UPLOAD_KINDS,
   restoreCancelledFilters,
   syncCancelledScope,
+  synthesisActionLayout,
   synthesisActionWidth,
   synthesisListRowClass,
   SYNTHESIS_VIEW_PREFS_KEY,
@@ -1607,10 +1570,11 @@ export default {
   setup() {
     const userStore = useUserStore()
     return {
-      CopyDocument,
       DRAFT_ACTION_TITLE,
       Download,
       fetchSynthesisRecordedTargets,
+      flowPageStatusText,
+      flowPageStatusTone,
       Refresh,
       userStore,
       vhhStatusOptions: VHH_STATUS_OPTIONS,
@@ -1687,7 +1651,7 @@ export default {
   },
   computed: {
     actionColumnWidth() {
-      return synthesisActionWidth(this.list, this.flowPending, this.canPlaceGroupA)
+      return synthesisActionWidth(this.list, this.rowActionLayout)
     },
     pageTitle() {
       return this.flowPending ? '流式待检测' : '合成与验证'
@@ -2058,6 +2022,24 @@ export default {
     if (this.listLoaded && this.isListDataStale()) this.getList()
   },
   methods: {
+    rowActionLayout(row, drawer = false) {
+      return synthesisActionLayout(row, {
+        flowPending: this.flowPending,
+        canClaim: this.canClaim,
+        canPlace: this.canPlaceGroupA,
+        // 有相应权限但本单状态受限时，保留原禁用提示。
+        showDelete: this.canFullEdit || this.engCoversRow(row) || (row.source_one_id ? this.canAssayMainEdit : this.canPmEdit),
+        drawer,
+        showLayout: drawer && this.showPlateLayout(row),
+        canCreate: this.canCreate,
+        canFullEdit: this.canFullEdit,
+      })
+    },
+    onSheetKeydownCapture(event) {
+      // 操作按钮的空格键交给按钮/下拉菜单，不能触发表格键入编辑。
+      if (event.target?.closest?.('.synthesis-row-actions')) return
+      workbenchExcelMixin.methods.onSheetKeydownCapture.call(this, event)
+    },
     async switchRecordView() {
       if (this.isDraftEditing || this.draftSaving || !await this.flushAllEdits()) return
       this.persistListFilters()

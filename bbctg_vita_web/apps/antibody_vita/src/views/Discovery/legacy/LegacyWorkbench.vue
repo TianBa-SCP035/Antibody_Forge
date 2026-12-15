@@ -5,7 +5,7 @@
     </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="发现旧工作台"
-      :subtitle="`千鼠万抗 2021–2024 年 Beacon 上机记录。${canEdit ? '双击单元格编辑。' : '仅可查看和复制。'}`"
+      :subtitle="`千鼠万抗 Beacon 上机记录。${isExcelMode ? '选中单元格后可复制。' : '悬停查看省略内容，右键复制整格。'}${canEdit ? '双击单元格编辑。' : '当前只读。'}`"
       :total="total"
     />
     <div class="filter-strip list-filter-controls">
@@ -58,6 +58,7 @@
           :storage-key="viewPrefsStorageKey"
           pin-first=""
           pin-last=""
+          picker-hint="勾选工作台显示的字段，拖动可调序，点字段后的圆点切换字体颜色。Excel 列序单独保存。"
           :place-missing-after="placeMissingAfter"
           :columns="workbenchColumns"
           :data="list"
@@ -70,7 +71,10 @@
           empty-text="还没有旧上机记录"
           :header-menu-states="headerMenuStates"
           :cell-class-name="legacyCellClassName"
+          :tooltip-formatter="({ cellValue }) => String(cellValue ?? '')"
+          :tooltip-options="{ popperClass: 'legacy-cell-tooltip' }"
           @header-menu="openHeaderMenu"
+          @cell-contextmenu="copyWorkbenchCell"
           @cell-dblclick="onWorkbenchCellDblclick"
         >
           <template v-for="col in workbenchColumns" :key="col.key" #[col.key]="{ row }">
@@ -132,6 +136,7 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
+import { copyToClipboard } from '#/utils/clipboard'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 
@@ -234,7 +239,7 @@ const WORKBENCH_COLUMNS = WORKBENCH_KEYS.map((key) => {
     prop: key,
     width: field.list.width,
     defaultVisible: true,
-    showOverflowTooltip: false,
+    showOverflowTooltip: !WRAP_KEYS.has(key),
   }
 })
 
@@ -375,6 +380,15 @@ export default {
       if (event?.target?.closest?.('input, textarea, .legacy-cell-editor')) return
       this.beginWorkbenchCell(row, this.legacyColumnKey(column))
     },
+    async copyWorkbenchCell(row, column, _cell, event) {
+      const key = this.legacyColumnKey(column)
+      if (!WORKBENCH_KEYS.includes(key) || this.isEditingCell(row, key)) return
+      const text = String(row[key] ?? '')
+      if (!text) return
+      event.preventDefault()
+      if (await copyToClipboard(text)) ElMessage.success('已复制整格内容')
+      else ElMessage.warning('复制失败，请选中文字后手动复制')
+    },
     beginWorkbenchCell(row, key) {
       if (!this.canEdit || !row?.id || !FIELDS[key]) return
       if (this.isEditingCell(row, key)) return
@@ -429,15 +443,21 @@ export default {
 }
 
 .legacy-cell {
-  display: block;
-  min-height: 23px;
-  overflow: hidden;
-  line-height: 23px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  user-select: text;
+}
+
+:global(.el-popper.legacy-cell-tooltip) {
+  max-width: min(480px, 90vw);
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .legacy-cell.is-wrap {
+  display: block;
+  min-height: 23px;
   overflow: visible;
   line-height: 1.4;
   text-overflow: unset;

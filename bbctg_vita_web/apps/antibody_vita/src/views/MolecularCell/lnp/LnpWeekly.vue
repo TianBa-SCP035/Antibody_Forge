@@ -667,8 +667,7 @@ export default {
         const pending = Number(item.pending) || 0
         if (!name) return ''
         if (!pending) return `${name}已全部确认`
-        if (confirmed) return `${name} 确认${confirmed}条 未确认${pending}条`
-        return `${name} 未确认${pending}条`
+        return `${name} ${pending}/${confirmed + pending}待确认`
       }).filter(Boolean)
       const blank = Number(progress.blank_owner) || 0
       if (blank) parts.push(`未填负责人 ${blank}条`)

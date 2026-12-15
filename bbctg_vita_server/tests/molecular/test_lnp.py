@@ -1225,16 +1225,17 @@ class LnpServiceTests(DbTestCase):
         yang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
         self.assertEqual([item["id"] for item in yang["items"]], [own.id])
         self.assertEqual(yang["items"][0]["status"], "已确认")
-        self.assertFalse(yang["progress"]["all_confirmed"])
-        self.assertEqual([item["owner_name"] for item in yang["progress"]["pending_owners"]], ["杨静"])
-        self.assertEqual(yang["progress"]["blank_owner"], 1)
+        self.assertTrue(yang["progress"]["all_confirmed"])
+        self.assertEqual(yang["progress"]["pending_owners"], [])
+        self.assertEqual(yang["progress"]["blank_owner"], 0)
         self.assertEqual(
             [(item["owner_name"], item["confirmed"], item["pending"]) for item in yang["progress"]["owners"]],
-            [("李婉绮", 1, 0), ("杨静", 0, 1)],
+            [("李婉绮", 1, 0)],
         )
         liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
         self.assertEqual([item["id"] for item in liang["items"]], [own.id])
-        self.assertEqual(liang["progress"]["blank_owner"], 1)
+        self.assertEqual(liang["progress"]["blank_owner"], 0)
+        self.assertEqual(liang["progress"]["owners"], yang["progress"]["owners"])
         everyone = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="李婉绮")
         self.assertEqual(everyone["total"], 1)
         self.assertEqual(everyone["items"][0]["status"], "已确认")
@@ -1323,7 +1324,8 @@ class LnpServiceTests(DbTestCase):
             self.assertEqual(page["stats"]["已确认"], 2)
             self.assertEqual([r["id"] for r in page["items"]], [last.id])
             if viewer == "杨静":
-                self.assertEqual(page["progress"]["pending_owners"], [{"owner_name": "王_五", "count": 1}])
+                self.assertEqual(page["progress"]["pending_owners"], [])
+                self.assertTrue(page["progress"]["all_confirmed"])
             else:
                 self.assertNotIn("progress", page)
         page = weekly_service.get_list(self.db, query | {"export_status": "已导出"}, refresh=False)
@@ -1350,47 +1352,77 @@ class LnpServiceTests(DbTestCase):
         options = weekly_service.get_column_values(self.db, query | {"field": "project_code"})
         self.assertEqual({item["value"] for item in options["items"]}, {"A", "B"})
 
-    def test_week_progress_sorts_by_name_for_the_selected_week(self):
+    def test_week_progress_counts_handoff_topics_including_ones_not_on_the_weekly_table(self):
         monday = date(2026, 12, 7)
         nxt = date(2026, 12, 14)
 
-        def add(key, week, owner, status):
-            self.db.add(MolecularLnpWeekly(
-                source_key=key,
-                week_start=week,
-                project_code=key,
-                dose_date=week,
-                owner_name=owner,
-                status=status,
+        def add_topic(experiment_id, code, owner, day, antigen, stage="一免"):
+            self.db.add(SerumImmProject(
+                experiment_id=experiment_id, project_code=code, target_name=code, owner=owner,
+            ))
+            self.db.add(SerumImmMouse(
+                experiment_id=experiment_id, group_id="G1", mouse_count="1", cage_position="笼",
+            ))
+            self.db.add(SerumImmAntigen(
+                experiment_id=experiment_id, antigen_id="A1", antigen_name=antigen,
+                antigen_type="LNP", species="人",
+            ))
+            self.db.add(SerumImmStep(
+                experiment_id=experiment_id, group_id="G1", antigen_id="A1", stage_name=stage,
+                antigen_dose="1ug", injection_volume="10ul", date_actual=day,
             ))
 
-        add("2026-12-07|wang|1", monday, "王五", "已确认")
-        add("2026-12-07|wang|2", monday, "王五", "已确认")
-        add("2026-12-07|li|1", monday, "李婉绮", "已确认")
-        add("2026-12-07|li|2", monday, " 李婉绮 ", "待确认")
-        add("2026-12-07|li|3", monday, "李婉绮", "待确认")
-        add("2026-12-07|zhang|1", monday, "张三", "待确认")
-        add("2026-12-07|blank|1", monday, None, "待确认")
-        add("2026-12-07|blank|2", monday, "  ", "待确认")
-        add("manual|2026-12-07|skip", monday, "王五", "待确认")
-        add("2026-12-14|zhang|next", nxt, "张三", "待确认")
+        add_topic("E-A", "P-A", "于卓", "2026-12-08", "A-LNP")
+        add_topic("E-B", "P-B", "于卓", "2026-12-09", "B-LNP")
+        add_topic("E-C", "P-C", "于卓", "2026-12-10", "C-LNP")
+        add_topic("E-D", "P-D", " 张三 ", "2026-12-08", "D-LNP")
+        add_topic("E-E", "P-E", None, "2026-12-08", "E-LNP")
+        add_topic("E-F", "P-F", "于卓", "2026-12-08", "F-LNP", stage="冲击")
+        add_topic("E-G", "P-G", "于卓", "2026-12-15", "G-LNP")
+        self.db.add(MolecularLnpWeekly(
+            source_key="2026-12-07|P-A|2026-12-08|A-LNP",
+            week_start=monday, project_code="P-A", dose_date=date(2026, 12, 8),
+            owner_name="于卓", status="已确认",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="2026-12-07|P-C|2026-12-10|C-LNP",
+            week_start=monday, project_code="P-C", dose_date=date(2026, 12, 10),
+            owner_name="于卓", status="待确认",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="2026-12-07|P-D|2026-12-08|D-LNP",
+            week_start=monday, project_code="P-D", dose_date=date(2026, 12, 8),
+            owner_name="张三", status="已确认",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="manual|2026-12-07|常规|skip",
+            week_start=monday, project_code="P-MAN", owner_name="于卓", status="待确认",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="2026-12-07|P-ORPHAN|2026-12-08|孤儿",
+            week_start=monday, project_code="P-ORPHAN", owner_name="王五", status="待确认",
+        ))
         self.db.commit()
+
         progress = weekly_service.week_progress(self.db, monday)
         self.assertEqual(
             [(item["owner_name"], item["confirmed"], item["pending"]) for item in progress["owners"]],
-            [("张三", 0, 1), ("李婉绮", 1, 2), ("王五", 2, 0)],
+            [("于卓", 1, 2), ("张三", 1, 0)],
         )
-        self.assertEqual(progress["blank_owner"], 2)
+        self.assertEqual(progress["blank_owner"], 1)
         self.assertFalse(progress["all_confirmed"])
         self.assertEqual(
             [item["owner_name"] for item in progress["pending_owners"]],
-            ["张三", "李婉绮"],
+            ["于卓"],
         )
         later = weekly_service.week_progress(self.db, nxt)
-        self.assertEqual(later["owners"], [{"owner_name": "张三", "confirmed": 0, "pending": 1}])
+        self.assertEqual(later["owners"], [{"owner_name": "于卓", "confirmed": 0, "pending": 1}])
         self.assertEqual(later["blank_owner"], 0)
         shown = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
         self.assertEqual(shown["progress"]["owners"], progress["owners"])
+        self.assertEqual(shown["progress"]["blank_owner"], 1)
+        liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
+        self.assertEqual(liang["progress"]["owners"], progress["owners"])
         hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="李婉绮")
         self.assertNotIn("progress", hidden)
 
@@ -1593,8 +1625,9 @@ class LnpServiceTests(DbTestCase):
 
         hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="杨静")
         self.assertNotIn("P-HAND", [item["project_code"] for item in hidden["items"]])
-        self.assertTrue(hidden["progress"]["all_confirmed"])
-        self.assertEqual(hidden["progress"]["pending_owners"], [])
+        self.assertFalse(hidden["progress"]["all_confirmed"])
+        self.assertEqual(hidden["progress"]["pending_owners"], [{"owner_name": "王五", "count": 1}])
+        self.assertEqual(hidden["progress"]["owners"], [{"owner_name": "王五", "confirmed": 0, "pending": 1}])
         preview = weekly_service.preview_confirm_batch(self.db, "2026-12-07", actor="李婉绮", actor_id=2)
         self.assertEqual(preview["items"], [])
         self.assertIsNone(preview["preview_token"])
@@ -4250,8 +4283,8 @@ class LnpPermissionTests(DbTestCase):
         hidden_body = hidden.json()["data"]
         self.assertEqual([item["project_code"] for item in hidden_body["items"]], ["P1"])
         self.assertEqual(hidden_body["items"][0]["status"], "已确认")
-        self.assertFalse(hidden_body["progress"]["all_confirmed"])
-        self.assertEqual(hidden_body["progress"]["pending_owners"][0]["owner_name"], "李婉绮")
+        self.assertTrue(hidden_body["progress"]["all_confirmed"])
+        self.assertEqual(hidden_body["progress"]["pending_owners"], [])
         li = self._make_client({"molecular.page.lnp_weekly"}, display_name="李婉绮")
         full = li.post("/api/molecular-cell/lnp-weekly/list", json={"week_start": "2026-12-07", "limit": 50})
         self.assertEqual(full.status_code, 200, full.text)

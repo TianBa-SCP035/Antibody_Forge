@@ -308,29 +308,29 @@ def fill_blank_owners(db: Session, monday: date) -> None:
 
 
 def week_progress(db: Session, monday: date) -> dict[str, Any]:
-    """按页面上选的这一周、按人统计。不计入 manual|。已确认是已确认，其余算未确认。"""
-    grouped = db.execute(
-        select(_W.owner_name, _W.status, func.count())
-        .where(
-            _W.week_start == monday,
-            ~_W.source_key.like("manual|%"),
-        )
-        .group_by(_W.owner_name, _W.status)
-    ).all()
+    """按免疫中转站这一周的方案课题计，同一负责人放一起。
+
+    还没写入每周表的也算未确认。每周行是已确认才算确认；没有这一行，或这一行不是已确认，都算未确认。
+    手填不计入。不按每周表里多出来的行计。
+    """
+    from modules.molecular_cell.lnp.handoff import list_handoff
+
     buckets: dict[str, list[int]] = {}
     blank = 0
-    for owner, status, count in grouped:
-        text = str(owner or "").strip()
-        n = int(count)
+    for item in list_handoff(db, monday.isoformat()).get("items") or []:
+        if item.get("manual"):
+            continue
+        done = bool(item.get("confirmed"))
+        text = str(item.get("owner_name") or "").strip()
         if not text:
-            if status != STATUS_DONE:
-                blank += n
+            if not done:
+                blank += 1
             continue
         confirmed, pending = buckets.get(text, [0, 0])
-        if status == STATUS_DONE:
-            confirmed += n
+        if done:
+            confirmed += 1
         else:
-            pending += n
+            pending += 1
         buckets[text] = [confirmed, pending]
     owners = [
         {"owner_name": name, "confirmed": confirmed, "pending": pending}

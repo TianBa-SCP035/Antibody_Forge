@@ -339,18 +339,115 @@ function along(sizes, origin, index, offsetEmu, fallback) {
 }
 
 export const AFFINITY_SHEET_NAME = '亲和力'
+export const PLAN_SHEET_NAME = 'Experimental plan'
+export const ANALYTE_HEADER = 'name of analyte'
 export const AFFINITY_FONT_PX = 16
 export const AFFINITY_TEXT_SCALE = 1.35
 export const AFFINITY_ROW_PX = 40
 export const AFFINITY_CHART_ROW_PX = 240
 export const AFFINITY_CHART_MIN_PX = 420
 export const AFFINITY_CELL_PAD = 2
+export const ANALYTE_LINE_PX = 22
+export const ANALYTE_MAX_ROW = 199
 const AFFINITY_CELL_CHROME = 3
 const AFFINITY_CHART_MAX_PX = 640
 export const AFFINITY_RESULT_HEADER = 'Result'
 
 export function useAffinitySheetLayout(fitSheet, sheetName) {
   return fitSheet === 'affinity' && sheetName === AFFINITY_SHEET_NAME
+}
+
+export function previewSheetMode(fitSheet, sheetName) {
+  if (fitSheet !== 'affinity') return ''
+  const name = String(sheetName || '').trim()
+  if (name === AFFINITY_SHEET_NAME) return 'chart'
+  if (name.toLowerCase() === PLAN_SHEET_NAME.toLowerCase()) return 'plan'
+  return ''
+}
+
+export function affinityTextWidth(text, fontPx = AFFINITY_FONT_PX) {
+  let px = 0
+  String(text || '').split(/\r?\n/).forEach((line) => {
+    let linePx = 0
+    for (const ch of line) {
+      linePx += ch.charCodeAt(0) > 255 ? fontPx : fontPx * 0.62
+    }
+    px = Math.max(px, linePx)
+  })
+  return Math.ceil(px + 16)
+}
+
+function wrapLineCount(text, inner, fontPx) {
+  const chunks = String(text || '').split(/\r?\n/)
+  let lines = 0
+  chunks.forEach((chunk) => {
+    const words = chunk.split(/\s+/).filter(Boolean)
+    if (!words.length) {
+      lines += 1
+      return
+    }
+    let row = 0
+    let used = false
+    words.forEach((word) => {
+      const wordPx = Math.max(1, affinityTextWidth(word, fontPx) - 16)
+      if (wordPx > inner) {
+        if (used) lines += 1
+        lines += Math.max(1, Math.ceil(wordPx / inner))
+        row = 0
+        used = false
+        return
+      }
+      const gap = used ? fontPx * 0.32 : 0
+      if (used && row + gap + wordPx > inner) {
+        lines += 1
+        row = wordPx
+        return
+      }
+      row += gap + wordPx
+      used = true
+    })
+    if (used) lines += 1
+  })
+  return Math.max(1, lines)
+}
+
+function analyteHeaderKey(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[:：]\s*$/, '')
+}
+
+export function analyteDisplayText(text) {
+  return String(text || '').replace(/([、，,;；])[ \t]*/g, '$1\n')
+}
+
+export function layoutAnalyteColumn(texts, colWidths, rowHeights, originCol, originRow) {
+  const widths = colWidths.map((item) => item)
+  const heights = rowHeights.map((item) => item || ANALYTE_LINE_PX)
+  const header = (texts || []).find((item) => analyteHeaderKey(item.text) === ANALYTE_HEADER)
+  if (!header) return { colWidths: widths, rowHeights: heights, wrapCol: null }
+  const colAt = header.col - originCol
+  if (colAt < 0 || colAt >= widths.length) return { colWidths: widths, rowHeights: heights, wrapCol: null }
+  const font = 12
+  let token = 96
+  const byRow = new Map()
+  ;(texts || []).forEach((item) => {
+    if (item.col !== header.col || !item.text) return
+    const shown = analyteDisplayText(item.text)
+    shown.split(/\r?\n/).forEach((line) => {
+      line.split(/\s+/).filter(Boolean).forEach((word) => {
+        token = Math.max(token, Math.ceil(affinityTextWidth(word, font) * 1.2))
+      })
+    })
+    byRow.set(item.row, shown)
+  })
+  widths[colAt] = Math.min(280, Math.max(widths[colAt], token))
+  const inner = Math.max(8, widths[colAt] - 18)
+  byRow.forEach((text, row) => {
+    const rowAt = row - originRow
+    if (rowAt < 0 || rowAt >= heights.length) return
+    const needed = Math.min(ANALYTE_MAX_ROW, wrapLineCount(text, inner, font) * ANALYTE_LINE_PX + 12)
+    heights[rowAt] = Math.min(ANALYTE_MAX_ROW, Math.max(heights[rowAt] || 0, needed))
+  })
+  return { colWidths: widths, rowHeights: heights, wrapCol: header.col }
 }
 
 export function anchorInOneCell(anchor) {

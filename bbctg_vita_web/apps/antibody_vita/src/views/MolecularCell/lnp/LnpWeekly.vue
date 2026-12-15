@@ -133,11 +133,12 @@
             </span>
           </template>
         </ElTableColumn>
+        <ElTableColumn prop="order_kind" label="类型" width="88" />
         <ElTableColumn column-key="dose_date" label="要打的日期" width="168">
           <template #header><WorkbenchHeaderLabel label="要打的日期" v-bind="headerMenuStates.dose_date" /></template>
           <template #default="{ row }">
             <span>{{ showText(row.dose_date) }}</span>
-            <span v-if="row.boost_label" class="boost-tag">冲击免</span>
+            <span v-if="row.boost_label" class="boost-tag">冲击</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="120" show-overflow-tooltip>
@@ -678,6 +679,7 @@ export default {
         {
           title: '当周信息',
           fields: [
+            { key: 'order_kind', label: '类型' },
             { key: 'week_start', label: '当周周一' },
             { key: 'dose_date', label: '计划日期' },
             { key: 'target_name', label: '靶点' },

@@ -14,7 +14,10 @@ import {
   filterAffinityResultRows,
   anchorBox,
   dispimgId,
+  analyteDisplayText,
   layoutAffinityPictures,
+  layoutAnalyteColumn,
+  previewSheetMode,
   readExcelPictures,
   useAffinitySheetLayout,
 } from './excelPictures.js'
@@ -146,11 +149,41 @@ test('单元格公式里的图片编号和锚点像素', () => {
   assert.deepEqual(box, { left: 108, top: 66, width: 144, height: 88 })
 })
 
-test('只有亲和力结果里的亲和力表才放大', () => {
+test('只有亲和力结果里的亲和力和实验计划表才改预览', () => {
   assert.equal(useAffinitySheetLayout('affinity', '亲和力'), true)
   assert.equal(useAffinitySheetLayout('affinity', 'Sample information'), false)
   assert.equal(useAffinitySheetLayout('', '亲和力'), false)
+  assert.equal(previewSheetMode('affinity', '亲和力'), 'chart')
+  assert.equal(previewSheetMode('affinity', 'Experimental plan'), 'plan')
+  assert.equal(previewSheetMode('affinity', 'Sample information'), '')
+  assert.equal(previewSheetMode('', 'Experimental plan'), '')
   assert.equal(AFFINITY_FONT_PX, 16)
+})
+
+test('实验计划的分析物名称换行且不改浓度列', () => {
+  const laid = layoutAnalyteColumn([
+    { row: 0, col: 1, text: 'Name of analyte' },
+    { row: 0, col: 2, text: 'Concentration' },
+    { row: 1, col: 1, text: 'hCD3E-His cynoCD3E-His' },
+    { row: 1, col: 2, text: '10 nM' },
+  ], [72, 60, 70], [20, 20], 0, 0)
+  assert.equal(laid.wrapCol, 1)
+  assert.ok(laid.colWidths[1] > 60)
+  assert.ok(laid.colWidths[1] <= 280)
+  assert.equal(laid.colWidths[2], 70)
+  assert.ok(laid.rowHeights[1] > 20)
+  assert.ok(laid.rowHeights[1] < 200)
+  const paired = layoutAnalyteColumn([
+    { row: 0, col: 1, text: 'Name of analyte' },
+    { row: 1, col: 1, text: 'hCD3E-His、cynoCD3E-His' },
+    { row: 1, col: 2, text: '10 nM' },
+  ], [72, 60, 70], [20, 20], 0, 0)
+  assert.equal(analyteDisplayText('hCD3E-His、cynoCD3E-His'), 'hCD3E-His、\ncynoCD3E-His')
+  assert.equal(paired.wrapCol, 1)
+  assert.equal(paired.colWidths[2], 70)
+  assert.ok(paired.colWidths[1] < 280)
+  assert.ok(paired.rowHeights[1] > 40)
+  assert.ok(paired.rowHeights[1] < 200)
 })
 
 test('亲和力表单格图放大到能看清曲线，文字列不跟着撑开', () => {

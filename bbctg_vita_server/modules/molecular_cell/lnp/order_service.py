@@ -774,7 +774,7 @@ def copy_weekly_lipid(db: Session, row: Any) -> None:
 
 
 def attach_order_components(db: Session, items: list[dict[str, Any]]) -> None:
-    """每周列表的脂质体和其它添加组分以下单表为准。下单脂质体空着时，脂质仍显示每周行原来的。"""
+    """脂质体和下单上有字的其它添加组分改显示。下单空着不盖掉方案这一步。不写库。"""
     if not items:
         return
     codes = {_text(item.get("project_code")) for item in items}
@@ -791,8 +791,9 @@ def attach_order_components(db: Session, items: list[dict[str, Any]]) -> None:
             item.get("antigen_name"),
         )
         if chosen is None:
-            item["other_component"] = None
             continue
-        item["other_component"] = chosen.other_component
+        component = _text(chosen.other_component)
+        if component:
+            item["other_component"] = component
         if _text(chosen.lipid):
             item["lipid"] = chosen.lipid

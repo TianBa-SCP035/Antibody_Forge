@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import hmac
 import json
 import shutil
@@ -84,6 +85,7 @@ CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
 # 驳回只认工号，各一条在职账号。不新建权限码，也不看 molecular.lnp.manage。
 REJECT_JOB_NOS = frozenset({"BJ1404", "BJ2300", "BJ1308"})
 HANDOVER_SUFFIX = "LNP-mRNA交接单"
+_BARE_PREP_VOLUME = re.compile(r"^(\d+(?:\.\d+)?)\s*/\s*(\d+(?:\.\d+)?)$")
 MISSING_ROW = "每周需求不存在"
 REFRESH_KEYS = (
     "project_code",
@@ -450,6 +452,18 @@ def boost_row_ids(db: Session, rows: list[_W]) -> set[int]:
     return marked
 
 
+def _attach_order_kind(db: Session, items: list[dict[str, Any]], rows: list[_W] | None = None) -> None:
+    """打开列表就给已有行补类型。冲击或常规，不写库，也不另建状态。"""
+    if not items:
+        return
+    if rows is None:
+        ids = [item.get("id") for item in items if item.get("id")]
+        rows = list(db.scalars(select(_W).where(_W.id.in_(ids))).all()) if ids else []
+    marked = boost_row_ids(db, rows)
+    for item in items:
+        item["order_kind"] = "冲击" if item.get("id") in marked else "常规"
+
+
 def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any]) -> dict[str, Any]:
     order = _header_order(payload)
     rows = list(db.scalars(select(_W).where(*filters).order_by(*order)).all())
@@ -466,7 +480,7 @@ def _confirmed_only_page(db: Session, filters: list[Any], payload: dict[str, Any
     for row in page_rows:
         item = row.to_dict()
         if row.id in boost_ids:
-            item["boost_label"] = "冲击免"
+            item["boost_label"] = "冲击"
         items.append(item)
     return {"items": items, "total": total, "page": page, "limit": limit}
 
@@ -494,15 +508,27 @@ def get_list(db: Session, data: dict[str, Any], viewer: str | None = None, *, re
     if sees_confirmed_only(viewer):
         result["stats"] = _stats(db, payload, monday, viewer)
         result["progress"] = week_progress(db, monday)
-    _attach_prep_volume(db, result.get("items") or [], monday)
-    attach_order_components(db, result.get("items") or [])
-    attach_type_mismatch(db, result.get("items") or [])
+    shown = result.get("items") or []
+    _present_week(db, shown, monday)
+    _attach_order_kind(db, shown)
+    attach_type_mismatch(db, shown)
     result["week_start"] = monday.isoformat()
     return result
 
 
+def display_prep_volume(value: Any) -> str | None:
+    """数字/数字且两边都没有单位时，显示成数字ug/数字ul。已经带单位的原样返回。不写库。"""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    matched = _BARE_PREP_VOLUME.fullmatch(text)
+    if matched is None:
+        return text
+    return f"{matched.group(1)}ug/{matched.group(2)}ul"
+
+
 def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) -> None:
-    """按当周这一步带出定容体积和区段选择。不写库。对不上留空。已确认行的其它列不动。"""
+    """按当周这一步带出定容体积、区段选择和其它添加组分。不写库。对不上留空。已确认行的其它列不动。"""
     if not items:
         return
     projects, mice, antigens, steps = _scheme_dicts(db)
@@ -517,9 +543,19 @@ def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) 
         if draft is None:
             item["lnp_prep_volume"] = None
             item["segment_choice"] = None
+            item["other_component"] = None
             continue
         item["lnp_prep_volume"] = draft.get("lnp_prep_volume")
         item["segment_choice"] = draft.get("segment_choice")
+        item["other_component"] = draft.get("other_component")
+
+
+def _present_week(db: Session, items: list[dict[str, Any]], monday: date) -> None:
+    """先放方案这一步，下单对应格有字再盖上。定容体积只改显示。不写方案，也不写下单。"""
+    _attach_prep_volume(db, items, monday)
+    attach_order_components(db, items)
+    for item in items:
+        item["lnp_prep_volume"] = display_prep_volume(item.get("lnp_prep_volume"))
 
 
 def _owns(row: _W, actor: str | None) -> bool:
@@ -678,6 +714,7 @@ def reject_row(db: Session, row_id: int, *, job_no: str | None = None) -> dict[s
 
 
 EXPORT_COLUMNS = (
+    ("order_kind", "类型"),
     ("dose_date", "要打的日期"),
     ("project_code", "项目编号"),
     ("target_name", "靶点"),
@@ -796,7 +833,12 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
         for row in pending:
             _assign_plan_fields(row, _plan_parts(db, row, _matched_for(row, stocks, drafts)))
     items = [row.to_dict() for row in chosen]
-    attach_order_components(db, items)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        grouped.setdefault(str(item.get("week_start") or ""), []).append(item)
+    for week, group in grouped.items():
+        _present_week(db, group, parse_week_start(week))
+    _attach_order_kind(db, items, list(chosen))
     attach_type_mismatch(db, items)
     output = _handover_book(items, stamp, handover_on if record_export else None)
     if pending:

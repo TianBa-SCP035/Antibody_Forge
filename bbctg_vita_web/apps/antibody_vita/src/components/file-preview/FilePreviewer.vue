@@ -14,13 +14,15 @@ import {
   DEFAULT_ROW_PX,
   GUTTER_PX,
   affinityResultChoices,
+  analyteDisplayText,
   anchorBox,
   decodeAddress,
   dispimgId,
   filterAffinityResultRows,
   layoutAffinityPictures,
+  layoutAnalyteColumn,
+  previewSheetMode,
   readExcelPictures,
-  useAffinitySheetLayout,
 } from './excelPictures.js'
 
 const props = defineProps({
@@ -154,7 +156,18 @@ function sheetBounds(XLSX, sheet, points) {
   return range
 }
 
-function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = false) {
+function sheetTexts(XLSX, sheet, range) {
+  const found = []
+  for (let row = range.s.r; row <= range.e.r; row += 1) {
+    for (let col = range.s.c; col <= range.e.c; col += 1) {
+      const text = cellText(sheet[XLSX.utils.encode_cell({ r: row, c: col })])
+      if (text) found.push({ row, col, text })
+    }
+  }
+  return found
+}
+
+function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '') {
   const anchors = sheetPictures?.anchors || []
   const cellImages = sheetPictures?.cellImages || {}
   const placed = sheetPictures?.cells || {}
@@ -169,6 +182,8 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = fal
   })
   const range = sheetBounds(XLSX, sheet, points)
   if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false, resultCol: null, resultHeaderRow: null }
+  const fitAffinity = mode === 'chart' || mode === true
+  const planMode = mode === 'plan'
   const span = new Map()
   const skip = new Set()
   ;(sheet['!merges'] || []).forEach((merge) => {
@@ -199,6 +214,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = fal
   let usedHeights = baseHeights
   let floatAnchors = anchors
   const pictureAt = new Map()
+  let wrapCol = null
   if (fitAffinity) {
     const laid = layoutAffinityPictures(anchors, colWidths, baseHeights, range.s.c, range.s.r)
     colWidths.splice(0, colWidths.length, ...laid.colWidths)
@@ -207,13 +223,18 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = fal
     laid.cellAnchors.forEach((item) => {
       pictureAt.set(`${item.row},${item.col}`, item.anchor)
     })
+  } else if (planMode) {
+    const laid = layoutAnalyteColumn(sheetTexts(XLSX, sheet, range), colWidths, baseHeights, range.s.c, range.s.r)
+    colWidths.splice(0, colWidths.length, ...laid.colWidths)
+    usedHeights = laid.rowHeights
+    wrapCol = laid.wrapCol
   }
   const rows = []
   let resultCol = null
   let resultHeaderRow = null
   for (let row = range.s.r; row <= range.e.r; row += 1) {
     const meta = sheet['!rows']?.[row]
-    let height = fitAffinity
+    let height = (fitAffinity || planMode)
       ? usedHeights[row - range.s.r]
       : (meta?.hpx || (meta?.hpt ? Math.round(meta.hpt * 96 / 72) : null))
     const cells = []
@@ -232,8 +253,9 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = fal
         : (embedded || anchored)
       const image = shown ? createUrl(shown.bytes, shown.mime) : ''
       if (image) hasCellImage = true
+      const wrapping = planMode && wrapCol === col && !image
       const style = cellCss(cell)
-      const shownText = image ? '' : text
+      const shownText = image ? '' : (wrapping ? analyteDisplayText(text) : text)
       const resultHeader = fitAffinity
         && resultCol == null
         && !image
@@ -246,6 +268,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, fitAffinity = fal
         text: shownText,
         image,
         col,
+        wrap: wrapping,
         resultHeader,
         style: fitAffinity ? affinityTextStyle(style) : style,
         rowspan: merged?.rowspan || 1,
@@ -289,7 +312,7 @@ async function loadPreview(file, { signal, createUrl }) {
       workbook.Sheets[name] || {},
       pictures.bySheet[name],
       createUrl,
-      useAffinitySheetLayout(file.fitSheet, name),
+      previewSheetMode(file.fitSheet, name),
     ))
     return { book: { names, sheets } }
   }
@@ -397,7 +420,7 @@ watch([activeExcel, excelBook], () => {
               >
                 <div
                   class="preview-excel-cell"
-                  :class="{ 'is-fit': activeExcelSheet.affinity }"
+                  :class="{ 'is-fit': activeExcelSheet.affinity, 'is-wrap': cell.wrap }"
                   :style="{ height: `${Math.max(1, (row.height || DEFAULT_ROW_PX) - 3)}px` }"
                 >
                   <ElPopover
@@ -644,6 +667,17 @@ watch([activeExcel, excelBook], () => {
   cursor: pointer;
   background: transparent;
   border: 0;
+}
+
+.preview-excel-cell.is-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 22px;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
 }
 
 .preview-excel-cell.is-fit .preview-excel-cell-image {

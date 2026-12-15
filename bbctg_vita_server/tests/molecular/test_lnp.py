@@ -624,6 +624,13 @@ class QuantityTests(unittest.TestCase):
         self.assertEqual(amount.week_monday(date(2026, 12, 12)), date(2026, 12, 7))
         self.assertEqual(weekly_service.parse_week_start("2026-12-12"), date(2026, 12, 7))
         self.assertEqual(weekly_service.parse_week_start("2026-12-19"), date(2026, 12, 14))
+        self.assertEqual(weekly_service.display_prep_volume("20/50"), "20ug/50ul")
+        self.assertEqual(weekly_service.display_prep_volume(" 20 / 50 "), "20ug/50ul")
+        self.assertEqual(weekly_service.display_prep_volume("20ug/50ul"), "20ug/50ul")
+        self.assertEqual(weekly_service.display_prep_volume("20/50ul"), "20/50ul")
+        self.assertEqual(weekly_service.display_prep_volume("200ul"), "200ul")
+        self.assertIsNone(weekly_service.display_prep_volume("  "))
+        self.assertIsNone(weekly_service.display_prep_volume(None))
 
 
 class LocationTests(unittest.TestCase):
@@ -1655,11 +1662,16 @@ class LnpServiceTests(DbTestCase):
         )
         boost_row = next(item for item in yang["items"] if item["project_code"] == "P-HAND")
         plain_row = next(item for item in yang["items"] if item["project_code"] == "P-PLAIN")
-        self.assertEqual(boost_row["boost_label"], "冲击免")
+        self.assertEqual(boost_row["boost_label"], "冲击")
+        self.assertEqual(boost_row["order_kind"], "冲击")
         self.assertEqual(boost_row["species"], "狗")
         self.assertNotIn("boost_label", plain_row)
+        self.assertEqual(plain_row["order_kind"], "常规")
         plain_view = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         self.assertTrue(all("boost_label" not in item for item in plain_view["items"]))
+        plain_by_code = {item["project_code"]: item for item in plain_view["items"]}
+        self.assertEqual(plain_by_code["P-HAND"]["order_kind"], "冲击")
+        self.assertEqual(plain_by_code["P-PLAIN"]["order_kind"], "常规")
 
         row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-HAND"))
         row.single_amount = "改"
@@ -2218,7 +2230,8 @@ class LnpServiceTests(DbTestCase):
             [item["project_code"] for item in yang["items"]],
             ["P-BOOST", "P-ALC", "P-SM-H", "P-SM-B", "P-SM-M", "P-NO"],
         )
-        self.assertEqual(yang["items"][0]["boost_label"], "冲击免")
+        self.assertEqual(yang["items"][0]["boost_label"], "冲击")
+        self.assertEqual(yang["items"][0]["order_kind"], "冲击")
         self.assertTrue(all("boost_label" not in item for item in yang["items"][1:]))
         liang = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="梁晓东")
         self.assertEqual(
@@ -2424,7 +2437,8 @@ class LnpServiceTests(DbTestCase):
         stamp = f"{today_local().strftime('%Y%m%d')}LNP-mRNA交接单"
         self.assertEqual(book.active["A1"].value, stamp)
         exported = [cell.value for cell in next(book.active.iter_rows(min_row=2, max_row=2))]
-        self.assertEqual(exported[0], "要打的日期")
+        self.assertEqual(exported[0], "类型")
+        self.assertEqual(exported[1], "要打的日期")
         self.assertIn("种属", exported)
         self.assertIn("包封率", exported)
         self.assertIn("粒径", exported)
@@ -3601,6 +3615,51 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(row)
         self.assertEqual(row.exported_on, today_local())
 
+    def test_weekly_keeps_step_other_component_when_order_blank(self):
+        self.db.add(SerumImmProject(experiment_id="E-OC", project_code="P-OC", target_name="PTGIR", owner="李婉绮"))
+        self.db.add(SerumImmMouse(experiment_id="E-OC", group_id="G1", mouse_count="4", cage_position="笼1"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-OC", antigen_id="A1", antigen_name="PTGIR-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-OC", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="25ug", injection_volume="50ul", lnp_prep_volume="20/50",
+            other_component="AA氨基酸", lipid_name="ALC", date_actual="2026-12-16",
+        ))
+        self.db.add(MolecularLnpWeekly(
+            source_key="2026-12-14|P-OC|2026-12-16|PTGIR-LNP",
+            week_start=date(2026, 12, 14),
+            project_code="P-OC",
+            dose_date=date(2026, 12, 16),
+            target_name="PTGIR",
+            species="人",
+            single_amount="100",
+            lipid="ALC",
+            antigen_name="PTGIR-LNP",
+            owner_name="李婉绮",
+            status="已确认",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-261215-OLDTOT",
+            order_kind="常规",
+            status="未开始",
+            project_code="P-OC",
+            target_name="PTGIR",
+            species="人",
+            single_amount="100",
+            immune_times=3,
+            lipid="ALC",
+            other_component="",
+        ))
+        self.db.commit()
+
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-14", "limit": 20}, viewer="杨静")
+        self.assertEqual(len(listed["items"]), 1)
+        item = listed["items"][0]
+        self.assertEqual(item["other_component"], "AA氨基酸")
+        self.assertEqual(item["lnp_prep_volume"], "20ug/50ul")
+        self.assertEqual(item["order_kind"], "常规")
+
     def test_weekly_repeated_download_is_current_copy_and_keeps_first_date(self):
         first = date(2026, 1, 5)
         old = self._week(status="已确认", exported_on=first, project_code="最新项目", mrna_volume="9")
@@ -3617,7 +3676,7 @@ class YieldCheckoutTests(DbTestCase):
                 self.assertIn("当前数据副本.xlsx", unquote(response.headers["content-disposition"]))
                 sheet = load_workbook(io.BytesIO(response.body)).active
                 self.assertIn("当前数据副本", sheet["A1"].value)
-                self.assertEqual(sheet["B3"].value, "最新项目")
+                self.assertEqual(sheet["C3"].value, "最新项目")
                 self.assertEqual(sheet.cell(3, sheet.max_column).value, first.isoformat())
             with self.assertRaisesRegex(ValueError, "没有可导出"):
                 weekly_service.export_week(self.db, {"week_start": "2026-12-14", "ids": [old.id]}, record_export=False)

@@ -46,6 +46,7 @@ const drawerMixinSource = readFileSync(
   'utf8',
 )
   .replace(/^import .*$/gm, '')
+  .replace(/^export const /gm, 'const ')
   .replaceAll('import.meta.env', '({})')
   .replace('export default', 'const drawerMixin =')
 const drawerMixin = runInNewContext(`${drawerMixinSource}; drawerMixin`, {

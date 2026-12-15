@@ -16,6 +16,7 @@ import { filterTargetOptions, targetOptionExtra } from '#/utils/targetFilterOpti
  *   top 是与之共用一份条件的顶部筛选器 { query 或 range, kind?, topOnly? }：kind 缺省为下拉选值；
  *   codes 是单号输入框（多个完整匹配、一个按包含）；tokens 是逗号分隔、总按完整值匹配的输入框；
  *   contains 是文本包含；range 是日期区间。topOnly 是顶部独有、表头表达不了的选项。
+ *   viaHeader 仅用于没有独立请求参数的快捷条件；由 buildHeaderQuery 转成同列 field_filters。
  *   两种视图列键不同但是同一字段时写 { alias: '主键' }，条件、排序都记在主键上。
  * - listQuery.sort_field / sort_dir：与队列排序共用。
  * - fetchHeaderValues(query)：返回 { items: [{ value, label?, count }], truncated }，空值用 ''。
@@ -72,6 +73,7 @@ export const WorkbenchHeaderFilterChip = defineComponent({
 })
 
 const CODE_SPLIT = /[,，\s]+/
+const QUICK_CODE_SPLIT = /[,，、;；\s]+/
 
 const COND_TEXT = {
   contains: '包含',
@@ -190,6 +192,10 @@ export default {
     headerFiltering() {
       return this.headerFilterCount > 0 || this.headerSortActive
     },
+    hasListConditions() {
+      return Boolean(this.listQuery.keyword?.trim() || this.listQuery.status || this.listQuery.source_status
+        || this.headerFilterCount || Object.keys(this.headerMenuColumns).some(key => this.headerTopState(key)))
+    },
     headerMenuBind() {
       const column = this.headerMenuColumn
       return {
@@ -214,6 +220,19 @@ export default {
         onClear: this.resetHeaderFilters,
       }
     },
+    quickFilterBind() {
+      const fields = []
+      for (const [key, { top }] of Object.entries(this.headerMenuColumns)) {
+        if (!top?.viaHeader) continue
+        const label = this.headerMenuLabel(key)
+        fields.push({
+          key, label, kind: top.kind,
+          value: this.listQuery[top.query] ?? '',
+          ...this.headerTop(key, label),
+        })
+      }
+      return { fields, loadValues: this.loadHeaderMenuValues, onFieldChange: this.changeQuickFilter }
+    },
   },
   created() {
     for (const [key, config] of Object.entries(this.headerMenuColumns || {})) {
@@ -228,7 +247,29 @@ export default {
       )
     }
   },
+  deactivated() {
+    this.closeHeaderMenu()
+  },
   methods: {
+    changeQuickFilter(key, value) {
+      const top = this.headerMenuColumns[key]?.top
+      if (!top?.viaHeader) return
+      if (this.headerFilters[key]) this.dropHeaderFilter(key)
+      this.listQuery[top.query] = value
+    },
+    buildHeaderQuery() {
+      const query = { ...this.listQuery }
+      const filters = this.headerFilterPayload()
+      for (const [field, { top }] of Object.entries(this.headerMenuColumns)) {
+        if (!top?.viaHeader) continue
+        delete query[top.query]
+        if (this.headerFilters[field]) continue
+        const state = this.headerTopState(field)?.state
+        if (state) filters.push({ field, ...state })
+      }
+      if (filters.length) query.field_filters = filters
+      return query
+    },
     headerKey(column) {
       return this.headerMenuColumns?.[column]?.alias || column
     },
@@ -263,7 +304,8 @@ export default {
         return terms.length ? { state: { condition: { op: 'contains', value: terms[0] } } } : null
       }
       if (top.kind === 'codes' || top.kind === 'tokens') {
-        const codes = String(raw ?? '').split(CODE_SPLIT).map((item) => item.trim()).filter(Boolean)
+        const split = top.viaHeader ? QUICK_CODE_SPLIT : CODE_SPLIT
+        const codes = String(raw ?? '').split(split).map((item) => item.trim()).filter(Boolean)
         if (!codes.length) return null
         if (codes.length === 1 && top.kind === 'codes') return { state: { condition: { op: 'contains', value: codes[0] } } }
         return { state: { values: codes } }
@@ -293,13 +335,14 @@ export default {
         return true
       }
       if (top.kind === 'codes') {
-        if (onlyKeys(state, ['condition']) && cond.op === 'contains' && !CODE_SPLIT.test(String(cond.value).trim())) {
+        const split = top.viaHeader ? QUICK_CODE_SPLIT : CODE_SPLIT
+        if (onlyKeys(state, ['condition']) && cond.op === 'contains' && !split.test(String(cond.value).trim())) {
           this.listQuery[top.query] = String(cond.value).trim()
           return true
         }
         // 单个编号写回顶部会变成包含匹配，所以只有多选才写回；含分隔符的值写回后会被拆开，也留在表头。
         if (!onlyKeys(state, ['values']) || state.values.length < 2) return false
-        if (state.values.some((value) => !String(value).trim() || CODE_SPLIT.test(String(value)))) return false
+        if (state.values.some((value) => !String(value).trim() || split.test(String(value)))) return false
         this.listQuery[top.query] = state.values.join(',')
         return true
       }
@@ -418,6 +461,10 @@ export default {
       } else if (top?.query) {
         delete query[top.query]
       }
+      if (top?.viaHeader && query.field_filters) {
+        query.field_filters = query.field_filters.filter(item => item.field !== key)
+        if (!query.field_filters.length) delete query.field_filters
+      }
       return this.fetchHeaderValues({ ...query, field: key, value_keyword: keyword, value_limit: limit, value_order: order })
     },
     headerFilterPayload() {
@@ -446,7 +493,7 @@ export default {
       this.reloadAfterHeaderChange()
     },
     onSheetHeaderMenuClick(event) {
-      if (event.shiftKey || event.button !== 0) return
+      if (event.shiftKey || event.button !== 0 || event.target?.closest?.('.vxe-cell--col-resizable')) return
       // 这次是按住或拖动选了整列，松开不算单击
       if (this._sheetHeaderSelected) return
       const hit = this.hitSheetHeader?.(event.target)

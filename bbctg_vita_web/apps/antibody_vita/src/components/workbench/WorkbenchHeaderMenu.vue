@@ -15,7 +15,7 @@
             type="button"
             class="wb-hm-item"
             :class="{ 'is-active': sortDir === 'asc' }"
-            @click="$emit('sort', 'asc')"
+            @click="applySort('asc')"
           >
             <span class="wb-hm-icon">↑</span>{{ sortText.asc }}
           </button>
@@ -23,7 +23,7 @@
             type="button"
             class="wb-hm-item"
             :class="{ 'is-active': sortDir === 'desc' }"
-            @click="$emit('sort', 'desc')"
+            @click="applySort('desc')"
           >
             <span class="wb-hm-icon">↓</span>{{ sortText.desc }}
           </button>
@@ -31,7 +31,7 @@
             v-if="sortDir"
             type="button"
             class="wb-hm-item is-muted"
-            @click="$emit('sort', '')"
+            @click="applySort('')"
           >
             <span class="wb-hm-icon">×</span>清除排序
           </button>
@@ -59,8 +59,8 @@
           <button
             type="button"
             class="wb-hm-item"
-            :disabled="!filter"
-            @click="$emit('apply', null)"
+            :disabled="!filter && !externalHint"
+            @click="clearFilter"
           >
             <span class="wb-hm-icon">⊘</span>清除“{{ column.label }}”的筛选
           </button>
@@ -115,7 +115,7 @@
                 size="small"
                 class="wb-hm-cond-val"
                 :placeholder="condOp === 'between' ? '最小' : '值'"
-                @keyup.enter="confirm"
+                @keydown="onInputKeydown"
               />
             </template>
           </div>
@@ -139,7 +139,7 @@
               size="small"
               class="wb-hm-cond-val"
               placeholder="最大"
-              @keyup.enter="confirm"
+              @keydown="onInputKeydown"
             />
           </div>
         </div>
@@ -153,7 +153,7 @@
             class="wb-hm-search"
             @input="scheduleSearch"
             @clear="scheduleSearch"
-            @keyup.enter="confirm"
+            @keydown="onInputKeydown"
           />
           <div v-loading="loading" class="wb-hm-list">
             <div v-if="loadError" class="wb-hm-empty is-error">
@@ -197,14 +197,20 @@
           </div>
         </div>
 
+        <div v-if="hasSearchConditionConflict" class="wb-hm-external">
+          <span title="搜索结果全选按“包含”筛选，不能与上方条件同时生效">搜索全选与上方条件冲突</span>
+          <button type="button" @click="clearManualCondition">清条件</button>
+          <button type="button" @click="clearSearchKeyword">清搜索</button>
+        </div>
+
         <div v-if="externalHint" class="wb-hm-external">
           <span :title="externalHint">顶部筛选“{{ externalHint }}”表头无法表示</span>
-          <button type="button" @click="$emit('clear-external')">清除</button>
+          <button type="button" @click="clearExternal">清除</button>
         </div>
 
         <div v-if="!column.sortOnly" class="wb-hm-foot">
-          <el-button size="small" @click="$emit('close')">取消</el-button>
-          <el-button size="small" type="primary" :disabled="selectsNothing" @click="confirm">确定</el-button>
+          <el-button size="small" @click="close">取消</el-button>
+          <el-button size="small" type="primary" :disabled="confirmDisabled" @click="confirm">确定</el-button>
         </div>
       </div>
     </transition>
@@ -319,9 +325,27 @@ export default {
     searching() {
       return Boolean(this.activeKeyword)
     },
+    searchPending() {
+      return this.search.trim() !== this.activeKeyword || Boolean(this.searchTimer) || Boolean(this.loading)
+    },
+    isRemoteSearchAll() {
+      if (this.loadError || !this.searching || !this.items.length) return false
+      const serverSearched = this.truncated || !this.localSearch
+      if (!serverSearched) return false
+      return this.items.every((item) => this.isChecked(item.value))
+    },
+    hasSearchConditionConflict() {
+      if (!this.isRemoteSearchAll) return false
+      const manual = this.buildManualCondition()
+      if (!manual) return false
+      return !(manual.op === 'contains' && String(manual.value ?? '').trim() === this.activeKeyword)
+    },
     /** 一个值都没勾（含搜索无结果）时按 Excel 的做法不让确定，免得筛成空表。 */
     selectsNothing() {
       return this.buildState()?.values?.length === 0
+    },
+    confirmDisabled() {
+      return !this.searchPending && (this.selectsNothing || this.hasSearchConditionConflict)
     },
     valueMode() {
       return this.column?.values || 'all'
@@ -414,6 +438,7 @@ export default {
   watch: {
     // 打开时 visible 和 column 一起变化，只初始化一次。切到纯排序列也要作废旧请求。
     activeColumnKey(key) {
+      this.invalidateConfirm()
       this.cancelSearch()
       this.toggleScrollFollow(Boolean(key))
       if (key) this.init()
@@ -421,6 +446,9 @@ export default {
   },
   created() {
     this.valuesRequest = createLatestRequest()
+    this.pendingFetch = null
+    this.confirmSeq = 0
+    this.unmounted = false
   },
   mounted() {
     document.addEventListener('mousedown', this.onDocumentMouseDown, true)
@@ -429,6 +457,8 @@ export default {
     document.addEventListener('keydown', this.onKeydown)
   },
   beforeUnmount() {
+    this.unmounted = true
+    this.invalidateConfirm()
     this.cancelSearch()
     this.toggleScrollFollow(false)
     document.removeEventListener('mousedown', this.onDocumentMouseDown, true)
@@ -440,16 +470,69 @@ export default {
     labelOf(value) {
       return value === '' ? BLANK_LABEL : String(value)
     },
+    isSessionActive(columnKey) {
+      return !this.unmounted && this.visible && this.column?.key === columnKey
+    },
+    invalidateConfirm() {
+      this.confirmSeq++
+    },
+    isImeEvent(event) {
+      return Boolean(event?.isComposing || event?.keyCode === 229 || event?.which === 229 || event?.key === 'Process')
+    },
     close() {
+      this.invalidateConfirm()
+      this.cancelSearch()
       if (this.visible) this.$emit('close')
     },
     onKeydown(event) {
+      if (this.isImeEvent(event)) return
       if (event.key === 'Escape') this.close()
     },
     // Excel 视图的 vxe 在 document 上听键盘（Delete 清格子、方向键移格），菜单里的按键不能漏出去。
     onPanelKeydown(event) {
       event.stopPropagation()
+      if (this.isImeEvent(event)) return
       if (event.key === 'Escape') this.close()
+    },
+    onInputKeydown(event) {
+      if (!event || this.isImeEvent(event) || event.key !== 'Enter') return
+      event.preventDefault?.()
+      this.confirm()
+    },
+    applySort(dir) {
+      this.invalidateConfirm()
+      this.cancelSearch()
+      this.$emit('sort', dir)
+    },
+    clearFilter() {
+      this.invalidateConfirm()
+      this.cancelSearch()
+      if (!this.filter && this.externalHint) this.$emit('clear-external')
+      else this.$emit('apply', null)
+    },
+    clearExternal() {
+      this.invalidateConfirm()
+      this.cancelSearch()
+      this.$emit('clear-external')
+    },
+    clearManualCondition() {
+      this.condOp = ''
+      this.condValue = ''
+      this.condValue2 = ''
+    },
+    clearSearchKeyword() {
+      this.search = ''
+      this.invalidateConfirm()
+      if (this.baseItems.length && this.valueMode !== 'search') {
+        this.cancelSearch()
+        this.items = this.baseItems
+        this.truncated = this.baseTruncated
+        this.loadError = false
+        this.setKeyword('')
+        return
+      }
+      this.setKeyword('')
+      this.fetchValues()
     },
     toggleScrollFollow(on) {
       cancelAnimationFrame(this.followFrame)
@@ -494,6 +577,7 @@ export default {
       this.close()
     },
     place() {
+      if (!this.visible || this.unmounted) return
       const rect = this.anchor?.getBoundingClientRect?.()
       if (!rect) return
       const maxLeft = window.innerWidth - PANEL_WIDTH - 8
@@ -506,7 +590,9 @@ export default {
     },
     cancelSearch() {
       clearTimeout(this.searchTimer)
+      this.searchTimer = 0
       this.valuesRequest.cancel()
+      this.pendingFetch = null
       this.loading = false
     },
     init() {
@@ -540,11 +626,14 @@ export default {
       this.activeKeyword = keyword
     },
     async fetchValues() {
+      const columnKey = this.column?.key
+      if (!columnKey || !this.visible || this.unmounted) return false
       const keyword = this.search.trim()
       if (this.localSearch && this.baseItems.length) {
         this.cancelSearch()
         this.items = keyword ? this.filterLocal(keyword) : this.baseItems
         this.truncated = false
+        this.loadError = false
         this.setKeyword(keyword)
         return true
       }
@@ -552,15 +641,30 @@ export default {
         this.cancelSearch()
         this.items = []
         this.truncated = false
+        this.loadError = false
         this.setKeyword('')
         return true
       }
+      clearTimeout(this.searchTimer)
+      this.searchTimer = 0
       const isLatest = this.valuesRequest.begin()
       this.loading = true
       this.loadError = false
+      const promise = this.loadCandidates(columnKey, keyword, isLatest)
+      this.pendingFetch = { key: columnKey, keyword, promise }
       try {
-        const data = await this.loadValues(this.column.key, this.requestOptions(keyword))
-        if (!isLatest()) return false
+        return await promise
+      } finally {
+        if (isLatest()) {
+          this.pendingFetch = null
+          this.loading = false
+        }
+      }
+    },
+    async loadCandidates(columnKey, keyword, isLatest) {
+      try {
+        const data = await this.loadValues(columnKey, this.requestOptions(keyword))
+        if (!isLatest() || !this.isSessionActive(columnKey)) return false
         this.items = data?.items || []
         this.truncated = Boolean(data?.truncated)
         if (!keyword) {
@@ -568,15 +672,17 @@ export default {
           this.baseTruncated = this.truncated
         }
         this.setKeyword(keyword)
+        this.$nextTick(this.place)
+        return true
       } catch {
-        if (!isLatest()) return false
+        if (!isLatest() || !this.isSessionActive(columnKey)) return false
         this.items = []
+        this.truncated = false
+        this.activeKeyword = ''
         this.loadError = true
-      } finally {
-        if (isLatest()) this.loading = false
+        this.$nextTick(this.place)
+        return false
       }
-      this.$nextTick(this.place)
-      return true
     },
     filterLocal(keyword) {
       if (this.searchValues) return this.searchValues(this.baseItems, keyword)
@@ -584,12 +690,16 @@ export default {
       return this.baseItems.filter((item) => item.value !== '' && String(item.value).toLowerCase().includes(text))
     },
     scheduleSearch() {
-      clearTimeout(this.searchTimer)
+      this.invalidateConfirm()
+      this.cancelSearch()
       if (this.localSearch && this.baseItems.length) {
         this.fetchValues()
         return
       }
-      this.searchTimer = window.setTimeout(this.fetchValues, SEARCH_DEBOUNCE)
+      this.searchTimer = setTimeout(() => {
+        this.searchTimer = 0
+        this.fetchValues()
+      }, SEARCH_DEBOUNCE)
     },
     isChecked(value) {
       if (this.searching) return !this.searchUnchecked.has(value)
@@ -640,7 +750,18 @@ export default {
       for (const value of this.groupValues(month)) this.toggleValue(value, on)
     },
     applyQuick(op) {
+      this.invalidateConfirm()
+      this.cancelSearch()
       this.$emit('apply', this.buildState({ op, ignoreValues: true }))
+    },
+    buildManualCondition(op = this.condOp) {
+      if (!op) return null
+      const needsValue = !['blank', 'not_blank'].includes(op)
+      if (!needsValue) return { op }
+      const value = this.condValue ?? ''
+      const value2 = op === 'between' ? (this.condValue2 ?? '') : ''
+      if (!String(value).trim() && !String(value2).trim()) return null
+      return { op, value, value2 }
     },
     valueSelection() {
       if (this.loadError || !this.searching) return headerSelectionPayload(this)
@@ -653,24 +774,30 @@ export default {
     },
     buildState({ op = this.condOp, ignoreValues = false } = {}) {
       const state = ignoreValues ? {} : this.valueSelection()
-      const needsValue = op && !['blank', 'not_blank'].includes(op)
-      const value = this.condValue ?? ''
-      const value2 = this.condValue2 ?? ''
-      if (op && (!needsValue || String(value).trim() || String(value2).trim())) {
-        state.condition = needsValue
-          ? { op, value, value2: op === 'between' ? value2 : '' }
-          : { op }
-      }
+      const condition = this.buildManualCondition(op)
+      if (condition) state.condition = condition
       if (this.colors.length) state.colors = [...this.colors]
       return Object.keys(state).length ? state : null
     },
     async confirm() {
-      if (this.search.trim() !== this.activeKeyword) {
-        clearTimeout(this.searchTimer)
-        if (!await this.fetchValues()) return
+      const columnKey = this.column?.key
+      if (!columnKey || !this.visible || this.unmounted) return
+      const token = ++this.confirmSeq
+      const keyword = this.search.trim()
+      if (this.searchPending) {
+        const pending = this.pendingFetch
+        const ok = await (pending?.key === columnKey && pending.keyword === keyword
+          ? pending.promise : this.fetchValues())
+        if (!ok || token !== this.confirmSeq || !this.isSessionActive(columnKey) || this.search.trim() !== keyword) return
       }
-      if (this.selectsNothing) return
-      this.$emit('apply', this.buildState())
+      if (this.selectsNothing || this.hasSearchConditionConflict) return
+      const state = this.buildState()
+      if (!state && this.externalHint) {
+        this.close()
+        return
+      }
+      this.invalidateConfirm()
+      this.$emit('apply', state)
     },
   },
 }
@@ -963,6 +1090,7 @@ export default {
 }
 
 .wb-hm-external button {
+  flex-shrink: 0;
   padding: 0;
   color: var(--el-color-primary);
   font-size: 12px;

@@ -159,11 +159,15 @@ Excel 视图的表格一行 `<WorkbenchSheet v-else>`，外层的划选、复制
 
 ## 表头筛选与排序
 
-打开表头菜单只加载一次，切列、关闭或卸载会作废旧请求与待执行的搜索。加载失败保留原有勾选、排除及手动重新勾选的默认隐藏项，不用空结果覆盖当前筛选。
+打开表头菜单只加载一次。回车等待当前搜索结果，输入法选词不确认；继续输入、切列、关闭、离开页签或卸载会作废旧请求与待执行的确认。加载失败保留原有勾选、排除及手动重新勾选的默认隐藏项。顶部独有条件不能在表头表示时，直接点确定不会清掉它。远程搜索全选转为「包含」条件，与手填条件冲突时，需先清除一方或改为勾选部分结果。
 
 页面通过 `headerMenuColumns` 登记有菜单的列。菜单支持升降序、按值包含/排除、空白/非空白和按类型适用的条件；颜色筛选由 `WorkbenchHeaderMenu.vue` 展示，数据列需在后端登记颜色条件。`WorkbenchColorMark` 只负责合成与验证页的单元格颜色编辑。
 
 `workbenchHeaderMenu.js` 使用 `listQuery.sort_field`、`listQuery.sort_dir` 和 `field_filters`。顶部筛选能表达的条件写回顶部控件；排除、空白、颜色等条件保留为表头条件。工具栏胶囊显示保留在表头的条件数并可一次清除。
+
+需要组合查找的列表在 `WorkbenchKeywordFilter` 上绑定 `quickFilterBind`，按页面登记常用列。关键词按整段跨列模糊查找，各列条件与关键词取交集。编号框输入单个编号按包含查，粘贴多行或用逗号、顿号、分号、空白分隔时按完整编号匹配其中任一项；表头精确勾选单个编号不会改成模糊查询。文本框按整段包含，下拉左键单选、右键多选。候选打开时才请求，范围与当前查询一致，不限当前页、不受本列条件限制。空值和排除条件仍用表头。
+
+只有通过 `field_filters` 查询的快捷列标记 `top.viaHeader: true`，列表调用 `buildHeaderQuery()`，不重复发送顶部参数。已有独立参数的状态卡等按页面原规则处理。自管抽屉的列表可通过 `workbenchRowClickMixin` 在表格区捕获 `mousedown` 记下起点，点击时用 `workbenchRowClickIgnored` 排除行内控件、文字选择和留白拖动。
 
 取值请求在当前列表条件上增加以下字段：
 
@@ -277,7 +281,7 @@ Excel 操作范围是当前分页。单值粘贴到多格选区会填满选区�
 - [ ] 要保留筛选的页面写独立 `listFilterKey`，`listQuery` 和表头条件自动存取，日期区间等用 `listFilterExtras()` / `restoreListFilterExtras(state)`。只在当前标签页记忆，退出登录清空。每次打开要按当天日期定位的页面不恢复旧周。
 - [ ] `WorkbenchTableCard` 默认左对齐并带跳页；显式传 `:show-jumper="false"` 使用紧凑分页。发现工作台、合成与验证传 `show-when-empty`，无结果时仍保留分页，其他页面默认隐藏空表分页。
 - [ ] 普通分页在 `getList()` 返回 `this.loadListPage(列表接口, 错误文案, options)`，默认发送 `listQuery` 快照，可覆写 `listPayload()`。仅最后一次成功响应更新 `list`、`total`，再调用 `onPageLoaded(data)` 同步统计、抽屉或勾选。非分页区块可单独用 `listRequestMixin.loadLatestList`。过期请求不报错、不结束新请求的加载状态。需要先补存的工作台仍用 `workbenchCrudMixin`。
-- [ ] 单关键词筛选用 `WorkbenchKeywordFilter`，回车或清空输入触发查询，重置和右键查询清空条件。`WorkbenchPagination` 默认 20/50/100/200/500；按接口上限覆盖 `page-sizes`，分组分页可传 `total-unit="组"`，总数与每页单位一致。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
+- [ ] `WorkbenchKeywordFilter` 保留快速搜索，按需提供常用列和 `conditions` 插槽。回车、清空文本或下拉选值触发查询；重置和右键查询清空条件、排序，保留每页条数。`WorkbenchPagination` 默认 20/50/100/200/500；按接口上限覆盖 `page-sizes`，分组分页可传 `total-unit="组"`，总数与每页单位一致。调整每页条数回第一页。恢复的页码越界且列表为空时，`loadListPage` 最多补查一次末页；总数为 0 则直接回第一页。
 - [ ] 统计卡用 `WorkbenchStatusTiles`；`single-row` 保持窄屏一排。`WorkbenchRowActionGroup` 只处理行按钮布局和阻止点击冒泡，权限、事件和文案留在各页。
 - [ ] 顶部筛选调 `handleFilter()`，分页绑 `handleCurrentChange` / `handleSizeChange`；重置清空 `listQuery` 并调 `clearHeaderFilters()`。
 - [ ] `el-table` 绑 `:header-cell-class-name="headerCellClassName"` 和 `@header-click="onTableHeaderClick"`，有菜单的列写 `column-key`，表头插槽放 `WorkbenchHeaderLabel`；页面放 `WorkbenchHeaderMenu`，工具栏放 `WorkbenchHeaderFilterChip`。

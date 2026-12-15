@@ -51,6 +51,29 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   '.wb-color-mark-btn',
   EXPANDED_ROW_SELECTOR,
 ].join(', ')
+// 自管抽屉的普通列表只需在表格容器捕获 mousedown，无需安装整套抽屉的保存和关闭逻辑。
+export const workbenchRowClickMixin = {
+  methods: {
+    rememberRowPress(event) {
+      const row = event.button === 0 && event.target?.closest?.('.el-table__row, .vxe-body--row')
+      this.rowPress = row ? { row, x: event.clientX, y: event.clientY } : null
+    },
+    workbenchRowClickIgnored(event) {
+      const target = event?.target
+      if (target?.closest?.(ROW_CLICK_IGNORE_SELECTOR)) return true
+      const row = target?.closest?.('.el-table__row, .vxe-body--row')
+      // 居中单元格从留白开始拖动时浏览器可能没有形成选区，也不能当成单击。
+      const start = this.rowPress
+      this.rowPress = null
+      if (row && start?.row === row && event.detail > 0
+        && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return true
+      const selection = row?.ownerDocument?.getSelection?.()
+      if (!selection?.rangeCount || selection.isCollapsed) return false
+      return selection.getRangeAt(0).intersectsNode(row)
+    },
+  },
+}
+
 const DATE_TEXT_RE = /^\d{4}-\d{2}-\d{2}$/
 const TARGET_KEYS = ['target_codes', 'target_name']
 const DRAWER_FIELD_KINDS = {
@@ -440,19 +463,7 @@ export default {
     workbenchRowClassName({ row }) {
       return row.id === this.editingId ? 'is-editing' : ''
     },
-    workbenchRowClickIgnored(event) {
-      const target = event?.target
-      if (target?.closest?.(ROW_CLICK_IGNORE_SELECTOR)) return true
-      const row = target?.closest?.('.el-table__row, .vxe-body--row')
-      // 居中单元格从留白开始拖动时浏览器可能没有形成选区，也不能当成单击。
-      const start = this.rowPress
-      this.rowPress = null
-      if (row && start?.row === row && event.detail > 0
-        && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return true
-      const selection = row?.ownerDocument?.getSelection?.()
-      if (!selection?.rangeCount || selection.isCollapsed) return false
-      return selection.getRangeAt(0).intersectsNode(row)
-    },
+    ...workbenchRowClickMixin.methods,
     onWorkbenchRowClick(row, _column, event) {
       if (this.workbenchRowClickIgnored(event)) return
       this.openDrawer(row)
@@ -466,8 +477,7 @@ export default {
     onDocumentPointerDown(event) {
       const target = event.target
       if (!(target instanceof Element)) return
-      const row = event.button === 0 && target.closest('.el-table__row, .vxe-body--row')
-      this.rowPress = row ? { row, x: event.clientX, y: event.clientY } : null
+      this.rememberRowPress(event)
       if (!this.drawerVisible) return
       if (target.closest(DRAWER_KEEP_OPEN_SELECTOR) || target.closest(DRAWER_ROW_SELECTOR)) return
       this.closeDrawer()

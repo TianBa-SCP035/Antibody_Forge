@@ -1,7 +1,7 @@
 <template>
   <el-select
     ref="selectRef"
-    v-bind="boundAttrs"
+    v-bind="$attrs"
     class="list-filter-select"
     :class="{ 'is-joined': joined }"
     :model-value="selectModel"
@@ -18,12 +18,13 @@
         <slot name="tag" :values="terms">{{ terms.join('、') }}</slot>
       </span>
     </template>
+    <template v-if="$slots.empty" #empty><slot name="empty" /></template>
     <slot />
   </el-select>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useAttrs } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 
 import { ElSelect } from 'element-plus'
 
@@ -45,9 +46,7 @@ const emit = defineEmits<{
   'visible-change': [visible: boolean]
 }>()
 
-const attrs = useAttrs()
 const selectRef = ref<any>(null)
-const boundAttrs = computed(() => ({ ...attrs }))
 
 let applying = false
 let popper: HTMLElement | null = null

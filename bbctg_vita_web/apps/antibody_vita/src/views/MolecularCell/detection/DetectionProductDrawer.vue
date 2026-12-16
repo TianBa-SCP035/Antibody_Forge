@@ -428,6 +428,21 @@
         </div>
         <p v-if="!embedded" class="empty-line">上传后可以查看和下载。这里不排板。</p>
         <p v-else class="empty-line">有编辑权限时点一孔或拖一块改红，松开后保存。</p>
+        <div v-for="file in facsReads" :key="'heat-' + file.file_id" class="facs-block">
+          <div class="facs-row">
+            <span class="drawer-readonly">{{ file.original_name }}</span>
+          </div>
+          <div v-if="embedded" class="od-grid is-plain" :class="{ 'is-markable': canEdit, 'has-data': facsHasMatrix(file) }">
+            <div class="od-row od-head">
+              <span></span>
+              <span v-for="column in 12" :key="'hh' + file.file_id + column">{{ column }}</span>
+            </div>
+            <div v-for="(label, rowIndex) in plateRows" :key="'hr' + file.file_id + label" class="od-row">
+              <span class="od-label">{{ label }}</span>
+              <span v-for="column in 12" :key="'hc' + file.file_id + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(heatmapPlate(file), rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, heatmapPlate(file), rowIndex, column - 1)" @mouseenter="onWellMouseEnter(heatmapPlate(file), rowIndex, column - 1)">{{ formatFacs(facsCell(file, rowIndex, column - 1)) }}</span>
+            </div>
+          </div>
+        </div>
         <div v-for="file in facsFiles" :key="file.id" class="facs-block">
           <div class="facs-row">
             <span class="drawer-readonly">{{ file.original_name }}</span>
@@ -447,8 +462,8 @@
             </div>
           </div>
         </div>
-        <p v-if="!facsFiles.length" class="empty-line">还没有 FACS 结果。</p>
-        <div v-if="embedded && !facsFiles.length" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
+        <p v-if="!facsFiles.length && !facsReads.length" class="empty-line">还没有 FACS 结果。</p>
+        <div v-if="embedded && !facsFiles.length && !facsReads.length" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
           <div class="od-row od-head">
             <span></span>
             <span v-for="column in 12" :key="'oh' + column">{{ column }}</span>
@@ -593,6 +608,7 @@ export default {
       controls: [],
       elisa: [],
       elisaReads: [],
+      facsReads: [],
       facsFiles: [],
       activePlate: '',
       detectionWellTotals: {},
@@ -821,6 +837,7 @@ export default {
         const data = await fetchDetectionProduct(orderId)
         if (!this.active || !this.modelValue || seq !== this.openSeq || this.row?.id !== orderId) return
         this.elisaReads = (data?.elisa_reads || []).map((item) => ({ ...item }))
+        this.facsReads = (data?.facs_reads || []).map((item) => ({ ...item }))
         this.noteVersion(data)
         this.syncActivePlate()
       } catch {
@@ -1015,6 +1032,7 @@ export default {
         _parseError: '',
       }))
       this.elisaReads = (data?.elisa_reads || []).map((item) => ({ ...item }))
+      this.facsReads = (data?.facs_reads || []).map((item) => ({ ...item }))
       this.facsFiles = data?.facs_files || []
       this.facsBoardOverrides = data?.facs_positive_overrides || null
       this.syncActivePlate()
@@ -1039,6 +1057,7 @@ export default {
       this.controls = []
       this.elisa = []
       this.elisaReads = []
+      this.facsReads = []
       this.facsFiles = []
       this.facsBoardOverrides = null
       this.wellDrag = null
@@ -1385,6 +1404,7 @@ export default {
     },
     plateRef(plate) {
       if (plate?._orderBoard) return { kind: 'order', id: this.row?.id }
+      if (plate?._heatmap) return { kind: 'product', id: plate.file_id }
       if (plate?._facs) return { kind: 'facs', id: plate.id }
       if (plate?._fromFile) return { kind: 'product', id: plate.file_id }
       if (plate?.id) return { kind: 'elisa', id: plate.id }
@@ -1394,6 +1414,15 @@ export default {
       const ref = drag?.ref || this.plateRef(drag)
       const current = this.plateRef(plate)
       return Boolean(ref && current && ref.kind === current.kind && ref.id === current.id)
+    },
+    heatmapPlate(file) {
+      return {
+        _heatmap: true,
+        file_id: file?.file_id,
+        positive: file?.positive,
+        positive_overrides: file?.positive_overrides,
+        original_name: file?.original_name,
+      }
     },
     facsPlate(file) {
       return {
@@ -1417,7 +1446,7 @@ export default {
       return String(Math.round(number * 10) / 10)
     },
     ruleMask(plate) {
-      if (plate?._facs) return Array.isArray(plate.positive) ? plate.positive : null
+      if (plate?._facs || plate?._heatmap) return Array.isArray(plate.positive) ? plate.positive : null
       const sheet = this.currentSheet(plate)
       const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
       return positiveMask(sheet?.matrix, controlNcThreshold(control?.matrix))
@@ -1467,6 +1496,8 @@ export default {
         return file ? this.facsPlate(file) : null
       }
       if (ref.kind === 'product') {
+        const heat = (this.facsReads || []).find((item) => item.file_id === ref.id)
+        if (heat) return this.heatmapPlate(heat)
         return (this.displayPlates || []).find((plate) => plate?._fromFile && plate.file_id === ref.id) || null
       }
       return (this.elisa || []).find((plate) => plate.id === ref.id) || null
@@ -1485,6 +1516,8 @@ export default {
       if (ref.kind === 'product') {
         const found = (this.elisaReads || []).find((item) => item.file_id === ref.id)
         if (found) found.positive_overrides = stored
+        const heat = (this.facsReads || []).find((item) => item.file_id === ref.id)
+        if (heat) heat.positive_overrides = stored
         return
       }
       const plate = (this.elisa || []).find((item) => item.id === ref.id)
@@ -1514,11 +1547,14 @@ export default {
         if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
         this.noteVersion(result)
         this.facsBoardOverrides = result?.facs_positive_overrides || null
+        const heat = drag.ref.kind === 'product'
+          ? (result?.facs_reads || []).find((item) => item.file_id === drag.ref.id)
+          : null
         this.writeOverrides(drag.ref, readOverrides(
           drag.ref.kind === 'order'
             ? result?.facs_positive_overrides
             : drag.ref.kind === 'product'
-              ? (result?.elisa_reads || []).find((item) => item.file_id === drag.ref.id)?.positive_overrides
+              ? (heat ? heat.positive_overrides : (result?.elisa_reads || []).find((item) => item.file_id === drag.ref.id)?.positive_overrides)
               : drag.ref.kind === 'facs'
                 ? (result?.facs_files || []).find((item) => item.id === drag.ref.id)?.positive_overrides
                 : (result?.elisa || []).find((item) => item.id === drag.ref.id)?.positive_overrides,

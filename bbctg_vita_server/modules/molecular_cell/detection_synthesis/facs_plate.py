@@ -98,8 +98,18 @@ def _column_start(rows: list[list[Any]], start: int, stop: int) -> int:
     return 1
 
 
+def is_facs_table(content: bytes, filename: str) -> bool:
+    """国产（有「统计项」）或赛多利斯才是热图。认不出就留给 ELISA。"""
+    rows = _rows_from_bytes(content, filename)
+    return bool(rows and _instrument(rows))
+
+
 def parse_facs_plate(content: bytes, filename: str) -> dict[str, Any] | None:
-    """认得出仪器表才返回矩阵和按 15% 判的阳性。认不出就没有自动红，手改另记。"""
+    """认得出仪器表才返回矩阵和按 15% 判的阳性。认不出就没有自动红，手改另记。
+
+    只读第一块含 %Parent 的阳性率。后面的 Mean、散点图勾不看。
+    每个孔自己跟 15 比，大于才阳，等于不阳。国产正数都不超过 1 时先乘 100，赛多利斯不乘。
+    """
     rows = _rows_from_bytes(content, filename)
     if not rows:
         return None

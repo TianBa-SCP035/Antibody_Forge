@@ -1547,6 +1547,102 @@ class DetectionSynthesisTests(DbTestCase):
                 fresh = next(item for item in again["file"] and [again["file"]])
                 self.assertIsNone(fresh["positive_overrides"])
 
+    def _positive_wells(self, mask):
+        wells = []
+        for row_index, row in enumerate(mask or []):
+            for column, flag in enumerate(row):
+                if flag:
+                    wells.append(f"{'ABCDEFGH'[row_index]}{column + 1}")
+        return wells
+
+    def test_facs_parent_above_15_ignores_mean(self):
+        from modules.molecular_cell.detection_synthesis.facs_plate import is_facs_table, parse_facs_plate
+
+        header = "," + ",".join(str(column) for column in range(1, 13))
+        scaled = parse_facs_plate((
+            "统计项,Tube1·G2·RL1-H·Mean\n"
+            f"{header}\n"
+            "A,651,934,800,0,0,0,0,0,0,0,0,0\n"
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,0.15,0.16,0,0,0,0,0,0,0,0,0,0\n"
+        ).encode(), "heat.csv")
+        self.assertEqual(scaled["matrix"][0][0], 15)
+        self.assertEqual(scaled["matrix"][0][1], 16)
+        self.assertNotIn(651, [value for row in scaled["matrix"] for value in row])
+        self.assertFalse(scaled["positive"][0][0])
+        self.assertTrue(scaled["positive"][0][1])
+
+        tied = parse_facs_plate((
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,15,15.1,14.9,0,0,0,0,0,0,0,0,0\n"
+        ).encode(), "tied.csv")
+        self.assertEqual(tied["matrix"][0][0], 15)
+        self.assertFalse(tied["positive"][0][0])
+        self.assertTrue(tied["positive"][0][1])
+        self.assertFalse(tied["positive"][0][2])
+
+        imported = parse_facs_plate((
+            "Experiment : plate\n"
+            f"{header}\n"
+            "A,0.2,20,15,0,0,0,0,0,0,0,0,0\n"
+        ).encode(), "sarto.csv")
+        self.assertEqual(imported["matrix"][0][0], 0.2)
+        self.assertFalse(imported["positive"][0][0])
+        self.assertTrue(imported["positive"][0][1])
+        self.assertFalse(imported["positive"][0][2])
+
+        elisa = ("波长：450 nm\n" + header + "\nA,0.2,0.3,0,0,0,0,0,0,0,0,0,0\n").encode()
+        self.assertFalse(is_facs_table(elisa, "od.csv"))
+
+        control = (
+            "样本名称,TFR1-H-PC\n"
+            "\n"
+            "试管名称\n"
+            f"{header}\n"
+            "A,,试管 1,试管 2,,试管 3,试管 4,,试管 5,试管 6,,试管 7,试管 8\n"
+            "统计项,Tube1·G2·RL1-H·Mean\n"
+            f"{header}\n"
+            "A,,651,934,,678,718,,26055,20698,,649,683\n"
+            "B,,,,,,,,41512,42672,,,\n"
+            "统计项,(Tube1·G4·%Parent)*100\n"
+            f"{header}\n"
+            "A,,1%,7%,,1%,2%,,63%,59%,,2%,3%\n"
+            "B,,,,,,,,59%,71%,,,\n"
+        ).encode()
+        parsed = parse_facs_plate(control, "热图_TFR1-H-对照板.csv")
+        self.assertEqual(parsed["matrix"][0][1], 1)
+        self.assertEqual(self._positive_wells(parsed["positive"]), ["A8", "A9", "B8", "B9"])
+
+        self._pcr()
+        order = self._one()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, order.id, "热图_TFR1-H-对照板.csv", control, placement="product",
+                )
+                detection.add_archive(self.db, order.id, "吸光度.csv", elisa, placement="product")
+                detail = product.get_product(self.db, order.id)
+                self.assertEqual([item["original_name"] for item in detail["elisa_reads"]], ["吸光度.csv"])
+                self.assertIsNone(detail["elisa_reads"][0]["positive"])
+                self.assertEqual(detail["elisa_reads"][0]["absorbance"]["matrix"][0][0], 0.2)
+                heat = detail["facs_reads"][0]
+                self.assertEqual(heat["original_name"], "热图_TFR1-H-对照板.csv")
+                self.assertEqual(heat["matrix"][0][1], 1)
+                self.assertEqual(self._positive_wells(heat["positive"]), ["A8", "A9", "B8", "B9"])
+                marked = product.save_well_overrides(
+                    self.db,
+                    heat["file_id"],
+                    "product",
+                    {"A8": False, "A2": True, "A9": True},
+                    detail["content_version"],
+                )
+                stored = next(item for item in marked["facs_reads"] if item["file_id"] == heat["file_id"])
+                self.assertEqual(stored["positive_overrides"], {"A8": False, "A2": True})
+                self.assertEqual(self._positive_wells(stored["positive"]), ["A8", "A9", "B8", "B9"])
+                self.assertEqual([item["original_name"] for item in marked["elisa_reads"]], ["吸光度.csv"])
+
     def _child_count(self, model, order_id):
         return int(self.db.scalar(
             select(func.count()).select_from(model).where(model.order_id == order_id)

@@ -26,7 +26,7 @@ from models.molecular_cell import (
     MolecularDetectionTarget,
 )
 from modules.molecular_cell.detection_synthesis.absorbance import apply_threshold, nc_threshold, parse_elisa_bytes
-from modules.molecular_cell.detection_synthesis.facs_plate import parse_facs_plate
+from modules.molecular_cell.detection_synthesis.facs_plate import is_facs_table, parse_facs_plate
 from modules.molecular_cell.detection_synthesis.service import is_product_upload, load_order
 from utils.batch_save import CONFLICT_MESSAGE
 from utils.uploads import contained_path, read_limited, upload_filename
@@ -328,7 +328,7 @@ def _version_body(detail: dict[str, Any], plates: list[_Elisa]) -> dict[str, Any
     body = {key: detail[key] for key in ("targets", "controls", "elisa", "facs_files", "facs_positive_overrides")}
     body["read_overrides"] = [
         {"file_id": item.get("file_id"), "wells": item.get("positive_overrides")}
-        for item in detail.get("elisa_reads") or []
+        for item in [*(detail.get("elisa_reads") or []), *(detail.get("facs_reads") or [])]
     ]
     identities = [Path(row.storage_path).name for row in plates if row.storage_path]
     if identities:
@@ -359,8 +359,20 @@ def _paint(items: list[dict[str, Any]], threshold: float | None) -> None:
         item["positive"] = parsed.get("positive") if isinstance(parsed, dict) else None
 
 
-def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, Any]]:
-    """产物实验详情里的表格，按文件解析成 8×12。认不出的留文件，不让整页失败。"""
+def _file_plain(db: Session, storage_path: str | None, name: str | None) -> bytes | None:
+    if not storage_path:
+        return None
+    try:
+        path = _full_path(storage_path)
+        if not path.is_file() or path.stat().st_size > 8_000_000:
+            return None
+        return _plain_copy(db, path.read_bytes(), name or path.name)
+    except Exception:
+        return None
+
+
+def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """产物里的表格。热图进 FACS，真正的吸光度才进 ELISA。"""
     rows = _children(db, order.id, _File, lock=lock) if hasattr(_File, "sort_no") else list(
         db.scalars(
             select(_File).where(_File.order_id == order.id).order_by(_File.id).with_for_update().execution_options(populate_existing=True)
@@ -373,23 +385,39 @@ def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, An
         and Path(row.original_name or "").suffix.lower() in ELISA_SUFFIXES
     ]
     picked.sort(key=lambda row: (0 if "对照板" in (row.original_name or "") else 1, row.id))
-    reads: list[dict[str, Any]] = []
+    elisa: list[dict[str, Any]] = []
+    facs: list[dict[str, Any]] = []
     for row in picked:
-        reads.append({
+        name = row.original_name or ""
+        item = {
             "file_id": row.id,
             "original_name": row.original_name,
             "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
-            "absorbance": _parse_stored(db, row.storage_path, row.original_name),
             "positive_overrides": _stored_overrides(row.positive_overrides),
-        })
-    return reads
+        }
+        plain = _file_plain(db, row.storage_path, name)
+        if plain and is_facs_table(plain, name):
+            parsed = parse_facs_plate(plain, name) or {}
+            item["matrix"] = parsed.get("matrix") if isinstance(parsed, dict) else None
+            item["positive"] = parsed.get("positive") if isinstance(parsed, dict) else None
+            facs.append(item)
+            continue
+        item["absorbance"] = parse_elisa_bytes(plain, name) if plain else None
+        elisa.append(item)
+    return elisa, facs
+
+
+def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, Any]]:
+    """产物实验详情里的吸光度，按文件解析成 8×12。热图不进这里。认不出的留文件，不让整页失败。"""
+    elisa, _facs = _product_sheets(db, order, lock=lock)
+    return elisa
 
 
 def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, Any]:
     order = load_order(db, order_id)
     plates = _children(db, order.id, _Elisa, lock=lock)
     plate_items = [_plate_out(db, row) for row in plates]
-    reads = _elisa_reads(db, order, lock=lock)
+    reads, heatmaps = _product_sheets(db, order, lock=lock)
     threshold = _control_threshold(reads)
     if threshold is None:
         threshold = _control_threshold(plate_items)
@@ -404,6 +432,7 @@ def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, 
         "controls": [_control_out(row) for row in _children(db, order.id, _Control, lock=lock)],
         "elisa": plate_items,
         "elisa_reads": reads,
+        "facs_reads": heatmaps,
         "facs_files": [_facs_out(db, row) for row in _children(db, order.id, _Facs, lock=lock)],
         "facs_positive_overrides": _stored_overrides(order.facs_positive_overrides),
     }
@@ -703,8 +732,19 @@ def save_well_overrides(
         record = db.get(_File, record_id, with_for_update=True, populate_existing=True)
         if record is None:
             raise NotFoundError(MISSING_PRODUCT_FILE)
-        parsed = _parse_stored(db, record.storage_path, record.original_name)
-        record.positive_overrides = _sparse_overrides(wells, _elisa_rule(db, order, _primary_matrix(parsed)))
+        name = record.original_name or ""
+        plain = _file_plain(db, record.storage_path, name)
+        if plain and is_facs_table(plain, name):
+            parsed_facs = parse_facs_plate(plain, name)
+            rule = (
+                parsed_facs.get("positive")
+                if isinstance(parsed_facs, dict) and isinstance(parsed_facs.get("positive"), list)
+                else _false_mask()
+            )
+        else:
+            parsed = parse_elisa_bytes(plain, name) if plain else None
+            rule = _elisa_rule(db, order, _primary_matrix(parsed))
+        record.positive_overrides = _sparse_overrides(wells, rule)
         return _commit_detail(db, order.id)
     if kind == "elisa":
         order = _lock_attachment_order(db, _Elisa, record_id, content_version)

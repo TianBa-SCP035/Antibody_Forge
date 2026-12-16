@@ -156,8 +156,8 @@ def _open_where(keys, kinds=(_KIND_ORDER,), *, scope: frozenset[str] | None = No
     return condition
 
 
-def forget_now(db: Session, module_key: str, entity_ids, *, kind: str = _KIND_ORDER) -> None:
-    """这一张工单的未读清掉。调用方已经把业务提交过了，这里单独提交。"""
+def forget_now(db: Session, module_key: str, entity_ids, *, kind: str = _KIND_ORDER, commit: bool = True) -> None:
+    """默认单独提交；批量保存传 commit=False，由调用方和工单一起提交。"""
     ids = {int(item) for item in entity_ids if item}
     if not ids or not _table_ready(db):
         return
@@ -172,7 +172,8 @@ def forget_now(db: Session, module_key: str, entity_ids, *, kind: str = _KIND_OR
     now = now_local()
     for row in rows:
         row.cleared_at = now
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def _table_ready(db: Session) -> bool:

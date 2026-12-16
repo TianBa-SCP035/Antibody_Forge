@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { compileFunction } from 'node:vm'
 import { computed, nextTick, ref } from 'vue'
-import { createMemoryHistory, createRouter } from 'vue-router'
+import { createMemoryHistory, createRouter, isNavigationFailure, NavigationFailureType } from 'vue-router'
 
 import drawer from '../components/workbench/workbenchDrawerMixin.js'
 import { createLatestRequest } from '../utils/latestRequest.ts'
@@ -21,6 +21,8 @@ function setup(routes) {
   const messages = []
   const router = createRouter({ history: createMemoryHistory(), routes })
   const guard = load('./guard.ts', 'function setupCommonGuard', 'function setupAccessGuard', 'setupCommonGuard', {
+    isNavigationFailure,
+    NavigationFailureType,
     preferences: { transition: { progress: true } },
     startProgress: () => events.push('start'),
     stopProgress: () => events.push('stop'),
@@ -113,6 +115,49 @@ test('旧页面的迟到异常不打断新导航，取消的导航不刷新角�
   assert.deepEqual(events, ['start', 'stop', '/p1'])
 })
 
+function setupSpinner(router) {
+  const blocking = ref(false)
+  const spinner = load(
+    '../../../../packages/effects/layouts/src/basic/content/use-content-spinner.ts',
+    'const FADE_OUT_MS', 'export { useContentSpinner', 'useContentSpinner',
+    { computed, nextTick, ref, isNavigationFailure, NavigationFailureType, useRouter: () => router, onMounted() {},
+      preferences: { transition: { loading: true } },
+      contentOverlayActive: ref(false), contentOverlayBlocking: blocking },
+  )()
+  return { spinner, blocking }
+}
+
+for (const shown of [false, true]) {
+  test(`慢页面加载中重选当前页：${shown ? '立即解除遮罩' : '取消待显示遮罩'}，结束进度且忽略迟到错误`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const started = Promise.withResolvers()
+    const slow = Promise.withResolvers()
+    const { router, events, messages } = setup([
+      { path: '/a', component: {} },
+      { path: '/b', component: () => { started.resolve(); return slow.promise } },
+    ])
+    await router.push('/a')
+    const { spinner, blocking } = setupSpinner(router)
+    events.length = 0
+    const pending = router.push('/b')
+    await started.promise
+    if (shown) t.mock.timers.tick(150)
+    assert.equal(blocking.value, shown)
+    const duplicate = await router.push('/a')
+    assert.equal(duplicate.type, NavigationFailureType.duplicated)
+    assert.deepEqual(events, ['start', 'stop'])
+    assert.equal(blocking.value, false)
+    t.mock.timers.tick(500)
+    assert.equal(spinner.spinning.value, false)
+    assert.equal(blocking.value, false)
+    slow.reject(new TypeError('Failed to fetch dynamically imported module'))
+    await assert.rejects(pending, TypeError)
+    assert.equal(router.currentRoute.value.path, '/a')
+    assert.deepEqual(messages, [])
+    assert.deepEqual(events, ['start', 'stop'])
+  })
+}
+
 test('同一路径重新发起导航，第一次加载迟到的异常不应提前解除第二次的遮罩', async () => {
   const requests = [Promise.withResolvers(), Promise.withResolvers()]
   const loading = [Promise.withResolvers(), Promise.withResolvers()]
@@ -121,14 +166,7 @@ test('同一路径重新发起导航，第一次加载迟到的异常不应提�
     loading[i].resolve()
     return requests[i++].promise
   } }])
-  const blocking = ref(false)
-  const spinner = load(
-    '../../../../packages/effects/layouts/src/basic/content/use-content-spinner.ts',
-    'const FADE_OUT_MS', 'export { useContentSpinner', 'useContentSpinner',
-    { computed, nextTick, ref, useRouter: () => router, onMounted() {},
-      preferences: { transition: { loading: true } },
-      contentOverlayActive: ref(false), contentOverlayBlocking: blocking },
-  )()
+  const { spinner, blocking } = setupSpinner(router)
   const first = router.push('/retry')
   await loading[0].promise
   const second = router.push('/retry')

@@ -32,7 +32,7 @@ export default {
   methods: {
     /**
      * 拉列表：先存完所有编辑（有存不上的就不刷新，失败已由保存处提示），只认最后一次请求；返回是否成功。
-     * 普通刷新（筛选、翻页、删除后）清空表格选区；silent 静默刷新（保存后、失败回滚）保留选区，行数变少越界时才清空。
+     * 普通刷新清空表格选区；静默刷新仅在选中位置仍对应相同记录时保留。
      */
     async getList(options = {}) {
       const { flushEditor = true, silent = false } = options
@@ -44,6 +44,7 @@ export default {
         if (!isLatest()) return false
         const data = await api.list(this.buildQuery())
         if (!isLatest()) return false
+        const previous = this.list
         this.list = data?.items || []
         this.acceptListRows()
         this.total = data?.total || 0
@@ -52,7 +53,10 @@ export default {
         this.onListLoaded(data, options)
         this.markListFetched()
         const range = this.normalizedSheetRange()
-        if (!silent || (range && range.r2 >= this.list.length)) this.clearSheetRange()
+        if (!silent || (range && (range.r2 >= this.list.length
+          || previous.some((row, i) => i >= range.r1 && i <= range.r2 && row.id !== this.list[i]?.id)))) {
+          this.clearSheetRange()
+        }
         return true
       } catch (error) {
         if (!isLatest()) return false

@@ -1972,6 +1972,8 @@ export default {
 
 .filter-actions {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   margin-left: auto;
 }
 

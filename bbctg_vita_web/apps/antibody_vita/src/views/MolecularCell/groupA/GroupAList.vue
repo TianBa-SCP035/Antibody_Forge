@@ -876,10 +876,13 @@ export default {
           return false
         }
       }
+      const previous = this.list
       const loaded = await this.loadListPage(fetchGroupAList, '加载 A组构建失败', { silent })
       if (loaded) {
         const range = this.normalizedSheetRange?.()
-        if (!silent || (range && range.r2 >= this.list.length)) this.clearSheetRange?.()
+        if (!silent || (range && (range.r2 >= this.list.length || previous.some((row, i) => row.id !== this.list[i]?.id)))) {
+          this.clearSheetRange?.()
+        }
       }
       return loaded
     },

@@ -264,6 +264,90 @@ test('B组保留分权、终态锁、canEditSheet 覆写与只读列约束', () 
   assert.equal(actions.template.content.match(/:disabled="!canEdit"/g)?.length, 2)
 })
 
+test('Excel 单格保存冲突后读取到同事的值，不把它记成本人的撤回', async () => {
+  const batches = []
+  const { vm, errors } = pageVm({
+    saveGroupBOrder: async () => { throw new Error('409 conflict') },
+    fetchGroupBList: async () => ({ items: [sampleRow(1, { project_code: '同事的新值' })], total: 1 }),
+    batchSaveGroupBOrders: async payload => { batches.push(payload); return { items: [] } },
+  })
+  vm.$data = { stats: vm.stats }
+  vm.getList = vm.$options.methods.getList.bind(vm)
+  vm.viewMode = 'excel'
+  const context = { row: vm.list[0], column: { field: 'project_code' } }
+  vm.onSheetEditActived(context)
+  context.row.project_code = '我的草稿'
+  assert.equal(await vm.finishSheetEditWithUndo(context), null)
+  assert.deepEqual(errors.map(e => e.message), ['409 conflict'])
+  assert.equal(vm.list[0].project_code, '同事的新值')
+  assert.equal(vm.sheetUndoStack.length, 0)
+  await vm.undoSheetEdit()
+  assert.deepEqual(batches, [])
+})
+
+test('批量保存成功后重查时已有新修改，撤回只包含仍为本人写入值的格子', async () => {
+  const { vm } = pageVm({
+    batchSaveGroupBOrders: async ({ items }) => ({
+      items: items.map(({ id, project_code }) => sampleRow(id, { project_code })),
+    }),
+    fetchGroupBList: async () => ({
+      items: [sampleRow(1, { project_code: '他人后改' }), sampleRow(2, { project_code: '本人第二行' })],
+      total: 2,
+    }),
+  })
+  vm.$data = { stats: vm.stats }
+  vm.getList = vm.$options.methods.getList.bind(vm)
+  vm.viewMode = 'excel'
+  assert.equal(await vm.saveSheetCells([
+    { rowIndex: 0, key: 'project_code', text: '本人第一行' },
+    { rowIndex: 1, key: 'project_code', text: '本人第二行' },
+  ], { action: '批量修改' }), true)
+  assert.equal(vm.list[0].project_code, '他人后改')
+  assert.deepEqual(vm.sheetUndoStack.at(-1).changes, [
+    { rowId: 2, key: 'project_code', before: 'P002', after: '本人第二行' },
+  ])
+})
+
+test('清空、粘贴或批改等待保存时列表换行，不能把旧选区写到新记录', async () => {
+  for (const operation of ['clear', 'paste', 'batch']) {
+    const batches = []
+    const { vm } = pageVm({
+      batchSaveGroupBOrders: async payload => { batches.push(payload); return { items: [] } },
+    }, { rows: [sampleRow(1), sampleRow(2), sampleRow(3)] })
+    vm.viewMode = 'excel'
+    const col = vm.sheetColumnByKey.get('project_code').index
+    vm.sheetRange = { r1: 1, r2: 1, c1: col, c2: col }
+    vm.pasteAnchor = { rowIndex: 1, colKey: 'project_code' }
+    const wait = Promise.withResolvers()
+    if (operation === 'batch') vm.awaitRowSaves = () => wait.promise
+    else vm.flushPendingSheetEdits = () => wait.promise
+    const action = operation === 'clear' ? vm.clearSelectedSheetCells()
+      : operation === 'paste' ? vm.onSheetPaste({
+        preventDefault() {}, clipboardData: { getData: type => type === 'text/plain' ? '新编号' : '' },
+      })
+        : vm.saveSheetCells([{ rowIndex: 1, key: 'project_code', text: '新编号' }], { action: '批改' })
+    vm.list = vm.list.slice(1)
+    wait.resolve(true)
+    await action
+    assert.deepEqual(batches, [], operation)
+    assert.equal(vm.list[1].project_code, 'P003')
+    assert.match(mixinMessages.at(-1)?.[1], /列表已刷新/)
+  }
+})
+
+test('下拉框原值不在可选项时，原样关闭单格和批量编辑均不误报', async () => {
+  const { vm } = pageVm()
+  const row = vm.list[0]
+  row.project_level = '仅供显示'
+  const column = { field: 'project_level' }
+  vm.onSheetEditActived({ row, column })
+  await vm.finishSheetEditWithUndo({ row, column })
+  vm.onSheetEditActived({ row, column })
+  await vm.finishSheetBatchEdit({ row }, { key: column.field, rowIds: [1, 2] })
+  assert.deepEqual(mixinMessages, [])
+  assert.equal(vm.sheetUndoStack.length, 0)
+})
+
 test('B组多格粘贴、按工单号行定位、逐行 _expected、忽略只读列、拒绝终态与越权，以及清空撤回', async () => {
   const batchCalls = []
   const batchSaveGroupBOrders = async ({ items }) => {
@@ -491,6 +575,70 @@ test('B组共用筛选分页、表头菜单与状态卡互斥，50条起锁表�
   assert.equal(vm.listQuery.status, '')
   assert.equal(vm.listQuery.limit, 50)
   assert.equal(vm.listQuery.page, 1)
+})
+
+test('B组连续保存：前一列命中排序、后一列无关时，等整批保存完只刷新一次', async () => {
+  const last = Promise.withResolvers()
+  const refreshes = []
+  const { vm } = pageVm({
+    saveGroupBOrder: (payload) => payload.need_tag === '否' ? last.promise : Promise.resolve(payload),
+  })
+  vm.getList = (options) => refreshes.push({ ...options })
+  vm.listQuery.sort_field = 'project_code'
+  const row = vm.list[0]
+  row.project_code = 'P009'
+  const first = vm.persistRow(row, 'project_code')
+  row.need_tag = '否'
+  const second = vm.persistRow(row, 'need_tag')
+  await first
+  assert.equal(refreshes.length, 0)
+  last.resolve({ id: row.id, need_tag: '否' })
+  await second
+  await vm.awaitRowSaves()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(refreshes, [{ flushEditor: false, silent: true }])
+  assert.equal(vm.rowBaselines.get(row.id).need_tag, '否')
+  row.need_tag = '是'
+  await vm.persistRow(row, 'need_tag')
+  await vm.awaitRowSaves()
+  assert.equal(vm.rowBaselines.get(row.id).need_tag, '是')
+  assert.equal(refreshes.length, 1)
+})
+
+test('B组连续保存：命中筛选的多笔变更合并刷新，最后一笔未改值也不能漏刷', async () => {
+  const { vm } = pageVm({ saveGroupBOrder: async (payload) => payload })
+  let refreshed = 0
+  vm.getList = () => { refreshed++ }
+  vm.listQuery.keyword = 'P001'
+  const row = vm.list[0]
+  row.project_code = 'P003'
+  row.ordered_by = '李四'
+  await Promise.all(['project_code', 'ordered_by', 'need_tag'].map(key => vm.persistRow(row, key)))
+  await vm.awaitRowSaves()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(refreshed, 1)
+})
+
+test('B组连续保存：最后一格提交失败仍只重查一次，队列保留失败结果', async () => {
+  const { vm } = pageVm({
+    async saveGroupBOrder(payload) {
+      if ('need_tag' in payload) throw new Error('保存失败')
+      return payload
+    },
+  })
+  let refreshed = 0
+  vm.getList = () => { refreshed++ }
+  vm.headerFilters = { project_code: { values: ['P001'] } }
+  const row = vm.list[0]
+  row.project_code = 'P009'
+  row.need_tag = '否'
+  vm.persistRow(row, 'project_code')
+  vm.persistRow(row, 'need_tag')
+  assert.equal(await vm.awaitRowSaves(), false)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(refreshed, 1)
+  assert.equal(row.need_tag, '是')
+  assert.equal(vm.rowBaselines.get(row.id).project_code, 'P009')
 })
 
 test('B组短字段保存失败阻止切行，筛选/排序命中字段重查保留未保存草稿，按钮操作前先落盘且终态即刻锁定', async () => {

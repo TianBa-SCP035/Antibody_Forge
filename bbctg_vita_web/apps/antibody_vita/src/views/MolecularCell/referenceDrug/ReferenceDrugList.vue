@@ -546,11 +546,16 @@ export default {
       const keep = options.silent === true && !this.reloadClearsSelection
       this.pendingSelectionIds = keep ? this.selectedRows.map((row) => row.id) : null
       if (!keep) this.clearPageSelection()
-      return this.loadListPage(
+      const previous = this.list
+      const loaded = await this.loadListPage(
         async (query) => this.detailSession.afterDetail(await fetchReferenceDrugList(query)),
         '加载对照药合成失败',
         options,
       )
+      if (loaded && this.sheetRange && (!options.silent || previous.some((row, index) => row.id !== this.list[index]?.id))) {
+        this.clearSheetRange()
+      }
+      return loaded
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page

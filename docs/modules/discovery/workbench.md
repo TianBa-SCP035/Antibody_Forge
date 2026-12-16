@@ -22,7 +22,7 @@
 
 同时拥有查看和 `discovery.phage.edit` 权限时，每行右侧固定显示「编辑」。手工新增和文库交接的记录都可编辑，弹窗回填当前内容和附件，可追加或移除附件，点「保存」才生效。已有上机项目编号不能清空，交接时缺编号的记录可以先补其他字段。`POST /api/discovery/phage/update` 按记录 ID 和列表返回的版本校验，记录已变化则拒绝覆盖。保存只更新该条噬菌体记录，不回写上游，保留筛选、排序和分页。
 
-检测质控（`detection_qc`）可上传 Excel、PDF、常见图片；NGS 质控结论（`ngs_qc`）另支持 FASTA、胶图和 ZIP、RAR、7z、tar、gz 等压缩包。单克隆测序质控（`sequencing_qc`）支持 SPF、TXT、FASTA、CLC 和上述压缩包。每列最多 20 个文件，单个文件按服务端上传配置限大小。点击列表中的文件名下载。
+检测质控（`detection_qc`）可上传 Excel、PDF、常见图片；NGS 质控结论（`ngs_qc`）另支持 FASTA、胶图和 ZIP、RAR、7z、tar、gz 等压缩包。单克隆测序质控（`sequencing_qc`）支持 SPF、TXT、FASTA、CLC 和上述压缩包。每列最多 20 个文件，单个文件按服务端上传配置限大小。列表中每个文件名单行显示，超长省略，悬停查看原名，点击下载。
 
 原件存于附件根目录的 `uploads/discovery_phage/`，不解析内容或解压。三列均直接在数据库中以 JSON 保存附件清单，包含原始文件名、存储键和大小。
 

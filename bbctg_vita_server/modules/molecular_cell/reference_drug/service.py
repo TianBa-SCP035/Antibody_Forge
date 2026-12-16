@@ -487,6 +487,7 @@ def batch_save(
     can_edit: bool = True,
     can_manage_time: bool | None = None,
     can_manage_remark: bool = True,
+    commit: bool = True,
 ) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
         items,
@@ -531,7 +532,8 @@ def batch_save(
     db.flush()
     db.scalars(select(_Row).where(_Row.id.in_(row_ids)).execution_options(populate_existing=True)).all()
     saved = [row.to_dict() for row in rows]
-    db.commit()
+    if commit:
+        db.commit()
     return {"items": saved}
 
 

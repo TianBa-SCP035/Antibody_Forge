@@ -1,5 +1,7 @@
 import type { RouteLocationNormalized, Router } from 'vue-router';
 
+import { isNavigationFailure, NavigationFailureType } from 'vue-router';
+
 import { LOGIN_PATH } from '@vben/constants';
 import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
@@ -58,6 +60,11 @@ function setupCommonGuard(router: Router) {
   });
 
   router.afterEach((to, _from, failure) => {
+    // 重选当前页会取消在途导航，但不会进入 beforeEach 接管旧目标。
+    if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+      finishNavigation();
+      return;
+    }
     // 旧导航被取消时，新导航可能还在等分包。
     if (to !== activeNavigation) return;
     finishNavigation();

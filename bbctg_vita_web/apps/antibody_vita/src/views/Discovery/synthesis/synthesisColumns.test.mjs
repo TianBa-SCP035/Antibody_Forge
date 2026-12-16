@@ -198,6 +198,10 @@ test('操作列按单行可见槽位留宽，配对、下单、删除共用更�
 })
 
 test('日期与可读附件按钮同格，两种视图保留足够空间', () => {
+  for (const key of ['affinity_date', 'flow_date']) {
+    assert.equal(column(WORKBENCH_COLUMNS, key).enforceMinWidth, true)
+    assert.equal(column(SHEET_COLUMNS, key).enforceMinWidth, true)
+  }
   assert.equal(column(WORKBENCH_COLUMNS, 'flow_date').minWidth, 204)
   assert.equal(column(SHEET_COLUMNS, 'flow_date').width, 204)
   assert.equal(column(SHEET_COLUMNS, 'affinity_date').width, 174)

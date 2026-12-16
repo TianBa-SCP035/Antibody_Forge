@@ -98,7 +98,7 @@
             <span
               v-else
               class="legacy-cell"
-              :class="{ 'is-editable': canEdit, 'is-wrap': isWrapColumn(col.key) }"
+              :class="{ 'is-editable': canEdit }"
               @dblclick.stop="beginWorkbenchCell(row, col.key)"
             >{{ row[col.key] }}</span>
           </template>
@@ -196,7 +196,7 @@ function column(label, listMinWidth, sheetWidth, max, show = true, header = { ty
   }
 }
 
-// 这三列全文换行，编辑用多行。别的列仍是单行省略。
+// 浏览时与普通列一致，激活编辑器后才展开多行。
 function wrapColumn(label, listMinWidth, sheetWidth, max, header = { type: 'text', values: 'recent' }) {
   return {
     label,
@@ -204,7 +204,7 @@ function wrapColumn(label, listMinWidth, sheetWidth, max, header = { type: 'text
     header,
     max,
     list: { minWidth: listMinWidth, show: true },
-    sheet: { width: sheetWidth, wrap: true, edit: 'textarea' },
+    sheet: { width: sheetWidth, edit: 'textarea' },
   }
 }
 
@@ -292,7 +292,7 @@ const DATA_COLUMNS = WORKBENCH_KEYS.map((key) => {
     prop: key,
     minWidth: field.list.minWidth,
     defaultVisible: Boolean(field.list.show),
-    showOverflowTooltip: !WRAP_KEYS.has(key),
+    showOverflowTooltip: true,
   }
 })
 const LEGACY_ACTIONS_COLUMN = Object.freeze({
@@ -421,9 +421,6 @@ export default {
       listQuery: emptyQuery(),
       headerMenuColumns: HEADER_MENU_COLUMNS,
       editingCell: null,
-      // 这三列要按内容撑开行高。固定行高加纵向虚拟滚动会把换行裁掉。
-      sheetCellConfig: Object.freeze({}),
-      sheetVirtualYConfig: Object.freeze({ enabled: false }),
     }
   },
   computed: {
@@ -533,7 +530,6 @@ export default {
       const key = this.legacyColumnKey(column)
       const names = []
       if (key === 'actions') names.push('action-column-cell')
-      if (this.isWrapColumn(key)) names.push('legacy-wrap-cell')
       if (this.canEdit && FIELDS[key]) names.push('is-legacy-editable')
       return names.join(' ')
     },
@@ -629,6 +625,7 @@ export default {
 }
 
 .legacy-cell {
+  white-space: nowrap;
   user-select: text;
 }
 
@@ -641,49 +638,19 @@ export default {
   user-select: text;
 }
 
-.legacy-cell.is-wrap {
-  display: block;
-  min-height: 23px;
-  overflow: visible;
-  line-height: 1.4;
-  text-overflow: unset;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-}
-
-.legacy-workbench-page :deep(td.legacy-wrap-cell > .cell) {
-  overflow: visible;
-  line-height: 1.4;
-  text-overflow: unset;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .legacy-cell-editor.is-wrap :deep(textarea) {
   line-height: 1.4;
   white-space: pre-wrap;
 }
 
-.legacy-workbench-page :deep(.vxe-body--row) {
-  height: auto !important;
+/* 多行编辑器浮在后续行上方，不改变虚拟滚动的固定行高。 */
+.legacy-workbench-page :deep(.vxe-body--column.col--active:has(.sheet-textarea-editor)) {
+  z-index: 4;
+  overflow: visible;
 }
 
-.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell) {
-  height: auto !important;
-  vertical-align: top;
-}
-
-.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell > .vxe-cell),
-.legacy-workbench-page :deep(.vxe-body--column.sheet-wrap-cell > .vxe-cell > .vxe-cell--wrapper) {
-  max-height: none !important;
-  height: auto !important;
-  overflow: visible !important;
-  line-height: 1.4;
-  text-overflow: clip !important;
-  white-space: pre-wrap !important;
-  word-break: break-word;
-  overflow-wrap: anywhere;
+.legacy-workbench-page :deep(.vxe-body--column.col--active:has(.sheet-textarea-editor) > .vxe-cell) {
+  overflow: visible;
 }
 
 .legacy-cell.is-editable,

@@ -1,7 +1,7 @@
 import type { RouteLocationNormalized } from 'vue-router';
 
 import { computed, nextTick, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { isNavigationFailure, NavigationFailureType, useRouter } from 'vue-router';
 
 import {
   contentOverlayActive,
@@ -118,7 +118,13 @@ function useContentSpinner() {
     return true;
   });
 
-  router.afterEach((to) => {
+  router.afterEach((to, _from, failure) => {
+    // 重选当前页不会触发 beforeEach，也没有新页面需要等待首帧。
+    if (isNavigationFailure(failure, NavigationFailureType.duplicated)) {
+      activeNavTarget = undefined;
+      hideOverlay(hideGen);
+      return;
+    }
     // 连续两次进入同一路径时，旧导航也不能关掉新导航的遮罩。
     if (to !== activeNavTarget) return;
     activeNavTarget = undefined;

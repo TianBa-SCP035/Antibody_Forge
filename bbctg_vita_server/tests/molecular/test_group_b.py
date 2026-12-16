@@ -1136,7 +1136,7 @@ class GroupBHttpPermissionTests(DbTestCase):
                 {"id": second["id"], "inbound_plasmid_name": "pUC19", "remark": "总管理备注", "_expected": {"inbound_plasmid_name": "pUC", "remark": None}},
             ]})
             self.assertEqual(ok_batch.status_code, 200, ok_batch.text)
-            forget.assert_called_once_with(self.db, "group_b", [first["id"]])
+            forget.assert_called_once_with(self.db, "group_b", [first["id"]], commit=False)
         rows = ok_batch.json()["data"]["items"]
         self.assertEqual(rows[0]["start_date"], "2026-12-01")
         self.assertEqual(rows[1]["inbound_plasmid_name"], "pUC19")

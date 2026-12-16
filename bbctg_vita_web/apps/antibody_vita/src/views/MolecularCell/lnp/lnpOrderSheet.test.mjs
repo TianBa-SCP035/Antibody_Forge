@@ -79,7 +79,7 @@ test('专用日期和只读列不能改，备注不在可编辑列里', () => {
   assert.match(vm.sheetCellLockReason({}, 'adjuvant_name'), /^只读:/)
 })
 
-test('表格单格按入库基线提交旧值，失败不改到别的行', async () => {
+test('表格单格失败只回退当前格，切换视图不把未确认值写成新基线', async () => {
   const calls = []
   const vm = {
     ...pageMethods({
@@ -98,12 +98,81 @@ test('表格单格按入库基线提交旧值，失败不改到别的行', async
     mrnaQueued: {},
     drawerVisible: false,
     editingRow: null,
+    navigationSeq: 0,
+    viewMode: 'excel',
+    flushViewEdits: async () => true,
     refreshAfterSave() {},
   }
-  await vm.persistRow(vm.list[0], 'project_code')
+  assert.equal(await vm.persistRow(vm.list[0], 'project_code'), false)
   assert.deepEqual(calls, [['已写进格子', '原值']])
+  assert.equal(vm.list[0].project_code, '原值')
   assert.equal(vm.list[1].project_code, '下一行')
   assert.equal(vm.editingRow, null)
+  vm.list[0].project_code = '后续输入'
+  await vm.toggleViewMode()
+  await vm.toggleViewMode()
+  assert.equal(vm.baselineValue(1, 'project_code'), '原值')
+  await vm.persistRow(vm.list[0], 'project_code')
+  assert.deepEqual(calls.at(-1), ['后续输入', '原值'])
+})
+
+test('Excel 迟到的失败不回退继续输入的值，不给同一行的抽屉误报失败', async () => {
+  const gate = Promise.withResolvers()
+  const vm = {
+    ...pageMethods({ saveLnpOrder: () => gate.promise, notifyApiError() {} }),
+    canEdit: true,
+    editableKeys: new Set(['project_code']),
+    list: [{ id: 1, project_code: '提交值' }],
+    pendingSaves: new Map(),
+    rowBaselines: new Map([[1, { id: 1, project_code: '原值' }]]),
+    editingRow: { id: 1, project_code: '抽屉草稿' },
+    manualSnapshot: { project_code: '原值' },
+    saveFailed: false,
+  }
+  const pending = vm.persistRow(vm.list[0], 'project_code')
+  await Promise.resolve()
+  vm.list[0].project_code = '后续输入'
+  gate.reject(new Error('保存失败'))
+  assert.equal(await pending, false)
+  assert.equal(vm.list[0].project_code, '后续输入')
+  assert.equal(vm.baselineValue(1, 'project_code'), '原值')
+  assert.equal(vm.editingRow.project_code, '抽屉草稿')
+  assert.equal(vm.saveFailed, false)
+})
+
+test('下单翻页、筛选重查和静默换行后清空旧选区；加载失败或原行静默刷新不清', async () => {
+  const range = { r1: 0, r2: 1, c1: 2, c2: 2 }
+  const vm = {
+    ...pageMethods({ fetchLnpOrders() {} }),
+    navigationSeq: 0,
+    listQuery: { page: 1, limit: 20, sort_field: 'project_code' },
+    list: [{ id: 1 }, { id: 2 }],
+    sheetRange: range,
+    flushViewEdits: async () => true,
+    headerFilterState: () => false,
+    clearSheetRange() { this.sheetRange = null },
+    async loadListPage() {
+      if (this.fail) return false
+      this.list = this.nextRows || this.list.map(row => ({ ...row }))
+      return true
+    },
+  }
+  await vm.getList({ silent: true })
+  assert.equal(vm.sheetRange, range)
+  vm.fail = true
+  await vm.getList()
+  assert.equal(vm.sheetRange, range)
+  vm.fail = false
+  vm.nextRows = [{ id: 3 }, { id: 4 }]
+  await vm.changePage(2)
+  assert.equal(vm.sheetRange, null)
+  vm.sheetRange = range
+  await vm.refreshAfterSave('project_code')
+  assert.equal(vm.sheetRange, null)
+  vm.sheetRange = range
+  vm.nextRows = [{ id: 4 }, { id: 3 }]
+  await vm.getList({ silent: true })
+  assert.equal(vm.sheetRange, null)
 })
 
 test('下单翻页等待编辑保存，失败保留页码和每页条数', async () => {

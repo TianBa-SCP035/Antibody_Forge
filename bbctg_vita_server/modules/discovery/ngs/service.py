@@ -4,7 +4,7 @@ import secrets
 import string
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
@@ -102,10 +102,11 @@ PROJECT_LEVELS = ("公司内部研发", "客户关注", "客户付钱", "PCC过�
 
 STATUS_WAIT = "待上机"
 STATUS_RUN = "已上机"
+STATUS_PENDING_BIO = "待生信"
 STATUS_SENT = "已送合成"
 STATUS_DONE = "已完成"
 STATUS_CANCELLED = "已取消"
-STATUS_OPTIONS = (STATUS_WAIT, STATUS_RUN, STATUS_SENT, STATUS_DONE, STATUS_CANCELLED)
+STATUS_OPTIONS = (STATUS_WAIT, STATUS_RUN, STATUS_PENDING_BIO, STATUS_SENT, STATUS_DONE, STATUS_CANCELLED)
 TERMINAL_STATUSES = (STATUS_DONE, STATUS_CANCELLED)
 
 FIELDS = model_fields(
@@ -327,12 +328,20 @@ def _filters(data: dict[str, Any], *, db: Session | None, header_except: str | N
     return filters
 
 
-def _stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
-    filtered = without_header_fields({key: value for key, value in payload.items() if key != "status"}, {"status"})
-    counts = dict(
-        db.execute(select(_O.status, func.count()).where(*_filters(filtered, db=db)).group_by(_O.status)).all()
+def _stats(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int], dict[str, int]]:
+    # 库卡和表头选中的库只影响列表；其余条件同时作用于总数与待生信数。
+    filtered = without_header_fields({key: value for key, value in payload.items() if key != "sample_library"}, {"sample_library"})
+    counts = dict.fromkeys(SAMPLE_LIBRARIES, 0)
+    pending = counts.copy()
+    rows = db.execute(
+        select(_O.sample_library, func.count(), func.count(case((_O.status == STATUS_PENDING_BIO, 1))))
+        .where(*_filters(filtered, db=db))
+        .group_by(_O.sample_library)
     )
-    return {status: int(counts.get(status) or 0) for status in STATUS_OPTIONS}
+    for library, total, pending_count in rows:
+        counts[library] = total
+        pending[library] = pending_count
+    return counts, pending
 
 
 def get_options(db: Session) -> dict[str, list[str]]:
@@ -354,7 +363,8 @@ def get_options(db: Session) -> dict[str, list[str]]:
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     payload = data or {}
     filters = _filters(payload, db=db)
-    return paginate_select(
+    stats, pending = _stats(db, payload)
+    page = paginate_select(
         db,
         select(_O).where(*filters),
         select(func.count()).select_from(_O).where(*filters),
@@ -362,8 +372,10 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
         order_by=_list_order(payload),
         serialize_rows=lambda rows: serialize_rows(db, rows),
         clamp_page=True,
-        stats=_stats(db, payload),
+        stats=stats,
     )
+    page["pending_bio"] = pending
+    return page
 
 
 def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:

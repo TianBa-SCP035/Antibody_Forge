@@ -2,6 +2,9 @@
   <div class="ngs-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <AdvancedOpsBar v-model="showAdvancedOps">
       <template v-if="showAdvancedOps">
+        <ListFilterSelect v-model="listQuery.sample_library" clearable v-bind="headerTop('sample_library', '样品库')" @change="handleFilter">
+          <el-option v-for="item in optionLists.sample_library" :key="item" :label="item" :value="item" />
+        </ListFilterSelect>
         <el-date-picker
           v-model="sequencingRange"
           type="daterange"
@@ -39,10 +42,10 @@
       </template>
     </AdvancedOpsBar>
 
-    <WorkbenchPageHeader title="NGS测序" subtitle="文库构建之后的测序上机。填好送合成转码后，交到合成与验证。" :total="total">
+    <WorkbenchPageHeader title="NGS测序" subtitle="按样品库查看测序单，点击卡片筛选，再次点击取消。" :total="total">
       <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
     </WorkbenchPageHeader>
-    <WorkbenchStatusTiles single-row :items="statusTiles" :stats="stats" :active="listQuery.status" @select="selectStatus" />
+    <WorkbenchStatusTiles single-row :items="libraryTiles" :stats="stats" :active="listQuery.sample_library" @select="selectLibrary" />
 
     <div class="filter-strip list-filter-controls">
       <el-input
@@ -61,8 +64,8 @@
         :search="fetchNgsRecordedTargets"
         @change="handleFilter"
       />
-      <ListFilterSelect v-model="listQuery.sample_library" class="filter-item" clearable v-bind="headerTop('sample_library', '样品库')" @change="handleFilter">
-        <el-option v-for="item in optionLists.sample_library" :key="item" :label="item" :value="item" />
+      <ListFilterSelect v-model="listQuery.status" class="filter-item" clearable v-bind="headerTop('status', '状态')" @change="handleFilter">
+        <el-option v-for="item in optionLists.status" :key="item" :label="item" :value="item" />
       </ListFilterSelect>
       <el-input
         v-model="listQuery.synthesis_code"
@@ -108,6 +111,7 @@
           @click="handleFilter"
           @contextmenu.prevent="resetFilters"
         >查询</el-button>
+        <el-button class="list-filter-action-button" :icon="Refresh" @click="resetFilters">重置</el-button>
         <WorkbenchViewToggle
           :model-value="viewMode"
           @toggle="toggleViewMode"
@@ -151,7 +155,7 @@
           <template #status="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
-              :options="optionLists.status"
+              :options="editableStatuses(row)"
               :type="statusTone(row.status)"
               :editable="canEditField(row, 'status')"
               @change="(value) => persistRowValue(row, 'status', value)"
@@ -185,8 +189,9 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="560px"
-      label-width="108px"
+      compact-detail
+      size="min(560px, 100%)"
+      label-width="92px"
       title-mark
       :title="drawerTitle"
       :row="editingRow"
@@ -211,7 +216,7 @@
       </template>
     </WorkbenchDrawer>
 
-    <el-dialog v-model="createVisible" title="新建测序单" width="420px" append-to-body>
+    <el-dialog v-model="createVisible" title="新建测序单" width="min(420px, 94vw)" append-to-body>
       <ListFilterSelect v-model="createLibrary" placeholder="样品库" style="width: 100%">
         <el-option v-for="item in optionLists.sample_library" :key="item" :label="item" :value="item" />
       </ListFilterSelect>
@@ -225,7 +230,7 @@
 </template>
 
 <script>
-import { Download, Plus, Search, Tools } from '@element-plus/icons-vue'
+import { Download, Plus, Refresh, Search, Tools } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElDatePicker,
@@ -283,6 +288,7 @@ import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import NgsRowActions from './NgsRowActions.vue'
 import {
+  editableStatuses,
   EDITOR_SECTIONS,
   FIELDS,
   HANDOFF_LOCKED_KEYS,
@@ -291,7 +297,6 @@ import {
   SAMPLE_LIBRARIES,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
-  STATUS_OPTIONS,
   statusTone,
   WORKBENCH_COLUMNS,
 } from './ngsColumns'
@@ -322,13 +327,7 @@ function emptyQuery() {
   }
 }
 
-const STATUS_TILES = [
-  { status: '待上机', hint: '还没填上机日期', tone: 'stat-blue' },
-  { status: '已上机', hint: '测序进行中', tone: 'stat-orange' },
-  { status: '已送合成', hint: '已交到合成与验证', tone: 'stat-green' },
-  { status: '已完成', hint: '本轮结束', tone: 'stat-green' },
-  { status: '已取消', hint: '不再进行', tone: 'stat-gray' },
-]
+const LIBRARY_TONES = ['stat-blue', 'stat-teal', 'stat-orange', 'stat-purple', 'stat-slate']
 const READONLY_KEYS = new Set(['ngs_run_id', 'source_library_order_id', 'synthesis_order_id', 'group_name'])
 const PEOPLE_FIELDS = ['pm', 'owner']
 const OPTION_SOURCES = {
@@ -397,7 +396,7 @@ export default {
   },
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { Download, fetchNgsRecordedTargets, Plus, Search }
+    return { Download, fetchNgsRecordedTargets, Plus, Refresh, Search }
   },
   data() {
     return {
@@ -408,7 +407,8 @@ export default {
       loading: false,
       list: [],
       total: 0,
-      stats: Object.fromEntries(STATUS_OPTIONS.map((status) => [status, 0])),
+      stats: {},
+      pendingBio: {},
       listQuery: emptyQuery(),
       headerMenuColumns: HEADER_MENU_COLUMNS,
       sequencingRange: [],
@@ -423,8 +423,12 @@ export default {
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, NGS_EDIT)
     },
-    statusTiles() {
-      return STATUS_TILES
+    libraryTiles() {
+      return SAMPLE_LIBRARIES.map((name, index) => ({
+        status: name,
+        tone: LIBRARY_TONES[index],
+        hint: `待生信 ${this.pendingBio[name] || 0} 单`,
+      }))
     },
     workbenchColumns() {
       return WORKBENCH_COLUMNS.map((column) => (
@@ -456,6 +460,13 @@ export default {
     '$route.query.run'() {
       this.consumeFocusQuery()
     },
+    sheetEditOriginal: {
+      flush: 'sync',
+      handler(edit) {
+        if (edit) this.pauseSaveRefresh()
+        else if (this.pendingSaveRefresh?.()) this.scheduleSaveRefresh()
+      },
+    },
   },
   created() {
     this.loadOptionLists()
@@ -466,7 +477,16 @@ export default {
     if (!await this.consumeFocusQuery() && this.isListDataStale()) this.getList({ flushEditor: false })
   },
   methods: {
+    editableStatuses,
     statusTone,
+    fieldOptions(field, row) {
+      if (field.key === 'status' && row) return editableStatuses(row)
+      return workbenchExcelMixin.methods.fieldOptions.call(this, field)
+    },
+    onListLoaded(data) {
+      this.stats = data?.stats || {}
+      this.pendingBio = data?.pending_bio || {}
+    },
     async initialLoad() {
       if (!await this.consumeFocusQuery()) await this.getList({ flushEditor: false })
       this.listLoaded = true
@@ -489,14 +509,16 @@ export default {
       if (field.key === 'synthesis_order_id') return row?.synthesis_order_id || '未送合成'
       return row?.[field.key]
     },
-    async selectStatus(status) {
+    async selectLibrary(library) {
       if (this.isExcelMode && !await this.flushPendingSheetEdits()) return
-      this.listQuery.status = this.listQuery.status === status ? '' : status
-      if (this.headerFilters.status) this.dropHeaderFilter('status')
+      const current = this.listQuery.sample_library
+      const selected = Array.isArray(current) ? current.length === 1 && current[0] === library : current === library
+      if (this.headerFilters.sample_library) this.dropHeaderFilter('sample_library')
+      this.listQuery.sample_library = selected ? '' : library
       this.handleFilter()
     },
     resetFilters() {
-      this.listQuery = emptyQuery()
+      this.listQuery = { ...emptyQuery(), limit: this.listQuery.limit }
       this.sequencingRange = []
       this.clearHeaderFilters()
       this.persistListFilters()
@@ -529,12 +551,41 @@ export default {
         notifyApiError(error, { messages: { default: '加载NGS选项失败，暂用本地默认选项' } })
       }
     },
+    pauseSaveRefresh() {
+      // 只作废本页保存触发的静默回读，不能取消后来发起的翻页或筛选。
+      if (!this.activeSaveRefresh?.()) return
+      this.listRequest.cancel()
+      this.pendingSaveRefresh = this.listRequest.peek()
+    },
+    async scheduleSaveRefresh() {
+      if (this.loading || this.listDisposed) return
+      const current = this.listRequest.peek()
+      this.pendingSaveRefresh = current
+      // 编辑器关闭时先让这一格入队。保存任务本身不等待刷新，避免队列等自己。
+      await this.$nextTick()
+      if (this.pendingSaveRefresh !== current || !current() || this.sheetEditOriginal) return
+      await this.awaitRowSaves()
+      if (this.pendingSaveRefresh !== current || !current() || this.sheetEditOriginal) return
+      this.pendingSaveRefresh = null
+      const request = this.getList({ flushEditor: false, silent: true })
+      const active = this.listRequest.peek()
+      this.activeSaveRefresh = active
+      await request
+      if (this.activeSaveRefresh === active) this.activeSaveRefresh = null
+    },
     async saveRowField(row, field, { force = false } = {}) {
       if (!this.canEdit || !row?.id) return
       if (!this.normalizeDrawerValue(row, field)) return
       const fields = this.drawerValueKeys(field)
       if (!force && this.rowFieldsUnchanged(row, fields)) return
-      return this.submitRowFields(row, fields)
+      this.pauseSaveRefresh()
+      const saved = await this.submitRowFields(row, fields)
+      if (saved && (this.pendingSaveRefresh?.() || fields.some(key =>
+        ['sample_library', 'status', 'sequencing_date'].includes(key)
+        || this.headerFilterState(key) || this.listQuery.sort_field === key))) {
+        this.scheduleSaveRefresh()
+      }
+      return saved
     },
     savedFieldKeys(fields) {
       const extra = fields.includes('sequencing_date') ? ['status'] : []
@@ -548,7 +599,8 @@ export default {
         ElMessage.warning('您没有权限新建测序单')
         return
       }
-      this.createLibrary = this.optionLists.sample_library[0] || SAMPLE_LIBRARIES[0]
+      const selected = this.listQuery.sample_library
+      this.createLibrary = SAMPLE_LIBRARIES.includes(selected) ? selected : this.optionLists.sample_library[0] || SAMPLE_LIBRARIES[0]
       this.createVisible = true
     },
     async confirmCreate() {
@@ -595,6 +647,8 @@ export default {
       try {
         const result = await handoffNgsToSynthesis(row.id)
         this.applySavedFields(result.order, ['synthesis_order_id', 'status'])
+        this.pauseSaveRefresh()
+        this.scheduleSaveRefresh()
         ElMessage.success(`已交接为合成与验证单 ${result.synthesis_order_id}`)
       } catch (error) {
         notifyApiError(error, { messages: { default: '送合成失败' } })
@@ -660,6 +714,8 @@ export default {
 
 .filter-actions {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   margin-left: auto;
 }
 

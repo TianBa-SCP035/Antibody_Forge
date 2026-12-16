@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createMemoryHistory, createRouter } from 'vue-router'
 
 const { canAccessRoutePath } = await import('./routeAccess.ts')
 const { setCachedFeatureFilter } = await import('./featureFilter.ts')
@@ -259,6 +261,35 @@ test('抗体发现与抗体检测分栏排序，旧链接与占位页不另开�
     canAccessRoutePath('/cell-line-order', allRoutes, checker(['discovery.page.workbench'])),
     false,
   )
+})
+
+test('抗体检测：开关和角色筛完没有子项则隐藏，有分包统计时保留入口并改指向该页', async () => {
+  const { filterRouteTree } = await import('./featureFilter.ts')
+  const detection = allRoutes.find(route => route.name === 'AntibodyDetection')
+  // 只解析工作区别名，实际执行路由筛选和侧栏菜单生成。
+  const hooks = registerHooks({
+    resolve(id, context, next) {
+      if (id !== '@vben-core/shared/utils') return next(id, context)
+      return { shortCircuit: true, url: new URL('../../../../packages/@core/base/shared/src/utils/tree.ts', import.meta.url).href }
+    },
+  })
+  try {
+    const { generateRoutesByFrontend } = await import('../../../../packages/utils/src/helpers/generate-routes-frontend.ts')
+    const { generateMenus } = await import('../../../../packages/utils/src/helpers/generate-menus.ts')
+    const flags = new Map([['menu.discovery.synthesis_progress', { enabled: false, visible: true }]])
+    async function menuFor(role) {
+      const routes = await generateRoutesByFrontend(filterRouteTree([detection], flags, false), [role])
+      const router = createRouter({ history: createMemoryHistory(), routes })
+      return { menus: generateMenus(routes, router), router }
+    }
+    assert.deepEqual((await menuFor('discovery.page.synthesis_progress')).menus, [])
+    const { menus, router } = await menuFor('discovery.page.package_stats')
+    assert.deepEqual(menus.map(menu => menu.path), ['/antibody-detection'])
+    assert.deepEqual(menus[0].children.map(menu => menu.path), ['/discovery/package-stats'])
+    assert.equal(router.resolve(menus[0].path).matched.at(-1).redirect, '/discovery/package-stats')
+  } finally {
+    hooks.deregister()
+  }
 })
 
 test('抗体发现和抗体检测独立开关，关闭一栏不影响另一栏的原地址', () => {

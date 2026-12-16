@@ -1,8 +1,9 @@
 <template>
   <span v-if="group" class="synthesis-result-slot" :class="{ 'is-date': withDate }">
-    <span v-if="withDate" class="date-result-text">{{ dateText }}</span>
+    <span v-if="withDate" class="date-result-text" :title="dateText || undefined">{{ dateText }}</span>
     <span
       class="synthesis-result-buttons"
+      :class="{ 'with-weather': group.embed === 'flow_date' }"
       @mousedown.stop
       @click.stop
       @dblclick.stop
@@ -152,14 +153,26 @@ export default {
   font-size: 16px;
 }
 .synthesis-result-slot.is-date {
+  width: 100%;
+  min-width: 0;
   gap: 6px;
-  justify-content: center;
+  justify-content: flex-end;
   vertical-align: middle;
 }
+/* 无图标时保留同样的末列，不能让附件按钮随行移动。 */
+.synthesis-result-buttons.with-weather {
+  display: inline-grid;
+  grid-template-columns: 52px 24px;
+}
+.is-date .synthesis-result-buttons :deep(.el-button.list-table-action-btn) {
+  width: 52px;
+}
 .date-result-text {
-  flex: 0 1 84px;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
   text-overflow: ellipsis;
   line-height: 1.2;
   white-space: nowrap;

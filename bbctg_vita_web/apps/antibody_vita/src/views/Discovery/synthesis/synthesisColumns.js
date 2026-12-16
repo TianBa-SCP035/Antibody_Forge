@@ -442,8 +442,8 @@ export const FIELDS = defineFields({
     label: '亲和力日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'affinityDateRange' } },
-    list: { show: true, minWidth: 174, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 174 },
+    list: { show: true, minWidth: 174, enforceMinWidth: true, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 174, enforceMinWidth: true },
   },
   affinity_owner: {
     label: '亲和力人员',
@@ -457,8 +457,8 @@ export const FIELDS = defineFields({
     label: '流式日期',
     type: 'date',
     header: { type: 'date', values: 'all', top: { range: 'flowDateRange' } },
-    list: { show: true, minWidth: 204, tooltip: false, className: 'date-result-column' },
-    sheet: { width: 204 },
+    list: { show: true, minWidth: 204, enforceMinWidth: true, tooltip: false, className: 'date-result-column' },
+    sheet: { width: 204, enforceMinWidth: true },
   },
   owner: {
     label: '负责人',

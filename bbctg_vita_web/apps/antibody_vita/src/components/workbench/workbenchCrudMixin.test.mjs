@@ -66,8 +66,8 @@ test('getList 只认最后一次请求，填行、总数、页码和统计', asy
   assert.equal(vm.fetched, 1)
 })
 
-test('普通刷新清选区；静默刷新保留，行数变少越界才清', async () => {
-  const vm = page({ api: { list: async () => ({ items: rows(3) }) }, range: { r1: 0, r2: 2 } })
+test('普通刷新清选区；静默刷新在同一批行上保留，越界或行号指向其他记录则清除', async () => {
+  const vm = page({ api: { list: async () => ({ items: rows(3) }) }, list: rows(3), range: { r1: 0, r2: 2 } })
   await vm.getList({ silent: true })
   assert.equal(vm.cleared, 0)
   vm.$options.workbenchApi.list = async () => ({ items: rows(2) })
@@ -76,6 +76,10 @@ test('普通刷新清选区；静默刷新保留，行数变少越界才清', as
   vm.range = { r1: 0, r2: 0 }
   await vm.getList()
   assert.equal(vm.cleared, 2)
+  vm.range = { r1: 0, r2: 0 }
+  vm.$options.workbenchApi.list = async () => ({ items: rows(2).reverse() })
+  await vm.getList({ silent: true })
+  assert.equal(vm.cleared, 3)
 })
 
 test('getList：编辑存不上就不拉列表，返回 false', async () => {

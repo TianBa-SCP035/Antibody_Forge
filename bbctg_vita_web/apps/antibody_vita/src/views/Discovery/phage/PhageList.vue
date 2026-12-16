@@ -365,8 +365,14 @@ export default {
 .file-links .el-button {
   max-width: 100%;
   margin: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+}
+
+.file-links .el-button :deep(span) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .header-hint {

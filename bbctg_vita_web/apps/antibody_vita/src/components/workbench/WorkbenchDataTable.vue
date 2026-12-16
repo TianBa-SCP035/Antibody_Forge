@@ -74,7 +74,7 @@
         :column-key="col.key"
         :prop="col.prop"
         :label="col.label"
-        :width="col.key === 'actions' ? col.width : columnWidths[col.key] || col.width"
+        :width="columnWidth(col)"
         :min-width="col.minWidth"
         :align="col.align || 'center'"
         :class-name="[col.className, columnTextClass(columnColors[col.key])].filter(Boolean).join(' ')"
@@ -508,6 +508,10 @@ export default {
     reloadColumns() {
       Object.assign(this, this.columnOrder().loadPreferences())
     },
+    columnWidth(col, saved = this.columnWidths[col.key]) {
+      if (col.key === 'actions' || !saved) return col.width
+      return col.enforceMinWidth ? Math.max(saved, col.minWidth) : saved
+    },
     resetColumnOrder() {
       this.columnOrder().clear()
       this.reloadColumns()
@@ -740,9 +744,16 @@ export default {
     },
     onHeaderDragEnd(newWidth, _oldWidth, column) {
       const key = column?.columnKey
-      const width = Math.round(Number(newWidth))
+      const requested = Math.round(Number(newWidth))
       // 操作列由当前角色和可见动作定宽，旧缓存或拖拽不能遮住按钮。
-      if (!key || key === 'actions' || !width || this.isAnchored(key)) return
+      if (!key || key === 'actions' || !requested || this.isAnchored(key)) return
+      const col = this.columns.find(item => item.key === key)
+      const width = col ? this.columnWidth(col, requested) : requested
+      // Element Plus 先改内部列宽再发事件；连续拖到下限时，绑定值不变也要还原。
+      if (width > requested) {
+        column.width = width
+        column.realWidth = width
+      }
       this.columnWidths = { ...this.columnWidths, [key]: width }
       this.columnOrder().saveWidth(key, width)
     },

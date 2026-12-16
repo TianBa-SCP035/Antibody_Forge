@@ -52,11 +52,11 @@ function generateMenus(
       const resultChildren = hideChildrenInMenu
         ? []
         : ((children as MenuRecordRaw[]) ?? []);
-      // 子项全是 hideInMenu 时，不要留一个点进去才进隐藏页的空目录。
-      // hideChildrenInMenu 的父级自己就是入口，仍然显示。
+      // 开关和角色筛选后，目录可能只剩隐藏页，也可能只剩失效的子页重定向。
+      // 普通重定向没有 children；hideChildrenInMenu 的父级自己就是入口。
       const folderWithoutVisibleChild =
-        children.length > 0 &&
         !hideChildrenInMenu &&
+        (children.length > 0 || (route.children?.length === 0 && !!redirect && !link)) &&
         children.every((child) => !!(child.meta as RouteMeta | undefined)?.hideInMenu);
 
       // 设置子菜单的父子关系

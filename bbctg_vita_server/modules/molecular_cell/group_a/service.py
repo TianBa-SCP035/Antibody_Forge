@@ -527,6 +527,7 @@ def batch_save(
     can_manage_dates: bool = True,
     allow_ordinary_fields: bool = True,
     managed_ids: list[int] | None = None,
+    commit: bool = True,
 ) -> dict[str, Any]:
     parsed_items, row_ids = parse_batch_items(
         items,
@@ -561,7 +562,8 @@ def batch_save(
     db.scalars(select(_O).where(_O.id.in_(row_ids)).execution_options(populate_existing=True)).all()
     saved = serialize_rows(db, rows)
     changed_dates = [row_id for row_id, (_, _, touched) in zip(row_ids, planned) if touched]
-    db.commit()
+    if commit:
+        db.commit()
     if managed_ids is not None:
         managed_ids.extend(changed_dates)
     return {"items": saved}

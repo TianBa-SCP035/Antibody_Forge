@@ -338,6 +338,7 @@ export default {
       pageActive: true,
       showAdvancedOps: false,
       batchSaving: false,
+      refreshQueued: false,
       openSeq: 0,
       detailOpenSeq: 0,
       detailGuardHandled: false,
@@ -481,6 +482,15 @@ export default {
       const affectsKeyword = Boolean(keyword?.trim()) && fields.some((key) => KEYWORD_SET.has(key))
       return affectsQuery || affectsStats || affectsKeyword
     },
+    async refreshAfterRowSaves() {
+      if (this.refreshQueued) return
+      this.refreshQueued = true
+      await this.awaitRowSaves()
+      this.refreshQueued = false
+      if (this.pageActive && !this.listDisposed && !this.loading) {
+        this.getList({ flushEditor: false, silent: true })
+      }
+    },
     async changePage(page, limit = this.listQuery.limit) {
       const seq = ++this.openSeq
       if (!this.detailSession.canLeave() || !await this.flushAllEdits() || seq !== this.openSeq) return false
@@ -498,6 +508,7 @@ export default {
         const raw = await api.list(this.buildQuery())
         const data = this.detailSession ? await this.detailSession.afterDetail(raw) : raw
         if (!isLatest()) return false
+        const previous = this.list
         this.list = data?.items || []
         this.acceptListRows()
         this.total = data?.total || 0
@@ -506,7 +517,9 @@ export default {
         this.onListLoaded(data, options)
         this.markListFetched()
         const range = this.normalizedSheetRange()
-        if (!silent || (range && range.r2 >= this.list.length)) this.clearSheetRange()
+        if (!silent || (range && (range.r2 >= this.list.length || previous.some((row, i) => row.id !== this.list[i]?.id)))) {
+          this.clearSheetRange()
+        }
         return true
       } catch (error) {
         if (!isLatest()) return false
@@ -561,9 +574,8 @@ export default {
         const saved = await this.$options.workbenchApi.save(payload)
         if (!stillCurrent() || saved?.id !== row.id || !(field in saved)) return null
         this.applySavedFields(saved, fields, target, payload)
-        if (!this.rowQueuedKeys.get(row.id)?.size && this.shouldRefreshAfterSave(field)) {
-          this.getList({ flushEditor: false, silent: true })
-        }
+        // 队列中任一笔命中查询条件就需要重查；不能在当前保存内等待自身。
+        if (this.shouldRefreshAfterSave(field)) this.refreshAfterRowSaves()
         return saved
       } catch (error) {
         if (!stillCurrent()) return null
@@ -574,7 +586,7 @@ export default {
             const baseline = this.rowBaselines.get(row.id)
             if (baseline && field in baseline) this.applySavedFields(baseline, fields, row, payload)
           }
-          if (row !== this.editingRow) {
+          if (row !== this.editingRow && !this.refreshQueued) {
             await this.getList({ flushEditor: false, silent: true })
           }
         }

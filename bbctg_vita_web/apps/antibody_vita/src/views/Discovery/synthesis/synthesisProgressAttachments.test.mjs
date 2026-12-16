@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { reactive } from 'vue'
+import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 const filename = 'SynthesisProgress.vue'
@@ -23,13 +23,37 @@ function page(api = {}) {
   const actions = runInNewContext(`({${methods}})`, {
     crypto, notifyApiError(error) { throw error }, ElMessageBox: { confirm: async () => {} }, ...api,
   })
-  return reactive({
+  return Vue.reactive({
     ...actions, resultStage: null, resultSession: 0, affinityFileRequest: 0,
     canFlowEdit: true, canManageAffinityFiles: true,
     get canUploadStage() { return this.canUploadGroup(this.resultStage?.group) },
     $refs: { officeInput: { click() {} }, rawFolderInput: { click() {} } },
   })
 }
+
+test('日期附件：无论日期和图标是否存在，流式固定保留图标位，其他列不占位', () => {
+  const filename = 'SynthesisResultButtons.vue'
+  const { descriptor: cell } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  const { code, errors } = compileTemplate({
+    source: cell.template.content, filename, id: filename, compilerOptions: { mode: 'function' },
+  })
+  assert.deepEqual(errors, [])
+  const render = runInNewContext(`(function () { ${code} })()`, { Vue: { ...Vue, resolveComponent: name => ({ name }) } })
+  for (const embed of ['flow_date', 'affinity_date']) {
+    for (const weather of embed === 'flow_date' ? ['', 'sun', 'cloud'] : ['']) {
+      for (const dateText of ['', '2026-12-04']) {
+        const slot = render({
+          group: { embed, view: 'split' }, weather, withDate: true, dateText,
+          hasFile: Boolean(dateText), canManage: true, canChangeWeather: true,
+        }, [])
+        const [date, buttons] = slot.children
+        assert.equal(date.children, dateText)
+        assert.equal(buttons.props.class.includes('with-weather'), embed === 'flow_date')
+        assert.equal(buttons.children.at(-1).type === 'button', Boolean(weather))
+      }
+    }
+  }
+})
 
 test('附件窗口由全屏对话框管理焦点与关闭，窄屏上下排列', () => {
   const template = descriptor.template.content

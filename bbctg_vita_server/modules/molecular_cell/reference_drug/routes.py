@@ -125,9 +125,11 @@ def batch_save_rows(
         can_edit=context.allows(EDIT_PERMISSION),
         can_manage_time=manages,
         can_manage_remark=manages,
+        commit=False,
     )
     if managed_ids:
-        forget_now(db, "reference_drug", managed_ids)
+        forget_now(db, "reference_drug", managed_ids, commit=False)
+    db.commit()
     return success(result)
 
 

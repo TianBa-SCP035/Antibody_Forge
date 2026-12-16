@@ -125,9 +125,10 @@ def batch_save_orders(
         require_module_manage(context, "group_b")
     if any(not _batch_manage_or_remark_only(item) for item in items):
         context.require(EDIT_PERMISSION)
-    result = service.batch_save(db, items, can_manage_remark=manages)
+    result = service.batch_save(db, items, can_manage_remark=manages, commit=False)
     if managed_ids:
-        forget_now(db, "group_b", managed_ids)
+        forget_now(db, "group_b", managed_ids, commit=False)
+    db.commit()
     return success(result)
 
 

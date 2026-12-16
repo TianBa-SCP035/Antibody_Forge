@@ -2,20 +2,28 @@
 
 import unittest
 from datetime import date, datetime
+from unittest.mock import patch
 
 from fastapi import HTTPException
 from sqlalchemy import event, func, select, update
 
 from core.errors import ForbiddenError
 from models.molecular_cell import (
+    MolecularGroupAFile,
+    MolecularGroupAOrder,
+    MolecularGroupBOrder,
     MolecularLibraryInbound,
     MolecularLnpWeekly,
     MolecularMenuPending,
     MolecularMenuView,
+    MolecularReferenceDrug,
 )
 from modules.auth.permissions import UserContext
+from modules.molecular_cell.group_a import routes as group_a
+from modules.molecular_cell.group_b import routes as group_b
 from modules.molecular_cell.menu_unread import service
 from modules.molecular_cell.module_manage import require_module_manage
+from modules.molecular_cell.reference_drug import routes as reference_drug
 from modules.system.audit_session import _is_excluded
 from support import DbTestCase
 
@@ -51,6 +59,45 @@ def user(uid, name, permissions, *, superuser=False, job_no=None):
 
 def manager(module, uid=1, name="石兆斌"):
     return user(uid, name, [PAGE[module], MANAGE[module]])
+
+
+class BatchUnreadTests(DbTestCase):
+    tables = (MolecularMenuPending, MolecularGroupAOrder, MolecularGroupAFile, MolecularGroupBOrder, MolecularReferenceDrug)
+
+    def test_batch_save_rolls_back_on_unread_failure_and_retries_in_one_commit(self):
+        def fail_unread_flush(db, _context, _instances):
+            if any(isinstance(row, MolecularMenuPending) for row in db.dirty):
+                raise RuntimeError("清未读失败")
+
+        for module, routes, save, model, field in (
+            ("group_a", group_a, group_a.batch_save_orders, MolecularGroupAOrder, "start_date"),
+            ("group_b", group_b, group_b.batch_save_orders, MolecularGroupBOrder, "start_date"),
+            ("reference_drug", reference_drug, reference_drug.batch_save_rows, MolecularReferenceDrug, "synthesis_started_at"),
+        ):
+            with self.subTest(module=module):
+                row_id = routes.service.save(self.db, {})["id"]
+                context = user(1, "测试", [routes.MANAGE_PERMISSION])
+                extra = {"current_user": context} if module == "reference_drug" else {}
+                data = routes.BatchSaveRequest(items=[{
+                    "id": row_id, field: "2026-12-01", "_expected": {field: None},
+                }])
+                pending = select(MolecularMenuPending).filter_by(module_key=module, entity_id=row_id)
+                event.listen(self.db, "before_flush", fail_unread_flush)
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "清未读失败"):
+                        save(data, db=self.db, context=context, **extra)
+                finally:
+                    event.remove(self.db, "before_flush", fail_unread_flush)
+                    self.db.rollback()
+                self.assertIsNone(getattr(self.db.get(model, row_id), field))
+                self.assertIsNone(self.db.scalar(pending).cleared_at)
+
+                with patch.object(self.db, "commit", wraps=self.db.commit) as commit:
+                    save(data, db=self.db, context=context, **extra)
+                commit.assert_called_once()
+                self.db.expire_all()
+                self.assertIsNotNone(getattr(self.db.get(model, row_id), field))
+                self.assertIsNotNone(self.db.scalar(pending).cleared_at)
 
 
 class MenuUnreadTests(DbTestCase):

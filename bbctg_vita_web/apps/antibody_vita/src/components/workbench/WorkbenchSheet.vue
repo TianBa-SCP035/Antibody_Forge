@@ -13,6 +13,7 @@
  * - range-overlay：选区遮罩里的附加内容（如填充柄）。
  * 其余属性（header-cell-style、row-class-name、empty-text、事件等）透传给 vxe-table，可覆盖默认配置。
  */
+import { useResizeObserver } from '@vueuse/core'
 import { inject, onBeforeUnmount, onMounted, ref, useSlots } from 'vue'
 import { ElOption } from 'element-plus'
 import { VxeInput, VxeSelect } from 'vxe-pc-ui'
@@ -42,6 +43,13 @@ function usesPassedCellSlot(column) {
   return true
 }
 const wrap = ref(null)
+const narrow = ref(false)
+// 与 WorkbenchTableCard 同一断点。直接取消固定，左右两列才会进入 VXE 的横向滚动区。
+useResizeObserver(wrap, ([{ contentRect }]) => {
+  if (!contentRect.width) return
+  narrow.value = contentRect.width <= 480
+  if (host.sheetRange) host.scheduleSheetRangePaint()
+})
 const stage = ref(null)
 const table = ref(null)
 const rangeOverlay = ref(null)
@@ -68,6 +76,12 @@ onBeforeUnmount(() => {
 
 function usesPickerEditor(column) {
   return column.edit === 'target' || column.edit === 'tags' || host.isSheetChoiceColumn(column)
+}
+
+function columnWidth(column) {
+  const width = host.sheetColumnWidth(column)
+  // VXE 的 min-width 约束拖动，但不能覆盖从缓存显式传入的 width。
+  return column.enforceMinWidth ? Math.max(width, column.minWidth || column.width) : width
 }
 
 function editorProps(column) {
@@ -132,14 +146,14 @@ function setSelectEditor(el) {
         @cell-delete-value="host.onSheetEditClosed"
       >
         <slot name="columns">
-          <VxeColumn v-if="host.sheetCheckbox" type="checkbox" width="46" fixed="left" />
+          <VxeColumn v-if="host.sheetCheckbox" type="checkbox" width="46" :fixed="narrow ? undefined : 'left'" />
           <template v-for="column in host.sheetColumns" :key="column.key">
             <slot v-if="host.isSheetCustomColumn(column)" name="column" :column="column" />
             <VxeColumn
               v-else
               :field="column.key"
               :title="host.sheetColumnTitle(column)"
-              :width="host.sheetColumnWidth(column)"
+              :width="columnWidth(column)"
               :min-width="column.minWidth || column.width || 120"
               v-bind="editorProps(column)"
               :formatter="host.sheetFormatter(column)"
@@ -221,7 +235,7 @@ function setSelectEditor(el) {
             </VxeColumn>
           </template>
         </slot>
-        <VxeColumn v-if="$slots.actions" title="操作" :width="actionsWidth" :resizable="false" fixed="right" align="center">
+        <VxeColumn v-if="$slots.actions" title="操作" :width="actionsWidth" :resizable="false" :fixed="narrow ? undefined : 'right'" align="center">
           <template #default="{ row }">
             <slot name="actions" :row="row" />
           </template>

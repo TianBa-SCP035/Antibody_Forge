@@ -1655,7 +1655,7 @@ class GroupAHttpPermissionTests(DbTestCase):
                 {"id": first["id"], "_expected": {"start_date": None}, "start_date": "2026-12-10"},
             ]})
             self.assertEqual(date_ok.status_code, 200, date_ok.text)
-            forget.assert_called_once_with(self.db, "group_a", [first["id"]])
+            forget.assert_called_once_with(self.db, "group_a", [first["id"]], commit=False)
 
         # manage 无 page 回显未变日期（未实际改管理字段）也拒绝
         unchanged_date = manage_only.post(url, json={"items": [
@@ -1679,7 +1679,7 @@ class GroupAHttpPermissionTests(DbTestCase):
                 {"id": second["id"], "_expected": {"conclude_date": None}, "conclude_date": "2026-12-11"},
             ]})
             self.assertEqual(mixed_ok.status_code, 200, mixed_ok.text)
-            forget.assert_called_once_with(self.db, "group_a", [second["id"]])
+            forget.assert_called_once_with(self.db, "group_a", [second["id"]], commit=False)
 
         # 编辑回显未变的日期放行
         echo_res = editor.post(url, json={"items": [

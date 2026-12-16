@@ -237,6 +237,49 @@ test('对照药切换视图保留勾选，重查清空，非筛选列的静默�
   assert.equal(vm.selectedRows.length, 0)
 })
 
+test('对照药 Excel 翻页、筛选和静默重排行清空旧选区，原行静默刷新保留选区与勾选', async () => {
+  const page = createPage()
+  const range = { r1: 0, r2: 1, c1: 2, c2: 2 }
+  const vm = {
+    ...page.data(),
+    ...page.methods,
+    $refs: {},
+    isExcelMode: true,
+    listQuery: { page: 1, limit: 20 },
+    list: [{ id: 1 }, { id: 2 }],
+    selectedRows: [{ id: 1 }],
+    sheetRange: range,
+    flushViewEdits: async () => true,
+    clearSheetRange() { this.sheetRange = null },
+    async loadListPage() {
+      if (this.fail) return false
+      this.list = this.nextRows || this.list.map(row => ({ ...row }))
+      this.onPageLoaded({})
+      return true
+    },
+  }
+  await vm.getList({ silent: true })
+  assert.equal(vm.sheetRange, range)
+  assert.deepEqual(vm.selectedRows.map(row => row.id), [1])
+  vm.nextRows = [{ id: 2 }, { id: 1 }]
+  await vm.getList({ silent: true })
+  assert.equal(vm.sheetRange, null)
+  assert.deepEqual(vm.selectedRows.map(row => row.id), [1])
+  vm.sheetRange = range
+  vm.nextRows = [{ id: 3 }, { id: 4 }]
+  await vm.changePage(2)
+  assert.equal(vm.sheetRange, null)
+  assert.equal(vm.selectedRows.length, 0)
+  vm.sheetRange = range
+  vm.fail = true
+  await vm.getList()
+  assert.equal(vm.sheetRange, range)
+  vm.fail = false
+  vm.listQuery.keyword = '关键词'
+  await vm.getList()
+  assert.equal(vm.sheetRange, null)
+})
+
 test('对照药每页50条起锁表头，表头筛选在查询前，写明当页下载范围并将固定操作放在末尾', async () => {
   assert.match(template, /'is-list-table-locked': listTableLocked/)
   assert.match(template, /ref="listTableBody" class="list-table-body"/)

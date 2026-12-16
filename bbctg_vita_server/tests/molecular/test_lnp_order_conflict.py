@@ -147,6 +147,33 @@ class LnpOrderBatchSaveTests(DbTestCase):
         self.assertEqual(single["owner_name"], "原负责人")
         self.assertEqual(single["concentration"], "10ug/100ul")
 
+    def test_batch_save_groups_once_and_reuses_updated_peer_status_in_request_order(self):
+        keys = ["A", "A", "B", None, "A", *[f"other-{i}" for i in range(20)]]
+        rows = [
+            MolecularLnpOrder(
+                lnp_order_id=f"test-{i}", mrna_type="K1", target_name=key, species="K3",
+                status=order_service.STATUS_BUILT if i == 4 else order_service.STATUS_NOT_STARTED,
+            )
+            for i, key in enumerate(keys)
+        ]
+        self.db.add_all(rows)
+        self.db.commit()
+        items = [
+            {"id": rows[i].id, "gap_note": "updated", "_expected": {"gap_note": None}}
+            for i in (1, 2, 0, 3)
+        ]
+        with (
+            patch.object(order_service, "_follow_key", wraps=order_service._follow_key) as key_spy,
+            patch.object(order_service, "_apply_follow_status", wraps=order_service._apply_follow_status) as apply,
+        ):
+            order_service.batch_save(self.db, items)
+        self.assertLessEqual(key_spy.call_count, len(rows) + len(items))
+        calls = apply.call_args_list
+        self.assertEqual([call.args[0].id for call in calls], [rows[i].id for i in (1, 2, 0)])
+        self.assertCountEqual(calls[0].args[1], [order_service.STATUS_NOT_STARTED, order_service.STATUS_BUILT])
+        self.assertEqual(calls[1].args[1], [])
+        self.assertCountEqual(calls[2].args[1], [order_service.STATUS_PLASMID, order_service.STATUS_BUILT])
+
     def test_batch_save_isolated_transaction_rolls_back_all_rows_on_any_error(self):
         first = order_service.save(self.db, {
             "project_code": "P-KEEP-1",

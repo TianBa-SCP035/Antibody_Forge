@@ -76,8 +76,14 @@ test('工作台列覆盖全部26个业务字段且按 minWidth 自适应，默�
   for (const column of dataCols) {
     assert.equal(column.width, undefined, `${column.key} 不应设固定 width 以免大屏留白`)
     assert.equal(typeof column.minWidth, 'number', column.key)
-    const wraps = ['positive_cell_count', 'plate_no', 'corrected_plate_no'].includes(column.key)
-    assert.equal(column.showOverflowTooltip, !wraps, column.key)
+    assert.equal(column.showOverflowTooltip, true, column.key)
+  }
+  assert.equal(comp.data().sheetVirtualYConfig, undefined)
+  for (const key of ['positive_cell_count', 'plate_no', 'corrected_plate_no']) {
+    const column = comp.workbenchSheet.columns.find(col => col.key === key)
+    assert.equal(column.edit, 'textarea')
+    assert.ok(!column.wrap)
+    assert.equal(comp.methods.isWrapColumn(key), true)
   }
 
   // 详情抽屉完整覆盖全部26个业务字段

@@ -137,9 +137,11 @@ def batch_save_orders(
         can_manage_dates=manages,
         allow_ordinary_fields=has_page,
         managed_ids=managed_ids,
+        commit=False,
     )
     if managed_ids:
-        forget_now(db, "group_a", managed_ids)
+        forget_now(db, "group_a", managed_ids, commit=False)
+    db.commit()
     return success(result)
 
 

@@ -317,14 +317,40 @@ class NgsTests(DbTestCase):
         done = service.save(self.db, {"id": saved["id"], "status": service.STATUS_DONE})
         self.assertEqual(done["status"], service.STATUS_DONE)
 
-    def test_list_stats_ignore_selected_status(self):
+    def test_list_stats_by_library_keep_other_filters_and_ignore_page(self):
         self._run()
-        dated = self._run(sample_library=service.SAMPLE_LITE_LIB)
-        service.save(self.db, {"id": dated["id"], "sequencing_date": "2026-11-01"})
-        listed = service.get_list(self.db, {"status": service.STATUS_WAIT})
-        self.assertEqual(listed["total"], 1)
-        self.assertEqual(listed["stats"][service.STATUS_WAIT], 1)
-        self.assertEqual(listed["stats"][service.STATUS_RUN], 1)
+        self._run(status=service.STATUS_PENDING_BIO)
+        self._run(sample_library=service.SAMPLE_LITE_LIB, status=service.STATUS_PENDING_BIO)
+        listed = service.get_list(self.db, {"sample_library": "Nano", "limit": 1, "page": 2})
+        self.assertEqual(listed["total"], 2)
+        self.assertEqual(len(listed["items"]), 1)
+        self.assertEqual(set(listed["stats"]), set(service.SAMPLE_LIBRARIES))
+        self.assertEqual(listed["stats"]["Nano"], 2)
+        self.assertEqual(listed["stats"]["Lite"], 1)
+        self.assertEqual(listed["pending_bio"]["Nano"], 1)
+        self.assertEqual(listed["pending_bio"]["Lite"], 1)
+        self.assertEqual(listed["pending_bio"][service.SAMPLE_EXTERNAL], 0)
+        filtered = service.get_list(self.db, {
+            "field_filters": [{"field": "sample_library", "values": ["Lite"]}],
+            "status": service.STATUS_PENDING_BIO,
+        })
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["items"][0]["sample_library"], "Lite")
+        self.assertEqual(filtered["stats"]["Nano"], 1)
+        self.assertEqual(filtered["stats"], filtered["pending_bio"])
+        waiting = service.get_list(self.db, {"field_filters": [{"field": "status", "values": [service.STATUS_WAIT]}]})
+        self.assertEqual(waiting["stats"]["Nano"], 1)
+        self.assertEqual(waiting["stats"]["Lite"], 0)
+        self.assertEqual(sum(waiting["pending_bio"].values()), 0)
+
+    def test_pending_bio_is_manual_and_survives_unrelated_edits(self):
+        statuses = service.get_options(self.db)["statuses"]
+        self.assertEqual(statuses[statuses.index(service.STATUS_RUN) + 1], "待生信")
+        row = self._run()
+        saved = service.save(self.db, {"id": row["id"], "status": "待生信"})
+        self.assertEqual(saved["status"], "待生信")
+        edited = service.save(self.db, {"id": row["id"], "remark": "test"})
+        self.assertEqual(edited["status"], "待生信")
 
     def test_http_permissions_and_library_scope(self):
         library = self._library(library_code="LIB-HTTP")

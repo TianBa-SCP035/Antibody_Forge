@@ -52,6 +52,13 @@ const SHEET_UNDO_TTL_MS = 10 * 60 * 1000
 const SHEET_UNDO_LIMIT = 20
 const SHEET_UNDO_PREVIEW = 5
 
+// 等待上一笔保存时，筛选、排序或重查可能让同一个行号指向另一张单。
+function sheetRowsChanged(previous, current) {
+  if (previous.length === current.length && previous.every((row, index) => row === current[index])) return false
+  ElMessage.warning('列表已刷新，请重新选择要修改的单元格')
+  return true
+}
+
 /**
  * Excel 视图的编辑层：键入、双击编辑、批量编辑、删除、粘贴保存、撤回。划选和复制在 sheetSelectionMixin，队列排序在 workbenchQueueSortMixin。
  * 多格保存（粘贴、批量编辑、清空、撤回）都走 saveSheetCells；单格编辑走 finishSheetEdit。两条路径保存成功后各记一步撤回。
@@ -423,7 +430,10 @@ export default {
         }
         return
       }
-      const result = this.coerceSheetValue(key, this.sheetEditInput(row, key, editSource), row)
+      const input = this.sheetEditInput(row, key, editSource)
+      // 当前状态可能仅允许显示、不允许手动选回。原样关闭下拉不需要校验新值。
+      if (input === originalValue && this.workbenchField(key)?.type === 'select') return
+      const result = this.coerceSheetValue(key, input, row)
       if (!result.ok) {
         this.restoreSheetEditValue(row, key, originalValue)
         ElMessage.warning(this.sheetValidationMessage(key, result.reason))
@@ -650,7 +660,8 @@ export default {
     async clearSelectedSheetCells() {
       if (!this.canEditSheet) return
       const range = this.normalizedSheetRange()
-      if (!range || !await this.flushPendingSheetEdits()) return
+      if (!range) return
+      const rows = this.list.slice()
       const cells = []
       for (let rowIndex = range.r1; rowIndex <= range.r2; rowIndex += 1) {
         for (let colIndex = range.c1; colIndex <= range.c2; colIndex += 1) {
@@ -658,6 +669,7 @@ export default {
           if (key && !this.isExcelRowSelectField(key)) cells.push({ rowIndex, key, text: '' })
         }
       }
+      if (!await this.flushPendingSheetEdits() || sheetRowsChanged(rows, this.list)) return
       await this.saveSheetCells(cells, { action: '清空', skipLocked: true })
     },
     onSheetEditActived({ row, column }) {
@@ -800,6 +812,8 @@ export default {
     },
     /** 粘贴：识别表头、按单号找行、单个值填满选区，转成单元格列表交给 saveSheetCells。 */
     async onSheetPaste(event) {
+      if (!this.canEditSheet) return
+      const rows = this.list.slice()
       const identityKey = this.sheetPasteIdentityKey()
       const pasteColumns = this.sheetPasteColumns()
       const labelToKey = new Map([
@@ -809,7 +823,7 @@ export default {
       const paste = await this.prepareSheetPaste(event, labelToKey, {
         limitRows: (keys, header) => !(identityKey && header && keys.includes(identityKey)),
       })
-      if (!paste) return
+      if (!paste || sheetRowsChanged(rows, this.list)) return
       const { dataRows, hasHeader, headerKeys, skippedRowCount, startColIndex, startIndex } = paste
       const identityIndex = identityKey && hasHeader ? headerKeys.indexOf(identityKey) : -1
       const rowIndexByIdentity = identityIndex >= 0
@@ -865,7 +879,9 @@ export default {
      * action 用在提示里（「已粘贴并保存」「本次粘贴未保存」）；校验或保存失败返回 false，已保存或没有要改的返回 true。
      */
     async saveSheetCells(cells, { action, skipLocked = false, record = true, hint = '' }) {
+      const rows = this.list.slice()
       if (this.awaitRowSaves && !await this.awaitRowSaves()) return false
+      if (sheetRowsChanged(rows, this.list)) return false
       const readonlyKeys = new Set(
         this.sheetPasteColumns().filter((column) => column.edit === 'readonly').map((column) => column.key),
       )
@@ -940,6 +956,7 @@ export default {
           return false
         }
         targetEntries.forEach(({ fields }) => TARGET_KEYS.forEach((key) => fields.add(key)))
+        if (sheetRowsChanged(rows, this.list)) return false
       }
       entries.forEach((entry) => {
         this.expandSheetPasteFields(entry.row, entry.fields)
@@ -952,7 +969,7 @@ export default {
         ;(result.items || []).forEach((saved) => this.applySheetPasteSaved(saved, fieldsById.get(saved?.id)))
         await this.getList({ flushEditor: false, silent: true })
         await this.selectTouchedSheetCells(touchedCells)
-        if (record) this.recordSheetUndo(changes)
+        if (record) this.recordSheetUndo(changes, result.items || [])
         const savedCount = result.items?.length ?? entries.length
         ElMessage.success(`已${action}并保存 ${savedCount} 行${skippedHint}`)
         return true
@@ -1082,7 +1099,9 @@ export default {
       const { row, column } = context
       const before = this.sheetEditRecordFor(row, column?.field)?.text
       const result = await this.finishSheetEdit(context)
-      if (before != null) this.recordSheetUndo([{ rowId: row.id, key: column.field, before }])
+      if (result && before != null) {
+        this.recordSheetUndo([{ rowId: row.id, key: column.field, before }], result.id ? [result] : [])
+      }
       return result
     },
     /**
@@ -1094,7 +1113,9 @@ export default {
       this.sheetEditSource = ''
       const record = this.takeSheetEditRecord(row, key)
       const pickedTarget = editSource === 'dblclick' && this.sheetColumnByKey.get(key)?.column?.edit === 'target'
-      const result = pickedTarget ? { ok: true } : this.assignSheetValue(row, key, this.sheetEditInput(row, key, editSource))
+      const input = this.sheetEditInput(row, key, editSource)
+      if (input === record.value && this.workbenchField(key)?.type === 'select') return true
+      const result = pickedTarget ? { ok: true } : this.assignSheetValue(row, key, input)
       const text = result.ok ? this.sheetCellText(row, key) : ''
       this.restoreSheetEditValue(row, key, record.value)
       if (TARGET_KEYS.includes(key)) {
@@ -1111,12 +1132,15 @@ export default {
         .filter((cell) => cell.rowIndex >= 0)
       return this.saveSheetCells(cells, { action: '批量修改', skipLocked: true })
     },
-    /** 记一步撤回：changes 为 [{ rowId, key, before }]，保存后读当前显示文字作 after，没变的格子不记。 */
-    recordSheetUndo(changes) {
+    /** 撤回只能针对本人成功写入的值，不能把重查时其他人更新的值当成自己的。 */
+    recordSheetUndo(changes, savedRows = []) {
+      const savedById = new Map(savedRows.map(row => [row.id, row]))
       const recorded = changes.flatMap((change) => {
         const row = this.list[this.sheetRowIndexById.get(String(change.rowId)) ?? -1]
         if (!row) return []
         const after = this.sheetCellText(row, change.key)
+        const saved = savedById.get(change.rowId)
+        if (saved && change.key in saved && this.sheetCellText(saved, change.key) !== after) return []
         return after === change.before ? [] : [{ ...change, after }]
       })
       if (!recorded.length) return

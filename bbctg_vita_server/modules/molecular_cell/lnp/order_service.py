@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Collection, Mapping
 import secrets
 import string
@@ -639,13 +640,21 @@ def batch_save(
         _assign_mrna_total(row)
     db.flush()
     follow_candidates = [
-        row for row in rows
-        if row.status == STATUS_NOT_STARTED and _dates_blank(row) and _follow_key(row) is not None
+        (row, key) for row in rows
+        if row.status == STATUS_NOT_STARTED and _dates_blank(row) and (key := _follow_key(row)) is not None
     ]
     if follow_candidates:
-        all_orders = list(db.scalars(select(_O)).all())
-        for row in follow_candidates:
-            _apply_follow_status(row, _peer_statuses(all_orders, row))
+        by_key = {key: Counter() for _, key in follow_candidates}
+        for other in db.scalars(select(_O)):
+            key = _follow_key(other)
+            if key in by_key:
+                by_key[key][other.status] += 1
+        # 只判断同组是否存在某状态；先排除自身，再按提交顺序把最新状态放回。
+        for row, key in follow_candidates:
+            counts = by_key[key]
+            counts[row.status] -= 1
+            _apply_follow_status(row, [status for status, count in counts.items() if count > 0])
+            counts[row.status] += 1
     stock_candidates = [
         row for row in rows
         if row.linear_finished_on is not None

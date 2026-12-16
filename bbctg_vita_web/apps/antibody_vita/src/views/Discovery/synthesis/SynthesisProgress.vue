@@ -4436,10 +4436,13 @@ html.dark .drift-adopt-btn:hover {
 .sheet-wrap :deep(.vxe-table--render-default .vxe-body--column.date-result-column.col--ellipsis > .vxe-cell > .vxe-cell--wrapper) {
   display: flex;
   align-items: center;
-  justify-content: center;
-  overflow: visible;
+  justify-content: flex-end;
+  min-width: 0;
   text-overflow: clip;
   white-space: nowrap;
+}
+.sheet-wrap :deep(.vxe-body--column.date-result-column > .vxe-cell > .vxe-cell--wrapper) {
+  flex: 1;
 }
 :deep(.result-rate-column .cell) {
   padding-left: 6px;

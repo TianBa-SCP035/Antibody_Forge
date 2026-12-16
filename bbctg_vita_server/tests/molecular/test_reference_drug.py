@@ -922,7 +922,7 @@ class ReferenceDrugHttpTests(DbTestCase):
                 {"id": second["id"], "remark": "总管理备注", "_expected": {"remark": None}},
             ]})
             self.assertEqual(ok_batch.status_code, 200, ok_batch.text)
-            forget.assert_called_once_with(self.db, "reference_drug", [first["id"]])
+            forget.assert_called_once_with(self.db, "reference_drug", [first["id"]], commit=False)
         rows = ok_batch.json()["data"]["items"]
         self.assertEqual(rows[0]["synthesis_started_at"], "2026-12-09 09:00:00")
         self.assertEqual(rows[0]["status"], service.STATUS_RUNNING)

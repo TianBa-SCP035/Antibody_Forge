@@ -711,7 +711,12 @@ export default {
     },
     async getList(options = {}) {
       if (options.flushEditor !== false && !(await this.flushViewEdits())) return false
-      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败', options)
+      const previous = this.list
+      const loaded = await this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败', options)
+      if (loaded && this.sheetRange && (!options.silent || previous.some((row, index) => row.id !== this.list[index]?.id))) {
+        this.clearSheetRange()
+      }
+      return loaded
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
@@ -891,10 +896,10 @@ export default {
         if (String(value) === String(expected)) return previousOk !== false
         try {
           const saved = await saveLnpOrder({ id, [key]: value, _expected: { [key]: expected } })
-          if (saved.id !== id) return false
+          if (saved?.id !== id) throw new Error('保存结果与当前记录不匹配')
           this.noteBaseline(saved)
           const statusChanged = current.status !== saved.status
-          if (drawer && snapshot === this.manualSnapshot) this.syncEditingOrder(saved, key, value)
+          if (!fromBaseline && drawer && snapshot === this.manualSnapshot) this.syncEditingOrder(saved, key, value)
           else this.syncEditingOrder(saved)
           if (key === 'mrna_type' && this.mrnaQueued[id] === value && this.listMrnaUi[id]?.custom === value) {
             this.clearListMrnaPending(id)
@@ -903,7 +908,13 @@ export default {
           this.refreshAfterSave(...new Set(statusChanged ? [key, 'status'] : [key]))
           return previousOk !== false
         } catch (error) {
-          if (drawer && snapshot === this.manualSnapshot) this.saveFailed = true
+          if (fromBaseline) {
+            const baseline = this.rowBaselines.get(id)
+            if (baseline && key in baseline && this.list.includes(row)
+              && !this.sheetEditRecordFor?.(row, key) && (row[key] ?? '') === value) {
+              row[key] = baseline[key]
+            }
+          } else if (drawer && snapshot === this.manualSnapshot) this.saveFailed = true
           notifyApiError(error, { messages: { default: '保存失败' } })
           return false
         }
@@ -935,7 +946,7 @@ export default {
       const affectsQuery = fields.some((key) => this.headerFilterState(key) || sort_field === key)
       const affectsKeyword = Boolean(keyword?.trim()) && fields.some((key) => KEYWORD_FIELDS.includes(key))
       if (!affectsQuery && !affectsKeyword) return
-      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
+      return this.getList({ flushEditor: false })
     },
     async flushViewEdits() {
       if (typeof this.sheetEl === 'function' && typeof this.flushPendingSheetEdits === 'function'
@@ -944,7 +955,6 @@ export default {
     },
     async toggleViewMode() {
       if (!(await this.flushViewEdits())) return
-      this.rememberBaselines()
       this.navigationSeq += 1
       this.drawerVisible = false
       this.editingRow = null
@@ -1153,6 +1163,7 @@ export default {
       try {
         if (!(await this.flushViewEdits())) return
         const saved = await stampLnpOrder({ id: row.id, action })
+        this.noteBaseline(saved)
         this.syncEditingOrder(saved)
         return this.refreshAfterSave(STAMP_FIELDS[action], 'status')
       } catch (error) {

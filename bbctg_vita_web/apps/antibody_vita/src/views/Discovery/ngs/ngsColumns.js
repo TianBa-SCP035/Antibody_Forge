@@ -1,12 +1,12 @@
+import { createColumnOrder } from '#/components/workbench/columnOrder'
 import {
-  createColumnOrder,
   defineFields,
   editorSections,
   headerMenuColumns,
   sheetColumns,
   TARGET_DRAWER_FIELD,
   workbenchColumns,
-} from '#/components/workbench'
+} from '#/components/workbench/fieldSchema'
 import { SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes'
 
@@ -14,7 +14,13 @@ export const NGS_VIEW_PREFS_KEY = 'ngsWorkbench.v1'
 
 export const SAMPLE_LIBRARIES = ['Nano', 'Lite', '噬菌体', '研发库', '外来带样']
 export const PROJECT_LEVELS = ['公司内部研发', '客户关注', '客户付钱', 'PCC过会', '数据包', '公司重点']
-export const STATUS_OPTIONS = ['待上机', '已上机', '已送合成', '已完成', '已取消']
+export const STATUS_OPTIONS = ['待上机', '已上机', '待生信', '已送合成', '已完成', '已取消']
+const BEFORE_HANDOFF = STATUS_OPTIONS.filter(status => status !== '已送合成')
+const AFTER_HANDOFF = ['已完成', '已取消']
+
+export function editableStatuses(row) {
+  return row?.synthesis_order_id ? AFTER_HANDOFF : BEFORE_HANDOFF
+}
 export const HANDOFF_LOCKED_KEYS = [
   'sample_library',
   'synthesis_code',
@@ -29,6 +35,7 @@ export const HANDOFF_LOCKED_KEYS = [
 export function statusTone(status) {
   if (status === '已完成' || status === '已送合成') return 'success'
   if (status === '已取消') return 'danger'
+  if (status === '待生信') return 'warning'
   if (status === '已上机') return 'primary'
   return 'info'
 }

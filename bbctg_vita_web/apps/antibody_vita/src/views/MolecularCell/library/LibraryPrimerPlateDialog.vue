@@ -23,8 +23,7 @@
       </ElSelect>
     </div>
     <p class="plate-lead">
-      没名字的孔是灰色，不能点。有名字还没点的是绿色，点中变红色。
-      已写入 {{ filled }} / {{ rows.length }}。多出来的点击只变红，不写入。
+      有名字的孔点一下变红，再点取消；点确定才写入。空孔不能点。行满后多出来的点击只变红。
     </p>
     <PrimerPlateGrid
       v-if="detail"
@@ -35,13 +34,16 @@
       @pick="onPick"
     />
     <p v-else-if="!plates.length" class="plate-lead">引物库里还没有板。需要有引物库编辑权限的人先建板。</p>
+    <template #footer>
+      <ElButton type="primary" :disabled="!canConfirm" :loading="!!busyKey" @click="onConfirm">确定</ElButton>
+    </template>
   </ElDialog>
 </template>
 
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
 
-import { ElDialog, ElMessage, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElDialog, ElOption, ElSelect } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import { applyLibraryPrimerPlate } from '#/api/molecularLibrary'
@@ -72,10 +74,22 @@ const plates = ref([])
 const plateId = ref(null)
 const detail = ref(null)
 const field = ref('')
-const filled = ref(0)
-const picked = ref({})
+const pickOrder = ref([])
 const busyKey = ref('')
 const request = createLatestRequest()
+
+function wellKey(well) {
+  return `${well.row}-${well.col}`
+}
+
+const picked = computed(() => {
+  const map = {}
+  for (const well of pickOrder.value) map[wellKey(well)] = true
+  return map
+})
+const canConfirm = computed(() => (
+  !busyKey.value && !!field.value && pickOrder.value.length > 0 && props.rows.length > 0
+))
 
 function onClose() {
   request.cancel()
@@ -84,8 +98,7 @@ function onClose() {
 onBeforeUnmount(onClose)
 
 function resetFill() {
-  filled.value = 0
-  picked.value = {}
+  pickOrder.value = []
   busyKey.value = ''
 }
 
@@ -113,7 +126,7 @@ async function onOpen() {
 
 async function loadPlate() {
   const isCurrent = request.begin()
-  picked.value = {}
+  pickOrder.value = []
   detail.value = null
   const id = plateId.value
   if (!id) return
@@ -126,32 +139,33 @@ async function loadPlate() {
   }
 }
 
-function wellKey(well) {
-  return `${well.row}-${well.col}`
-}
-
-async function onPick(well) {
-  if (!well?.primer_name || !field.value) return
+function onPick(well) {
+  if (!well?.primer_name || !field.value || busyKey.value) return
   const key = wellKey(well)
-  if (picked.value[key] || busyKey.value) return
-  if (filled.value >= props.rows.length) {
-    picked.value = { ...picked.value, [key]: true }
-    ElMessage.info('勾选的行已经填完，这次点击不写入')
+  if (pickOrder.value.some((item) => wellKey(item) === key)) {
+    pickOrder.value = pickOrder.value.filter((item) => wellKey(item) !== key)
     return
   }
-  const row = props.rows[filled.value]
+  pickOrder.value = [...pickOrder.value, well]
+}
+
+async function onConfirm() {
+  if (busyKey.value || !field.value) return
+  const count = Math.min(pickOrder.value.length, props.rows.length)
+  if (!count) return
+  const items = pickOrder.value.slice(0, count).map((well, index) => ({
+    id: props.rows[index].id,
+    field: field.value,
+    primer_name: well.primer_name,
+  }))
   const isCurrent = request.peek()
-  busyKey.value = key
+  busyKey.value = 'confirm'
   try {
-    const result = await applyLibraryPrimerPlate({
-      items: [{ id: row.id, field: field.value, primer_name: well.primer_name }],
-    })
+    const result = await applyLibraryPrimerPlate({ items })
     if (!isCurrent()) return
-    const saved = result?.items?.[0]
-    if (!saved) throw new Error('没有写入')
-    picked.value = { ...picked.value, [key]: true }
-    filled.value += 1
-    emit('applied', saved)
+    const saved = result?.items
+    if (!Array.isArray(saved) || saved.length !== items.length) throw new Error('没有写入')
+    for (const item of saved) emit('applied', item)
   } catch (error) {
     if (!isCurrent()) return
     notifyApiError(error, { messages: { default: '写入引物失败' } })

@@ -40,7 +40,7 @@ function dialog(filename) {
       props.modelValue = false
       vm[source.match(/@close="(\w+)"/)[1]]()
     }
-    return { vm, source, open, close, calls }
+    return { vm, source, open, close, calls, props }
   }
 }
 
@@ -90,27 +90,97 @@ for (const [label, setup] of [['选择', picker], ['目录', catalog]]) {
   })
 }
 
-test('选择：上次写入不能更改新窗口的计数、勾选、通知或忙碌状态', async () => {
+test('选择：点一下只变红，再点取消，空孔和关掉都不写入', async () => {
+  const sent = []
+  const { vm, source, open, close } = picker({
+    applyLibraryPrimerPlate: async (body) => {
+      sent.push(body)
+      return { items: body.items }
+    },
+  })
+  assert.match(source, /有名字的孔点一下变红，再点取消；点确定才写入。空孔不能点。行满后多出来的点击只变红。/)
+  assert.match(source, />确定<\/ElButton>/)
+  await open()
+  vm.onPick(well)
+  assert.equal(vm.picked.value['A-1'], true)
+  assert.equal(sent.length, 0)
+  vm.onPick(well)
+  assert.equal(vm.picked.value['A-1'], undefined)
+  vm.onPick({ row: 'C', col: 1, primer_name: '' })
+  assert.deepEqual(vm.picked.value, {})
+  vm.onPick(well)
+  close()
+  assert.equal(sent.length, 0)
+})
+
+test('选择：确定才按点击顺序写入，取消后重选不占旧位，多出来的孔不进 items', async () => {
+  const sent = []
+  const alpha = { row: 'A', col: 1, primer_name: 'alpha' }
+  const beta = { row: 'A', col: 2, primer_name: 'beta' }
+  const gamma = { row: 'B', col: 1, primer_name: 'gamma' }
+  const { vm, open, calls, props } = picker({
+    applyLibraryPrimerPlate: async (body) => {
+      sent.push(body)
+      return { items: body.items.map((item) => ({ ...item, catalog_id: 9 })) }
+    },
+  })
+  await open()
+  props.rows = [{ id: 11 }, { id: 12 }]
+  vm.onPick(alpha)
+  vm.onPick(beta)
+  vm.onPick(alpha)
+  vm.onPick(gamma)
+  vm.onPick(alpha)
+  assert.deepEqual(Object.keys(vm.picked.value), ['A-2', 'B-1', 'A-1'])
+  await vm.onConfirm()
+  assert.deepEqual(sent[0].items, [
+    { id: 11, field: 'label', primer_name: 'beta' },
+    { id: 12, field: 'label', primer_name: 'gamma' },
+  ])
+  assert.equal(vm.picked.value['A-1'], true)
+  assert.deepEqual(calls.map((item) => item[1].primer_name), ['beta', 'gamma'])
+})
+
+test('选择：换格子或换板清掉已选，不写入', async () => {
+  let writes = 0
+  const { vm, open } = picker({
+    applyLibraryPrimerPlate: async () => {
+      writes += 1
+      return { items: [] }
+    },
+  })
+  await open()
+  vm.onPick(well)
+  vm.resetFill()
+  assert.deepEqual(vm.picked.value, {})
+  vm.onPick(well)
+  await vm.loadPlate()
+  assert.deepEqual(vm.picked.value, {})
+  assert.equal(writes, 0)
+})
+
+test('选择：上次写入不能更改新窗口的勾选、通知或忙碌状态', async () => {
   const first = Promise.withResolvers()
   const second = Promise.withResolvers()
   const writes = [first, second]
   const { vm, open, close, calls } = picker({ applyLibraryPrimerPlate: () => writes.shift().promise })
   await open()
-  const old = vm.onPick(well)
+  vm.onPick(well)
+  const old = vm.onConfirm()
   close()
   await open()
-  const current = vm.onPick(well)
+  vm.onPick(well)
+  const current = vm.onConfirm()
   first.resolve({ items: [{ id: 1 }] })
   await old
   assert.deepEqual(calls, [])
-  assert.equal(vm.filled.value, 0)
-  assert.equal(Object.keys(vm.picked.value).length, 0)
+  assert.deepEqual(Object.keys(vm.picked.value), ['A-1'])
   assert.ok(vm.busyKey.value)
   second.resolve({ items: [{ id: 2 }] })
   await current
-  assert.equal(vm.filled.value, 1)
   assert.deepEqual(calls, [['applied', { id: 2 }]])
   assert.equal(vm.busyKey.value, '')
+  assert.deepEqual(Object.keys(vm.picked.value), ['A-1'])
 })
 
 test('目录：重开向缓存工具重新取值，旧保存和迟到错误不关闭新编辑框', async () => {

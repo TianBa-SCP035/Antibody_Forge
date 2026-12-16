@@ -1,5 +1,6 @@
 <template>
-  <WorkbenchRowActionGroup>
+  <!-- 只有「蛋白」时避开按钮组首尾分隔色，保留按钮自身的两侧边框。 -->
+  <component :is="showDetail || canEdit ? 'WorkbenchRowActionGroup' : 'div'">
     <el-button
       v-if="showDetail"
       class="list-table-action-btn"
@@ -53,7 +54,7 @@
     >
       删除
     </el-button>
-  </WorkbenchRowActionGroup>
+  </component>
 </template>
 
 <script>

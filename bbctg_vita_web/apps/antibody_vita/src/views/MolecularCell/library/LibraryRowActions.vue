@@ -1,6 +1,17 @@
 <template>
   <WorkbenchRowActionGroup>
     <el-button
+      v-if="showDetail"
+      class="list-table-action-btn"
+      type="primary"
+      plain
+      :icon="View"
+      title="查看工单详情"
+      @click="$emit('detail', row)"
+    >
+      详情
+    </el-button>
+    <el-button
       class="list-table-action-btn"
       type="primary"
       plain
@@ -10,18 +21,6 @@
       @click="$emit('qc', row)"
     >
       质检
-    </el-button>
-    <el-button
-      v-if="isPhageDisplay"
-      class="list-table-action-btn"
-      type="primary"
-      plain
-      :icon="Histogram"
-      :disabled="!canFill"
-      :title="!canFill ? '您没有权限修改库容' : '按板号和菌落数算库容'"
-      @click="$emit('capacity', row)"
-    >
-      库容计算
     </el-button>
     <el-button
       class="list-table-action-btn"
@@ -49,7 +48,7 @@
 </template>
 
 <script>
-import { CopyDocument, Delete, Document, Histogram } from '@element-plus/icons-vue'
+import { CopyDocument, Delete, Document, View } from '@element-plus/icons-vue'
 import { ElButton } from 'element-plus'
 
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -63,18 +62,15 @@ export default {
     canHandoff: { type: Boolean, default: false },
     canNgs: { type: Boolean, default: false },
     canView: { type: Boolean, default: false },
-    canFill: { type: Boolean, default: false },
+    showDetail: { type: Boolean, default: false },
   },
-  emits: ['capacity', 'delete', 'handoff', 'qc'],
+  emits: ['detail', 'delete', 'handoff', 'qc'],
   setup() {
-    return { CopyDocument, Delete, Document, Histogram }
+    return { CopyDocument, Delete, Document, View }
   },
   computed: {
     isPlate() {
       return this.row.build_type === 'plate_single_cell'
-    },
-    isPhageDisplay() {
-      return this.row.build_type === 'phage_display'
     },
     canHandoffThis() {
       return this.isPlate ? this.canHandoff : this.canNgs

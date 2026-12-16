@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
-import { compile } from 'vue'
-import { compileScript, parse } from 'vue/compiler-sfc'
+import * as Vue from 'vue'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 import { workbenchColumns } from '#/components/workbench/fieldSchema.js'
 import { detectionTableLayout } from './detection/detectionColumns.js'
@@ -16,11 +16,18 @@ function pageTemplate(path) {
 
 // 只检查行操作模板传给按钮的属性与事件，不挂载表格或加载业务模块。
 function renderActions(path, context) {
-  const render = compile(pageTemplate(`${path}RowActions`), { isCustomElement: () => true, prefixIdentifiers: true })
+  const filename = `${path}RowActions`
+  const { code, errors } = compileTemplate({
+    source: pageTemplate(filename), filename, id: filename,
+    compilerOptions: { mode: 'function', comments: false, isCustomElement: tag => tag !== 'component' },
+  })
+  assert.deepEqual(errors, [])
+  const render = runInNewContext(`(function () { ${code} })()`, { Vue: { ...Vue, resolveDynamicComponent: name => name } })
   const group = render(context, [])
-  assert.equal(group.type, 'WorkbenchRowActionGroup')
+  const singleProtein = path === 'transfection/Transfection' && !context.showDetail && !context.canEdit
+  assert.equal(group.type, singleProtein ? 'div' : 'WorkbenchRowActionGroup')
   assert.ok(!Object.hasOwn(group.props ?? {}, 'round'))
-  const buttons = group.children.filter((node) => node.type === 'el-button')
+  const buttons = Array.from(group.children).filter((node) => node.type === 'el-button')
   for (const { props } of buttons) {
     assert.equal(props.class, 'list-table-action-btn')
     assert.ok(Object.hasOwn(props, 'plain') && Object.hasOwn(props, 'icon'))
@@ -61,15 +68,19 @@ test('检测、入库、每周需求、引物库使用普通列表按钮，不�
   assert.match(pageTemplate('primer/PrimerLibrary'), /:actions-width="actionWidth"/)
 })
 
-test('文库操作仅在需要时插入库容计算，逐项禁用并保留悬停提示', () => {
+test('文库操作只在 Excel 增加详情，质检、交接和删除逐项禁用并保留悬停提示', () => {
   const basic = renderActions('library/Library', { canView: true, canHandoffThis: true })
   assert.deepEqual(basic.map((button) => button.children.trim()), ['质检', '交接', '删除'])
   assert.deepEqual(basic.map((button) => button.props.type), ['primary', 'success', 'warning'])
   assert.deepEqual(basic.map((button) => button.props.disabled), [false, false, true])
-  const extra = renderActions('library/Library', { isPhageDisplay: true, canEdit: true })
-  assert.deepEqual(extra.map((button) => button.children.trim()), ['质检', '库容计算', '交接', '删除'])
-  assert.deepEqual(extra.map((button) => button.props.disabled), [true, true, true, false])
+  const row = { id: 5, build_type: 'phage_display' }
+  const calls = []
+  const extra = renderActions('library/Library', { row, showDetail: true, canEdit: true, $emit: (...args) => calls.push(args) })
+  assert.deepEqual(extra.map((button) => button.children.trim()), ['详情', '质检', '交接', '删除'])
+  assert.deepEqual(extra.map((button) => Boolean(button.props.disabled)), [false, true, true, false])
   assert.match(extra[1].props.title, /没有权限/)
+  extra[0].props.onClick()
+  assert.deepEqual(calls, [['detail', row]])
 })
 
 test('转染查看者始终可从列表和 Excel 打开详情、按本单查看蛋白，不出现管理动作', () => {
@@ -83,7 +94,11 @@ test('转染查看者始终可从列表和 Excel 打开详情、按本单查看�
     button.props.onClick()
   }
   assert.deepEqual(calls, [['detail', row], ['proteins', row]])
-  assert.equal(renderActions('transfection/Transfection', { ...ctx, showDetail: false }).length, 1)
+  const drawer = renderActions('transfection/Transfection', { ...ctx, showDetail: false })
+  assert.equal(drawer.length, 1)
+  drawer[0].props.onClick()
+  assert.deepEqual(calls.at(-1), ['proteins', row])
+  assert.equal(renderActions('transfection/Transfection', { row: {} })[0].props.disabled, true)
   assert.equal(renderActions('transfection/Transfection', { ...ctx, canEdit: true }).length, 5)
   const list = pageTemplate('transfection/TransfectionList')
   assert.equal(list.match(/<template #actions="\{ row \}">/g)?.length, 2)
@@ -123,18 +138,18 @@ test('转染操作列始终固定，切换详情或跳到转染表前必须保�
 
 test('各页保留原行事件，受限按钮传入 disabled，检测无删除权限时不渲染删除', () => {
   for (const [path, events, disabled] of [
-    ['library/Library', ['qc', 'capacity', 'handoff', 'delete'], [true, true, true, true]],
+    ['library/Library', ['qc', 'handoff', 'delete'], [true, true, true]],
     ['transfection/Transfection', ['proteins', 'conclude', 'handoff', 'delete'], [false]],
     ['groupA/GroupA', ['conclude', 'plasmid', 'delete'], [true, true, false]],
     ['groupB/GroupB', ['close', 'delete'], [true, true]],
     ['detection/Detection', ['conclude', 'handoff', 'delete'], [true, true]],
   ]) {
     const row = { id: 1, transfection_order_id: 'TRF-1' }
-    const restricted = renderActions(path, { row, isPhageDisplay: true })
+    const restricted = renderActions(path, { row })
     assert.deepEqual(restricted.map((button) => Boolean(button.props.disabled)), disabled, path)
     const calls = []
     const allowed = renderActions(path, {
-      row, isPhageDisplay: true, canView: true, canFill: true, canHandoffThis: true,
+      row, canView: true, canHandoffThis: true,
       canEdit: true, canConclude: true, canPlasmid: true, canDelete: true,
       $emit: (...args) => calls.push(args),
     })

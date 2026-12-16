@@ -285,15 +285,12 @@
         </template>
         <template #actions="{ row }">
           <LibraryRowActions
-            :class="{ 'align-row-end': hasCapacityAction }"
             :row="row"
             :can-edit="canManageRow(row)"
             :can-handoff="canManageRow(row)"
             :can-ngs="canManageRow(row)"
             :can-view="canViewDetail"
-            :can-fill="canEditRow(row)"
             @qc="openResult"
-            @capacity="openCapacity"
             @handoff="handleDownstreamHandoff"
             @delete="handleDelete"
           />
@@ -303,7 +300,7 @@
       <WorkbenchSheet
         v-else
         :row-class-name="workbenchRowClassName"
-        :actions-width="actionsWidth"
+        :actions-width="288"
         @checkbox-change="onSheetCheckbox"
         @checkbox-all="onSheetCheckbox"
       >
@@ -343,15 +340,14 @@
         <template #actions="{ row }">
           <div @mousedown.stop @click.stop>
             <LibraryRowActions
-              :class="{ 'align-row-end': hasCapacityAction }"
+              show-detail
               :row="row"
               :can-edit="canManageRow(row)"
               :can-handoff="canManageRow(row)"
               :can-ngs="canManageRow(row)"
               :can-view="canViewDetail"
-              :can-fill="canEditRow(row)"
+              @detail="openRecordDetail"
               @qc="openResult"
-              @capacity="openCapacity"
               @handoff="handleDownstreamHandoff"
               @delete="handleDelete"
             />
@@ -403,12 +399,22 @@
           :can-handoff="canManageRow(editingRow)"
           :can-ngs="canManageRow(editingRow)"
           :can-view="canViewDetail"
-          :can-fill="canEditRow(editingRow)"
           @qc="openResult"
-          @capacity="openCapacity"
           @handoff="handleDownstreamHandoff"
           @delete="handleDelete"
         />
+        <el-button
+          v-if="editingRow.build_type === BUILD_PHAGE_DISPLAY"
+          class="list-table-action-btn"
+          type="primary"
+          plain
+          :icon="Histogram"
+          :disabled="!canEditRow(editingRow)"
+          :title="canEditRow(editingRow) ? '库容计算' : '您没有权限修改库容'"
+          @click="openCapacity(editingRow)"
+        >
+          库容计算
+        </el-button>
         <el-button
           v-if="canEditRow(editingRow) && editingRow.source_discovery_id"
           class="list-table-action-btn"
@@ -570,7 +576,7 @@
 </template>
 
 <script>
-import { Box, Download, Plus, Search, Stamp, Tools, Upload } from '@element-plus/icons-vue'
+import { Box, Download, Histogram, Plus, Search, Stamp, Tools, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElDatePicker,
@@ -842,7 +848,7 @@ export default {
     VxeSelect,
   },
   setup() {
-    return { Box, Download, fetchLibraryRecordedTargets, Plus, Search, Stamp, Upload }
+    return { Box, BUILD_PHAGE_DISPLAY, Download, fetchLibraryRecordedTargets, Histogram, Plus, Search, Stamp, Upload }
   },
   data() {
     return {
@@ -983,17 +989,8 @@ export default {
         queryMethod: this.querySheetCatalogOptions,
       })
     },
-    hasCapacityAction() {
-      return this.list.some((row) => row.build_type === BUILD_PHAGE_DISPLAY)
-    },
-    actionsWidth() {
-      return this.hasCapacityAction ? 332 : 240
-    },
     workbenchColumns() {
-      const columns = workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
-      return columns.map((column) => (
-        column.key === 'actions' ? { ...column, width: this.actionsWidth } : column
-      ))
+      return workbenchColumnsForBuild(this.activeType, { sampleOnly: this.phageNgsSampleOnly })
     },
     createRows() {
       return this.scopesReady ? handoffRowsInScope(this.buildTypeEditScope) : []
@@ -1394,6 +1391,11 @@ export default {
       if (!id) return
       rememberDiscoveryFocus(id)
       this.$router.push({ name: 'DiscoveryWorkbench' })
+    },
+    async openRecordDetail(row) {
+      if (!await this.flushAllEdits()) return
+      const current = this.list.find(item => item.id === row.id)
+      if (current) this.openDrawer(current)
     },
     openResult(row) {
       if (!this.canViewDetail) {
@@ -1970,10 +1972,6 @@ export default {
 .table-card :deep(.date-column-cell .cell) {
   padding: 4px 10px;
   overflow: hidden;
-}
-
-.table-card .align-row-end {
-  justify-content: flex-end;
 }
 
 .table-card :deep(td.wb-pre-line .cell),

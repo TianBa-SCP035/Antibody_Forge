@@ -6,6 +6,8 @@ import { h, reactive } from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import { hasAccessCode } from '#/utils/accessCode'
 
+import { BUILD_PHAGE_DISPLAY, BUILD_PLATE, workbenchColumnsForBuild } from './libraryColumns.js'
+
 // 只运行这三个组件的交互方法；请求、确认框均由用例控制。
 function component(filename) {
   const { descriptor, errors } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
@@ -37,6 +39,34 @@ function component(filename) {
 const list = component('LibraryConstructionList.vue')
 const detail = component('LibraryConstructionResult.vue')
 const handoff = component('LibraryHandoffDialog.vue')
+
+test('文库操作列同一视图保持等宽，库容计算只在相应工单的抽屉里', () => {
+  const page = parse(readFileSync(new URL('LibraryConstructionList.vue', import.meta.url), 'utf8')).descriptor.template.content
+  const actions = parse(readFileSync(new URL('LibraryRowActions.vue', import.meta.url), 'utf8')).descriptor.template.content
+  const [table, drawer] = page.split(/<WorkbenchDrawer\b/)
+  const vm = list({ activeType: '', phageNgsSampleOnly: false }, { workbenchColumnsForBuild })
+  for (const type of ['', BUILD_PLATE, BUILD_PHAGE_DISPLAY]) {
+    vm.activeType = type
+    assert.equal(vm.workbenchColumns.find(col => col.key === 'actions').width, 240)
+  }
+  assert.doesNotMatch(table + actions, /openCapacity|库容计算|hasCapacityAction/)
+  assert.equal(actions.match(/<el-button\b/g).length, 4)
+  assert.deepEqual(actions.match(/v-if="[^"]+"/g), ['v-if="showDetail"'])
+  assert.equal(table.match(/show-detail/g).length, 1)
+  assert.match(table, /<WorkbenchSheet\b[^>]*:actions-width="288"[\s\S]*?show-detail[\s\S]*?@detail="openRecordDetail"/)
+  assert.match(drawer, /v-if="editingRow\.build_type === BUILD_PHAGE_DISPLAY"[\s\S]*?:disabled="!canEditRow\(editingRow\)"[\s\S]*?@click="openCapacity\(editingRow\)"/)
+})
+
+test('Excel 点详情先保存，失败或记录已移出列表时不切行，成功后使用最新行', async () => {
+  const opened = []
+  const vm = list({ list: [{ id: 1, label: '更新后' }], flushAllEdits: async () => false, openDrawer: row => opened.push(row.label) })
+  await vm.openRecordDetail({ id: 1 })
+  vm.flushAllEdits = async () => true
+  await vm.openRecordDetail({ id: 2 })
+  assert.deepEqual(opened, [])
+  await vm.openRecordDetail({ id: 1, label: '更新前' })
+  assert.deepEqual(opened, ['更新后'])
+})
 
 test('已有记录按原页面权限和当前路由判断，不能跳转时保留弹窗', () => {
   const calls = []

@@ -3367,6 +3367,7 @@ export default {
     resetFilters() {
       this.listQuery = {
         ...emptyQuery(),
+        limit: this.listQuery.limit,
         view_group: this.listQuery.view_group,
         sort_field: this.isQueueSorted ? 'sort_order' : '',
       }

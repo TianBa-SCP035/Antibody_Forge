@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from core.errors import ConflictError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.order_list_headers import list_order
 from models.discovery import DiscoverySynthesisOrder
@@ -42,7 +42,7 @@ from modules.molecular_cell.transfection.service import (
     TYPE_PLASMID,
     _next_order_id as next_transfection_order_id,
 )
-from utils.batch_save import check_expected
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local, today_local
 from utils.codes import is_duplicate_key
 from utils.filter_values import like_contains
@@ -101,6 +101,12 @@ SHEET_SUFFIXES = {".xlsx", ".xls"}
 KIND_INBOUND = "入库单"
 KIND_TX_SHEET = "转染单"
 SHEET_KINDS = frozenset({KIND_INBOUND, KIND_TX_SHEET})
+MAX_BATCH_SAVE_ITEMS = 500
+_BATCH_MANAGE_DATES = frozenset({"start_date", "conclude_date"})
+_BATCH_ACTION_KEYS = frozenset({"mark_started", "mark_finished"})
+_BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *EDITABLE})
+_MANAGE_DATES_MESSAGE = "没有A组构建模块管理人权限"
+_PAGE_REQUIRED_MESSAGE = "没有权限访问 A组构建"
 
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -263,16 +269,23 @@ def _clean_codes(value: Any) -> list[str]:
     return normalize_target_codes(value)
 
 
-def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
+def _clean_editable_updates(payload: Mapping[str, Any]) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
     for key in EDITABLE:
         if key not in payload:
             continue
         if key == "strategy_url":
-            row.strategy_url = _clean_strategy_url(payload.get(key))
+            updates[key] = _clean_strategy_url(payload.get(key))
         elif key == "target_codes":
-            row.target_codes = _clean_codes(payload.get(key))
+            updates[key] = _clean_codes(payload.get(key))
         else:
-            setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))
+            updates[key] = clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS)
+    return updates
+
+
+def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
+    for key, value in _clean_editable_updates(payload).items():
+        setattr(row, key, value)
 
 
 # 状态和来源、验证单号均由 serialize_rows 换算，不能直接按原始列筛选。
@@ -458,6 +471,100 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
+
+
+def validate_batch_keys(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise ValueError("批量保存行数据格式不正确")
+        if _BATCH_ACTION_KEYS.intersection(item):
+            raise ValueError("批量保存不支持开始或完成打点")
+        extra = set(item) - _BATCH_ALLOWED_KEYS
+        if extra:
+            raise ValueError("批量保存包含只读或不支持修改的字段")
+
+
+def _require_batch_expected(expected: Any, fields: Collection[str]) -> dict[str, Any]:
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    missing = [key for key in fields if key not in expected]
+    if missing:
+        raise ValueError(f"_expected 缺少字段：{', '.join(missing)}")
+    return _normalize_expected(expected, fields) or {}
+
+
+def _prepare_batch_updates(
+    row: _O,
+    item: Mapping[str, Any],
+    *,
+    can_manage_dates: bool = True,
+    allow_ordinary_fields: bool = True,
+) -> tuple[dict[str, Any], bool]:
+    write_fields = [key for key in EDITABLE if key in item]
+    updates = _clean_editable_updates(item)
+    date_touched = any(
+        key in updates and updates[key] != getattr(row, key)
+        for key in _BATCH_MANAGE_DATES
+    )
+    if date_touched and not can_manage_dates:
+        raise ForbiddenError(_MANAGE_DATES_MESSAGE)
+    has_ordinary = bool(set(write_fields) - _BATCH_MANAGE_DATES)
+    if not allow_ordinary_fields and (has_ordinary or not date_touched):
+        raise ForbiddenError(_PAGE_REQUIRED_MESSAGE)
+    expected = _require_batch_expected(item.get("_expected"), write_fields)
+    if write_fields:
+        check_expected(row.to_dict(), expected, fields=write_fields)
+    incoming_start = updates.get("start_date") if "start_date" in updates else None
+    if incoming_start is not None and incoming_start != row.start_date and row.status in TERMINAL_STATUSES:
+        raise ConflictError("当前状态不能再点开始")
+    return updates, date_touched
+
+
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    can_manage_dates: bool = True,
+    allow_ordinary_fields: bool = True,
+    managed_ids: list[int] | None = None,
+) -> dict[str, Any]:
+    parsed_items, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="工单 ID 不正确",
+        duplicate_message="同一工单不能重复提交",
+        require_id=True,
+        allow_empty=False,
+        empty_message="没有需要保存的工单",
+        max_items=MAX_BATCH_SAVE_ITEMS,
+        too_many_message=f"单次最多保存 {MAX_BATCH_SAVE_ITEMS} 条工单",
+    )
+    validate_batch_keys(parsed_items)
+    rows_by_id = lock_rows_by_id(db, _O, row_ids, missing_message=MISSING_ROW)
+    rows = [rows_by_id[row_id] for row_id in row_ids]
+    # 整批通过权限、字段、旧值和终态校验后才改 ORM 对象。
+    planned = [
+        (
+            row,
+            *_prepare_batch_updates(
+                row,
+                item,
+                can_manage_dates=can_manage_dates,
+                allow_ordinary_fields=allow_ordinary_fields,
+            ),
+        )
+        for row, item in zip(rows, parsed_items)
+    ]
+    for row, updates, _touched in planned:
+        for key, value in updates.items():
+            setattr(row, key, value)
+    db.flush()
+    db.scalars(select(_O).where(_O.id.in_(row_ids)).execution_options(populate_existing=True)).all()
+    saved = serialize_rows(db, rows)
+    changed_dates = [row_id for row_id, (_, _, touched) in zip(row_ids, planned) if touched]
+    db.commit()
+    if managed_ids is not None:
+        managed_ids.extend(changed_dates)
+    return {"items": saved}
 
 
 def _already_handed(db: Session, synthesis_id: int) -> _O | None:

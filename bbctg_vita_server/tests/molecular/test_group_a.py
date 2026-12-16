@@ -8,7 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from core.errors import ConflictError, NotFoundError
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from db.session import get_db
 from main import create_app
 from models.discovery import DiscoverySynthesisOrder
@@ -27,7 +30,8 @@ from modules.molecular_cell.transfection import service as transfection_service
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
-from modules.molecular_cell.group_a import service
+from modules.molecular_cell.group_a import routes, service
+from modules.system.audit_routes import route_audit
 from support import DbTestCase, mock_download_drm, unpack_download
 from utils.clock import today_local
 
@@ -1105,6 +1109,225 @@ class GroupATests(DbTestCase):
             service.save(self.db, {"id": row_id, "pm": "甲", "_expected": ["bad"]})
         self.db.rollback()
 
+    def test_batch_save_locks_in_id_order_commits_once_and_preserves_request_order(self):
+        source = self._synthesis(synthesis_order_id="SYN-BATCH-1", order_no="CN-B1")
+        first = service.save(self.db, {
+            "project_code": "P-A1",
+            "target_codes": ["20R001", "20R002"],
+            "detection_remark": "第一行\n第二行",
+        })
+        second = service.handoff_from_synthesis(self.db, source.id)
+        self._mark_sheet(first["id"], service.KIND_INBOUND)
+
+        lock_sql: list[str] = []
+
+        def _capture_sql(_conn, _cursor, statement, _parameters, _context, _executemany):
+            if "molecular_group_a_order" in statement and "ORDER BY" in statement:
+                lock_sql.append(statement)
+
+        event.listen(self.engine, "before_cursor_execute", _capture_sql)
+        self.addCleanup(event.remove, self.engine, "before_cursor_execute", _capture_sql)
+
+        managed_ids: list[int] = []
+        with (
+            patch.object(service, "lock_rows_by_id", wraps=service.lock_rows_by_id) as lock_spy,
+            patch.object(self.db, "commit", wraps=self.db.commit) as commit_spy,
+        ):
+            saved = service.batch_save(
+                self.db,
+                [
+                    {
+                        "id": second["id"],
+                        "_expected": {
+                            "pm": None,
+                            "conclude_date": None,
+                        },
+                        "pm": "李四",
+                        "conclude_date": "2026-12-15",
+                    },
+                    {
+                        "id": first["id"],
+                        "_expected": {
+                            "system_order_no": None,
+                            "batch_label": None,
+                            "target_codes": "20R001&20R002",
+                            "detection_remark": "第一行\r\n第二行",
+                            "strategy_url": None,
+                        },
+                        "system_order_no": "SYS-100",
+                        "batch_label": "批次一",
+                        "target_codes": "T10&T20",
+                        "detection_remark": "更新\n备注",
+                        "strategy_url": "https://example.com/plan",
+                    },
+                ],
+                can_manage_dates=True,
+                managed_ids=managed_ids,
+            )
+
+        lock_spy.assert_called_once()
+        self.assertEqual(list(lock_spy.call_args.args[2]), [second["id"], first["id"]])
+        self.assertTrue(any("ORDER BY molecular_group_a_order.id ASC" in sql for sql in lock_sql), lock_sql)
+        commit_spy.assert_called_once()
+        self.assertEqual(managed_ids, [second["id"]])
+
+        items = saved["items"]
+        self.assertEqual([item["id"] for item in items], [second["id"], first["id"]])
+        self.assertEqual(items[0]["pm"], "李四")
+        self.assertEqual(items[0]["conclude_date"], "2026-12-15")
+        self.assertEqual(items[0]["status"], service.STATUS_WAIT_HANDOFF)
+        self.assertEqual(items[0]["source_synthesis_no"], "SYN-BATCH-1")
+        self.assertEqual(items[0]["verification_order_no"], "SYN-BATCH-1")
+        self.assertEqual(items[1]["system_order_no"], "SYS-100")
+        self.assertEqual(items[1]["batch_label"], "批次一")
+        self.assertEqual(items[1]["target_codes"], ["T10", "T20"])
+        self.assertEqual(items[1]["detection_remark"], "更新\n备注")
+        self.assertEqual(items[1]["strategy_url"], "https://example.com/plan")
+        self.assertEqual(len(items[1]["files"]), 1)
+
+        # 不做专有打点动作：库存 status 与来源合成单 status 不被改写
+        self.db.refresh(source)
+        self.assertEqual(source.status, "待构建")
+        self.assertEqual(self.db.get(MolecularGroupAOrder, second["id"]).status, service.STATUS_PENDING)
+
+    def test_batch_save_isolated_transaction_rolls_back_all_rows_on_any_error(self):
+        first = service.save(self.db, {"project_code": "P-KEEP-1", "pm": "甲"})
+        second = service.save(self.db, {"project_code": "P-KEEP-2", "pm": "乙"})
+        terminal = service.save(self.db, {"project_code": "P-TERM", "start_date": "2026-12-01"})
+        self._mark_sheet(terminal["id"], service.KIND_INBOUND)
+        service.conclude(self.db, terminal["id"])
+
+        valid_first = {
+            "id": first["id"],
+            "_expected": {"project_code": "P-KEEP-1"},
+            "project_code": "P-DIRTY",
+        }
+
+        invalid_cases = [
+            # 缺少 _expected 或 _expected 缺少待写字段
+            ([valid_first, {"id": second["id"], "pm": "丙"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": None, "pm": "丙"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": ["bad"], "pm": "丙"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "pm": "丙"}], ValueError),
+            ([
+                valid_first,
+                {
+                    "id": second["id"],
+                    "_expected": {"pm": "乙"},
+                    "pm": "丙",
+                    "batch_label": "漏基线",
+                },
+            ], ValueError),
+            # 重复工单号、非法/缺失 ID、空批、超过 500 条
+            ([valid_first, {"id": first["id"], "_expected": {"project_code": "P-KEEP-1"}, "project_code": "DUP"}], ValueError),
+            ([{"_expected": {"project_code": None}, "project_code": "NEW"}], ValueError),
+            ([{"id": 0, "_expected": {}}], ValueError),
+            ([{"id": "abc", "_expected": {}}], ValueError),
+            ([], ValueError),
+            ([{"id": idx, "_expected": {}} for idx in range(1, 502)], ValueError),
+            # 专有动作与只读字段拒绝（即使布尔值为 False 也不得忽略）
+            ([valid_first, {"id": second["id"], "_expected": {}, "mark_started": True}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "mark_started": False}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "mark_finished": False}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "group_a_order_id": "AGR-HACK"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "status": "结题"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "source_synthesis_order_id": 1}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "source_synthesis_no": "SYN-1"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "verification_order_no": "SYN-1"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "transfection_order_id": "TRF-1"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "files": []}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "created_by": "hack"}], ValueError),
+            ([valid_first, {"id": second["id"], "_expected": {}, "unknown_col": "x"}], ValueError),
+            # 字段值校验失败
+            ([
+                valid_first,
+                {
+                    "id": second["id"],
+                    "_expected": {"strategy_url": None},
+                    "strategy_url": "javascript:alert(1)",
+                },
+            ], ValueError),
+            # 终态修改 start_date 冲突
+            ([
+                valid_first,
+                {
+                    "id": terminal["id"],
+                    "_expected": {"start_date": "2026-12-01"},
+                    "start_date": "2026-12-05",
+                },
+            ], ConflictError),
+            # 不存在工单
+            ([valid_first, {"id": 999999, "_expected": {"pm": None}, "pm": "无"}], NotFoundError),
+        ]
+
+        for batch_items, exc_type in invalid_cases:
+            with self.subTest(items=batch_items, exc_type=exc_type):
+                with patch.object(self.db, "commit", wraps=self.db.commit) as commit_spy:
+                    with self.assertRaises(exc_type):
+                        service.batch_save(self.db, batch_items, can_manage_dates=True)
+                    commit_spy.assert_not_called()
+                    self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P-KEEP-1")
+                self.assertEqual(self.db.get(MolecularGroupAOrder, second["id"]).pm, "乙")
+
+        # 服务层管理日期与仅管理码权限隔离：失败整批不落库
+        for kwargs, bad_item in (
+            (
+                {"can_manage_dates": False},
+                {"id": second["id"], "_expected": {"start_date": None}, "start_date": "2026-12-08"},
+            ),
+            (
+                {"allow_ordinary_fields": False},
+                {"id": second["id"], "_expected": {"pm": "乙"}, "pm": "越权普通列"},
+            ),
+        ):
+            with self.subTest(kwargs=kwargs, bad_item=bad_item):
+                with patch.object(self.db, "commit", wraps=self.db.commit) as commit_spy:
+                    with self.assertRaises(ForbiddenError):
+                        service.batch_save(self.db, [valid_first, bad_item], **kwargs)
+                    commit_spy.assert_not_called()
+                    self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P-KEEP-1")
+                self.assertEqual(self.db.get(MolecularGroupAOrder, second["id"]).pm, "乙")
+
+        # 终态回显未修改的 start_date 仍可改普通字段
+        echo_ok = service.batch_save(
+            self.db,
+            [{
+                "id": terminal["id"],
+                "_expected": {"start_date": "2026-12-01", "pm": None},
+                "start_date": "2026-12-01",
+                "pm": "终态回显",
+            }],
+            can_manage_dates=False,
+        )
+        self.assertEqual(echo_ok["items"][0]["pm"], "终态回显")
+
+        # 独立会话并发抢先修改第二条后，整批冲突拒写，第一条也不得落库
+        with Session(bind=self.engine) as other_db:
+            other_row = other_db.get(MolecularGroupAOrder, second["id"])
+            other_row.pm = "他人抢先改"
+            other_db.commit()
+        self.db.expire_all()
+
+        with patch.object(self.db, "commit", wraps=self.db.commit) as commit_spy:
+            with self.assertRaises(ConflictError):
+                service.batch_save(self.db, [
+                    valid_first,
+                    {
+                        "id": second["id"],
+                        "_expected": {"pm": "乙"},
+                        "pm": "覆盖失败",
+                    },
+                ])
+            commit_spy.assert_not_called()
+            self.assertFalse(self.db.dirty)
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P-KEEP-1")
+        self.assertEqual(self.db.get(MolecularGroupAOrder, second["id"]).pm, "他人抢先改")
+
 
 class GroupAHttpPermissionTests(DbTestCase):
     tables = (
@@ -1354,6 +1577,143 @@ class GroupAHttpPermissionTests(DbTestCase):
         })
         self.assertEqual(date_conflict.status_code, 409, date_conflict.text)
         self.assertEqual(self.db.get(MolecularGroupAOrder, row_id).conclude_date.isoformat(), "2026-12-12")
+
+    def test_http_batch_save_permissions_audit_unread_and_conflicts(self):
+        route = next(r for r in routes.router.routes if getattr(r, "path", None) == "/batch_save")
+        spec = route_audit(route)
+        self.assertIsNotNone(spec)
+        self.assertTrue(spec.quiet)
+        self.assertEqual(spec.fallback_name, "批量保存A组构建")
+        self.assertEqual(spec.fallback_resource, "group_a")
+
+        page = "molecular.page.group_a"
+        edit = "molecular.group_a.edit"
+        manage = "molecular.group_a.manage"
+        url = "/api/molecular-cell/group-a/batch_save"
+
+        editor = self._make_client({page, edit})
+        superuser = self._make_client(set(), is_superuser=True)
+        manage_only = self._make_client({manage})
+        page_manage = self._make_client({page, manage})
+        total_admin = self._make_client({page}, job_no="BJ1404")
+
+        first = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"}).json()["data"]
+        second = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P2"}).json()["data"]
+
+        for denied_perms in (
+            set(),
+            {page},
+            {edit},
+            {page, "molecular.group_a.handoff", "molecular.group_a.place_from_synthesis"},
+        ):
+            with self.subTest(denied_perms=denied_perms):
+                client = self._make_client(denied_perms)
+                res = client.post(url, json={"items": [
+                    {"id": first["id"], "_expected": {"project_code": "P1"}, "project_code": "NO"},
+                ]})
+                self.assertEqual(res.status_code, 403, res.text)
+        self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P1")
+
+        # 编辑与超管：可改普通列，不能改管理日期（整批 403 且不清未读）
+        with patch.object(routes, "forget_now") as forget:
+            ok_edit = editor.post(url, json={"items": [
+                {"id": second["id"], "_expected": {"pm": None}, "pm": "王五"},
+                {"id": first["id"], "_expected": {"project_code": "P1"}, "project_code": "P1-EDIT"},
+            ]})
+            self.assertEqual(ok_edit.status_code, 200, ok_edit.text)
+            forget.assert_not_called()
+            self.assertEqual(
+                [item["id"] for item in ok_edit.json()["data"]["items"]],
+                [second["id"], first["id"]],
+            )
+
+            for client in (editor, superuser):
+                for date_field in ("start_date", "conclude_date"):
+                    res = client.post(url, json={"items": [
+                        {"id": first["id"], "_expected": {"project_code": "P1-EDIT"}, "project_code": "NO-WRITE"},
+                        {"id": second["id"], "_expected": {date_field: None}, date_field: "2026-12-10"},
+                    ]})
+                    self.assertEqual(res.status_code, 403, res.text)
+                    self.db.rollback()
+                    self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P1-EDIT")
+            forget.assert_not_called()
+
+        # 仅有 manage 无 page：只能改已有工单的开始/结题日期，夹带普通列或未实际改日期均 403
+        with patch.object(routes, "forget_now") as forget:
+            smuggle = manage_only.post(url, json={"items": [
+                {
+                    "id": first["id"],
+                    "_expected": {"start_date": None, "project_code": "P1-EDIT"},
+                    "start_date": "2026-12-10",
+                    "project_code": "SMUGGLE",
+                },
+            ]})
+            self.assertEqual(smuggle.status_code, 403, smuggle.text)
+            forget.assert_not_called()
+
+            date_ok = manage_only.post(url, json={"items": [
+                {"id": first["id"], "_expected": {"start_date": None}, "start_date": "2026-12-10"},
+            ]})
+            self.assertEqual(date_ok.status_code, 200, date_ok.text)
+            forget.assert_called_once_with(self.db, "group_a", [first["id"]])
+
+        # manage 无 page 回显未变日期（未实际改管理字段）也拒绝
+        unchanged_date = manage_only.post(url, json={"items": [
+            {"id": first["id"], "_expected": {"start_date": "2026-12-10"}, "start_date": "2026-12-10"},
+        ]})
+        self.assertEqual(unchanged_date.status_code, 403, unchanged_date.text)
+
+        # page + manage 与总管理 BJ1404：可混改普通列与日期，仅日期实际变更行触发 forget_now；冲突时不触发
+        with patch.object(routes, "forget_now") as forget:
+            conflict_res = page_manage.post(url, json={"items": [
+                {"id": second["id"], "_expected": {"conclude_date": None}, "conclude_date": "2026-12-11"},
+                {"id": first["id"], "_expected": {"project_code": "过期旧值"}, "project_code": "NO-SAVE"},
+            ]})
+            self.assertEqual(conflict_res.status_code, 409, conflict_res.text)
+            forget.assert_not_called()
+            self.db.rollback()
+            self.assertIsNone(self.db.get(MolecularGroupAOrder, second["id"]).conclude_date)
+
+            mixed_ok = total_admin.post(url, json={"items": [
+                {"id": first["id"], "_expected": {"project_code": "P1-EDIT"}, "project_code": "P1-ADMIN"},
+                {"id": second["id"], "_expected": {"conclude_date": None}, "conclude_date": "2026-12-11"},
+            ]})
+            self.assertEqual(mixed_ok.status_code, 200, mixed_ok.text)
+            forget.assert_called_once_with(self.db, "group_a", [second["id"]])
+
+        # 编辑回显未变的日期放行
+        echo_res = editor.post(url, json={"items": [
+            {
+                "id": first["id"],
+                "_expected": {"start_date": "2026-12-10", "batch_label": None},
+                "start_date": "2026-12-10",
+                "batch_label": "B-ECHO",
+            },
+        ]})
+        self.assertEqual(echo_res.status_code, 200, echo_res.text)
+        self.assertEqual(echo_res.json()["data"]["items"][0]["batch_label"], "B-ECHO")
+
+        # 非法列、打点标志、缺 _expected、重复号、不存在行
+        for payload, status_code in (
+            ({"items": [{"id": first["id"], "_expected": {}, "mark_started": True}]}, 422),
+            ({"items": [{"id": first["id"], "_expected": {}, "status": "结题"}]}, 422),
+            ({"items": [{"id": first["id"], "_expected": {}, "project_code": "MISSING-EXP"}]}, 422),
+            ({"items": [
+                {"id": first["id"], "_expected": {"project_code": "P1-ADMIN"}, "project_code": "A"},
+                {"id": first["id"], "_expected": {"project_code": "P1-ADMIN"}, "project_code": "B"},
+            ]}, 422),
+            ({"items": [
+                {"id": first["id"], "_expected": {"project_code": "P1-ADMIN"}, "project_code": "NO-SAVE"},
+                {"id": 999999, "_expected": {"pm": None}, "pm": "无"},
+            ]}, 404),
+            ({"items": []}, 422),
+            ({"items": [{"project_code": "NEW"}]}, 422),
+        ):
+            with self.subTest(status_code=status_code, payload=payload):
+                res = editor.post(url, json=payload)
+                self.assertEqual(res.status_code, status_code, res.text)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularGroupAOrder, first["id"]).project_code, "P1-ADMIN")
 
 
 if __name__ == "__main__":

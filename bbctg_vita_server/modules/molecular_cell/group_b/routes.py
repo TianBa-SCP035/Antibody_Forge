@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
@@ -17,6 +19,7 @@ PAGE_PERMISSION = "molecular.page.group_b"
 EDIT_PERMISSION = "molecular.group_b.edit"
 MANAGE_PERMISSION = "molecular.group_b.manage"
 _MANAGE_KEYS = ("mark_started", "mark_finished", "start_date", "conclude_date")
+_BATCH_MANAGE_KEYS = ("start_date", "conclude_date")
 
 
 def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
@@ -30,6 +33,12 @@ def _manage_or_remark_only(payload: dict) -> bool:
     return not (set(payload) - {"id", "_expected", *_MANAGE_KEYS, "remark", "inbound_plasmid_name"})
 
 
+def _batch_manage_or_remark_only(payload: dict) -> bool:
+    if payload.get("id") in (None, ""):
+        return False
+    return not (set(payload) - {"id", "_expected", *_BATCH_MANAGE_KEYS, "remark", "inbound_plasmid_name"})
+
+
 class ListRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -37,6 +46,16 @@ class ListRequest(BaseModel):
 class SaveRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: int | None = Field(default=None, gt=0)
+
+
+class BatchSaveItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: int = Field(gt=0)
+    expected: dict[str, Any] | None = Field(default=None, alias="_expected")
+
+
+class BatchSaveRequest(BaseModel):
+    items: list[BatchSaveItem] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
 
 class OrderIdRequest(BaseModel):
@@ -82,6 +101,33 @@ def save_order(
     )
     if managed:
         forget_now(db, "group_b", [result.get("id")])
+    return success(result)
+
+
+@router.post(
+    "/batch_save",
+    dependencies=[
+        # 页面码保留总管理原有入口，不能单独授权保存。
+        require(EDIT_PERMISSION, MANAGE_PERMISSION, PAGE_PERMISSION, audit="批量保存B组抗原细胞系质粒构建"),
+        Depends(_require_edit_or_manage),
+    ],
+)
+def batch_save_orders(
+    data: BatchSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    items = [item.model_dump(exclude_unset=True, by_alias=True) for item in data.items]
+    service.validate_batch_keys(items)
+    manages = can_manage(context, "group_b")
+    managed_ids = [item["id"] for item in items if touches_manage(item, *_BATCH_MANAGE_KEYS)]
+    if managed_ids:
+        require_module_manage(context, "group_b")
+    if any(not _batch_manage_or_remark_only(item) for item in items):
+        context.require(EDIT_PERMISSION)
+    result = service.batch_save(db, items, can_manage_remark=manages)
+    if managed_ids:
+        forget_now(db, "group_b", managed_ids)
     return success(result)
 
 

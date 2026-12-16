@@ -9,6 +9,7 @@ import { renderToString } from 'vue/server-renderer'
 
 import { workbenchRowClickMixin } from '../../../components/workbench/workbenchDrawerMixin.js'
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
+import { SHEET_COLUMNS, WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 
 function source(file) {
   return readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -158,9 +159,17 @@ function checkPage(filename, path, keys) {
   assert.deepEqual(errors, [])
   const template = descriptor.template.content
   assert.deepEqual(compileTemplate({ source: template, filename, id: filename }).errors, [])
-  assert.deepEqual([...template.matchAll(/column-key="(\w+)"/g)].map((match) => match[1]), keys)
-  assert.deepEqual([...template.matchAll(/headerMenuStates\.(\w+)/g)].map((match) => match[1]), keys)
-  assert.match(template, /@header-click="onTableHeaderClick"/)
+  if (path === 'lnp-order') {
+    for (const columns of [WORKBENCH_COLUMNS, SHEET_COLUMNS]) {
+      assert.deepEqual(columns.map(column => column.key).filter(key => keys.includes(key)), keys)
+    }
+    assert.match(template, /:header-menu-states="headerMenuStates"/)
+    assert.match(template, /@header-menu="openHeaderMenu"/)
+  } else {
+    assert.deepEqual([...template.matchAll(/column-key="(\w+)"/g)].map((match) => match[1]), keys)
+    assert.deepEqual([...template.matchAll(/headerMenuStates\.(\w+)/g)].map((match) => match[1]), keys)
+    assert.match(template, /@header-click="onTableHeaderClick"/)
+  }
   assert.match(template, /WorkbenchHeaderFilterChip v-bind="headerChipBind"/)
   assert.match(template, /WorkbenchHeaderMenu v-bind="headerMenuBind"/)
   assert.ok(descriptor.script.content.includes(`orderListHeaders('${path}',`))
@@ -265,7 +274,7 @@ test('下单管理列与四个日期分别绑定表头', () => {
 
 test('下单类型按需展开编辑，不触发行详情；操作按钮沿用全局尺寸', () => {
   const template = parse(source('LnpOrderList.vue')).descriptor.template.content
-  const cell = template.match(/<ElTableColumn label="mRNA类型"[^>]*>([\s\S]*?)<\/ElTableColumn>/)[1]
+  const cell = template.split('<template #mrna_type=')[1].split('<template #status=')[0]
   assert.match(cell, /@click\.capture="hasCellSelection\(\$event\).*stopPropagation\(\)"/)
   assert.match(cell, /@click\.stop>\s*<ElPopover v-if="canEdit && row.id"[^>]*trigger="click"[^>]*:persistent="false"/)
   assert.match(cell, /<span role="button" tabindex="0"/)

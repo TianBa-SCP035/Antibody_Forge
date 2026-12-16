@@ -7,6 +7,7 @@
   >
     <AdvancedOpsBar v-model="showAdvancedOps">
       <template #actions>
+        <ElButton v-if="!isExcelMode" @click="showAdvancedOps = false; openColumnPicker()">显示字段</ElButton>
         <ElButton @click="downloadTemplate" title="下载六列导入模板">下载模板</ElButton>
         <ElUpload
           v-if="canEdit"
@@ -22,7 +23,7 @@
     </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="对照药合成"
-      :subtitle="isExcelMode ? '已展开全部字段，点击内部编号查看详情。' : '按编号、靶点或名称查询合成记录，点击行查看详情。'"
+      :subtitle="isExcelMode ? '已展开全部字段，点击详情查看记录。' : '按编号、靶点或名称查询合成记录，点击行查看详情。'"
       :total="total"
     >
       <ElButton :icon="Download" :loading="exporting" :disabled="loading || !selectedRows.length" :title="selectedRows.length ? `仅下载本页已勾选的 ${selectedRows.length} 条记录` : '请先在本页勾选要下载的记录，翻页或重查会清空勾选'" @click="downloadList">
@@ -44,19 +45,29 @@
       <template #conditions>
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
-      <WorkbenchViewToggle :model-value="detailSession.viewMode" :column-reset-enabled="false" @toggle="detailSession.toggleView" />
+      <WorkbenchViewToggle
+        :model-value="viewMode"
+        @toggle="toggleViewMode"
+        @reset-columns="resetSheetColumnOrder"
+      />
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
       :total="total"
-      @size-change="handleSizeChange"
-      @current-change="handleCurrentChange"
+      @size-change="changePage(1, $event)"
+      @current-change="changePage($event)"
     >
       <p class="list-scope-hint">勾选和「下载所选」仅限当前页记录，重新查询或翻页后清空勾选。</p>
       <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
-        <ElTable
-          ref="listTable"
+        <WorkbenchDataTable
+          v-if="viewMode === 'workbench'"
+          ref="workbenchTable"
+          selectable
+          :storage-key="viewPrefsStorageKey"
+          :columns="workbenchColumns"
+          pin-first="ref_no"
+          :pin-last="canManage ? 'actions' : ''"
           v-loading="loading"
           :height="listTableHeight"
           :data="list"
@@ -67,149 +78,78 @@
           class="list-data-table"
           style="width: 100%"
           :empty-text="hasListConditions ? '没有符合条件的对照药' : '还没有对照药'"
-          :header-cell-class-name="headerCellClassName"
+          :header-menu-states="headerMenuStates"
           :row-class-name="({ row }) => row.id === detailSession.rowId ? 'current-row' : ''"
-          @header-click="onTableHeaderClick"
+          @header-menu="openHeaderMenu"
           @selection-change="onSelectionChange"
           @row-click="openRow"
         >
-          <ElTableColumn type="selection" width="46" align="center" fixed="left" :resizable="false" />
-        <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="164" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="内部编号" v-bind="headerMenuStates.ref_no" />
+          <template #ref_no="{ row }">
+            <button type="button" class="list-code-text is-clickable" @click.stop="openDetail(row, $event)">{{ row.ref_no }}</button>
           </template>
-          <template #default="{ row }">
-            <button type="button" class="list-code-text is-clickable" @click.stop="detailSession.showRow(row, $event)">{{ row.ref_no }}</button>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="106">
-          <template #header>
-            <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
-          </template>
-          <template v-if="isExcelMode" #default="{ row }">
-            <OrderListCell
-              v-model="row.project_level"
-              label="项目等级"
-              :editable="canEditCells"
-              :options="['普通', '加急']"
-              @commit="commitCell(row, 'project_level')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="120" :show-overflow-tooltip="!isExcelMode">
-          <template #header>
-            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
-          </template>
-          <template v-if="isExcelMode" #default="{ row }">
-            <OrderListCell
-              v-model="row.target_name"
-              label="靶点"
-              :editable="canEditCells"
-              :maxlength="128"
-              @commit="commitCell(row, 'target_name')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn
-          v-for="col in visibleTextColumns"
-          :key="col.key"
-          :prop="col.key"
-          :show-overflow-tooltip="!isExcelMode"
-          :label="col.label"
-          :min-width="col.width"
-        >
-          <template v-if="isExcelMode" #default="{ row }">
-            <OrderListCell
-              v-model="row[col.key]"
-              :label="col.label"
-              :editable="canEditCells"
-              :detail="col.detail"
-              :detail-context="`内部编号 ${row.ref_no || '—'}`"
-              :detail-session="detailSession"
-              :save-detail="(value) => commitCell(row, col.key, value)"
-              :maxlength="col.max"
-              @commit="commitCell(row, col.key)"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="ordered_by" prop="ordered_by" label="下单人" width="98" :show-overflow-tooltip="!isExcelMode">
-          <template #header>
-            <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
-          </template>
-          <template v-if="isExcelMode" #default="{ row }">
-            <OrderListCell
-              v-model="row.ordered_by"
-              label="下单人"
-              :editable="canEditOrder"
-              :maxlength="64"
-              @commit="commitCell(row, 'ordered_by')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="ordered_at" label="下单时间" min-width="180" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="下单时间" v-bind="headerMenuStates.ordered_at" />
-          </template>
-          <template #default="{ row }">
-            <span style="font-variant-numeric: tabular-nums">{{ row.ordered_at || '' }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="synthesis_started_at" label="合成开始时间" min-width="168">
-          <template #header>
-            <WorkbenchHeaderLabel label="合成开始时间" v-bind="headerMenuStates.synthesis_started_at" />
-          </template>
-          <template #default="{ row }">
+          <template #synthesis_started_at="{ row }">
             <span v-if="canManage && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
               <ElButton class="list-table-action-btn" plain type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
             </span>
             <span v-else>{{ row.synthesis_started_at || '-' }}</span>
           </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="synthesis_ended_at" label="合成结束时间" min-width="168">
-          <template #header>
-            <WorkbenchHeaderLabel label="合成结束时间" v-bind="headerMenuStates.synthesis_ended_at" />
-          </template>
-          <template #default="{ row }">
+          <template #synthesis_ended_at="{ row }">
             <span v-if="canManage && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
               <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
             </span>
             <span v-else>{{ row.synthesis_ended_at || '' }}</span>
           </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="status" label="状态" min-width="120" align="center" class-name="status-column-cell">
-          <template #header>
-            <WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.status" />
+          <template #status="{ row }">
+            <WorkbenchStatusEditor :value="row.status" :type="statusTone(row.status)" :editable="false" />
           </template>
-          <template #default="{ row }">
+          <template v-if="canManage" #actions="{ row }">
+            <WorkbenchRowActionGroup>
+              <ElButton class="list-table-action-btn" type="danger" plain :icon="Delete" title="删除这一张对照药单"
+                :disabled="Boolean(stamping[`${row.id}:delete`])" @mousedown.stop @click.stop="deleteRow(row)">删除</ElButton>
+            </WorkbenchRowActionGroup>
+          </template>
+        </WorkbenchDataTable>
+        <WorkbenchSheet
+          v-else
+          :empty-text="hasListConditions ? '没有符合条件的对照药' : '还没有对照药'"
+          :actions-width="canManage ? 176 : 108"
+          @checkbox-change="onSheetCheckbox"
+          @checkbox-all="onSheetCheckbox"
+        >
+          <template #cell-ordered_at="{ row }">
+            <span style="font-variant-numeric: tabular-nums">{{ row.ordered_at || '' }}</span>
+          </template>
+          <template #cell-synthesis_started_at="{ row }">
+            <span v-if="canManage && !row.synthesis_started_at && !isTerminalStatus(row.status)" @mousedown.stop @click.stop="stampList(row, 'synthesis_started_at')">
+              <ElButton class="list-table-action-btn" plain type="warning" :disabled="isStamping(row, 'synthesis_started_at')">开始</ElButton>
+            </span>
+            <span v-else>{{ row.synthesis_started_at || '-' }}</span>
+          </template>
+          <template #cell-synthesis_ended_at="{ row }">
+            <span v-if="canManage && !row.synthesis_ended_at" @mousedown.stop @click.stop="stampList(row, 'synthesis_ended_at')">
+              <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'synthesis_ended_at')">完成</ElButton>
+            </span>
+            <span v-else>{{ row.synthesis_ended_at || '' }}</span>
+          </template>
+          <template #cell-status="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
               :type="statusTone(row.status)"
               :editable="false"
             />
           </template>
-        </ElTableColumn>
-        <ElTableColumn v-if="remarkMax" column-key="remark" prop="remark" label="备注" min-width="152" :show-overflow-tooltip="!isExcelMode">
-          <template #header>
-            <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
-          </template>
-          <template v-if="isExcelMode" #default="{ row }">
-            <OrderListCell
-              v-model="row.remark"
-              label="备注"
-              :editable="canManage"
-              detail
-              :detail-context="`内部编号 ${row.ref_no || '—'}`"
-              :detail-session="detailSession"
-              :save-detail="(value) => commitCell(row, 'remark', value)"
-              :maxlength="remarkMax"
-              @commit="commitCell(row, 'remark')"
-            />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" width="108" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
-          <template #default="{ row }">
-            <WorkbenchRowActionGroup>
+          <template #actions="{ row }">
+            <div class="sheet-actions" @mousedown.stop @click.stop @dblclick.stop>
               <ElButton
+                class="list-table-action-btn"
+                type="primary"
+                plain
+                :icon="View"
+                @mousedown.stop
+                @click.stop="openDetail(row)"
+              >详情</ElButton>
+              <ElButton
+                v-if="canManage"
                 class="list-table-action-btn"
                 type="danger"
                 plain
@@ -219,25 +159,24 @@
                 @mousedown.stop
                 @click.stop="deleteRow(row)"
               >删除</ElButton>
-            </WorkbenchRowActionGroup>
+            </div>
           </template>
-        </ElTableColumn>
-      </ElTable>
+        </WorkbenchSheet>
       </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
     <WorkbenchDrawer
       compact-detail
-      size="min(580px, 100vw)"
-      label-width="84px"
+      size="min(560px, 100vw)"
+      label-width="92px"
       :model-value="!!editingRow"
       :title="editingRow?.ref_no || '对照药合成'"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="editingIndex > 0"
       :has-next="editingIndex >= 0 && editingIndex < list.length - 1"
-      :before-close="() => detailSession.showRow(null)"
-      @shift="detailSession.showRow(list[editingIndex + $event])"
+      :before-close="() => openDetail(null)"
+      @shift="openDetail(list[editingIndex + $event])"
     >
       <template #title-side>
         <WorkbenchStatusEditor v-if="editingRow" :value="editingRow.status" :type="statusTone(editingRow.status)" :editable="false" />
@@ -255,7 +194,7 @@
           :detail="field.detail"
           :detail-session="detailSession"
           :save-detail="value => commitCell(row, field.key, value)"
-          @commit="commitCell(row, field.key)"
+          @commit="persistRow(row, field.key)"
         />
         <span v-else class="drawer-readonly">{{ row[field.key] || '—' }}</span>
       </template>
@@ -264,13 +203,11 @@
 </template>
 
 <script>
-import { Delete, Download, Plus, Upload } from '@element-plus/icons-vue'
+import { Delete, Download, Plus, Upload, View } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElMessage,
   ElMessageBox,
-  ElTable,
-  ElTableColumn,
   ElUpload,
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
@@ -284,6 +221,7 @@ import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
 import {
+  batchSaveReferenceDrugs,
   deleteReferenceDrug,
   downloadReferenceDrugTemplate,
   exportReferenceDrugs,
@@ -292,13 +230,17 @@ import {
   REFERENCE_DRUG_EDIT,
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
+import { coerceFieldValue } from '#/components/workbench/fieldSchema'
 import {
+  useDrawerRouteGuard,
+  WorkbenchDataTable,
   WorkbenchDrawer,
   WorkbenchHeaderFilterChip,
-  WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchSheet,
   WorkbenchStatusEditor,
   WorkbenchViewToggle,
+  workbenchExcelMixin,
   workbenchHeaderMenuMixin,
   workbenchRowClickMixin,
 } from '#/components/workbench'
@@ -307,30 +249,22 @@ import { canManageModule } from '#/utils/molecularManage'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { orderListHeaders } from '../orderListHeaders'
 import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
+import {
+  EDITABLE_KEYS,
+  FIELDS,
+  HEADER_MENU_COLUMNS,
+  REFERENCE_DRUG_VIEW_PREFS_KEY,
+  SHEET_COLUMN_ORDER,
+  SHEET_COLUMNS,
+  TEXT_COLUMNS,
+  WORKBENCH_COLUMNS,
+} from './referenceDrugColumns'
 
-const HEADER_COLUMNS = {
-  ref_no: { label: '内部编号', type: 'text', values: 'recent', top: { query: 'ref_no', kind: 'codes', viaHeader: true } },
-  project_level: { label: '项目等级', type: 'enum' },
-  target_name: { label: '靶点', type: 'text', values: 'recent', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
-  ordered_by: { label: '下单人', type: 'text', top: { query: 'ordered_by', viaHeader: true } },
-  ordered_at: { label: '下单时间', type: 'date' },
-  synthesis_started_at: { label: '合成开始时间', type: 'date' },
-  synthesis_ended_at: { label: '合成结束时间', type: 'date' },
-  status: { label: '状态', type: 'enum', top: { query: 'status', viaHeader: true } },
-  remark: { label: '备注', type: 'text', values: 'recent' },
-}
 const KEYWORD_FIELDS = ['ref_no', 'target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by']
-
-const TEXT_COLUMNS = [
-  { key: 'antibody_name', label: '抗体名称', width: 140, max: 255, detail: 'auto' },
-  { key: 'heavy_chain_name', label: '重链名称', width: 140, max: 255, detail: 'auto' },
-  { key: 'heavy_chain_seq', label: '重链序列', width: 180, max: 20000, detail: true },
-  { key: 'light_chain_name', label: '轻链名称', width: 140, max: 255, detail: 'auto' },
-  { key: 'light_chain_seq', label: '轻链序列', width: 180, max: 20000, detail: true },
-]
+const EDITABLE = new Set(EDITABLE_KEYS)
 const CELL_KEYS = [
   'target_name',
-  ...TEXT_COLUMNS.map((col) => col.key),
+  ...TEXT_COLUMNS.map((column) => column.key),
   'ordered_by',
   'ordered_at',
   'project_level',
@@ -338,58 +272,91 @@ const CELL_KEYS = [
 ]
 const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 
+function storedValue(value) {
+  return value == null || value === '' ? null : value
+}
+
 export default {
   name: 'ReferenceDrugList',
   listFilterKey: 'referenceDrugList',
-  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [
+    workbenchExcelMixin,
+    listTableLockMixin,
+    listPageMixin,
+    workbenchRowClickMixin,
+    workbenchHeaderMenuMixin,
+    orderListHeaders('reference-drug', HEADER_MENU_COLUMNS, {}, KEYWORD_FIELDS),
+  ],
   components: {
     WorkbenchDrawer,
     WorkbenchViewToggle,
     AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
-    WorkbenchHeaderLabel,
+    WorkbenchDataTable,
     WorkbenchHeaderMenu,
+    WorkbenchSheet,
     ElButton,
     OrderListCell,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
-    ElTable,
-    ElTableColumn,
     ElUpload,
     WorkbenchStatusEditor,
   },
+  workbenchFields: FIELDS,
+  workbenchApi: {
+    save: saveReferenceDrug,
+    saveBatch: batchSaveReferenceDrugs,
+    errors: {
+      load: { default: '加载对照药合成失败' },
+      save: { default: '保存失败' },
+    },
+  },
+  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
-    return { Delete, Download, Plus, Upload, detailSession: useOrderListDetailSession('ReferenceDrugList') }
+    useDrawerRouteGuard()
+    return { Delete, Download, Plus, Upload, View, detailSession: useOrderListDetailSession() }
   },
   data() {
     return {
+      viewPrefsStorageKey: REFERENCE_DRUG_VIEW_PREFS_KEY,
+      excelRowSelectKey: 'id',
+      sheetPinFirstKey: 'ref_no',
+      sheetCheckbox: true,
       loading: false,
       showAdvancedOps: false,
       creating: false,
       importing: false,
       exporting: false,
+      batchSaving: false,
+      holdSelection: false,
+      reloadClearsSelection: false,
+      pendingSelectionIds: null,
+      navigationSeq: 0,
       list: [],
       total: 0,
       selectedRows: [],
       storedStatus: '已入库',
       baselines: {},
+      rowBaselines: new Map(),
+      rowSaveChains: new Map(),
       stamping: {},
       remarkMax: 0,
       textColumns: TEXT_COLUMNS,
     }
   },
   computed: {
-    isExcelMode() {
-      return this.detailSession.viewMode === 'excel'
+    workbenchColumns() {
+      return WORKBENCH_COLUMNS.filter(({ key }) =>
+        (key !== 'remark' || this.remarkMax) && (key !== 'actions' || this.canManage))
     },
-    visibleTextColumns() {
-      return this.isExcelMode ? this.textColumns : this.textColumns.filter(col => col.key === 'antibody_name')
+    canEditSheet() {
+      return this.canEdit || this.canManage
     },
     editingIndex() {
       const id = this.detailSession.rowId
-      return id == null ? -1 : this.list.findIndex(row => row.id === id)
+      return id == null ? -1 : this.list.findIndex((row) => row.id === id)
     },
     editingRow() {
       return this.list[this.editingIndex] || null
@@ -408,7 +375,7 @@ export default {
           { key: 'ordered_by', label: '下单人', max: 64, editable: this.canEditOrder },
           { key: 'ordered_at', label: '下单时间' },
         ] },
-        { title: '名称与序列', fields: this.textColumns.map(col => ({ ...col, wide: true, editable })) },
+        { title: '名称与序列', fields: this.textColumns.map((column) => ({ ...column, wide: true, editable })) },
         { title: '合成进度', fields: progress },
       ]
     },
@@ -426,6 +393,16 @@ export default {
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.reference_drug.manage')
     },
+    sheetStringMax() {
+      const max = { ...workbenchExcelMixin.computed.sheetStringMax.call(this) }
+      if (this.remarkMax) max.remark = this.remarkMax
+      return max
+    },
+  },
+  watch: {
+    remarkMax() {
+      this.rebuildSheetColumns()
+    },
   },
   created() {
     this.getList()
@@ -433,7 +410,104 @@ export default {
   methods: {
     openRow(row, column, event) {
       if (this.isExcelMode || column?.type === 'selection' || this.workbenchRowClickIgnored(event)) return
-      this.detailSession.showRow(row)
+      return this.openDetail(row, event)
+    },
+    async flushViewEdits() {
+      if (!this.detailSession.canLeave()) return false
+      const pending = this.awaitRowSaves()
+      return await this.flushPendingSheetEdits() && await pending
+    },
+    prepareRouteLeave() {
+      return this.flushViewEdits()
+    },
+    finishRouteLeave() {
+      this.navigationSeq++
+      this.detailSession.showRow(null)
+    },
+    async openDetail(row, event) {
+      const seq = ++this.navigationSeq
+      if (!await this.flushViewEdits() || seq !== this.navigationSeq) return
+      if (!row || this.list.some(item => item.id === row.id)) this.detailSession.showRow(row, event)
+    },
+    availableSheetColumns() {
+      const columns = this.$options.workbenchSheet.columns
+      return this.remarkMax ? columns : columns.filter((column) => column.key !== 'remark')
+    },
+    sheetCellLockReason(_row, key) {
+      const readonly = this.sheetReadonlyLockReason?.(key)
+      if (readonly) return readonly
+      if (key === 'ordered_by') return this.canEditOrder ? '' : '只有杨静或王雅洁能改下单人'
+      if (key === 'remark') {
+        if (!this.remarkMax) return '备注当前不可填写'
+        return this.canManage ? '' : '你没有权限修改备注'
+      }
+      if (EDITABLE.has(key)) return this.canEdit ? '' : '你没有编辑权限'
+      return '这一列不能在表格里改'
+    },
+    coerceSheetValue(key, value, row) {
+      if (key === 'remark' && this.remarkMax) {
+        return coerceFieldValue({ ...this.workbenchField(key), max: this.remarkMax }, value)
+      }
+      return workbenchExcelMixin.methods.coerceSheetValue.call(this, key, value, row)
+    },
+    onSheetDblClickCapture(event) {
+      if (event.target?.closest?.('button, a, .list-table-action-btn')) return
+      return workbenchExcelMixin.methods.onSheetDblClickCapture.call(this, event)
+    },
+    sheetBeforeEdit(context) {
+      return !this.batchSaving && workbenchExcelMixin.methods.sheetBeforeEdit.call(this, context)
+    },
+    selectionClearedBy(keys) {
+      const { keyword, sort_field } = this.listQuery || {}
+      return keys.some((key) => {
+        if (this.headerFilterState?.(key) || sort_field === key) return true
+        return Boolean(keyword?.trim()) && KEYWORD_FIELDS.includes(key)
+      })
+    },
+    async saveSheetCells(cells, options) {
+      if (this.batchSaving) return false
+      this.reloadClearsSelection = this.selectionClearedBy((cells || []).map((cell) => cell.key))
+      this.batchSaving = true
+      const task = workbenchExcelMixin.methods.saveSheetCells.call(this, cells, options)
+      this.pendingSheetOps?.add?.(task)
+      try {
+        return await task
+      } finally {
+        this.pendingSheetOps?.delete?.(task)
+        this.batchSaving = false
+        this.reloadClearsSelection = false
+      }
+    },
+    persistRow(row, key) {
+      const run = () => this.commitCell(row, key)
+      if (!row?.id) return run()
+      const previous = this.rowSaveChains.get(row.id) || Promise.resolve(true)
+      const task = previous.then(run, run)
+      this.rowSaveChains.set(row.id, task)
+      const clear = () => {
+        if (this.rowSaveChains.get(row.id) === task) this.rowSaveChains.delete(row.id)
+      }
+      task.then(clear, clear)
+      return task
+    },
+    async awaitRowSaves() {
+      const pending = [...this.rowSaveChains.values()]
+      if (!pending.length) return true
+      const results = await Promise.all(pending)
+      return results.every((item) => item !== false && item !== null)
+    },
+    async toggleViewMode() {
+      const seq = ++this.navigationSeq
+      if (!await this.flushViewEdits() || seq !== this.navigationSeq || !this.detailSession.showRow(null)) return
+      const ids = this.selectedRows.map((row) => row.id)
+      this.holdSelection = true
+      try {
+        this.viewMode = this.isExcelMode ? 'workbench' : 'excel'
+        await this.restoreSelection(ids)
+        if (typeof this.$nextTick === 'function') await this.$nextTick()
+      } finally {
+        this.holdSelection = false
+      }
     },
     blankCell(row) {
       const next = { ...row }
@@ -445,29 +519,80 @@ export default {
     },
     remember(rows) {
       const baselines = {}
+      const raw = new Map()
       for (const row of rows) {
-        baselines[row.id] = Object.fromEntries(CELL_KEYS.map((key) => [key, row[key] ?? '']))
+        const shown = Object.fromEntries(CELL_KEYS.map((key) => [key, row[key] ?? '']))
+        baselines[row.id] = shown
+        raw.set(row.id, Object.fromEntries(Object.entries(shown).map(([key, value]) => [key, storedValue(value)])))
       }
       this.baselines = baselines
+      this.rowBaselines = raw
     },
-    getList() {
-      this.$refs.listTable?.clearSelection()
-      this.selectedRows = []
+    syncRawBaseline(id, shown) {
+      const raw = { ...(this.rowBaselines.get(id) || {}) }
+      for (const [key, value] of Object.entries(shown || {})) raw[key] = storedValue(value)
+      this.rowBaselines.set(id, raw)
+    },
+    async changePage(page, limit = this.listQuery.limit) {
+      const seq = ++this.navigationSeq
+      if (!await this.flushViewEdits() || seq !== this.navigationSeq) return false
+      Object.assign(this.listQuery, { page, limit })
+      return this.getList({ flushEditor: false })
+    },
+    async getList(options = {}) {
+      if (options.flushEditor !== false && (this.sheetEditOriginal || this.pendingSheetOps?.size || this.rowSaveChains.size)) {
+        if (!await this.flushViewEdits()) return false
+      }
+      const keep = options.silent === true && !this.reloadClearsSelection
+      this.pendingSelectionIds = keep ? this.selectedRows.map((row) => row.id) : null
+      if (!keep) this.clearPageSelection()
       return this.loadListPage(
         async (query) => this.detailSession.afterDetail(await fetchReferenceDrugList(query)),
         '加载对照药合成失败',
+        options,
       )
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
-      this.selectedRows = []
+      const keepIds = this.pendingSelectionIds
+      this.pendingSelectionIds = null
       this.remarkMax = Number(data?.remark_limit) || 0
       this.list = this.list.map((row) => this.blankCell(row))
       if (this.detailSession?.rowId != null && !this.editingRow) this.detailSession.showRow(null)
       this.remember(this.list)
+      if (keepIds) this.restoreSelection(keepIds)
+      else this.selectedRows = []
+    },
+    clearPageSelection() {
+      this.selectedRows = []
+      this.$refs.workbenchTable?.clearSelection?.()
+      this.sheetEl?.('table')?.clearCheckboxRow?.()
+    },
+    restoreSelection(ids) {
+      const idSet = new Set(ids || [])
+      const rows = this.list.filter((row) => idSet.has(row.id))
+      this.selectedRows = rows
+      const apply = () => {
+        if (this.isExcelMode) {
+          const table = this.sheetEl?.('table')
+          table?.clearCheckboxRow?.()
+          if (rows.length) table?.setCheckboxRow?.(rows, true)
+        } else {
+          const table = this.$refs.workbenchTable?.$refs.table
+          table?.clearSelection?.()
+          for (const row of rows) table?.toggleRowSelection?.(row, true)
+        }
+      }
+      if (typeof this.$nextTick === 'function') return this.$nextTick(apply)
+      apply()
     },
     onSelectionChange(rows) {
+      if (this.holdSelection || this.isExcelMode) return
       this.selectedRows = rows || []
+    },
+    onSheetCheckbox() {
+      if (this.holdSelection || !this.isExcelMode) return
+      this.selectedRows = this.sheetEl('table')?.getCheckboxRecords?.() || []
     },
     async createRow() {
       if (!this.canEdit || this.creating) return
@@ -510,7 +635,13 @@ export default {
       this.stamping = { ...this.stamping, [token]: true }
       try {
         const flag = key === 'synthesis_started_at' ? { mark_started: true } : { mark_finished: true }
-        const saved = await saveReferenceDrug({ id: row.id, [key]: this.nowText(), ...flag })
+        const previous = this.baselines[row.id]?.[key] ?? ''
+        const saved = await saveReferenceDrug({
+          id: row.id,
+          [key]: this.nowText(),
+          ...flag,
+          _expected: { [key]: storedValue(previous) },
+        })
         this.patchRow(saved)
         return this.refreshAfterSave(key, 'status')
       } catch (error) {
@@ -522,10 +653,12 @@ export default {
       }
     },
     patchRow(saved, savedKey = null, sentValue = undefined) {
-      const current = this.list.find((item) => item.id === saved?.id)
+      if (!saved?.id) return
+      const { _expected, ...rest } = saved
+      const current = this.list.find((item) => item.id === rest.id)
       if (!current) return
-      const normalized = this.blankCell(saved)
-      const nextBase = { ...(this.baselines[saved.id] || {}) }
+      const normalized = this.blankCell(rest)
+      const nextBase = { ...(this.baselines[rest.id] || {}) }
       for (const linked of ['status', 'synthesis_started_at', 'synthesis_ended_at', 'updated_at']) {
         if (linked in normalized) current[linked] = normalized[linked]
       }
@@ -547,8 +680,9 @@ export default {
       }
       this.baselines = {
         ...this.baselines,
-        [saved.id]: nextBase,
+        [rest.id]: nextBase,
       }
+      this.syncRawBaseline(rest.id, nextBase)
     },
     async commitCell(row, key, detailValue) {
       if (!row?.id) return false
@@ -559,7 +693,11 @@ export default {
       const previous = this.baselines[row.id]?.[key] ?? ''
       if (this.shown(value) === this.shown(previous)) return true
       try {
-        const saved = await saveReferenceDrug({ id: row.id, [key]: value })
+        const saved = await saveReferenceDrug({
+          id: row.id,
+          [key]: value,
+          _expected: { [key]: storedValue(previous) },
+        })
         this.patchRow(saved, key, currentValue)
         if (detailValue !== undefined) {
           this.refreshAfterSave(key)
@@ -670,5 +808,12 @@ export default {
   font-size: 12px;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+
+.sheet-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
 }
 </style>

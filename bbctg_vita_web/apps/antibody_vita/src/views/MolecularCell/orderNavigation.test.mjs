@@ -50,6 +50,7 @@ function page(filename) {
       headerTop: () => ({}), handleFilter() {}, resetFilters() {},
     }
     for (const [key, method] of Object.entries(options.methods)) vm[key] = method.bind(vm)
+    vm.flushAllEdits = async () => true
     for (const [key, getter] of Object.entries(options.computed)) {
       if (key.startsWith('canOpen')) Object.defineProperty(vm, key, { get: getter.bind(vm) })
     }
@@ -85,21 +86,19 @@ for (const [render, key, label, name, focusType] of cases) {
     const root = render(router, access, calls, row)
     const [body] = root.find(node => node.type.name === 'WorkbenchTableCard').children.default()
     const drawer = root.find(node => node.type.name === 'WorkbenchDrawer').children
-    const [cell] = render === groupA
-      ? (body.children[0] ?? body).children.default().find(node => node.props?.label === label).children.default({ row })
-      : body.children[0].children[key]({ row })
+    const [cell] = body.children[0].children[key]({ row })
     const [field] = drawer.field({ field: { key } })
     const nodes = [cell, field]
     if (hasMeta) nodes.push(...elements(drawer.meta()).filter(node => ['button', 'span'].includes(node.type)))
     return { nodes, calls, router }
   }
 
-  test(`${label}：列表、详情和标题保留原定位或查询参数`, () => {
+  test(`${label}：列表、详情和标题保留原定位或查询参数`, async () => {
     const { nodes, calls } = preview()
     assert.equal(nodes.length, hasMeta ? 3 : 2)
     for (const node of nodes) {
       assert.equal(node.type, 'button')
-      node.props.onClick({ stopPropagation() {} })
+      await node.props.onClick({ stopPropagation() {} })
       assert.deepEqual(calls.splice(0), focusType
         ? [[focusType, 'TEST-1'], { name }]
         : [{ name, query: { order: 'TEST-1' } }])

@@ -5,6 +5,8 @@ import { runInNewContext } from 'node:vm'
 
 import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+import * as groupB from './groupB/groupBColumns.js'
+import * as referenceDrug from './referenceDrug/referenceDrugColumns.js'
 
 // 用 Vue 编译真实模板，隔离 UI 库、用户状态和请求。
 function component(filename, stubs = {}) {
@@ -17,7 +19,8 @@ function component(filename, stubs = {}) {
   const options = runInNewContext(`${script.replace('export default', 'const page =')}\n
     if (typeof useOrderListDetailSession === 'function') page.detailHook = useOrderListDetailSession
     page`, {
-    ...Object.fromEntries(bindings), orderListHeaders: () => ({}), ...stubs,
+    ...Object.fromEntries(bindings), orderListHeaders: () => ({}),
+    ...(filename.startsWith('groupB/') ? groupB : referenceDrug), ...stubs,
   })
   const { code, errors } = compileTemplate({
     source: descriptor.template.content, filename, id: filename, compilerOptions: { mode: 'function' },
@@ -235,20 +238,13 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
   assert.deepEqual(events, [])
 })
 
-test('抽屉内长文原位展开，保存前不丢草稿，取消后可切行和切换视图', async () => {
-  const savedModes = []
-  const hooks = {}
+test('抽屉内长文原位展开，保存前不丢草稿，取消后可切行和关闭抽屉', async () => {
   const options = component('OrderListCell.vue', {
     reactive: Vue.reactive,
-    onBeforeRouteLeave: fn => { hooks.leave = fn },
-    onBeforeRouteUpdate() {}, onActivated() {}, onDeactivated() {},
-    coerceWorkbenchViewMode: value => value || 'workbench',
-    readWorkbenchViewMode: () => null,
-    writeWorkbenchViewMode: (...args) => savedModes.push(args),
+    onActivated() {}, onDeactivated() {},
     ElMessage: { warning() {} },
   })
-  const session = options.detailHook('GroupBList')
-  assert.equal(session.viewMode, 'workbench')
+  const session = options.detailHook()
   session.showRow({ id: 1 })
   const { vm, render } = preview({ drawer: true, detail: true, detailSession: session, saveDetail: async () => false })
   assert.equal(render().children[0].type, 'div')
@@ -256,19 +252,17 @@ test('抽屉内长文原位展开，保存前不丢草稿，取消后可切行�
   assert.equal(render().children[0].type.name, 'ElInput')
   vm.draft = '未保存的输入'
   await vm.submitDetail()
-  assert.equal(hooks.leave(), false)
+  assert.equal(session.canLeave(), false)
   const blocked = []
   const action = { preventDefault: () => blocked.push('prevent'), stopPropagation: () => blocked.push('stop') }
   session.guardListAction(action)
   assert.deepEqual(blocked, ['prevent', 'stop'])
   assert.equal(session.showRow({ id: 2 }), false)
   assert.equal(session.showRow(null), false)
-  session.toggleView()
   assert.equal(session.rowId, 1)
   assert.equal(vm.draft, '未保存的输入')
-  assert.equal(savedModes.length, 0)
   vm.closeDetail()
-  assert.equal(hooks.leave(), true)
+  assert.equal(session.canLeave(), true)
   vm.openDetail()
   session.guardListAction(action)
   assert.equal(vm.active, false)
@@ -279,9 +273,8 @@ test('抽屉内长文原位展开，保存前不丢草稿，取消后可切行�
   assert.equal(session.rowId, null)
   session.showRow({ id: 2 })
   assert.equal(session.rowId, 2)
-  session.toggleView()
+  assert.equal(session.showRow(null), true)
   assert.equal(session.rowId, null)
-  assert.deepEqual(savedModes, [['GroupBList', 'excel']])
 })
 
 test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，挂起的列表回包不移除草稿', async () => {
@@ -289,8 +282,6 @@ test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，�
   const warnings = []
   const fresh = component('OrderListCell.vue', {
     reactive: Vue.reactive,
-    onBeforeRouteLeave: (fn) => { hooks.leave = fn },
-    onBeforeRouteUpdate: (fn) => { hooks.update = fn },
     onActivated: (fn) => { hooks.activate = fn },
     onDeactivated: (fn) => { hooks.deactivate = fn },
     ElMessage: { warning: (message) => warnings.push(message) },
@@ -308,9 +299,8 @@ test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，�
   assert.notEqual(render().children[2].type.name, 'ElDialog')
   vm.openDetail()
   vm.draft = '待保存\n第二行'
-  assert.equal(hooks.leave(), false)
-  assert.equal(hooks.update(), false)
-  assert.equal(warnings.length, 2)
+  assert.equal(detailSession.canLeave(), false)
+  assert.equal(warnings.length, 1)
 
   let applied = false
   const received = detailSession.afterDetail({ items: [] }).then(() => { applied = true })
@@ -324,7 +314,7 @@ test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，�
   await saving
   assert.equal(vm.draft, '待保存\n第二行')
   assert.equal(vm.detailSaving, false)
-  assert.equal(hooks.leave(), false)
+  assert.equal(detailSession.canLeave(), false)
   assert.equal(applied, false)
 
   // 缓存页被暂时隐藏时，弹层不留在别页，回来仍可重试。
@@ -336,7 +326,7 @@ test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，�
   await received
   assert.deepEqual(submissions, ['待保存\n第二行', '待保存\n第二行'])
   assert.deepEqual(events, [])
-  assert.equal(hooks.leave(), true)
+  assert.equal(detailSession.canLeave(), true)
   vm.openDetail()
   hooks.deactivate()
   hooks.activate()
@@ -397,50 +387,64 @@ for (const [page, save] of [
   ['groupB/GroupBList.vue', 'saveGroupBOrder'],
   ['referenceDrug/ReferenceDrugList.vue', 'saveReferenceDrug'],
 ]) {
-  test(`${page} 工作台不逐格创建编辑组件，Excel 点击编号才进抽屉，勾选和拖选不打开`, () => {
+  test(`${page} 保存失败不改变分页，连续翻页只执行最后一次`, async () => {
+    const options = component(page)
+    const loads = []
+    let saved = false
+    const vm = {
+      ...options.data(), ...options.methods,
+      listQuery: { page: 3, limit: 50 },
+      detailSession: { canLeave: () => true },
+      flushAllEdits: async () => saved,
+      flushViewEdits: async () => saved,
+      getList({ flushEditor }) { loads.push([this.listQuery.page, this.listQuery.limit, flushEditor]) },
+    }
+    await vm.changePage(1, 100)
+    assert.deepEqual(vm.listQuery, { page: 3, limit: 50 })
+    saved = true
+    await Promise.all([vm.changePage(2), vm.changePage(4)])
+    assert.deepEqual(loads, [[4, 50, false]])
+  })
+
+  test(`${page} 工作台与 Excel 只挂一张表，拖选不进抽屉，Excel 从详情进入`, async () => {
     const options = component(page)
     const row = { id: 1, status: '待开展' }
-    const detailSession = { rowId: null, viewMode: 'workbench', guardListAction() {}, showRow: item => { detailSession.rowId = item?.id ?? null } }
+    const detailSession = { rowId: null, canLeave: () => true, guardListAction() {}, showRow(item) { this.rowId = item?.id ?? null; return true } }
     const vm = {
       ...options.data(), list: [row], listQuery: {}, detailSession, headerMenuStates: {},
-      canEdit: true, canEditCells: true, canManage: true, canEditRemark: true, remarkMax: 1000,
+      viewMode: 'workbench', canEdit: true, canEditCells: true, canManage: true, canEditOrder: false, remarkMax: 1000,
+      get isExcelMode() { return this.viewMode === 'excel' },
+      flushAllEdits: async () => true, flushPendingSheetEdits: async () => true,
+      openDrawer(item) { this.editingRow = item; this.editingId = item.id },
       workbenchRowClickIgnored: event => event?.ignored,
     }
     for (const [key, method] of Object.entries(options.methods)) vm[key] = method.bind(vm)
     for (const [key, get] of Object.entries(options.computed)) {
       if (!(key in vm) && !['userInfo', 'canEditOrder'].includes(key)) Object.defineProperty(vm, key, { get })
     }
-    function columns() {
+    function table() {
       const panel = options.render(vm, []).children.find(node => node.type.name === 'WorkbenchTableCard')
-      const table = panel.children.default().find(node => node.type === 'div').children[0]
-      return table.children.default().flatMap(node => Array.isArray(node.children) ? node.children : [node])
-        .filter(node => node.type.name === 'ElTableColumn')
+      const tables = panel.children.default().find(node => node.type === 'div').children
+        .filter(node => ['WorkbenchDataTable', 'WorkbenchSheet'].includes(node.type.name))
+      assert.equal(tables.length, 1)
+      return tables[0]
     }
-    const editors = () => columns().filter(col => col.children?.default?.({ row })[0]?.type.name === 'OrderListCell')
-    assert.equal(editors().length, 0)
-    vm.openRow(row, {}, { ignored: true })
-    if (page.includes('referenceDrug')) vm.openRow(row, { type: 'selection' })
-    assert.equal(vm.editingRow, null)
-    vm.openRow(row, {})
-    assert.equal(vm.editingRow, row)
-    if (page.includes('groupB')) {
-      assert.ok(vm.editorSections.some(section => section.fields.some(field => field.editable)))
-      row.status = '结题'
-      assert.ok(vm.editorSections.every(section => section.fields.every(field => !field.editable)))
-      row.status = '待开展'
-    }
-    detailSession.rowId = null
-    detailSession.viewMode = 'excel'
-    vm.openRow(row, {})
-    assert.equal(vm.editingRow, null)
-    assert.equal(editors().length, page.includes('groupB') ? 12 : 9)
-    const id = columns().find(col => ['group_b_order_id', 'ref_no'].includes(col.props.prop))
-    id.children.default({ row })[0].props.onClick({ stopPropagation() {} })
-    assert.equal(vm.editingRow, row)
-    vm.list = [{ id: 2 }]
-    vm.onPageLoaded({})
+    const light = table()
+    assert.equal(light.type.name, 'WorkbenchDataTable')
+    await light.props.onRowClick(row, {}, { ignored: true })
+    if (page.includes('referenceDrug')) await light.props.onRowClick(row, { type: 'selection' })
     assert.equal(detailSession.rowId, null)
+    vm.viewMode = 'excel'
+    const grid = table()
+    assert.equal(grid.type.name, 'WorkbenchSheet')
+    assert.equal(grid.props.onRowClick, undefined)
+    const [actions] = grid.children.actions({ row })
+    await actions.children[0].props.onClick({ stopPropagation() {} })
+    assert.equal(vm.editingRow, row)
   })
+
+  // B 组改用抽屉副本和逐行保存队列，失败、重试及终态锁在 groupBInteraction 中验证。
+  if (page.includes('groupB')) continue
 
   test(`${page} 保存失败回到原值，保留其他字段`, async () => {
     const calls = []
@@ -456,7 +460,7 @@ for (const [page, save] of [
     const row = vm.list[0]
     row.project_level = '加急'
     await vm.commitCell(row, 'project_level')
-    assert.deepEqual(calls, [{ id: 1, project_level: '加急' }])
+    assert.deepEqual(structuredClone(calls), [{ id: 1, project_level: '加急', _expected: { project_level: '普通' } }])
     assert.equal(row.project_level, '普通')
     assert.equal(row.remark, '原备注')
   })
@@ -484,6 +488,6 @@ for (const [page, save] of [
     assert.equal(await vm.commitCell(row, 'remark', ''), true)
     assert.equal(row.remark, '')
     assert.equal(refreshes, 1)
-    assert.deepEqual(calls, [{ id: 1, remark: '' }, { id: 1, remark: '' }])
+    assert.deepEqual(structuredClone(calls), Array(2).fill({ id: 1, remark: '', _expected: { remark: '原备注' } }))
   })
 }

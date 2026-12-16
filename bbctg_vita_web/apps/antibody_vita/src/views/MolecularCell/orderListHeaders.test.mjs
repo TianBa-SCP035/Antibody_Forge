@@ -1,11 +1,63 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu'
+import workbenchDrawerMixin from '#/components/workbench/workbenchDrawerMixin'
+import workbenchCrudMixin from '#/components/workbench/workbenchCrudMixin'
 import { listPageMixin, listRequestMixin } from '#/utils/listPage'
+import * as groupA from './groupA/groupAColumns.js'
+import * as groupB from './groupB/groupBColumns.js'
+import * as referenceDrug from './referenceDrug/referenceDrugColumns.js'
+import * as lnp from './lnp/lnpOrderColumns.js'
+
+const schemas = { groupA, groupB, referenceDrug, lnp }
+const hooks = registerHooks({
+  resolve(id, context, next) {
+    if (id === './shiftHeld') return { shortCircuit: true, url: 'data:text/javascript,' }
+    if (id === '#/constants/storageKeys' && context.parentURL.endsWith('/viewMode.ts')) {
+      return { shortCircuit: true, url: 'data:text/javascript,export const WORKBENCH_VIEW_MODE_PREFIX="test:"' }
+    }
+    return next(id, context)
+  },
+})
+const { default: workbenchExcelMixin } = await import('#/components/workbench/workbenchExcelMixin')
+hooks.deregister()
+
+for (const [path, ranges] of [
+  ['library/LibraryConstructionList.vue', ['instrumentRange', 'startedRange', 'finishedRange']],
+  ['transfection/TransfectionList.vue', ['transfectedRange', 'finishedRange']],
+]) {
+  test(`${path} 查询右键和重置共用入口，保留视图和每页 500 条`, () => {
+    const { descriptor } = parse(readFileSync(new URL(path, import.meta.url), 'utf8'), { filename: path })
+    assert.match(descriptor.template.content, /@contextmenu\.prevent="resetFilters"/)
+    assert.match(descriptor.template.content, /@click="resetFilters">重置<\/el-button>/)
+    const { scriptAst } = compileScript(descriptor, { id: path })
+    const query = scriptAst.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'emptyQuery')
+    const options = scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
+    const reset = options.find(node => node.key.name === 'methods').value.properties.find(node => node.key.name === 'resetFilters')
+    const extract = node => descriptor.script.content.slice(node.start, node.end)
+    const vm = {
+      ...runInNewContext(`${extract(query)}\n({${extract(reset)}})`),
+      listQuery: { page: 7, limit: 500, status: 'x', sort_dir: 'desc', sort_field: 'status' },
+      viewMode: 'excel', headerFilters: { status: { values: ['x'] } },
+      clearHeaderFilters: workbenchHeaderMenuMixin.methods.clearHeaderFilters,
+      persistListFilters() {}, getList() { this.queried = true },
+    }
+    for (const key of ranges) vm[key] = ['2026-01-01', '2026-01-02']
+    vm.resetFilters()
+    assert.equal(vm.listQuery.page, 1)
+    assert.equal(vm.listQuery.limit, 500)
+    assert.equal(vm.viewMode, 'excel')
+    for (const key of ['sort_field', 'sort_dir', 'status']) assert.equal(vm.listQuery[key], '')
+    for (const key of ranges) assert.equal(vm[key].length, 0)
+    assert.deepEqual(vm.headerFilters, {})
+    assert.ok(vm.queried)
+  })
+}
 
 for (const [name, path, count, width, quickTop, titleTerms] of [
   ['A组', 'groupA/GroupAList.vue', 11, 240, {
@@ -30,25 +82,29 @@ for (const [name, path, count, width, quickTop, titleTerms] of [
     const source = readFileSync(new URL(path, import.meta.url), 'utf8')
     const { descriptor, errors } = parse(source, { filename: path })
     assert.deepEqual(errors, [])
-    const { scriptAst } = compileScript(descriptor, { id: path })
-    const fields = scriptAst.flatMap((node) => node.declarations || [])
-      .find((node) => node.id.name === 'HEADER_COLUMNS').init.properties.map((item) => item.key.name)
+    const schema = schemas[path.split('/')[0]]
+    const fields = Object.keys(schema.HEADER_MENU_COLUMNS)
     const template = descriptor.template.content
     assert.deepEqual(compileTemplate({ source: template, filename: path, id: path }).errors, [])
     assert.equal(fields.length, count)
     assert.ok(fields.includes('target_name'))
-    assert.deepEqual([...template.matchAll(/column-key="(\w+)"/g)].map((match) => match[1]), fields)
-    assert.deepEqual([...template.matchAll(/headerMenuStates\.(\w+)/g)].map((match) => match[1]), fields)
-    assert.match(template, /@header-click="onTableHeaderClick"/)
+    const columns = schema.groupBTableLayout?.(true).columns || schema.WORKBENCH_COLUMNS
+    assert.ok(fields.every(key => columns.some(column => column.key === key)))
+    assert.ok(fields.every(key => schema.SHEET_COLUMNS.some(column => column.key === key)))
+    assert.match(template, /:header-menu-states="headerMenuStates"/)
+    assert.match(template, /@header-menu="openHeaderMenu"/)
     assert.match(template, /WorkbenchHeaderFilterChip v-bind="headerChipBind"/)
     assert.match(template, /WorkbenchHeaderMenu v-bind="headerMenuBind"/)
     const keywordFilter = template.match(/<WorkbenchKeywordFilter\b[\s\S]*?>/)[0]
     assert.match(keywordFilter, /v-bind="quickFilterBind"/)
     assert.match(keywordFilter, /placeholder="[^"]*\/ 关键词"/)
     for (const term of titleTerms) assert.match(keywordFilter, new RegExp(`title="[^"]*${term}`))
-    assert.ok(template.includes(`label="操作" width="${width}"`))
+    assert.equal(columns.find(col => col.key === 'actions').width, width)
     assert.doesNotMatch(template, /mol-round-action|\bround\b/)
-    assert.equal([...template.matchAll(/class="list-table-action-btn" plain[^>]+>(开始|完成)</g)].length, 2)
+    for (const table of ['WorkbenchDataTable', 'WorkbenchSheet']) {
+      const content = template.split(`<${table}`)[1].split(`</${table}>`)[0]
+      assert.equal([...content.matchAll(/class="list-table-action-btn" plain[^>]+>(开始|完成)</g)].length, 2)
+    }
 
     const vm = listPage(path, {})
     assert.equal(vm.headerMenuColumns.target_name.type, 'text')
@@ -58,10 +114,10 @@ for (const [name, path, count, width, quickTop, titleTerms] of [
     )
     assert.deepEqual(JSON.parse(JSON.stringify(tops)), quickTop)
     assert.deepEqual(
-      Object.keys(vm.listQuery),
+      Object.keys(vm.listQuery).sort(),
       name === '对照药'
-        ? ['page', 'limit', 'keyword', 'sort_field', 'sort_dir']
-        : ['page', 'limit', 'keyword', 'sort_field', 'sort_dir', 'status'],
+        ? ['keyword', 'limit', 'page', 'sort_dir', 'sort_field']
+        : ['keyword', 'limit', 'page', 'sort_dir', 'sort_field', 'status'],
     )
   })
 }
@@ -77,18 +133,23 @@ function listPage(path, api) {
   const script = descriptor.script.content.slice(imports.at(-1).end)
   const page = runInNewContext(`${script.replace('export default', 'const page =')}\npage`, {
     ...Object.fromEntries(bindings),
-    listPageMixin,
+    ...schemas[path.split('/')[0]],
+    listPageMixin, workbenchDrawerMixin, workbenchCrudMixin, workbenchExcelMixin,
     workbenchHeaderMenuMixin,
     orderListHeaders: runInNewContext(`(${headers.slice(headers.indexOf('function orderListHeaders'))})`),
     notifyApiError(error) { throw error },
     ...api,
   })
   const vm = {
-    $refs: {}, canEdit: true, canEditCells: true, canManage: true,
-    detailSession: { afterDetail: (data) => data },
+    $options: page, $refs: {}, canEdit: true, canEditCells: true, canManage: true,
+    detailSession: { afterDetail: (data) => data, canLeave: () => true },
   }
-  for (const part of [listRequestMixin, ...page.mixins, page]) {
-    Object.assign(vm, part.data?.(), part.methods)
+  vm.$data = vm
+  for (const part of [listRequestMixin, workbenchExcelMixin.mixins[0], ...page.mixins, page]) {
+    Object.assign(vm, part.data?.call(vm), part.methods)
+    for (const [key, get] of Object.entries(part.computed || {})) {
+      if (!(key in vm)) Object.defineProperty(vm, key, { get, configurable: true })
+    }
   }
   listRequestMixin.created.call(vm)
   return vm
@@ -108,13 +169,16 @@ for (const [name, path, save, fetch] of [
       },
     })
     vm.list = [{ id: 1, project_level: '普通' }]
-    vm.onPageLoaded({ page: 2, stats: { 待开展: 2 } })
+    vm.listQuery.page = 2
+    if (name === 'B组') vm.acceptListRows()
+    else vm.onPageLoaded({ page: 2, stats: { 待开展: 2 } })
     vm.headerFilters.project_level = { values: ['普通'] }
     vm.listQuery.sort_field = 'ordered_by'
     vm.listQuery.sort_dir = 'desc'
     if (vm.selectedRows) vm.onSelectionChange([...vm.list])
     vm.list[0].project_level = '加急'
-    await vm.commitCell(vm.list[0], 'project_level')
+    await vm.persistRow(vm.list[0], 'project_level')
+    await new Promise(setImmediate)
     assert.equal(queries.length, 1)
     assert.equal(queries[0].page, 2)
     assert.equal(queries[0].field_filters[0].values[0], '普通')
@@ -135,16 +199,18 @@ test('只按项目等级排序也会重查，保留其他格子尚未保存的�
       items: [{ id: 2 }, { id: 1, project_level: '加急' }], total: 2,
     }),
   })
-  vm.list = [{ id: 1, project_level: '普通' }, { id: 2 }]
-  vm.onPageLoaded({})
+  vm.list = [{ id: 1, project_level: '普通' }, { id: 2, remark: '' }]
+  vm.acceptListRows()
+  vm.editingId = 2
+  vm.editingRow = { ...vm.list[1], remark: '未保存' }
   vm.listQuery.sort_field = 'project_level'
   vm.listQuery.sort_dir = 'asc'
   vm.list[0].project_level = '加急'
-  vm.list[1].remark = '未保存'
-  await vm.commitCell(vm.list[0], 'project_level')
+  await vm.persistRow(vm.list[0], 'project_level')
+  await new Promise(setImmediate)
   assert.equal(vm.list[0].id, 2)
-  assert.equal(vm.list[0].remark, '未保存')
-  assert.equal(vm.baselines[2].remark, '')
+  assert.equal(vm.editingRow.remark, '未保存')
+  assert.equal(vm.rowBaselines.get(2).remark, '')
 })
 
 test('A组无筛选时点击开始也会重新取状态卡计数', async () => {
@@ -246,7 +312,7 @@ test('对照药：有关键词时保存无关字段及时间不重查，仍能�
     excelTimestamp: () => 'T',
     exportReferenceDrugs: ({ ids }) => { downloaded = Array.from(ids) },
   })
-  vm.$refs.listTable = { clearSelection() { cleared++ } }
+  vm.$refs.workbenchTable = { clearSelection() { cleared++ } }
   vm.listQuery.keyword = 'REF'
   vm.list = [{ id: 1, ref_no: 'REF-1' }, { id: 2, ref_no: 'REF-2' }]
   vm.onPageLoaded({})
@@ -274,7 +340,7 @@ test('对照药：修改关键词搜索字段或当前排序字段仍重查并�
       return { items: [], total: 0 }
     },
   })
-  vm.canEditOrder = true
+  Object.defineProperty(vm, 'canEditOrder', { value: true })
   vm.listQuery.keyword = '旧值'
   for (const key of ['target_name', 'antibody_name', 'heavy_chain_name', 'light_chain_name', 'ordered_by', 'remark']) {
     vm.list = [{ id: 1, [key]: '旧值' }]

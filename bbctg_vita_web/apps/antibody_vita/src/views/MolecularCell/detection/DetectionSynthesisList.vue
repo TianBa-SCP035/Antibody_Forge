@@ -215,7 +215,7 @@
       v-model="drawerVisible"
       compact-detail
       size="min(560px, 100vw)"
-      label-width="96px"
+      label-width="92px"
       title-mark
       :title="detailDrawerTitle"
       :meta="detailDrawerMeta"
@@ -459,6 +459,9 @@ export default {
       const info = useUserStore().userInfo
       return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
     },
+    canEditSheet() {
+      return this.canEditStatus || this.canManage
+    },
     tableLayout() {
       return detectionTableLayout(this.canManage)
     },
@@ -658,6 +661,7 @@ export default {
       event.returnValue = ''
     },
     async prepareRouteLeave() {
+      if (this.detailSession && !this.detailSession.canLeave()) return false
       if (this.leaveApprovedSeq === this.openSeq) return true
       if (this.leaveGuardPromise) return this.leaveGuardPromise
       const task = (async () => {

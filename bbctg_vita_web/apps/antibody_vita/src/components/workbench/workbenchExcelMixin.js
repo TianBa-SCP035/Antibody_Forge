@@ -91,6 +91,10 @@ export default {
     isExcelMode() {
       return this.viewMode === EXCEL_VIEW
     },
+    // 有独立管理列的页面可放行批量操作入口，实际写入仍逐格检查 sheetCellLockReason。
+    canEditSheet() {
+      return this.canEdit
+    },
     sheetStringMax() {
       return fieldStringMax(this.$options.workbenchFields)
     },
@@ -261,7 +265,7 @@ export default {
       return this.cloneSheetValue(row?.[key])
     },
     restoreSheetEditValue(row, key, value) {
-      if (key === 'target_codes') {
+      if (key === 'target_codes' && this.workbenchField(key)?.type === 'target_codes') {
         row.target_codes = uniqueTargetCodes(value)
         return
       }
@@ -430,7 +434,7 @@ export default {
         return
       }
       this.restoreSheetEditValue(row, key, result.value)
-      if (TARGET_KEYS.includes(key) && !await this.applySheetTargetText(row, key, originalValue)) return
+      if (TARGET_KEYS.includes(key) && this.applySheetTargetText && !await this.applySheetTargetText(row, key, originalValue)) return
       return this.persistRow(row, key)
     },
     sheetValidationMessage(key, reason) {
@@ -644,7 +648,7 @@ export default {
     },
     /** Delete 清空选区：不可编辑的格子跳过，其余和粘贴一样整批校验、一次提交。 */
     async clearSelectedSheetCells() {
-      if (!this.canEdit) return
+      if (!this.canEditSheet) return
       const range = this.normalizedSheetRange()
       if (!range || !await this.flushPendingSheetEdits()) return
       const cells = []
@@ -677,7 +681,7 @@ export default {
      * 返回 false 时不截行，由页面自己定位行（如按单号匹配）。
      */
     async prepareSheetPaste(event, labelToKey, { limitRows = true } = {}) {
-      if (!this.canEdit) return null
+      if (!this.canEditSheet) return null
       if (event.target?.closest?.('input, textarea')) return null
       const plain = event.clipboardData?.getData('text/plain') || ''
       const grid = readClipboardGrid(event.clipboardData)
@@ -754,12 +758,12 @@ export default {
     /** 一行这些字段要提交的值：靶点编号和名称成对提交，空串存空值。页面要另行组装时覆写。 */
     rowPayload(row, fields) {
       const keys = new Set(fields)
-      if (TARGET_KEYS.some((key) => keys.has(key)) && TARGET_KEYS.every((key) => this.workbenchField(key))) {
+      if (this.workbenchField('target_codes')?.type === 'target_codes' && TARGET_KEYS.some((key) => keys.has(key)) && this.workbenchField('target_name')) {
         TARGET_KEYS.forEach((key) => keys.add(key))
       }
       const payload = { id: row.id }
       keys.forEach((key) => {
-        if (key === 'target_codes') payload[key] = uniqueTargetCodes(row[key])
+        if (key === 'target_codes' && this.workbenchField(key)?.type === 'target_codes') payload[key] = uniqueTargetCodes(row[key])
         else payload[key] = row[key] === '' ? null : (row[key] ?? null)
       })
       return payload
@@ -1132,7 +1136,7 @@ export default {
      * 确认框列出要恢复的内容，确认后按原文字重新保存。撤回本身不再记撤回。
      */
     async undoSheetEdit() {
-      if (!this.canEdit || this.sheetUndoBusy) return
+      if (!this.canEditSheet || this.sheetUndoBusy) return
       this.sheetUndoBusy = true
       try {
         await this.runSheetUndo()

@@ -12,6 +12,7 @@ import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHea
 import * as calendar from '../../../utils/calendarWeek.js'
 import { listPageMixin, listRequestMixin } from '../../../utils/listPage.js'
 import { canHold, canManageModule } from '../../../utils/molecularManage.ts'
+import { WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 const manage = 'molecular.lnp.manage'
@@ -36,7 +37,7 @@ function loadPage(filename, key) {
   function create(accessCodes = [view], services = {}, info = {}) {
     const userInfo = { accessCodes, ...info }
     const page = runInNewContext(`${body}\npage`, {
-      ...bindings, ...calendar, hasAccessCode, canHold, canManageModule, workbenchExcelMixin,
+      ...bindings, ...calendar, hasAccessCode, canHold, canManageModule, workbenchExcelMixin, WORKBENCH_COLUMNS,
       useUserStore: () => ({ userInfo }), orderListHeaders: (_, headerMenuColumns) => ({ headerMenuColumns }), showPrepVolume: String,
       SHEET_EDITABLE: new Set(['library_no']), ElMessage: { success() {} },
       notifyApiError(error) { throw error },
@@ -69,6 +70,7 @@ async function display(vm, row) {
       controls[name] = props
       const children = slots.default?.({ row })
       if (name === 'ElTable') return h('div', children)
+      if (name === 'WorkbenchDataTable') return h('div', props.columns.flatMap(col => slots[col.key]?.({ row }) || []))
       if (name === 'ElButton') buttons.push(children[0].children.trim())
       return [
         children, slots.actions?.({ row }), slots.footer?.(), slots.reference?.(), slots['after-fields']?.(),
@@ -102,7 +104,7 @@ test('下单只读显示日期、类型和状态；有权时保留可复制的�
   const row = { id: 1, mrna_type: '示例类型', build_started_on: '2026-01-01' }
   const vm = order.create()
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, [])
+  assert.deepEqual(read.buttons, ['显示字段', '恢复默认列序和显示字段'])
   assert.match(read.html, /示例类型/)
   assert.match(read.html, /构建开始 2026-01-01/)
   assert.equal(read.controls.WorkbenchStatusEditor.editable, false)

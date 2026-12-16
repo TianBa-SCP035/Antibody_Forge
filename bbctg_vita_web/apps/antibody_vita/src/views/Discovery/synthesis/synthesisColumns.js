@@ -900,7 +900,8 @@ export function synthesisActionWidth(rows, layoutFor) {
     const { claim, direct, menu } = layoutFor(row);
     return Math.max(max, Number(claim) + direct.length + Number(menu.length > 0));
   }, 0);
-  return 88 + extra * 66;
+  // large 单元格左右各 16px，另留外框与缩放取整余量。
+  return 34 + (1 + extra) * 66;
 }
 
 const SYNTHESIS_WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [

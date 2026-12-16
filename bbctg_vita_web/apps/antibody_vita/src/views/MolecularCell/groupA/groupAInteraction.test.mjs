@@ -1,17 +1,56 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 
 import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
-import workbenchDrawerMixin from '#/components/workbench/workbenchDrawerMixin'
 import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu'
 import { hasAccessCode } from '#/utils/accessCode'
+import { isUnauthorizedError } from '#/utils/auth-session'
 import { listPageMixin, listRequestMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { canManageModule } from '#/utils/molecularManage'
+
+import * as groupAColumns from './groupAColumns.js'
+
+if (typeof globalThis.window === 'undefined') {
+  globalThis.window = { addEventListener() {}, removeEventListener() {} }
+}
+if (typeof globalThis.requestAnimationFrame === 'undefined') {
+  globalThis.requestAnimationFrame = () => 0
+}
+if (typeof globalThis.cancelAnimationFrame === 'undefined') {
+  globalThis.cancelAnimationFrame = () => {}
+}
+if (typeof globalThis.document === 'undefined') {
+  globalThis.document = { activeElement: null, addEventListener() {}, removeEventListener() {} }
+}
+if (typeof globalThis.HTMLElement === 'undefined') globalThis.HTMLElement = class HTMLElement {}
+if (typeof globalThis.HTMLInputElement === 'undefined') globalThis.HTMLInputElement = class HTMLInputElement {}
+
+const hooks = registerHooks({
+  resolve(id, context, next) {
+    if (id === './shiftHeld') return { shortCircuit: true, url: 'data:text/javascript,' }
+    if (id === 'element-plus') {
+      return {
+        shortCircuit: true,
+        url: 'data:text/javascript,export const ElMessage = { success(){}, warning(){}, info(){}, error(){} }; export const ElMessageBox = { async confirm(){ return "confirm" } };',
+      }
+    }
+    if (id === '#/constants/storageKeys' && context.parentURL.endsWith('/viewMode.ts')) {
+      return { shortCircuit: true, url: 'data:text/javascript,export const WORKBENCH_VIEW_MODE_PREFIX="test:"' }
+    }
+    return next(id, context)
+  },
+})
+const { EXCEL_VIEW, WORKBENCH_VIEW } = await import('../../../components/workbench/viewMode.ts')
+const { default: workbenchExcelMixin } = await import('../../../components/workbench/workbenchExcelMixin.js')
+const { default: workbenchDrawerMixin } = await import('../../../components/workbench/workbenchDrawerMixin.js')
+const sheetSelectionMixin = workbenchExcelMixin.mixins[0]
+hooks.deregister()
 
 const filename = 'GroupAList.vue'
 const source = readFileSync(new URL(filename, import.meta.url), 'utf8')
@@ -32,30 +71,94 @@ const PAGE = 'molecular.page.group_a'
 const EDIT = 'molecular.group_a.edit'
 const MANAGE = 'molecular.group_a.manage'
 
-// 运行页面、真实工作台队列和分页；不挂载 Element Plus，不访问接口。
+function flattenMixins(mixins = []) {
+  const out = []
+  for (const item of mixins) {
+    if (!item) continue
+    if (item.mixins?.length) out.push(...flattenMixins(item.mixins))
+    out.push(item)
+  }
+  return out
+}
+
+// 运行页面、真实工作台队列、真 Excel 混入和分页；不挂载 Element Plus / VXE，不访问接口。
 function page(accessCodes = [PAGE, EDIT], api = {}) {
   const options = runInNewContext(`${script}\npage`, {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(item => [item.local.name, {}]))),
-    listTableLockMixin, listPageMixin, workbenchDrawerMixin, workbenchHeaderMenuMixin, hasAccessCode, canManageModule,
+    ...groupAColumns,
+    EXCEL_VIEW,
+    WORKBENCH_VIEW,
+    listTableLockMixin,
+    listPageMixin,
+    workbenchExcelMixin,
+    workbenchDrawerMixin,
+    workbenchHeaderMenuMixin,
+    hasAccessCode,
+    isUnauthorizedError,
+    canManageModule,
     orderListHeaders: runInNewContext(`(${headers.slice(headers.indexOf('function orderListHeaders'))})`),
-    GROUP_A_PAGE: PAGE, GROUP_A_EDIT: EDIT, useUserStore: () => ({ userInfo: { accessCodes } }),
-    document: { activeElement: null }, notifyApiError(error) { throw error },
+    GROUP_A_PAGE: PAGE,
+    GROUP_A_EDIT: EDIT,
+    useUserStore: () => ({ userInfo: { accessCodes } }),
+    useDrawerRouteGuard: () => {},
+    ElMessage: { success() {}, warning() {}, info() {}, error() {} },
+    ElMessageBox: { confirm: async () => 'confirm' },
+    document: { activeElement: null },
+    notifyApiError(error) { throw error },
     ...api,
   })
-  const vm = { canOpenSynthesis: false, canOpenTransfection: false }
-  for (const part of [listRequestMixin, ...options.mixins, options]) {
-    Object.assign(vm, part.data?.())
+  const vm = {
+    $options: options,
+    $refs: {},
+    $nextTick: (fn) => Promise.resolve().then(fn),
+    canOpenSynthesis: false,
+    canOpenTransfection: false,
+  }
+  for (const part of [listRequestMixin, ...flattenMixins(options.mixins), options]) {
+    Object.assign(vm, part.data?.call(vm))
     for (const [key, method] of Object.entries(part.methods || {})) vm[key] = method.bind(vm)
     for (const [key, getter] of Object.entries(part.computed || {})) {
-      if (!(key in vm)) Object.defineProperty(vm, key, { get: getter.bind(vm) })
+      if (!(key in vm)) Object.defineProperty(vm, key, { get: getter.bind(vm), configurable: true })
     }
   }
   listRequestMixin.created.call(vm)
+  vm.sheetColumns = groupAColumns.SHEET_COLUMNS
+  vm.sheetBatchEdit = null
+  vm.sheetUndoBusy = false
+  vm.sheetUndoStack = []
+  vm.viewMode = WORKBENCH_VIEW
+  vm.selectTouchedSheetCells = async () => {}
   vm.list = [
-    { id: 1, system_order_no: 'A', target_name: '名称', target_codes: ['X', 'Y'], conclude_date: null,
-      detection_remark: '第一行\n第二行', strategy_url: 'https://example.test', files: [] },
-    { id: 2, system_order_no: 'B' },
+    {
+      id: 1,
+      group_a_order_id: 'AGR-1',
+      system_order_no: 'A',
+      source_order_no: 'SRC-1',
+      target_name: '名称',
+      target_codes: ['X', 'Y'],
+      status: '待构建',
+      start_date: null,
+      conclude_date: null,
+      detection_remark: '第一行\n第二行',
+      strategy_url: 'https://example.test',
+      files: [],
+    },
+    {
+      id: 2,
+      group_a_order_id: 'AGR-2',
+      system_order_no: 'B',
+      source_order_no: 'SRC-2',
+      target_name: '靶点B',
+      target_codes: ['Z'],
+      status: '构建中',
+      start_date: '2026-01-02',
+      conclude_date: null,
+      detection_remark: '',
+      strategy_url: '',
+      files: [],
+    },
   ]
+  vm.list.forEach((row) => vm.updateRowBaseline(row))
   vm.openDrawer(vm.list[0])
   vm.field = (key) => {
     const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
@@ -72,6 +175,8 @@ test('A组普通字段直接用抽屉控件，保留分组层次、长文本纵�
   const vm = page()
   const drawer = render(vm, []).children.find(node => node.type.name === 'WorkbenchDrawer')
   assert.ok('compact-detail' in drawer.props)
+  assert.equal(drawer.props.size, 'min(560px, 100vw)')
+  assert.equal(drawer.props['label-width'], '92px')
   assert.equal(vm.editorSections[0].title, '工单')
   assert.equal(vm.editorSections[0].queue, true)
   assert.deepEqual([...vm.editorSections].map(item => item.title), ['工单', '项目', '改造与策略'])
@@ -117,12 +222,12 @@ test('只读值使用 drawer-readonly、空白回退占位且可复制，地址�
 })
 
 test('A组只读态不渲染新建、上传和删除写操作，空附件槽显示占位，保存方法复核权限', () => {
-  const template = descriptor.template.content
-  assert.match(template, /<ElButton v-if="canEdit"[^>]+@click="createOrder">新建/)
-  assert.match(template, /<ElUpload\s+v-if="canEdit"[\s\S]*?class="strategy-upload"/)
-  assert.equal(template.match(/<ElUpload[\s\S]*?v-if="canEdit"/g)?.length, 2)
-  assert.equal(template.match(/@click="downloadFile\((file|sheet), \$event\)"/g)?.length, 2)
-  assert.equal(template.match(/<ElButton v-if="canEdit" link type="danger"/g)?.length, 2)
+  const tpl = descriptor.template.content
+  assert.match(tpl, /<ElButton v-if="canEdit"[^>]+@click="createOrder">新建/)
+  assert.match(tpl, /<ElUpload\s+v-if="canEdit"[\s\S]*?class="strategy-upload"/)
+  assert.equal(tpl.match(/<ElUpload[\s\S]*?v-if="canEdit"/g)?.length, 2)
+  assert.equal(tpl.match(/@click="downloadFile\((file|sheet), \$event\)"/g)?.length, 2)
+  assert.equal(tpl.match(/<ElButton v-if="canEdit" link type="danger"/g)?.length, 2)
 
   const readonly = page([PAGE])
   const drawer = render(readonly, []).children.find(node => node.type.name === 'WorkbenchDrawer')
@@ -130,10 +235,10 @@ test('A组只读态不渲染新建、上传和删除写操作，空附件槽显�
   assert.doesNotMatch(afterHtml, /ElUpload/)
   assert.match(afterHtml, /drawer-readonly/)
 
-  const script = descriptor.script.content
-  assert.match(script, /if \(!this\.canEdit \|\| this\.creating\) return/)
-  assert.match(script, /if \(!this\.canEdit \|\| !this\.editingRow\?\.id \|\| this\.fileBusy\) return/)
-  assert.match(script, /async removeFile\(file\) \{\s+if \(!this\.canEdit\) return/)
+  const srcScript = descriptor.script.content
+  assert.match(srcScript, /if \(!this\.canEdit \|\| this\.creating\) return/)
+  assert.match(srcScript, /if \(!this\.canEdit \|\| !this\.editingRow\?\.id \|\| this\.fileBusy\) return/)
+  assert.match(srcScript, /async removeFile\(file\) \{\s+if \(!this\.canEdit\) return/)
 })
 
 test('基线不变不发请求，单字段保存附带 _expected（含数组与空值），清空编号、改名称和多行文本各自保存', async () => {
@@ -319,10 +424,12 @@ test('A组每页50条起锁表头，表头筛选在查询前，固定操作与�
   assert.match(tpl, /:height="listTableHeight"/)
   assert.doesNotMatch(tpl, /page-sizes/)
   assert.match(tpl, /<WorkbenchKeywordFilter[\s\S]*?v-bind="quickFilterBind"[\s\S]*?placeholder="工单号 \/ 关键词"[\s\S]*?title="搜索内部工单号、系统订单号、原订单号、项目编号、靶点、PM、小鼠品系、转染单号、来源改造单号"/)
-  assert.match(tpl, /<ElTableColumn column-key="target_name" prop="target_name" label="靶点"/)
   assert.match(tpl, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
-  assert.match(tpl, /label="操作" width="240" align="center" fixed="right" :resizable="false" class-name="action-column-cell"/)
+  assert.match(tpl, /<WorkbenchDataTable\s+v-if="viewMode === 'workbench'"/)
+  assert.match(tpl, /<WorkbenchSheet\s+v-else/)
   assert.match(tpl, /size="min\(560px, 100vw\)"/)
+  assert.equal(groupAColumns.FIELDS.target_name.label, '靶点')
+  assert.equal(groupAColumns.WORKBENCH_COLUMNS.find(col => col.key === 'actions').width, 240)
 
   const vm = page()
   assert.equal(vm.listQuery.limit, 20)
@@ -444,39 +551,62 @@ test('标题摘要展示状态、项目靶点PM与验证单/转染单；拖选�
   assert.equal(warnings.length, 1)
 })
 
-test('A组缓存页通过组合式守卫等补存，失败留在原页，成功切出清理抽屉', async () => {
-  const hooks = {}
+test('A组通过单一路由守卫 prepareRouteLeave / finishRouteLeave 等补存，不重复注册路由钩子，失败留在原页，成功切出清理抽屉', async () => {
+  const srcScript = descriptor.script.content
+  assert.doesNotMatch(srcScript, /onBeforeRouteLeave|onBeforeRouteUpdate/)
+  assert.match(srcScript, /useDrawerRouteGuard\(\)/)
+
   let save = Promise.withResolvers()
+  const warnings = []
+  let guardCount = 0
+  let activeGuard = null
   const vm = page(undefined, {
-    getCurrentInstance: () => ({ proxy: vm }),
-    onBeforeRouteLeave: (guard) => { hooks.leave = guard },
-    onBeforeRouteUpdate: (guard) => { hooks.update = guard },
+    ElMessage: { warning: (msg) => warnings.push(msg), success() {}, info() {} },
     saveGroupAOrder: () => save.promise,
     notifyApiError() {},
   })
-  vm.setupRoute()
+  vm.$router = {
+    beforeResolve(fn) {
+      guardCount += 1
+      activeGuard = fn
+      return () => { activeGuard = null }
+    },
+  }
+  // 即使 mounted 与 activated 相继触发，_stopDrawerRouteGuard 也保证只注册一次守卫
+  workbenchDrawerMixin.mounted.call(vm)
+  workbenchDrawerMixin.activated.call(vm)
+  assert.equal(guardCount, 1)
+  assert.equal(typeof activeGuard, 'function')
+
   vm.field('detection_remark').props.onInput('末次输入\n第二行')
-  const first = hooks.leave()
+  const first = activeGuard({ path: '/other', fullPath: '/other' }, { path: '/group-a', fullPath: '/group-a' })
   save.reject(Error('保存失败'))
   assert.equal(await first, false)
   assert.equal(vm.drawerVisible, true)
   assert.equal(vm.editingRow.detection_remark, '末次输入\n第二行')
   assert.equal(vm.saveFailed, true)
+  assert.ok(warnings.length >= 1)
 
   save = Promise.withResolvers()
-  const retry = hooks.update()
+  const retry = activeGuard({ path: '/other', fullPath: '/other' }, { path: '/group-a', fullPath: '/group-a' })
   save.resolve({ id: 1, detection_remark: '末次输入\n第二行' })
   assert.equal(await retry, true)
   assert.equal(vm.drawerVisible, true)
+
+  workbenchDrawerMixin.deactivated.call(vm)
   vm.deactivate()
+  assert.equal(activeGuard, null)
   assert.equal(vm.drawerVisible, false)
   assert.equal(vm.editingRow, null)
+
   vm.activate()
+  workbenchDrawerMixin.activated.call(vm)
   assert.equal(vm.drawerVisible, false)
 
   vm.applyOrder(vm.list[0])
-  assert.equal(await hooks.leave(), true)
+  assert.equal(await vm.prepareRouteLeave(), true)
   vm.field('pm').props.onInput('切页完成前的输入')
+  workbenchDrawerMixin.deactivated.call(vm)
   vm.deactivate()
   assert.equal(vm.drawerVisible, false)
   vm.activate()
@@ -538,4 +668,407 @@ test('并发冲突（409）：保留可复制草稿、不自动覆盖他人修�
   await vm.shiftEditor(1)
   assert.equal(vm.editingId, 2)
   assert.deepEqual(payloads.at(-1), { id: 1, pm: '基于王五重填', _expected: { pm: '王五' } })
+})
+
+test('真双视图结构：工作台与 Excel v-if/v-else 互斥渲染、列偏好分开保存、右键恢复当前视图列、Excel 详情打开同一抽屉', async () => {
+  const vm = page([PAGE, EDIT])
+  vm.discardDrawer()
+
+  // 工作台态：只渲染 WorkbenchDataTable，无管理权限时不画操作列，无平铺编辑器
+  const wbTree = render(vm, [])
+  const wbCard = wbTree.children.find(node => node.type.name === 'WorkbenchTableCard')
+  const wbBody = wbCard.children.default()[0]
+  assert.equal(wbBody.children[0].type.name, 'WorkbenchDataTable')
+  assert.equal(wbBody.children[0].props['storage-key'], groupAColumns.GROUP_A_VIEW_PREFS_KEY)
+  assert.equal(vm.workbenchColumns.some(col => col.key === 'actions'), false)
+  assert.equal(vm.tableLayout.sheetActionsWidth, 88)
+
+  const managerVm = page([PAGE, MANAGE])
+  assert.equal(managerVm.workbenchColumns.find(col => col.key === 'actions')?.width, 240)
+  assert.equal(managerVm.tableLayout.sheetActionsWidth, 312)
+
+  // 工作台与 Excel 列偏好存储键彼此独立（验证真实写入 localStorage 的 key 不同）
+  assert.notEqual(groupAColumns.GROUP_A_VIEW_PREFS_KEY, groupAColumns.GROUP_A_SHEET_ORDER_KEY)
+  const stored = new Map()
+  const prevStorage = globalThis.localStorage
+  globalThis.localStorage = {
+    getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+    setItem: (k, v) => { stored.set(k, String(v)) },
+    removeItem: (k) => { stored.delete(k) },
+  }
+  try {
+    groupAColumns.SHEET_COLUMN_ORDER.save(groupAColumns.SHEET_COLUMNS)
+    groupAColumns.SHEET_COLUMN_ORDER.saveWidth('system_order_no', 180)
+    assert.ok([...stored.keys()].some((k) => k.includes(groupAColumns.GROUP_A_SHEET_ORDER_KEY)))
+    assert.ok([...stored.keys()].every((k) => !k.includes(groupAColumns.GROUP_A_VIEW_PREFS_KEY)))
+  } finally {
+    globalThis.localStorage = prevStorage
+  }
+
+  // 右键恢复列按当前视图分别执行
+  let wbResetCount = 0
+  let sheetResetCount = 0
+  vm.$refs.workbenchTable = { resetColumnOrder: () => { wbResetCount += 1 } }
+  vm.resetSheetColumns = () => { sheetResetCount += 1 }
+  await vm.resetSheetColumnOrder()
+  assert.equal(wbResetCount, 1)
+  assert.equal(sheetResetCount, 0)
+
+  // 切到 Excel 视图：只渲染 WorkbenchSheet，共享 listQuery/limit/headerFilters；操作列提供「详情」打开同一抽屉
+  vm.listQuery.keyword = '过滤词'
+  vm.listQuery.limit = 50
+  vm.listQuery.page = 2
+  vm.headerFilters = { pm: { values: ['张三'] } }
+  await vm.toggleViewMode()
+  assert.equal(vm.viewMode, EXCEL_VIEW)
+  assert.equal(vm.listQuery.keyword, '过滤词')
+  assert.equal(vm.listQuery.limit, 50)
+  assert.equal(vm.listQuery.page, 2)
+  assert.deepEqual(vm.headerFilters, { pm: { values: ['张三'] } })
+
+  await vm.resetSheetColumnOrder()
+  assert.equal(wbResetCount, 1)
+  assert.equal(sheetResetCount, 1)
+
+  const excelTree = render(vm, [])
+  const excelCard = excelTree.children.find(node => node.type.name === 'WorkbenchTableCard')
+  const excelBody = excelCard.children.default()[0]
+  assert.equal(excelBody.children[0].type.name, 'WorkbenchSheet')
+  const actionsNodes = excelBody.children[0].children.actions({ row: vm.list[1] })
+  const detailBtn = actionsNodes[0].children.find(node => node.type?.name === 'ElButton')
+  assert.match(JSON.stringify(detailBtn.children.default()), /详情/)
+  await detailBtn.props.onClick({ stopPropagation() {} })
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.editingId, 2)
+})
+
+test('Excel 单元格编辑边界：日期/状态/工单/链接只读不可批量，普通文本 target_name/target_codes 无靶点库解析，权限与策略协议校验', async () => {
+  const calls = []
+  const warnings = []
+  const vm = page([PAGE, EDIT], {
+    ElMessage: { warning: (msg) => warnings.push(msg), success() {}, info() {} },
+    saveGroupAOrder: async (payload) => {
+      calls.push(structuredClone(payload))
+      return {
+        id: payload.id,
+        ...payload,
+        ...('target_codes' in payload
+          ? { target_codes: payload.target_codes ? String(payload.target_codes).split('&') : [] }
+          : {}),
+      }
+    },
+  })
+  vm.discardDrawer()
+  vm.viewMode = EXCEL_VIEW
+
+  // 只读边界：编号、状态、开始/结束日期、上游/下游单号在表格内全部锁定，不可批量改写
+  for (const key of [
+    'group_a_order_id',
+    'status',
+    'start_date',
+    'conclude_date',
+    'source_synthesis_no',
+    'verification_order_no',
+    'transfection_order_id',
+  ]) {
+    assert.equal(vm.isSheetCellLocked(vm.list[0], key), true, `${key} 应在 Excel 锁定`)
+    assert.ok(vm.sheetCellLockReason(vm.list[0], key))
+  }
+
+  // 无编辑权限（含只读与仅 manage 无 page）不能编辑 Excel 普通文本格
+  for (const codes of [[PAGE], [MANAGE]]) {
+    const blocked = page(codes)
+    blocked.viewMode = EXCEL_VIEW
+    assert.equal(blocked.canEditSheet, false)
+    assert.equal(blocked.isSheetCellLocked(blocked.list[0], 'system_order_no'), true)
+  }
+
+  // strategy_url 拒绝危险协议
+  assert.equal(vm.coerceSheetValue('strategy_url', 'javascript:alert(1)', vm.list[0]).ok, false)
+  assert.equal(vm.coerceSheetValue('strategy_url', 'data:text/html,1', vm.list[0]).ok, false)
+  assert.equal(vm.coerceSheetValue('strategy_url', 'https://doc.example.test/a', vm.list[0]).ok, true)
+
+  // target_codes 以 & 展示；双击编辑转成字符串，原值未变不发请求；改值后仅提交 target_codes（不联动 target_name）
+  assert.equal(vm.sheetDirectTextValue(vm.list[0], 'target_codes'), 'X&Y')
+  vm.onSheetEditActived({ row: vm.list[0], column: { field: 'target_codes' } })
+  assert.equal(vm.list[0].target_codes, 'X&Y')
+  await vm.finishSheetEdit({ row: vm.list[0], column: { field: 'target_codes' } })
+  assert.deepEqual(calls, [])
+  assert.deepEqual(vm.list[0].target_codes, ['X', 'Y'])
+
+  vm.onSheetEditActived({ row: vm.list[0], column: { field: 'target_codes' } })
+  vm.list[0].target_codes = 'A&B'
+  await vm.finishSheetEdit({ row: vm.list[0], column: { field: 'target_codes' } })
+  assert.deepEqual(calls, [{ id: 1, target_codes: 'A&B', _expected: { target_codes: ['X', 'Y'] } }])
+  assert.deepEqual(vm.list[0].target_codes, ['A', 'B'])
+
+  // target_name 单独编辑不连带 target_codes，不走靶点库解析
+  vm.onSheetEditActived({ row: vm.list[0], column: { field: 'target_name' } })
+  vm.list[0].target_name = '自定义靶点'
+  await vm.finishSheetEdit({ row: vm.list[0], column: { field: 'target_name' } })
+  assert.deepEqual(calls.at(-1), { id: 1, target_name: '自定义靶点', _expected: { target_name: '名称' } })
+  assert.deepEqual(vm.list[0].target_codes, ['A', 'B'])
+})
+
+test('Excel 多行粘贴、清空与撤回：批量 _expected 原值、乱序按 id 回补、getList({ flushEditor: false }) 不自锁死', async () => {
+  const batches = []
+  let listCalls = 0
+  let serverRows = [
+    { id: 1, group_a_order_id: 'AGR-1', system_order_no: 'A', target_name: '名称', target_codes: ['X', 'Y'], status: '待构建', start_date: null, conclude_date: null, files: [] },
+    { id: 2, group_a_order_id: 'AGR-2', system_order_no: 'B', target_name: '靶点B', target_codes: ['Z'], status: '构建中', start_date: '2026-01-02', conclude_date: null, files: [] },
+  ]
+  const vm = page([PAGE, EDIT], {
+    batchSaveGroupAOrders: async ({ items }) => {
+      batches.push(structuredClone(items))
+      const saved = items.map((item) => {
+        const row = serverRows.find((r) => r.id === item.id)
+        const next = { ...row }
+        for (const [key, val] of Object.entries(item)) {
+          if (key === 'id' || key === '_expected') continue
+          next[key] = key === 'target_codes'
+            ? (val ? String(val).split('&').filter(Boolean) : [])
+            : val
+        }
+        serverRows = serverRows.map((r) => (r.id === item.id ? next : r))
+        return next
+      })
+      // 故意倒序返回，验证按 id 回补而不是按数组下标
+      return { items: [...saved].reverse() }
+    },
+    fetchGroupAList: async () => {
+      listCalls += 1
+      return { page: 1, total: 2, items: structuredClone(serverRows) }
+    },
+    ElMessage: { success() {}, warning() {}, info() {} },
+    ElMessageBox: { confirm: async () => 'confirm' },
+  })
+  vm.discardDrawer()
+  vm.viewMode = EXCEL_VIEW
+  vm.list = structuredClone(serverRows)
+  vm.list.forEach((row) => vm.updateRowBaseline(row))
+
+  // 多行粘贴：含 target_name、target_codes（以及只读列 status 应被跳过），并在 pendingSheetOps 内安全刷新 getList 而不死锁
+  const ok = await vm.saveSheetCells([
+    { rowIndex: 0, key: 'target_name', text: 'PD-1' },
+    { rowIndex: 0, key: 'target_codes', text: 'T1&T2' },
+    { rowIndex: 0, key: 'status', text: '结题' },
+    { rowIndex: 1, key: 'target_name', text: 'PD-L1' },
+    { rowIndex: 1, key: 'target_codes', text: 'T3' },
+  ], { action: '粘贴', skipLocked: true })
+  assert.equal(ok, true)
+  assert.equal(vm.batchSaving, false)
+  assert.equal(vm.pendingSheetOps.size, 0)
+  assert.equal(listCalls, 1)
+  assert.deepEqual(batches[0], [
+    {
+      id: 1,
+      target_name: 'PD-1',
+      target_codes: 'T1&T2',
+      _expected: { target_name: '名称', target_codes: ['X', 'Y'] },
+    },
+    {
+      id: 2,
+      target_name: 'PD-L1',
+      target_codes: 'T3',
+      _expected: { target_name: '靶点B', target_codes: ['Z'] },
+    },
+  ])
+  assert.equal(vm.list[0].target_name, 'PD-1')
+  assert.deepEqual(vm.list[0].target_codes, ['T1', 'T2'])
+  assert.equal(vm.list[0].status, '待构建')
+  assert.equal(vm.list[1].target_name, 'PD-L1')
+  assert.deepEqual(vm.list[1].target_codes, ['T3'])
+
+  // Ctrl+Z 撤回：按原文字发批保存，并带最新基线 _expected
+  await vm.undoSheetEdit()
+  assert.deepEqual(batches[1], [
+    {
+      id: 1,
+      target_name: '名称',
+      target_codes: 'X&Y',
+      _expected: { target_name: 'PD-1', target_codes: ['T1', 'T2'] },
+    },
+    {
+      id: 2,
+      target_name: '靶点B',
+      target_codes: 'Z',
+      _expected: { target_name: 'PD-L1', target_codes: ['T3'] },
+    },
+  ])
+  assert.equal(vm.list[0].target_name, '名称')
+  assert.deepEqual(vm.list[0].target_codes, ['X', 'Y'])
+
+  // Delete 清空选区（跳过只读列）
+  const targetColIndex = vm.sheetColumns.findIndex((col) => col.key === 'target_codes')
+  vm.sheetRange = { r1: 0, c1: targetColIndex, r2: 1, c2: targetColIndex }
+  await vm.clearSelectedSheetCells()
+  assert.deepEqual(batches[2], [
+    { id: 1, target_codes: null, _expected: { target_codes: ['X', 'Y'] } },
+    { id: 2, target_codes: null, _expected: { target_codes: ['Z'] } },
+  ])
+  assert.deepEqual(vm.list[0].target_codes, [])
+  assert.deepEqual(vm.list[1].target_codes, [])
+
+  // 多行备注粘贴保留换行
+  const remarkOk = await vm.saveSheetCells([
+    { rowIndex: 0, key: 'detection_remark', text: '备注第一行\n备注第二行' },
+  ], { action: '粘贴', skipLocked: true })
+  assert.equal(remarkOk, true)
+  assert.equal(batches[3][0].detection_remark, '备注第一行\n备注第二行')
+  assert.equal(vm.list[0].detection_remark, '备注第一行\n备注第二行')
+})
+
+test('Excel 键入续写、单格保存失败回退基线且不记撤回、整批 409 冲突不污染原行也不自锁死', async () => {
+  let singleFail = true
+  let batchFail = true
+  let silentReloads = 0
+  const vm = page([PAGE, EDIT], {
+    notifyApiError() {},
+    saveGroupAOrder: async (payload) => {
+      if (singleFail) {
+        const err = new Error('记录已被其他用户修改')
+        err.status = 409
+        throw err
+      }
+      return payload
+    },
+    batchSaveGroupAOrders: async ({ items }) => {
+      if (batchFail) {
+        const err = new Error('批量记录已被修改')
+        err.status = 409
+        throw err
+      }
+      return { items }
+    },
+    fetchGroupAList: async () => {
+      silentReloads += 1
+      return {
+        page: 1,
+        total: 2,
+        items: [
+          { id: 1, group_a_order_id: 'AGR-1', system_order_no: 'A', target_name: '名称', target_codes: ['X', 'Y'], status: '待构建', files: [] },
+          { id: 2, group_a_order_id: 'AGR-2', system_order_no: 'B', target_name: '靶点B', target_codes: ['Z'], status: '构建中', files: [] },
+        ],
+      }
+    },
+  })
+  vm.discardDrawer()
+  vm.viewMode = EXCEL_VIEW
+
+  // 键盘直接键入：普通文本与 target_codes 均按当前显示文本续写
+  const codesCol = vm.sheetColumns.findIndex((col) => col.key === 'target_codes')
+  vm.pasteAnchor = { rowIndex: 0, colKey: 'target_codes' }
+  vm.sheetRange = { r1: 0, c1: codesCol, r2: 0, c2: codesCol }
+  await vm.startSheetTextEdit({ key: 'Z', preventDefault() {}, stopPropagation() {} }, 'character', 'Z')
+  assert.equal(vm.list[0].target_codes, 'X&YZ')
+  vm.cancelSheetEdit()
+  assert.deepEqual(vm.list[0].target_codes, ['X', 'Y'])
+
+  // Excel 单格编辑提交失败（409）：立即回退到原基线，不记录撤回，静默刷新不死锁
+  vm.onSheetEditActived({ row: vm.list[0], column: { field: 'system_order_no' } })
+  vm.list[0].system_order_no = '冲突值'
+  await vm.finishSheetEditWithUndo({ row: vm.list[0], column: { field: 'system_order_no' } })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(vm.list[0].system_order_no, 'A')
+  assert.equal(vm.sheetUndoStack.length, 0)
+  assert.equal(silentReloads, 1)
+
+  // Excel 整批保存 409 冲突：不改动行数据、不记录撤回、不自锁死、静默拉取最新列表
+  const batchOk = await vm.saveSheetCells([
+    { rowIndex: 0, key: 'system_order_no', text: '批改1' },
+    { rowIndex: 1, key: 'system_order_no', text: '批改2' },
+  ], { action: '粘贴', skipLocked: true })
+  assert.equal(batchOk, false)
+  assert.equal(vm.batchSaving, false)
+  assert.equal(vm.pendingSheetOps.size, 0)
+  assert.equal(vm.list[0].system_order_no, 'A')
+  assert.equal(vm.list[1].system_order_no, 'B')
+  assert.equal(vm.sheetUndoStack.length, 0)
+  assert.equal(silentReloads, 2)
+
+  // 进行中的 Excel 批量保存未完成前，点「详情」必须等待它完成；失败则不开抽屉
+  const gate = Promise.withResolvers()
+  const failedTask = gate.promise
+  vm.pendingSheetOps.add(failedTask)
+  const opening = vm.openDetail(vm.list[1])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(vm.drawerVisible, false)
+  gate.resolve(false)
+  await opening
+  vm.pendingSheetOps.delete(failedTask)
+  assert.equal(vm.drawerVisible, false)
+
+  // 进行中的 Excel 批量保存成功后，点「详情」顺利打开同一抽屉
+  const okGate = Promise.withResolvers()
+  const okTask = okGate.promise
+  vm.pendingSheetOps.add(okTask)
+  const openingOk = vm.openDetail(vm.list[1])
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(vm.drawerVisible, false)
+  okGate.resolve(true)
+  await openingOk
+  vm.pendingSheetOps.delete(okTask)
+  assert.equal(vm.drawerVisible, true)
+  assert.equal(vm.editingId, 2)
+})
+
+test('视图切换、翻页、重置、切行与离页均等待已有保存，失败留在原处', async () => {
+  let failSave = true
+  let fetchCount = 0
+  const vm = page([PAGE, EDIT], {
+    notifyApiError() {},
+    saveGroupAOrder: async (payload) => {
+      if (failSave) throw new Error('保存失败')
+      return payload
+    },
+    fetchGroupAList: async (query) => {
+      fetchCount += 1
+      return { page: query.page, limit: query.limit, total: 40, items: structuredClone(vm.list) }
+    },
+  })
+  vm.onPageLoaded({ page: 1, limit: 20 })
+  vm.listQuery.keyword = '保留条件'
+  vm.headerFilters = { pm: { values: ['张三'] } }
+  vm.loadedFilters = { query: { ...vm.listQuery }, headers: { ...vm.headerFilters } }
+
+  // 抽屉有未保存失败草稿时：切换视图、重置、翻页、切行、离页全部留在原处
+  vm.field('system_order_no').props.onInput('未存草稿')
+  await vm.toggleViewMode()
+  assert.equal(vm.viewMode, WORKBENCH_VIEW)
+  assert.equal(await vm.reset(), false)
+  assert.equal(vm.listQuery.keyword, '保留条件')
+  assert.deepEqual(vm.headerFilters, { pm: { values: ['张三'] } })
+  vm.listQuery.page = 2
+  assert.equal(await vm.getList(), false)
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(fetchCount, 0)
+  await vm.openDetail(vm.list[1])
+  assert.equal(vm.editingId, 1)
+  assert.equal(await vm.prepareRouteLeave(), false)
+
+  // 保存恢复成功后：切换视图、重置与切行顺利放行
+  failSave = false
+  await vm.toggleViewMode()
+  assert.equal(vm.viewMode, EXCEL_VIEW)
+  assert.equal(vm.drawerVisible, false)
+
+  // Excel 进行中的批量保存失败时，切回工作台留在 Excel
+  const failedOp = Promise.resolve(false)
+  vm.pendingSheetOps.add(failedOp)
+  await vm.toggleViewMode()
+  assert.equal(vm.viewMode, EXCEL_VIEW)
+  vm.pendingSheetOps.delete(failedOp)
+
+  // Excel 批量保存成功后，切回工作台、重置（保留 limit 和当前视图）均正常放行
+  vm.listQuery.limit = 50
+  await vm.reset()
+  assert.equal(vm.viewMode, EXCEL_VIEW)
+  assert.equal(vm.listQuery.limit, 50)
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(vm.listQuery.keyword, '')
+  assert.deepEqual(vm.headerFilters, {})
+  assert.equal(fetchCount, 1)
+
+  await vm.toggleViewMode()
+  assert.equal(vm.viewMode, WORKBENCH_VIEW)
 })

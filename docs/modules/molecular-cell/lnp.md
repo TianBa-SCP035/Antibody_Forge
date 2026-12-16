@@ -30,6 +30,8 @@
 
 列表快捷修改和抽屉共用同一行的保存队列。修改时只核对本次字段的旧值；保存失败保留抽屉草稿，可复制后放弃修改并刷新。切行、翻页和关闭前等待保存，修改涉及筛选或排序时重查，原行不在新页时关闭详情。
 
+下单工作台使用轻列表。切到 Excel 才创建共用表格，能键入、双击、多行粘贴、清空和撤回。两种视图共用关键词、表头筛选、排序、分页和每页条数。点「重置」或右键「查询」清空条件，保留每页条数和当前视图。工作台点行、Excel 点「详情」打开同一个抽屉。抽屉宽 560px、标签 92px，窄屏不超过视口。标题是下单号，状态在编号旁，上一条和下一条在标题右侧。摘要和未保存操作分行。工作台和 Excel 列偏好分别记在 `lnpOrderWorkbench.v1` 和 `lnpOrderSheet.v1`，右键「视图」只恢复当前视图的列设置。构建、线性四个按钮只能点，不能粘贴或键入。下单号、项目负责人、需求总量、佐剂、定容体积只读。备注仍不在页面上。页面权限、编辑权限和管理删除的边界不变。多格保存调用 `batchSaveLnpOrders({ items })`，返回 `{ items }`。每项带本次字段的 `_expected`，对照最近一次加载或保存后的原值。离页、切换视图、翻页和切行会等已经发出的保存；失败则留在当前页和当前行。
+
 下单的自定义输入在切行或关闭时也会补存。只选「其他」尚未输入不清空原值；先前请求的回包不能覆盖后续草稿。列表、保存和日期操作返回相同的关联展示字段，关联不存在时清空旧显示。
 
 下单号、类型、项目编号、项目等级、靶点、项目负责人、状态可点表头筛选和排序。查询旁可按项目编号、靶点、项目负责人、状态缩小范围：项目编号按编号，靶点按包含，负责人和状态是下拉。状态条件记在 `record_status`，不占用列表参数 `status`。关键词框写「下单号 / 关键词」，悬停仍说明搜索下单号、项目、靶点、种属、笼位。构建开始、构建结束、线性开始、线性结束各占一列，可分别按日期或区间筛选。筛选与关键词一起在服务端生效，先筛选、排序再分页；表头候选保留关键词和其他列条件，忽略本列条件。点「表头筛选」可清除列条件，重置还会清除关键词和排序。
@@ -144,6 +146,7 @@ mRNA转染流式结果不按文件名。项目里没有识图库，不读图里�
 | POST | `/api/molecular-cell/lnp-order/list` | 页面 |
 | POST | `/api/molecular-cell/lnp-order/column_values` | 页面。下单表头候选 |
 | POST | `/api/molecular-cell/lnp-order/save` | 页面＋编辑，`audit_quiet` |
+| POST | `/api/molecular-cell/lnp-order/batch_save` | 页面＋编辑或管理，`audit_quiet`。Excel 多行一次保存，请求 `{ items }`，返回 `{ items }`。每项带本次字段的 `_expected`。有一格不合法或旧值冲突就整批不写 |
 | POST | `/api/molecular-cell/lnp-order/stamp` | 页面＋编辑，`audit_quiet`。body 带 `id` 和 `action`：`build_start`、`build_finish`、`linear_start`、`linear_finish`。点一次记当天 |
 | POST | `/api/molecular-cell/lnp-order/pull` | 页面＋编辑，`audit_quiet` |
 | POST | `/api/molecular-cell/lnp-order/delete` | 页面能进接口，`audit_quiet`。真删要 `molecular.lnp.manage` 或总管理杨静（工号 BJ1404）。只删这一张下单 |

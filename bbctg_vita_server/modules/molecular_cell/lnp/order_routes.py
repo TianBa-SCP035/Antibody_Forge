@@ -32,6 +32,16 @@ class SaveRequest(BaseModel):
     id: int | None = Field(default=None, gt=0)
 
 
+class BatchSaveItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: int = Field(gt=0)
+
+
+class BatchSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[BatchSaveItem] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
+
+
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.get_list(db, data.model_dump() if data else {}))
@@ -56,6 +66,24 @@ def save_order(
         db,
         data.model_dump(exclude_unset=True),
         created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "lnp_order"),
+    ))
+
+
+@router.post(
+    "/batch_save",
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存抗原LNP下单", "lnp_order")],
+)
+def batch_save_orders(
+    data: BatchSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    items = [item.model_dump(exclude_unset=True) for item in data.items]
+    service.validate_batch_keys(items)
+    return success(service.batch_save(
+        db,
+        items,
         can_manage_remark=can_manage(context, "lnp_order"),
     ))
 

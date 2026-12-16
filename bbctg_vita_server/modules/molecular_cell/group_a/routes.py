@@ -33,6 +33,16 @@ class SaveRequest(BaseModel):
     id: int | None = Field(default=None, gt=0)
 
 
+class BatchSaveItem(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    id: int = Field(gt=0)
+
+
+class BatchSaveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[BatchSaveItem] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
+
+
 class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
 
@@ -99,6 +109,37 @@ def save_order(
     result = service.save(db, payload, created_by=actor_name(current_user))
     if managed:
         forget_now(db, "group_a", [result.get("id")])
+    return success(result)
+
+
+@router.post("/batch_save", dependencies=[
+    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存A组构建", "group_a"),
+])
+def batch_save_orders(
+    data: BatchSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    items = [item.model_dump(exclude_unset=True) for item in data.items]
+    service.validate_batch_keys(items)
+    manages = can_manage(context, "group_a")
+    has_page = context.allows(PAGE_PERMISSION)
+    if not has_page:
+        for item in items:
+            if (set(item) - {"id", "_expected", "start_date", "conclude_date"}) or not (
+                {"start_date", "conclude_date"} & set(item)
+            ):
+                context.require(PAGE_PERMISSION)
+    managed_ids: list[int] = []
+    result = service.batch_save(
+        db,
+        items,
+        can_manage_dates=manages,
+        allow_ordinary_fields=has_page,
+        managed_ids=managed_ids,
+    )
+    if managed_ids:
+        forget_now(db, "group_a", managed_ids)
     return success(result)
 
 

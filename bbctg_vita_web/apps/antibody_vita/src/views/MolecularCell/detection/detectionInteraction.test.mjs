@@ -74,7 +74,7 @@ function pageVm(component, services = {}) {
   for (const mixin of [...mixins, page]) {
     Object.assign(vm, mixin.data?.call(vm), mixin.methods)
     for (const [key, get] of Object.entries(mixin.computed || {})) {
-      if (!(key in vm)) Object.defineProperty(vm, key, { get, configurable: true })
+      if (!(key in vm) || key === 'canEditSheet') Object.defineProperty(vm, key, { get, configurable: true })
     }
   }
   if (component === list) {
@@ -356,6 +356,7 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
   ]) {
     Object.assign(vm, { canEdit, canManage, canEditStatus })
     Object.assign(table, { canEdit, canManage, canEditStatus })
+    assert.equal(table.canEditSheet, canManage || canEditStatus)
     const drawerFields = [
       ...vm.sections.flatMap(section => section.fields),
       vm.statusField,
@@ -384,6 +385,34 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
         assert.equal(node.props.class, 'drawer-readonly')
       }
     }
+  }
+})
+
+test('仅管理与仅状态用户可粘贴各自列，普通字段仍不能写；只读不接管粘贴', async () => {
+  for (const [key, text] of [['remark', '新备注'], ['source_status', '检测中']]) {
+    const saved = []
+    const vm = pageVm(list, {
+      async saveDetectionOrdersBatch(items) {
+        saved.push(structuredClone(items))
+        return { items }
+      },
+    })
+    Object.assign(vm, { canEdit: false, canManage: false, canEditStatus: false })
+    const paste = colKey => {
+      vm.pasteAnchor = { rowIndex: 0, colKey }
+      return vm.onSheetPaste({
+        clipboardData: { getData: type => type === 'text/plain' ? `${text}\n${text}` : '' },
+        preventDefault() { assert.ok(vm.canEditSheet) },
+      })
+    }
+    await paste(key)
+    assert.equal(saved.length, 0)
+    vm.canManage = key === 'remark'
+    vm.canEditStatus = key === 'source_status'
+    await paste('project_abbr')
+    assert.equal(saved.length, 0)
+    await paste(key)
+    assert.deepEqual(saved, [[1, 2].map(id => ({ id, [key]: text, _expected: { [key]: sample(id)[key] } }))])
   }
 })
 

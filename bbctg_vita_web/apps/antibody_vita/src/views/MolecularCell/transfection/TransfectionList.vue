@@ -611,6 +611,9 @@ export default {
     canOperateSchedule() {
       return canManageModule(useUserStore().userInfo, 'molecular.transfection.manage')
     },
+    canEditSheet() {
+      return this.canEdit || this.canOperateSchedule
+    },
     matchesCurrentOrder() {
       const request = this.synthesisMatchRequest
       return this.canEdit && Boolean(request) && request.row === this.editingRow
@@ -763,7 +766,7 @@ export default {
       this.handleFilter()
     },
     resetFilters() {
-      this.listQuery = emptyQuery()
+      this.listQuery = { ...emptyQuery(), limit: this.listQuery.limit }
       this.transfectedRange = []
       this.finishedRange = []
       this.clearHeaderFilters()

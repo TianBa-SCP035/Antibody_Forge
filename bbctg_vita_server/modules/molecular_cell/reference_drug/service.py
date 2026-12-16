@@ -5,6 +5,7 @@ import secrets
 import shutil
 import string
 import tempfile
+from collections.abc import Collection, Mapping
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -20,6 +21,7 @@ from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.order_list_headers import list_order
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import MolecularReferenceDrug
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local
 from utils.excel import build_list_workbook
 from utils.filter_values import clean_field_text, like_contains
@@ -92,6 +94,10 @@ PAGE_FIELDS = (
 )
 TIME_FIELDS = ("synthesis_started_at", "synthesis_ended_at")
 OWNER_FIELDS = ("ordered_by",)
+BATCH_EDITABLE = (*PAGE_FIELDS, *TIME_FIELDS, *OWNER_FIELDS, "remark")
+_ACTION_KEYS = frozenset({"mark_started", "mark_finished"})
+_BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *BATCH_EDITABLE})
+MAX_BATCH_SAVE_ITEMS = 500
 ORDER_EDITORS = frozenset({"杨静", "王雅洁"})
 PROJECT_LEVELS = frozenset({"普通", "加急"})
 DATETIME_LABELS = {
@@ -322,6 +328,93 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _normalize_expected(expected: Any, fields: Collection[str]) -> dict[str, Any] | None:
+    if expected is None:
+        return None
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    normalized = dict(expected)
+    for key in fields:
+        if key not in normalized or normalized[key] is None:
+            continue
+        value = normalized[key]
+        if key == "remark" and isinstance(value, str):
+            normalized[key] = value.replace("\r\n", "\n").replace("\r", "\n")
+        elif key in SEQUENCE_FIELDS and isinstance(value, str):
+            normalized[key] = re.sub(r"\s+", "", value) or None
+        elif key in TIME_FIELDS:
+            try:
+                parsed = _datetime(value, DATETIME_LABELS[key])
+            except ValueError:
+                continue
+            normalized[key] = parsed.strftime("%Y-%m-%d %H:%M:%S") if parsed else None
+    return normalized
+
+
+def validate_batch_keys(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        if _ACTION_KEYS.intersection(item):
+            raise ValueError("批量保存不支持开始或完成打点")
+        if set(item) - _BATCH_ALLOWED_KEYS:
+            raise ValueError("批量保存包含只读或不支持修改的字段")
+
+
+def _prepare_existing_updates(
+    row: _Row,
+    payload: dict[str, Any],
+    *,
+    expected: Any,
+    ordered_by: str | None,
+    can_edit: bool,
+    can_manage_time: bool | None,
+    can_manage_remark: bool,
+    mark_started: bool = False,
+    mark_finished: bool = False,
+    enforce_edit: bool = False,
+) -> tuple[dict[str, Any], bool]:
+    if enforce_edit and not can_edit and any(key in payload for key in (*PAGE_FIELDS, *OWNER_FIELDS)):
+        raise ForbiddenError("没有权限编辑对照药")
+    _guard(
+        row,
+        payload,
+        ordered_by,
+        can_edit,
+        mark_time=mark_started or mark_finished,
+        can_manage_time=can_manage_time,
+        can_manage_remark=can_manage_remark,
+    )
+    updates = _collect(payload, owner=True)
+    starting = mark_started or (
+        updates.get("synthesis_started_at") is not None
+        and updates.get("synthesis_started_at") != row.synthesis_started_at
+    )
+    if starting and row.status in TERMINAL_STATUSES:
+        raise ConflictError("当前状态不能再点开始")
+    if expected is not None:
+        checked_fields = set(updates)
+        if mark_started:
+            checked_fields.add("synthesis_started_at")
+        if mark_finished:
+            checked_fields.add("synthesis_ended_at")
+        check_expected(
+            row.to_dict(),
+            _normalize_expected(expected, checked_fields),
+            fields=checked_fields,
+        )
+    if starting:
+        if row.synthesis_started_at is not None:
+            updates.pop("synthesis_started_at", None)
+        elif updates.get("synthesis_started_at") is None:
+            updates["synthesis_started_at"] = now_local().replace(microsecond=0)
+    finishing = mark_finished or updates.get("synthesis_ended_at") is not None
+    if finishing:
+        if row.synthesis_ended_at is not None:
+            updates.pop("synthesis_ended_at", None)
+        elif updates.get("synthesis_ended_at") is None:
+            updates["synthesis_ended_at"] = now_local().replace(microsecond=0)
+    return updates, finishing
+
+
 def save(
     db: Session,
     data: dict[str, Any],
@@ -339,6 +432,7 @@ def save(
     写入非空的合成结束时间时，状态改为已入库。
     """
     payload = dict(data or {})
+    expected = payload.pop("_expected", None)
     payload.pop("ordered_at", None)
     mark_started = _is_flag(payload.pop("mark_started", False))
     mark_finished = _is_flag(payload.pop("mark_finished", False))
@@ -348,40 +442,32 @@ def save(
     if row_id is None:
         if not can_edit:
             raise ForbiddenError("没有权限下单")
+        if expected is not None and not isinstance(expected, Mapping):
+            raise ValueError("_expected 格式不正确")
         row = _new_row(db, set(), ordered_by)
-        owner = False
+        updates = _collect(payload, owner=False)
+        starting = mark_started or updates.get("synthesis_started_at") is not None
+        if starting and updates.get("synthesis_started_at") is None:
+            updates["synthesis_started_at"] = now_local().replace(microsecond=0)
+        finishing = mark_finished or updates.get("synthesis_ended_at") is not None
+        if finishing and updates.get("synthesis_ended_at") is None:
+            updates["synthesis_ended_at"] = now_local().replace(microsecond=0)
     else:
         row = db.scalar(select(_Row).where(_Row.id == row_id).with_for_update())
         if row is None:
             raise NotFoundError(MISSING_ROW)
-        _guard(
+        updates, finishing = _prepare_existing_updates(
             row,
             payload,
-            ordered_by,
-            can_edit,
-            mark_time=mark_started or mark_finished,
+            expected=expected,
+            ordered_by=ordered_by,
+            can_edit=can_edit,
             can_manage_time=can_manage_time,
             can_manage_remark=can_manage_remark,
+            mark_started=mark_started,
+            mark_finished=mark_finished,
+            enforce_edit=False,
         )
-        owner = True
-    updates = _collect(payload, owner=owner)
-    starting = mark_started or (
-        updates.get("synthesis_started_at") is not None
-        and (row_id is None or updates.get("synthesis_started_at") != row.synthesis_started_at)
-    )
-    if row_id is not None and starting and row.status in TERMINAL_STATUSES:
-        raise ConflictError("当前状态不能再点开始")
-    if starting:
-        if row.synthesis_started_at is not None:
-            updates.pop("synthesis_started_at", None)
-        elif updates.get("synthesis_started_at") is None:
-            updates["synthesis_started_at"] = now_local().replace(microsecond=0)
-    finishing = mark_finished or updates.get("synthesis_ended_at") is not None
-    if finishing:
-        if row.synthesis_ended_at is not None:
-            updates.pop("synthesis_ended_at", None)
-        elif updates.get("synthesis_ended_at") is None:
-            updates["synthesis_ended_at"] = now_local().replace(microsecond=0)
     for key, value in updates.items():
         setattr(row, key, value)
     _sync_status(row, mark_stored=finishing)
@@ -391,6 +477,62 @@ def save(
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    ordered_by: str | None = None,
+    *,
+    can_edit: bool = True,
+    can_manage_time: bool | None = None,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    parsed_items, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="记录 ID 不正确",
+        duplicate_message="同一记录不能重复提交",
+        require_id=True,
+        allow_empty=False,
+        empty_message="没有需要保存的记录",
+        max_items=MAX_BATCH_SAVE_ITEMS,
+        too_many_message=f"单次最多保存 {MAX_BATCH_SAVE_ITEMS} 条记录",
+    )
+    validate_batch_keys(parsed_items)
+    rows_by_id = lock_rows_by_id(db, _Row, row_ids, missing_message=MISSING_ROW)
+    rows = [rows_by_id[row_id] for row_id in row_ids]
+    # 整批通过权限、字段、终态和旧值校验后才改 ORM 对象。
+    planned: list[tuple[_Row, dict[str, Any], bool]] = []
+    for row, item in zip(rows, parsed_items):
+        payload = dict(item)
+        expected = payload.pop("_expected", None)
+        updates, finishing = _prepare_existing_updates(
+            row,
+            payload,
+            expected=expected,
+            ordered_by=ordered_by,
+            can_edit=can_edit,
+            can_manage_time=can_manage_time,
+            can_manage_remark=can_manage_remark,
+            mark_started=False,
+            mark_finished=False,
+            enforce_edit=True,
+        )
+        planned.append((row, updates, finishing))
+    for item, (row, updates, _) in zip(parsed_items, planned):
+        expected = item.get("_expected")
+        changed = {key for key, value in updates.items() if value != getattr(row, key)}
+        if not isinstance(expected, Mapping) or not changed <= expected.keys():
+            raise ValueError("批量保存缺少待写字段的原值，请刷新后重试")
+    for row, updates, finishing in planned:
+        for key, value in updates.items():
+            setattr(row, key, value)
+        _sync_status(row, mark_stored=finishing)
+    db.flush()
+    db.scalars(select(_Row).where(_Row.id.in_(row_ids)).execution_options(populate_existing=True)).all()
+    saved = [row.to_dict() for row in rows]
+    db.commit()
+    return {"items": saved}
 
 
 def conclude(db: Session, row_id: int) -> dict[str, Any]:

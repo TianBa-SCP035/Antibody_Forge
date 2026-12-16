@@ -16,7 +16,8 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.auth.permissions import UserContext, get_user_context
-from modules.molecular_cell.reference_drug import service
+from modules.molecular_cell.reference_drug import routes, service
+from modules.system.audit_routes import route_audit
 from support import DbTestCase, mock_download_drm, unpack_download
 
 REF_RE = re.compile(r"^REF-\d{6}-[A-Z0-9]{6}$")
@@ -505,30 +506,181 @@ class ReferenceDrugTests(DbTestCase):
         with self.assertRaises(NotFoundError):
             service.delete_row(self.db, first["id"])
 
+    def test_single_save_checks_expected_and_preserves_compatibility(self):
+        created = service.save(self.db, {
+            "target_name": "PD-1",
+            "antibody_name": "Ab-1",
+            "heavy_chain_seq": "QVQL QV",
+            "synthesis_started_at": "2026-12-09 10:00:00",
+        }, ordered_by="杨静")
+        row_id = created["id"]
+        service.save(self.db, {"id": row_id, "remark": "第一行\n第二行"}, ordered_by="杨静")
 
-def _user(permissions, display_name="测试员") -> UserContext:
+        # 不传 _expected 保持兼容
+        no_exp = service.save(self.db, {"id": row_id, "project_level": "普通"}, ordered_by="杨静")
+        self.assertEqual(no_exp["project_level"], "普通")
+
+        # 匹配的 _expected（空白/空串等价、序列去空白、CRLF、时间归一化、忽略未提交字段）允许保存
+        matched = service.save(self.db, {
+            "id": row_id,
+            "target_name": "VISTA",
+            "heavy_chain_seq": "EVQL",
+            "remark": "新备注",
+            "synthesis_started_at": "",
+            "_expected": {
+                "target_name": " PD-1 ",
+                "heavy_chain_seq": "QVQL QV",
+                "remark": "第一行\r\n第二行",
+                "synthesis_started_at": "2026-12-09 10:00",
+                "antibody_name": "无关过期值",
+                "ref_no": "REF-OTHER",
+            },
+        }, ordered_by="杨静")
+        self.assertEqual(matched["target_name"], "VISTA")
+        self.assertEqual(matched["heavy_chain_seq"], "EVQL")
+        self.assertEqual(matched["remark"], "新备注")
+        self.assertIsNone(matched["synthesis_started_at"])
+        self.assertEqual(matched["status"], service.STATUS_WAITING)
+
+        # 过期 _expected 拒绝覆盖
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "target_name": "CD3",
+                "_expected": {"target_name": "PD-1"},
+            }, ordered_by="杨静")
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularReferenceDrug, row_id).target_name, "VISTA")
+
+        # 并发打点 / 写时间时，旧值为空而库里已有值时按 _expected 拒绝
+        started = service.save(self.db, {
+            "id": row_id,
+            "synthesis_started_at": "2026-12-09 09:00:00",
+            "_expected": {"synthesis_started_at": None},
+        }, ordered_by="杨静")
+        self.assertEqual(started["synthesis_started_at"], "2026-12-09 09:00:00")
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "mark_started": True,
+                "_expected": {"synthesis_started_at": None},
+            }, ordered_by="杨静")
+        self.db.rollback()
+
+        # 非法 _expected 结构报错
+        with self.assertRaisesRegex(ValueError, "_expected"):
+            service.save(self.db, {"id": row_id, "target_name": "X", "_expected": ["bad"]}, ordered_by="杨静")
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "_expected"):
+            service.save(self.db, {"antibody_name": "NEW", "_expected": "bad"}, ordered_by="杨静")
+        self.db.rollback()
+
+    def test_batch_save_locks_once_preserves_order_and_rolls_back_atomically(self):
+        first = service.save(self.db, {"target_name": "T1", "antibody_name": "Ab1"}, ordered_by="杨静")
+        second = service.save(self.db, {"target_name": "T2", "antibody_name": "Ab2"}, ordered_by="杨静")
+        service.save(self.db, {"id": second["id"], "remark": "原备注"}, ordered_by="杨静")
+        stored = service.save(self.db, {
+            "target_name": "T3",
+            "synthesis_ended_at": "2026-12-09 18:00:00",
+        }, ordered_by="杨静")
+
+        items = [
+            {
+                "id": second["id"],
+                "antibody_name": "Ab2-NEW",
+                "remark": "原备注",
+                "_expected": {"antibody_name": "Ab2", "target_name": "无关"},
+            },
+            {
+                "id": first["id"],
+                "project_level": "加急",
+                "_expected": {"project_level": None},
+            },
+        ]
+        with patch.object(service, "lock_rows_by_id", wraps=service.lock_rows_by_id) as lock, \
+                patch.object(self.db, "commit", wraps=self.db.commit) as commit:
+            result = service.batch_save(
+                self.db,
+                items,
+                ordered_by="测试员",
+                can_edit=True,
+                can_manage_time=False,
+                can_manage_remark=False,
+            )
+        lock.assert_called_once()
+        commit.assert_called_once()
+        returned = result["items"]
+        self.assertEqual([row["id"] for row in returned], [second["id"], first["id"]])
+        self.assertEqual(returned[0]["antibody_name"], "Ab2-NEW")
+        self.assertEqual(returned[0]["remark"], "原备注")
+        self.assertEqual(returned[1]["project_level"], "加急")
+        self.assertEqual(returned[1]["target_name"], "T1")
+
+        # 任一行失败整批回滚，第一行不落库且 session 不留脏对象
+        ok_first = {"id": first["id"], "target_name": "SHOULD-NOT-WRITE"}
+        cases = [
+            ([ok_first, {"id": second["id"], "antibody_name": "X", "_expected": {"antibody_name": "过期"}}], {}, ConflictError),
+            ([ok_first, {"id": stored["id"], "synthesis_started_at": "2026-12-09 09:00:00"}], {"can_manage_time": True}, ConflictError),
+            ([ok_first, {"id": second["id"], "project_level": "S"}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "target_name": "靶" * 129}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "synthesis_started_at": "明天"}], {"can_manage_time": True}, ValueError),
+            ([ok_first, {"id": second["id"], "ordered_by": "王雅洁"}], {"ordered_by": "测试员"}, ForbiddenError),
+            ([ok_first, {"id": second["id"], "remark": "越权改备注"}], {"can_manage_remark": False}, ForbiddenError),
+            ([ok_first, {"id": second["id"], "synthesis_started_at": "2026-12-09 09:00:00"}], {"can_manage_time": False}, ForbiddenError),
+            ([{"id": first["id"], "remark": "管理改"}, {"id": second["id"], "target_name": "无编辑权"}], {"can_edit": False, "can_manage_remark": True}, ForbiddenError),
+            ([ok_first, {"id": 99999, "target_name": "X"}], {}, NotFoundError),
+            ([ok_first, {"id": first["id"], "antibody_name": "DUP"}], {}, ValueError),
+            ([ok_first, {"antibody_name": "CREATE-FORBIDDEN"}], {}, ValueError),
+            ([], {}, ValueError),
+            ([ok_first, {"id": second["id"], "mark_started": True}], {"can_manage_time": True}, ValueError),
+            ([ok_first, {"id": second["id"], "mark_finished": False}], {"can_manage_time": True}, ValueError),
+            ([ok_first, {"id": second["id"], "ref_no": "REF-000000-HACK00"}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "ordered_at": "2026-12-09 08:00:00"}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "status": service.STATUS_STORED}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "created_by": "hack"}], {}, ValueError),
+            ([ok_first, {"id": second["id"], "unknown_field": "x"}], {}, ValueError),
+        ]
+        for batch_items, kwargs, exc_type in cases:
+            with self.subTest(batch_items=batch_items, kwargs=kwargs):
+                with self.assertRaises(exc_type):
+                    service.batch_save(self.db, batch_items, **kwargs)
+                self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).target_name, "T1")
+                self.assertEqual(self.db.get(MolecularReferenceDrug, second["id"]).antibody_name, "Ab2-NEW")
+
+
+def _user(permissions, display_name="测试员", job_no=None, *, is_superuser=False) -> UserContext:
     return UserContext(
         id=2,
         username="tester",
         display_name=display_name,
         roles=[],
         permissions=permissions,
-        is_superuser=False,
+        is_superuser=is_superuser,
+        job_no=job_no,
     )
 
 
 class ReferenceDrugHttpTests(DbTestCase):
     tables = (MolecularReferenceDrug, SysFeatureFlag)
 
-    def _client(self, permissions: set[str], display_name: str = "测试员") -> TestClient:
+    def _client(
+        self,
+        permissions: set[str],
+        display_name: str = "测试员",
+        job_no=None,
+        *,
+        is_superuser: bool = False,
+    ) -> TestClient:
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=is_superuser)
 
         def _override_ctx():
-            return _user(permissions, display_name)
+            return _user(permissions, display_name, job_no, is_superuser=is_superuser)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -708,6 +860,157 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(missing.status_code, 404)
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/delete", json={"id": second_id}).status_code, 403)
         self.assertIsNotNone(self.db.get(MolecularReferenceDrug, second_id))
+
+    def test_http_batch_save_permissions_conflicts_and_audit(self):
+        route = next(r for r in routes.router.routes if r.path == "/batch_save")
+        self.assertEqual(route_audit(route).actions[0].name, "批量保存对照药合成")
+
+        denied = self._client(set())
+        page = self._client({"molecular.page.reference_drug"})
+        named_viewer = self._client({"molecular.page.reference_drug"}, "杨静")
+        edit = self._client({"molecular.reference_drug.edit"}, "测试员")
+        yang_edit = self._client({"molecular.reference_drug.edit"}, "杨静")
+        manage_only = self._client({"molecular.reference_drug.manage"}, "杨静")
+        jing_no_edit = self._client({"molecular.page.reference_drug"}, "杨静", job_no="BJ1404")
+        both_yang = self._client({"molecular.reference_drug.edit", "molecular.reference_drug.manage"}, "杨静")
+        superuser = self._client(set(), "测试员", is_superuser=True)
+
+        first = service.save(self.db, {"target_name": "PD-1", "antibody_name": "Ab1"}, ordered_by="杨静")
+        second = service.save(self.db, {"target_name": "VISTA", "antibody_name": "Ab2"}, ordered_by="杨静")
+        stored = service.save(self.db, {
+            "target_name": "CD3",
+            "synthesis_ended_at": "2026-12-09 18:00:00",
+        }, ordered_by="杨静")
+
+        url = "/api/molecular-cell/reference-drug/batch_save"
+        save_url = "/api/molecular-cell/reference-drug/save"
+
+        # 无权限、仅页面权限（即使叫杨静但无 BJ1404）均拒绝
+        for client in (denied, page, named_viewer):
+            self.assertEqual(client.post(url, json={"items": [{"id": first["id"], "target_name": "X"}]}).status_code, 403)
+
+        # 单行 /save 接入 _expected，且 _expected 不破坏仅管理码保存备注/合成时间
+        note_ok = manage_only.post(save_url, json={
+            "id": first["id"],
+            "remark": "管理备注",
+            "_expected": {"remark": None},
+        })
+        self.assertEqual(note_ok.status_code, 200, note_ok.text)
+        self.assertEqual(note_ok.json()["data"]["remark"], "管理备注")
+        note_stale = manage_only.post(save_url, json={
+            "id": first["id"],
+            "remark": "覆盖",
+            "_expected": {"remark": None},
+        })
+        self.assertEqual(note_stale.status_code, 409, note_stale.text)
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).remark, "管理备注")
+
+        # 仅管理码 / 总管理无编辑码：可批量改合成时间和备注（含 _expected），不可夹带普通列或下单人
+        with patch.object(routes, "forget_now") as forget:
+            stale_batch = manage_only.post(url, json={"items": [
+                {"id": first["id"], "synthesis_started_at": "2026-12-09 09:00:00", "_expected": {"synthesis_started_at": None}},
+                {"id": second["id"], "remark": "新备注", "_expected": {"remark": "过期"}},
+            ]})
+            self.assertEqual(stale_batch.status_code, 409, stale_batch.text)
+            forget.assert_not_called()
+            self.db.rollback()
+            self.assertIsNone(self.db.get(MolecularReferenceDrug, first["id"]).synthesis_started_at)
+
+            ok_batch = jing_no_edit.post(url, json={"items": [
+                {"id": first["id"], "synthesis_started_at": "2026-12-09 09:00:00", "_expected": {"synthesis_started_at": None}},
+                {"id": second["id"], "remark": "总管理备注", "_expected": {"remark": None}},
+            ]})
+            self.assertEqual(ok_batch.status_code, 200, ok_batch.text)
+            forget.assert_called_once_with(self.db, "reference_drug", [first["id"]])
+        rows = ok_batch.json()["data"]["items"]
+        self.assertEqual(rows[0]["synthesis_started_at"], "2026-12-09 09:00:00")
+        self.assertEqual(rows[0]["status"], service.STATUS_RUNNING)
+        self.assertEqual(rows[1]["remark"], "总管理备注")
+
+        for client in (manage_only, jing_no_edit):
+            for bad_second in ({"project_level": "加急"}, {"ordered_by": "王雅洁"}):
+                with self.subTest(client=client, bad_second=bad_second):
+                    blocked = client.post(url, json={"items": [
+                        {"id": first["id"], "remark": "不该落库"},
+                        {"id": second["id"], **bad_second},
+                    ]})
+                    self.assertEqual(blocked.status_code, 403, blocked.text)
+                    self.db.rollback()
+                    self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).remark, "管理备注")
+
+        # 编辑码（普通人）：可批量改普通字段及回显未改备注，不能改下单人、合成时间或备注
+        edit_ok = edit.post(url, json={"items": [
+            {"id": second["id"], "target_name": "VISTA-2", "remark": "总管理备注", "_expected": {"target_name": "VISTA"}},
+            {"id": first["id"], "project_level": "加急", "_expected": {"project_level": None}},
+        ]})
+        self.assertEqual(edit_ok.status_code, 200, edit_ok.text)
+        self.assertEqual([r["id"] for r in edit_ok.json()["data"]["items"]], [second["id"], first["id"]])
+
+        for client in (edit, superuser):
+            for bad_second in (
+                {"ordered_by": "王雅洁"},
+                {"synthesis_started_at": "2026-12-09 10:00:00"},
+                {"synthesis_ended_at": "2026-12-09 18:00:00"},
+                {"remark": "越权"},
+            ):
+                with self.subTest(client=client, bad_second=bad_second):
+                    res = client.post(url, json={"items": [
+                        {"id": first["id"], "target_name": "NO-WRITE"},
+                        {"id": second["id"], **bad_second},
+                    ]})
+                    self.assertEqual(res.status_code, 403, res.text)
+                    self.db.rollback()
+                    self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).target_name, "PD-1")
+
+        # 有编辑码且为杨静：可批量改下单人 + 普通字段，仍不能改合成时间/备注
+        renamed = yang_edit.post(url, json={"items": [
+            {"id": first["id"], "ordered_by": "王雅洁", "_expected": {"ordered_by": "杨静"}},
+            {"id": second["id"], "antibody_name": "Ab2-Y", "_expected": {"antibody_name": "Ab2"}},
+        ]})
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual(renamed.json()["data"]["items"][0]["ordered_by"], "王雅洁")
+        self.assertEqual(
+            yang_edit.post(url, json={"items": [
+                {"id": first["id"], "ordered_by": "杨静"},
+                {"id": second["id"], "synthesis_started_at": "2026-12-09 11:00:00"},
+            ]}).status_code,
+            403,
+        )
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).ordered_by, "王雅洁")
+
+        # 终态行拒绝再填开始时间，整批回滚且不消未读
+        with patch.object(routes, "forget_now") as forget:
+            term = both_yang.post(url, json={"items": [
+                {"id": second["id"], "synthesis_started_at": "2026-12-09 10:00:00"},
+                {"id": stored["id"], "synthesis_started_at": "2026-12-09 10:00:00"},
+            ]})
+            self.assertEqual(term.status_code, 409, term.text)
+            forget.assert_not_called()
+            self.db.rollback()
+            self.assertIsNone(self.db.get(MolecularReferenceDrug, second["id"]).synthesis_started_at)
+
+        # 不允许新建、打点、改只读字段、空批、重复 ID、缺失行
+        for payload, expected_status in (
+            ({"items": [{"antibody_name": "NEW"}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X", "_expected": {"remark": None}}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "mark_started": True}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "mark_finished": True}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "ref_no": "REF-000000-HACK00"}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "ordered_at": "2026-12-09 08:00:00"}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "status": service.STATUS_STORED}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "X"}, {"id": second["id"], "created_by": "hack"}]}, 422),
+            ({"items": []}, 422),
+            ({"items": [{"id": first["id"], "target_name": "A"}, {"id": first["id"], "target_name": "B"}]}, 422),
+            ({"items": [{"id": first["id"], "target_name": "A"}, {"id": 99999, "target_name": "B"}]}, 404),
+        ):
+            with self.subTest(payload=payload):
+                res = both_yang.post(url, json=payload)
+                self.assertEqual(res.status_code, expected_status, res.text)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularReferenceDrug, first["id"]).target_name, "PD-1")
 
 
 if __name__ == "__main__":

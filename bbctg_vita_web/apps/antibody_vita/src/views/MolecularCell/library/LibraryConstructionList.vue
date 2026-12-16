@@ -206,6 +206,7 @@
           @click="handleFilter"
           @contextmenu.prevent="resetFilters"
         >查询</el-button>
+        <el-button class="list-filter-action-button" :icon="Refresh" @click="resetFilters">重置</el-button>
         <WorkbenchViewToggle
           :model-value="viewMode"
           @toggle="toggleViewMode"
@@ -576,7 +577,7 @@
 </template>
 
 <script>
-import { Box, Download, Histogram, Plus, Search, Stamp, Tools, Upload } from '@element-plus/icons-vue'
+import { Box, Download, Histogram, Plus, Refresh, Search, Stamp, Tools, Upload } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElDatePicker,
@@ -848,7 +849,7 @@ export default {
     VxeSelect,
   },
   setup() {
-    return { Box, BUILD_PHAGE_DISPLAY, Download, fetchLibraryRecordedTargets, Histogram, Plus, Search, Stamp, Upload }
+    return { Box, BUILD_PHAGE_DISPLAY, Download, fetchLibraryRecordedTargets, Histogram, Plus, Refresh, Search, Stamp, Upload }
   },
   data() {
     return {
@@ -903,6 +904,9 @@ export default {
     },
     canEdit() {
       return hasAccessCode(useUserStore().userInfo, LIBRARY_EDIT)
+    },
+    canEditSheet() {
+      return this.canEdit || (this.scopesReady && this.buildTypeManageScope?.length !== 0)
     },
     showPrimerPlateButton() {
       const type = this.listQuery.build_type
@@ -1267,7 +1271,7 @@ export default {
       }
     },
     resetFilters() {
-      this.listQuery = emptyQuery()
+      this.listQuery = { ...emptyQuery(), limit: this.listQuery.limit }
       this.instrumentRange = []
       this.startedRange = []
       this.finishedRange = []

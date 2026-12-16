@@ -14,7 +14,7 @@ const { scriptAst } = compileScript(descriptor, { id: filename })
 const methods = scriptAst.find(node => node.type === 'ExportDefaultDeclaration')
   .declaration.properties.find(node => node.key.name === 'methods').value.properties
 const navigation = methods.filter(node => [
-  'switchRecordView', 'listFilterStorageKey', 'buildQuery', 'toggleQuickFilter',
+  'switchRecordView', 'listFilterStorageKey', 'buildQuery', 'toggleQuickFilter', 'resetFilters',
   'rowActionLayout', 'openRecordDetail', 'onSheetKeydownCapture',
   'loadAssayBreakdown', 'assayCount', 'pickAssayBreakdown', 'handleViewGroup',
   'beginFlowCell', 'onFlowCellKeydown', 'commitFlowCell',
@@ -23,6 +23,7 @@ const navigation = methods.filter(node => [
   .map(node => descriptor.script.content.slice(node.start, node.end)).join(',')
 const actions = runInNewContext(`({${navigation}})`, {
   ElMessage: { warning() {} },
+  emptyQuery: () => ({ page: 1, limit: 20, sort_dir: '' }),
   cancelledMode, withCancelledMode, synthesisActionLayout, setTimeout, clearTimeout, notifyApiError: assert.fail,
 })
 
@@ -157,6 +158,7 @@ test('抽屉版布局独立在操作组右侧，更多居中，表格仍靠右�
   const [group, standalone] = rowActions.template.content.split('</WorkbenchRowActionGroup>')
   assert.match(group, /v-for="key in groupedDirect"/)
   assert.match(group, /:placement="drawer \? 'bottom' : 'bottom-end'"/)
+  assert.match(group, /type="warning"\s+plain\s+:icon="ArrowDown"/)
   assert.match(standalone, /v-if="drawer && layout.direct.includes\('layout'\)"/)
   assert.match(descriptor.template.content, /<SynthesisRowActions\s+:key="editingRow.id"\s+drawer\b/)
 })
@@ -183,6 +185,25 @@ test('切行或动作变化后丢弃旧菜单命令，禁用项不触发，删�
   vm.canDelete = false
   onCommand.call(vm, { key: 'delete', id: 3 }, true)
   assert.deepEqual(calls, [['duplicate', row], ['delete', row], ['delete', row]])
+})
+
+test('高级重置与右键查询共用入口，保留阶段、每页条数和队列模式', () => {
+  assert.match(descriptor.template.content, /@contextmenu\.prevent="resetFilters"/)
+  assert.match(descriptor.template.content, /@click="resetFilters">重置全部筛选/)
+  for (const isQueueSorted of [true, false]) {
+    const vm = {
+      ...actions, isQueueSorted,
+      listQuery: { page: 4, limit: 200, view_group: 'assay', status: 'x', sort_field: 'owner', sort_dir: 'asc' },
+      headerFilters: { owner: {} }, clearHeaderFilters() { this.headerFilters = {} },
+      getList() { this.queried = true },
+    }
+    vm.resetFilters()
+    assert.deepEqual({ ...vm.listQuery }, {
+      page: 1, limit: 200, view_group: 'assay', sort_field: isQueueSorted ? 'sort_order' : '', sort_dir: '',
+    })
+    assert.deepEqual(vm.headerFilters, {})
+    assert.ok(vm.queried)
+  }
 })
 
 test('主列表与导出使用服务端默认分组，点击表头、切队列和流式视图不被覆盖', () => {

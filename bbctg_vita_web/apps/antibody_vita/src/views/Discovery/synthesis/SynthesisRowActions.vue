@@ -54,7 +54,7 @@
     >
       <el-button
         class="list-table-action-btn"
-        type="primary"
+        type="warning"
         plain
         :icon="ArrowDown"
         :disabled="disabled"
@@ -169,9 +169,21 @@ export default {
   margin-left: var(--list-filter-button-icon-gap);
 }
 
-.synthesis-row-actions :deep(.el-dropdown:only-child > .el-button) {
+/* 下拉按钮也是容器的首个子项，不能把它的外框当成组内分隔线。 */
+.synthesis-row-actions :deep(.el-button:is(:hover, :focus-visible)) {
+  --action-edge: var(--el-button-hover-border-color);
+}
+
+.synthesis-row-actions :deep(.el-button-group > .el-dropdown:last-child > .el-button:not(.is-disabled)),
+.synthesis-row-actions :deep(.el-button-group > .el-button:only-child:not(.is-disabled)) {
+  border-right-color: var(--action-edge, var(--el-button-border-color));
+  border-top-right-radius: var(--el-border-radius-base);
+  border-bottom-right-radius: var(--el-border-radius-base);
+}
+
+.synthesis-row-actions :deep(.el-button-group > .el-dropdown:only-child > .el-button:not(.is-disabled)) {
   border-radius: var(--el-border-radius-base);
-  border-left-color: var(--el-button-border-color);
+  border-left-color: var(--action-edge, var(--el-button-border-color));
 }
 
 .synthesis-warning:not(.is-disabled) {

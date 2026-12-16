@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 import secrets
 import string
 from decimal import Decimal
@@ -18,7 +19,7 @@ from modules.molecular_cell.lnp.drafts import project_step_labels, regular_draft
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.order_list_headers import list_order
-from utils.batch_save import check_expected
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local, today_local
 from utils.filter_values import like_contains
 from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
@@ -105,6 +106,9 @@ PULL_KEYS = (
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
 ))
+MAX_BATCH_SAVE_ITEMS = 500
+_BATCH_ACTION_KEYS = frozenset({"action", "mark_started", "mark_finished", *_STAMP_DATES})
+_BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *EDITABLE})
 
 
 def _next_order_id(db: Session, used_ids: set[str] | None = None) -> str:
@@ -349,11 +353,17 @@ def _sync_prep_statuses(db: Session) -> None:
         db.commit()
 
 
-def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool = True) -> None:
+def _clean_manual_updates(
+    row: _O,
+    payload: Mapping[str, Any],
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {}
     if "remark" in payload:
         cleaned = clean_field(FIELDS["remark"], payload.get("remark"), keep_breaks=True)
         reject_remark_change(can_manage_remark, row.remark, cleaned)
-        row.remark = cleaned
+        updates["remark"] = cleaned
     for key in EDITABLE:
         if key not in payload or key == "remark":
             continue
@@ -361,26 +371,32 @@ def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool =
             status = str(payload.get(key) or "").strip()
             if status not in STATUS_OPTIONS:
                 raise ValueError("状态不正确")
-            row.status = status
+            updates[key] = status
         elif key == "order_kind":
             kind = str(payload.get(key) or "").strip()
             if kind not in KIND_OPTIONS:
                 raise ValueError("下单类型不正确")
-            row.order_kind = kind
+            updates[key] = kind
         elif key == "single_amount":
-            row.single_amount = _quantity_text(payload.get(key), "单次LNP需求量")
+            updates[key] = _quantity_text(payload.get(key), "单次LNP需求量")
         elif key == "immune_times":
-            row.immune_times = clean_field(FIELDS["immune_times"], payload.get(key))
+            updates[key] = clean_field(FIELDS["immune_times"], payload.get(key))
         elif key == "project_level":
             level = str(payload.get(key) or "").strip()
             if level and level not in LEVEL_OPTIONS:
                 raise ValueError("项目等级只能是普通或加急")
-            row.project_level = level or None
+            updates[key] = level or None
         elif key == "mrna_type":
             # 六项和手填都存原文，不截断。空着存 NULL。超过列长拒绝。
-            row.mrna_type = clean_field(FIELDS["mrna_type"], payload.get(key))
+            updates[key] = clean_field(FIELDS["mrna_type"], payload.get(key))
         else:
-            row.__setattr__(key, clean_field(FIELDS[key], payload.get(key)))
+            updates[key] = clean_field(FIELDS[key], payload.get(key))
+    return updates
+
+
+def _apply_manual(row: _O, payload: dict[str, Any], *, can_manage_remark: bool = True) -> None:
+    for key, value in _clean_manual_updates(row, payload, can_manage_remark=can_manage_remark).items():
+        setattr(row, key, value)
 
 
 HEADER_COLUMNS = {
@@ -527,7 +543,14 @@ def save(
     else:
         row = load_order(db, row_id, lock=True)
         if "_expected" in payload:
-            check_expected(row.to_dict(), payload.pop("_expected"), fields=payload.keys() & set(EDITABLE))
+            expected = payload.pop("_expected")
+            if expected is not None:
+                checked_fields = payload.keys() & set(EDITABLE)
+                check_expected(
+                    row.to_dict(),
+                    _normalize_expected(expected, checked_fields),
+                    fields=checked_fields,
+                )
     _apply_manual(row, payload, can_manage_remark=can_manage_remark)
     _assign_mrna_total(row)
     if row.status == STATUS_NOT_STARTED:
@@ -539,6 +562,108 @@ def save(
     db.commit()
     db.refresh(row)
     return _display_rows(db, [row])[0]
+
+
+def validate_batch_keys(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        if not isinstance(item, Mapping):
+            raise ValueError("批量保存行数据格式不正确")
+        if _BATCH_ACTION_KEYS.intersection(item):
+            raise ValueError("批量保存不支持构建或线性日期打点")
+        extra = set(item) - _BATCH_ALLOWED_KEYS
+        if extra:
+            raise ValueError("批量保存包含只读或不支持修改的字段")
+
+
+def _normalize_expected(expected: Any, fields: Collection[str]) -> dict[str, Any] | None:
+    if expected is None:
+        return None
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    normalized = dict(expected)
+    if "remark" in fields and isinstance(normalized.get("remark"), str):
+        normalized["remark"] = normalized["remark"].replace("\r\n", "\n").replace("\r", "\n")
+    return normalized
+
+
+def _require_batch_expected(expected: Any, fields: Collection[str]) -> dict[str, Any]:
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    missing = [key for key in fields if key not in expected]
+    if missing:
+        raise ValueError(f"_expected 缺少字段：{', '.join(missing)}")
+    return _normalize_expected(expected, fields) or {}
+
+
+def _prepare_batch_updates(
+    row: _O,
+    item: Mapping[str, Any],
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    write_fields = [key for key in EDITABLE if key in item]
+    updates = _clean_manual_updates(row, item, can_manage_remark=can_manage_remark)
+    expected = _require_batch_expected(item.get("_expected"), write_fields)
+    if write_fields:
+        check_expected(row.to_dict(), expected, fields=write_fields)
+    return updates
+
+
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    parsed_items, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="工单 ID 不正确",
+        duplicate_message="同一工单不能重复提交",
+        require_id=True,
+        allow_empty=False,
+        empty_message="没有需要保存的工单",
+        max_items=MAX_BATCH_SAVE_ITEMS,
+        too_many_message=f"单次最多保存 {MAX_BATCH_SAVE_ITEMS} 条工单",
+    )
+    validate_batch_keys(parsed_items)
+    rows_by_id = lock_rows_by_id(db, _O, row_ids, missing_message=MISSING_ROW)
+    rows = [rows_by_id[row_id] for row_id in row_ids]
+    # 整批通过权限、字段和旧值校验后才改 ORM 对象。
+    planned = [
+        (row, _prepare_batch_updates(row, item, can_manage_remark=can_manage_remark))
+        for row, item in zip(rows, parsed_items)
+    ]
+    for row, updates in planned:
+        for key, value in updates.items():
+            setattr(row, key, value)
+        _assign_mrna_total(row)
+    db.flush()
+    follow_candidates = [
+        row for row in rows
+        if row.status == STATUS_NOT_STARTED and _dates_blank(row) and _follow_key(row) is not None
+    ]
+    if follow_candidates:
+        all_orders = list(db.scalars(select(_O)).all())
+        for row in follow_candidates:
+            _apply_follow_status(row, _peer_statuses(all_orders, row))
+    stock_candidates = [
+        row for row in rows
+        if row.linear_finished_on is not None
+        and row.status != STATUS_PREP_DONE
+        and parse_quantity(row.mrna_total) is not None
+    ]
+    if stock_candidates:
+        from modules.molecular_cell.lnp.library_service import _scheme_segments
+
+        totals = _stock_totals(db)
+        segments = _scheme_segments(db, stock_candidates)
+        for row in stock_candidates:
+            _apply_stock_status(db, row, totals, segments)
+    db.flush()
+    db.scalars(select(_O).where(_O.id.in_(row_ids)).execution_options(populate_existing=True)).all()
+    saved = _display_rows(db, rows)
+    db.commit()
+    return {"items": saved}
 
 
 def delete_order(db: Session, row_id: int) -> dict[str, int]:

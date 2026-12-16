@@ -5,6 +5,7 @@ import inspect
 import re
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -16,7 +17,8 @@ from models.molecular_cell import MolecularGroupBOrder, MolecularTransfectionOrd
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
-from modules.molecular_cell.group_b import service
+from modules.molecular_cell.group_b import routes, service
+from modules.system.audit_routes import route_audit
 from support import DbTestCase
 from utils.clock import today_local
 
@@ -554,31 +556,163 @@ class GroupBTests(DbTestCase):
             "/api/molecular-cell/group-b/list",
             "/api/molecular-cell/group-b/column_values",
             "/api/molecular-cell/group-b/save",
+            "/api/molecular-cell/group-b/batch_save",
             "/api/molecular-cell/group-b/conclude",
             "/api/molecular-cell/group-b/close",
             "/api/molecular-cell/group-b/delete",
         })
 
+    def test_single_save_checks_expected_and_preserves_compatibility(self):
+        created = service.save(self.db, {
+            "project_code": "P-EXP",
+            "eng_type": "合成",
+            "remark": "第一行\n第二行",
+        })
+        row_id = created["id"]
 
-def _user(permissions, display_name="测试员", job_no=None) -> UserContext:
+        # 不传 _expected 保持兼容
+        no_exp = service.save(self.db, {"id": row_id, "target_name": "PD-1"})
+        self.assertEqual(no_exp["target_name"], "PD-1")
+
+        # 匹配的 _expected（含空白/空串等价、CRLF 归一化、忽略未提交字段）允许保存
+        matched = service.save(self.db, {
+            "id": row_id,
+            "project_code": "P-EXP-2",
+            "eng_requirement": "新要求",
+            "remark": "新备注",
+            "_expected": {
+                "project_code": " P-EXP ",
+                "eng_requirement": "",
+                "remark": "第一行\r\n第二行",
+                "target_name": "无关字段过期值",
+                "group_b_order_id": "BGB-OTHER",
+            },
+        })
+        self.assertEqual(matched["project_code"], "P-EXP-2")
+        self.assertEqual(matched["eng_requirement"], "新要求")
+        self.assertEqual(matched["remark"], "新备注")
+
+        # 过期 _expected 拒绝覆盖
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "project_code": "P-STALE",
+                "_expected": {"project_code": "P-EXP"},
+            })
+        self.db.rollback()
+        self.assertEqual(service.load_order(self.db, row_id).project_code, "P-EXP-2")
+
+        # 打点也可附带 _expected 校验 start_date / conclude_date
+        started = service.save(self.db, {
+            "id": row_id,
+            "mark_started": True,
+            "_expected": {"start_date": None},
+        })
+        self.assertEqual(started["status"], service.STATUS_SYNTHESIZING)
+        with self.assertRaisesRegex(ConflictError, "记录已被其他用户修改"):
+            service.save(self.db, {
+                "id": row_id,
+                "mark_started": True,
+                "_expected": {"start_date": None},
+            })
+        self.db.rollback()
+
+        # 非法 _expected 结构报错
+        with self.assertRaisesRegex(ValueError, "_expected"):
+            service.save(self.db, {"id": row_id, "project_code": "X", "_expected": ["bad"]})
+        self.db.rollback()
+        with self.assertRaisesRegex(ValueError, "_expected"):
+            service.save(self.db, {"project_code": "NEW", "_expected": "bad"})
+        self.db.rollback()
+
+    def test_batch_save_locks_once_preserves_order_and_rolls_back_atomically(self):
+        first = service.save(self.db, {"project_code": "B1", "target_name": "T1", "remark": "原备注"})
+        second = service.save(self.db, {"project_code": "B2", "target_name": "T2", "inbound_plasmid_name": "pUC19"})
+        closed = service.save(self.db, {"project_code": "B3", "eng_type": "改造"})
+        service.close_status(self.db, closed["id"])
+
+        items = [
+            {
+                "id": second["id"],
+                "project_code": "B2-NEW",
+                "inbound_plasmid_name": "pUC19",
+                "_expected": {"project_code": "B2", "remark": "无关"},
+            },
+            {
+                "id": first["id"],
+                "project_level": "加急",
+                "remark": "原备注",
+                "_expected": {"project_level": ""},
+            },
+        ]
+        with patch.object(service, "lock_rows_by_id", wraps=service.lock_rows_by_id) as lock, \
+                patch.object(self.db, "commit", wraps=self.db.commit) as commit:
+            result = service.batch_save(self.db, items, can_manage_remark=False)
+        lock.assert_called_once()
+        commit.assert_called_once()
+        returned = result["items"]
+        self.assertEqual([row["id"] for row in returned], [second["id"], first["id"]])
+        self.assertEqual(returned[0]["project_code"], "B2-NEW")
+        self.assertEqual(returned[0]["target_name"], "T2")
+        self.assertEqual(returned[1]["project_level"], "加急")
+        self.assertEqual(returned[1]["remark"], "原备注")
+
+        # 任一行失败整批回滚，第一行不落库且 session 不留脏对象
+        ok_first = {"id": first["id"], "project_code": "SHOULD-NOT-WRITE"}
+        cases = [
+            ([ok_first, {"id": second["id"], "project_code": "X", "_expected": {"project_code": "过期"}}], ConflictError),
+            ([ok_first, {"id": closed["id"], "project_code": "X"}], ConflictError),
+            ([ok_first, {"id": second["id"], "project_level": "特急"}], ValueError),
+            ([ok_first, {"id": second["id"], "remark": "字" * 1001}], ValueError),
+            ([ok_first, {"id": second["id"], "remark": "越权改备注"}], ForbiddenError),
+            ([ok_first, {"id": second["id"], "inbound_plasmid_name": "越权改入库"}], ForbiddenError),
+            ([ok_first, {"id": 99999, "project_code": "X"}], NotFoundError),
+            ([ok_first, {"id": first["id"], "target_name": "DUP"}], ValueError),
+            ([ok_first, {"project_code": "CREATE-FORBIDDEN"}], ValueError),
+            ([], ValueError),
+            ([ok_first, {"id": second["id"], "mark_started": True}], ValueError),
+            ([ok_first, {"id": second["id"], "mark_finished": False}], ValueError),
+            ([ok_first, {"id": second["id"], "status": service.STATUS_CLOSED}], ValueError),
+            ([ok_first, {"id": second["id"], "group_b_order_id": "BGB-000000-HACK00"}], ValueError),
+            ([ok_first, {"id": second["id"], "created_by": "hack"}], ValueError),
+            ([ok_first, {"id": second["id"], "unknown_field": "x"}], ValueError),
+        ]
+        for batch_items, exc_type in cases:
+            with self.subTest(batch_items=batch_items):
+                with self.assertRaises(exc_type):
+                    service.batch_save(self.db, batch_items, can_manage_remark=False)
+                self.assertFalse(self.db.dirty)
+                self.db.rollback()
+                self.assertEqual(service.load_order(self.db, first["id"]).project_code, "B1")
+                self.assertEqual(service.load_order(self.db, second["id"]).project_code, "B2-NEW")
+
+
+def _user(permissions, display_name="测试员", job_no=None, *, is_superuser=False) -> UserContext:
     return UserContext(
         id=2, username="tester", display_name=display_name, roles=[], permissions=permissions,
-        is_superuser=False, job_no=job_no,
+        is_superuser=is_superuser, job_no=job_no,
     )
 
 
 class GroupBHttpPermissionTests(DbTestCase):
     tables = (MolecularGroupBOrder, MolecularTransfectionOrder, SysFeatureFlag)
 
-    def _make_client(self, permissions: set[str], display_name: str = "测试员", job_no=None) -> TestClient:
+    def _make_client(
+        self,
+        permissions: set[str],
+        display_name: str = "测试员",
+        job_no=None,
+        *,
+        is_superuser: bool = False,
+    ) -> TestClient:
         def _override_db():
             yield self.db
 
         def _override_user():
-            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=False)
+            return SimpleNamespace(id=2, username="tester", display_name=display_name, is_superuser=is_superuser)
 
         def _override_ctx():
-            return _user(permissions, display_name, job_no)
+            return _user(permissions, display_name, job_no, is_superuser=is_superuser)
 
         app = create_app()
         app.dependency_overrides[get_db] = _override_db
@@ -944,6 +1078,133 @@ class GroupBHttpPermissionTests(DbTestCase):
         self.assertEqual(kept_name.inbound_plasmid_name, "和备注")
         self.assertEqual(kept_name.remark, "一起")
         self.assertEqual(kept_name.project_code, "C3")
+
+    def test_http_batch_save_permissions_conflicts_and_audit(self):
+        route = next(r for r in routes.router.routes if r.path == "/batch_save")
+        self.assertEqual(route_audit(route).actions[0].name, "批量保存B组抗原细胞系质粒构建")
+
+        denied = self._make_client(set())
+        page = self._make_client({"molecular.page.group_b"})
+        edit = self._make_client({"molecular.group_b.edit"})
+        manage_only = self._make_client({"molecular.group_b.manage"})
+        jing_no_edit = self._make_client({"molecular.page.group_b"}, display_name="杨静", job_no="BJ1404")
+        both = self._make_client({"molecular.group_b.edit", "molecular.group_b.manage"})
+        superuser = self._make_client(set(), is_superuser=True)
+
+        first = service.save(self.db, {"project_code": "H1", "eng_type": "合成", "remark": "原备注"})
+        second = service.save(self.db, {"project_code": "H2", "eng_type": "改造", "inbound_plasmid_name": "pUC"})
+        done = service.save(self.db, {"project_code": "H3", "eng_type": "合成"})
+        service.conclude(self.db, done["id"])
+
+        url = "/api/molecular-cell/group-b/batch_save"
+        save_url = "/api/molecular-cell/group-b/save"
+
+        # 无权限和仅页面权限拒绝
+        for client in (denied, page):
+            self.assertEqual(client.post(url, json={"items": [{"id": first["id"], "project_code": "X"}]}).status_code, 403)
+
+        # 单行 /save 接入 _expected，且 _expected 不破坏仅管理码保存备注/入库质粒名称
+        note_ok = manage_only.post(save_url, json={
+            "id": first["id"],
+            "remark": "管理备注",
+            "_expected": {"remark": "原备注"},
+        })
+        self.assertEqual(note_ok.status_code, 200, note_ok.text)
+        self.assertEqual(note_ok.json()["data"]["remark"], "管理备注")
+        note_stale = manage_only.post(save_url, json={
+            "id": first["id"],
+            "remark": "再次覆盖",
+            "_expected": {"remark": "原备注"},
+        })
+        self.assertEqual(note_stale.status_code, 409, note_stale.text)
+        self.db.rollback()
+        self.assertEqual(self.db.get(MolecularGroupBOrder, first["id"]).remark, "管理备注")
+
+        # 仅管理码 / 总管理无编辑码：可批量改管理日期、备注、入库质粒名称（附带 _expected），不能夹带普通列
+        with patch.object(routes, "forget_now") as forget:
+            conflict_batch = manage_only.post(url, json={"items": [
+                {"id": first["id"], "start_date": "2026-12-01", "_expected": {"start_date": None}},
+                {"id": second["id"], "inbound_plasmid_name": "pUC19", "_expected": {"inbound_plasmid_name": "过期"}},
+            ]})
+            self.assertEqual(conflict_batch.status_code, 409, conflict_batch.text)
+            forget.assert_not_called()
+            self.db.rollback()
+            self.assertIsNone(self.db.get(MolecularGroupBOrder, first["id"]).start_date)
+
+            ok_batch = jing_no_edit.post(url, json={"items": [
+                {"id": first["id"], "start_date": "2026-12-01", "_expected": {"start_date": None}},
+                {"id": second["id"], "inbound_plasmid_name": "pUC19", "remark": "总管理备注", "_expected": {"inbound_plasmid_name": "pUC", "remark": None}},
+            ]})
+            self.assertEqual(ok_batch.status_code, 200, ok_batch.text)
+            forget.assert_called_once_with(self.db, "group_b", [first["id"]])
+        rows = ok_batch.json()["data"]["items"]
+        self.assertEqual(rows[0]["start_date"], "2026-12-01")
+        self.assertEqual(rows[1]["inbound_plasmid_name"], "pUC19")
+        self.assertEqual(rows[1]["remark"], "总管理备注")
+
+        for client in (manage_only, jing_no_edit):
+            blocked = client.post(url, json={"items": [
+                {"id": first["id"], "remark": "不该落库"},
+                {"id": second["id"], "project_code": "偷改普通列"},
+            ]})
+            self.assertEqual(blocked.status_code, 403, blocked.text)
+            self.db.rollback()
+            self.assertEqual(self.db.get(MolecularGroupBOrder, first["id"]).remark, "管理备注")
+
+        # 编辑码与超管：可批量改普通字段，回显未改的备注/入库质粒名称放行，改管理字段整批拒绝
+        edit_ok = edit.post(url, json={"items": [
+            {"id": second["id"], "target_name": "CD3", "inbound_plasmid_name": "pUC19", "_expected": {"target_name": None}},
+            {"id": first["id"], "project_code": "H1-NEW", "remark": "管理备注", "_expected": {"project_code": "H1"}},
+        ]})
+        self.assertEqual(edit_ok.status_code, 200, edit_ok.text)
+        self.assertEqual([r["id"] for r in edit_ok.json()["data"]["items"]], [second["id"], first["id"]])
+
+        for client in (edit, superuser):
+            for bad_second in (
+                {"start_date": "2026-12-05"},
+                {"conclude_date": "2026-12-06"},
+                {"remark": "越权"},
+                {"inbound_plasmid_name": "越权"},
+            ):
+                with self.subTest(client=client, bad_second=bad_second):
+                    res = client.post(url, json={"items": [
+                        {"id": first["id"], "project_code": "NO-WRITE"},
+                        {"id": second["id"], **bad_second},
+                    ]})
+                    self.assertEqual(res.status_code, 403, res.text)
+                    self.db.rollback()
+                    self.assertEqual(self.db.get(MolecularGroupBOrder, first["id"]).project_code, "H1-NEW")
+
+        # 终态行拒绝，整批回滚
+        with patch.object(routes, "forget_now") as forget:
+            term = both.post(url, json={"items": [
+                {"id": first["id"], "conclude_date": "2026-12-09"},
+                {"id": done["id"], "remark": "终态不可改"},
+            ]})
+            self.assertEqual(term.status_code, 409, term.text)
+            forget.assert_not_called()
+            self.db.rollback()
+            self.assertIsNone(self.db.get(MolecularGroupBOrder, first["id"]).conclude_date)
+
+        # 不允许新建、打点、改只读字段、空批、重复 ID、缺失行
+        for payload, expected_status in (
+            ({"items": [{"project_code": "NEW"}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X", "_expected": {"remark": None}}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}, {"id": second["id"], "mark_started": True}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}, {"id": second["id"], "mark_finished": True}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}, {"id": second["id"], "status": "已完成"}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}, {"id": second["id"], "group_b_order_id": "BGB-000000-HACK00"}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "X"}, {"id": second["id"], "created_by": "hack"}]}, 422),
+            ({"items": []}, 422),
+            ({"items": [{"id": first["id"], "project_code": "A"}, {"id": first["id"], "project_code": "B"}]}, 422),
+            ({"items": [{"id": first["id"], "project_code": "A"}, {"id": 99999, "project_code": "B"}]}, 404),
+        ):
+            with self.subTest(payload=payload):
+                res = both.post(url, json=payload)
+                self.assertEqual(res.status_code, expected_status, res.text)
+                self.db.rollback()
+                self.assertEqual(self.db.get(MolecularGroupBOrder, first["id"]).project_code, "H1-NEW")
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 import secrets
 import string
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -12,6 +13,7 @@ from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.order_list_headers import list_order
 from models.molecular_cell import MolecularGroupBOrder
+from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import today_local
 from utils.filter_values import like_contains
 from utils.header_filters import HeaderColumn, header_column_values, header_filter_clauses
@@ -70,6 +72,9 @@ EDITABLE = (
     "conclude_date",
 )
 BREAK_FIELDS = frozenset({"eng_requirement", "remark"})
+MAX_BATCH_SAVE_ITEMS = 500
+_ACTION_KEYS = frozenset({"mark_started", "mark_finished"})
+_BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *EDITABLE})
 
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -115,34 +120,59 @@ def _clean_choice(value: Any, *, field: str, options: tuple[str, ...], message: 
     return text
 
 
+def _clean_editable_value(key: str, value: Any) -> Any:
+    if key == "need_tag":
+        return _clean_choice(
+            value, field=key, options=TAG_OPTIONS, message="是否需要标签只能填是或否",
+        )
+    if key == "eng_type":
+        return _clean_choice(
+            value, field=key, options=ENG_OPTIONS, message="改造类型只能是合成或改造",
+        )
+    if key == "build_need_type":
+        return _clean_choice(
+            value,
+            field=key,
+            options=BUILD_NEED_OPTIONS,
+            message="质粒构建需求类型只能是报告细胞系、稳转细胞系或瞬转细胞系",
+        )
+    if key == "project_level":
+        return _clean_choice(
+            value,
+            field=key,
+            options=LEVEL_OPTIONS,
+            message="项目等级只能是普通或加急",
+        )
+    return clean_field(FIELDS[key], value, keep_breaks=key in BREAK_FIELDS)
+
+
 def _apply_fields(row: _O, payload: dict[str, Any]) -> None:
     for key in EDITABLE:
         if key not in payload:
             continue
-        if key == "need_tag":
-            row.need_tag = _clean_choice(
-                payload.get(key), field=key, options=TAG_OPTIONS, message="是否需要标签只能填是或否",
-            )
-        elif key == "eng_type":
-            row.eng_type = _clean_choice(
-                payload.get(key), field=key, options=ENG_OPTIONS, message="改造类型只能是合成或改造",
-            )
-        elif key == "build_need_type":
-            row.build_need_type = _clean_choice(
-                payload.get(key),
-                field=key,
-                options=BUILD_NEED_OPTIONS,
-                message="质粒构建需求类型只能是报告细胞系、稳转细胞系或瞬转细胞系",
-            )
-        elif key == "project_level":
-            row.project_level = _clean_choice(
-                payload.get(key),
-                field=key,
-                options=LEVEL_OPTIONS,
-                message="项目等级只能是普通或加急",
-            )
-        else:
-            setattr(row, key, clean_field(FIELDS[key], payload.get(key), keep_breaks=key in BREAK_FIELDS))
+        setattr(row, key, _clean_editable_value(key, payload.get(key)))
+
+
+def _normalize_expected(expected: Any, fields: Collection[str]) -> dict[str, Any] | None:
+    if expected is None:
+        return None
+    if not isinstance(expected, Mapping):
+        raise ValueError("_expected 格式不正确")
+    normalized = dict(expected)
+    for key in fields:
+        if key not in normalized or normalized[key] is None:
+            continue
+        if key in BREAK_FIELDS and isinstance(normalized[key], str):
+            normalized[key] = normalized[key].replace("\r\n", "\n").replace("\r", "\n")
+    return normalized
+
+
+def validate_batch_keys(items: list[dict[str, Any]]) -> None:
+    for item in items:
+        if _ACTION_KEYS.intersection(item):
+            raise ValueError("批量保存不支持开始或完成打点")
+        if set(item) - _BATCH_ALLOWED_KEYS:
+            raise ValueError("批量保存包含只读或不支持修改的字段")
 
 
 def _mark_started(row: _O) -> None:
@@ -276,6 +306,44 @@ def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _prepare_batch_updates(
+    row: _O,
+    item: dict[str, Any],
+    *,
+    can_manage_remark: bool,
+) -> dict[str, Any]:
+    if row.status in TERMINAL_STATUSES:
+        raise ConflictError("下单完成后不能再改")
+    expected = item.get("_expected")
+    updates: dict[str, Any] = {}
+    for key in EDITABLE:
+        if key not in item:
+            continue
+        cleaned = _clean_editable_value(key, item.get(key))
+        if key == "remark":
+            if cleaned == row.remark:
+                continue
+            reject_remark_change(can_manage_remark, row.remark, cleaned)
+        elif key == "inbound_plasmid_name":
+            if cleaned == row.inbound_plasmid_name:
+                continue
+            reject_remark_change(
+                can_manage_remark,
+                row.inbound_plasmid_name,
+                cleaned,
+                message="没有权限修改入库质粒名称",
+            )
+        updates[key] = cleaned
+    if expected is not None:
+        checked_fields = set(item) & set(EDITABLE)
+        check_expected(
+            row.to_dict(),
+            _normalize_expected(expected, checked_fields),
+            fields=checked_fields,
+        )
+    return updates
+
+
 def save(
     db: Session,
     data: dict[str, Any],
@@ -289,6 +357,7 @@ def save(
     mark_started 表示点了列表的开始。mark_finished 表示点了列表的完成。
     """
     payload = dict(data or {})
+    expected = payload.pop("_expected", None)
     mark_started = _is_flag(payload.pop("mark_started", False))
     mark_finished = _is_flag(payload.pop("mark_finished", False))
     if mark_started:
@@ -300,6 +369,8 @@ def save(
         raise ValueError("工单 ID 不正确")
     actor = (created_by or "").strip() or None
     if row_id is None:
+        if expected is not None and not isinstance(expected, Mapping):
+            raise ValueError("_expected 格式不正确")
         payload.pop("ordered_by", None)
         payload.pop("order_date", None)
         row = _O(
@@ -310,12 +381,25 @@ def save(
             created_by=actor,
         )
         db.add(row)
+        _guard_remark(row, payload, can_manage_remark=can_manage_remark)
+        _guard_inbound_plasmid_name(row, payload, can_manage_remark=can_manage_remark)
     else:
         row = load_order(db, row_id, lock=True)
         if row.status in TERMINAL_STATUSES:
             raise ConflictError("下单完成后不能再改")
-    _guard_remark(row, payload, can_manage_remark=can_manage_remark)
-    _guard_inbound_plasmid_name(row, payload, can_manage_remark=can_manage_remark)
+        checked_fields = set(payload) & set(EDITABLE)
+        if mark_started:
+            checked_fields.add("start_date")
+        if mark_finished:
+            checked_fields.add("conclude_date")
+        _guard_remark(row, payload, can_manage_remark=can_manage_remark)
+        _guard_inbound_plasmid_name(row, payload, can_manage_remark=can_manage_remark)
+        if expected is not None:
+            check_expected(
+                row.to_dict(),
+                _normalize_expected(expected, checked_fields),
+                fields=checked_fields,
+            )
     _apply_fields(row, payload)
     if mark_started:
         _mark_started(row)
@@ -327,6 +411,44 @@ def save(
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def batch_save(
+    db: Session,
+    items: list[dict[str, Any]],
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    parsed_items, row_ids = parse_batch_items(
+        items,
+        invalid_id_message="工单 ID 不正确",
+        duplicate_message="同一工单不能重复提交",
+        require_id=True,
+        allow_empty=False,
+        empty_message="没有需要保存的工单",
+        max_items=MAX_BATCH_SAVE_ITEMS,
+        too_many_message=f"单次最多保存 {MAX_BATCH_SAVE_ITEMS} 条工单",
+    )
+    validate_batch_keys(parsed_items)
+    rows_by_id = lock_rows_by_id(db, _O, row_ids, missing_message=MISSING_ROW)
+    rows = [rows_by_id[row_id] for row_id in row_ids]
+    # 整批通过终态、权限、字段和旧值校验后才改 ORM 对象。
+    planned = [
+        (row, _prepare_batch_updates(row, item, can_manage_remark=can_manage_remark))
+        for row, item in zip(rows, parsed_items)
+    ]
+    for item, (_, updates) in zip(parsed_items, planned):
+        expected = item.get("_expected")
+        if not isinstance(expected, Mapping) or not updates.keys() <= expected.keys():
+            raise ValueError("批量保存缺少待写字段的原值，请刷新后重试")
+    for row, updates in planned:
+        for key, value in updates.items():
+            setattr(row, key, value)
+    db.flush()
+    db.scalars(select(_O).where(_O.id.in_(row_ids)).execution_options(populate_existing=True)).all()
+    saved = [row.to_dict() for row in rows]
+    db.commit()
+    return {"items": saved}
 
 
 def conclude(db: Session, row_id: int) -> dict[str, Any]:

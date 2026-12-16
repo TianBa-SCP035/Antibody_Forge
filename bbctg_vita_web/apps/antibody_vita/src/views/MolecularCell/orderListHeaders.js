@@ -29,7 +29,8 @@ export function orderListHeaders(path, columns, defaults = {}, keywordFields) {
         // 保留页码和排序，让服务端重算总数、末页和状态卡。不要覆盖等待期间新输入的内容。
         const before = this.list
         const baselines = this.baselines
-        const refreshed = await this.getList()
+        // 这是保存队列内的重查，不能反过来等待本次保存结束。
+        const refreshed = await this.getList({ flushEditor: false })
         if (!refreshed || !baselines) return
         const previous = new Map(before.map((row) => [row.id, row]))
         for (const row of this.list) {

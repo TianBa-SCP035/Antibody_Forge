@@ -1,5 +1,13 @@
 <template>
   <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <AdvancedOpsBar v-model="showAdvancedOps">
+      <template #actions>
+        <ElButton v-if="viewMode !== 'excel'" @click="showAdvancedOps = false; openColumnPicker()">显示字段</ElButton>
+        <ElButton @click="showAdvancedOps = false; resetSheetColumnOrder()">
+          {{ viewMode === 'excel' ? '恢复默认列序' : '恢复默认列序和显示字段' }}
+        </ElButton>
+      </template>
+    </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="抗原 LNP-mRNA 下单"
       subtitle="点击记录查看详情。构建和线性日期记录后不可修改。"
@@ -12,7 +20,9 @@
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
+      v-model:advanced="showAdvancedOps"
       v-bind="quickFilterBind"
+      advanced-title="高级操作"
       placeholder="下单号 / 关键词"
       title="搜索下单号、项目、靶点、种属、笼位"
       @search="handleFilter"
@@ -21,216 +31,247 @@
       <template #conditions>
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
+      <WorkbenchViewToggle
+        :model-value="viewMode"
+        @toggle="toggleViewMode"
+        @reset-columns="resetSheetColumnOrder"
+      />
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
       :query="listQuery"
       :total="total"
-      @size-change="handleSizeChange"
-      @current-change="handleCurrentChange"
+      @size-change="changePage(1, $event)"
+      @current-change="changePage($event)"
     >
       <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
-      <ElTable
+      <WorkbenchDataTable
+        v-if="viewMode === 'workbench'"
+        ref="workbenchTable"
         v-loading="loading"
         :height="listTableHeight"
+        :storage-key="viewPrefsStorageKey"
+        pin-first="lnp_order_id"
+        :pin-last="canManage ? 'actions' : ''"
+        picker-hint="下单号固定在最前，操作列固定在最后。拖动其他字段可调序，点字段后的圆点切换字体颜色。Excel 列序和列宽单独保存。"
+        :columns="workbenchColumns"
         :data="list"
-        size="large"
         border
         stripe
+        fit
         highlight-current-row
+        size="large"
         class="list-data-table"
+        row-key="id"
         :empty-text="hasListConditions ? '没有符合条件的 LNP 下单' : '还没有 LNP 下单'"
-        :header-cell-class-name="headerCellClassName"
         :row-class-name="rowClassName"
-        @header-click="onTableHeaderClick"
+        :header-menu-states="headerMenuStates"
+        @header-menu="openHeaderMenu"
         @row-click="openDrawer"
       >
-        <ElTableColumn column-key="lnp_order_id" prop="lnp_order_id" label="下单号" min-width="156" align="center" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="下单号" v-bind="headerMenuStates.lnp_order_id" />
-          </template>
-          <template #default="{ row }">
-            <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="88" align="center" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="类型" v-bind="headerMenuStates.order_kind" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="124" align="center" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="112" align="center" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="136" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="species" label="种属" width="88" align="center" show-overflow-tooltip />
-        <ElTableColumn label="mRNA类型" min-width="160">
-          <template #default="{ row }">
-            <div class="mrna-cell mrna-list-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
-              <ElPopover v-if="canEdit && row.id" :key="row.id" trigger="click" :trigger-keys="['Enter', 'NumpadEnter', 'Space']" placement="bottom-start" :width="220" :persistent="false">
-                <template #reference>
-                  <span role="button" tabindex="0" class="mrna-trigger" :title="listMrnaCustom(row) || listMrnaChoice(row) || '编辑 mRNA 类型'">
-                    {{ listMrnaCustom(row) || listMrnaChoice(row) || '选择类型' }}
-                  </span>
-                </template>
-                <div class="mrna-cell">
-                  <ElSelect
-                    class="mrna-cell-control"
-                    :model-value="listMrnaChoice(row)"
-                    :teleported="false"
-                    clearable
-                    placeholder="选择mRNA类型"
-                    @mousedown.capture="markMrnaSelect(row)"
-                    @focus="markMrnaSelect(row)"
-                    @visible-change="(visible) => onMrnaVisible(row, visible)"
-                    @change="(value) => pickListMrna(row, value)"
-                  >
-                    <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
-                    <ElOption label="其他" value="其他" />
-                  </ElSelect>
-                  <ElInput
-                    v-if="listMrnaChoice(row) === '其他'"
-                    class="mrna-cell-control"
-                    :model-value="listMrnaCustom(row)"
-                    clearable
-                    placeholder="手填mRNA类型"
-                    @update:model-value="(value) => setListMrnaCustom(row, value)"
-                    @blur="saveListCustomMrna(row)"
-                    @clear="saveListCustomMrna(row)"
-                  />
-                </div>
-              </ElPopover>
-              <span v-else>{{ row.mrna_type || '—' }}</span>
-              <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="single_amount" label="单次LNP需求量" width="132" align="right" class-name="num-col-cell" show-overflow-tooltip />
-        <ElTableColumn prop="immune_times" label="免疫次数" width="92" align="right" class-name="num-col-cell" show-overflow-tooltip />
-        <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="128" align="right" class-name="num-col-cell" show-overflow-tooltip />
-        <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
-        <ElTableColumn column-key="owner_name" prop="owner_name" label="项目负责人" min-width="132" show-overflow-tooltip>
-          <template #header>
-            <WorkbenchHeaderLabel label="项目负责人" v-bind="headerMenuStates.owner_name" />
-          </template>
-        </ElTableColumn>
-        <ElTableColumn prop="adjuvant_name" label="佐剂" min-width="100" show-overflow-tooltip />
-        <ElTableColumn label="LNP定容体积" min-width="120" show-overflow-tooltip>
-          <template #default="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
-        </ElTableColumn>
-        <ElTableColumn prop="lipid" label="脂质体" min-width="110" show-overflow-tooltip />
-        <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
-        <ElTableColumn column-key="status" label="状态" min-width="188" align="center" class-name="status-column-cell">
-          <template #header>
-            <WorkbenchHeaderLabel label="状态" v-bind="headerMenuStates.status" />
-          </template>
-          <template #default="{ row }">
-            <div class="status-cell" @click.stop>
-              <WorkbenchStatusEditor
-                :value="row.status"
-                :options="statuses"
-                :editable="canEdit"
-                :type="statusTone(row.status)"
-                @change="(value) => saveStatus(row, value)"
-              />
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="build_started_on" label="构建开始" width="116">
-          <template #header>
-            <WorkbenchHeaderLabel label="构建开始" v-bind="headerMenuStates.build_started_on" />
-          </template>
-          <template #default="{ row }">
-            <div class="stamp-cell" @click.stop>
-              <ElButton
-                v-if="canEdit && !row.build_started_on"
-                class="list-table-action-btn"
-                plain
-                :disabled="isStamping(row, 'build_start')"
-                @click="stamp(row, 'build_start')"
-              >构建开始</ElButton>
-              <span v-else class="stamp-done">{{ row.build_started_on || '—' }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="build_finished_on" label="构建结束" width="116">
-          <template #header>
-            <WorkbenchHeaderLabel label="构建结束" v-bind="headerMenuStates.build_finished_on" />
-          </template>
-          <template #default="{ row }">
-            <div class="stamp-cell" @click.stop>
-              <ElButton
-                v-if="canEdit && !row.build_finished_on"
-                class="list-table-action-btn"
-                plain
-                :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
-                @click="stamp(row, 'build_finish')"
-              >构建结束</ElButton>
-              <span v-else class="stamp-done">{{ row.build_finished_on || '—' }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="linear_started_on" label="线性开始" width="116">
-          <template #header>
-            <WorkbenchHeaderLabel label="线性开始" v-bind="headerMenuStates.linear_started_on" />
-          </template>
-          <template #default="{ row }">
-            <div class="stamp-cell" @click.stop>
-              <ElButton
-                v-if="canEdit && !row.linear_started_on"
-                class="list-table-action-btn"
-                plain
-                :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
-                @click="stamp(row, 'linear_start')"
-              >线性开始</ElButton>
-              <span v-else class="stamp-done">{{ row.linear_started_on || '—' }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn column-key="linear_finished_on" label="线性结束" width="116">
-          <template #header>
-            <WorkbenchHeaderLabel label="线性结束" v-bind="headerMenuStates.linear_finished_on" />
-          </template>
-          <template #default="{ row }">
-            <div class="stamp-cell" @click.stop>
-              <ElButton
-                v-if="canEdit && !row.linear_finished_on"
-                class="list-table-action-btn"
-                plain
-                :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
-                @click="stamp(row, 'linear_finish')"
-              >线性结束</ElButton>
-              <span v-else class="stamp-done">{{ row.linear_finished_on || '—' }}</span>
-            </div>
-          </template>
-        </ElTableColumn>
-        <ElTableColumn v-if="canManage" label="操作" fixed="right" width="96" align="center" class-name="action-column-cell">
-          <template #default="{ row }">
-            <WorkbenchRowActionGroup>
-              <ElButton
-                class="list-table-action-btn"
-                type="danger"
-                plain
-                :icon="Delete"
-                title="删除这一张下单"
-                :disabled="deletingId === row.id"
-                @mousedown.stop
-                @click.stop="deleteRow(row)"
-              >删除</ElButton>
-            </WorkbenchRowActionGroup>
-          </template>
-        </ElTableColumn>
-      </ElTable>
+        <template #lnp_order_id="{ row }">
+          <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
+        </template>
+        <template #mrna_type="{ row }">
+          <div class="mrna-cell mrna-list-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
+            <ElPopover v-if="canEdit && row.id" :key="row.id" trigger="click" :trigger-keys="['Enter', 'NumpadEnter', 'Space']" placement="bottom-start" :width="220" :persistent="false">
+              <template #reference>
+                <span role="button" tabindex="0" class="mrna-trigger" :title="listMrnaCustom(row) || listMrnaChoice(row) || '编辑 mRNA 类型'">
+                  {{ listMrnaCustom(row) || listMrnaChoice(row) || '选择类型' }}
+                </span>
+              </template>
+              <div class="mrna-cell">
+                <ElSelect
+                  class="mrna-cell-control"
+                  :model-value="listMrnaChoice(row)"
+                  :teleported="false"
+                  clearable
+                  placeholder="选择mRNA类型"
+                  @mousedown.capture="markMrnaSelect(row)"
+                  @focus="markMrnaSelect(row)"
+                  @visible-change="(visible) => onMrnaVisible(row, visible)"
+                  @change="(value) => pickListMrna(row, value)"
+                >
+                  <ElOption v-for="item in mrnaTypes" :key="item" :label="item" :value="item" />
+                  <ElOption label="其他" value="其他" />
+                </ElSelect>
+                <ElInput
+                  v-if="listMrnaChoice(row) === '其他'"
+                  class="mrna-cell-control"
+                  :model-value="listMrnaCustom(row)"
+                  clearable
+                  placeholder="手填mRNA类型"
+                  @update:model-value="(value) => setListMrnaCustom(row, value)"
+                  @blur="saveListCustomMrna(row)"
+                  @clear="saveListCustomMrna(row)"
+                />
+              </div>
+            </ElPopover>
+            <span v-else>{{ row.mrna_type || '—' }}</span>
+            <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
+          </div>
+        </template>
+        <template #lnp_prep_volume="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
+        <template #status="{ row }">
+          <div class="status-cell" @click.stop>
+            <WorkbenchStatusEditor
+              :value="row.status"
+              :options="statuses"
+              :editable="canEdit"
+              :type="statusTone(row.status)"
+              @change="(value) => saveStatus(row, value)"
+            />
+          </div>
+        </template>
+        <template #build_started_on="{ row }">
+          <div class="stamp-cell" @click.stop>
+            <ElButton
+              v-if="canEdit && !row.build_started_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="isStamping(row, 'build_start')"
+              @click="stamp(row, 'build_start')"
+            >构建开始</ElButton>
+            <span v-else class="stamp-done">{{ row.build_started_on || '—' }}</span>
+          </div>
+        </template>
+        <template #build_finished_on="{ row }">
+          <div class="stamp-cell" @click.stop>
+            <ElButton
+              v-if="canEdit && !row.build_finished_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
+              @click="stamp(row, 'build_finish')"
+            >构建结束</ElButton>
+            <span v-else class="stamp-done">{{ row.build_finished_on || '—' }}</span>
+          </div>
+        </template>
+        <template #linear_started_on="{ row }">
+          <div class="stamp-cell" @click.stop>
+            <ElButton
+              v-if="canEdit && !row.linear_started_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
+              @click="stamp(row, 'linear_start')"
+            >线性开始</ElButton>
+            <span v-else class="stamp-done">{{ row.linear_started_on || '—' }}</span>
+          </div>
+        </template>
+        <template #linear_finished_on="{ row }">
+          <div class="stamp-cell" @click.stop>
+            <ElButton
+              v-if="canEdit && !row.linear_finished_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
+              @click="stamp(row, 'linear_finish')"
+            >线性结束</ElButton>
+            <span v-else class="stamp-done">{{ row.linear_finished_on || '—' }}</span>
+          </div>
+        </template>
+        <template v-if="canManage" #actions="{ row }">
+          <WorkbenchRowActionGroup>
+            <ElButton
+              class="list-table-action-btn"
+              type="danger"
+              plain
+              :icon="Delete"
+              title="删除这一张下单"
+              :disabled="deletingId === row.id"
+              @mousedown.stop
+              @click.stop="deleteRow(row)"
+            >删除</ElButton>
+          </WorkbenchRowActionGroup>
+        </template>
+      </WorkbenchDataTable>
+      <WorkbenchSheet
+        v-else
+        :empty-text="hasListConditions ? '没有符合条件的 LNP 下单' : '还没有 LNP 下单'"
+        :actions-width="canManage ? 176 : 96"
+      >
+        <template #actions="{ row }">
+          <WorkbenchRowActionGroup @mousedown.stop @dblclick.stop>
+            <ElButton
+              class="list-table-action-btn"
+              type="primary"
+              plain
+              :icon="View"
+              @click.stop="openDrawer(row)"
+            >详情</ElButton>
+            <ElButton
+              v-if="canManage"
+              class="list-table-action-btn"
+              type="danger"
+              plain
+              :icon="Delete"
+              title="删除这一张下单"
+              :disabled="deletingId === row.id"
+              @click.stop="deleteRow(row)"
+            >删除</ElButton>
+          </WorkbenchRowActionGroup>
+        </template>
+        <template #cell-lnp_order_id="{ row }">
+          <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
+        </template>
+        <template #cell-mrna_type="{ row }">
+          <span>{{ row.mrna_type || '—' }}</span>
+          <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
+        </template>
+        <template #cell-lnp_prep_volume="{ row }">{{ showPrepVolume(row.lnp_prep_volume) }}</template>
+        <template #cell-status="{ row }">
+          <WorkbenchStatusEditor :value="row.status" :type="statusTone(row.status)" :editable="false" />
+        </template>
+        <template #cell-build_started_on="{ row }">
+          <div class="stamp-cell" @mousedown.stop @click.stop>
+            <ElButton
+              v-if="canEdit && !row.build_started_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="isStamping(row, 'build_start')"
+              @click="stamp(row, 'build_start')"
+            >构建开始</ElButton>
+            <span v-else class="stamp-done">{{ row.build_started_on || '—' }}</span>
+          </div>
+        </template>
+        <template #cell-build_finished_on="{ row }">
+          <div class="stamp-cell" @mousedown.stop @click.stop>
+            <ElButton
+              v-if="canEdit && !row.build_finished_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
+              @click="stamp(row, 'build_finish')"
+            >构建结束</ElButton>
+            <span v-else class="stamp-done">{{ row.build_finished_on || '—' }}</span>
+          </div>
+        </template>
+        <template #cell-linear_started_on="{ row }">
+          <div class="stamp-cell" @mousedown.stop @click.stop>
+            <ElButton
+              v-if="canEdit && !row.linear_started_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
+              @click="stamp(row, 'linear_start')"
+            >线性开始</ElButton>
+            <span v-else class="stamp-done">{{ row.linear_started_on || '—' }}</span>
+          </div>
+        </template>
+        <template #cell-linear_finished_on="{ row }">
+          <div class="stamp-cell" @mousedown.stop @click.stop>
+            <ElButton
+              v-if="canEdit && !row.linear_finished_on"
+              class="list-table-action-btn"
+              plain
+              :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
+              @click="stamp(row, 'linear_finish')"
+            >线性结束</ElButton>
+            <span v-else class="stamp-done">{{ row.linear_finished_on || '—' }}</span>
+          </div>
+        </template>
+      </WorkbenchSheet>
       </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
@@ -238,8 +279,8 @@
     <WorkbenchDrawer
       v-model="drawerVisible"
       compact-detail
-      size="min(640px, 100vw)"
-      label-width="108px"
+      size="min(560px, 100vw)"
+      label-width="92px"
       title-mark
       :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
       :meta="drawerMeta"
@@ -254,8 +295,10 @@
         <WorkbenchStatusEditor :value="editingRow.status" :type="statusTone(editingRow.status)" :editable="false" />
       </template>
       <template v-if="saveFailed" #actions>
-        <span class="unsaved-hint" role="status">有修改未保存</span>
-        <ElButton size="small" :disabled="pendingSaves.size > 0" @click="discardDraft">放弃修改并刷新</ElButton>
+        <div class="drawer-record-actions">
+          <span class="unsaved-hint" role="status">有修改未保存</span>
+          <ElButton size="small" :disabled="pendingSaves.size > 0" @click="discardDraft">放弃修改并刷新</ElButton>
+        </div>
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'progress' && editingRow" class="drawer-progress">
@@ -374,7 +417,7 @@
 </template>
 
 <script>
-import { Delete, Plus } from '@element-plus/icons-vue'
+import { Delete, Plus, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
@@ -384,10 +427,9 @@ import {
   ElOption,
   ElPopover,
   ElSelect,
-  ElTable,
-  ElTableColumn,
 } from 'element-plus'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -395,14 +437,17 @@ import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { notifyApiError } from '#/api/errors'
-import { LNP_ORDER_EDIT, LNP_ORDER_PAGE, deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
+import { LNP_ORDER_EDIT, LNP_ORDER_PAGE, batchSaveLnpOrders, deleteLnpOrder, fetchLnpOrders, pullLnpOrders, saveLnpOrder, stampLnpOrder } from '#/api/molecularLnpOrder'
 import {
   WorkbenchDrawer,
   WorkbenchDrawerField,
+  WorkbenchDataTable,
   WorkbenchHeaderFilterChip,
-  WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
+  WorkbenchSheet,
   WorkbenchStatusEditor,
+  WorkbenchViewToggle,
+  workbenchExcelMixin,
   workbenchHeaderMenuMixin,
   useDrawerRouteGuard,
   workbenchRowClickMixin,
@@ -410,6 +455,7 @@ import {
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
 import { orderListHeaders } from '../orderListHeaders'
+import { FIELDS, LNP_ORDER_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE, WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 import { showPrepVolume } from './prepVolumeText.js'
 
 const HEADER_COLUMNS = {
@@ -468,10 +514,24 @@ const LIPID_PRESETS = ['ALC', 'SM102', 'Z1', 'Z2']
 export default {
   name: 'LnpOrderList',
   listFilterKey: 'lnpOrderList',
-  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [
+    listTableLockMixin,
+    listPageMixin,
+    workbenchRowClickMixin,
+    { mixins: [workbenchExcelMixin] },
+    workbenchHeaderMenuMixin,
+    orderListHeaders('lnp-order', HEADER_COLUMNS, {}, KEYWORD_FIELDS),
+  ],
+  workbenchFields: FIELDS,
+  workbenchApi: {
+    saveBatch: batchSaveLnpOrders,
+    errors: { save: { default: '保存失败' } },
+  },
+  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   components: {
+    AdvancedOpsBar,
+    WorkbenchDataTable,
     WorkbenchHeaderFilterChip,
-    WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
     ElButton,
     ElInput,
@@ -482,15 +542,15 @@ export default {
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
     ElSelect,
-    ElTable,
-    ElTableColumn,
     WorkbenchDrawer,
     WorkbenchDrawerField,
+    WorkbenchSheet,
     WorkbenchStatusEditor,
+    WorkbenchViewToggle,
   },
   setup() {
     useDrawerRouteGuard()
-    return { Delete, Plus }
+    return { Delete, Plus, View }
   },
   data() {
     return {
@@ -518,6 +578,11 @@ export default {
       levels: LEVELS,
       mrnaTypes: MRNA_TYPES,
       lipidPresets: LIPID_PRESETS,
+      excelRowSelectKey: 'id',
+      sheetPinFirstKey: 'lnp_order_id',
+      viewPrefsStorageKey: LNP_ORDER_VIEW_PREFS_KEY,
+      showAdvancedOps: false,
+      rowBaselines: new Map(),
     }
   },
   computed: {
@@ -527,6 +592,10 @@ export default {
     },
     canManage() {
       return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
+    },
+    workbenchColumns() {
+      const columns = Array.isArray(WORKBENCH_COLUMNS) ? WORKBENCH_COLUMNS : []
+      return this.canManage ? columns : columns.filter((column) => column.key !== 'actions')
     },
     lipidChoice() {
       if (this.lipidOther) return '其他'
@@ -599,13 +668,14 @@ export default {
         ElMessage.warning('操作正在处理，请完成后再切页')
         return false
       }
-      if (this.saveFailed || !await this.flushOrderEdits()) {
+      if (this.saveFailed || !await this.flushViewEdits()) {
         ElMessage.warning('仍有修改未保存，请处理后再切页')
         return false
       }
       return true
     },
     finishRouteLeave() {
+      this.showAdvancedOps = false
       this.navigationSeq += 1
       this.drawerVisible = false
       this.editingRow = null
@@ -633,12 +703,19 @@ export default {
       if (text.includes('中')) return 'primary'
       return 'info'
     },
-    async getList() {
-      if (!(await this.flushOrderEdits())) return false
-      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
+    async changePage(page, limit = this.listQuery.limit) {
+      const seq = ++this.navigationSeq
+      if (!await this.flushViewEdits() || seq !== this.navigationSeq) return false
+      Object.assign(this.listQuery, { page, limit })
+      return this.getList({ flushEditor: false })
+    },
+    async getList(options = {}) {
+      if (options.flushEditor !== false && !(await this.flushViewEdits())) return false
+      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败', options)
     },
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
+      this.rememberBaselines()
       if (!this.pendingSaves.size) this.listMrnaUi = {}
       if (this.editingRow?.id) {
         const fresh = this.list.find((item) => item.id === this.editingRow.id)
@@ -653,6 +730,10 @@ export default {
     },
     updateListRow(order) {
       if (!order?.id) return
+      if (this.viewMode === 'excel' && typeof this.patchExistingListRow === 'function') {
+        this.patchExistingListRow(order)
+        return
+      }
       const index = this.list.findIndex((item) => item.id === order.id)
       if (index < 0) return
       this.list.splice(index, 1, { ...this.list[index], ...order })
@@ -665,8 +746,9 @@ export default {
       if (event && (this.workbenchRowClickIgnored(event) || this.hasCellSelection(event))) return
       const seq = ++this.navigationSeq
       if (this.drawerVisible && this.editingRow?.id === row.id) return
-      if (this.drawerVisible || this.pendingSaves?.size) {
-        if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
+      const sheetBusy = this.pendingSheetOps?.size || this.sheetEditOriginal
+      if (this.drawerVisible || this.pendingSaves?.size || sheetBusy) {
+        if (!(await this.flushViewEdits()) || seq !== this.navigationSeq) return
         row = this.list.find((item) => item.id === row.id)
         if (!row) return
       }
@@ -675,7 +757,7 @@ export default {
     },
     async closeOrder(done) {
       const seq = ++this.navigationSeq
-      if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
+      if (!(await this.flushViewEdits()) || seq !== this.navigationSeq) return
       done()
       this.editingRow = null
     },
@@ -755,7 +837,7 @@ export default {
       if (!this.canEdit || this.pulling) return
       this.pulling = true
       try {
-        if (!(await this.flushOrderEdits())) return
+        if (!(await this.flushViewEdits())) return
         const result = await pullLnpOrders()
         ElMessage.success(`带出 ${result?.created || 0} 张，更新 ${result?.updated || 0} 张`)
         this.getList()
@@ -770,7 +852,7 @@ export default {
       this.creating = true
       const seq = ++this.navigationSeq
       try {
-        if (!(await this.flushOrderEdits()) || seq !== this.navigationSeq) return
+        if (!(await this.flushViewEdits()) || seq !== this.navigationSeq) return
         const saved = await saveLnpOrder({})
         await this.getList()
         if (seq !== this.navigationSeq || this.dirtyKeys().length) return
@@ -789,23 +871,28 @@ export default {
       if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
       return this.saveOrderField(row, key, row[key] ?? '')
     },
-    saveOrderField(row, key, value) {
+    saveOrderField(row, key, value, fromBaseline = false) {
       if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
       const id = row.id
       const pending = this.pendingSaves.get(id)
       const drawer = this.editingRow?.id === id
       const snapshot = drawer ? this.manualSnapshot : row
+      const confirmed = fromBaseline ? this.baselineValue(id, key) : undefined
+      const unchanged = confirmed !== undefined ? confirmed : (snapshot[key] ?? '')
       if (pending?.field === key && pending.value === value) return pending
-      if (!pending && String(value) === String(snapshot[key] ?? '')) return
-      if (drawer) this.editingRow[key] = value
+      if (!pending && confirmed === undefined && !fromBaseline && String(value) === String(unchanged)) return
+      if (!pending && confirmed !== undefined && String(value) === String(confirmed)) return
+      if (drawer && !fromBaseline) this.editingRow[key] = value
       // 同一行的响应包含整条记录。串行写入，让后一次修改以已确认的值为基线。
       const save = Promise.resolve(pending).then(async (previousOk) => {
         const current = this.list.find((item) => item.id === id) || row
-        const expected = (drawer ? snapshot : current)[key] ?? ''
+        const live = fromBaseline ? this.baselineValue(id, key) : undefined
+        const expected = live !== undefined ? live : ((drawer ? snapshot : current)[key] ?? '')
         if (String(value) === String(expected)) return previousOk !== false
         try {
           const saved = await saveLnpOrder({ id, [key]: value, _expected: { [key]: expected } })
           if (saved.id !== id) return false
+          this.noteBaseline(saved)
           const statusChanged = current.status !== saved.status
           if (drawer && snapshot === this.manualSnapshot) this.syncEditingOrder(saved, key, value)
           else this.syncEditingOrder(saved)
@@ -825,6 +912,95 @@ export default {
       })
       this.pendingSaves.set(id, Object.assign(save, { field: key, value }))
       return save
+    },
+    baselineValue(id, key) {
+      const base = this.rowBaselines?.get(id)
+      if (!base || !Object.prototype.hasOwnProperty.call(base, key)) return undefined
+      return base[key] ?? ''
+    },
+    rememberBaselines() {
+      if (!this.rowBaselines) return
+      for (const row of this.list || []) {
+        if (!row?.id || this.pendingSaves?.has(row.id)) continue
+        this.rowBaselines.set(row.id, { ...row })
+      }
+    },
+    noteBaseline(saved) {
+      if (!saved?.id || !this.rowBaselines) return
+      const prev = this.rowBaselines.get(saved.id) || {}
+      this.rowBaselines.set(saved.id, { ...prev, ...saved })
+    },
+    async refreshAfterSave(...fields) {
+      const { keyword, sort_field } = this.listQuery
+      const affectsQuery = fields.some((key) => this.headerFilterState(key) || sort_field === key)
+      const affectsKeyword = Boolean(keyword?.trim()) && fields.some((key) => KEYWORD_FIELDS.includes(key))
+      if (!affectsQuery && !affectsKeyword) return
+      return this.loadListPage(fetchLnpOrders, '加载 LNP 下单失败')
+    },
+    async flushViewEdits() {
+      if (typeof this.sheetEl === 'function' && typeof this.flushPendingSheetEdits === 'function'
+        && !(await this.flushPendingSheetEdits())) return false
+      return this.flushOrderEdits()
+    },
+    async toggleViewMode() {
+      if (!(await this.flushViewEdits())) return
+      this.rememberBaselines()
+      this.navigationSeq += 1
+      this.drawerVisible = false
+      this.editingRow = null
+      this.mrnaSelectOpenId = null
+      this.mrnaBlurWaitingId = null
+      this.viewMode = this.viewMode === 'excel' ? 'workbench' : 'excel'
+    },
+    async resetSheetColumnOrder() {
+      if (this.viewMode !== 'excel') {
+        this.$refs.workbenchTable?.resetColumnOrder()
+        return
+      }
+      if (!(await this.flushViewEdits())) return
+      this.resetSheetColumns()
+    },
+    sheetCellLockReason(_row, key) {
+      if (!SHEET_EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
+      if (!this.canEdit) return '你没有编辑权限'
+      return ''
+    },
+    sheetFormatter(column) {
+      if (column.key === 'lnp_prep_volume') return this.formatSheetCellValue
+      return workbenchExcelMixin.methods.sheetFormatter.call(this, column)
+    },
+    sheetDirectTextValue(row, key) {
+      if (key === 'lnp_prep_volume') return showPrepVolume(row?.lnp_prep_volume)
+      return workbenchExcelMixin.methods.sheetDirectTextValue.call(this, row, key)
+    },
+    coerceSheetValue(key, value, row) {
+      if (key === 'mrna_type' || key === 'lipid') {
+        const text = String(value ?? '').trim()
+        if (text === '其他') return { ok: false, reason: key === 'mrna_type' ? 'mrna_other' : 'lipid_other' }
+      }
+      return workbenchExcelMixin.methods.coerceSheetValue.call(this, key, value, row)
+    },
+    sheetValidationExtraMessage(_key, reason) {
+      if (reason === 'mrna_other') return 'mRNA类型请直接填写名称，不要写「其他」'
+      if (reason === 'lipid_other') return '脂质体请直接填写名称，不要写「其他」'
+      return ''
+    },
+    persistRow(row, key) {
+      if (!row?.id) return null
+      return this.saveOrderField(row, key, row[key] ?? '', true)
+    },
+    saveSheetCells(cells, options) {
+      const task = workbenchExcelMixin.methods.saveSheetCells.call(this, cells, options)
+      if (this.pendingSheetOps) {
+        this.pendingSheetOps.add(task)
+        task.finally(() => this.pendingSheetOps.delete(task))
+      }
+      return task
+    },
+    applySheetPasteSaved(saved, fields) {
+      this.noteBaseline(saved)
+      this.patchExistingListRow?.(saved, fields)
+      if (this.editingRow?.id === saved?.id) this.syncEditingOrder(saved)
     },
     listMrnaChoice(row) {
       const ui = this.listMrnaUi[row?.id]
@@ -975,7 +1151,7 @@ export default {
       const key = `${row.id}:${action}`
       this.stamping = key
       try {
-        if (!(await this.flushOrderEdits())) return
+        if (!(await this.flushViewEdits())) return
         const saved = await stampLnpOrder({ id: row.id, action })
         this.syncEditingOrder(saved)
         return this.refreshAfterSave(STAMP_FIELDS[action], 'status')
@@ -1052,6 +1228,13 @@ export default {
 
 .drawer-progress :deep(.el-button) {
   margin-left: 0;
+}
+
+.drawer-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 
 .unsaved-hint {

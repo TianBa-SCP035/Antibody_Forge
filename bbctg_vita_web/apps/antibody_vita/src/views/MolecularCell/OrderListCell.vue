@@ -140,20 +140,23 @@
 <script>
 import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelect } from 'element-plus'
 import { onActivated, onDeactivated, reactive } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
-import { coerceWorkbenchViewMode, readWorkbenchViewMode, writeWorkbenchViewMode } from '#/components/workbench/viewMode'
 import { copyToClipboard } from '#/utils/clipboard'
 
-// 每页只保留当前记录和正在编辑的长文，不给表格单元格注册路由守卫。
-export function useOrderListDetailSession(pageName) {
+// 只管理长文草稿；视图由 Excel 混入维护，离页由页面守卫统一检查。
+export function useOrderListDetailSession() {
   let owner = null
   let closed = null
   let release = null
+  const canLeave = () => {
+    if (!owner?.detailSaving && !owner?.detailChanged()) return true
+    ElMessage.warning('请先保存或取消当前详情的修改')
+    return false
+  }
   const session = reactive({
     visible: true,
     rowId: null,
-    viewMode: pageName ? coerceWorkbenchViewMode(readWorkbenchViewMode(pageName)) : 'workbench',
+    canLeave,
     showRow(row, event) {
       const selection = event?.detail && event.view?.getSelection?.()
       if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return false
@@ -168,11 +171,6 @@ export function useOrderListDetailSession(pageName) {
       if (canLeave()) return owner.closeDetail()
       event.preventDefault()
       event.stopPropagation()
-    },
-    toggleView() {
-      if (!session.showRow(null)) return
-      session.viewMode = session.viewMode === 'workbench' ? 'excel' : 'workbench'
-      writeWorkbenchViewMode(pageName, session.viewMode)
     },
     open(cell) {
       if (owner && (!owner.drawer || !canLeave())) return false
@@ -193,13 +191,6 @@ export function useOrderListDetailSession(pageName) {
       return data
     },
   })
-  const canLeave = () => {
-    if (!owner?.detailSaving && !owner?.detailChanged()) return true
-    ElMessage.warning('请先保存或取消当前详情的修改')
-    return false
-  }
-  onBeforeRouteLeave(canLeave)
-  onBeforeRouteUpdate(canLeave)
   onActivated(() => { session.visible = true })
   onDeactivated(() => {
     session.visible = false

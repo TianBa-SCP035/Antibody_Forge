@@ -5,6 +5,7 @@ export const REFERENCE_DRUG_EDIT = 'molecular.reference_drug.edit';
 
 const BASE = '/molecular-cell/reference-drug';
 const SAVE_TIMEOUT = 5000;
+const BATCH_SAVE_TIMEOUT = 120_000;
 const FILE_TIMEOUT = 120_000;
 const downloadConfig = {
   skipErrorHandler: true,
@@ -18,6 +19,14 @@ export function fetchReferenceDrugList(data: Record<string, unknown>, config?: P
 
 export function saveReferenceDrug(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function batchSaveReferenceDrugs(data: { items: Array<Record<string, unknown>> }) {
+  return requestClient.post<{ items: Array<Record<string, unknown>> }>(
+    `${BASE}/batch_save`,
+    data,
+    { timeout: BATCH_SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function deleteReferenceDrug(id: number) {

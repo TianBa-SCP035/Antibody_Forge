@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 
 function source(file) {
   return readFileSync(new URL(file, import.meta.url), 'utf8')
@@ -26,9 +27,13 @@ test('三个列表在每页 50 条及以上锁表头，操作列固定，筛选�
     assert.match(text, /:height="listTableHeight"/, file)
     assert.match(text, /<template #conditions>[\s\S]*WorkbenchHeaderFilterChip/, file)
     assert.doesNotMatch(text, /page-sizes/, file)
-    assert.match(text, /label="操作" fixed="right"/, file)
+    if (file === 'LnpOrderList.vue') {
+      assert.equal(WORKBENCH_COLUMNS.at(-1).key, 'actions')
+      assert.equal(WORKBENCH_COLUMNS.at(-1).fixed, 'right')
+    } else assert.match(text, /label="操作" fixed="right"/, file)
   }
-  assert.match(source('LnpOrderList.vue'), /size="min\(640px, 100vw\)"/)
+  assert.match(source('LnpOrderList.vue'), /size="min\(560px, 100vw\)"/)
+  assert.match(source('LnpOrderList.vue'), /label-width="92px"/)
   const stock = source('MrnaLibrary.vue')
   assert.match(stock, /按上传表格逐行入库，不是当前列表/)
   assert.match(stock, /按上传表格逐行申请出库，不是当前列表/)

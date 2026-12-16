@@ -175,7 +175,7 @@ test('蛋白亲和力只留一个大小表，旧的两种文件仍算这一口',
   assert.equal(RESULT_GROUPS.find((item) => item.key === 'func_exp').slots.length, 1)
 })
 
-test('操作列按单行可见槽位留宽，配对、下单、删除共用更多，最多 220px', () => {
+test('操作列按单行可见槽位留宽，配对、下单、删除共用更多，最多 232px', () => {
   const pairing = { id: 1, order_no: 'trf-1' }
   const extra = { id: 2, order_kind: '改造' }
   const both = { ...extra, ...pairing }
@@ -189,12 +189,12 @@ test('操作列按单行可见槽位留宽，配对、下单、删除共用更�
   assert.deepEqual(full({ id: 2 }).direct, ['delete'])
   assert.deepEqual(full(both), { detail: 'detail', claim: true, direct: [], menu: ['pairing', 'place', 'delete'] })
   assert.deepEqual(pending(both), { detail: 'record', claim: false, direct: [], menu: ['pairing', 'place'] })
-  assert.equal(synthesisActionWidth([], pending), 88)
-  assert.equal(synthesisActionWidth([extra], readOnly), 88)
-  assert.equal(synthesisActionWidth([extra, pairing], readOnly), 154)
-  assert.equal(synthesisActionWidth([extra, pairing], row => synthesisActionLayout(row, { canClaim: row === extra })), 154)
-  assert.equal(synthesisActionWidth([both], full), 220)
-  assert.equal(synthesisActionWidth([both], pending), 154)
+  assert.equal(synthesisActionWidth([], pending), 100)
+  assert.equal(synthesisActionWidth([extra], readOnly), 100)
+  assert.equal(synthesisActionWidth([extra, pairing], readOnly), 166)
+  assert.equal(synthesisActionWidth([extra, pairing], row => synthesisActionLayout(row, { canClaim: row === extra })), 166)
+  assert.equal(synthesisActionWidth([both], full), 232)
+  assert.equal(synthesisActionWidth([both], pending), 166)
 })
 
 test('日期与可读附件按钮同格，两种视图保留足够空间', () => {

@@ -7,6 +7,7 @@ export const GROUP_A_PLACE = 'molecular.group_a.place_from_synthesis';
 
 const BASE = '/molecular-cell/group-a';
 const SAVE_TIMEOUT = 5000;
+const BATCH_SAVE_TIMEOUT = 120_000;
 const UPLOAD_TIMEOUT = 120_000;
 
 type PostConfig = Parameters<typeof requestClient.post>[2];
@@ -17,6 +18,14 @@ export function fetchGroupAList(data: Record<string, unknown>, config?: PostConf
 
 export function saveGroupAOrder(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
+export function batchSaveGroupAOrders({ items }: { items: Array<Record<string, unknown>> }) {
+  return requestClient.post<{ items: Array<Record<string, unknown>> }>(
+    `${BASE}/batch_save`,
+    { items },
+    { timeout: BATCH_SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function handoffGroupAFromSynthesis(synthesisId: number) {

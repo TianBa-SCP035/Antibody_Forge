@@ -66,13 +66,18 @@ function setupCommonGuard(router: Router) {
     void syncMolecularMenuUnread(to.path);
   });
 
-  // 异步组件加载失败不会进入 afterEach。不要自动刷新，以免丢失未保存的内容。
-  router.onError((_error, to) => {
+  // 路由守卫抛错和分包加载失败都不会进入 afterEach，只有资源加载失败才建议刷新。
+  router.onError((error, to) => {
     if (to !== activeNavigation) return;
     finishNavigation();
+    const assetFailed = /dynamically imported module|importing a module script failed|unable to preload css/i.test(
+      error?.message ?? '',
+    );
     ElMessage.error({
       grouping: true,
-      message: '页面加载失败，请检查网络或在保存当前内容后刷新页面。',
+      message: assetFailed
+        ? '页面资源加载失败，请保存当前内容后刷新页面。'
+        : '页面切换失败，请重试。若仍无法切换，请联系管理员。',
     });
   });
 }

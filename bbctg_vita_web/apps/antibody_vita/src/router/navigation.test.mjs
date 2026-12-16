@@ -6,6 +6,7 @@ import { compileFunction } from 'node:vm'
 import { computed, nextTick, ref } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
+import drawer from '../components/workbench/workbenchDrawerMixin.js'
 import { createLatestRequest } from '../utils/latestRequest.ts'
 
 function load(file, start, end, result, mocks) {
@@ -17,26 +18,73 @@ function load(file, start, end, result, mocks) {
 
 function setup(routes) {
   const events = []
+  const messages = []
   const router = createRouter({ history: createMemoryHistory(), routes })
   const guard = load('./guard.ts', 'function setupCommonGuard', 'function setupAccessGuard', 'setupCommonGuard', {
     preferences: { transition: { progress: true } },
     startProgress: () => events.push('start'),
     stopProgress: () => events.push('stop'),
-    ElMessage: { error: () => events.push('error') },
+    ElMessage: { error: ({ message }) => { messages.push(message); events.push('error') } },
     syncMolecularMenuUnread: path => events.push(path),
   })
   guard(router)
-  return { router, events }
+  return { router, events, messages }
 }
+
+test('没有离页回调的工作台：首次进入和页签重新激活后都能正常切走', async t => {
+  const paths = [
+    '/molecular-cell/library-construction', '/molecular-cell/transfection', '/molecular-cell/group-a',
+    '/discovery/workbench', '/discovery/ngs', '/serum/workbench',
+  ]
+  const target = '/molecular-cell/library-inbound'
+  const { router, messages } = setup([...paths, target].map(path => ({ path, component: {} })))
+  globalThis.document = { addEventListener() {}, removeEventListener() {} }
+  t.after(() => { delete globalThis.document })
+
+  for (const path of paths) {
+    const page = { ...drawer.data(), ...drawer.methods, $router: router, closeDrawer() {} }
+    await router.push(path)
+    drawer.mounted.call(page)
+    for (let visit = 0; visit < 2; visit++) {
+      if (visit) await router.push(path)
+      drawer.activated.call(page)
+      assert.equal(await router.push(target), undefined, path)
+      assert.equal(router.currentRoute.value.path, target)
+      assert.equal(page._stopDrawerRouteGuard, undefined)
+      drawer.deactivated.call(page)
+    }
+    drawer.beforeUnmount.call(page)
+  }
+  assert.deepEqual(messages, [])
+})
+
+test('有离页回调时保留草稿拦截，回调异常不误报网络或建议刷新', async t => {
+  const { router, messages } = setup([{ path: '/edit', component: {} }, { path: '/away', component: {} }])
+  globalThis.document = { addEventListener() {}, removeEventListener() {} }
+  await router.push('/edit')
+  const page = { $router: router, prepareRouteLeave: () => false }
+  drawer.mounted.call(page)
+  t.after(() => { drawer.beforeUnmount.call(page); delete globalThis.document })
+  await router.push('/away')
+  assert.equal(router.currentRoute.value.path, '/edit')
+  assert.deepEqual(messages, [])
+  page.prepareRouteLeave = () => { throw new Error('guard failed') }
+  await assert.rejects(router.push('/away'), /guard failed/)
+  assert.equal(messages.length, 1)
+  assert.doesNotMatch(messages[0], /网络|刷新/)
+  page.prepareRouteLeave = () => true
+  assert.equal(await router.push('/away'), undefined)
+})
 
 test('分包失败时结束进度并提示，失败页不算已加载，重试成功才刷新角标', async () => {
   let fail = true
-  const { router, events } = setup([{ path: '/page', component: async () => {
+  const { router, events, messages } = setup([{ path: '/page', component: async () => {
     if (fail) throw new TypeError('Failed to fetch dynamically imported module')
     return {}
   } }])
   await assert.rejects(router.push('/page'), TypeError)
   assert.deepEqual(events, ['start', 'stop', 'error'])
+  assert.match(messages[0], /保存.*刷新/)
   fail = false
   await router.push('/page')
   assert.deepEqual(events.slice(3), ['start', 'stop', '/page'])
@@ -117,7 +165,7 @@ test('同帧连续点击只执行最后一次，替换和失败时所有等待�
   assert.equal(pendingNavPath.value, '')
 })
 
-test('同一菜单树只有一个角标请求，换账号后旧响应不覆盖新菜单', async () => {
+test('角标只合并在途请求，完成后可立即刷新，换账号后旧响应不覆盖新菜单', async () => {
   const store = { accessMenus: [], accessToken: 'test', isAccessChecked: true }
   const old = Promise.withResolvers()
   const calls = []
@@ -130,7 +178,8 @@ test('同一菜单树只有一个角标请求，换账号后旧响应不覆盖�
   await sync('b')
   store.accessMenus = []
   await sync('c')
+  await sync('d')
   old.resolve({})
   await first
-  assert.deepEqual(calls, ['a', 'c', 'paint'])
+  assert.deepEqual(calls, ['a', 'c', 'paint', 'd', 'paint'])
 })

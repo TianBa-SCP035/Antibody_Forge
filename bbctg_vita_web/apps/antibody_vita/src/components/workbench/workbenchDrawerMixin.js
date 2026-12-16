@@ -55,7 +55,7 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   EXPANDED_ROW_SELECTOR,
 ].join(', ')
 function activateDrawerRouteGuard(page, router) {
-  if (!page || page._stopDrawerRouteGuard || !router?.beforeResolve) return
+  if (typeof page?.prepareRouteLeave !== 'function' || page._stopDrawerRouteGuard || !router?.beforeResolve) return
   page._stopDrawerRouteGuard = router.beforeResolve((to, from) => {
     if (to.path === from.path && (from.meta?.fullPathKey === false || to.fullPath === from.fullPath)) return
     return page.prepareRouteLeave()

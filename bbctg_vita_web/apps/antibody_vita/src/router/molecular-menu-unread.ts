@@ -18,10 +18,9 @@ export async function syncMolecularMenuUnread(path: string) {
 
   const menus = accessStore.accessMenus;
   const key = unreadKey(path);
-  // 两个接口都返回全部可见角标，打开页面不清零。快速切页共用一次刷新。
+  // 两个接口都返回全部可见角标，只合并仍在进行的请求。
   if (fetching.has(menus)) return;
-  const last = lastFetch.get(menus);
-  if (last !== undefined && Date.now() - last < (key ? 500 : 20_000)) return;
+  if (!key && Date.now() - (lastFetch.get(menus) ?? 0) < 20_000) return;
 
   const isLatest = requests.begin();
   fetching.add(menus);

@@ -95,6 +95,19 @@ export function applyLibraryPrimerPlate(data: {
   });
 }
 
+export function uploadLibraryOrderInfo(data: {
+  items: Array<Record<string, string | number>>;
+}) {
+  return requestClient.post<{
+    updated: number;
+    skipped: Array<{ row: number; target_name: string; library_code: string; reason: string }>;
+    notices: Array<{ row: number; target_name: string; library_code: string; reason: string }>;
+  }>('/molecular-cell/library-orders/upload_info', data, {
+    timeout: LONG_TIMEOUT,
+    ...skipGlobalErrorHandler,
+  });
+}
+
 export function batchSaveLibraryOrders(data: any) {
   return requestClient.post('/molecular-cell/library-orders/batch_save', data, {
     timeout: LONG_TIMEOUT,

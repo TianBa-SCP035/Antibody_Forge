@@ -4758,3 +4758,174 @@ def apply_primer_plate_names(
         })
     db.commit()
     return {"items": written}
+
+
+# 批量上传信息只改填了字的格子。不新建，不走会推状态的保存。
+INFO_UPLOAD_LIMIT = 500
+INFO_UPLOAD_HKL = (
+    "h_primer_concentration",
+    "k_primer_concentration",
+    "l_primer_concentration",
+)
+INFO_UPLOAD_FIELDS = (
+    "rna_location",
+    "cdna_location",
+    "cdna_concentration",
+    "fragment_size_bp",
+    *INFO_UPLOAD_HKL,
+    "library_concentration",
+    "library_batch_no",
+    "build_remark",
+)
+_INFO_UPLOAD_CELLS = ("target_name", "library_code", *INFO_UPLOAD_FIELDS)
+_INFO_MISS = "没对上"
+_INFO_MANY = "对上多张"
+_INFO_REQUIRED = "缺靶点或建库编号"
+_INFO_HKL = "H、K、L 浓度没写"
+_INFO_DENIED = "不能改"
+
+
+def _info_text(value: Any) -> str:
+    return clean_field_text(value)
+
+
+def _info_row_no(item: dict[str, Any], fallback: int) -> int:
+    try:
+        number = int(item.get("row"))
+    except (TypeError, ValueError):
+        return fallback
+    return number if number > 0 else fallback
+
+
+def _info_result(item: dict[str, Any], fallback: int, reason: str) -> dict[str, Any]:
+    return {
+        "row": _info_row_no(item, fallback),
+        "target_name": _info_text(item.get("target_name")),
+        "library_code": _info_text(item.get("library_code")),
+        "reason": reason,
+    }
+
+
+def _info_blank(item: dict[str, Any]) -> bool:
+    return not any(_info_text(item.get(key)) for key in _INFO_UPLOAD_CELLS)
+
+
+def _info_visible(order: MolecularLibraryOrder, scope: TypeScope, sample_only: bool) -> bool:
+    return _readable(order.build_type, scope, sample_only, order.sample_type)
+
+
+def _info_writable(
+    order: MolecularLibraryOrder,
+    scope: TypeScope,
+    sample_only: bool,
+    edit_scope: TypeScope | object,
+) -> bool:
+    """样品权限看得到噬菌体 NGS，但这张表的格子都不是样品项，不能写。"""
+    if sample_only and order.build_type == BUILD_PHAGE_NGS:
+        return False
+    if not _info_visible(order, scope, sample_only):
+        return False
+    write_scope = _write_scope(scope, edit_scope, sample_only)
+    return _type_in_scope(order.build_type, write_scope) and _closed_edit_ok(
+        order.build_type, order.sample_type
+    )
+
+
+def _info_buckets(
+    db: Session, codes: set[str]
+) -> dict[tuple[str, str], list[MolecularLibraryOrder]]:
+    if not codes:
+        return {}
+    found = db.scalars(
+        select(MolecularLibraryOrder)
+        .where(func.trim(MolecularLibraryOrder.library_code).in_(sorted(codes)))
+        .with_for_update()
+    ).all()
+    buckets: dict[tuple[str, str], list[MolecularLibraryOrder]] = {}
+    for order in found:
+        target = _info_text(order.target_name)
+        code = _info_text(order.library_code)
+        if not target or not code:
+            continue
+        buckets.setdefault((target, code), []).append(order)
+    return buckets
+
+
+@using_closed
+def upload_library_info(
+    db: Session,
+    items: list[dict[str, Any]],
+    scope: TypeScope = None,
+    sample_only: bool = False,
+    *,
+    edit_scope: TypeScope | object = _SCOPE_UNSET,
+) -> dict[str, Any]:
+    """按靶点和建库编号整段对上唯一一张已有工单，只写入填了字的格子。
+
+    空行跳过。对不上或对上多张，这一行整行不写，其它行照常写入。
+    空格子不覆盖。不新建，不改状态、完成日期和开始时间，也不写工单备注。
+    H、K、L 浓度只写混管 H/K/L；别的类型这三格有字也不写，其余格子仍写。
+    """
+    if not items:
+        raise ValueError("没有要写入的内容")
+    if len(items) > INFO_UPLOAD_LIMIT:
+        raise ValueError(f"一次最多上传 {INFO_UPLOAD_LIMIT} 行")
+    pending = [
+        (index, item)
+        for index, item in enumerate(items, start=1)
+        if not _info_blank(item)
+    ]
+    if not pending:
+        raise ValueError("没有要写入的内容")
+
+    skipped: list[dict[str, Any]] = []
+    ready: list[tuple[int, dict[str, Any], str, str]] = []
+    for index, item in pending:
+        target = _info_text(item.get("target_name"))
+        code = _info_text(item.get("library_code"))
+        if not target or not code:
+            skipped.append(_info_result(item, index, _INFO_REQUIRED))
+            continue
+        ready.append((index, item, target, code))
+
+    buckets = _info_buckets(db, {code for _, _, _, code in ready})
+    notices: list[dict[str, Any]] = []
+    updated = 0
+    for index, item, target, code in ready:
+        visible = [
+            order
+            for order in buckets.get((target, code), [])
+            if _info_visible(order, scope, sample_only)
+        ]
+        if len(visible) != 1:
+            skipped.append(_info_result(item, index, _INFO_MISS if not visible else _INFO_MANY))
+            continue
+        order = visible[0]
+        if not _info_writable(order, scope, sample_only, edit_scope):
+            skipped.append(_info_result(item, index, _INFO_DENIED))
+            continue
+        ignore_hkl = order.build_type != BUILD_POOLED_BCR
+        parsed: dict[str, str] = {}
+        hkl_filled = False
+        try:
+            for field in INFO_UPLOAD_FIELDS:
+                raw = item.get(field)
+                if ignore_hkl and field in INFO_UPLOAD_HKL:
+                    if _info_text(raw):
+                        hkl_filled = True
+                    continue
+                text = clean_text(FIELDS[field], raw, keep_breaks=field in BREAK_FIELDS)
+                if text:
+                    parsed[field] = text
+        except ValueError as exc:
+            skipped.append(_info_result(item, index, str(exc)))
+            continue
+        for field, text in parsed.items():
+            setattr(order, field, text)
+        if parsed:
+            updated += 1
+        if hkl_filled:
+            notices.append(_info_result(item, index, _INFO_HKL))
+    if updated:
+        db.commit()
+    return {"updated": updated, "skipped": skipped, "notices": notices}

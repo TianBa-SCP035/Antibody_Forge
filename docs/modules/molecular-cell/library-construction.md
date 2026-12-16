@@ -116,6 +116,7 @@ NGS 入库记录、细胞出库、mRNA 出库各有独立的查看码，三个�
   - `pooled_bcr`：写入已有的 `h/k/l_forward_primer_name` 或 `h/k/l_reverse_primer_name`，并带上对应字典 ID。不改浓度。
   - `pooled_barcode`、`peripheral_blood_bcr`、`phage_ngs`：写入已有的 `i5_name` 或 `i7_name`，并带上 `i5_catalog_id` / `i7_catalog_id`。不改 `i5_sequence`、`i7_sequence`，也不改 `index_mode`。
   - 不写 `library_location`，不改完成日期和状态。这条不走普通保存，所以不会因为文库位置把完成日期写成今天。样品权限不能改噬菌体 NGS 的引物。混管 H/K/L 和混管 Barcode 仍只对杨静 BJ1404、石兆斌 BJ1405 可改，纪鑫 BJ1113、苏正凤 BJ1275 只看，其他人看不见这两类。
+- **批量上传信息**（有 `molecular.library.edit` 才看得到，和按孔选引物同一档权限，不另建权限码）：页头点「批量上传信息」打开一张可粘贴的表，不下载模板、不传 Excel。列顺序是靶点、建库编号、RNA位置、cDNA位置、cDNA浓度、片段大小、H浓度、K浓度、L浓度、文库浓度、库批次号（建库批次就是这一列）、建库备注。不写工单备注 `remark`。只有靶点和建库编号必填。点「确认」才写入，关掉不写，空行跳过。靶点和建库编号去掉首尾空格后要和已有工单整段相等，只对上一张才写；一张都没有或对上多张，这一行整行不写，结果里带第几行、靶点、建库编号，以及没对上还是对上多张。其余对上的行照常写入。对上的行只改填了字的格子，空格子不覆盖。不新建工单，不改 `status`、`finished_at`、`started_at`。H、K、L 浓度只写 `pooled_bcr`；别的类型这三格有字也不写，这一行其余填了的格子仍写，并提示这三格没写。接口是 `POST /upload_info`，不走会改状态的 `batch_save`。一次最多 500 行。看不见的工单按没对上，看得见但不能改的不写。
 - **需核对的工单范围**：
   - `pooled_bcr`：核对已关联字典 ID（`*_primer_id`）的 `hF`、`hR`、`kF`、`kR`、`lF`、`lR` 引物；
   - `pooled_barcode`、`phage_ngs`、`peripheral_blood_bcr`：按 `index_mode` 核对已填写序列的 `i5`（`single_i5` / `dual`）和 `i7`（`single_i7` / `dual`）；
@@ -326,6 +327,7 @@ NGS 入库记录、细胞出库、mRNA 出库各有独立的查看码，三个�
 | `GET` | `/api/molecular-cell/library-orders/by-discovery` | `discovery.workbench.edit` 或 `molecular.library.edit` | 按 `discovery_workbench_id` 或 `discovery_id` 查询发现交接预览、已有建库工单及预选建议 |
 | `POST` | `/api/molecular-cell/library-orders/save` | `molecular.library.edit`（有 `id` 且仅改 `qc_result`、`qc_owner`、`qc_on`、`qc_note` 时也接受 `molecular.library.file.manage`） | 单条新建或更新工单（取消工单亦通过本接口更新 `status`） |
 | `POST` | `/api/molecular-cell/library-orders/batch_save` | `molecular.library.edit`（每条均仅改上述 4 个质检字段时也接受 `molecular.library.file.manage`） | 批量事务更新已有工单（单次最多 500 条，任一条失败整批回滚） |
+| `POST` | `/api/molecular-cell/library-orders/upload_info` | `molecular.library.edit` | 按靶点和建库编号批量补已有工单的位置、浓度、片段、库批次号和建库备注。只写填了字的格子，不新建，不改状态和完成日期。对不上的行跳过，不整批回滚。一次最多 500 行 |
 | `POST` | `/api/molecular-cell/library-orders/export_list` | `molecular.page.library` | 按当前筛选与排序导出工单 Excel |
 | `POST` | `/api/molecular-cell/library-orders/handoff` | `discovery.workbench.edit` 或 `molecular.library.edit` | 从发现工作台交接批量创建建库工单并更新发现状态 |
 | `POST` | `/api/molecular-cell/library-orders/delete` | `molecular.library.manage` | 删除工单并清理无其他工单引用的独占质检文件与测序包（已交接为转染/NGS 或存在待审核出库申请的不能删除） |

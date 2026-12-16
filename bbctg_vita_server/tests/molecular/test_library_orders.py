@@ -3845,6 +3845,203 @@ class LibraryOrderTests(DbTestCase):
         self.assertIsNone(closed_library_access(plate_perms, True, "BJ1113"))
         self.assertTrue(closed <= listed(None))
 
+    def _info_order(self, **kwargs):
+        row = MolecularLibraryOrder(
+            library_order_id=kwargs.pop("library_order_id"),
+            build_type=kwargs.pop("build_type"),
+            status=kwargs.pop("status", "建库中"),
+            priority="正常",
+            started_at=kwargs.pop("started_at", date(2026, 12, 1)),
+            finished_at=kwargs.pop("finished_at", date(2026, 12, 2)),
+            remark=kwargs.pop("remark", "不要动备注"),
+            **kwargs,
+        )
+        self.db.add(row)
+        self.db.commit()
+        return row
+
+    def test_upload_info_writes_filled_cells_and_reports_misses(self):
+        pooled = self._info_order(
+            library_order_id="LIB-INFO-POOLED",
+            build_type=service.BUILD_POOLED_BCR,
+            target_name="PD1",
+            library_code="CE1",
+            rna_location="RNA-OLD",
+            cdna_location="CD-OLD",
+            h_primer_concentration="H-OLD",
+            k_primer_concentration="K-OLD",
+            library_batch_no="LB-OLD",
+        )
+        plate = self._info_order(
+            library_order_id="LIB-INFO-PLATE",
+            build_type=service.BUILD_PLATE,
+            target_name="PD1",
+            library_code="PL1",
+            rna_location="RNA-KEEP",
+            h_primer_concentration="H-OLD",
+            library_concentration="LIB-OLD",
+        )
+        self._info_order(
+            library_order_id="LIB-INFO-MULTI-A",
+            build_type=service.BUILD_POOLED_BARCODE,
+            target_name="T-MULTI",
+            library_code="M1",
+            library_concentration="A",
+        )
+        # 写入会去掉首尾空格，这里直接落一行带前导空格的编号，才能和 M1 对上两张。
+        self.db.execute(
+            MolecularLibraryOrder.__table__.insert().values(
+                library_order_id="LIB-INFO-MULTI-B",
+                build_type=service.BUILD_PLATE,
+                status="建库中",
+                priority="正常",
+                target_name="T-MULTI",
+                library_code=" M1",
+                library_concentration="B",
+                started_at=date(2026, 12, 1),
+                finished_at=date(2026, 12, 2),
+                remark="不要动备注",
+            )
+        )
+        self.db.commit()
+        before = self.db.query(MolecularLibraryOrder).count()
+        result = service.upload_library_info(self.db, [
+            {
+                "row": 1,
+                "target_name": " PD1 ",
+                "library_code": " CE1 ",
+                "rna_location": "  ",
+                "cdna_location": "CD-NEW",
+                "h_primer_concentration": "H-NEW",
+                "build_remark": "建库备注新",
+            },
+            {
+                "row": 3,
+                "target_name": "没有的靶点",
+                "library_code": "NOPE",
+                "cdna_location": "不该出现",
+            },
+            {
+                "row": 4,
+                "target_name": "T-MULTI",
+                "library_code": "M1",
+                "library_concentration": "改不到",
+            },
+            {
+                "row": 5,
+                "target_name": "PD1",
+                "library_code": "PL1",
+                "rna_location": "",
+                "h_primer_concentration": "H-NEW",
+                "k_primer_concentration": "K-NEW",
+                "library_concentration": "LIB-NEW",
+            },
+            {
+                "row": 6,
+                "target_name": "PD1",
+                "library_code": "",
+                "cdna_location": "缺编号不写",
+            },
+            {"row": 2, "target_name": "  ", "library_code": ""},
+        ])
+        self.db.refresh(pooled)
+        self.db.refresh(plate)
+        self.assertEqual(result["updated"], 2)
+        self.assertEqual(pooled.rna_location, "RNA-OLD")
+        self.assertEqual(pooled.cdna_location, "CD-NEW")
+        self.assertEqual(pooled.h_primer_concentration, "H-NEW")
+        self.assertEqual(pooled.k_primer_concentration, "K-OLD")
+        self.assertEqual(pooled.library_batch_no, "LB-OLD")
+        self.assertEqual(pooled.build_remark, "建库备注新")
+        self.assertEqual(pooled.remark, "不要动备注")
+        self.assertEqual(pooled.target_name, "PD1")
+        self.assertEqual(pooled.library_code, "CE1")
+        self.assertEqual(pooled.status, "建库中")
+        self.assertEqual(pooled.started_at, date(2026, 12, 1))
+        self.assertEqual(pooled.finished_at, date(2026, 12, 2))
+        self.assertEqual(plate.rna_location, "RNA-KEEP")
+        self.assertEqual(plate.h_primer_concentration, "H-OLD")
+        self.assertEqual(plate.library_concentration, "LIB-NEW")
+        self.assertEqual(plate.status, "建库中")
+        self.assertEqual(plate.finished_at, date(2026, 12, 2))
+        self.assertEqual(plate.remark, "不要动备注")
+        multi = {
+            row.library_code: row.library_concentration
+            for row in self.db.query(MolecularLibraryOrder).filter(
+                MolecularLibraryOrder.target_name == "T-MULTI"
+            )
+        }
+        self.assertEqual(multi, {"M1": "A", " M1": "B"})
+        reasons = {item["row"]: item for item in result["skipped"]}
+        self.assertEqual(reasons[3]["reason"], "没对上")
+        self.assertEqual(reasons[3]["target_name"], "没有的靶点")
+        self.assertEqual(reasons[3]["library_code"], "NOPE")
+        self.assertEqual(reasons[4]["reason"], "对上多张")
+        self.assertEqual(reasons[4]["target_name"], "T-MULTI")
+        self.assertEqual(reasons[4]["library_code"], "M1")
+        self.assertEqual(reasons[6]["reason"], "缺靶点或建库编号")
+        self.assertEqual(result["notices"], [{
+            "row": 5,
+            "target_name": "PD1",
+            "library_code": "PL1",
+            "reason": "H、K、L 浓度没写",
+        }])
+        self.assertEqual(self.db.query(MolecularLibraryOrder).count(), before)
+        self.assertNotIn("缺编号不写", [pooled.cdna_location, plate.cdna_location])
+
+        blocked = service.upload_library_info(
+            self.db,
+            [{"row": 8, "target_name": "PD1", "library_code": "CE1", "cdna_location": "越权"}],
+            frozenset({service.BUILD_PLATE}),
+        )
+        self.db.refresh(pooled)
+        self.assertEqual(blocked["updated"], 0)
+        self.assertEqual(blocked["skipped"][0]["reason"], "没对上")
+        self.assertEqual(pooled.cdna_location, "CD-NEW")
+
+        view_only = service.upload_library_info(
+            self.db,
+            [{"row": 9, "target_name": "PD1", "library_code": "CE1", "cdna_location": "只看不改"}],
+            closed=closed_library_access(set(), False, "BJ1113"),
+        )
+        self.db.refresh(pooled)
+        self.assertEqual(view_only["skipped"][0]["reason"], "不能改")
+        self.assertEqual(pooled.cdna_location, "CD-NEW")
+        self.assertEqual(pooled.status, "建库中")
+        self.assertEqual(pooled.finished_at, date(2026, 12, 2))
+
+    def test_upload_info_skips_hkl_and_sample_only_phage_fields(self):
+        phage = service.save(self.db, {
+            "build_type": service.BUILD_PHAGE_NGS,
+            "sample_source": "phage_display",
+            "library_code": "NGS1",
+            "target_name": "PH1",
+            "library_concentration": "keep-ngs",
+        })
+        row = self.db.get(MolecularLibraryOrder, phage["id"])
+        row.status = "建库中"
+        row.started_at = date(2026, 12, 1)
+        row.finished_at = date(2026, 12, 2)
+        self.db.commit()
+        result = service.upload_library_info(
+            self.db,
+            [{
+                "row": 1,
+                "target_name": "PH1",
+                "library_code": "NGS1",
+                "library_concentration": "新浓度",
+                "h_primer_concentration": "不写",
+            }],
+            sample_only=True,
+        )
+        self.db.refresh(row)
+        self.assertEqual(result["updated"], 0)
+        self.assertEqual(result["skipped"][0]["reason"], "不能改")
+        self.assertEqual(row.library_concentration, "keep-ngs")
+        self.assertIsNone(row.h_primer_concentration)
+        self.assertEqual(row.status, "建库中")
+        self.assertEqual(row.finished_at, date(2026, 12, 2))
+
 
 def _route_context(method: str, path: str) -> AuditContext:
     context = audit_middleware._build_context(method, path, {}, {"headers": []})
@@ -4115,6 +4312,12 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
 
         editor = self._make_client({"molecular.library.edit"})
         self.assertNotEqual(editor.post("/api/molecular-cell/library-orders/save", json={"target_name": "CD3"}).status_code, 403)
+        info_body = {"items": [{"row": 1, "target_name": "CD3", "library_code": "NO-SUCH"}]}
+        self.assertEqual(viewer.post("/api/molecular-cell/library-orders/upload_info", json=info_body).status_code, 403)
+        uploaded = editor.post("/api/molecular-cell/library-orders/upload_info", json=info_body)
+        self.assertEqual(uploaded.status_code, 200)
+        self.assertEqual(uploaded.json()["data"]["updated"], 0)
+        self.assertEqual(uploaded.json()["data"]["skipped"][0]["reason"], "没对上")
         self.assertEqual(
             editor.post("/api/molecular-cell/library-orders/cell_checkout/review", json={"id": 1, "approve": True}).status_code,
             403,

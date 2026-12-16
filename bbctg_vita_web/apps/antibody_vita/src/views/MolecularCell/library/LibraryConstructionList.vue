@@ -108,6 +108,13 @@
         >
           按孔选引物
         </el-button>
+        <el-button
+          v-if="canEdit"
+          :icon="Upload"
+          :disabled="!scopesReady || loading || Boolean(batchAction)"
+          title="按靶点和建库编号改已有工单，不新建"
+          @click="infoUploadVisible = true"
+        >批量上传信息</el-button>
       </div>
       <el-button v-if="canEdit" :icon="Box" title="按建库编号筛选结果申请出库，不按勾选项" @click="openBatchCheckout">一键出库</el-button>
       <el-button v-if="canEdit" type="primary" :icon="Plus" @click="handleCreate">新建</el-button>
@@ -557,6 +564,7 @@
       :build-type="primerPlateType"
       @applied="onPrimerPlateApplied"
     />
+    <LibraryInfoUploadDialog v-model="infoUploadVisible" @applied="getList" />
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
   </div>
 </template>
@@ -630,6 +638,7 @@ import {
 } from '#/components/workbench'
 import UserSelect from '#/components/UserSelect.vue'
 import LibraryCellCheckoutDialog from './LibraryCellCheckoutDialog.vue'
+import LibraryInfoUploadDialog from './LibraryInfoUploadDialog.vue'
 import LibraryPrimerPlateDialog from './LibraryPrimerPlateDialog.vue'
 import LibraryResultUploadDialog from './LibraryResultUploadDialog.vue'
 import LibraryRowActions from './LibraryRowActions.vue'
@@ -815,6 +824,7 @@ export default {
     ElOption,
     ElSelect,
     LibraryCellCheckoutDialog,
+    LibraryInfoUploadDialog,
     LibraryPrimerPlateDialog,
     LibraryResultUploadDialog,
     LibraryRowActions,
@@ -850,6 +860,7 @@ export default {
       primerPlateVisible: false,
       primerPlateRows: [],
       primerPlateType: '',
+      infoUploadVisible: false,
       showAdvancedOps: false,
       loading: false,
       list: [],

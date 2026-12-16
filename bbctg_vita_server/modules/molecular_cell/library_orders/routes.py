@@ -123,6 +123,30 @@ class PrimerPlateAssignRequest(BaseModel):
     items: list[PrimerPlateAssignItem] = Field(min_length=1, max_length=96)
 
 
+class LibraryInfoUploadItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    row: int = Field(ge=1, le=100000)
+    target_name: str = Field(default="", max_length=4000)
+    library_code: str = Field(default="", max_length=4000)
+    rna_location: str = Field(default="", max_length=4000)
+    cdna_location: str = Field(default="", max_length=4000)
+    cdna_concentration: str = Field(default="", max_length=4000)
+    fragment_size_bp: str = Field(default="", max_length=4000)
+    h_primer_concentration: str = Field(default="", max_length=4000)
+    k_primer_concentration: str = Field(default="", max_length=4000)
+    l_primer_concentration: str = Field(default="", max_length=4000)
+    library_concentration: str = Field(default="", max_length=4000)
+    library_batch_no: str = Field(default="", max_length=4000)
+    build_remark: str = Field(default="", max_length=4000)
+
+
+class LibraryInfoUploadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[LibraryInfoUploadItem] = Field(min_length=1, max_length=service.INFO_UPLOAD_LIMIT)
+
+
 class OrderIdsRequest(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=service.MAX_BATCH_SAVE_ITEMS)
 
@@ -354,6 +378,28 @@ def apply_primer_plate(
 ) -> dict:
     context.require(EDIT_PERMISSION)
     return success(service.apply_primer_plate_names(
+        db,
+        [item.model_dump() for item in data.items],
+        scope,
+        sample_only,
+        edit_scope=_edit_scope(context),
+        closed=_closed(context),
+    ))
+
+
+@router.post(
+    "/upload_info",
+    dependencies=[require(EDIT_PERMISSION, audit="批量上传文库信息")],
+)
+def upload_library_info(
+    data: LibraryInfoUploadRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_type_scope),
+    sample_only: bool = Depends(_sample_only),
+) -> dict:
+    context.require(EDIT_PERMISSION)
+    return success(service.upload_library_info(
         db,
         [item.model_dump() for item in data.items],
         scope,

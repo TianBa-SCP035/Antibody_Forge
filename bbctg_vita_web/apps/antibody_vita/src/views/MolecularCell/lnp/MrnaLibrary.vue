@@ -1,25 +1,19 @@
 <template>
   <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
-    <AdvancedOpsBar v-model="showAdvancedOps">
-      <div class="action-pair">
-        <ElButton @click="downloadStockTemplate">入库模板</ElButton>
-        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
-          <ElButton :loading="importingStock" title="按上传表格逐行入库，不是当前列表">批量入库</ElButton>
-        </ElUpload>
-      </div>
-      <div class="action-pair">
-        <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
-        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
-          <ElButton :loading="importingCheckout" title="按上传表格逐行申请出库，不是当前列表">批量出库</ElButton>
-        </ElUpload>
-      </div>
-      <ElButton v-if="canEdit" :icon="Upload" @click="showAdvancedOps = false; qcBatchVisible = true">批量上传</ElButton>
-    </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="mRNA 库"
-      subtitle="模板与批量操作在查询旁的高级操作中。"
       :summary="`预警 ${alertCount} 条`"
     >
+      <ElButton @click="downloadStockTemplate">入库模板</ElButton>
+      <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
+        <ElButton :loading="importingStock" title="按上传表格逐行入库，不是当前列表">批量入库</ElButton>
+      </ElUpload>
+      <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
+      <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
+        <ElButton :loading="importingCheckout" title="按上传表格逐行申请出库，不是当前列表">批量出库</ElButton>
+      </ElUpload>
+      <ElButton v-if="canEdit" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
       <ElButton
         :icon="Download"
         :loading="exporting"
@@ -29,14 +23,11 @@
       >
         {{ exportLabel }}
       </ElButton>
-      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      v-model:advanced="showAdvancedOps"
       v-bind="quickFilterBind"
-      :advanced-title="canEdit ? '高级操作：模板与批量操作' : '高级操作：下载模板'"
       placeholder="种属、区段 / 关键词"
       title="搜索项目编号、库编号、靶点、种属、区段、批号"
       @search="handleFilter"
@@ -314,7 +305,6 @@ import {
   ElUpload,
 } from 'element-plus'
 
-import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -372,7 +362,6 @@ export default {
   name: 'MrnaLibrary',
   listFilterKey: 'mrnaLibrary',
   components: {
-    AdvancedOpsBar,
     ElButton,
     ElImageViewer,
     ElInput,
@@ -428,7 +417,6 @@ export default {
       selectedRows: [],
       sheetSelected: [],
       exporting: false,
-      showAdvancedOps: false,
       creating: false,
       deletingId: null,
       uploading: false,
@@ -1043,6 +1031,10 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.lnp-page :deep(.header-actions .el-upload) {
+  display: inline-flex;
+}
+
 .list-scope-hint {
   margin: 0 0 8px;
   color: var(--el-text-color-secondary);

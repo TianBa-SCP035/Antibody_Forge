@@ -14,6 +14,9 @@
     :before-close="confirmClose"
     @update:model-value="onVisible"
   >
+    <template v-if="order" #title-side>
+      <DetectionDrawerField class="order-title-status" v-bind="fieldBind(statusField)" />
+    </template>
     <template v-if="canManage" #actions>
       <div class="drawer-record-actions">
         <DetectionRowActions
@@ -100,9 +103,10 @@ import { cleanFieldValue } from '#/components/workbench/fieldSchema'
 import {
   canEditDetectionField,
   DATE_STAMP_KEYS,
-  DETECTION_DRAWER_SECTIONS,
   detectionOrderMeta,
+  detectionOrderSections,
   detectionOrderTitle,
+  detectionStatusField,
   EDITABLE_KEYS,
   FIELDS,
 } from './detectionColumns'
@@ -165,8 +169,11 @@ export default {
       if (this.loading && !this.order) return '正在读取这张检测单'
       return detectionOrderMeta(this.order, this.drawerTitle)
     },
+    statusField() {
+      return detectionStatusField()
+    },
     sections() {
-      return DETECTION_DRAWER_SECTIONS
+      return detectionOrderSections()
     },
   },
   watch: {
@@ -543,9 +550,28 @@ export default {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-card-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 12px;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field {
+  flex: 1 1 280px;
+  width: auto;
+  max-width: 100%;
+  min-width: min(100%, 280px);
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field.is-wide {
+  flex: 1 1 100%;
+  min-width: 100%;
+}
 </style>
 
 <style scoped>
+.order-title-status {
+  flex: none;
+}
 .source-link {
   display: inline-block;
   max-width: 100%;

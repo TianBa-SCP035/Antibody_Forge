@@ -261,3 +261,42 @@ export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
     ],
   },
 ])
+
+// 整屏标题行右侧的进度。文案和选项仍是列表那套状态标签，不另起一套。
+export function detectionStatusField() {
+  const field = FIELDS.source_status
+  return { key: 'source_status', label: field.label, options: field.options }
+}
+
+// 整屏来源：转染单号独占一行，其余按顺序流式折行。不放进度。
+// 列表侧栏仍用上面的 DETECTION_DRAWER_SECTIONS，进度留在来源分组。
+const ORDER_SOURCE_FLOW_KEYS = [
+  'project_code',
+  'target_name',
+  'target_codes',
+  'transfection_type',
+  'instrument_on',
+  'pm',
+  'mouse_strain',
+  'plate_nos',
+  'source_discovery_id',
+]
+
+export function detectionOrderSections() {
+  return DETECTION_DRAWER_SECTIONS.map((section) => {
+    if (section.title !== '来源') return section
+    const byKey = new Map(section.fields.map((field) => [field.key, field]))
+    const transfection = byKey.get('source_transfection_order_id')
+    return {
+      ...section,
+      fields: [
+        { ...transfection, wide: true },
+        ...ORDER_SOURCE_FLOW_KEYS.map((key) => {
+          const field = { ...byKey.get(key) }
+          delete field.wide
+          return field
+        }),
+      ],
+    }
+  })
+}

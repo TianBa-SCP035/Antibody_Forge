@@ -249,13 +249,36 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   assert.equal(columns.detectionOrderTitle(row), 'DET-261215-000001')
   assert.equal(columns.detectionOrderMeta(row, 'DET-261215-000001'), '已合成 · 合成质粒 · SYN-261215-0001')
   assert.equal(columns.detectionOrderMeta({ status: '', conclusion: '结题', synthesis_order_id: '结题' }), '结题')
+  assert.equal(columns.detectionOrderMeta(sampleRow({ source_status: '检测中' }), 'DET-261215-000001'), '进行中')
 
-  // 检测单号只在标题显示，不在正文来源分组重复；长值占整行分开呈现。
+  // 检测单号只在标题显示，不在正文来源分组重复；列表长值占整行。列表来源仍有进度。
   const allFields = columns.DETECTION_DRAWER_SECTIONS.flatMap((section) => section.fields)
   assert.equal(allFields.some((item) => item.key === 'detection_order_id'), false)
+  assert.equal(allFields.some((item) => item.key === 'source_status'), true)
   for (const wideKey of ['target_name', 'target_codes', 'plate_nos', 'source_discovery_id', 'project_abbr', 'remark']) {
     assert.equal(allFields.find((item) => item.key === wideKey)?.wide, true, `${wideKey} 应占整行`)
   }
+  const orderSource = columns.detectionOrderSections().find((section) => section.title === '来源')
+  assert.deepEqual(orderSource.fields.map((item) => item.key), [
+    'source_transfection_order_id',
+    'project_code',
+    'target_name',
+    'target_codes',
+    'transfection_type',
+    'instrument_on',
+    'pm',
+    'mouse_strain',
+    'plate_nos',
+    'source_discovery_id',
+  ])
+  assert.equal(orderSource.fields[0].wide, true)
+  assert.equal(orderSource.fields.slice(1).every((item) => !item.wide), true)
+  assert.equal(orderSource.fields.some((item) => item.key === 'source_status'), false)
+  const orderHand = columns.detectionOrderSections().find((section) => section.title === '手填')
+  assert.equal(orderHand.fields.find((item) => item.key === 'project_abbr')?.wide, true)
+  assert.equal(orderHand.fields.find((item) => item.key === 'remark')?.wide, true)
+  assert.equal(columns.detectionStatusField().key, 'source_status')
+  assert.deepEqual(columns.detectionStatusField().options, columns.PROGRESS_OPTIONS)
 
   // 板号抽屉：标题优先短记录号，副标题简洁，项目编号分开呈现且与标题相同时不重复。
   assert.equal(columns.plateDrawerTitle(row), 'DET-261215-000001')

@@ -273,7 +273,13 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
   ]) {
     Object.assign(vm, { canEdit, canManage, canEditStatus })
     Object.assign(table, { canEdit, canManage, canEditStatus })
-    for (const definition of columns.DETECTION_DRAWER_SECTIONS.flatMap(section => section.fields)) {
+    const drawerFields = [
+      ...vm.sections.flatMap(section => section.fields),
+      vm.statusField,
+    ]
+    assert.equal(drawerFields.filter(item => item.key === 'source_status').length, 1)
+    assert.match(detail.template.content, /#title-side[\s\S]*order-title-status/)
+    for (const definition of drawerFields) {
       const key = definition.key
       const props = vm.fieldBind(definition)
       const node = render({ ...props, ...fieldSetup }, [])

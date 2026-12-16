@@ -146,8 +146,8 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="isExcelMode" label="具体改造要求" min-width="180">
-          <template #default="{ row }">
+        <ElTableColumn prop="eng_requirement" label="具体改造要求" min-width="180" :show-overflow-tooltip="!isExcelMode">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.eng_requirement"
               label="具体改造要求"

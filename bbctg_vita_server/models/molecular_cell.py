@@ -803,6 +803,7 @@ class MolecularMrnaStock(Base):
     conc: Mapped[str | None] = mapped_column(String(64), comment="入库浓度，手填")
     tube_volume: Mapped[str | None] = mapped_column(String(64), comment="单管体积")
     tube_count: Mapped[str | None] = mapped_column(String(64), comment="管数")
+    total_volume: Mapped[str | None] = mapped_column(String(64), comment="总体积 ul，手填")
     inbound_total: Mapped[str | None] = mapped_column(String(64), comment="入库总量")
     outbound_total: Mapped[str | None] = mapped_column(String(64), comment="出库总量")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")

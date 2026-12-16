@@ -451,7 +451,7 @@ const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
 const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'mrna_category', 'target_name', 'species', 'segment', 'batch_no'])
-const QUANTITY_FIELDS = new Set(['conc', 'inbound_total'])
+const QUANTITY_FIELDS = new Set(['conc', 'inbound_total', 'total_volume'])
 const ORDER_QTY_KEYS = new Set(['project_code', 'target_name', 'species', 'segment'])
 
 export default {
@@ -542,7 +542,7 @@ export default {
       drawerSeq: 0,
       stockSaves: new Map(),
       stockReload: null,
-      readonlyKeys: new Set(['location_text', 'tube_volume', 'tube_count', 'total_volume', 'outbound_total', 'stock_total', 'stock_alert']),
+      readonlyKeys: new Set(['location_text', 'tube_volume', 'tube_count', 'outbound_total', 'stock_total', 'stock_alert']),
     }
   },
   computed: {

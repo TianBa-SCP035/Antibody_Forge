@@ -94,13 +94,13 @@ def tube_count_from_mrna(single: Decimal | None, inbound: Any) -> str | None:
     return format_quantity(number / single)
 
 
-def total_volume(volume: Any, count: Any) -> str | None:
-    """总体积 ul = 单管体积 ul × 管数，一位小数。缺一个或不是数字就空。不入库。"""
-    left = parse_quantity(volume)
-    right = parse_quantity(count)
-    if left is None or right is None:
+def tube_count_from_total(total: Any, volume: Any) -> str | None:
+    """管数 = 手填总体积 ul ÷ 单管体积 ul。不进位。缺一个、不是数字，或单管体积不是正数就空。"""
+    total_number = parse_quantity(total)
+    volume_number = parse_quantity(volume)
+    if total_number is None or total_number < 0 or volume_number is None or volume_number <= 0:
         return None
-    return format_one_decimal(left * right)
+    return format_quantity(total_number / volume_number)
 
 
 def stock_remaining(inbound: Any, outbound: Any) -> Decimal | None:

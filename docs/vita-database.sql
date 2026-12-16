@@ -1554,6 +1554,7 @@ CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   conc VARCHAR(64) NULL COMMENT '入库浓度，手填',
   tube_volume VARCHAR(64) NULL COMMENT '单管体积',
   tube_count VARCHAR(64) NULL COMMENT '管数',
+  total_volume VARCHAR(64) NULL COMMENT '总体积 ul，手填',
   inbound_total VARCHAR(64) NULL COMMENT '入库总量',
   outbound_total VARCHAR(64) NULL COMMENT '出库总量',
   created_by VARCHAR(64) NULL COMMENT '创建人',

@@ -298,3 +298,35 @@ test('抽屉改浓度或入库总量后同步推进自动带出的下单量基�
   await vm.submitCheckout()
   assert.equal(vm.checkoutError, '出库量要写成大于 0 的数字')
 })
+
+test('总体积可在抽屉和表格手填，保存后带上重算的管数', async () => {
+  assert.equal(columns.SHEET_EDITABLE.has('total_volume'), true)
+  assert.equal(columns.SHEET_EDITABLE.has('tube_count'), false)
+  assert.equal(columns.SHEET_COLUMNS.find((column) => column.key === 'total_volume').edit, 'text')
+  const vm = page({
+    save(payload) {
+      assert.equal(payload.total_volume, '2820')
+      return {
+        ...row(1),
+        total_volume: '2820.0',
+        tube_volume: '1410.0',
+        tube_count: '2',
+        inbound_total: '648.6',
+        locations: ['1-1-1-A1', '1-1-1-A2'],
+        location_text: '1-1-1-A1、1-1-1-A2',
+      }
+    },
+  })
+  await vm.openDrawer(vm.list[0])
+  assert.equal(vm.readonlyKeys.has('total_volume'), false)
+  assert.equal(vm.canEditField(vm.editingRow, 'total_volume'), true)
+  assert.equal(vm.sheetCellLockReason(vm.editingRow, 'total_volume'), '')
+  assert.ok(vm.sheetCellLockReason(vm.editingRow, 'tube_count'))
+  vm.editingRow.total_volume = '2820'
+  await vm.saveManual('total_volume')
+  assert.equal(vm.editingRow.total_volume, '2820.0')
+  assert.equal(vm.editingRow.tube_count, '2')
+  assert.deepEqual(vm.editingRow.locations, ['1-1-1-A1', '1-1-1-A2'])
+  assert.equal(vm.rowBaselines.get(1).total_volume, '2820.0')
+  assert.equal(vm.rowBaselines.get(1).tube_count, '2')
+})

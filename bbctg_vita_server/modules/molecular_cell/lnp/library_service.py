@@ -35,8 +35,8 @@ from modules.molecular_cell.lnp.amount import (
     parse_quantity,
     stock_alert,
     stock_remaining,
-    total_volume,
     tube_count_from_mrna,
+    tube_count_from_total,
     tube_volume_from_mrna,
     whole_tube_count,
 )
@@ -72,12 +72,13 @@ IMAGE_KINDS = ("mRNA胶图", "线性胶图", "mRNA转染流式结果")
 GEL_IMAGE_KINDS = frozenset({"mRNA胶图", "线性胶图"})
 DEFAULT_IMAGE_KIND = "mRNA转染流式结果"
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
-STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量")
+STOCK_HEADERS = ("项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "总体积", "下单量")
+_STOCK_REQUIRED = tuple(name for name in STOCK_HEADERS if name != "总体积")
 CHECKOUT_HEADERS = ("靶点名称", "批号", "出库量")
 _IMPORT_LIMIT = 2000
 EDITABLE = (
     "project_code", "library_no", "target_name", "species", "segment", "batch_no",
-    "mrna_category", "order_qty", "conc", "inbound_total",
+    "mrna_category", "order_qty", "conc", "inbound_total", "total_volume",
 )
 MRNA_CATEGORIES = ("mRNA", "mRNA加尾", "mRNA-3340", "mRNA加尾-3340", "CircRNA", "saRNA")
 MRNA_CATEGORY_ERROR = "mRNA分类只能是 mRNA、mRNA加尾、mRNA-3340、mRNA加尾-3340、CircRNA、saRNA"
@@ -116,9 +117,8 @@ def serialize_stock(row: _S) -> dict[str, Any]:
     locations = list(row.locations or [])
     data["locations"] = locations
     data["location_text"] = "、".join(locations)
-    for key in ("conc", "tube_volume", "inbound_total"):
+    for key in ("conc", "tube_volume", "inbound_total", "total_volume"):
         data[key] = display_one_decimal(data.get(key))
-    data["total_volume"] = total_volume(row.tube_volume, row.tube_count)
     remaining = stock_remaining(row.inbound_total, row.outbound_total)
     data["stock_total"] = display_one_decimal(remaining) if remaining is not None else None
     data["stock_alert"] = stock_alert(row.inbound_total, row.outbound_total)
@@ -235,7 +235,7 @@ def _apply_parts(row: _S, payload: dict[str, Any]) -> None:
         if key == "mrna_category":
             row.mrna_category = clean_mrna_category(payload.get(key))
             continue
-        if key in {"order_qty", "conc", "inbound_total"}:
+        if key in {"order_qty", "conc", "inbound_total", "total_volume"}:
             text = payload.get(key)
             if text is None or str(text).strip() == "":
                 setattr(row, key, None)
@@ -466,18 +466,34 @@ def _should_measure_tubes(row: _S, payload: dict[str, Any], *, creating: bool) -
     return bool(_text(row.conc) or _text(row.inbound_total))
 
 
-def _fill_tube_measures(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> bool:
-    """单管体积和管数只从唯一一张下单的单次 mRNA 量来。多张或对不上就留空。返回要不要按新管数占孔。"""
-    if not _should_measure_tubes(row, payload, creating=creating):
-        return False
-    from modules.molecular_cell.lnp.order_service import reverse_single_mrna
+def _count_changed(previous: str | None, current: str | None) -> bool:
+    return current != previous and whole_tube_count(current) is not None
 
-    matched = _matching_lnp_orders(db, row)
-    single = reverse_single_mrna(matched[0].single_amount, matched[0].lipid) if len(matched) == 1 else None
+
+def _fill_tube_measures(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> bool:
+    """填了总体积时管数 = 总体积 ÷ 单管体积，不进位。没填时仍用入库总量 ÷ 单次 mRNA。
+
+    单管体积算不出，或这次只是把总体积清空，都不覆盖已有管数。返回要不要按新管数占孔。
+    """
+    has_total = bool(_text(row.total_volume))
+    measuring = _should_measure_tubes(row, payload, creating=creating)
+    if not measuring and not (has_total and "total_volume" in payload):
+        return False
     previous = row.tube_count
-    row.tube_volume = tube_volume_from_mrna(single, row.conc)
-    row.tube_count = tube_count_from_mrna(single, row.inbound_total)
-    return row.tube_count != previous and whole_tube_count(row.tube_count) is not None
+    if measuring:
+        from modules.molecular_cell.lnp.order_service import reverse_single_mrna
+
+        matched = _matching_lnp_orders(db, row)
+        single = reverse_single_mrna(matched[0].single_amount, matched[0].lipid) if len(matched) == 1 else None
+        row.tube_volume = tube_volume_from_mrna(single, row.conc)
+        if not has_total:
+            row.tube_count = tube_count_from_mrna(single, row.inbound_total)
+            return _count_changed(previous, row.tube_count)
+    counted = tube_count_from_total(row.total_volume, row.tube_volume)
+    if counted is None:
+        return False
+    row.tube_count = counted
+    return _count_changed(previous, row.tube_count)
 
 
 def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_by: str | None) -> _S:
@@ -1132,6 +1148,14 @@ def _numbered_rows(db: Session, content: bytes, filename: str) -> list[tuple[int
     return numbered
 
 
+def _optional_header_index(header: list[Any], name: str) -> int | None:
+    for index, value in enumerate(header):
+        label = str(value).strip() if value is not None else ""
+        if label == name:
+            return index
+    return None
+
+
 def _header_indexes(header: list[Any], required: tuple[str, ...]) -> dict[str, int]:
     mapping: dict[str, int] = {}
     for index, value in enumerate(header):
@@ -1191,7 +1215,8 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
     numbered = _numbered_rows(db, content, filename)
     if len(numbered) < 2:
         raise ValueError("Excel 中没有可导入的数据行")
-    indexes = _header_indexes(numbered[0][1], STOCK_HEADERS)
+    indexes = _header_indexes(numbered[0][1], _STOCK_REQUIRED)
+    total_at = _optional_header_index(numbered[0][1], "总体积")
     created = 0
     failed: list[dict[str, Any]] = []
     for sheet_row, values in numbered[1:]:
@@ -1205,6 +1230,8 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
             "inbound_total": _text(_at(values, indexes["入库总量"])),
             "order_qty": _text(_at(values, indexes["下单量"])),
         }
+        if total_at is not None:
+            payload["total_volume"] = _text(_at(values, total_at))
         payload = {key: value for key, value in payload.items() if value}
         if not payload:
             continue

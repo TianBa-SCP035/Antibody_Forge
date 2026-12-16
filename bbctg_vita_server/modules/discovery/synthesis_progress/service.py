@@ -427,16 +427,106 @@ def _empty_supernatant() -> dict[str, Any]:
     return {"wells": 0, "not_synthesized": 0, "first_received_at": None}
 
 
-def serialize_order(row: DiscoverySynthesisOrder, supernatant: dict[str, Any] | None = None) -> dict[str, Any]:
+# 去掉空白、大小写折完后，作用细胞里包含这些才算 T/B。单独的 NK、肿瘤细胞、免疫细胞不算。
+_TB_EFFECT_MARKERS = (
+    "t细胞",
+    "tcell",
+    "t-cell",
+    "t淋巴细胞",
+    "treg",
+    "b细胞",
+    "bcell",
+    "b-cell",
+    "b淋巴细胞",
+)
+
+
+def effect_cell_hits_tb(value: Any) -> bool:
+    """作用细胞去掉空白后，大小写不敏感，包含列出的 T/B 写法才算命中。"""
+    text = re.sub(r"\s+", "", str(value or "")).casefold()
+    if not text:
+        return False
+    return any(marker in text for marker in _TB_EFFECT_MARKERS)
+
+
+def _target_tb_cell_flags(db: Session | None, rows: list[DiscoverySynthesisOrder]) -> dict[int, bool]:
+    """有编号只按编号对靶点库，多个里有一个命中即可；没有编号再按靶点名称对。对不上就是不命中。"""
+    flags: dict[int, bool] = {}
+    if db is None or not rows:
+        return flags
+    coded: list[tuple[int, list[str]]] = []
+    named: list[tuple[int, str]] = []
+    codes: set[str] = set()
+    names: set[str] = set()
+    for row in rows:
+        row_id = getattr(row, "id", None)
+        if row_id is None:
+            continue
+        row_codes = normalize_target_codes(row.target_codes, upper=True)
+        if row_codes:
+            coded.append((int(row_id), row_codes))
+            codes.update(row_codes)
+            continue
+        name = str(row.target_name or "").strip().casefold()
+        if name:
+            named.append((int(row_id), name))
+            names.add(name)
+    effects_by_code: dict[str, list[Any]] = defaultdict(list)
+    if codes:
+        matched = db.execute(
+            select(Target.snum, Target.effect_cell).where(func.upper(Target.snum).in_(tuple(codes)))
+        )
+        for snum, effect in matched:
+            effects_by_code[str(snum or "").strip().upper()].append(effect)
+    effects_by_name: dict[str, list[Any]] = defaultdict(list)
+    if names:
+        matched = db.execute(
+            select(Target.name, Target.effect_cell).where(
+                func.lower(func.trim(Target.name)).in_(tuple(names))
+            )
+        )
+        for name, effect in matched:
+            key = str(name or "").strip().casefold()
+            if key in names:
+                effects_by_name[key].append(effect)
+    for row_id, row_codes in coded:
+        flags[row_id] = any(
+            effect_cell_hits_tb(effect)
+            for code in row_codes
+            for effect in effects_by_code.get(code, ())
+        )
+    for row_id, name in named:
+        flags[row_id] = any(effect_cell_hits_tb(effect) for effect in effects_by_name.get(name, ()))
+    return flags
+
+
+def _fill_target_tb_cell(
+    db: Session | None,
+    rows: list[DiscoverySynthesisOrder],
+    items: list[dict[str, Any]],
+) -> None:
+    flags = _target_tb_cell_flags(db, rows)
+    for item in items:
+        item["target_tb_cell"] = bool(flags.get(item.get("id")))
+
+
+def serialize_order(
+    row: DiscoverySynthesisOrder,
+    supernatant: dict[str, Any] | None = None,
+    *,
+    include_tb_cell: bool = True,
+) -> dict[str, Any]:
     data = row.to_dict()
     drifts = compute_drift_fields(row)
     data["drift_fields"] = drifts
     data["has_drift"] = bool(drifts)
+    session = object_session(row)
     if supernatant is None:
-        session = object_session(row)
         key = str(row.order_no or "").strip().upper()
         supernatant = supernatant_summaries(session, [key]).get(key) if session is not None and key else None
     data["supernatant"] = supernatant or _empty_supernatant()
+    if include_tb_cell:
+        _fill_target_tb_cell(session, [row], [data])
     return data
 
 
@@ -444,11 +534,16 @@ def serialize_orders(db: Session, rows: list[DiscoverySynthesisOrder]) -> list[d
     affinity_files.apply_upload_dates(db, rows, commit=True, refill_cleared_flow=False)
     summaries = supernatant_summaries(db, [row.order_no for row in rows])
     items = [
-        serialize_order(row, summaries.get(str(row.order_no or "").strip().upper()) or _empty_supernatant())
+        serialize_order(
+            row,
+            summaries.get(str(row.order_no or "").strip().upper()) or _empty_supernatant(),
+            include_tb_cell=False,
+        )
         for row in rows
     ]
     positive_rate.attach(db, items)
     affinity_files.attach_latest_excel(db, items)
+    _fill_target_tb_cell(db, rows, items)
     return items
 
 

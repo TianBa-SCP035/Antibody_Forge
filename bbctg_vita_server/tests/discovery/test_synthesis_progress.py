@@ -3,6 +3,7 @@
 import io
 import struct
 import tempfile
+import unittest
 import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -3600,4 +3601,131 @@ class StrategyUrlFieldTests(DbTestCase):
         with self.assertRaises(ForbiddenError):
             service.save(self.db, {"id": owned["id"], "strategy_url": "https://no.example"}, scopes=frozenset({"affinity"}))
         self.assertEqual(self.db.get(DiscoverySynthesisOrder, owned["id"]).strategy_url, "https://plan.example/a")
+
+
+class EffectCellTbTests(unittest.TestCase):
+    def test_listed_phrases_hit_and_plain_cells_do_not(self):
+        hits = [
+            "T细胞",
+            "T cell",
+            "T-cell",
+            "T-Cell",
+            "T淋巴细胞",
+            "Treg",
+            "treg",
+            "B细胞",
+            "B cell",
+            "B-cell",
+            "B淋巴细胞",
+            "T细胞，NK细胞",
+            "B细胞；",
+            " T 细胞 ",
+            "t CELL",
+            "T细胞，NK细胞，树突细胞，巨噬细胞等免疫细胞；",
+        ]
+        for text in hits:
+            self.assertTrue(service.effect_cell_hits_tb(text), text)
+        misses = [
+            "",
+            "  ",
+            None,
+            "NK",
+            "NK细胞",
+            "NK细胞；",
+            "肿瘤细胞",
+            "肿瘤细胞；",
+            "免疫细胞",
+            "NA",
+            "na",
+            "无",
+            "淋巴细胞",
+            "APC cell",
+            "肥大细胞",
+        ]
+        for text in misses:
+            self.assertFalse(service.effect_cell_hits_tb(text), text)
+
+
+class TargetTbCellMarkTests(DbTestCase):
+    tables = TABLES
+
+    def test_list_marks_tb_effect_and_does_not_write_color(self):
+        library = [
+            (1, "tb1", "CD19", "T细胞"),
+            (2, "NK1", "NCR1", "NK"),
+            (3, "TU1", "MSLN", "肿瘤细胞"),
+            (4, "EM1", "GAPDH", None),
+            (5, "NA1", "NAX", "NA"),
+            (6, "WU1", "WUNAME", "无"),
+            (7, "IM1", "IMMUNE", "免疫细胞"),
+            (8, "MX1", "MIXED", "T细胞，NK细胞"),
+            (9, "SC1", "SEMI", "B细胞；"),
+            (10, "NM1", "Cd22", "B细胞"),
+            (11, "NM2", "CD22", "NK"),
+            (12, "AB1", "BOTH", "T细胞"),
+            (13, "NK2", "NKONLY", "NK细胞"),
+            (14, "HR1", "  Her2 ", "B细胞"),
+        ]
+        for external_id, snum, name, effect_cell in library:
+            self.db.add(Target(external_id=external_id, snum=snum, name=name, effect_cell=effect_cell))
+        self.db.commit()
+
+        def add(**payload):
+            return service.save(self.db, payload, created_by="测试员")
+
+        marked = {
+            "code-case": add(target_name="CD19", target_codes=["tb1"]),
+            "hand-red": add(target_name="CD19", target_codes=["TB1"], target_color="red"),
+            "nk": add(target_name="NCR1", target_codes=["NK1"]),
+            "tumor": add(target_name="MSLN", target_codes=["TU1"]),
+            "empty": add(target_name="GAPDH", target_codes=["EM1"]),
+            "na": add(target_name="NAX", target_codes=["NA1"]),
+            "none": add(target_name="WUNAME", target_codes=["WU1"]),
+            "immune": add(target_name="IMMUNE", target_codes=["IM1"]),
+            "mixed": add(target_name="MIXED", target_codes=["MX1"]),
+            "semi": add(target_name="SEMI", target_codes=["SC1"]),
+            "name-only": add(target_name="  her2 "),
+            "same-name": add(target_name="cd22"),
+            "one-of-many": add(target_name="BOTH", target_codes=["NK2", "ab1"]),
+            "codes-miss-name-hit": add(target_name="CD19", target_codes=["NO-SUCH"]),
+            "unknown-name": add(target_name="没有这个靶点"),
+            "blank": add(target_name="  "),
+        }
+        self.assertTrue(marked["code-case"]["target_tb_cell"])
+        self.assertIsNone(marked["code-case"]["target_color"])
+        self.assertTrue(marked["hand-red"]["target_tb_cell"])
+        self.assertEqual(marked["hand-red"]["target_color"], "red")
+
+        items = service.get_list(self.db, {"limit": 50})["items"]
+        by_id = {item["id"]: item for item in items}
+        expect_hit = {
+            "code-case",
+            "hand-red",
+            "mixed",
+            "semi",
+            "name-only",
+            "same-name",
+            "one-of-many",
+        }
+        expect_miss = {
+            "nk",
+            "tumor",
+            "empty",
+            "na",
+            "none",
+            "immune",
+            "codes-miss-name-hit",
+            "unknown-name",
+            "blank",
+        }
+        for key in expect_hit:
+            row = by_id[marked[key]["id"]]
+            self.assertTrue(row["target_tb_cell"], key)
+        for key in expect_miss:
+            row = by_id[marked[key]["id"]]
+            self.assertFalse(row["target_tb_cell"], key)
+        red = self.db.get(DiscoverySynthesisOrder, marked["hand-red"]["id"])
+        self.assertEqual(red.target_color, "red")
+        plain = self.db.get(DiscoverySynthesisOrder, marked["code-case"]["id"])
+        self.assertIsNone(plain.target_color)
 

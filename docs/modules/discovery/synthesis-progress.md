@@ -42,7 +42,7 @@
 | `priority` / `sort_order` | 优先级与队列号 | 四档：`吉吉国王` > `非常紧急` > `加急` > `正常`（默认 `正常`）；未完成行 `sort_order` 为 `1..N`，终态（`已完成`/`已取消`）为 `NULL`，规则见 [项目工作台共用约定](../workbench.md) |
 | `order_kind` | 订单性质 | 必填，默认 `常规合成`（「序列改造」视图下新建默认 `改造`）；枚举：`常规合成`、`改造` |
 | `supply_mode` | 供应方式 | 必填，默认 `合成到货`；枚举：`合成到货`、`内部转染`、`改亚型` |
-| `target_name` / `target_codes` | 靶点名称与编号 | `target_name` 最长 128；`target_codes` 为大写去重 JSON 数组，关联本地 `target.snum` |
+| `target_name` / `target_codes` | 靶点名称与编号 | `target_name` 最长 128；`target_codes` 为大写去重 JSON 数组，关联本地 `target.snum`。列表另附只读 `target_tb_cell`、不加列也不改 `target_color`：有编号时按编号对靶点库（多个拆开，有一个命中即可），没有编号再按靶点名称去掉首尾空白、大小写不敏感对上；作用细胞去掉空白后包含 T细胞、T cell、T-cell、T淋巴细胞、Treg、B细胞、B cell、B-cell、B淋巴细胞即算（大小写不敏感，「T细胞，NK细胞」「B细胞；」也算，单独的 NK、肿瘤细胞、免疫细胞、空、NA、无不算），对不上则为假；合成与验证和流式待检测的靶点名称这一格仍是肿瘤细胞系优先铺黄，其次手标颜色，否则该标记为真时铺同样的黄 |
 | `target_type` | 靶点类型 | 最长 64；预设 13 项：`分泌型`、`I型跨膜`、`II型跨膜`、`III型跨膜`、`IV型跨膜`、`单次跨膜`、`多次穿膜`、`GPI锚定`、`细胞膜蛋白`、`外周膜蛋白`、`脂锚定蛋白`、`胞内蛋白`、`其他`。保存传入 `target_codes` 且未传 `target_type` 时，按首个编号查 `target` 表自动推导 |
 | `target_color` | 靶点颜色标记 | 枚举：`yellow`、`orange`、`red`、`green`、`blue`、`purple`（空或 `none` 清空） |
 | `mouse_strain` | 小鼠品系 | 最长 128；多选或自填，按预设顺序在前、自填在后以顿号 `、` 拼接 |

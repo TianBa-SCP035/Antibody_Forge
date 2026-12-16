@@ -2186,6 +2186,7 @@ export default {
       keys.add('sort_order')
       keys.add('drift_fields')
       keys.add('has_drift')
+      keys.add('target_tb_cell')
       return keys
     },
     canClaimRow(row) {

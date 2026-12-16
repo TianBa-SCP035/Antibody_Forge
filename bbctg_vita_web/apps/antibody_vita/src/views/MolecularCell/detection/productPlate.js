@@ -119,15 +119,27 @@ export function positiveCount(positive) {
   return count
 }
 
-export function summaryRow(plateNo, plate, { control = false, matrix, positive } = {}) {
-  const total = absorbanceCount(matrix)
+/** 嵌入检测板右上角填的总孔数。空着、0 或不是正整数都按 96。 */
+export const DEFAULT_WELL_TOTAL = 96
+
+export function wellTotal(value) {
+  const text = String(value ?? '').trim()
+  if (!/^\d+$/.test(text)) return DEFAULT_WELL_TOTAL
+  const number = Number(text)
+  if (!Number.isSafeInteger(number) || number < 1) return DEFAULT_WELL_TOTAL
+  return number
+}
+
+export function summaryRow(plateNo, plate, { control = false, matrix, positive, wells } = {}) {
+  const measured = absorbanceCount(matrix)
   const name = String(plate?.original_name || '').trim()
   const file = name || '未导入'
   // 没有吸光度，或没有按阈值算出的阳性掩码，都不能当成全阴。
-  if (control || total <= 0 || !Array.isArray(positive)) {
+  if (control || measured <= 0 || !Array.isArray(positive)) {
     return { plate: plateNo, file, positive: '—', rate: '—' }
   }
   const count = positiveCount(positive)
+  const total = wellTotal(wells)
   const rate = `${((count / total) * 100).toFixed(1)}%`
   return { plate: plateNo, file, positive: String(count), rate }
 }

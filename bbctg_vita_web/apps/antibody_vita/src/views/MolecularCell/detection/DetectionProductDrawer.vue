@@ -250,7 +250,19 @@
                 >板{{ index + 1 }}</button>
                 <button v-if="editing" type="button" class="plate-add" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">+</button>
               </div>
-              <span class="well-badge">96 孔</span>
+              <label v-if="activeDetection" class="well-badge well-total">
+                <input
+                  class="well-total-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  aria-label="总孔数"
+                  :value="detectionWellText(activeDetection, activeDetectionIndex)"
+                  @input="setDetectionWellTotal(activeDetection, activeDetectionIndex, $event.target.value)"
+                  @blur="commitDetectionWellTotal(activeDetection, activeDetectionIndex)"
+                >
+                <span>孔</span>
+              </label>
+              <span v-else class="well-badge">96 孔</span>
             </div>
             <div class="plate-meta">
               <div v-if="editing && activeDetection && !activeDetection._fromFile" class="plate-fields">
@@ -488,7 +500,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
+import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -559,6 +571,7 @@ export default {
       elisaReads: [],
       facsFiles: [],
       activePlate: '',
+      detectionWellTotals: {},
       assayView: 'elisa',
       plateRows: PLATE_ROWS,
       localKey: 0,
@@ -636,21 +649,28 @@ export default {
       if (!plates.length) return null
       return plates.find((plate, index) => this.isActiveDetection(plate, index)) || plates[0]
     },
+    activeDetectionIndex() {
+      const plates = this.detectionPlates
+      if (!plates.length) return -1
+      const index = plates.findIndex((plate, itemIndex) => this.isActiveDetection(plate, itemIndex))
+      return index >= 0 ? index : 0
+    },
     summaryRows() {
       const controlSheet = this.controlPlate ? this.currentSheet(this.controlPlate) : null
       const threshold = controlNcThreshold(controlSheet?.matrix)
-      const line = (plateNo, plate, control) => {
+      const line = (plateNo, plate, control, wells) => {
         const sheet = plate ? this.currentSheet(plate) : {}
         return summaryRow(plateNo, plate, {
           control,
           matrix: sheet?.matrix,
           positive: positiveMask(sheet?.matrix, threshold),
+          wells,
         })
       }
       const rows = [line('对照板', this.controlPlate, true)]
       const plates = this.detectionPlates
       if (!plates.length) rows.push(line('板1', null, false))
-      else plates.forEach((plate, index) => rows.push(line(`板${index + 1}`, plate, false)))
+      else plates.forEach((plate, index) => rows.push(line(`板${index + 1}`, plate, false, this.detectionWellText(plate, index))))
       return rows
     },
     summarySheet() {
@@ -719,6 +739,21 @@ export default {
   methods: {
     plateKey(plate, index) {
       return plate.id ? `p-${plate.id}` : `n-${plate._key || index}`
+    },
+    detectionWellText(plate, index) {
+      if (!plate) return String(wellTotal())
+      const key = this.plateKey(plate, index)
+      if (!Object.prototype.hasOwnProperty.call(this.detectionWellTotals, key)) return String(wellTotal())
+      return String(this.detectionWellTotals[key] ?? '')
+    },
+    setDetectionWellTotal(plate, index, raw) {
+      if (!plate) return
+      this.detectionWellTotals[this.plateKey(plate, index)] = String(raw ?? '').replace(/\D/g, '')
+    },
+    commitDetectionWellTotal(plate, index) {
+      if (!plate) return
+      const key = this.plateKey(plate, index)
+      this.detectionWellTotals[key] = String(wellTotal(this.detectionWellTotals[key]))
     },
     plateLabel(plate, index) {
       if (plate?._fromFile || (this.embedded && plate?.original_name)) return plate.original_name || '表格'
@@ -965,6 +1000,7 @@ export default {
       this.elisaReads = []
       this.facsFiles = []
       this.activePlate = ''
+      this.detectionWellTotals = {}
       this.savedSnapshot = this.serializeState()
       this.contentVersion = ''
     },
@@ -2198,6 +2234,26 @@ p.product-hint {
   margin-left: auto;
   border: 1px solid var(--el-border-color);
   color: var(--el-text-color-secondary);
+}
+
+.well-total {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: text;
+}
+
+.well-total-input {
+  width: 4ch;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: right;
 }
 
 .assay-head {

@@ -276,12 +276,17 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
     assert.doesNotMatch(block, /isPositive\(/)
   }
   const controlPlate = template.split('<h3>对照板')[1].split('<h3>检测板')[0]
+  assert.match(controlPlate, /<span class="well-badge">96 孔<\/span>/)
+  assert.doesNotMatch(controlPlate, /<input|well-total/)
   assert.match(controlPlate, /controlPlateMarks/)
   assert.match(controlPlate, /class="control-mark"/)
   assert.doesNotMatch(controlPlate, /hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
   const controlGrid = controlPlate.split('class="od-grid is-plain"')[1] || ''
   assert.ok(controlGrid.indexOf('control-mark-row') !== -1 && controlGrid.indexOf('control-mark-row') < controlGrid.indexOf('od-row od-head'))
   const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
+  assert.match(detectionPlate, /class="well-badge well-total"/)
+  assert.match(detectionPlate, /aria-label="总孔数"/)
+  assert.match(detectionPlate, /<span>孔<\/span>/)
   assert.match(detectionPlate, /hasMarks\(activeDetection\)/)
   assert.match(detectionPlate, /class="od-row detection-mark-row"/)
   assert.doesNotMatch(detectionPlate, /controlPlateMarks|class="control-mark"/)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, positiveMask, speciesHeaders, summaryRow, summarySheetRows } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, positiveMask, speciesHeaders, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -73,7 +73,7 @@ test('嵌入板按固定 A2、A3 平均的两倍判阳，ISO 和等于阈值都�
   assert.equal(noNc.rate, '—')
 })
 
-test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率，没导入写未导入', () => {
+test('汇总表对照板不写阳性，检测板阳性率默认除以 96，没导入写未导入', () => {
   const matrix = [
     [0.05, 0.2, null, 1.2],
     [null, null, '', 0.4],
@@ -91,7 +91,7 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   const detected = summaryRow('板1', { original_name: 'IFNA-H-BC-6.xlsx' }, { matrix, positive })
   assert.equal(absorbanceCount(matrix), 4)
   assert.equal(detected.positive, '1')
-  assert.equal(detected.rate, '25.0%')
+  assert.equal(detected.rate, '1.0%')
   const missing = summaryRow('板2', null, {})
   assert.deepEqual(missing, { plate: '板2', file: '未导入', positive: '—', rate: '—' })
   const namedEmpty = summaryRow('板2', { original_name: 'IFNA-H-BC-7.xlsx' }, { matrix: [[null]], positive: null })
@@ -107,7 +107,7 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   assert.deepEqual(summarySheetRows([control, detected, missing]), [
     ['板号', 'IFNA-H-对照板', 'IFNA-H-BC-6', '未导入'],
     ['阳性孔', '—', '1', '—'],
-    ['阳性率', '—', '25.0%', '—'],
+    ['阳性率', '—', '1.0%', '—'],
   ])
   assert.deepEqual(summarySheetRows([namedEmpty])[0], ['板号', 'IFNA-H-BC-7'])
   assert.equal(summarySheetRows([{ file: 'IFNA-H-BC-6.XLSX', positive: '2', rate: '10.0%' }])[0][1], 'IFNA-H-BC-6')
@@ -117,6 +117,39 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   assert.equal(JSON.stringify(summarySheetRows([detected])).includes('0.50'), false)
   assert.equal(JSON.stringify(summarySheetRows([control, detected, namedEmpty])).includes('.xlsx'), false)
   assert.equal(summarySheetRows([detected])[0].includes('文件'), false)
+})
+
+test('检测板阳性率用填入的总孔数做分母，对照板仍是横线', () => {
+  const positive = Array.from({ length: 8 }, () => Array(12).fill(false))
+  for (let index = 0; index < 39; index += 1) positive[Math.floor(index / 12)][index % 12] = true
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(0.2))
+  const plate = { original_name: 'IFNA-H-BC-6.xlsx' }
+  const detected = summaryRow('板1', plate, { matrix, positive, wells: 96 })
+  assert.equal(detected.positive, '39')
+  assert.equal(detected.rate, '40.6%')
+  const changed = summaryRow('板1', plate, { matrix, positive, wells: '80' })
+  assert.equal(changed.positive, '39')
+  assert.equal(changed.rate, '48.8%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive }).rate, '40.6%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive, wells: '' }).rate, '40.6%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive, wells: '0' }).rate, '40.6%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive, wells: '1.5' }).rate, '40.6%')
+  assert.equal(wellTotal('48'), 48)
+  assert.equal(wellTotal(''), 96)
+  assert.equal(wellTotal('abc'), 96)
+  const control = summaryRow('对照板', { original_name: 'IFNA-H-对照板.xlsx' }, {
+    control: true,
+    matrix,
+    positive,
+    wells: 40,
+  })
+  assert.equal(control.positive, '—')
+  assert.equal(control.rate, '—')
+  assert.deepEqual(summarySheetRows([control, detected]), [
+    ['板号', 'IFNA-H-对照板', 'IFNA-H-BC-6'],
+    ['阳性孔', '—', '39'],
+    ['阳性率', '—', '40.6%'],
+  ])
 })
 
 test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称走', () => {

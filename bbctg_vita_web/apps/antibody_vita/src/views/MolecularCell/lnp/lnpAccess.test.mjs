@@ -136,7 +136,9 @@ test('库存只读保留模板、详情及图片；单格、批量、入库、�
   const vm = stock.create()
   vm.detailQc = [{ id: 2, kind: vm.qcKinds[0], objectUrl: 'blob:demo' }]
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, ['入库模板', '出库模板', '导出所选', '预览'])
+  assert.match(read.controls.WorkbenchPageHeader.subtitle, /库存位置.*余量.*质控图/)
+  assert.equal(read.controls.AdvancedOpsBar.modelValue, false)
+  assert.deepEqual(read.buttons, ['入库模板', '出库模板', '出入库模板', '导出所选', '预览'])
   assert.ok(!read.controls.ElImageViewer)
   await vm.previewQc(vm.detailQc[0])
   assert.equal((await display(vm, row)).controls.ElImageViewer['url-list'][0], 'blob:demo')
@@ -159,7 +161,10 @@ test('库存只读保留模板、详情及图片；单格、批量、入库、�
   const editor = stock.create([stock.view, stock.edit], { saveMrnaStockBatch: (data) => data })
   assert.equal(editor.sheetBeforeEdit(cell), true)
   assert.equal((await editor.saveSheetPasteItems([{ payload: row }])).items[0], row)
-  assert.ok((await display(editor, row)).buttons.includes('申请出库'))
+  const write = await display(editor, row)
+  for (const action of ['批量出入库', '批量入库', '批量出库', '批量上传质控图', '入库', '申请出库']) {
+    assert.ok(write.buttons.includes(action), action)
+  }
 })
 
 test('库存只查文件清单，按需打开单张；同图去重、失败可重试，切换后不再串图', async () => {

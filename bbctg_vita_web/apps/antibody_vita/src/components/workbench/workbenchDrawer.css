@@ -33,6 +33,22 @@
 .workbench-drawer .el-drawer__body {
   padding: 4px 16px 16px;
 }
+/* 清空按钮只在悬停或聚焦时出现，窄列里让文字收缩，按钮始终占同样的空间。 */
+.workbench-drawer .drawer-field .el-input--suffix > .el-input__wrapper,
+.workbench-drawer .drawer-field .el-input--suffix .el-input__inner {
+  min-width: 0;
+}
+/* 普通 clearable 输入框会移除整个后缀，补回 14px 图标和 8px 间距。 */
+.workbench-drawer .drawer-field .el-input--suffix:not(.is-disabled) .el-input__inner:last-child:not([readonly]) {
+  margin-right: 22px;
+}
+/* 单日期和远程人员选择保留空后缀，日期图标跟随输入框字号。 */
+.workbench-drawer .drawer-field .el-date-editor.el-input:not(.is-disabled) .el-input__suffix {
+  min-width: calc(1em + 8px);
+}
+.workbench-drawer .drawer-field .el-select__wrapper.is-filterable:not(.is-disabled) .el-select__suffix {
+  min-width: var(--el-select-input-font-size);
+}
 .workbench-drawer.is-compact-detail .el-drawer__header {
   padding-block: 12px 10px;
   border-bottom: 1px solid var(--el-border-color-lighter);

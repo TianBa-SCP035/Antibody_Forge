@@ -72,6 +72,7 @@ test('入库页先显示批次摘要，只从明确入口展开单组明细', as
   vm.toggleDetails(vm.pageGroups.value[1])
   assert.equal(vm.expandedGroup.value, undefined)
 
+  assert.match(source, /<WorkbenchPageHeader\b[^>]*subtitle="[^"]*入库批次[^"]*明细[^"]*附件[^"]*"/)
   assert.match(source, /<WorkbenchTableCard[\s\S]*total-unit="组"[\s\S]*show-jumper/)
   for (const label of ['入库日期', '入库批次', '条数', '附件数', '历史标记']) {
     assert.match(source, new RegExp(`label="${label}"`))

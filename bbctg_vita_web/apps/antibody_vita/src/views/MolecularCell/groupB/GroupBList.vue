@@ -1,8 +1,13 @@
 <template>
-  <div class="workbench-list-page group-b-page" :class="{ 'is-list-table-locked': listTableLocked }">
+  <div
+    class="workbench-list-page group-b-page"
+    :class="{ 'is-list-table-locked': listTableLocked }"
+    @click.capture="detailSession.guardListAction"
+    @keydown.enter.capture="detailSession.guardListAction"
+  >
     <WorkbenchPageHeader
       title="B组抗原细胞系质粒构建"
-      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。结题和已完成的工单只读。' : '只读，可查询和复制工单内容。'"
+      :subtitle="isExcelMode ? '点击工单号查看详情，结题和已完成的工单只读。' : '按项目和状态查看构建工单，点击行查看需求、进度和备注。'"
       :total="total"
     >
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">新建</ElButton>
@@ -26,6 +31,7 @@
       <template #conditions>
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
+      <WorkbenchViewToggle :model-value="detailSession.viewMode" :column-reset-enabled="false" @toggle="detailSession.toggleView" />
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -34,7 +40,7 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <div ref="listTableBody" class="list-table-body">
+      <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
         <ElTable
           v-loading="loading"
           :height="listTableHeight"
@@ -47,18 +53,23 @@
           style="width: 100%"
           :empty-text="hasListConditions ? '没有符合条件的 B组单' : '还没有 B组单'"
           :header-cell-class-name="headerCellClassName"
+          :row-class-name="({ row }) => row.id === detailSession.rowId ? 'current-row' : ''"
           @header-click="onTableHeaderClick"
+          @row-click="openRow"
         >
-        <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="152" show-overflow-tooltip>
+        <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="164" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_b_order_id" />
           </template>
+          <template #default="{ row }">
+            <button type="button" class="list-code-text is-clickable" @click.stop="detailSession.showRow(row, $event)">{{ row.group_b_order_id }}</button>
+          </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_code" label="项目号" min-width="140">
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目号" min-width="124" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.project_code"
               label="项目号"
@@ -68,11 +79,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_level" label="项目等级" width="120">
+        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="106">
           <template #header>
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.project_level"
               label="项目等级"
@@ -82,11 +93,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="target_name" label="靶点名称" min-width="140">
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点名称" min-width="132" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates.target_name" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.target_name"
               label="靶点名称"
@@ -96,11 +107,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="ordered_by" label="下单人" min-width="120">
+        <ElTableColumn column-key="ordered_by" prop="ordered_by" label="下单人" min-width="98" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.ordered_by"
               label="下单人"
@@ -110,11 +121,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="order_date" label="下单日期" width="150">
+        <ElTableColumn column-key="order_date" prop="order_date" label="下单日期" :width="isExcelMode ? 150 : 116">
           <template #header>
             <WorkbenchHeaderLabel label="下单日期" v-bind="headerMenuStates.order_date" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.order_date"
               label="下单日期"
@@ -124,8 +135,8 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="改造类型" min-width="120">
-          <template #default="{ row }">
+        <ElTableColumn prop="eng_type" label="改造类型" width="106">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.eng_type"
               label="改造类型"
@@ -135,7 +146,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="具体改造要求" min-width="180">
+        <ElTableColumn v-if="isExcelMode" label="具体改造要求" min-width="180">
           <template #default="{ row }">
             <OrderListCell
               v-model="row.eng_requirement"
@@ -150,7 +161,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="质粒去向" min-width="160">
+        <ElTableColumn v-if="isExcelMode" label="质粒去向" min-width="160">
           <template #default="{ row }">
             <OrderListCell
               v-model="row.plasmid_destination"
@@ -165,7 +176,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="质粒构建需求类型" min-width="160">
+        <ElTableColumn v-if="isExcelMode" label="质粒构建需求类型" min-width="160">
           <template #default="{ row }">
             <OrderListCell
               v-model="row.build_need_type"
@@ -176,7 +187,7 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn label="标签" width="110">
+        <ElTableColumn v-if="isExcelMode" label="标签" width="110">
           <template #default="{ row }">
             <OrderListCell
               v-model="row.need_tag"
@@ -221,7 +232,7 @@
             <span v-else>{{ row.conclude_date || '' }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="入库质粒名称" min-width="160">
+        <ElTableColumn v-if="isExcelMode" label="入库质粒名称" min-width="160">
           <template #default="{ row }">
             <OrderListCell
               v-model="row.inbound_plasmid_name"
@@ -236,11 +247,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="remark" label="备注" min-width="180">
+        <ElTableColumn column-key="remark" prop="remark" label="备注" min-width="152" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.remark"
               label="备注"
@@ -269,6 +280,41 @@
       </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
+    <WorkbenchDrawer
+      compact-detail
+      size="min(580px, 100vw)"
+      label-width="86px"
+      :model-value="!!editingRow"
+      :title="editingRow?.group_b_order_id || 'B组工单'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="editingIndex > 0"
+      :has-next="editingIndex >= 0 && editingIndex < list.length - 1"
+      :before-close="() => detailSession.showRow(null)"
+      @shift="detailSession.showRow(list[editingIndex + $event])"
+    >
+      <template #title-side>
+        <WorkbenchStatusEditor v-if="editingRow" :value="editingRow.status" :type="statusTone(editingRow.status)" :editable="false" />
+      </template>
+      <template #field="{ row, field }">
+        <OrderListCell
+          v-if="field.editable || field.detail"
+          :key="`${row.id}:${field.key}`"
+          v-model="row[field.key]"
+          drawer
+          :label="field.label"
+          :editable="field.editable"
+          :options="field.options"
+          :date="field.date"
+          :maxlength="field.maxlength"
+          :detail="field.detail"
+          :detail-session="detailSession"
+          :save-detail="value => commitCell(row, field.key, value)"
+          @commit="commitCell(row, field.key)"
+        />
+        <span v-else class="drawer-readonly">{{ row[field.key] || '—' }}</span>
+      </template>
+    </WorkbenchDrawer>
   </div>
 </template>
 
@@ -298,11 +344,14 @@ import {
   saveGroupBOrder,
 } from '#/api/molecularGroupB'
 import {
+  WorkbenchDrawer,
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   WorkbenchStatusEditor,
+  WorkbenchViewToggle,
   workbenchHeaderMenuMixin,
+  workbenchRowClickMixin,
 } from '#/components/workbench'
 import { orderListHeaders } from '../orderListHeaders'
 import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
@@ -355,8 +404,10 @@ const HEADER_COLUMNS = {
 export default {
   name: 'GroupBList',
   listFilterKey: 'groupBList',
-  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('group-b', HEADER_COLUMNS, { status: '' })],
+  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('group-b', HEADER_COLUMNS, { status: '' })],
   components: {
+    WorkbenchDrawer,
+    WorkbenchViewToggle,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
@@ -372,7 +423,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Plus, detailSession: useOrderListDetailSession() }
+    return { Plus, detailSession: useOrderListDetailSession('GroupBList') }
   },
   data() {
     return {
@@ -386,6 +437,44 @@ export default {
     }
   },
   computed: {
+    isExcelMode() {
+      return this.detailSession.viewMode === 'excel'
+    },
+    editingIndex() {
+      const id = this.detailSession.rowId
+      return id == null ? -1 : this.list.findIndex(row => row.id === id)
+    },
+    editingRow() {
+      return this.list[this.editingIndex] || null
+    },
+    editorSections() {
+      const row = this.editingRow
+      if (!row) return []
+      const editable = this.openCell(row)
+      const manage = this.openRemark(row)
+      return [
+        { title: '工单信息', fields: [
+          { key: 'project_code', label: '项目号', maxlength: 64, editable },
+          { key: 'project_level', label: '项目等级', options: ['普通', '加急'], editable },
+          { key: 'target_name', label: '靶点名称', maxlength: 128, wide: true, editable },
+          { key: 'ordered_by', label: '下单人', maxlength: 64, editable },
+          { key: 'order_date', label: '下单日期', date: true, editable },
+        ] },
+        { title: '构建需求', fields: [
+          { key: 'eng_type', label: '改造类型', options: ['合成', '改造'], editable },
+          { key: 'need_tag', label: '标签', options: ['是', '否'], editable },
+          { key: 'build_need_type', label: '需求类型', options: ['报告细胞系', '稳转细胞系', '瞬转细胞系'], wide: true, editable },
+          { key: 'eng_requirement', label: '改造要求', detail: true, maxlength: 1000, wide: true, editable: this.openDetail(row) },
+          { key: 'plasmid_destination', label: '质粒去向', detail: 'auto', maxlength: 255, wide: true, editable: this.openDetail(row) },
+        ] },
+        { title: '进度与备注', fields: [
+          { key: 'start_date', label: '开始时间' },
+          { key: 'conclude_date', label: '结束时间' },
+          { key: 'inbound_plasmid_name', label: '入库质粒名称', detail: 'auto', maxlength: 255, wide: true, editable: manage },
+          { key: 'remark', label: '备注', detail: true, maxlength: 1000, wide: true, editable: manage },
+        ] },
+      ]
+    },
     userInfo() {
       return useUserStore().userInfo || {}
     },
@@ -416,6 +505,9 @@ export default {
     this.getList()
   },
   methods: {
+    openRow(row, _column, event) {
+      if (!this.isExcelMode && !this.workbenchRowClickIgnored(event)) this.detailSession.showRow(row)
+    },
     shown(value) {
       return value == null || value === '' ? '' : String(value)
     },
@@ -442,6 +534,7 @@ export default {
     onPageLoaded(data) {
       this.listQuery.page = data?.page || this.listQuery.page
       this.list = this.list.map((item) => this.normalizeRow(item))
+      if (this.detailSession?.rowId != null && !this.editingRow) this.detailSession.showRow(null)
       this.stats = data?.stats || {}
       this.captureBaselines()
     },
@@ -656,3 +749,13 @@ export default {
 </script>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
+<style scoped>
+.list-code-text.is-clickable {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  line-height: inherit;
+  user-select: text;
+}
+</style>

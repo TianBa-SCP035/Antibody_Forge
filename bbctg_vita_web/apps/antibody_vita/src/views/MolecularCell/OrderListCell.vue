@@ -1,5 +1,29 @@
 <template>
-  <div v-if="showDetail()" class="cell-detail" @click.stop>
+  <div v-if="drawer && showDetail()" class="drawer-text" :class="{ 'is-preview': !inDetail }" @click.stop>
+    <ElInput
+      v-if="inDetail && editable"
+      ref="editor"
+      v-model="draft"
+      type="textarea"
+      :aria-label="label"
+      :readonly="detailSaving"
+      :maxlength="maxlength"
+      :autosize="{ minRows: 3, maxRows: 8 }"
+      @keydown.esc.stop="!$event.isComposing && closeDetail()"
+    />
+    <div v-else class="drawer-readonly">{{ detailText() || '—' }}</div>
+    <div v-if="editable || detailText()" class="drawer-text-actions">
+      <ElButton v-if="detailText()" link type="primary" @click="copyDetail">复制</ElButton>
+      <template v-if="inDetail">
+        <ElButton link :disabled="detailSaving" @click="closeDetail()">取消</ElButton>
+        <ElButton type="primary" size="small" :loading="detailSaving" :disabled="!editable || !detailChanged()" @click="submitDetail">保存</ElButton>
+      </template>
+      <ElButton v-else-if="editable" link type="primary" :aria-label="`编辑${label}`" @click="openDetail">
+        {{ hasValue() ? '编辑' : '填写' }}
+      </ElButton>
+    </div>
+  </div>
+  <div v-else-if="showDetail()" class="cell-detail" @click.stop>
     <span class="cell-value" :title="hasValue() ? modelValue : undefined">{{ hasValue() ? modelValue : '—' }}</span>
     <ElButton link type="primary" :aria-label="`${editable ? '编辑' : '查看'}${label}`" @click="openDetail">
       {{ editable ? '编辑' : '查看' }}
@@ -37,8 +61,7 @@
   </div>
   <span
     v-else-if="!editable"
-    class="cell-value"
-    :class="{ 'is-multiline': multiline }"
+    :class="drawer ? 'drawer-readonly' : ['cell-value', { 'is-multiline': multiline }]"
     :title="hasValue() ? modelValue : undefined"
   >{{ hasValue() ? modelValue : '—' }}</span>
   <button
@@ -46,7 +69,7 @@
     ref="trigger"
     type="button"
     class="cell-value cell-trigger"
-    :class="{ 'is-empty': !hasValue(), 'is-multiline': multiline }"
+    :class="{ 'is-empty': !hasValue(), 'is-multiline': multiline, 'in-drawer': drawer, 'has-picker': options || date }"
     :aria-label="`编辑${label}：${hasValue() ? modelValue.slice(0, 80) : '空'}`"
     :title="hasValue() ? modelValue : `点击填写${label}`"
     @click.stop="activate"
@@ -54,7 +77,7 @@
   <div
     v-else
     class="cell-editor"
-    :class="{ 'is-conflict': hasInlineConflict() }"
+    :class="{ 'is-conflict': hasInlineConflict(), 'in-drawer': drawer }"
     @click.stop
     @compositionstart.capture="onCompositionStart"
     @compositionend.capture="onCompositionEnd"
@@ -119,17 +142,41 @@ import { ElButton, ElDatePicker, ElDialog, ElInput, ElMessage, ElOption, ElSelec
 import { onActivated, onDeactivated, reactive } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 
+import { coerceWorkbenchViewMode, readWorkbenchViewMode, writeWorkbenchViewMode } from '#/components/workbench/viewMode'
 import { copyToClipboard } from '#/utils/clipboard'
 
-// 每个列表页只跟踪打开的长文详情，不给表格单元格注册路由守卫。
-export function useOrderListDetailSession() {
+// 每页只保留当前记录和正在编辑的长文，不给表格单元格注册路由守卫。
+export function useOrderListDetailSession(pageName) {
   let owner = null
   let closed = null
   let release = null
   const session = reactive({
     visible: true,
+    rowId: null,
+    viewMode: pageName ? coerceWorkbenchViewMode(readWorkbenchViewMode(pageName)) : 'workbench',
+    showRow(row, event) {
+      const selection = event?.detail && event.view?.getSelection?.()
+      if (selection && !selection.isCollapsed && selection.containsNode(event.currentTarget, true)) return false
+      if (!canLeave()) return false
+      owner?.closeDetail()
+      session.rowId = row?.id === session.rowId ? null : row?.id ?? null
+      return true
+    },
+    // 抽屉挂在 body 上。长文有草稿时，先拦住背后列表的查询、翻页和行操作。
+    guardListAction(event) {
+      if (!owner?.drawer || event.isComposing) return
+      if (canLeave()) return owner.closeDetail()
+      event.preventDefault()
+      event.stopPropagation()
+    },
+    toggleView() {
+      if (!session.showRow(null)) return
+      session.viewMode = session.viewMode === 'workbench' ? 'excel' : 'workbench'
+      writeWorkbenchViewMode(pageName, session.viewMode)
+    },
     open(cell) {
-      if (owner) return false
+      if (owner && (!owner.drawer || !canLeave())) return false
+      owner?.closeDetail()
       owner = cell
       closed = new Promise((resolve) => { release = resolve })
       return true
@@ -156,7 +203,7 @@ export function useOrderListDetailSession() {
   onActivated(() => { session.visible = true })
   onDeactivated(() => {
     session.visible = false
-    if (!owner?.detailSaving && !owner?.detailChanged()) owner?.closeDetail()
+    if (!owner?.detailSaving && !owner?.detailChanged()) session.showRow(null)
   })
   return session
 }
@@ -168,6 +215,7 @@ export default {
     modelValue: String,
     label: { type: String, required: true },
     editable: Boolean,
+    drawer: Boolean,
     options: Array,
     date: Boolean,
     detail: [Boolean, String],
@@ -222,6 +270,7 @@ export default {
       return this.draft !== this.original && this.draft !== (this.modelValue ?? '')
     },
     detailText() {
+      if (!this.inDetail) return this.hasValue() ? this.modelValue : ''
       if (this.editable || this.detailChanged()) return this.draft
       return this.hasValue() ? this.modelValue : ''
     },
@@ -317,6 +366,54 @@ export default {
 </script>
 
 <style scoped>
+.drawer-text,
+.cell-editor.in-drawer {
+  width: 100%;
+  min-width: 0;
+}
+.drawer-text.is-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+.drawer-text .drawer-readonly {
+  max-height: min(160px, 24vh);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.drawer-text-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 3px;
+}
+.drawer-text-actions .el-button {
+  margin-left: 0;
+}
+.cell-trigger.in-drawer {
+  position: relative;
+  padding: 0 8px;
+  text-align: left;
+  border-radius: var(--el-border-radius-base);
+  box-shadow: inset 0 0 0 1px var(--el-border-color);
+}
+.cell-trigger.in-drawer.has-picker {
+  padding-right: 22px;
+}
+.cell-trigger.in-drawer.has-picker::after {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border: solid var(--el-text-color-secondary);
+  border-width: 0 1px 1px 0;
+  transform: rotate(45deg);
+  content: '';
+}
 .cell-detail {
   display: flex;
   align-items: center;

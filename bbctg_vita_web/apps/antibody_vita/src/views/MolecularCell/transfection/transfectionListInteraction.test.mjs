@@ -295,6 +295,17 @@ test('结题确认时不重复弹窗或同时交接，取消后释放锁', async
   assert.equal(vm.orderActionBusy, false)
 })
 
+test('转染列表支持点击和右键重置，窄屏弹层不超出视口，主表不铺输入框', () => {
+  const template = descriptor.template.content
+  assert.match(template, /@contextmenu\.prevent="resetFilters"/)
+  assert.match(template, /@click="resetFilters">重置<\/el-button>/)
+  assert.match(template, /<WorkbenchDrawer\b[^>]*size="min\(560px, 100vw\)"/)
+  assert.match(template, /<el-dialog\b[^>]*width="min\(460px, 94vw\)"/)
+  const table = template.match(/<WorkbenchDataTable\b[\s\S]*?<\/WorkbenchDataTable>/)[0]
+  assert.doesNotMatch(table, /<el-(input|date-picker|select)\b/i)
+  assert.match(table, /<TransfectionPcrRows\s+v-if="pcrExpandKeys\.includes\(row\.id\)"/)
+})
+
 test('普通行点击始终走原工作台抽屉，取消首次点行展开且开抽屉不再自动展开', async () => {
   assert.equal(pageMethodNames.has('onWorkbenchRowClick'), false)
   assert.equal(pageMethodNames.has('onPcrRowClick'), false)

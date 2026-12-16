@@ -912,6 +912,7 @@
       <template #actions>
         <SynthesisRowActions
           :key="editingRow.id"
+          drawer
           :row="editingRow"
           :layout="rowActionLayout(editingRow, true)"
           :layout-title="plateLayoutTitle(editingRow)"

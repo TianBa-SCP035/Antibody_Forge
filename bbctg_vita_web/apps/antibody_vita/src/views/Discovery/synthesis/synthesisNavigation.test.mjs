@@ -148,6 +148,19 @@ test('抽屉优先直出版布局，最多四键，不留单项菜单；草稿�
   onCommand.call({ row: {}, layout: vm.rowActionLayout({}, true), disabled: true, $emit: assert.fail }, { key: 'duplicate' })
 })
 
+test('抽屉版布局独立在操作组右侧，更多居中，表格仍靠右对齐', () => {
+  const grouped = rowOptions.find(node => node.key.name === 'computed').value.properties.find(node => node.key.name === 'groupedDirect')
+  const { groupedDirect } = runInNewContext(`({${rowActions.script.content.slice(grouped.start, grouped.end)}})`)
+  const layout = { direct: ['layout', 'duplicate'] }
+  assert.deepEqual(groupedDirect.call({ drawer: true, layout }), ['duplicate'])
+  assert.deepEqual(groupedDirect.call({ drawer: true, layout: { direct: ['layout'] } }), [])
+  const [group, standalone] = rowActions.template.content.split('</WorkbenchRowActionGroup>')
+  assert.match(group, /v-for="key in groupedDirect"/)
+  assert.match(group, /:placement="drawer \? 'bottom' : 'bottom-end'"/)
+  assert.match(standalone, /v-if="drawer && layout.direct.includes\('layout'\)"/)
+  assert.match(descriptor.template.content, /<SynthesisRowActions\s+:key="editingRow.id"\s+drawer\b/)
+})
+
 test('切行或动作变化后丢弃旧菜单命令，禁用项不触发，删除和取消仍交由原确认入口', () => {
   const calls = []
   const row = { id: 3 }

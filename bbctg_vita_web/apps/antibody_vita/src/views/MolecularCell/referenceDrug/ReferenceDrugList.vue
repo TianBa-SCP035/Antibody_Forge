@@ -1,5 +1,10 @@
 <template>
-  <div class="workbench-list-page reference-drug-page" :class="{ 'is-list-table-locked': listTableLocked }">
+  <div
+    class="workbench-list-page reference-drug-page"
+    :class="{ 'is-list-table-locked': listTableLocked }"
+    @click.capture="detailSession.guardListAction"
+    @keydown.enter.capture="detailSession.guardListAction"
+  >
     <AdvancedOpsBar v-model="showAdvancedOps">
       <template #actions>
         <ElButton @click="downloadTemplate" title="下载六列导入模板">下载模板</ElButton>
@@ -17,7 +22,7 @@
     </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="对照药合成"
-      :subtitle="canEdit || canManage ? '短文本回车或失焦保存，Esc 取消。长文本在详情中保存。' : '只读，可查询、复制和下载。'"
+      :subtitle="isExcelMode ? '已展开全部字段，点击内部编号查看详情。' : '按编号、靶点或名称查询合成记录，点击行查看详情。'"
       :total="total"
     >
       <ElButton :icon="Download" :loading="exporting" :disabled="loading || !selectedRows.length" :title="selectedRows.length ? `仅下载本页已勾选的 ${selectedRows.length} 条记录` : '请先在本页勾选要下载的记录，翻页或重查会清空勾选'" @click="downloadList">
@@ -39,6 +44,7 @@
       <template #conditions>
         <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
+      <WorkbenchViewToggle :model-value="detailSession.viewMode" :column-reset-enabled="false" @toggle="detailSession.toggleView" />
     </WorkbenchKeywordFilter>
 
     <WorkbenchTableCard
@@ -48,7 +54,7 @@
       @current-change="handleCurrentChange"
     >
       <p class="list-scope-hint">勾选和「下载所选」仅限当前页记录，重新查询或翻页后清空勾选。</p>
-      <div ref="listTableBody" class="list-table-body">
+      <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
         <ElTable
           ref="listTable"
           v-loading="loading"
@@ -62,20 +68,25 @@
           style="width: 100%"
           :empty-text="hasListConditions ? '没有符合条件的对照药' : '还没有对照药'"
           :header-cell-class-name="headerCellClassName"
+          :row-class-name="({ row }) => row.id === detailSession.rowId ? 'current-row' : ''"
           @header-click="onTableHeaderClick"
           @selection-change="onSelectionChange"
+          @row-click="openRow"
         >
           <ElTableColumn type="selection" width="46" align="center" fixed="left" :resizable="false" />
-        <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip>
+        <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="164" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部编号" v-bind="headerMenuStates.ref_no" />
           </template>
+          <template #default="{ row }">
+            <button type="button" class="list-code-text is-clickable" @click.stop="detailSession.showRow(row, $event)">{{ row.ref_no }}</button>
+          </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_level" label="项目等级" width="120">
+        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="106">
           <template #header>
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.project_level"
               label="项目等级"
@@ -85,11 +96,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="target_name" label="靶点" min-width="120">
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="120" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.target_name"
               label="靶点"
@@ -100,12 +111,14 @@
           </template>
         </ElTableColumn>
         <ElTableColumn
-          v-for="col in textColumns"
+          v-for="col in visibleTextColumns"
           :key="col.key"
+          :prop="col.key"
+          :show-overflow-tooltip="!isExcelMode"
           :label="col.label"
           :min-width="col.width"
         >
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row[col.key]"
               :label="col.label"
@@ -119,11 +132,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="ordered_by" label="下单人" width="110">
+        <ElTableColumn column-key="ordered_by" prop="ordered_by" label="下单人" width="98" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="下单人" v-bind="headerMenuStates.ordered_by" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.ordered_by"
               label="下单人"
@@ -175,11 +188,11 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="remarkMax" column-key="remark" label="备注" min-width="180">
+        <ElTableColumn v-if="remarkMax" column-key="remark" prop="remark" label="备注" min-width="152" :show-overflow-tooltip="!isExcelMode">
           <template #header>
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
           </template>
-          <template #default="{ row }">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.remark"
               label="备注"
@@ -213,6 +226,40 @@
       </div>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
+    <WorkbenchDrawer
+      compact-detail
+      size="min(580px, 100vw)"
+      label-width="84px"
+      :model-value="!!editingRow"
+      :title="editingRow?.ref_no || '对照药合成'"
+      :row="editingRow"
+      :sections="editorSections"
+      :has-prev="editingIndex > 0"
+      :has-next="editingIndex >= 0 && editingIndex < list.length - 1"
+      :before-close="() => detailSession.showRow(null)"
+      @shift="detailSession.showRow(list[editingIndex + $event])"
+    >
+      <template #title-side>
+        <WorkbenchStatusEditor v-if="editingRow" :value="editingRow.status" :type="statusTone(editingRow.status)" :editable="false" />
+      </template>
+      <template #field="{ row, field }">
+        <OrderListCell
+          v-if="field.editable || field.detail"
+          :key="`${row.id}:${field.key}`"
+          v-model="row[field.key]"
+          drawer
+          :label="field.label"
+          :editable="field.editable"
+          :options="field.options"
+          :maxlength="field.max"
+          :detail="field.detail"
+          :detail-session="detailSession"
+          :save-detail="value => commitCell(row, field.key, value)"
+          @commit="commitCell(row, field.key)"
+        />
+        <span v-else class="drawer-readonly">{{ row[field.key] || '—' }}</span>
+      </template>
+    </WorkbenchDrawer>
   </div>
 </template>
 
@@ -246,11 +293,14 @@ import {
   saveReferenceDrug,
 } from '#/api/molecularReferenceDrug'
 import {
+  WorkbenchDrawer,
   WorkbenchHeaderFilterChip,
   WorkbenchHeaderLabel,
   WorkbenchHeaderMenu,
   WorkbenchStatusEditor,
+  WorkbenchViewToggle,
   workbenchHeaderMenuMixin,
+  workbenchRowClickMixin,
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
@@ -291,8 +341,10 @@ const ORDER_EDITORS = new Set(['杨静', '王雅洁'])
 export default {
   name: 'ReferenceDrugList',
   listFilterKey: 'referenceDrugList',
-  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
+  mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('reference-drug', HEADER_COLUMNS, {}, KEYWORD_FIELDS)],
   components: {
+    WorkbenchDrawer,
+    WorkbenchViewToggle,
     AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
@@ -309,7 +361,7 @@ export default {
     WorkbenchStatusEditor,
   },
   setup() {
-    return { Delete, Download, Plus, Upload, detailSession: useOrderListDetailSession() }
+    return { Delete, Download, Plus, Upload, detailSession: useOrderListDetailSession('ReferenceDrugList') }
   },
   data() {
     return {
@@ -329,6 +381,37 @@ export default {
     }
   },
   computed: {
+    isExcelMode() {
+      return this.detailSession.viewMode === 'excel'
+    },
+    visibleTextColumns() {
+      return this.isExcelMode ? this.textColumns : this.textColumns.filter(col => col.key === 'antibody_name')
+    },
+    editingIndex() {
+      const id = this.detailSession.rowId
+      return id == null ? -1 : this.list.findIndex(row => row.id === id)
+    },
+    editingRow() {
+      return this.list[this.editingIndex] || null
+    },
+    editorSections() {
+      const editable = this.canEditCells
+      const progress = [
+        { key: 'synthesis_started_at', label: '开始时间' },
+        { key: 'synthesis_ended_at', label: '结束时间' },
+      ]
+      if (this.remarkMax) progress.push({ key: 'remark', label: '备注', wide: true, max: this.remarkMax, detail: true, editable: this.canManage })
+      return [
+        { title: '订单信息', fields: [
+          { key: 'target_name', label: '靶点', max: 128, editable },
+          { key: 'project_level', label: '项目等级', options: ['普通', '加急'], editable },
+          { key: 'ordered_by', label: '下单人', max: 64, editable: this.canEditOrder },
+          { key: 'ordered_at', label: '下单时间' },
+        ] },
+        { title: '名称与序列', fields: this.textColumns.map(col => ({ ...col, wide: true, editable })) },
+        { title: '合成进度', fields: progress },
+      ]
+    },
     canEditCells() {
       return this.canEdit
     },
@@ -348,6 +431,10 @@ export default {
     this.getList()
   },
   methods: {
+    openRow(row, column, event) {
+      if (this.isExcelMode || column?.type === 'selection' || this.workbenchRowClickIgnored(event)) return
+      this.detailSession.showRow(row)
+    },
     blankCell(row) {
       const next = { ...row }
       for (const key of CELL_KEYS) {
@@ -376,6 +463,7 @@ export default {
       this.selectedRows = []
       this.remarkMax = Number(data?.remark_limit) || 0
       this.list = this.list.map((row) => this.blankCell(row))
+      if (this.detailSession?.rowId != null && !this.editingRow) this.detailSession.showRow(null)
       this.remember(this.list)
     },
     onSelectionChange(rows) {
@@ -562,6 +650,15 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.list-code-text.is-clickable {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: inherit;
+  line-height: inherit;
+  user-select: text;
+}
+
 .reference-drug-page :deep(.ops-actions > .ops-upload) {
   flex: 0 0 auto;
   width: auto;

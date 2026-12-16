@@ -1,19 +1,31 @@
 <template>
   <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <AdvancedOpsBar v-model="showAdvancedOps">
+      <div class="stock-ops">
+        <ElButton :icon="Download" @click="downloadStockTemplate">入库模板</ElButton>
+        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
+          <ElButton :loading="importingStock" title="按上传表格逐行入库，不是当前列表">批量入库</ElButton>
+        </ElUpload>
+      </div>
+      <div class="stock-ops">
+        <ElButton :icon="Download" @click="downloadCheckoutTemplate">出库模板</ElButton>
+        <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
+          <ElButton :loading="importingCheckout" title="按上传表格逐行申请出库，不是当前列表">批量出库</ElButton>
+        </ElUpload>
+      </div>
+    </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="mRNA 库"
+      subtitle="按项目或批号查看库存位置、余量和质控图。"
       :summary="`预警 ${alertCount} 条`"
     >
-      <ElButton @click="downloadStockTemplate">入库模板</ElButton>
-      <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingStock" :http-request="uploadStockSheet">
-        <ElButton :loading="importingStock" title="按上传表格逐行入库，不是当前列表">批量入库</ElButton>
-      </ElUpload>
-      <ElButton @click="downloadCheckoutTemplate">出库模板</ElButton>
-      <ElUpload v-if="canEdit" accept=".xlsx" :show-file-list="false" :disabled="importingCheckout" :http-request="uploadCheckoutSheet">
-        <ElButton :loading="importingCheckout" title="按上传表格逐行申请出库，不是当前列表">批量出库</ElButton>
-      </ElUpload>
-      <ElButton v-if="canEdit" :icon="Upload" @click="qcBatchVisible = true">批量上传</ElButton>
-      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
+      <ElButton
+        :icon="Tools"
+        :aria-expanded="showAdvancedOps"
+        :title="canEdit ? '下载模板、批量入库或批量申请出库' : '下载入库和出库模板'"
+        @click="showAdvancedOps = !showAdvancedOps"
+      >{{ canEdit ? '批量出入库' : '出入库模板' }}</ElButton>
+      <ElButton v-if="canEdit" :icon="Upload" @click="qcBatchVisible = true">批量上传质控图</ElButton>
       <ElButton
         :icon="Download"
         :loading="exporting"
@@ -23,6 +35,7 @@
       >
         {{ exportLabel }}
       </ElButton>
+      <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createStock">入库</ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
@@ -50,7 +63,7 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <p class="list-scope-hint">勾选和「导出所选」只针对当前页。一个库位置一行，翻页、重查或切换视图会清空勾选。</p>
+      <p class="list-scope-hint">仅导出本页勾选的库存，每个库位一行。翻页、重查或切换视图会清空勾选。</p>
       <div ref="listTableBody" class="list-table-body">
       <ElTable
         v-if="viewMode === 'workbench'"
@@ -370,7 +383,7 @@
 </template>
 
 <script>
-import { Delete, Download, Plus, Upload, View } from '@element-plus/icons-vue'
+import { Delete, Download, Plus, Tools, Upload, View } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 import {
   ElButton,
@@ -387,6 +400,7 @@ import {
   ElUpload,
 } from 'element-plus'
 
+import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -443,6 +457,7 @@ export default {
   name: 'MrnaLibrary',
   listFilterKey: 'mrnaLibrary',
   components: {
+    AdvancedOpsBar,
     ElButton,
     ElImageViewer,
     ElInput,
@@ -487,12 +502,13 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
     useDrawerRouteGuard()
-    return { Delete, Download, Plus, Upload, View }
+    return { Delete, Download, Plus, Tools, Upload, View }
   },
   data() {
     return {
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
       excelRowSelectKey: 'id',
+      showAdvancedOps: false,
       loading: false,
       sheetCheckbox: true,
       selectedRows: [],
@@ -628,6 +644,7 @@ export default {
     },
     finishRouteLeave() {
       this.discardDrawer()
+      this.showAdvancedOps = false
       this.qcBatchVisible = false
     },
     onDocumentPointerDown(event) {
@@ -1036,6 +1053,7 @@ export default {
     async downloadStockTemplate() {
       try {
         await downloadListExcel(downloadMrnaStockTemplate, 'mRNA批量入库.xlsx')
+        this.showAdvancedOps = false
       } catch (error) {
         notifyApiError(error, { messages: { default: '下载模板失败' } })
       }
@@ -1043,6 +1061,7 @@ export default {
     async downloadCheckoutTemplate() {
       try {
         await downloadListExcel(downloadMrnaCheckoutTemplate, 'mRNA批量出库.xlsx')
+        this.showAdvancedOps = false
       } catch (error) {
         notifyApiError(error, { messages: { default: '下载模板失败' } })
       }
@@ -1050,6 +1069,7 @@ export default {
     showImportResult(result, doneText) {
       const failed = result?.failed || []
       if (!failed.length) {
+        this.showAdvancedOps = false
         ElMessage.success(`${doneText} ${result?.created || 0} 条`)
         return
       }
@@ -1133,8 +1153,14 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-.lnp-page :deep(.header-actions .el-upload) {
-  display: inline-flex;
+.lnp-page :deep(.ops-actions > .stock-ops) {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  width: auto;
+  max-width: 100%;
 }
 
 .list-scope-hint {

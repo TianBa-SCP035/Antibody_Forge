@@ -20,10 +20,15 @@ function component(filename) {
 const page = component('GroupBList.vue')
 const actions = component('GroupBRowActions.vue')
 
-test('B组普通列表保持文字预览，点击后才进入单元格编辑，质粒去向与入库质粒名称按长值启用详情弹窗', () => {
+test('B组工作台点行开单条抽屉，Excel 保留按需单格编辑与长文详情', () => {
   const template = page.template.content
-  assert.equal(template.match(/<OrderListCell/g)?.length, 12)
-  assert.doesNotMatch(template, /<ElInput|<ElSelect|<ElDatePicker|<WorkbenchDrawer/)
+  const table = template.split('</WorkbenchTableCard>')[0]
+  assert.equal(table.match(/<OrderListCell/g)?.length, 12)
+  assert.doesNotMatch(table, /<ElInput|<ElSelect|<ElDatePicker|<WorkbenchDrawer/)
+  assert.match(table, /<WorkbenchViewToggle .*@toggle="detailSession.toggleView"/)
+  assert.match(table, /@row-click="openRow"/)
+  assert.match(template, /<WorkbenchDrawer\s+compact-detail[\s\S]*?:row="editingRow"/)
+  assert.match(template, /:key="`\$\{row.id\}:\$\{field.key\}`"/)
   assert.match(template, /:editable="openCell\(row\)"/)
   assert.match(template, /:editable="openDetail\(row\)"/)
   assert.match(template, /:editable="openRemark\(row\)"/)
@@ -66,7 +71,7 @@ test('B组每页50条起锁表头，表头筛选胶囊在查询前，右侧操�
   assert.match(template, /:height="listTableHeight"/)
   assert.doesNotMatch(template, /page-sizes/)
   assert.match(template, /<WorkbenchKeywordFilter[\s\S]*?v-bind="quickFilterBind"[\s\S]*?placeholder="工单号 \/ 关键词"[\s\S]*?title="搜索内部工单号、项目号、靶点名称、下单人、改造类型、质粒去向"/)
-  assert.match(template, /<ElTableColumn column-key="target_name" label="靶点名称" min-width="140">[\s\S]*?<WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates\.target_name" \/>/)
+  assert.match(template, /<ElTableColumn column-key="target_name" prop="target_name" label="靶点名称"[^>]*>[\s\S]*?<WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates\.target_name" \/>/)
   assert.match(template, /<template #conditions>\s*<WorkbenchHeaderFilterChip v-bind="headerChipBind" \/>\s*<\/template>/)
   assert.match(template, /<ElTableColumn v-if="showActions" label="操作" width="172" fixed="right" align="center" :resizable="false" class-name="action-column-cell">/)
   assert.match(script, /listTableLockMixin/)

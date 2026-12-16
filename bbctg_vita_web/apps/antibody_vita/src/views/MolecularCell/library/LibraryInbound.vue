@@ -310,6 +310,7 @@ onBeforeUnmount(() => {
   <div class="workbench-list-page library-inbound-page">
     <WorkbenchPageHeader
       title="NGS入库记录"
+      subtitle="按入库批次查询，展开「明细」查看建库编号、库位置和附件。"
       :summary="`共 ${filteredGroups.length} 组`"
     >
       <ElButton :icon="Refresh" :loading="loading" @click="load">刷新</ElButton>

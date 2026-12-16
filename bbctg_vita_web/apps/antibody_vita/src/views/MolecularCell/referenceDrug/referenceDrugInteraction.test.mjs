@@ -25,11 +25,14 @@ test('对照药只读时保留勾选和下载，写入口按字段区分，仅�
   assert.equal(template.match(/:editable="canEditCells"/g)?.length, 3)
   assert.match(template, /:editable="canEditOrder"/)
   assert.match(template, /:editable="canManage"/)
-  assert.match(template, /<ElTableColumn column-key="target_name" label="靶点" min-width="120">[\s\S]*?<WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates\.target_name" \/>/)
-  const loopCol = template.match(/<ElTableColumn\s+v-for="col in textColumns"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.match(template, /<ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="120"[^>]*>[\s\S]*?<WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates\.target_name" \/>/)
+  const loopCol = template.match(/<ElTableColumn\s+v-for="col in visibleTextColumns"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.doesNotMatch(loopCol, /column-key|WorkbenchHeaderLabel/)
   assert.match(loopCol, /:detail="col\.detail"/)
-  assert.doesNotMatch(template, /<WorkbenchDrawer/)
+  assert.match(loopCol, /<template v-if="isExcelMode" #default/)
+  assert.match(template, /<WorkbenchViewToggle .*@toggle="detailSession.toggleView"/)
+  assert.match(template, /<WorkbenchDrawer\s+compact-detail[\s\S]*?:row="editingRow"/)
+  assert.match(script, /column\?\.type === 'selection'/)
 })
 
 test('对照药提交复核编辑码，下单人还要原名单，管理人只能单改备注', async () => {
@@ -51,8 +54,15 @@ test('对照药提交复核编辑码，下单人还要原名单，管理人只�
       saveReferenceDrug: async ({ id, ...fields }) => { saved.push(...Object.keys(fields)); return { id } },
       notifyApiError(error) { throw error },
     })
-    const vm = { ...page.data(), ...page.methods, refreshAfterSave() {} }
+    const vm = { ...page.data(), ...page.methods, detailSession: { viewMode: 'workbench' }, remarkMax: 1000, refreshAfterSave() {} }
     for (const [key, get] of Object.entries(page.computed)) Object.defineProperty(vm, key, { get })
+    assert.deepEqual(Array.from(vm.visibleTextColumns, col => col.key), ['antibody_name'])
+    vm.detailSession.viewMode = 'excel'
+    assert.equal(vm.visibleTextColumns.length, 5)
+    const editable = vm.editorSections.flatMap(section => section.fields).filter(field => field.editable)
+    assert.equal(editable.some(field => field.key === 'ordered_by'), expected.includes('ordered_by'))
+    assert.equal(editable.some(field => field.key === 'remark'), manage)
+    assert.equal(editable.some(field => field.key === 'target_name'), edit)
     assert.deepEqual(Array.from(vm.textColumns, (col) => [col.key, col.detail]), [
       ['antibody_name', 'auto'],
       ['heavy_chain_name', 'auto'],

@@ -43,7 +43,7 @@
 
     <WorkbenchPageHeader
       title="转染与表达"
-      subtitle="单细胞孔板交接来的 PCR 转染和自建的质粒转染。结题只改本单。PCR 交接交到检测与合成，质粒交接交到合成与验证。"
+      subtitle="工单由单细胞孔板转入或手动新建。PCR 交至检测与合成，质粒交至合成与验证。结题只影响本单。"
       :summary="`共 ${total} 条工单`"
     >
       <el-button :icon="Tickets" @click="openProteinLibrary">转染表</el-button>
@@ -110,6 +110,7 @@
           type="button"
           class="list-advanced-trigger"
           :class="{ 'is-active': showAdvancedOps || hasAdvancedFilters }"
+          :aria-expanded="showAdvancedOps"
           :title="hasAdvancedFilters ? '高级筛选已启用' : '高级操作'"
           @click="showAdvancedOps = !showAdvancedOps"
         >
@@ -123,6 +124,7 @@
           @click="handleFilter"
           @contextmenu.prevent="resetFilters"
         >查询</el-button>
+        <el-button class="list-filter-action-button" :icon="Refresh" @click="resetFilters">重置</el-button>
         <WorkbenchViewToggle
           :model-value="viewMode"
           @toggle="toggleViewMode"
@@ -250,7 +252,7 @@
 
     <WorkbenchDrawer
       v-model="drawerVisible"
-      size="560px"
+      size="min(560px, 100vw)"
       label-width="92px"
       title-mark
       :title="drawerTitle"
@@ -341,7 +343,7 @@
       </template>
     </WorkbenchDrawer>
 
-    <el-dialog v-model="createVisible" title="新建转染工单" width="460px" append-to-body>
+    <el-dialog v-model="createVisible" title="新建转染工单" width="min(460px, 94vw)" append-to-body>
       <el-radio-group v-model="createType" class="create-types">
         <el-radio v-for="type in optionLists.transfection_type" :key="type" :value="type" border>
           <span class="create-type-label">{{ type }}</span>
@@ -358,7 +360,7 @@
 </template>
 
 <script>
-import { Download, Plus, Search, Tickets, Tools } from '@element-plus/icons-vue'
+import { Download, Plus, Refresh, Search, Tickets, Tools } from '@element-plus/icons-vue'
 import {
   ElButton,
   ElDatePicker,
@@ -565,6 +567,7 @@ export default {
       fetchTransfectionRecordedTargets,
       priorityPlaceAfter: PRIORITY_PLACE_AFTER,
       Plus,
+      Refresh,
       Search,
       Tickets,
       TYPE_PCR,
@@ -1171,6 +1174,8 @@ export default {
 
 .filter-actions {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  max-width: 100%;
   margin-left: auto;
 }
 
@@ -1217,7 +1222,8 @@ export default {
 }
 
 .drawer-header-facts span {
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .drawer-header-facts .is-type {

@@ -24,7 +24,7 @@ function component(filename, stubs = {}) {
   })
   assert.deepEqual(errors, [])
   options.render = runInNewContext(`(function () { ${code} })()`, {
-    Vue: { ...Vue, resolveComponent: (name) => ({ name }) },
+    Vue: { ...Vue, resolveComponent: (name) => ({ name }), resolveDirective() {}, withDirectives: node => node },
   })
   return options
 }
@@ -235,6 +235,55 @@ test('长文本只在详情明确保存，只读弹窗不伪装编辑框且可�
   assert.deepEqual(events, [])
 })
 
+test('抽屉内长文原位展开，保存前不丢草稿，取消后可切行和切换视图', async () => {
+  const savedModes = []
+  const hooks = {}
+  const options = component('OrderListCell.vue', {
+    reactive: Vue.reactive,
+    onBeforeRouteLeave: fn => { hooks.leave = fn },
+    onBeforeRouteUpdate() {}, onActivated() {}, onDeactivated() {},
+    coerceWorkbenchViewMode: value => value || 'workbench',
+    readWorkbenchViewMode: () => null,
+    writeWorkbenchViewMode: (...args) => savedModes.push(args),
+    ElMessage: { warning() {} },
+  })
+  const session = options.detailHook('GroupBList')
+  assert.equal(session.viewMode, 'workbench')
+  session.showRow({ id: 1 })
+  const { vm, render } = preview({ drawer: true, detail: true, detailSession: session, saveDetail: async () => false })
+  assert.equal(render().children[0].type, 'div')
+  vm.openDetail()
+  assert.equal(render().children[0].type.name, 'ElInput')
+  vm.draft = '未保存的输入'
+  await vm.submitDetail()
+  assert.equal(hooks.leave(), false)
+  const blocked = []
+  const action = { preventDefault: () => blocked.push('prevent'), stopPropagation: () => blocked.push('stop') }
+  session.guardListAction(action)
+  assert.deepEqual(blocked, ['prevent', 'stop'])
+  assert.equal(session.showRow({ id: 2 }), false)
+  assert.equal(session.showRow(null), false)
+  session.toggleView()
+  assert.equal(session.rowId, 1)
+  assert.equal(vm.draft, '未保存的输入')
+  assert.equal(savedModes.length, 0)
+  vm.closeDetail()
+  assert.equal(hooks.leave(), true)
+  vm.openDetail()
+  session.guardListAction(action)
+  assert.equal(vm.active, false)
+  assert.equal(blocked.length, 2)
+  session.showRow({ id: 1 })
+  assert.equal(session.rowId, null)
+  session.showRow({ id: 2 }, { detail: 1, view: { getSelection: () => ({ isCollapsed: false, containsNode: () => true }) } })
+  assert.equal(session.rowId, null)
+  session.showRow({ id: 2 })
+  assert.equal(session.rowId, 2)
+  session.toggleView()
+  assert.equal(session.rowId, null)
+  assert.deepEqual(savedModes, [['GroupBList', 'excel']])
+})
+
 test('页级守卫保留待保存和失败长文；切走隐藏干净弹层，挂起的列表回包不移除草稿', async () => {
   const hooks = {}
   const warnings = []
@@ -348,6 +397,51 @@ for (const [page, save] of [
   ['groupB/GroupBList.vue', 'saveGroupBOrder'],
   ['referenceDrug/ReferenceDrugList.vue', 'saveReferenceDrug'],
 ]) {
+  test(`${page} 工作台不逐格创建编辑组件，Excel 点击编号才进抽屉，勾选和拖选不打开`, () => {
+    const options = component(page)
+    const row = { id: 1, status: '待开展' }
+    const detailSession = { rowId: null, viewMode: 'workbench', guardListAction() {}, showRow: item => { detailSession.rowId = item?.id ?? null } }
+    const vm = {
+      ...options.data(), list: [row], listQuery: {}, detailSession, headerMenuStates: {},
+      canEdit: true, canEditCells: true, canManage: true, canEditRemark: true, remarkMax: 1000,
+      workbenchRowClickIgnored: event => event?.ignored,
+    }
+    for (const [key, method] of Object.entries(options.methods)) vm[key] = method.bind(vm)
+    for (const [key, get] of Object.entries(options.computed)) {
+      if (!(key in vm) && !['userInfo', 'canEditOrder'].includes(key)) Object.defineProperty(vm, key, { get })
+    }
+    function columns() {
+      const panel = options.render(vm, []).children.find(node => node.type.name === 'WorkbenchTableCard')
+      const table = panel.children.default().find(node => node.type === 'div').children[0]
+      return table.children.default().flatMap(node => Array.isArray(node.children) ? node.children : [node])
+        .filter(node => node.type.name === 'ElTableColumn')
+    }
+    const editors = () => columns().filter(col => col.children?.default?.({ row })[0]?.type.name === 'OrderListCell')
+    assert.equal(editors().length, 0)
+    vm.openRow(row, {}, { ignored: true })
+    if (page.includes('referenceDrug')) vm.openRow(row, { type: 'selection' })
+    assert.equal(vm.editingRow, null)
+    vm.openRow(row, {})
+    assert.equal(vm.editingRow, row)
+    if (page.includes('groupB')) {
+      assert.ok(vm.editorSections.some(section => section.fields.some(field => field.editable)))
+      row.status = '结题'
+      assert.ok(vm.editorSections.every(section => section.fields.every(field => !field.editable)))
+      row.status = '待开展'
+    }
+    detailSession.rowId = null
+    detailSession.viewMode = 'excel'
+    vm.openRow(row, {})
+    assert.equal(vm.editingRow, null)
+    assert.equal(editors().length, page.includes('groupB') ? 12 : 9)
+    const id = columns().find(col => ['group_b_order_id', 'ref_no'].includes(col.props.prop))
+    id.children.default({ row })[0].props.onClick({ stopPropagation() {} })
+    assert.equal(vm.editingRow, row)
+    vm.list = [{ id: 2 }]
+    vm.onPageLoaded({})
+    assert.equal(detailSession.rowId, null)
+  })
+
   test(`${page} 保存失败回到原值，保留其他字段`, async () => {
     const calls = []
     const options = component(page, {

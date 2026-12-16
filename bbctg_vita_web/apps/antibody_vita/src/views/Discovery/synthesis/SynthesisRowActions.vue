@@ -1,6 +1,6 @@
 <template>
   <WorkbenchRowActionGroup
-    v-if="layout.detail || layout.claim || layout.direct.length || layout.menu.length"
+    v-if="layout.detail || layout.claim || groupedDirect.length || layout.menu.length"
     class="synthesis-row-actions"
     @mousedown.stop
     @dblclick.stop
@@ -31,7 +31,7 @@
       认领
     </el-button>
     <el-button
-      v-for="key in layout.direct"
+      v-for="key in groupedDirect"
       :key="key"
       class="list-table-action-btn"
       plain
@@ -47,7 +47,7 @@
       v-if="layout.menu.length"
       trigger="click"
       ref="more"
-      placement="bottom-end"
+      :placement="drawer ? 'bottom' : 'bottom-end'"
       :teleported="true"
       :disabled="disabled"
       @command="onCommand($event)"
@@ -81,6 +81,18 @@
       </template>
     </el-dropdown>
   </WorkbenchRowActionGroup>
+  <el-button
+    v-if="drawer && layout.direct.includes('layout')"
+    class="list-table-action-btn"
+    type="primary"
+    plain
+    :icon="items.layout.icon"
+    :title="disabled ? disabledTitle : items.layout.title"
+    :disabled="disabled"
+    @click.stop="onCommand({ key: 'layout', id: row.id }, true)"
+  >
+    {{ items.layout.label }}
+  </el-button>
 </template>
 
 <script>
@@ -95,6 +107,7 @@ export default {
   props: {
     row: { type: Object, required: true },
     layout: { type: Object, required: true },
+    drawer: Boolean,
     layoutTitle: { type: String, default: '' },
     canClaim: { type: Boolean, default: false },
     claimTitle: { type: String, default: '' },
@@ -108,6 +121,9 @@ export default {
     return { ArrowDown, Document, User }
   },
   computed: {
+    groupedDirect() {
+      return this.drawer ? this.layout.direct.filter(key => key !== 'layout') : this.layout.direct
+    },
     items() {
       return {
         pairing: { label: '配对', icon: Connection, title: '查看转染表里的重链、轻链配对' },

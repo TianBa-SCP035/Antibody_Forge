@@ -6,6 +6,17 @@ function source(file) {
   return readFileSync(new URL(file, import.meta.url), 'utf8')
 }
 
+test('mRNA 库页头保留常用操作，模板和批量出入库集中展开，工作台不铺输入框', () => {
+  const text = source('MrnaLibrary.vue')
+  const header = text.match(/<WorkbenchPageHeader\b[\s\S]*?<\/WorkbenchPageHeader>/)[0]
+  const ops = text.match(/<AdvancedOpsBar v-model="showAdvancedOps">[\s\S]*?<\/AdvancedOpsBar>/)[0]
+  assert.match(header, /@click="showAdvancedOps = !showAdvancedOps"/)
+  assert.match(header, /qcBatchVisible = true[\s\S]*exportSelected[\s\S]*createStock/)
+  assert.doesNotMatch(header, /<ElUpload|downloadStockTemplate|downloadCheckoutTemplate/)
+  assert.match(ops, /downloadStockTemplate[\s\S]*uploadStockSheet[\s\S]*downloadCheckoutTemplate[\s\S]*uploadCheckoutSheet/)
+  assert.doesNotMatch(text.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0], /<El(Input|Select|DatePicker)\b|<WorkbenchDrawerField\b/)
+})
+
 test('三个列表在每页 50 条及以上锁表头，操作列固定，筛选胶囊在查询前', () => {
   for (const file of ['LnpOrderList.vue', 'MrnaLibrary.vue', 'LnpWeekly.vue']) {
     const text = source(file)

@@ -35,6 +35,7 @@ from modules.molecular_cell.lnp.amount import (
     parse_quantity,
     stock_alert,
     stock_remaining,
+    total_volume,
     tube_count_from_mrna,
     tube_volume_from_mrna,
     whole_tube_count,
@@ -117,6 +118,7 @@ def serialize_stock(row: _S) -> dict[str, Any]:
     data["location_text"] = "、".join(locations)
     for key in ("conc", "tube_volume", "inbound_total"):
         data[key] = display_one_decimal(data.get(key))
+    data["total_volume"] = total_volume(row.tube_volume, row.tube_count)
     remaining = stock_remaining(row.inbound_total, row.outbound_total)
     data["stock_total"] = display_one_decimal(remaining) if remaining is not None else None
     data["stock_alert"] = stock_alert(row.inbound_total, row.outbound_total)
@@ -683,7 +685,7 @@ def _selected_checkout_ids(raw: Any) -> list[int]:
 
 
 STOCK_EXPORT_HEADERS = (
-    "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "下单量", "靶点", "种属", "建库编号",
+    "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "总体积", "下单量", "靶点", "种属", "建库编号",
 )
 
 
@@ -729,6 +731,7 @@ def export_stocks(db: Session, data: dict[str, Any]):
                 code,
                 stock.get("conc"),
                 stock.get("tube_count"),
+                stock.get("total_volume"),
                 stock.get("order_qty"),
                 stock.get("target_name"),
                 stock.get("species"),

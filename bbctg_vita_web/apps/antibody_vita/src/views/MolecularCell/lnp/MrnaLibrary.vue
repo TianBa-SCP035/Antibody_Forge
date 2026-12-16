@@ -126,6 +126,7 @@
         <ElTableColumn prop="conc" label="入库浓度" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="tube_volume" label="单管体积" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="tube_count" label="管数" width="80" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="total_volume" label="总体积" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="inbound_total" label="入库总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="outbound_total" label="出库总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="stock_total" label="库存总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip>
@@ -541,7 +542,7 @@ export default {
       drawerSeq: 0,
       stockSaves: new Map(),
       stockReload: null,
-      readonlyKeys: new Set(['location_text', 'tube_volume', 'tube_count', 'outbound_total', 'stock_total', 'stock_alert']),
+      readonlyKeys: new Set(['location_text', 'tube_volume', 'tube_count', 'total_volume', 'outbound_total', 'stock_total', 'stock_alert']),
     }
   },
   computed: {
@@ -588,6 +589,7 @@ export default {
             { key: 'inbound_total', label: '入库总量 (ug)' },
             { key: 'tube_volume', label: '单管体积 (ul)' },
             { key: 'tube_count', label: '管数' },
+            { key: 'total_volume', label: '总体积 (ul)' },
             { key: 'locations', label: '库存位置', wide: true, placeholder: '多个冻存孔用顿号分隔，如 1-1-1-A1、1-1-1-A2' },
           ],
         },
@@ -725,7 +727,7 @@ export default {
     savedFieldKeys(fields) {
       const keys = new Set(fields.flatMap((key) => this.drawerValueKeys(key)))
       if (fields.some((key) => ORDER_QTY_KEYS.has(key) || QUANTITY_FIELDS.has(key))) {
-        for (const key of ['order_qty', 'tube_volume', 'tube_count', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
+        for (const key of ['order_qty', 'tube_volume', 'tube_count', 'total_volume', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
       }
       if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
         keys.add('locations')

@@ -12,6 +12,7 @@ import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerM
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
 import { groupDetectionFiles, sequencingFiles } from './detectionFiles.js'
+import { storedWellTotal, wellTotal } from './productPlate.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
 const hooks = registerHooks({
@@ -52,7 +53,7 @@ function optionsOf(descriptor, services = {}) {
   const bindings = Object.fromEntries(imports.flatMap((node) => node.specifiers.map(({ local }) => [local.name, {}])))
   const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
   return runInNewContext(`${body}\npage`, {
-    ...bindings, ...columns, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles, sequencingFiles,
+    ...bindings, ...columns, storedWellTotal, wellTotal, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles, sequencingFiles,
     ElMessage: { success() {} }, notifyApiError(error) { throw error }, isUnauthorizedError: () => false, ...services,
   })
 }

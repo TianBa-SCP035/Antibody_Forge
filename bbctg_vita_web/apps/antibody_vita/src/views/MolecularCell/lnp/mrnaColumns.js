@@ -81,6 +81,11 @@ export const FIELDS = defineFields({
     list: { show: true, width: 80 },
     sheet: readonly('管数按入库总量和单次 mRNA 量计算', 80),
   },
+  total_volume: {
+    label: '总体积',
+    list: { show: true, minWidth: 104 },
+    sheet: readonly('总体积按单管体积和管数计算', 104),
+  },
   inbound_total: {
     label: '入库总量',
     max: 64,
@@ -114,6 +119,7 @@ const SHEET_KEYS = [
   'conc',
   'tube_volume',
   'tube_count',
+  'total_volume',
   'inbound_total',
   'outbound_total',
   'stock_total',
@@ -137,5 +143,5 @@ export const SHEET_EDITABLE = new Set([
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
 export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS, {
-  placeMissingAfter: { mrna_category: 'library_no' },
+  placeMissingAfter: { mrna_category: 'library_no', total_volume: 'tube_count' },
 })

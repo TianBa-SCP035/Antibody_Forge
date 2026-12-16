@@ -274,6 +274,7 @@ test('抽屉改浓度或入库总量后同步推进自动带出的下单量基�
         order_qty: '300',
         tube_volume: '136',
         tube_count: '2',
+        total_volume: '272.0',
         inbound_total: '272',
         stock_total: '272',
         stock_alert: false,
@@ -284,7 +285,9 @@ test('抽屉改浓度或入库总量后同步推进自动带出的下单量基�
   vm.editingRow.conc = '1.0'
   await vm.saveManual('conc')
   assert.equal(vm.editingRow.order_qty, '300')
+  assert.equal(vm.editingRow.total_volume, '272.0')
   assert.equal(vm.rowBaselines.get(1).order_qty, '300')
+  assert.equal(vm.rowBaselines.get(1).total_volume, '272.0')
 
   vm.editingRow.library_no = 'm123'
   assert.equal(vm.normalizeDrawerValue(vm.editingRow, 'library_no'), false)

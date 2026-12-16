@@ -172,6 +172,14 @@ class QuantityTests(unittest.TestCase):
         self.assertEqual(amount.tube_volume_from_mrna(alc, "200"), "780")
         other = order_service.reverse_single_mrna("10", "ALC-0315")
         self.assertEqual(amount.tube_count_from_mrna(other, "166"), "1")
+        self.assertEqual(amount.total_volume("1410", "4.6"), "6486.0")
+        self.assertEqual(amount.total_volume("6", "4.6"), "27.6")
+        self.assertEqual(amount.total_volume("1.25", "3"), "3.8")
+        self.assertEqual(amount.total_volume("10", "0"), "0.0")
+        self.assertIsNone(amount.total_volume(None, "4.6"))
+        self.assertIsNone(amount.total_volume("6", None))
+        self.assertIsNone(amount.total_volume("", "1"))
+        self.assertIsNone(amount.total_volume("x", "1"))
 
     def test_boost_uses_one_dose_and_leaves_mixed_doses_empty(self):
         mice = [{"group_id": "G1", "mouse_count": "10", "cage_position": "笼A"}]
@@ -1056,6 +1064,8 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(saved["stock_total"], "648.6")
         self.assertEqual(saved["conc"], "100.0")
         self.assertEqual(saved["tube_volume"], "1410.0")
+        self.assertEqual(saved["total_volume"], "6486.0")
+        self.assertNotIn("total_volume", MolecularMrnaStock.__table__.columns)
         legacy = MolecularMrnaStock(
             target_name="OLD",
             batch_no="B1",
@@ -1084,16 +1094,20 @@ class LnpServiceTests(DbTestCase):
         book = load_workbook(io.BytesIO(unpack_download(exported.body)))
         header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
         self.assertEqual(header, [
-            "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "下单量", "靶点", "种属", "建库编号",
+            "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "总体积", "下单量", "靶点", "种属", "建库编号",
         ])
         body = list(book.active.iter_rows(min_row=2, values_only=True))
         self.assertEqual(len(body), 7)
         self.assertEqual([row[5] for row in body[:5]], saved["locations"])
-        self.assertTrue(all(row[7] == "4.6" and row[6] == "100.0" and row[8] == "12" for row in body[:5]))
-        self.assertTrue(all(row[9] == "VISTA" and row[10] == "人" and row[11] == "M46" for row in body[:5]))
+        self.assertTrue(all(
+            row[7] == "4.6" and row[6] == "100.0" and row[8] == "6486.0" and row[9] == "12"
+            for row in body[:5]
+        ))
+        self.assertTrue(all(row[10] == "VISTA" and row[11] == "人" and row[12] == "M46" for row in body[:5]))
         self.assertEqual([row[5] for row in body[5:]], ["1-1-1-C1", "1-1-1-C2"])
         self.assertEqual(body[5][6], "100.0")
         self.assertEqual(body[5][7], "4.6")
+        self.assertEqual(body[5][8], "27.6")
         with self.assertRaisesRegex(ValueError, "还没有库位置"):
             library_service.export_stocks(self.db, {"ids": [library_service.save(self.db, {
                 "target_name": "EMPTY", "batch_no": "B0",
@@ -1104,6 +1118,7 @@ class LnpServiceTests(DbTestCase):
         })
         self.assertEqual(partial["tube_volume"], "1410.0")
         self.assertIsNone(partial["tube_count"])
+        self.assertIsNone(partial["total_volume"])
         self.assertEqual(partial["locations"], [])
         counted = library_service.save(self.db, {"id": partial["id"], "inbound_total": "141"})
         self.assertEqual(counted["tube_count"], "1")
@@ -1124,6 +1139,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(ambiguous["inbound_total"], "141.0")
         self.assertIsNone(ambiguous["tube_volume"])
         self.assertIsNone(ambiguous["tube_count"])
+        self.assertIsNone(ambiguous["total_volume"])
         self.assertEqual(ambiguous["locations"], [])
 
     def test_weekly_confirm_locks_and_keeps_blanks(self):

@@ -1,5 +1,5 @@
 <template>
-  <div class="primer-plate-grid">
+  <div class="primer-plate-grid" :class="{ 'is-pick': mode === 'pick' }">
     <div class="plate-corner" />
     <div v-for="col in columns" :key="`h-${col}`" class="plate-col-no">{{ col }}</div>
     <template v-for="row in rowLabels" :key="row">
@@ -9,9 +9,13 @@
         :key="`${well.row}-${well.col}`"
         type="button"
         class="plate-well"
+        :data-well="wellKey(well)"
         :class="wellClass(well)"
         :title="wellTitle(well)"
         :disabled="isDisabled(well)"
+        @pointerdown="onPointerDown(well, $event)"
+        @pointerenter="onPointerEnter(well)"
+        @pointerleave="onPointerLeave(well)"
         @click="onClick(well)"
       >
         <span>{{ well.primer_name || '' }}</span>
@@ -21,7 +25,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   wells: { type: Array, default: () => [] },
@@ -30,7 +34,11 @@ const props = defineProps({
   picked: { type: Object, default: () => ({}) },
   busyKey: { type: String, default: '' },
 })
-const emit = defineEmits(['pick'])
+const emit = defineEmits(['pick', 'drag-pick'])
+
+let drag = null
+let swallowClick = false
+let swallowTimer = 0
 
 const rowLabels = computed(() => {
   const labels = []
@@ -73,10 +81,71 @@ function wellTitle(well) {
   if (props.mode === 'pick' && isPicked(well)) return `${where} ${well.primer_name} 已选`
   return `${where} ${well.primer_name}`
 }
+function endDragListen() {
+  globalThis.removeEventListener?.('pointerup', onPointerUp)
+  globalThis.removeEventListener?.('pointercancel', onPointerUp)
+}
+function armSwallowClick() {
+  swallowClick = true
+  clearTimeout(swallowTimer)
+  swallowTimer = setTimeout(() => {
+    swallowClick = false
+  }, 0)
+}
+function releasedOn(event, well) {
+  if (!event || event.type === 'pointercancel' || event.button !== 0) return false
+  const target = event.target
+  const el = target?.closest?.('[data-well]') || target?.parentElement?.closest?.('[data-well]')
+  return el?.dataset?.well === wellKey(well)
+}
+function onPointerDown(well, event) {
+  if (props.mode !== 'pick' || event?.button !== 0 || isDisabled(well)) return
+  event.preventDefault?.()
+  endDragListen()
+  drag = { well, moved: false }
+  globalThis.addEventListener?.('pointerup', onPointerUp)
+  globalThis.addEventListener?.('pointercancel', onPointerUp)
+}
+function onPointerLeave(well) {
+  if (props.mode !== 'pick' || !drag || drag.moved) return
+  if (wellKey(well) !== wellKey(drag.well)) return
+  drag.moved = true
+  emit('drag-pick', drag.well)
+}
+function onPointerEnter(well) {
+  if (props.mode !== 'pick' || !drag || isDisabled(well)) return
+  if (!drag.moved) {
+    if (wellKey(well) === wellKey(drag.well)) return
+    drag.moved = true
+    emit('drag-pick', drag.well)
+  }
+  emit('drag-pick', well)
+}
+function onPointerUp(event) {
+  const current = drag
+  drag = null
+  endDragListen()
+  if (!current || props.mode !== 'pick') return
+  if (current.moved || !releasedOn(event, current.well)) {
+    if (current.moved) armSwallowClick()
+    return
+  }
+  armSwallowClick()
+  emit('pick', current.well)
+}
 function onClick(well) {
+  if (swallowClick) {
+    swallowClick = false
+    return
+  }
   if (isDisabled(well)) return
   emit('pick', well)
 }
+onBeforeUnmount(() => {
+  clearTimeout(swallowTimer)
+  endDragListen()
+  drag = null
+})
 </script>
 
 <style scoped>
@@ -87,6 +156,10 @@ function onClick(well) {
   overflow-x: auto;
   gap: 4px;
   align-items: stretch;
+}
+.primer-plate-grid.is-pick {
+  user-select: none;
+  touch-action: none;
 }
 .plate-corner,
 .plate-col-no,

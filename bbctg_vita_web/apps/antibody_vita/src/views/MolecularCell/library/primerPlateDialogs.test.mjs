@@ -98,7 +98,8 @@ test('选择：点一下只变红，再点取消，空孔和关掉都不写入',
       return { items: body.items }
     },
   })
-  assert.match(source, /有名字的孔点一下变红，再点取消；点确定才写入。空孔不能点。行满后多出来的点击只变红。/)
+  assert.match(source, /有名字的孔点一下变红，再点取消；按住拖过也按经过顺序变红，已选的不取消。点确定才写入。空孔不能点。行满后多出来的只变红。/)
+  assert.match(source, /@drag-pick="onDragPick"/)
   assert.match(source, />确定<\/ElButton>/)
   await open()
   vm.onPick(well)
@@ -111,6 +112,98 @@ test('选择：点一下只变红，再点取消，空孔和关掉都不写入',
   vm.onPick(well)
   close()
   assert.equal(sent.length, 0)
+})
+
+test('选择：拖过的孔按经过顺序进入，空孔不进，已选的不被取消，仍对勾选顺序', async () => {
+  const sent = []
+  const held = { row: 'B', col: 1, primer_name: 'held' }
+  const empty = { row: 'A', col: 2, primer_name: '' }
+  const later = { row: 'A', col: 3, primer_name: 'later' }
+  const firstWell = { row: 'A', col: 1, primer_name: 'first' }
+  const { vm, open, props } = picker({
+    applyLibraryPrimerPlate: async (body) => {
+      sent.push(body)
+      return { items: body.items }
+    },
+  })
+  await open()
+  props.rows = [{ id: 11 }, { id: 12 }]
+  vm.onPick(held)
+  vm.onDragPick(held)
+  vm.onDragPick(empty)
+  vm.onDragPick(later)
+  vm.onDragPick(firstWell)
+  assert.deepEqual(Object.keys(vm.picked.value), ['B-1', 'A-3', 'A-1'])
+  await vm.onConfirm()
+  assert.deepEqual(sent[0].items, [
+    { id: 11, field: 'label', primer_name: 'held' },
+    { id: 12, field: 'label', primer_name: 'later' },
+  ])
+  assert.equal(vm.picked.value['A-1'], true)
+  assert.equal(sent.length, 1)
+})
+
+function setupGrid(propsData = {}) {
+  const filename = '../primer/PrimerPlateGrid.vue'
+  const { descriptor, errors } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  assert.deepEqual(errors, [])
+  const { content, bindings } = compileScript(descriptor, { id: filename, genDefaultAs: 'page' })
+  const source = descriptor.template.content
+  assert.deepEqual(compileTemplate({ filename, source, id: filename, compilerOptions: { bindingMetadata: bindings } }).errors, [])
+  const nodes = babelParse(content, { sourceType: 'module' }).program.body
+  const imports = nodes.filter(node => node.type === 'ImportDeclaration').flatMap(node => node.specifiers.map(s => s.local.name))
+  const body = nodes.filter(node => node.type !== 'ImportDeclaration').map(node => content.slice(node.start, node.end))
+  const make = compileFunction(`${body.join('\n')}\nreturn page`, imports)
+  const events = []
+  const props = reactive({
+    wells: [],
+    mode: 'pick',
+    readonly: false,
+    picked: {},
+    busyKey: '',
+    ...propsData,
+  })
+  const mocks = { computed, onBeforeUnmount() {} }
+  const page = make(...imports.map(name => mocks[name] ?? {}))
+  const vm = page.setup(props, { expose() {}, emit: (...args) => events.push(args) })
+  return { vm, events, source }
+}
+
+test('格子：pick 模式按住拖过才发拖选，单击仍是点选，edit 模式不拖选', () => {
+  const named = { row: 'A', col: 1, primer_name: 'a' }
+  const empty = { row: 'A', col: 2, primer_name: '' }
+  const other = { row: 'A', col: 3, primer_name: 'c' }
+  const drag = setupGrid({ wells: [named, empty, other], mode: 'pick' })
+  drag.vm.onPointerDown(named, { button: 0 })
+  drag.vm.onPointerEnter(empty)
+  drag.vm.onPointerEnter(other)
+  drag.vm.onPointerUp({ type: 'pointerup', button: 0, target: { closest: () => null } })
+  drag.vm.onClick(other)
+  assert.deepEqual(drag.events, [['drag-pick', named], ['drag-pick', other]])
+
+  const click = setupGrid({ wells: [named], mode: 'pick' })
+  click.vm.onPointerDown(named, { button: 0 })
+  click.vm.onPointerUp({
+    type: 'pointerup',
+    button: 0,
+    target: { closest: () => ({ dataset: { well: 'A-1' } }) },
+  })
+  assert.deepEqual(click.events, [['pick', named]])
+
+  const slip = setupGrid({ wells: [named], mode: 'pick' })
+  slip.vm.onPointerDown(named, { button: 0 })
+  slip.vm.onPointerLeave(named)
+  slip.vm.onPointerUp({ type: 'pointerup', button: 0, target: { closest: () => null } })
+  slip.vm.onClick(named)
+  assert.deepEqual(slip.events, [['drag-pick', named]])
+
+  const edit = setupGrid({ wells: [named, other], mode: 'edit' })
+  edit.vm.onPointerDown(named, { button: 0 })
+  edit.vm.onPointerEnter(other)
+  edit.vm.onClick(named)
+  assert.deepEqual(edit.events, [['pick', named]])
+  assert.match(edit.source, /mode === 'pick'/)
+  assert.doesNotMatch(catalog().source, /drag-pick/)
 })
 
 test('选择：确定才按点击顺序写入，取消后重选不占旧位，多出来的孔不进 items', async () => {

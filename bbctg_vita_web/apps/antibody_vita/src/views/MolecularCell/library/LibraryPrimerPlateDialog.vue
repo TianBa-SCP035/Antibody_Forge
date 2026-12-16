@@ -23,7 +23,7 @@
       </ElSelect>
     </div>
     <p class="plate-lead">
-      有名字的孔点一下变红，再点取消；点确定才写入。空孔不能点。行满后多出来的点击只变红。
+      有名字的孔点一下变红，再点取消；按住拖过也按经过顺序变红，已选的不取消。点确定才写入。空孔不能点。行满后多出来的只变红。
     </p>
     <PrimerPlateGrid
       v-if="detail"
@@ -32,6 +32,7 @@
       :picked="picked"
       :busy-key="busyKey"
       @pick="onPick"
+      @drag-pick="onDragPick"
     />
     <p v-else-if="!plates.length" class="plate-lead">引物库里还没有板。需要有引物库编辑权限的人先建板。</p>
     <template #footer>
@@ -146,6 +147,13 @@ function onPick(well) {
     pickOrder.value = pickOrder.value.filter((item) => wellKey(item) !== key)
     return
   }
+  pickOrder.value = [...pickOrder.value, well]
+}
+
+function onDragPick(well) {
+  if (!well?.primer_name || !field.value || busyKey.value) return
+  const key = wellKey(well)
+  if (pickOrder.value.some((item) => wellKey(item) === key)) return
   pickOrder.value = [...pickOrder.value, well]
 }
 

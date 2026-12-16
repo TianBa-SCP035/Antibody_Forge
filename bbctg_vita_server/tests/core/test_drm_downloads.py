@@ -128,9 +128,13 @@ class DownloadTests(unittest.TestCase):
         path.write_bytes(b"example")
         response = drm.encrypted_download(Mock(), path, path.name)
 
+        async def receive():
+            # 新版 Starlette 会同时监听接收端；本用例由发送端模拟断线。
+            await asyncio.Event().wait()
+
         async def disconnect(_message):
             raise ConnectionError()
 
         with self.assertRaises(ConnectionError):
-            asyncio.run(response({"type": "http", "method": "GET", "headers": []}, None, disconnect))
+            asyncio.run(response({"type": "http", "method": "GET", "headers": []}, receive, disconnect))
         self.assertEqual(path.read_bytes(), b"example")

@@ -93,6 +93,8 @@ Windows： 无需路径约定，固定环境为 local。
 5. 托管、自动部署与备份无需再操作：`restart` 会写好 crontab。之后后端崩溃或服务器重启 1 分钟内自动拉起，远程有新提交 1 分钟内开始部署，每天自动备份（见「备份与恢复」）。`crontab -l` 可查看；不想要时 `crontab -e` 删掉带 `# antibody-forge:` 的行（下次 `restart` 会重新写入）。
 6. 配置 Nginx 代理，对外 test `:9958`、prod `:1314`。
 
+`start_dev.sh` 用 `VITA_WEB_DEPLOY=1` 将前端构建到应用目录下的 `.temp/web-dist`，构建成功后由 `scripts/deploy/publish-web.mjs` 先发布资源、最后原子替换 `dist/index.html`。旧页面仍可加载上一个版本的分包。带哈希的资源从首次退出当前构建起至少保留 24 小时，之后在下次发布时清理；退役时间记在 `.temp/retired-assets.json`。不要在服务器上手工清空 `dist` 或直接对线上目录运行普通构建。
+
 ## 备份与恢复
 
 `backup.sh`（仓库根）读取当前环境 env 中的 `DATABASE_URL`，用 `mysqldump` 导出主库，备份 `config/` 运行配置，并同步 `repository/uploads`、`repository/order_sync`。由 crontab 每天 03:30 执行，也可随时手动 `./backup.sh`。日志：`repository/logs/backup.log`。

@@ -5,6 +5,8 @@ import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
 import { startProgress, stopProgress } from '@vben/utils';
 
+import { ElMessage } from 'element-plus';
+
 import { accessRoutes, coreRouteNames } from '#/router/routes';
 import { useAuthStore } from '#/store';
 import {
@@ -33,23 +35,45 @@ function shouldPreservePageForReLogin(
 function setupCommonGuard(router: Router) {
   // 已加载页面不再重复执行首次进入动画。
   const loadedPaths = new Set<string>();
+  let activeNavigation: RouteLocationNormalized | undefined;
+  let progressing = false;
+
+  function finishNavigation() {
+    activeNavigation = undefined;
+    if (progressing) {
+      progressing = false;
+      void stopProgress();
+    }
+  }
 
   router.beforeEach((to) => {
+    activeNavigation = to;
     to.meta.loaded = loadedPaths.has(to.path);
 
-    if (!to.meta.loaded && preferences.transition.progress) {
-      startProgress();
+    if (!progressing && !to.meta.loaded && preferences.transition.progress) {
+      progressing = true;
+      void startProgress();
     }
     return true;
   });
 
-  router.afterEach((to) => {
+  router.afterEach((to, _from, failure) => {
+    // 旧导航被取消时，新导航可能还在等分包。
+    if (to !== activeNavigation) return;
+    finishNavigation();
+    if (failure) return;
     loadedPaths.add(to.path);
-
-    if (preferences.transition.progress) {
-      stopProgress();
-    }
     void syncMolecularMenuUnread(to.path);
+  });
+
+  // 异步组件加载失败不会进入 afterEach。不要自动刷新，以免丢失未保存的内容。
+  router.onError((_error, to) => {
+    if (to !== activeNavigation) return;
+    finishNavigation();
+    ElMessage.error({
+      grouping: true,
+      message: '页面加载失败，请检查网络或在保存当前内容后刷新页面。',
+    });
   });
 }
 

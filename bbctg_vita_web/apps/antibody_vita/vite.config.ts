@@ -44,12 +44,15 @@ function defaultDevBackend(mode: string): string {
 
 export default defineConfig(async (env) => {
   const mode = env?.mode ?? 'development';
+  const deploying = process.env.VITA_WEB_DEPLOY === '1';
   const devBackend =
     process.env.VITA_DEV_BACKEND?.trim() || defaultDevBackend(mode);
 
   return {
-    application: {},
+    application: deploying ? { archiver: false } : {},
     vite: {
+      // 服务器由 publish-web.mjs 最后切换入口，构建过程中不清空 Nginx 的 dist。
+      build: deploying ? { outDir: '.temp/web-dist' } : {},
       css: {
         postcss: {
           plugins: [stripVxeDescendantPseudo()],

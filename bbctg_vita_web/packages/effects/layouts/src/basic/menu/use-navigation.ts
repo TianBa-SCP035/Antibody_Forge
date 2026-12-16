@@ -6,41 +6,43 @@ import { useRouter } from 'vue-router';
 import { isHttpUrl, openRouteInNewWindow, openWindow } from '@vben/utils';
 
 const pendingNavPath = ref('');
-let pendingNavRaf = 0;
-let pendingNavTimer = 0;
-
-function cancelPendingNavSchedule() {
-  if (pendingNavRaf) {
-    cancelAnimationFrame(pendingNavRaf);
-    pendingNavRaf = 0;
-  }
-  if (pendingNavTimer) {
-    window.clearTimeout(pendingNavTimer);
-    pendingNavTimer = 0;
-  }
-}
+let cancelScheduled: (() => void) | undefined;
+let navigationId = 0;
 
 function scheduleNextFrameNavigation(
   task: () => Promise<unknown>,
   targetPath: string,
 ) {
-  cancelPendingNavSchedule();
+  cancelScheduled?.();
+  const id = ++navigationId;
   pendingNavPath.value = targetPath;
   return new Promise<void>((resolve) => {
-    let ran = false;
-    const run = () => {
-      if (ran) return;
-      ran = true;
-      cancelPendingNavSchedule();
-      void task().finally(() => {
-        if (pendingNavPath.value === targetPath) {
-          pendingNavPath.value = '';
-        }
-        resolve();
-      });
+    const clear = () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+      cancelScheduled = undefined;
     };
-    pendingNavRaf = requestAnimationFrame(run);
-    pendingNavTimer = window.setTimeout(run, 32);
+    // 同一帧里被下一次点击替换的跳转，也要让页签的 finally 执行。
+    const cancel = () => {
+      clear();
+      resolve();
+    };
+    const run = async () => {
+      if (cancelScheduled !== cancel) return;
+      clear();
+      try {
+        await task();
+      } catch (error) {
+        // Vue Router 的 onError 负责提示；避免丢弃 finally 返回的 rejected Promise。
+        console.error('Navigation failed:', error);
+      } finally {
+        if (navigationId === id) pendingNavPath.value = '';
+        resolve();
+      }
+    };
+    cancelScheduled = cancel;
+    const frame = requestAnimationFrame(run);
+    const timer = window.setTimeout(run, 32);
   });
 }
 

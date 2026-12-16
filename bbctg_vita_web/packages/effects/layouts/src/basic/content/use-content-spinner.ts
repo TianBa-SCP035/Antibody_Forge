@@ -1,3 +1,5 @@
+import type { RouteLocationNormalized } from 'vue-router';
+
 import { computed, nextTick, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
@@ -36,7 +38,7 @@ function useContentSpinner() {
   const router = useRouter();
   const enableLoading = computed(() => preferences.transition.loading);
   let hideGen = 0;
-  let activeNavTarget = '';
+  let activeNavTarget: RouteLocationNormalized | undefined;
   let showTimer: ReturnType<typeof setTimeout> | undefined;
   let zIndexTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -106,27 +108,26 @@ function useContentSpinner() {
   };
 
   router.beforeEach((to, from) => {
+    activeNavTarget = to;
     if (to.path === from.path) {
       return true;
     }
-    activeNavTarget = to.fullPath || to.path;
     if (shouldCover(to)) {
       cover(from.matched.length > 0);
     }
     return true;
   });
 
-  router.afterEach((to, _from, failure) => {
-    const target = to.fullPath || to.path;
-    // 若旧导航因并发新导航被取消（aborted），且新导航已接管，则不能关掉新导航的遮罩
-    if (failure && activeNavTarget && activeNavTarget !== target) {
-      return true;
-    }
+  router.afterEach((to) => {
+    // 连续两次进入同一路径时，旧导航也不能关掉新导航的遮罩。
+    if (to !== activeNavTarget) return;
+    activeNavTarget = undefined;
     scheduleHide(hideGen);
-    return true;
   });
 
-  router.onError(() => {
+  router.onError((_error, to) => {
+    if (to !== activeNavTarget) return;
+    activeNavTarget = undefined;
     hideOverlay(hideGen);
   });
 

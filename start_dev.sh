@@ -323,7 +323,11 @@ conda activate "$CONDA_ENV"
 python "$ROOT/ensure_deps.py"
 
 echo "Building frontend..."
-(cd "$ROOT/bbctg_vita_web" && pnpm -F @bbctg/antibody-vita run build)
+(
+  cd "$ROOT/bbctg_vita_web/apps/antibody_vita"
+  VITA_WEB_DEPLOY=1 pnpm run build
+  node ../../scripts/deploy/publish-web.mjs
+)
 
 stop_backend
 stop_pet

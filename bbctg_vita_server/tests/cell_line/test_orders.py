@@ -7,7 +7,10 @@ from db.session import get_db
 from models.cell_line import CellLineOrder
 from models.system import SysUser
 from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
 from modules.cell_line.routes import router
+from modules.registry import FEATURE_INDEX
+from modules.system.service import list_permissions
 from support import DbTestCase
 from utils.clock import today_local
 
@@ -23,14 +26,46 @@ class CellLineOrderTests(DbTestCase):
         self.app.dependency_overrides[get_db] = lambda: self.db
         self.user = SysUser(id=8, username="tester", display_name="测试用户")
         self.app.dependency_overrides[get_current_user] = lambda: self.user
+        self.permissions = ["cell_line.page.order", "cell_line.order.create"]
+        self.app.dependency_overrides[get_user_context] = lambda: UserContext(
+            self.user.id, self.user.username, self.user.display_name or self.user.username, [], self.permissions,
+        )
         self.client = TestClient(self.app)
         self.addCleanup(self.client.close)
         self.required = {"project_no": "P-01", "required_date": "2026-12-16", "test_requirements": "测试记录"}
 
     def test_list_and_create_require_login(self):
         del self.app.dependency_overrides[get_current_user]
+        del self.app.dependency_overrides[get_user_context]
         self.assertEqual(self.client.get("/orders").status_code, 401)
         self.assertEqual(self.client.post("/orders", json=self.required).status_code, 401)
+
+    def test_cell_line_permission_catalog_and_menus(self):
+        permissions = {p["code"]: p for p in list_permissions() if p["module"] == "cell_line"}
+        parent = FEATURE_INDEX["menu.cell_line"]["config"]["path"]
+        self.assertEqual(parent, "/cell-line-construction")
+        for key, path in (("order", "orders"), ("inventory", "inventory"), ("query", "query")):
+            page = permissions[f"cell_line.page.{key}"]
+            self.assertEqual(page["route_path"], f"{parent}/{path}")
+            menu = FEATURE_INDEX[f"menu.cell_line.{key}"]["config"]
+            self.assertEqual(menu["parent_code"], "menu.cell_line")
+            self.assertEqual(menu["path"], page["route_path"])
+        self.assertEqual(permissions["cell_line.order.create"]["parent_code"], "cell_line.page.order")
+
+    def test_order_permissions_are_independent(self):
+        for codes in ([], ["cell_line.page.inventory"], ["cell_line.page.query"], ["cell_line.order.create"]):
+            with self.subTest(codes=codes):
+                self.permissions[:] = codes
+                self.assertEqual(self.client.get("/orders").status_code, 403)
+                self.assertEqual(self.client.post("/orders/list", json={}).status_code, 403)
+                self.assertEqual(self.client.post("/orders/column_values", json={"field": "category"}).status_code, 403)
+                self.assertEqual(self.client.post("/orders", json=self.required).status_code, 403)
+        self.permissions[:] = ["cell_line.page.order"]
+        self.assertEqual(self.client.get("/orders").status_code, 200)
+        self.assertEqual(self.client.post("/orders/list", json={}).status_code, 200)
+        self.assertEqual(self.client.post("/orders/column_values", json={"field": "category"}).status_code, 200)
+        self.assertEqual(self.client.post("/orders", json=self.required).status_code, 403)
+        self.assertEqual(self.client.get("/orders").json()["data"]["total"], 0)
 
     def test_all_columns_round_trip_and_other_users_can_read(self):
         fields = {

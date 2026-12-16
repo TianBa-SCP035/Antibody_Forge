@@ -1,12 +1,14 @@
 import type { RouteRecordRaw } from 'vue-router';
 
-/** 所有登录用户均可进入细胞系构建，不按角色或功能开关过滤。 */
+/** 任一子页有查看权限时显示细胞系构建，各页面使用独立开关。 */
 const routes: RouteRecordRaw[] = [
   {
     name: 'CellLineConstruction',
     path: '/cell-line-construction',
     redirect: '/cell-line-construction/orders',
     meta: {
+      authority: ['cell_line.page.order', 'cell_line.page.inventory', 'cell_line.page.query'],
+      featureCode: 'menu.cell_line',
       icon: 'lucide:flask-conical',
       order: 55,
       title: '细胞系构建',
@@ -18,6 +20,8 @@ const routes: RouteRecordRaw[] = [
         component: () =>
           import('#/views/CellLineConstruction/CellLineOrders.vue'),
         meta: {
+          authority: ['cell_line.page.order'],
+          featureCode: 'menu.cell_line.order',
           icon: 'lucide:shopping-cart',
           keepAlive: true,
           order: 5,
@@ -30,6 +34,8 @@ const routes: RouteRecordRaw[] = [
         component: () =>
           import('#/views/CellLineConstruction/CellLineInventory.vue'),
         meta: {
+          authority: ['cell_line.page.inventory'],
+          featureCode: 'menu.cell_line.inventory',
           icon: 'lucide:warehouse',
           keepAlive: true,
           previewOnly: true,
@@ -43,6 +49,8 @@ const routes: RouteRecordRaw[] = [
         component: () =>
           import('#/views/CellLineConstruction/CellLineQuery.vue'),
         meta: {
+          authority: ['cell_line.page.query'],
+          featureCode: 'menu.cell_line.query',
           icon: 'lucide:search',
           keepAlive: true,
           previewOnly: true,

@@ -127,7 +127,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 | 权限码 | 类型 | 说明 |
 |--------|------|------|
-| `discovery.page.workbench` | page | 发现工作台和噬菌体列表、噬菌体附件下载。噬菌体新增及上传附件还需全部编辑或免疫编辑权限，记录独立保存 |
+| `discovery.page.workbench` | page | 发现工作台，不含噬菌体 |
+| `discovery.page.phage` | page | 噬菌体列表、筛选和附件下载。独立授权，不继承发现工作台权限 |
+| `discovery.phage.create` | action | 新增噬菌体记录并上传附件，须同时拥有 `discovery.page.phage`。两项均不自动加入已有权限包 |
 | `discovery.page.legacy_workbench` | page | 发现旧工作台列表。加进 discovery_admin，不进 visitor_readonly，不给 system.* |
 | `discovery.legacy_workbench.edit` | action | 编辑发现旧工作台：改已有行上页面显示的格子（工作台 12 列，Excel 为除级别外的全部列，含校正板号）。不能新建、删除、改级别、源行号和主键。只登记权限目录，不进权限包 |
 | `discovery.workbench.edit` | action | 发现工作台全部编辑：新增、保存、删除、排序安排，可交接文库 |
@@ -261,6 +263,15 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 先核对工号与完整申请范围，批量设置选「追加到原有角色」。普通账号的文库类型码取并集，但从未指定类型变为指定类型可能收窄范围，七种全选则范围为空。追加前后都要核对有效查看和编辑范围。只需部分能力时不授整包。角色接管已有个人允许时，确认权限与范围后再移除重复允许，保留原审批审计、其他特批和个人禁止。
 
+### 2.9 细胞系构建（`cell_line.*`）
+
+在「系统管理 → 用户权限」按权限包或个人权限分配，三个页面独立授权，不自动加入已有角色或权限包。
+
+- `cell_line.page.order`：查看细胞下单列表及详情，允许 `GET /api/cell-line-construction/orders`、`POST /api/cell-line-construction/orders/list` 和 `POST /api/cell-line-construction/orders/column_values`。列表不按下单人或创建人过滤。
+- `cell_line.order.create`：同时拥有细胞下单查看权限时，显示「下单」按钮并允许 `POST /api/cell-line-construction/orders`。允许代填下单人，创建人取当前登录账号，审计操作为「细胞下单」。
+- `cell_line.page.inventory`：查看细胞盘库预览页。
+- `cell_line.page.query`：查看细胞查询预览页。
+
 ## 3. 后端：权限如何计算
 
 实现：`bbctg_vita_server/modules/auth/permissions.py`。
@@ -310,8 +321,6 @@ JWT 由 `SECRET_KEY` 签名；所有业务路由默认需携带 `Authorization: 
 
 **无需权限点**的接口（仍需登录）：
 
-- `GET /api/cell-line-construction/orders` — 查看全部细胞订单，不按下单人或创建人过滤
-- `POST /api/cell-line-construction/orders` — 细胞下单，允许代填下单人；创建人取当前登录账号，审计操作为「细胞下单」
 - `PUT /api/auth/user/profile` — 个性名片
 - `PUT /api/auth/user/avatar` — 本人头像设置（`avatar` 传空串、`text`、站内动图地址、本人上传地址或 http(s) 链接）
 - `POST /api/auth/user/avatar/upload` — 上传本人头像图片或动图（≤5MB），存 `uploads/avatars/`，换头像时删掉旧上传文件
@@ -448,13 +457,15 @@ flowchart LR
 |----------|------|------|
 | `menu` | `menu.atlas`、`menu.atlas.target_library` | 千鼠万抗侧栏 |
 | `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 小鼠免疫侧栏。阻断实验菜单复用 `menu.serum.titer_order` |
-| `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现默认依次为发现工作台、发现旧工作台、噬菌体、NGS测序。噬菌体与发现工作台共用查看权限和开关，排序独立 |
+| `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现总开关及两个工作台。默认依次为发现工作台、发现旧工作台、噬菌体、NGS测序 |
+| `menu` | `menu.discovery.phage` | 噬菌体独立子菜单，受父开关 `menu.discovery` 控制。打开菜单不授予查看或新增权限 |
 | `menu` | `menu.discovery.ngs` | 抗体发现下的 NGS测序。分子与细胞的 NGS 入库记录不归这个开关 |
 | `menu` | `menu.antibody_detection` | 抗体检测总开关，独立于抗体发现。子菜单父级以代码登记为准，不受已保存的旧父级影响 |
 | `menu` | `menu.discovery.synthesis_progress` | 抗体检测下的合成与验证。流式待检测和旧分组链接不单列菜单，沿用同一权限与开关 |
 | `menu` | `menu.discovery.package_stats` | 抗体检测下的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
+| `menu` | `menu.cell_line`、`menu.cell_line.order`、`menu.cell_line.inventory`、`menu.cell_line.query` | 细胞系构建总开关和细胞下单、细胞盘库、细胞查询三个独立子开关。开关不授予页面和操作权限 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |
 | `feature` | `feature.drm_file_security` | DRM 上传解密 / 导出及下载强制加密。请求时读库，关闭或未配置时暂停文件下载和导出；开启还需 env 与 SDK，不改变业务权限 |
 | `feature` | `feature.yunzhijia_auto_provision` | 云之家登录自动开户（请求时读库，立即生效） |

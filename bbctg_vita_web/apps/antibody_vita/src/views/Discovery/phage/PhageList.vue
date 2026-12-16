@@ -3,11 +3,7 @@ import { useUserStore } from '@vben/stores';
 import { InfoFilled, Plus } from '@element-plus/icons-vue';
 import { ElButton, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 
-import { downloadPhageFile, listPhageRecords } from '#/api/discoveryPhage';
-import {
-  DISCOVERY_WORKBENCH_EDIT,
-  DISCOVERY_WORKBENCH_IMMUNE_EDIT,
-} from '#/api/discoveryWorkbench';
+import { downloadPhageFile, listPhageRecords, PHAGE_CREATE, PHAGE_PAGE } from '#/api/discoveryPhage';
 import WorkbenchHeaderMenu from '#/components/workbench/WorkbenchHeaderMenu.vue';
 import workbenchHeaderMenuMixin, {
   WorkbenchHeaderFilterChip,
@@ -51,7 +47,7 @@ export default {
   },
   computed: {
     canCreate() {
-      return hasAccessCode(this.userStore.userInfo, DISCOVERY_WORKBENCH_EDIT, DISCOVERY_WORKBENCH_IMMUNE_EDIT);
+      return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_CREATE);
     },
     quickFilters() {
       const { fields, ...bindings } = this.quickFilterBind;

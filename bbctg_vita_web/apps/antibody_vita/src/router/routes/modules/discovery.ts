@@ -14,6 +14,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       authority: [
         'discovery.page.workbench',
+        'discovery.page.phage',
         'discovery.page.legacy_workbench',
         'discovery.page.ngs',
       ],
@@ -61,13 +62,12 @@ const routes: RouteRecordRaw[] = [
         path: '/discovery/phage',
         component: () => import('#/views/Discovery/phage/PhageList.vue'),
         meta: {
-          authority: ['discovery.page.workbench'],
-          featureCode: 'menu.discovery.workbench',
+          authority: ['discovery.page.phage'],
+          featureCode: 'menu.discovery.phage',
           fullPathKey: false,
           icon: 'lucide:hexagon',
           keepAlive: true,
           order: 7,
-          orderPinned: true, // 共用发现工作台的开关，但不跟随它的排序。
           tabGroup: '/discovery/phage',
           title: '噬菌体',
         },

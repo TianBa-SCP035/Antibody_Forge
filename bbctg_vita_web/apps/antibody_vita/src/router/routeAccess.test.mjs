@@ -30,7 +30,7 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/serum/blocking', 'serum.page.titer_order'],
     ['/serum/blocking/detail', 'serum.page.titer_order'],
     ['/discovery/workbench', 'discovery.page.workbench'],
-    ['/discovery/phage', 'discovery.page.workbench'],
+    ['/discovery/phage', 'discovery.page.phage'],
     ['/discovery/ngs', 'discovery.page.ngs'],
     ['/antibody-assay', 'discovery.page.synthesis_progress'],
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
@@ -159,12 +159,31 @@ test('/system 路由权限来自 system.ts 的路由记录', () => {
   assert.equal(canAccessRoutePath('/system', allRoutes, checker([])), false)
 })
 
+test('细胞系构建各页单独授权，父级和子级菜单开关同时生效', () => {
+  const pages = [['order', 'orders'], ['inventory', 'inventory'], ['query', 'query']]
+  const root = '/cell-line-construction'
+  const flags = ['menu.cell_line', ...pages.map(([key]) => `menu.cell_line.${key}`)]
+  const features = (disabled) => ({
+    stateMap: new Map(flags.map(code => [code, { code, enabled: code !== disabled, visible: true }])),
+    treatMissingFeatureAsHidden: true,
+  })
+  assert.equal(canAccessRoutePath(root, allRoutes, checker([])), false)
+  for (const [key, path] of pages) {
+    const access = checker([`cell_line.page.${key}`])
+    assert.equal(canAccessRoutePath(root, allRoutes, access), true)
+    assert.equal(canAccessRoutePath(`${root}/${path}`, allRoutes, checker([])), false)
+    assert.equal(canAccessRoutePath(`${root}/${path}`, allRoutes, checker(['cell_line.order.create'])), false)
+    assert.equal(canAccessRoutePath(`${root}/${path}`, allRoutes, access, features('menu.cell_line')), false)
+    for (const [other, child] of pages) {
+      assert.equal(canAccessRoutePath(`${root}/${child}`, allRoutes, access, features()), key === other)
+      assert.equal(canAccessRoutePath(`${root}/${path}`, allRoutes, access, features(`menu.cell_line.${other}`)), key !== other)
+    }
+  }
+})
+
 test('无 authority 的公开路由与未知路径可访问', () => {
   assert.equal(canAccessRoutePath('/home', allRoutes, checker([])), true)
   assert.equal(canAccessRoutePath('/profile', allRoutes, checker([])), true)
-  assert.equal(canAccessRoutePath('/cell-line-construction/orders', allRoutes, checker([])), true)
-  assert.equal(canAccessRoutePath('/cell-line-construction/inventory', allRoutes, checker([])), true)
-  assert.equal(canAccessRoutePath('/cell-line-construction/query', allRoutes, checker([])), true)
   assert.equal(canAccessRoutePath('/custom/unknown', allRoutes, checker([])), true)
 })
 
@@ -200,6 +219,7 @@ test('抗体发现与抗体检测分栏排序，旧链接与占位页不另开�
       ['menu.discovery', { code: 'menu.discovery', enabled: true, visible: true, sort_order: 15 }],
       ['menu.discovery.workbench', { code: 'menu.discovery.workbench', enabled: true, visible: true, sort_order: 5 }],
       ['menu.discovery.legacy_workbench', { code: 'menu.discovery.legacy_workbench', enabled: true, visible: true, sort_order: 6 }],
+      ['menu.discovery.phage', { code: 'menu.discovery.phage', enabled: true, visible: true, sort_order: 7 }],
       ['menu.discovery.ngs', { code: 'menu.discovery.ngs', enabled: true, visible: true, sort_order: 15 }],
       ['menu.antibody_detection', { code: 'menu.antibody_detection', enabled: true, visible: true, sort_order: 20 }],
       ['menu.discovery.synthesis_progress', { code: 'menu.discovery.synthesis_progress', enabled: true, visible: true, sort_order: 10 }],
@@ -236,16 +256,6 @@ test('抗体发现与抗体检测分栏排序，旧链接与占位页不另开�
     }
   }
   assert.equal(
-    canAccessRoutePath('/discovery/phage', allRoutes, checker(['discovery.page.workbench']), {
-      stateMap: new Map([
-        ['menu.discovery', { code: 'menu.discovery', enabled: true, visible: true }],
-        ['menu.discovery.workbench', { code: 'menu.discovery.workbench', enabled: false, visible: true }],
-      ]),
-      treatMissingFeatureAsHidden: false,
-    }),
-    false,
-  )
-  assert.equal(
     canAccessRoutePath('/cell-line-order', allRoutes, checker(['discovery.page.workbench'])),
     false,
   )
@@ -263,6 +273,23 @@ test('抗体发现和抗体检测独立开关，关闭一栏不影响另一栏�
       assert.equal(canAccessRoutePath(path, allRoutes, access, features), code !== 'menu.antibody_detection')
     }
   }
+})
+
+test('噬菌体和发现工作台的查看权限、子菜单开关相互独立', () => {
+  const phage = checker(['discovery.page.phage'])
+  const workbench = checker(['discovery.page.workbench', 'discovery.workbench.edit'])
+  const canOpen = (path, access, disabled) => canAccessRoutePath(path, allRoutes, access, {
+    stateMap: new Map(['menu.discovery', 'menu.discovery.workbench', 'menu.discovery.phage']
+      .map(code => [code, { code, enabled: code !== disabled, visible: true }])),
+    treatMissingFeatureAsHidden: true,
+  })
+  assert.equal(canOpen('/discovery/phage', workbench), false)
+  assert.equal(canOpen('/discovery/phage', checker(['discovery.phage.create'])), false)
+  assert.equal(canOpen('/discovery/workbench', phage), false)
+  assert.equal(canOpen('/discovery/phage', phage, 'menu.discovery.workbench'), true)
+  assert.equal(canOpen('/discovery/workbench', workbench, 'menu.discovery.phage'), true)
+  assert.equal(canOpen('/discovery/phage', phage, 'menu.discovery.phage'), false)
+  assert.equal(canOpen('/discovery/phage', phage, 'menu.discovery'), false)
 })
 
 test('featureCode 过滤与路由生成的过滤行为一致', () => {

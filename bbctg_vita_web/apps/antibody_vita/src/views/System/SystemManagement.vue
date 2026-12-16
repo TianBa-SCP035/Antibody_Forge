@@ -486,6 +486,7 @@ function getPermissionModuleName(value: string) {
     molecular: '分子与细胞',
     serum: '小鼠免疫',
     mega: '镁伽自动化',
+    cell_line: '细胞系构建',
     system: '系统管理',
   };
   return map[moduleCode] || moduleCode || '其他';
@@ -2188,6 +2189,7 @@ onMounted(loadData);
                   <el-option label="分子与细胞" value="molecular" />
                   <el-option label="小鼠免疫" value="serum" />
                   <el-option label="镁伽自动化" value="mega" />
+                  <el-option label="细胞系构建" value="cell_line" />
                   <el-option label="系统管理" value="system" />
                 </el-select>
               </el-form-item>

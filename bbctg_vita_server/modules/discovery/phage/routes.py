@@ -9,10 +9,8 @@ from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import require
 from modules.discovery.phage import service
-from modules.system.audit_context import AuditAction
-from modules.system.audit_routes import audit
 
-router = APIRouter(dependencies=[require("discovery.page.workbench")])
+router = APIRouter(dependencies=[require("discovery.page.phage")])
 
 
 @router.get("/list")
@@ -20,10 +18,7 @@ def list_records(db: Session = Depends(get_db)) -> dict:
     return success(service.list_records(db))
 
 
-@router.post("/create", dependencies=[
-    require("discovery.workbench.edit", "discovery.workbench.immune_edit"),
-    audit(AuditAction("discovery.phage.create", "新增噬菌体记录", "create", "discovery_phage")),
-])
+@router.post("/create", dependencies=[require("discovery.phage.create", audit="新增噬菌体记录")])
 def create_record(
     payload: str = Form(...),
     detection_qc: list[UploadFile] = File(default=[]),

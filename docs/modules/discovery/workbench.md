@@ -4,11 +4,11 @@
 
 ## 1. 入口与权限
 
-前端路由为 `/discovery/workbench`。菜单功能开关为 `menu.discovery.workbench`。「抗体发现 → 噬菌体」位于 `/discovery/phage`，与发现工作台共用查看权限和菜单开关。
+前端路由为 `/discovery/workbench`。菜单功能开关为 `menu.discovery.workbench`。「抗体发现 → 噬菌体」位于 `/discovery/phage`，单独使用 `menu.discovery.phage` 菜单开关和 `discovery.page.phage` 查看权限。管理员可在「系统管理 → 用户权限」独立分配「噬菌体」和「新增噬菌体记录」，无需授予发现工作台权限。
 
 「噬菌体」通过 `/api/discovery/phage` 读写独立表 `discovery_phage`，初始为空。列表、候选值和新增均不读写发现工作台数据，刷新后保留已保存的记录。
 
-有发现工作台全部编辑或免疫编辑权限时，点击右上角「新增」弹出 23 项表单。项目编号必填；剖鼠日期和 NGS 交接日期按 `DATE` 存储，淘洗时间按 `DATETIME` 存储，除三列附件外其余业务字段均为字符串。保存成功后清空查询和排序，回到第一页显示新记录。取消不添加记录。仅有查看权限时可下载附件，不显示「新增」。
+同时拥有噬菌体查看权限和 `discovery.phage.create` 新增权限时，点击右上角「新增」弹出 23 项表单。项目编号必填；剖鼠日期和 NGS 交接日期按 `DATE` 存储，淘洗时间按 `DATETIME` 存储，除三列附件外其余业务字段均为字符串。保存成功后清空查询和排序，回到第一页显示新记录。取消不添加记录。仅有查看权限时可下载附件，不显示「新增」。
 
 检测质控（`detection_qc`）可上传 Excel、PDF、常见图片；NGS 质控结论（`ngs_qc`）另支持 FASTA、胶图和 ZIP、RAR、7z、tar、gz 等压缩包。单克隆测序质控（`sequencing_qc`）支持 SPF、TXT、FASTA、CLC 和上述压缩包。每列最多 20 个文件，单个文件按服务端上传配置限大小。点击列表中的文件名下载。
 

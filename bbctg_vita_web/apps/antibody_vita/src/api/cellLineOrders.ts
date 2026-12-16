@@ -1,5 +1,8 @@
 import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
+export const CELL_LINE_ORDER_PAGE = 'cell_line.page.order';
+export const CELL_LINE_ORDER_CREATE = 'cell_line.order.create';
+
 export interface CellLineOrder {
   id: number;
   target: null | string;

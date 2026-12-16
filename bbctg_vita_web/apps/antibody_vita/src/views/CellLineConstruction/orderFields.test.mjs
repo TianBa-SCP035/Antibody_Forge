@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { compileFunction } from 'node:vm'
+
+import { createSSRApp } from 'vue'
+import { compileScript, parse } from 'vue/compiler-sfc'
+import { renderToString } from 'vue/server-renderer'
+
+import { hasAccessCode } from '#/utils/accessCode'
 
 import {
   nextOrderSort,
@@ -7,6 +15,34 @@ import {
   ORDER_HEADER_COLUMNS,
   orderFields,
 } from './orderFields.ts'
+
+test('下单页头对只读用户显示刷新，拥有页面和新增权限时才显示下单', async () => {
+  const load = path => parse(readFileSync(new URL(path, import.meta.url), 'utf8')).descriptor
+  const page = load('./CellLineOrders.vue')
+  const header = load('../../components/workbench/WorkbenchPageHeader.vue')
+  const imports = compileScript(page, { id: 'orders' }).scriptAst.filter(node => node.type === 'ImportDeclaration')
+  const args = {
+    ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
+    hasAccessCode, CELL_LINE_ORDER_PAGE: 'cell_line.page.order', CELL_LINE_ORDER_CREATE: 'cell_line.order.create',
+  }
+  const script = page.script.content.slice(imports.at(-1).end).replace('export default', 'return')
+  const { computed } = compileFunction(script, Object.keys(args))(...Object.values(args))
+  const render = (accessCodes) => renderToString(createSSRApp({
+    template: page.template.content.match(/<WorkbenchPageHeader\b[\s\S]*?<\/WorkbenchPageHeader>/)[0],
+    components: {
+      WorkbenchPageHeader: { template: header.template.content, props: ['title', 'subtitle', 'summary', 'total'] },
+      ElButton: { template: '<button><slot /></button>' },
+    },
+    data: () => ({ userStore: { userInfo: { accessCodes } }, total: 0, loading: false, Refresh: '', Plus: '' }),
+    computed: { canCreate: computed.canCreate },
+  }))
+  for (const codes of [[], ['cell_line.page.order'], ['cell_line.order.create'], ['cell_line.page.query']]) {
+    const html = await render(codes)
+    assert.match(html, />\s*刷新\s*</)
+    assert.doesNotMatch(html, />\s*下单\s*</)
+  }
+  assert.match(await render(['cell_line.page.order', 'cell_line.order.create']), />\s*下单\s*</)
+})
 
 test('细胞下单表格和表单按登记表的 16 列排列，各列独立取值', () => {
   assert.deepEqual(orderFields.map((field) => field.label), [

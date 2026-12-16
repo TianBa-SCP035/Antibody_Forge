@@ -1,6 +1,9 @@
 import { requestClient } from '#/api/request';
 import { downloadFile } from '#/utils/file-resource';
 
+export const PHAGE_PAGE = 'discovery.page.phage';
+export const PHAGE_CREATE = 'discovery.phage.create';
+
 export interface PhageUploadRules {
   extensions: Record<string, string[]>;
   max_bytes: number;

@@ -8,14 +8,14 @@ from core.response import success
 from db.session import get_db
 from models.system import SysUser
 from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import require
 from modules.cell_line import service
-from modules.system.audit_context import AuditAction
-from modules.system.audit_routes import audit
 from utils.header_filters import DEFAULT_VALUE_LIMIT, MAX_VALUE_LIMIT
 from utils.model_fields import fields_request_model
 from utils.pagination import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT
 
 router = APIRouter()
+ORDER_PAGE = "cell_line.page.order"
 OrderRequest = fields_request_model("CellLineOrderRequest", service.FIELDS)
 
 
@@ -41,7 +41,7 @@ class OrderColumnValuesRequest(BaseModel):
     value_order: str = "value"
 
 
-@router.get("/orders", dependencies=[Depends(get_current_user)])
+@router.get("/orders", dependencies=[require(ORDER_PAGE)])
 def list_orders(
     page: int = Query(1, ge=1),
     limit: int = Query(DEFAULT_PAGE_LIMIT, ge=1, le=MAX_PAGE_LIMIT),
@@ -72,7 +72,7 @@ def list_orders(
     )
 
 
-@router.post("/orders/list", dependencies=[Depends(get_current_user)])
+@router.post("/orders/list", dependencies=[require(ORDER_PAGE)])
 def query_orders(
     data: OrderListRequest | None = None,
     db: Session = Depends(get_db),
@@ -80,7 +80,7 @@ def query_orders(
     return success(service.query_orders(db, data.model_dump() if data else {}))
 
 
-@router.post("/orders/column_values", dependencies=[Depends(get_current_user)])
+@router.post("/orders/column_values", dependencies=[require(ORDER_PAGE)])
 def order_column_values(
     data: OrderColumnValuesRequest,
     db: Session = Depends(get_db),
@@ -88,7 +88,7 @@ def order_column_values(
     return success(service.get_column_values(db, data.model_dump()))
 
 
-@router.post("/orders", dependencies=[audit(AuditAction("cell_line.order.create", "细胞下单", "create", "cell_line_order"))])
+@router.post("/orders", dependencies=[require(ORDER_PAGE), require("cell_line.order.create", audit="细胞下单")])
 def create_order(
     data: OrderRequest,
     db: Session = Depends(get_db),

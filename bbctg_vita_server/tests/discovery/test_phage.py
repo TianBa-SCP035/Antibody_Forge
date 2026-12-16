@@ -13,6 +13,8 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.phage import service
+from modules.system.features import list_feature_flags
+from modules.system.service import list_permissions
 from support import DbTestCase, mock_download_drm, unpack_download
 
 BASE = "/api/discovery/phage"
@@ -28,7 +30,7 @@ class PhageTests(DbTestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.enterContext(patch.object(service, "_root", return_value=self.root))
-        self.permissions = ["discovery.page.workbench", "discovery.workbench.edit"]
+        self.permissions = ["discovery.page.phage", "discovery.phage.create"]
         app = create_app()
         app.dependency_overrides[get_db] = lambda: self.db
         app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
@@ -57,6 +59,7 @@ class PhageTests(DbTestCase):
         self.assertEqual(item["files"]["detection_qc"], ["a.XLSX", "a.XLSX"])
         self.assertEqual(item["files"]["sequencing_qc"], [])
         self.db.expire_all()
+        self.permissions.remove("discovery.phage.create")
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
         url = f"{BASE}/files/{item['id']}"
         self.assertEqual(unpack_download(self.client.get(f"{url}/detection_qc/1").content), b"second")
@@ -106,13 +109,33 @@ class PhageTests(DbTestCase):
         self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
 
+    def test_permission_and_menu_catalog(self):
+        permissions = {item["code"]: item for item in list_permissions()}
+        page = permissions["discovery.page.phage"]
+        self.assertEqual(page["route_path"], "/discovery/phage")
+        create = permissions["discovery.phage.create"]
+        self.assertEqual(create["parent_code"], page["code"])
+        self.assertEqual(create["action"], "create")
+        self.assertEqual(create["resource"], "discovery_phage")
+        flags = {item["code"]: item for item in list_feature_flags(self.db)}
+        menu = flags["menu.discovery.phage"]
+        self.assertEqual(menu["config"]["parent_code"], "menu.discovery")
+        self.assertEqual(menu["config"]["path"], page["route_path"])
+
     def test_permissions_and_no_attachments(self):
-        self.permissions.clear()
-        self.assertEqual(self.client.get(f"{BASE}/list").status_code, 403)
-        self.assertEqual(self.client.get(f"{BASE}/files/1/ngs_qc/0").status_code, 403)
-        self.permissions.append("discovery.page.workbench")
-        self.assertEqual(self.create().status_code, 403)
-        self.permissions.append("discovery.workbench.immune_edit")
+        workbench = ["discovery.page.workbench", "discovery.workbench.edit", "discovery.workbench.immune_edit"]
+        for codes in ([], workbench, ["discovery.phage.create"]):
+            with self.subTest(codes=codes):
+                self.permissions[:] = codes
+                self.assertEqual(self.client.get(f"{BASE}/list").status_code, 403)
+                self.assertEqual(self.client.get(f"{BASE}/files/1/ngs_qc/0").status_code, 403)
+                self.assertEqual(self.create().status_code, 403)
+        self.permissions[:] = ["discovery.page.phage", *workbench]
+        self.assertEqual(self.client.get(f"{BASE}/list").status_code, 200)
+        self.assertEqual(self.create([("detection_qc", ("test.pdf", b"doc"))]).status_code, 403)
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+        self.permissions[:] = ["discovery.page.phage", "discovery.phage.create"]
         response = self.create()
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["data"]["files"], {"ngs_qc": [], "detection_qc": [], "sequencing_qc": []})

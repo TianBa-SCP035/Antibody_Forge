@@ -5,14 +5,12 @@
       subtitle="每日 16:00 截止，超过截止时间的订单次日处理"
       :summary="`共 ${total} 条`"
     >
-      <template #actions>
-        <ElButton :icon="Refresh" :loading="loading" @click="getList()">
-          刷新
-        </ElButton>
-        <ElButton type="primary" :icon="Plus" @click="dialogVisible = true">
-          下单
-        </ElButton>
-      </template>
+      <ElButton :icon="Refresh" :loading="loading" @click="getList()">
+        刷新
+      </ElButton>
+      <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="dialogVisible = true">
+        下单
+      </ElButton>
     </WorkbenchPageHeader>
 
     <WorkbenchKeywordFilter
@@ -70,7 +68,7 @@
           <template #empty>
             <ElEmpty
               v-if="!loading"
-              :description="failed ? '订单加载失败，请点击「刷新」重试' : '暂无订单，点击右上角「下单」填写信息'"
+              :description="failed ? '订单加载失败，请点击「刷新」重试' : emptyDescription"
             />
           </template>
         </ElTable>
@@ -119,11 +117,12 @@
       </template>
     </WorkbenchDrawer>
 
-    <CellLineOrderDialog v-model="dialogVisible" @created="onOrderCreated" />
+    <CellLineOrderDialog v-if="canCreate" v-model="dialogVisible" @created="onOrderCreated" />
   </div>
 </template>
 
 <script>
+import { useUserStore } from '@vben/stores'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import {
   ElButton,
@@ -134,6 +133,8 @@ import {
 } from 'element-plus'
 
 import {
+  CELL_LINE_ORDER_CREATE,
+  CELL_LINE_ORDER_PAGE,
   fetchCellLineOrderColumnValues,
   queryCellLineOrders,
 } from '#/api/cellLineOrders'
@@ -148,6 +149,7 @@ import {
   workbenchHeaderMenuMixin,
   workbenchRowClickMixin,
 } from '#/components/workbench'
+import { hasAccessCode } from '#/utils/accessCode'
 import { copyToClipboard } from '#/utils/clipboard'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -201,6 +203,7 @@ export default {
       Plus,
       Refresh,
       orderFields,
+      userStore: useUserStore(),
     }
   },
   data() {
@@ -218,6 +221,13 @@ export default {
     }
   },
   computed: {
+    canCreate() {
+      const user = this.userStore.userInfo
+      return hasAccessCode(user, CELL_LINE_ORDER_PAGE) && hasAccessCode(user, CELL_LINE_ORDER_CREATE)
+    },
+    emptyDescription() {
+      return this.canCreate ? '暂无订单，点击右上角「下单」填写信息' : '暂无订单'
+    },
     activeIndex() {
       if (!this.activeId) return -1
       return this.list.findIndex((item) => item.id === this.activeId)

@@ -263,12 +263,20 @@ def _follow_build_finish(db: Session, source: _O) -> None:
         other.status = STATUS_BUILT
 
 
-def _stock_totals(db: Session) -> dict[tuple[str, str, str], Decimal | None]:
-    """空的入库总量跳过。去掉空白后仍不是数字的，这一组当算不出来。"""
-    totals: dict[tuple[str, str, str], Decimal | None] = {}
-    broken: set[tuple[str, str, str]] = set()
+def _stock_totals(db: Session) -> dict[tuple[str, str, str, str], Decimal | None]:
+    """空的入库总量跳过。去掉空白后仍不是数字的，这一组当算不出来。
+
+    项目编号、靶点、种属、区段去掉首尾空格后整段相等才加在一起。区段空记成空字符串。
+    """
+    totals: dict[tuple[str, str, str, str], Decimal | None] = {}
+    broken: set[tuple[str, str, str, str]] = set()
     for stock in db.scalars(select(MolecularMrnaStock)).all():
-        key = (_text(stock.project_code), _text(stock.target_name), _text(stock.species))
+        key = (
+            _text(stock.project_code),
+            _text(stock.target_name),
+            _text(stock.species),
+            _text(stock.segment),
+        )
         raw = str(stock.inbound_total or "").strip()
         if not raw:
             continue
@@ -286,15 +294,32 @@ def _stock_totals(db: Session) -> dict[tuple[str, str, str], Decimal | None]:
     return totals
 
 
-def _apply_stock_status(row: _O, totals: dict[tuple[str, str, str], Decimal | None]) -> bool:
-    """点过线性结束才比库存。比出来的制备状态盖掉前面的状态。对不上或算不出不改。制备完成不退回。"""
+def _apply_stock_status(
+    db: Session,
+    row: _O,
+    totals: dict[tuple[str, str, str, str], Decimal | None],
+    segments: dict[int, str] | None = None,
+) -> bool:
+    """点过线性结束才比库存。区段跟 mRNA 库下单量同一套。对不上或算不出不改。制备完成不退回。"""
     if row.linear_finished_on is None or row.status == STATUS_PREP_DONE:
         return False
     demand = parse_quantity(row.mrna_total)
-    if demand is None:
+    if demand is None or row.id is None:
         return False
-    key = (_text(row.project_code), _text(row.target_name), _text(row.species))
-    if not all(key) or key not in totals:
+    if segments is None:
+        from modules.molecular_cell.lnp.library_service import _scheme_segments
+
+        segments = _scheme_segments(db, [row])
+    if int(row.id) not in segments:
+        return False
+    key = (
+        _text(row.project_code),
+        _text(row.target_name),
+        _text(row.species),
+        segments[int(row.id)],
+    )
+    # 区段可以是空字符串。空的项目编号、靶点或种属仍对不上。
+    if not key[0] or not key[1] or not key[2] or key not in totals:
         return False
     inbound = totals[key]
     if inbound is None:
@@ -307,15 +332,18 @@ def _apply_stock_status(row: _O, totals: dict[tuple[str, str, str], Decimal | No
 
 
 def _sync_prep_statuses(db: Session) -> None:
-    rows = db.scalars(
+    rows = list(db.scalars(
         select(_O).where(_O.linear_finished_on.is_not(None), _O.status != STATUS_PREP_DONE)
-    ).all()
+    ).all())
     if not rows:
         return
+    from modules.molecular_cell.lnp.library_service import _scheme_segments
+
     totals = _stock_totals(db)
+    segments = _scheme_segments(db, rows)
     changed = False
     for row in rows:
-        if _apply_stock_status(row, totals):
+        if _apply_stock_status(db, row, totals, segments):
             changed = True
     if changed:
         db.commit()
@@ -504,7 +532,7 @@ def save(
     _assign_mrna_total(row)
     if row.status == STATUS_NOT_STARTED:
         _maybe_plasmid(db, row)
-    _apply_stock_status(row, _stock_totals(db))
+    _apply_stock_status(db, row, _stock_totals(db))
     if row_id is None:
         db.flush()
         remember_new(db, "lnp_order", row.id)
@@ -676,7 +704,7 @@ def _upsert_draft(
         return "created"
     _fill_empty(row, draft)
     _assign_mrna_total(row)
-    _apply_stock_status(row, _stock_totals(db))
+    _apply_stock_status(db, row, _stock_totals(db))
     return "updated"
 
 
@@ -730,7 +758,7 @@ def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     if not kept_done:
         row.status = status
     _assign_mrna_total(row)
-    _apply_stock_status(row, _stock_totals(db))
+    _apply_stock_status(db, row, _stock_totals(db))
     if action == "build_finish" and previous in BUILDING_FOLLOW:
         _follow_build_finish(db, row)
     db.commit()

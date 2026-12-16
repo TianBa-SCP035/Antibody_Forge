@@ -3625,6 +3625,97 @@ class LnpServiceTests(DbTestCase):
         })
         self.assertEqual(bare["status"], "线性完成")
 
+    def test_stock_status_sums_inbound_by_segment(self):
+        bare = order_service.save(self.db, {
+            "project_code": "P-BARE", "target_name": "VISTA", "species": "人",
+            "lipid": "SM102", "single_amount": "100", "immune_times": 1,
+        })
+        self.assertTrue(bare["mrna_total"])
+        self.db.add(MolecularMrnaStock(
+            project_code=" P-BARE ", target_name="VISTA", species="人",
+            segment=None, batch_no="E0", inbound_total="1",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-BARE", target_name="VISTA", species="人",
+            segment="  ", batch_no="E1", inbound_total="2",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-BARE", target_name="VISTA", species="人",
+            segment="M4", batch_no="E2", inbound_total="999999",
+        ))
+        self.db.commit()
+        order_service.stamp(self.db, {"id": bare["id"], "action": "linear_start"})
+        finished = order_service.stamp(self.db, {"id": bare["id"], "action": "linear_finish"})
+        self.assertEqual(finished["status"], "mRNA部分制备完成")
+
+        self.db.add(SerumImmProject(experiment_id="E-SAME", project_code="P-SAME", target_name="VISTA"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-SAME", antigen_id="A1", antigen_name="a-LNP",
+            antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-SAME", antigen_id="A2", antigen_name="b-LNP",
+            antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-SAME", antigen_id="A3", antigen_name="mix-LNP",
+            antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SAME", group_id="G1", antigen_id="A1", antigen_dose="1",
+            stage_name="初免", segment_choice=" S1 ",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SAME", group_id="G1", antigen_id="A2", antigen_dose="1",
+            stage_name="初免", segment_choice="S2",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SAME", group_id="G1", antigen_id="A3", antigen_dose="1",
+            stage_name="初免", segment_choice="S1",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SAME", group_id="G1", antigen_id="A3", antigen_dose="1",
+            stage_name="加强", segment_choice="S2",
+        ))
+
+        def add_order(order_no, source_key):
+            row = MolecularLnpOrder(
+                lnp_order_id=order_no, order_kind="常规", status="线性中",
+                project_code="P-SAME", target_name="VISTA", species="人",
+                source_key=source_key, lipid="SM102", single_amount="100", immune_times=1,
+                linear_started_on=date(2026, 12, 1),
+            )
+            self.db.add(row)
+            return row
+
+        first = add_order("LNP-SEG-S1", "regular:P-SAME|a-LNP")
+        second = add_order("LNP-SEG-S2", "regular:P-SAME|b-LNP")
+        mixed = add_order("LNP-SEG-MIX", "regular:P-SAME|mix-LNP")
+        self.db.add(MolecularMrnaStock(
+            project_code="P-SAME", target_name="VISTA", species="人",
+            segment="S1", batch_no="S1A", inbound_total="1",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-SAME", target_name="VISTA", species="人",
+            segment="S2", batch_no="S2A", inbound_total="999999",
+        ))
+        self.db.add(MolecularMrnaStock(
+            project_code="P-SAME", target_name="VISTA", species="人",
+            segment=None, batch_no="S0", inbound_total="999999",
+        ))
+        self.db.commit()
+        s1 = order_service.stamp(self.db, {"id": first.id, "action": "linear_finish"})
+        s2 = order_service.stamp(self.db, {"id": second.id, "action": "linear_finish"})
+        mixed_done = order_service.stamp(self.db, {"id": mixed.id, "action": "linear_finish"})
+        self.assertEqual(s1["status"], "mRNA部分制备完成")
+        self.assertEqual(s2["status"], "mRNA制备完成")
+        self.assertEqual(mixed_done["status"], "线性完成")
+        listed = order_service.get_list(self.db, {"limit": 20})
+        by_no = {item["lnp_order_id"]: item["status"] for item in listed["items"]}
+        self.assertEqual(by_no[bare["lnp_order_id"]], "mRNA部分制备完成")
+        self.assertEqual(by_no["LNP-SEG-S1"], "mRNA部分制备完成")
+        self.assertEqual(by_no["LNP-SEG-MIX"], "线性完成")
+
     def test_weekly_new_row_copies_order_lipid_and_shows_component(self):
         self._scheme()
         order_service.save(self.db, {

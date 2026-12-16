@@ -2001,6 +2001,13 @@ p.product-hint {
 
 .product-top {
   margin-bottom: 12px;
+  align-items: stretch;
+}
+
+.product-top > .product-card {
+  align-self: stretch;
+  box-sizing: border-box;
+  height: auto;
 }
 
 .product-card {

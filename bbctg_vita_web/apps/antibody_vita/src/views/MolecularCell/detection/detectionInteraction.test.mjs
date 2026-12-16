@@ -269,6 +269,11 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.equal(detectionGrid.includes('wellHeaders(activeDetection)'), true)
   const productStyle = product.styles.map((style) => style.content).join('\n')
   assert.match(productStyle, /\.plate-pair \{[^}]*align-items:\s*stretch/)
+  assert.match(productStyle, /\.product-top \{[^}]*align-items:\s*stretch/)
+  const topCard = productStyle.split('.product-top > .product-card {')[1].split('}')[0]
+  assert.match(topCard, /align-self:\s*stretch/)
+  assert.match(topCard, /box-sizing:\s*border-box/)
+  assert.match(topCard, /height:\s*auto/)
   assert.match(productStyle, /grid-template-rows:\s*subgrid/)
   assert.match(productStyle, /grid-template-columns:\s*18px repeat\(12, minmax\(0, 1fr\)\)/)
   const markStyle = productStyle.split('.control-mark {')[1].split('}')[0]

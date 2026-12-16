@@ -2040,11 +2040,19 @@ p.product-hint {
   margin-bottom: 0;
 }
 
+.product-card .product-pair > section {
+  overflow-x: auto;
+}
+
 @container (max-width: 1320px) {
-  .product-pair,
-  .product-top,
-  .plate-pair {
+  .product-pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .product-top,
+  .plate-pair,
+  .product-card .product-pair {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 </style>

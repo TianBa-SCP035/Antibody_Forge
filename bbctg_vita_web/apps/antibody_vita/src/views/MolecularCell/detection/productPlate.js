@@ -2,6 +2,9 @@
 
 export const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
 
+/** 嵌入对照板列号上方的固定标记，只标 A 行成对孔。空列留空框，不看 Excel 表头。 */
+export const CONTROL_PLATE_MARKS = ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2']
+
 export function displayDilutions(value, fallback = false) {
   const blank = Array(8).fill('')
   if (!Array.isArray(value)) return fallback ? DEFAULT_DILUTIONS.slice() : blank

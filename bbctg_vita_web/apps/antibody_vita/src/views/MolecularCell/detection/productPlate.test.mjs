@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { absorbanceCount, conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, absorbanceCount, conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows } from './productPlate.js'
+
+test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
+  assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
+})
 
 test('文件板没有稀释度时用默认八行，手填空着不补', () => {
   assert.deepEqual(displayDilutions(['', '', '', '', '', '', '', ''], true)[0], '100')

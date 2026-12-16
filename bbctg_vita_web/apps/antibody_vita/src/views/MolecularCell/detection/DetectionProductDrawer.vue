@@ -214,13 +214,13 @@
                 >{{ sheet.label }}</button>
               </div>
               <div class="od-grid is-plain">
+                <div class="od-row control-mark-row">
+                  <span></span>
+                  <span v-for="(label, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ label }}</span>
+                </div>
                 <div class="od-row od-head">
                   <span></span>
                   <span v-for="column in 12" :key="'c' + column">{{ column }}</span>
-                </div>
-                <div v-if="hasMarks(controlPlate)" class="od-row od-head">
-                  <span></span>
-                  <span v-for="(label, markIndex) in wellHeaders(controlPlate)" :key="'cm' + markIndex">{{ label }}</span>
                 </div>
                 <div v-for="(label, rowIndex) in plateRows" :key="'c' + label" class="od-row">
                   <span class="od-label">{{ label }}</span>
@@ -453,7 +453,7 @@ import {
 import { downloadBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
+import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -573,6 +573,9 @@ export default {
       const plates = this.displayPlates
       if (!Array.isArray(plates)) return null
       return plates.find((plate) => String(plate?.original_name || '').includes('对照板')) || null
+    },
+    controlPlateMarks() {
+      return CONTROL_PLATE_MARKS
     },
     detectionPlates() {
       const plates = this.displayPlates
@@ -1770,6 +1773,24 @@ p.product-hint {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 22px;
+  text-align: center;
+}
+
+.control-mark-row {
+  margin-bottom: 2px;
+}
+
+.control-mark {
+  box-sizing: border-box;
+  height: 22px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-color-info-light-9);
+  color: var(--el-text-color-regular);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
   text-align: center;
 }
 

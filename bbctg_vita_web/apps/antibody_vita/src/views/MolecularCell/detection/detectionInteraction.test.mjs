@@ -249,6 +249,13 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   for (const plain of template.split('class="od-grid is-plain"').slice(1)) {
     assert.equal(plain.slice(0, plain.indexOf('od-grid') === -1 ? plain.length : plain.indexOf('od-grid')).includes('is-positive'), false)
   }
+  const controlPlate = template.split('<h3>对照板')[1].split('<h3>检测板')[0]
+  assert.match(controlPlate, /controlPlateMarks/)
+  assert.match(controlPlate, /class="control-mark"/)
+  assert.doesNotMatch(controlPlate, /hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
+  const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
+  assert.match(detectionPlate, /hasMarks\(activeDetection\)/)
+  assert.doesNotMatch(detectionPlate, /controlPlateMarks|class="control-mark"/)
 
   const inputs = template.match(/<ElInput\b[\s\S]*?\/>/g) || []
   assert.ok(inputs.length > 10)

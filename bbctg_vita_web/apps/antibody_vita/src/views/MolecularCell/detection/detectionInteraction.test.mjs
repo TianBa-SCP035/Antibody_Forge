@@ -201,7 +201,7 @@ test('上传队列阻止关闭和保存，换单后未开始的文件不能传�
   assert.equal(vm.orderFileUploading, false)
 })
 
-test('列表按需编辑备注，两种详情共用工作台表单且不再放测序文件', () => {
+test('列表侧栏有手填和测序文件，整屏详情和产物详情都没有', () => {
   const listTemplate = list.template.content
   assert.match(listTemplate, /<OrderListCell[\s\S]*?label="备注"[\s\S]*?:editable="canManage"/)
   assert.doesNotMatch(listTemplate, /class="cell-control"/)
@@ -209,11 +209,17 @@ test('列表按需编辑备注，两种详情共用工作台表单且不再放�
   assert.match(listTemplate, /v-if="editingRow && canManage"/)
 
   const detailTemplate = detail.template.content
-  for (const template of [detailTemplate, listTemplate.split('<WorkbenchDrawer')[1]]) {
+  const listDrawer = listTemplate.split('<WorkbenchDrawer')[1]
+  for (const template of [detailTemplate, listDrawer]) {
     assert.doesNotMatch(template, /<OrderListCell/)
     assert.match(template, /<DetectionDrawerField/)
-    assert.doesNotMatch(template, /<DetectionOrderFiles/)
   }
+  assert.match(listDrawer, /<DetectionOrderFiles[\s\S]*:row="editingRow"[\s\S]*:can-edit="canEdit"/)
+  assert.match(listDrawer, /section\.title === '手填'/)
+  assert.match(list.script.content, /detectionListSections/)
+  assert.doesNotMatch(detailTemplate, /<DetectionOrderFiles/)
+  assert.doesNotMatch(detail.script.content, /detectionListSections|DetectionOrderFiles/)
+  assert.doesNotMatch(product.template.content, /<DetectionOrderFiles/)
   assert.match(detailTemplate, /<template v-if="canManage" #actions>[\s\S]*<DetectionRowActions/)
   assert.equal(listTemplate.match(/<WorkbenchDrawer\b/g).length, 1)
   for (const template of [detailTemplate, listTemplate]) {
@@ -344,6 +350,9 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
   const vm = pageVm(detail, { fetchDetectionOrder: async () => sample(1) })
   await vm.load()
   const table = pageVm(list)
+  const handKeys = ['species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst', 'test_sent_on', 'synthesis_on']
+  assert.deepEqual(table.editorSections.find((section) => section.title === '手填').fields.map((item) => item.key), handKeys)
+  assert.equal(vm.sections.some((section) => section.title === '手填' || section.fields.some((item) => handKeys.includes(item.key))), false)
   const { code } = compileTemplate({
     source: field.template.content, filename: field.filename, id: 'field', compilerOptions: { mode: 'function' },
   })
@@ -357,6 +366,13 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
     Object.assign(vm, { canEdit, canManage, canEditStatus })
     Object.assign(table, { canEdit, canManage, canEditStatus })
     assert.equal(table.canEditSheet, canManage || canEditStatus)
+    for (const key of ['species', 'synthesis_subtype', 'project_abbr', 'sequence_analyst']) {
+      assert.equal(table.canEditField(table.list[0], key), canEdit)
+    }
+    assert.equal(table.canEditField(table.list[0], 'remark'), canManage)
+    for (const key of columns.DATE_STAMP_KEYS) {
+      assert.equal(table.canEditField(table.list[0], key), false)
+    }
     const drawerFields = [
       ...vm.sections.flatMap(section => section.fields),
       vm.statusField,

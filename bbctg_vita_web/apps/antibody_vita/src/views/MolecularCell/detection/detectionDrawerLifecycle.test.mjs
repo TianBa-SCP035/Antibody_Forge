@@ -259,9 +259,15 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
     assert.equal(allFields.find((item) => item.key === wideKey)?.wide, true, `${wideKey} 应占整行`)
   }
   for (const hidden of ['species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst', 'test_sent_on', 'synthesis_on']) {
-    assert.equal(allFields.some((item) => item.key === hidden), false, `${hidden} 不在详情里`)
+    assert.equal(allFields.some((item) => item.key === hidden), false, `${hidden} 不在整屏来源里`)
   }
   assert.equal(columns.DETECTION_DRAWER_SECTIONS.some((section) => section.title === '手填'), false)
+  const handFill = columns.detectionListSections().find((section) => section.title === '手填')
+  assert.deepEqual(handFill.fields.map((item) => item.key), [
+    'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst', 'test_sent_on', 'synthesis_on',
+  ])
+  assert.equal(handFill.fields.find((item) => item.key === 'remark').wide, true)
+  assert.equal(columns.detectionListSections().find((section) => section.title === '来源').fields.some((item) => item.key === 'source_status'), true)
   const orderSource = columns.detectionOrderSections().find((section) => section.title === '来源')
   assert.deepEqual(orderSource.fields.map((item) => item.key), [
     'source_transfection_order_id',

@@ -179,7 +179,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.primer.manage` | action | 引物库模块管理人：删除。不进角色包，不授予 |
 | `molecular.page.transfection` | page | 转染与表达和转染表查询 |
 | `molecular.transfection.edit` | action | 转染工单新建、编辑，导入和删除蛋白清单。转染日期、完成日期、删除、结题、交接要 `molecular.transfection.manage`。文库单交过来要 `molecular.library.manage` |
-| `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载。发现工作台页面码也能看某一张检测单详情和测序文件，以及产物实验详情和 ELISA / FACS 下载，不能打开检测列表 |
+| `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载。发现工作台页面码也能看某一张检测单整屏详情和产物实验详情并下载 ELISA / FACS，不能打开检测列表。整屏不展示手填和测序文件 |
 | `molecular.transfection.manage` | action | 转染与表达模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
 | `molecular.detection_synthesis.edit` | action | 普通字段、进度、测序文件及产物详情编辑，不含管理备注 |
 | `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。不进角色和权限包 |

@@ -260,6 +260,15 @@
           @stamp="stampDate(editingRow, field.key)"
         />
       </template>
+      <template #after-section="{ section }">
+        <DetectionOrderFiles
+          v-if="section.title === '手填' && editingRow"
+          :key="`${detailOpenSeq}-${editingRow.id}`"
+          :row="editingRow"
+          :can-edit="canEdit"
+          @files-change="onFilesChange"
+        />
+      </template>
     </WorkbenchDrawer>
 
     <ElDialog
@@ -342,12 +351,13 @@ import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFoc
 import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import DetectionDrawerField from './DetectionDrawerField.vue'
+import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 import {
   canEditDetectionField,
   DATE_STAMP_KEYS,
-  DETECTION_DRAWER_SECTIONS,
   DETECTION_VIEW_PREFS_KEY,
+  detectionListSections,
   detectionOrderMeta,
   detectionOrderTitle,
   detectionTableLayout,
@@ -378,6 +388,7 @@ export default {
     ElDialog,
     ElInput,
     DetectionDrawerField,
+    DetectionOrderFiles,
     DetectionRowActions,
     OrderListCell,
     WorkbenchDataTable,
@@ -478,7 +489,7 @@ export default {
       ]
     },
     editorSections() {
-      return DETECTION_DRAWER_SECTIONS
+      return detectionListSections()
     },
     detailDrawerTitle() {
       return detectionOrderTitle(this.editingRow, '检测与合成')
@@ -771,6 +782,10 @@ export default {
     },
     applyOrder(saved, fields = ['status', 'conclusion', 'synthesis_order_id']) {
       this.applySavedFields(saved, fields)
+    },
+    onFilesChange(saved) {
+      if (!saved?.id || !Array.isArray(saved.files)) return
+      this.applyOrder(saved, ['files'])
     },
     canVisitDiscovery() {
       const name = 'DiscoveryWorkbench'

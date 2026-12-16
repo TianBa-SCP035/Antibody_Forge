@@ -232,14 +232,34 @@ export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
   },
 ])
 
+// 只给检测与合成列表侧栏。整屏详情不带这一组。
+const LIST_HAND_FILL_SECTION = editorSections(FIELDS, [
+  {
+    title: '手填',
+    fields: [
+      'species',
+      'synthesis_subtype',
+      'project_abbr',
+      { key: 'remark', wide: true },
+      'sequence_analyst',
+      'test_sent_on',
+      'synthesis_on',
+    ],
+  },
+])
+
+export function detectionListSections() {
+  return [...DETECTION_DRAWER_SECTIONS, ...LIST_HAND_FILL_SECTION]
+}
+
 // 整屏标题行右侧的进度。文案和选项仍是列表那套状态标签，不另起一套。
 export function detectionStatusField() {
   const field = FIELDS.source_status
   return { key: 'source_status', label: field.label, options: field.options }
 }
 
-// 整屏来源：转染单号独占一行，其余按顺序流式折行。不放进度。
-// 列表侧栏仍用上面的 DETECTION_DRAWER_SECTIONS，进度留在来源分组。
+// 整屏来源：转染单号独占一行，其余按顺序流式折行。不放进度，也不带手填。
+// 列表侧栏用 detectionListSections，进度留在来源分组，手填另成一组。
 const ORDER_SOURCE_FLOW_KEYS = [
   'project_code',
   'target_name',

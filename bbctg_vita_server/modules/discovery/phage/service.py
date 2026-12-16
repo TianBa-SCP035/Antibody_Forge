@@ -2,6 +2,7 @@
 
 import json
 import logging
+from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -31,6 +32,14 @@ EXTENSIONS = {
 }
 MAX_FILES = 20
 FIELDS = model_fields(DiscoveryPhage, readonly=tuple(EXTENSIONS))
+PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="上机项目编号")
+WORKBENCH_DETAIL_FIELDS = (
+    "project_code", "experiment_id", "pm", "study_type", "target_name", "target_codes",
+    "mouse_strain_category", "mouse_strain", "cage_position", "mouse_count", "mouse_nos",
+    "screening_methods", "immune_antigen", "screening_antigen", "prior_screening",
+    "serum_titer", "positive_cell_count", "target_batch_no", "plate_nos",
+    "harvest_date", "boost_date", "immune_owner", "cell_collector", "boost_antigen", "boost_cells", "remark",
+)
 
 
 def _root() -> Path:
@@ -59,6 +68,32 @@ def list_records(db: Session) -> dict:
         "items": [_record(row) for row in rows],
         "upload": {"extensions": EXTENSIONS, "max_bytes": get_settings().upload_max_bytes, "max_files": MAX_FILES},
     }
+
+
+def workbench_detail(db: Session, record_id: int) -> dict:
+    """优先按建库工单定位来源；无来源时只认项目编号唯一匹配的安排。"""
+    row = db.get(DiscoveryPhage, record_id)
+    if row is None:
+        raise NotFoundError("噬菌体记录不存在")
+    source_id = None
+    if row.library_code:
+        source_id = db.scalar(select(MolecularLibraryOrder.source_discovery_id).where(
+            MolecularLibraryOrder.library_code == row.library_code,
+        ))
+    query = select(DiscoveryWorkbench)
+    if row.project_code:
+        query = query.where(DiscoveryWorkbench.project_code == row.project_code)
+    if source_id:
+        query = query.where(DiscoveryWorkbench.discovery_id == source_id)
+    elif not row.project_code:
+        return {"item": None, "message": "缺少上机项目编号和来源发现安排"}
+    matches = db.scalars(query.limit(2)).all()
+    if not matches:
+        return {"item": None, "message": "未找到匹配的发现安排"}
+    if len(matches) > 1:
+        return {"item": None, "message": "该项目有多条发现安排，请核对建库编号"}
+    data = matches[0].to_dict()
+    return {"item": {key: data[key] for key in WORKBENCH_DETAIL_FIELDS}}
 
 
 def prepare_from_library(db: Session, library: MolecularLibraryOrder) -> tuple[DiscoveryPhage, list[str]]:
@@ -99,22 +134,23 @@ def _fields(payload: str) -> dict:
         raise ValueError("表单包含无效字段")
     values = {}
     for key, value in data.items():
+        field = PHAGE_PROJECT_CODE if key == "project_code" else FIELDS[key]
         if not isinstance(value, str):
-            raise ValueError(f"{FIELDS[key].label}格式不正确")
+            raise ValueError(f"{field.label}格式不正确")
         if key in ("library_completed_at", "panning_time"):
             try:
                 values[key] = datetime.strptime(value, "%Y-%m-%d %H:%M:%S") if value else None
             except ValueError as exc:
-                raise ValueError(f"{FIELDS[key].label}格式应为 YYYY-MM-DD HH:mm:ss") from exc
+                raise ValueError(f"{field.label}格式应为 YYYY-MM-DD HH:mm:ss") from exc
         else:
-            values[key] = clean_field(FIELDS[key], value)
+            values[key] = clean_field(field, value)
     return values
 
 
 def create_record(db: Session, payload: str, uploads: dict[str, list[UploadFile]], created_by: str) -> dict:
     values = _fields(payload)
     if not values.get("project_code"):
-        raise ValueError("请填写项目编号")
+        raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
     return _save(db, DiscoveryPhage(**values, created_by=created_by), uploads, {})
 
 
@@ -135,7 +171,7 @@ def update_record(
         raise ConflictError(CONFLICT_MESSAGE)
     if "project_code" in values and not values["project_code"]:
         if row.project_code:
-            raise ValueError("请填写项目编号")
+            raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
         # 允许交接时已缺项目编号的记录先补其他字段。
         values["project_code"] = ""
     for key, value in values.items():

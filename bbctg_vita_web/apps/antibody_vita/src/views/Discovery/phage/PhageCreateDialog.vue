@@ -92,7 +92,7 @@ async function submit() {
         :label="column.label"
         :prop="column.field"
         :rules="column.field === 'project_code' && (!record || record.project_code)
-          ? [{ required: true, whitespace: true, message: '请填写项目编号', trigger: 'blur' }]
+          ? [{ required: true, whitespace: true, message: `请填写${column.label}`, trigger: 'blur' }]
           : []"
       >
         <ElUpload

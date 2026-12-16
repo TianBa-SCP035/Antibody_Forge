@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from db.session import get_db
 from main import create_app
-from models.discovery import DiscoveryPhage
+from models.discovery import DiscoveryPhage, DiscoveryWorkbench
+from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
@@ -22,7 +23,7 @@ BASE = "/api/discovery/phage"
 
 @mock_download_drm
 class PhageTests(DbTestCase):
-    tables = (DiscoveryPhage, SysFeatureFlag)
+    tables = (DiscoveryPhage, DiscoveryWorkbench, MolecularLibraryOrder, SysFeatureFlag)
 
     def setUp(self):
         super().setUp()
@@ -49,6 +50,54 @@ class PhageTests(DbTestCase):
             "record_id": item["id"], "revision": item["revision"], "payload": json.dumps(fields),
             "removed": json.dumps(removed or {}),
         }, files=files)
+
+    def test_workbench_detail_uses_library_source_and_checks_both_pages(self):
+        item = self.create(library_code="L1", pm="快照", target_type="当前记录").json()["data"]
+        schedule = {
+            "harvest_date": "2026-12-01", "boost_date": None, "immune_owner": "测试员甲",
+            "cell_collector": "测试员乙", "boost_antigen": "占位甲", "boost_cells": "占位乙", "remark": "日程备注",
+        }
+        self.db.add_all([
+            DiscoveryWorkbench(discovery_id="D1", project_code="P1", pm="其他安排"),
+            DiscoveryWorkbench(discovery_id="D2", project_code="P1", pm="工作台", target_codes=["T1", "T2"],
+                               mouse_count=0, screening_methods="A,B", **schedule),
+            MolecularLibraryOrder(library_order_id="O1", library_code="L1", build_type="phage_display",
+                                  source_discovery_id="D2"),
+        ])
+        self.db.commit()
+        url = f"{BASE}/{item['id']}/workbench"
+        for page in ("discovery.page.phage", "discovery.page.workbench"):
+            self.permissions[:] = [page]
+            self.assertEqual(self.client.get(url).status_code, 403)
+        self.permissions[:] = ["discovery.page.phage", "discovery.page.workbench"]
+        result = self.client.get(url).json()["data"]["item"]
+        self.assertEqual(result["pm"], "工作台")
+        self.assertEqual(result["target_codes"], ["T1", "T2"])
+        self.assertEqual(result["mouse_count"], 0)
+        self.assertEqual(result["screening_methods"], ["A", "B"])
+        self.assertEqual({key: result[key] for key in schedule}, schedule)
+        self.assertFalse({"target_type", "library_code", "created_by"} & result.keys())
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+
+    def test_workbench_detail_only_falls_back_to_unique_project(self):
+        self.permissions.append("discovery.page.workbench")
+        item = self.create().json()["data"]
+        url = f"{BASE}/{item['id']}/workbench"
+        self.assertEqual(self.client.get(f"{BASE}/99999/workbench").status_code, 404)
+        self.assertIsNone(self.client.get(url).json()["data"]["item"])
+        self.db.add(DiscoveryWorkbench(discovery_id="D1", project_code="P1", experiment_id="E1"))
+        self.db.add(MolecularLibraryOrder(library_order_id="O2", library_code="L2", build_type="phage_display",
+                                          source_discovery_id="D2"))
+        self.db.add(DiscoveryWorkbench(discovery_id="D2", project_code="P2"))
+        self.db.commit()
+        self.assertEqual(self.client.get(url).json()["data"]["item"]["experiment_id"], "E1")
+        wrong = self.create(library_code="L2").json()["data"]
+        self.assertIsNone(self.client.get(f"{BASE}/{wrong['id']}/workbench").json()["data"]["item"])
+        self.db.add(DiscoveryWorkbench(discovery_id="D3", project_code="P1"))
+        self.db.commit()
+        result = self.client.get(url).json()["data"]
+        self.assertIsNone(result["item"])
+        self.assertIn("多条", result["message"])
 
     def test_edit_only_changes_selected_record_and_checks_revision(self):
         item = self.create(target_name="甲", owner="原负责人").json()["data"]

@@ -10,8 +10,10 @@ interface PhageColumn {
   hint?: string;
 }
 
+const projectCodeLabel = '上机项目编号';
+
 export const phageColumns: PhageColumn[] = [
-  { label: '项目编号', field: 'project_code', width: 146, tone: 'gold', maxLength: 64 },
+  { label: projectCodeLabel, field: 'project_code', width: 146, tone: 'gold', maxLength: 64 },
   { label: '噬菌体实验号', field: 'phage_code', width: 146 },
   { label: '实验类型', field: 'experiment_type', width: 120, hint: '需要手动填写具体信息' },
   { label: '目标', field: 'objective', width: 100, hint: '需要手动填写具体信息' },
@@ -52,6 +54,30 @@ export const phageColumns: PhageColumn[] = [
   },
   { label: '项目运行状态', field: 'project_status', width: 146 },
 ];
+
+const librarySection = {
+  title: '建库信息',
+  fields: phageColumns
+    .filter(({ field }) => ['target_type', 'library_code', 'effective_library_size', 'library_completed_at'].includes(field))
+    .map(({ field, label }) => ({ key: field, label })),
+};
+
+export function phageDetailSections(sections: { title: string; fields: { key: string; label: string }[] }[]) {
+  const workbenchSections = sections
+    .filter(({ title }) => ['项目', '小鼠', '筛选', '日程'].includes(title))
+    .map(({ title, fields }) => ({
+      title: `${title}信息`,
+      fields: fields.map(field => field.key === 'project_code' ? { ...field, label: projectCodeLabel } : field),
+      workbench: true,
+    }));
+  return [...workbenchSections, librarySection];
+}
+
+export function phageDetailValue(data: Record<string, unknown>, key: string) {
+  const value = data[key === 'target' ? 'target_name' : key];
+  const text = Array.isArray(value) ? value.join('、') : String(value ?? '');
+  return text || '—';
+}
 
 export type PhageDraft = Record<string, string>;
 

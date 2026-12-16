@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,11 @@ router = APIRouter(dependencies=[require("discovery.page.phage")])
 @router.get("/list")
 def list_records(db: Session = Depends(get_db)) -> dict:
     return success(service.list_records(db))
+
+
+@router.get("/{record_id}/workbench", dependencies=[require("discovery.page.workbench")])
+def workbench_detail(record_id: int = Path(gt=0), db: Session = Depends(get_db)) -> dict:
+    return success(service.workbench_detail(db, record_id))
 
 
 @router.post("/create", dependencies=[require("discovery.phage.create", audit="新增噬菌体记录")])

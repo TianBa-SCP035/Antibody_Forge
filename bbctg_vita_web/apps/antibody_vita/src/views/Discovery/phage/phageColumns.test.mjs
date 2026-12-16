@@ -1,17 +1,112 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 import headerMenu from '#/components/workbench/workbenchHeaderMenu.js'
-import { phageColumns, phageColumnValues, phageDraft, phageFileDraft, phageHeaderColumns, phagePayload, phageRow, phageRows, removedFileIndices } from './phageColumns.ts'
+import { EDITOR_SECTIONS } from '../workbench/discoveryColumns.js'
+import { phageColumns, phageColumnValues, phageDetailSections, phageDetailValue, phageDraft, phageFileDraft, phageHeaderColumns, phagePayload, phageRow, phageRows, removedFileIndices } from './phageColumns.ts'
 
 test('噬菌体列表按顺序显示 26 列', () => {
   assert.deepEqual(phageColumns.map(column => column.label), [
-    '项目编号', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
+    '上机项目编号', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
     '小鼠品系', '剖鼠日期', '负责人', '建库编号', '有效库容', '建库完成时间',
     '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '单克隆测序质控', 'NGS送测淘洗轮数', 'NGS样品批次',
     'NGS样品浓度（ng/uL）', 'NGS交接日期', 'NGS质控结论', '项目运行状态',
   ])
+})
+
+test('详情沿用发现工作台四组字段，建库信息仅使用当前记录的四项', () => {
+  const sections = phageDetailSections(EDITOR_SECTIONS)
+  assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '上机项目编号')
+  assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
+  assert.deepEqual(sections.map(section => section.title), ['项目信息', '小鼠信息', '筛选信息', '日程信息', '建库信息'])
+  assert.ok(sections.slice(0, 4).every(section => section.workbench))
+  assert.deepEqual(sections[3].fields, EDITOR_SECTIONS.find(section => section.title === '日程').fields)
+  assert.deepEqual(phageDetailSections([]), [sections[4]])
+  assert.deepEqual(sections[4].fields.map(field => field.key),
+    ['target_type', 'library_code', 'effective_library_size', 'library_completed_at'])
+  assert.equal(phageDetailValue({ target_name: '测试靶点' }, 'target'), '测试靶点')
+  assert.equal(phageDetailValue({ mouse_count: 0 }, 'mouse_count'), '0')
+  assert.equal(phageDetailValue({ screening_methods: ['甲', '乙'] }, 'screening_methods'), '甲、乙')
+  assert.equal(phageDetailValue({ target_codes: [] }, 'target_codes'), '—')
+})
+
+function phagePage(api = {}) {
+  const filename = 'PhageList.vue'
+  const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  const source = descriptor.template.content
+  assert.deepEqual(compileTemplate({ filename, id: filename, source }).errors, [])
+  assert.match(source, /column\.field === 'project_code' && row\.project_code"[^>]*@click\.stop="toggleDetail\(row\)"/)
+  assert.match(source, /<WorkbenchDrawer\b[^>]*:row="detailRow"/)
+  const { scriptAst } = compileScript(descriptor, { id: filename })
+  const options = scriptAst.find(node => node.type === 'ExportDefaultDeclaration').declaration.properties
+  const section = name => {
+    const node = options.find(item => item.key.name === name).value
+    return runInNewContext(`(${descriptor.script.content.slice(node.start, node.end)})`, { phageRows, ...api })
+  }
+  return section
+}
+
+test('无权限不请求工作台，快速切行不会展示上一条返回的工作台数据', async () => {
+  const pending = new Map()
+  const watch = phagePage({
+    DISCOVERY_WORKBENCH_PAGE: 'discovery.page.workbench',
+    hasAccessCode: user => user.allowed,
+    fetchPhageWorkbench: id => new Promise(resolve => pending.set(id, resolve)),
+  })('watch').detailRow
+  const vm = { userStore: { userInfo: { allowed: false } } }
+  let cleanup
+  const open = id => {
+    cleanup?.()
+    return watch.call(vm, id ? { id } : null, null, fn => { cleanup = fn })
+  }
+  await open(1)
+  assert.equal(pending.size, 0)
+  assert.match(vm.detailMessage, /权限/)
+  vm.userStore.userInfo.allowed = true
+  const first = open(1)
+  const second = open(2)
+  pending.get(2)({ item: { pm: '第二条' } })
+  await second
+  pending.get(1)({ item: { pm: '第一条' } })
+  await first
+  assert.equal(vm.workbenchData.pm, '第二条')
+  await open(null)
+  assert.equal(vm.workbenchData, null)
+})
+
+test('上机项目编号按记录 ID 打开，抽屉跟随当前页排序、编辑和筛选', () => {
+  const section = phagePage()
+  const vm = {
+    ...section('methods'), detailId: null, listQuery: { page: 1, limit: 2 },
+    records: [{ id: 1, project_code: 'P1' }, { id: 2, project_code: 'P1' }, { id: 3, project_code: 'P2' }],
+    buildQuery() { return this.listQuery },
+  }
+  const { detailIndex, detailRow } = section('computed')
+  Object.defineProperties(vm, { detailIndex: { get: detailIndex }, detailRow: { get: detailRow } })
+  vm.getList()
+  vm.toggleDetail(vm.rows[0])
+  assert.equal(vm.detailRow.id, 1)
+  vm.shiftDetail(1)
+  assert.equal(vm.detailRow.id, 2)
+  vm.shiftDetail(1)
+  assert.equal(vm.detailRow.id, 2)
+  vm.toggleDetail(vm.rows[1])
+  assert.equal(vm.detailRow, null)
+  vm.toggleDetail(vm.rows[0])
+  vm.records[0] = { id: 1, project_code: 'P3' }
+  Object.assign(vm.listQuery, { sort_field: 'project_code', sort_dir: 'desc' })
+  vm.getList()
+  assert.equal(vm.detailRow.project_code, 'P3')
+  vm.shiftDetail(1)
+  assert.equal(vm.detailRow.id, 3)
+  vm.listQuery.field_filters = [{ field: 'project_code', values: ['P1'] }]
+  vm.getList()
+  assert.equal(vm.detailId, null)
+  assert.equal(vm.detailRow, null)
 })
 
 test('首次进入列表和候选均为空，每次新增均为独立的 26 项空表单', () => {

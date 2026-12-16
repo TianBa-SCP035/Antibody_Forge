@@ -22,6 +22,12 @@ export function listPhageRecords() {
   return requestClient.get<{ items: PhageRecord[]; upload: PhageUploadRules }>('/discovery/phage/list');
 }
 
+export function fetchPhageWorkbench(id: number) {
+  return requestClient.get<{ item: Record<string, unknown> | null; message?: string }>(
+    `/discovery/phage/${id}/workbench`,
+  );
+}
+
 export function createPhageRecord(form: FormData) {
   return requestClient.post<PhageRecord>('/discovery/phage/create', form, {
     headers: { 'Content-Type': 'multipart/form-data' },

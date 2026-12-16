@@ -550,21 +550,79 @@ export default {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+/* 来源：转染单号到鼠型同一行，放不下横向排开；下一行只放板号，再下一行只放来源发现 ID。 */
 .el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-card-grid {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  column-gap: 12px;
+  display: grid;
+  grid-template-columns: repeat(8, max-content);
+  column-gap: 16px;
+  align-items: start;
+  max-width: 100%;
+  overflow-x: auto;
 }
 .el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field {
-  flex: 1 1 280px;
   width: auto;
-  max-width: 100%;
-  min-width: min(100%, 280px);
+  max-width: none;
+  min-width: max-content;
 }
 .el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field.is-wide {
-  flex: 1 1 100%;
+  grid-column: auto;
+  flex: none;
+  width: auto;
+  max-width: none;
+  min-width: max-content;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field[data-field-key="plate_nos"],
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field[data-field-key="source_discovery_id"] {
+  grid-column: 1 / -1;
+  width: 0;
   min-width: 100%;
+  max-width: 100%;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field:not([data-field-key="plate_nos"]):not([data-field-key="source_discovery_id"]) .el-form-item__label,
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field:not([data-field-key="plate_nos"]):not([data-field-key="source_discovery_id"]) .el-form-item__content,
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:first-of-type .drawer-field:not([data-field-key="plate_nos"]):not([data-field-key="source_discovery_id"]) .drawer-readonly {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  max-width: none;
+}
+/* 手填：种属到序列分析人同一行，送测日期和合成日期仍并排在下一行。 */
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-card-grid {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  column-gap: 12px;
+  align-items: start;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field {
+  min-width: 0;
+  max-width: none;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="species"] {
+  grid-column: 1 / 3;
+  grid-row: 1;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="synthesis_subtype"] {
+  grid-column: 3 / 5;
+  grid-row: 1;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="project_abbr"] {
+  grid-column: 5 / 7;
+  grid-row: 1;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="remark"] {
+  grid-column: 7 / 9;
+  grid-row: 1;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="sequence_analyst"] {
+  grid-column: 9 / 11;
+  grid-row: 1;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="test_sent_on"] {
+  grid-column: 1 / 6;
+  grid-row: 2;
+}
+.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="synthesis_on"] {
+  grid-column: 6 / 11;
+  grid-row: 2;
 }
 </style>
 

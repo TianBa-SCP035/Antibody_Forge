@@ -223,6 +223,14 @@ test('列表按需编辑备注，两种详情共用工作台表单和文件操�
   assert.match(listTemplate, /class="drawer-readonly"/)
   assert.match(field.template.content, /class="drawer-readonly"/)
   assert.match(files.template.content, /class="drawer-readonly"/)
+
+  const detailStyle = detail.styles.map((style) => style.content).join('\n')
+  assert.match(detailStyle, /grid-template-columns: repeat\(8, max-content\)/)
+  assert.match(detailStyle, /\[data-field-key="plate_nos"\]/)
+  assert.match(detailStyle, /\[data-field-key="source_discovery_id"\]/)
+  assert.match(detailStyle, /\[data-field-key="sequence_analyst"\]/)
+  assert.match(detailStyle, /\[data-field-key="test_sent_on"\]/)
+  assert.match(detailStyle, /white-space: nowrap/)
 })
 
 test('产物详情以显式批量编辑切换输入，查看态保留文件查看下载', () => {

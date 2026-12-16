@@ -14,6 +14,7 @@ from typing import Any
 
 from fastapi import UploadFile
 from openpyxl import load_workbook
+from PIL import Image
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -842,8 +843,6 @@ def _stock_order_key(stock: _S) -> tuple[datetime, int]:
 def _latest_batch(rows: list[_S]) -> list[_S]:
     newest = max(rows, key=_stock_order_key)
     batch = str(newest.batch_no or "").strip()
-    if not batch:
-        return [newest]
     return [row for row in rows if str(row.batch_no or "").strip() == batch]
 
 
@@ -1013,6 +1012,20 @@ def qc_download(db: Session, file_id: int) -> tuple[Path, str]:
     return path, record.original_name
 
 
+def qc_tiff_preview(path: Path) -> bytes:
+    """浏览器预览只取 TIFF 首页，下载仍用原件。"""
+    output = BytesIO()
+    try:
+        with Image.open(path, formats=["TIFF"]) as image:
+            if image.mode in {"1", "L", "I;16", "RGB", "RGBA"}:
+                image.save(output, format="PNG")
+            else:
+                image.convert("RGBA").save(output, format="PNG")
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValueError("无法预览这张 TIFF 图片，请检查文件格式和大小") from exc
+    return output.getvalue()
+
+
 def _exclusive_qc_paths(db: Session, images: list[_Q]) -> list[str]:
     """只收没有别的质检图还在用的文件。共用文件留给别的库存和未匹配记录。"""
     own_ids = [image.id for image in images]
@@ -1176,13 +1189,6 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
     if len(numbered) < 2:
         raise ValueError("Excel 中没有可导入的数据行")
     indexes = _header_indexes(numbered[0][1], STOCK_HEADERS)
-    optional_cols: dict[str, int] = {}
-    for index, cell in enumerate(numbered[0][1]):
-        label = str(cell).strip() if cell is not None else ""
-        if label in {"mRNA分类", "分类"} and "mrna_category" not in optional_cols:
-            optional_cols["mrna_category"] = index
-        elif label in {"库编号", "建库编号"} and "library_no" not in optional_cols:
-            optional_cols["library_no"] = index
     created = 0
     failed: list[dict[str, Any]] = []
     for sheet_row, values in numbered[1:]:
@@ -1195,10 +1201,6 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
             "conc": _text(_at(values, indexes["入库浓度"])),
             "inbound_total": _text(_at(values, indexes["入库总量"])),
             "order_qty": _text(_at(values, indexes["下单量"])),
-            **{
-                key: _text(_at(values, col_idx))
-                for key, col_idx in optional_cols.items()
-            },
         }
         payload = {key: value for key, value in payload.items() if value}
         if not payload:

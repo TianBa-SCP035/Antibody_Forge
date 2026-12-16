@@ -219,7 +219,7 @@
             <span class="mrna-kpi-value">{{ display('outbound_total') }}</span>
           </div>
           <div class="mrna-kpi-card">
-            <span class="mrna-kpi-label">库存管数</span>
+            <span class="mrna-kpi-label">入库管数</span>
             <span class="mrna-kpi-value">{{ display('tube_count') }}<small v-if="editingRow.tube_volume"> · {{ editingRow.tube_volume }}ul</small></span>
           </div>
         </div>
@@ -265,7 +265,7 @@
                     <span class="drawer-readonly qc-file-name" :title="item.original_name || `图片 ${item.id}`">{{ item.original_name || `图片 ${item.id}` }}</span>
                   </div>
                   <ElButton link type="primary" :loading="item.loading" @click="previewQc(item)">
-                    {{ item.failed ? '重试' : '预览' }}
+                    {{ item.failed ? '重试' : /\.tiff?$/i.test(item.original_name) ? '预览首页' : '预览' }}
                   </ElButton>
                 </div>
               </div>
@@ -302,7 +302,7 @@
           <span v-if="editingRow.batch_no">· 批号 {{ editingRow.batch_no }}</span>
         </div>
         <div class="checkout-context-stock">
-          当前可用库存：<strong>{{ editingRow.stock_total ?? 0 }} ug</strong>
+          当前可用库存：<strong>{{ display('stock_total') }} ug</strong>
         </div>
       </div>
       <form class="checkout-form" @submit.prevent="submitCheckout">

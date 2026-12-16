@@ -13,6 +13,7 @@ from urllib.parse import unquote
 
 from fastapi import HTTPException
 from openpyxl import Workbook, load_workbook
+from PIL import Image
 
 from sqlalchemy import event, select, update
 
@@ -2539,9 +2540,9 @@ class LnpServiceTests(DbTestCase):
             lipid="SM102", single_amount="0", order_no="LNP-P2",
         )
         content = _xlsx(
-            ["项目编号", "靶点名称", "种属", "区段", "批号", "入库浓度", "入库总量", "下单量", "库存位置"],
+            [*library_service.STOCK_HEADERS, "库存位置", "库编号", "mRNA分类"],
             [
-                ["P1", "VISTA", "人", "", "B1", "100", "282", "", "9-9-9-Z9"],
+                ["P1", "VISTA", "人", "", "B1", "100", "282", "", "9-9-9-Z9", "M001", "mRNA"],
                 ["P2", "PD1", "鼠", "", "B2", "100", "141", "", ""],
                 ["P9", "VISTA", "人", "", "B1", "100", "141", "", ""],
             ],
@@ -2551,6 +2552,8 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(len(result["failed"]), 1)
         vista = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "VISTA"))
         self.assertEqual(vista.project_code, "P1")
+        self.assertIsNone(vista.library_no)
+        self.assertIsNone(vista.mrna_category)
         self.assertEqual(list(vista.locations), ["1-1-1-A1", "1-1-1-A2"])
         pd1 = self.db.scalar(select(MolecularMrnaStock).where(MolecularMrnaStock.target_name == "PD1"))
         self.assertEqual(pd1.project_code, "P2")
@@ -4649,7 +4652,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(stock.outbound_total, left)
         self.assertEqual(stock.locations, ["8-1-1-A1"])
 
-    def test_stock_status_isolates_segments_and_blank_batch_gel_attaches_only_newest(self):
+    def test_stock_status_isolates_segments_and_blank_batch_gel_attaches_to_whole_batch(self):
         self.db.add(SerumImmProject(experiment_id="E-SEG-A", project_code="P-SEG", target_name="VISTA"))
         self.db.add(SerumImmAntigen(
             experiment_id="E-SEG-A", antigen_id="A1", antigen_name="ECD-LNP", antigen_type="LNP", species="人",
@@ -4712,8 +4715,7 @@ class YieldCheckoutTests(DbTestCase):
             gel = SimpleNamespace(filename="M888.png", file=io.BytesIO(b"png"), content_type="image/png")
             with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
                 res = library_service.upload_qc(self.db, gel, "", image_kind="mRNA胶图")
-        self.assertEqual([item["stock_id"] for item in res["items"]], [second_blank["id"]])
-        self.assertNotEqual(first_blank["id"], second_blank["id"])
+        self.assertCountEqual([item["stock_id"] for item in res["items"]], [first_blank["id"], second_blank["id"]])
 
 
 class LnpPermissionTests(DbTestCase):
@@ -4748,6 +4750,27 @@ class LnpPermissionTests(DbTestCase):
         app.dependency_overrides[get_current_user] = _override_user
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
+
+    @mock_download_drm
+    def test_qc_tiff_previews_first_page_without_changing_encrypted_download(self):
+        client = self._make_client({"molecular.page.mrna_library"})
+        self.addCleanup(client.close)
+        url = "/api/molecular-cell/mrna-library/qc/1"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "original.tif"
+            Image.new("RGB", (3, 2), "red").save(path, save_all=True, append_images=[Image.new("RGB", (2, 2))])
+            original = path.read_bytes()
+            for name in ("image.tif", "image.TIFF"):
+                with self.subTest(name=name), patch.object(library_service, "qc_download", return_value=(path, name)):
+                    preview = client.get(url, headers={"X-Vita-Preview": "1"})
+                    self.assertEqual(preview.status_code, 200)
+                    self.assertEqual(preview.headers["content-type"], "image/png")
+                    self.assertEqual(preview.headers["content-disposition"], "inline")
+                    with Image.open(io.BytesIO(preview.content)) as image:
+                        self.assertEqual(image.size, (3, 2))
+                        self.assertEqual(image.getpixel((0, 0)), (255, 0, 0))
+                    self.assertEqual(unpack_download(client.get(url).content), original)
+                    self.assertEqual(path.read_bytes(), original)
 
     def test_normal_writes_need_their_page_and_edit_or_manage(self):
         routes = {

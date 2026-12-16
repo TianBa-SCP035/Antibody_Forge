@@ -250,7 +250,7 @@ def parse_elisa_bytes(content: bytes, filename: str) -> dict[str, Any] | None:
 
 
 def nc_threshold(parsed: dict[str, Any] | None) -> float | None:
-    """对照板表头标成 NC 的 A 行孔，吸光度取平均再乘 2。没有正数 NC 均值就不判。"""
+    """对照板表头标成 NC 的 A 行孔，吸光度取平均再乘 2。没有有效数值就不判。"""
     if not isinstance(parsed, dict):
         return None
     headers = parsed.get("headers")
@@ -271,10 +271,7 @@ def nc_threshold(parsed: dict[str, Any] | None) -> float | None:
         values.append(number)
     if not values:
         return None
-    avg = sum(values) / len(values)
-    if avg <= 0:
-        return None
-    return avg * 2
+    return sum(values) / len(values) * 2
 
 
 def matrix_mask(matrix: Any, threshold: float | None) -> list[list[bool]] | None:

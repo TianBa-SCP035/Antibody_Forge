@@ -894,4 +894,3 @@ def open_client_file(db: Session, file_id: int) -> tuple[Path, str, Path | None]
     except Exception:
         dest.unlink(missing_ok=True)
         raise
-

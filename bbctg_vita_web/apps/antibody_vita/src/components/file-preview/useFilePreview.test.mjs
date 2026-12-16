@@ -1,10 +1,36 @@
 import assert from 'node:assert/strict'
 import { resolveObjectURL } from 'node:buffer'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 
 import { effectScope, nextTick, ref } from 'vue'
+import { parse } from 'vue/compiler-sfc'
+import * as XLSX from 'xlsx'
 
 import { slidePreview, textPreview, useFilePreview } from './useFilePreview.js'
+
+test('Excel 默认完整显示 300×30，只有实际数据或图片越界才提示截断', () => {
+  const source = readFileSync(new URL('./FilePreviewer.vue', import.meta.url), 'utf8')
+  const script = parse(source).descriptor.scriptSetup.content
+  const props = script.slice(script.indexOf('const props ='), script.indexOf('const emit ='))
+  const bounds = script.slice(script.indexOf('function sheetBounds('), script.indexOf('function sheetTexts('))
+  const preview = runInNewContext(`${props}\n${bounds}\n(sheet, points = []) => sheetBounds(XLSX, sheet, points, props)`, {
+    XLSX,
+    defineProps: (fields) => Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.default])),
+  })
+  const sheet = XLSX.utils.aoa_to_sheet(Array.from({ length: 300 }, () => Array(30).fill(1)))
+  assert.equal(XLSX.utils.encode_range(preview(sheet)), 'A1:AD300')
+  assert.equal(preview(sheet).truncated, false)
+  sheet['!ref'] = 'A1:XFD1048576'
+  assert.equal(preview(sheet).truncated, false)
+  sheet.GR5000 = { v: 1, t: 'n' }
+  assert.equal(preview(sheet).truncated, false)
+  assert.equal(preview(sheet, [{ r: 5000, c: 0 }]).truncated, true)
+  sheet.GS5001 = { v: 2, t: 'n' }
+  assert.equal(preview(sheet).truncated, true)
+  assert.equal(XLSX.utils.encode_range(preview(sheet)), 'A1:GR5000')
+})
 
 function startPreview(t, load) {
   const scope = effectScope()

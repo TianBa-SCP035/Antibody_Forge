@@ -233,6 +233,18 @@ test('列表按需编辑备注，两种详情共用工作台表单和文件操�
   assert.match(detailStyle, /white-space: nowrap/)
 })
 
+test('测序与产物预览都将当前文件地址传给 FilePreviewer 的 sourceUrl', () => {
+  for (const page of [files, product]) {
+    const template = page.template.content.match(/<FilePreviewer\b[\s\S]*?\/>/)[0]
+    const { methods } = optionsOf(page, { detectionFilePreviewUrl: (id) => `/files/${id}` })
+    const file = { id: 18, original_name: 'report.xlsx' }
+    const render = Vue.compile(template, { isCustomElement: (tag) => tag === 'FilePreviewer' })
+    const node = render({ ...methods, onlineFile: file, onlineOrderFile: file }, [])
+    assert.equal(node.props['source-url'], '/files/18')
+    assert.equal(node.props['file-name'], file.original_name)
+  }
+})
+
 test('产物详情以显式批量编辑切换输入，查看态保留文件查看下载', () => {
   const template = product.template.content
   assert.match(template, /v-if="!editing"[^>]+@click="beginEdit">编辑/)

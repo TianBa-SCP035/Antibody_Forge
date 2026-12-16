@@ -452,8 +452,9 @@
       <div class="product-online-preview-stage">
         <FilePreviewer
           v-if="onlineOrderFile"
-          :url="orderFilePreviewUrl(onlineOrderFile)"
+          :source-url="orderFilePreviewUrl(onlineOrderFile)"
           :file-name="onlineOrderFile.original_name"
+          :mime-type="onlineOrderFile.mime_type || ''"
         />
       </div>
       <template #footer>

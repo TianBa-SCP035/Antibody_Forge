@@ -30,8 +30,8 @@ const props = defineProps({
   fileName: { type: String, default: '' },
   mimeType: { type: String, default: '' },
   height: { type: String, default: '100%' },
-  maxRows: { type: Number, default: 200 },
-  maxCols: { type: Number, default: 24 },
+  maxRows: { type: Number, default: 5000 },
+  maxCols: { type: Number, default: 200 },
   fitSheet: { type: String, default: '' },
 })
 
@@ -118,12 +118,12 @@ function cellCss(cell) {
 }
 
 function sheetBounds(XLSX, sheet, points, limits = {}) {
-  const maxRows = Math.min(5000, Math.max(200, Number(limits.maxRows) || 2000))
-  const maxCols = Math.min(200, Math.max(24, Number(limits.maxCols) || 120))
+  const maxRows = Math.min(5000, Math.max(1, Math.floor(limits.maxRows) || 5000))
+  const maxCols = Math.min(200, Math.max(1, Math.floor(limits.maxCols) || 200))
   const addresses = Object.keys(sheet).filter((key) => !key.startsWith('!'))
   if (!sheet['!ref'] && !addresses.length && !points.length) return null
   let range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null
-  if (!range || range.e.r - range.s.r > maxRows || range.e.c - range.s.c > maxCols) {
+  if (!range || range.e.r - range.s.r >= maxRows || range.e.c - range.s.c >= maxCols) {
     let minR = Infinity
     let maxR = 0
     let minC = Infinity
@@ -144,7 +144,7 @@ function sheetBounds(XLSX, sheet, points, limits = {}) {
     if (!Number.isFinite(minR)) return null
     range = {
       s: { r: minR, c: minC },
-      e: { r: Math.min(maxR, minR + maxRows), c: Math.min(maxC, minC + maxCols) },
+      e: { r: maxR, c: maxC },
     }
   }
   points.forEach((point) => {
@@ -153,8 +153,10 @@ function sheetBounds(XLSX, sheet, points, limits = {}) {
     range.e.r = Math.max(range.e.r, point.r)
     range.e.c = Math.max(range.e.c, point.c)
   })
-  range.e.r = Math.min(range.e.r, range.s.r + maxRows)
-  range.e.c = Math.min(range.e.c, range.s.c + maxCols)
+  // XLSX 的结束坐标也在预览范围内。按实际数据和图片范围判定是否需要提示。
+  range.truncated = range.e.r - range.s.r >= maxRows || range.e.c - range.s.c >= maxCols
+  range.e.r = Math.min(range.e.r, range.s.r + maxRows - 1)
+  range.e.c = Math.min(range.e.c, range.s.c + maxCols - 1)
   return range
 }
 
@@ -286,7 +288,8 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '', limits
     ...anchorBox(anchor, colWidths, rowHeights, range.s.c, range.s.r),
   }))
   const width = GUTTER_PX + colWidths.reduce((sum, item) => sum + item, 0)
-  return { letters, colWidths, rows, images, width, affinity: fitAffinity, resultCol, resultHeaderRow }
+  const partialRange = range.truncated ? XLSX.utils.encode_range(range) : ''
+  return { letters, colWidths, rows, images, width, affinity: fitAffinity, resultCol, resultHeaderRow, partialRange }
 }
 
 async function loadPreview(file, { signal, createUrl }) {
@@ -315,7 +318,7 @@ async function loadPreview(file, { signal, createUrl }) {
       pictures.bySheet[name],
       createUrl,
       previewSheetMode(file.fitSheet, name),
-      { maxRows: file.fitSheet ? 2000 : file.maxRows, maxCols: file.fitSheet ? 120 : file.maxCols },
+      file,
     ))
     return { book: { names, sheets } }
   }
@@ -405,6 +408,9 @@ watch([activeExcel, excelBook], () => {
       :title="fileName"
     />
     <div v-else-if="kind === 'sheet' && excelBook" class="preview-excel">
+      <small v-if="activeExcelSheet?.partialRange" class="preview-range-note" role="status">
+        仅预览 {{ activeExcelSheet.partialRange }} 范围，完整内容请下载原文件查看。
+      </small>
       <div class="preview-excel-grid">
         <div v-if="activeExcelSheet?.rows.length" class="preview-excel-canvas">
         <table :style="{ width: `${activeExcelSheet.width}px` }">
@@ -552,7 +558,8 @@ watch([activeExcel, excelBook], () => {
   overflow: auto;
 }
 
-.preview-text small {
+.preview-text small,
+.preview-range-note {
   display: block;
   padding: 7px 12px;
   color: var(--el-text-color-secondary);

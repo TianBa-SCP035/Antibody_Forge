@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
-from integrations.drm_service import PreviewHeader, image_response
+from integrations.drm_service import PREVIEW_HEADERS, PreviewHeader, image_response
 from utils.excel import xlsx_response
 from utils.uploads import read_limited, upload_filename
 from models.system import SysUser
@@ -241,4 +241,6 @@ def assign_qc(data: AssignRequest, db: Session = Depends(get_db)) -> dict:
 @router.get("/qc/{file_id}", dependencies=[require(PAGE_PERMISSION)])
 def download_qc(file_id: int, db: Session = Depends(get_db), preview: PreviewHeader = False) -> Response:
     path, name = service.qc_download(db, file_id)
+    if preview and name.lower().endswith((".tif", ".tiff")):
+        return Response(service.qc_tiff_preview(path), media_type="image/png", headers=PREVIEW_HEADERS)
     return image_response(db, path, name, preview)

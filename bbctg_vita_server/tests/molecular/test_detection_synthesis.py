@@ -747,7 +747,11 @@ class DetectionSynthesisTests(DbTestCase):
         self._pcr()
         order = self._one()
         opened = product.get_product(self.db, order.id)
-        body = {key: opened[key] for key in ("targets", "controls", "elisa", "facs_files")}
+        body = {key: opened[key] for key in ("targets", "controls", "elisa", "facs_files", "facs_positive_overrides")}
+        body["read_overrides"] = [
+            {"file_id": item["file_id"], "wells": item.get("positive_overrides")}
+            for item in opened["elisa_reads"]
+        ]
         raw = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         self.assertNotIn("storage_path", raw)
         self.assertEqual(opened["content_version"], hashlib.sha256(raw.encode()).hexdigest())
@@ -1478,6 +1482,70 @@ class DetectionSynthesisTests(DbTestCase):
             self.assertNotIn("discovery.page.workbench", _requirement(path).codes)
         for path in ("/product/elisa/{plate_id}/file", "/product/facs/{file_id}"):
             self.assertIn("discovery.page.workbench", _requirement(path).codes)
+
+    def test_well_override_keeps_rule_and_reupload_clears_it(self):
+        from modules.molecular_cell.detection_synthesis.facs_plate import parse_facs_plate
+
+        self._pcr()
+        order = self._one()
+        order.detection_order_id = "DET-261210-AT3AUY"
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, order.id, "IFNA-H-对照板.xlsx", self._nc_control_xlsx())
+                saved = detection.add_archive(self.db, order.id, "IFNA-H-BC-6.xlsx", self._nc_sample_xlsx())
+                sample_id = next(item["id"] for item in saved["files"] if item["original_name"] == "IFNA-H-BC-6.xlsx")
+                opened = product.get_product(self.db, order.id)
+                sample = next(item for item in opened["elisa_reads"] if item["file_id"] == sample_id)
+                self.assertTrue(sample["positive"][0][0])
+                self.assertIsNone(sample["positive_overrides"])
+                marked = product.save_well_overrides(
+                    self.db, sample_id, "product", {"A1": False, "B1": True, "A2": True}, opened["content_version"],
+                )
+                sample = next(item for item in marked["elisa_reads"] if item["file_id"] == sample_id)
+                self.assertTrue(sample["positive"][0][0])
+                self.assertEqual(sample["positive_overrides"], {"A1": False, "B1": True})
+                self.assertIsNone(product.get_product(self.db, order.id)["facs_positive_overrides"])
+                board = product.save_well_overrides(
+                    self.db, order.id, "order", {"C3": True}, marked["content_version"],
+                )
+                self.assertEqual(board["facs_positive_overrides"], {"C3": True})
+                with self.assertRaisesRegex(ValueError, "手改孔格式不对"):
+                    product.save_well_overrides(self.db, order.id, "order", {"Z9": True}, board["content_version"])
+                plate = product.save_product(self.db, order.id, {
+                    "content_version": board["content_version"],
+                    "elisa": [{"qr_code": "手填"}],
+                })
+                plate_id = plate["elisa"][0]["id"]
+                uploaded = product.upload_elisa(self.db, plate_id, "吸光度.xlsx", self._nc_sample_xlsx())
+                self.assertIsNone(uploaded["plate"]["positive_overrides"])
+                touched = product.save_well_overrides(
+                    self.db, plate_id, "elisa", {"A1": False}, uploaded["content_version"],
+                )
+                self.assertEqual(
+                    next(item for item in touched["elisa"] if item["id"] == plate_id)["positive_overrides"],
+                    {"A1": False},
+                )
+                replaced = product.upload_elisa(self.db, plate_id, "再传.xlsx", self._nc_sample_xlsx())
+                self.assertIsNone(replaced["plate"]["positive_overrides"])
+                self.assertTrue(replaced["plate"]["positive"][0][0])
+                facs_csv = "统计项,%Parent\n,1,2,3,4,5,6,7,8,9,10,11,12\nA,10,20,0,0,0,0,0,0,0,0,0,0\n"
+                parsed = parse_facs_plate(facs_csv.encode(), "facs.csv")
+                self.assertFalse(parsed["positive"][0][0])
+                self.assertTrue(parsed["positive"][0][1])
+                facs = product.upload_facs(self.db, order.id, "facs.csv", facs_csv.encode(), content_version=replaced["content_version"])
+                self.assertIsNone(facs["content_version"] and product.get_product(self.db, order.id)["facs_positive_overrides"])
+                self.assertTrue(facs["file"]["positive"][0][1])
+                self.assertIsNone(facs["file"]["positive_overrides"])
+                kept = product.save_well_overrides(
+                    self.db, facs["file"]["id"], "facs", {"A1": True, "A2": True}, facs["content_version"],
+                )
+                stored = next(item for item in kept["facs_files"] if item["id"] == facs["file"]["id"])
+                self.assertEqual(stored["positive_overrides"], {"A1": True})
+                self.assertTrue(stored["positive"][0][1])
+                again = product.upload_facs(self.db, order.id, "facs.csv", facs_csv.encode(), content_version=kept["content_version"])
+                fresh = next(item for item in again["file"] and [again["file"]])
+                self.assertIsNone(fresh["positive_overrides"])
 
     def _child_count(self, model, order_id):
         return int(self.db.scalar(

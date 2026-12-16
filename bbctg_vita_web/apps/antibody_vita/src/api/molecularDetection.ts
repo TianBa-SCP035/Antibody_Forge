@@ -94,6 +94,10 @@ export function saveDetectionProduct(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/product/save`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function saveDetectionWellOverrides(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/product/well-overrides`, data, skipGlobalErrorHandler);
+}
+
 export function uploadDetectionElisa(plateId: number, file: File, version?: string) {
   const form = new FormData();
   form.append('plate_id', String(plateId));

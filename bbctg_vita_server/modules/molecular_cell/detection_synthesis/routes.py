@@ -115,6 +115,14 @@ class ProductElisa(BaseModel):
     dilutions: list[str] | None = None
 
 
+class WellOverrideRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0)
+    kind: Literal["product", "elisa", "facs", "order"]
+    wells: dict[str, Any] = Field(default_factory=dict)
+    content_version: str | None = None
+
+
 class ProductSaveRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: int = Field(gt=0)
@@ -291,6 +299,13 @@ def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
 @router.post("/product/save", dependencies=[require(EDIT_PERMISSION, audit="保存检测产物详情")])
 def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.save_product(db, data.id, data.model_dump()))
+
+
+@router.post("/product/well-overrides", dependencies=[require(EDIT_PERMISSION, audit="手改产物阳性孔")])
+def save_well_overrides(data: WellOverrideRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.save_well_overrides(
+        db, data.id, data.kind, data.wells, data.content_version,
+    ))
 
 
 @router.post("/product/elisa/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测ELISA结果")])

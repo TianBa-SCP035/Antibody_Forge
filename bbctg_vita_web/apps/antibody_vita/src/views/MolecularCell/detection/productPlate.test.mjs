@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, positiveMask, speciesHeaders, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -247,4 +247,33 @@ test('后续空白稀释度行也是阳性时保留前序最高稀释度，全�
   const byColumn = Object.fromEntries(rows.map((row) => [row.column, row]))
   assert.equal(byColumn['4'].result, '1562500')
   assert.equal(byColumn['5'].result, '阳性')
+})
+
+test('没手改的孔仍按阈值，手改只盖住点过的孔，清空后回到阈值', () => {
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  matrix[0][1] = 0.05
+  matrix[0][2] = 0.05
+  matrix[0][0] = 0.05
+  matrix[0][3] = 0.11
+  const threshold = controlNcThreshold(matrix)
+  const rule = positiveMask(matrix, threshold)
+  assert.equal(rule[0][0], false)
+  assert.equal(rule[0][3], true)
+  const once = resolvedMask(rule, { A1: true })
+  assert.equal(once[0][0], true)
+  assert.equal(once[0][3], true)
+  assert.equal(once[1][0], false)
+  const merged = mergeWellOverrides(rule, { A1: true }, 0, 3, 0, 3, false)
+  assert.deepEqual(merged, { A1: true, A4: false })
+  const cleared = resolvedMask(rule, null)
+  assert.equal(cleared[0][0], false)
+  assert.equal(cleared[0][3], true)
+  const rows = detectionWellRows('P', matrix, threshold, ['Human'], { A1: true, A4: false })
+  const byId = Object.fromEntries(rows.slice(1).map((line) => [line[0], line[1]]))
+  assert.equal(byId.PA1, '√')
+  assert.equal(byId.PA4, '×')
+  const counted = summaryRow('板1', { original_name: 'a.xlsx' }, { matrix, positive: once, wells: 96 })
+  assert.equal(counted.positive, '2')
+  const control = summaryRow('对照板', { original_name: '对照板.xlsx' }, { control: true, matrix, positive: once })
+  assert.equal(control.positive, '—')
 })

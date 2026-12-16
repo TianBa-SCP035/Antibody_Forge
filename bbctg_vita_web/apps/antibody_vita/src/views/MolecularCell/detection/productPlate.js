@@ -95,6 +95,64 @@ export function positiveMask(matrix, threshold) {
   ))
 }
 
+const WELL_CODE = /^([A-H])([1-9]|1[0-2])$/
+
+export function wellCode(rowIndex, columnIndex) {
+  if (rowIndex < 0 || rowIndex > 7 || columnIndex < 0 || columnIndex > 11) return ''
+  return `${PLATE_ROW_LABELS[rowIndex]}${columnIndex + 1}`
+}
+
+/** 只留被手改过的孔。键是孔号，值是改完是否阳性。 */
+export function readOverrides(value) {
+  const out = {}
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out
+  for (const [key, flag] of Object.entries(value)) {
+    const match = WELL_CODE.exec(String(key).trim().toUpperCase())
+    if (!match || typeof flag !== 'boolean') continue
+    out[`${match[1]}${Number(match[2])}`] = flag
+  }
+  return out
+}
+
+export function applyWellOverrides(positive, overrides) {
+  const map = readOverrides(overrides)
+  if (!Array.isArray(positive)) return positive
+  if (!Object.keys(map).length) return positive
+  return positive.map((row, rowIndex) => {
+    const values = Array.isArray(row) ? row : []
+    return Array.from({ length: 12 }, (_, column) => {
+      const code = wellCode(rowIndex, column)
+      return Object.prototype.hasOwnProperty.call(map, code) ? map[code] : Boolean(values[column])
+    })
+  })
+}
+
+/** 没有手改时原样返回规则掩码（可以是 null）。有手改才把没点过的孔按规则补上。 */
+export function resolvedMask(ruleMask, overrides) {
+  const map = readOverrides(overrides)
+  if (!Object.keys(map).length) return Array.isArray(ruleMask) ? ruleMask : null
+  const base = Array.isArray(ruleMask)
+    ? ruleMask
+    : Array.from({ length: 8 }, () => Array(12).fill(false))
+  return applyWellOverrides(base, map)
+}
+
+/** 矩形跟起始孔同一个方向。改回规则的孔从记录里删掉，不把没动过的孔写成死值。 */
+export function mergeWellOverrides(ruleMask, existing, r0, c0, r1, c1, applyPositive) {
+  const next = readOverrides(existing)
+  const desired = Boolean(applyPositive)
+  for (let row = r0; row <= r1; row += 1) {
+    for (let column = c0; column <= c1; column += 1) {
+      const code = wellCode(row, column)
+      if (!code) continue
+      const rule = Boolean(ruleMask?.[row]?.[column])
+      if (desired === rule) delete next[code]
+      else next[code] = desired
+    }
+  }
+  return next
+}
+
 export function absorbanceCount(matrix) {
   let count = 0
   if (!Array.isArray(matrix)) return 0
@@ -264,9 +322,9 @@ function plateRank(label, plates) {
   return index === -1 ? plates.length : index
 }
 
-/** 一块检测板里有吸光度的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。 */
-export function detectionWellRows(plateNo, matrix, threshold, headers) {
-  const positive = positiveMask(matrix, threshold)
+/** 一块检测板里有吸光度的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。手改盖住单孔。 */
+export function detectionWellRows(plateNo, matrix, threshold, headers, overrides) {
+  const positive = resolvedMask(positiveMask(matrix, threshold), overrides)
   const names = Array.isArray(headers) ? headers : []
   const rows = [['编号', ...names]]
   for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
@@ -292,7 +350,7 @@ export function detectionResultBook({ plates, plateNos, controls, threshold, tar
   const used = new Set()
   const sheets = ordered.map((item) => ({
     name: excelSheetName(item.label, used),
-    rows: detectionWellRows(item.label, item.plate?.matrix, threshold, headers),
+    rows: detectionWellRows(item.label, item.plate?.matrix, threshold, headers, item.plate?.positive_overrides),
   }))
   return {
     filename: detectionExportFilename(

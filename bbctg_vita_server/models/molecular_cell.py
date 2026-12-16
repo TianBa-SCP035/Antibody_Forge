@@ -621,6 +621,7 @@ class MolecularDetectionOrder(Base):
     synthesis_on: Mapped[date | None] = mapped_column(Date, comment="合成日期")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
     sequence_analyst: Mapped[str | None] = mapped_column(String(64), comment="序列分析人")
+    facs_positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="没有FACS文件时的手改阳性孔")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="进行中", server_default="进行中", comment="结题状态")
     conclusion: Mapped[str | None] = mapped_column(String(16), comment="结题方式")
     synthesis_order_id: Mapped[str | None] = mapped_column(String(32), comment="交接到的合成与验证单号")
@@ -663,6 +664,7 @@ class MolecularDetectionFile(Base):
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="手改过的阳性孔")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="上传时间"
@@ -1155,6 +1157,7 @@ class MolecularDetectionElisa(Base):
     storage_path: Mapped[str | None] = mapped_column(String(1024), comment="Excel存储路径")
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int | None] = mapped_column(BigInteger, comment="文件大小")
+    positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="手改过的阳性孔")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"
@@ -1189,6 +1192,7 @@ class MolecularDetectionFacsFile(Base):
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="手改过的阳性孔")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="上传时间"

@@ -531,6 +531,7 @@ import {
   fetchDetectionProduct,
   saveDetectionProduct,
   saveDetectionWellOverrides,
+  saveDetectionWellTotal,
   uploadDetectionElisa,
   uploadDetectionFacs,
   uploadDetectionFile,
@@ -539,7 +540,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, positiveMask, readOverrides, resolvedMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -624,6 +625,7 @@ export default {
       discardConfirmPromise: null,
       savedSnapshot: '',
       contentVersion: '',
+      wellTotalSaving: null,
       previewVisible: false,
       previewUrl: '',
       previewFileId: null,
@@ -665,6 +667,7 @@ export default {
         absorbance: item.absorbance,
         positive: item.positive,
         positive_overrides: item.positive_overrides,
+        well_total: item.well_total ?? null,
         original_name: item.original_name || '',
         created_at: item.created_at || '',
         has_file: true,
@@ -796,17 +799,78 @@ export default {
     detectionWellText(plate, index) {
       if (!plate) return String(wellTotal())
       const key = this.plateKey(plate, index)
-      if (!Object.prototype.hasOwnProperty.call(this.detectionWellTotals, key)) return String(wellTotal())
-      return String(this.detectionWellTotals[key] ?? '')
+      if (Object.prototype.hasOwnProperty.call(this.detectionWellTotals, key)) {
+        return String(this.detectionWellTotals[key] ?? '')
+      }
+      return String(wellTotal(plate.well_total))
     },
     setDetectionWellTotal(plate, index, raw) {
       if (!plate) return
       this.detectionWellTotals[this.plateKey(plate, index)] = String(raw ?? '').replace(/\D/g, '')
     },
-    commitDetectionWellTotal(plate, index) {
+    syncWellTotalSource(plate, stored) {
       if (!plate) return
+      plate.well_total = stored
+      if (plate._fromFile) {
+        const found = (this.elisaReads || []).find((item) => item.file_id === plate.file_id)
+        if (found) found.well_total = stored
+        return
+      }
+      const found = (this.elisa || []).find((item) => item === plate || (plate.id && item.id === plate.id))
+      if (found) found.well_total = stored
+    },
+    async commitDetectionWellTotal(plate, index) {
+      if (!plate || String(plate.original_name || '').includes('对照板')) return
       const key = this.plateKey(plate, index)
-      this.detectionWellTotals[key] = String(wellTotal(this.detectionWellTotals[key]))
+      if (!Object.prototype.hasOwnProperty.call(this.detectionWellTotals, key)) return
+      const stored = storedWellTotal(this.detectionWellTotals[key])
+      const previous = storedWellTotal(plate.well_total)
+      delete this.detectionWellTotals[key]
+      this.syncWellTotalSource(plate, stored)
+      if (!this.embedded || !this.canEdit || stored === previous) return
+      const ref = this.plateRef(plate)
+      if (!ref?.id || (ref.kind !== 'product' && ref.kind !== 'elisa')) return
+      const seq = this.openSeq
+      const orderId = this.row?.id
+      if (!orderId) return
+      const task = this.persistDetectionWellTotal(plate, ref, stored, previous, seq, orderId)
+      this.wellTotalSaving = task
+      try {
+        await task
+      } finally {
+        if (this.wellTotalSaving === task) this.wellTotalSaving = null
+      }
+    },
+    async finishWellTotalSave() {
+      const task = this.wellTotalSaving
+      if (!task) return
+      try {
+        await task
+      } catch {
+        // 失焦保存自己已经提示过。
+      }
+    },
+    async persistDetectionWellTotal(plate, ref, stored, previous, seq, orderId) {
+      try {
+        const result = await saveDetectionWellTotal({
+          id: ref.id,
+          kind: ref.kind,
+          well_total: stored,
+          content_version: this.contentVersion || undefined,
+        })
+        if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
+        if (storedWellTotal(plate.well_total) !== stored) return
+        this.noteVersion(result)
+        const saved = ref.kind === 'product'
+          ? (result?.elisa_reads || []).find((item) => item.file_id === ref.id)?.well_total
+          : (result?.elisa || []).find((item) => item.id === ref.id)?.well_total
+        this.syncWellTotalSource(plate, storedWellTotal(saved))
+      } catch (error) {
+        if (this.active && seq === this.openSeq && this.row?.id === orderId && storedWellTotal(plate.well_total) === stored) {
+          if (!this.isConflict(error)) this.syncWellTotalSource(plate, previous)
+          await this.noteSaveError(error, '总孔数没有保存')
+        }
+      }
     },
     plateLabel(plate, index) {
       if (plate?._fromFile || (this.embedded && plate?.original_name)) return plate.original_name || '表格'
@@ -1035,6 +1099,7 @@ export default {
       this.facsReads = (data?.facs_reads || []).map((item) => ({ ...item }))
       this.facsFiles = data?.facs_files || []
       this.facsBoardOverrides = data?.facs_positive_overrides || null
+      this.detectionWellTotals = {}
       this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
@@ -1048,9 +1113,11 @@ export default {
         byte_size: serverPlate.byte_size || 0,
         has_file: Boolean(serverPlate.has_file),
         positive_overrides: serverPlate.positive_overrides ?? null,
+        well_total: storedWellTotal(serverPlate.well_total),
         _sheet: undefined,
         _parseError: parseError,
       })
+      delete this.detectionWellTotals[this.plateKey(plate, 0)]
     },
     resetLocal() {
       this.targets = []
@@ -1134,17 +1201,28 @@ export default {
         if (seq === this.openSeq && this.row?.id === orderId) this.loading = false
       }
     },
+    storedWellFor(plate) {
+      const key = this.plateKey(plate, 0)
+      if (Object.prototype.hasOwnProperty.call(this.detectionWellTotals, key)) {
+        return storedWellTotal(this.detectionWellTotals[key])
+      }
+      return storedWellTotal(plate?.well_total)
+    },
     payload(orderId = this.row?.id, elisa = this.elisa) {
       const payload = {
         id: orderId,
         targets: this.targets,
         controls: this.controls,
-        elisa: elisa.map((plate) => ({
-          id: plate.id || undefined,
-          qr_code: plate.qr_code,
-          immune_stage: plate.immune_stage,
-          dilutions: plate.dilutions,
-        })),
+        elisa: elisa.map((plate) => {
+          const body = {
+            id: plate.id || undefined,
+            qr_code: plate.qr_code,
+            immune_stage: plate.immune_stage,
+            dilutions: plate.dilutions,
+          }
+          if (!String(plate.original_name || '').includes('对照板')) body.well_total = this.storedWellFor(plate)
+          return body
+        }),
       }
       if (this.contentVersion) payload.content_version = this.contentVersion
       return payload
@@ -1153,6 +1231,8 @@ export default {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
       const orderId = this.row?.id
       const seq = this.openSeq
+      await this.finishWellTotalSave()
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.loading || this.loadFailed || this.saving || this.uploading || this.orderFileUploading) return null
       this.saving = true
       try {
         const saved = await saveDetectionProduct(this.payload(orderId))
@@ -1205,6 +1285,8 @@ export default {
         return
       }
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      await this.finishWellTotalSave()
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       const next = this.elisa.filter((_, itemIndex) => itemIndex !== index)
       this.saving = true
       try {
@@ -1252,6 +1334,8 @@ export default {
         }
         if (!plate?.id) throw new Error('板还没保存')
         const plateId = plate.id
+        await this.finishWellTotalSave()
+        if (seq !== this.openSeq || this.row?.id !== orderId) return
         const result = await uploadDetectionElisa(plateId, options.file, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         const currentPlate = this.elisa.find((item) => item.id === plateId) || this.elisa[index]
@@ -1277,6 +1361,8 @@ export default {
       } catch {
         return
       }
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      await this.finishWellTotalSave()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {
@@ -1536,6 +1622,11 @@ export default {
       this.writeOverrides(drag.ref, next)
       const seq = this.openSeq
       const orderId = this.row.id
+      await this.finishWellTotalSave()
+      if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) {
+        this.writeOverrides(drag.ref, previous)
+        return
+      }
       this.wellSaving = true
       try {
         const result = await saveDetectionWellOverrides({
@@ -1588,6 +1679,8 @@ export default {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
       const seq = this.openSeq
+      await this.finishWellTotalSave()
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.uploading = 'facs'
       try {
         const result = await uploadDetectionFacs(orderId, options.file, this.contentVersion)
@@ -1666,6 +1759,8 @@ export default {
       } catch {
         return
       }
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
+      await this.finishWellTotalSave()
       if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.uploading) return
       this.saving = true
       try {

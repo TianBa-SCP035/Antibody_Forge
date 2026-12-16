@@ -665,6 +665,7 @@ class MolecularDetectionFile(Base):
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
     positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="手改过的阳性孔")
+    well_total: Mapped[int | None] = mapped_column(Integer, comment="检测板总孔数，空按96")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="上传时间"
@@ -1158,6 +1159,7 @@ class MolecularDetectionElisa(Base):
     mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
     byte_size: Mapped[int | None] = mapped_column(BigInteger, comment="文件大小")
     positive_overrides: Mapped[dict | None] = mapped_column(JSON, comment="手改过的阳性孔")
+    well_total: Mapped[int | None] = mapped_column(Integer, comment="检测板总孔数，空按96")
     uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), comment="创建时间"

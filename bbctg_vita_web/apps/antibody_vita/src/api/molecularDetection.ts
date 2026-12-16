@@ -98,6 +98,10 @@ export function saveDetectionWellOverrides(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/product/well-overrides`, data, skipGlobalErrorHandler);
 }
 
+export function saveDetectionWellTotal(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/product/well-total`, data, skipGlobalErrorHandler);
+}
+
 export function uploadDetectionElisa(plateId: number, file: File, version?: string) {
   const form = new FormData();
   form.append('plate_id', String(plateId));

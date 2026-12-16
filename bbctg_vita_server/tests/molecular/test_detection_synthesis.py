@@ -749,8 +749,12 @@ class DetectionSynthesisTests(DbTestCase):
         opened = product.get_product(self.db, order.id)
         body = {key: opened[key] for key in ("targets", "controls", "elisa", "facs_files", "facs_positive_overrides")}
         body["read_overrides"] = [
-            {"file_id": item["file_id"], "wells": item.get("positive_overrides")}
-            for item in opened["elisa_reads"]
+            {
+                "file_id": item.get("file_id"),
+                "wells": item.get("positive_overrides"),
+                **({"well_total": item.get("well_total")} if "well_total" in item else {}),
+            }
+            for item in [*(opened.get("elisa_reads") or []), *(opened.get("facs_reads") or [])]
         ]
         raw = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         self.assertNotIn("storage_path", raw)
@@ -1642,6 +1646,70 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual(stored["positive_overrides"], {"A8": False, "A2": True})
                 self.assertEqual(self._positive_wells(stored["positive"]), ["A8", "A9", "B8", "B9"])
                 self.assertEqual([item["original_name"] for item in marked["elisa_reads"]], ["吸光度.csv"])
+
+    def test_detection_well_total_persists_until_excel_is_replaced(self):
+        self._pcr()
+        order = self._one()
+        order.detection_order_id = "DET-261210-AT3AUY"
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, order.id, "IFNA-H-对照板.xlsx", self._nc_control_xlsx())
+                saved = detection.add_archive(self.db, order.id, "IFNA-H-BC-6.xlsx", self._nc_sample_xlsx())
+                sample_id = next(item["id"] for item in saved["files"] if item["original_name"] == "IFNA-H-BC-6.xlsx")
+                control_id = next(item["id"] for item in saved["files"] if item["original_name"] == "IFNA-H-对照板.xlsx")
+                opened = product.get_product(self.db, order.id)
+                sample = next(item for item in opened["elisa_reads"] if item["file_id"] == sample_id)
+                control = next(item for item in opened["elisa_reads"] if item["file_id"] == control_id)
+                self.assertIsNone(sample["well_total"])
+                self.assertIsNone(control["well_total"])
+                marked = product.save_well_total(self.db, sample_id, "product", 48, opened["content_version"])
+                sample = next(item for item in marked["elisa_reads"] if item["file_id"] == sample_id)
+                self.assertEqual(sample["well_total"], 48)
+                self.assertEqual(self.db.get(MolecularDetectionFile, sample_id).well_total, 48)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, control_id).well_total)
+                kept = product.save_well_overrides(
+                    self.db, sample_id, "product", {"A1": False}, marked["content_version"],
+                )
+                sample = next(item for item in kept["elisa_reads"] if item["file_id"] == sample_id)
+                self.assertEqual(sample["well_total"], 48)
+                self.assertEqual(sample["positive_overrides"], {"A1": False})
+                explicit = product.save_well_total(self.db, sample_id, "product", 96, kept["content_version"])
+                self.assertEqual(
+                    next(item for item in explicit["elisa_reads"] if item["file_id"] == sample_id)["well_total"],
+                    96,
+                )
+                cleared = product.save_well_total(self.db, sample_id, "product", 0, explicit["content_version"])
+                self.assertIsNone(next(item for item in cleared["elisa_reads"] if item["file_id"] == sample_id)["well_total"])
+                with self.assertRaisesRegex(ValueError, "对照板总孔数不改"):
+                    product.save_well_total(self.db, control_id, "product", 40, cleared["content_version"])
+                self.assertIsNone(self.db.get(MolecularDetectionFile, control_id).well_total)
+                with self.assertRaisesRegex(ValueError, "总孔数格式不对"):
+                    product.save_well_total(self.db, sample_id, "facs", 12, cleared["content_version"])
+                plate = product.save_product(self.db, order.id, {
+                    "content_version": cleared["content_version"],
+                    "elisa": [{"qr_code": "手填", "well_total": 80}],
+                })
+                plate_id = plate["elisa"][0]["id"]
+                self.assertEqual(plate["elisa"][0]["well_total"], 80)
+                untouched = routes.save_product(
+                    routes.ProductSaveRequest(
+                        id=order.id,
+                        content_version=plate["content_version"],
+                        elisa=[{"id": plate_id, "qr_code": "仍在"}],
+                    ),
+                    self.db,
+                )
+                self.assertEqual(untouched["data"]["elisa"][0]["well_total"], 80)
+                self.assertEqual(untouched["data"]["elisa"][0]["qr_code"], "仍在")
+                uploaded = product.upload_elisa(self.db, plate_id, "吸光度.xlsx", self._nc_sample_xlsx())
+                self.assertIsNone(uploaded["plate"]["well_total"])
+                self.assertIsNone(uploaded["plate"]["positive_overrides"])
+                again = product.save_well_total(self.db, plate_id, "elisa", "64", uploaded["content_version"])
+                self.assertEqual(next(item for item in again["elisa"] if item["id"] == plate_id)["well_total"], 64)
+                wiped = product.clear_elisa_file(self.db, plate_id, again["content_version"])
+                self.assertIsNone(wiped["plate"]["well_total"])
+                self.assertIsNone(self.db.get(MolecularDetectionElisa, plate_id).well_total)
 
     def _child_count(self, model, order_id):
         return int(self.db.scalar(

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -135,6 +135,13 @@ test('检测板阳性率用填入的总孔数做分母，对照板仍是横线',
   assert.equal(wellTotal('48'), 48)
   assert.equal(wellTotal(''), 96)
   assert.equal(wellTotal('abc'), 96)
+  assert.equal(storedWellTotal('48'), 48)
+  assert.equal(storedWellTotal('96'), 96)
+  assert.equal(storedWellTotal(''), null)
+  assert.equal(storedWellTotal('0'), null)
+  assert.equal(storedWellTotal('abc'), null)
+  assert.equal(storedWellTotal('1.5'), null)
+  assert.equal(storedWellTotal(null), null)
   const control = summaryRow('对照板', { original_name: 'IFNA-H-对照板.xlsx' }, {
     control: true,
     matrix,

@@ -188,6 +188,15 @@ export function wellTotal(value) {
   return number
 }
 
+/** 要写入库的总孔数。空着、0 或不是正整数存空，页面仍按 96 显示。 */
+export function storedWellTotal(value) {
+  const text = String(value ?? '').trim()
+  if (!/^\d+$/.test(text)) return null
+  const number = Number(text)
+  if (!Number.isSafeInteger(number) || number < 1 || number > 2147483647) return null
+  return number
+}
+
 export function summaryRow(plateNo, plate, { control = false, matrix, positive, wells } = {}) {
   const measured = absorbanceCount(matrix)
   const name = String(plate?.original_name || '').trim()

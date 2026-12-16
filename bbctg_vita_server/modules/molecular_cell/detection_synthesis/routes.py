@@ -113,6 +113,7 @@ class ProductElisa(BaseModel):
     qr_code: str | None = None
     immune_stage: str | None = None
     dilutions: list[str] | None = None
+    well_total: int | None = None
 
 
 class WellOverrideRequest(BaseModel):
@@ -120,6 +121,14 @@ class WellOverrideRequest(BaseModel):
     id: int = Field(gt=0)
     kind: Literal["product", "elisa", "facs", "order"]
     wells: dict[str, Any] = Field(default_factory=dict)
+    content_version: str | None = None
+
+
+class WellTotalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: int = Field(gt=0)
+    kind: Literal["product", "elisa"]
+    well_total: int | None = None
     content_version: str | None = None
 
 
@@ -298,13 +307,24 @@ def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
 
 @router.post("/product/save", dependencies=[require(EDIT_PERMISSION, audit="保存检测产物详情")])
 def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dict:
-    return success(product.save_product(db, data.id, data.model_dump()))
+    payload = data.model_dump()
+    for raw, item in zip(data.elisa, payload["elisa"]):
+        if "well_total" not in raw.model_fields_set:
+            item.pop("well_total", None)
+    return success(product.save_product(db, data.id, payload))
 
 
 @router.post("/product/well-overrides", dependencies=[require(EDIT_PERMISSION, audit="手改产物阳性孔")])
 def save_well_overrides(data: WellOverrideRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.save_well_overrides(
         db, data.id, data.kind, data.wells, data.content_version,
+    ))
+
+
+@router.post("/product/well-total", dependencies=[require(EDIT_PERMISSION, audit="保存检测板总孔数")])
+def save_well_total(data: WellTotalRequest, db: Session = Depends(get_db)) -> dict:
+    return success(product.save_well_total(
+        db, data.id, data.kind, data.well_total, data.content_version,
     ))
 
 

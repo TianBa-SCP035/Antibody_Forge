@@ -42,6 +42,7 @@ MISSING_FILE = "这张板还没有Excel"
 MISSING_PRODUCT_FILE = "测序文件不存在"
 MISSING_FACS = "FACS结果不存在"
 _WELL = re.compile(r"^([A-H])([1-9]|1[0-2])$")
+_WELL_TOTAL_MAX = 2_147_483_647
 MAX_TARGETS = 40
 MAX_CONTROLS = 40
 MAX_PLATES = 20
@@ -246,6 +247,30 @@ def _primary_matrix(parsed: Any) -> Any:
     return matrix if isinstance(matrix, list) else None
 
 
+def _stored_well_total(value: Any) -> int | None:
+    """空着、0 或不是正整数都存空，页面按 96 显示。"""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            return None
+        number = int(value)
+    else:
+        text = str(value).strip()
+        if not text.isdigit():
+            return None
+        number = int(text)
+    if number < 1 or number > _WELL_TOTAL_MAX:
+        return None
+    return number
+
+
+def _is_control_plate(name: str | None) -> bool:
+    return "对照板" in (name or "")
+
+
 def _stored_overrides(value: Any) -> dict[str, bool] | None:
     if not isinstance(value, dict):
         return None
@@ -290,6 +315,7 @@ def _plate_out(db: Session, row: _Elisa) -> dict[str, Any]:
         "byte_size": row.byte_size or 0,
         "has_file": bool(row.storage_path),
         "positive_overrides": _stored_overrides(row.positive_overrides),
+        "well_total": _stored_well_total(row.well_total),
     }
 
 
@@ -327,7 +353,11 @@ def _version_body(detail: dict[str, Any], plates: list[_Elisa]) -> dict[str, Any
     """同名同大小的替换也要改变版本。只将随机文件标识纳入摘要，不返回路径、不读文件。"""
     body = {key: detail[key] for key in ("targets", "controls", "elisa", "facs_files", "facs_positive_overrides")}
     body["read_overrides"] = [
-        {"file_id": item.get("file_id"), "wells": item.get("positive_overrides")}
+        {
+            "file_id": item.get("file_id"),
+            "wells": item.get("positive_overrides"),
+            **({"well_total": item.get("well_total")} if "well_total" in item else {}),
+        }
         for item in [*(detail.get("elisa_reads") or []), *(detail.get("facs_reads") or [])]
     ]
     identities = [Path(row.storage_path).name for row in plates if row.storage_path]
@@ -402,6 +432,7 @@ def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dic
             item["positive"] = parsed.get("positive") if isinstance(parsed, dict) else None
             facs.append(item)
             continue
+        item["well_total"] = _stored_well_total(row.well_total)
         item["absorbance"] = parse_elisa_bytes(plain, name) if plain else None
         elisa.append(item)
     return elisa, facs
@@ -501,6 +532,8 @@ def save_product(db: Session, order_id: int, data: dict[str, Any]) -> dict[str, 
         plate.qr_code = _text(item.get("qr_code"), 128, "二维码编号")
         plate.immune_stage = _text(item.get("immune_stage"), 64, "免疫阶段")
         plate.dilutions = _dilutions(item.get("dilutions"), use_default=plate_id is None)
+        if "well_total" in item and not _is_control_plate(plate.original_name):
+            plate.well_total = _stored_well_total(item.get("well_total"))
     for plate in existing.values():
         if plate.id not in seen:
             if plate.storage_path:
@@ -571,6 +604,7 @@ def upload_elisa(
     plate.uploaded_by = (uploaded_by or "").strip() or None
     plate.absorbance = parsed
     plate.positive_overrides = None
+    plate.well_total = None
     try:
         detail = _commit_detail(db, order.id)
     except Exception:
@@ -604,6 +638,7 @@ def clear_elisa_file(db: Session, plate_id: int, content_version: str | None = N
     plate.uploaded_by = None
     plate.absorbance = None
     plate.positive_overrides = None
+    plate.well_total = None
     detail = _commit_detail(db, order.id)
     _unlink(previous)
     return {
@@ -764,3 +799,43 @@ def save_well_overrides(
         return _commit_detail(db, order.id)
     raise ValueError("手改孔格式不对")
 
+
+def save_well_total(
+    db: Session,
+    record_id: int,
+    kind: str,
+    value: Any,
+    content_version: str | None = None,
+) -> dict[str, Any]:
+    """记下这块检测板的总孔数。对照板和 FACS 不写。"""
+    stored = _stored_well_total(value)
+    if kind == "product":
+        order_id = db.scalar(select(_File.order_id).where(_File.id == record_id))
+        if order_id is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        order = load_order(db, order_id, lock=True)
+        _reject_stale(db, order.id, content_version)
+        record = db.get(_File, record_id, with_for_update=True, populate_existing=True)
+        if record is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        if _is_control_plate(record.original_name):
+            raise ValueError("对照板总孔数不改")
+        name = record.original_name or ""
+        if (
+            not is_product_upload(order.detection_order_id, record.storage_path, name)
+            or Path(name).suffix.lower() not in ELISA_SUFFIXES
+        ):
+            raise ValueError("总孔数格式不对")
+        plain = _file_plain(db, record.storage_path, name)
+        if plain and is_facs_table(plain, name):
+            raise ValueError("总孔数格式不对")
+        record.well_total = stored
+        return _commit_detail(db, order.id)
+    if kind == "elisa":
+        order = _lock_attachment_order(db, _Elisa, record_id, content_version)
+        plate = _load_plate(db, record_id, lock=True)
+        if _is_control_plate(plate.original_name):
+            raise ValueError("对照板总孔数不改")
+        plate.well_total = stored
+        return _commit_detail(db, order.id)
+    raise ValueError("总孔数格式不对")

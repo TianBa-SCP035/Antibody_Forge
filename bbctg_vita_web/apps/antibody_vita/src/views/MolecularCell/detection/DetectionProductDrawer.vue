@@ -81,7 +81,7 @@
             <p class="product-card-sub">产物检测靶标与阳性对照</p>
           </template>
           <div class="product-pair">
-        <section>
+        <section v-if="!embedded">
           <div class="section-head">
             <h3>产物检测靶标</h3>
             <ElButton v-if="editing" link type="primary" :disabled="loading || saving" @click="addTarget">加一行</ElButton>
@@ -143,9 +143,9 @@
           </ElTable>
         </section>
         <section>
-          <div class="section-head">
-            <h3>阳性对照</h3>
-            <ElButton v-if="editing" link type="primary" :disabled="loading || saving" @click="addControl">加一行</ElButton>
+          <div v-if="!embedded || editing" class="section-head">
+            <h3 v-if="!embedded">阳性对照</h3>
+            <ElButton v-if="editing" class="section-add" link type="primary" :disabled="loading || saving" @click="addControl">加一行</ElButton>
           </div>
           <ElTable :data="controls" border size="small" empty-text="还没有阳性对照">
             <ElTableColumn label="名称" min-width="120">
@@ -185,12 +185,13 @@
 
       <div v-if="embedded" class="section-head assay-head">
         <div>
-          <h3>ELISA / FACS 结果</h3>
+          <div class="assay-title-switch">
+            <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
+            <span>/</span>
+            <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
+            <span>结果</span>
+          </div>
           <p v-if="assayView === 'elisa'" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
-        </div>
-        <div class="assay-switch">
-          <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
-          <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
         </div>
       </div>
 
@@ -1690,6 +1691,10 @@ p.product-hint {
   font-weight: 650;
 }
 
+.section-head .section-add {
+  margin-left: auto;
+}
+
 .product-pair {
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
@@ -1821,13 +1826,29 @@ p.product-hint {
   white-space: nowrap;
 }
 
-.assay-switch {
+.assay-title-switch {
   display: flex;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 6px;
+  align-items: center;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.4;
 }
 
-.assay-switch button,
+.assay-title-switch button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  font: inherit;
+}
+
+.assay-title-switch button.active {
+  color: var(--el-color-primary);
+}
+
 .sheet-switch button {
   padding: 2px 8px;
   border: 1px solid var(--el-border-color);
@@ -1838,7 +1859,6 @@ p.product-hint {
   font-size: 12px;
 }
 
-.assay-switch button.active,
 .sheet-switch button.active {
   border-color: var(--el-color-primary);
   color: var(--el-color-primary);
@@ -1898,7 +1918,7 @@ p.product-hint {
 }
 
 .product-card .product-pair {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .product-card-title {
@@ -1992,10 +2012,7 @@ p.product-hint {
 
 .assay-head {
   margin-top: 4px;
-}
-
-.assay-head .assay-switch {
-  margin-top: 0;
+  justify-content: flex-start;
 }
 
 .plate-card .section-head h3 {
@@ -2050,8 +2067,7 @@ p.product-hint {
   }
 
   .product-top,
-  .plate-pair,
-  .product-card .product-pair {
+  .plate-pair {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }

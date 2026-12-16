@@ -21,7 +21,7 @@ bbctg_vita_server/
     options/           # 跨模块下拉：靶点库搜索、在职人员搜索
     immunology/        # serum（含 lnp_handoff） / workbench / titer（含 blocking） / cell
     atlas/             # 千鼠万抗
-    discovery/         # 抗体发现：workbench / legacy_workbench / synthesis_progress（合成与验证，含 One 库同步）/ ngs（NGS测序）/ package_stats（分包统计）
+    discovery/         # 抗体发现：workbench / legacy_workbench / phage / ngs；抗体检测：synthesis_progress（合成与验证，含 One 库同步）/ package_stats（分包统计）
     molecular_cell/    # 分子与细胞：library_orders（文库构建）/ primer_catalog（引物库）/ transfection（转染与表达）/ detection_synthesis（检测与合成）/ group_a（A组构建）/ group_b（B组抗原细胞系质粒构建）/ reference_drug（对照药合成）/ lnp（抗原 LNP-mRNA 下单、mRNA 库、每周需求）/ menu_unread（未读角标）
     cell_line/         # 细胞系构建：细胞下单与表头筛选
     mega_automation/   # 镁伽流式工单（含 callback、labillion_sync）

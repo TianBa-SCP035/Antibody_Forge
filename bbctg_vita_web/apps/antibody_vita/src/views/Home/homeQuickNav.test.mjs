@@ -191,6 +191,8 @@ test('弹窗打开后撤权或关停：不能点击、拖入或设为默认页�
   assert.equal(vm.isSlotStartPage(3), true)
   assert.equal(home.resolveUserStartPath('/home', allow), '/discovery/synthesis-progress')
   setCachedFeatureFilter(new Map([['menu.discovery', { enabled: true, visible: false }]]), false)
+  assert.equal(home.resolveUserStartPath('/home', allow), '/discovery/synthesis-progress')
+  setCachedFeatureFilter(new Map([['menu.antibody_detection', { enabled: true, visible: false }]]), false)
   vm.onActivate(previous[3])
   assert.equal(home.resolveUserStartPath('/home', allow), '/home')
   assert.deepEqual(pushes, ['/serum/list'])

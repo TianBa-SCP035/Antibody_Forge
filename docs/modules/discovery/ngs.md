@@ -35,9 +35,9 @@
 
 ## 4. 分包统计
 
-- **前端路由**：`/discovery/package-stats`（`src/views/Discovery/packageStats/PackageStats.vue`）。侧栏在抗体发现里，排在合成与验证下面。标题「分包统计」。
+- **前端路由**：`/discovery/package-stats`（`src/views/Discovery/packageStats/PackageStats.vue`）。侧栏在「抗体检测 → 分包统计」，排在合成与验证下面。
 - **接口**：`POST /api/discovery/package-stats/list` 只读查询；同前缀下 `/save` 保存人工字段，`/refresh` 刷新单行统计。
-- **权限**：只有 `discovery.page.package_stats` 能看见并打开（开关 `menu.discovery.package_stats`）；保存与单行刷新均需同时具备 `discovery.page.package_stats` 与 `discovery.package_stats.edit`。
+- **权限**：只有 `discovery.page.package_stats` 能看见并打开（开关 `menu.antibody_detection`、`menu.discovery.package_stats`）；保存与单行刷新均需同时具备 `discovery.page.package_stats` 与 `discovery.package_stats.edit`。
 
 每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。分包数据来自本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
 

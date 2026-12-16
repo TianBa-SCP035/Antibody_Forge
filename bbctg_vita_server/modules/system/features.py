@@ -86,12 +86,16 @@ def get_feature_flag(db: Session, code: str) -> dict[str, Any]:
 def _with_overrides(default: dict[str, Any], flag: SysFeatureFlag | None) -> dict[str, Any]:
     if flag is None:
         return dict(default)
+    config = {**default["config"], **(flag.config or {})}
+    # 菜单保存时会带上当时的父级，改组后应跟随路由登记，不能被旧配置移回去。
+    if default["category"] == "menu" and "parent_code" in default["config"]:
+        config["parent_code"] = default["config"]["parent_code"]
     return {
         **default,
         "enabled": bool(flag.enabled),
         "visible": bool(flag.visible),
         "sort_order": default["sort_order"] if flag.sort_order is None else flag.sort_order,
-        "config": {**default["config"], **(flag.config or {})},
+        "config": config,
     }
 
 

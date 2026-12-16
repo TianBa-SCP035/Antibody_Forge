@@ -43,7 +43,9 @@ export function filterRouteTree(
         children,
         meta: {
           ...route.meta,
-          order: state?.sort_order ?? route.meta?.order,
+          order: route.meta?.orderPinned
+            ? route.meta.order
+            : state?.sort_order ?? route.meta?.order,
         },
       };
     })

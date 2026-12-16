@@ -41,12 +41,12 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 小鼠免疫 | `/serum/workbench`、`/serum/list`、`/serum/detail`、`/serum/edit` 等 | `/api/serum`、`/api/serum/workbench` | 免疫工作台（开做前准备）、实验列表、笼位、方案导出 |
 | 免疫LNP下单中转 | `/serum/lnp-handoff` | `/api/serum/lnp-handoff/*` | 免疫方案本周 LNP 给药待确认中转，确认后写入抗原 LNP 下单与每周需求（已确认）；沿用 `serum.page.detail` 与 `menu.serum.list` |
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
-| 抗体发现 · 噬菌体 | `/discovery/phage` | `/api/discovery/phage` | 独立表 `discovery_phage`，弹窗新增、列表筛选、三列质控附件上传和下载 |
 | 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
-| 抗体发现 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
-| 抗体发现 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不另设一级菜单 |
+| 抗体发现 · 噬菌体 | `/discovery/phage` | `/api/discovery/phage` | 独立表 `discovery_phage`，弹窗新增、列表筛选、三列质控附件上传和下载 |
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
-| 抗体发现 · 分包统计 | `/discovery/package-stats` | `/api/discovery/package-stats` | 侧栏在合成与验证下面。按靶点和鼠型看人数据包、人&猴数据包。每天向 ONE 拉四项计数，页面改预期、负责人和 PM 反馈 |
+| 抗体检测 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
+| 抗体检测 · 分包统计 | `/discovery/package-stats` | `/api/discovery/package-stats` | 侧栏在合成与验证下面。按靶点和鼠型看人数据包、人&猴数据包。每天向 ONE 拉四项计数，页面改预期、负责人和 PM 反馈 |
+| 抗体检测 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不单列菜单 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
 | 分子与细胞 · NGS入库记录 | `/molecular-cell/library-inbound` | `/api/molecular-cell/library-orders`（`/inbound*`） | 文库一键入库批次、库批次号传图（推进待交接）与入库记录维护；仅入库管理人或工号 BJ1404 可见 |

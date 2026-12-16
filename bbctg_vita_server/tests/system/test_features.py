@@ -33,6 +33,21 @@ class FeatureFlagTests(DbTestCase):
         self.assertEqual(enabled, FEATURE_INDEX[code]["enabled"])
         self.assertLessEqual(FEATURE_INDEX[code]["config"].items(), config.items())
 
+    def test_detection_menus_follow_new_parent_without_losing_saved_settings(self):
+        code = "menu.discovery.synthesis_progress"
+        save_feature_flag(self.db, {
+            "code": code, "enabled": True, "visible": False, "sort_order": 8,
+            "config": {"parent_code": "menu.discovery"},
+        })
+        items = {item["code"]: item for item in list_feature_flags(self.db)}
+        self.assertEqual(items["menu.antibody_detection"]["name"], "抗体检测")
+        self.assertEqual(items["menu.discovery.ngs"]["config"]["parent_code"], "menu.discovery")
+        for child in (code, "menu.discovery.package_stats"):
+            self.assertEqual(items[child]["config"]["parent_code"], "menu.antibody_detection")
+        self.assertEqual(items[code]["config"]["path"], "/discovery/synthesis-progress")
+        self.assertFalse(items[code]["visible"])
+        self.assertEqual(items[code]["sort_order"], 8)
+
     def test_saved_overrides_merge_with_declaration(self):
         saved = save_feature_flag(self.db, {
             "code": "job.serum_auto_update_status",

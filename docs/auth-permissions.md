@@ -123,7 +123,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 靶点库为只读模块；列表与详情接口均使用该页面权限，没有写接口和操作日志。
 
-### 2.4 抗体发现（`discovery.*`）
+### 2.4 抗体发现与抗体检测（`discovery.*`）
 
 | 权限码 | 类型 | 说明 |
 |--------|------|------|
@@ -144,7 +144,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.synthesis_progress.flow_edit` | action | 流式操作合成与验证：在状态列往返修改流式实验状态（待检测/已完成/不做），并编辑流式日期、流式说明；不能打回已完成的工单。与亲和力权限同时具备时，可在有未出原因时把亲和力标为已完成（结案），也可把已完成的工单打回待检测重做，或把任何未取消的工单改为已取消（不能从已取消改回） |
 | `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进默认角色包。按有效权限列表判断，超管默认可看，个人显式 deny 时隐藏 |
 
-写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。权限码和菜单开关（`menu.discovery` / `menu.discovery.workbench` / `menu.discovery.legacy_workbench` / `menu.discovery.ngs` / `menu.discovery.package_stats` / `menu.discovery.synthesis_progress`）在 `modules/discovery/permissions.py`。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
+写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。两个一级菜单的权限码和开关均在 `modules/discovery/permissions.py` 登记。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
 
 ### 2.5 分子与细胞（`molecular.*`）
 
@@ -448,10 +448,11 @@ flowchart LR
 |----------|------|------|
 | `menu` | `menu.atlas`、`menu.atlas.target_library` | 千鼠万抗侧栏 |
 | `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 小鼠免疫侧栏。阻断实验菜单复用 `menu.serum.titer_order` |
-| `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现总开关及两个工作台。「噬菌体」子菜单与发现工作台共用查看权限和开关 |
+| `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现默认依次为发现工作台、发现旧工作台、噬菌体、NGS测序。噬菌体与发现工作台共用查看权限和开关，排序独立 |
 | `menu` | `menu.discovery.ngs` | 抗体发现下的 NGS测序。分子与细胞的 NGS 入库记录不归这个开关 |
-| `menu` | `menu.discovery.synthesis_progress` | 抗体发现下的合成与验证。流式待检测和旧分组链接不单列菜单，沿用同一权限与开关。父开关 `menu.discovery` 对这些入口均生效 |
-| `menu` | `menu.discovery.package_stats` | 抗体发现侧栏的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
+| `menu` | `menu.antibody_detection` | 抗体检测总开关，独立于抗体发现。子菜单父级以代码登记为准，不受已保存的旧父级影响 |
+| `menu` | `menu.discovery.synthesis_progress` | 抗体检测下的合成与验证。流式待检测和旧分组链接不单列菜单，沿用同一权限与开关 |
+| `menu` | `menu.discovery.package_stats` | 抗体检测下的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |

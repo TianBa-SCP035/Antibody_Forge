@@ -185,26 +185,36 @@ test('祖先路由的 authority 与子路由一并校验', () => {
   assert.equal(canAccessRoutePath('/parent/child', mockRoutes, checker(['parent.view', 'child.view'])), true)
 })
 
-test('按原模块归属显示有效入口，旧链接与占位页不另开菜单', async () => {
+test('抗体发现与抗体检测分栏排序，旧链接与占位页不另开菜单', async () => {
   const { filterRouteTree } = await import('./featureFilter.ts')
   const discovery = allRoutes.find((route) => route.name === 'Discovery')
+  const detection = allRoutes.find((route) => route.name === 'AntibodyDetection')
   assert.equal(allRoutes.find(route => route.path === '/serum').meta.title, '小鼠免疫')
   assert.equal(discovery.meta.title, '抗体发现')
+  assert.equal(detection.meta.title, '抗体检测')
+  assert.ok(discovery.meta.order < detection.meta.order)
   assert.ok(!allRoutes.some(route => ['/antibody-assay', '/cell-line-order'].includes(route.path)))
   const filtered = filterRouteTree(
-    [discovery],
+    [discovery, detection],
     new Map([
       ['menu.discovery', { code: 'menu.discovery', enabled: true, visible: true, sort_order: 15 }],
       ['menu.discovery.workbench', { code: 'menu.discovery.workbench', enabled: true, visible: true, sort_order: 5 }],
       ['menu.discovery.legacy_workbench', { code: 'menu.discovery.legacy_workbench', enabled: true, visible: true, sort_order: 6 }],
-      ['menu.discovery.package_stats', { code: 'menu.discovery.package_stats', enabled: true, visible: true, sort_order: 11 }],
       ['menu.discovery.ngs', { code: 'menu.discovery.ngs', enabled: true, visible: true, sort_order: 15 }],
+      ['menu.antibody_detection', { code: 'menu.antibody_detection', enabled: true, visible: true, sort_order: 20 }],
+      ['menu.discovery.synthesis_progress', { code: 'menu.discovery.synthesis_progress', enabled: true, visible: true, sort_order: 10 }],
+      ['menu.discovery.package_stats', { code: 'menu.discovery.package_stats', enabled: true, visible: true, sort_order: 11 }],
     ]),
-    false,
+    true,
   )
-  const children = filtered[0].children
-  assert.deepEqual(children.filter(c => !c.meta.hideInMenu).map(c => c.meta.title),
-    ['发现工作台', '噬菌体', '发现旧工作台', '合成与验证', '分包统计', 'NGS测序'])
+  const titles = group => group.children.filter(c => !c.meta.hideInMenu)
+    .sort((a, b) => a.meta.order - b.meta.order).map(c => c.meta.title)
+  assert.deepEqual(titles(filtered[0]), ['发现工作台', '发现旧工作台', '噬菌体', 'NGS测序'])
+  assert.deepEqual(titles(filtered[1]), ['合成与验证', '分包统计'])
+  const children = filtered[1].children
+  assert.equal(canAccessRoutePath('/discovery', allRoutes, checker(['discovery.page.package_stats'])), false)
+  assert.equal(canAccessRoutePath('/antibody-detection', allRoutes, checker(['discovery.page.ngs'])), false)
+  assert.equal(canAccessRoutePath('/antibody-detection', allRoutes, checker(['discovery.page.package_stats'])), true)
   assert.equal(canAccessRoutePath('/discovery/package-stats', allRoutes, checker(['discovery.page.package_stats'])), true)
   assert.equal(canAccessRoutePath('/discovery/package-stats', allRoutes, checker(['discovery.page.ngs'])), false)
   assert.equal(children.find(c => c.path === '/antibody-assay').redirect, '/discovery/synthesis-progress')
@@ -216,7 +226,7 @@ test('按原模块归属显示有效入口，旧链接与占位页不另开菜�
   assert.equal(pending.meta.featureCode, synthesis.meta.featureCode)
   assert.equal(pending.meta.activePath, synthesis.path)
   const access = checker(['discovery.page.synthesis_progress'])
-  for (const code of ['menu.discovery', 'menu.discovery.synthesis_progress']) {
+  for (const code of ['menu.antibody_detection', 'menu.discovery.synthesis_progress']) {
     const features = {
       stateMap: new Map([[code, { code, enabled: false, visible: true }]]),
       treatMissingFeatureAsHidden: false,
@@ -239,6 +249,20 @@ test('按原模块归属显示有效入口，旧链接与占位页不另开菜�
     canAccessRoutePath('/cell-line-order', allRoutes, checker(['discovery.page.workbench'])),
     false,
   )
+})
+
+test('抗体发现和抗体检测独立开关，关闭一栏不影响另一栏的原地址', () => {
+  const access = checker(['discovery.page.ngs', 'discovery.page.package_stats', 'discovery.page.synthesis_progress'])
+  for (const code of ['menu.discovery', 'menu.antibody_detection']) {
+    const features = {
+      stateMap: new Map([[code, { code, enabled: true, visible: false }]]),
+      treatMissingFeatureAsHidden: false,
+    }
+    assert.equal(canAccessRoutePath('/discovery/ngs', allRoutes, access, features), code !== 'menu.discovery')
+    for (const path of ['/discovery/package-stats', '/discovery/synthesis-progress', '/antibody-assay']) {
+      assert.equal(canAccessRoutePath(path, allRoutes, access, features), code !== 'menu.antibody_detection')
+    }
+  }
 })
 
 test('featureCode 过滤与路由生成的过滤行为一致', () => {

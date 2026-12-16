@@ -1,6 +1,5 @@
 """阻断实验：方案选是并选鼠确定后进列表，样本位写小鼠ID。"""
 
-import unittest
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient

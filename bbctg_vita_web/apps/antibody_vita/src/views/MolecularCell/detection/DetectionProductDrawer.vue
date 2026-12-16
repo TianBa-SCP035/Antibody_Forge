@@ -487,7 +487,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
+import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -608,6 +608,7 @@ export default {
         absorbance: item.absorbance,
         positive: item.positive,
         original_name: item.original_name || '',
+        created_at: item.created_at || '',
         has_file: true,
         _parseError: item.absorbance?.matrix ? '' : '文件已保留，没解析出吸光度',
       }))
@@ -1262,17 +1263,40 @@ export default {
         notifyApiError(error, { messages: { default: '结论导出失败' } })
       }
     },
+    plateUploadedAt(plate) {
+      const direct = String(plate?.created_at || '').trim()
+      if (direct) return direct
+      const file = (this.row?.files || []).find((item) => String(item?.id) === String(plate?.file_id))
+      return String(file?.created_at || '').trim()
+    },
     async exportSummary() {
+      const plates = this.detectionPlates || []
+      if (!plates.length) {
+        ElMessage.warning('没有检测板')
+        return
+      }
       try {
         const XLSX = await import('xlsx')
-        const sheet = XLSX.utils.aoa_to_sheet(this.summarySheet)
-        const book = XLSX.utils.book_new()
-        XLSX.utils.book_append_sheet(book, sheet, '结论')
-        const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
-        const name = String(this.row?.detection_order_id || 'ELISA').replace(/[\\/:*?"<>|]/g, '_')
+        const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
+        const book = detectionResultBook({
+          plates: plates.map((plate) => ({
+            original_name: plate?.original_name,
+            matrix: this.currentSheet(plate)?.matrix,
+            created_at: this.plateUploadedAt(plate),
+          })),
+          plateNos: this.row?.plate_nos,
+          controls: this.controls,
+          threshold: controlNcThreshold(control?.matrix),
+          target: this.row?.target_name,
+        })
+        const workbook = XLSX.utils.book_new()
+        for (const sheet of book.sheets) {
+          XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(sheet.rows), sheet.name)
+        }
+        const out = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
         await downloadGeneratedFile(
           new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-          `${name}-结论.xlsx`,
+          book.filename,
         )
       } catch (error) {
         notifyApiError(error, { messages: { default: '结论导出失败' } })
@@ -2220,9 +2244,11 @@ p.product-hint {
 
 .summary-block {
   margin-top: 16px;
+  max-width: 100%;
 }
 
 .summary-sheet-wrap {
+  max-width: 100%;
   overflow-x: auto;
 }
 

@@ -134,10 +134,12 @@ export function summaryRow(plateNo, plate, { control = false, matrix, positive }
 
 function summaryFileLabel(file) {
   const name = String(file ?? '').trim()
-  if (!name) return '未导入'
-  return name.replace(/\.xlsx$/i, '')
+  if (!name || name === '未导入') return '未导入'
+  const label = name.replace(/\.(xlsx|xls|csv)$/i, '').trim()
+  return label || '未导入'
 }
 
+/** 嵌入 ELISA 结论横表：第一行是文件名，阳性孔和阳性率在下面。对照板列仍由调用方排在前面。 */
 export function summarySheetRows(rows) {
   const plate = ['板号']
   const positive = ['阳性孔']
@@ -148,4 +150,144 @@ export function summarySheetRows(rows) {
     rate.push(row?.rate ?? '—')
   }
   return [plate, positive, rate]
+}
+
+const PLATE_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+const SPECIES_KEYS = ['human', 'cyno', 'mouse', 'dog']
+const POSITIVE_MARK = '√'
+const NEGATIVE_MARK = '×'
+
+function speciesKey(name) {
+  const folded = String(name || '').toLowerCase()
+  let best = null
+  for (const word of SPECIES_KEYS) {
+    const at = folded.indexOf(word)
+    if (at < 0) continue
+    if (!best || at < best.at) best = { word, at }
+  }
+  return best?.word || ''
+}
+
+/** 检测信息里含 human、cyno、mouse、dog 的名称。每种只留第一次出现的完整名称。 */
+export function speciesHeaders(controls) {
+  const seen = new Set()
+  const headers = []
+  for (const item of controls || []) {
+    const name = String(item?.name ?? '').trim()
+    const key = speciesKey(name)
+    if (!key || seen.has(key)) continue
+    seen.add(key)
+    headers.push(name)
+  }
+  return headers
+}
+
+function plateList(value) {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => String(item ?? '').trim()).filter(Boolean)
+}
+
+function bcNumbers(text) {
+  return [...String(text || '').matchAll(/BC-(\d+)/gi)].map((item) => item[1])
+}
+
+/** 文件名里的 BC-数字对上 plate_nos。对不上就用去掉扩展名的文件名。 */
+export function matchPlateLabel(fileName, plateNos) {
+  const stem = summaryFileLabel(fileName)
+  const plates = plateList(plateNos)
+  const fileKeys = new Set(bcNumbers(stem))
+  const matched = plates.filter((plate) => bcNumbers(plate).some((key) => fileKeys.has(key)))
+  if (matched.length === 1) return matched[0]
+  if (matched.length > 1) {
+    const contained = matched.filter((plate) => stem.toLowerCase().includes(plate.toLowerCase()))
+    return (contained.length === 1 ? contained : matched)[0]
+  }
+  const contained = plates.filter((plate) => stem.toLowerCase().includes(plate.toLowerCase()))
+  if (contained.length === 1) return contained[0]
+  if (contained.length > 1) return contained.sort((a, b) => b.length - a.length)[0]
+  return stem || '未导入'
+}
+
+export function plateTailNumber(plateNo) {
+  const match = String(plateNo ?? '').match(/(\d+)\s*$/)
+  return match ? match[1] : String(plateNo ?? '').trim()
+}
+
+export function uploadDayKey(value) {
+  const match = String(value ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})/)
+  return match ? `${match[1]}${match[2]}${match[3]}` : ''
+}
+
+function earliestDay(values) {
+  const days = (values || []).map(uploadDayKey).filter(Boolean).sort()
+  return days[0] || ''
+}
+
+function safeFilePart(value) {
+  const text = String(value ?? '').trim().replace(/[\\/:*?"<>|]/g, '_')
+  return text || '靶点'
+}
+
+export function detectionExportFilename(day, target, tails) {
+  const joined = (Array.isArray(tails) && tails.length ? tails : ['']).join('-')
+  return `【${day || ''}】${safeFilePart(target)}_(${joined})_PCR检测.xlsx`
+}
+
+function excelSheetName(name, used) {
+  const cleaned = String(name || '板').replace(/[:\\/?*[\]]/g, ' ').trim() || '板'
+  const base = cleaned.length > 31 ? cleaned.slice(0, 31) : cleaned
+  let candidate = base
+  let serial = 2
+  while (used.has(candidate)) {
+    const suffix = `~${serial}`
+    candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`
+    serial += 1
+  }
+  used.add(candidate)
+  return candidate
+}
+
+function plateRank(label, plates) {
+  const index = plates.indexOf(label)
+  return index === -1 ? plates.length : index
+}
+
+/** 一块检测板里有吸光度的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。 */
+export function detectionWellRows(plateNo, matrix, threshold, headers) {
+  const positive = positiveMask(matrix, threshold)
+  const names = Array.isArray(headers) ? headers : []
+  const rows = [['编号', ...names]]
+  for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
+    for (let column = 0; column < 12; column += 1) {
+      if (!isNumericWell(matrix?.[rowIndex]?.[column])) continue
+      const mark = positive?.[rowIndex]?.[column] ? POSITIVE_MARK : NEGATIVE_MARK
+      rows.push([`${plateNo}${PLATE_ROW_LABELS[rowIndex]}${column + 1}`, ...names.map(() => mark)])
+    }
+  }
+  return rows
+}
+
+/** 多块检测板合成一个文件。工作表按 plate_nos 的顺序，表名是完整板号。 */
+export function detectionResultBook({ plates, plateNos, controls, threshold, target } = {}) {
+  const headers = speciesHeaders(controls)
+  const known = plateList(plateNos)
+  const ordered = (plates || []).map((plate, index) => ({
+    plate,
+    index,
+    label: matchPlateLabel(plate?.original_name, known),
+  }))
+  ordered.sort((a, b) => plateRank(a.label, known) - plateRank(b.label, known) || a.index - b.index)
+  const used = new Set()
+  const sheets = ordered.map((item) => ({
+    name: excelSheetName(item.label, used),
+    rows: detectionWellRows(item.label, item.plate?.matrix, threshold, headers),
+  }))
+  return {
+    filename: detectionExportFilename(
+      earliestDay(ordered.map((item) => item.plate?.created_at)),
+      target,
+      ordered.map((item) => plateTailNumber(item.label)),
+    ),
+    sheets,
+  }
 }

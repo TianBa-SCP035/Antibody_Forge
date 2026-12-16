@@ -270,6 +270,7 @@ def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, An
         reads.append({
             "file_id": row.id,
             "original_name": row.original_name,
+            "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
             "absorbance": _parse_stored(db, row.storage_path, row.original_name),
         })
     return reads

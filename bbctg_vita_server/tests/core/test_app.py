@@ -3,7 +3,6 @@
 import ast
 import io
 import json
-import re
 import tempfile
 import unittest
 from pathlib import Path

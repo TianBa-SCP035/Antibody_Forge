@@ -887,6 +887,7 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertTrue(control["positive"][0][7])
                 self.assertAlmostEqual(sample["threshold"], 0.10)
                 self.assertTrue(sample["positive"][0][0])
+                self.assertRegex(sample["created_at"], r"^\d{4}-\d{2}-\d{2} ")
                 self.assertIsNone(broken["absorbance"])
                 self.assertIsNone(broken["positive"])
                 placed = detection.add_archive(

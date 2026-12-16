@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, displayDilutions, positiveMask, summaryRow, summarySheetRows } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, positiveMask, speciesHeaders, summaryRow, summarySheetRows } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -111,8 +111,93 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   ])
   assert.deepEqual(summarySheetRows([namedEmpty])[0], ['板号', 'IFNA-H-BC-7'])
   assert.equal(summarySheetRows([{ file: 'IFNA-H-BC-6.XLSX', positive: '2', rate: '10.0%' }])[0][1], 'IFNA-H-BC-6')
-  assert.equal(summarySheetRows([detected])[0].includes('文件'), false)
+  assert.equal(summarySheetRows([{ file: 'B.xls', positive: '—', rate: '—' }])[0][1], 'B')
+  assert.equal(summarySheetRows([{ file: 'C.csv', positive: '—', rate: '—' }])[0][1], 'C')
+  assert.equal(summarySheetRows([{ file: '', positive: '—', rate: '—' }])[0][1], '未导入')
   assert.equal(JSON.stringify(summarySheetRows([detected])).includes('0.50'), false)
+  assert.equal(JSON.stringify(summarySheetRows([control, detected, namedEmpty])).includes('.xlsx'), false)
+  assert.equal(summarySheetRows([detected])[0].includes('文件'), false)
+})
+
+test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称走', () => {
+  assert.deepEqual(speciesHeaders([
+    { name: 'Human IFNA' },
+    { name: 'PC' },
+    { name: 'ISO' },
+  ]), ['Human IFNA'])
+  assert.deepEqual(speciesHeaders([
+    { name: 'cyno IFNA' },
+    { name: 'Human IFNB' },
+    { name: 'HUMAN IFNA' },
+    { name: 'Mouse IgG' },
+    { name: 'dog Fc' },
+  ]), ['cyno IFNA', 'Human IFNB', 'Mouse IgG', 'dog Fc'])
+  assert.equal(matchPlateLabel('IFNA-H-BC-6.xlsx', ['IFNA-BC-6', 'IFNA-BC-7']), 'IFNA-BC-6')
+  assert.equal(matchPlateLabel('IFNA-H-BC-7.xlsx', ['IFNA-BC-6', 'IFNA-BC-7']), 'IFNA-BC-7')
+  assert.equal(matchPlateLabel('IFNA-H-BC-60.xlsx', ['IFNA-BC-6', 'IFNA-BC-60']), 'IFNA-BC-60')
+  assert.equal(matchPlateLabel('IFNA-H-BC-6.xlsx', ['IFNA-BC-6', 'IFNA-BC-60']), 'IFNA-BC-6')
+  assert.equal(matchPlateLabel('自定义板.csv', ['IFNA-BC-6']), '自定义板')
+
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  matrix[0][0] = 0.2
+  matrix[0][1] = 0.1
+  matrix[0][11] = 0.05
+  matrix[1][0] = 0.11
+  const rows = detectionWellRows('IFNA-BC-6', matrix, 0.1, ['Human IFNA', 'cyno IFNA'])
+  assert.deepEqual(rows, [
+    ['编号', 'Human IFNA', 'cyno IFNA'],
+    ['IFNA-BC-6A1', '√', '√'],
+    ['IFNA-BC-6A2', '×', '×'],
+    ['IFNA-BC-6A12', '×', '×'],
+    ['IFNA-BC-6B1', '√', '√'],
+  ])
+  assert.equal(JSON.stringify(rows).includes('✅'), false)
+  assert.equal(rows.some((line) => line[0] === 'IFNA-BC-6A3'), false)
+
+  const later = Array.from({ length: 8 }, () => Array(12).fill(null))
+  later[5][7] = 0.3
+  const book = detectionResultBook({
+    plates: [
+      { original_name: 'IFNA-H-BC-7.xlsx', matrix: later, created_at: '2026-12-16 09:07:34' },
+      { original_name: 'IFNA-H-BC-6.xlsx', matrix, created_at: '2026-12-15 08:00:00' },
+    ],
+    plateNos: ['IFNA-BC-6', 'IFNA-BC-7'],
+    controls: [{ name: 'Human IFNA' }, { name: 'PC' }, { name: 'ISO' }],
+    threshold: 0.1,
+    target: 'IFNA',
+  })
+  assert.equal(book.filename, '【20261215】IFNA_(6-7)_PCR检测.xlsx')
+  assert.deepEqual(book.sheets.map((sheet) => sheet.name), ['IFNA-BC-6', 'IFNA-BC-7'])
+  assert.equal(book.sheets[0].rows[1][0], 'IFNA-BC-6A1')
+  assert.deepEqual(book.sheets[0].rows[0], ['编号', 'Human IFNA'])
+  assert.equal(book.sheets[1].rows[1][0], 'IFNA-BC-7F8')
+  assert.equal(book.sheets[1].rows.length, 2)
+  assert.equal(book.sheets[0].rows[1].length, 2)
+
+  const sample = detectionResultBook({
+    plates: [
+      { original_name: 'KLK7-H-BC-18.xlsx', matrix: later, created_at: '2026-11-14 10:00:00' },
+      { original_name: 'KLK7-H-BC-17.xlsx', matrix, created_at: '2026-11-14 09:00:00' },
+    ],
+    plateNos: ['KLK7-BC-17', 'KLK7-BC-18'],
+    controls: [{ name: 'Human IFNA' }],
+    threshold: 0.1,
+    target: 'KLK7',
+  })
+  assert.equal(sample.filename, '【20261114】KLK7_(17-18)_PCR检测.xlsx')
+  assert.deepEqual(sample.sheets.map((sheet) => sheet.name), ['KLK7-BC-17', 'KLK7-BC-18'])
+  assert.equal(sample.sheets[0].rows[1][0], 'KLK7-BC-17A1')
+
+  const longLabel = `${'N'.repeat(36)}-BC-3`
+  const longBook = detectionResultBook({
+    plates: [{ original_name: 'x-BC-3.xlsx', matrix, created_at: '2026-12-16 00:00:00' }],
+    plateNos: [longLabel],
+    controls: [],
+    threshold: 0.1,
+    target: 'IFNA',
+  })
+  assert.equal(longBook.sheets[0].name.length, 31)
+  assert.equal(longBook.sheets[0].rows[1].length, 1)
 })
 
 test('后续空白稀释度行也是阳性时保留前序最高稀释度，全无稀释度文本才回退为阳性', () => {

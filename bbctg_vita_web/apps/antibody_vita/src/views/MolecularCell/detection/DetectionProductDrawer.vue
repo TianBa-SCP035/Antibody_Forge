@@ -302,12 +302,16 @@
             </div>
             <ElButton size="small" type="success" @click="exportSummary">导出 Excel</ElButton>
           </div>
-          <ElTable :data="summaryRows" border size="small">
-            <ElTableColumn prop="plate" label="板号" width="88" />
-            <ElTableColumn prop="file" label="文件" min-width="180" />
-            <ElTableColumn prop="positive" label="阳性孔" width="88" />
-            <ElTableColumn prop="rate" label="阳性率" width="88" />
-          </ElTable>
+          <div class="summary-sheet-wrap">
+            <table class="summary-sheet">
+              <tbody>
+                <tr v-for="line in summarySheet" :key="line[0]">
+                  <th scope="row">{{ line[0] }}</th>
+                  <td v-for="(cell, cellIndex) in line.slice(1)" :key="cellIndex">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -610,6 +614,9 @@ export default {
       if (!plates.length) rows.push(line('板1', null, false))
       else plates.forEach((plate, index) => rows.push(line(`板${index + 1}`, plate, false)))
       return rows
+    },
+    summarySheet() {
+      return summarySheetRows(this.summaryRows)
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -1217,7 +1224,7 @@ export default {
     },
     async exportSummary() {
       const XLSX = await import('xlsx')
-      const sheet = XLSX.utils.aoa_to_sheet(summarySheetRows(this.summaryRows))
+      const sheet = XLSX.utils.aoa_to_sheet(this.summarySheet)
       const book = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(book, sheet, '结论')
       const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
@@ -2156,6 +2163,36 @@ p.product-hint {
 
 .summary-block {
   margin-top: 16px;
+}
+
+.summary-sheet-wrap {
+  overflow-x: auto;
+}
+
+.summary-sheet {
+  width: max-content;
+  margin-right: auto;
+  border-collapse: collapse;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  text-align: left;
+}
+
+.summary-sheet th,
+.summary-sheet td {
+  padding: 6px 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.summary-sheet tr:first-child th,
+.summary-sheet tr:first-child td {
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-primary);
+  font-weight: 500;
 }
 
 .summary-block .product-card-sub {

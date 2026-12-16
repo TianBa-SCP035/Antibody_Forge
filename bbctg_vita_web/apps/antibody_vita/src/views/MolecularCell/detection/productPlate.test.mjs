@@ -104,6 +104,13 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   })
   assert.equal(noMask.positive, '—')
   assert.equal(noMask.rate, '—')
-  assert.deepEqual(summarySheetRows([control, detected, missing])[0], ['板号', '文件', '阳性孔', '阳性率'])
+  assert.deepEqual(summarySheetRows([control, detected, missing]), [
+    ['板号', 'IFNA-H-对照板', 'IFNA-H-BC-6', '未导入'],
+    ['阳性孔', '—', '1', '—'],
+    ['阳性率', '—', '25.0%', '—'],
+  ])
+  assert.deepEqual(summarySheetRows([namedEmpty])[0], ['板号', 'IFNA-H-BC-7'])
+  assert.equal(summarySheetRows([{ file: 'IFNA-H-BC-6.XLSX', positive: '2', rate: '10.0%' }])[0][1], 'IFNA-H-BC-6')
+  assert.equal(summarySheetRows([detected])[0].includes('文件'), false)
   assert.equal(JSON.stringify(summarySheetRows([detected])).includes('0.50'), false)
 })

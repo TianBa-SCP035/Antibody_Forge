@@ -128,9 +128,20 @@ export function summaryRow(plateNo, plate, { control = false, matrix, positive }
   return { plate: plateNo, file, positive: String(count), rate }
 }
 
+function summaryFileLabel(file) {
+  const name = String(file ?? '').trim()
+  if (!name) return '未导入'
+  return name.replace(/\.xlsx$/i, '')
+}
+
 export function summarySheetRows(rows) {
-  return [
-    ['板号', '文件', '阳性孔', '阳性率'],
-    ...(rows || []).map((row) => [row.plate, row.file, row.positive, row.rate]),
-  ]
+  const plate = ['板号']
+  const positive = ['阳性孔']
+  const rate = ['阳性率']
+  for (const row of rows || []) {
+    plate.push(summaryFileLabel(row?.file))
+    positive.push(row?.positive ?? '—')
+    rate.push(row?.rate ?? '—')
+  }
+  return [plate, positive, rate]
 }

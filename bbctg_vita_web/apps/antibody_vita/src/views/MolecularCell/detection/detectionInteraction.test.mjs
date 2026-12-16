@@ -274,6 +274,13 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(topCard, /align-self:\s*stretch/)
   assert.match(topCard, /box-sizing:\s*border-box/)
   assert.match(topCard, /height:\s*auto/)
+  const summary = template.split('class="summary-block"')[1].split('</section>')[0]
+  assert.match(summary, /class="summary-sheet"/)
+  assert.match(summary, /v-for="line in summarySheet"/)
+  assert.match(summary, /<th scope="row">\{\{ line\[0\] \}\}<\/th>/)
+  assert.doesNotMatch(summary, /ElTableColumn|label="文件"|prop="plate"/)
+  assert.match(productStyle, /\.summary-sheet \{[^}]*width:\s*max-content/)
+  assert.match(product.script.content, /aoa_to_sheet\(this\.summarySheet\)/)
   assert.match(productStyle, /grid-template-rows:\s*subgrid/)
   assert.match(productStyle, /grid-template-columns:\s*18px repeat\(12, minmax\(0, 1fr\)\)/)
   const markStyle = productStyle.split('.control-mark {')[1].split('}')[0]

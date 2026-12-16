@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { conclusionCsv, conclusionRows, displayDilutions } from './productPlate.js'
+import { absorbanceCount, conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows } from './productPlate.js'
 
 test('文件板没有稀释度时用默认八行，手填空着不补', () => {
   assert.deepEqual(displayDilutions(['', '', '', '', '', '', '', ''], true)[0], '100')
@@ -35,4 +35,39 @@ test('结论按同一阈值的阳性孔取最后一行稀释度，等于阈值�
   const csv = conclusionCsv(rows)
   assert.match(csv, /^\uFEFF列,标记,结论\n/)
   assert.match(csv, /4,样品,2500/)
+})
+
+test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率，没导入写未导入', () => {
+  const matrix = [
+    [0.05, 0.2, null, 1.2],
+    [null, null, '', 0.4],
+  ]
+  const positive = [
+    [false, false, false, true],
+    [false, false, false, false],
+  ]
+  const control = summaryRow('对照板', { original_name: 'IFNA-H-对照板.xlsx' }, {
+    control: true,
+    matrix,
+    positive,
+  })
+  assert.deepEqual(control, { plate: '对照板', file: 'IFNA-H-对照板.xlsx', positive: '—', rate: '—' })
+  const detected = summaryRow('板1', { original_name: 'IFNA-H-BC-6.xlsx' }, { matrix, positive })
+  assert.equal(absorbanceCount(matrix), 4)
+  assert.equal(detected.positive, '1')
+  assert.equal(detected.rate, '25.0%')
+  const missing = summaryRow('板2', null, {})
+  assert.deepEqual(missing, { plate: '板2', file: '未导入', positive: '—', rate: '—' })
+  const namedEmpty = summaryRow('板2', { original_name: 'IFNA-H-BC-7.xlsx' }, { matrix: [[null]], positive: null })
+  assert.equal(namedEmpty.file, 'IFNA-H-BC-7.xlsx')
+  assert.equal(namedEmpty.positive, '—')
+  assert.equal(namedEmpty.rate, '—')
+  const noMask = summaryRow('板1', { original_name: 'IFNA-H-BC-6.xlsx' }, {
+    matrix: [[0.2, null, 1.2]],
+    positive: null,
+  })
+  assert.equal(noMask.positive, '—')
+  assert.equal(noMask.rate, '—')
+  assert.deepEqual(summarySheetRows([control, detected, missing])[0], ['板号', '文件', '阳性孔', '阳性率'])
+  assert.equal(JSON.stringify(summarySheetRows([detected])).includes('0.50'), false)
 })

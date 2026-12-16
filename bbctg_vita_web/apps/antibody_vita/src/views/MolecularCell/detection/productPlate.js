@@ -53,3 +53,54 @@ export function conclusionCsv(rows) {
   for (const row of rows || []) lines.push([row.column, row.mark, row.result].map(csvCell).join(','))
   return `\uFEFF${lines.join('\n')}\n`
 }
+
+function isNumericWell(value) {
+  if (typeof value === 'boolean' || value == null || value === '') return false
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value === 'string' && value.trim()) return Number.isFinite(Number(value))
+  return false
+}
+
+export function absorbanceCount(matrix) {
+  let count = 0
+  if (!Array.isArray(matrix)) return 0
+  for (const row of matrix.slice(0, 8)) {
+    const values = Array.isArray(row) ? row : []
+    for (let column = 0; column < 12; column += 1) {
+      if (isNumericWell(values[column])) count += 1
+    }
+  }
+  return count
+}
+
+export function positiveCount(positive) {
+  let count = 0
+  if (!Array.isArray(positive)) return 0
+  for (const row of positive.slice(0, 8)) {
+    const values = Array.isArray(row) ? row : []
+    for (let column = 0; column < 12; column += 1) {
+      if (values[column]) count += 1
+    }
+  }
+  return count
+}
+
+export function summaryRow(plateNo, plate, { control = false, matrix, positive } = {}) {
+  const total = absorbanceCount(matrix)
+  const name = String(plate?.original_name || '').trim()
+  const file = name || '未导入'
+  // 没有吸光度，或服务端没给出阳性掩码，都不能当成全阴。
+  if (control || total <= 0 || !Array.isArray(positive)) {
+    return { plate: plateNo, file, positive: '—', rate: '—' }
+  }
+  const count = positiveCount(positive)
+  const rate = `${((count / total) * 100).toFixed(1)}%`
+  return { plate: plateNo, file, positive: String(count), rate }
+}
+
+export function summarySheetRows(rows) {
+  return [
+    ['板号', '文件', '阳性孔', '阳性率'],
+    ...(rows || []).map((row) => [row.plate, row.file, row.positive, row.rate]),
+  ]
+}

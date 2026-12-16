@@ -235,6 +235,12 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(template, /class="product-file-card"[\s\S]*?@click="downloadOrderFile\(file\)"/)
   assert.match(template, /@click="viewFacs\(file\)"/)
   assert.match(template, /@click="downloadElisa\(plate\)"/)
+  assert.match(template, /阳性是大于对照板两个 NC 平均的两倍/)
+  assert.match(template, /class="od-grid is-plain"/)
+  assert.doesNotMatch(template, /OD≥0\.50|OD >= 0\.50/)
+  for (const plain of template.split('class="od-grid is-plain"').slice(1)) {
+    assert.equal(plain.slice(0, plain.indexOf('od-grid') === -1 ? plain.length : plain.indexOf('od-grid')).includes('is-positive'), false)
+  }
 
   const inputs = template.match(/<ElInput\b[\s\S]*?\/>/g) || []
   assert.ok(inputs.length > 10)

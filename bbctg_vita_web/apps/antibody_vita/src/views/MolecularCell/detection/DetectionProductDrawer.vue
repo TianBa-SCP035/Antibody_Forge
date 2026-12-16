@@ -31,61 +31,56 @@
     </div>
     <p v-if="!embedded" class="product-hint">手填在这张检测单上。不从效价带数据，也不写回效价。二维码编号手填，不生成码。</p>
     <p v-if="editing" class="product-hint">文件上传和删除即时生效，取消仅放弃未保存的修改。</p>
-    <div v-if="embedded" class="product-files">
-      <ElUpload
-        v-if="editing"
-        v-loading="orderFileUploading"
-        class="product-titer-upload"
-        action=""
-        drag
-        multiple
-        :show-file-list="false"
-        :disabled="!row?.id || saving || orderFileUploading"
-        :http-request="uploadOrderFile"
-      >
-        <div class="dragger-wrapper">
-          <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
-          <div class="el-upload__text">拖拽或<em>点击</em>上传</div>
-          <div class="el-upload__tip">效价数据&实验相关文件</div>
-        </div>
-      </ElUpload>
-      <div class="product-file-preview">
-        <h4 class="product-file-preview-title">
-          <span class="title-text"><ElIcon><Files /></ElIcon> 文件预览 <small>File Preview</small></span>
-          <span class="custom-file-badge">{{ previewFiles.length }}</span>
-        </h4>
-        <div class="product-file-grid">
-          <button
-            v-for="file in previewFiles"
-            :key="file.id"
-            type="button"
-            class="product-file-card"
-            @click="downloadOrderFile(file)"
-          >
-            <div class="file-preview-area">
-              <div class="file-icon-box">
-                <ElIcon class="type-icon" :class="fileIconClass(file.original_name)">
-                  <component :is="fileIcon(file.original_name)" />
-                </ElIcon>
-                <span v-if="fileExt(file.original_name)" class="ext-tag">{{ fileExt(file.original_name) }}</span>
-              </div>
-            </div>
-            <div class="file-info-area">
-              <div class="file-name-text" :title="file.original_name">{{ file.original_name }}</div>
-              <div class="file-meta-text">{{ fileDate(file) }}</div>
-            </div>
-          </button>
-          <p v-if="!previewFiles.length" class="product-file-empty">暂无文件数据</p>
-        </div>
-      </div>
-    </div>
-
     <div v-if="loadFailed" class="product-load-error">
       <p>产物详情没有加载出来。</p>
       <ElButton size="small" @click="load">重试</ElButton>
     </div>
     <div v-else v-loading="loading" class="product-body">
-      <div class="product-pair">
+      <div :class="{ 'product-top': embedded }">
+        <section v-if="embedded" class="product-card">
+          <h3 class="product-card-title">文件上传与预览</h3>
+          <p class="product-card-sub">上传检测文件后自动解析吸光度结果</p>
+          <div class="product-file-row">
+            <ElUpload
+              v-if="editing"
+              v-loading="orderFileUploading"
+              class="product-titer-upload"
+              action=""
+              drag
+              multiple
+              :show-file-list="false"
+              :disabled="!row?.id || saving || orderFileUploading"
+              :http-request="uploadOrderFile"
+            >
+              <div class="dragger-wrapper">
+                <ElIcon class="upload-icon"><UploadFilled /></ElIcon>
+                <div class="el-upload__text">拖拽或<em>点击</em>上传</div>
+                <div class="el-upload__tip">效价数据&实验相关文件</div>
+              </div>
+            </ElUpload>
+            <div class="product-file-list">
+              <div v-for="file in previewFiles" :key="file.id" class="product-file-line">
+                <button
+                  type="button"
+                  class="product-file-card"
+                  @click="downloadOrderFile(file)"
+                >
+                  <span class="file-name-text" :title="file.original_name">{{ file.original_name }}</span>
+                  <span class="file-meta-text">{{ fileDate(file) }}</span>
+                </button>
+                <span v-if="fileParsed(file)" class="parsed-tag">已解析</span>
+                <ElButton v-if="editing && file.product_upload" link type="danger" :disabled="saving || orderFileUploading" @click="removeOrderFile(file)">删除</ElButton>
+              </div>
+              <p v-if="!previewFiles.length" class="product-file-empty">暂无文件数据</p>
+            </div>
+          </div>
+        </section>
+        <section :class="{ 'product-card': embedded }">
+          <template v-if="embedded">
+            <h3 class="product-card-title">检测信息</h3>
+            <p class="product-card-sub">产物检测靶标与阳性对照</p>
+          </template>
+          <div class="product-pair">
         <section>
           <div class="section-head">
             <h3>产物检测靶标</h3>
@@ -116,25 +111,25 @@
                 <span v-else class="drawer-readonly">{{ item.batch_no || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="代次" min-width="72">
+            <ElTableColumn v-if="!embedded" label="代次" min-width="72">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.passage" size="small" maxlength="64" :disabled="saving" />
                 <span v-else class="drawer-readonly">{{ item.passage || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="细胞量" min-width="80">
+            <ElTableColumn v-if="!embedded" label="细胞量" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.cell_amount" size="small" maxlength="64" :disabled="saving" />
                 <span v-else class="drawer-readonly">{{ item.cell_amount || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="货号" min-width="80">
+            <ElTableColumn v-if="!embedded" label="货号" min-width="80">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.catalog_no" size="small" maxlength="64" :disabled="saving" />
                 <span v-else class="drawer-readonly">{{ item.catalog_no || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="来源" min-width="88">
+            <ElTableColumn v-if="!embedded" label="来源" min-width="88">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.source" size="small" maxlength="128" :disabled="saving" />
                 <span v-else class="drawer-readonly">{{ item.source || '—' }}</span>
@@ -159,7 +154,7 @@
                 <span v-else class="drawer-readonly">{{ item.name || '—' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="货号批次" min-width="110">
+            <ElTableColumn :label="embedded ? '货号/批次' : '货号批次'" min-width="110">
               <template #default="{ row: item }">
                 <ElInput v-if="editing" v-model="item.catalog_batch" size="small" maxlength="128" :disabled="saving" />
                 <span v-else class="drawer-readonly">{{ item.catalog_batch || '—' }}</span>
@@ -185,13 +180,131 @@
           </ElTable>
         </section>
       </div>
-
-      <div v-if="embedded" class="assay-switch">
-        <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
-        <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
+        </section>
       </div>
 
-      <section v-if="!embedded || assayView === 'elisa'" class="assay-block">
+      <div v-if="embedded" class="section-head assay-head">
+        <div>
+          <h3>ELISA / FACS 结果</h3>
+          <p v-if="assayView === 'elisa'" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
+        </div>
+        <div class="assay-switch">
+          <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
+          <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
+        </div>
+      </div>
+
+      <section v-if="embedded && assayView === 'elisa'" class="assay-block">
+        <div class="plate-pair">
+          <section class="product-card plate-card">
+            <div class="section-head">
+              <h3>对照板 <span class="fixed-tag">固定</span></h3>
+              <span class="well-badge">96 孔</span>
+            </div>
+            <template v-if="controlPlate && hasMatrix(controlPlate)">
+              <p class="file-name">{{ controlPlate.original_name }}</p>
+              <div v-if="sheetOptions(controlPlate).length > 1" class="sheet-switch">
+                <button
+                  v-for="sheet in sheetOptions(controlPlate)"
+                  :key="sheet.index"
+                  type="button"
+                  :class="{ active: currentSheet(controlPlate).index === sheet.index }"
+                  @click="selectSheet(controlPlate, sheet.index)"
+                >{{ sheet.label }}</button>
+              </div>
+              <div class="od-grid is-plain">
+                <div class="od-row od-head">
+                  <span></span>
+                  <span v-for="column in 12" :key="'c' + column">{{ column }}</span>
+                </div>
+                <div v-if="hasMarks(controlPlate)" class="od-row od-head">
+                  <span></span>
+                  <span v-for="(label, markIndex) in wellHeaders(controlPlate)" :key="'cm' + markIndex">{{ label }}</span>
+                </div>
+                <div v-for="(label, rowIndex) in plateRows" :key="'c' + label" class="od-row">
+                  <span class="od-label">{{ label }}</span>
+                  <span v-for="column in 12" :key="'c' + label + column" class="od-cell">{{ formatOd(cellValue(controlPlate, rowIndex, column - 1)) }}</span>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <p v-if="controlPlate && controlPlate.original_name" class="file-name">{{ controlPlate.original_name }}</p>
+              <p class="empty-line">未导入</p>
+            </template>
+          </section>
+          <section class="product-card plate-card">
+            <div class="section-head">
+              <h3>检测板</h3>
+              <div class="plate-tabs">
+                <button
+                  v-for="(item, index) in detectionPlates"
+                  :key="plateKey(item, index)"
+                  type="button"
+                  :class="{ active: isActiveDetection(item, index) }"
+                  @click="selectDetection(item, index)"
+                >板{{ index + 1 }}</button>
+                <button v-if="editing" type="button" class="plate-add" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">+</button>
+              </div>
+              <span class="well-badge">96 孔</span>
+            </div>
+            <div v-if="editing && activeDetection && !activeDetection._fromFile" class="plate-fields">
+              <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(activeDetection, options)">
+                <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(activeDetection, 0)">上传 Excel</ElButton>
+              </ElUpload>
+              <ElButton v-if="activeDetection.has_file" size="small" @click="downloadElisa(activeDetection)">下载</ElButton>
+              <ElButton v-if="editing && activeDetection.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(activeDetection)">去掉 Excel</ElButton>
+              <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(activeDetection)">删除此板</ElButton>
+            </div>
+            <template v-if="activeDetection && hasMatrix(activeDetection)">
+              <p v-if="activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
+              <div v-if="sheetOptions(activeDetection).length > 1" class="sheet-switch">
+                <button
+                  v-for="sheet in sheetOptions(activeDetection)"
+                  :key="sheet.index"
+                  type="button"
+                  :class="{ active: currentSheet(activeDetection).index === sheet.index }"
+                  @click="selectSheet(activeDetection, sheet.index)"
+                >{{ sheet.label }}</button>
+              </div>
+              <div class="od-grid is-plain">
+                <div class="od-row od-head">
+                  <span></span>
+                  <span v-for="column in 12" :key="'d' + column">{{ column }}</span>
+                </div>
+                <div v-if="hasMarks(activeDetection)" class="od-row od-head">
+                  <span></span>
+                  <span v-for="(label, markIndex) in wellHeaders(activeDetection)" :key="'dm' + markIndex">{{ label }}</span>
+                </div>
+                <div v-for="(label, rowIndex) in plateRows" :key="'d' + label" class="od-row">
+                  <span class="od-label">{{ label }}</span>
+                  <span v-for="column in 12" :key="'d' + label + column" class="od-cell">{{ formatOd(cellValue(activeDetection, rowIndex, column - 1)) }}</span>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <p v-if="activeDetection && activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
+              <p class="empty-line">未导入</p>
+            </template>
+          </section>
+        </div>
+        <div class="summary-block">
+          <div class="section-head">
+            <div>
+              <h3>结论（Excel 汇总表）</h3>
+              <p class="product-card-sub">阳性是大于对照板两个 NC 平均的两倍</p>
+            </div>
+            <ElButton size="small" type="success" @click="exportSummary">导出 Excel</ElButton>
+          </div>
+          <ElTable :data="summaryRows" border size="small">
+            <ElTableColumn prop="plate" label="板号" width="88" />
+            <ElTableColumn prop="file" label="文件" min-width="180" />
+            <ElTableColumn prop="positive" label="阳性孔" width="88" />
+            <ElTableColumn prop="rate" label="阳性率" width="88" />
+          </ElTable>
+        </div>
+      </section>
+
+      <section v-if="!embedded" class="assay-block">
         <div class="section-head">
           <h3>ELISA 结果</h3>
           <ElButton v-if="editing" link type="primary" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加一板</ElButton>
@@ -318,7 +431,7 @@
 </template>
 
 <script>
-import { Collection, Document, DocumentCopy, Files, FolderOpened, Grid, Monitor, UploadFilled } from '@element-plus/icons-vue'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
 import { h } from 'vue'
 
@@ -326,6 +439,7 @@ import { notifyApiError } from '#/api/errors'
 import {
   clearDetectionElisa,
   deleteDetectionFacs,
+  deleteDetectionFile,
   downloadDetectionElisa,
   downloadDetectionFacs,
   downloadDetectionFile,
@@ -338,7 +452,7 @@ import {
 import { downloadBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { conclusionCsv, conclusionRows, displayDilutions, wellHeaders as sheetHeaders } from './productPlate'
+import { conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -353,11 +467,6 @@ function blankControl() {
   return { name: '', catalog_batch: '', source: '', concentration: '' }
 }
 
-function extensionOf(name) {
-  const text = String(name || '')
-  return text.includes('.') ? text.split('.').pop().toLowerCase() : ''
-}
-
 function dilutionsOf(value) {
   const rows = DEFAULT_DILUTIONS.slice()
   if (!Array.isArray(value)) return rows
@@ -368,9 +477,6 @@ function dilutionsOf(value) {
 export default {
   name: 'DetectionProductDrawer',
   components: {
-    Collection,
-    Document,
-    DocumentCopy,
     ElButton,
     ElDialog,
     ElDrawer,
@@ -381,10 +487,6 @@ export default {
     ElTableColumn,
     ElTabs,
     ElUpload,
-    Files,
-    FolderOpened,
-    Grid,
-    Monitor,
     ProductSection,
     UploadFilled,
   },
@@ -445,7 +547,7 @@ export default {
       return code
     },
     previewFiles() {
-      return groupDetectionFiles(this.row?.files).preview
+      return groupDetectionFiles(this.row?.files).preview.filter((file) => file?.product_upload)
     },
     displayPlates() {
       const reads = (this.elisaReads || []).map((item) => ({
@@ -465,6 +567,37 @@ export default {
       const named = new Set(reads.filter((item) => item.absorbance?.matrix).map((item) => item.original_name))
       const manual = this.elisa.filter((plate) => !(plate.original_name && named.has(plate.original_name)))
       return [...reads, ...manual]
+    },
+    controlPlate() {
+      const plates = this.displayPlates
+      if (!Array.isArray(plates)) return null
+      return plates.find((plate) => String(plate?.original_name || '').includes('对照板')) || null
+    },
+    detectionPlates() {
+      const plates = this.displayPlates
+      if (!Array.isArray(plates)) return []
+      const control = this.controlPlate
+      return plates.filter((plate) => plate !== control)
+    },
+    activeDetection() {
+      const plates = this.detectionPlates
+      if (!plates.length) return null
+      return plates.find((plate, index) => this.isActiveDetection(plate, index)) || plates[0]
+    },
+    summaryRows() {
+      const line = (plateNo, plate, control) => {
+        const sheet = plate ? this.currentSheet(plate) : {}
+        return summaryRow(plateNo, plate, {
+          control,
+          matrix: sheet?.matrix,
+          positive: Array.isArray(sheet?.positive) ? sheet.positive : plate?.positive,
+        })
+      }
+      const rows = [line('对照板', this.controlPlate, true)]
+      const plates = this.detectionPlates
+      if (!plates.length) rows.push(line('板1', null, false))
+      else plates.forEach((plate, index) => rows.push(line(`板${index + 1}`, plate, false)))
+      return rows
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -536,7 +669,7 @@ export default {
       return `板 ${manualIndex >= 0 ? manualIndex + 1 : index + 1}`
     },
     syncActivePlate() {
-      const plates = this.displayPlates
+      const plates = this.embedded && Array.isArray(this.detectionPlates) ? this.detectionPlates : this.displayPlates
       if (!Array.isArray(plates)) return
       if (!plates.length) {
         this.activePlate = ''
@@ -565,30 +698,45 @@ export default {
         // 文件已经传上，吸光度等下次打开再解析。
       }
     },
-    fileExt(name) {
-      return extensionOf(name).toUpperCase()
+    isActiveDetection(plate, index) {
+      const plates = this.detectionPlates || []
+      if (!plates.length) return false
+      const keys = plates.map((item, itemIndex) => this.plateKey(item, itemIndex))
+      const current = keys.includes(this.activePlate) ? this.activePlate : keys[0]
+      return this.plateKey(plate, index) === current
+    },
+    selectDetection(plate, index) {
+      this.activePlate = this.plateKey(plate, index)
+    },
+    fileParsed(file) {
+      return (this.elisaReads || []).some((item) => item.file_id === file?.id && item.absorbance?.matrix)
+    },
+    async removeOrderFile(file) {
+      if (!this.embedded || !this.canEdit || !this.editing || !this.row?.id || !file?.id || !file.product_upload || this.saving || this.orderFileUploading || this.uploading) return
+      const orderId = this.row.id
+      const seq = this.openSeq
+      try {
+        await ElMessageBox.confirm(`删除 ${file.original_name}？`, '删除文件', { type: 'warning' })
+      } catch {
+        return
+      }
+      if (!this.canEdit || !this.editing || seq !== this.openSeq || this.row?.id !== orderId || this.saving || this.orderFileUploading) return
+      this.orderFileUploading = true
+      try {
+        const saved = await deleteDetectionFile(file.id)
+        if (this.active && seq === this.openSeq && saved?.id === orderId && this.row?.id === orderId) {
+          this.$emit('order-change', saved)
+        }
+        if (this.active && seq === this.openSeq && this.row?.id === orderId) await this.refreshElisaReads(orderId, seq)
+      } catch (error) {
+        if (this.active && seq === this.openSeq) notifyApiError(error, { messages: { default: '删除失败' } })
+      } finally {
+        if (seq === this.openSeq) this.orderFileUploading = false
+      }
     },
     fileDate(file) {
       const raw = String(file?.created_at || '')
       return raw ? raw.split(' ')[0] : ''
-    },
-    fileIcon(name) {
-      const ext = extensionOf(name)
-      if (['xls', 'xlsx', 'csv'].includes(ext)) return Grid
-      if (['doc', 'docx'].includes(ext)) return DocumentCopy
-      if (['ppt', 'pptx'].includes(ext)) return Monitor
-      if (ext === 'pdf') return Collection
-      if (['zip', 'rar', '7z'].includes(ext)) return FolderOpened
-      return Document
-    },
-    fileIconClass(name) {
-      const ext = extensionOf(name)
-      if (['xls', 'xlsx', 'csv'].includes(ext)) return 'excel-color'
-      if (['doc', 'docx'].includes(ext)) return 'word-color'
-      if (['ppt', 'pptx'].includes(ext)) return 'ppt-color'
-      if (ext === 'pdf') return 'pdf-color'
-      if (['zip', 'rar', '7z'].includes(ext)) return 'zip-color'
-      return ''
     },
     resetForClose() {
       this.openSeq = (this.openSeq || 0) + 1
@@ -1054,6 +1202,18 @@ export default {
       if (!rows.length) return
       const name = String(plate?.original_name || 'ELISA结论').replace(/[\\/:*?"<>|]/g, '_')
       downloadBlob(new Blob([conclusionCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${name}-结论.csv`)
+    },
+    async exportSummary() {
+      const XLSX = await import('xlsx')
+      const sheet = XLSX.utils.aoa_to_sheet(summarySheetRows(this.summaryRows))
+      const book = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(book, sheet, '结论')
+      const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
+      const name = String(this.row?.detection_order_id || 'ELISA').replace(/[\\/:*?"<>|]/g, '_')
+      downloadBlob(
+        new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+        `${name}-结论.xlsx`,
+      )
     },
     isPositive(plate, rowIndex, columnIndex) {
       const sheet = this.currentSheet(plate)
@@ -1631,6 +1791,14 @@ p.product-hint {
   font-weight: 600;
 }
 
+.od-grid.is-plain .od-cell,
+.od-grid.is-plain.has-data .od-cell:not(:empty),
+.od-grid.is-plain .od-cell.is-positive {
+  background: var(--el-bg-color);
+  color: var(--el-text-color-primary);
+  font-weight: 400;
+}
+
 .dilution-col {
   display: flex;
   flex-direction: column;
@@ -1709,8 +1877,173 @@ p.product-hint {
   margin: 0 auto;
 }
 
+.product-top,
+.plate-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.product-top {
+  margin-bottom: 12px;
+}
+
+.product-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 10px;
+  background: var(--el-bg-color);
+}
+
+.product-card .product-pair {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.product-card-title {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.product-card-sub {
+  margin: 4px 0 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.product-file-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.product-file-list {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.product-file-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.product-file-list .product-file-card {
+  display: flex;
+  flex: 1;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+}
+
+.product-file-list .product-file-card:hover {
+  border-color: transparent;
+}
+
+.product-file-list .file-name-text {
+  flex: 1;
+}
+
+.product-file-list .file-meta-text {
+  flex: none;
+  margin-top: 0;
+}
+
+.parsed-tag,
+.fixed-tag,
+.well-badge {
+  flex: none;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.parsed-tag {
+  background: var(--el-color-success-light-9);
+  color: var(--el-color-success);
+}
+
+.fixed-tag {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.well-badge {
+  margin-left: auto;
+  border: 1px solid var(--el-border-color);
+  color: var(--el-text-color-secondary);
+}
+
+.assay-head {
+  margin-top: 4px;
+}
+
+.assay-head .assay-switch {
+  margin-top: 0;
+}
+
+.plate-card .section-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plate-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.plate-tabs button {
+  min-width: 36px;
+  padding: 2px 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.plate-tabs button.active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+}
+
+.plate-card .od-row {
+  grid-template-columns: 18px repeat(12, minmax(0, 1fr));
+}
+
+.summary-block {
+  margin-top: 16px;
+}
+
+.summary-block .product-card-sub {
+  margin-bottom: 0;
+}
+
 @container (max-width: 1320px) {
-  .product-pair {
+  .product-pair,
+  .product-top,
+  .plate-pair {
     grid-template-columns: minmax(0, 1fr);
   }
 }

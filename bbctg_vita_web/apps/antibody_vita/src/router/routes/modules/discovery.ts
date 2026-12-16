@@ -44,6 +44,21 @@ const routes: RouteRecordRaw[] = [
         },
       },
       {
+        name: 'DiscoveryPhage',
+        path: '/discovery/phage',
+        component: () => import('#/views/Discovery/phage/PhageList.vue'),
+        meta: {
+          authority: ['discovery.page.workbench'],
+          featureCode: 'menu.discovery.workbench',
+          fullPathKey: false,
+          icon: 'lucide:hexagon',
+          keepAlive: true,
+          order: 5,
+          tabGroup: '/discovery/phage',
+          title: '噬菌体',
+        },
+      },
+      {
         name: 'DiscoveryLegacyWorkbench',
         path: '/discovery/legacy-workbench',
         component: () => import('#/views/Discovery/legacy/LegacyWorkbench.vue'),
@@ -124,17 +139,6 @@ const routes: RouteRecordRaw[] = [
         path: '/antibody-assay',
         redirect: SYNTHESIS_PATH,
         meta: { ...SYNTHESIS_ACCESS, hideInMenu: true, title: '合成与验证' },
-      },
-      {
-        name: 'DiscoveryPhage',
-        path: '/discovery/phage',
-        component: () => import('#/views/common/UnopenedPage.vue'),
-        meta: {
-          authority: ['discovery.page.workbench'],
-          featureCode: 'menu.discovery.workbench',
-          hideInMenu: true,
-          title: '噬菌体',
-        },
       },
       {
         name: 'CellLineOrder',

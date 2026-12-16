@@ -37,13 +37,13 @@ test('按实际菜单顺序列出三级页面，隐藏详情、旧跳转、未�
   const urls = paths(candidates)
   assert.equal(candidates[0].title, '功能设置')
   assert.equal(urls.length, new Set(urls).size)
-  for (const url of ['/serum/blocking', '/serum/lnp-handoff', '/discovery/legacy-workbench',
+  for (const url of ['/serum/blocking', '/serum/lnp-handoff', '/discovery/phage', '/discovery/legacy-workbench',
     '/molecular-cell/group-b', '/molecular-cell/lnp-weekly', '/molecular-cell/mrna-library',
     '/molecular-cell/cell-checkout', '/system/features', '/profile']) {
     assert.ok(urls.includes(url), url)
   }
   for (const url of ['/home', '/serum', '/serum/detail', '/molecular-cell/lnp', '/unknown',
-    '/discovery/flow-pending', '/discovery/phage', '/antibody-assay', '/cell-line-order']) {
+    '/discovery/flow-pending', '/antibody-assay', '/cell-line-order']) {
     assert.ok(!urls.includes(url), url)
   }
   assert.deepEqual(home.defaultQuickNavChoices(candidates), [

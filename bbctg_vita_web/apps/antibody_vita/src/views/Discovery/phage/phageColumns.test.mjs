@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import headerMenu from '#/components/workbench/workbenchHeaderMenu.js'
+import { phageColumns, phageColumnValues, phageDraft, phageHeaderColumns, phageRows } from './phageColumns.ts'
+
+test('噬菌体列表按原表顺序显示 23 列', () => {
+  assert.deepEqual(phageColumns.map(column => column.label), [
+    '项目编号', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
+    '小鼠品系', '剖鼠日期', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
+    '检测阳性率', '检测质控', '单克隆测序质控', 'NGS送测淘洗轮数', 'NGS样品批次',
+    'NGS样品浓度（ng/uL）', 'NGS交接日期', 'NGS质控结论', '项目运行状态',
+  ])
+})
+
+test('首次进入列表和候选均为空，每次新增均为独立的 23 项空表单', () => {
+  assert.deepEqual(phageRows([], {}), [])
+  assert.deepEqual(phageColumnValues([], { field: 'project_status' }).items, [])
+  const draft = phageDraft()
+  assert.equal(Object.keys(draft).length, 23)
+  assert.ok(Object.values(draft).every(value => value === ''))
+  for (const { field } of phageColumns) draft[field] = ` ${field} `
+  const record = phageDraft({ ...draft, id: 42, screening_methods: ['其他'] })
+  assert.deepEqual(Object.values(record), phageColumns.map(column => column.field))
+  draft.project_code = '修改草稿'
+  assert.equal(record.project_code, 'project_code')
+  assert.equal(phageDraft().project_code, '')
+})
+
+test('23 个表头与弹窗字段一一对应，包含三个查询条件', () => {
+  assert.equal(Object.keys(phageHeaderColumns).length, 23)
+  for (const { field, label } of phageColumns) {
+    const column = phageHeaderColumns[field]
+    assert.equal(column.label, label)
+    assert.equal(Boolean(column.top), ['target_name', 'mouse_strain', 'project_status'].includes(field))
+  }
+  assert.equal(phageHeaderColumns.harvest_date.type, 'date')
+  assert.equal(phageHeaderColumns.ngs_date.type, 'date')
+})
+
+const records = [
+  phageDraft({ project_code: 'P10', target_name: 'ABCD', mouse_strain: '甲', project_status: '登记', pm: '一' }),
+  phageDraft({ project_code: 'P2', target_name: 'abc', mouse_strain: '乙', project_status: '归档' }),
+  phageDraft({ project_code: 'P3', target_name: 'XYZ', mouse_strain: '甲', project_status: '归档' }),
+]
+
+test('靶点、品系和项目运行状态只查询本页添加的记录，支持组合、清空和候选计数', () => {
+  const vm = {
+    ...headerMenu.data(),
+    ...headerMenu.methods,
+    headerMenuColumns: phageHeaderColumns,
+    listQuery: { page: 1, limit: 20, target_name: '  abc  ', mouse_strain: '', project_status: '' },
+  }
+  const results = () => phageRows(records, vm.buildHeaderQuery()).map(row => row.project_code)
+  assert.deepEqual(results(), ['P10', 'P2'])
+  vm.changeQuickFilter('mouse_strain', ['甲', '乙'])
+  vm.changeQuickFilter('project_status', '归档')
+  assert.deepEqual(results(), ['P2'])
+  const options = phageColumnValues(records, { ...vm.buildHeaderQuery(), field: 'project_status' })
+  assert.deepEqual(options.items.map(item => item.value).sort(), ['归档', '登记'])
+  vm.changeQuickFilter('mouse_strain', '甲')
+  assert.deepEqual(results(), [])
+  vm.headerClearTop('target_name')
+  assert.deepEqual(results(), ['P3'])
+  vm.headerClearTop('mouse_strain')
+  assert.deepEqual(results(), ['P2', 'P3'])
+  vm.headerClearTop('project_status')
+  assert.deepEqual(results(), ['P10', 'P2', 'P3'])
+  assert.deepEqual(phageColumnValues(records, { field: 'project_status', value_keyword: '档' }).items,
+    [{ value: '归档', count: 2 }])
+})
+
+test('本地表头排序不改变录入顺序，可筛选空白和排除指定值', () => {
+  const sorted = phageRows(records, { sort_field: 'project_code', sort_dir: 'asc' })
+  assert.deepEqual(sorted.map(row => row.project_code), ['P2', 'P3', 'P10'])
+  assert.equal(records[0].project_code, 'P10')
+  const filtered = phageRows(records, { field_filters: [
+    { field: 'pm', condition: { op: 'blank' } },
+    { field: 'project_code', exclude: ['P3'] },
+  ] })
+  assert.deepEqual(filtered, [records[1]])
+})

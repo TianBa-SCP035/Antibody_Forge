@@ -41,6 +41,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 小鼠免疫 | `/serum/workbench`、`/serum/list`、`/serum/detail`、`/serum/edit` 等 | `/api/serum`、`/api/serum/workbench` | 免疫工作台（开做前准备）、实验列表、笼位、方案导出 |
 | 免疫LNP下单中转 | `/serum/lnp-handoff` | `/api/serum/lnp-handoff/*` | 免疫方案本周 LNP 给药待确认中转，确认后写入抗原 LNP 下单与每周需求（已确认）；沿用 `serum.page.detail` 与 `menu.serum.list` |
 | 抗体发现 · 发现工作台 | `/discovery/workbench` | `/api/discovery/workbench` | 剖鼠取细胞与筛选安排；工作台 / Excel |
+| 抗体发现 · 噬菌体 | `/discovery/phage` | 无 | 独立空列表，弹窗填写 23 项，临时记录仅在当前页面查询和展示 |
 | 抗体发现 · 发现旧工作台 | `/discovery/legacy-workbench` | `/api/discovery/legacy-workbench` | 千鼠万抗 21–24 年 Beacon 上机表。工作台 / Excel；有编辑权限才能改已有行的格子 |
 | 抗体发现 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
 | 抗体发现 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不另设一级菜单 |

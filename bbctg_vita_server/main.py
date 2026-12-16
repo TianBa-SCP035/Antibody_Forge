@@ -24,9 +24,6 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         load_database_field_labels(engine)
-        from modules.molecular_cell.detection_synthesis.product import ensure_positive_override_columns
-
-        ensure_positive_override_columns(engine)
         warn_unclassified_write_routes(api_routes())
         if settings.should_start_scheduler:
             start_scheduler()

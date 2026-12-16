@@ -3,7 +3,6 @@
 import copy
 import hashlib
 import json
-import logging
 import math
 import re
 import secrets
@@ -13,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -43,13 +42,6 @@ MISSING_FILE = "这张板还没有Excel"
 MISSING_PRODUCT_FILE = "测序文件不存在"
 MISSING_FACS = "FACS结果不存在"
 _WELL = re.compile(r"^([A-H])([1-9]|1[0-2])$")
-_OVERRIDE_COLUMNS = (
-    ("molecular_detection_file", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
-    ("molecular_detection_elisa", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
-    ("molecular_detection_facs_file", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
-    ("molecular_detection_order", "facs_positive_overrides", "JSON NULL COMMENT '没有FACS文件时的手改阳性孔'"),
-)
-logger = logging.getLogger(__name__)
 MAX_TARGETS = 40
 MAX_CONTROLS = 40
 MAX_PLATES = 20
@@ -732,43 +724,3 @@ def save_well_overrides(
         return _commit_detail(db, order.id)
     raise ValueError("手改孔格式不对")
 
-
-def ensure_positive_override_columns(engine) -> None:
-    """生产启动时给已有产物文件补可空手改 JSON。列已经有就不再加。失败只记日志。"""
-    settings = get_settings()
-    if settings.app_env != "prod" or getattr(engine.dialect, "name", "") != "mysql":
-        return
-    try:
-        with engine.connect() as conn:
-            found = conn.execute(text(
-                """
-                SELECT TABLE_NAME, COLUMN_NAME
-                FROM INFORMATION_SCHEMA.COLUMNS
-                WHERE TABLE_SCHEMA = DATABASE()
-                  AND (
-                    (TABLE_NAME = 'molecular_detection_order' AND COLUMN_NAME = 'facs_positive_overrides')
-                    OR (
-                      TABLE_NAME IN (
-                        'molecular_detection_file',
-                        'molecular_detection_elisa',
-                        'molecular_detection_facs_file'
-                      )
-                      AND COLUMN_NAME = 'positive_overrides'
-                    )
-                  )
-                """
-            )).all()
-            present = {(str(table), str(column)) for table, column in found}
-            for table, column, ddl in _OVERRIDE_COLUMNS:
-                if (table, column) in present:
-                    continue
-                statement = f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
-                try:
-                    conn.execute(text(f"{statement}, ALGORITHM=INSTANT"))
-                    conn.commit()
-                except Exception:
-                    conn.rollback()
-                    conn.execute(text(f"{statement}, ALGORITHM=INPLACE, LOCK=NONE"))
-                    conn.commit()
-    except Exception:
-        logger.exception("手改阳性列没有加上")

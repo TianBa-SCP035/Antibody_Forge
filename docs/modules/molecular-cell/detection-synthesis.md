@@ -71,7 +71,7 @@
 
 列表和详情的送测日期、合成日期未填写时显示「开始」，已有日期时显示「更新」，点击写成当天（北京时间）。没有 `molecular.detection_synthesis.manage`、也不是总管理杨静（工号 BJ1404）的人看不到这个按钮。超级管理员不算。序列分析人紧挨备注右边，有整页编辑码才能改，没有的人只读。备注只给模块管理人和总管理，有编辑权限但没有管理人码的人只显示文字。
 
-测序文件可以上传 zip，也可以直接上传单个文件。zip 只接受未加密的普通 zip（存储或 deflate）。按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`），其他后缀写 `other`。单个文件同样认这四种，认不出写 `other`。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`。目录、`__MACOSX`、`.` 开头的杂项跳过。同名（只看文件名）拒绝。空文件拒绝。再传一份另记一行，上一份留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。压缩包外面只显示一行，点名称或「查看包内」列出包内文件，可以单独下载，也可以下载整包。下载只要页面权限，删除需要编辑权限。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
+测序文件可以上传 zip，也可以直接上传单个文件。单文件和压缩包本身不超过 500MB；包内单个文件解压后不超过 500MB，这一包解压出来的文件合计也不超过 500MB。发现工作台产物实验详情用同一接口上传时带上产物位置，仍按全局上传上限，默认 50MB。ELISA、FACS 结果也是这个全局上限。zip 只接受未加密的普通 zip（存储或 deflate）。按后缀认类型：`abi`（`.ab1` `.abi`）、`fast`（`.fastq` `.fq` `.fasta` `.fa` `.fast`）、`table`（`.xlsx` `.xls` `.csv`）、`clc`（`.clc`），其他后缀写 `other`。单个文件同样认这四种，认不出写 `other`。压缩包本身和包内每个文件各占 `molecular_detection_file` 一行：压缩包 `file_kind=zip`。目录、`__MACOSX`、`.` 开头的杂项跳过。同名（只看文件名）拒绝。空文件拒绝。再传一份另记一行，上一份留着。删压缩包会连这一包里列出的文件一起删；单独删某个文件只删那一行。压缩包外面只显示一行，点名称或「查看包内」列出包内文件，可以单独下载，也可以下载整包。下载只要页面权限，删除需要编辑权限。文件放在现有上传目录 `uploads/detection_synthesis/` 下。
 
 测序单文件、包内文件和发现工作台嵌入的产物附件，支持的格式可点「预览」在线打开。测序单文件点名称优先预览，产物附件点名称仍下载。预览弹窗的「下载原文件」另行请求 DRM 加密下载，不保存预览副本。表格按工作表预览，超过 5000 行或 200 列时显示实际预览范围。
 
@@ -100,7 +100,7 @@
 | `POST` | `/conclude` | 模块管理人或总管理 | 结题，状态改成 `结题`。超级管理员不算 |
 | `POST` | `/handoff_plasmid` | 模块管理人或总管理 | 交接。必填 `synthesis_code`、`synthetic_count`、`batch_label`。超级管理员不算 |
 | `POST` | `/delete` | `molecular.detection_synthesis.manage` | 删除这一张检测单和子表。不删来源转染单，不改转染状态 |
-| `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
+| `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件）。测序文件不超过 500MB；`placement=product` 仍按全局上传上限 |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
 | `GET` | `/files/{file_id}` | 页面，或发现工作台页面 | 下载测序或产物文件（DRM 加密）；带 `X-Vita-Preview: 1` 请求头时供支持的 PDF、图片、Office 和文本文件在线预览 |
 | `POST` | `/product` | 页面，或发现工作台页面 | 当前检测单的产物实验详情。另带 `content_version`：靶标、阳性对照、ELISA 和 FACS 的显示内容，以及附件名、类型、大小。不含路径，不读文件 |

@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
@@ -428,6 +429,90 @@ class DetectionSynthesisTests(DbTestCase):
                     int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFile)) or 0),
                     0,
                 )
+
+    def _upload(self, name, payload, content_type="application/octet-stream"):
+        return SimpleNamespace(filename=name, file=io.BytesIO(payload), content_type=content_type)
+
+    def _file_count(self):
+        return int(self.db.scalar(select(func.count()).select_from(MolecularDetectionFile)) or 0)
+
+    def test_sequencing_upload_accepts_over_50mb_and_rejects_over_500mb(self):
+        self.assertEqual(get_settings().upload_max_mb, 50)
+        self._pcr()
+        row = self._one()
+        payload = b"A" * (get_settings().upload_max_bytes + 1)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                saved = detection.upload_file(
+                    self.db, row.id, self._upload("reads.ab1", payload), uploaded_by="张三",
+                )
+                stored = next(item for item in saved["files"] if item["original_name"] == "reads.ab1")
+                self.assertEqual(stored["byte_size"], len(payload))
+                self.assertFalse(stored["product_upload"])
+                path, name = detection.file_download(self.db, stored["id"])
+                self.assertEqual(name, "reads.ab1")
+                self.assertEqual(Path(path).stat().st_size, len(payload))
+                kept = self._file_count()
+                with self.assertRaisesRegex(ValueError, "不能超过 50MB"):
+                    detection.upload_file(
+                        self.db, row.id, self._upload("plate.xlsx", payload), placement="product",
+                    )
+                with self.assertRaisesRegex(ValueError, "不能超过 50MB"):
+                    product.upload_elisa_file(self.db, 1, self._upload("plate.xlsx", payload))
+                with self.assertRaisesRegex(ValueError, "不能超过 50MB"):
+                    product.upload_facs_file(self.db, row.id, self._upload("plot.fcs", payload))
+                self.assertEqual(self._file_count(), kept)
+
+                class _Claimed:
+                    def __init__(self, size):
+                        self.size = size
+
+                    def __len__(self):
+                        return self.size
+
+                class _Once:
+                    def read(self, n=-1):
+                        return _Claimed(n if isinstance(n, int) and n >= 0 else 0)
+
+                huge = SimpleNamespace(filename="huge.fastq", file=_Once(), content_type="application/octet-stream")
+                with self.assertRaisesRegex(ValueError, "不能超过 500MB"):
+                    detection.upload_file(self.db, row.id, huge, uploaded_by="张三")
+                self.assertEqual(self._file_count(), kept)
+
+    def test_sequencing_archive_member_cap_is_500mb(self):
+        self.assertEqual(detection._member_byte_limit(None), detection.SEQUENCING_UPLOAD_MAX_BYTES)
+        self.assertEqual(detection._member_byte_limit("product"), get_settings().upload_max_bytes * 4)
+        self._pcr()
+        row = self._one()
+        content = _zip_bytes({"read.ab1": b"ABI"})
+        real_infolist = zipfile.ZipFile.infolist
+
+        def declared(size):
+            def infolist(archive):
+                infos = real_infolist(archive)
+                infos[0].file_size = size
+                return infos
+            return infolist
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                with patch.object(zipfile.ZipFile, "infolist", declared(get_settings().upload_max_bytes * 4 + 1)):
+                    saved = detection.add_archive(self.db, row.id, "reads.zip", content, uploaded_by="张三")
+                names = {item["original_name"] for item in saved["files"]}
+                self.assertIn("read.ab1", names)
+                self.assertIn("reads.zip", names)
+                with patch.object(
+                    zipfile.ZipFile, "infolist", declared(detection.SEQUENCING_UPLOAD_MAX_BYTES + 1),
+                ):
+                    with self.assertRaisesRegex(ValueError, "超过大小限制"):
+                        detection.add_archive(self.db, row.id, "over.zip", content, uploaded_by="张三")
+                with patch.object(
+                    zipfile.ZipFile, "infolist", declared(get_settings().upload_max_bytes * 4 + 1),
+                ):
+                    with self.assertRaisesRegex(ValueError, "超过大小限制"):
+                        detection.add_archive(
+                            self.db, row.id, "product.zip", content, uploaded_by="张三", placement="product",
+                        )
 
     def test_progress_starts_at_await_and_save_does_not_touch_pcr(self):
         order = self._pcr()

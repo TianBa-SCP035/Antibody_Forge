@@ -82,6 +82,7 @@ ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
 MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_FILES = 500
+SEQUENCING_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
 _ARCHIVE_CHUNK = 1024 * 1024
 _ALLOWED_COMPRESS = {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
 _JUNK_NAMES = {".DS_Store", "Thumbs.db"}
@@ -656,8 +657,22 @@ def _skip_archive_entry(raw_name: str) -> bool:
     return not base or base in _JUNK_NAMES or base.startswith(".")
 
 
-def _member_byte_limit() -> int:
-    return get_settings().upload_max_bytes * 4
+def _is_product_placement(placement: str | None) -> bool:
+    return (placement or "").strip() == "product"
+
+
+def _outer_byte_limit(placement: str | None) -> int:
+    """测序文件单文件 500MB。产物位置仍用全局上传上限。"""
+    if _is_product_placement(placement):
+        return get_settings().upload_max_bytes
+    return SEQUENCING_UPLOAD_MAX_BYTES
+
+
+def _member_byte_limit(placement: str | None = None) -> int:
+    """测序文件解压后的合计上限，单个成员也不能超过它。产物位置仍用全局上限的 4 倍。"""
+    if _is_product_placement(placement):
+        return get_settings().upload_max_bytes * 4
+    return SEQUENCING_UPLOAD_MAX_BYTES
 
 
 def _read_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
@@ -687,13 +702,13 @@ def _read_capped(archive: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) ->
     return b"".join(chunks)
 
 
-def _archive_members(content: bytes) -> list[tuple[str, str, bytes]]:
+def _archive_members(content: bytes, placement: str | None = None) -> list[tuple[str, str, bytes]]:
     """读出压缩包里的文件。认得出的后缀用原类型，其余记 other。不解析内容。"""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile as exc:
         raise ValueError("压缩包打不开，请上传 zip") from exc
-    uncompressed_limit = _member_byte_limit()
+    uncompressed_limit = _member_byte_limit(placement)
     members: list[tuple[str, str, bytes]] = []
     seen: set[str] = set()
     total = 0
@@ -768,12 +783,12 @@ def add_archive(
     if not content:
         raise ValueError(f"{name}：文件内容为空")
     is_archive = Path(name).suffix.lower() == ARCHIVE_SUFFIX
-    members = _archive_members(content) if is_archive else []
+    members = _archive_members(content, placement) if is_archive else []
     row = load_order(db, order_id, lock=True)
     actor = (uploaded_by or "").strip() or None
     token = secrets.token_hex(8)
     folder = f"detection_synthesis/{row.detection_order_id}/{token}"
-    if (placement or "").strip() == "product":
+    if _is_product_placement(placement):
         folder = f"detection_synthesis/{row.detection_order_id}/product/{token}"
     written: list[Path] = []
     try:
@@ -826,7 +841,7 @@ def upload_file(
     placement: str | None = None,
 ) -> dict[str, Any]:
     name = upload_filename(upload.filename)
-    content = read_limited(upload, label=name)
+    content = read_limited(upload, _outer_byte_limit(placement), label=name)
     return add_archive(
         db, order_id, name, content,
         uploaded_by=uploaded_by, mime_type=upload.content_type, placement=placement,

@@ -54,7 +54,7 @@
           @row-click="openDrawer"
           @row-contextmenu="onWorkbenchRowContextMenu"
         >
-        <ElTableColumn column-key="group_a_order_id" prop="group_a_order_id" label="内部工单号" min-width="148">
+        <ElTableColumn column-key="group_a_order_id" prop="group_a_order_id" label="内部工单号" min-width="152" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_a_order_id" />
           </template>
@@ -121,7 +121,7 @@
             <WorkbenchHeaderLabel label="结束时间" v-bind="headerMenuStates.conclude_date" />
           </template>
           <template #default="{ row }">
-            <span v-if="canManage && !row.conclude_date" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
+            <span v-if="canManage && !row.conclude_date && row.status !== '已取消'" @mousedown.stop @click.stop="stampList(row, 'conclude_date')">
               <ElButton class="list-table-action-btn" plain type="success" :disabled="isStamping(row, 'conclude_date')">完成</ElButton>
             </span>
             <span v-else>{{ row.conclude_date || '' }}</span>
@@ -569,6 +569,8 @@ export default {
       // 浏览器会先删掉制表符、换行、回车，并去掉开头的控制符和空格，再认协议。
       const scheme = raw.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u001F\u0020]+/, '')
       if (/^(javascript|data|vbscript):/i.test(scheme)) return ''
+      if (/^[a-z][a-z\d+.-]*:/i.test(scheme) || scheme.startsWith('//') || scheme.startsWith('/')) return raw
+      if (/^[a-z\d][\w.-]*\.[a-z]{2,}(?:[/:?#]|$)/i.test(scheme)) return `https://${raw}`
       return raw
     },
     canEditField(row, key) {
@@ -1088,18 +1090,32 @@ export default {
   justify-content: space-between;
 }
 
-.file-block + .file-block {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--el-border-color-lighter);
+.file-block {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
 }
 
 .file-title {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
   margin: 0;
   color: var(--el-text-color-primary);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 650;
   line-height: 24px;
+}
+
+.file-title::before {
+  flex-shrink: 0;
+  width: 3px;
+  height: 13px;
+  background: var(--el-color-primary);
+  border-radius: 2px;
+  content: '';
 }
 
 .file-hint {
@@ -1119,21 +1135,43 @@ export default {
 }
 
 .strategy-upload {
-  margin-top: 4px;
+  margin-top: 6px;
 }
 
 .strategy-upload :deep(.el-upload-dragger) {
-  padding: 8px 10px;
+  padding: 8px 12px;
+  background: var(--el-fill-color-lighter);
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
 }
 
 .file-row {
-  margin-top: 4px;
+  padding: 6px 10px;
+  margin-top: 6px;
   font-size: 13px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: 6px;
+}
+
+.file-row:hover {
+  background: var(--el-color-primary-light-9);
+  border-color: var(--el-color-primary-light-7);
 }
 
 .file-row > .list-code-text {
   flex: 1 1 0;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-data-table :deep(td.el-table__cell .cell) {
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .url-field :deep(.el-input) {

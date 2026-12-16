@@ -108,15 +108,15 @@ def delete_row(
 
 
 @router.get("/template", dependencies=[require(PAGE_PERMISSION)])
-def download_template() -> object:
+def download_template(db: Session = Depends(get_db)) -> object:
     output, filename = service.template_workbook()
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/export", dependencies=[require(PAGE_PERMISSION)])
 def export_rows(data: ListRequest | None = None, db: Session = Depends(get_db)) -> object:
     output, filename = service.export_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/import", dependencies=[require(EDIT_PERMISSION, audit="导入对照药合成")])

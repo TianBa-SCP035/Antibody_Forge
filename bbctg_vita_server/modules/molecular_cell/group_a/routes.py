@@ -1,10 +1,11 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
@@ -174,6 +175,6 @@ def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
-def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_file(file_id: int, db: Session = Depends(get_db)) -> Response:
     path, name = service.file_download(db, file_id)
-    return FileResponse(path, filename=name)
+    return encrypted_download(db, path, name)

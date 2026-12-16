@@ -28,7 +28,7 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.group_a import service
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 from utils.clock import today_local
 
 AGR_RE = re.compile(r"^AGR-\d{6}-[A-Z0-9]{6}$")
@@ -1181,6 +1181,7 @@ class GroupAHttpPermissionTests(DbTestCase):
                     if identity.get("is_superuser"):
                         self.assertEqual(client.post(f"{base}/save", json={"id": 1, "mark_started": True}).status_code, 403)
 
+    @mock_download_drm
     def test_page_can_read_and_download_but_only_editors_can_save(self):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/group-a/list", json={}).status_code, 403)
@@ -1194,7 +1195,8 @@ class GroupAHttpPermissionTests(DbTestCase):
             with patch.object(service, "file_download", return_value=(path, path.name)):
                 response = page.get("/api/molecular-cell/group-a/files/1")
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.content, b"a")
+                self.assertEqual(unpack_download(response.content), b"a")
+                self.assertEqual(path.read_bytes(), b"a")
 
         editor = self._make_client({"molecular.page.group_a", "molecular.group_a.edit"})
         saved = editor.post("/api/molecular-cell/group-a/save", json={"project_code": "P1"})

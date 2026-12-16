@@ -17,7 +17,7 @@ from modules.auth.dependencies import get_current_user
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.auth.permissions import UserContext, get_user_context
 from modules.molecular_cell.reference_drug import service
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 REF_RE = re.compile(r"^REF-\d{6}-[A-Z0-9]{6}$")
 SERVICE_SOURCE = open(service.__file__, encoding="utf-8").read()
@@ -536,6 +536,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
 
+    @mock_download_drm
     def test_page_can_read_and_edit_can_store(self):
         denied = self._client(set())
         self.assertEqual(denied.post("/api/molecular-cell/reference-drug/list", json={}).status_code, 403)
@@ -547,7 +548,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/list", json={}).status_code, 200)
         template = page.get("/api/molecular-cell/reference-drug/template")
         self.assertEqual(template.status_code, 200, template.text)
-        headers = [cell.value for cell in next(load_workbook(BytesIO(template.content)).active.iter_rows(max_row=1))]
+        headers = [cell.value for cell in next(load_workbook(BytesIO(unpack_download(template.content))).active.iter_rows(max_row=1))]
         self.assertEqual(headers, list(service.TEMPLATE_HEADERS))
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/export", json={}).status_code, 422)
         self.assertEqual(page.post("/api/molecular-cell/reference-drug/save", json={}).status_code, 403)
@@ -638,7 +639,7 @@ class ReferenceDrugHttpTests(DbTestCase):
         self.assertEqual(finished.json()["data"]["antibody_name"], "点完成")
         exported = page.post("/api/molecular-cell/reference-drug/export", json={"ids": [body["id"]]})
         self.assertEqual(exported.status_code, 200, exported.text)
-        sheet_rows = list(load_workbook(BytesIO(exported.content)).active.iter_rows(values_only=True))
+        sheet_rows = list(load_workbook(BytesIO(unpack_download(exported.content))).active.iter_rows(values_only=True))
         self.assertEqual(list(sheet_rows[0]), list(service.PAGE_HEADERS))
         self.assertEqual(len(sheet_rows), 2)
         self.assertEqual(sheet_rows[1][2], "手建")

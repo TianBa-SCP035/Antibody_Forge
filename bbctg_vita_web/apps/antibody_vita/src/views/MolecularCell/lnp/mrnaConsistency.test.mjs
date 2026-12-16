@@ -33,7 +33,7 @@ hooks.deregister()
 const source = (file) => readFileSync(new URL(file, import.meta.url), 'utf8')
 const columns = runInNewContext(
   `${source('./mrnaColumns.js').replace(/^import .*$/m, '').replaceAll('export const ', 'const ')}
-   ;({ FIELDS, HEADER_MENU_COLUMNS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE })`,
+   ;({ FIELDS, HEADER_MENU_COLUMNS, MRNA_CATEGORIES, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE })`,
   { ...schema, createColumnOrder: () => null },
 )
 const { descriptor } = parse(source('./MrnaLibrary.vue'))
@@ -263,4 +263,35 @@ test('库存路由切换复用现有保存队列，失败不自动重发或关�
   assert.equal(calls, 1)
   assert.equal(vm.drawerVisible, true)
   assert.equal(vm.editingId, 1)
+})
+
+test('抽屉改浓度或入库总量后同步推进自动带出的下单量基线，校验库编号与出库量大于零', async () => {
+  const vm = page({
+    save(payload) {
+      return {
+        ...row(1),
+        conc: payload.conc ?? '1.0',
+        order_qty: '300',
+        tube_volume: '136',
+        tube_count: '2',
+        inbound_total: '272',
+        stock_total: '272',
+        stock_alert: false,
+      }
+    },
+  })
+  await vm.openDrawer(vm.list[0])
+  vm.editingRow.conc = '1.0'
+  await vm.saveManual('conc')
+  assert.equal(vm.editingRow.order_qty, '300')
+  assert.equal(vm.rowBaselines.get(1).order_qty, '300')
+
+  vm.editingRow.library_no = 'm123'
+  assert.equal(vm.normalizeDrawerValue(vm.editingRow, 'library_no'), false)
+  assert.equal(vm.editingRow.library_no, 'M1')
+
+  vm.checkoutVisible = true
+  vm.checkoutQuantity = '0.0'
+  await vm.submitCheckout()
+  assert.equal(vm.checkoutError, '出库量要写成大于 0 的数字')
 })

@@ -230,7 +230,7 @@ def primer_export(
     from utils.excel import xlsx_response
 
     output, filename = service.export_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/plates", dependencies=[require(*OPTION_PERMISSIONS)])

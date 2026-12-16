@@ -98,7 +98,7 @@
 | `POST` | `/delete` | `molecular.detection_synthesis.manage` | 删除这一张检测单和子表。不删来源转染单，不改转染状态 |
 | `POST` | `/files/upload` | 编辑 | 表单字段 `order_id`、`file`（一个 zip 或单个文件） |
 | `POST` | `/files/delete` | 编辑 | 按文件 ID 删除 |
-| `GET` | `/files/{file_id}` | 页面，或发现工作台页面 | 下载测序文件 |
+| `GET` | `/files/{file_id}` | 页面，或发现工作台页面 | 下载测序文件（DRM 加密落盘）；带 `preview=1` 与 `X-Vita-Preview: 1` 头时供 PDF/图片/Office/文本在线预览 |
 | `POST` | `/product` | 页面，或发现工作台页面 | 当前检测单的产物实验详情。另带 `content_version`：靶标、阳性对照、ELISA 和 FACS 的显示内容，以及附件名、类型、大小。不含路径，不读文件 |
 | `POST` | `/product/save` | 编辑 | 保存靶标、阳性对照和 ELISA 板信息。可带打开时的 `content_version`，在检测单行锁内写入前比对；不一致返回 HTTP 409，不改已有行和附件。不带版本时仍按原样保存 |
 | `POST` | `/product/elisa/upload` | 编辑 | 表单字段 `plate_id`、`file`，可带 `content_version` |

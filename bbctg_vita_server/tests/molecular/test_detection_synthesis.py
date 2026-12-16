@@ -19,6 +19,7 @@ from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError, setup_exception_handlers
 from models.discovery import DiscoverySynthesisOrder
 from models.supernatant import SynthesisSupernatantWell
+from models.target import Target
 from models.molecular_cell import (
     MolecularDetectionControl,
     MolecularDetectionElisa,
@@ -54,6 +55,7 @@ def _zip_bytes(members: dict[str, bytes]) -> bytes:
 
 class DetectionSynthesisTests(DbTestCase):
     tables = (
+        Target,
         DiscoverySynthesisOrder,
         SynthesisSupernatantWell,
         MolecularGroupAOrder,
@@ -851,6 +853,8 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(parsed["headers"][4], "ISO")
         self.assertEqual(parsed["headers"][7], "PC1")
         self.assertAlmostEqual(absorbance.nc_threshold(parsed), 0.10)
+        self.assertIsNone(absorbance.nc_threshold({"headers": ["NC", "NC"], "matrix": [[0.0, 0.0]]}))
+        self.assertIsNone(absorbance.nc_threshold({"headers": ["NC", "NC"], "matrix": [[-0.02, -0.01]]}))
         self.assertEqual(parsed["matrix"][1][1], 5.0)
         self.assertEqual(parsed["wavelength"], 450)
         tied = absorbance.matrix_mask([[2] + [None] * 11], 2)

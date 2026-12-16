@@ -2,6 +2,7 @@
 
 import json
 import unittest
+from unittest.mock import patch
 
 from sqlalchemy import BigInteger, create_engine, event
 from sqlalchemy.dialects.mysql import BIGINT as MYSQL_BIGINT
@@ -13,6 +14,20 @@ from sqlalchemy.pool import StaticPool
 from sqlalchemy.schema import CreateIndex
 
 from db.session import Base
+
+
+def mock_download_drm(test):
+    """业务导出测试不访问真实 DRM；用可识别的测试封装区分下载和原件。"""
+    def seal(_db, path):
+        path.write_bytes(b"TEST-DRM:" + path.read_bytes()[::-1])
+
+    return patch("integrations.drm_service._encrypt_download", new=seal)(test)
+
+
+def unpack_download(content: bytes) -> bytes:
+    if not content.startswith(b"TEST-DRM:"):
+        raise AssertionError("下载未经过 DRM")
+    return content[len(b"TEST-DRM:"):][::-1]
 
 
 @compiles(BigInteger, "sqlite")

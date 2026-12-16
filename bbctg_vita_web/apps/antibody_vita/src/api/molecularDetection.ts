@@ -82,6 +82,10 @@ export function downloadDetectionFile(id: number) {
   } as Parameters<typeof requestClient.download>[1]);
 }
 
+export function detectionFilePreviewUrl(id: number) {
+  return `/api${BASE}/files/${id}`;
+}
+
 export function fetchDetectionProduct(id: number) {
   return requestClient.post(`${BASE}/product`, { id }, skipGlobalErrorHandler);
 }
@@ -130,8 +134,9 @@ export function deleteDetectionFacs(id: number, version?: string) {
   return requestClient.post(`${BASE}/product/facs/delete`, { id, content_version: version || undefined }, skipGlobalErrorHandler);
 }
 
-export function downloadDetectionFacs(id: number) {
+export function downloadDetectionFacs(id: number, preview = false) {
   return requestClient.download(`${BASE}/product/facs/${id}`, {
+    headers: preview ? { 'X-Vita-Preview': '1' } : {},
     method: 'GET',
     timeout: UPLOAD_TIMEOUT,
     responseReturn: 'body',

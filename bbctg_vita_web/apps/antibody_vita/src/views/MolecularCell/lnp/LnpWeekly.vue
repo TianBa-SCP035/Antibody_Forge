@@ -10,12 +10,9 @@
         :disabled="importing || !weekStart"
         :http-request="uploadSheet"
       >
-        <ElButton :icon="Upload" :loading="importing">批量上传</ElButton>
+        <ElButton :icon="Upload" :loading="importing" title="按要打的日期、项目编号、靶点、种属匹配本周记录回填包封率、质控浓度、粒径；空单元格不覆盖">批量上传</ElButton>
       </ElUpload>
-      <details v-if="canEdit" class="page-subtitle">
-        <summary>批量上传说明</summary>
-        包封率、质控浓度、粒径要按要打的日期、项目编号、靶点、种属在这一周里对上一条才写。少一列、对不上或对上多行，整份不写。空单元格不覆盖。
-      </details>
+      <span v-if="canEdit" class="ops-inline-hint">批量上传按「日期 + 项目编号 + 靶点 + 种属」唯一匹配回填质控，空单元格不覆盖</span>
     </AdvancedOpsBar>
     <WorkbenchPageHeader
       title="每周需求推送"
@@ -97,7 +94,7 @@
         @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn width="220" align="center" label="导出">
+        <ElTableColumn :width="exportColumnWidth" align="center" label="导出">
           <template #header>
             <ElCheckbox
               :model-value="allExportableChecked"
@@ -133,32 +130,34 @@
             </span>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="order_kind" label="类型" width="88" />
-        <ElTableColumn column-key="dose_date" label="要打的日期" width="168">
+        <ElTableColumn prop="order_kind" label="类型" width="88" align="center" show-overflow-tooltip />
+        <ElTableColumn column-key="dose_date" label="要打的日期" width="160" align="center">
           <template #header><WorkbenchHeaderLabel label="要打的日期" v-bind="headerMenuStates.dose_date" /></template>
           <template #default="{ row }">
-            <span>{{ showText(row.dose_date) }}</span>
-            <span v-if="row.boost_label" class="boost-tag">冲击</span>
+            <div class="dose-date-cell">
+              <span class="dose-date-text">{{ showText(row.dose_date) }}</span>
+              <span v-if="row.boost_label" class="boost-tag">冲击</span>
+            </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="120" show-overflow-tooltip>
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="124" align="center" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" /></template>
         </ElTableColumn>
-        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="108" show-overflow-tooltip>
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="132" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" /></template>
         </ElTableColumn>
-        <ElTableColumn column-key="species" prop="species" label="种属" min-width="92" show-overflow-tooltip>
+        <ElTableColumn column-key="species" prop="species" label="种属" min-width="92" align="center" show-overflow-tooltip>
           <template #header><WorkbenchHeaderLabel label="种属" v-bind="headerMenuStates.species" /></template>
         </ElTableColumn>
-        <ElTableColumn prop="single_amount" label="单次免疫量" width="110" />
-        <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
+        <ElTableColumn prop="single_amount" label="单次免疫量" width="112" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="immune_times" label="免疫次数" width="88" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="lipid" label="脂质" min-width="110" show-overflow-tooltip />
         <ElTableColumn prop="other_component" label="其它添加组分" min-width="130" show-overflow-tooltip />
         <ElTableColumn prop="segment_choice" label="区段选择" min-width="120" show-overflow-tooltip />
-        <ElTableColumn label="mRNA类型" min-width="148">
+        <ElTableColumn label="mRNA类型" min-width="156">
           <template #default="{ row }">
-            <div class="mrna-cell">
-              <span>{{ showText(row.rna_kind) }}</span>
+            <div class="mrna-cell" :title="showText(row.rna_kind)">
+              <span class="mrna-kind-text">{{ showText(row.rna_kind) }}</span>
               <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
             </div>
           </template>
@@ -515,6 +514,7 @@ function weeksOverlapping(year, month) {
 
 export default {
   name: 'LnpWeekly',
+  listFilterKey: 'lnpWeekly',
   mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
   components: {
     AdvancedOpsBar,
@@ -651,6 +651,9 @@ export default {
     },
     exportableRows() {
       return this.list.filter((row) => this.canExportRow(row))
+    },
+    exportColumnWidth() {
+      return this.list.some((row) => row?.exported_on) ? 184 : 68
     },
     allExportableChecked() {
       return this.exportableRows.length > 0 && this.exportableRows.every((row) => this.checkedIds.includes(row.id))
@@ -858,7 +861,9 @@ export default {
       // 月初的跨月周属于上个月；自动定位只选本月的周一，仍可手动选跨月周。
       const prefix = isoDate(new Date(this.year, this.month - 1, 1)).slice(0, 7)
       const monday = isoDate(preferred)
-      this.pickedWeek = monday.startsWith(prefix) ? monday : this.weekOptions.find(item => item.start.startsWith(prefix)).start
+      this.pickedWeek = monday.startsWith(prefix)
+        ? monday
+        : (this.weekOptions.find((item) => item.start.startsWith(prefix))?.start || this.weekOptions[0]?.start || monday)
       this.onWeekChange()
     },
     onWeekChange() {
@@ -1281,9 +1286,21 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
-summary {
-  cursor: pointer;
-  color: var(--el-color-primary);
+.list-data-table :deep(td.el-table__cell .cell) {
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-data-table :deep(td.num-col-cell .cell) {
+  font-variant-numeric: tabular-nums;
+}
+
+.ops-inline-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .week-year,
@@ -1307,9 +1324,11 @@ summary {
 
 .exported-cell {
   display: inline-flex;
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: center;
   color: var(--el-text-color-secondary);
+  white-space: nowrap;
 }
 
 :global(.lnp-weekly-dialog.el-dialog) {
@@ -1328,34 +1347,65 @@ summary {
   margin: 8px 0 0;
 }
 
+.dose-date-cell {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.dose-date-text {
+  font-variant-numeric: tabular-nums;
+}
+
 .boost-tag {
-  margin-left: 6px;
-  color: #6d28d9;
+  padding: 0 5px;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 18px;
+  color: var(--vita-king-fg, var(--el-color-primary));
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 4px;
 }
 
 .mrna-cell {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  gap: 6px;
   align-items: center;
-  overflow-wrap: anywhere;
-  word-break: normal;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.mrna-kind-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .type-mismatch {
-  margin-left: 4px;
-  color: var(--el-color-danger-dark-2);
-  font-size: 12px;
+  flex: none;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 4px;
 }
 
 :deep(.el-table__body tr.is-boost-row td.el-table__cell),
 :deep(.el-table--striped .el-table__body tr.is-boost-row.el-table__row--striped td.el-table__cell) {
-  background-color: #f4f0ff;
+  background-color: var(--vita-king-bg, var(--el-color-primary-light-9));
 }
 
 :deep(.el-table__body tr.is-boost-row:hover > td.el-table__cell),
 :deep(.el-table__body tr.is-boost-row.hover-row > td.el-table__cell) {
-  background-color: #ebe4ff;
+  background-color: color-mix(in srgb, var(--vita-king-border, var(--el-color-primary-light-7)) 38%, var(--vita-king-bg, var(--el-color-primary-light-9)));
 }
 
 .sample-tag {

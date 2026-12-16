@@ -1,5 +1,3 @@
-from urllib.parse import quote
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy import select
@@ -8,6 +6,7 @@ from sqlalchemy.orm import Session
 from core.errors import NotFoundError
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import PREVIEW_HEADERS, PreviewHeader, encrypted_download
 from models.immunology import SerumImmProject
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
@@ -33,14 +32,6 @@ def _parse_export_ids(data: dict) -> list:
     if not ids and data.get("id") is not None:
         ids = [data["id"]]
     return ids
-
-
-def _attachment_response(content: bytes, filename: str, media_type: str) -> Response:
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
 
 
 @router.post("/stats", dependencies=[require("serum.page.list")])
@@ -228,7 +219,7 @@ def export_list(
     from utils.excel import xlsx_response
 
     output, filename = service.export_list_workbook(db, data or {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/export_mouse", dependencies=[require("serum.mouse.export"), audit_quiet()])
@@ -237,11 +228,7 @@ def export_mouse(
     db: Session = Depends(get_db),
 ) -> Response:
     output, filename = service.export_mouse_workbook(db, data or {})
-    return Response(
-        content=output.getvalue(),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
+    return encrypted_download(db, output.getvalue(), filename)
 
 
 @router.post("/export_scheme", dependencies=[require("serum.page.detail"), audit_quiet()])
@@ -252,19 +239,15 @@ def export_scheme(
     ids = _parse_export_ids(data)
     if not ids:
         raise HTTPException(status_code=400, detail="请提供项目 ID")
-    output, filename, export_type = scheme_export.export_scheme_response(db, ids)
-    media_type = (
-        "application/zip"
-        if export_type == "zip"
-        else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
-    return _attachment_response(output.getvalue(), filename, media_type)
+    output, filename, _ = scheme_export.export_scheme_response(db, ids)
+    return encrypted_download(db, output.getvalue(), filename)
 
 
 @router.post("/export_scheme_pdf", dependencies=[require("serum.page.detail"), audit_quiet()])
 def export_scheme_pdf(
     data: dict,
     db: Session = Depends(get_db),
+    preview: PreviewHeader = False,
 ) -> Response:
     ids = _parse_export_ids(data)
     if not ids:
@@ -275,7 +258,9 @@ def export_scheme_pdf(
         detail = str(exc)
         status_code = 503 if "LibreOffice" in detail else 500
         raise HTTPException(status_code=status_code, detail=detail) from exc
-    return _attachment_response(output.getvalue(), filename, "application/pdf")
+    if preview:
+        return Response(output.getvalue(), media_type="application/pdf", headers=PREVIEW_HEADERS)
+    return encrypted_download(db, output.getvalue(), filename)
 
 
 def _require_project_save_permission(db: Session, user: SysUser, context: UserContext, data: dict) -> None:

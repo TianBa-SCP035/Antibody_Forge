@@ -1,9 +1,7 @@
 from typing import Annotated, Literal
-from urllib.parse import quote
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -17,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
-from integrations.drm_service import prepare_office_download_file, remove_temp_file
+from integrations.drm_service import PREVIEW_HEADERS, PreviewHeader, encrypted_download, image_response
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import (
@@ -456,7 +454,7 @@ def export_orders(
     output, filename = service.export_list_workbook(
         db, data.model_dump() if data else {}, scope, sample_only=sample_only, closed=_closed(context),
     )
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/handoff", dependencies=[require(*HANDOFF_PERMISSIONS, audit="交接发现安排至文库构建")])
@@ -660,9 +658,10 @@ def cell_checkout_item_qc_image_get(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
-) -> FileResponse:
+    preview: PreviewHeader = False,
+) -> Response:
     path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope, closed=_closed(context))
-    return FileResponse(path, filename=name)
+    return image_response(db, path, name, preview)
 
 
 @router.post(
@@ -703,9 +702,10 @@ def cell_checkout_request_qc_image_get(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
-) -> FileResponse:
+    preview: PreviewHeader = False,
+) -> Response:
     path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope, closed=_closed(context))
-    return FileResponse(path, filename=name)
+    return image_response(db, path, name, preview)
 
 
 @router.post("/files/list", dependencies=[require(DETAIL_PERMISSION), audit_quiet("刷新质检核对", "library_file")])
@@ -806,7 +806,6 @@ def file_update(
 
 @router.get("/files/download", dependencies=[require(DETAIL_PERMISSION)])
 def file_download(
-    background_tasks: BackgroundTasks,
     id: int | None = Query(default=None),
     file_id: int | None = Query(default=None),
     preview: bool = False,
@@ -816,6 +815,7 @@ def file_download(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
+    inline: PreviewHeader = False,
 ):
     if file_id:
         original_name, file_path = service.get_stored_file(db, file_id, scope, closed=_closed(context))
@@ -824,33 +824,18 @@ def file_download(
         original_name = record.original_name
     else:
         raise ValueError("缺少文件")
-    if thumb:
+    if inline and thumb:
         thumbnail = service.create_thumbnail(file_path, w, h)
         if thumbnail:
             output, media_type = thumbnail
-            return StreamingResponse(output, media_type=media_type)
+            return StreamingResponse(output, media_type=media_type, headers=PREVIEW_HEADERS)
     recognized = TRACE_EXTENSIONS | service.INLINE_PREVIEW_EXTENSIONS
     suffix = preview_extension(file_path.name, original_name, recognized)
     if preview and suffix in TRACE_EXTENSIONS:
         return service.read_trace_preview(file_path)
-    is_inline_preview = preview and suffix in service.INLINE_PREVIEW_EXTENSIONS
-    serve_path = file_path
-    temp_path = None
-    if not is_inline_preview:
-        serve_path, temp_path = prepare_office_download_file(db, file_path, original_name)
-        if temp_path is not None:
-            background_tasks.add_task(remove_temp_file, temp_path)
-    return FileResponse(
-        serve_path,
-        filename=original_name,
-        media_type=None,
-        headers={
-            "Content-Disposition": (
-                f"{'inline' if is_inline_preview else 'attachment'}; "
-                f"filename*=UTF-8''{quote(original_name)}"
-            )
-        },
-    )
+    if inline and preview and suffix in service.INLINE_PREVIEW_EXTENSIONS:
+        return FileResponse(file_path, filename=original_name, headers=PREVIEW_HEADERS)
+    return encrypted_download(db, file_path, original_name)
 
 
 @router.post("/inbound", dependencies=[require(EDIT_PERMISSION, audit="文库一键入库")])
@@ -943,13 +928,7 @@ def download_inbound_image(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
+    preview: PreviewHeader = False,
 ):
     original_name, file_path = inbound.image_file(db, image_id, scope, closed=_closed(context))
-    return FileResponse(
-        file_path,
-        filename=original_name,
-        media_type=None,
-        headers={
-            "Content-Disposition": f"inline; filename*=UTF-8''{quote(original_name)}",
-        },
-    )
+    return image_response(db, file_path, original_name, preview)

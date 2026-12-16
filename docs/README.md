@@ -27,7 +27,6 @@
 | 抗体发现 · 发现工作台 | [modules/discovery/workbench.md](./modules/discovery/workbench.md) |
 | 抗体发现 · 发现旧工作台 | [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md) |
 | 抗体发现 · 合成与验证 | [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md) |
-| 抗体发现 · 分包统计 | [modules/discovery/ngs.md](./modules/discovery/ngs.md) |
 | 抗体发现 · NGS测序 | [modules/discovery/ngs.md](./modules/discovery/ngs.md) |
 | 分子与细胞 · 文库构建 | [modules/molecular-cell/library-construction.md](./modules/molecular-cell/library-construction.md) |
 | 分子与细胞 · 引物库 | [modules/molecular-cell/primer-library.md](./modules/molecular-cell/primer-library.md) |
@@ -42,7 +41,7 @@
 | 工单数据回传接口（对外协议） | [modules/mega-automation/order-experiment-sync-api.md](./modules/mega-automation/order-experiment-sync-api.md) |
 | 上清板布局接收接口（对外协议） | [modules/discovery/supernatant-receive-api.md](./modules/discovery/supernatant-receive-api.md) |
 
-免疫实验列表、效价数据、效价实验列表、阻断实验、细胞库存暂无独立模块文档，路由前缀见 [overview.md](./overview.md)，权限见 [auth-permissions.md](./auth-permissions.md)。
+免疫实验列表、效价数据、效价实验列表、阻断实验、免疫 LNP 下单中转、细胞库存、分包统计、细胞系构建（细胞下单 / 盘库与查询）暂无独立模块文档，路由前缀见 [overview.md](./overview.md)，权限见 [auth-permissions.md](./auth-permissions.md)。
 
 代码：`bbctg_vita_server/` 后端 · `bbctg_vita_web/apps/antibody_vita/` 前端 · `config/` 环境配置 · `repository/` 运行时文件。
 

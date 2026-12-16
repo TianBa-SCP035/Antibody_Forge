@@ -147,7 +147,7 @@ def reverse_single_mrna(single_amount: Any, lipid: Any) -> Decimal | None:
     if not lipid_text:
         return None
     base = parse_quantity(single_amount)
-    if base is None:
+    if base is None or base < 0:
         return None
     if lipid_text == "ALC":
         return base * 2 + Decimal(136)

@@ -1018,6 +1018,15 @@
               @click="notifyLocked(drawerLockReason(field))"
             />
           </div>
+          <div v-if="field.key === 'strategy_url' && strategyHref(editingRow?.strategy_url)" class="strategy-open-row">
+            <a
+              class="strategy-open-link"
+              :href="strategyHref(editingRow.strategy_url)"
+              target="_blank"
+              rel="noopener noreferrer"
+              @click.stop
+            >打开策略地址</a>
+          </div>
 
           <div
             v-if="fieldDrift(editingRow, field.key)"
@@ -2118,6 +2127,15 @@ export default {
     },
     usesSheetCellSlot(column) {
       return column?.key !== 'status' || this.flowPending
+    },
+    strategyHref(value) {
+      const raw = String(value || '').trim()
+      if (!raw) return ''
+      const scheme = raw.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u001F\u0020]+/, '')
+      if (/^(javascript|data|vbscript):/i.test(scheme)) return ''
+      if (/^[a-z][a-z\d+.-]*:/i.test(scheme) || scheme.startsWith('//') || scheme.startsWith('/')) return raw
+      if (/^[a-z\d][\w.-]*\.[a-z]{2,}(?:[/:?#]|$)/i.test(scheme)) return `https://${raw}`
+      return raw
     },
     async handleListExport() {
       const api = this.$options.workbenchApi
@@ -4652,6 +4670,18 @@ html.dark .drift-adopt-btn:hover {
   line-height: 1.35;
   text-overflow: clip;
   white-space: pre-line;
+}
+.strategy-open-row {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.strategy-open-link {
+  color: var(--el-color-primary);
+  text-decoration: none;
+}
+.strategy-open-link:hover {
+  text-decoration: underline;
 }
 .sheet-wrap :deep(.vxe-body--column.cell-line-sheet) {
   height: auto !important;

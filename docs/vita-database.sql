@@ -179,7 +179,10 @@ CREATE TABLE IF NOT EXISTS cell_line_order (
   infection_date DATE NULL COMMENT '感染日期',
   remarks VARCHAR(2000) NULL COMMENT '备注',
   created_by BIGINT NOT NULL COMMENT '创建人ID',
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  KEY idx_cell_line_order_registration_date (registration_date),
+  KEY idx_cell_line_order_project_no (project_no),
+  KEY idx_cell_line_order_ordered_by (ordered_by)
 ) COMMENT='细胞下单记录';
 
 -- ---------------------------------------------------------------------------
@@ -1421,7 +1424,7 @@ CREATE TABLE IF NOT EXISTS molecular_group_a_order (
   strategy_url VARCHAR(1000) NULL COMMENT '项目策略地址',
   start_date DATE NULL COMMENT '开始日期',
   conclude_date DATE NULL COMMENT '结题日期',
-  status VARCHAR(16) NOT NULL DEFAULT '进行中' COMMENT '状态',
+  status VARCHAR(16) NOT NULL DEFAULT '待构建' COMMENT '状态',
   transfection_order_id VARCHAR(32) NULL COMMENT '交出去的转染单号',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

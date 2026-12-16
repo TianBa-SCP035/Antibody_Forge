@@ -1,8 +1,7 @@
-from urllib.parse import quote
+from pathlib import Path
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -16,7 +15,7 @@ from sqlalchemy.orm import Session
 from core.errors import NotFoundError
 from core.response import success
 from db.session import get_db
-from integrations.drm_service import prepare_office_download_file, remove_temp_file
+from integrations.drm_service import IMAGE_PREVIEW_SUFFIXES, PREVIEW_HEADERS, PreviewHeader, encrypted_download
 from models.immunology import (
     SerumElisaPlate,
     SerumFacsPlate,
@@ -101,35 +100,24 @@ def file_replace(
 
 @router.get("/file/download", dependencies=[TITER_READ])
 def file_download(
-    background_tasks: BackgroundTasks,
     id: int = Query(...),
     preview: str | None = None,
     thumb: str | None = None,
     w: int = 400,
     h: int = 400,
     db: Session = Depends(get_db),
+    inline: PreviewHeader = False,
 ):
     record, file_path = service.get_download_record(db, id)
-    if thumb and thumb.lower() in {"1", "true"}:
+    if inline and thumb and thumb.lower() in {"1", "true"}:
         thumbnail = service.create_thumbnail(file_path, w, h)
         if thumbnail:
             output, media_type = thumbnail
-            return StreamingResponse(output, media_type=media_type)
-
-    is_inline_preview = preview == "true"
-    serve_path = file_path
-    temp_path = None
-    if not is_inline_preview:
-        serve_path, temp_path = prepare_office_download_file(db, file_path, record.file_name)
-        if temp_path is not None:
-            background_tasks.add_task(remove_temp_file, temp_path)
-
-    return FileResponse(
-        serve_path,
-        filename=record.file_name,
-        media_type=None,
-        headers={"Content-Disposition": f"{'inline' if is_inline_preview else 'attachment'}; filename*=UTF-8''{quote(record.file_name)}"},
-    )
+            return StreamingResponse(output, media_type=media_type, headers=PREVIEW_HEADERS)
+    suffix = Path(record.file_name).suffix.lower()
+    if inline and preview == "true" and suffix in IMAGE_PREVIEW_SUFFIXES | {".xls", ".xlsx", ".csv"}:
+        return FileResponse(file_path, filename=record.file_name, headers=PREVIEW_HEADERS)
+    return encrypted_download(db, file_path, record.file_name)
 
 
 @router.post("/target/save", dependencies=[require("serum.titer.edit", audit="保存效价标靶")])
@@ -309,7 +297,7 @@ def titer_order_export(
     from utils.excel import xlsx_response
 
     output, filename = service.export_titer_order_list_workbook(db, data or {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/order/save", dependencies=[audit(permission_action("serum.titer_order.edit", "保存效价工单"))])
@@ -431,7 +419,6 @@ def blocking_board(
 
 @router.get("/blocking/file/download", dependencies=[require("serum.page.titer_order")])
 def blocking_file_download(
-    background_tasks: BackgroundTasks,
     id: int = Query(...),
     order_id: int = Query(...),
     db: Session = Depends(get_db),
@@ -442,7 +429,7 @@ def blocking_file_download(
     record = db.get(SerumFile, id)
     if not record or record.experiment_id != order.experiment_id:
         raise NotFoundError("文件不存在")
-    return file_download(background_tasks, id=id, db=db)
+    return file_download(id=id, db=db)
 
 
 @router.post("/order/delete", dependencies=[require("serum.titer_order.delete", audit="删除效价工单")])

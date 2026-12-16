@@ -3,6 +3,8 @@
 
 ## 1. 入口与权限
 
+列表和引物板模板均以 DRM 密文下载。模板仍由页面生成，提交系统后端加密后再保存；加密失败不会下载明文。
+
 | 项目 | 值 |
 |---|---|
 | 页面路由 | `/molecular-cell/primer-library`（`PrimerLibrary.vue`；父路由 `/molecular-cell` 默认重定向至此） |

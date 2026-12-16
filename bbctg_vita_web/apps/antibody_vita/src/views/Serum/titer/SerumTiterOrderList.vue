@@ -914,6 +914,7 @@ import {
   workbenchHeaderMenuMixin,
 } from '#/components/workbench';
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
+import { downloadGeneratedFile } from '#/utils/file-resource';
 import { listPageMixin } from '#/utils/listPage';
 import { listTableLockMixin } from '#/utils/listTableLock';
 import { getSerumTiterStatusTagType, getTiterPriorityTone, mergeTiterSerumStatusOptions, TITER_PRIORITY_OPTIONS, TITER_SERUM_STATUS_OPTIONS, TITER_TESTED_SERUM_STATUSES } from '#/utils/serumProjectStatus';
@@ -2717,7 +2718,7 @@ export default {
           this.ownerStatsLoading = false;
         });
     },
-    exportOwnerStatsExcel() {
+    async exportOwnerStatsExcel() {
       const rows = this.ownerStatsTableRows;
       if (!rows.length) {
         ElMessage.warning('暂无数据可导出');
@@ -2762,7 +2763,12 @@ export default {
       const monthTag = Array.isArray(range) && range[0]
         ? `_${range[0]}${range[1] && range[1] !== range[0] ? `-${range[1]}` : ''}`
         : '';
-      XLSX.writeFile(workbook, `效价实验统计${monthTag}.xlsx`);
+      try {
+        const bytes = XLSX.write(workbook, { type: 'array', bookType: 'xlsx' });
+        await downloadGeneratedFile(new Blob([bytes]), `效价实验统计${monthTag}.xlsx`);
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '效价实验统计导出失败' } });
+      }
     },
     workloadOrderFormatter(_row, _column, value) {
       return formatWorkloadOrder(value);

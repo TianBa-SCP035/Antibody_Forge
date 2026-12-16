@@ -447,27 +447,6 @@ class SerumSaveConflictTests(DbTestCase):
         self.assertEqual(stored, "区" * 64)
 
 
-class SegmentColumnSqlTests(unittest.TestCase):
-    def test_instant_add_does_not_set_lock(self):
-        from main import (
-            _ANTIGEN_SEGMENT_ADD_INPLACE,
-            _ANTIGEN_SEGMENT_ADD_INSTANT,
-            _STEP_SEGMENT_ADD_INPLACE,
-            _STEP_SEGMENT_ADD_INSTANT,
-        )
-
-        pairs = (
-            (_ANTIGEN_SEGMENT_ADD_INSTANT, _ANTIGEN_SEGMENT_ADD_INPLACE),
-            (_STEP_SEGMENT_ADD_INSTANT, _STEP_SEGMENT_ADD_INPLACE),
-        )
-        for instant, inplace in pairs:
-            self.assertIn("ALGORITHM=INSTANT", instant.text)
-            self.assertNotIn("LOCK", instant.text)
-            self.assertIn("ALGORITHM=INPLACE", inplace.text)
-            self.assertIn("LOCK=NONE", inplace.text)
-            self.assertNotIn("ALGORITHM=INSTANT", inplace.text)
-
-
 class ProjectAccessTests(unittest.TestCase):
     def test_member_matching_accepts_username_and_display_name_aliases(self):
         user = SysUser(username="zhangsan", display_name="张三 Li")

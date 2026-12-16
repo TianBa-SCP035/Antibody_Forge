@@ -384,7 +384,7 @@ def export_requests(
         headers=headers,
         rows=sheet_rows,
     )
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @service.using_closed

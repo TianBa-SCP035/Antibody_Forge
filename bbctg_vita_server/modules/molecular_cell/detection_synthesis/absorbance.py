@@ -250,7 +250,7 @@ def parse_elisa_bytes(content: bytes, filename: str) -> dict[str, Any] | None:
 
 
 def nc_threshold(parsed: dict[str, Any] | None) -> float | None:
-    """对照板表头标成 NC 的 A 行孔，吸光度取平均再乘 2。没有 NC 就不判。"""
+    """对照板表头标成 NC 的 A 行孔，吸光度取平均再乘 2。没有正数 NC 均值就不判。"""
     if not isinstance(parsed, dict):
         return None
     headers = parsed.get("headers")
@@ -265,15 +265,21 @@ def nc_threshold(parsed: dict[str, Any] | None) -> float | None:
         value = row[column]
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        values.append(float(value))
+        number = float(value)
+        if not math.isfinite(number):
+            continue
+        values.append(number)
     if not values:
         return None
-    return sum(values) / len(values) * 2
+    avg = sum(values) / len(values)
+    if avg <= 0:
+        return None
+    return avg * 2
 
 
 def matrix_mask(matrix: Any, threshold: float | None) -> list[list[bool]] | None:
     """比阈值大的孔为真。等于阈值不标。没有阈值就不标。"""
-    if threshold is None or not isinstance(matrix, list):
+    if threshold is None or not math.isfinite(threshold) or not isinstance(matrix, list):
         return None
     mask: list[list[bool]] = []
     for row in matrix[:8]:
@@ -281,7 +287,13 @@ def matrix_mask(matrix: Any, threshold: float | None) -> list[list[bool]] | None
         flags: list[bool] = []
         for column in range(12):
             value = values[column] if column < len(values) else None
-            flags.append(isinstance(value, (int, float)) and not isinstance(value, bool) and value > threshold)
+            is_pos = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(float(value))
+                and float(value) > threshold
+            )
+            flags.append(is_pos)
         mask.append(flags)
     while len(mask) < 8:
         mask.append([False] * 12)

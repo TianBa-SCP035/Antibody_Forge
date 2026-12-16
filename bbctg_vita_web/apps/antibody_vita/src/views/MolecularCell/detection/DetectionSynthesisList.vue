@@ -70,12 +70,22 @@
           @row-contextmenu="onWorkbenchRowContextMenu"
         >
           <template #project_code="{ row }">
-            <button type="button" class="list-code-text is-clickable project-code-btn" @click.stop="openPlate(row)">
+            <button
+              type="button"
+              class="list-code-text is-clickable project-code-btn"
+              :title="row.project_code ? `${row.project_code}（点击查看板号与重轻链）` : '点击查看板号与重轻链'"
+              @click.stop="openPlate(row)"
+            >
               {{ row.project_code || '—' }}
             </button>
           </template>
           <template #target_name="{ row }">
-            <button type="button" class="list-code-text is-clickable project-code-btn" @click.stop="openProduct(row)">
+            <button
+              type="button"
+              class="list-code-text is-clickable project-code-btn"
+              :title="row.target_name ? `${row.target_name}（点击查看产物实验详情）` : '点击查看产物实验详情'"
+              @click.stop="openProduct(row)"
+            >
               {{ row.target_name || '—' }}
             </button>
           </template>
@@ -90,32 +100,38 @@
           </template>
           <template #test_sent_on="{ row }">
             <div class="date-stamp">
-              <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
+              <span v-if="row.test_sent_on" class="date-stamp-text">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
-                type="warning"
+                :type="row.test_sent_on ? undefined : 'primary'"
+                plain
+                class="date-stamp-btn"
                 :title="row.test_sent_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'test_sent_on')"
                 @click.stop="stampDate(row, 'test_sent_on')"
               >
                 {{ row.test_sent_on ? '更新' : '开始' }}
               </ElButton>
+              <span v-else-if="!row.test_sent_on" class="cell-empty">—</span>
             </div>
           </template>
           <template #synthesis_on="{ row }">
             <div class="date-stamp">
-              <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
+              <span v-if="row.synthesis_on" class="date-stamp-text">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
-                type="warning"
+                :type="row.synthesis_on ? undefined : 'primary'"
+                plain
+                class="date-stamp-btn"
                 :title="row.synthesis_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'synthesis_on')"
                 @click.stop="stampDate(row, 'synthesis_on')"
               >
                 {{ row.synthesis_on ? '更新' : '开始' }}
               </ElButton>
+              <span v-else-if="!row.synthesis_on" class="cell-empty">—</span>
             </div>
           </template>
           <template #remark="{ row }">
@@ -123,7 +139,10 @@
               :model-value="String(row.remark ?? '')"
               label="备注"
               :editable="canManage"
-              multiline
+              detail="auto"
+              :detail-context="`检测单号 ${row.detection_order_id || '—'}`"
+              :detail-session="detailSession"
+              :save-detail="(value) => persistRowValue(row, 'remark', value)"
               :maxlength="1000"
               @update:model-value="row.remark = $event"
               @commit="persistRow(row, 'remark')"
@@ -134,24 +153,27 @@
             <ElButton v-else class="list-table-action-btn" type="primary" plain :icon="View" @click.stop="openDetail(row)">详情</ElButton>
           </template>
           <template #status="{ row }">
-            <WorkbenchStatusEditor
-              :value="row.status"
-              :type="statusTone(row.status)"
-              :editable="false"
-            />
-            <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
+            <div class="status-cell-inline" :title="row.conclusion ? `${row.status || ''} · ${row.conclusion}` : row.status">
+              <WorkbenchStatusEditor
+                :value="row.status"
+                :type="statusTone(row.status)"
+                :editable="false"
+              />
+              <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
+            </div>
           </template>
           <template #source_discovery_id="{ row }">
             <button
               v-if="canOpenDiscovery && String(row.source_discovery_id || '').trim()"
               type="button"
-              class="list-code-text is-clickable"
+              class="list-code-text is-clickable discovery-id-btn"
+              :title="`点击打开发现工作台：${row.source_discovery_id}`"
               @click.stop="openSourceDiscovery(row.source_discovery_id)"
             >
               {{ row.source_discovery_id }}
             </button>
-            <span v-else-if="row.source_discovery_id" class="discovery-id-text">{{ row.source_discovery_id }}</span>
-            <span v-else>—</span>
+            <span v-else-if="row.source_discovery_id" class="discovery-id-text" :title="row.source_discovery_id">{{ row.source_discovery_id }}</span>
+            <span v-else class="cell-empty">—</span>
           </template>
         </WorkbenchDataTable>
 
@@ -178,11 +200,13 @@
           </template>
           <template #cell-test_sent_on="{ row }">
             <div class="date-stamp" @mousedown.stop @click.stop>
-              <span v-if="row.test_sent_on">{{ row.test_sent_on }}</span>
+              <span v-if="row.test_sent_on" class="date-stamp-text">{{ row.test_sent_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
-                type="warning"
+                :type="row.test_sent_on ? undefined : 'primary'"
+                plain
+                class="date-stamp-btn"
                 :title="row.test_sent_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'test_sent_on')"
                 @click.stop="stampDate(row, 'test_sent_on')"
@@ -193,11 +217,13 @@
           </template>
           <template #cell-synthesis_on="{ row }">
             <div class="date-stamp" @mousedown.stop @click.stop>
-              <span v-if="row.synthesis_on">{{ row.synthesis_on }}</span>
+              <span v-if="row.synthesis_on" class="date-stamp-text">{{ row.synthesis_on }}</span>
               <ElButton
                 v-if="canManage"
                 size="small"
-                type="warning"
+                :type="row.synthesis_on ? undefined : 'primary'"
+                plain
+                class="date-stamp-btn"
                 :title="row.synthesis_on ? '将已有日期更新为今天' : '填写今天的日期'"
                 :disabled="isStamping(row, 'synthesis_on')"
                 @click.stop="stampDate(row, 'synthesis_on')"
@@ -207,12 +233,14 @@
             </div>
           </template>
           <template #cell-status="{ row }">
-            <WorkbenchStatusEditor
-              :value="row.status"
-              :type="statusTone(row.status)"
-              :editable="false"
-            />
-            <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
+            <div class="status-cell-inline" :title="row.conclusion ? `${row.status || ''} · ${row.conclusion}` : row.status">
+              <WorkbenchStatusEditor
+                :value="row.status"
+                :type="statusTone(row.status)"
+                :editable="false"
+              />
+              <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
+            </div>
           </template>
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
@@ -297,11 +325,14 @@
       @update:model-value="onPlateVisible"
     >
       <template #before-fields>
-        <div v-if="plateProjectCode" class="plate-summary">
-          <span class="plate-summary-label">项目编号</span>
-          <span class="drawer-readonly">{{ plateProjectCode }}</span>
+        <div class="plate-banner">
+          <div v-if="plateProjectCode" class="plate-summary">
+            <span class="plate-summary-label">项目编号</span>
+            <span class="drawer-readonly list-code-text">{{ plateProjectCode }}</span>
+          </div>
+          <span v-if="plateRow?.pcr_rows?.length" class="plate-count-chip">共 {{ plateRow.pcr_rows.length }} 行</span>
+          <span class="plate-hint">来自来源 PCR 转染单的板号、重链、轻链与数量（只读）</span>
         </div>
-        <p class="plate-hint">只读，来自这张 PCR 转染的板号、重链、轻链和数量。这里不能改。</p>
         <TransfectionPcrRows
           v-if="plateRow"
           :key="`${plateOpenSeq}-${plateRow.id}`"
@@ -324,22 +355,27 @@
 
     <ElDialog
       :model-value="handoffVisible"
-      title="交接"
-      width="min(420px, 94vw)"
+      title="交接到合成与验证"
+      width="min(460px, 94vw)"
       append-to-body
       :close-on-click-modal="!handoffSaving"
       :close-on-press-escape="!handoffSaving"
       :show-close="!handoffSaving"
       @update:model-value="onHandoffVisible"
     >
-      <p class="plate-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
+      <div v-if="handoffRow" class="handoff-context">
+        <span class="list-code-text">{{ handoffRow.detection_order_id || '—' }}</span>
+        <span v-if="handoffRow.target_name">· {{ handoffRow.target_name }}</span>
+        <span v-if="handoffRow.project_code">· {{ handoffRow.project_code }}</span>
+      </div>
+      <p class="handoff-hint">交到合成与验证后订单号使用当前检测单号，以下三项均为必填。</p>
       <div class="handoff-form">
-        <label>送测转码</label>
-        <ElInput v-model="handoffForm.synthesis_code" maxlength="64" />
-        <label>合成个数</label>
-        <ElInput v-model="handoffForm.synthetic_count" />
-        <label>工单批次</label>
-        <ElInput v-model="handoffForm.batch_label" maxlength="255" />
+        <label><span class="req-dot">*</span>送测转码</label>
+        <ElInput v-model="handoffForm.synthesis_code" maxlength="64" placeholder="请输入送测转码" />
+        <label><span class="req-dot">*</span>合成个数</label>
+        <ElInput v-model="handoffForm.synthetic_count" placeholder="请输入正整数" />
+        <label><span class="req-dot">*</span>工单批次</label>
+        <ElInput v-model="handoffForm.batch_label" maxlength="255" placeholder="请输入工单批次" />
       </div>
       <template #footer>
         <ElButton :disabled="handoffSaving" @click="closeHandoff()">取消</ElButton>
@@ -396,7 +432,7 @@ import { listTableLockMixin } from '#/utils/listTableLock'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
 import { canAccessStartPath, createAccessChecker } from '#/views/Home/home-data'
 import TransfectionPcrRows from '../transfection/TransfectionPcrRows.vue'
-import OrderListCell from '../OrderListCell.vue'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import DetectionDrawerField from './DetectionDrawerField.vue'
 import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
@@ -477,7 +513,8 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
     useDrawerRouteGuard()
-    return { progressTone, View }
+    const detailSession = typeof useOrderListDetailSession === 'function' ? useOrderListDetailSession() : null
+    return { detailSession, progressTone, View }
   },
   data() {
     return {
@@ -1130,32 +1167,58 @@ export default {
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
 .date-stamp {
-  display: flex;
+  display: inline-flex;
   gap: 6px;
   align-items: center;
   justify-content: center;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
-.handoff-form {
-  display: grid;
-  grid-template-columns: 72px 1fr;
-  gap: 8px 10px;
-  align-items: center;
+.date-stamp-text {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
 }
 
-.conclusion-note {
-  margin-left: 6px;
-  color: var(--el-text-color-secondary);
+.date-stamp-btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
   font-size: 12px;
 }
 
-.discovery-id-text {
-  display: inline-block;
+.cell-empty {
+  color: var(--el-text-color-placeholder);
+}
+
+.status-cell-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   max-width: 100%;
   min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: left;
+  white-space: nowrap;
+}
+
+.conclusion-note {
+  overflow: hidden;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovery-id-btn,
+.discovery-id-text {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .list-code-text.is-clickable {
@@ -1166,22 +1229,34 @@ export default {
 }
 
 .project-code-btn {
-  display: inline-block;
+  display: block;
   width: 100%;
-  color: inherit;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--el-color-primary);
   font: inherit;
-  text-align: inherit;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plate-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  background: var(--list-mid-bg);
+  border: var(--list-mid-border);
+  border-radius: var(--list-mid-radius);
 }
 
 .plate-summary {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 0 0 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-  background: var(--el-fill-color-blank);
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
 }
 
 .plate-summary-label {
@@ -1190,10 +1265,59 @@ export default {
   font-size: 12px;
 }
 
+.plate-count-chip {
+  padding: 1px 8px;
+  font-size: 12px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 999px;
+}
+
 .plate-hint {
-  margin: 0 0 8px;
+  margin: 0;
   color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.handoff-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 10px;
+  margin-bottom: 10px;
   font-size: 13px;
-  overflow-wrap: anywhere;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+
+.handoff-hint {
+  margin: 0 0 12px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.handoff-form {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 12px 10px;
+  align-items: center;
+}
+
+.handoff-form label {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.req-dot {
+  margin-right: 3px;
+  color: var(--el-color-danger);
 }
 </style>

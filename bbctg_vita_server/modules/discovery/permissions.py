@@ -1,6 +1,6 @@
 from core.module_spec import ModuleAccess, action, data, job, menu, page
 
-# 只登记，不进任何角色包。超管默认也没有，要个人 allow 特批。
+# 只登记，不进任何角色包。超管默认可看，显式个人 deny 时隐藏。
 VIEW_POSITIVE_RATE = "discovery.synthesis_progress.view_positive_rate"
 
 ACCESS = ModuleAccess(

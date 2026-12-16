@@ -27,15 +27,16 @@
         row-key="id"
         size="large"
         border
+        stripe
         class="list-data-table"
         :empty-text="loading ? '加载中…' : listQuery.status ? '当前状态下暂无出库申请' : '暂无出库申请'"
         @selection-change="onSelectionChange"
       >
-        <el-table-column type="selection" width="48" align="center" />
+        <el-table-column type="selection" width="48" align="center" fixed="left" />
         <el-table-column prop="request_no" label="出库单号" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip />
-        <el-table-column prop="batch_no" label="批号" min-width="120" show-overflow-tooltip />
-        <el-table-column prop="quantity" label="出库量" width="100" show-overflow-tooltip />
+        <el-table-column prop="target_name" label="靶点名称" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="batch_no" label="批号" min-width="124" show-overflow-tooltip />
+        <el-table-column prop="quantity" label="出库量" width="108" align="right" show-overflow-tooltip />
         <el-table-column label="状态" width="108" align="center">
           <template #default="{ row }">
             <el-tag class="list-status-tag" :type="statusTone(row.status)" effect="plain">
@@ -43,7 +44,7 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="applicant" label="申请人" width="100" show-overflow-tooltip />
+        <el-table-column prop="applicant" label="申请人" min-width="108" show-overflow-tooltip />
         <el-table-column v-if="showActions" label="操作" width="172" align="center" fixed="right">
           <template #default="{ row }">
             <WorkbenchRowActionGroup v-if="row.status === '待审核'">

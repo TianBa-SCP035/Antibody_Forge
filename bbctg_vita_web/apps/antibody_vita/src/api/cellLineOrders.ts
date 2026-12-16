@@ -1,4 +1,4 @@
-import { requestClient } from '#/api/request';
+import { requestClient, skipGlobalErrorHandler } from '#/api/request';
 
 export interface CellLineOrder {
   id: number;
@@ -27,14 +27,33 @@ export interface CellLineOrderSort {
   sort_dir: 'asc' | 'desc';
 }
 
+export interface CellLineOrderListResponse {
+  items: CellLineOrder[];
+  total: number;
+  page?: number;
+}
+
 const path = '/cell-line-construction/orders';
 
 export function fetchCellLineOrders(page: number, limit: number, sort: CellLineOrderSort | null = null) {
-  return requestClient.get<{ items: CellLineOrder[]; total: number }>(path, {
+  return requestClient.get<CellLineOrderListResponse>(path, {
     params: { page, limit, ...sort },
+    ...skipGlobalErrorHandler,
   });
 }
 
+export function queryCellLineOrders(payload: Record<string, unknown>) {
+  return requestClient.post<CellLineOrderListResponse>(`${path}/list`, payload, skipGlobalErrorHandler);
+}
+
+export function fetchCellLineOrderColumnValues(payload: Record<string, unknown>) {
+  return requestClient.post<{ items: Array<{ label?: string; value: string }>; truncated?: boolean }>(
+    `${path}/column_values`,
+    payload,
+    skipGlobalErrorHandler,
+  );
+}
+
 export function createCellLineOrder(data: CellLineOrderDraft) {
-  return requestClient.post<CellLineOrder>(path, data);
+  return requestClient.post<CellLineOrder>(path, data, skipGlobalErrorHandler);
 }

@@ -177,7 +177,7 @@ def _reject_split_library_nos(db: Session, written: list[tuple[_S, dict[str, Any
     if not numbers:
         return
     seen: dict[str, tuple[str, str, str, str]] = {}
-    rows = db.scalars(select(_S).where(_S.library_no.is_not(None))).all()
+    rows = db.scalars(select(_S).where(_S.library_no.in_(numbers))).all()
     conflict = False
     for row in rows:
         number = _text(row.library_no)
@@ -253,6 +253,7 @@ def _alert_ids(db: Session) -> list[int]:
 HEADER_COLUMNS = {
     "project_code": HeaderColumn(_S.project_code),
     "library_no": HeaderColumn(_S.library_no),
+    "mrna_category": HeaderColumn(_S.mrna_category),
     "target_name": HeaderColumn(_S.target_name),
     "batch_no": HeaderColumn(_S.batch_no),
 }
@@ -265,6 +266,7 @@ def _stock_filters(db: Session, payload: dict[str, Any], *, header_except: str |
         filters.append(or_(
             like_contains(_S.project_code, keyword),
             like_contains(_S.library_no, keyword),
+            like_contains(_S.mrna_category, keyword),
             like_contains(_S.target_name, keyword),
             like_contains(_S.species, keyword),
             like_contains(_S.segment, keyword),
@@ -739,7 +741,7 @@ def export_stocks(db: Session, data: dict[str, Any]):
         headers=list(STOCK_EXPORT_HEADERS),
         rows=rows,
     )
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 def export_checkouts(db: Session, data: dict[str, Any], *, include_location: bool = True):
@@ -769,7 +771,7 @@ def export_checkouts(db: Session, data: dict[str, Any], *, include_location: boo
         if include_location:
             rows[-1].append(item.get("location_text"))
     output, filename = build_list_workbook(sheet_title="mRNA出库审核", filename_prefix="mRNA出库审核", headers=headers, rows=rows)
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 def _clean_image_kind(value: str | None) -> str:
@@ -840,6 +842,8 @@ def _stock_order_key(stock: _S) -> tuple[datetime, int]:
 def _latest_batch(rows: list[_S]) -> list[_S]:
     newest = max(rows, key=_stock_order_key)
     batch = str(newest.batch_no or "").strip()
+    if not batch:
+        return [newest]
     return [row for row in rows if str(row.batch_no or "").strip() == batch]
 
 
@@ -1172,6 +1176,13 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
     if len(numbered) < 2:
         raise ValueError("Excel 中没有可导入的数据行")
     indexes = _header_indexes(numbered[0][1], STOCK_HEADERS)
+    optional_cols: dict[str, int] = {}
+    for index, cell in enumerate(numbered[0][1]):
+        label = str(cell).strip() if cell is not None else ""
+        if label in {"mRNA分类", "分类"} and "mrna_category" not in optional_cols:
+            optional_cols["mrna_category"] = index
+        elif label in {"库编号", "建库编号"} and "library_no" not in optional_cols:
+            optional_cols["library_no"] = index
     created = 0
     failed: list[dict[str, Any]] = []
     for sheet_row, values in numbered[1:]:
@@ -1184,6 +1195,10 @@ def import_stocks(db: Session, content: bytes, filename: str, created_by: str | 
             "conc": _text(_at(values, indexes["入库浓度"])),
             "inbound_total": _text(_at(values, indexes["入库总量"])),
             "order_qty": _text(_at(values, indexes["下单量"])),
+            **{
+                key: _text(_at(values, col_idx))
+                for key, col_idx in optional_cols.items()
+            },
         }
         payload = {key: value for key, value in payload.items() if value}
         if not payload:

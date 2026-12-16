@@ -17,11 +17,13 @@ bbctg_vita_server/
   modules/
     registry.py        # ACCESS 权限登记与 MOUNTS 路由挂载表
     auth/              # 登录、JWT、当前用户；external.py 外部回调来源校验
+    home/              # 首页待办与模块汇总
     options/           # 跨模块下拉：靶点库搜索、在职人员搜索
-    immunology/        # serum / workbench / titer / cell
+    immunology/        # serum（含 lnp_handoff） / workbench / titer（含 blocking） / cell
     atlas/             # 千鼠万抗
-    discovery/         # 抗体发现：workbench / synthesis_progress（合成与验证，含 One 库同步）/ ngs（NGS测序）
-    molecular_cell/    # 分子与细胞：library_orders（文库构建）/ primer_catalog（引物库）/ transfection（转染与表达）/ detection_synthesis（检测与合成）/ group_a（A组构建）/ group_b（B组抗原细胞系质粒构建）/ reference_drug（对照药合成）
+    discovery/         # 抗体发现：workbench / legacy_workbench / synthesis_progress（合成与验证，含 One 库同步）/ ngs（NGS测序）/ package_stats（分包统计）
+    molecular_cell/    # 分子与细胞：library_orders（文库构建）/ primer_catalog（引物库）/ transfection（转染与表达）/ detection_synthesis（检测与合成）/ group_a（A组构建）/ group_b（B组抗原细胞系质粒构建）/ reference_drug（对照药合成）/ lnp（抗原 LNP-mRNA 下单、mRNA 库、每周需求）/ menu_unread（未读角标）
+    cell_line/         # 细胞系构建：细胞下单与表头筛选
     mega_automation/   # 镁伽流式工单（含 callback、labillion_sync）
     order_sync/        # 工单数据回传
     supernatant_receive/  # 合成公司上清板布局接收（service）与向合成公司补查（query）
@@ -29,7 +31,7 @@ bbctg_vita_server/
   integrations/        # 云之家、Labillion、drm_service（SDK 在 drm/，gitignore）
   jobs/                # 定时任务实现与 registry（含手动触发入口）；lock.py 用 MySQL GET_LOCK 防多进程重复执行
   utils/               # 通用工具（Excel 导入导出等）
-  tests/               # 按领域分目录：core / system / discovery / immunology / molecular / mega
+  tests/               # 按领域分目录：core / system / discovery / immunology / molecular / cell_line / mega
   pytest.ini           # 测试路径与导入方式
 ```
 
@@ -48,6 +50,7 @@ bbctg_vita_server/
 | `discovery/` | `modules/discovery` |
 | `immunology/` | `modules/immunology` |
 | `molecular/` | `modules/molecular_cell` |
+| `cell_line/` | `modules/cell_line` |
 | `mega/` | `modules/mega_automation` 与 Labillion 对接 |
 
 新增业务模块时在对应领域目录下加文件；新增领域时新建同名子目录。子目录不放 `__init__.py`：`pytest.ini` 使用 `--import-mode=importlib`，不同目录可以有同名文件（如 `discovery/test_workbench.py` 与 `immunology/test_workbench.py`），并把 `tests/` 加入导入路径，测试统一 `from support import ...`。测试类使用 `unittest` 风格，由 pytest 统一运行。
@@ -101,7 +104,9 @@ pnpm run lint:components
 
 未知异常不要把 `str(exc)` 返回前端：全局处理器记日志、返回通用提示。业务校验直接抛 `ValueError` / `BusinessError`，按记录判断的无权限抛 `ForbiddenError`，找不到抛 `NotFoundError`，并发或归属冲突抛 `ConflictError`。
 
-DRM：业务只 import `integrations/drm_service.py`；上传密文解密、Office 附件下载加密，失败不阻断传输。Linux 需配置 `LD_LIBRARY_PATH`（见 deploy.md）。
+DRM：业务只 import `integrations/drm_service.py`。Excel 导出用 `xlsx_response(db, output, filename)`；其他附件用 `encrypted_download(db, bytes 或 Path, filename)`。在临时副本上加密，确认已是密文的不重复加密。无法确认密文时返回 503（`drm_download_failed`），不发送原文件。上传自动解密仍按各模块原规则处理。Linux 需配置 `LD_LIBRARY_PATH`（见 deploy.md）。
+
+页面生成的效价统计、引物板模板、检测结论和大肥鱼报表经 `POST /api/system/files/encrypt` 加密。该接口需登录，仅接收限长的 XLSX / CSV 文件，不接收服务器路径。下载响应携带 `X-Vita-DRM: encrypted`，前端只保存带此标记的响应对象。页面预览、缩略图和打印按原权限请求 `X-Vita-Preview: 1`，只在支持预览的接口返回 `inline`、`no-store` 内容。预览标识用于区分用途，不是授权机制；浏览器需要可读内容，文件 DRM 不限制浏览器截图、另存或系统打印。
 
 镁伽 Labillion：`integrations/labillion.py`（HTTP 客户端）；`modules/mega_automation/callback.py`（状态回调与 `apply_labillion_status`）；`modules/mega_automation/labillion_sync.py`（主动查询与定时批量同步）。`LABILLION_BASE_URL` 留空时不发起对外 HTTP，本地工单状态仍可用。细节见 [modules/mega-automation/flow-work-order.md](./modules/mega-automation/flow-work-order.md)。
 

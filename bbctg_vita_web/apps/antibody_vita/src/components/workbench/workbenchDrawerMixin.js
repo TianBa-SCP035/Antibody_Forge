@@ -54,29 +54,71 @@ const ROW_CLICK_IGNORE_SELECTOR = [
   '.wb-color-mark-btn',
   EXPANDED_ROW_SELECTOR,
 ].join(', ')
+function activateDrawerRouteGuard(page, router) {
+  if (!page || page._stopDrawerRouteGuard || !router?.beforeResolve) return
+  page._stopDrawerRouteGuard = router.beforeResolve((to, from) => {
+    if (to.path === from.path && (from.meta?.fullPathKey === false || to.fullPath === from.fullPath)) return
+    return page.prepareRouteLeave()
+  })
+}
+
+function deactivateDrawerRouteGuard(page) {
+  if (!page?._stopDrawerRouteGuard) return
+  page._stopDrawerRouteGuard()
+  page._stopDrawerRouteGuard = null
+  page.finishRouteLeave?.()
+}
+
 // 页签外有一层路由包装。只为当前页注册守卫，等目标页加载完再检查最后一次输入；
 // 导航取消时不清草稿，实际离开视图才释放预览和抽屉。
 export const useDrawerRouteGuard = () => {
-  const page = getCurrentInstance().proxy
+  const page = getCurrentInstance()?.proxy
   const router = useRouter()
-  let stop
-  function activate() {
-    if (stop) return
-    stop = router.beforeResolve((to, from) => {
-      if (to.path === from.path && (from.meta.fullPathKey === false || to.fullPath === from.fullPath)) return
-      return page.prepareRouteLeave()
-    })
-  }
-  function deactivate() {
-    if (!stop) return
-    stop()
-    stop = null
-    page.finishRouteLeave()
-  }
+  const activate = () => activateDrawerRouteGuard(page, router)
+  const deactivate = () => deactivateDrawerRouteGuard(page)
   onMounted(activate)
   onActivated(activate)
   onDeactivated(deactivate)
   onBeforeUnmount(deactivate)
+}
+
+// 供非抽屉表单页在 KeepAlive 页签包装下可靠触发选项式 beforeRouteLeave。
+export const keepAliveLeaveGuardMixin = {
+  mounted() {
+    this._activateKeepAliveLeaveGuard()
+  },
+  activated() {
+    this._activateKeepAliveLeaveGuard()
+  },
+  deactivated() {
+    this._deactivateKeepAliveLeaveGuard()
+  },
+  beforeUnmount() {
+    this._deactivateKeepAliveLeaveGuard()
+  },
+  methods: {
+    _activateKeepAliveLeaveGuard() {
+      if (this._stopKeepAliveLeaveGuard || !this.$router?.beforeEach) return
+      const guard = this.$options?.beforeRouteLeave
+      if (typeof guard !== 'function') return
+      const activePath = this.$route?.path
+      this._stopKeepAliveLeaveGuard = this.$router.beforeEach((to, from) => {
+        if (activePath && from.path !== activePath) return
+        if (to.path === from.path && (from.meta?.fullPathKey === false || to.fullPath === from.fullPath)) return
+        if (guard.length >= 3) {
+          return new Promise((resolve) => {
+            guard.call(this, to, from, resolve)
+          })
+        }
+        return guard.call(this, to, from)
+      })
+    },
+    _deactivateKeepAliveLeaveGuard() {
+      if (!this._stopKeepAliveLeaveGuard) return
+      this._stopKeepAliveLeaveGuard()
+      this._stopKeepAliveLeaveGuard = null
+    },
+  },
 }
 
 // 自管抽屉的普通列表只需在表格容器捕获 mousedown，无需安装整套抽屉的保存和关闭逻辑。
@@ -175,21 +217,25 @@ export default {
     },
   },
   mounted() {
-    if (import.meta.env.DEV && !Array.isArray(this.editorSections)) {
+    if (import.meta.env?.DEV && !Array.isArray(this.editorSections)) {
       console.warn(`[workbenchDrawerMixin] ${this.$options.name} 没有提供 editorSections，抽屉兜底补存不会生效`)
     }
-    if (import.meta.env.DEV && typeof this.saveRowField !== 'function') {
+    if (import.meta.env?.DEV && typeof this.saveRowField !== 'function') {
       console.warn(`[workbenchDrawerMixin] ${this.$options.name} 没有实现 saveRowField，字段改完不会保存`)
     }
+    activateDrawerRouteGuard(this, this.$router)
     document.addEventListener('mousedown', this.onDocumentPointerDown, true)
   },
   beforeUnmount() {
+    deactivateDrawerRouteGuard(this)
     document.removeEventListener('mousedown', this.onDocumentPointerDown, true)
   },
   activated() {
+    activateDrawerRouteGuard(this, this.$router)
     document.addEventListener('mousedown', this.onDocumentPointerDown, true)
   },
   deactivated() {
+    deactivateDrawerRouteGuard(this)
     this.rowPress = null
     this.closeDrawer()
     document.removeEventListener('mousedown', this.onDocumentPointerDown, true)

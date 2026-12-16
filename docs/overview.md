@@ -50,20 +50,20 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
 | 分子与细胞 · NGS入库记录 | `/molecular-cell/library-inbound` | `/api/molecular-cell/library-orders`（`/inbound*`） | 文库一键入库批次、库批次号传图（推进待交接）与入库记录维护；仅入库管理人或工号 BJ1404 可见 |
-| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码或工号 BJ1404 才看见。超级管理员不放行 |
+| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码、工号 BJ1404 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
-| 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；点靶点手填产物详情；直接结题，或把合成质粒交到合成与验证 |
+| 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；点靶点手填产物详情（并内嵌于发现工作台整屏详情）；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
 | 分子与细胞 · B组抗原细胞系质粒构建 | `/molecular-cell/group-b` | `/api/molecular-cell/group-b` | 列表直接改。点完成写成结题。右侧结题只改状态，删除只删本单。不交细胞系，不对接外部系统 |
 | 分子与细胞 · 对照药合成 | `/molecular-cell/reference-drug` | `/api/molecular-cell/reference-drug` | 下单后等待合成，填开始时间变为合成中，点完成入库；列表无结题。六列模板上传，勾选下载列序不跟列表走 |
-| 分子与细胞 · LNP-mRNA抗原制备 · 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `/api/molecular-cell/lnp-order` | 从免疫方案带出常规单和冲击单；浓度、项目负责人先空着 |
-| 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、流式图挂接。出库审核在出库审核页 |
+| 分子与细胞 · LNP-mRNA抗原制备 · 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `/api/molecular-cell/lnp-order` | 手填下单，或从免疫方案带出常规单；列表与详情不显示浓度列 |
+| 分子与细胞 · LNP-mRNA抗原制备 · mRNA 库 | `/molecular-cell/mrna-library` | `/api/molecular-cell/mrna-library` | 入库位置、库存预警、质控图挂接。出库审核在出库审核页 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 每周需求推送 | `/molecular-cell/lnp-weekly` | `/api/molecular-cell/lnp-weekly` | 当周 LNP 给药清单，确认后不可改 |
-| 效价数据 | `/serum/titer` | `/api/serum/titer` | 靶点、FACS、ELISA、附件（可选 DRM） |
+| 效价数据 | `/serum/titer` | `/api/serum/titer` | 靶点、FACS、ELISA、附件（下载和统计导出强制 DRM 加密） |
 | 效价实验列表 | `/serum/titer-orders` | `/api/serum/titer/order/*` | 项目编号固定在最左侧。右侧常用操作为「工单」→ 镁伽流式、「测序」→ 发现工作台、「数据」→ 效价数据；「更多操作」可编辑效价工单、查看关联流式工单。「血清状态」右边的「是否测阻断」只读显示免疫方案的是/否。只有方案为「是」且血清状态为已检测、已交接或已销毁时，该列和「更多操作」才显示「阻断实验」。顶部「快捷操作」可筛选未填日期、已填日期但未改为已检测，打开负责人统计或清除表格选区 |
-| 阻断实验 | `/serum/blocking` | `/api/serum/titer/blocking/*` | 小鼠免疫里，紧挨效价实验列表。免疫方案 `measure_blocking` 为「是」，并且在效价列表选鼠确定后才进入。选中的小鼠按小鼠ID顺序写入样本位，最多 24 只，没排到的留空，最右三列仍是无关血清、PC、三种 NC。方案改回「否」只离开列表，不删工单和已填结论。详情顶上按效价工单同一套 `serum_file` 上传原始数据。下面勾选 FACS 或 ELISA，勾了才显示对应的板，没勾不显示。板区标题是「阻断实验板管理」，右上角是「加 FACS 板」「加 ELISA 板」。每块板上面是 Excel 板布局，下面是挂到这块板上的原始数据。勾选和每块板的文件记在 `serum_titer_order.blocking_board`，旧单不回填。结论的小鼠 ID 只列出这次选中做阻断的鼠，靶点里没选的不出现。实验材料仍是抗原/细胞、PC、二抗三张，并排。列表「测序」与效价实验列表同一套，下到发现工作台。项目编号都可点进这张效价单实验 ID 对应的那一个免疫项目，地址是 `/serum/detail?id=` 该项目 id。实验 ID 只在后台用来一对一查找，页面上仍显示项目编号。没有对应项目时不跳，也不按项目编号另找一个。点项目编号不打开阻断详情。权限 `serum.page.titer_order`，菜单开关 `menu.serum.titer_order` |
+| 阻断实验 | `/serum/blocking`、`/serum/blocking/detail` | `/api/serum/titer/blocking/*` | 小鼠免疫里，紧挨效价实验列表。免疫方案 `measure_blocking` 为「是」，并且在效价列表选鼠确定后才进入。选中的小鼠按小鼠ID顺序写入样本位，最多 24 只，没排到的留空，最右三列仍是无关血清、PC、三种 NC。方案改回「否」只离开列表，不删工单和已填结论。详情顶上按效价工单同一套 `serum_file` 上传原始数据。下面勾选 FACS 或 ELISA，勾了才显示对应的板，没勾不显示。板区标题是「阻断实验板管理」，右上角是「加 FACS 板」「加 ELISA 板」。每块板上面是 Excel 板布局，下面是挂到这块板上的原始数据。勾选和每块板的文件记在 `serum_titer_order.blocking_board`，旧单不回填。结论的小鼠 ID 只列出这次选中做阻断的鼠，靶点里没选的不出现。实验材料仍是抗原/细胞、PC、二抗三张，并排。列表「测序」与效价实验列表同一套，下到发现工作台。项目编号都可点进这张效价单实验 ID 对应的那一个免疫项目，地址是 `/serum/detail?id=` 该项目 id。实验 ID 只在后台用来一对一查找，页面上仍显示项目编号。没有对应项目时不跳，也不按项目编号另找一个。点项目编号不打开阻断详情。权限 `serum.page.titer_order`，菜单开关 `menu.serum.titer_order` |
 | 镁伽流式工单 | `/mega-automation/flow-work-orders`（含 `/detail`） | `/api/mega-automation` | 铺板、校验、下发；Labillion 集成见 flow-work-order 文档 |
-| 细胞系构建 · 细胞下单 | `/cell-line-construction/orders` | `GET`、`POST /api/cell-line-construction/orders` | 登录用户共享列表，默认最新下单在前。除备注外，悬停表头显示倒三角，点击依次升序、降序、取消排序。按 `sort_field` 和 `sort_dir` 对全部订单排序后分页，空值置后，同值按最新下单在前。下单后恢复默认排序。右上角「下单」填写 16 列，项目编号、需求日期和检测需求必填，登记日期和下单人默认取北京当天和当前用户。16 点截止仅作提示，不自动改期。记录存入 `cell_line_order` |
+| 细胞系构建 · 细胞下单 | `/cell-line-construction/orders` | `GET`、`POST /api/cell-line-construction/orders`、`POST /orders/list`、`POST /orders/column_values` | 登录用户共享列表，默认最新下单在前。支持关键词与项目编号 / 靶点 / 下单人 / 类别快捷筛选、表头取值筛选与三态排序，点行打开只读详情抽屉（支持上下条切换与多行检测需求复制）。按 `sort_field` 和 `sort_dir` 对全部匹配订单排序后分页，空值置后，同值按最新下单在前。下单后恢复默认排序。右上角「下单」填写 16 列，项目编号、需求日期和检测需求必填，登记日期和下单人默认取北京当天和当前用户。16 点截止仅作提示，不自动改期。记录存入 `cell_line_order` |
 | 细胞系构建 · 盘库与查询 | `/cell-line-construction/inventory`、`/cell-line-construction/query` | 暂无 | 侧栏保留预览入口，明确显示「尚未开放」，不显示模拟统计数。预览页不参与首页快捷导航和登录起始页选择，已保存的起始页失效时使用默认首页 |
 | 工单数据回传 | 无前端 | `/api/order-experiment` | 设备 JSON → 落盘并记 `order_sync` |
 | 上清板布局接收 | 无独立页面，在合成与验证抽屉里预览版布局 | `/api/protein-supernatant` | 擎科、君跻推送上清板布局 → `synthesis_supernatant_well`（一孔一行）；定时任务与版布局弹窗向两家查询接口补查 |
@@ -80,4 +80,4 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 
 ## 定时任务
 
-共 8 个，实现位于 `bbctg_vita_server/jobs/`；任务清单、默认时间与启用条件见 [deploy.md](./deploy.md)「定时任务」。
+共 9 个，实现位于 `bbctg_vita_server/jobs/`；任务清单、默认时间与启用条件见 [deploy.md](./deploy.md)「定时任务」。

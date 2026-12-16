@@ -841,11 +841,12 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
     _attach_order_kind(db, items, list(chosen))
     attach_type_mismatch(db, items)
     output = _handover_book(items, stamp, handover_on if record_export else None)
+    response = xlsx_response(db, output, f"{stamp}.xlsx")
     if pending:
         for row in pending:
             row.exported_on = handover_on
         db.commit()
-    return xlsx_response(output, f"{stamp}.xlsx")
+    return response
 
 
 def _cell_filled(value: Any) -> bool:

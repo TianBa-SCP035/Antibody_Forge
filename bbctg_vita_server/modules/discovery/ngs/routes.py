@@ -95,7 +95,7 @@ def run_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) 
 @router.post("/export_list", dependencies=[require(PAGE_PERMISSION)])
 def export_runs(data: ListRequest | None = None, db: Session = Depends(get_db)) -> Response:
     output, filename = service.export_list_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/save", dependencies=[require(EDIT_PERMISSION, audit="保存NGS测序单")])

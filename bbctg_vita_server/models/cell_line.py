@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, String, func
+from sqlalchemy import BigInteger, DateTime, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.session import Base
@@ -11,7 +11,12 @@ class CellLineOrder(Base):
     __tablename__ = "cell_line_order"
     __log_label__ = "细胞下单"
     __audit_label__ = ("project_no",)
-    __table_args__ = {"comment": "细胞下单记录"}
+    __table_args__ = (
+        Index("idx_cell_line_order_registration_date", "registration_date"),
+        Index("idx_cell_line_order_project_no", "project_no"),
+        Index("idx_cell_line_order_ordered_by", "ordered_by"),
+        {"comment": "细胞下单记录"},
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     target: Mapped[str | None] = mapped_column(String(255), comment="靶点")

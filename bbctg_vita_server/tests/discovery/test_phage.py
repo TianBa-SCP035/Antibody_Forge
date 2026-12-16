@@ -13,11 +13,12 @@ from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import UserContext, get_user_context
 from modules.discovery.phage import service
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 BASE = "/api/discovery/phage"
 
 
+@mock_download_drm
 class PhageTests(DbTestCase):
     tables = (DiscoveryPhage, SysFeatureFlag)
 
@@ -58,8 +59,8 @@ class PhageTests(DbTestCase):
         self.db.expire_all()
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
         url = f"{BASE}/files/{item['id']}"
-        self.assertEqual(self.client.get(f"{url}/detection_qc/1").content, b"second")
-        self.assertEqual(self.client.get(f"{url}/ngs_qc/2").content, b"archive")
+        self.assertEqual(unpack_download(self.client.get(f"{url}/detection_qc/1").content), b"second")
+        self.assertEqual(unpack_download(self.client.get(f"{url}/ngs_qc/2").content), b"archive")
         for path in ("ngs_qc/-1", "ngs_qc/4", "created_by/0"):
             self.assertEqual(self.client.get(f"{url}/{path}").status_code, 404)
 
@@ -80,7 +81,7 @@ class PhageTests(DbTestCase):
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
         url = f"{BASE}/files/{item['id']}/sequencing_qc"
         for index in (0, 3, 7, 19):
-            self.assertEqual(self.client.get(f"{url}/{index}").content, str(index).encode())
+            self.assertEqual(unpack_download(self.client.get(f"{url}/{index}").content), str(index).encode())
         self.assertEqual(self.client.get(f"{url}/20").status_code, 404)
 
     def test_legacy_sequencing_text_is_not_a_download(self):

@@ -706,6 +706,7 @@ export const FIELDS = defineFields({
     label: '策略地址',
     type: 'text',
     max: 1000,
+    list: { minWidth: 180 },
     drawer: { wide: true },
   },
 });

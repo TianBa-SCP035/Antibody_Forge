@@ -145,9 +145,10 @@ export function exportScheme(data: { id?: number; ids?: number[] }) {
   });
 }
 
-export function exportSchemePdf(data: { id?: number; ids?: number[] }) {
+export function exportSchemePdf(data: { id?: number; ids?: number[] }, preview = false) {
   return requestClient.download('/serum/export_scheme_pdf', {
     data,
+    headers: preview ? { 'X-Vita-Preview': '1' } : {},
     method: 'POST',
     timeout: LONG_TIMEOUT,
     ...downloadConfig,

@@ -1,5 +1,5 @@
+from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.response import success
-from integrations.drm_service import remove_temp_file
 from db.session import get_db
+from integrations.drm_service import IMAGE_PREVIEW_SUFFIXES, PREVIEW_HEADERS, PreviewHeader, encrypted_download, remove_temp_file
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, permission_denied, require
@@ -308,7 +308,7 @@ def export_synthesis_order_list(
         hide_corp=hide_corp,
         keep_engineering_rows="eng" in scopes,
     )
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/transfection_pairs", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
@@ -327,7 +327,7 @@ def synthesis_plate_layout(
     from utils.excel import xlsx_response
 
     output, filename = order_files.export_plate_layout(db, id)
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/plate_layout/preview", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
@@ -430,11 +430,7 @@ def delete_affinity_file(
 @router.get("/files/raw-folder/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
 def download_raw_folder(file_id: int, db: Session = Depends(get_db)) -> Response:
     content, name = affinity_files.raw_folder_zip(db, file_id)
-    return Response(
-        content=content,
-        media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"},
-    )
+    return encrypted_download(db, content, name)
 
 
 @router.get("/files/{file_id}", dependencies=[require(SYNTHESIS_VIEW_PERMISSION)])
@@ -442,8 +438,15 @@ def download_affinity_file(
     file_id: int,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-) -> FileResponse:
+    preview: PreviewHeader = False,
+) -> Response:
+    path, name = affinity_files.file_download(db, file_id)
+    if not preview or Path(name).suffix.lower() not in IMAGE_PREVIEW_SUFFIXES | {
+        ".xls", ".xlsx", ".csv", ".ppt", ".pptx", ".docx", ".pdf", ".txt", ".seq", ".fa", ".fasta",
+        ".md", ".log", ".mp4", ".webm", ".ogg", ".ogv", ".mov",
+    }:
+        return encrypted_download(db, path, name)
     path, name, temp = affinity_files.open_client_file(db, file_id)
     if temp is not None:
         background_tasks.add_task(remove_temp_file, temp)
-    return FileResponse(path, filename=name)
+    return FileResponse(path, filename=name, headers=PREVIEW_HEADERS)

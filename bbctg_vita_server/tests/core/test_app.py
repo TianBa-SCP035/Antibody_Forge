@@ -36,14 +36,17 @@ from utils.uploads import contained_path, read_limited, safe_path_part, upload_f
 
 
 class StartupSQLTests(unittest.TestCase):
-    def test_instant_ddl_uses_default_lock(self):
-        # pytest 不执行生产启动 DDL。按合并后的字符串检查，避免误伤单独的 INPLACE 回退语句。
+    def test_main_does_not_embed_runtime_ddl(self):
+        # 表结构变更统一维护在 docs/vita-database.sql 与 models/ 中，不在启动期执行 DDL。
         source = (Path(__file__).resolve().parents[2] / "main.py").read_text(encoding="utf-8")
         for node in ast.walk(ast.parse(source)):
             if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
                 continue
-            if re.search(r"\bALGORITHM\s*=\s*INSTANT\b", node.value, re.I):
-                self.assertNotRegex(node.value, r"(?i)\bLOCK\s*=\s*(NONE|SHARED|EXCLUSIVE)\b", f"main.py:{node.lineno}")
+            self.assertNotRegex(
+                node.value,
+                r"(?i)\b(ALTER|CREATE|DROP)\s+TABLE\b",
+                f"main.py:{node.lineno}",
+            )
 
 
 class ModuleRegistryTests(unittest.TestCase):

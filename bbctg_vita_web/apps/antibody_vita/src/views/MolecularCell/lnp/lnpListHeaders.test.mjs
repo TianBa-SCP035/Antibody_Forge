@@ -295,11 +295,11 @@ test('库存抽屉只读时保留位置文字，有权限也不编辑只读字�
 })
 
 test('库存工作台和 Excel 默认展示列、顺序及表头筛选一致', () => {
-  const keys = ['project_code', 'library_no', 'target_name', 'batch_no']
+  const keys = ['project_code', 'library_no', 'mrna_category', 'target_name', 'batch_no']
   const page = checkPage('MrnaLibrary.vue', 'mrna-library', keys)
   assert.match(page.template.content, /v-bind="quickFilterBind"/)
   assert.match(page.template.content, /placeholder="种属、区段 \/ 关键词"/)
-  assert.match(page.template.content, /title="搜索项目编号、库编号、靶点、种属、区段、批号"/)
+  assert.match(page.template.content, /title="搜索项目编号、库编号、mRNA分类、靶点、种属、区段、批号"/)
   assert.match(page.script.content, /headerFilterState\(key\)/)
   assert.doesNotMatch(page.script.content, /headerFilters\[key\]/)
   assert.match(page.template.content, /<WorkbenchSheet v-else/)
@@ -320,6 +320,7 @@ test('库存工作台和 Excel 默认展示列、顺序及表头筛选一致', (
   assert.deepEqual(headers.map((field) => topProps(field.value.properties.find((prop) => prop.key.name === 'header').value)), [
     { query: 'project_code', kind: 'codes', viaHeader: true },
     { query: 'library_no', kind: 'codes', viaHeader: true },
+    null,
     { query: 'target_name', kind: 'contains', viaHeader: true },
     { query: 'batch_no', kind: 'codes', viaHeader: true },
   ])

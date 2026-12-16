@@ -29,7 +29,7 @@
       v-model="listQuery.keyword"
       v-bind="quickFilterBind"
       placeholder="种属、区段 / 关键词"
-      title="搜索项目编号、库编号、靶点、种属、区段、批号"
+      title="搜索项目编号、库编号、mRNA分类、靶点、种属、区段、批号"
       @search="handleFilter"
       @reset="reset"
     >
@@ -70,39 +70,57 @@
         @row-click="openDrawer"
         @selection-change="onSelectionChange"
       >
-        <ElTableColumn type="selection" width="46" align="center" :resizable="false" />
-        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="116" show-overflow-tooltip>
+        <ElTableColumn type="selection" width="46" align="center" fixed="left" :resizable="false" />
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="128" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="library_no" prop="library_no" label="库编号" width="110" show-overflow-tooltip>
+        <ElTableColumn column-key="library_no" prop="library_no" label="库编号" min-width="112" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="库编号" v-bind="headerMenuStates.library_no" />
           </template>
+          <template #default="{ row }">
+            <span class="list-code-text">{{ row.library_no || '—' }}</span>
+          </template>
         </ElTableColumn>
-        <ElTableColumn prop="mrna_category" label="mRNA分类" width="150" show-overflow-tooltip />
-        <ElTableColumn column-key="target_name" prop="target_name" label="靶点名称" min-width="110" show-overflow-tooltip>
+        <ElTableColumn column-key="mrna_category" prop="mrna_category" label="mRNA分类" min-width="132" align="center" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="mRNA分类" v-bind="headerMenuStates.mrna_category" />
+          </template>
+          <template #default="{ row }">
+            <span v-if="row.mrna_category" class="mrna-cat-pill">{{ row.mrna_category }}</span>
+            <span v-else class="cell-empty">—</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点名称" min-width="148" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="靶点名称" v-bind="headerMenuStates.target_name" />
           </template>
+          <template #default="{ row }">
+            <span class="target-name-cell">{{ row.target_name || '—' }}</span>
+          </template>
         </ElTableColumn>
-        <ElTableColumn prop="species" label="种属" width="80" />
-        <ElTableColumn prop="segment" label="区段" width="100" show-overflow-tooltip />
-        <ElTableColumn column-key="batch_no" prop="batch_no" label="批号" width="100">
+        <ElTableColumn prop="species" label="种属" min-width="92" align="center" show-overflow-tooltip />
+        <ElTableColumn prop="segment" label="区段" min-width="116" show-overflow-tooltip />
+        <ElTableColumn column-key="batch_no" prop="batch_no" label="批号" min-width="120" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="批号" v-bind="headerMenuStates.batch_no" />
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="location_text" label="库存位置" min-width="160" show-overflow-tooltip />
-        <ElTableColumn prop="order_qty" label="下单量" width="90" />
-        <ElTableColumn prop="conc" label="入库浓度" width="90" />
-        <ElTableColumn prop="tube_volume" label="单管体积" width="90" />
-        <ElTableColumn prop="tube_count" label="管数" width="70" />
-        <ElTableColumn prop="inbound_total" label="入库总量" width="90" />
-        <ElTableColumn prop="outbound_total" label="出库总量" width="90" />
-        <ElTableColumn prop="stock_total" label="库存总量" width="90" />
-        <ElTableColumn label="库存预警" width="100">
+        <ElTableColumn prop="location_text" label="库存位置" min-width="192" show-overflow-tooltip />
+        <ElTableColumn prop="order_qty" label="下单量" min-width="100" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="conc" label="入库浓度" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="tube_volume" label="单管体积" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="tube_count" label="管数" width="80" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="inbound_total" label="入库总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="outbound_total" label="出库总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="stock_total" label="库存总量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="stock-total-num" :class="{ 'is-alert': row.stock_alert }">{{ row.stock_total ?? '—' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn label="库存预警" width="96" align="center">
           <template #default="{ row }">
             <ElTag class="list-status-tag" :type="row.stock_alert ? 'warning' : 'success'" effect="plain">
               {{ row.stock_alert ? '预警' : '正常' }}
@@ -170,6 +188,7 @@
       label-width="108px"
       title-mark
       :title="editingRow?.library_no || 'mRNA 库存详情'"
+      :meta="drawerMeta"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrevEditor"
@@ -177,8 +196,33 @@
       :before-close="closeDrawer"
       @shift="shiftEditor"
     >
+      <template v-if="editingRow" #title-side>
+        <ElTag class="list-status-tag" :type="editingRow.stock_alert ? 'warning' : 'success'" effect="plain">
+          {{ editingRow.stock_alert ? '库存预警' : '库存正常' }}
+        </ElTag>
+      </template>
       <template v-if="canEdit" #actions>
         <ElButton class="list-table-action-btn" plain type="primary" :disabled="!editingRow?.id" @click="askCheckout">申请出库</ElButton>
+      </template>
+      <template v-if="editingRow" #before-fields>
+        <div class="mrna-kpi-strip">
+          <div class="mrna-kpi-card" :class="{ 'is-alert': editingRow.stock_alert }">
+            <span class="mrna-kpi-label">当前库存 (ug)</span>
+            <span class="mrna-kpi-value">{{ display('stock_total') }}</span>
+          </div>
+          <div class="mrna-kpi-card">
+            <span class="mrna-kpi-label">入库总量 (ug)</span>
+            <span class="mrna-kpi-value">{{ display('inbound_total') }}</span>
+          </div>
+          <div class="mrna-kpi-card">
+            <span class="mrna-kpi-label">出库总量 (ug)</span>
+            <span class="mrna-kpi-value">{{ display('outbound_total') }}</span>
+          </div>
+          <div class="mrna-kpi-card">
+            <span class="mrna-kpi-label">库存管数</span>
+            <span class="mrna-kpi-value">{{ display('tube_count') }}<small v-if="editingRow.tube_volume"> · {{ editingRow.tube_volume }}ul</small></span>
+          </div>
+        </div>
       </template>
       <template #field="{ field }">
         <span v-if="!canEdit || readonlyKeys.has(field.key)" class="drawer-readonly">{{ display(field.key) }}</span>
@@ -194,22 +238,40 @@
         />
       </template>
       <template #after-fields>
-        <h3 class="qc-detail-title">质控图</h3>
-        <p v-if="detailQcLoading" class="qc-detail-empty" role="status">正在加载文件列表…</p>
-        <p v-else-if="detailQcFailed" class="qc-detail-empty" role="alert">
-          文件列表加载失败
-          <ElButton link type="primary" @click="loadDetailQc(editingRow.id)">重试</ElButton>
-        </p>
-        <p v-else-if="!detailQc.length" class="qc-detail-empty">暂无质控图</p>
-        <div v-for="group in detailQcGroups" :key="group.kind" class="qc-detail-group">
-          <div class="qc-detail-kind">{{ group.kind }}（{{ group.items.length }}）</div>
-          <div v-for="item in group.items" :key="item.id" class="qc-detail-file">
-            <span class="drawer-readonly">{{ item.original_name || `图片 ${item.id}` }}</span>
-            <ElButton link type="primary" :loading="item.loading" @click="previewQc(item)">
-              {{ item.failed ? '重试' : '预览' }}
-            </ElButton>
+        <section class="qc-detail-card">
+          <div class="qc-detail-head">
+            <div class="qc-detail-title-wrap">
+              <h3 class="qc-detail-title">质控图</h3>
+              <span class="qc-count-badge">{{ detailQc.length }}</span>
+            </div>
+            <ElButton v-if="canEdit" size="small" type="primary" plain @click="qcBatchVisible = true">上传质控图</ElButton>
           </div>
-        </div>
+          <div v-if="detailQcLoading" class="qc-detail-empty" role="status">正在加载文件列表…</div>
+          <div v-else-if="detailQcFailed" class="qc-detail-empty" role="alert">
+            <span>文件列表加载失败</span>
+            <ElButton link type="primary" @click="loadDetailQc(editingRow.id)">重试</ElButton>
+          </div>
+          <div v-else-if="!detailQc.length" class="qc-detail-empty">暂无质控图</div>
+          <div v-else class="qc-detail-groups">
+            <div v-for="group in detailQcGroups" :key="group.kind" class="qc-detail-group">
+              <div class="qc-detail-kind">
+                <span class="qc-kind-label">{{ group.kind }}</span>
+                <span class="qc-kind-count">{{ group.items.length }} 张</span>
+              </div>
+              <div class="qc-detail-list">
+                <div v-for="item in group.items" :key="item.id" class="qc-detail-file">
+                  <div class="qc-file-main">
+                    <span class="qc-img-tag">IMG</span>
+                    <span class="drawer-readonly qc-file-name" :title="item.original_name || `图片 ${item.id}`">{{ item.original_name || `图片 ${item.id}` }}</span>
+                  </div>
+                  <ElButton link type="primary" :loading="item.loading" @click="previewQc(item)">
+                    {{ item.failed ? '重试' : '预览' }}
+                  </ElButton>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
         <ElImageViewer
           v-if="qcPreview"
           :url-list="qcPreview.urls"
@@ -224,8 +286,8 @@
     <ElDialog
       v-if="canEdit && checkoutVisible"
       :model-value="checkoutVisible"
-      title="申请出库"
-      width="min(420px, 94vw)"
+      title="申请 mRNA 出库"
+      width="min(460px, 94vw)"
       append-to-body
       :close-on-click-modal="!checkoutSubmitting && !checkoutQuantity"
       :close-on-press-escape="!checkoutSubmitting"
@@ -233,12 +295,23 @@
       @open-auto-focus="$refs.checkoutInput?.focus()"
       @update:model-value="closeCheckout"
     >
-      <form @submit.prevent="submitCheckout">
+      <div v-if="editingRow" class="checkout-context">
+        <div class="checkout-context-main">
+          <span class="list-code-text">{{ editingRow.library_no || '—' }}</span>
+          <span v-if="editingRow.target_name">· {{ editingRow.target_name }}</span>
+          <span v-if="editingRow.batch_no">· 批号 {{ editingRow.batch_no }}</span>
+        </div>
+        <div class="checkout-context-stock">
+          当前可用库存：<strong>{{ editingRow.stock_total ?? 0 }} ug</strong>
+        </div>
+      </div>
+      <form class="checkout-form" @submit.prevent="submitCheckout">
+        <label class="dialog-field-label">出库量 (ug)</label>
         <ElInput
           ref="checkoutInput"
           v-model="checkoutQuantity"
           aria-label="出库量"
-          placeholder="出库量"
+          placeholder="请输入本次申请出库量（正数）"
           :disabled="checkoutSubmitting"
           @input="checkoutError = ''"
         />
@@ -246,36 +319,45 @@
       </form>
       <template #footer>
         <ElButton :disabled="checkoutSubmitting" @click="closeCheckout">取消</ElButton>
-        <ElButton type="primary" :loading="checkoutSubmitting" @click="submitCheckout">确定</ElButton>
+        <ElButton type="primary" :loading="checkoutSubmitting" @click="submitCheckout">提交申请</ElButton>
       </template>
     </ElDialog>
 
     <ElDialog
       v-if="canEdit"
       v-model="qcBatchVisible"
-      title="批量上传"
-      width="min(480px, 94vw)"
+      title="批量上传质控图"
+      width="min(500px, 94vw)"
       append-to-body
       :close-on-click-modal="!uploading"
       :close-on-press-escape="!uploading"
       :show-close="!uploading"
     >
       <div class="qc-batch">
-        <ElSelect v-model="qcKind" :disabled="uploading" placeholder="选择图类型" class="qc-kind">
-          <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
-        </ElSelect>
-        <ElInput v-model="qcBatchText" :disabled="uploading" type="textarea" :rows="4" :placeholder="qcBatchPlaceholder" />
-        <ElUpload
-          :auto-upload="false"
-          :disabled="uploading"
-          :file-list="qcBatchFiles"
-          accept="image/*"
-          multiple
-          :on-change="onQcBatchFile"
-          :on-remove="onQcBatchRemove"
-        >
-          <ElButton size="small" :disabled="uploading">选择图片</ElButton>
-        </ElUpload>
+        <div class="qc-batch-field">
+          <label class="dialog-field-label">质控图类型</label>
+          <ElSelect v-model="qcKind" :disabled="uploading" placeholder="请选择图片类型" class="qc-kind">
+            <ElOption v-for="item in qcKinds" :key="item" :label="item" :value="item" />
+          </ElSelect>
+        </div>
+        <div class="qc-batch-field">
+          <label class="dialog-field-label">匹配说明 / 编号清单</label>
+          <ElInput v-model="qcBatchText" :disabled="uploading" type="textarea" :rows="4" :placeholder="qcBatchPlaceholder" />
+        </div>
+        <div class="qc-batch-field">
+          <label class="dialog-field-label">选择图片文件</label>
+          <ElUpload
+            :auto-upload="false"
+            :disabled="uploading"
+            :file-list="qcBatchFiles"
+            accept="image/*"
+            multiple
+            :on-change="onQcBatchFile"
+            :on-remove="onQcBatchRemove"
+          >
+            <ElButton size="small" type="primary" plain :disabled="uploading">选择图片</ElButton>
+          </ElUpload>
+        </div>
       </div>
       <template #footer>
         <ElButton :disabled="uploading" @click="qcBatchVisible = false">取消</ElButton>
@@ -348,13 +430,12 @@ import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { canManageModule } from '#/utils/molecularManage'
 import { orderListHeaders } from '../orderListHeaders'
-import { FIELDS, HEADER_MENU_COLUMNS, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
+import { FIELDS, HEADER_MENU_COLUMNS, MRNA_CATEGORIES, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
-const MRNA_CATEGORIES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA']
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
-const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'target_name', 'species', 'segment', 'batch_no'])
+const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'mrna_category', 'target_name', 'species', 'segment', 'batch_no'])
 const QUANTITY_FIELDS = new Set(['conc', 'inbound_total'])
 const ORDER_QTY_KEYS = new Set(['project_code', 'target_name', 'species', 'segment'])
 
@@ -459,6 +540,16 @@ export default {
       if (GEL_KINDS.has(this.qcKind)) return '胶图按文件名里的库编号匹配，例如 M001-M002.png。这里的文字不参与匹配。'
       return '一行一个 mRNA，例如 VISTA B1。按靶点加批号匹配。'
     },
+    drawerMeta() {
+      const row = this.editingRow
+      if (!row) return ''
+      return [
+        row.mrna_category,
+        row.target_name,
+        row.species,
+        row.batch_no ? `批号 ${row.batch_no}` : '',
+      ].filter(Boolean).join(' · ')
+    },
     editorSections() {
       return [
         {
@@ -470,26 +561,26 @@ export default {
             { key: 'target_name', label: '靶点名称' },
             { key: 'species', label: '种属' },
             { key: 'segment', label: '区段' },
-            { key: 'batch_no', label: '批号' },
+            { key: 'batch_no', label: '批号', wide: true },
           ],
         },
         {
-          title: '入库信息',
+          title: '入库与分装',
           fields: [
-            { key: 'order_qty', label: '下单量' },
-            { key: 'conc', label: '入库浓度' },
-            { key: 'inbound_total', label: '入库总量' },
-            { key: 'tube_volume', label: '单管体积' },
+            { key: 'order_qty', label: '下单量 (ug)' },
+            { key: 'conc', label: '入库浓度 (ng/ul)' },
+            { key: 'inbound_total', label: '入库总量 (ug)' },
+            { key: 'tube_volume', label: '单管体积 (ul)' },
             { key: 'tube_count', label: '管数' },
-            { key: 'locations', label: '库存位置', wide: true },
+            { key: 'locations', label: '库存位置', wide: true, placeholder: '多个冻存孔用顿号分隔，如 1-1-1-A1、1-1-1-A2' },
           ],
         },
         {
-          title: '库存汇总',
+          title: '库存台账',
           fields: [
-            { key: 'outbound_total', label: '出库总量' },
-            { key: 'stock_total', label: '库存总量' },
-            { key: 'stock_alert', label: '库存预警' },
+            { key: 'outbound_total', label: '出库总量 (ug)' },
+            { key: 'stock_total', label: '库存总量 (ug)' },
+            { key: 'stock_alert', label: '库存状态' },
           ],
         },
       ]
@@ -616,15 +707,26 @@ export default {
     },
     savedFieldKeys(fields) {
       const keys = new Set(fields.flatMap((key) => this.drawerValueKeys(key)))
-      if (fields.some((key) => ORDER_QTY_KEYS.has(key))) keys.add('order_qty')
       if (fields.some((key) => ORDER_QTY_KEYS.has(key) || QUANTITY_FIELDS.has(key))) {
-        for (const key of ['tube_volume', 'tube_count', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
+        for (const key of ['order_qty', 'tube_volume', 'tube_count', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
       }
       if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
         keys.add('locations')
         keys.add('location_text')
       }
       return keys
+    },
+    normalizeDrawerValue(row, key) {
+      if (!workbenchDrawerMixin.methods.normalizeDrawerValue.call(this, row, key)) return false
+      if (key !== 'library_no') return true
+      const result = this.coerceSheetValue('library_no', row.library_no, row)
+      if (result.ok) {
+        row.library_no = result.value
+        return true
+      }
+      row.library_no = this.rowBaselines.get(row.id)?.library_no ?? null
+      ElMessage.warning(this.sheetValidationMessage('library_no', result.reason))
+      return false
     },
     applySavedFields(saved, fields) {
       if (!saved?.id) return
@@ -913,8 +1015,8 @@ export default {
     },
     async submitCheckout() {
       if (!this.canEdit || !this.checkoutVisible || this.checkoutSubmitting || !this.editingId) return
-      const quantity = this.checkoutQuantity
-      if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(quantity)) {
+      const quantity = this.checkoutQuantity.trim()
+      if (!/^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(quantity) || !(Number(quantity) > 0)) {
         this.checkoutError = '出库量要写成大于 0 的数字'
         return
       }
@@ -1042,55 +1144,312 @@ export default {
   line-height: 1.4;
 }
 
+.list-data-table :deep(td.el-table__cell .cell) {
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-data-table :deep(td.num-col-cell .cell) {
+  font-variant-numeric: tabular-nums;
+}
+
+.mrna-cat-pill {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--el-color-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 999px;
+}
+
+.target-name-cell {
+  font-weight: 500;
+  color: var(--el-text-color-primary);
+}
+
+.stock-total-num {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.stock-total-num.is-alert {
+  color: var(--el-color-warning-dark-2);
+}
+
+.cell-empty {
+  color: var(--el-text-color-placeholder);
+}
+
+.mrna-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.mrna-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.mrna-kpi-card.is-alert {
+  background: var(--el-color-warning-light-9);
+  border-color: var(--el-color-warning-light-5);
+}
+
+.mrna-kpi-label {
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.mrna-kpi-value {
+  overflow: hidden;
+  color: var(--el-text-color-primary);
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mrna-kpi-card.is-alert .mrna-kpi-value {
+  color: var(--el-color-warning-dark-2);
+}
+
+.mrna-kpi-value small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--el-text-color-secondary);
+}
+
+.qc-detail-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--el-bg-color);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+}
+
+.qc-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.qc-detail-title-wrap {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.qc-detail-title {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
+  color: var(--el-text-color-primary);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.qc-detail-title::before {
+  flex-shrink: 0;
+  width: 3px;
+  height: 13px;
+  background: var(--el-color-primary);
+  border-radius: 2px;
+  content: '';
+}
+
+.qc-count-badge {
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color);
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 999px;
+}
+
+.qc-detail-empty {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 12px;
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  background: var(--el-fill-color-lighter);
+  border: 1px dashed var(--el-border-color-light);
+  border-radius: 6px;
+}
+
+.qc-detail-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qc-detail-group {
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: 6px;
+}
+
+.qc-detail-kind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--el-fill-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+  font-size: 12px;
+}
+
+.qc-kind-label {
+  font-weight: 600;
+  color: var(--el-text-color-regular);
+}
+
+.qc-kind-count {
+  color: var(--el-text-color-secondary);
+}
+
+.qc-detail-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.qc-detail-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  background: var(--el-bg-color);
+  transition: background-color 0.15s;
+}
+
+.qc-detail-file:hover {
+  background: var(--el-color-primary-light-9);
+}
+
+.qc-detail-file + .qc-detail-file {
+  border-top: 1px solid var(--el-border-color-extra-light);
+}
+
+.qc-file-main {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.qc-img-tag {
+  flex: none;
+  padding: 1px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 4px;
+}
+
+.qc-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checkout-context {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+
+.checkout-context-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  color: var(--el-text-color-regular);
+}
+
+.checkout-context-stock {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.checkout-context-stock strong {
+  color: var(--el-color-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkout-form,
+.qc-batch-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dialog-field-label {
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+  font-weight: 500;
+}
+
 .checkout-error {
   margin: 4px 0 0;
   color: var(--el-color-danger);
+  font-size: 12px;
 }
 
 .qc-batch {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .qc-kind {
   width: 100%;
 }
 
-.qc-detail-title {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 650;
+@media (max-width: 560px) {
+  .mrna-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
-
-.qc-detail-empty {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
-.qc-detail-group + .qc-detail-group {
-  margin-top: 10px;
-}
-
-.qc-detail-kind {
-  margin-bottom: 6px;
-  color: var(--el-text-color-regular);
-  font-size: 12px;
-}
-
-.qc-detail-file {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding-block: 4px;
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.qc-detail-file + .qc-detail-file {
-  border-top: 1px solid var(--el-border-color-lighter);
-}
-
 </style>

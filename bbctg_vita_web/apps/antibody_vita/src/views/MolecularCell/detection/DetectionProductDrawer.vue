@@ -69,6 +69,7 @@
                   <span class="file-meta-text">{{ fileDate(file) }}</span>
                 </button>
                 <span v-if="fileParsed(file)" class="parsed-tag">已解析</span>
+                <ElButton v-if="canOnlinePreview(file)" link type="primary" size="small" @click="onlineOrderFile = file">预览</ElButton>
                 <ElButton v-if="editing && file.product_upload" link type="danger" :disabled="saving || orderFileUploading" @click="removeOrderFile(file)">删除</ElButton>
               </div>
               <p v-if="!previewFiles.length" class="product-file-empty">暂无文件数据</p>
@@ -438,6 +439,27 @@
         <ElButton link type="primary" @click="downloadPreview">下载原文件</ElButton>
       </template>
     </ElDialog>
+
+    <ElDialog
+      :model-value="Boolean(onlineOrderFile)"
+      :title="onlineOrderFile ? onlineOrderFile.original_name : '文件预览'"
+      width="min(1080px, 94vw)"
+      top="4vh"
+      destroy-on-close
+      append-to-body
+      @update:model-value="(visible) => { if (!visible) onlineOrderFile = null }"
+    >
+      <div class="product-online-preview-stage">
+        <FilePreviewer
+          v-if="onlineOrderFile"
+          :url="orderFilePreviewUrl(onlineOrderFile)"
+          :file-name="onlineOrderFile.original_name"
+        />
+      </div>
+      <template #footer>
+        <ElButton v-if="onlineOrderFile" type="primary" plain @click="downloadOrderFile(onlineOrderFile)">下载原文件</ElButton>
+      </template>
+    </ElDialog>
   </component>
 </template>
 
@@ -451,6 +473,7 @@ import {
   clearDetectionElisa,
   deleteDetectionFacs,
   deleteDetectionFile,
+  detectionFilePreviewUrl,
   downloadDetectionElisa,
   downloadDetectionFacs,
   downloadDetectionFile,
@@ -460,7 +483,8 @@ import {
   uploadDetectionFacs,
   uploadDetectionFile,
 } from '#/api/molecularDetection'
-import { downloadBlob } from '#/utils/file-resource'
+import { FilePreviewer } from '#/components/file-preview'
+import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
 import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
@@ -469,6 +493,16 @@ const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.defaul
 
 const PLATE_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
+const ONLINE_PREVIEW_EXTS = new Set([
+  'jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp',
+  'xls', 'xlsx', 'csv', 'pdf', 'docx', 'ppt', 'pptx',
+  'txt', 'seq', 'fa', 'fasta', 'md', 'log',
+])
+
+function extensionOf(name) {
+  const text = String(name || '').toLowerCase()
+  return text.includes('.') ? text.split('.').pop() : ''
+}
 
 function blankTarget() {
   return { name: '', target_type: '', species: '', batch_no: '', passage: '', cell_amount: '', catalog_no: '', source: '' }
@@ -498,6 +532,7 @@ export default {
     ElTableColumn,
     ElTabs,
     ElUpload,
+    FilePreviewer,
     ProductSection,
     UploadFilled,
   },
@@ -534,8 +569,9 @@ export default {
       contentVersion: '',
       previewVisible: false,
       previewUrl: '',
-      previewBlob: null,
+      previewFileId: null,
       previewName: '',
+      onlineOrderFile: null,
     }
   },
   computed: {
@@ -1216,23 +1252,31 @@ export default {
         dilutions: this.shownDilutions(plate),
       })
     },
-    exportConclusion(plate) {
+    async exportConclusion(plate) {
       const rows = this.plateConclusions(plate)
       if (!rows.length) return
       const name = String(plate?.original_name || 'ELISA结论').replace(/[\\/:*?"<>|]/g, '_')
-      downloadBlob(new Blob([conclusionCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${name}-结论.csv`)
+      try {
+        await downloadGeneratedFile(new Blob([conclusionCsv(rows)], { type: 'text/csv;charset=utf-8' }), `${name}-结论.csv`)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结论导出失败' } })
+      }
     },
     async exportSummary() {
-      const XLSX = await import('xlsx')
-      const sheet = XLSX.utils.aoa_to_sheet(this.summarySheet)
-      const book = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(book, sheet, '结论')
-      const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
-      const name = String(this.row?.detection_order_id || 'ELISA').replace(/[\\/:*?"<>|]/g, '_')
-      downloadBlob(
-        new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-        `${name}-结论.xlsx`,
-      )
+      try {
+        const XLSX = await import('xlsx')
+        const sheet = XLSX.utils.aoa_to_sheet(this.summarySheet)
+        const book = XLSX.utils.book_new()
+        XLSX.utils.book_append_sheet(book, sheet, '结论')
+        const out = XLSX.write(book, { bookType: 'xlsx', type: 'array' })
+        const name = String(this.row?.detection_order_id || 'ELISA').replace(/[\\/:*?"<>|]/g, '_')
+        await downloadGeneratedFile(
+          new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+          `${name}-结论.xlsx`,
+        )
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结论导出失败' } })
+      }
     },
     isPositive(plate, rowIndex, columnIndex) {
       const sheet = this.currentSheet(plate)
@@ -1274,7 +1318,7 @@ export default {
       this.previewSeq = previewSeq
       const orderId = this.row?.id
       try {
-        const blob = await downloadDetectionFacs(file.id)
+        const blob = await downloadDetectionFacs(file.id, this.isImage(file))
         if (!this.active || seq !== this.openSeq || previewSeq !== this.previewSeq || !this.modelValue || this.row?.id !== orderId) return
         const body = blob instanceof Blob ? blob : new Blob([blob])
         if (!this.isImage(file)) {
@@ -1282,7 +1326,7 @@ export default {
           return
         }
         this.clearPreview()
-        this.previewBlob = body
+        this.previewFileId = file.id
         this.previewName = file.original_name || 'facs'
         this.previewUrl = URL.createObjectURL(body)
         this.previewVisible = true
@@ -1292,15 +1336,28 @@ export default {
         }
       }
     },
-    downloadPreview() {
-      if (!this.previewBlob) return
-      downloadBlob(this.previewBlob, this.previewName || 'facs')
+    canOnlinePreview(file) {
+      return ONLINE_PREVIEW_EXTS.has(extensionOf(file?.original_name))
+    },
+    orderFilePreviewUrl(file) {
+      return detectionFilePreviewUrl(file.id)
+    },
+    async downloadPreview() {
+      const id = this.previewFileId
+      if (!id) return
+      try {
+        const blob = await downloadDetectionFacs(id)
+        if (id === this.previewFileId) downloadBlob(blob, this.previewName || 'facs')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
     },
     clearPreview() {
       if (this.previewUrl) URL.revokeObjectURL(this.previewUrl)
       this.previewUrl = ''
-      this.previewBlob = null
+      this.previewFileId = null
       this.previewName = ''
+      this.onlineOrderFile = null
     },
     async removeFacs(file) {
       if (!this.canEdit || !this.editing || this.saving || this.uploading) return
@@ -2212,5 +2269,10 @@ p.product-hint {
   .plate-pair {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
+}
+.product-online-preview-stage {
+  height: min(72vh, 760px);
+  overflow: hidden;
+  border-radius: 6px;
 }
 </style>

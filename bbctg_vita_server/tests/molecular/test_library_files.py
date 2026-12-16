@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import BackgroundTasks, UploadFile
+from fastapi import UploadFile
 from sqlalchemy import select
 
 from core.errors import ForbiddenError, NotFoundError
@@ -377,7 +377,6 @@ class LibraryFileTests(DbTestCase):
         uploaded = self._upload(original, b"trace")
         with patch.object(service, "read_trace_preview", return_value={"sample_count": 1}) as read:
             response = order_routes.file_download(
-                BackgroundTasks(),
                 id=uploaded["id"],
                 file_id=None,
                 preview=True,

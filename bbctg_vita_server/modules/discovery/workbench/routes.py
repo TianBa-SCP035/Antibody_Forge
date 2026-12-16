@@ -1,12 +1,13 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import PreviewHeader, image_response
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require, require_holder
@@ -173,7 +174,7 @@ def export_workbench_list(
     from utils.excel import xlsx_response
 
     output, filename = service.export_list_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/save_batch", dependencies=[require(*WORKBENCH_WRITE_PERMISSIONS, audit="批量保存抗体发现工作台")])
@@ -231,9 +232,10 @@ def prior_screening_file(
     id: int = Query(gt=0),
     file: str = Query(min_length=1, max_length=64),
     db: Session = Depends(get_db),
-) -> FileResponse:
+    preview: PreviewHeader = False,
+) -> Response:
     path, name = prior_screening.image_file(db, id, file)
-    return FileResponse(path, filename=name)
+    return image_response(db, path, name, preview)
 
 
 @router.get("/cell_bank", dependencies=[require(WORKBENCH_VIEW_PERMISSION)])

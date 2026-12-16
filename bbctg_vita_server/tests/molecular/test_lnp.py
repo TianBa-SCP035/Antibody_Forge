@@ -37,7 +37,7 @@ from modules.molecular_cell.module_manage import can_manage
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
 from modules.registry import FEATURE_INDEX, PERMISSIONS
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 from utils.clock import today_local
 from utils.excel import excel_value
 
@@ -1030,6 +1030,7 @@ class LnpServiceTests(DbTestCase):
         self.assertFalse(cleared["stock_alert"])
         self.assertEqual(cleared["locations"], ["1-1-1-A1"])
 
+    @mock_download_drm
     def test_fractional_tubes_take_extra_slots_without_rounding_the_total(self):
         _seed_stock_order(
             self.db, code="P46", target="VISTA", species="人", segment="1-100",
@@ -1079,7 +1080,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(legacy.tube_volume, "6")
         self.assertEqual(legacy.tube_count, "4.6")
         exported = library_service.export_stocks(self.db, {"ids": [saved["id"], legacy.id]})
-        book = load_workbook(io.BytesIO(exported.body))
+        book = load_workbook(io.BytesIO(unpack_download(exported.body)))
         header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
         self.assertEqual(header, [
             "库编号", "靶点名称", "种属", "区段", "批号", "库存位置", "入库浓度", "管数", "下单量", "靶点", "种属", "建库编号",
@@ -2434,6 +2435,7 @@ class LnpServiceTests(DbTestCase):
         self.assertNotEqual(row.single_amount, "37")
         self.assertEqual(row.status, "待确认")
 
+    @mock_download_drm
     def test_weekly_qc_upload_rejects_the_whole_file(self):
         self._scheme()
         row = _seed_open_weekly(self.db)
@@ -2516,7 +2518,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(listed["total"], 1)
         self.assertEqual(listed["week_start"], "2026-12-14")
         response = weekly_service.export_week(self.db, {"ids": [row.id]})
-        book = load_workbook(io.BytesIO(response.body))
+        book = load_workbook(io.BytesIO(unpack_download(response.body)))
         stamp = f"{today_local().strftime('%Y%m%d')}LNP-mRNA交接单"
         self.assertEqual(book.active["A1"].value, stamp)
         exported = [cell.value for cell in next(book.active.iter_rows(min_row=2, max_row=2))]
@@ -2526,6 +2528,7 @@ class LnpServiceTests(DbTestCase):
         self.assertIn("包封率", exported)
         self.assertIn("粒径", exported)
 
+    @mock_download_drm
     def test_batch_stock_places_holes_and_checkout_does_not_deduct(self):
         _seed_stock_order(
             self.db, code="P1", target="VISTA", species="人", segment="",
@@ -2565,7 +2568,7 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(checkout.status, "待审核")
         self.assertEqual(checkout.quantity, "3")
         exported = library_service.export_checkouts(self.db, {"ids": [checkout.id]})
-        book = load_workbook(io.BytesIO(exported.body))
+        book = load_workbook(io.BytesIO(unpack_download(exported.body)))
         header = [cell.value for cell in next(book.active.iter_rows(max_row=1))]
         self.assertEqual(header[-1], "库位置")
         values = next(book.active.iter_rows(min_row=2, max_row=2, values_only=True))
@@ -4191,6 +4194,15 @@ class YieldCheckoutTests(DbTestCase):
         cleared = library_service.save(self.db, {"id": saved["id"], "segment": "   "})
         self.assertIsNone(cleared["segment"])
 
+    def test_encryption_failure_does_not_record_export(self):
+        row = self._week(status="已确认")
+        with patch("integrations.drm_service._get_drm_runtime", return_value=None):
+            with self.assertRaisesRegex(ValueError, "文件加密未完成"):
+                weekly_service.export_week(self.db, {"ids": [row.id]})
+        self.db.refresh(row)
+        self.assertIsNone(row.exported_on)
+
+    @mock_download_drm
     def test_weekly_read_and_export_copy_do_not_update_records(self):
         row = self._week(status="已确认")
         viewer = _user([weekly_routes.PAGE_PERMISSION])
@@ -4260,6 +4272,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(item["lnp_prep_volume"], "20ug/50ul")
         self.assertEqual(item["order_kind"], "常规")
 
+    @mock_download_drm
     def test_weekly_repeated_download_is_current_copy_and_keeps_first_date(self):
         first = date(2026, 1, 5)
         old = self._week(status="已确认", exported_on=first, project_code="最新项目", mrna_volume="9")
@@ -4274,7 +4287,7 @@ class YieldCheckoutTests(DbTestCase):
                 data = weekly_routes.ListRequest(week_start="2026-12-07", ids=[old.id], copy_only=True)
                 response = weekly_routes.export_rows(data, self.db, user)
                 self.assertIn("当前数据副本.xlsx", unquote(response.headers["content-disposition"]))
-                sheet = load_workbook(io.BytesIO(response.body)).active
+                sheet = load_workbook(io.BytesIO(unpack_download(response.body))).active
                 self.assertIn("当前数据副本", sheet["A1"].value)
                 self.assertEqual(sheet["C3"].value, "最新项目")
                 self.assertEqual(sheet.cell(3, sheet.max_column).value, first.isoformat())
@@ -4286,7 +4299,7 @@ class YieldCheckoutTests(DbTestCase):
         filename = unquote(again.headers["content-disposition"])
         self.assertIn("LNP-mRNA交接单.xlsx", filename)
         self.assertNotIn("副本", filename)
-        official = load_workbook(io.BytesIO(again.body)).active
+        official = load_workbook(io.BytesIO(unpack_download(again.body))).active
         self.assertNotIn("副本", official["A1"].value)
         self.assertEqual(official.cell(3, official.max_column).value, today_local().isoformat())
         self.db.refresh(old)
@@ -4307,6 +4320,7 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(old.exported_on, first)
         self.assertEqual(fresh.exported_on, today_local())
 
+    @mock_download_drm
     def test_export_appends_mrna_columns(self):
         confirmed = self._week(status="已确认", mrna_amount="200", mrna_conc="12.5", owner_name="李婉绮")
         pending = self._week(source_key="pending", project_code="P2", status="待确认", owner_name="李婉绮")
@@ -4324,7 +4338,7 @@ class YieldCheckoutTests(DbTestCase):
         filename = unquote(response.headers["content-disposition"].split("''", 1)[1])
         self.assertEqual(filename, f"{stamp}.xlsx")
         self.assertNotIn("/", filename)
-        book = load_workbook(io.BytesIO(response.body))
+        book = load_workbook(io.BytesIO(unpack_download(response.body)))
         self.assertEqual(book.active.title, stamp)
         self.assertEqual(book.active["A1"].value, stamp)
         header = [cell.value for cell in next(book.active.iter_rows(min_row=2, max_row=2))]
@@ -4635,64 +4649,71 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(stock.outbound_total, left)
         self.assertEqual(stock.locations, ["8-1-1-A1"])
 
+    def test_stock_status_isolates_segments_and_blank_batch_gel_attaches_only_newest(self):
+        self.db.add(SerumImmProject(experiment_id="E-SEG-A", project_code="P-SEG", target_name="VISTA"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-SEG-A", antigen_id="A1", antigen_name="ECD-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SEG-A", group_id="G1", antigen_id="A1", stage_name="一免",
+            segment_choice="（1-100）",
+        ))
+        self.db.add(SerumImmProject(experiment_id="E-SEG-B", project_code="P-SEG", target_name="VISTA"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-SEG-B", antigen_id="A2", antigen_name="FL-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-SEG-B", group_id="G1", antigen_id="A2", stage_name="一免",
+            segment_choice="（200-300）",
+        ))
+        self.db.commit()
 
-class MrnaColumnSqlTests(unittest.TestCase):
-    def test_instant_add_does_not_set_lock(self):
-        from main import (
-            _MRNA_SEGMENT_ADD_INPLACE,
-            _MRNA_SEGMENT_ADD_INSTANT,
-            _WEEKLY_VOLUME_ADD_INPLACE,
-            _WEEKLY_VOLUME_ADD_INSTANT,
+        order_a = MolecularLnpOrder(
+            lnp_order_id="LNP-SEG-A", order_kind="常规", status="未开始",
+            project_code="P-SEG", experiment_id="E-SEG-A",
+            source_key="regular-exp:E-SEG-A|ECD-LNP",
+            target_name="VISTA", species="人", lipid="ALC",
+            single_amount="10", immune_times=1, mrna_total="156",
         )
-
-        pairs = (
-            (_MRNA_SEGMENT_ADD_INSTANT, _MRNA_SEGMENT_ADD_INPLACE),
-            (_WEEKLY_VOLUME_ADD_INSTANT, _WEEKLY_VOLUME_ADD_INPLACE),
+        order_b = MolecularLnpOrder(
+            lnp_order_id="LNP-SEG-B", order_kind="常规", status="未开始",
+            project_code="P-SEG", experiment_id="E-SEG-B",
+            source_key="regular-exp:E-SEG-B|FL-LNP",
+            target_name="VISTA", species="人", lipid="ALC",
+            single_amount="10", immune_times=1, mrna_total="156",
         )
-        for instant, inplace in pairs:
-            self.assertIn("ALGORITHM=INSTANT", instant.text)
-            self.assertNotIn("LOCK", instant.text)
-            self.assertIn("ALGORITHM=INPLACE", inplace.text)
-            self.assertIn("LOCK=NONE", inplace.text)
-            self.assertNotIn("ALGORITHM=INSTANT", inplace.text)
+        self.db.add_all([order_a, order_b])
+        self.db.commit()
+        for oid in (order_a.id, order_b.id):
+            order_service.stamp(self.db, {"id": oid, "action": "linear_start"})
+            order_service.stamp(self.db, {"id": oid, "action": "linear_finish"})
 
-    def test_return_columns_try_instant_before_inplace(self):
-        from main import _WEEKLY_RETURN_COLUMNS, _weekly_return_sql
+        library_service.save(self.db, {
+            "project_code": "P-SEG", "target_name": "VISTA", "species": "人",
+            "segment": "（1-100）", "batch_no": "SEG-1", "inbound_total": "500",
+        })
+        self.assertEqual(self.db.get(MolecularLnpOrder, order_a.id).status, "mRNA制备完成")
+        self.assertEqual(self.db.get(MolecularLnpOrder, order_b.id).status, "线性完成")
 
-        self.assertEqual(
-            [name for name, _spec, _after in _WEEKLY_RETURN_COLUMNS],
-            ["return_amount", "return_by", "return_at"],
-        )
-        for name, spec, after in _WEEKLY_RETURN_COLUMNS:
-            instant = _weekly_return_sql(name, spec, after, inplace=False)
-            inplace = _weekly_return_sql(name, spec, after, inplace=True)
-            self.assertIn("ALGORITHM=INSTANT", instant)
-            self.assertNotIn("LOCK", instant)
-            self.assertIn("AFTER", instant)
-            self.assertIn("ALGORITHM=INPLACE", inplace)
-            self.assertIn("LOCK=NONE", inplace)
-            self.assertNotIn("ALGORITHM=INSTANT", inplace)
-            self.assertIn(f"ADD COLUMN {name} ", instant)
+        self.assertEqual(order_service.reverse_single_mrna("0", "ALC"), amount.parse_quantity("136"))
+        self.assertIsNone(order_service.reverse_single_mrna("-10", "ALC"))
+        self.assertIsNone(amount.tube_volume_from_mrna(amount.parse_quantity("0"), "100"))
+        self.assertIsNone(amount.tube_count_from_mrna(amount.parse_quantity("-5"), "100"))
 
-    def test_category_column_is_instant_after_id_and_fingerprint_skips_library_no(self):
-        from main import (
-            _MRNA_CATEGORY_ADD_INPLACE,
-            _MRNA_CATEGORY_ADD_INSTANT,
-            _MRNA_LIBRARY_INDEX_ADD,
-            _MRNA_LIBRARY_UNIQUE_DROP,
-            _MRNA_STOCK_FINGERPRINT,
-        )
-
-        self.assertIn("AFTER id", _MRNA_CATEGORY_ADD_INSTANT.text)
-        self.assertIn("ALGORITHM=INSTANT", _MRNA_CATEGORY_ADD_INSTANT.text)
-        self.assertNotIn("LOCK", _MRNA_CATEGORY_ADD_INSTANT.text)
-        self.assertIn("ALGORITHM=INPLACE", _MRNA_CATEGORY_ADD_INPLACE.text)
-        self.assertIn("LOCK=NONE", _MRNA_CATEGORY_ADD_INPLACE.text)
-        self.assertNotIn("library_no", _MRNA_STOCK_FINGERPRINT.text)
-        self.assertIn("updated_at", _MRNA_STOCK_FINGERPRINT.text)
-        self.assertIn("DROP INDEX uk_molecular_mrna_stock_library_no", _MRNA_LIBRARY_UNIQUE_DROP.text)
-        self.assertIn("idx_molecular_mrna_stock_library_no", _MRNA_LIBRARY_INDEX_ADD.text)
-        self.assertIn("LOCK=NONE", _MRNA_LIBRARY_INDEX_ADD.text)
+        first_blank = library_service.save(self.db, {
+            "project_code": "P-NB", "target_name": "CD47", "species": "人",
+            "library_no": "M888", "inbound_total": "100",
+        })
+        second_blank = library_service.save(self.db, {
+            "project_code": "P-NB", "target_name": "CD47", "species": "人",
+            "library_no": "M888", "inbound_total": "120",
+        })
+        with tempfile.TemporaryDirectory() as folder:
+            gel = SimpleNamespace(filename="M888.png", file=io.BytesIO(b"png"), content_type="image/png")
+            with patch("modules.molecular_cell.lnp.library_service._uploads_root", return_value=Path(folder)):
+                res = library_service.upload_qc(self.db, gel, "", image_kind="mRNA胶图")
+        self.assertEqual([item["stock_id"] for item in res["items"]], [second_blank["id"]])
+        self.assertNotEqual(first_blank["id"], second_blank["id"])
 
 
 class LnpPermissionTests(DbTestCase):
@@ -4782,6 +4803,7 @@ class LnpPermissionTests(DbTestCase):
                             self.assertEqual(resp.status_code, 403, resp.text)
                             write.assert_not_called()
 
+    @mock_download_drm
     def test_page_can_read_but_edit_review_and_confirm_are_separate(self):
         denied = self._make_client(set())
         self.assertEqual(denied.post("/api/molecular-cell/lnp-order/list", json={}).status_code, 403)
@@ -4882,7 +4904,7 @@ class LnpPermissionTests(DbTestCase):
             self.assertEqual("location_text" in rows[0], sees_location)
             export = reader.post(f"{prefix}/export", json={"ids": [request_id]})
             self.assertEqual(export.status_code, 200)
-            headers = [cell.value for cell in load_workbook(io.BytesIO(export.content)).active[1]]
+            headers = [cell.value for cell in load_workbook(io.BytesIO(unpack_download(export.content))).active[1]]
             self.assertEqual("库位置" in headers, sees_location)
             self.assertEqual(reader.post(f"{prefix}/checkout/review", json={
                 "id": request_id, "decision": "已通过",

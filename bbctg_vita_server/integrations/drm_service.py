@@ -4,27 +4,31 @@ import importlib
 import logging
 import os
 import shutil
-import uuid
+import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
+from urllib.parse import quote
 
+from fastapi import Header
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from core.config import PROJECT_ROOT, get_settings
+from core.errors import BusinessError
 from modules.system.features import is_feature_enabled
 
 
 DRM_FEATURE_CODE = "feature.drm_file_security"
+PreviewHeader = Annotated[bool, Header(alias="X-Vita-Preview")]
+IMAGE_PREVIEW_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp", ".svg"}
+PREVIEW_HEADERS = {"Cache-Control": "private, no-store", "Content-Disposition": "inline", "X-Content-Type-Options": "nosniff"}
 
-OFFICE_DOWNLOAD_SUFFIXES = {
-    ".doc",
-    ".docx",
-    ".xls",
-    ".xlsx",
-    ".xlsm",
-    ".ppt",
-    ".pptx",
-}
+
+class DownloadEncryptionError(BusinessError):
+    status_code = 503
+
+    def __init__(self) -> None:
+        super().__init__("文件加密未完成，已停止下载，请联系管理员检查 DRM 配置或服务", error_code="drm_download_failed")
 
 
 def office_still_encrypted(db: Session, file_path: str | Path) -> bool | None:
@@ -76,58 +80,78 @@ def decrypt_upload_file_if_available(
         return False
 
 
-def prepare_office_download_file(db: Session, source_path: Path, file_name: str) -> tuple[Path, Path | None]:
-    """返回可供附件下载的文件路径。
-
-    DRM 可用时在临时副本上加密 Word、Excel 和 PPT 文件；已加密文件直接发送，
-    其他类型和预览使用原文件。第二个返回值是响应后需删除的临时文件。
-    加密失败只记日志，并回退到原始明文文件。
-    """
-
-    if not is_office_download_name(file_name):
-        return source_path, None
-
+def _encrypt_download(db: Session, path: Path) -> None:
     runtime = _get_drm_runtime(db)
     if runtime is None:
-        return source_path, None
-
+        raise DownloadEncryptionError()
     drm_module = _load_drm_module()
     if drm_module is None:
-        return source_path, None
-
-    settings = get_settings()
+        raise DownloadEncryptionError()
     sdk_kwargs = runtime["sdk_kwargs"]
+    if drm_module.is_drm_encrypted_file(path, **sdk_kwargs) is True:
+        return
+    settings = get_settings()
+    drm_module.encrypt_file_if_needed(
+        path,
+        owner_id=(settings.drm_encrypt_owner_id or "").strip() or settings.drm_user_id,
+        secret_level_id=settings.drm_encrypt_secret_level_id,
+        **sdk_kwargs,
+    )
+    if drm_module.is_drm_encrypted_file(path, **sdk_kwargs) is not True:
+        raise DownloadEncryptionError()
 
+
+class _TemporaryFileResponse(FileResponse):
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            remove_temp_file(Path(self.path))
+
+
+def encrypted_download(db: Session, source: bytes | Path, filename: str) -> Response:
+    """所有附件只发送经 SDK 确认的密文。磁盘文件分块复制、发送，不修改原件。"""
+    temp_path = None
     try:
-        if drm_module.is_drm_encrypted_file(source_path, **sdk_kwargs):
-            return source_path, None
-
-        temp_dir = settings.repository_root / "tmp" / "drm_download"
+        temp_dir = Path(get_settings().repository_root) / "tmp" / "drm_download"
         temp_dir.mkdir(parents=True, exist_ok=True)
-        temp_path = temp_dir / f"{uuid.uuid4().hex}_{Path(file_name).name}"
-        shutil.copy2(source_path, temp_path)
-
-        owner_id = (settings.drm_encrypt_owner_id or "").strip() or settings.drm_user_id
-
-        drm_module.encrypt_file_if_needed(
-            temp_path,
-            owner_id=owner_id,
-            secret_level_id=settings.drm_encrypt_secret_level_id,
-            **sdk_kwargs,
-        )
-        return temp_path, temp_path
+        suffix = Path(filename).suffix
+        if not suffix[1:].isalnum() or len(suffix) > 20:
+            suffix = ".bin"
+        with tempfile.NamedTemporaryFile(dir=temp_dir, suffix=suffix, delete=False) as temp:
+            temp_path = Path(temp.name)
+            if isinstance(source, bytes):
+                temp.write(source)
+            else:
+                with Path(source).open("rb") as stream:
+                    shutil.copyfileobj(stream, temp)
+        _encrypt_download(db, temp_path)
+        headers = {
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Vita-DRM": "encrypted",
+        }
+        if isinstance(source, bytes):
+            return Response(temp_path.read_bytes(), media_type="application/octet-stream", headers=headers)
+        response = _TemporaryFileResponse(temp_path, media_type="application/octet-stream", headers=headers)
+        temp_path = None  # 响应接管清理，包括发送中途断开。
+        return response
+    except DownloadEncryptionError:
+        logging.warning("DRM unavailable or ciphertext not confirmed; download blocked")
+        raise
     except Exception:
-        if "temp_path" in locals() and temp_path.exists():
-            temp_path.unlink()
-        logging.exception(
-            "DRM download encrypt failed, serving plaintext: %s",
-            source_path,
-        )
-        return source_path, None
+        logging.exception("DRM encryption failed; download blocked")
+        raise DownloadEncryptionError() from None
+    finally:
+        if temp_path is not None:
+            remove_temp_file(temp_path)
 
 
-def is_office_download_name(file_name: str) -> bool:
-    return Path(file_name or "").suffix.lower() in OFFICE_DOWNLOAD_SUFFIXES
+def image_response(db: Session, path: Path, name: str, preview: bool) -> Response:
+    if preview and Path(name).suffix.lower() in IMAGE_PREVIEW_SUFFIXES:
+        return FileResponse(path, filename=name, headers=PREVIEW_HEADERS)
+    return encrypted_download(db, path, name)
 
 
 def remove_temp_file(path: Path) -> None:

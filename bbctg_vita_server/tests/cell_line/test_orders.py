@@ -96,3 +96,40 @@ class CellLineOrderTests(DbTestCase):
                 self.assertEqual(response.status_code, 422)
                 self.assertEqual(response.json()["code"], 1)
         self.assertEqual(self.client.get("/orders").json()["data"]["total"], 0)
+
+    def test_query_filters_and_column_values(self):
+        self.client.post("/orders", json={
+            **self.required,
+            "project_no": "P-101",
+            "target": "VISTA",
+            "ordered_by": "张三",
+            "category": "稳转",
+            "test_requirements": "流式高表达",
+        })
+        self.client.post("/orders", json={
+            **self.required,
+            "project_no": "P-202",
+            "target": "PD1",
+            "ordered_by": "李四",
+            "category": "瞬转",
+            "remarks": "特殊批次",
+        })
+        by_kw = self.client.post("/orders/list", json={"keyword": "特殊批次"}).json()["data"]
+        self.assertEqual([item["project_no"] for item in by_kw["items"]], ["P-202"])
+
+        by_header = self.client.post("/orders/list", json={
+            "field_filters": [{"field": "category", "values": ["稳转"]}],
+            "page": 5,
+            "limit": 20,
+        }).json()["data"]
+        self.assertEqual(by_header["page"], 1)
+        self.assertEqual([item["project_no"] for item in by_header["items"]], ["P-101"])
+
+        vals = self.client.post("/orders/column_values", json={
+            "field": "category",
+            "field_filters": [{"field": "category", "values": ["稳转"]}],
+        }).json()["data"]
+        self.assertEqual(
+            [(item["value"], item["count"]) for item in vals["items"]],
+            [("瞬转", 1), ("稳转", 1)],
+        )

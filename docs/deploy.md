@@ -47,7 +47,7 @@ Windows： 无需路径约定，固定环境为 local。
 | `CELL_DB_URL` / `EMPLOYEE_DB_URL` / `ONE_DB_URL` | 外部只读库（可选）；分别提供细胞库存、员工与靶点主数据、One 合成订单与交付进度 |
 | `LABILLION_BASE_URL` / `LABILLION_USERNAME` / `LABILLION_PASSWORD` / `LABILLION_PLATFORM_ID` | 镁伽 Labillion（可选；URL 留空则不推送。配了 URL 后用户名、密码和 `PUBLIC_API_BASE_URL` 必填。`PLATFORM_ID` 是登录后请求头 `Platform`） |
 | `PUBLIC_API_BASE_URL` | 本系统对外 API 根，用于生成下发 Payload 的 `replyAddress` |
-| `DRM_*` | DRM（可选；另需功能开关，开启后 `DRM_SERVER_HOST` / `DRM_SERVER_PORT` / `DRM_USER_ID` / `DRM_PASSWORD` 必填） |
+| `DRM_*` | 文件导出与下载必需。`DRM_ENABLED=true`，配置 `DRM_SERVER_HOST` / `DRM_SERVER_PORT` / `DRM_USER_ID` / `DRM_PASSWORD`，并开启系统功能开关 |
 
 一般不用设：`VITA_SERVER_ENV_FILE`（改用别的 env 路径时）、`APP_ENV`（覆盖自动识别时）、`APP_NAME`（接口文档标题）。
 首个账号无 env 捷径：须在 `sys_user` 建库（超管见 `vita-database.sql` 文末）；之后可在系统管理里增用户。登录方式：账号密码，或云之家 `openid` 绑定。
@@ -173,7 +173,8 @@ sudo apt install -y libreoffice
 1. 手动部署 `bbctg_vita_server/integrations/drm/`（`__init__.py` + `lib/`），不提交 Git。
 2. env 配置 `DRM_SERVER_*` 等；系统管理开启「DRM 文件安全模块」。
 3. 启动前 `LD_LIBRARY_PATH=…/integrations/drm/lib`（`start_dev.sh` 已配则可省略）。备选：`patchelf --set-rpath '$ORIGIN' libdrmedi.so`。
-4. 行为：上传密文可解密；Office 附件下载（非 preview）可加密；失败只记日志，不阻断传输。
+4. 加密归属人沿用 `DRM_ENCRYPT_OWNER_ID`（空时取 `DRM_USER_ID`），密级沿用 `DRM_ENCRYPT_SECRET_LEVEL_ID`（默认 1）。开关关闭、配置不全、SDK 不可用、格式不支持或无法确认密文时，导出和下载返回 503，不回退明文。上传自动解密沿用原规则。
+5. 前后端配套更新，反向代理保留 `X-Vita-DRM` 响应头。用已授权的 DRM 客户端验证 Excel、CSV、PDF、ZIP、图片和回传 JSON 可打开；另验页面预览、打印和预览中的「下载原文件」。浏览器端解析的导入文件依赖终端 DRM 允许读取。
 
 轮换 DRM 账号或密码时，逐台更新对应环境 `vita_server.env` 的 `DRM_USER_ID`、`DRM_PASSWORD`。建议给 `DRM_CONFIG_PATH` 指定新的可写目录，如 `repository/cache/drm/<轮换批次>/policy`，避免沿用旧策略缓存。相对路径按项目根目录解析，集成模块创建目录后将路径传给 SDK 的 `Authenticate`。环境文件和策略缓存不随 Git 部署。
 
@@ -215,5 +216,5 @@ sudo apt install -y libreoffice
 - env 中 `PORT` 与 Nginx `proxy_pass`、对外端口一致
 - prod 定时任务已启；云之家/密码登录、血清与系统管理主链路可用
 - Nginx 上传大小与 `/api` 反代、`Authorization` 正确
-- Linux DRM：上传密文可解密（日志无 `libhttpcomm.so` 等缺库错误）
+- Linux DRM：上传密文可解密，附件和导出文件均为密文，服务不可用时不会下载明文（日志无 `libhttpcomm.so` 等缺库错误）
 - 免疫方案：左键 xlsx；已装 LibreOffice 时右键可打印 pdf

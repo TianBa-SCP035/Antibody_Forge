@@ -15,6 +15,7 @@ import {
   isUnauthorizedError,
 } from '#/utils/auth-session';
 import { cleanFieldText } from '#/utils/fieldText';
+import { registerDownload } from '#/utils/file-resource';
 
 const { apiURL } = useAppConfig(import.meta.env, import.meta.env.PROD);
 
@@ -62,6 +63,26 @@ function createRequestClient(baseURL: string, options?: RequestClientOptions) {
         config.data = sanitizeRequestPayload(config.data);
       }
       return config;
+    },
+  });
+
+  client.addResponseInterceptor({
+    fulfilled: (response) => {
+      if (response.data instanceof Blob) {
+        registerDownload(response.data, response.headers['x-vita-drm']);
+      }
+      return response;
+    },
+    rejected: async (error) => {
+      const response = error?.response;
+      if (response?.data instanceof Blob && response.data.type.includes('json')) {
+        try {
+          response.data = JSON.parse(await response.data.text());
+        } catch {
+          // 非 JSON 错误沿用原来的状态码提示。
+        }
+      }
+      throw error;
     },
   });
 

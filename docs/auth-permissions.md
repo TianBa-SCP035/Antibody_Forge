@@ -450,12 +450,12 @@ flowchart LR
 | `menu` | `menu.serum`、`menu.serum.workbench`、`menu.serum.list`、`menu.serum.titer_order` | 小鼠免疫侧栏。阻断实验菜单复用 `menu.serum.titer_order` |
 | `menu` | `menu.discovery`、`menu.discovery.workbench`、`menu.discovery.legacy_workbench` | 抗体发现总开关及两个工作台。「噬菌体」子菜单与发现工作台共用查看权限和开关 |
 | `menu` | `menu.discovery.ngs` | 抗体发现下的 NGS测序。分子与细胞的 NGS 入库记录不归这个开关 |
-| `menu` | `menu.discovery.synthesis_progress` | 抗体发现下的合成与验证。流式待检测、细胞系下单和旧分组链接不单列菜单，沿用同一权限与开关。父开关 `menu.discovery` 对这些入口均生效 |
+| `menu` | `menu.discovery.synthesis_progress` | 抗体发现下的合成与验证。流式待检测和旧分组链接不单列菜单，沿用同一权限与开关。父开关 `menu.discovery` 对这些入口均生效 |
 | `menu` | `menu.discovery.package_stats` | 抗体发现侧栏的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |
-| `feature` | `feature.drm_file_security` | DRM 上传解密 / 下载加密（请求时读库，立即生效；另需 env 与 SDK） |
+| `feature` | `feature.drm_file_security` | DRM 上传解密 / 导出及下载强制加密。请求时读库，关闭或未配置时暂停文件下载和导出；开启还需 env 与 SDK，不改变业务权限 |
 | `feature` | `feature.yunzhijia_auto_provision` | 云之家登录自动开户（请求时读库，立即生效） |
 | `job` | `job.employee_profile_sync`、`job.target_master_sync`、`job.serum_auto_update_status`、`job.discovery_auto_update_status`、`job.mega_labillion_status_sync`、`job.discovery_synthesis_order_sync`、`job.discovery_supernatant_pull`、`job.lnp_weekly_push`、`job.discovery_package_statistics` | 定时任务开关与执行时间；各任务作用与默认时间见 [deploy.md](./deploy.md)「定时任务」 |
 

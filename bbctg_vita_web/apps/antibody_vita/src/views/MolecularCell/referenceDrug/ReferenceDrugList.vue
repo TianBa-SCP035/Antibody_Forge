@@ -65,7 +65,7 @@
           @header-click="onTableHeaderClick"
           @selection-change="onSelectionChange"
         >
-          <ElTableColumn type="selection" width="46" align="center" :resizable="false" />
+          <ElTableColumn type="selection" width="46" align="center" fixed="left" :resizable="false" />
         <ElTableColumn column-key="ref_no" prop="ref_no" label="内部编号" min-width="148" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部编号" v-bind="headerMenuStates.ref_no" />
@@ -133,12 +133,12 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="ordered_at" label="下单时间" min-width="188">
+        <ElTableColumn column-key="ordered_at" label="下单时间" min-width="180" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="下单时间" v-bind="headerMenuStates.ordered_at" />
           </template>
           <template #default="{ row }">
-            <span>{{ row.ordered_at || '' }}</span>
+            <span style="font-variant-numeric: tabular-nums">{{ row.ordered_at || '' }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="synthesis_started_at" label="合成开始时间" min-width="168">

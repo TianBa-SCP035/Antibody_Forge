@@ -20,7 +20,7 @@ from modules.discovery.workbench import cell_bank
 from modules.discovery.workbench import service as discovery_service
 from modules.molecular_cell.library_orders import cell_checkout, service
 from server import app
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489"
@@ -412,9 +412,11 @@ class CellCheckoutTests(DbTestCase):
         batch_name = res.json()["data"]["qc_images"][0]["file"]
         self.assertEqual(len(res.json()["data"]["qc_images"]), 1)
         res = client.get(
-            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
+            f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}",
+            headers={"X-Vita-Preview": "1"},
         )
         self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.headers["content-disposition"], "inline")
         self.assertEqual(res.content[:8], PNG[:8])
         res = client.delete(
             f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
@@ -422,6 +424,7 @@ class CellCheckoutTests(DbTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.json()["data"]["qc_images"], [])
 
+    @mock_download_drm
     def test_cell_checkout_read_is_separate_from_mrna_and_review(self):
         from openpyxl import load_workbook
 
@@ -514,17 +517,18 @@ class CellCheckoutTests(DbTestCase):
             json={"ids": [request["id"]]},
         )
         self.assertEqual(exported.status_code, 200)
-        header = [cell.value for cell in next(load_workbook(BytesIO(exported.content)).active.iter_rows(max_row=1))]
+        header = [cell.value for cell in next(load_workbook(BytesIO(unpack_download(exported.content))).active.iter_rows(max_row=1))]
         self.assertNotIn("冻存位置", header)
         image = client.get(
             f"/api/molecular-cell/library-orders/cell_checkout/items/{item_id}/qc_images/{file_name}"
         )
         self.assertEqual(image.status_code, 200)
-        self.assertEqual(image.content[:8], PNG[:8])
+        self.assertEqual(unpack_download(image.content)[:8], PNG[:8])
         batch_image = client.get(
             f"/api/molecular-cell/library-orders/cell_checkout/requests/{request['id']}/qc_images/{batch_name}"
         )
         self.assertEqual(batch_image.status_code, 200)
+        self.assertEqual(unpack_download(batch_image.content)[:8], PNG[:8])
         self.assertEqual(
             client.post(review_url, json={"id": request["id"], "approve": True}).status_code,
             403,

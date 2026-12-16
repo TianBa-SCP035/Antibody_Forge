@@ -69,7 +69,7 @@ def list_rows(
 
 
 @router.post("/manual", dependencies=[
-    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("手填免疫LNP", "lnp_weekly"),
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("手填免疫LNP", "lnp_handoff"),
 ])
 def add_manual(
     data: ManualRequest,
@@ -82,7 +82,7 @@ def add_manual(
 
 
 @router.post("/confirm", dependencies=[
-    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("确认免疫LNP下单", "lnp_weekly"),
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("确认免疫LNP下单", "lnp_handoff"),
 ])
 def confirm_row(
     data: ConfirmRequest,
@@ -101,4 +101,4 @@ def export_rows(
 ):
     payload = data.model_dump() if data else {}
     output, filename = handoff.export_handoff(db, payload.get("week_start"), payload.get("source_keys"), require_all=True)
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)

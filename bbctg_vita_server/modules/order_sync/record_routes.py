@@ -1,13 +1,12 @@
 """镁伽结果回传记录：列表、详情、原文下载、重新处理，以及按流式工单查回传检测板。"""
 
-from urllib.parse import quote
-
 from fastapi import APIRouter, BackgroundTasks, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
 from modules.auth.permissions import require
 from modules.order_sync import service, titer_import
 
@@ -44,13 +43,9 @@ def order_sync_detail(
 def order_sync_raw(
     sync_id: int,
     db: Session = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     path, filename = service.get_raw_file(db, sync_id)
-    return FileResponse(
-        path,
-        media_type="application/json",
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
+    return encrypted_download(db, path, filename)
 
 
 @router.post(

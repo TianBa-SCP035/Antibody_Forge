@@ -49,7 +49,7 @@
           :header-cell-class-name="headerCellClassName"
           @header-click="onTableHeaderClick"
         >
-        <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="148">
+        <ElTableColumn column-key="group_b_order_id" prop="group_b_order_id" label="内部工单号" min-width="152" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="内部工单号" v-bind="headerMenuStates.group_b_order_id" />
           </template>

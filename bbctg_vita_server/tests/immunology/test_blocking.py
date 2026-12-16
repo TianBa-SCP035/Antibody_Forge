@@ -585,30 +585,3 @@ class BlockingListTests(DbTestCase):
             ),
             "细胞A",
         )
-
-
-class BlockingColumnSqlTests(unittest.TestCase):
-    def test_instant_add_does_not_set_lock(self):
-        from main import (
-            _BLOCKING_BOARD_ADD_INPLACE,
-            _BLOCKING_BOARD_ADD_INSTANT,
-            _PROJECT_BLOCKING_ADD_INPLACE,
-            _PROJECT_BLOCKING_ADD_INSTANT,
-            _TITER_BLOCKING_SAMPLES_ADD_INPLACE,
-            _TITER_BLOCKING_SAMPLES_ADD_INSTANT,
-            _WORKBENCH_BLOCKING_ADD_INPLACE,
-            _WORKBENCH_BLOCKING_ADD_INSTANT,
-        )
-
-        pairs = (
-            (_PROJECT_BLOCKING_ADD_INSTANT, _PROJECT_BLOCKING_ADD_INPLACE),
-            (_WORKBENCH_BLOCKING_ADD_INSTANT, _WORKBENCH_BLOCKING_ADD_INPLACE),
-            (_TITER_BLOCKING_SAMPLES_ADD_INSTANT, _TITER_BLOCKING_SAMPLES_ADD_INPLACE),
-            (_BLOCKING_BOARD_ADD_INSTANT, _BLOCKING_BOARD_ADD_INPLACE),
-        )
-        for instant, inplace in pairs:
-            self.assertIn("ALGORITHM=INSTANT", instant.text)
-            self.assertNotIn("LOCK", instant.text)
-            self.assertIn("ALGORITHM=INPLACE", inplace.text)
-            self.assertIn("LOCK=NONE", inplace.text)
-            self.assertNotIn("ALGORITHM=INSTANT", inplace.text)

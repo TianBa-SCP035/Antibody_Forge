@@ -45,38 +45,41 @@
         @header-click="onTableHeaderClick"
         @row-click="openDrawer"
       >
-        <ElTableColumn column-key="lnp_order_id" prop="lnp_order_id" label="下单号" min-width="148">
+        <ElTableColumn column-key="lnp_order_id" prop="lnp_order_id" label="下单号" min-width="156" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="下单号" v-bind="headerMenuStates.lnp_order_id" />
           </template>
+          <template #default="{ row }">
+            <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
+          </template>
         </ElTableColumn>
-        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="86">
+        <ElTableColumn column-key="order_kind" prop="order_kind" label="类型" width="88" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="类型" v-bind="headerMenuStates.order_kind" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="116" show-overflow-tooltip>
+        <ElTableColumn column-key="project_code" prop="project_code" label="项目编号" min-width="124" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="项目编号" v-bind="headerMenuStates.project_code" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="116">
+        <ElTableColumn column-key="project_level" prop="project_level" label="项目等级" width="112" align="center" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="项目等级" v-bind="headerMenuStates.project_level" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="100" show-overflow-tooltip>
+        <ElTableColumn column-key="target_name" prop="target_name" label="靶点" min-width="136" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.target_name" />
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="species" label="种属" width="80" show-overflow-tooltip />
-        <ElTableColumn label="mRNA类型" min-width="148">
+        <ElTableColumn prop="species" label="种属" width="88" align="center" show-overflow-tooltip />
+        <ElTableColumn label="mRNA类型" min-width="160">
           <template #default="{ row }">
-            <div class="mrna-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
+            <div class="mrna-cell mrna-list-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
               <ElPopover v-if="canEdit && row.id" :key="row.id" trigger="click" :trigger-keys="['Enter', 'NumpadEnter', 'Space']" placement="bottom-start" :width="220" :persistent="false">
                 <template #reference>
-                  <span role="button" tabindex="0" class="mrna-trigger" title="编辑 mRNA 类型">
+                  <span role="button" tabindex="0" class="mrna-trigger" :title="listMrnaCustom(row) || listMrnaChoice(row) || '编辑 mRNA 类型'">
                     {{ listMrnaCustom(row) || listMrnaChoice(row) || '选择类型' }}
                   </span>
                 </template>
@@ -112,9 +115,9 @@
             </div>
           </template>
         </ElTableColumn>
-        <ElTableColumn prop="single_amount" label="单次LNP需求量" width="130" />
-        <ElTableColumn prop="immune_times" label="免疫次数" width="88" />
-        <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="120" />
+        <ElTableColumn prop="single_amount" label="单次LNP需求量" width="132" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="immune_times" label="免疫次数" width="92" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="mrna_total" label="mRNA需求总量" width="128" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="cage_position" label="笼位" min-width="120" show-overflow-tooltip />
         <ElTableColumn column-key="owner_name" prop="owner_name" label="项目负责人" min-width="132" show-overflow-tooltip>
           <template #header>
@@ -239,6 +242,7 @@
       label-width="108px"
       title-mark
       :title="editingRow?.lnp_order_id || '抗原 LNP-mRNA 下单'"
+      :meta="drawerMeta"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrev"
@@ -246,44 +250,64 @@
       :before-close="closeOrder"
       @shift="shiftEditor"
     >
+      <template v-if="editingRow?.status" #title-side>
+        <WorkbenchStatusEditor :value="editingRow.status" :type="statusTone(editingRow.status)" :editable="false" />
+      </template>
       <template v-if="saveFailed" #actions>
         <span class="unsaved-hint" role="status">有修改未保存</span>
         <ElButton size="small" :disabled="pendingSaves.size > 0" @click="discardDraft">放弃修改并刷新</ElButton>
       </template>
       <template #field="{ field }">
         <div v-if="field.key === 'progress' && editingRow" class="drawer-progress">
-          <ElButton
-            v-if="canEdit && !editingRow.build_started_on"
-            class="list-table-action-btn"
-            plain
-            :disabled="isStamping(editingRow, 'build_start')"
-            @click="stamp(editingRow, 'build_start')"
-          >构建开始</ElButton>
-          <span v-else class="stamp-done">构建开始 {{ display('build_started_on') }}</span>
-          <ElButton
-            v-if="canEdit && !editingRow.build_finished_on"
-            class="list-table-action-btn"
-            plain
-            :disabled="!editingRow.build_started_on || isStamping(editingRow, 'build_finish')"
-            @click="stamp(editingRow, 'build_finish')"
-          >构建结束</ElButton>
-          <span v-else class="stamp-done">构建结束 {{ display('build_finished_on') }}</span>
-          <ElButton
-            v-if="canEdit && !editingRow.linear_started_on"
-            class="list-table-action-btn"
-            plain
-            :disabled="linearStartBlocked(editingRow) || isStamping(editingRow, 'linear_start')"
-            @click="stamp(editingRow, 'linear_start')"
-          >线性开始</ElButton>
-          <span v-else class="stamp-done">线性开始 {{ display('linear_started_on') }}</span>
-          <ElButton
-            v-if="canEdit && !editingRow.linear_finished_on"
-            class="list-table-action-btn"
-            plain
-            :disabled="!editingRow.linear_started_on || isStamping(editingRow, 'linear_finish')"
-            @click="stamp(editingRow, 'linear_finish')"
-          >线性结束</ElButton>
-          <span v-else class="stamp-done">线性结束 {{ display('linear_finished_on') }}</span>
+          <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.build_started_on) }">
+            <template v-if="canEdit && !editingRow.build_started_on">
+              <span class="progress-step-label">步骤 1</span>
+              <ElButton
+                class="list-table-action-btn"
+                type="primary"
+                plain
+                :disabled="isStamping(editingRow, 'build_start')"
+                @click="stamp(editingRow, 'build_start')"
+              >构建开始</ElButton>
+            </template>
+            <span v-else class="stamp-done">构建开始 {{ display('build_started_on') }}</span>
+          </div>
+          <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.build_finished_on) }">
+            <template v-if="canEdit && !editingRow.build_finished_on">
+              <span class="progress-step-label">步骤 2</span>
+              <ElButton
+                class="list-table-action-btn"
+                plain
+                :disabled="!editingRow.build_started_on || isStamping(editingRow, 'build_finish')"
+                @click="stamp(editingRow, 'build_finish')"
+              >构建结束</ElButton>
+            </template>
+            <span v-else class="stamp-done">构建结束 {{ display('build_finished_on') }}</span>
+          </div>
+          <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.linear_started_on) }">
+            <template v-if="canEdit && !editingRow.linear_started_on">
+              <span class="progress-step-label">步骤 3</span>
+              <ElButton
+                class="list-table-action-btn"
+                plain
+                :disabled="linearStartBlocked(editingRow) || isStamping(editingRow, 'linear_start')"
+                @click="stamp(editingRow, 'linear_start')"
+              >线性开始</ElButton>
+            </template>
+            <span v-else class="stamp-done">线性开始 {{ display('linear_started_on') }}</span>
+          </div>
+          <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.linear_finished_on) }">
+            <template v-if="canEdit && !editingRow.linear_finished_on">
+              <span class="progress-step-label">步骤 4</span>
+              <ElButton
+                class="list-table-action-btn"
+                plain
+                :disabled="!editingRow.linear_started_on || isStamping(editingRow, 'linear_finish')"
+                @click="stamp(editingRow, 'linear_finish')"
+              >线性结束</ElButton>
+            </template>
+            <span v-else class="stamp-done">线性结束 {{ display('linear_finished_on') }}</span>
+          </div>
         </div>
         <span v-else-if="!canEdit" class="drawer-readonly">
           {{ display(field.key) }}
@@ -510,6 +534,11 @@ export default {
       if (!lipid) return ''
       if (this.lipidPresets.includes(lipid)) return lipid
       return '其他'
+    },
+    drawerMeta() {
+      const row = this.editingRow
+      if (!row) return ''
+      return [row.order_kind, row.target_name, row.species].filter(Boolean).join(' · ')
     },
     editorSections() {
       return [
@@ -966,20 +995,59 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.list-data-table :deep(td.el-table__cell .cell) {
+  overflow: hidden;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-data-table :deep(td.num-col-cell .cell) {
+  font-variant-numeric: tabular-nums;
+}
+
 .stamp-cell {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
+  flex-wrap: nowrap;
   gap: 6px;
   align-items: center;
+  justify-content: center;
+  width: 100%;
+  white-space: nowrap;
 }
 
 .drawer-progress {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(auto-fit, minmax(min(158px, 100%), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.progress-step {
+  display: flex;
   align-items: center;
-  justify-items: start;
-  gap: 6px 12px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+
+.progress-step.is-done {
+  background: var(--el-color-success-light-9);
+  border-color: var(--el-color-success-light-5);
+}
+
+.progress-step-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--el-text-color-secondary);
+}
+
+.progress-step.is-done .progress-step-label {
+  color: var(--el-color-success);
 }
 
 .drawer-progress :deep(.el-button) {
@@ -995,15 +1063,35 @@ export default {
 .mrna-cell {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+
+.mrna-list-cell {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.mrna-list-cell > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .type-mismatch {
-  color: var(--el-color-danger-dark-2);
-  font-size: 12px;
+  flex: none;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border: 1px solid var(--el-color-danger-light-5);
+  border-radius: 4px;
 }
 
 .mrna-cell-control {
@@ -1013,19 +1101,28 @@ export default {
 }
 
 .mrna-trigger {
-  align-self: flex-start;
+  min-width: 0;
   max-width: 100%;
+  overflow: hidden;
   color: var(--el-color-primary);
   cursor: pointer;
   user-select: text;
-  font-size: 14px;
-  line-height: 1.4;
-  white-space: normal;
-  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .stamp-done {
-  color: var(--el-text-color-secondary);
+  color: var(--el-text-color-regular);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  .drawer-progress {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

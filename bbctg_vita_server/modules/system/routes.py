@@ -1,11 +1,13 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
 from jobs.registry import (
     apply_job_schedule,
     run_scheduled_job_now,
@@ -15,14 +17,25 @@ from models.system import SysUser
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import require
 from modules.system import service
+from modules.system.audit_routes import audit_quiet
 from modules.system.features import (
     list_feature_flags,
     list_job_run_logs,
     save_feature_flag,
 )
 from utils.clock import now_local
+from utils.uploads import read_limited, upload_filename
 
 router = APIRouter()
+
+
+@router.post("/files/encrypt", dependencies=[Depends(get_current_user), audit_quiet()])
+def encrypt_browser_export(file: UploadFile, db: Session = Depends(get_db)) -> Response:
+    """只加密登录用户在页面生成的报表，不按路径或 ID 读取业务文件。"""
+    filename = upload_filename(file.filename)
+    if not filename.lower().endswith((".xlsx", ".csv")):
+        raise ValueError("仅支持 Excel 和 CSV 报表")
+    return encrypted_download(db, read_limited(file), filename)
 
 
 @router.get("/users", dependencies=[require("system.user.manage")])

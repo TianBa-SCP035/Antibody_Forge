@@ -1,12 +1,13 @@
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
@@ -123,7 +124,7 @@ def order_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)
 @router.post("/export_list", dependencies=[require(PAGE_PERMISSION)])
 def export_orders(data: ListRequest | None = None, db: Session = Depends(get_db)) -> Response:
     output, filename = service.export_list_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.post("/synthesis_matches", dependencies=[require(PAGE_PERMISSION), audit_quiet("按送测转码查询合成单", "transfection")])
@@ -260,9 +261,9 @@ def handoff_synthesis(
 
 
 @router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
-def download_handoff_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_handoff_file(file_id: int, db: Session = Depends(get_db)) -> Response:
     path, name = service.file_download(db, file_id)
-    return FileResponse(path, filename=name)
+    return encrypted_download(db, path, name)
 
 
 @router.get("/plate_layout", dependencies=[require(PAGE_PERMISSION)])
@@ -285,7 +286,7 @@ def export_plasmid_plate_layout(
     from modules.molecular_cell.transfection.plate_layout import export_workbook
 
     output, filename = export_workbook(db, order_id, fill_reserved=fill_reserved)
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/order_proteins", dependencies=[require(PAGE_PERMISSION)])
@@ -321,10 +322,10 @@ def protein_column_values(data: ColumnValuesRequest, db: Session = Depends(get_d
 @router.post("/proteins/export", dependencies=[require(PAGE_PERMISSION)])
 def export_proteins(data: ListRequest | None = None, db: Session = Depends(get_db)) -> Response:
     output, filename = proteins.export_workbook(db, data.model_dump() if data else {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/order_proteins/export", dependencies=[require(PAGE_PERMISSION)])
 def export_order_proteins(order_id: int = Query(gt=0), db: Session = Depends(get_db)) -> Response:
     output, filename = proteins.export_order_proteins(db, order_id)
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)

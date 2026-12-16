@@ -51,7 +51,7 @@ from modules.molecular_cell.permissions import (
 )
 from modules.auth.permissions import PermissionRequirement, UserContext
 from modules.system.audit_context import AuditContext, reset_audit_context, set_audit_context
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 
 def _long_enough(sequence: str) -> bytes:
@@ -3434,6 +3434,7 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(self.db.get(MolecularLibraryOrder, waiting["id"]).status, service.STATUS_AWAIT_HANDOFF)
         self.assertEqual(self.db.get(MolecularLibraryOrder, other["id"]).status, service.STATUS_WAIT_INBOUND)
 
+    @mock_download_drm
     def test_cell_checkout_export_writes_selected_requests_with_a_blank_line(self):
         from io import BytesIO
 
@@ -3471,7 +3472,7 @@ class LibraryOrderTests(DbTestCase):
             cell_checkout.export_requests(self.db, [])
         self.assertIn("请先勾选申请单", str(empty.exception))
         exported = cell_checkout.export_requests(self.db, [first.id, second.id], include_location=True)
-        book = load_workbook(BytesIO(exported.body))
+        book = load_workbook(BytesIO(unpack_download(exported.body)))
         values = [tuple(row) for row in book.active.iter_rows(values_only=True)]
         self.assertEqual(len(book.sheetnames), 1)
         self.assertIn("冻存位置", values[0])
@@ -3483,7 +3484,7 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(values[4][0], "CKO-B")
         self.assertNotIn("CKO-C", [row[0] for row in values])
         hidden = cell_checkout.export_requests(self.db, [second.id], include_location=False)
-        hidden_header = [cell.value for cell in next(load_workbook(BytesIO(hidden.body)).active.iter_rows(max_row=1))]
+        hidden_header = [cell.value for cell in next(load_workbook(BytesIO(unpack_download(hidden.body))).active.iter_rows(max_row=1))]
         self.assertNotIn("冻存位置", hidden_header)
 
     def _attach_named(self, order_id: int, name: str) -> None:

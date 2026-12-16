@@ -80,7 +80,7 @@ async function submit() {
         <ElFormItem
           :label="field.label"
           :prop="field.key"
-          :class="{ 'full-row': field.key === 'test_requirements' }"
+          :class="{ 'full-row': field.type === 'textarea' }"
           :rules="field.required ? [{
             required: true,
             whitespace: true,
@@ -106,13 +106,14 @@ async function submit() {
             v-model="draft[field.key]"
             :type="field.type || 'text'"
             :maxlength="field.max"
-            :placeholder="`请输入${field.label}`"
-            :rows="2"
+            :show-word-limit="field.type === 'textarea'"
+            :placeholder="field.hint ? `请输入${field.label}（${field.hint}）` : `请输入${field.label}`"
+            :rows="field.key === 'test_requirements' ? 3 : 2"
           />
+          <div v-if="field.type === 'date' && field.hint" class="field-subhint">
+            {{ field.hint }}
+          </div>
         </ElFormItem>
-        <p v-if="field.type === 'date' && field.hint" class="full-row field-hint">
-          {{ field.label }}：{{ field.hint }}
-        </p>
       </template>
     </ElForm>
     <template #footer>
@@ -144,6 +145,13 @@ async function submit() {
 .field-hint {
   font-size: 12px;
   line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+
+.field-subhint {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--el-text-color-secondary);
 }
 

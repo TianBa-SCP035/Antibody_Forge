@@ -1,191 +1,354 @@
-<script setup lang="ts">
-import type { CellLineOrder, CellLineOrderSort } from '#/api/cellLineOrders';
-
-import { onMounted, ref } from 'vue';
-import { CaretBottom, InfoFilled, Plus, Refresh } from '@element-plus/icons-vue';
-import {
-  ElButton,
-  ElCard,
-  ElEmpty,
-  ElIcon,
-  ElPagination,
-  ElTable,
-  ElTableColumn,
-  ElTooltip,
-} from 'element-plus';
-
-import { fetchCellLineOrders } from '#/api/cellLineOrders';
-import { notifyApiError } from '#/api/errors';
-import { createLatestRequest } from '#/utils/latestRequest';
-
-import CellLineOrderDialog from './CellLineOrderDialog.vue';
-import { nextOrderSort, orderFields } from './orderFields';
-
-const orders = ref<CellLineOrder[]>([]);
-const total = ref(0);
-const page = ref(1);
-const sort = ref<CellLineOrderSort | null>(null);
-const pageSize = 20;
-const loading = ref(false);
-const failed = ref(false);
-const dialogVisible = ref(false);
-const request = createLatestRequest();
-
-async function loadOrders(nextPage: number, nextSort = sort.value) {
-  const isLatest = request.begin();
-  loading.value = true;
-  try {
-    const result = await fetchCellLineOrders(nextPage, pageSize, nextSort);
-    if (!isLatest()) return;
-    orders.value = result.items;
-    total.value = result.total;
-    page.value = nextPage;
-    sort.value = nextSort;
-    failed.value = false;
-  } catch (error) {
-    if (!isLatest()) return;
-    failed.value = true;
-    notifyApiError(error, { fallback: '订单加载失败，请刷新列表' });
-  } finally {
-    if (isLatest()) loading.value = false;
-  }
-}
-
-onMounted(() => loadOrders(1));
-</script>
-
 <template>
-  <div class="workbench-list-page">
-    <div class="page-header-band">
-      <div class="title-group">
-        <h1 class="page-title">细胞下单</h1>
-        <p class="page-subtitle">每日 16:00 截止，超过截止时间的订单次日处理</p>
-      </div>
-      <div class="header-actions">
-        <span class="total-count">共 {{ total }} 条</span>
-        <ElButton :icon="Refresh" :loading="loading" @click="loadOrders(page)">
+  <div class="workbench-list-page" :class="{ 'is-list-table-locked': listTableLocked }">
+    <WorkbenchPageHeader
+      title="细胞下单"
+      subtitle="每日 16:00 截止，超过截止时间的订单次日处理"
+      :summary="`共 ${total} 条`"
+    >
+      <template #actions>
+        <ElButton :icon="Refresh" :loading="loading" @click="getList()">
           刷新
         </ElButton>
         <ElButton type="primary" :icon="Plus" @click="dialogVisible = true">
           下单
         </ElButton>
-      </div>
-    </div>
+      </template>
+    </WorkbenchPageHeader>
 
-    <ElCard class="list-table-card" shadow="never">
-      <ElTable
-        v-loading="loading"
-        :data="orders"
-        class="list-data-table"
-        size="large"
-        row-key="id"
-        max-height="calc(100vh - 310px)"
-        scrollbar-always-on
-        show-overflow-tooltip
-      >
-        <ElTableColumn
-          v-for="field in orderFields"
-          :key="field.key"
-          :prop="field.key"
-          :label="field.label"
-          :min-width="field.width"
-          :fixed="field.key === 'target'"
+    <WorkbenchKeywordFilter
+      v-model="listQuery.keyword"
+      placeholder="靶点 / 项目编号 / 下单人 / 细胞 / 质粒 / 检测需求 / 备注"
+      v-bind="quickFilterBind"
+      @search="handleFilter"
+      @reset="reset"
+    >
+      <template #conditions>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      </template>
+    </WorkbenchKeywordFilter>
+
+    <WorkbenchTableCard
+      :query="listQuery"
+      :total="total"
+      :page-sizes="pageSizes"
+      @size-change="handleSizeChange"
+      @current-change="!failed && handleCurrentChange($event)"
+    >
+      <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
+        <ElTable
+          ref="tableRef"
+          v-loading="loading"
+          :data="list"
+          :height="listTableHeight"
+          class="list-data-table"
+          size="large"
+          border
+          stripe
+          row-key="id"
+          show-overflow-tooltip
+          :row-class-name="rowClassName"
+          :header-cell-class-name="headerCellClassName"
+          @header-click="onTableHeaderClick"
+          @row-click="onRowClick"
         >
-          <template #header>
-            <span v-if="field.key === 'remarks'">{{ field.label }}</span>
-            <button
-              v-else
-              type="button"
-              class="sort-header"
-              :class="{ 'is-sorted': sort?.sort_field === field.key }"
-              :aria-label="sort?.sort_field === field.key
-                ? `${field.label}，${sort.sort_dir === 'asc' ? '当前升序，点击降序' : '当前降序，点击取消排序'}`
-                : `${field.label}，点击升序排列`"
-              @click.stop="loadOrders(1, nextOrderSort(field.key, sort))"
-            >
-              <span v-if="field.required" class="required-mark">*</span>
-              <ElTooltip v-if="field.hint" :content="`${field.label}（${field.hint}）`" placement="top">
-                <span class="column-hint">{{ field.label }} <ElIcon><InfoFilled /></ElIcon></span>
-              </ElTooltip>
-              <template v-else>{{ field.label }}</template>
-              <ElIcon
-                class="order-sort-icon"
-                :class="{ 'is-ascending': sort?.sort_field === field.key && sort.sort_dir === 'asc' }"
-              >
-                <CaretBottom />
-              </ElIcon>
-            </button>
+          <ElTableColumn
+            v-for="field in orderFields"
+            :key="field.key"
+            :column-key="field.key"
+            :prop="field.key"
+            :label="field.label"
+            :min-width="field.width"
+            :fixed="field.key === 'target' ? 'left' : false"
+          >
+            <template v-if="headerMenuColumns[field.key]" #header>
+              <WorkbenchHeaderLabel :label="field.label" v-bind="headerMenuStates[field.key]" />
+            </template>
+            <template #default="{ row }">
+              <span>{{ row[field.key] || '—' }}</span>
+            </template>
+          </ElTableColumn>
+          <template #empty>
+            <ElEmpty
+              v-if="!loading"
+              :description="failed ? '订单加载失败，请点击「刷新」重试' : '暂无订单，点击右上角「下单」填写信息'"
+            />
           </template>
-        </ElTableColumn>
-        <template #empty>
-          <ElEmpty
-            v-if="!loading"
-            :description="failed ? '订单加载失败，请点击「刷新」重试' : '暂无订单，点击右上角「下单」填写信息'"
-          />
-        </template>
-      </ElTable>
-      <ElPagination
-        class="list-pagination"
-        layout="prev, pager, next"
-        hide-on-single-page
-        :current-page="page"
-        :page-size="pageSize"
-        :total="total"
-        :disabled="loading"
-        @current-change="loadOrders"
-      />
-    </ElCard>
-    <CellLineOrderDialog v-model="dialogVisible" @created="loadOrders(1, null)" />
+        </ElTable>
+      </div>
+    </WorkbenchTableCard>
+
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
+
+    <WorkbenchDrawer
+      :visible="drawerVisible"
+      class="compact-detail"
+      :sections="ORDER_DRAWER_SECTIONS"
+      :can-switch-prev="activeIndex > 0"
+      :can-switch-next="activeIndex >= 0 && activeIndex < list.length - 1"
+      @close="closeOrderDrawer"
+      @switch="switchOrderRow"
+    >
+      <template v-if="activeRow" #header>
+        <div class="drawer-head">
+          <div class="drawer-title-row">
+            <span class="drawer-order-title">{{ activeRow.project_no || '细胞下单详情' }}</span>
+            <span v-if="activeRow.category" class="drawer-category-chip">{{ activeRow.category }}</span>
+          </div>
+          <small class="drawer-submeta">
+            <span>靶点：{{ activeRow.target || '—' }}</span>
+            <span>下单人：{{ activeRow.ordered_by || '—' }}</span>
+            <span>登记：{{ activeRow.registration_date || '—' }}</span>
+          </small>
+        </div>
+      </template>
+      <template #field="{ field }">
+        <div
+          v-if="field.type === 'textarea'"
+          class="drawer-readonly drawer-multiline"
+          :class="{ 'is-empty': !activeRow?.[field.key] }"
+          :title="activeRow?.[field.key] ? '点击复制全文' : ''"
+          @click="copyFieldText(activeRow?.[field.key], field.label)"
+        >{{ activeRow?.[field.key] || '—' }}</div>
+        <span
+          v-else
+          class="drawer-readonly"
+          :class="{ 'is-copyable': Boolean(activeRow?.[field.key]) }"
+          :title="activeRow?.[field.key] ? '点击复制' : ''"
+          @click="copyFieldText(activeRow?.[field.key], field.label)"
+        >{{ activeRow?.[field.key] || '—' }}</span>
+      </template>
+    </WorkbenchDrawer>
+
+    <CellLineOrderDialog v-model="dialogVisible" @created="onOrderCreated" />
   </div>
 </template>
+
+<script>
+import { Plus, Refresh } from '@element-plus/icons-vue'
+import {
+  ElButton,
+  ElEmpty,
+  ElMessage,
+  ElTable,
+  ElTableColumn,
+} from 'element-plus'
+
+import {
+  fetchCellLineOrderColumnValues,
+  queryCellLineOrders,
+} from '#/api/cellLineOrders'
+import {
+  WorkbenchDrawer,
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  WorkbenchKeywordFilter,
+  WorkbenchPageHeader,
+  WorkbenchTableCard,
+  workbenchHeaderMenuMixin,
+  workbenchRowClickMixin,
+} from '#/components/workbench'
+import { copyToClipboard } from '#/utils/clipboard'
+import { listPageMixin } from '#/utils/listPage'
+import { listTableLockMixin } from '#/utils/listTableLock'
+
+import CellLineOrderDialog from './CellLineOrderDialog.vue'
+import {
+  ORDER_DRAWER_SECTIONS,
+  ORDER_HEADER_COLUMNS,
+  orderFields,
+} from './orderFields'
+
+function emptyQuery(limit = 20) {
+  return {
+    page: 1,
+    limit,
+    keyword: '',
+    project_no: '',
+    target: '',
+    ordered_by: '',
+    category: '',
+    sort_field: '',
+    sort_dir: '',
+  }
+}
+
+export default {
+  name: 'CellLineOrders',
+  components: {
+    CellLineOrderDialog,
+    ElButton,
+    ElEmpty,
+    ElTable,
+    ElTableColumn,
+    WorkbenchDrawer,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
+    WorkbenchKeywordFilter,
+    WorkbenchPageHeader,
+    WorkbenchTableCard,
+  },
+  mixins: [
+    listTableLockMixin,
+    listPageMixin,
+    workbenchRowClickMixin,
+    workbenchHeaderMenuMixin,
+  ],
+  setup() {
+    return {
+      ORDER_DRAWER_SECTIONS,
+      Plus,
+      Refresh,
+      orderFields,
+    }
+  },
+  data() {
+    return {
+      listFilterKey: 'cellLineOrders',
+      headerMenuColumns: ORDER_HEADER_COLUMNS,
+      listQuery: emptyQuery(),
+      loading: false,
+      failed: false,
+      list: [],
+      total: 0,
+      dialogVisible: false,
+      drawerVisible: false,
+      activeId: null,
+    }
+  },
+  computed: {
+    activeIndex() {
+      if (!this.activeId) return -1
+      return this.list.findIndex((item) => item.id === this.activeId)
+    },
+    activeRow() {
+      return this.activeIndex >= 0 ? this.list[this.activeIndex] : null
+    },
+  },
+  created() {
+    this.restoreListFilters()
+    this.getList()
+  },
+  activated() {
+    if (this.isListDataStale()) this.getList({ silent: true })
+  },
+  deactivated() {
+    this.closeOrderDrawer()
+  },
+  methods: {
+    buildQuery() {
+      return this.buildHeaderQuery()
+    },
+    listPayload() {
+      return this.buildQuery()
+    },
+    fetchHeaderValues(query) {
+      return fetchCellLineOrderColumnValues(query)
+    },
+    async getList(options) {
+      if (this.listDisposed) return
+      const ok = await this.loadListPage(queryCellLineOrders, '订单加载失败，请刷新列表', options)
+      if (ok) {
+        this.failed = false
+        if (this.drawerVisible && !this.activeRow) this.closeOrderDrawer()
+      } else if (!options?.silent) {
+        this.failed = true
+      }
+    },
+    reset() {
+      this.closeHeaderMenu()
+      this.clearHeaderFilters()
+      this.listQuery = emptyQuery(this.listQuery.limit)
+      this.persistListFilters()
+      this.getList()
+    },
+    onOrderCreated() {
+      this.listQuery.page = 1
+      this.getList()
+    },
+    rowClassName({ row }) {
+      return this.drawerVisible && row?.id === this.activeId ? 'is-active-row' : ''
+    },
+    onRowClick(row, _column, event) {
+      if (!row?.id || this.workbenchRowClickIgnored(event)) return
+      this.activeId = row.id
+      this.drawerVisible = true
+    },
+    closeOrderDrawer() {
+      this.drawerVisible = false
+      this.activeId = null
+    },
+    switchOrderRow(offset) {
+      const next = this.list[this.activeIndex + offset]
+      if (next?.id) this.activeId = next.id
+    },
+    async copyFieldText(value, label) {
+      const text = String(value || '').trim()
+      if (!text) return
+      const ok = await copyToClipboard(text)
+      if (ok) ElMessage.success(`已复制${label}`)
+    },
+  },
+}
+</script>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 
 <style scoped>
-.sort-header,
-.column-hint {
-  display: inline-flex;
+.drawer-head {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
+  min-width: 0;
+}
+
+.drawer-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
 }
 
-.sort-header {
-  width: 100%;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
-  background: none;
-  border: 0;
+.drawer-order-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
 }
 
-.order-sort-icon {
-  flex: none;
-  opacity: 0;
-}
-
-.list-data-table :deep(th:hover .order-sort-icon),
-.sort-header:focus-visible .order-sort-icon,
-.sort-header.is-sorted .order-sort-icon {
+.drawer-category-chip {
+  padding: 1px 8px;
+  font-size: 12px;
   color: var(--el-color-primary);
-  opacity: 1;
+  background: var(--el-color-primary-light-9);
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 999px;
 }
 
-.order-sort-icon.is-ascending {
-  transform: rotate(180deg);
-}
-
-@media (hover: none) {
-  .order-sort-icon {
-    opacity: 1;
-  }
-}
-
-.column-hint .el-icon {
+.drawer-submeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
   color: var(--el-text-color-secondary);
 }
 
-.required-mark {
-  color: var(--el-color-danger);
+.drawer-multiline {
+  white-space: pre-wrap;
+  word-break: break-word;
+  cursor: pointer;
+}
+
+.drawer-multiline.is-empty {
+  cursor: default;
+}
+
+.is-copyable {
+  cursor: pointer;
+}
+
+.is-copyable:hover,
+.drawer-multiline:not(.is-empty):hover {
+  color: var(--el-color-primary);
 }
 </style>

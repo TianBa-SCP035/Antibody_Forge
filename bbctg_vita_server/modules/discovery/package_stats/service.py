@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from datetime import datetime
 from types import SimpleNamespace
 
 from sqlalchemy import String, cast, func, or_
@@ -15,6 +14,7 @@ from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
 from models.immunology import SerumImmProject
 from models.target import Target
+from utils.clock import now_local
 from utils.filter_values import coerce_target_codes
 from utils.normalize import split_tokens
 
@@ -300,7 +300,7 @@ def _write_counts(db: Session, row: TargetProjectStatistics, claimed: int, count
         "human_monkey_binding_clone_count": counts["human_monkey_binding_clone_count"],
         "human_existing_package_count": counts["human_existing_package_count"],
         "human_monkey_existing_package_count": counts["human_monkey_existing_package_count"],
-        "statistics_time": datetime.now(),
+        "statistics_time": now_local(),
         "statistics_status": status,
         "statistics_error": None,
     }

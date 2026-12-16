@@ -48,3 +48,47 @@ export function nextOrderSort(
   if (current.sort_dir === 'asc') return { sort_field: key, sort_dir: 'desc' };
   return null;
 }
+
+const QUICK_TOP: Record<string, { kind?: string; query: string; viaHeader: true }> = {
+  project_no: { query: 'project_no', kind: 'codes', viaHeader: true },
+  target: { query: 'target', kind: 'contains', viaHeader: true },
+  ordered_by: { query: 'ordered_by', viaHeader: true },
+  category: { query: 'category', viaHeader: true },
+};
+
+export const ORDER_HEADER_COLUMNS = Object.fromEntries(
+  orderFields
+    .filter((field) => field.key !== 'remarks')
+    .map((field) => [
+      field.key,
+      {
+        label: field.label,
+        type: field.type === 'date' ? 'date' : 'text',
+        values: 'recent',
+        ...(QUICK_TOP[field.key] ? { top: QUICK_TOP[field.key] } : {}),
+      },
+    ]),
+);
+
+const fieldByKey = Object.fromEntries(orderFields.map((field) => [field.key, field]));
+
+export const ORDER_DRAWER_SECTIONS = [
+  {
+    key: 'overview',
+    title: '订单概况',
+    fields: ['project_no', 'target', 'category', 'ordered_by', 'registration_date', 'required_date']
+      .map((key) => fieldByKey[key]),
+  },
+  {
+    key: 'materials',
+    title: '细胞与质粒',
+    fields: ['cell_name', 'quantity', 'plasmid_name', 'plasmid_status', 'test_requirements']
+      .map((key) => fieldByKey[key]),
+  },
+  {
+    key: 'transduction',
+    title: '转感染与备注',
+    fields: ['system_1', 'system_2', 'system_3', 'infection_date', 'remarks']
+      .map((key) => fieldByKey[key]),
+  },
+];

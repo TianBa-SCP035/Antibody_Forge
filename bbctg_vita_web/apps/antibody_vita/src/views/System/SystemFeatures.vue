@@ -476,7 +476,7 @@ onMounted(loadFeatures);
             class="tab-tip"
             show-icon
             type="success"
-            title="功能开关保存后立即生效，无需重启。DRM 还需部署服务端与动态库；仅打开开关但环境未配齐时会自动跳过。"
+            title="功能开关保存后立即生效。DRM 需配置服务端和动态库；开关关闭、配置不全或加密失败时，将停止文件导出和下载。"
           />
           <div class="feature-card-grid">
             <el-card v-for="item in featureFlags" :key="item.code" shadow="never" class="feature-card">

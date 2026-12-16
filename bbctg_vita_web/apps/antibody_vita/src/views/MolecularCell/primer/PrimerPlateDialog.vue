@@ -103,6 +103,7 @@ import {
   savePrimerPlate,
   savePrimerPlateWells,
 } from '#/api/primerCatalog'
+import { downloadGeneratedFile } from '#/utils/file-resource'
 import { createLatestRequest } from '#/utils/latestRequest'
 import { loadPrimerCatalog } from '../library/primerCatalogOptions'
 
@@ -387,7 +388,8 @@ async function downloadTemplate() {
     sheet['!cols'] = [{ wch: 8 }, { wch: 18 }]
     const book = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(book, sheet, '引物板')
-    XLSX.writeFile(book, '引物板模板.xlsx')
+    const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' })
+    await downloadGeneratedFile(new Blob([bytes]), '引物板模板.xlsx')
   } catch (error) {
     notifyApiError(error, { messages: { default: '下载模板失败' } })
   }

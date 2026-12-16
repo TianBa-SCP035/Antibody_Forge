@@ -266,6 +266,8 @@ NGS 入库记录、细胞出库、mRNA 出库各有独立的查看码，三个�
 
 物理文件保存在 `{REPOSITORY_ROOT}/uploads/` 下。上传时先写入 `library_results/.tmp/` 临时文件并执行 DRM 解密（若启用），再按实际落盘内容计算 `byte_size` 与 `sha256`。
 
+结果文件、整包、质控图和入库图下载时对临时副本做 DRM 加密校验，不改变库存原件和哈希。页面预览和缩略图与下载分开，预览内容不用于下载。
+
 | 表 / 对象 | 唯一约束与外键 | 物理路径（相对 `uploads/`） | 说明 |
 |---|---|---|---|
 | `molecular_library_result_package` | `signature` 唯一；`owner_order_id` 外键关联 `molecular_library_order.id` | `library_results/sequencing/{YYYY}/{MM}/{包名}--{signature前8位}/` | 测序结果归档包；记录 `original_name`、`signature`、`storage_prefix`、`owner_order_id` |

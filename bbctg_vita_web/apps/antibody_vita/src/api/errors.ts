@@ -29,7 +29,7 @@ function readBody(err: unknown): Record<string, unknown> {
     message?: unknown;
     response?: { data?: unknown };
   };
-  const candidates = [e?.response?.data, e?.data, err];
+  const candidates = [e?.response?.data, e?.data, err instanceof ApiFetchError ? err.body : null, err];
   for (const candidate of candidates) {
     if (candidate && typeof candidate === 'object') {
       return candidate as Record<string, unknown>;
@@ -92,6 +92,10 @@ export function resolveUserMessage(
 ): { level: MessageLevel; message: string } {
   const extracted = extractApiError(err);
   const messages = opts?.messages;
+
+  if (extracted.errorCode === 'drm_download_failed' && extracted.backendMessage) {
+    return { level: 'error', message: extracted.backendMessage };
+  }
 
   const errorCodeHit = matchErrorCodeMessage(
     extracted.errorCode,

@@ -114,3 +114,21 @@ test('汇总表对照板不写阳性，检测板按有数字的孔算阳性率�
   assert.equal(summarySheetRows([detected])[0].includes('文件'), false)
   assert.equal(JSON.stringify(summarySheetRows([detected])).includes('0.50'), false)
 })
+
+test('后续空白稀释度行也是阳性时保留前序最高稀释度，全无稀释度文本才回退为阳性', () => {
+  const positive = Array.from({ length: 8 }, () => Array(12).fill(false))
+  positive[6][3] = true
+  positive[7][3] = true
+  positive[7][4] = true
+  const rows = conclusionRows({
+    headers: ['', 'NC', 'NC', '', '样品2', '', '', '', '', '', '', ''],
+    matrix: [
+      [0.05, 0.05, 0.05, 1.8, 1.5, null, null, null, null, null, null, null],
+    ],
+    positive,
+    dilutions: ['100', '500', '2500', '12500', '62500', '312500', '1562500', ''],
+  })
+  const byColumn = Object.fromEntries(rows.map((row) => [row.column, row]))
+  assert.equal(byColumn['4'].result, '1562500')
+  assert.equal(byColumn['5'].result, '阳性')
+})

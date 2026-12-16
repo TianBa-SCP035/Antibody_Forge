@@ -140,7 +140,7 @@ def flow_work_order_export(
     from utils.excel import xlsx_response
 
     output, filename = service.export_work_order_list_workbook(db, data or {})
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/flow-work-orders/{order_id}", dependencies=[require("mega.page.flow_work_order")])

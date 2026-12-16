@@ -33,12 +33,16 @@ export function conclusionRows({ headers, matrix, positive, dilutions }) {
     })
     if (!mark && !hasValue) continue
     let result = ''
+    let hasPositive = false
     if (Array.isArray(positive)) {
       for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
         if (!positive[rowIndex]?.[column]) continue
-        result = String(dils[rowIndex] || '').trim() || '阳性'
+        hasPositive = true
+        const dil = String(dils[rowIndex] || '').trim()
+        if (dil) result = dil
       }
     }
+    if (!result && hasPositive) result = '阳性'
     rows.push({
       column: String(column + 1),
       mark: mark || '样品',

@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import require
@@ -36,6 +37,6 @@ def create_record(
 
 
 @router.get("/files/{record_id}/{field}/{index}")
-def download(record_id: int, field: str, index: int, db: Session = Depends(get_db)) -> FileResponse:
+def download(record_id: int, field: str, index: int, db: Session = Depends(get_db)) -> Response:
     path, name = service.attachment(db, record_id, field, index)
-    return FileResponse(path, filename=name, media_type="application/octet-stream")
+    return encrypted_download(db, path, name)

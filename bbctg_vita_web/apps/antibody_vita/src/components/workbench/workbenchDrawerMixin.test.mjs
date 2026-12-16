@@ -143,3 +143,45 @@ test('展开区输入只失焦一次，抽屉开关两种状态均等待保存',
     assert.equal(await vm.flushDrawer(), false)
   }
 })
+
+test('mixin 在 KeepAlive 激活与停用生命周期自动幂等接管路由离开守卫', async () => {
+  globalThis.document = { addEventListener() {}, removeEventListener() {} }
+  const guards = []
+  const router = {
+    beforeResolve(fn) {
+      guards.push(fn)
+      return () => {
+        const index = guards.indexOf(fn)
+        if (index >= 0) guards.splice(index, 1)
+      }
+    },
+  }
+  let finished = 0
+  const vm = {
+    $options: { name: 'TestPage' },
+    $router: router,
+    editorSections: [],
+    saveRowField() {},
+    prepareRouteLeave: () => 'checked',
+    finishRouteLeave: () => { finished += 1 },
+    closeDrawer() {},
+    onDocumentPointerDown() {},
+  }
+  try {
+    mixin.mounted.call(vm)
+    mixin.activated.call(vm)
+    assert.equal(guards.length, 1)
+    assert.equal(guards[0]({ path: '/b', fullPath: '/b', meta: {} }, { path: '/a', fullPath: '/a', meta: {} }), 'checked')
+    assert.equal(guards[0]({ path: '/a', fullPath: '/a', meta: {} }, { path: '/a', fullPath: '/a', meta: {} }), undefined)
+    mixin.deactivated.call(vm)
+    assert.equal(guards.length, 0)
+    assert.equal(finished, 1)
+    mixin.activated.call(vm)
+    assert.equal(guards.length, 1)
+    mixin.beforeUnmount.call(vm)
+    assert.equal(guards.length, 0)
+    assert.equal(finished, 2)
+  } finally {
+    delete globalThis.document
+  }
+})

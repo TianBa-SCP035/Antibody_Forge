@@ -46,7 +46,7 @@ ACCESS = ModuleAccess(
         feature("feature.yunzhijia_auto_provision", "云之家自动创建用户", "允许云之家登录时自动创建未绑定用户",
                 sort_order=110, enabled=False),
         feature("feature.drm_file_security", "DRM 文件安全模块",
-                "控制上传自动解密、下载前加密等 DRM 文件安全能力；失败时不阻断正常上传下载", sort_order=120,
+                "上传时尝试自动解密；所有文件导出和下载必须通过加密校验，关闭后暂停导出和下载", sort_order=120,
                 enabled=False),
         job("job.employee_profile_sync", "员工资料定时同步", "同步外部员工基础资料", sort_order=200, hour=0,
             minute=30),

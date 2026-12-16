@@ -2,12 +2,14 @@
 
 from io import BytesIO
 from typing import Any, Sequence
-from urllib.parse import quote
 
 from fastapi.responses import Response
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
+from sqlalchemy.orm import Session
+
+from integrations.drm_service import encrypted_download
 from utils.clock import now_local
 
 FONT_NAME = "微软雅黑"
@@ -127,9 +129,5 @@ def build_list_workbook(
     return output, filename
 
 
-def xlsx_response(output: BytesIO, filename: str) -> Response:
-    return Response(
-        content=output.getvalue(),
-        media_type=XLSX_MEDIA_TYPE,
-        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"},
-    )
+def xlsx_response(db: Session, output: BytesIO, filename: str) -> Response:
+    return encrypted_download(db, output.getvalue(), filename)

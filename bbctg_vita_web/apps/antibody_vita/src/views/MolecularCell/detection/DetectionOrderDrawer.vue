@@ -35,9 +35,11 @@
         v-if="field.key === 'source_discovery_id' && String(order.source_discovery_id || '').trim()"
         type="button"
         class="source-link"
+        :title="`打开发现工作台：${order.source_discovery_id}`"
         @click.stop="openSourceDiscovery(order.source_discovery_id)"
       >
-        {{ order.source_discovery_id }} 查看
+        <span class="list-code-text">{{ order.source_discovery_id }}</span>
+        <span class="source-link-tag">查看 →</span>
       </button>
       <DetectionDrawerField v-else v-bind="fieldBind(field)" />
     </template>
@@ -61,22 +63,27 @@
 
   <ElDialog
     :model-value="handoffVisible"
-    title="交接"
-    width="min(420px, 94vw)"
+    title="交接到合成与验证"
+    width="min(460px, 94vw)"
     append-to-body
     :close-on-click-modal="!handoffSaving"
     :close-on-press-escape="!handoffSaving"
     :show-close="!handoffSaving"
     @update:model-value="onHandoffVisible"
   >
-    <p class="file-hint">交到合成与验证，订单号用这张检测单号。送测转码、合成个数、工单批次按这里填的为准。</p>
+    <div v-if="order" class="handoff-context">
+      <span class="list-code-text">{{ order.detection_order_id || '—' }}</span>
+      <span v-if="order.target_name">· {{ order.target_name }}</span>
+      <span v-if="order.project_code">· {{ order.project_code }}</span>
+    </div>
+    <p class="file-hint">交到合成与验证后订单号使用当前检测单号，以下三项均为必填。</p>
     <div class="handoff-form">
-      <label>送测转码</label>
-      <ElInput v-model="handoffForm.synthesis_code" maxlength="64" />
-      <label>合成个数</label>
-      <ElInput v-model="handoffForm.synthetic_count" />
-      <label>工单批次</label>
-      <ElInput v-model="handoffForm.batch_label" maxlength="255" />
+      <label><span class="req-dot">*</span>送测转码</label>
+      <ElInput v-model="handoffForm.synthesis_code" maxlength="64" placeholder="请输入送测转码" />
+      <label><span class="req-dot">*</span>合成个数</label>
+      <ElInput v-model="handoffForm.synthetic_count" placeholder="请输入正整数" />
+      <label><span class="req-dot">*</span>工单批次</label>
+      <ElInput v-model="handoffForm.batch_label" maxlength="255" placeholder="请输入工单批次" />
     </div>
     <template #footer>
       <ElButton :disabled="handoffSaving" @click="closeHandoff()">取消</ElButton>
@@ -631,28 +638,64 @@ export default {
   flex: none;
 }
 .source-link {
-  display: inline-block;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
   max-width: 100%;
   min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  padding: 2px 8px;
+  border: 1px solid var(--el-color-primary-light-7);
+  border-radius: 6px;
+  background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
   font: inherit;
   line-height: 1.4;
   text-align: left;
-  white-space: normal;
   cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.source-link:hover {
+  border-color: var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-8);
+}
+.source-link-tag {
+  font-size: 12px;
+  font-weight: 500;
+}
+.handoff-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
 }
 .file-hint {
-  margin: 0 0 8px;
+  margin: 0 0 12px;
   color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .handoff-form {
   display: grid;
-  grid-template-columns: 72px 1fr;
-  gap: 8px 10px;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 12px 10px;
   align-items: center;
+}
+.handoff-form label {
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  text-align: right;
+  white-space: nowrap;
+}
+.req-dot {
+  margin-right: 3px;
+  color: var(--el-color-danger);
 }
 </style>

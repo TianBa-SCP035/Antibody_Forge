@@ -10,12 +10,22 @@
       <ElSelect v-model="weekStart" class="week-pick" placeholder="周" aria-label="选择周次" :disabled="confirming || adding" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
+      <ElInput
+        v-model="keyword"
+        class="handoff-keyword"
+        clearable
+        :prefix-icon="Search"
+        placeholder="项目号 / 靶点 / 负责人 / 笼位"
+        aria-label="搜索中转列表"
+        @update:model-value="listQuery.page = 1"
+      />
       <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
+      <ElButton v-if="hasHandoffFilters" :icon="Refresh" @click="resetHandoffFilters">重置</ElButton>
       <span v-if="selectedCount" class="selection-summary">
         跨页已选 {{ selectedCount }} 条<template v-if="canEdit">，可确认 {{ visibleSelectedCount }} 条</template>
       </span>
       <div class="list-filter-actions">
-        <ElButton v-if="canEdit" class="list-filter-action-button" type="success" :icon="Plus" :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
+        <ElButton v-if="canEdit" class="list-filter-action-button" plain :icon="Plus" :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
         <ElButton
           v-if="canEdit"
           class="list-filter-action-button"
@@ -27,7 +37,7 @@
         >
           确认所选
         </ElButton>
-        <ElButton class="list-filter-action-button" type="warning" :icon="Download" :loading="exporting" @click="exportVisible">导出所选</ElButton>
+        <ElButton class="list-filter-action-button" plain :icon="Download" :loading="exporting" @click="exportVisible">导出所选</ElButton>
       </div>
     </div>
 
@@ -142,9 +152,13 @@
             <WorkbenchHeaderLabel label="其它添加组分" v-bind="headerMenuStates.other_component" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="rna_kind" prop="rna_kind" label="RNA种类" min-width="120" show-overflow-tooltip>
+        <ElTableColumn column-key="rna_kind" prop="rna_kind" label="RNA种类" min-width="136" show-overflow-tooltip>
           <template #header>
             <WorkbenchHeaderLabel label="RNA种类" v-bind="headerMenuStates.rna_kind" />
+          </template>
+          <template #default="{ row }">
+            <span>{{ row.rna_kind }}</span>
+            <span v-if="row.type_mismatch" class="type-mismatch">不一致</span>
           </template>
         </ElTableColumn>
         <ElTableColumn column-key="segment_choice" prop="segment_choice" label="区段选择" min-width="120" show-overflow-tooltip>
@@ -194,6 +208,7 @@
       :title="manualSourceKey ? '修改项目' : '加入项目'"
       width="min(680px, 94vw)"
       append-to-body
+      :close-on-click-modal="false"
     >
       <div class="manual-fields">
         <label class="manual-field">
@@ -255,7 +270,9 @@
         </label>
         <label class="manual-field">
           <span>RNA种类</span>
-          <ElInput v-model="manual.rna_kind" maxlength="64" clearable placeholder="RNA种类" />
+          <ElSelect v-model="manual.rna_kind" filterable allow-create default-first-option clearable placeholder="选择或输入 RNA种类">
+            <ElOption v-for="item in rnaKindPresets" :key="item" :label="item" :value="item" />
+          </ElSelect>
         </label>
         <label class="manual-field">
           <span>区段选择</span>
@@ -273,7 +290,7 @@
 </template>
 
 <script>
-import { CircleCheck, Download, Edit, Plus } from '@element-plus/icons-vue'
+import { CircleCheck, Download, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 
 import {
@@ -419,13 +436,23 @@ export default {
     WorkbenchTableCard,
   },
   setup() {
-    return { CircleCheck, Download, Edit, Plus, userStore: useUserStore() }
+    return {
+      CircleCheck,
+      Download,
+      Edit,
+      Plus,
+      Refresh,
+      Search,
+      rnaKindPresets: ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA'],
+      userStore: useUserStore(),
+    }
   },
   data() {
     const current = isoDate(mondayOf(new Date()))
     return {
       weekStart: current,
       weeks: buildWeeks(),
+      keyword: '',
       rows: [],
       total: 0,
       loading: false,
@@ -453,9 +480,18 @@ export default {
     headerMenuColumns() {
       return HEADER_COLUMNS
     },
+    hasHandoffFilters() {
+      return Boolean(String(this.keyword || '').trim() || this.headerFilterCount || this.listQuery?.sort_field)
+    },
     displayRows() {
       const filters = this.headerFilters || {}
-      const list = this.rows.filter((row) => rowMatchesFilters(row, filters))
+      const term = String(this.keyword || '').trim().toLowerCase()
+      const list = this.rows.filter((row) => {
+        if (!rowMatchesFilters(row, filters)) return false
+        if (!term) return true
+        return ['project_code', 'target_name', 'species', 'owner_name', 'cage_position', 'rna_kind', 'segment_choice']
+          .some((key) => cellText(row, key).toLowerCase().includes(term))
+      })
       const field = this.listQuery?.sort_field
       if (!field || !HEADER_COLUMNS[field]) return list
       const dir = this.listQuery.sort_dir === 'desc' ? -1 : 1
@@ -501,7 +537,7 @@ export default {
       return this.selectableRows.some((row) => picked.has(row.source_key))
     },
     countLabel() {
-      if (this.headerFilterCount) return `筛出 ${this.displayRows.length} 条`
+      if (this.headerFilterCount || String(this.keyword || '').trim()) return `筛出 ${this.displayRows.length} 条`
       return `共 ${this.total} 条`
     },
     tableEmptyText() {
@@ -547,6 +583,15 @@ export default {
       if (!(body instanceof HTMLElement)) return
       const height = Math.floor(body.clientHeight)
       if (height > 0 && height !== this.tableHeight) this.tableHeight = height
+    },
+    resetHandoffFilters() {
+      this.keyword = ''
+      this.closeHeaderMenu()
+      this.clearHeaderFilters()
+      this.listQuery.sort_field = ''
+      this.listQuery.sort_dir = ''
+      this.listQuery.page = 1
+      this.persistListFilters?.()
     },
     weekLabel,
     listFilterExtras() {
@@ -843,6 +888,16 @@ export default {
 
 .week-pick {
   width: 148px;
+}
+
+.handoff-keyword {
+  width: 224px;
+}
+
+.type-mismatch {
+  margin-left: 4px;
+  color: var(--el-color-danger-dark-2);
+  font-size: 12px;
 }
 
 .manual-fields {

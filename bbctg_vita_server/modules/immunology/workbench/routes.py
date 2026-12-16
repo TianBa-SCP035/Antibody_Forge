@@ -1,13 +1,14 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import PreviewHeader, image_response
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
@@ -119,7 +120,7 @@ def export_workbench_list(
         db,
         data.model_dump() if data else {},
     )
-    return xlsx_response(output, filename)
+    return xlsx_response(db, output, filename)
 
 
 @router.get("/options", dependencies=[require(WORKBENCH_VIEW_PERMISSION)])
@@ -209,9 +210,10 @@ def antigen_check_image(
     antigen_row_id: int = Query(gt=0),
     file: str = Query(min_length=1, max_length=64),
     db: Session = Depends(get_db),
-) -> FileResponse:
+    preview: PreviewHeader = False,
+) -> Response:
     path, name = antigen_check.image_file(db, antigen_row_id, file)
-    return FileResponse(path, filename=name)
+    return image_response(db, path, name, preview)
 
 
 @router.post("/save", dependencies=[require(*ROW_EDIT_PERMISSIONS, audit="保存免疫工作台")])

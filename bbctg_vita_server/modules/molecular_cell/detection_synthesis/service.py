@@ -864,3 +864,34 @@ def file_download(db: Session, file_id: int) -> tuple[Path, str]:
     if not path.is_file():
         raise NotFoundError(MISSING_FILE)
     return path, record.original_name
+
+
+_OFFICE_PREVIEW_SUFFIXES = {".xls", ".xlsx", ".ppt", ".pptx", ".docx"}
+
+
+def open_client_file(db: Session, file_id: int) -> tuple[Path, str, Path | None]:
+    """仅在线预览时按需解密副本；原盘文件不改动，临时副本由路由响应后清理。"""
+    import os
+    import shutil
+    import tempfile
+
+    from integrations.drm_service import decrypt_upload_file_if_available, office_still_encrypted
+
+    path, name = file_download(db, file_id)
+    suffix = Path(name).suffix.lower()
+    if suffix not in _OFFICE_PREVIEW_SUFFIXES:
+        return path, name, None
+    fd, temp_name = tempfile.mkstemp(prefix="detection-preview-", suffix=suffix or ".bin")
+    os.close(fd)
+    dest = Path(temp_name)
+    try:
+        shutil.copyfile(path, dest)
+        decrypt_upload_file_if_available(db, dest)
+        if suffix in {".xls", ".xlsx"} and office_still_encrypted(db, dest) is True:
+            dest.unlink(missing_ok=True)
+            raise ValueError("该表格已加密，暂不支持在线预览，请下载后查看")
+        return dest, name, dest
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+

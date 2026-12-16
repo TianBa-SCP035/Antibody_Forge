@@ -27,7 +27,7 @@ from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
 from modules.discovery.synthesis_progress import affinity_files, one_sync, positive_rate, routes, service
 from modules.discovery.synthesis_progress.constants import AFFINITY_RESULT_ALL_NEG
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 TABLES = (Target, DiscoverySynthesisOrder, DiscoverySynthesisFile, SynthesisSupernatantWell)
 FIXED_NOW = datetime(2026, 11, 17, 10, 0, 0)
@@ -1530,6 +1530,7 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
         app.dependency_overrides[get_user_context] = _override_ctx
         return TestClient(app)
 
+    @mock_download_drm
     def test_cancelled_reads_require_only_page_access_and_keep_field_masks(self):
         order = service.save(self.db, {"target_name": "GONE", "synthetic_corp": "private"})
         service.save(self.db, {"id": order["id"], "status": "已取消"})
@@ -1547,7 +1548,7 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
             values = client.post(base + "column_values", json={"field": "status"}).json()["data"]["items"]
             self.assertEqual([value["value"] for value in values], ["已取消"])
             exported = client.post(base + "export_list", json=query)
-            rows = list(load_workbook(io.BytesIO(exported.content)).active.values)
+            rows = list(load_workbook(io.BytesIO(unpack_download(exported.content))).active.values)
             self.assertEqual([row[rows[0].index("靶点名称")] for row in rows[1:]], ["GONE"])
             if client is viewer:
                 self.assertEqual(item["synthetic_corp"], "***")

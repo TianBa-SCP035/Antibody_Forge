@@ -16,7 +16,7 @@ import {
   skipGlobalErrorHandler,
 } from '#/api/serum';
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel';
-import { downloadBlob } from '#/utils/file-resource';
+import { downloadGeneratedFile } from '#/utils/file-resource';
 import {
   buildFacsConclusionForPage,
   type ConclusionCellValue,
@@ -1173,10 +1173,10 @@ async function buildReportTool(args: Record<string, any>, signal?: AbortSignal, 
 export async function runReportProposal(p: Extract<Proposal, { kind: 'report' }>): Promise<string> {
   try {
     const { blob, name } = await reportFile(p.report, p.info);
-    downloadBlob(blob, name);
+    await downloadGeneratedFile(blob, name);
     return `已生成并开始下载：${name}`;
   } catch {
-    return '生成 Excel 失败了，稍后再试';
+    return 'Excel 生成或加密失败，未下载文件，请稍后重试或联系管理员';
   }
 }
 

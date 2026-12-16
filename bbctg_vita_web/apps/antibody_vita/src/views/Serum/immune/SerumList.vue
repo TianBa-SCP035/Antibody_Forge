@@ -1134,11 +1134,11 @@ export default {
         type: 'info',
         duration: 0,
       })
-      exportSchemePdf({ ids: [row.id] })
+      exportSchemePdf({ ids: [row.id] }, true)
         .then((response) => {
           const blob = response instanceof Blob ? response : new Blob([response], { type: 'application/pdf' })
           const url = window.URL.createObjectURL(blob)
-          const printWindow = window.open(url, '_blank')
+          const printWindow = window.open(`${url}#toolbar=0`, '_blank')
           if (!printWindow) {
             window.URL.revokeObjectURL(url)
             throw new Error('浏览器拦截了弹窗，请允许弹窗后重试')

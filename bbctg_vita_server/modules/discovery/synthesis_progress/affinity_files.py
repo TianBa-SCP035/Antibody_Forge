@@ -731,7 +731,7 @@ def file_download(db: Session, file_id: int) -> tuple[Path, str]:
 
 
 def open_client_file(db: Session, file_id: int) -> tuple[Path, str, Path | None]:
-    """预览和下载前再解一次。Excel 仍是密文就不把密文给前端。第三个值是用完要删的临时文件。"""
+    """仅页面预览时解密。Excel 仍是密文就不交给预览器。第三个值是用完要删的临时文件。"""
     record = load_file(db, file_id)
     path, name = file_download(db, file_id)
     suffix = Path(name).suffix.lower()

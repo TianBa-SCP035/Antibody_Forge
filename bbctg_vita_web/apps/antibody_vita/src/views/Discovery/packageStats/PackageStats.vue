@@ -331,7 +331,11 @@ export default {
     this.owner = this.listQuery.owner
     this.getList()
   },
+  mounted() {
+    this.activatePackageLeaveGuard()
+  },
   activated() {
+    this.activatePackageLeaveGuard()
     if (this.isListDataStale()) this.getList({ silent: true })
   },
   beforeRouteLeave() {
@@ -341,7 +345,11 @@ export default {
     }
   },
   deactivated() {
+    this.deactivatePackageLeaveGuard()
     this.cancelEdit()
+  },
+  beforeUnmount() {
+    this.deactivatePackageLeaveGuard()
   },
   watch: {
     canEdit(allowed) {
@@ -350,6 +358,20 @@ export default {
   },
   methods: {
     getSerumProjectStatusTagType,
+    activatePackageLeaveGuard() {
+      if (this._stopPackageLeaveGuard || !this.$router?.beforeEach) return
+      const activePath = this.$route?.path
+      this._stopPackageLeaveGuard = this.$router.beforeEach((to, from) => {
+        if (activePath && from.path !== activePath) return
+        if (to.path === from.path) return
+        return this.$options.beforeRouteLeave.call(this)
+      })
+    },
+    deactivatePackageLeaveGuard() {
+      if (!this._stopPackageLeaveGuard) return
+      this._stopPackageLeaveGuard()
+      this._stopPackageLeaveGuard = null
+    },
     async getList(options) {
       if (this.listDisposed) return
       const pending = this.loadListPage(fetchPackageStats, '加载分包统计失败', options)

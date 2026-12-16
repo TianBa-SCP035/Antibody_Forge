@@ -548,6 +548,27 @@ test('产物详情同单重开与 FACS 预览防串图：迟到预览和旧详�
   assert.equal(createdUrls, 1)
 })
 
+test('FACS 预览后下载原文件会重新请求密文，不保存预览 Blob', async () => {
+  const calls = []
+  const saved = []
+  const preview = new Blob(['preview'])
+  const sealed = new Blob(['sealed'])
+  const { options } = loadOptions('DetectionProductDrawer.vue', {
+    downloadDetectionFacs: async (id, inline = false) => {
+      calls.push([id, inline])
+      return inline ? preview : sealed
+    },
+    downloadBlob: (blob, name) => saved.push([blob, name]),
+    URL: { createObjectURL: () => 'blob:preview', revokeObjectURL() {} },
+  })
+  const vm = { ...options.data(), ...options.methods, active: true, modelValue: true, row: sampleRow() }
+  await vm.viewFacs({ id: 1, original_name: 'image.png' })
+  await vm.downloadPreview()
+  assert.deepEqual(calls, [[1, true], [1, false]])
+  assert.equal(saved[0][0], sealed)
+  assert.equal(saved[0][1], 'image.png')
+})
+
 test('测序文件在切页或重置时关闭压缩包预览，迟到的上传和下载响应不串单', async () => {
   const uploadReq = Promise.withResolvers()
   const downloadReq = Promise.withResolvers()

@@ -12,7 +12,8 @@
     <ElButton
       v-if="canManage"
       size="small"
-      type="warning"
+      :type="modelValue ? undefined : 'primary'"
+      plain
       :title="modelValue ? '将已有日期更新为今天' : '填写今天的日期'"
       :disabled="stamping"
       @click.stop="$emit('stamp')"
@@ -63,17 +64,22 @@ export default {
 
 <style scoped>
 .date-stamp {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 8px;
   align-items: center;
   min-width: 0;
   max-width: 100%;
 }
 .date-stamp .drawer-readonly {
   min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 .date-stamp :deep(.el-button) {
   flex: none;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 </style>

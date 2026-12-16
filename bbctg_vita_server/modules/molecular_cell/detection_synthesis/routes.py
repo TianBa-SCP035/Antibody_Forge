@@ -1,12 +1,21 @@
+from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import (
+    IMAGE_PREVIEW_SUFFIXES,
+    PREVIEW_HEADERS,
+    PreviewHeader,
+    encrypted_download,
+    image_response,
+    remove_temp_file,
+)
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
@@ -242,10 +251,26 @@ def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.delete_file(db, data.id))
 
 
+_PREVIEWABLE_SUFFIXES = IMAGE_PREVIEW_SUFFIXES | {
+    ".xls", ".xlsx", ".csv", ".ppt", ".pptx", ".docx", ".pdf",
+    ".txt", ".seq", ".fa", ".fasta", ".md", ".log",
+}
+
+
 @router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
-def download_file(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_file(
+    file_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    preview: PreviewHeader = False,
+) -> Response:
     path, name = service.file_download(db, file_id)
-    return FileResponse(path, filename=name)
+    if not preview or Path(name).suffix.lower() not in _PREVIEWABLE_SUFFIXES:
+        return encrypted_download(db, path, name)
+    serve_path, serve_name, temp = service.open_client_file(db, file_id)
+    if temp is not None:
+        background_tasks.add_task(remove_temp_file, temp)
+    return FileResponse(serve_path, filename=serve_name, headers=PREVIEW_HEADERS)
 
 
 @router.post(
@@ -287,9 +312,9 @@ def clear_elisa(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict
 
 
 @router.get("/product/elisa/{plate_id}/file", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
-def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> Response:
     path, name = product.elisa_download(db, plate_id)
-    return FileResponse(path, filename=name)
+    return encrypted_download(db, path, name)
 
 
 @router.post("/product/facs/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测FACS结果")])
@@ -311,6 +336,6 @@ def delete_facs(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict
 
 
 @router.get("/product/facs/{file_id}", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE)])
-def download_facs(file_id: int, db: Session = Depends(get_db)) -> FileResponse:
+def download_facs(file_id: int, db: Session = Depends(get_db), preview: PreviewHeader = False) -> Response:
     path, name = product.facs_download(db, file_id)
-    return FileResponse(path, filename=name)
+    return image_response(db, path, name, preview)

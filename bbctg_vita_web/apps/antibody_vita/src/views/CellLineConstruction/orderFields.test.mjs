@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { nextOrderSort, orderFields } from './orderFields.ts'
+import {
+  nextOrderSort,
+  ORDER_DRAWER_SECTIONS,
+  ORDER_HEADER_COLUMNS,
+  orderFields,
+} from './orderFields.ts'
 
 test('细胞下单表格和表单按登记表的 16 列排列，各列独立取值', () => {
   assert.deepEqual(orderFields.map((field) => field.label), [
@@ -33,4 +38,19 @@ test('除备注外的表头依次升序、降序、取消排序，切列从升�
   assert.deepEqual(nextOrderSort('required_date', current), { sort_field: 'required_date', sort_dir: 'asc' })
   assert.equal(nextOrderSort('remarks', current), current)
   assert.equal(nextOrderSort('remarks', null), null)
+})
+
+test('表头筛选菜单覆盖除备注外的全部 15 列，详情抽屉完整覆盖 16 个字段', () => {
+  assert.deepEqual(
+    Object.keys(ORDER_HEADER_COLUMNS),
+    orderFields.filter((field) => field.key !== 'remarks').map((field) => field.key),
+  )
+  assert.equal(ORDER_HEADER_COLUMNS.project_no.top.kind, 'codes')
+  assert.equal(ORDER_HEADER_COLUMNS.target.top.kind, 'contains')
+  assert.equal(ORDER_HEADER_COLUMNS.ordered_by.top.viaHeader, true)
+  assert.equal(ORDER_HEADER_COLUMNS.category.top.viaHeader, true)
+  assert.equal(ORDER_HEADER_COLUMNS.required_date.type, 'date')
+  const drawerKeys = ORDER_DRAWER_SECTIONS.flatMap((section) => section.fields.map((field) => field.key))
+  assert.equal(drawerKeys.length, 16)
+  assert.deepEqual(new Set(drawerKeys), new Set(orderFields.map((field) => field.key)))
 })

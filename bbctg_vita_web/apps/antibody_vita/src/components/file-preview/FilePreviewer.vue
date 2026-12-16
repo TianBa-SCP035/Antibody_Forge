@@ -105,9 +105,11 @@ function cellCss(cell) {
   if (font.sz) css.fontSize = `${font.sz}pt`
   if (font.name) css.fontFamily = font.name
   const fontColor = cssColor(font.color)
-  if (fontColor) css.color = fontColor
   const fill = cssColor(style.fill?.fgColor)
-  if (fill && style.fill?.patternType && style.fill.patternType !== 'none') css.background = fill
+  const hasFill = Boolean(fill && style.fill?.patternType && style.fill.patternType !== 'none')
+  if (hasFill) css.background = fill
+  // 未填底色的默认黑字跟随主题文字色，避免深色主题下黑字隐身；带底色的单元格保留原字色。
+  if (fontColor && (hasFill || fontColor.toLowerCase() !== '#000000')) css.color = fontColor
   const align = style.alignment || {}
   if (align.horizontal) css.textAlign = align.horizontal
   if (align.vertical) css.verticalAlign = align.vertical === 'center' ? 'middle' : align.vertical
@@ -115,9 +117,9 @@ function cellCss(cell) {
   return Object.keys(css).length ? css : null
 }
 
-function sheetBounds(XLSX, sheet, points) {
-  const maxRows = 5000
-  const maxCols = 200
+function sheetBounds(XLSX, sheet, points, limits = {}) {
+  const maxRows = Math.min(5000, Math.max(200, Number(limits.maxRows) || 2000))
+  const maxCols = Math.min(200, Math.max(24, Number(limits.maxCols) || 120))
   const addresses = Object.keys(sheet).filter((key) => !key.startsWith('!'))
   if (!sheet['!ref'] && !addresses.length && !points.length) return null
   let range = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']) : null
@@ -167,7 +169,7 @@ function sheetTexts(XLSX, sheet, range) {
   return found
 }
 
-function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '') {
+function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '', limits = {}) {
   const anchors = sheetPictures?.anchors || []
   const cellImages = sheetPictures?.cellImages || {}
   const placed = sheetPictures?.cells || {}
@@ -180,7 +182,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '') {
     points.push({ r: anchor.fromRow, c: anchor.fromCol })
     if (anchor.toRow != null) points.push({ r: anchor.toRow, c: anchor.toCol })
   })
-  const range = sheetBounds(XLSX, sheet, points)
+  const range = sheetBounds(XLSX, sheet, points, limits)
   if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false, resultCol: null, resultHeaderRow: null }
   const fitAffinity = mode === 'chart' || mode === true
   const planMode = mode === 'plan'
@@ -313,6 +315,7 @@ async function loadPreview(file, { signal, createUrl }) {
       pictures.bySheet[name],
       createUrl,
       previewSheetMode(file.fitSheet, name),
+      { maxRows: file.fitSheet ? 2000 : file.maxRows, maxCols: file.fitSheet ? 120 : file.maxCols },
     ))
     return { book: { names, sheets } }
   }
@@ -328,9 +331,9 @@ async function loadPreview(file, { signal, createUrl }) {
 
 const { preview, loading, errorMessage } = useFilePreview(
   () => {
-    const { sourceUrl, fileName, mimeType, fitSheet } = props
+    const { sourceUrl, fileName, mimeType, fitSheet, maxRows, maxCols } = props
     if (!sourceUrl || kind.value === 'unsupported') return null
-    return { sourceUrl, fileName, mimeType, fitSheet, kind: kind.value, videoType: videoType.value }
+    return { sourceUrl, fileName, mimeType, fitSheet, maxRows, maxCols, kind: kind.value, videoType: videoType.value }
   },
   loadPreview,
   (value) => emit('loading-change', value),
@@ -352,6 +355,12 @@ const shownExcelRows = computed(() => {
   const sheet = activeExcelSheet.value
   if (!sheet?.rows) return []
   return filterAffinityResultRows(sheet.rows, sheet.resultCol, sheet.resultHeaderRow, resultPicked.value)
+})
+
+const shownExcelImages = computed(() => {
+  const sheet = activeExcelSheet.value
+  if (!sheet?.images?.length || resultPicked.value.length) return []
+  return sheet.images
 })
 
 const resultChoices = computed(() => {
@@ -382,6 +391,7 @@ watch([activeExcel, excelBook], () => {
       class="preview-video"
       :src="preview.url"
       controls
+      controlslist="nodownload"
       preload="metadata"
       @error="onPlaybackError"
     />
@@ -391,7 +401,7 @@ watch([activeExcel, excelBook], () => {
     <iframe
       v-else-if="kind === 'pdf' && preview.url"
       class="preview-pdf"
-      :src="preview.url"
+      :src="`${preview.url}#toolbar=0`"
       :title="fileName"
     />
     <div v-else-if="kind === 'sheet' && excelBook" class="preview-excel">
@@ -458,7 +468,7 @@ watch([activeExcel, excelBook], () => {
           </tbody>
         </table>
         <img
-          v-for="(image, index) in activeExcelSheet.images"
+          v-for="(image, index) in shownExcelImages"
           :key="index"
           class="preview-excel-float"
           :src="image.url"

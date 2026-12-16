@@ -45,7 +45,7 @@ python server.py        # 端口用 PET_PORT 覆盖，缺省 18765
 
 - 只有 `petTools.ts` 引用业务接口（`#/api/serum`、导出、效价结论）。
 - `session.ts` 读取宿主登录态并持有路由引用；`FatFishPet.vue` 通过 `useRouter()` 取得宿主路由并注册给它。
-- `xlsxWriter.ts` 在导出时动态加载宿主已安装的 `xlsx`。
+- `xlsxWriter.ts` 在导出时动态加载宿主已安装的 `xlsx`。自定义报表在浏览器生成后交给系统后端做 DRM 加密，生成的文件不发给模型；和固定导出一样，确认加密后才开始下载。
 - `pageAct.ts` 截图时动态加载 `modern-screenshot`（MIT，前端唯一为桌宠新增的依赖）。
 - 其余文件只依赖 Vue、DOM 和 `/api/pet/*`。
 

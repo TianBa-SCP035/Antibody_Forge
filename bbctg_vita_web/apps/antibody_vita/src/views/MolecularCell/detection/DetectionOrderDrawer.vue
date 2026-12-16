@@ -56,9 +56,6 @@
         @order-change="onProductOrder"
       />
     </template>
-    <template #after-fields>
-      <DetectionOrderFiles ref="files" :key="`${loadSeq}-${order.id}`" :row="order" :can-edit="canEdit" @files-change="onProductOrder" />
-    </template>
   </WorkbenchDrawer>
 
   <ElDialog
@@ -118,7 +115,6 @@ import {
   FIELDS,
 } from './detectionColumns'
 import DetectionDrawerField from './DetectionDrawerField.vue'
-import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 
@@ -128,7 +124,6 @@ export default {
   name: 'DetectionOrderDrawer',
   components: {
     DetectionDrawerField,
-    DetectionOrderFiles,
     DetectionProductDrawer,
     DetectionRowActions,
     ElButton,
@@ -219,10 +214,6 @@ export default {
       if (!this.modelValue && !this.order && !this.loading) return true
       if (this.leaveGuardPromise) return this.leaveGuardPromise
       const task = (async () => {
-        if (this.$refs?.files?.busy) {
-          ElMessage.warning('测序文件操作进行中，请完成后再切页')
-          return false
-        }
         if (this.handoffSaving || this.actionBusy || Object.keys(this.stamping || {}).length > 0) {
           ElMessage.warning('操作正在处理，请完成后再切页')
           return false
@@ -263,7 +254,6 @@ export default {
       this.actionBusy = false
       this.handoffSaving = false
       this.closeHandoff(true)
-      this.$refs?.files?.resetState?.()
       this.productRef()?.resetForClose?.()
       if (this.modelValue) this.$emit('update:modelValue', false)
     },
@@ -274,7 +264,7 @@ export default {
       const seq = this.loadSeq
       const target = this.order
       const product = this.productRef()
-      if (this.$refs?.files?.busy || this.handoffSaving || this.actionBusy || Object.keys(this.stamping || {}).length > 0) return
+      if (this.handoffSaving || this.actionBusy || Object.keys(this.stamping || {}).length > 0) return
       if (product?.saving || product?.uploading || product?.orderFileUploading) return
       if (target && !await this.flushFields(target)) return
       const close = () => {
@@ -591,45 +581,6 @@ export default {
   white-space: nowrap;
   overflow-wrap: normal;
   max-width: none;
-}
-/* 手填：种属到序列分析人同一行，送测日期和合成日期仍并排在下一行。 */
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-card-grid {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  column-gap: 12px;
-  align-items: start;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field {
-  min-width: 0;
-  max-width: none;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="species"] {
-  grid-column: 1 / 3;
-  grid-row: 1;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="synthesis_subtype"] {
-  grid-column: 3 / 5;
-  grid-row: 1;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="project_abbr"] {
-  grid-column: 5 / 7;
-  grid-row: 1;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="remark"] {
-  grid-column: 7 / 9;
-  grid-row: 1;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="sequence_analyst"] {
-  grid-column: 9 / 11;
-  grid-row: 1;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="test_sent_on"] {
-  grid-column: 1 / 6;
-  grid-row: 2;
-}
-.el-drawer.detection-order-fullscreen .drawer-form > article.drawer-card:has(> .drawer-card-grid > [data-field-key="species"]) .drawer-field[data-field-key="synthesis_on"] {
-  grid-column: 6 / 11;
-  grid-row: 2;
 }
 </style>
 

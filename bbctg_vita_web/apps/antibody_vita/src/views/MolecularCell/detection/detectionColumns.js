@@ -64,14 +64,14 @@ export const FIELDS = defineFields({
   project_code: {
     label: '项目编号',
     header: { type: 'text', values: 'recent', top: { query: 'project_code', kind: 'codes', viaHeader: true } },
-    list: { show: true, minWidth: 132, tooltip: false },
-    sheet: readonly('项目编号不能改。点这一格看板号、重链、轻链和数量', 132),
+    list: { show: true, minWidth: 132 },
+    sheet: readonly('项目编号不能改', 132),
   },
   target_name: {
     label: '靶点',
     header: { type: 'text', values: 'all', top: { query: 'target_name', kind: 'contains', viaHeader: true } },
-    list: { show: true, minWidth: 140, tooltip: false },
-    sheet: readonly('靶点不能在表格里改。点这一格看产物实验详情', 140),
+    list: { show: true, minWidth: 140 },
+    sheet: readonly('靶点不能在表格里改', 140),
   },
   source_status: {
     label: '状态',
@@ -104,7 +104,7 @@ export const FIELDS = defineFields({
     label: '板号',
     header: { type: 'csv', values: 'all' },
     list: { show: true, minWidth: 136 },
-    sheet: readonly('板号、重链、轻链和数量在项目编号里看，不能在表格里改', 140),
+    sheet: readonly('板号不能在表格里改', 140),
   },
   source_discovery_id: {
     label: '来源发现 ID',
@@ -204,24 +204,6 @@ export function detectionOrderMeta(row, title = '') {
     .join(' · ')
 }
 
-export function plateDrawerTitle(row) {
-  return String(row?.detection_order_id || '').trim()
-    || String(row?.project_code || '').trim()
-    || '板号与重轻链'
-}
-
-export function plateDrawerMeta(row) {
-  if (!row) return ''
-  const title = plateDrawerTitle(row)
-  return ['板号与重轻链', '只读'].filter((item) => item !== title).join(' · ')
-}
-
-export function plateDrawerProjectCode(row) {
-  const code = String(row?.project_code || '').trim()
-  if (!code || code === plateDrawerTitle(row)) return ''
-  return code
-}
-
 export function productDrawerTitle(row) {
   return String(row?.detection_order_id || '').trim() || '产物实验详情'
 }
@@ -246,18 +228,6 @@ export const DETECTION_DRAWER_SECTIONS = editorSections(FIELDS, [
       'mouse_strain',
       { key: 'plate_nos', wide: true },
       { key: 'source_discovery_id', wide: true },
-    ],
-  },
-  {
-    title: '手填',
-    fields: [
-      'species',
-      'synthesis_subtype',
-      { key: 'project_abbr', wide: true },
-      'test_sent_on',
-      'synthesis_on',
-      { key: 'remark', wide: true },
-      'sequence_analyst',
     ],
   },
 ])

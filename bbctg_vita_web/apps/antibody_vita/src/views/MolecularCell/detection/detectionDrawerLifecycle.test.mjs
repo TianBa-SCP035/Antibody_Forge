@@ -255,9 +255,13 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   const allFields = columns.DETECTION_DRAWER_SECTIONS.flatMap((section) => section.fields)
   assert.equal(allFields.some((item) => item.key === 'detection_order_id'), false)
   assert.equal(allFields.some((item) => item.key === 'source_status'), true)
-  for (const wideKey of ['target_name', 'target_codes', 'plate_nos', 'source_discovery_id', 'project_abbr', 'remark']) {
+  for (const wideKey of ['target_name', 'target_codes', 'plate_nos', 'source_discovery_id']) {
     assert.equal(allFields.find((item) => item.key === wideKey)?.wide, true, `${wideKey} 应占整行`)
   }
+  for (const hidden of ['species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst', 'test_sent_on', 'synthesis_on']) {
+    assert.equal(allFields.some((item) => item.key === hidden), false, `${hidden} 不在详情里`)
+  }
+  assert.equal(columns.DETECTION_DRAWER_SECTIONS.some((section) => section.title === '手填'), false)
   const orderSource = columns.detectionOrderSections().find((section) => section.title === '来源')
   assert.deepEqual(orderSource.fields.map((item) => item.key), [
     'source_transfection_order_id',
@@ -274,21 +278,11 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   assert.equal(orderSource.fields[0].wide, true)
   assert.equal(orderSource.fields.slice(1).every((item) => !item.wide), true)
   assert.equal(orderSource.fields.some((item) => item.key === 'source_status'), false)
-  const orderHand = columns.detectionOrderSections().find((section) => section.title === '手填')
-  assert.equal(orderHand.fields.find((item) => item.key === 'project_abbr')?.wide, true)
-  assert.equal(orderHand.fields.find((item) => item.key === 'remark')?.wide, true)
+  assert.equal(columns.detectionOrderSections().some((section) => section.title === '手填'), false)
   assert.equal(columns.detectionStatusField().key, 'source_status')
   assert.deepEqual(columns.detectionStatusField().options, columns.PROGRESS_OPTIONS)
 
-  // 板号抽屉：标题优先短记录号，副标题简洁，项目编号分开呈现且与标题相同时不重复。
-  assert.equal(columns.plateDrawerTitle(row), 'DET-261215-000001')
-  assert.equal(columns.plateDrawerMeta(row), '板号与重轻链 · 只读')
-  assert.equal(columns.plateDrawerProjectCode(row), 'PRJ-LONG-2026-0001')
-  const noOrderId = sampleRow({ detection_order_id: '', project_code: 'PRJ-ONLY' })
-  assert.equal(columns.plateDrawerTitle(noOrderId), 'PRJ-ONLY')
-  assert.equal(columns.plateDrawerProjectCode(noOrderId), '')
-
-  // 产物实验详情独立抽屉：compact-detail 头部无蓝杠，短标识为标题，长靶点/项目编号分开呈现。
+  // 产物实验详情：compact-detail 头部无蓝杠，短标识为标题，长靶点/项目编号分开呈现。
   assert.equal(columns.productDrawerTitle(row), 'DET-261215-000001')
   assert.equal(columns.productDrawerMeta(row), '产物实验详情')
   assert.equal(columns.productDrawerMeta({ detection_order_id: '' }), '')
@@ -313,85 +307,56 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
 })
 
 test('KeepAlive 高阶包装层：导航被取消不收起，成功切页收起全部抽屉和弹层且保留列表条件', async (t) => {
-  let productResetCount = 0
-  let filesResetCount = 0
-  const { page, router, away } = await mountDetectionList(t, {}, {
-    product: { resetForClose() { productResetCount += 1 } },
-    orderFiles: { resetState() { filesResetCount += 1 } },
-  })
+  const { page, router, away } = await mountDetectionList(t)
   page.openDrawer(page.list[0])
-  page.plateRow = page.list[0]
-  page.plateVisible = true
-  page.productRow = page.list[0]
-  page.productVisible = true
   page.openHandoff(page.list[0])
   page.showAdvancedOps = true
 
   // 模拟点击页面外侧栏/页签（$el.contains 返回 false），不应在路由守卫前提前关闭抽屉。
   page.onDocumentPointerDown({ target: {} })
   assert.equal(page.drawerVisible, true)
-  assert.equal(page.plateVisible, true)
-  assert.equal(page.productVisible, true)
 
   // 其他路由守卫取消导航时，所有状态保持打开。
   const stop = router.beforeResolve(() => false)
   assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
   assert.equal(page.drawerVisible, true)
-  assert.equal(page.plateVisible, true)
-  assert.equal(page.productVisible, true)
   assert.equal(page.handoffVisible, true)
   assert.equal(page.showAdvancedOps, true)
   stop()
 
-  // 成功切页：主详情、板号、产物、交接弹窗、高级操作全部收起，切回保留筛选条件且不重开旧抽屉。
+  // 成功切页：主详情、交接弹窗、高级操作全部收起，切回保留筛选条件且不重开旧抽屉。
   assert.equal(await router.push({ name: away }), undefined)
   assert.equal(page.drawerVisible, false)
   assert.equal(page.editingRow, null)
-  assert.equal(page.plateVisible, false)
-  assert.equal(page.plateRow, null)
-  assert.equal(page.productVisible, false)
-  assert.equal(page.productRow, null)
   assert.equal(page.handoffVisible, false)
   assert.equal(page.showAdvancedOps, false)
-  assert.ok(productResetCount >= 1)
-  assert.ok(filesResetCount >= 1)
 
   await router.push({ name: 'DetectionSynthesis' })
   assert.equal(page.drawerVisible, false)
-  assert.equal(page.plateVisible, false)
-  assert.equal(page.productVisible, false)
   assert.equal(page.listQuery.keyword, '保留条件')
   assert.equal(page.listQuery.page, 3)
 })
 
-test('离页前保护未保存的主详情编辑、交接草稿、上传状态和产物实验编辑', async (t) => {
+test('离页前保护未保存的主详情编辑和交接草稿', async (t) => {
   let failSave = true
-  let allowDiscard = false
-  let resetCalled = 0
-  const { page, router, away, notices, productRef, filesRef } = await mountDetectionList(t, {
+  const { page, router, away, notices } = await mountDetectionList(t, {
     saveDetectionOrder: async (payload) => {
       if (failSave) throw new Error('保存冲突')
-      return { id: payload.id, species: payload.species }
+      return { id: payload.id, source_status: payload.source_status }
     },
     fetchDetectionOrder: async () => null,
-  }, {
-    product: {
-      isDirty: () => productRef.editing,
-      confirmDiscardChanges: async () => allowDiscard,
-      resetForClose() { resetCalled += 1 },
-    },
   })
 
   // 1. 主详情字段保存失败时拦下切页，保留抽屉打开。
   page.openDrawer(page.list[0])
-  page.editingRow.species = '未保存种属'
+  page.editingRow.source_status = '检测中'
   assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
   assert.equal(page.drawerVisible, true)
   assert.ok(notices.some((text) => text.includes('切页')))
 
   // 修复后保存成功可正常切走。
   failSave = false
-  page.editingRow.species = '小鼠'
+  page.editingRow.source_status = '检测完成'
   assert.equal(await router.push({ name: away }), undefined)
   assert.equal(page.drawerVisible, false)
   await router.push({ name: 'DetectionSynthesis' })
@@ -401,38 +366,19 @@ test('离页前保护未保存的主详情编辑、交接草稿、上传状态�
   page.handoffForm.synthesis_code = 'SYN-DRAFT'
   assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
   page.closeHandoff()
-
-  // 3. 测序文件或产物正在上传时拦下切页。
-  filesRef.busy = true
-  page.$refs.orderFiles.busy = true
-  assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
-  filesRef.busy = false
-  page.$refs.orderFiles.busy = false
-
-  // 4. 产物实验有未保存改动时先确认：取消留页，确认后离开并清理。
-  page.productRow = page.list[0]
-  page.productVisible = true
-  productRef.editing = true
-  page.$refs.product.editing = true
-  assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
-  assert.equal(page.productVisible, true)
-  allowDiscard = true
-  assert.equal(await router.push({ name: away }), undefined)
-  assert.equal(page.productVisible, false)
-  assert.ok(resetCalled >= 1)
 })
 
 test('切页后迟到的打开详情请求不能在目标页重开抽屉', async (t) => {
   const flush = Promise.withResolvers()
   const { page, router, away } = await mountDetectionList(t)
   page.flushAllEdits = () => flush.promise
-  const opening = page.openPlate(page.list[0])
+  const opening = page.openDetail(page.list[0])
   page.flushAllEdits = async () => true
   assert.equal(await router.push({ name: away }), undefined)
   flush.resolve(true)
   await opening
-  assert.equal(page.plateVisible, false)
-  assert.equal(page.plateRow, null)
+  assert.equal(page.drawerVisible, false)
+  assert.equal(page.editingRow, null)
 })
 
 test('全屏详情在 KeepAlive 宿主页切走时收起且迟到加载不重开，切回同单重开不受旧包覆盖', async (t) => {

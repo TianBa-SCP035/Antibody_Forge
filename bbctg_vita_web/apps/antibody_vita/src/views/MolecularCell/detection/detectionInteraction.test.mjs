@@ -201,7 +201,7 @@ test('上传队列阻止关闭和保存，换单后未开始的文件不能传�
   assert.equal(vm.orderFileUploading, false)
 })
 
-test('列表按需编辑备注，两种详情共用工作台表单和文件操作', () => {
+test('列表按需编辑备注，两种详情共用工作台表单且不再放测序文件', () => {
   const listTemplate = list.template.content
   assert.match(listTemplate, /<OrderListCell[\s\S]*?label="备注"[\s\S]*?:editable="canManage"/)
   assert.doesNotMatch(listTemplate, /class="cell-control"/)
@@ -212,10 +212,10 @@ test('列表按需编辑备注，两种详情共用工作台表单和文件操�
   for (const template of [detailTemplate, listTemplate.split('<WorkbenchDrawer')[1]]) {
     assert.doesNotMatch(template, /<OrderListCell/)
     assert.match(template, /<DetectionDrawerField/)
-    assert.match(template, /<DetectionOrderFiles/)
+    assert.doesNotMatch(template, /<DetectionOrderFiles/)
   }
   assert.match(detailTemplate, /<template v-if="canManage" #actions>[\s\S]*<DetectionRowActions/)
-  assert.equal(listTemplate.match(/<WorkbenchDrawer\b/g).length, 2)
+  assert.equal(listTemplate.match(/<WorkbenchDrawer\b/g).length, 1)
   for (const template of [detailTemplate, listTemplate]) {
     assert.match(template, /compact-detail/)
     assert.doesNotMatch(template, /heading-inline|hand_fill_row|source-headline/)
@@ -228,8 +228,8 @@ test('列表按需编辑备注，两种详情共用工作台表单和文件操�
   assert.match(detailStyle, /grid-template-columns: repeat\(8, max-content\)/)
   assert.match(detailStyle, /\[data-field-key="plate_nos"\]/)
   assert.match(detailStyle, /\[data-field-key="source_discovery_id"\]/)
-  assert.match(detailStyle, /\[data-field-key="sequence_analyst"\]/)
-  assert.match(detailStyle, /\[data-field-key="test_sent_on"\]/)
+  assert.doesNotMatch(detailStyle, /\[data-field-key="sequence_analyst"\]/)
+  assert.doesNotMatch(detailStyle, /\[data-field-key="test_sent_on"\]/)
   assert.match(detailStyle, /white-space: nowrap/)
 })
 
@@ -629,27 +629,27 @@ test('产物详情加载失败可以重试，空表不当成没有记录', async
   assert.equal(vm.targets[0].name, '甲')
 })
 
-test('按钮不触发行点击，快速切换只开最后一层，产物编辑中不能点穿', async () => {
+test('按钮不触发行点击，项目编号和靶点跟其他格一样打开检测单详情', async () => {
   const vm = pageVm(list)
   const pending = Promise.withResolvers()
   const opened = []
   vm.openDrawer = row => opened.push(row.id)
   vm.closeDrawer = () => {}
   vm.flushAllEdits = () => pending.promise
-  vm.onWorkbenchRowClick(vm.list[0], {}, { target: { closest: selector => selector.includes('button') } })
+  vm.onWorkbenchRowClick(vm.list[0], { property: 'pm' }, { target: { closest: selector => selector.includes('button') } })
   assert.equal(vm.openSeq, 0)
+  assert.doesNotMatch(list.template.content, /openPlate|openProduct|project-code-btn|点击项目编号查看板号/)
   const first = vm.openDetail(vm.list[0])
-  const second = vm.openPlate(vm.list[1])
+  const second = vm.openDetail(vm.list[1])
   pending.resolve(true)
   await Promise.all([first, second])
-  assert.equal(vm.plateRow.id, 2)
-  await vm.openProduct(vm.list[0])
-  assert.equal(vm.plateVisible, false)
-  assert.equal(vm.productRow.id, 1)
-  vm.$refs.product = { editing: true }
-  await vm.openDetail(vm.list[1])
-  assert.equal(vm.productVisible, true)
-  assert.deepEqual(opened, [])
+  assert.deepEqual(opened, [2])
+  await vm.onWorkbenchRowClick(vm.list[0], { property: 'project_code' }, { target: { closest: () => false } })
+  await vm.onWorkbenchRowClick(vm.list[1], { columnKey: 'target_name' }, { target: { closest: () => false } })
+  assert.deepEqual(
+    { opened, list: vm.list.map((row) => row.id), openSeq: vm.openSeq, pageActive: vm.pageActive },
+    { opened: [2, 1, 2], list: [1, 2], openSeq: vm.openSeq, pageActive: true },
+  )
 })
 
 test('附件无路径的旧记录可独立下载，只有编辑者能写，换单后确认或回包不串单', async () => {

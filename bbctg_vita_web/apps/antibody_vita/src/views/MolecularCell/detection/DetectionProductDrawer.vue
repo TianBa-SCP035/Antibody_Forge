@@ -202,36 +202,39 @@
               <h3>对照板 <span class="fixed-tag">固定</span></h3>
               <span class="well-badge">96 孔</span>
             </div>
-            <template v-if="controlPlate && hasMatrix(controlPlate)">
-              <p class="file-name">{{ controlPlate.original_name }}</p>
-              <div v-if="sheetOptions(controlPlate).length > 1" class="sheet-switch">
-                <button
-                  v-for="sheet in sheetOptions(controlPlate)"
-                  :key="sheet.index"
-                  type="button"
-                  :class="{ active: currentSheet(controlPlate).index === sheet.index }"
-                  @click="selectSheet(controlPlate, sheet.index)"
-                >{{ sheet.label }}</button>
+            <div class="plate-meta">
+              <template v-if="controlPlate && hasMatrix(controlPlate)">
+                <p class="file-name">{{ controlPlate.original_name }}</p>
+                <div v-if="sheetOptions(controlPlate).length > 1" class="sheet-switch">
+                  <button
+                    v-for="sheet in sheetOptions(controlPlate)"
+                    :key="sheet.index"
+                    type="button"
+                    :class="{ active: currentSheet(controlPlate).index === sheet.index }"
+                    @click="selectSheet(controlPlate, sheet.index)"
+                  >{{ sheet.label }}</button>
+                </div>
+              </template>
+              <template v-else>
+                <p v-if="controlPlate && controlPlate.original_name" class="file-name">{{ controlPlate.original_name }}</p>
+                <p class="empty-line">未导入</p>
+              </template>
+            </div>
+            <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain">
+              <div class="od-row control-mark-row">
+                <span></span>
+                <span v-for="(label, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ label }}</span>
               </div>
-              <div class="od-grid is-plain">
-                <div class="od-row control-mark-row">
-                  <span></span>
-                  <span v-for="(label, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ label }}</span>
-                </div>
-                <div class="od-row od-head">
-                  <span></span>
-                  <span v-for="column in 12" :key="'c' + column">{{ column }}</span>
-                </div>
-                <div v-for="(label, rowIndex) in plateRows" :key="'c' + label" class="od-row">
-                  <span class="od-label">{{ label }}</span>
-                  <span v-for="column in 12" :key="'c' + label + column" class="od-cell">{{ formatOd(cellValue(controlPlate, rowIndex, column - 1)) }}</span>
-                </div>
+              <div class="od-row od-head">
+                <span></span>
+                <span v-for="column in 12" :key="'c' + column">{{ column }}</span>
               </div>
-            </template>
-            <template v-else>
-              <p v-if="controlPlate && controlPlate.original_name" class="file-name">{{ controlPlate.original_name }}</p>
-              <p class="empty-line">未导入</p>
-            </template>
+              <div v-for="(label, rowIndex) in plateRows" :key="'c' + label" class="od-row">
+                <span class="od-label">{{ label }}</span>
+                <span v-for="column in 12" :key="'c' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(controlPlate, rowIndex, column - 1) }">{{ formatOd(cellValue(controlPlate, rowIndex, column - 1)) }}</span>
+              </div>
+            </div>
+            <div v-else class="plate-grid-slot"></div>
           </section>
           <section class="product-card plate-card">
             <div class="section-head">
@@ -248,44 +251,47 @@
               </div>
               <span class="well-badge">96 孔</span>
             </div>
-            <div v-if="editing && activeDetection && !activeDetection._fromFile" class="plate-fields">
-              <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(activeDetection, options)">
-                <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(activeDetection, 0)">上传 Excel</ElButton>
-              </ElUpload>
-              <ElButton v-if="activeDetection.has_file" size="small" @click="downloadElisa(activeDetection)">下载</ElButton>
-              <ElButton v-if="editing && activeDetection.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(activeDetection)">去掉 Excel</ElButton>
-              <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(activeDetection)">删除此板</ElButton>
+            <div class="plate-meta">
+              <div v-if="editing && activeDetection && !activeDetection._fromFile" class="plate-fields">
+                <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv" :disabled="saving || Boolean(uploading)" :http-request="(options) => uploadElisa(activeDetection, options)">
+                  <ElButton size="small" :disabled="saving || Boolean(uploading)" :loading="uploading === plateKey(activeDetection, 0)">上传 Excel</ElButton>
+                </ElUpload>
+                <ElButton v-if="activeDetection.has_file" size="small" @click="downloadElisa(activeDetection)">下载</ElButton>
+                <ElButton v-if="editing && activeDetection.has_file" size="small" :disabled="saving || Boolean(uploading)" @click="clearElisa(activeDetection)">去掉 Excel</ElButton>
+                <ElButton v-if="editing" size="small" type="danger" plain :disabled="saving || Boolean(uploading)" @click="removePlate(activeDetection)">删除此板</ElButton>
+              </div>
+              <template v-if="activeDetection && hasMatrix(activeDetection)">
+                <p v-if="activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
+                <div v-if="sheetOptions(activeDetection).length > 1" class="sheet-switch">
+                  <button
+                    v-for="sheet in sheetOptions(activeDetection)"
+                    :key="sheet.index"
+                    type="button"
+                    :class="{ active: currentSheet(activeDetection).index === sheet.index }"
+                    @click="selectSheet(activeDetection, sheet.index)"
+                  >{{ sheet.label }}</button>
+                </div>
+              </template>
+              <template v-else>
+                <p v-if="activeDetection && activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
+                <p class="empty-line">未导入</p>
+              </template>
             </div>
-            <template v-if="activeDetection && hasMatrix(activeDetection)">
-              <p v-if="activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
-              <div v-if="sheetOptions(activeDetection).length > 1" class="sheet-switch">
-                <button
-                  v-for="sheet in sheetOptions(activeDetection)"
-                  :key="sheet.index"
-                  type="button"
-                  :class="{ active: currentSheet(activeDetection).index === sheet.index }"
-                  @click="selectSheet(activeDetection, sheet.index)"
-                >{{ sheet.label }}</button>
+            <div v-if="activeDetection && hasMatrix(activeDetection)" class="od-grid is-plain">
+              <div class="od-row detection-mark-row" :class="{ 'has-marks': hasMarks(activeDetection) }">
+                <span></span>
+                <span v-for="(label, markIndex) in wellHeaders(activeDetection)" :key="'dm' + markIndex">{{ label }}</span>
               </div>
-              <div class="od-grid is-plain">
-                <div class="od-row od-head">
-                  <span></span>
-                  <span v-for="column in 12" :key="'d' + column">{{ column }}</span>
-                </div>
-                <div v-if="hasMarks(activeDetection)" class="od-row od-head">
-                  <span></span>
-                  <span v-for="(label, markIndex) in wellHeaders(activeDetection)" :key="'dm' + markIndex">{{ label }}</span>
-                </div>
-                <div v-for="(label, rowIndex) in plateRows" :key="'d' + label" class="od-row">
-                  <span class="od-label">{{ label }}</span>
-                  <span v-for="column in 12" :key="'d' + label + column" class="od-cell">{{ formatOd(cellValue(activeDetection, rowIndex, column - 1)) }}</span>
-                </div>
+              <div class="od-row od-head">
+                <span></span>
+                <span v-for="column in 12" :key="'d' + column">{{ column }}</span>
               </div>
-            </template>
-            <template v-else>
-              <p v-if="activeDetection && activeDetection.original_name" class="file-name">{{ activeDetection.original_name }}</p>
-              <p class="empty-line">未导入</p>
-            </template>
+              <div v-for="(label, rowIndex) in plateRows" :key="'d' + label" class="od-row">
+                <span class="od-label">{{ label }}</span>
+                <span v-for="column in 12" :key="'d' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(activeDetection, rowIndex, column - 1) }">{{ formatOd(cellValue(activeDetection, rowIndex, column - 1)) }}</span>
+              </div>
+            </div>
+            <div v-else class="plate-grid-slot"></div>
           </section>
         </div>
         <div class="summary-block">
@@ -453,7 +459,7 @@ import {
 import { downloadBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, displayDilutions, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
+import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -589,12 +595,14 @@ export default {
       return plates.find((plate, index) => this.isActiveDetection(plate, index)) || plates[0]
     },
     summaryRows() {
+      const controlSheet = this.controlPlate ? this.currentSheet(this.controlPlate) : null
+      const threshold = controlNcThreshold(controlSheet?.matrix)
       const line = (plateNo, plate, control) => {
         const sheet = plate ? this.currentSheet(plate) : {}
         return summaryRow(plateNo, plate, {
           control,
           matrix: sheet?.matrix,
-          positive: Array.isArray(sheet?.positive) ? sheet.positive : plate?.positive,
+          positive: positiveMask(sheet?.matrix, threshold),
         })
       }
       const rows = [line('对照板', this.controlPlate, true)]
@@ -1224,6 +1232,10 @@ export default {
       const mask = sheet && Array.isArray(sheet.positive) ? sheet.positive : plate?.positive
       return Boolean(mask?.[rowIndex]?.[columnIndex])
     },
+    embeddedPositive(plate, rowIndex, columnIndex) {
+      const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
+      return aboveThreshold(this.cellValue(plate, rowIndex, columnIndex), controlNcThreshold(control?.matrix))
+    },
     async uploadFacs(options) {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
       const orderId = this.row?.id
@@ -1776,13 +1788,17 @@ p.product-hint {
   text-align: center;
 }
 
-.control-mark-row {
-  margin-bottom: 2px;
+.control-mark-row,
+.detection-mark-row {
+  height: 22px;
+  margin: 0;
 }
 
 .control-mark {
   box-sizing: border-box;
   height: 22px;
+  min-width: 0;
+  padding: 0 1px;
   overflow: hidden;
   border: 1px solid var(--el-border-color);
   border-radius: 6px;
@@ -1792,6 +1808,22 @@ p.product-hint {
   font-weight: 600;
   line-height: 20px;
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detection-mark-row {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.detection-mark-row > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .od-cell {
@@ -1818,11 +1850,17 @@ p.product-hint {
 }
 
 .od-grid.is-plain .od-cell,
-.od-grid.is-plain.has-data .od-cell:not(:empty),
-.od-grid.is-plain .od-cell.is-positive {
+.od-grid.is-plain.has-data .od-cell:not(:empty) {
   background: var(--el-bg-color);
   color: var(--el-text-color-primary);
   font-weight: 400;
+}
+
+.od-grid.is-plain .od-cell.is-positive,
+.od-grid.is-plain.has-data .od-cell.is-positive:not(:empty) {
+  background: var(--el-color-danger-light-8);
+  color: var(--el-color-danger);
+  font-weight: 600;
 }
 
 .dilution-col {
@@ -1924,6 +1962,41 @@ p.product-hint {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
+}
+
+.plate-pair {
+  grid-template-rows: auto auto auto;
+  column-gap: 12px;
+  row-gap: 0;
+  align-items: stretch;
+}
+
+.plate-pair > .plate-card {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
+  row-gap: 0;
+  min-width: 0;
+  padding: 0;
+}
+
+.plate-pair > .plate-card > .section-head {
+  margin-bottom: 0;
+  padding: 12px 12px 8px;
+}
+
+.plate-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 12px;
+}
+
+.plate-pair > .plate-card > .od-grid,
+.plate-pair > .plate-card > .plate-grid-slot {
+  min-width: 0;
+  padding: 0 12px 12px;
+  overflow-x: hidden;
 }
 
 .product-top {
@@ -2068,6 +2141,10 @@ p.product-hint {
 
 .plate-card .od-row {
   grid-template-columns: 18px repeat(12, minmax(0, 1fr));
+}
+
+.plate-card .od-row > span {
+  min-width: 0;
 }
 
 .summary-block {

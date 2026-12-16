@@ -246,16 +246,39 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(template, /阳性是大于对照板两个 NC 平均的两倍/)
   assert.match(template, /class="od-grid is-plain"/)
   assert.doesNotMatch(template, /OD≥0\.50|OD >= 0\.50/)
+  assert.doesNotMatch(product.script.content, /elisaPlate/)
+  assert.match(product.script.content, /controlNcThreshold/)
+  assert.match(template, /'is-positive': isPositive\(plate, rowIndex, column - 1\)/)
   for (const plain of template.split('class="od-grid is-plain"').slice(1)) {
-    assert.equal(plain.slice(0, plain.indexOf('od-grid') === -1 ? plain.length : plain.indexOf('od-grid')).includes('is-positive'), false)
+    const block = plain.slice(0, plain.indexOf('class="od-grid') === -1 ? plain.length : plain.indexOf('class="od-grid'))
+    assert.match(block, /is-positive': embeddedPositive/)
+    assert.doesNotMatch(block, /isPositive\(/)
   }
   const controlPlate = template.split('<h3>对照板')[1].split('<h3>检测板')[0]
   assert.match(controlPlate, /controlPlateMarks/)
   assert.match(controlPlate, /class="control-mark"/)
   assert.doesNotMatch(controlPlate, /hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
+  const controlGrid = controlPlate.split('class="od-grid is-plain"')[1] || ''
+  assert.ok(controlGrid.indexOf('control-mark-row') !== -1 && controlGrid.indexOf('control-mark-row') < controlGrid.indexOf('od-row od-head'))
   const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
   assert.match(detectionPlate, /hasMarks\(activeDetection\)/)
+  assert.match(detectionPlate, /class="od-row detection-mark-row"/)
   assert.doesNotMatch(detectionPlate, /controlPlateMarks|class="control-mark"/)
+  const detectionGrid = detectionPlate.split('class="od-grid is-plain"')[1] || ''
+  assert.ok(detectionGrid.indexOf('detection-mark-row') !== -1 && detectionGrid.indexOf('detection-mark-row') < detectionGrid.indexOf('od-row od-head'))
+  assert.equal(detectionGrid.includes('wellHeaders(activeDetection)'), true)
+  const productStyle = product.styles.map((style) => style.content).join('\n')
+  assert.match(productStyle, /\.plate-pair \{[^}]*align-items:\s*stretch/)
+  assert.match(productStyle, /grid-template-rows:\s*subgrid/)
+  assert.match(productStyle, /grid-template-columns:\s*18px repeat\(12, minmax\(0, 1fr\)\)/)
+  const markStyle = productStyle.split('.control-mark {')[1].split('}')[0]
+  assert.match(markStyle, /height:\s*22px/)
+  assert.match(markStyle, /min-width:\s*0/)
+  assert.doesNotMatch(productStyle, /\.control-mark-row \{[^}]*margin-bottom/)
+  const plainWhite = productStyle.split('.od-grid.is-plain .od-cell,')[1].split('}')[0]
+  assert.doesNotMatch(plainWhite, /is-positive/)
+  const plainPositive = productStyle.split('.od-grid.is-plain .od-cell.is-positive,')[1].split('}')[0]
+  assert.match(plainPositive, /var\(--el-color-danger\)/)
 
   const inputs = template.match(/<ElInput\b[\s\S]*?\/>/g) || []
   assert.ok(inputs.length > 10)

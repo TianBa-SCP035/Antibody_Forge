@@ -63,6 +63,7 @@ class PlateDetectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     plate_no: str = Field(default="", max_length=200)
     plate_nos: list[str] = Field(default_factory=list, max_length=40)
+    discovery_id: str = Field(default="", max_length=32)
 
     @model_validator(mode="after")
     def require_a_plate(self):
@@ -115,8 +116,8 @@ class CellBankSaveRequest(BaseModel):
     dependencies=[require(WORKBENCH_VIEW_PERMISSION), audit_quiet("按板号查询检测单", "discovery_workbench")],
 )
 def plate_detections(data: PlateDetectionRequest, db: Session = Depends(get_db)) -> dict:
-    """按这一格里的板号对检测单。不返回检测列表。"""
-    return success({"items": orders_for_plates(db, plate_query_texts(data))})
+    """按这一格里的板号对检测单，也可按来源发现安排号精确对。不返回检测列表。"""
+    return success({"items": orders_for_plates(db, plate_query_texts(data), data.discovery_id)})
 
 
 @router.post("/list", dependencies=[require(WORKBENCH_VIEW_PERMISSION)])

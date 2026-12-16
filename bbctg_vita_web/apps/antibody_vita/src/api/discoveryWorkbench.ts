@@ -20,13 +20,16 @@ export function fetchDiscoveryWorkbenchRecordedTargets(keyword = '') {
   return fetchRecordedTargets('/discovery/workbench/recorded_targets', keyword);
 }
 
-export function fetchDiscoveryPlateDetections(plateNos: string | string[]) {
+export function fetchDiscoveryPlateDetections(plateNos: string | string[], discoveryId = '') {
   const plates = (Array.isArray(plateNos) ? plateNos : [plateNos])
     .map((item) => String(item || '').trim())
     .filter(Boolean);
+  const discovery = String(discoveryId || '').trim();
+  const data: { plate_nos: string[]; discovery_id?: string } = { plate_nos: plates };
+  if (discovery) data.discovery_id = discovery;
   return requestClient.post(
     '/discovery/workbench/plate_detections',
-    { plate_nos: plates },
+    data,
     skipGlobalErrorHandler,
   );
 }

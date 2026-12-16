@@ -182,12 +182,23 @@ def _plate_hit(row: _O) -> dict[str, Any]:
     }
 
 
-def orders_for_plates(db: Session, plates: list[Any]) -> list[dict[str, Any]]:
-    """按一块或多块板精确对上检测单。同一张单只回一次，不回整份列表。"""
+def orders_for_plates(
+    db: Session,
+    plates: list[Any],
+    discovery_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """按一块或多块板精确对上检测单。传入发现安排号时，再精确对上来源发现 ID 相同的单。
+
+    同一张单只回一次，不回整份列表。来源发现 ID 为空的不按安排号挂上。不拆逗号。
+    没有发现安排号时仍只按板号。
+    """
     wanted: set[str] = set()
     for plate in plates:
         wanted |= plate_match_keys(plate)
-    if not wanted:
+    discovery = str(discovery_id or "").strip()
+    if len(discovery) > 32:
+        discovery = ""
+    if not wanted and not discovery:
         return []
     rows = db.scalars(select(_O).order_by(_O.id)).all()
     found: list[dict[str, Any]] = []
@@ -195,7 +206,8 @@ def orders_for_plates(db: Session, plates: list[Any]) -> list[dict[str, Any]]:
         held: set[str] = set()
         for item in _stored_plates(row.plate_nos):
             held |= plate_match_keys(item)
-        if held & wanted:
+        same_discovery = bool(discovery) and str(row.source_discovery_id or "").strip() == discovery
+        if (held & wanted) or same_discovery:
             found.append(_plate_hit(row))
     return found
 

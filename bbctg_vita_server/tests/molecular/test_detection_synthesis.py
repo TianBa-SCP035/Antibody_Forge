@@ -1458,6 +1458,104 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(loaded["data"]["source_discovery_id"], "DSC-PLATE-1")
         self.assertEqual(loaded["data"]["files"], [])
 
+    def test_dated_comma_plate_opens_by_discovery_id_without_changing_progress(self):
+        discovery_id = "DSC-261122-OPEN"
+        comma_plate = "20261122-IL36R-BC-20,21"
+        self.db.add_all([
+            MolecularDetectionOrder(
+                detection_order_id="DET-DISC-HIT",
+                source_transfection_id=911,
+                source_transfection_order_id="TRF-DISC-HIT",
+                target_name="IL36R",
+                project_code="P-HIT",
+                plate_nos=["IL36R-BC-20", "IL36R-BC-21"],
+                source_discovery_id=discovery_id,
+                source_status="检测中",
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET-DISC-EMPTY",
+                source_transfection_id=912,
+                source_transfection_order_id="TRF-DISC-EMPTY",
+                target_name="IL36R",
+                project_code="P-EMPTY",
+                plate_nos=["EMPTY-BC-1"],
+                source_discovery_id=None,
+                source_status="可合成",
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET-DISC-OTHER",
+                source_transfection_id=913,
+                source_transfection_order_id="TRF-DISC-OTHER",
+                target_name="IL36R",
+                project_code="P-OTHER",
+                plate_nos=["OTHER-BC-1"],
+                source_discovery_id="DSC-261122-OTHER",
+                source_status="可合成",
+                transfection_type="PCR转染",
+                status="进行中",
+            ),
+        ])
+        self.db.commit()
+        self.assertEqual(detection.orders_for_plate(self.db, comma_plate), [])
+        self.assertEqual(detection.orders_for_plates(self.db, [comma_plate]), [])
+        self.assertEqual(detection.orders_for_plates(self.db, [comma_plate], ""), [])
+        self.assertEqual(detection.orders_for_plates(self.db, [comma_plate], "   "), [])
+        self.assertEqual(detection.orders_for_plates(self.db, [comma_plate], "DSC-261122-NONE"), [])
+        other_only = detection.orders_for_plates(self.db, [comma_plate], "DSC-261122-OTHER")
+        self.assertEqual([item["detection_order_id"] for item in other_only], ["DET-DISC-OTHER"])
+
+        found = detection.orders_for_plates(self.db, [comma_plate], f"  {discovery_id}  ")
+        self.assertEqual([item["detection_order_id"] for item in found], ["DET-DISC-HIT"])
+        once = detection.orders_for_plates(
+            self.db, ["IL36R-BC-20", comma_plate], discovery_id,
+        )
+        self.assertEqual([item["detection_order_id"] for item in once], ["DET-DISC-HIT"])
+
+        from pydantic import ValidationError
+
+        from modules.discovery.workbench.routes import PlateDetectionRequest, plate_detections
+
+        with self.assertRaises(ValidationError):
+            PlateDetectionRequest(discovery_id=discovery_id)
+        with self.assertRaises(ValidationError):
+            PlateDetectionRequest(plate_nos=[comma_plate], discovery_id="D" * 33)
+        missed = plate_detections(PlateDetectionRequest(plate_nos=[comma_plate]), self.db)
+        self.assertEqual(missed["data"]["items"], [])
+        opened = plate_detections(
+            PlateDetectionRequest(plate_nos=[comma_plate], discovery_id=discovery_id),
+            self.db,
+        )
+        self.assertEqual(
+            [item["detection_order_id"] for item in opened["data"]["items"]],
+            ["DET-DISC-HIT"],
+        )
+        self.db.expire_all()
+        hit = self.db.scalar(
+            select(MolecularDetectionOrder).where(MolecularDetectionOrder.detection_order_id == "DET-DISC-HIT")
+        )
+        empty = self.db.scalar(
+            select(MolecularDetectionOrder).where(MolecularDetectionOrder.detection_order_id == "DET-DISC-EMPTY")
+        )
+        other = self.db.scalar(
+            select(MolecularDetectionOrder).where(MolecularDetectionOrder.detection_order_id == "DET-DISC-OTHER")
+        )
+        self.assertEqual(hit.source_status, "检测中")
+        self.assertEqual(empty.source_status, "可合成")
+        self.assertEqual(other.source_status, "可合成")
+        hit.source_status = "可合成"
+        self.db.commit()
+        again = detection.orders_for_plates(self.db, [comma_plate], discovery_id)
+        self.assertEqual([item["detection_order_id"] for item in again], ["DET-DISC-HIT"])
+        self.db.expire_all()
+        self.assertEqual(
+            self.db.get(MolecularDetectionOrder, hit.id).source_status,
+            "可合成",
+        )
+
     def test_plate_lookup_stays_on_workbench_page(self):
         from modules.discovery.workbench import routes as workbench_routes
 

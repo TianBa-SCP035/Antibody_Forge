@@ -1287,7 +1287,7 @@ export default {
       const seq = (this.plateLookupSeq || 0) + 1
       this.plateLookupSeq = seq
       try {
-        const data = await fetchDiscoveryPlateDetections(plates)
+        const data = await fetchDiscoveryPlateDetections(plates, row?.discovery_id)
         if (seq !== this.plateLookupSeq) return
         const items = Array.isArray(data?.items) ? data.items : []
         if (!items.length) {

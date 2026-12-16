@@ -64,6 +64,7 @@ ACCESS = ModuleAccess(
     ),
     resources={
         "discovery_workbench": "发现工作台",
+        "discovery_phage": "噬菌体",
         "discovery_legacy_workbench": "发现旧工作台",
         "ngs": "NGS测序",
         "package_stats": "分包统计",

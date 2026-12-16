@@ -34,6 +34,7 @@ MOUNTS: tuple[Mount, ...] = (
     Mount("modules.auth.routes:router", "/auth", "认证"),
     Mount("modules.atlas.routes:router", "/atlas", "千鼠万抗"),
     Mount("modules.discovery.workbench.routes:router", "/discovery/workbench", "抗体发现-发现工作台"),
+    Mount("modules.discovery.phage.routes:router", "/discovery/phage", "抗体发现-噬菌体"),
     Mount("modules.discovery.legacy_workbench.routes:router", "/discovery/legacy-workbench", "抗体发现-发现旧工作台"),
     Mount("modules.discovery.ngs.routes:router", "/discovery/ngs", "抗体发现-NGS测序"),
     Mount("modules.discovery.package_stats.routes:router", "/discovery/package-stats", "抗体发现-分包统计"),

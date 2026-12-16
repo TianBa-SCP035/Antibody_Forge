@@ -4,6 +4,8 @@ interface PhageColumn {
   width: number;
   tone?: 'gold' | 'green' | 'blue';
   date?: boolean;
+  datetime?: boolean;
+  attachment?: boolean;
   hint?: string;
 }
 
@@ -19,17 +21,18 @@ export const phageColumns: PhageColumn[] = [
   { label: '小鼠品系', field: 'mouse_strain', width: 128, tone: 'gold' },
   { label: '剖鼠日期', field: 'harvest_date', width: 130, tone: 'gold', date: true },
   { label: '负责人', field: 'owner', width: 110 },
-  { label: '淘洗时间', field: 'panning_time', width: 128 },
+  { label: '淘洗时间', field: 'panning_time', width: 180, datetime: true },
   { label: '淘洗抗原', field: 'panning_antigen', width: 128 },
   { label: '淘洗投入产出', field: 'panning_io', width: 146 },
   { label: '检测阳性率', field: 'positive_rate', width: 128, tone: 'green' },
-  { label: '检测质控', field: 'detection_qc', width: 128, hint: '检测结果文件：Excel、PDF、图片等' },
+  { label: '检测质控', field: 'detection_qc', width: 160, attachment: true, hint: 'Excel、PDF、图片' },
   {
     label: '单克隆测序质控',
     field: 'sequencing_qc',
     width: 170,
     tone: 'blue',
-    hint: '测序结果文件：SPF、TXT、FASTA',
+    attachment: true,
+    hint: 'SPF、TXT、FASTA、CLC 及常见压缩包',
   },
   { label: 'NGS送测淘洗轮数', field: 'ngs_round', width: 170, tone: 'green' },
   { label: 'NGS样品批次', field: 'ngs_batch', width: 144, tone: 'green' },
@@ -40,7 +43,8 @@ export const phageColumns: PhageColumn[] = [
     field: 'ngs_qc',
     width: 156,
     tone: 'green',
-    hint: '原始数据：FASTA 文件和胶图',
+    attachment: true,
+    hint: 'FASTA、胶图、PDF、Excel、图片及常见压缩包',
   },
   { label: '项目运行状态', field: 'project_status', width: 146 },
 ];
@@ -49,6 +53,19 @@ export type PhageDraft = Record<string, string>;
 
 export function phageDraft(values: PhageDraft = {}): PhageDraft {
   return Object.fromEntries(phageColumns.map(({ field }) => [field, values[field]?.trim() ?? '']));
+}
+
+export function phagePayload(values: PhageDraft) {
+  const fields = phageDraft(values);
+  for (const column of phageColumns) {
+    if (column.attachment) delete fields[column.field];
+  }
+  return fields;
+}
+
+export function phageRow(record: { files: Record<string, string[]> }) {
+  const names = Object.entries(record.files).map(([key, files]) => [key, files.join('、')]);
+  return { ...record, ...Object.fromEntries(names) };
 }
 
 const quickFilters: Record<string, { query: string; viaHeader: boolean; kind?: string }> = {

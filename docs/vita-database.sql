@@ -729,6 +729,40 @@ CREATE TABLE IF NOT EXISTS discovery_workbench (
   UNIQUE KEY uk_discovery_workbench_discovery_id (discovery_id)
 ) COMMENT='抗体发现项目工作台';
 
+CREATE TABLE IF NOT EXISTS discovery_phage (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  project_code VARCHAR(64) NOT NULL COMMENT '项目编号',
+  phage_code VARCHAR(128) NULL COMMENT '噬菌体实验号',
+  experiment_type VARCHAR(255) NULL COMMENT '实验类型',
+  objective VARCHAR(1000) NULL COMMENT '目标',
+  target_name VARCHAR(255) NULL COMMENT '靶点',
+  target_type VARCHAR(128) NULL COMMENT '靶点类型',
+  project_level VARCHAR(128) NULL COMMENT '项目等级',
+  pm VARCHAR(128) NULL COMMENT 'PM',
+  mouse_strain VARCHAR(255) NULL COMMENT '小鼠品系',
+  harvest_date DATE NULL COMMENT '剖鼠日期',
+  owner VARCHAR(128) NULL COMMENT '负责人',
+  panning_time DATETIME NULL COMMENT '淘洗时间',
+  panning_antigen VARCHAR(1000) NULL COMMENT '淘洗抗原',
+  panning_io VARCHAR(1000) NULL COMMENT '淘洗投入产出',
+  positive_rate VARCHAR(128) NULL COMMENT '检测阳性率',
+  detection_qc JSON NULL COMMENT '检测质控附件清单',
+  sequencing_qc JSON NULL COMMENT '单克隆测序质控附件清单',
+  ngs_round VARCHAR(128) NULL COMMENT 'NGS送测淘洗轮数',
+  ngs_batch VARCHAR(255) NULL COMMENT 'NGS样品批次',
+  ngs_concentration VARCHAR(128) NULL COMMENT 'NGS样品浓度',
+  ngs_date DATE NULL COMMENT 'NGS交接日期',
+  ngs_qc JSON NULL COMMENT 'NGS质控结论附件清单',
+  project_status VARCHAR(128) NULL COMMENT '项目运行状态',
+  created_by VARCHAR(64) NULL COMMENT '创建人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_discovery_phage_target (target_name),
+  KEY idx_discovery_phage_strain (mouse_strain),
+  KEY idx_discovery_phage_status (project_status)
+) COMMENT='抗体发现噬菌体记录';
+
 CREATE TABLE IF NOT EXISTS discovery_legacy_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   source_row_no INT NOT NULL COMMENT '源表行号',

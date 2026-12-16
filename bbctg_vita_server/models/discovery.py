@@ -106,6 +106,48 @@ class DiscoveryWorkbench(Base):
         }
 
 
+class DiscoveryPhage(Base):
+    __tablename__ = "discovery_phage"
+    __log_label__ = "噬菌体记录"
+    __audit_label__ = ("project_code", "phage_code")
+    __table_args__ = (
+        Index("idx_discovery_phage_target", "target_name"),
+        Index("idx_discovery_phage_strain", "mouse_strain"),
+        Index("idx_discovery_phage_status", "project_status"),
+        {"comment": "抗体发现噬菌体记录"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    project_code: Mapped[str] = mapped_column(String(64), nullable=False, comment="项目编号")
+    phage_code: Mapped[str | None] = mapped_column(String(128), comment="噬菌体实验号")
+    experiment_type: Mapped[str | None] = mapped_column(String(255), comment="实验类型")
+    objective: Mapped[str | None] = mapped_column(String(1000), comment="目标")
+    target_name: Mapped[str | None] = mapped_column(String(255), comment="靶点")
+    target_type: Mapped[str | None] = mapped_column(String(128), comment="靶点类型")
+    project_level: Mapped[str | None] = mapped_column(String(128), comment="项目等级")
+    pm: Mapped[str | None] = mapped_column(String(128), comment="PM")
+    mouse_strain: Mapped[str | None] = mapped_column(String(255), comment="小鼠品系")
+    harvest_date: Mapped[str | None] = mapped_column(DateString, comment="剖鼠日期")
+    owner: Mapped[str | None] = mapped_column(String(128), comment="负责人")
+    panning_time: Mapped[datetime | None] = mapped_column(DateTime, comment="淘洗时间")
+    panning_antigen: Mapped[str | None] = mapped_column(String(1000), comment="淘洗抗原")
+    panning_io: Mapped[str | None] = mapped_column(String(1000), comment="淘洗投入产出")
+    positive_rate: Mapped[str | None] = mapped_column(String(128), comment="检测阳性率")
+    detection_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="检测质控附件清单")
+    sequencing_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="单克隆测序质控附件清单")
+    ngs_round: Mapped[str | None] = mapped_column(String(128), comment="NGS送测淘洗轮数")
+    ngs_batch: Mapped[str | None] = mapped_column(String(255), comment="NGS样品批次")
+    ngs_concentration: Mapped[str | None] = mapped_column(String(128), comment="NGS样品浓度")
+    ngs_date: Mapped[str | None] = mapped_column(DateString, comment="NGS交接日期")
+    ngs_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="NGS质控结论附件清单")
+    project_status: Mapped[str | None] = mapped_column(String(128), comment="项目运行状态")
+    created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
+    created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
+    )
+
+
 class DiscoverySynthesisOrder(Base):
     __tablename__ = "discovery_synthesis_order"
     __log_label__ = "合成与验证"

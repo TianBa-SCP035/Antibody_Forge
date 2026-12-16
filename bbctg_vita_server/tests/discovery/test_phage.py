@@ -1,0 +1,117 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from db.session import get_db
+from main import create_app
+from models.discovery import DiscoveryPhage
+from models.system import SysFeatureFlag
+from modules.auth.dependencies import get_current_user
+from modules.auth.permissions import UserContext, get_user_context
+from modules.discovery.phage import service
+from support import DbTestCase
+
+BASE = "/api/discovery/phage"
+
+
+class PhageTests(DbTestCase):
+    tables = (DiscoveryPhage, SysFeatureFlag)
+
+    def setUp(self):
+        super().setUp()
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.enterContext(patch.object(service, "_root", return_value=self.root))
+        self.permissions = ["discovery.page.workbench", "discovery.workbench.edit"]
+        app = create_app()
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+            id=2, username="tester", display_name="测试员", is_superuser=False,
+        )
+        app.dependency_overrides[get_user_context] = lambda: UserContext(2, "tester", "测试员", [], self.permissions)
+        self.client = TestClient(app)
+        self.addCleanup(self.client.close)
+
+    def create(self, files=(), **fields):
+        payload = json.dumps({"project_code": " P1 ", **fields})
+        return self.client.post(f"{BASE}/create", data={"payload": payload}, files=files)
+
+    def test_round_trip_and_download(self):
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [])
+        files = [
+            ("detection_qc", ("a.XLSX", b"first")), ("detection_qc", ("a.XLSX", b"second")),
+            ("ngs_qc", ("b.fasta", b"opaque")), ("ngs_qc", ("c.tif", b"image")),
+            ("ngs_qc", ("d.7z", b"archive")), ("ngs_qc", ("e.pdf", b"doc")),
+        ]
+        response = self.create(files, harvest_date="2026-10-01", ngs_date="2026-11-02",
+                               panning_time="2026-11-01 14:20:31")
+        self.assertEqual(response.status_code, 200, response.text)
+        item = response.json()["data"]
+        self.assertEqual(item["project_code"], "P1")
+        self.assertEqual(item["files"]["detection_qc"], ["a.XLSX", "a.XLSX"])
+        self.assertEqual(item["files"]["sequencing_qc"], [])
+        self.db.expire_all()
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+        url = f"{BASE}/files/{item['id']}"
+        self.assertEqual(self.client.get(f"{url}/detection_qc/1").content, b"second")
+        self.assertEqual(self.client.get(f"{url}/ngs_qc/2").content, b"archive")
+        for path in ("ngs_qc/-1", "ngs_qc/4", "created_by/0"):
+            self.assertEqual(self.client.get(f"{url}/{path}").status_code, 404)
+
+    def test_sequencing_attachments(self):
+        names = ["a.SPF", "说明.txt", "c.FASTA", "d.clc", "e.ZIP", "f.7z", "g.rar", "h.tar.gz"]
+        names.extend(["x" * 150 + ".fa"] * 12)
+        files = [("sequencing_qc", (name, str(i).encode())) for i, name in enumerate(names)]
+        self.assertEqual(self.create(files + files[:1]).status_code, 422)
+        response = self.create(files)
+        self.assertEqual(response.status_code, 200, response.text)
+        item = response.json()["data"]
+        self.assertEqual(item["files"]["sequencing_qc"], names)
+        self.db.expire_all()
+        entries = self.db.get(DiscoveryPhage, item["id"]).sequencing_qc
+        self.assertIsInstance(entries, list)
+        self.assertEqual([entry["name"] for entry in entries], names)
+        self.assertEqual({entry["key"] for entry in entries}, {path.name for path in self.root.iterdir()})
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+        url = f"{BASE}/files/{item['id']}/sequencing_qc"
+        for index in (0, 3, 7, 19):
+            self.assertEqual(self.client.get(f"{url}/{index}").content, str(index).encode())
+        self.assertEqual(self.client.get(f"{url}/20").status_code, 404)
+
+    def test_legacy_sequencing_text_is_not_a_download(self):
+        self.db.add(DiscoveryPhage(project_code="P0", sequencing_qc="001"))
+        self.db.commit()
+        item = self.client.get(f"{BASE}/list").json()["data"]["items"][0]
+        self.assertEqual(item["sequencing_qc"], "001")
+        self.assertEqual(self.client.get(f"{BASE}/files/{item['id']}/sequencing_qc/0").status_code, 404)
+
+    def test_validation_and_cleanup(self):
+        for fields in ({"project_code": " "}, {"ngs_date": "2026-02-30"}, {"panning_time": "12:00"},
+                       {"created_by": "other"}, {"ngs_qc": "file"}, {"sequencing_qc": "file"}, {"pm": "A" * 129}):
+            self.assertEqual(self.create(**fields).status_code, 422)
+        for name, content in (("a.zip", b"zip"), ("b.fa", b"text"), ("c.jpg", b"")):
+            files = [("detection_qc", ("a.pdf", b"valid")), ("detection_qc", (name, content))]
+            self.assertEqual(self.create(files).status_code, 422)
+        for name, content in (("a.exe", b"invalid"), ("b.txt", b"")):
+            self.assertEqual(self.create([("sequencing_qc", (name, content))]).status_code, 422)
+        with patch.object(self.db, "commit", side_effect=RuntimeError("commit failed")):
+            with self.assertRaises(RuntimeError):
+                self.create([("sequencing_qc", ("a.spf", b"opaque")), ("ngs_qc", ("test.zip", b"archive"))])
+        self.assertEqual(list(self.root.iterdir()), [])
+        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+
+    def test_permissions_and_no_attachments(self):
+        self.permissions.clear()
+        self.assertEqual(self.client.get(f"{BASE}/list").status_code, 403)
+        self.assertEqual(self.client.get(f"{BASE}/files/1/ngs_qc/0").status_code, 403)
+        self.permissions.append("discovery.page.workbench")
+        self.assertEqual(self.create().status_code, 403)
+        self.permissions.append("discovery.workbench.immune_edit")
+        response = self.create()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["data"]["files"], {"ngs_qc": [], "detection_qc": [], "sequencing_qc": []})

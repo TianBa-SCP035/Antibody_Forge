@@ -127,7 +127,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 | 权限码 | 类型 | 说明 |
 |--------|------|------|
-| `discovery.page.workbench` | page | 发现工作台和噬菌体列表。噬菌体临时新增需另有全部编辑或免疫编辑权限，表单不写入发现工作台 |
+| `discovery.page.workbench` | page | 发现工作台和噬菌体列表、噬菌体附件下载。噬菌体新增及上传附件还需全部编辑或免疫编辑权限，记录独立保存 |
 | `discovery.page.legacy_workbench` | page | 发现旧工作台列表。加进 discovery_admin，不进 visitor_readonly，不给 system.* |
 | `discovery.legacy_workbench.edit` | action | 编辑发现旧工作台：改已有行上页面显示的格子（工作台 12 列，Excel 为除级别外的全部列，含校正板号）。不能新建、删除、改级别、源行号和主键。只登记权限目录，不进权限包 |
 | `discovery.workbench.edit` | action | 发现工作台全部编辑：新增、保存、删除、排序安排，可交接文库 |

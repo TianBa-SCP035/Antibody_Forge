@@ -1,8 +1,9 @@
 <script>
 import { useUserStore } from '@vben/stores';
 import { InfoFilled, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElEmpty, ElIcon, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
+import { ElButton, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 
+import { downloadPhageFile, listPhageRecords } from '#/api/discoveryPhage';
 import {
   DISCOVERY_WORKBENCH_EDIT,
   DISCOVERY_WORKBENCH_IMMUNE_EDIT,
@@ -17,7 +18,7 @@ import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue';
 import { hasAccessCode } from '#/utils/accessCode';
 
-import { phageColumns, phageColumnValues, phageHeaderColumns, phageRows } from './phageColumns';
+import { phageColumns, phageColumnValues, phageHeaderColumns, phageRow, phageRows } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
 
 export default {
@@ -38,6 +39,8 @@ export default {
     return {
       records: [],
       rows: [],
+      upload: null,
+      loading: false,
       createVisible: false,
       listQuery: {
         page: 1, limit: 20, sort_field: '', sort_dir: '',
@@ -55,13 +58,36 @@ export default {
       return { ...bindings, fields: fields.filter(field => field.key !== 'target_name') };
     },
   },
+  mounted() {
+    this.loadRecords();
+  },
   methods: {
+    async loadRecords() {
+      this.loading = true;
+      try {
+        const { items, upload } = await listPhageRecords();
+        this.records = items.map(phageRow);
+        this.upload = upload;
+        this.getList();
+      } catch {
+        this.upload = null;
+      } finally {
+        this.loading = false;
+      }
+    },
+    async download(id, field, index, name) {
+      try {
+        await downloadPhageFile(id, field, index, name);
+      } catch (error) {
+        ElMessage.error(error.message || '附件下载失败');
+      }
+    },
     search() {
       this.closeHeaderMenu();
       this.getList(1);
     },
     addRecord(record) {
-      this.records.unshift({ ...record, id: String(this.records.length + 1) });
+      this.records.unshift(phageRow(record));
       this.resetFilters();
     },
     resetFilters() {
@@ -93,10 +119,10 @@ export default {
   <div class="workbench-list-page">
     <WorkbenchPageHeader
       title="噬菌体"
-      subtitle="数据源尚未接入，新增记录仅在当前页面临时显示，刷新浏览器后清空"
+      subtitle="噬菌体记录与质控附件"
       :total="total"
     >
-      <ElButton v-if="canCreate" type="primary" :icon="Plus" @click="createVisible = true">
+      <ElButton v-if="canCreate" type="primary" :disabled="!upload" :icon="Plus" @click="createVisible = true">
         新增
       </ElButton>
     </WorkbenchPageHeader>
@@ -152,21 +178,48 @@ export default {
             </ElTooltip>
           </template>
           <template #default="{ row }">
-            {{ row[column.field] || '—' }}
+            <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
+              <ElButton
+                v-for="(name, index) in row.files[column.field]"
+                :key="index"
+                link
+                type="primary"
+                :title="name"
+                @click.stop="download(row.id, column.field, index, name)"
+              >
+                {{ name }}
+              </ElButton>
+            </div>
+            <template v-else>{{ row[column.field] || '—' }}</template>
           </template>
         </ElTableColumn>
         <template #empty>
-          <ElEmpty :description="hasListConditions ? '没有符合筛选条件的记录' : '暂无噬菌体记录'" />
+          <span v-if="loading">加载中…</span>
+          <ElButton v-else-if="!upload" link type="primary" @click="loadRecords">加载失败，点击重试</ElButton>
+          <ElEmpty v-else :description="hasListConditions ? '没有符合筛选条件的记录' : '暂无噬菌体记录'" />
         </template>
       </ElTable>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
-    <PhageCreateDialog v-if="canCreate" v-model="createVisible" @created="addRecord" />
+    <PhageCreateDialog v-if="canCreate && upload" v-model="createVisible" :upload="upload" @created="addRecord" />
   </div>
 </template>
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.file-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.file-links .el-button {
+  max-width: 100%;
+  margin: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .header-hint {
   color: var(--el-color-danger);
   vertical-align: middle;

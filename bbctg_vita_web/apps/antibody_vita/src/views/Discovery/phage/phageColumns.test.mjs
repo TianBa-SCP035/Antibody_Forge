@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import headerMenu from '#/components/workbench/workbenchHeaderMenu.js'
-import { phageColumns, phageColumnValues, phageDraft, phageHeaderColumns, phageRows } from './phageColumns.ts'
+import { phageColumns, phageColumnValues, phageDraft, phageHeaderColumns, phagePayload, phageRow, phageRows } from './phageColumns.ts'
 
 test('噬菌体列表按原表顺序显示 23 列', () => {
   assert.deepEqual(phageColumns.map(column => column.label), [
@@ -44,7 +44,27 @@ const records = [
   phageDraft({ project_code: 'P3', target_name: 'XYZ', mouse_strain: '甲', project_status: '归档' }),
 ]
 
-test('靶点、品系和项目运行状态只查询本页添加的记录，支持组合、清空和候选计数', () => {
+test('附件不以文本提交，文件名可筛选并保留原始下载顺序', () => {
+  const data = phagePayload({ project_code: ' P1 ', detection_qc: 'abc', ngs_qc: 'xyz', sequencing_qc: '001' })
+  assert.equal(Object.keys(data).length, 20)
+  assert.equal(data.project_code, 'P1')
+  assert.equal(data.sequencing_qc, undefined)
+  assert.equal(data.detection_qc, undefined)
+  assert.equal(data.ngs_qc, undefined)
+  const files = { detection_qc: [], sequencing_qc: ['a.SPF', 'b.clc'], ngs_qc: ['b.zip', 'a.pdf'] }
+  const row = phageRow({ id: 42, ...data, files })
+  assert.equal(row.id, 42)
+  assert.equal(row.detection_qc, '')
+  assert.equal(row.sequencing_qc, 'a.SPF、b.clc')
+  assert.equal(row.ngs_qc, 'b.zip、a.pdf')
+  assert.deepEqual(row.files.ngs_qc, ['b.zip', 'a.pdf'])
+  assert.deepEqual(phageRows([row], { field_filters: [
+    { field: 'sequencing_qc', condition: { op: 'contains', value: '.spf' } },
+    { field: 'ngs_qc', condition: { op: 'contains', value: '.pdf' } },
+  ] }), [row])
+})
+
+test('靶点、品系和项目运行状态支持组合、清空和候选计数', () => {
   const vm = {
     ...headerMenu.data(),
     ...headerMenu.methods,

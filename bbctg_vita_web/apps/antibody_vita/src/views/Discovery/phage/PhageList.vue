@@ -42,6 +42,7 @@ export default {
       loading: false,
       createVisible: false,
       editingRecord: null,
+      expanding: false,
       detailId: null,
       workbenchData: null,
       detailMessage: '',
@@ -129,8 +130,9 @@ export default {
       this.closeHeaderMenu();
       this.getList(1);
     },
-    openForm(record = null) {
+    openForm(record = null, expanding = false) {
       this.editingRecord = record;
+      this.expanding = expanding;
       this.createVisible = true;
     },
     toggleDetail(row) {
@@ -149,6 +151,7 @@ export default {
     addRecord(record) {
       this.records.unshift(phageRow(record));
       this.resetFilters();
+      if (this.expanding) ElMessage.success('已保存为新记录');
     },
     resetFilters() {
       this.clearHeaderFilters();
@@ -262,11 +265,24 @@ export default {
             <template v-else>{{ row[column.field] || '—' }}</template>
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="canEdit" label="操作" fixed="right" align="center" width="100">
+        <ElTableColumn
+          v-if="canEdit || canCreate"
+          label="操作"
+          fixed="right"
+          align="center"
+          class-name="action-column-cell"
+          :show-overflow-tooltip="false"
+          :width="canEdit && canCreate ? 178 : 100"
+        >
           <template #default="{ row }">
-            <ElButton type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click.stop="openForm(row)">
-              编辑
-            </ElButton>
+            <div class="phage-actions">
+              <ElButton v-if="canEdit" type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click.stop="openForm(row)">
+                编辑
+              </ElButton>
+              <ElButton v-if="canCreate" type="primary" plain size="small" :disabled="!upload" @click.stop="openForm(row, true)">
+                记录展开
+              </ElButton>
+            </div>
           </template>
         </ElTableColumn>
         <template #empty>
@@ -306,6 +322,7 @@ export default {
       v-if="(canCreate || canEdit) && upload"
       v-model="createVisible"
       :record="editingRecord"
+      :expanding="expanding"
       :upload="upload"
       @created="addRecord"
       @updated="updateRecord"
@@ -325,6 +342,17 @@ export default {
   padding: 0;
   background: none;
   border: 0;
+}
+
+.phage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.phage-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .file-links {

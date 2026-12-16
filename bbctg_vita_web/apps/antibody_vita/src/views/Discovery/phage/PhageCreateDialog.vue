@@ -5,10 +5,10 @@ import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
 import { ref } from 'vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElUpload } from 'element-plus';
 
-import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
+import { createPhageRecord, expandPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
 import { phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
 
-const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null }>();
+const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null; expanding?: boolean }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ created: [record: PhageRecord]; updated: [record: PhageRecord] }>();
 const form = ref<FormInstance>();
@@ -49,7 +49,11 @@ async function submit() {
       data.append('record_id', String(props.record.id));
       data.append('revision', props.record.revision);
       data.append('removed', JSON.stringify(removed));
-      emit('updated', await updatePhageRecord(data));
+      if (props.expanding) {
+        emit('created', await expandPhageRecord(data));
+      } else {
+        emit('updated', await updatePhageRecord(data));
+      }
     } else {
       emit('created', await createPhageRecord(data));
     }
@@ -65,7 +69,7 @@ async function submit() {
 <template>
   <ElDialog
     v-model="visible"
-    :title="record ? '编辑噬菌体记录' : '新增噬菌体记录'"
+    :title="expanding ? '记录展开' : record ? '编辑噬菌体记录' : '新增噬菌体记录'"
     width="min(960px, 94vw)"
     align-center
     destroy-on-close
@@ -75,6 +79,7 @@ async function submit() {
     @open="openDialog"
   >
     <p class="create-note">
+      <span v-if="expanding">点击「确定」将另存为新记录，不修改原记录及其附件。</span>
       每个质控附件栏最多 {{ upload.max_files }} 个文件，单个文件不超过 {{ upload.max_bytes / 1024 / 1024 }} MB
     </p>
     <ElForm
@@ -91,7 +96,7 @@ async function submit() {
         :key="column.field"
         :label="column.label"
         :prop="column.field"
-        :rules="column.field === 'project_code' && (!record || record.project_code)
+        :rules="column.field === 'project_code' && (expanding || !record || record.project_code)
           ? [{ required: true, whitespace: true, message: `请填写${column.label}`, trigger: 'blur' }]
           : []"
       >
@@ -131,7 +136,7 @@ async function submit() {
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="visible = false">取消</ElButton>
-      <ElButton type="primary" :loading="saving" @click="submit">保存</ElButton>
+      <ElButton type="primary" :loading="saving" @click="submit">{{ expanding ? '确定' : '保存' }}</ElButton>
     </template>
   </ElDialog>
 </template>

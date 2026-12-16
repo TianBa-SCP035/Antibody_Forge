@@ -36,6 +36,22 @@ def create_record(
     return success(service.create_record(db, payload, uploads, actor_name(user)))
 
 
+@router.post("/expand", dependencies=[require("discovery.phage.create", audit="展开并新增噬菌体记录")])
+def expand_record(
+    record_id: int = Form(gt=0),
+    revision: str = Form(min_length=64, max_length=64),
+    payload: str = Form(...),
+    removed: str = Form("{}"),
+    detection_qc: list[UploadFile] = File(default=[]),
+    sequencing_qc: list[UploadFile] = File(default=[]),
+    ngs_qc: list[UploadFile] = File(default=[]),
+    db: Session = Depends(get_db),
+    user: SysUser = Depends(get_current_user),
+) -> dict:
+    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc, "ngs_qc": ngs_qc}
+    return success(service.expand_record(db, record_id, revision, payload, uploads, removed, actor_name(user)))
+
+
 @router.post("/update", dependencies=[require("discovery.phage.edit", audit="编辑噬菌体记录")])
 def update_record(
     record_id: int = Form(gt=0),

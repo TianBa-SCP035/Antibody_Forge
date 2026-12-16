@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfileobj
 from uuid import uuid4
 
 from fastapi import UploadFile
@@ -154,10 +155,9 @@ def create_record(db: Session, payload: str, uploads: dict[str, list[UploadFile]
     return _save(db, DiscoveryPhage(**values, created_by=created_by), uploads, {})
 
 
-def update_record(
-    db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]], removed: str,
-) -> dict:
-    values = _fields(payload)
+def _checked_source(
+    db: Session, record_id: int, revision: str, removed: str,
+) -> tuple[DiscoveryPhage, dict]:
     try:
         removals = json.loads(removed)
     except json.JSONDecodeError as exc:
@@ -169,6 +169,29 @@ def update_record(
         raise NotFoundError("噬菌体记录不存在")
     if _record(row)["revision"] != revision:
         raise ConflictError(CONFLICT_MESSAGE)
+    return row, removals
+
+
+def expand_record(
+    db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]],
+    removed: str, created_by: str,
+) -> dict:
+    """以指定版本的记录为底稿，另存新行和独立附件。"""
+    changes = _fields(payload)
+    source, removals = _checked_source(db, record_id, revision, removed)
+    values = {key: getattr(source, key) for key in FIELDS}
+    values.update(changes)
+    if not values.get("project_code"):
+        raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
+    row = DiscoveryPhage(**values, created_by=created_by)
+    return _save(db, row, uploads, removals, copy_from=source)
+
+
+def update_record(
+    db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]], removed: str,
+) -> dict:
+    values = _fields(payload)
+    row, removals = _checked_source(db, record_id, revision, removed)
     if "project_code" in values and not values["project_code"]:
         if row.project_code:
             raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
@@ -181,6 +204,7 @@ def update_record(
 
 def _save(
     db: Session, row: DiscoveryPhage, uploads: dict[str, list[UploadFile]], removals: dict,
+    *, copy_from: DiscoveryPhage | None = None,
 ) -> dict:
     saved: list[Path] = []
     discarded: list[Path] = []
@@ -188,16 +212,30 @@ def _save(
         for field in EXTENSIONS:
             files = uploads.get(field, [])
             indices = removals.get(field, [])
-            original = getattr(row, field)
+            original = getattr(copy_from if copy_from is not None else row, field)
             existing = original if isinstance(original, list) else []
             if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(existing) for i in indices):
                 raise ValueError("附件移除清单格式不正确")
-            if not files and not indices:
+            if not files and not indices and not (copy_from is not None and existing):
+                if copy_from is not None and isinstance(original, str):
+                    setattr(row, field, original)
                 continue
             entries = [item for i, item in enumerate(existing) if i not in indices]
-            discarded.extend(contained_path(_root(), existing[i]["key"]) for i in set(indices))
             if len(entries) + len(files) > MAX_FILES:
                 raise ValueError(f"每列最多上传 {MAX_FILES} 个附件")
+            if copy_from is None:
+                discarded.extend(contained_path(_root(), existing[i]["key"]) for i in set(indices))
+            else:
+                # 仅复制保留项，避免任一记录移除附件后影响另一条记录。
+                for index, item in enumerate(entries):
+                    source = contained_path(_root(), item["key"])
+                    if not source.is_file():
+                        raise ValueError(f"原附件不存在，请移除后重试：{item['name']}")
+                    path = _root() / uuid4().hex
+                    with source.open("rb") as reader, path.open("xb") as writer:
+                        saved.append(path)
+                        copyfileobj(reader, writer)
+                    entries[index] = {**item, "key": path.name}
             for file in files:
                 name = upload_filename(file.filename)
                 if Path(name).suffix.lower() not in EXTENSIONS[field]:

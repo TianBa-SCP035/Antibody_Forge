@@ -35,6 +35,13 @@ export function createPhageRecord(form: FormData) {
   });
 }
 
+export function expandPhageRecord(form: FormData) {
+  return requestClient.post<PhageRecord>('/discovery/phage/expand', form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 120_000,
+  });
+}
+
 export function updatePhageRecord(form: FormData) {
   return requestClient.post<PhageRecord>('/discovery/phage/update', form, {
     headers: { 'Content-Type': 'multipart/form-data' },

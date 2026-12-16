@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
@@ -121,6 +122,65 @@ test('首次进入列表和候选均为空，每次新增均为独立的 26 项�
   draft.project_code = '修改草稿'
   assert.equal(record.project_code, 'project_code')
   assert.equal(phageDraft().project_code, '')
+})
+
+test('操作列不使用文本省略号，编辑和记录展开可在空间不足时换行', () => {
+  const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
+  const actions = descriptor.template.content.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)?.[0]
+  assert.match(actions, /:show-overflow-tooltip="false"/)
+  assert.match(actions, /class="phage-actions"[\s\S]*编辑[\s\S]*记录展开/)
+  assert.match(descriptor.styles.map(style => style.content).join(''), /\.phage-actions\s*\{[^}]*flex-wrap:\s*wrap/)
+})
+
+test('记录展开回填独立草稿，取消后重开恢复原值，确定只触发新增', async () => {
+  const original = phageRow({
+    id: 8, revision: 'v1', project_code: 'P1', owner: '甲',
+    files: { detection_qc: ['a.pdf', 'b.pdf'] },
+  })
+  const page = phagePage()('methods')
+  page.openForm(original, true)
+  assert.equal(page.expanding, true)
+  const filename = 'PhageCreateDialog.vue'
+  const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
+  const source = descriptor.template.content
+  assert.deepEqual(compileTemplate({ filename, id: filename, source }).errors, [])
+  assert.match(source, /@click="visible = false">取消/)
+  assert.match(source, /expanding \? '确定' : '保存'/)
+  const script = descriptor.scriptSetup.content
+  const calls = []
+  const ctx = {
+    props: { record: page.editingRecord, expanding: page.expanding }, FormData,
+    form: { value: { validate: async () => true, clearValidate() {} } },
+    draft: {}, files: {}, visible: { value: true }, saving: { value: false },
+    phageDraft, phageFileDraft, phagePayload, removedFileIndices,
+    expandPhageRecord: async data => { calls.push(data); return { id: 9 } },
+    emit: (event, item) => calls.push([event, item.id]),
+  }
+  const dialog = runInNewContext(`${stripTypeScriptTypes(script.slice(script.indexOf('function openDialog')))}
+    ;({ openDialog, submit })`, ctx)
+  dialog.openDialog()
+  ctx.draft.value.owner = '取消草稿'
+  ctx.files.value.detection_qc.pop()
+  ctx.visible.value = false
+  assert.equal(calls.length, 0)
+  ctx.visible.value = true
+  dialog.openDialog()
+  assert.equal(ctx.draft.value.owner, '甲')
+  assert.equal(ctx.files.value.detection_qc.length, 2)
+  ctx.draft.value.owner = '乙'
+  ctx.files.value.detection_qc.shift()
+  await Promise.all([dialog.submit(), dialog.submit()])
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].get('record_id'), '8')
+  assert.equal(calls[0].get('revision'), 'v1')
+  assert.equal(JSON.parse(calls[0].get('payload')).owner, '乙')
+  assert.deepEqual(JSON.parse(calls[0].get('removed')).detection_qc, [0])
+  assert.deepEqual(calls[1], ['created', 9])
+  assert.equal(ctx.visible.value, false)
+  assert.equal(original.owner, '甲')
+  assert.deepEqual(original.files.detection_qc, ['a.pdf', 'b.pdf'])
+  page.openForm(original)
+  assert.equal(page.expanding, false)
 })
 
 test('编辑独立回填字段和附件，移除同名文件时按原位置提交', () => {

@@ -51,6 +51,61 @@ class PhageTests(DbTestCase):
             "removed": json.dumps(removed or {}),
         }, files=files)
 
+    def expand(self, item, files=(), removed=None, **fields):
+        return self.client.post(f"{BASE}/expand", data={
+            "record_id": item["id"], "revision": item["revision"], "payload": json.dumps(fields),
+            "removed": json.dumps(removed or {}),
+        }, files=files)
+
+    def test_expand_creates_independent_record_and_files(self):
+        item = self.create([
+            ("detection_qc", ("a.pdf", b"first")), ("detection_qc", ("a.pdf", b"second")),
+            ("ngs_qc", ("b.zip", b"original")),
+        ], owner="原负责人", library_code="L1", library_completed_at="2026-12-16 10:15:20").json()["data"]
+        response = self.expand(item, [("detection_qc", ("new.pdf", b"new"))], {"detection_qc": [0]},
+                               owner="新负责人", phage_code="P2")
+        self.assertEqual(response.status_code, 200, response.text)
+        copy = response.json()["data"]
+        self.assertNotEqual(copy["id"], item["id"])
+        self.assertEqual((copy["owner"], copy["phage_code"]), ("新负责人", "P2"))
+        for key in ("project_code", "library_code", "library_completed_at"):
+            self.assertEqual(copy[key], item[key])
+        self.assertEqual(copy["files"]["detection_qc"], ["a.pdf", "new.pdf"])
+        self.assertEqual(copy["files"]["ngs_qc"], ["b.zip"])
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [copy, item])
+        self.assertEqual(service.attachment(self.db, copy["id"], "detection_qc", 0)[0].read_bytes(), b"second")
+        self.permissions.append("discovery.phage.edit")
+        self.assertEqual(self.update(copy, removed={"detection_qc": [0], "ngs_qc": [0]}).status_code, 200)
+        for field, index, content in (("detection_qc", 0, b"first"), ("detection_qc", 1, b"second"),
+                                      ("ngs_qc", 0, b"original")):
+            self.assertEqual(service.attachment(self.db, item["id"], field, index)[0].read_bytes(), content)
+
+    def test_expand_checks_create_permission_revision_and_rolls_back_files(self):
+        item = self.create([("detection_qc", ("a.pdf", b"original"))]).json()["data"]
+        for codes in (["discovery.page.phage"], ["discovery.page.phage", "discovery.phage.edit"],
+                      ["discovery.phage.create"]):
+            self.permissions[:] = codes
+            self.assertEqual(self.expand(item).status_code, 403)
+        self.permissions[:] = ["discovery.page.phage", "discovery.phage.create"]
+        existing = set(self.root.iterdir())
+        self.assertEqual(self.expand({**item, "id": 99999}).status_code, 404)
+        self.assertEqual(self.expand({**item, "revision": "0" * 64}).status_code, 409)
+        self.assertEqual(self.expand(item, project_code=" ").status_code, 422)
+        self.assertEqual(self.expand(item, removed={"detection_qc": [1]}).status_code, 422)
+        self.assertEqual(self.expand(item, [("ngs_qc", ("bad.exe", b"bad"))]).status_code, 422)
+        self.assertEqual(set(self.root.iterdir()), existing)
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+
+    def test_expand_incomplete_record_requires_project_and_preserves_legacy_text(self):
+        self.db.add(DiscoveryPhage(project_code="", created_by="交接人", sequencing_qc="旧文本"))
+        self.db.commit()
+        item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
+        self.assertEqual(self.expand(item).status_code, 422)
+        copy = self.expand(item, project_code="P2").json()["data"]
+        self.assertEqual(copy["sequencing_qc"], "旧文本")
+        self.assertEqual(self.db.get(DiscoveryPhage, copy["id"]).created_by, "测试员")
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [copy, item])
+
     def test_workbench_detail_uses_library_source_and_checks_both_pages(self):
         item = self.create(library_code="L1", pm="快照", target_type="当前记录").json()["data"]
         schedule = {

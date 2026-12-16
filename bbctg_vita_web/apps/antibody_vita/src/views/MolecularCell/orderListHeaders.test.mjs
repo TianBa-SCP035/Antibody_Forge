@@ -89,7 +89,9 @@ for (const [name, path, count, width, quickTop, titleTerms] of [
     assert.equal(fields.length, count)
     assert.ok(fields.includes('target_name'))
     const columns = schema.groupBTableLayout?.(true).columns || schema.WORKBENCH_COLUMNS
-    assert.ok(fields.every(key => columns.some(column => column.key === key)))
+    // B 组项目号仍参与顶部查询和 Excel 表头筛选，工作台不展示该列。
+    const sheetOnly = fields.filter(key => !columns.some(column => column.key === key))
+    assert.deepEqual(sheetOnly, name === 'B组' ? ['project_code'] : [])
     assert.ok(fields.every(key => schema.SHEET_COLUMNS.some(column => column.key === key)))
     assert.match(template, /:header-menu-states="headerMenuStates"/)
     assert.match(template, /@header-menu="openHeaderMenu"/)

@@ -175,7 +175,9 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1'
   pinFirstKey: 'detection_order_id',
   placeMissingAfter: PLACE_MISSING_AFTER,
 })
-export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS)
+// 工作台不放进度。已保存的列序里就算有这一列，也不会再画出来。Excel 仍用 COLUMN_KEYS。
+const WORKBENCH_COLUMN_KEYS = COLUMN_KEYS.filter((key) => key !== 'source_status')
+export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, WORKBENCH_COLUMN_KEYS)
 
 // 管理人有三个行操作，其他人只保留「详情」。
 export function detectionTableLayout(canManage) {
@@ -250,12 +252,6 @@ const LIST_HAND_FILL_SECTION = editorSections(FIELDS, [
 
 export function detectionListSections() {
   return [...DETECTION_DRAWER_SECTIONS, ...LIST_HAND_FILL_SECTION]
-}
-
-// 整屏标题行右侧的进度。文案和选项仍是列表那套状态标签，不另起一套。
-export function detectionStatusField() {
-  const field = FIELDS.source_status
-  return { key: 'source_status', label: field.label, options: field.options }
 }
 
 // 整屏来源：转染单号独占一行，其余按顺序流式折行。不放进度，也不带手填。

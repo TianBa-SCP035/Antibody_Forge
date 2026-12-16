@@ -285,8 +285,10 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   assert.equal(orderSource.fields.slice(1).every((item) => !item.wide), true)
   assert.equal(orderSource.fields.some((item) => item.key === 'source_status'), false)
   assert.equal(columns.detectionOrderSections().some((section) => section.title === '手填'), false)
-  assert.equal(columns.detectionStatusField().key, 'source_status')
-  assert.deepEqual(columns.detectionStatusField().options, columns.PROGRESS_OPTIONS)
+  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'source_status'), false)
+  assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'source_status'), true)
+  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'status'), true)
+  assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'status'), true)
 
   // 产物实验详情：compact-detail 头部无蓝杠，短标识为标题，长靶点/项目编号分开呈现。
   assert.equal(columns.productDrawerTitle(row), 'DET-261215-000001')

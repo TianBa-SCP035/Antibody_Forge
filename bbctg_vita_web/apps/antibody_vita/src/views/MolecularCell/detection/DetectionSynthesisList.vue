@@ -68,15 +68,6 @@
           @row-click="onWorkbenchRowClick"
           @row-contextmenu="onWorkbenchRowContextMenu"
         >
-          <template #source_status="{ row }">
-            <WorkbenchStatusEditor
-              :value="row.source_status"
-              :options="progressOptions"
-              :type="progressTone(row.source_status)"
-              :editable="canEditStatus"
-              @change="(value) => persistRowValue(row, 'source_status', value)"
-            />
-          </template>
           <template #test_sent_on="{ row }">
             <div class="date-stamp">
               <span v-if="row.test_sent_on" class="date-stamp-text">{{ row.test_sent_on }}</span>
@@ -365,8 +356,6 @@ import {
   FIELDS,
   HEADER_MENU_COLUMNS,
   PLACE_MISSING_AFTER,
-  PROGRESS_OPTIONS,
-  progressTone,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
 } from './detectionColumns'
@@ -425,7 +414,7 @@ export default {
   setup() {
     useDrawerRouteGuard()
     const detailSession = typeof useOrderListDetailSession === 'function' ? useOrderListDetailSession() : null
-    return { detailSession, progressTone, View }
+    return { detailSession, View }
   },
   data() {
     return {
@@ -453,7 +442,6 @@ export default {
       handoffRow: null,
       handoffInitial: null,
       handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
-      progressOptions: PROGRESS_OPTIONS,
     }
   },
   computed: {

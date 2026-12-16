@@ -14,9 +14,6 @@
     :before-close="confirmClose"
     @update:model-value="onVisible"
   >
-    <template v-if="order" #title-side>
-      <DetectionDrawerField class="order-title-status" v-bind="fieldBind(statusField)" />
-    </template>
     <template v-if="canManage" #actions>
       <div class="drawer-record-actions">
         <DetectionRowActions
@@ -110,7 +107,6 @@ import {
   detectionOrderMeta,
   detectionOrderSections,
   detectionOrderTitle,
-  detectionStatusField,
   EDITABLE_KEYS,
   FIELDS,
 } from './detectionColumns'
@@ -170,9 +166,6 @@ export default {
     drawerMeta() {
       if (this.loading && !this.order) return '正在读取这张检测单'
       return detectionOrderMeta(this.order, this.drawerTitle)
-    },
-    statusField() {
-      return detectionStatusField()
     },
     sections() {
       return detectionOrderSections()
@@ -585,9 +578,6 @@ export default {
 </style>
 
 <style scoped>
-.order-title-status {
-  flex: none;
-}
 .source-link {
   display: inline-flex;
   flex-wrap: wrap;

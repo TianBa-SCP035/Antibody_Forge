@@ -373,12 +373,24 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
     for (const key of columns.DATE_STAMP_KEYS) {
       assert.equal(table.canEditField(table.list[0], key), false)
     }
-    const drawerFields = [
-      ...vm.sections.flatMap(section => section.fields),
-      vm.statusField,
-    ]
-    assert.equal(drawerFields.filter(item => item.key === 'source_status').length, 1)
-    assert.match(detail.template.content, /#title-side[\s\S]*order-title-status/)
+    const drawerFields = vm.sections.flatMap(section => section.fields)
+    assert.equal(drawerFields.some(item => item.key === 'source_status'), false)
+    assert.doesNotMatch(detail.template.content, /#title-side/)
+    assert.equal(table.workbenchColumns.some(column => column.key === 'source_status'), false)
+    assert.equal(columns.SHEET_COLUMNS.some(column => column.key === 'source_status'), true)
+    const listStatus = table.editorSections.flatMap(section => section.fields).find(item => item.key === 'source_status')
+    assert.ok(listStatus)
+    const statusNode = render({
+      field: listStatus,
+      modelValue: table.list[0].source_status,
+      editable: table.canEditField(table.list[0], 'source_status'),
+      canManage,
+      stamping: false,
+      ...fieldSetup,
+    }, [])
+    assert.equal(statusNode.type.name, 'WorkbenchStatusEditor')
+    assert.equal(statusNode.props.editable, canEditStatus)
+    assert.equal(table.canEditField(table.list[0], 'source_status'), !table.isSheetCellLocked(table.list[0], 'source_status'))
     for (const definition of drawerFields) {
       const key = definition.key
       const props = vm.fieldBind(definition)

@@ -1241,6 +1241,7 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_order (
   supply_mode VARCHAR(32) NOT NULL DEFAULT '内部转染' COMMENT '供应方式',
   plate_nos JSON NULL COMMENT '孔板编号列表',
   pcr_rows JSON NULL COMMENT 'PCR转染板号与重轻链',
+  manual_plate_layout JSON NULL COMMENT '手搓版布局',
   status VARCHAR(24) NOT NULL DEFAULT '待转染' COMMENT '状态',
   priority VARCHAR(24) NOT NULL DEFAULT '正常' COMMENT '优先级',
   owner VARCHAR(64) NULL COMMENT '负责人',

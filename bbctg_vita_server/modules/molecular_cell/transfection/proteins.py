@@ -359,6 +359,8 @@ def apply_import(
 
     removed = release_proteins(db, order.id, previous_ids | {protein.id for protein in proteins})
     order.synthetic_count = len(proteins)
+    if order.manual_plate_layout:
+        order.manual_plate_layout = None
     if not order.target_type and order.target_codes:
         order.target_type = infer_target_type(db, order.target_codes)
     if not order.supply_mode:
@@ -407,6 +409,8 @@ def clear_proteins(db: Session, order_id: int) -> dict[str, Any]:
     db.flush()
     removed = release_proteins(db, order.id, {item.protein_id for item in items})
     order.synthetic_count = None
+    if order.manual_plate_layout:
+        order.manual_plate_layout = None
     clear_plasmid_brought_fields(db, order)
     db.commit()
     db.refresh(order)

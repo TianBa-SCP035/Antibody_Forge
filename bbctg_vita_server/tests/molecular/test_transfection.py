@@ -1786,6 +1786,140 @@ class TransfectionTests(DbTestCase):
         self.assertEqual(echoed["pm"], "李四")
         self.assertEqual(echoed["detection_remark"], "只检测流式")
 
+    def _manual(self, order_id, rows, header=None):
+        return plate_layout.save_manual_layout(
+            self.db,
+            order_id,
+            header or ["位置", "抗体名称", "重链名称", "轻链名称"],
+            [
+                {
+                    "row": index,
+                    "position": pos,
+                    "protein_name": name,
+                    "heavy_chain": heavy,
+                    "light_chain": light,
+                }
+                for index, (pos, name, heavy, light) in enumerate(rows, start=2)
+            ],
+        )
+
+    def test_manual_layout_uses_sheet_wells_and_leaves_master_alone(self):
+        from sqlalchemy import func, select
+
+        order = self._ready(_rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        row = self.db.get(MolecularTransfectionOrder, order["id"])
+        row.arrival_date = date(2026, 11, 1)
+        self.db.commit()
+        self._manual(order["id"], [
+            ("H2-A1", "Ab2", "表重2", ""),
+            ("H1-G12", "Ab1", "表重1", "表轻1"),
+            ("H1-B2", "只有表上", "表外重", "表外轻"),
+        ])
+        saved = self.db.get(MolecularTransfectionOrder, order["id"])
+        self.assertEqual(saved.arrival_date, date(2026, 11, 1))
+        self.assertEqual(
+            [(item["plate_no"], item["well_no"], item["protein_name"], item["heavy_chain"], item["light_chain"])
+             for item in saved.manual_plate_layout],
+            [("2", "A01", "Ab2", "表重2", ""), ("1", "G12", "Ab1", "表重1", "表轻1"), ("1", "B02", "只有表上", "表外重", "表外轻")],
+        )
+        masters = {
+            item.protein_name: (item.heavy_chain, item.light_chain)
+            for item in self.db.scalars(select(MolecularTransfectionProtein)).all()
+        }
+        self.assertEqual(masters["Ab1"], ("H1", "L1"))
+        self.assertEqual(masters["Ab2"], ("H2", None))
+        self.assertNotIn("只有表上", masters)
+        self.assertEqual(self._names(order["id"]), ["Ab1", "Ab2"])
+
+        payload, placed = self._placed(order["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_MANUAL)
+        self.assertFalse(payload["switch_enabled"])
+        self.assertFalse(payload["fill_reserved"])
+        self.assertIn("手搓", payload["hint"])
+        self.assertEqual(placed, [
+            ("1", {"G12": "Ab1", "B2": "只有表上"}),
+            ("2", {"A1": "Ab2"}),
+        ])
+        titles = {
+            well["label"]: well["title"]
+            for plate in payload["plates"]
+            for row in plate["rows"]
+            for well in row["wells"]
+            if well["name"]
+        }
+        self.assertEqual(titles["G12"], "Ab1 · 表重1 · 表轻1")
+        self.assertEqual(titles["A1"], "Ab2 · 表重2")
+        self.assertEqual(
+            plate_layout.protein_rows_in_layout_order(self.db, saved),
+            [["Ab2", "H2", None], ["Ab1", "H1", "L1"], ["只有表上", "表外重", "表外轻"]],
+        )
+        output, _filename = plate_layout.export_workbook(self.db, order["id"], fill_reserved=True)
+        self.assertEqual(set(_occupied(output)), {("1", "G12", "Ab1"), ("1", "B02", "只有表上"), ("2", "A01", "Ab2")})
+
+        before_orders = self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder))
+        plate_layout.write_handoff_layout(self.db, saved, fill_reserved=True)
+        self.db.commit()
+        saved = self.db.get(MolecularTransfectionOrder, order["id"])
+        self.assertEqual(saved.arrival_date, date(2026, 11, 1))
+        self.assertEqual(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)), before_orders)
+        wells = self.db.scalars(
+            select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no == order["transfection_order_id"])
+        ).all()
+        self.assertEqual(
+            {(item.plate_no, item.well_no, item.sample_name, item.corp_name, item.not_synthesized) for item in wells},
+            {("1", "G12", "Ab1", "内部", False), ("1", "B02", "只有表上", "内部", False), ("2", "A01", "Ab2", "内部", False)},
+        )
+        echoed = service.save(self.db, {"id": order["id"], "pm": "王五", "manual_plate_layout": None})
+        self.assertNotIn("manual_plate_layout", echoed)
+        self.assertEqual(self.db.get(MolecularTransfectionOrder, order["id"]).pm, "王五")
+        self.assertEqual(len(self.db.get(MolecularTransfectionOrder, order["id"]).manual_plate_layout), 3)
+
+    def test_manual_layout_overrides_exact_until_protein_import(self):
+        self._synthesis(synthesis_order_id="SYN-MANUAL", order_no="CN-M", target_name="CD19", target_codes=["T9"])
+        self._well("Ab1", "CN-M", plate_no="板A", well_no="H12")
+        self._well("Ab2", "CN-M", plate_no="板A", well_no="C03")
+        order = self._ready(_rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        self.assertEqual(self._placed(order["id"])[0]["mode"], plate_layout.MODE_EXACT)
+        self._manual(order["id"], [("h1-c5", "Ab1", "表重", "")])
+        payload, placed = self._placed(order["id"], fill_reserved=True)
+        self.assertEqual(payload["mode"], plate_layout.MODE_MANUAL)
+        self.assertEqual(placed, [("1", {"C5": "Ab1"})])
+        proteins.import_proteins(self.db, order["id"], _rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        self.assertIsNone(self.db.get(MolecularTransfectionOrder, order["id"]).manual_plate_layout)
+        self.assertEqual(self._placed(order["id"])[0]["mode"], plate_layout.MODE_EXACT)
+        self._manual(order["id"], [("H1-A1", "Ab1", "表重", "表轻")])
+        proteins.clear_proteins(self.db, order["id"])
+        self.assertIsNone(self.db.get(MolecularTransfectionOrder, order["id"]).manual_plate_layout)
+        output, _filename = proteins.export_order_proteins(self.db, order["id"])
+        book = load_workbook(BytesIO(output.getvalue()))
+        self.assertEqual(book.active.title, "转染蛋白")
+        self.assertEqual([cell.value for cell in book.active[1]], ["抗体名称", "重链名称", "轻链名称"])
+        self.assertEqual(book.active.max_row, 1)
+
+    def test_manual_layout_rejects_bad_file_pcr_and_handed_off(self):
+        order = self._ready(_rows(("Ab1", "H1", "L1"), ("Ab2", "H2", None)))
+        with self.assertRaisesRegex(ValueError, "表头必须是第一行"):
+            self._manual(order["id"], [("H1-A1", "Ab1", "H", "L")], header=["位置", "蛋白名称", "重链名称", "轻链名称"])
+        with self.assertRaisesRegex(ValueError, "整个文件未导入"):
+            self._manual(order["id"], [("H1-A1", "Ab1", "H", "L"), ("H1-A01", "Ab2", "H", "L")])
+        with self.assertRaisesRegex(ValueError, "缺少抗体名称"):
+            self._manual(order["id"], [("H1-B1", "", "H", "")])
+        with self.assertRaisesRegex(ValueError, "文件里没有抗体"):
+            plate_layout.save_manual_layout(
+                self.db, order["id"], ["位置", "抗体名称", "重链名称", "轻链名称"],
+                [{"row": 2, "position": "", "protein_name": "", "heavy_chain": "", "light_chain": ""}],
+            )
+        self.assertIsNone(self.db.get(MolecularTransfectionOrder, order["id"]).manual_plate_layout)
+
+        pcr = self._order(transfection_type=service.TYPE_PCR)
+        with self.assertRaisesRegex(ValueError, "只有质粒转染可以手搓版布局"):
+            self._manual(pcr["id"], [("H1-A1", "Ab1", "H", "L")])
+
+        done = self._done_order()
+        service.handoff_to_synthesis(self.db, done["id"])
+        with self.assertRaisesRegex(ValueError, "已交接，不能手搓版布局"):
+            self._manual(done["id"], [("H1-A1", "A1", "H1", "L1")])
+
 
 def _occupied(output):
     book = load_workbook(BytesIO(output.getvalue()))
@@ -1821,7 +1955,7 @@ class TransfectionRouteTests(unittest.TestCase):
         self.assertIsNone(transfection_routes._library_scope(_user(["molecular.library.edit"])))
 
     def test_protein_import_and_remove_need_transfection_edit(self):
-        for path in ("/proteins/import", "/proteins/clear"):
+        for path in ("/proteins/import", "/proteins/clear", "/plate_layout/manual"):
             requirement = self._requirement(path)
             with self.assertRaises(HTTPException):
                 requirement(_user(["molecular.page.transfection", "molecular.library.edit"]))
@@ -1881,6 +2015,7 @@ class TransfectionHttpPermissionTests(DbTestCase):
             ("GET", "/api/molecular-cell/transfection/plate_layout/export?order_id=1", None),
             ("POST", "/api/molecular-cell/transfection/proteins/list", {}),
             ("POST", "/api/molecular-cell/transfection/proteins/clear", {"id": 1}),
+            ("POST", "/api/molecular-cell/transfection/plate_layout/manual", {"order_id": 1, "header": [], "items": []}),
         ):
             self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
 
@@ -1911,6 +2046,13 @@ class TransfectionHttpPermissionTests(DbTestCase):
         )
         self.assertEqual(
             page_only.post("/api/molecular-cell/transfection/proteins/clear", json={"id": 1}).status_code,
+            403,
+        )
+        self.assertEqual(
+            page_only.post(
+                "/api/molecular-cell/transfection/plate_layout/manual",
+                json={"order_id": 1, "header": [], "items": []},
+            ).status_code,
             403,
         )
 

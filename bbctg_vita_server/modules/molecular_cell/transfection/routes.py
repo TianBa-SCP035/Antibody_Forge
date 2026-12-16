@@ -84,6 +84,20 @@ class LibraryHandoffRequest(BaseModel):
     library_order_id: int = Field(gt=0)
 
 
+class ManualLayoutItem(BaseModel):
+    row: int | None = Field(default=None, ge=1)
+    position: Any = None
+    protein_name: Any = None
+    heavy_chain: Any = None
+    light_chain: Any = None
+
+
+class ManualLayoutRequest(BaseModel):
+    order_id: int = Field(gt=0)
+    header: list[Any] = Field(default_factory=list)
+    items: list[ManualLayoutItem] = Field(default_factory=list, max_length=5000)
+
+
 class ProteinImportItem(BaseModel):
     row: int | None = Field(default=None, ge=1)
     protein_name: Any = None
@@ -287,6 +301,18 @@ def export_plasmid_plate_layout(
 
     output, filename = export_workbook(db, order_id, fill_reserved=fill_reserved)
     return xlsx_response(db, output, filename)
+
+
+@router.post("/plate_layout/manual", dependencies=[require(EDIT_PERMISSION, audit="手搓质粒转染版布局")])
+def save_manual_plate_layout(
+    data: ManualLayoutRequest,
+    db: Session = Depends(get_db),
+) -> dict:
+    from modules.molecular_cell.transfection.plate_layout import save_manual_layout
+
+    return success(save_manual_layout(
+        db, data.order_id, data.header, [item.model_dump() for item in data.items]
+    ))
 
 
 @router.get("/order_proteins", dependencies=[require(PAGE_PERMISSION)])

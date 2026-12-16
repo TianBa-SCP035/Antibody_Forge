@@ -8,11 +8,17 @@
 其余整表按导入顺序竖排（A1→H1→A2…），每板空出 G12、H12。
 内部老质粒开关默认关；打开才把这两孔也排进去。混表不自动打开。
 
+手搓版布局记在工单的 manual_plate_layout 上。有这份时预览、导出、交接都按表里的孔，
+不再竖排，也不空出 G12、H12。重轻链只存在这份布局里，不改转染表主档。
+没上传或关掉窗口，仍走上面的完全一致 / 竖排。蛋白清单整份导入会清掉手搓布局。
+
 交接时把这份布局写到转染工单号上，合成与验证按订单号下载的就是同一份。
+不走上清接收，不改发货日期和发货个数。
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from io import BytesIO
 from typing import Any
@@ -34,11 +40,17 @@ RESERVED = {("G", 12), ("H", 12)}
 MODE_EXACT = "exact"
 MODE_SKIP = "skip"
 MODE_FROZEN = "frozen"
+MODE_MANUAL = "manual"
 HINT_EXACT = "蛋白名和原单已合成孔完全一致，沿用上清版布局"
 HINT_SKIP = "按上传顺序竖排，每板空出 G12、H12"
 HINT_OLD = "内部老质粒：G12、H12 也按顺序排满"
 HINT_FROZEN = "已交接，版布局和合成与验证下载的一致"
+HINT_MANUAL = "手搓版布局，按上传的孔位，不竖排、不空出 G12、H12"
 LAYOUT_NAME_SUFFIX = "_h1$0"
+MANUAL_HEADER = ("位置", "抗体名称", "重链名称", "轻链名称")
+MAX_MANUAL_ROWS = 5000
+_MANUAL_TEXT_LIMIT = 128
+_POSITION = re.compile(r"^H(\d+)-([A-H])(\d{1,2})$")
 
 
 @dataclass
@@ -52,6 +64,8 @@ class LayoutWell:
     sample_enter_vol: None = None
     received_at: None = None
     not_synthesized: bool = False
+    heavy_chain: str | None = None
+    light_chain: str | None = None
 
 
 def _name(value: Any) -> str:
@@ -98,6 +112,64 @@ def _chains(proteins: list[MolecularTransfectionProtein]) -> dict[str, tuple[str
         if key and key not in found:
             found[key] = (protein.heavy_chain or "", protein.light_chain or "")
     return found
+
+
+def _master_chains(chains: dict[str, tuple[str, str]], name: str) -> tuple[str, str] | None:
+    found = chains.get(name)
+    if found is not None:
+        return found
+    lowered = name.lower()
+    for key, value in chains.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+def manual_wells(order: MolecularTransfectionOrder) -> list[LayoutWell] | None:
+    """手搓表存下的孔。没有、或内容对不上孔位，就返回 None，调用方继续自动排。"""
+    raw = getattr(order, "manual_plate_layout", None)
+    if not isinstance(raw, list) or not raw:
+        return None
+    wells: list[LayoutWell] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = _name(item.get("protein_name"))
+        plate_no = str(item.get("plate_no") or "")
+        well_no = str(item.get("well_no") or "").strip().upper()
+        if not name or not plate_no or _position(well_no) is None:
+            continue
+        wells.append(LayoutWell(
+            plate_no=plate_no,
+            well_no=well_no,
+            sample_name=name,
+            heavy_chain="" if item.get("heavy_chain") is None else str(item.get("heavy_chain")),
+            light_chain="" if item.get("light_chain") is None else str(item.get("light_chain")),
+        ))
+    return wells or None
+
+
+def _with_manual_chains(stored: list[Any], manual: list[LayoutWell] | None) -> list[Any]:
+    """交接后孔位以已写下的为准，悬停重轻链仍用手搓表。对不上的孔继续用转染表主档。"""
+    if not manual:
+        return stored
+    index = {
+        (well.plate_no, _position(well.well_no)): well
+        for well in manual
+        if _position(well.well_no) is not None
+    }
+    wrapped: list[LayoutWell] = []
+    for row in stored:
+        pos = _position(row.well_no)
+        found = index.get((str(row.plate_no or ""), pos))
+        wrapped.append(LayoutWell(
+            plate_no=str(row.plate_no or ""),
+            well_no=str(row.well_no or "").strip().upper(),
+            sample_name=_name(row.sample_name),
+            heavy_chain=None if found is None else found.heavy_chain,
+            light_chain=None if found is None else found.light_chain,
+        ))
+    return wrapped
 
 
 def skip_wells(proteins: list[Any], *, fill_reserved: bool) -> list[LayoutWell]:
@@ -231,10 +303,14 @@ def _stored_wells(db: Session, order: MolecularTransfectionOrder) -> list[Synthe
 
 def resolve(db: Session, order: MolecularTransfectionOrder, *, fill_reserved: bool) -> dict[str, Any]:
     proteins = _proteins(db, order.id)
+    manual = manual_wells(order)
     stored = _stored_wells(db, order)
     if stored is not None:
-        wells: list[Any] = stored
+        wells: list[Any] = _with_manual_chains(stored, manual)
         mode, enabled, shown, hint = MODE_FROZEN, False, False, HINT_FROZEN
+    elif manual is not None:
+        wells = manual
+        mode, enabled, shown, hint = MODE_MANUAL, False, False, HINT_MANUAL
     else:
         mode, enabled, hint, computed = compute(db, order, fill_reserved=fill_reserved)
         wells = computed
@@ -261,12 +337,15 @@ def protein_rows_in_layout_order(db: Session, order: MolecularTransfectionOrder)
 
     完全一致时同一个蛋白名可能占多个孔。按孔序只留第一次，大小写视为同一个，
     这样导出的仍是能导回的导入表。
+    手搓后按上传表从上到下，不按孔位重排。重轻链仍用转染表主档；表上多出来、主档没有的名字才用表里的链。
     """
     payload = resolve(db, order, fill_reserved=False)
     chains = payload["chains"]
+    manual = manual_wells(order)
+    ordered = manual if manual is not None else _sort_wells(payload["wells"])
     rows: list[list[Any]] = []
     seen: set[str] = set()
-    for well in _sort_wells(payload["wells"]):
+    for well in ordered:
         name = _name(getattr(well, "sample_name", ""))
         if not name:
             continue
@@ -274,7 +353,14 @@ def protein_rows_in_layout_order(db: Session, order: MolecularTransfectionOrder)
         if key in seen:
             continue
         seen.add(key)
-        heavy, light = chains.get(name, ("", ""))
+        if manual is not None:
+            master = _master_chains(chains, name)
+            heavy, light = master if master is not None else (
+                getattr(well, "heavy_chain", "") or "",
+                getattr(well, "light_chain", "") or "",
+            )
+        else:
+            heavy, light = chains.get(name, ("", ""))
         rows.append([name, heavy or None, light or None])
     return rows
 
@@ -298,7 +384,10 @@ def _plates(wells: list[Any], chains: dict[str, tuple[str, str]]) -> list[dict[s
             for column in COLUMNS:
                 well = grouped[plate_no].get((letter, column))
                 name = _name(well.sample_name) if well is not None else ""
-                heavy, light = chains.get(name, ("", "")) if name else ("", "")
+                if well is not None and getattr(well, "heavy_chain", None) is not None:
+                    heavy, light = well.heavy_chain or "", well.light_chain or ""
+                else:
+                    heavy, light = chains.get(name, ("", "")) if name else ("", "")
                 title = " · ".join(part for part in (name, heavy, light) if part)
                 row_wells.append({"label": f"{letter}{column}", "name": name, "title": title})
             rows.append({"letter": letter, "wells": row_wells})
@@ -367,7 +456,11 @@ def write_handoff_layout(db: Session, order: MolecularTransfectionOrder, *, fill
 
     if order.transfection_type != TYPE_PLASMID:
         return
-    _mode, _enabled, _hint, wells = compute(db, order, fill_reserved=fill_reserved)
+    manual = manual_wells(order)
+    if manual is not None:
+        wells = manual
+    else:
+        _mode, _enabled, _hint, wells = compute(db, order, fill_reserved=fill_reserved)
     order_no = order.transfection_order_id
     existing = db.scalars(
         select(SynthesisSupernatantWell).where(SynthesisSupernatantWell.order_no.in_(_case_keys(order_no)))
@@ -393,3 +486,86 @@ def write_handoff_layout(db: Session, order: MolecularTransfectionOrder, *, fill
             not_synthesized=False,
         ))
     db.flush()
+
+
+def _manual_cell(value: Any) -> str:
+    return str(value if value is not None else "").strip().lstrip("\ufeff")
+
+
+def _manual_problem(problems: list[str]) -> str:
+    from modules.molecular_cell.transfection.proteins import _problem_message
+
+    return _problem_message(problems)
+
+
+def parse_manual_rows(header: list[Any], items: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """第一行必须是位置、抗体名称、重链名称、轻链名称。有抗体名称的行按表序留下。"""
+    head = [_manual_cell(part) for part in list(header or [])[:4]]
+    if tuple(head) != MANUAL_HEADER:
+        raise ValueError("表头必须是第一行：A1 位置、B1 抗体名称、C1 重链名称、D1 轻链名称")
+    if len(items) > MAX_MANUAL_ROWS:
+        raise ValueError(f"单次最多 {MAX_MANUAL_ROWS} 行")
+    parsed: list[dict[str, str]] = []
+    problems: list[str] = []
+    seen: dict[tuple[str, str], int] = {}
+    for index, item in enumerate(items, start=2):
+        line = int(item.get("row") or index)
+        position = _manual_cell(item.get("position"))
+        name = _manual_cell(item.get("protein_name"))
+        heavy = _manual_cell(item.get("heavy_chain"))
+        light = _manual_cell(item.get("light_chain"))
+        if not position and not name and not heavy and not light:
+            continue
+        if not name:
+            problems.append(f"第 {line} 行：缺少抗体名称")
+            continue
+        if len(name) > _MANUAL_TEXT_LIMIT:
+            problems.append(f"第 {line} 行：抗体名称不能超过 {_MANUAL_TEXT_LIMIT} 个字符")
+            continue
+        if len(heavy) > _MANUAL_TEXT_LIMIT:
+            problems.append(f"第 {line} 行：重链名称不能超过 {_MANUAL_TEXT_LIMIT} 个字符")
+            continue
+        if len(light) > _MANUAL_TEXT_LIMIT:
+            problems.append(f"第 {line} 行：轻链名称不能超过 {_MANUAL_TEXT_LIMIT} 个字符")
+            continue
+        matched = _POSITION.match("".join(position.split()).upper())
+        plate = int(matched.group(1)) if matched else 0
+        column = int(matched.group(3)) if matched else 0
+        if matched is None or plate < 1 or plate > 999 or column not in COLUMNS:
+            problems.append(f"第 {line} 行：位置要写成 H1-A1，H 加板号再减号，后面是孔号")
+            continue
+        plate_no = str(plate)
+        well_no = _well_no(matched.group(2), column)
+        key = (plate_no, well_no)
+        if key in seen:
+            problems.append(f"第 {line} 行：{position} 与第 {seen[key]} 行孔位重复")
+            continue
+        seen[key] = line
+        parsed.append({
+            "plate_no": plate_no,
+            "well_no": well_no,
+            "protein_name": name,
+            "heavy_chain": heavy,
+            "light_chain": light,
+        })
+    if problems:
+        raise ValueError(_manual_problem(problems))
+    if not parsed:
+        raise ValueError("文件里没有抗体")
+    return parsed
+
+
+def save_manual_layout(
+    db: Session, order_id: int, header: list[Any], items: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """保存手搓孔位和表上的重轻链。不改转染表主档，不改发货日期，不写下清孔。"""
+    from modules.molecular_cell.transfection.service import TYPE_PLASMID, handed_off_to, load_order
+
+    order = load_order(db, order_id, lock=True)
+    if order.transfection_type != TYPE_PLASMID:
+        raise ValueError("只有质粒转染可以手搓版布局")
+    if handed_off_to(db, order):
+        raise ValueError("已交接，不能手搓版布局")
+    order.manual_plate_layout = parse_manual_rows(header, items)
+    db.commit()
+    return preview(db, order.id)

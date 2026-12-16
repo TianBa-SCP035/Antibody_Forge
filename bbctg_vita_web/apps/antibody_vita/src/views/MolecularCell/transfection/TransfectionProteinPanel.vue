@@ -69,6 +69,9 @@
     <section v-if="showLayout" v-loading="layoutLoading" class="plate-layout">
       <div class="plate-layout-head">
         <h3 class="protein-title">版布局</h3>
+        <ElButton v-if="plasmid && importable" link type="primary" size="small" @click="manualVisible = true">
+          手搓版布局
+        </ElButton>
         <ElButton v-if="plasmid" link type="primary" size="small" @click="exportLayout">导出版布局</ElButton>
         <span class="plate-hint">{{ layoutHint }}</span>
         <ElCheckbox
@@ -108,6 +111,39 @@
         </div>
       </div>
     </section>
+
+    <ElDialog
+      v-model="manualVisible"
+      title="手搓版布局"
+      width="min(520px, 94vw)"
+      append-to-body
+      @closed="manualProblems = ''"
+    >
+      <p class="manual-hint">
+        第一行固定为位置、抗体名称、重链名称、轻链名称。位置写成 H1-A1：H 加板号再减号，H1- 是第 1 块板，H2- 是第 2 块，后面是孔号。有抗体名称的行从上到下就是这份布局的蛋白顺序。重链、轻链以这张表为准，没填的空着，不改转染表。
+      </p>
+      <ElUpload
+        v-loading="manualSaving"
+        class="protein-upload"
+        drag
+        :auto-upload="false"
+        accept=".xlsx,.xls,.csv"
+        :show-file-list="false"
+        :disabled="manualSaving"
+        :on-change="readManualFile"
+      >
+        <ElIcon class="protein-upload-icon"><UploadFilled /></ElIcon>
+        <div class="protein-upload-hint">xlsx、xls、csv。不上传或关掉，仍按原来的规则排</div>
+      </ElUpload>
+      <ElAlert
+        v-if="manualProblems"
+        class="protein-problems"
+        type="error"
+        show-icon
+        :title="manualProblems"
+        @close="manualProblems = ''"
+      />
+    </ElDialog>
   </div>
 </template>
 
@@ -120,6 +156,7 @@ import {
   ElAlert,
   ElButton,
   ElCheckbox,
+  ElDialog,
   ElIcon,
   ElMessage,
   ElMessageBox,
@@ -139,9 +176,11 @@ import {
   fetchOrderProteins,
   fetchTransfectionPlateLayout,
   importTransfectionProteins,
+  saveManualPlateLayout,
 } from '#/api/molecularTransfection';
 import { downloadBlob } from '#/utils/file-resource';
 
+import { manualRowsFromWorkbook } from './manualPlate.js';
 import { platesFromItems } from './plateLayout.js';
 import { proteinRowsFromWorkbook } from './proteinSheet';
 
@@ -187,6 +226,9 @@ const layoutLoading = ref(false);
 const importing = ref(false);
 const clearing = ref(false);
 const problems = ref('');
+const manualVisible = ref(false);
+const manualSaving = ref(false);
+const manualProblems = ref('');
 const importable = computed(() => props.canEdit && !props.lockReason);
 const plates = computed(() => (props.plasmid ? layout.value?.plates || [] : platesFromItems(items.value)));
 const showLayout = computed(() => (props.plasmid ? items.value.length > 0 : plates.value.length > 0));
@@ -216,6 +258,11 @@ async function load() {
   }
 }
 
+function applyLayout(data: PlateLayout | null) {
+  layout.value = data;
+  if (!data?.switch_enabled && props.fillReserved) emit('update:fillReserved', false);
+}
+
 async function loadLayout() {
   if (!props.plasmid || !items.value.length) {
     layout.value = null;
@@ -227,8 +274,7 @@ async function loadLayout() {
   try {
     const data = await fetchTransfectionPlateLayout(orderId, Boolean(props.fillReserved));
     if (seq !== layoutSeq || orderId !== props.orderId) return;
-    layout.value = data;
-    if (!data?.switch_enabled && props.fillReserved) emit('update:fillReserved', false);
+    applyLayout(data);
   } catch (error) {
     if (seq === layoutSeq) {
       layout.value = null;
@@ -272,6 +318,47 @@ watch(
     if (props.plasmid && items.value.length) void loadLayout();
   },
 );
+
+async function readManualFile(file: UploadFile) {
+  if (!file.raw || manualSaving.value) return;
+  const orderId = props.orderId;
+  manualProblems.value = '';
+  let parsed;
+  try {
+    const XLSX = await import('xlsx');
+    const workbook = XLSX.read(await file.raw.arrayBuffer(), { type: 'array' });
+    parsed = manualRowsFromWorkbook(workbook, (sheet: WorkSheet) => ({
+      rows: sheet ? XLSX.utils.sheet_to_json(sheet, { defval: '', header: 1 }) : [],
+    }));
+  } catch (error) {
+    manualProblems.value = error instanceof Error && error.message ? error.message : '文件解析失败';
+    return;
+  }
+  if (layout.value?.mode === 'manual') {
+    try {
+      await ElMessageBox.confirm('用这份表替换当前的手搓版布局？', '手搓版布局', {
+        type: 'warning',
+        confirmButtonText: '替换',
+      });
+    } catch {
+      return;
+    }
+  }
+  manualSaving.value = true;
+  try {
+    const data = await saveManualPlateLayout(orderId, parsed.header, parsed.items);
+    if (orderId !== props.orderId) return;
+    applyLayout(data);
+    manualVisible.value = false;
+    ElMessage.success('已按这份表排版');
+  } catch (error) {
+    const { backendMessage, httpStatus } = extractApiError(error);
+    if (httpStatus === 422 && backendMessage) manualProblems.value = backendMessage;
+    else notifyApiError(error, { messages: { default: '手搓版布局失败' } });
+  } finally {
+    manualSaving.value = false;
+  }
+}
 
 async function readRows(file: File) {
   const XLSX = await import('xlsx');
@@ -484,10 +571,16 @@ function openLibrary() {
 }
 
 .plate-hint,
-.plate-no {
+.plate-no,
+.manual-hint {
   margin: 0;
   color: var(--el-text-color-secondary);
   font-size: 12px;
+}
+
+.manual-hint {
+  margin-bottom: 10px;
+  line-height: 1.5;
 }
 
 .plate + .plate {

@@ -116,6 +116,18 @@ export function fetchTransfectionPlateLayout(orderId: number | string, fillReser
   });
 }
 
+export function saveManualPlateLayout(
+  orderId: number | string,
+  header: string[],
+  items: Array<{ row: number; position: string; protein_name: string; heavy_chain: string; light_chain: string }>,
+) {
+  return requestClient.post(
+    `${BASE}/plate_layout/manual`,
+    { order_id: orderId, header, items },
+    { timeout: LONG_TIMEOUT, ...skipGlobalErrorHandler },
+  );
+}
+
 export function exportTransfectionPlateLayout(orderId: number | string, fillReserved = false) {
   return requestClient.download(`${BASE}/plate_layout/export`, {
     params: { order_id: orderId, fill_reserved: fillReserved },

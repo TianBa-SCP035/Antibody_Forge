@@ -388,6 +388,7 @@ class MolecularTransfectionOrder(Base):
     supply_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="内部转染", comment="供应方式")
     plate_nos: Mapped[list[str] | None] = mapped_column(JSON, comment="孔板编号列表")
     pcr_rows: Mapped[list[dict] | None] = mapped_column(JSON, comment="PCR转染板号与重轻链")
+    manual_plate_layout: Mapped[list | None] = mapped_column(JSON, comment="手搓版布局")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="待转染", comment="状态")
     priority: Mapped[str] = mapped_column(String(24), nullable=False, default="正常", comment="优先级")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")

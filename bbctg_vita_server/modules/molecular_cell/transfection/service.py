@@ -153,7 +153,13 @@ PLASMID_CHECKOUT_STATUSES = frozenset({STATUS_AWAIT_CHECKOUT, STATUS_CHECKED_OUT
 
 FIELDS = model_fields(
     _O,
-    readonly=("transfection_order_id", "source_library_order_id", "instrument_on", "source_discovery_id"),
+    readonly=(
+        "transfection_order_id",
+        "source_library_order_id",
+        "instrument_on",
+        "source_discovery_id",
+        "manual_plate_layout",
+    ),
 )
 # 选项、多值、状态联动由 _apply_fields 单独处理；其余列按模型列类型清洗。
 CUSTOM_FIELDS = frozenset({
@@ -879,16 +885,19 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
     handoffs = _handoff_ids(db, [row.transfection_order_id for row in rows])
     detections = _detection_ids(db, order_ids)
     sheets = _handoff_files(db, order_ids)
-    return [
-        {
+    serialized = []
+    for row in rows:
+        item = {
             **row.to_dict(),
             "protein_count": counts.get(row.id, 0),
             "synthesis_order_id": handoffs.get(row.transfection_order_id),
             "detection_order_id": detections.get(row.id),
             "handoff_file": sheets.get(row.id),
         }
-        for row in rows
-    ]
+        # 孔位只给版布局接口，列表和抽屉保存不带这份 JSON。
+        item.pop("manual_plate_layout", None)
+        serialized.append(item)
+    return serialized
 
 
 def handed_off_to(db: Session, row: _O) -> str | None:
@@ -1365,7 +1374,7 @@ def handoff_to_synthesis(
     没有这条来源的，仍新建一条常规合成。订单号一律写转染工单号，不抄原订单编号。
     合成日期取转染日期，发货日期取完成日期，合成个数取蛋白数，供应方式固定内部转染。
     完成日期空着按手选已完成补今天，再拿补上的日期。写完发货日期后按到货日期推导；只检测亲和力仍是待检测。
-    版布局仍写到转染工单号上（fill_reserved 只在不成完全一致时排满 G12、H12）。
+    版布局仍写到转染工单号上。有手搓版布局时按那份孔写，不再竖排、不空 G12、H12；否则 fill_reserved 只在不成完全一致时排满 G12、H12。
     A组交接时可能已经写过一份，来源单还不是待检测及以后就不算交过，这里按当时的蛋白再写一次。
     PCR 转染不走这里。已经交接过的拒绝。
     """

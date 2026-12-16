@@ -370,3 +370,10 @@ export function detectionResultBook({ plates, plateNos, controls, threshold, tar
     sheets,
   }
 }
+
+/** 可视化图和热图配对：先去掉开头的「可视化图_」或「热图_」，再去掉扩展名。 */
+export function platePairKey(name) {
+  const stripped = String(name || '').trim().replace(/^(?:可视化图_|热图_)/, '')
+  const dot = stripped.lastIndexOf('.')
+  return (dot > 0 ? stripped.slice(0, dot) : stripped).trim()
+}

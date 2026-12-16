@@ -192,7 +192,7 @@
             <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
             <span>结果</span>
           </div>
-          <p v-if="assayView === 'elisa'" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
+          <p v-if="assayView === 'elisa' || assayView === 'facs'" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
         </div>
       </div>
 
@@ -427,22 +427,94 @@
           </ElUpload>
         </div>
         <p v-if="!embedded" class="empty-line">上传后可以查看和下载。这里不排板。</p>
-        <p v-else class="empty-line">有编辑权限时点一孔或拖一块改红，松开后保存。</p>
-        <div v-for="file in facsReads" :key="'heat-' + file.file_id" class="facs-block">
-          <div class="facs-row">
-            <span class="drawer-readonly">{{ file.original_name }}</span>
-          </div>
-          <div v-if="embedded" class="od-grid is-plain" :class="{ 'is-markable': canEdit, 'has-data': facsHasMatrix(file) }">
-            <div class="od-row od-head">
-              <span></span>
-              <span v-for="column in 12" :key="'hh' + file.file_id + column">{{ column }}</span>
+        <p v-else class="empty-line">有编辑权限时点一孔或拖一块改阳性，松开后保存。</p>
+        <div v-if="embedded && facsReads.length" class="plate-pair">
+          <section v-for="panel in facsPanels" :key="panel.key" class="product-card plate-card">
+            <div class="section-head">
+              <h3>
+                {{ panel.title }}
+                <span v-if="panel.control" class="fixed-tag">固定</span>
+              </h3>
+              <span v-if="panel.control" class="well-badge">96 孔</span>
+              <div v-else-if="facsDetectionReads.length" class="plate-tabs">
+                <button
+                  v-for="(item, index) in facsDetectionReads"
+                  :key="'fp' + item.file_id"
+                  type="button"
+                  :class="{ active: isActiveFacs(item) }"
+                  @click="selectFacs(item)"
+                >板{{ index + 1 }}</button>
+              </div>
             </div>
-            <div v-for="(label, rowIndex) in plateRows" :key="'hr' + file.file_id + label" class="od-row">
-              <span class="od-label">{{ label }}</span>
-              <span v-for="column in 12" :key="'hc' + file.file_id + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(heatmapPlate(file), rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, heatmapPlate(file), rowIndex, column - 1)" @mouseenter="onWellMouseEnter(heatmapPlate(file), rowIndex, column - 1)">{{ formatFacs(facsCell(file, rowIndex, column - 1)) }}</span>
+            <div class="plate-meta">
+              <p v-if="panel.heat" class="file-name">{{ facsPlateLabel(panel.heat) }}</p>
+              <p v-else class="empty-line">未导入</p>
             </div>
-          </div>
+            <div class="facs-plate-slot">
+              <div
+                v-if="facsViewMode(panel.heat) === 'image'"
+                class="facs-plate"
+                :class="{ 'is-markable': canEdit }"
+              >
+                <img
+                  :key="pairedImage(panel.heat).id"
+                  :src="facsImageUrl(pairedImage(panel.heat))"
+                  :alt="facsPlateLabel(panel.heat)"
+                  :data-image-id="pairedImage(panel.heat).id"
+                  draggable="false"
+                  @load="onFacsImageLoad($event, pairedImage(panel.heat).id)"
+                >
+                <div
+                  class="facs-well-grid"
+                  :style="facsGridStyle(pairedImage(panel.heat).id)"
+                  @mousemove="onFacsGridMove($event, panel.heat)"
+                >
+                  <div v-for="(label, rowIndex) in plateRows" :key="panel.key + '-' + label" class="facs-well-row">
+                    <span
+                      v-for="column in 12"
+                      :key="panel.key + '-' + label + column"
+                      class="facs-well"
+                      :data-row="rowIndex"
+                      :data-col="column - 1"
+                      @mousedown.prevent="onWellMouseDown($event, heatmapPlate(panel.heat), rowIndex, column - 1)"
+                    >
+                      <ElIcon v-if="embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1)" class="facs-check"><Check /></ElIcon>
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div
+                v-else-if="facsViewMode(panel.heat) === 'grid'"
+                class="od-grid is-plain"
+                :class="{ 'is-markable': canEdit, 'has-data': facsHasMatrix(panel.heat) }"
+              >
+                <div class="od-row od-head">
+                  <span></span>
+                  <span v-for="column in 12" :key="panel.key + 'h' + column">{{ column }}</span>
+                </div>
+                <div v-for="(label, rowIndex) in plateRows" :key="panel.key + 'r' + label" class="od-row">
+                  <span class="od-label">{{ label }}</span>
+                  <span
+                    v-for="column in 12"
+                    :key="panel.key + 'c' + label + column"
+                    class="od-cell"
+                    :class="{ 'is-positive': embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1) }"
+                    @mousedown.prevent="onWellMouseDown($event, heatmapPlate(panel.heat), rowIndex, column - 1)"
+                    @mouseenter="onWellMouseEnter(heatmapPlate(panel.heat), rowIndex, column - 1)"
+                  >{{ formatFacs(facsCell(panel.heat, rowIndex, column - 1)) }}</span>
+                </div>
+              </div>
+              <div v-else class="plate-grid-slot"></div>
+            </div>
+          </section>
         </div>
+        <template v-if="!embedded">
+          <div v-for="file in facsReads" :key="'heat-' + file.file_id" class="facs-block">
+            <div class="facs-row">
+              <span class="drawer-readonly">{{ file.original_name }}</span>
+            </div>
+          </div>
+        </template>
         <div v-for="file in facsFiles" :key="file.id" class="facs-block">
           <div class="facs-row">
             <span class="drawer-readonly">{{ file.original_name }}</span>
@@ -515,7 +587,7 @@
 </template>
 
 <script>
-import { UploadFilled } from '@element-plus/icons-vue'
+import { Check, UploadFilled } from '@element-plus/icons-vue'
 import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
 import { h } from 'vue'
 
@@ -537,12 +609,126 @@ import {
   uploadDetectionFile,
 } from '#/api/molecularDetection'
 import { FilePreviewer } from '#/components/file-preview'
-import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
+import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
+
+const FACS_GRID_FALLBACK = { top: 10.6, left: 7.4, width: 90.6, height: 81.4 }
+
+function isPlateInk(red, green, blue, alpha) {
+  if (alpha < 180) return false
+  const max = Math.max(red, green, blue)
+  const min = Math.min(red, green, blue)
+  return max < 165 && max - min < 32
+}
+
+function inkLineCenters(scores, minScore) {
+  const centers = []
+  let start = -1
+  let peak = -1
+  let peakScore = 0
+  for (let index = 0; index <= scores.length; index += 1) {
+    const hit = index < scores.length && scores[index] >= minScore
+    if (hit) {
+      if (start < 0) {
+        start = index
+        peak = index
+        peakScore = scores[index]
+      } else if (scores[index] > peakScore) {
+        peak = index
+        peakScore = scores[index]
+      }
+    } else if (start >= 0) {
+      centers.push(peak)
+      start = -1
+      peakScore = 0
+    }
+  }
+  const merged = []
+  for (const center of centers) {
+    if (!merged.length || center - merged[merged.length - 1] > 3) merged.push(center)
+    else merged[merged.length - 1] = (merged[merged.length - 1] + center) / 2
+  }
+  return merged
+}
+
+function regularLineWindow(centers, count) {
+  if (centers.length < count) return null
+  let best = null
+  for (let index = 0; index + count <= centers.length; index += 1) {
+    const slice = centers.slice(index, index + count)
+    let total = 0
+    for (let cursor = 1; cursor < slice.length; cursor += 1) total += slice[cursor] - slice[cursor - 1]
+    const average = total / (slice.length - 1)
+    if (average < 10) continue
+    let deviation = 0
+    for (let cursor = 1; cursor < slice.length; cursor += 1) deviation += Math.abs(slice[cursor] - slice[cursor - 1] - average)
+    const score = (deviation / (slice.length - 1)) / average
+    if (!best || score <= best.score) {
+      best = { start: slice[0], end: slice[slice.length - 1], score }
+    }
+  }
+  if (!best || best.score > 0.12) return null
+  return best
+}
+
+// 孔格盖在可视化图的井上。图里的黑线是 8×12，列号和行号不在这张格子里。
+function measurePlateGrid(image) {
+  const width = image?.naturalWidth || 0
+  const height = image?.naturalHeight || 0
+  if (width < 80 || height < 60 || typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (!context) return null
+  context.drawImage(image, 0, 0)
+  let frame
+  try {
+    frame = context.getImageData(0, 0, width, height)
+  } catch {
+    return null
+  }
+  const { data } = frame
+  const ink = (x, y) => {
+    const offset = (y * width + x) * 4
+    return isPlateInk(data[offset], data[offset + 1], data[offset + 2], data[offset + 3])
+  }
+  const x0 = Math.floor(width * 0.2)
+  const x1 = Math.floor(width * 0.96)
+  const y0 = Math.floor(height * 0.14)
+  const y1 = Math.floor(height * 0.92)
+  const rowSpan = Math.max(1, x1 - x0)
+  const colSpan = Math.max(1, y1 - y0)
+  const rowScore = Array(height).fill(0)
+  const colScore = Array(width).fill(0)
+  for (let y = 0; y < height; y += 1) {
+    let count = 0
+    for (let x = x0; x < x1; x += 1) if (ink(x, y)) count += 1
+    rowScore[y] = count
+  }
+  for (let x = 0; x < width; x += 1) {
+    let count = 0
+    for (let y = y0; y < y1; y += 1) if (ink(x, y)) count += 1
+    colScore[x] = count
+  }
+  const horizontal = regularLineWindow(inkLineCenters(rowScore, rowSpan * 0.5), 9)
+  const vertical = regularLineWindow(inkLineCenters(colScore, colSpan * 0.5), 13)
+  if (!horizontal || !vertical) return null
+  const cellWidth = (vertical.end - vertical.start) / 12
+  const cellHeight = (horizontal.end - horizontal.start) / 8
+  const aspect = cellHeight ? cellWidth / cellHeight : 0
+  if (aspect < 0.7 || aspect > 1.45) return null
+  return {
+    top: (horizontal.start / height) * 100,
+    left: (vertical.start / width) * 100,
+    width: ((vertical.end - vertical.start) / width) * 100,
+    height: ((horizontal.end - horizontal.start) / height) * 100,
+  }
+}
 
 const PLATE_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
 const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
@@ -575,6 +761,7 @@ function dilutionsOf(value) {
 export default {
   name: 'DetectionProductDrawer',
   components: {
+    Check,
     ElButton,
     ElDialog,
     ElDrawer,
@@ -611,6 +798,10 @@ export default {
       elisaReads: [],
       facsReads: [],
       facsFiles: [],
+      facsImageUrls: {},
+      facsPlateBoxes: {},
+      facsImageFailed: {},
+      facsActiveKey: '',
       activePlate: '',
       detectionWellTotals: {},
       assayView: 'elisa',
@@ -730,6 +921,27 @@ export default {
         positive_overrides: this.facsBoardOverrides,
       }
     },
+    productImageKey() {
+      return (this.previewFiles || []).map((file) => file?.id).join(',')
+    },
+    facsControlRead() {
+      return (this.facsReads || []).find((item) => this.isFacsControl(item)) || null
+    },
+    facsDetectionReads() {
+      const control = this.facsControlRead
+      return (this.facsReads || []).filter((item) => item !== control)
+    },
+    activeFacsDetection() {
+      const plates = this.facsDetectionReads
+      if (!plates.length) return null
+      return plates.find((item) => this.isActiveFacs(item)) || plates[0]
+    },
+    facsPanels() {
+      return [
+        { key: 'control', title: '对照板', control: true, heat: this.facsControlRead },
+        { key: 'detection', title: '检测板', control: false, heat: this.activeFacsDetection },
+      ]
+    },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
       return {
@@ -790,6 +1002,9 @@ export default {
         return
       }
       if (this.modelValue && next.id !== prev?.id) this.load()
+    },
+    productImageKey() {
+      if (this.embedded && this.modelValue) this.ensureFacsImages()
     },
   },
   methods: {
@@ -904,6 +1119,7 @@ export default {
         this.facsReads = (data?.facs_reads || []).map((item) => ({ ...item }))
         this.noteVersion(data)
         this.syncActivePlate()
+        this.ensureFacsImages()
       } catch {
         // 文件已经传上，吸光度等下次打开再解析。
       }
@@ -955,6 +1171,7 @@ export default {
       this.previewSeq = (this.previewSeq || 0) + 1
       this.previewVisible = false
       this.clearPreview()
+      this.revokeFacsImages()
       this.assayView = 'elisa'
       this.loading = false
       this.loadFailed = false
@@ -1103,6 +1320,7 @@ export default {
       this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
+      this.ensureFacsImages()
     },
     mergePlateFileFields(plate, serverPlate, parseError = '') {
       if (!plate || !serverPlate) return
@@ -1127,6 +1345,8 @@ export default {
       this.facsReads = []
       this.facsFiles = []
       this.facsBoardOverrides = null
+      this.revokeFacsImages()
+      this.facsActiveKey = ''
       this.wellDrag = null
       this.activePlate = ''
       this.detectionWellTotals = {}
@@ -1500,6 +1720,136 @@ export default {
       const ref = drag?.ref || this.plateRef(drag)
       const current = this.plateRef(plate)
       return Boolean(ref && current && ref.kind === current.kind && ref.id === current.id)
+    },
+    isFacsControl(heat) {
+      if (!heat) return false
+      if (String(heat.original_name || '').includes('对照板')) return true
+      return String(this.pairedImage(heat)?.original_name || '').includes('对照板')
+    },
+    pairedImage(heat) {
+      const key = platePairKey(heat?.original_name)
+      if (!key) return null
+      return (this.previewFiles || []).find((file) => this.isImage(file) && platePairKey(file.original_name) === key) || null
+    },
+    facsPlateLabel(heat) {
+      const image = this.pairedImage(heat)
+      if (image && !this.facsImageFailed[image.id]) return image.original_name || heat?.original_name || ''
+      return heat?.original_name || ''
+    },
+    facsViewMode(heat) {
+      if (!heat) return 'empty'
+      const image = this.pairedImage(heat)
+      if (!image || this.facsImageFailed[image.id]) return 'grid'
+      if (this.facsImageUrls[image.id]) return 'image'
+      return 'loading'
+    },
+    facsImageUrl(image) {
+      return image ? this.facsImageUrls[image.id] || '' : ''
+    },
+    facsGridStyle(imageId) {
+      const box = this.facsPlateBoxes[imageId]
+      if (!box) return { visibility: 'hidden' }
+      return {
+        top: `${box.top}%`,
+        left: `${box.left}%`,
+        width: `${box.width}%`,
+        height: `${box.height}%`,
+      }
+    },
+    isActiveFacs(file) {
+      const plates = this.facsDetectionReads || []
+      if (!file || !plates.length) return false
+      const keys = plates.map((item) => `h-${item.file_id}`)
+      const current = keys.includes(this.facsActiveKey) ? this.facsActiveKey : keys[0]
+      return `h-${file.file_id}` === current
+    },
+    selectFacs(file) {
+      if (!file) return
+      this.facsActiveKey = `h-${file.file_id}`
+    },
+    onFacsImageLoad(event, imageId) {
+      const box = measurePlateGrid(event?.target) || FACS_GRID_FALLBACK
+      this.facsPlateBoxes = { ...this.facsPlateBoxes, [imageId]: box }
+    },
+    measureVisibleFacsImages() {
+      const nodes = this.$el?.querySelectorAll?.('.facs-plate img') || []
+      nodes.forEach((img) => {
+        if (!img.complete || !img.naturalWidth) return
+        const imageId = Number(img.dataset.imageId)
+        if (!imageId || this.facsPlateBoxes[imageId]) return
+        this.onFacsImageLoad({ target: img }, imageId)
+      })
+    },
+    onFacsGridMove(event, heat) {
+      if (!this.wellDrag || !heat) return
+      const cell = event.target?.closest?.('.facs-well')
+      if (!cell || !event.currentTarget?.contains(cell)) return
+      const row = Number(cell.dataset.row)
+      const column = Number(cell.dataset.col)
+      if (!Number.isInteger(row) || !Number.isInteger(column)) return
+      this.onWellMouseEnter(this.heatmapPlate(heat), row, column)
+    },
+    revokeFacsImages() {
+      for (const url of Object.values(this.facsImageUrls || {})) {
+        if (url) URL.revokeObjectURL(url)
+      }
+      this.facsImageUrls = {}
+      this.facsPlateBoxes = {}
+      this.facsImageFailed = {}
+      this._facsImageGen = (this._facsImageGen || 0) + 1
+      this._facsImageJobs = new Map()
+    },
+    ensureFacsImages() {
+      if (!this.embedded) return
+      const gen = this._facsImageGen || 0
+      const openSeq = this.openSeq
+      const orderId = this.row?.id
+      const images = []
+      const seen = new Set()
+      for (const heat of this.facsReads || []) {
+        const image = this.pairedImage(heat)
+        if (!image?.id || seen.has(image.id)) continue
+        seen.add(image.id)
+        images.push(image)
+      }
+      const keep = {}
+      for (const image of images) {
+        if (this.facsImageUrls[image.id]) keep[image.id] = this.facsImageUrls[image.id]
+      }
+      let dropped = false
+      for (const [id, url] of Object.entries(this.facsImageUrls || {})) {
+        if (keep[id]) continue
+        if (url) URL.revokeObjectURL(url)
+        dropped = true
+      }
+      if (dropped || Object.keys(keep).length !== Object.keys(this.facsImageUrls || {}).length) {
+        this.facsImageUrls = keep
+      }
+      if (!this._facsImageJobs) this._facsImageJobs = new Map()
+      for (const image of images) {
+        if (keep[image.id] || this.facsImageFailed[image.id] || this._facsImageJobs.has(image.id)) continue
+        const token = {}
+        this._facsImageJobs.set(image.id, token)
+        fetchFileBlob(detectionFilePreviewUrl(image.id)).then((blob) => {
+          if (this._facsImageJobs.get(image.id) === token) this._facsImageJobs.delete(image.id)
+          if (!this.active || gen !== (this._facsImageGen || 0) || this.openSeq !== openSeq || this.row?.id !== orderId) return
+          if (!(this.facsReads || []).some((heat) => this.pairedImage(heat)?.id === image.id)) return
+          const body = blob instanceof Blob ? blob : new Blob([blob])
+          const url = URL.createObjectURL(body)
+          if (!this.active || gen !== (this._facsImageGen || 0) || this.openSeq !== openSeq || this.row?.id !== orderId) {
+            URL.revokeObjectURL(url)
+            return
+          }
+          const previous = this.facsImageUrls[image.id]
+          if (previous) URL.revokeObjectURL(previous)
+          this.facsImageUrls = { ...this.facsImageUrls, [image.id]: url }
+          this.$nextTick(() => this.measureVisibleFacsImages())
+        }).catch(() => {
+          if (this._facsImageJobs.get(image.id) === token) this._facsImageJobs.delete(image.id)
+          if (!this.active || gen !== (this._facsImageGen || 0) || this.openSeq !== openSeq || this.row?.id !== orderId) return
+          this.facsImageFailed = { ...this.facsImageFailed, [image.id]: true }
+        })
+      }
     },
     heatmapPlate(file) {
       return {
@@ -2459,10 +2809,63 @@ p.product-hint {
 }
 
 .plate-pair > .plate-card > .od-grid,
-.plate-pair > .plate-card > .plate-grid-slot {
+.plate-pair > .plate-card > .plate-grid-slot,
+.plate-pair > .plate-card > .facs-plate-slot {
   min-width: 0;
   padding: 0 12px 12px;
   overflow-x: hidden;
+}
+
+.facs-plate {
+  position: relative;
+  width: 100%;
+}
+
+.facs-plate img {
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  user-select: none;
+}
+
+.facs-well-grid {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.facs-well-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.facs-well {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+}
+
+.facs-plate.is-markable .facs-well {
+  cursor: pointer;
+}
+
+.facs-plate.is-markable .facs-well:hover {
+  background: rgba(240, 59, 59, 0.12);
+}
+
+.facs-check {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  color: #f03b3b;
+  font-size: 16px;
+  pointer-events: none;
+  filter: drop-shadow(0 0 1px var(--el-bg-color)) drop-shadow(0 0 1px var(--el-bg-color));
 }
 
 .product-top {

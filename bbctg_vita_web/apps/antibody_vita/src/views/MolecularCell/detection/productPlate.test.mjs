@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -283,4 +283,12 @@ test('没手改的孔仍按阈值，手改只盖住点过的孔，清空后回�
   assert.equal(counted.positive, '2')
   const control = summaryRow('对照板', { original_name: '对照板.xlsx' }, { control: true, matrix, positive: once })
   assert.equal(control.positive, '—')
+})
+
+test('可视化图和热图去掉前缀和扩展名后相同才配对', () => {
+  assert.equal(platePairKey('可视化图_TFR1-H-BC-60_261210.png'), 'TFR1-H-BC-60_261210')
+  assert.equal(platePairKey('热图_TFR1-H-BC-60_261210.csv'), platePairKey('可视化图_TFR1-H-BC-60_261210.png'))
+  assert.equal(platePairKey('TFR1-H-对照板.png'), 'TFR1-H-对照板')
+  assert.equal(platePairKey('热图_TFR1-H-对照板.csv'), platePairKey('TFR1-H-对照板.png'))
+  assert.notEqual(platePairKey('热图_TFR1-H-BC-62_261210.csv'), platePairKey('可视化图_TFR1-H-BC-60_261210.png'))
 })

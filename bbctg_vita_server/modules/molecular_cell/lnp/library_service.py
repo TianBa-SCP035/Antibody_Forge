@@ -433,10 +433,13 @@ def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, crea
     """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
 
     没有方案、没有可用步骤，或方案各步区段都空，入库区段也空时算对上。各步写法不一致不算。
+    新建、改了项目编号/靶点/种属/区段，或这次交了浓度、入库总量，才补。
+    只改批号、库编号、分类、位置、管数不补。payload 里带了下单量（含空、含 0）按手填。
     """
     if "order_qty" in payload or _text(row.order_qty):
         return
-    if not creating and not any(key in payload for key in _LIBRARY_GROUP):
+    triggers = (*_LIBRARY_GROUP, "conc", "inbound_total")
+    if not creating and not any(key in payload for key in triggers):
         return
     matched = _matching_lnp_orders(db, row)
     if len(matched) != 1:

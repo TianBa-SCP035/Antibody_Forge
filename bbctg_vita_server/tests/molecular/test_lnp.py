@@ -2979,6 +2979,27 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(old)
         self.assertIsNone(old.order_qty)
 
+    def test_saving_conc_or_inbound_total_fills_blank_order_qty(self):
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-FILL-QTY", order_kind="常规", status="未开始",
+            project_code="PF", target_name="PD1", species="人",
+            source_key=None, experiment_id=None,
+            lipid="ALC", single_amount="200", mrna_total="4288",
+        ))
+        by_total = MolecularMrnaStock(
+            project_code="PF", target_name="PD1", species="人", batch_no="TQ",
+        )
+        by_conc = MolecularMrnaStock(
+            project_code="PF", target_name="PD1", species="人", batch_no="CQ",
+        )
+        self.db.add(by_total)
+        self.db.add(by_conc)
+        self.db.commit()
+        filled_total = library_service.save(self.db, {"id": by_total.id, "inbound_total": "2333"})
+        self.assertEqual(filled_total["order_qty"], "4288")
+        filled_conc = library_service.save(self.db, {"id": by_conc.id, "conc": "2513"})
+        self.assertEqual(filled_conc["order_qty"], "4288")
+
     def test_qc_image_kind_rejects_unknown_and_null_displays_as_flow(self):
         library_service.save(self.db, {
             "target_name": "PD1", "batch_no": "B1", "tube_count": "1", "library_no": "M001",

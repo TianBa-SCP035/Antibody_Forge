@@ -3,7 +3,7 @@
 import json
 from collections import Counter
 
-from sqlalchemy import String, cast, exists, func, literal, select, union_all
+from sqlalchemy import String, and_, cast, exists, func, literal, or_, select, union_all
 from sqlalchemy.orm import Session
 
 from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench, TargetProjectStatistics
@@ -20,7 +20,16 @@ from modules.discovery.synthesis_progress.one_sync import assay_shape, effective
 from modules.discovery.workbench import constants as discovery
 from modules.immunology.serum.service import is_ongoing_status
 from utils.filter_values import coerce_target_codes
+from utils.header_filters import csv_token_clause
 from utils.normalize import split_tokens
+
+
+def _open_discovery_status(status_column):
+    """在途发现：沾上非规划、非终态的状态，且没有已完成或已取消。"""
+    active = set(discovery.PLAN_STATUS_OPTIONS) - discovery.TERMINAL_STATUSES - {discovery.PLAN_STATUS_PLANNING}
+    matched = or_(*(csv_token_clause(status_column, token) for token in active))
+    terminal = or_(*(csv_token_clause(status_column, token) for token in discovery.TERMINAL_STATUSES))
+    return and_(matched, ~terminal)
 
 
 def _matches_page(model, codes):
@@ -54,9 +63,7 @@ def _upstream(codes):
             work,
             "discovery_info",
             literal("发现"),
-            work.status.in_(
-                set(discovery.PLAN_STATUS_OPTIONS) - discovery.TERMINAL_STATUSES - {discovery.PLAN_STATUS_PLANNING}
-            ),
+            _open_discovery_status(work.status),
             ~exists().where(library.source_discovery_id == work.discovery_id),
         ),
         stage(

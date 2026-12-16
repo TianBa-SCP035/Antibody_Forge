@@ -71,6 +71,9 @@ from modules.discovery.workbench.constants import (
     PLAN_STATUS_WAIT_SEQ as DISCOVERY_WAIT_SEQ,
 )
 from modules.discovery.workbench.constants import (
+    PLAN_STATUS_OPTIONS as DISCOVERY_STATUS_OPTIONS,
+)
+from modules.discovery.workbench.constants import (
     TERMINAL_STATUSES as DISCOVERY_TERMINAL_STATUSES,
 )
 from modules.molecular_cell.library_orders.result_upload import (
@@ -2599,8 +2602,54 @@ def _is_single_cell_handoff(build_type: str, sample_source: str) -> bool:
     }
 
 
+def _discovery_status_tokens(status: str | None) -> list[str]:
+    return [part.strip() for part in str(status or "").split(",") if part.strip()]
+
+
+def _write_discovery_statuses(row: DiscoveryWorkbench, tokens: list[str]) -> None:
+    chosen = set(tokens)
+    ordered = [option for option in DISCOVERY_STATUS_OPTIONS if option in chosen]
+    row.status = ",".join(ordered) or DISCOVERY_PLANNING
+
+
+def _apply_multi_discovery_status(
+    row: DiscoveryWorkbench,
+    tokens: list[str],
+    created: list[tuple[str, str]],
+) -> None:
+    """多选时只替换早期状态，其它选中项留着。带了待测序或终态则整段不动。"""
+    token_set = set(tokens)
+    if token_set & DISCOVERY_TERMINAL_STATUSES or DISCOVERY_WAIT_SEQ in token_set:
+        return
+    created_types = [build_type for build_type, _sample_source in created]
+    phage_from = {
+        DISCOVERY_PLANNING,
+        DISCOVERY_WAIT_BOOST,
+        DISCOVERY_WAIT_HARVEST,
+        DISCOVERY_WAIT_LIBRARY,
+    }
+    early = {DISCOVERY_PLANNING, DISCOVERY_WAIT_BOOST, DISCOVERY_WAIT_HARVEST}
+    if BUILD_PHAGE_DISPLAY in created_types and token_set & phage_from:
+        kept = [token for token in tokens if token not in phage_from]
+        _write_discovery_statuses(row, [*kept, DISCOVERY_WAIT_PHAGE])
+        return
+    if not token_set & early:
+        return
+    kept = [token for token in tokens if token not in early]
+    if created and all(
+        _is_single_cell_handoff(build_type, sample_source) for build_type, sample_source in created
+    ):
+        _write_discovery_statuses(row, [*kept, DISCOVERY_SINGLE_CELL])
+        return
+    _write_discovery_statuses(row, [*kept, DISCOVERY_WAIT_LIBRARY])
+
+
 def _apply_discovery_status(row: DiscoveryWorkbench, created: list[tuple[str, str]]) -> None:
-    current = row.status
+    tokens = _discovery_status_tokens(row.status)
+    if len(tokens) > 1:
+        _apply_multi_discovery_status(row, tokens, created)
+        return
+    current = tokens[0] if tokens else ""
     if current in DISCOVERY_TERMINAL_STATUSES or current == DISCOVERY_WAIT_SEQ:
         return
     created_types = [build_type for build_type, _sample_source in created]
@@ -2653,7 +2702,7 @@ def handoff(
         discovery_workbench_id=parse_row_id(payload.get("discovery_workbench_id")),
         discovery_id=str(payload.get("discovery_id") or "").strip() or None,
     )
-    if row.status in DISCOVERY_TERMINAL_STATUSES:
+    if set(_discovery_status_tokens(row.status)) & DISCOVERY_TERMINAL_STATUSES:
         raise ValueError("已完成或已取消的发现安排不能交接")
     normalized = [_validate_handoff_item(db, row, item) for item in raw_items]
     write_scope = _write_scope(scope, edit_scope, sample_only)

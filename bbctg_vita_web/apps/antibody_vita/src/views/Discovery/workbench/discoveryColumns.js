@@ -12,7 +12,7 @@ import {
 import { SERUM_MOUSE_STRAIN_CATEGORY_OPTIONS, SERUM_MOUSE_STRAIN_OPTIONS } from '#/utils/serumMouseOptions'
 import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes'
 
-export const PLAN_STATUS_OPTIONS = ['规划中', '待冲击', '待剖鼠', '待建库', '待噬菌体', '待测序', '已完成', '已取消', '单细胞']
+export const PLAN_STATUS_OPTIONS = ['规划中', '待冲击', '待剖鼠', '待建库', '待噬菌体', '待测序', '待检测', '检测中', '检测完成', '已完成', '已取消', '单细胞']
 export const SCREENING_METHOD_TONES = Object.freeze({
   达普: 'primary',
   噬菌体: 'warning',
@@ -25,12 +25,12 @@ export const FIELDS = defineFields({
   priority: PRIORITY_FIELD,
   status: {
     label: '状态',
-    type: 'select',
+    type: 'multi',
     options: PLAN_STATUS_OPTIONS,
     required: true,
-    header: { type: 'enum', values: 'all', top: { query: 'status' } },
-    list: { show: true, minWidth: 100, className: 'status-column-cell', tooltip: false },
-    sheet: { width: 110 },
+    header: { type: 'csv', values: 'all', top: { query: 'status' } },
+    list: { show: true, minWidth: 180, className: 'status-column-cell', tooltip: false },
+    sheet: { width: 180 },
   },
   pm: {
     label: 'PM',

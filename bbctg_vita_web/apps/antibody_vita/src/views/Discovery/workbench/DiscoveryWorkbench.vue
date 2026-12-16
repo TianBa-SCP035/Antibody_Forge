@@ -346,9 +346,10 @@
         </template>
         <template #status="{ row }">
           <WorkbenchStatusEditor
+            multiple
             :value="row.status"
             :options="optionLists.status"
-            :type="planStatusTone(row.status)"
+            :tones="statusTones"
             :editable="canEditField(row, 'status')"
             @change="(value) => persistRowValue(row, 'status', value)"
             @locked="notifyFieldLocked('status')"
@@ -663,6 +664,20 @@ import {
 } from './discoveryColumns'
 
 const QUEUE_TERMINAL_STATUSES = ['已完成', '已取消']
+const STATUS_TONES = Object.freeze({
+  规划中: 'info',
+  待冲击: 'primary',
+  待剖鼠: 'primary',
+  待建库: 'library',
+  待噬菌体: 'library',
+  待测序: 'warning',
+  待检测: 'primary',
+  检测中: 'warning',
+  检测完成: 'success',
+  已完成: 'success',
+  已取消: 'info',
+  单细胞: 'info',
+})
 const QUEUE_KEYS = ['status', 'priority', 'sort_order']
 const IMMUNE_LOCKED_FIELDS = new Set([
   'status',
@@ -790,7 +805,13 @@ export default {
   },
   setup() {
     const userStore = useUserStore()
-    return { Download, fetchDiscoveryWorkbenchRecordedTargets, screeningMethodTones: SCREENING_METHOD_TONES, userStore }
+    return {
+      Download,
+      fetchDiscoveryWorkbenchRecordedTargets,
+      screeningMethodTones: SCREENING_METHOD_TONES,
+      statusTones: STATUS_TONES,
+      userStore,
+    }
   },
   data() {
     return {
@@ -1085,12 +1106,8 @@ export default {
       return uniqueTargetCodes(value).join(',')
     },
     planStatusTone(value) {
-      if (value === '已取消') return 'info'
-      if (value === '已完成') return 'success'
-      if (value === '待测序') return 'warning'
-      if (value === '待建库' || value === '待噬菌体') return 'library'
-      if (value.startsWith('待')) return 'primary'
-      return 'info'
+      const text = Array.isArray(value) ? String(value[0] || '') : String(value || '')
+      return STATUS_TONES[text] || 'info'
     },
     buildQuery() {
       const payload = { ...this.listQuery }
@@ -1183,7 +1200,9 @@ export default {
       this.handleFilter()
     },
     isQueueTerminalRow(row) {
-      return QUEUE_TERMINAL_STATUSES.includes(String(row?.status || '').trim())
+      const raw = row?.status
+      const tokens = Array.isArray(raw) ? raw : String(raw || '').split(',')
+      return tokens.some((item) => QUEUE_TERMINAL_STATUSES.includes(String(item || '').trim()))
     },
     openSerumProject(row) {
       return openSerumProject(this, row, String(row?.experiment_id || '').trim(), '请先填写实验号')

@@ -19,7 +19,7 @@ function keys(columns) {
   return columns.map((column) => column.key)
 }
 
-test('状态下拉在现有状态后面加单细胞', () => {
+test('状态下拉可多选，待检测三态排在待测序和已完成之间', () => {
   assert.deepEqual(PLAN_STATUS_OPTIONS, [
     '规划中',
     '待冲击',
@@ -27,6 +27,9 @@ test('状态下拉在现有状态后面加单细胞', () => {
     '待建库',
     '待噬菌体',
     '待测序',
+    '待检测',
+    '检测中',
+    '检测完成',
     '已完成',
     '已取消',
     '单细胞',

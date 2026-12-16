@@ -30,11 +30,84 @@ class DiscoveryWorkbenchIdTests(DbTestCase):
     def test_single_cell_status_appends_after_existing_options(self):
         self.assertEqual(
             list(service.PLAN_STATUS_OPTIONS),
-            ["规划中", "待冲击", "待剖鼠", "待建库", "待噬菌体", "待测序", "已完成", "已取消", "单细胞"],
+            [
+                "规划中", "待冲击", "待剖鼠", "待建库", "待噬菌体", "待测序",
+                "待检测", "检测中", "检测完成", "已完成", "已取消", "单细胞",
+            ],
         )
         saved = service.save(self.db, {"project_code": "P-SC", "status": "单细胞"})
-        self.assertEqual(saved["status"], "单细胞")
+        self.assertEqual(saved["status"], ["单细胞"])
         self.assertEqual(service.get_options(self.db)["statuses"][-1], "单细胞")
+
+    def test_status_multi_select_stores_in_option_order_and_reads_legacy_value(self):
+        saved = service.save(self.db, {
+            "project_code": "MULTI",
+            "status": ["检测完成", "待检测", "待检测"],
+        })
+        self.assertEqual(saved["status"], ["待检测", "检测完成"])
+        self.assertEqual(self.db.get(DiscoveryWorkbench, saved["id"]).status, "待检测,检测完成")
+
+        legacy = service.save(self.db, {"project_code": "OLD", "status": "规划中"})
+        row = self.db.get(DiscoveryWorkbench, legacy["id"])
+        row.status = "待剖鼠"
+        self.db.commit()
+        listed = service.get_list(self.db, {"keyword": legacy["discovery_id"]})
+        self.assertEqual(listed["items"][0]["status"], ["待剖鼠"])
+        self.assertEqual(service.get_list(self.db, {"status": "待检测"})["total"], 1)
+
+        both = service.save(self.db, {"project_code": "BOTH", "status": ["待建库", "待剖鼠"]})
+        done = service.save(self.db, {"project_code": "DONE", "status": ["待剖鼠", "已完成"]})
+        seq = service.save(self.db, {"project_code": "SEQ", "status": ["待测序", "已取消"]})
+        self.assertEqual(both["status"], ["待剖鼠", "待建库"])
+        self.assertEqual(done["status"], ["待剖鼠", "已完成"])
+        self.assertEqual(seq["status"], ["待测序", "已取消"])
+        stats = service.get_list(self.db, {"limit": 50})["stats"]
+        self.assertEqual(stats["all"], 5)
+        self.assertEqual(stats["harvest"], 2)
+        self.assertEqual(stats["library"], 1)
+        self.assertEqual(stats["sequencing"], 1)
+        self.assertEqual(stats["cancelled"], 1)
+        harvest = {item["project_code"] for item in service.get_list(self.db, {"view_group": "harvest", "limit": 50})["items"]}
+        self.assertEqual(harvest, {"OLD", "BOTH"})
+
+        with patch("modules.discovery.workbench.service.today_local", return_value=FIXED_TODAY):
+            past = (FIXED_TODAY - timedelta(days=1)).isoformat()
+            shifted = service.save(self.db, {
+                "project_code": "BOOST",
+                "boost_date": past,
+                "status": ["待冲击", "待测序"],
+            })
+            self.assertEqual(shifted["status"], ["待剖鼠", "待测序"])
+            self.assertEqual(self.db.get(DiscoveryWorkbench, shifted["id"]).status, "待剖鼠,待测序")
+            held = self.db.get(DiscoveryWorkbench, shifted["id"])
+            held.status = "待冲击,已完成"
+            held.boost_date = past
+            self.db.commit()
+            self.assertEqual(service.advance_expired_boosts(self.db), 0)
+            self.assertEqual(self.db.get(DiscoveryWorkbench, shifted["id"]).status, "待冲击,已完成")
+            held.status = "待冲击,单细胞"
+            self.db.commit()
+            self.assertEqual(service.advance_expired_boosts(self.db), 1)
+            self.db.commit()
+            self.assertEqual(self.db.get(DiscoveryWorkbench, shifted["id"]).status, "待剖鼠,单细胞")
+
+        from modules.molecular_cell.library_orders.service import (
+            BUILD_PHAGE_DISPLAY,
+            BUILD_PLATE,
+            SOURCE_BEACON,
+            SOURCE_DIRECT,
+            _apply_discovery_status,
+        )
+        mixed = self.db.get(DiscoveryWorkbench, saved["id"])
+        mixed.status = "规划中,待检测"
+        _apply_discovery_status(mixed, [(BUILD_PHAGE_DISPLAY, SOURCE_DIRECT)])
+        self.assertEqual(mixed.status, "待噬菌体,待检测")
+        mixed.status = "规划中,待检测"
+        _apply_discovery_status(mixed, [(BUILD_PLATE, SOURCE_BEACON)])
+        self.assertEqual(mixed.status, "待检测,单细胞")
+        mixed.status = "规划中,待测序"
+        _apply_discovery_status(mixed, [(BUILD_PLATE, SOURCE_BEACON)])
+        self.assertEqual(mixed.status, "规划中,待测序")
 
     def test_generate_discovery_id_format(self):
         value = service.generate_discovery_id(datetime(2026, 9, 17, 10, 26, 0))
@@ -124,14 +197,14 @@ class DiscoveryWorkbenchIdTests(DbTestCase):
             full_edit=False,
         )
         self.assertEqual(saved["serum_titer"], "ELISA人:2500")
-        self.assertEqual(saved["status"], "规划中")
+        self.assertEqual(saved["status"], ["规划中"])
         kept = service.save(
             self.db,
             {"id": saved["id"], "remark": "补笼位", "status": "规划中", "serum_titer": "ELISA人:2500"},
             full_edit=False,
         )
         self.assertEqual(kept["remark"], "补笼位")
-        self.assertEqual(kept["status"], "规划中")
+        self.assertEqual(kept["status"], ["规划中"])
         titer = service.save(
             self.db,
             {"id": saved["id"], "serum_titer": "ELISA人:5000"},
@@ -207,7 +280,7 @@ class DiscoveryWorkbenchScheduleAndCleanTests(DbTestCase):
             self.assertEqual(saved["mouse_strain_category"], "RL、RN")
             self.assertEqual(saved["harvest_date"], harvest.isoformat())
             self.assertEqual(saved["boost_date"], (harvest - timedelta(days=5)).isoformat())
-            self.assertEqual(saved["status"], "待冲击")
+            self.assertEqual(saved["status"], ["待冲击"])
             self.assertEqual(service.get_list(self.db, {"mouse_strain_category": "RN"})["total"], 1)
             self.assertEqual(service.get_list(self.db, {"mouse_strain_category": "RN-KO"})["total"], 0)
 
@@ -226,7 +299,7 @@ class DiscoveryWorkbenchScheduleAndCleanTests(DbTestCase):
             cleared = service.save(self.db, {"id": saved["id"], "harvest_date": ""})
             self.assertIsNone(cleared["harvest_date"])
             self.assertIsNone(cleared["boost_date"])
-            self.assertEqual(cleared["status"], "规划中")
+            self.assertEqual(cleared["status"], ["规划中"])
 
             today_row = service.save(self.db, {"id": saved["id"], "harvest_date": FIXED_TODAY.isoformat()})
             self.assertEqual(today_row["harvest_date"], FIXED_TODAY.isoformat())
@@ -241,7 +314,7 @@ class DiscoveryWorkbenchScheduleAndCleanTests(DbTestCase):
 
             wrapped = service.save(self.db, {"harvest_date": "2026-03-01", "status": "规划中"})
             self.assertEqual(wrapped["boost_date"], "2026-02-24")
-            self.assertEqual(wrapped["status"], "规划中")
+            self.assertEqual(wrapped["status"], ["规划中"])
 
         custom_category = service.save(self.db, {"mouse_strain_category": "自定鼠型+RN"})
         self.assertEqual(custom_category["mouse_strain_category"], "RN、自定鼠型")

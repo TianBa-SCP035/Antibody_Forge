@@ -3,7 +3,7 @@ import string
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError, NotFoundError
@@ -15,12 +15,10 @@ from modules.discovery.workbench.constants import (
     LIBRARY_VIEW_STATUSES,
     MOUSE_STRAIN_CATEGORY_OPTIONS,
     MOUSE_STRAIN_OPTIONS,
-    PLAN_STATUS_CANCELLED,
     PLAN_STATUS_OPTIONS,
     PLAN_STATUS_PLANNING,
     PLAN_STATUS_WAIT_BOOST,
     PLAN_STATUS_WAIT_HARVEST,
-    PLAN_STATUS_WAIT_SEQ,
     SCREENING_METHOD_OPTIONS,
     TERMINAL_STATUSES,
     VIEW_GROUP_STATUSES,
@@ -55,7 +53,6 @@ from utils.model_fields import clean_field, model_fields
 from utils.normalize import (
     join_known_options,
     join_tokens,
-    normalize_choice,
     normalize_date,
     normalize_positive_int,
     normalize_priority,
@@ -151,12 +148,42 @@ def _shift_date(value: str | None, days: int) -> str | None:
     return (date.fromisoformat(value) + timedelta(days=days)).isoformat()
 
 
+def _status_tokens(value: Any) -> list[str]:
+    if isinstance(value, (list, tuple)):
+        raw = value
+    else:
+        raw = str(value or "").replace("，", ",").split(",")
+    tokens: list[str] = []
+    for item in raw:
+        text = str(item).strip()
+        if text and text not in tokens:
+            tokens.append(text)
+    return tokens
+
+
 def _normalize_status(value: Any) -> str:
-    return normalize_choice(value, PLAN_STATUS_OPTIONS, "状态", default=PLAN_STATUS_PLANNING)
+    joined = join_known_options(value, PLAN_STATUS_OPTIONS, "状态不在允许的选项中")
+    return joined or PLAN_STATUS_PLANNING
 
 
 def _is_terminal(status: str) -> bool:
-    return status in TERMINAL_STATUSES
+    return bool(set(_status_tokens(status)) & TERMINAL_STATUSES)
+
+
+def _replace_status_token(status: str, old: str, new: str) -> str:
+    tokens = [new if token == old else token for token in _status_tokens(status)]
+    return _normalize_status(tokens)
+
+
+def _status_any_clause(*statuses: str):
+    clauses = [csv_token_clause(DiscoveryWorkbench.status, token) for token in statuses]
+    if not clauses:
+        return None
+    return clauses[0] if len(clauses) == 1 else or_(*clauses)
+
+
+def _terminal_clause():
+    return _status_any_clause(*tuple(TERMINAL_STATUSES))
 
 
 def _has_date_value(value: Any) -> bool:
@@ -234,33 +261,28 @@ def _apply_status_from_dates(
                 row.status = PLAN_STATUS_WAIT_HARVEST if _boost_expired(row.boost_date, today) else PLAN_STATUS_WAIT_BOOST
         elif status == PLAN_STATUS_WAIT_BOOST:
             row.status = PLAN_STATUS_PLANNING
-    if row.status == PLAN_STATUS_WAIT_BOOST and _boost_expired(row.boost_date, today):
-        row.status = PLAN_STATUS_WAIT_HARVEST
+    if PLAN_STATUS_WAIT_BOOST in _status_tokens(row.status) and _boost_expired(row.boost_date, today):
+        row.status = _replace_status_token(row.status, PLAN_STATUS_WAIT_BOOST, PLAN_STATUS_WAIT_HARVEST)
 
 
 def advance_expired_boosts(db: Session) -> int:
     rows = db.scalars(
         select(DiscoveryWorkbench).where(
-            DiscoveryWorkbench.status == PLAN_STATUS_WAIT_BOOST,
+            csv_token_clause(DiscoveryWorkbench.status, PLAN_STATUS_WAIT_BOOST),
             date_present(DiscoveryWorkbench.boost_date),
             DiscoveryWorkbench.boost_date < _today_text(),
         ).with_for_update()
     ).all()
+    changed = 0
     for row in rows:
-        row.status = PLAN_STATUS_WAIT_HARVEST
-    return len(rows)
-
-
-def _view_group_for_status(status: str) -> str | None:
-    if status in HARVEST_VIEW_STATUSES:
-        return "harvest"
-    if status in LIBRARY_VIEW_STATUSES:
-        return "library"
-    if status == PLAN_STATUS_WAIT_SEQ:
-        return "sequencing"
-    if status == PLAN_STATUS_CANCELLED:
-        return "cancelled"
-    return None
+        if _is_terminal(row.status):
+            continue
+        updated = _replace_status_token(row.status, PLAN_STATUS_WAIT_BOOST, PLAN_STATUS_WAIT_HARVEST)
+        if updated == row.status:
+            continue
+        row.status = updated
+        changed += 1
+    return changed
 
 
 def _contains_filter(column, value: Any):
@@ -279,14 +301,17 @@ def _apply_date_range(filters: list, column, data: dict[str, Any], start_key: st
 def _status_filter_clause(status: str):
     if status not in PLAN_STATUS_OPTIONS:
         raise ValueError("状态不在允许的选项中")
-    return DiscoveryWorkbench.status == status
+    return csv_token_clause(DiscoveryWorkbench.status, status)
 
 
 def _view_group_filter(view_group: str):
     statuses = VIEW_GROUP_STATUSES.get(view_group)
     if not statuses:
         return None
-    return DiscoveryWorkbench.status.in_(tuple(statuses))
+    clause = _status_any_clause(*tuple(statuses))
+    if view_group in {"harvest", "library"}:
+        return and_(clause, ~_terminal_clause())
+    return clause
 
 
 def _boosting_filter():
@@ -303,7 +328,18 @@ def _missing_date_filter():
             date_blank(DiscoveryWorkbench.harvest_date),
             date_blank(DiscoveryWorkbench.boost_date),
         ),
-        ~DiscoveryWorkbench.status.in_(tuple(TERMINAL_STATUSES)),
+        ~_terminal_clause(),
+    )
+
+
+def _status_header_column() -> HeaderColumn:
+    spec = csv_column(DiscoveryWorkbench.status, tuple(PLAN_STATUS_OPTIONS))
+    return HeaderColumn(
+        spec.column,
+        spec.kind,
+        order=tuple(PLAN_STATUS_OPTIONS),
+        match=spec.match,
+        values=spec.values,
     )
 
 
@@ -311,7 +347,7 @@ _W = DiscoveryWorkbench
 HEADER_COLUMNS = header_columns(
     FIELDS,
     priority=HeaderColumn(_W.priority, order=tuple(PRIORITY_ORDER)),
-    status=HeaderColumn(_W.status, order=tuple(PLAN_STATUS_OPTIONS)),
+    status=_status_header_column(),
     target_name=target_column(_W.target_name, _W.target_codes),
     target_codes=json_array_column(_W.target_codes),
     mouse_strain_category=csv_column(_W.mouse_strain_category, tuple(MOUSE_STRAIN_CATEGORY_OPTIONS)),
@@ -456,48 +492,36 @@ def _list_order(data: dict[str, Any] | None = None):
 
 QUEUE_SPEC = QueueSpec(
     model=DiscoveryWorkbench,
-    active_stmt=lambda: select(DiscoveryWorkbench).where(
-        DiscoveryWorkbench.status.notin_(TERMINAL_STATUSES)
-    ),
+    active_stmt=lambda: select(DiscoveryWorkbench).where(~_terminal_clause()),
     missing_message=MISSING_ROW,
     is_terminal_row=lambda _db, row: _is_terminal(row.status),
 )
 
 
-def _list_stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
-    status_col = DiscoveryWorkbench.status
+def _count_rows(db: Session, payload: dict[str, Any], *extra) -> int:
     stmt = _apply_list_filters(
-        select(
-            status_col,
-            func.count(),
-            func.coalesce(func.sum(case((_boosting_filter(), 1), else_=0)), 0),
-            func.coalesce(func.sum(case((_missing_date_filter(), 1), else_=0)), 0),
-        )
-        .select_from(DiscoveryWorkbench)
-        .group_by(status_col),
+        select(func.count()).select_from(DiscoveryWorkbench),
         payload,
         apply_view=False,
         apply_boost=False,
         db=db,
     )
-    stats = {
-        "all": 0,
-        "harvest": 0,
-        "library": 0,
-        "sequencing": 0,
-        "cancelled": 0,
-        "boosting": 0,
-        "missing_date": 0,
+    if extra:
+        stmt = stmt.where(*extra)
+    return int(db.scalar(stmt) or 0)
+
+
+def _list_stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
+    not_terminal = ~_terminal_clause()
+    return {
+        "all": _count_rows(db, payload),
+        "harvest": _count_rows(db, payload, _status_any_clause(*tuple(HARVEST_VIEW_STATUSES)), not_terminal),
+        "library": _count_rows(db, payload, _status_any_clause(*tuple(LIBRARY_VIEW_STATUSES)), not_terminal),
+        "sequencing": _count_rows(db, payload, _status_any_clause(*tuple(VIEW_GROUP_STATUSES["sequencing"]))),
+        "cancelled": _count_rows(db, payload, _status_any_clause(*tuple(VIEW_GROUP_STATUSES["cancelled"]))),
+        "boosting": _count_rows(db, payload, _boosting_filter()),
+        "missing_date": _count_rows(db, payload, _missing_date_filter()),
     }
-    for status, count, boosting, missing_date in db.execute(stmt).all():
-        n = int(count or 0)
-        stats["all"] += n
-        group = _view_group_for_status(status)
-        if group:
-            stats[group] += n
-        stats["boosting"] += int(boosting or 0)
-        stats["missing_date"] += int(missing_date or 0)
-    return stats
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
@@ -588,6 +612,8 @@ def _same_locked_value(row: DiscoveryWorkbench, field: str, incoming: Any) -> bo
             return int(incoming) == int(current)
         except (TypeError, ValueError):
             return False
+    if field == "status":
+        return _normalize_status(incoming) == _normalize_status(current)
     left = "" if incoming is None else str(incoming).strip()
     right = "" if current is None else str(current).strip()
     return left == right

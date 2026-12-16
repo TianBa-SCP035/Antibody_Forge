@@ -5,7 +5,7 @@
     placement="right"
     trigger="click"
     transition="el-zoom-in-left"
-    :width="132"
+    :width="popoverWidth"
     :disabled="!editable"
     :teleported="true"
     @hide="scheduleDeactivate"
@@ -16,14 +16,37 @@
         :key="item"
         type="button"
         class="workbench-status-option"
-        :class="{ 'is-current': item === value }"
+        :class="{ 'is-current': isChosen(item) }"
         @click.stop="choose(item)"
       >
         {{ item }}
       </button>
     </div>
     <template #reference>
+      <span v-if="multiple" class="workbench-status-tags" :class="{ 'is-editable': editable }" @click.stop>
+        <el-tag
+          v-for="item in selectedItems"
+          :key="item"
+          class="list-status-tag workbench-status-tag"
+          :class="[tagClass, toneClassOf(item)]"
+          :type="tagTypeOf(item)"
+          effect="plain"
+          disable-transitions
+        >
+          {{ item }}
+        </el-tag>
+        <el-tag
+          v-if="!selectedItems.length"
+          class="list-status-tag workbench-status-tag"
+          type="info"
+          effect="plain"
+          disable-transitions
+        >
+          —
+        </el-tag>
+      </span>
       <el-tag
+        v-else
         class="list-status-tag workbench-status-tag"
         :class="[tagClass, toneClass, { 'is-editable': editable }]"
         :type="tagType"
@@ -35,6 +58,33 @@
       </el-tag>
     </template>
   </el-popover>
+  <span
+    v-else-if="multiple"
+    class="workbench-status-tags"
+    :class="{ 'is-editable': editable }"
+    @click.stop="activateAndOpen"
+  >
+    <el-tag
+      v-for="item in selectedItems"
+      :key="item"
+      class="list-status-tag workbench-status-tag"
+      :class="[tagClass, toneClassOf(item)]"
+      :type="tagTypeOf(item)"
+      effect="plain"
+      disable-transitions
+    >
+      {{ item }}
+    </el-tag>
+    <el-tag
+      v-if="!selectedItems.length"
+      class="list-status-tag workbench-status-tag"
+      type="info"
+      effect="plain"
+      disable-transitions
+    >
+      —
+    </el-tag>
+  </span>
   <el-tag
     v-else
     class="list-status-tag workbench-status-tag"
@@ -57,11 +107,13 @@ export default {
   name: 'WorkbenchStatusEditor',
   components: { ElPopover, ElTag },
   props: {
-    value: { type: [String, Number], default: '' },
+    value: { type: [String, Number, Array], default: '' },
     options: { type: Array, default: () => [] },
     type: { type: String, default: 'info' },
+    tones: { type: Object, default: () => ({}) },
     tagClass: { type: String, default: '' },
     editable: { type: Boolean, default: false },
+    multiple: { type: Boolean, default: false },
   },
   emits: ['change', 'locked'],
   data() {
@@ -70,6 +122,16 @@ export default {
   computed: {
     displayValue() {
       return String(this.value ?? '').trim() || '—'
+    },
+    popoverWidth() {
+      return this.multiple ? 148 : 132
+    },
+    selectedItems() {
+      const raw = Array.isArray(this.value) ? this.value : String(this.value ?? '').split(',')
+      const values = raw.map((item) => String(item).trim()).filter(Boolean)
+      if (!this.options.length) return values
+      const chosen = new Set(values)
+      return this.options.filter((item) => chosen.has(item))
     },
     // el-tag 只认 5 种 type，其余色调（如 library）走 status-tone-* 样式。
     tagType() {
@@ -113,17 +175,48 @@ export default {
         if (!this.visible) this.activated = false
       }, 220)
     },
+    isChosen(item) {
+      return this.multiple ? this.selectedItems.includes(item) : item === this.value
+    },
+    toneOf(item) {
+      return this.tones?.[item] || this.type || 'info'
+    },
+    tagTypeOf(item) {
+      const tone = this.toneOf(item)
+      return EL_TAG_TYPES.includes(tone) ? tone : 'info'
+    },
+    toneClassOf(item) {
+      const tone = this.toneOf(item)
+      return EL_TAG_TYPES.includes(tone) ? '' : `status-tone-${tone}`
+    },
     choose(value) {
-      this.visible = false
-      if (value !== this.value) this.$emit('change', value)
+      if (!this.multiple) {
+        this.visible = false
+        if (value !== this.value) this.$emit('change', value)
+        return
+      }
+      const selected = this.selectedItems
+      const next = selected.includes(value)
+        ? selected.filter((item) => item !== value)
+        : this.options.filter((item) => item === value || selected.includes(item))
+      this.$emit('change', next)
     },
   },
 }
 </script>
 
 <style>
-.workbench-status-tag.is-editable {
+.workbench-status-tag.is-editable,
+.workbench-status-tags.is-editable {
   cursor: pointer;
+}
+.workbench-status-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
 }
 .el-tag.workbench-status-tag.status-tone-king {
   --el-tag-text-color: var(--vita-king-text);

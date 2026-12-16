@@ -46,7 +46,7 @@ class DiscoveryWorkbench(Base):
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
     immune_owner: Mapped[str | None] = mapped_column(String(64), comment="免疫负责人")
     cell_collector: Mapped[str | None] = mapped_column(String(64), comment="细胞收集人")
-    status: Mapped[str] = mapped_column(String(32), nullable=False, default="规划中", comment="状态")
+    status: Mapped[str] = mapped_column(String(128), nullable=False, default="规划中", comment="状态")
     priority: Mapped[str] = mapped_column(String(32), nullable=False, default="正常", comment="优先级")
     sort_order: Mapped[int | None] = mapped_column(Integer, comment="排序值")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
@@ -96,7 +96,7 @@ class DiscoveryWorkbench(Base):
             "owner": self.owner,
             "immune_owner": self.immune_owner,
             "cell_collector": self.cell_collector,
-            "status": self.status,
+            "status": [part for part in (self.status or "").split(",") if part],
             "priority": self.priority,
             "sort_order": self.sort_order,
             "remark": self.remark,

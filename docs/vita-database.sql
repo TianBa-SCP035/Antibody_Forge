@@ -721,7 +721,7 @@ CREATE TABLE IF NOT EXISTS discovery_workbench (
   owner VARCHAR(64) NULL COMMENT '负责人',
   immune_owner VARCHAR(64) NULL COMMENT '免疫负责人',
   cell_collector VARCHAR(64) NULL COMMENT '细胞收集人',
-  status VARCHAR(32) NOT NULL DEFAULT '规划中' COMMENT '状态',
+  status VARCHAR(128) NOT NULL DEFAULT '规划中' COMMENT '状态',
   priority VARCHAR(32) NOT NULL DEFAULT '正常' COMMENT '优先级',
   sort_order INT NULL COMMENT '排序值',
   remark VARCHAR(1000) NULL COMMENT '备注',

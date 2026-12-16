@@ -2034,6 +2034,65 @@ class SynthesisAffinityFileTests(DbTestCase):
         head = struct.pack("<II", 1, 1) + struct.pack("<HB", 3, 1) + split[:2]
         self.assertEqual(positive_rate._parse_sst([head, bytes([1]) + split[2:]]), ["人结合"])
 
+    def test_affinity_rate_uses_analyte_set_name_only_when_sample_id_is_absent(self):
+        analyte_only = _result_book([
+            ("结果", [
+                [" Analyte Set Name ", "判定"],
+                [" h1 ", " positive "],
+                ["h2", "Weak"],
+                ["h3", "no"],
+                ["cyno1", "positive"],
+                ["m4", "positive"],
+            ]),
+        ])
+        self.assertEqual(positive_rate.rate_for_bytes(analyte_only, ".xlsx", "affinity_excel"), "2/3（66.7%）")
+        both = _result_book([
+            ("结果", [
+                ["Sample ID", "Analyte Set Name", "判定"],
+                ["h1", "h9", "positive"],
+                ["h2", "h8", "no"],
+                ["m3", "h7", "positive"],
+            ]),
+        ])
+        sample_only = _result_book([
+            ("结果", [
+                ["Sample ID", "判定"],
+                ["h1", "positive"],
+                ["h2", "no"],
+                ["m3", "positive"],
+            ]),
+        ])
+        both_rate = positive_rate.rate_for_bytes(both, ".xlsx", "affinity_excel")
+        self.assertEqual(both_rate, positive_rate.rate_for_bytes(sample_only, ".xlsx", "affinity_excel"))
+        self.assertEqual(both_rate, "1/2（50.0%）")
+        sample_header_without_h = _result_book([
+            ("结果", [
+                ["Sample ID", "Analyte Set Name", "判定"],
+                ["m1", "h1", "positive"],
+                ["protein", "h2", "weak"],
+            ]),
+        ])
+        self.assertEqual(positive_rate.rate_for_bytes(sample_header_without_h, ".xlsx", "affinity_excel"), "")
+        mixed = _result_book([
+            ("甲", [
+                ["Sample ID", "判定"],
+                ["h1", "positive"],
+                ["h2", "no"],
+            ]),
+            ("乙", [["说明"], ["没有样品列"]]),
+            ("丙", [
+                ["Analyte Set Name", "判定"],
+                ["H3", "weak"],
+                ["cyno", "positive"],
+            ]),
+        ])
+        self.assertEqual(positive_rate.rate_for_bytes(mixed, ".xlsx", "affinity_excel"), "2/3（66.7%）")
+        wrong_case = _result_book([
+            ("结果", [["Analyte set name", "判定"], ["h1", "positive"]]),
+        ])
+        self.assertEqual(positive_rate.rate_for_bytes(wrong_case, ".xlsx", "affinity_excel"), "")
+        self.assertEqual(positive_rate.rate_for_bytes(analyte_only, ".xlsx", "flow_excel"), "")
+
     def test_affinity_excel_is_stored_after_decrypt_and_points_at_latest(self):
         row = self._order()
         plain = _result_book([

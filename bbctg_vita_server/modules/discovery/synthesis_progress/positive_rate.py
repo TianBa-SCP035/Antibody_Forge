@@ -22,6 +22,7 @@ AFFINITY_KIND = "affinity_excel"
 FLOW_HEADER = "人"
 FLOW_HEADER_FALLBACK = "人结合"
 SAMPLE_ID_HEADER = "Sample ID"
+ANALYTE_SET_NAME_HEADER = "Analyte Set Name"
 _FLOW_TICK = "√"
 _FLOW_CROSS = "×"
 _HEADER_SCAN_ROWS = 30
@@ -155,11 +156,11 @@ def _flow_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
 
 
 def _affinity_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
-    """每张表各自找 Sample ID 列，不写死列号。各表分子、分母相加；总数是 0 就留空。"""
+    """每张表先找 Sample ID，没有再找 Analyte Set Name。同一张两列都有时只计 Sample ID。各表相加，分母是 0 就留空。"""
     positive = 0
     total = 0
     for cells in sheets:
-        found = _find_header(cells, SAMPLE_ID_HEADER)
+        found = _affinity_header(cells)
         if found is None:
             continue
         sheet_positive, sheet_total = _count_sample_id(cells, found)
@@ -170,8 +171,16 @@ def _affinity_rate(sheets: list[dict[tuple[int, int], str]]) -> str:
     return _format_rate(positive, total)
 
 
+def _affinity_header(cells: dict[tuple[int, int], str]) -> tuple[int, int] | None:
+    """前 30 行里完全相等的 Sample ID 优先。这张表没有，才用完全相等的 Analyte Set Name。"""
+    found = _find_header(cells, SAMPLE_ID_HEADER)
+    if found is not None:
+        return found
+    return _find_header(cells, ANALYTE_SET_NAME_HEADER)
+
+
 def _count_sample_id(cells: dict[tuple[int, int], str], header_at: tuple[int, int]) -> tuple[int, int]:
-    """分母是 Sample ID 以 h/H 开头的数据行。同一行另有 positive 或 weak 算一行，表头和 Sample ID 自己不算。"""
+    """分母是所选列去掉空白后以 h/H 开头的数据行，cyno 不算。同一行另有 positive 或 weak 算一行，表头和这一列自己不算。"""
     header_row, header_col = header_at
     by_row: dict[int, dict[int, str]] = {}
     for (row, col), text in cells.items():

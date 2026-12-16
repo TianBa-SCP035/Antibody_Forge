@@ -31,7 +31,12 @@ LIBRARY_HANDOFF_PERMISSIONS = (
 
 
 def _library_scope(context: UserContext = Depends(get_user_context)) -> service.TypeScope:
-    return library_type_scope(context.permissions, context.is_superuser)
+    if context.allows(EDIT_PERMISSION):
+        return library_type_scope(context.permissions, context.is_superuser)
+    scope = library_manage_scope(context)
+    if scope is not None and not scope:
+        require_module_manage(context, "library")
+    return scope
 
 
 OrderFields = fields_request_model("NgsRunFields", service.FIELDS)
@@ -66,6 +71,7 @@ class RunIdRequest(BaseModel):
 
 class LibraryHandoffRequest(BaseModel):
     library_order_id: int = Field(gt=0)
+    confirmed_missing: list[str] = Field(default_factory=list, max_length=20)
 
 
 @router.get("/options", dependencies=[require(PAGE_PERMISSION)])
@@ -117,6 +123,17 @@ def delete_run(data: RunIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.delete_run(db, data.id))
 
 
+@router.get("/handoff_library/check", dependencies=[require(*LIBRARY_HANDOFF_PERMISSIONS)])
+def check_library_handoff(
+    library_order_id: int = Query(gt=0),
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_library_scope),
+) -> dict:
+    with bound_closed_library(context.permissions, context.is_superuser, context.job_no):
+        return success(service.handoff_from_library(db, library_order_id, scope=scope, preview=True))
+
+
 @router.post(
     "/handoff_library",
     dependencies=[require(*LIBRARY_HANDOFF_PERMISSIONS, audit="交接文库工单至NGS")],
@@ -128,16 +145,10 @@ def handoff_library(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_library_scope),
 ) -> dict:
-    if context.allows(EDIT_PERMISSION):
-        effective_scope = scope
-    else:
-        manage_scope = library_manage_scope(context)
-        if manage_scope is not None and not manage_scope:
-            require_module_manage(context, "library")
-        effective_scope = manage_scope
     with bound_closed_library(context.permissions, context.is_superuser, context.job_no):
         result = service.handoff_from_library(
-            db, data.library_order_id, created_by=actor_name(current_user), scope=effective_scope
+            db, data.library_order_id, created_by=actor_name(current_user), scope=scope,
+            confirmed_missing=data.confirmed_missing,
         )
     forget_now(db, "library", [data.library_order_id])
     return success(result)

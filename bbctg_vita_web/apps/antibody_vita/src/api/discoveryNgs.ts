@@ -53,10 +53,17 @@ export function deleteNgsRun(id: number | string) {
   return requestClient.post(`${BASE}/delete`, { id }, skipGlobalErrorHandler);
 }
 
-export function handoffLibraryToNgs(libraryOrderId: number | string) {
+export function checkLibraryHandoff(libraryOrderId: number | string) {
+  return requestClient.get<{ creates_phage: boolean; missing: string[] }>(`${BASE}/handoff_library/check`, {
+    params: { library_order_id: libraryOrderId },
+    ...skipGlobalErrorHandler,
+  });
+}
+
+export function handoffLibraryToNgs(libraryOrderId: number | string, confirmedMissing: string[] = []) {
   return requestClient.post(
     `${BASE}/handoff_library`,
-    { library_order_id: libraryOrderId },
+    { library_order_id: libraryOrderId, confirmed_missing: confirmedMissing },
     { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
   );
 }

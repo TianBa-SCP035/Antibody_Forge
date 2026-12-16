@@ -31,6 +31,21 @@ def create_record(
     return success(service.create_record(db, payload, uploads, actor_name(user)))
 
 
+@router.post("/update", dependencies=[require("discovery.phage.edit", audit="编辑噬菌体记录")])
+def update_record(
+    record_id: int = Form(gt=0),
+    revision: str = Form(min_length=64, max_length=64),
+    payload: str = Form(...),
+    removed: str = Form("{}"),
+    detection_qc: list[UploadFile] = File(default=[]),
+    sequencing_qc: list[UploadFile] = File(default=[]),
+    ngs_qc: list[UploadFile] = File(default=[]),
+    db: Session = Depends(get_db),
+) -> dict:
+    uploads = {"detection_qc": detection_qc, "sequencing_qc": sequencing_qc, "ngs_qc": ngs_qc}
+    return success(service.update_record(db, record_id, revision, payload, uploads, removed))
+
+
 @router.get("/files/{record_id}/{field}/{index}")
 def download(record_id: int, field: str, index: int, db: Session = Depends(get_db)) -> Response:
     path, name = service.attachment(db, record_id, field, index)

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from core.errors import NotFoundError
 from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder
 from models.molecular_cell import MolecularLibraryOrder
+from modules.discovery.phage import service as phage_service
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_ARRIVAL
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
@@ -445,6 +446,10 @@ def handoff_from_library(
     library_row_id: int,
     created_by: str | None = None,
     scope: TypeScope = None,
+    *,
+    include_phage: bool = True,
+    preview: bool = False,
+    confirmed_missing: list[str] | None = None,
 ) -> dict[str, Any]:
     """测序类文库工单交接为一条 NGS 测序单。同一文库可以多次交接。"""
     library = db.get(MolecularLibraryOrder, library_row_id)
@@ -457,12 +462,21 @@ def handoff_from_library(
         raise ValueError("这种建库类型不能交接到 NGS测序")
     if library.status == LIBRARY_CANCELLED:
         raise ValueError("已取消的文库工单不能交接")
+    phage = None
+    missing = []
     if library.build_type == BUILD_PHAGE_DISPLAY:
         missing = phage_handoff_missing(library)
-        if missing:
-            raise ValueError(f"还缺{'、'.join(missing)}")
+        if include_phage and library.source_discovery_id:
+            phage, source_missing = phage_service.prepare_from_library(db, library)
+            missing.extend(source_missing)
     elif not str(library.fridge_location or "").strip():
         raise ValueError("还没有库位置，不能交到 NGS")
+    if preview:
+        return {"missing": missing, "creates_phage": phage is not None}
+    # 弹窗打开后新出现的空项不能沿用上次确认；批量交接仍跳过缺项工单。
+    if missing and (not include_phage or not set(missing).issubset(confirmed_missing or [])):
+        hint = "，请重新确认交接" if include_phage else ""
+        raise ValueError(f"还缺{'、'.join(missing)}{hint}")
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
     cell_count = str(library.positive_cell_count or "").strip()[:1000] or None
@@ -486,13 +500,19 @@ def handoff_from_library(
         created_by=(created_by or "").strip() or None,
     )
     if library.build_type == BUILD_PHAGE_DISPLAY:
+        if phage is not None:
+            phage.created_by = row.created_by
+            db.add(phage)
         library.status = LIBRARY_DONE
         if library.finished_at is None:
             library.finished_at = today_local()
     db.add(row)
     db.commit()
     db.refresh(row)
-    return serialize_rows(db, [row])[0]
+    result = serialize_rows(db, [row])[0]
+    if phage is not None:
+        result["phage_created"] = True
+    return result
 
 
 def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:

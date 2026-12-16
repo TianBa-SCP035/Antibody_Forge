@@ -213,7 +213,7 @@ NGS 入库记录、细胞出库、mRNA 出库各有独立的查看码，三个�
 |---|---|---|
 | **质检** | `molecular.page.library_detail` | 跳转 `/molecular-cell/library-construction/result?id=<id>` |
 | **库容计算** | `molecular.library.edit` | 只出现在噬菌体展示。弹窗临时填，不落板号和菌落数。初始库容为空或不是数字时收板号 n、这一板菌落数 Aₙ、上一板菌落数 Aₙ₋₁，按 `1.1×(Aₙ+0.1×Aₙ₋₁)/2×3.1×10^(n+1)` 从左到右乘除，写成科学计数短文本进 `initial_library_size`，不写有效库容。已有可解析数字初始库容时只收连接率（0 到 1 之间的小数，不含 0，0.8 表示 80%），有效库容 = 初始库容 × 连接率，写入 `effective_library_size`，不改初始库容 |
-| **交接** | `molecular.library.manage` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后交到 NGS测序，同一文库可多次交接。噬菌体展示点交接前先核对上面九项，缺了弹框列出，不建测序单 |
+| **交接** | `molecular.library.manage` | 单细胞孔板确认后调用 `POST /api/molecular-cell/transfection/handoff_library` 新建一条 PCR 转染工单，见 [转染与表达](./transfection.md) §4。混管、外周血、浆细胞 NGS、噬菌体确认后交到 NGS测序，同一文库可多次交接。噬菌体展示单行交接时，弹窗一次列出工单九项和[噬菌体记录](../discovery/workbench.md#1-入口与权限)的缺失字段。点「取消」不交接；点「仍然交接」允许留空。有来源发现 ID 时同时新增噬菌体记录。无来源发现 ID 的手工工单只建测序单。「一键交 NGS」仍按批量规则跳过缺项工单 |
 | **删除** | `molecular.library.manage` | 二次确认后调用 `POST /delete`，删除工单并清理无其他工单引用的独占质检文件与测序包，以及这条工单的入库记录；这一批没有别的工单时再删入库图片。已交接为转染或 NGS 测序工单的不能删除，存在待审核冻存细胞出库申请的不能删除 |
 
 ### 4.2 新建、Excel 批量编辑与导出

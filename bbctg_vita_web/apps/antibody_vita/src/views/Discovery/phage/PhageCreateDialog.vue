@@ -5,20 +5,20 @@ import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
 import { ref } from 'vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElUpload } from 'element-plus';
 
-import { createPhageRecord } from '#/api/discoveryPhage';
-import { phageColumns, phageDraft, phagePayload } from './phageColumns';
+import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
+import { phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
 
-const props = defineProps<{ upload: PhageUploadRules }>();
+const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null }>();
 const visible = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ created: [record: PhageRecord] }>();
+const emit = defineEmits<{ created: [record: PhageRecord]; updated: [record: PhageRecord] }>();
 const form = ref<FormInstance>();
 const draft = ref(phageDraft());
 const files = ref<Record<string, UploadUserFile[]>>({});
 const saving = ref(false);
 
 function openDialog() {
-  draft.value = phageDraft();
-  files.value = { detection_qc: [], sequencing_qc: [], ngs_qc: [] };
+  draft.value = phageDraft(props.record ?? {});
+  files.value = phageFileDraft(props.record?.files);
   form.value?.clearValidate();
 }
 
@@ -28,9 +28,12 @@ async function submit() {
   try {
     if (!await form.value.validate().catch(() => false)) return;
     const data = new FormData();
+    const removed: Record<string, number[]> = {};
     data.append('payload', JSON.stringify(phagePayload(draft.value)));
     for (const [field, items] of Object.entries(files.value)) {
-      for (const { raw } of items) {
+      if (props.record) removed[field] = removedFileIndices(props.record.files[field] ?? [], items);
+      for (const { raw, uid } of items) {
+        if (uid !== undefined && uid < 0) continue;
         if (!raw || !props.upload.extensions[field]?.some(ext => raw.name.toLowerCase().endsWith(ext))) {
           ElMessage.warning(`附件格式不支持：${raw?.name ?? ''}`);
           return;
@@ -42,8 +45,14 @@ async function submit() {
         data.append(field, raw);
       }
     }
-    const record = await createPhageRecord(data);
-    emit('created', record);
+    if (props.record) {
+      data.append('record_id', String(props.record.id));
+      data.append('revision', props.record.revision);
+      data.append('removed', JSON.stringify(removed));
+      emit('updated', await updatePhageRecord(data));
+    } else {
+      emit('created', await createPhageRecord(data));
+    }
     visible.value = false;
   } catch {
     // 请求拦截器显示错误，保留表单和附件供重试。
@@ -56,7 +65,7 @@ async function submit() {
 <template>
   <ElDialog
     v-model="visible"
-    title="新增噬菌体记录"
+    :title="record ? '编辑噬菌体记录' : '新增噬菌体记录'"
     width="min(960px, 94vw)"
     align-center
     destroy-on-close
@@ -82,7 +91,7 @@ async function submit() {
         :key="column.field"
         :label="column.label"
         :prop="column.field"
-        :rules="column.field === 'project_code'
+        :rules="column.field === 'project_code' && (!record || record.project_code)
           ? [{ required: true, whitespace: true, message: '请填写项目编号', trigger: 'blur' }]
           : []"
       >
@@ -97,7 +106,12 @@ async function submit() {
           :on-exceed="() => ElMessage.warning(`每列最多上传 ${upload.max_files} 个文件`)"
         >
           <ElButton>选择文件</ElButton>
-          <template #tip><div class="el-upload__tip">{{ column.hint }}</div></template>
+          <template #tip>
+            <div class="el-upload__tip">{{ column.hint }}</div>
+            <div v-if="record && !record.files[column.field] && record[column.field]" class="el-upload__tip">
+              原有文本：{{ record[column.field] }}。上传文件将替换该文本
+            </div>
+          </template>
         </ElUpload>
         <ElDatePicker
           v-else-if="column.date || column.datetime"
@@ -109,7 +123,7 @@ async function submit() {
         <ElInput
           v-else
           v-model="draft[column.field]"
-          :maxlength="column.field === 'project_code' ? 64 : 1000"
+          :maxlength="column.maxLength ?? 1000"
           :placeholder="`请输入${column.label}`"
           clearable
         />

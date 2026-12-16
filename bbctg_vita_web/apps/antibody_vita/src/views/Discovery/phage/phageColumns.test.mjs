@@ -2,22 +2,23 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import headerMenu from '#/components/workbench/workbenchHeaderMenu.js'
-import { phageColumns, phageColumnValues, phageDraft, phageHeaderColumns, phagePayload, phageRow, phageRows } from './phageColumns.ts'
+import { phageColumns, phageColumnValues, phageDraft, phageFileDraft, phageHeaderColumns, phagePayload, phageRow, phageRows, removedFileIndices } from './phageColumns.ts'
 
-test('噬菌体列表按原表顺序显示 23 列', () => {
+test('噬菌体列表按顺序显示 26 列', () => {
   assert.deepEqual(phageColumns.map(column => column.label), [
     '项目编号', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
-    '小鼠品系', '剖鼠日期', '负责人', '淘洗时间', '淘洗抗原', '淘洗投入产出',
+    '小鼠品系', '剖鼠日期', '负责人', '建库编号', '有效库容', '建库完成时间',
+    '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '单克隆测序质控', 'NGS送测淘洗轮数', 'NGS样品批次',
     'NGS样品浓度（ng/uL）', 'NGS交接日期', 'NGS质控结论', '项目运行状态',
   ])
 })
 
-test('首次进入列表和候选均为空，每次新增均为独立的 23 项空表单', () => {
+test('首次进入列表和候选均为空，每次新增均为独立的 26 项空表单', () => {
   assert.deepEqual(phageRows([], {}), [])
   assert.deepEqual(phageColumnValues([], { field: 'project_status' }).items, [])
   const draft = phageDraft()
-  assert.equal(Object.keys(draft).length, 23)
+  assert.equal(Object.keys(draft).length, 26)
   assert.ok(Object.values(draft).every(value => value === ''))
   for (const { field } of phageColumns) draft[field] = ` ${field} `
   const record = phageDraft({ ...draft, id: 42, screening_methods: ['其他'] })
@@ -27,8 +28,29 @@ test('首次进入列表和候选均为空，每次新增均为独立的 23 项�
   assert.equal(phageDraft().project_code, '')
 })
 
-test('23 个表头与弹窗字段一一对应，包含三个查询条件', () => {
-  assert.equal(Object.keys(phageHeaderColumns).length, 23)
+test('编辑独立回填字段和附件，移除同名文件时按原位置提交', () => {
+  const row = phageRow({
+    id: 10, revision: 'original', project_code: 'P1', library_completed_at: '2026-12-16 12:34:56',
+    files: { ngs_qc: ['同名.zip', '同名.zip'] },
+  })
+  const draft = phageDraft(row)
+  const files = phageFileDraft(row.files)
+  assert.equal(draft.library_completed_at, row.library_completed_at)
+  draft.project_code = 'P2'
+  assert.equal(row.project_code, 'P1')
+  assert.deepEqual(removedFileIndices(row.files.ngs_qc, files.ngs_qc), [])
+  files.ngs_qc.shift()
+  files.ngs_qc.push({ name: '新增.zip', uid: 1 })
+  assert.deepEqual(removedFileIndices(row.files.ngs_qc, files.ngs_qc), [0])
+  assert.deepEqual(row.files.ngs_qc, ['同名.zip', '同名.zip'])
+  assert.deepEqual(phageFileDraft().ngs_qc, [])
+  const payload = phagePayload(draft)
+  assert.equal(payload.project_code, 'P2')
+  assert.ok(!('id' in payload || 'revision' in payload || 'ngs_qc' in payload))
+})
+
+test('26 个表头与弹窗字段一一对应，包含三个查询条件', () => {
+  assert.equal(Object.keys(phageHeaderColumns).length, 26)
   for (const { field, label } of phageColumns) {
     const column = phageHeaderColumns[field]
     assert.equal(column.label, label)
@@ -36,6 +58,23 @@ test('23 个表头与弹窗字段一一对应，包含三个查询条件', () =>
   }
   assert.equal(phageHeaderColumns.harvest_date.type, 'date')
   assert.equal(phageHeaderColumns.ngs_date.type, 'date')
+  assert.equal(phageColumns.find(column => column.field === 'library_completed_at').datetime, true)
+})
+
+test('建库字段按原文本和秒级时间提交，支持表头筛选、排序及空值', () => {
+  const item = phagePayload({
+    library_code: ' 0001 ', effective_library_size: '待登记', library_completed_at: '2026-12-16 12:30:01',
+  })
+  assert.equal(item.library_code, '0001')
+  assert.equal(item.effective_library_size, '待登记')
+  assert.equal(item.library_completed_at, '2026-12-16 12:30:01')
+  const earlier = phageDraft({ library_completed_at: '2026-12-16 12:30:00' })
+  const empty = phageDraft()
+  const rows = [empty, item, earlier]
+  assert.deepEqual(phageRows(rows, { sort_field: 'library_completed_at', sort_dir: 'asc' }), [earlier, item, empty])
+  for (const field of ['library_code', 'effective_library_size', 'library_completed_at']) {
+    assert.deepEqual(phageRows(rows, { field_filters: [{ field, values: [item[field]] }] }), [item])
+  }
 })
 
 const records = [
@@ -46,7 +85,7 @@ const records = [
 
 test('附件不以文本提交，文件名可筛选并保留原始下载顺序', () => {
   const data = phagePayload({ project_code: ' P1 ', detection_qc: 'abc', ngs_qc: 'xyz', sequencing_qc: '001' })
-  assert.equal(Object.keys(data).length, 20)
+  assert.equal(Object.keys(data).length, 23)
   assert.equal(data.project_code, 'P1')
   assert.equal(data.sequencing_qc, undefined)
   assert.equal(data.detection_qc, undefined)

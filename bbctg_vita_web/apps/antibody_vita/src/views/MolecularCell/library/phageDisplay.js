@@ -1,22 +1,4 @@
-/** 噬菌体展示：库容是临时算出来写进现有文本列，交接前核对必填。 */
-
-const PHAGE_HANDOFF_FIELDS = [
-  ['library_code', '建库编号'],
-  ['rna_location', 'RNA位置'],
-  ['cdna_location', 'cDNA位置'],
-  ['library_location', '文库位置'],
-  ['initial_library_size', '初始库容'],
-  ['effective_library_size', '有效库容'],
-  ['qc_result', '质检结论'],
-  ['qc_owner', '质检人'],
-  ['notebook_no', '实验记录本号'],
-]
-
-export function phageHandoffGaps(row) {
-  return PHAGE_HANDOFF_FIELDS
-    .filter(([key]) => !String(row?.[key] ?? '').trim())
-    .map(([, label]) => label)
-}
+/** 噬菌体展示：库容是临时算出来写进现有文本列，交接缺项由服务端核对。 */
 
 export function hasInitialLibrarySize(value) {
   return parseLibrarySize(value) !== null

@@ -2,6 +2,7 @@ interface PhageColumn {
   label: string;
   field: string;
   width: number;
+  maxLength?: number;
   tone?: 'gold' | 'green' | 'blue';
   date?: boolean;
   datetime?: boolean;
@@ -10,7 +11,7 @@ interface PhageColumn {
 }
 
 export const phageColumns: PhageColumn[] = [
-  { label: '项目编号', field: 'project_code', width: 146, tone: 'gold' },
+  { label: '项目编号', field: 'project_code', width: 146, tone: 'gold', maxLength: 64 },
   { label: '噬菌体实验号', field: 'phage_code', width: 146 },
   { label: '实验类型', field: 'experiment_type', width: 120, hint: '需要手动填写具体信息' },
   { label: '目标', field: 'objective', width: 100, hint: '需要手动填写具体信息' },
@@ -21,6 +22,9 @@ export const phageColumns: PhageColumn[] = [
   { label: '小鼠品系', field: 'mouse_strain', width: 128, tone: 'gold' },
   { label: '剖鼠日期', field: 'harvest_date', width: 130, tone: 'gold', date: true },
   { label: '负责人', field: 'owner', width: 110 },
+  { label: '建库编号', field: 'library_code', width: 146, maxLength: 64 },
+  { label: '有效库容', field: 'effective_library_size', width: 128, maxLength: 64 },
+  { label: '建库完成时间', field: 'library_completed_at', width: 180, datetime: true },
   { label: '淘洗时间', field: 'panning_time', width: 180, datetime: true },
   { label: '淘洗抗原', field: 'panning_antigen', width: 128 },
   { label: '淘洗投入产出', field: 'panning_io', width: 146 },
@@ -51,8 +55,20 @@ export const phageColumns: PhageColumn[] = [
 
 export type PhageDraft = Record<string, string>;
 
-export function phageDraft(values: PhageDraft = {}): PhageDraft {
-  return Object.fromEntries(phageColumns.map(({ field }) => [field, values[field]?.trim() ?? '']));
+export function phageDraft(values: Record<string, unknown> = {}): PhageDraft {
+  return Object.fromEntries(phageColumns.map(({ field }) => [field, String(values[field] ?? '').trim()]));
+}
+
+// 已保存附件用负数标记原始位置，同名文件也可以单独移除。
+export function phageFileDraft(files: Record<string, string[]> = {}) {
+  return Object.fromEntries(phageColumns.filter(column => column.attachment).map(({ field }) => [
+    field, (files[field] ?? []).map((name, index) => ({ name, uid: -index - 1, status: 'success' as const })),
+  ]));
+}
+
+export function removedFileIndices(original: string[], current: { uid?: number }[]) {
+  const retained = new Set(current.map(file => file.uid));
+  return original.map((_, index) => index).filter(index => !retained.has(-index - 1));
 }
 
 export function phagePayload(values: PhageDraft) {

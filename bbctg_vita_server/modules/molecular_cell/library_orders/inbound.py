@@ -304,7 +304,7 @@ def handoff_checked(
             continue
         try:
             created = ngs_service.handoff_from_library(
-                db, row.id, created_by=created_by, scope=scope
+                db, row.id, created_by=created_by, scope=scope, include_phage=False
             )
         except ValueError as exc:
             skipped.append({

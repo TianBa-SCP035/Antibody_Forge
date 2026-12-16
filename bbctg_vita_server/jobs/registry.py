@@ -14,7 +14,7 @@ from jobs.lnp_weekly import lnp_weekly_push_job
 from jobs.serum_status import auto_update_status_job
 from jobs.supernatant_pull import supernatant_pull_job
 from jobs.synthesis_order_sync import synthesis_order_sync_job
-from jobs.package_statistics import package_statistics_job
+from jobs.package_statistics import package_progress_job, package_statistics_job
 from jobs.target_master_sync import target_master_sync_job
 from modules.system.audit_context import audit_scope
 from modules.system.features import build_job_trigger, get_job_schedule
@@ -78,6 +78,13 @@ SCHEDULED_JOBS = [
         "resource": "lnp_weekly",
         "feature_code": "job.lnp_weekly_push",
         "func": lnp_weekly_push_job,
+    },
+    {
+        "id": "discovery_package_progress",
+        "name": "分包在途统计",
+        "resource": "package_stats",
+        "feature_code": "job.discovery_package_progress",
+        "func": package_progress_job,
     },
     {
         "id": "discovery_package_statistics",

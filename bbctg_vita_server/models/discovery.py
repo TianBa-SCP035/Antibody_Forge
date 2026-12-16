@@ -640,6 +640,21 @@ class TargetProjectStatistics(Base):
     statistics_version: Mapped[int] = mapped_column(
         mysql.BIGINT(unsigned=True), nullable=False, server_default=text("0"), comment="领取任务时递增的版本"
     )
+    immune_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="进行中免疫数量")
+    discovery_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="在途发现任务数量")
+    library_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="在途建库工单数量")
+    ngs_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="未送合成的在途测序数量")
+    transfection_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="在途转染与表达数量")
+    detection_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="在途检测与合成数量")
+    construction_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="在途构建数量")
+    synthesis_ongoing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="待下单及合成中数量")
+    affinity_pending_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="亲和力待检测数量")
+    affinity_testing_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="亲和力检测中数量")
+    one_run_pending_count: Mapped[int | None] = mapped_column(mysql.INTEGER(unsigned=True), comment="ONE 上机任务总数")
+    progress_detail: Mapped[dict | None] = mapped_column(JSON, comment="Vita 在途任务状态分布")
+    progress_updated_at: Mapped[datetime | None] = mapped_column(mysql.DATETIME(fsp=6), comment="Vita 在途统计最近成功时间")
+    one_run_detail: Mapped[dict | None] = mapped_column(JSON, comment="ONE 上机状态分布及最近日期")
+    one_run_updated_at: Mapped[datetime | None] = mapped_column(mysql.DATETIME(fsp=6), comment="ONE 上机统计最近成功时间")
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, server_default=func.current_timestamp(), comment="创建时间")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
@@ -676,6 +691,20 @@ class TargetProjectStatistics(Base):
             "statistics_status": self.statistics_status or "PENDING",
             "statistics_error": self.statistics_error,
             "statistics_version": self.statistics_version or 0,
+            "immune_ongoing_count": self.immune_ongoing_count,
+            "discovery_ongoing_count": self.discovery_ongoing_count,
+            "library_ongoing_count": self.library_ongoing_count,
+            "ngs_ongoing_count": self.ngs_ongoing_count,
+            "transfection_ongoing_count": self.transfection_ongoing_count,
+            "detection_ongoing_count": self.detection_ongoing_count,
+            "construction_ongoing_count": self.construction_ongoing_count,
+            "synthesis_ongoing_count": self.synthesis_ongoing_count,
+            "affinity_pending_count": self.affinity_pending_count,
+            "affinity_testing_count": self.affinity_testing_count,
+            "one_run_pending_count": self.one_run_pending_count,
+            "progress_updated_at": format_time(self.progress_updated_at),
+            "one_run_updated_at": format_time(self.one_run_updated_at),
+            "one_run_info": self.one_run_detail,
             "created_at": format_time(self.created_at),
             "updated_at": format_time(self.updated_at),
         }

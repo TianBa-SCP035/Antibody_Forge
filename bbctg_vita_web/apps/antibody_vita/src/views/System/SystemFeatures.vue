@@ -52,6 +52,7 @@ const jobWeekdays = ['周一', '周二', '周三', '周四', '周五', '周六',
 const jobMonthDays = Array.from({ length: 28 }, (_, index) => index + 1);
 const defaultJobInterval = { every: 1, unit: 'hour', label: '1 小时' };
 const jobIntervals = [
+  { every: 30, unit: 'minute', label: '30 分钟' },
   defaultJobInterval,
   { every: 2, unit: 'hour', label: '2 小时' },
   { every: 3, unit: 'hour', label: '3 小时' },
@@ -514,7 +515,7 @@ onMounted(loadFeatures);
             <div class="section-title">
               <div>
                 <strong>任务配置</strong>
-                <p>每天、每周、每月按所选时刻执行。每隔则从该时刻起，按固定的几小时或几天重复。</p>
+                <p>每天、每周、每月按所选时刻执行。选择「每隔」时，从该时刻起按所选间隔重复。</p>
               </div>
             </div>
             <el-table v-loading="loading" class="job-table" :data="jobFeatures" border stripe>

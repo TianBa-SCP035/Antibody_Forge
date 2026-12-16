@@ -98,6 +98,8 @@ ACCESS = ModuleAccess(
              path="/discovery/package-stats", icon="lucide:package", parent_code="menu.antibody_detection"),
         job("job.discovery_package_statistics", "分包统计", "按靶点向 ONE 拉取亲和力分包计数",
             sort_order=227, hour=3, minute=10),
+        job("job.discovery_package_progress", "分包在途统计", "按靶点和鼠型汇总 Vita 在途工单与 ONE 上机任务",
+            sort_order=228, hour=0, minute=0, schedule="interval", every=30, unit="minute"),
         job("job.discovery_auto_update_status", "抗体发现状态自动更新", "冲击日期过后，将待冲击改为待剖鼠",
             sort_order=215, hour=1, minute=15),
         job("job.discovery_synthesis_order_sync", "合成与验证外部订单同步", "同步 One 合成订单与交付进度",

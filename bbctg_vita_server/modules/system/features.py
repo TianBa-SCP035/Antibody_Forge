@@ -20,6 +20,7 @@ from utils.clock import now_local
 JOB_SCHEDULES = ("daily", "weekly", "monthly", "interval")
 JOB_INTERVALS = (
     (1, "hour"),
+    (30, "minute"),
     (2, "hour"),
     (3, "hour"),
     (4, "hour"),
@@ -249,8 +250,8 @@ def normalize_job_config(
     schedule = str(payload.get("schedule") or "daily").strip()
     if schedule not in JOB_SCHEDULES:
         schedule = "daily"
-    every = _bounded_int(payload.get("every"), 1, 14, 1)
     unit = str(payload.get("unit") or "").strip()
+    every = _bounded_int(payload.get("every"), 1, 30 if unit == "minute" else 14, 1)
     if (every, unit) not in JOB_INTERVALS:
         every, unit = JOB_INTERVALS[0]
     return {
@@ -275,6 +276,8 @@ def build_job_trigger(config: dict[str, Any]):
     if schedule == "interval":
         start = datetime(2020, 1, 1, hour, minute, tzinfo=_JOB_TIMEZONE)
         step = int(config["every"])
+        if config["unit"] == "minute":
+            return IntervalTrigger(minutes=step, start_date=start, timezone=_JOB_TIMEZONE)
         if config["unit"] == "day":
             return IntervalTrigger(days=step, start_date=start, timezone=_JOB_TIMEZONE)
         return IntervalTrigger(hours=step, start_date=start, timezone=_JOB_TIMEZONE)

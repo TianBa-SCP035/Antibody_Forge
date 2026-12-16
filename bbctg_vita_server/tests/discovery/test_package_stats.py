@@ -1,26 +1,51 @@
 """分包统计：建行、缺口、版本和 ONE 结果写回。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event, select
+
+from core.errors import BusinessError
 
 from db.session import get_db
 from integrations import affinity_bind
-from models.discovery import TargetProjectStatistics
+from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench, TargetProjectStatistics
 from models.immunology import SerumImmProject
+from models.molecular_cell import (
+    MolecularDetectionOrder,
+    MolecularGroupAOrder,
+    MolecularLibraryOrder,
+    MolecularTransfectionOrder,
+)
 from models.target import Target
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PERMISSIONS, UserContext, get_user_context
-from modules.discovery.package_stats import service
+from modules.discovery.package_stats import one_runs, service, snapshots
 from modules.discovery.permissions import ACCESS
 from server import app
 from support import DbTestCase
 
 
 class PackageStatsTests(DbTestCase):
-    tables = (Target, TargetProjectStatistics, SerumImmProject)
+    tables = (
+        Target, TargetProjectStatistics, SerumImmProject, DiscoveryWorkbench, DiscoveryNgsRun,
+        DiscoverySynthesisOrder, MolecularDetectionOrder, MolecularGroupAOrder, MolecularLibraryOrder,
+        MolecularTransfectionOrder,
+    )
+
+    def setUp(self):
+        super().setUp()
+        stub = patch.object(one_runs, "collect", return_value={"unconfigured": True})
+        self.runs = stub.start()
+        self.addCleanup(stub.stop)
+
+    def _snapshot(self):
+        result = snapshots.refresh(self.db)
+        self.assertEqual(result["vita"], result["total"])
+        return result
 
     def _row(self, **fields):
         payload = {
@@ -84,6 +109,40 @@ class PackageStatsTests(DbTestCase):
         self.assertEqual(service.list_rows(self.db, {**params, "view": "gap"})["total"], 2)
         self.assertEqual(service.list_rows(self.db, {"owner": "%"})["total"], 0)
 
+    def test_default_sort_is_global_stable_and_keeps_unknown_counts_last(self):
+        self._row(snum="A", name="AAA", human_existing_package_count=0)
+        self._row(snum="B", name="BBB", human_existing_package_count=5, statistics_status="FAILED")
+        self._row(snum="C", name="CCC", human_existing_package_count=9, mouse_type="RN")
+        self._row(snum="D", name="CCC", human_existing_package_count=9, mouse_type="RL")
+        self._row(snum="E", name="AAA", human_existing_package_count=99, statistics_status="PENDING", statistics_time=None)
+
+        def order(**params):
+            return [r["snum"] for r in service.list_rows(self.db, params)["items"]]
+
+        self.assertEqual(order(), ["D", "C", "B", "A", "E"])
+        self.assertEqual(order(page=2, limit=2), ["B", "A"])
+        self.assertEqual(order(sort_dir="asc"), ["A", "B", "D", "C", "E"])
+        self.assertEqual(order(sort_field="invalid", sort_dir="asc"), order())
+        self.assertEqual(order(sort_dir="invalid"), order())
+
+    def test_other_sort_fields_respect_filters_and_leave_summary_unchanged(self):
+        self._row(snum="A", name="Z", owner="甲", human_monkey_package_gap=1, human_expected_package_count=2)
+        self._row(snum="B", name="Y", owner="", human_monkey_package_gap=8, human_expected_package_count=7)
+        self._row(snum="C", name="X", owner=None, human_monkey_package_gap=9, mouse_type="RN")
+        baseline = service.list_rows(self.db, {"mouse_type": "RL"})
+        for field, direction, first in (
+            ("human_monkey_package_gap", "desc", "B"), ("human_monkey_package_gap", "asc", "A"),
+            ("human_expected_package_count", "desc", "B"), ("name", "asc", "B"), ("snum", "asc", "A"),
+            ("owner", "asc", "A"), ("owner", "desc", "A"),
+        ):
+            with self.subTest(field=field, direction=direction):
+                page = service.list_rows(self.db, {
+                    "mouse_type": "RL", "sort_field": field, "sort_dir": direction, "limit": 1,
+                })
+                self.assertEqual(page["items"][0]["snum"], first)
+                self.assertEqual(page["summary"], baseline["summary"])
+                self.assertEqual(page["total"], 2)
+
     def test_immune_info_counts_each_experiment_once_per_target_and_mouse(self):
         self._row(mouse_type="RN", statistics_status="PENDING", statistics_time=None)
         self._row(mouse_type="RM")
@@ -111,19 +170,21 @@ class PackageStatsTests(DbTestCase):
             SerumImmProject(experiment_id="E6", target_codes=None, mouse_strain_category="RM"),
         ])
         self.db.commit()
+        self._snapshot()
         listed = service.list_rows(self.db)
         info = {(row["snum"], row["mouse_type"]): row["immune_info"] for row in listed["items"]}
         self.assertEqual(listed["total"], 4)
         self.assertEqual(listed["summary"]["human_gap"], 6)
         self.assertEqual(info["20R241", "RN"], {
-            "total": 3,
-            "statuses": [{"status": "待采血", "count": 2}, {"status": "结题", "count": 1}],
+            "total": 2,
+            "statuses": [{"status": "待采血", "count": 2}],
         })
         single = {"total": 1, "statuses": [{"status": "待采血", "count": 1}]}
         self.assertEqual(info["20R241", "RL"], single)
         self.assertEqual(info["21R011", "RN"], single)
         self.assertEqual(info["20R241", "RM"], {"total": 0, "statuses": []})
         page = service.list_rows(self.db, {"mouse_type": "RN", "limit": 1, "page": 2})
+        self.assertEqual(page["items"][0]["snum"], "20R241")
         self.assertEqual(page["items"][0]["immune_info"], info["20R241", "RN"])
 
     def test_immune_info_uses_strain_if_category_empty_and_updates_on_save_and_refresh(self):
@@ -132,7 +193,7 @@ class PackageStatsTests(DbTestCase):
         self.db.add(project)
         self.db.commit()
         saved = service.save_business(self.db, {"id": row.id, "project_status": "不可补挑"})
-        self.assertEqual(saved["immune_info"], {"total": 1, "statuses": [{"status": "未填状态", "count": 1}]})
+        self.assertEqual(saved["immune_info"], {"total": 0, "statuses": []})
         project.project_status = "已检测"
         self.db.commit()
         refreshed = service.refresh_row(
@@ -140,6 +201,158 @@ class PackageStatsTests(DbTestCase):
         )["item"]
         self.assertEqual(refreshed["immune_info"], {"total": 1, "statuses": [{"status": "已检测", "count": 1}]})
         self.assertEqual(refreshed["project_status"], "不可补挑")
+
+    def test_only_ongoing_immune_projects(self):
+        row = self._row()
+        for i, status in enumerate(("规划中", "加免中", "待七免", "已采血", "无效价处死", "结题", "deleted", None)):
+            self.db.add(SerumImmProject(
+                experiment_id=f"E{i}", target_codes=[row.snum], mouse_strain="RL", project_status=status,
+            ))
+        self.db.commit()
+        self._snapshot()
+        info = service.list_rows(self.db)["items"][0]["immune_info"]
+        self.assertEqual(info["total"], 3)
+        self.assertEqual({item["status"] for item in info["statuses"]}, {"加免中", "待七免", "已采血"})
+
+    def test_handoffs_do_not_count_open_source_twice(self):
+        row = self._row()
+        shared = {"target_codes": [row.snum, row.snum], "mouse_strain": "RL、RLKO"}
+        self.db.add_all([
+            DiscoveryWorkbench(discovery_id="D1", status="待建库", **shared),
+            DiscoveryWorkbench(discovery_id="D2", status="待剖鼠", **shared),
+            MolecularLibraryOrder(library_order_id="L1", source_discovery_id="D1", build_type="pooled_bcr", **shared),
+            MolecularLibraryOrder(library_order_id="L2", build_type="pooled_bcr", status="建库中", **shared),
+            MolecularLibraryOrder(library_order_id="L3", build_type="pooled_bcr", status="质检不通过", **shared),
+            DiscoveryNgsRun(ngs_run_id="N1", status="待上机", sample_library="Lite", source_library_order_id="L1", **shared),
+            DiscoveryNgsRun(ngs_run_id="N2", status="已送合成", sample_library="Lite", **shared),
+            MolecularTransfectionOrder(id=1, transfection_order_id="T1", transfection_type="PCR转染", **shared),
+            MolecularTransfectionOrder(id=2, transfection_order_id="T2", transfection_type="PCR转染", **shared),
+            MolecularDetectionOrder(
+                detection_order_id="DET1", source_transfection_id=1, source_transfection_order_id="T1", **shared,
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET2", source_transfection_id=3, source_transfection_order_id="T3",
+                status="已合成", synthesis_order_id="S1", **shared,
+            ),
+            MolecularDetectionOrder(
+                detection_order_id="DET3", source_transfection_id=4, source_transfection_order_id="T4",
+                status="结题", **shared,
+            ),
+        ])
+        self.db.commit()
+        self._snapshot()
+        item = service.list_rows(self.db)["items"][0]
+        for key, expected in (("discovery_info", {"发现", "建库", "NGS"}), ("production_info", {"转染与表达", "检测与合成"})):
+            self.assertEqual(item[key]["total"], len(expected))
+            self.assertEqual({s["status"] for s in item[key]["statuses"]}, expected)
+
+    def test_synthesis_and_pending_affinity_are_exclusive_and_require_unfinished_assay(self):
+        row = self._row()
+        self._row(mouse_type="RN")
+        cases = [
+            {"status": "待下单"}, {"status": "构建中"}, {"status": "合成中"},
+            {"status": "待检测", "affinity_status": "亲和力待检测"},
+            {"status": "检测中", "affinity_status": "亲和力检测中"},
+            {"status": "检测中", "affinity_status": "亲和力待检测", "flow_status": "已完成"},
+            {"status": "待检测", "target_type": "分泌型"},
+            {"status": "已取消"}, {"status": "已完成", "affinity_status": "亲和力待检测"},
+            {"status": "待检测", "affinity_status": "亲和力不适用"},
+            {"status": "待检测", "assay_only": "流式"},
+            {"status": "合成中", "target_type": "多次穿膜"},
+            {"status": "待检测", "affinity_date": "2026-12-01"},
+            {"status": "检测中", "affinity_result": "正常"},
+            {"status": "检测中", "affinity_status": "亲和力已完成"},
+            {"status": "合成中", "affinity_status": "亲和力已完成"},
+        ]
+        for i, fields in enumerate(cases):
+            self.db.add(DiscoverySynthesisOrder(
+                synthesis_order_id=f"S{i}", target_codes=[row.snum.lower()], mouse_strain="RLB/C", **fields,
+            ))
+        self.db.commit()
+        self._snapshot()
+        items = {item["mouse_type"]: item for item in service.list_rows(self.db)["items"]}
+        self.assertEqual(items["RL"]["production_info"]["total"], 3)
+        self.assertEqual(items["RL"]["affinity_info"], {
+            "total": 4,
+            "statuses": [{"status": "亲和力待检测", "count": 3}, {"status": "亲和力检测中", "count": 1}],
+        })
+        self.assertEqual(items["RN"]["affinity_info"]["total"], 0)
+        self.assertEqual(items["RL"]["human_package_gap"], 2)
+
+    def test_persisted_only_on_read_and_single_refresh_is_scoped(self):
+        a, b = self._row(), self._row(mouse_type="RN")
+        project = SerumImmProject(experiment_id="E1", target_codes=[a.snum], mouse_strain="RL、RN", project_status="待采血")
+        self.db.add(project)
+        self.db.commit()
+        self.runs.return_value = {"items": {r.id: {
+            "total": 1, "latest_gm": "2026-12-16", "latest_beacon": None,
+            "statuses": [{"status": "可补未挑", "count": 1}], "tasks": [{"id": 10}],
+        } for r in (a, b)}}
+        self.assertEqual(self._snapshot(), {"total": 2, "vita": 2, "one": 2, "errors": []})
+        self.assertEqual(a.immune_ongoing_count, 1)
+        self.assertNotIn("tasks", a.one_run_detail)
+        self.assertEqual(a.one_run_pending_count, 1)
+        old = b.progress_updated_at, b.one_run_updated_at
+        project.project_status = "结题"
+        self.db.commit()
+        self.runs.reset_mock()
+        queries = []
+        event.listen(self.engine, "before_cursor_execute", lambda c, cur, stmt, *args: queries.append(stmt))
+        items = service.list_rows(self.db)["items"]
+        self.assertTrue(all(item["immune_info"]["total"] == 1 and item["one_run_info"]["total"] == 1 for item in items))
+        self.assertTrue(all("target_project_statistics" in sql for sql in queries))
+        saved = service.save_business(self.db, {"id": a.id, "owner": "甲"})
+        self.assertEqual(saved["immune_info"]["total"], 1)
+        self.runs.assert_not_called()
+        self.runs.return_value = {"items": {a.id: {"total": 0, "statuses": [], "tasks": []}}}
+        other_id = b.id
+        response = service.refresh_row(self.db, a.id, fetcher=lambda *_: dict.fromkeys(service.COUNT_FIELDS, 0))
+        self.assertEqual(response["progress"], {"total": 1, "vita": 1, "one": 1, "errors": []})
+        self.assertEqual(response["item"]["immune_info"]["total"], 0)
+        self.assertEqual(response["item"]["one_run_pending_count"], 0)
+        b = self.db.get(TargetProjectStatistics, other_id)
+        self.assertEqual((b.progress_updated_at, b.one_run_updated_at), old)
+        self.assertEqual((b.immune_ongoing_count, b.one_run_pending_count), (1, 1))
+        self.assertEqual(response["item"]["owner"], "甲")
+
+    def test_independent_failures_and_stale_batch_do_not_erase_data(self):
+        row = self._row()
+        self.runs.return_value = {"items": {row.id: {"total": 2, "statuses": []}}}
+        self._snapshot()
+        old_one = row.one_run_updated_at
+        self.runs.side_effect = TimeoutError()
+        self.db.add(SerumImmProject(experiment_id="X", target_codes=[row.snum], mouse_strain="RL", project_status="加免中"))
+        self.db.commit()
+        with self.assertLogs(snapshots.logger, "ERROR"):
+            outcome = self._snapshot()
+        self.assertEqual(len(outcome["errors"]), 1)
+        self.assertEqual((row.one_run_updated_at, row.one_run_pending_count, row.immune_ongoing_count), (old_one, 2, 1))
+        self.runs.side_effect = None
+        self.runs.return_value = {"items": {row.id: {"total": 3, "statuses": []}}}
+        with patch.object(snapshots.progress, "collect", side_effect=RuntimeError()), self.assertLogs(snapshots.logger, "ERROR"):
+            outcome = snapshots.refresh(self.db)
+        self.assertEqual((outcome["vita"], outcome["one"]), (0, 1))
+        self.assertEqual((row.immune_ongoing_count, row.one_run_pending_count), (1, 3))
+        rows = self.db.execute(select(TargetProjectStatistics.id, TargetProjectStatistics.snum, TargetProjectStatistics.mouse_type)).all()
+        self.assertEqual(snapshots._write(self.db, rows, {row.id: {"total": 0}}, "one", old_one - timedelta(seconds=1)), 0)
+        self.assertEqual(row.one_run_pending_count, 3)
+        self.assertEqual((row.statistics_version, row.human_package_gap), (0, 2))
+
+    def test_progress_refreshed_even_if_package_request_fails(self):
+        row = self._row()
+        self.runs.return_value = {"items": {row.id: {"total": 0, "statuses": []}}}
+
+        def fail(*_):
+            raise affinity_bind.AffinityBindError("分包请求失败")
+
+        row_id = row.id
+        with self.assertRaises(BusinessError):
+            service.refresh_row(self.db, row_id, fetcher=fail)
+        row = self.db.get(TargetProjectStatistics, row_id)
+        self.assertEqual(row.statistics_status, "FAILED")
+        self.assertEqual(row.human_existing_package_count, 8)
+        self.assertIsNotNone(row.progress_updated_at)
+        self.assertIsNotNone(row.one_run_updated_at)
 
     def test_expected_below_existing_gap_is_zero(self):
         row = self._row(human_existing_package_count=10, human_expected_package_count=0, human_package_gap=0)
@@ -164,6 +377,7 @@ class PackageStatsTests(DbTestCase):
         row = self._row(statistics_version=0)
 
         def fetch(_snum, _mouse):
+            self.assertFalse(self.db.in_transaction())
             return {
                 "human_binding_clone_count": 4,
                 "human_monkey_binding_clone_count": 2,
@@ -176,7 +390,7 @@ class PackageStatsTests(DbTestCase):
         self.assertEqual(saved["item"]["human_monkey_existing_package_count"], 2)
         self.assertEqual(saved["item"]["human_package_gap"], 9)
         self.assertEqual(saved["item"]["statistics_status"], "SUCCESS")
-        current = self.db.get(TargetProjectStatistics, row.id)
+        current = self.db.get(TargetProjectStatistics, saved["item"]["id"])
         self.assertFalse(service._claim(self.db, current, 0))
 
     def test_empty_candidate_list_does_not_clear(self):
@@ -240,7 +454,12 @@ class PackageStatsTests(DbTestCase):
         self.assertEqual(client.post("/api/discovery/package-stats/list", json={}).status_code, 403)
         perms["codes"] = frozenset({"discovery.page.workbench"})
         self.assertEqual(client.post("/api/discovery/package-stats/list", json={}).status_code, 403)
+        runs_url = "/api/discovery/package-stats/one-runs"
+        self.assertEqual(client.post(runs_url, json={"ids": [1]}).status_code, 403)
         perms["codes"] = frozenset({"discovery.page.package_stats"})
+        with patch("modules.discovery.package_stats.one_runs.page_runs", return_value={"items": {1: {"total": 0}}}):
+            self.assertEqual(client.post(runs_url, json={"ids": [1]}).json()["data"]["items"]["1"]["total"], 0)
+            self.assertEqual(client.post(runs_url, json={"ids": [1] * 201}).status_code, 422)
         res = client.post("/api/discovery/package-stats/list", json={})
         self.assertEqual(res.status_code, 200)
         item = res.json()["data"]["items"][0]
@@ -259,6 +478,12 @@ class PackageStatsTests(DbTestCase):
         )
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()["data"]["human_expected_package_count"], 11)
+
+        self._row(snum="B", human_existing_package_count=3)
+        res = client.post("/api/discovery/package-stats/list", json={
+            "sort_field": "human_existing_package_count", "sort_dir": "asc", "limit": 1,
+        })
+        self.assertEqual(res.json()["data"]["items"][0]["snum"], "B")
 
 
 if __name__ == "__main__":

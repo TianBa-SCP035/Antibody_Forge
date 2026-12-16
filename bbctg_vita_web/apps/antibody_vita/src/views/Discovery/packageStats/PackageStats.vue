@@ -2,7 +2,7 @@
   <div class="workbench-list-page" :class="{ 'is-list-table-locked': listTableLocked }">
     <WorkbenchPageHeader
       title="分包统计"
-      subtitle="按靶点和鼠型查看免疫实验、两类数据包的覆盖与缺口。未确认的统计值显示为「—」。"
+      subtitle="任务每 30 分钟汇总，悬停可看更新时间。各阶段可能重叠，不能相加估算包数。"
       :summary="summaryText"
     />
 
@@ -33,6 +33,16 @@
         <ElSelect v-model="listQuery.project_status" class="filter-select filter-status" clearable :value-on-clear="''" aria-label="课题状态" placeholder="全部课题状态" @change="search">
           <ElOption v-for="item in projectStatuses" :key="item" :label="item" :value="item" />
         </ElSelect>
+        <div class="package-sort">
+          <ElSelect v-model="listQuery.sort_field" aria-label="排序字段" @change="changeSort">
+            <template #prefix>排序</template>
+            <ElOption v-for="item in sortOptions" :key="item.key" :label="item.label" :value="item.key" />
+          </ElSelect>
+          <ElButton
+            :title="listQuery.sort_dir === 'desc' ? '切换为升序' : '切换为降序'"
+            @click="toggleSortDirection"
+          >{{ listQuery.sort_dir === 'desc' ? '↓ 降序' : '↑ 升序' }}</ElButton>
+        </div>
       </template>
     </WorkbenchKeywordFilter>
 
@@ -95,9 +105,9 @@
               </template>
             </ElTableColumn>
           </ElTableColumn>
-          <ElTableColumn label="免疫信息" width="204">
+          <ElTableColumn label="进行中免疫" width="151">
             <template #default="{ row }">
-              <div v-if="row.immune_info?.total" class="immune-info">
+              <div v-if="row.immune_info?.total" class="immune-info" :title="progressTimestamp(row)">
                 <span class="immune-total">共 {{ row.immune_info.total }} 项</span>
                 <ElTag
                   v-for="item in row.immune_info.statuses"
@@ -109,26 +119,54 @@
                   {{ item.status }} × {{ item.count }}
                 </ElTag>
               </div>
-              <span v-else class="cell-caption">—</span>
+              <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="上机任务" width="182">
+            <template #default="{ row }">
+              <div v-if="row.one_run_info?.total" class="run-info" :title="runTimestamp(row)">
+                <ElButton link type="primary" class="run-link" :loading="loadingRunId === row.id" @click="loadRuns(row)">
+                  上机任务 {{ row.one_run_info.total }} 条 ›
+                </ElButton>
+                <div v-if="row.one_run_info.latest_beacon" class="run-date">
+                  <span>最近 Beacon</span>{{ row.one_run_info.latest_beacon }}
+                </div>
+                <div v-if="row.one_run_info.latest_gm" class="run-date">
+                  <span>最近测序</span>{{ row.one_run_info.latest_gm }}
+                </div>
+                <div v-if="row.one_run_info.highlight" class="run-highlight">
+                  <ElTag :type="runTone(row.one_run_info.highlight.status)" size="small" effect="plain">
+                    {{ row.one_run_info.highlight.status }} × {{ row.one_run_info.highlight.count }}
+                  </ElTag>
+                  <span v-if="row.one_run_info.statuses.length > 1" class="cell-caption">+{{ row.one_run_info.statuses.length - 1 }} 种</span>
+                </div>
+              </div>
+              <span v-else class="cell-caption" :title="runTimestamp(row)">{{ row.one_run_updated_at ? '—' : '待更新' }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="转染、检测与合成" width="138" align="center">
+            <template #default="{ row }">
+              <div v-if="row.production_info?.total" class="stage-counts" :title="progressTimestamp(row)">
+                <div v-for="item in row.production_info.statuses" :key="item.status">
+                  <span>{{ item.status }}</span><strong>{{ item.count }}</strong>
+                </div>
+              </div>
+              <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="亲和力" width="110" align="center">
+            <template #default="{ row }">
+              <div v-if="row.affinity_info?.total" class="stage-counts" :title="progressTimestamp(row)">
+                <div v-for="item in row.affinity_info.statuses" :key="item.status">
+                  <span>{{ item.status === '亲和力待检测' ? '待检测' : '检测中' }}</span><strong>{{ item.count }}</strong>
+                </div>
+              </div>
+              <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn label="课题状态" min-width="152" align="center">
             <template #default="{ row }">
               <span v-if="row.project_status" class="state with-dot" :class="statusTone(row.project_status)">{{ row.project_status }}</span>
-              <span v-else class="cell-caption">—</span>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="统计状态" width="136" align="center">
-            <template #default="{ row }">
-              <ElTag class="list-status-tag" :type="statisticsTones[row.statistics_status] || 'info'" effect="plain">
-                {{ statisticsLabel(row) }}
-              </ElTag>
-              <div v-if="row.statistics_time" class="cell-caption">{{ row.statistics_time.slice(0, 16) }}</div>
-            </template>
-          </ElTableColumn>
-          <ElTableColumn label="提示" min-width="120">
-            <template #default="{ row }">
-              <span v-if="row.gap_hint" class="hint" :class="{ urgent: row.counts_confirmed }">{{ row.gap_hint }}</span>
               <span v-else class="cell-caption">—</span>
             </template>
           </ElTableColumn>
@@ -154,6 +192,55 @@
         </ElTable>
       </div>
     </WorkbenchTableCard>
+
+    <WorkbenchDrawer
+      v-if="runRow"
+      :model-value="true"
+      :row="runRow"
+      :navigation="false"
+      :title="`上机任务 · ${runRow.name} · ${runRow.mouse_type}`"
+      :meta="`${runRow.snum} · 实时查询 ${runDetail.total} 条，列表汇总 ${runRow.one_run_info.total} 条，按最近上机日期排序`"
+      size="min(1160px, 96vw)"
+      @update:model-value="closeRuns"
+    >
+      <template #before-fields>
+        <div class="run-statuses">
+          <ElTag v-for="item in runDetail.statuses" :key="item.status" :type="runTone(item.status)" effect="plain">
+            {{ item.status }} × {{ item.count }}
+          </ElTag>
+        </div>
+        <ElTable :data="runDetail.tasks" row-key="id" border stripe max-height="70vh">
+          <ElTableColumn prop="id" label="任务 ID" width="84" fixed />
+          <ElTableColumn label="Beacon 上机" width="120">
+            <template #default="{ row }">{{ row.beacon_dates.join('、') || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="测序上机" width="118">
+            <template #default="{ row }">{{ row.gm_dates.join('、') || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="挑选状态" width="154">
+            <template #default="{ row }">
+              <ElTag v-if="row.choosestate" :type="runTone(row.choosestate)" effect="plain" size="small">{{ row.choosestate }}</ElTag>
+              <span v-else class="cell-caption">未填</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="可挑数量" width="92">
+            <template #default="{ row }">{{ row.maychoosenum || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="类型" width="96">
+            <template #default="{ row }">{{ row.datatype || '—' }}</template>
+          </ElTableColumn>
+          <ElTableColumn label="项目 ID / 项目编号" min-width="248">
+            <template #default="{ row }">
+              <div>{{ row.projectid || '—' }}</div>
+              <div class="cell-caption">{{ row.projectcode || '—' }}</div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="送合成转码" min-width="160">
+            <template #default="{ row }">{{ row.synthesiscode || '—' }}</template>
+          </ElTableColumn>
+        </ElTable>
+      </template>
+    </WorkbenchDrawer>
 
     <ElDialog
       v-if="editor && canEdit"
@@ -200,23 +287,47 @@ import { ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessa
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
+import WorkbenchDrawer from '#/components/workbench/WorkbenchDrawer.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
-import { fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
+import { fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { getSerumProjectStatusTagType } from '#/utils/serumProjectStatus'
 
 const PAGE_SIZES = [20, 50, 100, 200]
+const RUN_TONES = {
+  可补未挑: 'danger',
+  已上机未挑选: 'primary',
+  可补已挑未出结果: 'warning',
+  有挑选未出结果: 'warning',
+}
 const COUNT_FIELDS = [
   { key: 'human_expected_package_count', label: '人数据包预期' },
   { key: 'human_monkey_expected_package_count', label: '人&猴数据包预期' },
 ]
+const SORT_OPTIONS = [
+  { key: 'human_existing_package_count', label: '人现有包数' },
+  { key: 'human_monkey_existing_package_count', label: '人&猴现有包数' },
+  { key: 'human_package_gap', label: '人数据包缺口' },
+  { key: 'human_monkey_package_gap', label: '人&猴数据包缺口' },
+  ...COUNT_FIELDS,
+  { key: 'human_binding_clone_count', label: '人结合克隆数' },
+  { key: 'human_monkey_binding_clone_count', label: '人&猴结合克隆数' },
+  { key: 'name', label: '靶点名称', text: true },
+  { key: 'snum', label: '靶点编号', text: true },
+  { key: 'mouse_type', label: '鼠型', text: true },
+  { key: 'owner', label: '负责人', text: true },
+  { key: 'project_status', label: '课题状态', text: true },
+]
 function emptyQuery(limit = 50) {
-  return { page: 1, limit, view: 'all', keyword: '', owner: '', mouse_type: '', project_status: '' }
+  return {
+    page: 1, limit, view: 'all', keyword: '', owner: '', mouse_type: '', project_status: '',
+    sort_field: SORT_OPTIONS[0].key, sort_dir: 'desc',
+  }
 }
 function emptySummary() {
   return { rows: 0, targets: 0, human_gap: 0, dual_gap: 0, human_existing: 0, human_expected: 0, dual_existing: 0, dual_expected: 0, linkage: 0 }
@@ -230,14 +341,6 @@ const STATUS_TONE = {
   可补已挑未出结果: 'waiting',
   已上机未挑选: 'fresh',
 }
-const STATISTICS_LABEL = {
-  PENDING: '待统计',
-  RUNNING: '统计中',
-  SUCCESS: '已统计',
-  NO_DATA: '无记录',
-  FAILED: '统计失败',
-}
-
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin],
@@ -254,6 +357,7 @@ export default {
     ElTable,
     ElTableColumn,
     ElTag,
+    WorkbenchDrawer,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchStatusTiles,
@@ -264,6 +368,10 @@ export default {
       loading: false,
       loadFailed: false,
       list: [],
+      runDetail: null,
+      loadingRunId: null,
+      detailVersion: 0,
+      runRow: null,
       total: 0,
       listQuery: emptyQuery(),
       pageSizes: PAGE_SIZES,
@@ -273,11 +381,11 @@ export default {
       editor: null,
       saving: false,
       countFields: COUNT_FIELDS,
+      sortOptions: SORT_OPTIONS,
       summary: emptySummary(),
       mouseOptions: ['RM', 'RL', 'RN'],
       projectStatuses: PROJECT_STATUSES,
       ownerOptions: OWNER_OPTIONS,
-      statisticsTones: { PENDING: 'warning', RUNNING: 'primary', SUCCESS: 'success', FAILED: 'danger' },
     }
   },
   computed: {
@@ -346,6 +454,7 @@ export default {
   },
   deactivated() {
     this.deactivatePackageLeaveGuard()
+    this.closeRuns()
     this.cancelEdit()
   },
   beforeUnmount() {
@@ -378,6 +487,7 @@ export default {
       const current = this.listRequest.peek()
       if (await pending || !current()) return
       this.loadFailed = true
+      this.closeRuns()
       this.list = []
       this.total = 0
       this.summary = emptySummary()
@@ -385,10 +495,67 @@ export default {
     onPageLoaded(data) {
       this.loadFailed = false
       this.summary = { ...emptySummary(), ...data?.summary }
+      this.closeRuns()
+      for (const { one_run_info: info } of this.list) {
+        if (!info?.total) continue
+        const states = new Map(info.statuses.map(item => [item.status, item]))
+        info.highlight = states.get(Object.keys(RUN_TONES).find(status => states.has(status))) || info.statuses[0]
+      }
+    },
+    progressTimestamp(row) {
+      return row.progress_updated_at ? `Vita 统计于 ${row.progress_updated_at}` : 'Vita 在途统计尚未更新'
+    },
+    runTimestamp(row) {
+      return row.one_run_updated_at ? `ONE 统计于 ${row.one_run_updated_at}` : 'ONE 上机统计尚未更新'
+    },
+    runTone(status) {
+      return RUN_TONES[status] || 'info'
+    },
+    closeRuns() {
+      this.detailVersion++
+      this.loadingRunId = null
+      this.runRow = null
+      this.runDetail = null
+    },
+    async loadRuns(row) {
+      if (this.loadingRunId === row.id) return
+      this.closeRuns()
+      const version = this.detailVersion
+      const current = this.listRequest.peek()
+      this.loadingRunId = row.id
+      try {
+        const data = await fetchPackageRuns([row.id])
+        if (!current() || version !== this.detailVersion) return
+        if (data.unconfigured) {
+          ElMessage.warning('ONE 未配置，暂时无法读取实时明细')
+          return
+        }
+        if (!data.items?.[row.id]) {
+          ElMessage.warning('没有找到该分包记录，请重新查询')
+          return
+        }
+        this.runDetail = data.items[row.id]
+        this.runRow = row
+      } catch (error) {
+        if (current() && version === this.detailVersion) {
+          notifyApiError(error, { messages: { default: '加载 ONE 上机明细失败，请重试' } })
+        }
+      } finally {
+        if (version === this.detailVersion) this.loadingRunId = null
+      }
     },
     search() {
       this.listQuery.keyword = this.keyword.trim()
       this.listQuery.owner = this.owner.trim()
+      this.handleFilter()
+    },
+    changeSort(field) {
+      this.listQuery.sort_field = field
+      this.listQuery.sort_dir = SORT_OPTIONS.find(item => item.key === field)?.text ? 'asc' : 'desc'
+      this.handleFilter()
+    },
+    toggleSortDirection() {
+      this.listQuery.sort_dir = this.listQuery.sort_dir === 'desc' ? 'asc' : 'desc'
       this.handleFilter()
     },
     reset() {
@@ -409,9 +576,6 @@ export default {
     },
     statusTone(status) {
       return STATUS_TONE[status] || 'fresh'
-    },
-    statisticsLabel(row) {
-      return STATISTICS_LABEL[row.statistics_status] || '待统计'
     },
     coverageNote(existing, expected) {
       if (!expected) return '暂无可计算的预期包'
@@ -451,7 +615,8 @@ export default {
       if (!this.canEdit || this.refreshing.has(row.id) || this.editor?.id === row.id) return
       this.refreshing.add(row.id)
       try {
-        await refreshPackageStats(row.id)
+        const result = await refreshPackageStats(row.id)
+        if (result?.progress?.errors?.length) ElMessage.warning(result.progress.errors.join('，'))
       } catch (error) {
         notifyApiError(error, { messages: { default: '刷新分包统计失败' } })
       } finally {
@@ -489,6 +654,23 @@ export default {
 
 .filter-view {
   width: 176px;
+}
+
+.package-sort {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  width: 296px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.package-sort .el-select {
+  min-width: 0;
+}
+
+.package-sort .el-button {
+  padding-inline: 10px;
 }
 
 .package-actions {
@@ -529,6 +711,11 @@ export default {
 }
 
 @container (max-width: 740px) {
+  .package-sort {
+    grid-column: span 2;
+    width: 100%;
+  }
+
   .package-filters {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -557,6 +744,10 @@ export default {
 }
 
 @container (max-width: 315px) {
+  .package-sort {
+    grid-column: 1 / -1;
+  }
+
   .package-filters {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -636,6 +827,61 @@ export default {
   background: var(--el-color-success-light-9);
 }
 
+.stage-counts {
+  display: grid;
+  gap: 3px;
+  font-size: var(--list-caption-font-size);
+  line-height: 20px;
+}
+
+.stage-counts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  align-items: baseline;
+  color: var(--el-text-color-regular);
+}
+
+.stage-counts strong {
+  color: var(--el-color-primary-dark-2);
+  font-size: var(--el-font-size-base);
+}
+
+.run-info {
+  display: grid;
+  gap: 3px;
+  justify-items: start;
+}
+
+.run-link {
+  padding: 0;
+  font-weight: 600;
+}
+
+.run-date {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  font-size: var(--list-caption-font-size);
+  line-height: 18px;
+}
+
+.run-date span {
+  color: var(--el-text-color-secondary);
+}
+
+.run-highlight,
+.run-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.run-statuses {
+  margin-bottom: 12px;
+}
+
 .immune-info {
   display: flex;
   flex-wrap: wrap;
@@ -677,14 +923,6 @@ export default {
 .state.available { color: var(--el-color-primary-dark-2); }
 .state.exhausted { color: var(--el-color-success-dark-2); }
 .state.fresh { color: var(--vita-king-text); }
-
-.hint {
-  display: block;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.hint.urgent { color: var(--el-color-danger-dark-2); }
 
 .list-data-table :deep(thead.is-group th.pkg-human) {
   background: var(--el-color-primary-light-9);

@@ -12,6 +12,7 @@ import jobs.registry as registry
 from models.system import SysFeatureFlag
 from modules.registry import FEATURE_INDEX
 from modules.system.features import (
+    build_job_trigger,
     get_job_schedule,
     is_feature_enabled,
     list_feature_flags,
@@ -47,6 +48,16 @@ class FeatureFlagTests(DbTestCase):
         self.assertEqual(items[code]["config"]["path"], "/discovery/synthesis-progress")
         self.assertFalse(items[code]["visible"])
         self.assertEqual(items[code]["sort_order"], 8)
+
+    def test_package_progress_every_half_hour_including_saved_schedule(self):
+        code = "job.discovery_package_progress"
+        enabled, config = get_job_schedule(self.db, code)
+        self.assertTrue(enabled)
+        self.assertEqual(build_job_trigger(config).interval.total_seconds(), 1800)
+        self.assertEqual((config["hour"], config["minute"]), (0, 0))
+        self.assertEqual(registry.get_scheduled_job(code)["id"], "discovery_package_progress")
+        save_feature_flag(self.db, {"code": code, "enabled": True, "visible": True, "config": config})
+        self.assertEqual(get_job_schedule(self.db, code), (True, config))
 
     def test_saved_overrides_merge_with_declaration(self):
         saved = save_feature_flag(self.db, {

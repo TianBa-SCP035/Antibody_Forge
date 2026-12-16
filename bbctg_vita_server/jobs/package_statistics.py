@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from modules.discovery.package_stats import snapshots
 from modules.discovery.package_stats.service import run_batch
 from modules.system.features import run_recorded_job
 
@@ -23,3 +24,19 @@ def _summary(result: dict) -> str:
 
 def package_statistics_job() -> None:
     run_recorded_job(JOB_CODE, JOB_NAME, _sync, summarize=_summary)
+
+
+def _progress_summary(result: dict) -> str:
+    return f"共 {result['total']} 行，Vita 更新 {result['vita']} 行，ONE 更新 {result['one']} 行"
+
+
+def _refresh_progress(db: Session) -> dict:
+    result = snapshots.refresh(db)
+    if result["errors"]:
+        # 已成功来源独立提交，失败记录同时报告两路更新行数。
+        raise RuntimeError("，".join([_progress_summary(result), *result["errors"]]))
+    return result
+
+
+def package_progress_job() -> None:
+    run_recorded_job("job.discovery_package_progress", "分包在途统计", _refresh_progress, summarize=_progress_summary)

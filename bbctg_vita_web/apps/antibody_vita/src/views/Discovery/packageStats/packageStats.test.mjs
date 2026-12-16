@@ -22,6 +22,7 @@ function page({ edit = true, pageAccess = true, ...api } = {}) {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
     useUserStore: () => ({ userInfo: { permissions } }),
     hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, ElMessage: { warning() {} }, notifyApiError() {},
+    fetchPackageRuns: async () => ({ items: {} }),
     fetchPackageStats: async () => ({ items: [row], total: 1, summary: { rows: 1 } }),
     ...api,
   }
@@ -56,6 +57,17 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.equal(editWithoutPage.canEdit, false)
 })
 
+test('任务列平级显示，隐藏统计状态和提示，保留课题状态与反馈', () => {
+  const table = descriptor.template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
+  for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力', '课题状态', 'PM 反馈信息']) {
+    assert.ok(table.includes(`label="${label}"`))
+  }
+  for (const key of ['immune_info', 'one_run_info', 'production_info', 'affinity_info']) {
+    assert.ok(table.includes(`row.${key}.statuses`))
+  }
+  assert.doesNotMatch(table, /label="(?:在途任务|发现与建库|ONE 上机任务|统计状态|提示)"|row\.(?:discovery_info|statistics_status|gap_hint)/)
+})
+
 test('两类缺口单独筛选、重复点击取消；重置保留合法分页大小', async () => {
   const calls = []
   const vm = page({ fetchPackageStats: async query => { calls.push(query); return { total: 0 } } })
@@ -68,8 +80,34 @@ test('两类缺口单独筛选、重复点击取消；重置保留合法分页�
   vm.reset()
   await flush()
   assert.deepEqual(calls.map(item => item.view), ['human', 'dual', 'all', 'all'])
-  assert.deepEqual(calls[0], { keyword: '示例', owner: '甲', mouse_type: 'RN', view: 'human', project_status: '', limit: 100, page: 1 })
-  assert.deepEqual(calls[3], { keyword: '', owner: '', mouse_type: '', view: 'all', project_status: '', limit: 100, page: 1 })
+  assert.deepEqual(calls[0], { keyword: '示例', owner: '甲', mouse_type: 'RN', view: 'human', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
+  assert.deepEqual(calls[3], { keyword: '', owner: '', mouse_type: '', view: 'all', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
+})
+
+test('默认人现有包数降序，切换字段和方向回首页，翻页保留，重置恢复', async () => {
+  const calls = []
+  const vm = page({ fetchPackageStats: async query => { calls.push(query); return { total: 120 } } })
+  vm.start()
+  vm.listQuery.mouse_type = 'RL'
+  vm.listQuery.page = 3
+  vm.keyword = '尚未查询'
+  vm.changeSort('human_monkey_package_gap')
+  vm.toggleSortDirection()
+  vm.handleCurrentChange(2)
+  vm.changeSort('name')
+  vm.reset()
+  await flush()
+  assert.deepEqual(calls.map(q => [q.sort_field, q.sort_dir, q.page]), [
+    ['human_existing_package_count', 'desc', 1],
+    ['human_monkey_package_gap', 'desc', 1],
+    ['human_monkey_package_gap', 'asc', 1],
+    ['human_monkey_package_gap', 'asc', 2],
+    ['name', 'asc', 1],
+    ['human_existing_package_count', 'desc', 1],
+  ])
+  assert.equal(calls[1].mouse_type, 'RL')
+  assert.equal(calls[1].keyword, '')
+  assert.equal(calls[5].mouse_type, '')
 })
 
 test('翻页过期失败不清结果，当前失败不显示可误编的旧行，重试恢复', async () => {
@@ -157,4 +195,70 @@ test('多行刷新各自结束，不吞其他行正在编辑的草稿，不自�
   assert.equal(vm.changed, true)
   vm.cancelEdit()
   assert.equal(vm.list[0].pm_feedback, '原文')
+})
+
+test('列表使用已保存的上机汇总，只在点击时读取该行明细，翻页后丢弃旧请求', async () => {
+  const old = Promise.withResolvers()
+  const requests = []
+  const vm = page({
+    edit: false,
+    fetchPackageStats: async query => ({
+      items: [{ id: query.page, one_run_info: { total: 5, statuses: [
+        { status: '有挑选未出结果', count: 4 }, { status: '可补未挑', count: 1 },
+      ] } }], total: 80,
+    }),
+    fetchPackageRuns: async ids => {
+      requests.push(ids)
+      if (ids[0] === 1) return old.promise
+      return { items: { 2: { total: 4, statuses: [], tasks: [] } } }
+    },
+  })
+  await vm.getList()
+  assert.deepEqual(requests, [])
+  assert.equal(vm.list[0].one_run_info.highlight.status, '可补未挑')
+  const loading = vm.loadRuns(vm.list[0])
+  assert.equal(vm.loadingRunId, 1)
+  vm.listQuery.page = 2
+  await vm.getList()
+  await vm.loadRuns(vm.list[0])
+  old.resolve({ items: { 1: { total: 2 } } })
+  await loading
+  assert.deepEqual(requests, [[1], [2]])
+  assert.equal(vm.runRow.id, 2)
+  assert.equal(vm.runDetail.total, 4)
+  assert.equal(vm.list[0].one_run_info.total, 5)
+  assert.equal(vm.canEdit, false)
+})
+
+test('ONE 明细失败或未配置时保留汇总，允许重新打开，实时为零仍可查看', async () => {
+  let attempt = 0
+  const vm = page({
+    fetchPackageStats: async () => ({ items: [{ id: 1, one_run_info: { total: 2, statuses: [] } }], total: 1 }),
+    fetchPackageRuns: async () => {
+      if (++attempt === 1) throw new Error('offline')
+      if (attempt === 2) return { unconfigured: true }
+      return { items: { 1: { total: 0, statuses: [], tasks: [] } } }
+    },
+  })
+  await vm.getList()
+  await vm.loadRuns(vm.list[0])
+  assert.equal(vm.loadingRunId, null)
+  assert.equal(vm.runRow, null)
+  await vm.loadRuns(vm.list[0])
+  assert.equal(vm.runRow, null)
+  await vm.loadRuns(vm.list[0])
+  assert.equal(vm.runDetail.total, 0)
+  assert.equal(vm.list[0].one_run_info.total, 2)
+})
+
+test('手动刷新提示部分来源失败，仍重新加载已保存的数据', async () => {
+  const warnings = []
+  const vm = page({
+    ElMessage: { warning: text => warnings.push(text) },
+    refreshPackageStats: async () => ({ progress: { errors: ['上机统计未更新'] } }),
+  })
+  await vm.refresh(row)
+  await flush()
+  assert.deepEqual(warnings, ['上机统计未更新'])
+  assert.equal(vm.list[0].id, 1)
 })

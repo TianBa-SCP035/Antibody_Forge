@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import json
-from collections import Counter
 from types import SimpleNamespace
 
-from sqlalchemy import String, cast, func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from core.errors import BusinessError, NotFoundError
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
-from models.immunology import SerumImmProject
 from models.target import Target
+from modules.discovery.package_stats import snapshots
 from utils.clock import now_local
-from utils.filter_values import coerce_target_codes
-from utils.normalize import split_tokens
 
 MOUSE_TYPES = affinity_bind.MOUSE_TYPES
 LINKAGE_STATUSES = frozenset({"可补挑的都补完", "不可补挑"})
@@ -29,6 +25,12 @@ PROJECT_STATUSES = (
 )
 CONFIRMED = frozenset({"SUCCESS", "NO_DATA"})
 COUNT_FIELDS = affinity_bind.COUNT_FIELDS
+DEFAULT_SORT_FIELD = "human_existing_package_count"
+CONFIRMED_SORT_FIELDS = frozenset((*COUNT_FIELDS, "human_package_gap", "human_monkey_package_gap"))
+TEXT_SORT_FIELDS = frozenset({"name", "snum", "mouse_type", "owner", "project_status"})
+SORT_FIELDS = CONFIRMED_SORT_FIELDS | TEXT_SORT_FIELDS | {
+    "human_expected_package_count", "human_monkey_expected_package_count",
+}
 
 
 def gap_value(expected: int, existing: int) -> int:
@@ -62,50 +64,15 @@ def _pair(snum: str, mouse: str) -> tuple[str, str]:
     return (snum or "").strip().upper(), (mouse or "").strip().upper()
 
 
-def _immune_counts(db: Session, rows: list[TargetProjectStatistics]) -> dict[tuple[str, str], Counter[str]]:
-    """只查当前页的靶点。一个实验在每个靶点、鼠型组合下只计一次。"""
-    counts = {_pair(row.snum, row.mouse_type): Counter() for row in rows}
-    if not counts:
-        return counts
-
-    codes = sorted({code for code, _ in counts if code})
-    project = SerumImmProject
-    projects = db.query(
-        project.target_codes, project.mouse_strain_category, project.mouse_strain, project.project_status
-    ).filter(
-        or_(project.project_status.is_(None), project.project_status != "deleted"),
-        func.json_overlaps(func.upper(func.nullif(cast(project.target_codes, String), "null")), json.dumps(codes)),
-    )
-    for target_codes, category, strain, status in projects:
-        targets = {code.upper() for code in coerce_target_codes(target_codes)}
-        # 归类鼠型可同时含 RN、RN-KO、RN-VM 等，老记录可能只填了品系。
-        mice = {part[:2].upper() for part in (split_tokens(category) or split_tokens(strain))}
-        for code in targets:
-            for mouse in mice.intersection(MOUSE_TYPES):
-                if (code, mouse) in counts:
-                    counts[code, mouse][(status or "").strip() or "未填状态"] += 1
-    return counts
-
-
-def _row_dict(row: TargetProjectStatistics, immune_counts: Counter[str]) -> dict:
+def _row_dict(row: TargetProjectStatistics) -> dict:
     item = row.to_dict()
-    item["immune_info"] = {
-        "total": sum(immune_counts.values()),
-        "statuses": [
-            {"status": status, "count": count}
-            for status, count in sorted(immune_counts.items(), key=lambda pair: (-pair[1], pair[0]))
-        ],
-    }
+    for key in ("immune_info", "discovery_info", "production_info", "affinity_info"):
+        item[key] = (row.progress_detail or {}).get(key, {"total": 0, "statuses": []})
     confirmed = counts_confirmed(row)
     item["counts_confirmed"] = confirmed
     item["needs_linkage"] = needs_linkage(row)
     item["gap_hint"] = gap_hint(row.human_package_gap or 0, row.human_monkey_package_gap or 0) if confirmed else ""
     return item
-
-
-def _row_dicts(db: Session, rows: list[TargetProjectStatistics]) -> list[dict]:
-    counts = _immune_counts(db, rows)
-    return [_row_dict(row, counts[_pair(row.snum, row.mouse_type)]) for row in rows]
 
 
 def sync_base_rows(db: Session) -> dict:
@@ -175,6 +142,26 @@ def _filtered(db: Session, params: dict):
     return query
 
 
+def _list_order(params: dict):
+    stats = TargetProjectStatistics
+    field = params.get("sort_field") or DEFAULT_SORT_FIELD
+    direction = params.get("sort_dir") or "desc"
+    if field not in SORT_FIELDS or direction not in ("asc", "desc"):
+        field, direction = DEFAULT_SORT_FIELD, "desc"
+    column = getattr(stats, field)
+    if field in CONFIRMED_SORT_FIELDS:
+        # 与页面显示一致，未统计的「—」排在真实的 0 之后，失败或统计中仍可用上次成功值。
+        confirmed = or_(
+            stats.statistics_status.in_(tuple(CONFIRMED)),
+            stats.statistics_status.in_(("FAILED", "RUNNING")) & stats.statistics_time.isnot(None),
+        )
+        column = case((confirmed, column))
+    elif field in TEXT_SORT_FIELDS:
+        column = func.nullif(func.trim(column), "")
+    ordered = column.asc() if direction == "asc" else column.desc()
+    return column.is_(None), ordered, stats.name, stats.mouse_type, stats.id
+
+
 def list_rows(db: Session, params: dict | None = None) -> dict:
     params = params or {}
     query = _filtered(db, params)
@@ -182,7 +169,7 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
     page = max(int(params.get("page") or 1), 1)
     limit = min(max(int(params.get("limit") or 50), 1), 200)
     rows = (
-        query.order_by(TargetProjectStatistics.name, TargetProjectStatistics.mouse_type, TargetProjectStatistics.id)
+        query.order_by(*_list_order(params))
         .offset((page - 1) * limit)
         .limit(limit)
         .all()
@@ -210,7 +197,7 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
         func.count(TargetProjectStatistics.id), func.count(func.distinct(TargetProjectStatistics.snum))
     ).one()
     return {
-        "items": _row_dicts(db, rows),
+        "items": [_row_dict(row) for row in rows],
         "total": total,
         "page": page,
         "limit": limit,
@@ -263,7 +250,7 @@ def save_business(db: Session, payload: dict) -> dict:
     _apply_gaps(row)
     db.commit()
     db.refresh(row)
-    return _row_dicts(db, [row])[0]
+    return _row_dict(row)
 
 
 def _count(value, label: str) -> int:
@@ -351,16 +338,18 @@ def refresh_row(db: Session, row_id: int, *, fetcher=affinity_bind.package_stati
     if not _claim(db, target, version):
         raise BusinessError("这条统计正在被更新，请稍后再试")
     claimed = version + 1
+    # 两路任务汇总独立提交，分包接口失败时仍保留已更新的结果。
+    progress = snapshots.refresh(db, target.id)
     # 同步 HTTP 请求前归还连接，避免外部接口慢响应期间占住数据库连接或事务。
     db.close()
     try:
         counts = fetcher(target.snum, target.mouse_type)
     except affinity_bind.AffinityBindError as exc:
         _write_failure(db, target, claimed, str(exc))
-        raise BusinessError(str(exc)) from exc
+        raise BusinessError("，".join([str(exc), *progress["errors"]])) from exc
     wrote = _write_counts(db, target, claimed, counts, "SUCCESS")
     db.expire_all()
-    return {"skipped": not wrote, "item": _row_dicts(db, [_get_row(db, target.id)])[0]}
+    return {"skipped": not wrote, "item": _row_dict(_get_row(db, target.id)), "progress": progress}
 
 
 def _mark_no_data(db: Session, row: TargetProjectStatistics) -> str:

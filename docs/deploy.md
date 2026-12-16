@@ -44,7 +44,7 @@ Windows： 无需路径约定，固定环境为 local。
 | `PROTEIN_GENE_API_URL` / `PROTEIN_GENE_API_KEY` | 蛋白基因名接口（李宗强，`POST {"protein_names":[...]}`，密钥放请求头 `X-API-Key`）；转染导入只填蛋白名称、转染表里又没有时按名称查重轻链。留空则只查转染表。分包统计复用这把密钥 |
 | `ONE_AFFINITY_BIND_BASE_URL` | ONE 亲和力分包统计前缀，例如 `http://主机:端口/api/affinity-bind-search`。留空则每日任务跳过，页面单行刷新会提示未配置 |
 | `YUNZHIJIA_*` | 云之家（可选） |
-| `CELL_DB_URL` / `EMPLOYEE_DB_URL` / `ONE_DB_URL` | 外部只读库（可选）；分别提供细胞库存、员工与靶点主数据、One 合成订单与交付进度 |
+| `CELL_DB_URL` / `EMPLOYEE_DB_URL` / `ONE_DB_URL` | 外部只读库（可选），分别提供细胞库存、员工与靶点主数据、ONE 合成订单与交付进度及分包统计上机信息。上机信息需要读取 `one_task_ngs_task` |
 | `LABILLION_BASE_URL` / `LABILLION_USERNAME` / `LABILLION_PASSWORD` / `LABILLION_PLATFORM_ID` | 镁伽 Labillion（可选；URL 留空则不推送。配了 URL 后用户名、密码和 `PUBLIC_API_BASE_URL` 必填。`PLATFORM_ID` 是登录后请求头 `Platform`） |
 | `PUBLIC_API_BASE_URL` | 本系统对外 API 根，用于生成下发 Payload 的 `replyAddress` |
 | `DRM_*` | 文件导出与下载必需。`DRM_ENABLED=true`，配置 `DRM_SERVER_HOST` / `DRM_SERVER_PORT` / `DRM_USER_ID` / `DRM_PASSWORD`，并开启系统功能开关 |
@@ -195,6 +195,9 @@ sudo apt install -y libreoffice
 | `discovery_supernatant_pull` | 每隔 2 小时 | 合成日期过了 7 天仍没收到上清推送的合成到货工单，向合成公司查询上清板布局并入库，每次最多 40 单；未配 `SUPERNATANT_QUERY_URLS` 或令牌时 skip |
 | `lnp_weekly_push` | 每周一 09:00 | 刷新库里已有的未确认 LNP 行，不新建、不删除；已确认的不改。新行在免疫 LNP 下单中转确认后才写入，状态为已确认 |
 | `discovery_package_statistics` | 03:10 | 按靶点补三种鼠型，向 ONE 拉取亲和力分包四项计数。未配 `ONE_AFFINITY_BIND_BASE_URL` 或清单失败时不改已有计数 |
+| `discovery_package_progress` | 每 30 分钟，整点和半点 | 独立刷新已有分包行的 Vita 在途统计和 ONE 上机汇总。任一来源失败时保留其上次结果，另一路正常写入 |
+
+分包在途统计批量写入使用 MySQL 8 的 `JSON_TABLE`。部署新版后端前，已有库须按 [建表定义](./vita-database.sql) 给 `target_project_statistics` 补齐从 `immune_ongoing_count` 到 `one_run_updated_at` 的 15 个字段。缺列会导致列表查询失败，`create_all` 不会给旧表补列。确认 `ONE_DB_URL` 可读 `one_task_ngs_task` 后，可在系统功能页立即执行「分包在途统计」完成首次回填，核对任务日志中的两路更新行数。
 
 每个任务（含「立即执行」）运行前先取 MySQL `GET_LOCK`，取不到就跳过并记日志，所以即使误开了多个后端进程也不会重复执行；但仍建议只让一个进程开调度。
 

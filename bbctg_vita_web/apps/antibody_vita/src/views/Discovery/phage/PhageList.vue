@@ -1,9 +1,9 @@
 <script>
 import { useUserStore } from '@vben/stores';
-import { InfoFilled, Plus } from '@element-plus/icons-vue';
+import { Edit, InfoFilled, Plus } from '@element-plus/icons-vue';
 import { ElButton, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 
-import { downloadPhageFile, listPhageRecords, PHAGE_CREATE, PHAGE_PAGE } from '#/api/discoveryPhage';
+import { downloadPhageFile, listPhageRecords, PHAGE_CREATE, PHAGE_EDIT, PHAGE_PAGE } from '#/api/discoveryPhage';
 import WorkbenchHeaderMenu from '#/components/workbench/WorkbenchHeaderMenu.vue';
 import workbenchHeaderMenuMixin, {
   WorkbenchHeaderFilterChip,
@@ -27,7 +27,7 @@ export default {
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Plus, phageColumns, userStore: useUserStore(),
+      Edit, Plus, phageColumns, userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
   },
@@ -38,6 +38,7 @@ export default {
       upload: null,
       loading: false,
       createVisible: false,
+      editingRecord: null,
       listQuery: {
         page: 1, limit: 20, sort_field: '', sort_dir: '',
         target_name: '', mouse_strain: '', project_status: '',
@@ -49,6 +50,9 @@ export default {
     canCreate() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_CREATE);
     },
+    canEdit() {
+      return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_EDIT);
+    },
     quickFilters() {
       const { fields, ...bindings } = this.quickFilterBind;
       return { ...bindings, fields: fields.filter(field => field.key !== 'target_name') };
@@ -56,6 +60,9 @@ export default {
   },
   mounted() {
     this.loadRecords();
+  },
+  activated() {
+    if (!this.loading) this.loadRecords();
   },
   methods: {
     async loadRecords() {
@@ -81,6 +88,16 @@ export default {
     search() {
       this.closeHeaderMenu();
       this.getList(1);
+    },
+    openForm(record = null) {
+      this.editingRecord = record;
+      this.createVisible = true;
+    },
+    updateRecord(record) {
+      const index = this.records.findIndex(item => item.id === record.id);
+      if (index !== -1) this.records[index] = phageRow(record);
+      this.getList();
+      ElMessage.success('已保存');
     },
     addRecord(record) {
       this.records.unshift(phageRow(record));
@@ -118,7 +135,7 @@ export default {
       subtitle="噬菌体记录与质控附件"
       :total="total"
     >
-      <ElButton v-if="canCreate" type="primary" :disabled="!upload" :icon="Plus" @click="createVisible = true">
+      <ElButton v-if="canCreate" type="primary" :disabled="!upload" :icon="Plus" @click="openForm()">
         新增
       </ElButton>
     </WorkbenchPageHeader>
@@ -189,6 +206,13 @@ export default {
             <template v-else>{{ row[column.field] || '—' }}</template>
           </template>
         </ElTableColumn>
+        <ElTableColumn v-if="canEdit" label="操作" fixed="right" align="center" width="100">
+          <template #default="{ row }">
+            <ElButton type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click.stop="openForm(row)">
+              编辑
+            </ElButton>
+          </template>
+        </ElTableColumn>
         <template #empty>
           <span v-if="loading">加载中…</span>
           <ElButton v-else-if="!upload" link type="primary" @click="loadRecords">加载失败，点击重试</ElButton>
@@ -197,7 +221,14 @@ export default {
       </ElTable>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
-    <PhageCreateDialog v-if="canCreate && upload" v-model="createVisible" :upload="upload" @created="addRecord" />
+    <PhageCreateDialog
+      v-if="(canCreate || canEdit) && upload"
+      v-model="createVisible"
+      :record="editingRecord"
+      :upload="upload"
+      @created="addRecord"
+      @updated="updateRecord"
+    />
   </div>
 </template>
 

@@ -3,6 +3,9 @@
 import copy
 import hashlib
 import json
+import logging
+import math
+import re
 import secrets
 import shutil
 import tempfile
@@ -10,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -24,6 +27,7 @@ from models.molecular_cell import (
     MolecularDetectionTarget,
 )
 from modules.molecular_cell.detection_synthesis.absorbance import apply_threshold, nc_threshold, parse_elisa_bytes
+from modules.molecular_cell.detection_synthesis.facs_plate import parse_facs_plate
 from modules.molecular_cell.detection_synthesis.service import is_product_upload, load_order
 from utils.batch_save import CONFLICT_MESSAGE
 from utils.uploads import contained_path, read_limited, upload_filename
@@ -36,7 +40,16 @@ _File = MolecularDetectionFile
 
 MISSING_PLATE = "ELISA板不存在"
 MISSING_FILE = "这张板还没有Excel"
+MISSING_PRODUCT_FILE = "测序文件不存在"
 MISSING_FACS = "FACS结果不存在"
+_WELL = re.compile(r"^([A-H])([1-9]|1[0-2])$")
+_OVERRIDE_COLUMNS = (
+    ("molecular_detection_file", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
+    ("molecular_detection_elisa", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
+    ("molecular_detection_facs_file", "positive_overrides", "JSON NULL COMMENT '手改过的阳性孔'"),
+    ("molecular_detection_order", "facs_positive_overrides", "JSON NULL COMMENT '没有FACS文件时的手改阳性孔'"),
+)
+logger = logging.getLogger(__name__)
 MAX_TARGETS = 40
 MAX_CONTROLS = 40
 MAX_PLATES = 20
@@ -147,12 +160,11 @@ def _control_out(row: _Control) -> dict[str, Any]:
 
 
 def _feature_table_ready(db: Session) -> bool:
-    """没有功能开关表时不要去查，查失败会回滚当前事务。"""
+    """没有功能开关表时不要去查，查失败会回滚当前事务。用当前会话连接，避免另开连接把未提交的写入回滚掉。"""
     try:
         from sqlalchemy import inspect as sa_inspect
 
-        bind = db.get_bind()
-        return "sys_feature_flag" in sa_inspect(bind).get_table_names()
+        return "sys_feature_flag" in sa_inspect(db.connection()).get_table_names()
     except Exception:
         return False
 
@@ -197,6 +209,82 @@ def _plate_absorbance(db: Session, row: _Elisa) -> dict[str, Any] | None:
     return fresh if fresh else stored
 
 
+def _false_mask() -> list[list[bool]]:
+    return [[False] * 12 for _ in range(8)]
+
+
+def _numeric(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def _a2_a3_threshold(matrix: Any) -> float | None:
+    """嵌入对照板固定 A2、A3 的平均再乘 2。ISO、PC 不进来。没有数就不判。"""
+    row = matrix[0] if isinstance(matrix, list) and matrix and isinstance(matrix[0], list) else None
+    if row is None:
+        return None
+    values: list[float] = []
+    for column in (1, 2):
+        number = _numeric(row[column] if column < len(row) else None)
+        if number is not None:
+            values.append(number)
+    if not values:
+        return None
+    return sum(values) / len(values) * 2
+
+
+def _rule_mask(matrix: Any, threshold: float | None) -> list[list[bool]]:
+    mask = _false_mask()
+    if threshold is None or not isinstance(matrix, list):
+        return mask
+    for row_index in range(8):
+        row = matrix[row_index] if row_index < len(matrix) and isinstance(matrix[row_index], list) else []
+        for column in range(12):
+            number = _numeric(row[column] if column < len(row) else None)
+            mask[row_index][column] = number is not None and number > threshold
+    return mask
+
+
+def _primary_matrix(parsed: Any) -> Any:
+    if not isinstance(parsed, dict):
+        return None
+    matrix = parsed.get("matrix")
+    return matrix if isinstance(matrix, list) else None
+
+
+def _stored_overrides(value: Any) -> dict[str, bool] | None:
+    if not isinstance(value, dict):
+        return None
+    cleaned: dict[str, bool] = {}
+    for key, flag in value.items():
+        match = _WELL.fullmatch(str(key).strip().upper())
+        if match is None or type(flag) is not bool:
+            continue
+        cleaned[f"{match.group(1)}{int(match.group(2))}"] = flag
+    return cleaned or None
+
+
+def _sparse_overrides(value: Any, rule: list[list[bool]]) -> dict[str, bool] | None:
+    if not isinstance(value, dict):
+        raise ValueError("手改孔格式不对")
+    if len(value) > 96:
+        raise ValueError("手改孔太多了")
+    cleaned: dict[str, bool] = {}
+    for key, flag in value.items():
+        match = _WELL.fullmatch(str(key).strip().upper())
+        if match is None or type(flag) is not bool:
+            raise ValueError("手改孔格式不对")
+        code = f"{match.group(1)}{int(match.group(2))}"
+        row_index = ord(code[0]) - 65
+        column = int(code[1:]) - 1
+        if flag == bool(rule[row_index][column]):
+            continue
+        cleaned[code] = flag
+    return cleaned or None
+
+
 def _plate_out(db: Session, row: _Elisa) -> dict[str, Any]:
     return {
         "id": row.id,
@@ -209,10 +297,27 @@ def _plate_out(db: Session, row: _Elisa) -> dict[str, Any]:
         "mime_type": _blank(row.mime_type),
         "byte_size": row.byte_size or 0,
         "has_file": bool(row.storage_path),
+        "positive_overrides": _stored_overrides(row.positive_overrides),
     }
 
 
-def _facs_out(row: _Facs) -> dict[str, Any]:
+def _facs_parsed(db: Session, row: _Facs) -> dict[str, Any] | None:
+    if not row.storage_path:
+        return None
+    try:
+        path = _full_path(row.storage_path)
+        if not path.is_file() or path.stat().st_size > 8_000_000:
+            return None
+        name = row.original_name or ""
+        raw = path.read_bytes()
+        plain = _plain_copy(db, raw, name) if Path(name).suffix.lower() in {".csv", ".xlsx"} else raw
+        return parse_facs_plate(plain, name)
+    except Exception:
+        return None
+
+
+def _facs_out(db: Session, row: _Facs) -> dict[str, Any]:
+    parsed = _facs_parsed(db, row)
     return {
         "id": row.id,
         "original_name": row.original_name,
@@ -220,16 +325,27 @@ def _facs_out(row: _Facs) -> dict[str, Any]:
         "byte_size": row.byte_size,
         "uploaded_by": _blank(row.uploaded_by),
         "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
+        "matrix": parsed.get("matrix") if isinstance(parsed, dict) else None,
+        "positive": parsed.get("positive") if isinstance(parsed, dict) else None,
+        "positive_overrides": _stored_overrides(row.positive_overrides),
     }
 
 
-def _content_version(detail: dict[str, Any], plates: list[_Elisa]) -> str:
+def _version_body(detail: dict[str, Any], plates: list[_Elisa]) -> dict[str, Any]:
     """同名同大小的替换也要改变版本。只将随机文件标识纳入摘要，不返回路径、不读文件。"""
-    body = {key: detail[key] for key in ("targets", "controls", "elisa", "facs_files")}
+    body = {key: detail[key] for key in ("targets", "controls", "elisa", "facs_files", "facs_positive_overrides")}
+    body["read_overrides"] = [
+        {"file_id": item.get("file_id"), "wells": item.get("positive_overrides")}
+        for item in detail.get("elisa_reads") or []
+    ]
     identities = [Path(row.storage_path).name for row in plates if row.storage_path]
     if identities:
         body["file_ids"] = identities
-    payload = json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return body
+
+
+def _content_version(detail: dict[str, Any], plates: list[_Elisa]) -> str:
+    payload = json.dumps(_version_body(detail, plates), sort_keys=True, ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -272,6 +388,7 @@ def _elisa_reads(db: Session, order, *, lock: bool = False) -> list[dict[str, An
             "original_name": row.original_name,
             "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
             "absorbance": _parse_stored(db, row.storage_path, row.original_name),
+            "positive_overrides": _stored_overrides(row.positive_overrides),
         })
     return reads
 
@@ -295,7 +412,8 @@ def get_product(db: Session, order_id: int, *, lock: bool = False) -> dict[str, 
         "controls": [_control_out(row) for row in _children(db, order.id, _Control, lock=lock)],
         "elisa": plate_items,
         "elisa_reads": reads,
-        "facs_files": [_facs_out(row) for row in _children(db, order.id, _Facs, lock=lock)],
+        "facs_files": [_facs_out(db, row) for row in _children(db, order.id, _Facs, lock=lock)],
+        "facs_positive_overrides": _stored_overrides(order.facs_positive_overrides),
     }
     detail["content_version"] = _content_version(detail, plates)
     return detail
@@ -431,6 +549,7 @@ def upload_elisa(
     plate.byte_size = len(content)
     plate.uploaded_by = (uploaded_by or "").strip() or None
     plate.absorbance = parsed
+    plate.positive_overrides = None
     try:
         detail = _commit_detail(db, order.id)
     except Exception:
@@ -463,6 +582,7 @@ def clear_elisa_file(db: Session, plate_id: int, content_version: str | None = N
     plate.byte_size = None
     plate.uploaded_by = None
     plate.absorbance = None
+    plate.positive_overrides = None
     detail = _commit_detail(db, order.id)
     _unlink(previous)
     return {
@@ -496,6 +616,7 @@ def upload_facs(
         raise ValueError(f"{name}：文件内容为空")
     order = load_order(db, order_id, lock=True)
     _reject_stale(db, order.id, content_version)
+    order.facs_positive_overrides = None
     count = len(_children(db, order.id, _Facs, lock=True))
     if count >= MAX_FACS:
         raise ValueError("FACS结果文件太多了")
@@ -550,3 +671,104 @@ def facs_download(db: Session, file_id: int) -> tuple[Path, str]:
     if not path.is_file():
         raise NotFoundError(MISSING_FACS)
     return path, record.original_name
+
+
+def _embedded_threshold(db: Session, order) -> float | None:
+    for item in _elisa_reads(db, order, lock=True):
+        if "对照板" not in str(item.get("original_name") or ""):
+            continue
+        return _a2_a3_threshold(_primary_matrix(item.get("absorbance")))
+    for row in _children(db, order.id, _Elisa, lock=True):
+        if "对照板" not in (row.original_name or ""):
+            continue
+        return _a2_a3_threshold(_primary_matrix(_plate_absorbance(db, row)))
+    return None
+
+
+def _elisa_rule(db: Session, order, matrix: Any) -> list[list[bool]]:
+    return _rule_mask(matrix, _embedded_threshold(db, order))
+
+
+def save_well_overrides(
+    db: Session,
+    record_id: int,
+    kind: str,
+    wells: Any,
+    content_version: str | None = None,
+) -> dict[str, Any]:
+    """只记下和规则不同的孔。原始 Excel 不改。"""
+    if kind == "order":
+        order = load_order(db, record_id, lock=True)
+        _reject_stale(db, order.id, content_version)
+        order.facs_positive_overrides = _sparse_overrides(wells, _false_mask())
+        return _commit_detail(db, order.id)
+    if kind == "product":
+        order_id = db.scalar(select(_File.order_id).where(_File.id == record_id))
+        if order_id is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        order = load_order(db, order_id, lock=True)
+        _reject_stale(db, order.id, content_version)
+        record = db.get(_File, record_id, with_for_update=True, populate_existing=True)
+        if record is None:
+            raise NotFoundError(MISSING_PRODUCT_FILE)
+        parsed = _parse_stored(db, record.storage_path, record.original_name)
+        record.positive_overrides = _sparse_overrides(wells, _elisa_rule(db, order, _primary_matrix(parsed)))
+        return _commit_detail(db, order.id)
+    if kind == "elisa":
+        order = _lock_attachment_order(db, _Elisa, record_id, content_version)
+        plate = _load_plate(db, record_id, lock=True)
+        plate.positive_overrides = _sparse_overrides(
+            wells, _elisa_rule(db, order, _primary_matrix(_plate_absorbance(db, plate))),
+        )
+        return _commit_detail(db, order.id)
+    if kind == "facs":
+        order = _lock_attachment_order(db, _Facs, record_id, content_version)
+        record = db.get(_Facs, record_id, with_for_update=True, populate_existing=True)
+        if record is None:
+            raise NotFoundError(MISSING_FACS)
+        parsed = _facs_parsed(db, record)
+        rule = parsed.get("positive") if isinstance(parsed, dict) and isinstance(parsed.get("positive"), list) else _false_mask()
+        record.positive_overrides = _sparse_overrides(wells, rule)
+        return _commit_detail(db, order.id)
+    raise ValueError("手改孔格式不对")
+
+
+def ensure_positive_override_columns(engine) -> None:
+    """生产启动时给已有产物文件补可空手改 JSON。列已经有就不再加。失败只记日志。"""
+    settings = get_settings()
+    if settings.app_env != "prod" or getattr(engine.dialect, "name", "") != "mysql":
+        return
+    try:
+        with engine.connect() as conn:
+            found = conn.execute(text(
+                """
+                SELECT TABLE_NAME, COLUMN_NAME
+                FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND (
+                    (TABLE_NAME = 'molecular_detection_order' AND COLUMN_NAME = 'facs_positive_overrides')
+                    OR (
+                      TABLE_NAME IN (
+                        'molecular_detection_file',
+                        'molecular_detection_elisa',
+                        'molecular_detection_facs_file'
+                      )
+                      AND COLUMN_NAME = 'positive_overrides'
+                    )
+                  )
+                """
+            )).all()
+            present = {(str(table), str(column)) for table, column in found}
+            for table, column, ddl in _OVERRIDE_COLUMNS:
+                if (table, column) in present:
+                    continue
+                statement = f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+                try:
+                    conn.execute(text(f"{statement}, ALGORITHM=INSTANT"))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+                    conn.execute(text(f"{statement}, ALGORITHM=INPLACE, LOCK=NONE"))
+                    conn.commit()
+    except Exception:
+        logger.exception("手改阳性列没有加上")

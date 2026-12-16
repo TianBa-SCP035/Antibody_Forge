@@ -221,7 +221,7 @@
                 <p class="empty-line">未导入</p>
               </template>
             </div>
-            <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain">
+            <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
               <div class="od-row control-mark-row">
                 <span></span>
                 <span v-for="(label, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ label }}</span>
@@ -232,7 +232,7 @@
               </div>
               <div v-for="(label, rowIndex) in plateRows" :key="'c' + label" class="od-row">
                 <span class="od-label">{{ label }}</span>
-                <span v-for="column in 12" :key="'c' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(controlPlate, rowIndex, column - 1) }">{{ formatOd(cellValue(controlPlate, rowIndex, column - 1)) }}</span>
+                <span v-for="column in 12" :key="'c' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(controlPlate, rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, controlPlate, rowIndex, column - 1)" @mouseenter="onWellMouseEnter(controlPlate, rowIndex, column - 1)">{{ formatOd(cellValue(controlPlate, rowIndex, column - 1)) }}</span>
               </div>
             </div>
             <div v-else class="plate-grid-slot"></div>
@@ -290,7 +290,7 @@
                 <p class="empty-line">未导入</p>
               </template>
             </div>
-            <div v-if="activeDetection && hasMatrix(activeDetection)" class="od-grid is-plain">
+            <div v-if="activeDetection && hasMatrix(activeDetection)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
               <div class="od-row detection-mark-row" :class="{ 'has-marks': hasMarks(activeDetection) }">
                 <span></span>
                 <span v-for="(label, markIndex) in wellHeaders(activeDetection)" :key="'dm' + markIndex">{{ label }}</span>
@@ -301,7 +301,7 @@
               </div>
               <div v-for="(label, rowIndex) in plateRows" :key="'d' + label" class="od-row">
                 <span class="od-label">{{ label }}</span>
-                <span v-for="column in 12" :key="'d' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(activeDetection, rowIndex, column - 1) }">{{ formatOd(cellValue(activeDetection, rowIndex, column - 1)) }}</span>
+                <span v-for="column in 12" :key="'d' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(activeDetection, rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, activeDetection, rowIndex, column - 1)" @mouseenter="onWellMouseEnter(activeDetection, rowIndex, column - 1)">{{ formatOd(cellValue(activeDetection, rowIndex, column - 1)) }}</span>
               </div>
             </div>
             <div v-else class="plate-grid-slot"></div>
@@ -426,15 +426,38 @@
             <ElButton size="small" :disabled="loading || loadFailed || saving || Boolean(uploading)" :loading="uploading === 'facs'">上传结果</ElButton>
           </ElUpload>
         </div>
-        <p class="empty-line">上传后可以查看和下载。这里不排板。</p>
-        <div v-for="file in facsFiles" :key="file.id" class="facs-row">
-          <span class="drawer-readonly">{{ file.original_name }}</span>
-          <span class="facs-actions">
-            <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
-            <ElButton v-if="editing" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
-          </span>
+        <p v-if="!embedded" class="empty-line">上传后可以查看和下载。这里不排板。</p>
+        <p v-else class="empty-line">有编辑权限时点一孔或拖一块改红，松开后保存。</p>
+        <div v-for="file in facsFiles" :key="file.id" class="facs-block">
+          <div class="facs-row">
+            <span class="drawer-readonly">{{ file.original_name }}</span>
+            <span class="facs-actions">
+              <ElButton link type="primary" @click="viewFacs(file)">{{ isImage(file) ? '查看' : '下载' }}</ElButton>
+              <ElButton v-if="editing" link type="danger" :disabled="saving || Boolean(uploading)" @click="removeFacs(file)">删除</ElButton>
+            </span>
+          </div>
+          <div v-if="embedded" class="od-grid is-plain" :class="{ 'is-markable': canEdit, 'has-data': facsHasMatrix(file) }">
+            <div class="od-row od-head">
+              <span></span>
+              <span v-for="column in 12" :key="'fh' + file.id + column">{{ column }}</span>
+            </div>
+            <div v-for="(label, rowIndex) in plateRows" :key="'fr' + file.id + label" class="od-row">
+              <span class="od-label">{{ label }}</span>
+              <span v-for="column in 12" :key="'fc' + file.id + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(facsPlate(file), rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, facsPlate(file), rowIndex, column - 1)" @mouseenter="onWellMouseEnter(facsPlate(file), rowIndex, column - 1)">{{ formatFacs(facsCell(file, rowIndex, column - 1)) }}</span>
+            </div>
+          </div>
         </div>
         <p v-if="!facsFiles.length" class="empty-line">还没有 FACS 结果。</p>
+        <div v-if="embedded && !facsFiles.length" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
+          <div class="od-row od-head">
+            <span></span>
+            <span v-for="column in 12" :key="'oh' + column">{{ column }}</span>
+          </div>
+          <div v-for="(label, rowIndex) in plateRows" :key="'or' + label" class="od-row">
+            <span class="od-label">{{ label }}</span>
+            <span v-for="column in 12" :key="'oc' + label + column" class="od-cell" :class="{ 'is-positive': embeddedPositive(orderFacsPlate, rowIndex, column - 1) }" @mousedown.prevent="onWellMouseDown($event, orderFacsPlate, rowIndex, column - 1)" @mouseenter="onWellMouseEnter(orderFacsPlate, rowIndex, column - 1)"></span>
+          </div>
+        </div>
       </section>
     </div>
 
@@ -492,6 +515,7 @@ import {
   downloadDetectionFile,
   fetchDetectionProduct,
   saveDetectionProduct,
+  saveDetectionWellOverrides,
   uploadDetectionElisa,
   uploadDetectionFacs,
   uploadDetectionFile,
@@ -500,7 +524,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, aboveThreshold, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, positiveMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, positiveMask, readOverrides, resolvedMask, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -573,6 +597,9 @@ export default {
       activePlate: '',
       detectionWellTotals: {},
       assayView: 'elisa',
+      facsBoardOverrides: null,
+      wellDrag: null,
+      wellSaving: false,
       plateRows: PLATE_ROWS,
       localKey: 0,
       openSeq: 0,
@@ -621,6 +648,7 @@ export default {
         dilutions: ['', '', '', '', '', '', '', ''],
         absorbance: item.absorbance,
         positive: item.positive,
+        positive_overrides: item.positive_overrides,
         original_name: item.original_name || '',
         created_at: item.created_at || '',
         has_file: true,
@@ -656,14 +684,12 @@ export default {
       return index >= 0 ? index : 0
     },
     summaryRows() {
-      const controlSheet = this.controlPlate ? this.currentSheet(this.controlPlate) : null
-      const threshold = controlNcThreshold(controlSheet?.matrix)
       const line = (plateNo, plate, control, wells) => {
         const sheet = plate ? this.currentSheet(plate) : {}
         return summaryRow(plateNo, plate, {
           control,
           matrix: sheet?.matrix,
-          positive: positiveMask(sheet?.matrix, threshold),
+          positive: this.judgedMask(plate),
           wells,
         })
       }
@@ -675,6 +701,15 @@ export default {
     },
     summarySheet() {
       return summarySheetRows(this.summaryRows)
+    },
+    orderFacsPlate() {
+      return {
+        _facs: true,
+        _orderBoard: true,
+        id: this.row?.id,
+        positive: null,
+        positive_overrides: this.facsBoardOverrides,
+      }
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -697,6 +732,7 @@ export default {
   },
   mounted() {
     this.active = true
+    this._onWellMouseUp = () => this.finishWellDrag(true)
     if (this.modelValue && this.row?.id) this.load()
   },
   activated() {
@@ -709,6 +745,7 @@ export default {
   },
   beforeUnmount() {
     this.active = false
+    this.clearWellDrag()
     this.resetForClose()
   },
   watch: {
@@ -831,6 +868,8 @@ export default {
       return raw ? raw.split(' ')[0] : ''
     },
     resetForClose() {
+      this.clearWellDrag()
+      this.wellSaving = false
       this.openSeq = (this.openSeq || 0) + 1
       this.previewSeq = (this.previewSeq || 0) + 1
       this.previewVisible = false
@@ -977,6 +1016,7 @@ export default {
       }))
       this.elisaReads = (data?.elisa_reads || []).map((item) => ({ ...item }))
       this.facsFiles = data?.facs_files || []
+      this.facsBoardOverrides = data?.facs_positive_overrides || null
       this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
@@ -989,6 +1029,7 @@ export default {
         mime_type: serverPlate.mime_type || '',
         byte_size: serverPlate.byte_size || 0,
         has_file: Boolean(serverPlate.has_file),
+        positive_overrides: serverPlate.positive_overrides ?? null,
         _sheet: undefined,
         _parseError: parseError,
       })
@@ -999,6 +1040,8 @@ export default {
       this.elisa = []
       this.elisaReads = []
       this.facsFiles = []
+      this.facsBoardOverrides = null
+      this.wellDrag = null
       this.activePlate = ''
       this.detectionWellTotals = {}
       this.savedSnapshot = this.serializeState()
@@ -1320,6 +1363,7 @@ export default {
             original_name: plate?.original_name,
             matrix: this.currentSheet(plate)?.matrix,
             created_at: this.plateUploadedAt(plate),
+            positive_overrides: plate?.positive_overrides,
           })),
           plateNos: this.row?.plate_nos,
           controls: this.controls,
@@ -1339,14 +1383,170 @@ export default {
         notifyApiError(error, { messages: { default: '结论导出失败' } })
       }
     },
+    plateRef(plate) {
+      if (plate?._orderBoard) return { kind: 'order', id: this.row?.id }
+      if (plate?._facs) return { kind: 'facs', id: plate.id }
+      if (plate?._fromFile) return { kind: 'product', id: plate.file_id }
+      if (plate?.id) return { kind: 'elisa', id: plate.id }
+      return null
+    },
+    samePlate(plate, drag) {
+      const ref = drag?.ref || this.plateRef(drag)
+      const current = this.plateRef(plate)
+      return Boolean(ref && current && ref.kind === current.kind && ref.id === current.id)
+    },
+    facsPlate(file) {
+      return {
+        _facs: true,
+        id: file?.id,
+        positive: file?.positive,
+        positive_overrides: file?.positive_overrides,
+        original_name: file?.original_name,
+      }
+    },
+    facsHasMatrix(file) {
+      return Array.isArray(file?.matrix) && file.matrix.some((row) => Array.isArray(row) && row.some((value) => value != null && value !== ''))
+    },
+    facsCell(file, rowIndex, columnIndex) {
+      return file?.matrix?.[rowIndex]?.[columnIndex]
+    },
+    formatFacs(value) {
+      if (value == null || value === '') return ''
+      const number = Number(value)
+      if (!Number.isFinite(number)) return ''
+      return String(Math.round(number * 10) / 10)
+    },
+    ruleMask(plate) {
+      if (plate?._facs) return Array.isArray(plate.positive) ? plate.positive : null
+      const sheet = this.currentSheet(plate)
+      const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
+      return positiveMask(sheet?.matrix, controlNcThreshold(control?.matrix))
+    },
+    judgedMask(plate) {
+      if (!plate) return null
+      return resolvedMask(this.ruleMask(plate), plate.positive_overrides)
+    },
+    clearWellDrag() {
+      this.finishWellDrag(false)
+    },
+    finishWellDrag(commit) {
+      if (typeof document !== 'undefined' && this._onWellMouseUp) {
+        document.removeEventListener('mouseup', this._onWellMouseUp)
+      }
+      const drag = this.wellDrag
+      this.wellDrag = null
+      if (commit && drag) this.commitWellRect(drag)
+    },
+    onWellMouseDown(event, plate, rowIndex, columnIndex) {
+      if (!this.embedded || !this.canEdit || this.wellSaving || event.button !== 0) return
+      const ref = this.plateRef(plate)
+      if (!ref?.id) return
+      this.wellDrag = {
+        ref,
+        startRow: rowIndex,
+        startCol: columnIndex,
+        endRow: rowIndex,
+        endCol: columnIndex,
+        applyPositive: !this.embeddedPositive(plate, rowIndex, columnIndex),
+      }
+      if (typeof document !== 'undefined' && this._onWellMouseUp) {
+        document.addEventListener('mouseup', this._onWellMouseUp)
+      }
+    },
+    onWellMouseEnter(plate, rowIndex, columnIndex) {
+      const drag = this.wellDrag
+      if (!drag || !this.samePlate(plate, drag)) return
+      drag.endRow = rowIndex
+      drag.endCol = columnIndex
+    },
+    plateByRef(ref) {
+      if (!ref) return null
+      if (ref.kind === 'order') return this.orderFacsPlate
+      if (ref.kind === 'facs') {
+        const file = (this.facsFiles || []).find((item) => item.id === ref.id)
+        return file ? this.facsPlate(file) : null
+      }
+      if (ref.kind === 'product') {
+        return (this.displayPlates || []).find((plate) => plate?._fromFile && plate.file_id === ref.id) || null
+      }
+      return (this.elisa || []).find((plate) => plate.id === ref.id) || null
+    },
+    writeOverrides(ref, wells) {
+      const stored = wells && Object.keys(wells).length ? wells : null
+      if (ref.kind === 'order') {
+        this.facsBoardOverrides = stored
+        return
+      }
+      if (ref.kind === 'facs') {
+        const file = (this.facsFiles || []).find((item) => item.id === ref.id)
+        if (file) file.positive_overrides = stored
+        return
+      }
+      if (ref.kind === 'product') {
+        const found = (this.elisaReads || []).find((item) => item.file_id === ref.id)
+        if (found) found.positive_overrides = stored
+        return
+      }
+      const plate = (this.elisa || []).find((item) => item.id === ref.id)
+      if (plate) plate.positive_overrides = stored
+    },
+    async commitWellRect(drag) {
+      const plate = this.plateByRef(drag.ref)
+      if (!plate || !this.embedded || !this.canEdit || !this.row?.id) return
+      const r0 = Math.min(drag.startRow, drag.endRow)
+      const r1 = Math.max(drag.startRow, drag.endRow)
+      const c0 = Math.min(drag.startCol, drag.endCol)
+      const c1 = Math.max(drag.startCol, drag.endCol)
+      const previous = readOverrides(plate.positive_overrides)
+      const next = mergeWellOverrides(this.ruleMask(plate), previous, r0, c0, r1, c1, drag.applyPositive)
+      if (JSON.stringify(next) === JSON.stringify(previous)) return
+      this.writeOverrides(drag.ref, next)
+      const seq = this.openSeq
+      const orderId = this.row.id
+      this.wellSaving = true
+      try {
+        const result = await saveDetectionWellOverrides({
+          id: drag.ref.id,
+          kind: drag.ref.kind,
+          wells: next,
+          content_version: this.contentVersion || undefined,
+        })
+        if (!this.active || seq !== this.openSeq || this.row?.id !== orderId) return
+        this.noteVersion(result)
+        this.facsBoardOverrides = result?.facs_positive_overrides || null
+        this.writeOverrides(drag.ref, readOverrides(
+          drag.ref.kind === 'order'
+            ? result?.facs_positive_overrides
+            : drag.ref.kind === 'product'
+              ? (result?.elisa_reads || []).find((item) => item.file_id === drag.ref.id)?.positive_overrides
+              : drag.ref.kind === 'facs'
+                ? (result?.facs_files || []).find((item) => item.id === drag.ref.id)?.positive_overrides
+                : (result?.elisa || []).find((item) => item.id === drag.ref.id)?.positive_overrides,
+        ))
+      } catch (error) {
+        if (this.active && seq === this.openSeq && this.row?.id === orderId) {
+          this.writeOverrides(drag.ref, previous)
+          await this.noteSaveError(error, '阳性孔没有保存')
+        }
+      } finally {
+        if (seq === this.openSeq) this.wellSaving = false
+      }
+    },
     isPositive(plate, rowIndex, columnIndex) {
       const sheet = this.currentSheet(plate)
       const mask = sheet && Array.isArray(sheet.positive) ? sheet.positive : plate?.positive
       return Boolean(mask?.[rowIndex]?.[columnIndex])
     },
     embeddedPositive(plate, rowIndex, columnIndex) {
-      const control = this.controlPlate ? this.currentSheet(this.controlPlate) : null
-      return aboveThreshold(this.cellValue(plate, rowIndex, columnIndex), controlNcThreshold(control?.matrix))
+      const drag = this.wellDrag
+      if (drag && this.samePlate(plate, drag)) {
+        const r0 = Math.min(drag.startRow, drag.endRow)
+        const r1 = Math.max(drag.startRow, drag.endRow)
+        const c0 = Math.min(drag.startCol, drag.endCol)
+        const c1 = Math.max(drag.startCol, drag.endCol)
+        if (rowIndex >= r0 && rowIndex <= r1 && columnIndex >= c0 && columnIndex <= c1) return drag.applyPositive
+      }
+      return Boolean(this.judgedMask(plate)?.[rowIndex]?.[columnIndex])
     },
     async uploadFacs(options) {
       if (!this.canEdit || !this.editing || !this.row?.id || this.loading || this.loadFailed || this.saving || this.uploading) return
@@ -1357,6 +1557,7 @@ export default {
         const result = await uploadDetectionFacs(orderId, options.file, this.contentVersion)
         if (seq !== this.openSeq || this.row?.id !== orderId) return
         if (result?.file) this.facsFiles.push(result.file)
+        this.facsBoardOverrides = null
         this.noteVersion(result)
         options.onSuccess?.(result)
         ElMessage.success('已上传')
@@ -1986,6 +2187,15 @@ p.product-hint {
   background: var(--el-color-danger-light-8);
   color: var(--el-color-danger);
   font-weight: 600;
+}
+
+.od-grid.is-markable .od-cell {
+  cursor: pointer;
+  user-select: none;
+}
+
+.facs-block + .facs-block {
+  margin-top: 8px;
 }
 
 .dilution-col {

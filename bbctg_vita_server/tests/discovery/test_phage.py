@@ -44,6 +44,72 @@ class PhageTests(DbTestCase):
         payload = json.dumps({"project_code": " P1 ", **fields})
         return self.client.post(f"{BASE}/create", data={"payload": payload}, files=files)
 
+    def update(self, item, files=(), removed=None, **fields):
+        return self.client.post(f"{BASE}/update", data={
+            "record_id": item["id"], "revision": item["revision"], "payload": json.dumps(fields),
+            "removed": json.dumps(removed or {}),
+        }, files=files)
+
+    def test_edit_only_changes_selected_record_and_checks_revision(self):
+        item = self.create(target_name="甲", owner="原负责人").json()["data"]
+        other = self.create(target_name="乙").json()["data"]
+        for codes in (["discovery.page.phage"], ["discovery.page.phage", "discovery.phage.create"],
+                      ["discovery.phage.edit"]):
+            self.permissions[:] = codes
+            self.assertEqual(self.update(item, owner="无权限").status_code, 403)
+        self.permissions[:] = ["discovery.page.phage", "discovery.phage.edit"]
+        self.assertEqual(self.create().status_code, 403)
+        self.assertEqual(self.update({**item, "id": 99999}).status_code, 404)
+        for fields in ({"project_code": " "}, {"created_by": "他人"}, {"id": other["id"]},
+                       {"panning_time": "12:00"}, {"library_code": "1" * 65}, {"ngs_qc": "test"}):
+            self.assertEqual(self.update(item, **fields).status_code, 422)
+        response = self.update(item, owner="", target_name=" 修改 ", harvest_date="2026-11-01",
+                               library_completed_at="2026-12-15 11:12:13")
+        self.assertEqual(response.status_code, 200, response.text)
+        edited = response.json()["data"]
+        self.assertEqual((edited["id"], edited["project_code"], edited["target_name"]), (item["id"], "P1", "修改"))
+        self.assertEqual(edited["library_completed_at"], "2026-12-15 11:12:13")
+        self.assertEqual(edited["owner"], "")
+        self.assertEqual(self.update(item, owner="过期").status_code, 409)
+        self.db.expire_all()
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [other, edited])
+
+    def test_edit_incomplete_handoff_keeps_creator_and_legacy_text(self):
+        self.db.add(DiscoveryPhage(project_code="", created_by="交接人", sequencing_qc="旧记录"))
+        self.db.commit()
+        self.permissions.append("discovery.phage.edit")
+        item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
+        saved = self.update(item, project_code="", effective_library_size="补录").json()["data"]
+        self.assertEqual(saved["sequencing_qc"], "旧记录")
+        self.assertEqual(saved["effective_library_size"], "补录")
+        self.assertEqual(self.update(saved, project_code="P2").json()["data"]["project_code"], "P2")
+        self.assertEqual(self.db.get(DiscoveryPhage, item["id"]).created_by, "交接人")
+
+    def test_edit_attachments_preserves_unmodified_files_and_rolls_back_on_failure(self):
+        item = self.create([("detection_qc", ("a.pdf", b"first")), ("detection_qc", ("a.pdf", b"second")),
+                            ("ngs_qc", ("b.zip", b"opaque"))]).json()["data"]
+        self.permissions.append("discovery.phage.edit")
+        existing = set(self.root.iterdir())
+        for removed in ({"detection_qc": [-1]}, {"ngs_qc": [1]}, {"owner": [0]}, {"ngs_qc": "0"}):
+            self.assertEqual(self.update(item, removed=removed).status_code, 422)
+        self.assertEqual(self.update(item, [("detection_qc", ("a.pdf", b"extra"))] * 19).status_code, 422)
+        removed = {"detection_qc": [0]}
+        uploads = [("detection_qc", ("a.pdf", b"third"))]
+        failed = self.update(item, [*uploads, ("ngs_qc", ("bad.exe", b"bad"))], removed, owner="不应写入")
+        self.assertEqual(failed.status_code, 422)
+        self.assertEqual(set(self.root.iterdir()), existing)
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+        edited = self.update(item, uploads, removed).json()["data"]
+        self.assertEqual(edited["files"], item["files"])
+        self.assertNotEqual(edited["revision"], item["revision"])
+        self.assertEqual(self.update(item, removed=removed).status_code, 409)
+        self.assertEqual(len(set(self.root.iterdir()) & existing), 2)
+        for field, index, content in (("detection_qc", 0, b"second"), ("detection_qc", 1, b"third"), ("ngs_qc", 0, b"opaque")):
+            url = f"{BASE}/files/{item['id']}/{field}/{index}"
+            self.assertEqual(unpack_download(self.client.get(url).content), content)
+        cleared = self.update(edited, removed={"ngs_qc": [0]}).json()["data"]
+        self.assertEqual(cleared["files"]["ngs_qc"], [])
+
     def test_round_trip_and_download(self):
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [])
         files = [
@@ -66,6 +132,24 @@ class PhageTests(DbTestCase):
         self.assertEqual(unpack_download(self.client.get(f"{url}/ngs_qc/2").content), b"archive")
         for path in ("ngs_qc/-1", "ngs_qc/4", "created_by/0"):
             self.assertEqual(self.client.get(f"{url}/{path}").status_code, 404)
+
+    def test_library_fields_round_trip_and_optional_values(self):
+        fields = {
+            "library_code": "0001",
+            "effective_library_size": "待登记",
+            "library_completed_at": "2026-12-16 12:30:01",
+        }
+        response = self.create(**fields)
+        self.assertEqual(response.status_code, 200, response.text)
+        item = response.json()["data"]
+        self.assertEqual({key: item[key] for key in fields}, fields)
+        self.db.expire_all()
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
+        for payload in ({}, dict.fromkeys(fields, "")):
+            row = self.create(**payload).json()["data"]
+            self.assertTrue(all(row[key] == "" for key in fields))
+            saved = self.db.get(DiscoveryPhage, row["id"])
+            self.assertTrue(all(getattr(saved, key) is None for key in fields))
 
     def test_sequencing_attachments(self):
         names = ["a.SPF", "说明.txt", "c.FASTA", "d.clc", "e.ZIP", "f.7z", "g.rar", "h.tar.gz"]
@@ -96,6 +180,8 @@ class PhageTests(DbTestCase):
 
     def test_validation_and_cleanup(self):
         for fields in ({"project_code": " "}, {"ngs_date": "2026-02-30"}, {"panning_time": "12:00"},
+                       {"library_code": "A" * 65}, {"effective_library_size": "B" * 65},
+                       {"library_completed_at": "2026-02-30 10:00:00"},
                        {"created_by": "other"}, {"ngs_qc": "file"}, {"sequencing_qc": "file"}, {"pm": "A" * 129}):
             self.assertEqual(self.create(**fields).status_code, 422)
         for name, content in (("a.zip", b"zip"), ("b.fa", b"text"), ("c.jpg", b"")):
@@ -117,6 +203,9 @@ class PhageTests(DbTestCase):
         self.assertEqual(create["parent_code"], page["code"])
         self.assertEqual(create["action"], "create")
         self.assertEqual(create["resource"], "discovery_phage")
+        edit = permissions["discovery.phage.edit"]
+        self.assertEqual(edit["parent_code"], page["code"])
+        self.assertEqual(edit["action"], "edit")
         flags = {item["code"]: item for item in list_feature_flags(self.db)}
         menu = flags["menu.discovery.phage"]
         self.assertEqual(menu["config"]["parent_code"], "menu.discovery")

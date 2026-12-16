@@ -65,11 +65,11 @@
             <button type="button" class="list-code-text is-clickable" @click.stop="detailSession.showRow(row, $event)">{{ row.group_b_order_id }}</button>
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="project_code" prop="project_code" label="项目号" min-width="124" :show-overflow-tooltip="!isExcelMode">
+        <ElTableColumn v-if="isExcelMode" column-key="project_code" prop="project_code" label="项目号" min-width="124">
           <template #header>
             <WorkbenchHeaderLabel label="项目号" v-bind="headerMenuStates.project_code" />
           </template>
-          <template v-if="isExcelMode" #default="{ row }">
+          <template #default="{ row }">
             <OrderListCell
               v-model="row.project_code"
               label="项目号"
@@ -161,8 +161,8 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="isExcelMode" label="质粒去向" min-width="160">
-          <template #default="{ row }">
+        <ElTableColumn prop="plasmid_destination" label="质粒去向" min-width="160" :show-overflow-tooltip="!isExcelMode">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.plasmid_destination"
               label="质粒去向"
@@ -187,8 +187,8 @@
             />
           </template>
         </ElTableColumn>
-        <ElTableColumn v-if="isExcelMode" label="标签" width="110">
-          <template #default="{ row }">
+        <ElTableColumn prop="need_tag" label="标签" width="110">
+          <template v-if="isExcelMode" #default="{ row }">
             <OrderListCell
               v-model="row.need_tag"
               label="标签"

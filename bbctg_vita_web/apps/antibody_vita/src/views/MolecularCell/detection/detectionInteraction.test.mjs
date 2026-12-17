@@ -999,11 +999,12 @@ test('嵌入 FACS 板下有结论横表，阳性跟热图掩码和手改走', ()
   const script = product.script.content
   const facsExport = script.split('exportFacsSummary()')[1].split('plateRef(')[0]
   assert.match(facsExport, /FACS_POSITIVE_THRESHOLD/)
+  assert.match(facsExport, /facs:\s*true/)
   assert.match(facsExport, /Array\.isArray\(heat\?\.positive\) \? heat\.positive : null/)
   assert.doesNotMatch(facsExport, /controlNcThreshold|summarySheetRows|aoa_to_sheet\(facsSummary/)
   const elisaExport = script.split('async exportSummary()')[1].split('async exportFacsSummary')[0]
   assert.match(elisaExport, /controlNcThreshold/)
-  assert.doesNotMatch(elisaExport, /FACS_POSITIVE_THRESHOLD|positive: heat/)
+  assert.doesNotMatch(elisaExport, /FACS_POSITIVE_THRESHOLD|positive: heat|facs:\s*true/)
 
   const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
   matrix[0][0] = 15

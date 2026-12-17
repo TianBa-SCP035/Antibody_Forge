@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -160,9 +160,26 @@ test('检测板阳性率用填入的总孔数做分母，对照板仍是横线',
 test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称走', () => {
   assert.deepEqual(speciesHeaders([
     { name: 'Human IFNA' },
+    { name: 'CHO-S-hTFR1-' },
     { name: 'PC' },
     { name: 'ISO' },
   ]), ['Human IFNA'])
+  assert.deepEqual(facsSpeciesHeaders([
+    { name: 'CHO-S-hTFR1-' },
+    { name: 'PC' },
+    { name: 'ISO' },
+  ]), ['hTFR1'])
+  assert.deepEqual(facsSpeciesHeaders([
+    { name: 'CHO-S-fTFR1-hCD71-' },
+    { name: 'CHO-S-hPD1-' },
+    { name: 'mPD1' },
+    { name: 'prefix-dIL6-tail' },
+    { name: 'FHER2' },
+    { name: 'Human CD71' },
+    { name: 'PC' },
+  ]), ['fTFR1', 'hCD71', 'mPD1', 'dIL6'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S-HTFR1-' }]), ['HTFR1'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'Human IFNA' }, { name: 'Mouse IgG' }]), [])
   assert.deepEqual(speciesHeaders([
     { name: 'cyno IFNA' },
     { name: 'Human IFNB' },
@@ -200,7 +217,7 @@ test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称�
       { original_name: 'IFNA-H-BC-6.xlsx', matrix, created_at: '2026-12-15 08:00:00' },
     ],
     plateNos: ['IFNA-BC-6', 'IFNA-BC-7'],
-    controls: [{ name: 'Human IFNA' }, { name: 'PC' }, { name: 'ISO' }],
+    controls: [{ name: 'Human IFNA' }, { name: 'CHO-S-hTFR1-' }, { name: 'PC' }, { name: 'ISO' }],
     threshold: 0.1,
     target: 'IFNA',
   })
@@ -343,13 +360,14 @@ test('FACS 结论和导出跟热图掩码与手改走，不用吸光度阈值', 
       },
     ],
     plateNos: ['TFR1-BC-60', 'TFR1-BC-61'],
-    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'PC' }, { name: 'Human CD71' }],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'PC' }, { name: 'ISO' }],
     threshold: 0.01,
     target: 'CD71',
+    facs: true,
   })
   assert.equal(book.filename, '【20261216】CD71_(60-61)_PCR检测.xlsx')
   assert.deepEqual(book.sheets.map((sheet) => sheet.name), ['TFR1-BC-60', 'TFR1-BC-61'])
-  assert.deepEqual(book.sheets[0].rows[0], ['编号', 'Human CD71'])
+  assert.deepEqual(book.sheets[0].rows[0], ['编号', 'hTFR1'])
   assert.equal(book.sheets[0].rows[1][0], 'TFR1-BC-60A1')
   assert.equal(book.sheets[0].rows[1][1], '×')
   assert.equal(book.sheets[1].rows[1][1], '√')
@@ -364,9 +382,10 @@ test('FACS 结论和导出跟热图掩码与手改走，不用吸光度阈值', 
       positive_overrides: { A1: true },
     }],
     plateNos: ['TFR1-BC-60'],
-    controls: [{ name: 'Human CD71' }],
+    controls: [{ name: 'CHO-S-hTFR1-' }],
     threshold: 0.01,
     target: 'CD71',
+    facs: true,
   })
   const unmarkedId = Object.fromEntries(unmarked.sheets[0].rows.slice(1).map((line) => [line[0], line[1]]))
   assert.equal(unmarkedId['TFR1-BC-60A1'], '√')

@@ -261,6 +261,33 @@ export function speciesHeaders(controls) {
   return headers
 }
 
+const FACS_LETTER_KEYS = { h: 'human', f: 'cyno', m: 'mouse', d: 'dog' }
+
+/** h/f/m/d 紧挨靶点名。靶点这段要带大写或数字，避免把 Human、Mouse、dog 拆开。 */
+function facsShortSegments(name) {
+  const segments = []
+  for (const match of String(name ?? '').matchAll(/(?:^|[^A-Za-z0-9])([hHfFmMdD])([A-Za-z0-9]+)/g)) {
+    if (!/[A-Z0-9]/.test(match[2])) continue
+    segments.push(`${match[1]}${match[2]}`)
+  }
+  return segments
+}
+
+/** FACS 导出列表头。CHO-S-hTFR1- 取出 hTFR1，不用整段名称。h、f、m、d 各留第一次，f 与 cyno 同一种。 */
+export function facsSpeciesHeaders(controls) {
+  const seen = new Set()
+  const headers = []
+  for (const item of controls || []) {
+    for (const segment of facsShortSegments(item?.name)) {
+      const key = FACS_LETTER_KEYS[segment[0].toLowerCase()]
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      headers.push(segment)
+    }
+  }
+  return headers
+}
+
 function plateList(value) {
   if (!Array.isArray(value)) return []
   return value.map((item) => String(item ?? '').trim()).filter(Boolean)
@@ -354,9 +381,9 @@ export function detectionWellRows(plateNo, matrix, threshold, headers, overrides
   return rows
 }
 
-/** 多块检测板合成一个文件。工作表按 plate_nos 的顺序，表名是完整板号。 */
-export function detectionResultBook({ plates, plateNos, controls, threshold, target } = {}) {
-  const headers = speciesHeaders(controls)
+/** 多块检测板合成一个文件。工作表按 plate_nos 的顺序，表名是完整板号。FACS 用短名列表头，ELISA 仍用种属全称。 */
+export function detectionResultBook({ plates, plateNos, controls, threshold, target, facs } = {}) {
+  const headers = facs ? facsSpeciesHeaders(controls) : speciesHeaders(controls)
   const known = plateList(plateNos)
   const ordered = (plates || []).map((plate, index) => ({
     plate,

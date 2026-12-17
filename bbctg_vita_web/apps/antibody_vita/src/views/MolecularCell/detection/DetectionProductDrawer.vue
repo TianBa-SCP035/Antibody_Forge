@@ -1783,6 +1783,7 @@ export default {
           controls: this.controls,
           threshold: FACS_POSITIVE_THRESHOLD,
           target: this.row?.target_name,
+          facs: true,
         })
         const workbook = XLSX.utils.book_new()
         for (const sheet of book.sheets) {

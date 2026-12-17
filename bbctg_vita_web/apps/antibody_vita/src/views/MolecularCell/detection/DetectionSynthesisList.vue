@@ -119,19 +119,18 @@
               @commit="persistRow(row, 'remark')"
             />
           </template>
+          <template #source_status="{ row }">
+            <WorkbenchStatusEditor
+              :value="displayedStatus(row)"
+              :options="manualProgressOptions"
+              :type="progressTone(displayedStatus(row))"
+              :editable="canEditDisplayedStatus(row)"
+              @change="changeDisplayedStatus(row, $event)"
+            />
+          </template>
           <template #actions="{ row }">
             <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             <ElButton v-else class="list-table-action-btn" type="primary" plain :icon="View" @click.stop="openDetail(row)">详情</ElButton>
-          </template>
-          <template #status="{ row }">
-            <div class="status-cell-inline" :title="row.conclusion ? `${row.status || ''} · ${row.conclusion}` : row.status">
-              <WorkbenchStatusEditor
-                :value="row.status"
-                :type="statusTone(row.status)"
-                :editable="false"
-              />
-              <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
-            </div>
           </template>
           <template #source_discovery_id="{ row }">
             <button
@@ -183,15 +182,14 @@
               </ElButton>
             </div>
           </template>
-          <template #cell-status="{ row }">
-            <div class="status-cell-inline" :title="row.conclusion ? `${row.status || ''} · ${row.conclusion}` : row.status">
-              <WorkbenchStatusEditor
-                :value="row.status"
-                :type="statusTone(row.status)"
-                :editable="false"
-              />
-              <span v-if="row.conclusion" class="conclusion-note">{{ row.conclusion }}</span>
-            </div>
+          <template #cell-source_status="{ row }">
+            <WorkbenchStatusEditor
+              :value="displayedStatus(row)"
+              :options="manualProgressOptions"
+              :type="progressTone(displayedStatus(row))"
+              :editable="canEditDisplayedStatus(row)"
+              @change="changeDisplayedStatus(row, $event)"
+            />
           </template>
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
@@ -240,6 +238,14 @@
           {{ editingRow.source_discovery_id }} 查看
         </button>
         <span v-else-if="field.key === 'source_discovery_id'" class="drawer-readonly">{{ editingRow.source_discovery_id || '—' }}</span>
+        <WorkbenchStatusEditor
+          v-else-if="field.key === 'source_status'"
+          :value="displayedStatus(editingRow)"
+          :options="manualProgressOptions"
+          :type="progressTone(displayedStatus(editingRow))"
+          :editable="canEditDisplayedStatus(editingRow)"
+          @change="changeDisplayedStatus(editingRow, $event)"
+        />
         <DetectionDrawerField
           v-else
           :key="`${detailOpenSeq}-${editingRow.id}`"
@@ -347,16 +353,20 @@ import DetectionOrderFiles from './DetectionOrderFiles.vue'
 import DetectionRowActions from './DetectionRowActions.vue'
 import {
   canEditDetectionField,
+  canEditDisplayedStatus,
   DATE_STAMP_KEYS,
   DETECTION_VIEW_PREFS_KEY,
   detectionListSections,
   detectionOrderMeta,
   detectionOrderTitle,
   detectionTableLayout,
+  displayedStatus,
   EDITABLE_KEYS,
   FIELDS,
   HEADER_MENU_COLUMNS,
+  MANUAL_PROGRESS_OPTIONS,
   PLACE_MISSING_AFTER,
+  progressTone,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
 } from './detectionColumns'
@@ -415,7 +425,7 @@ export default {
   setup() {
     useDrawerRouteGuard()
     const detailSession = typeof useOrderListDetailSession === 'function' ? useOrderListDetailSession() : null
-    return { detailSession, View }
+    return { detailSession, View, displayedStatus, progressTone, manualProgressOptions: MANUAL_PROGRESS_OPTIONS }
   },
   data() {
     return {
@@ -513,26 +523,35 @@ export default {
       return this.buildHeaderQuery()
     },
     headerWriteTop(key, state) {
-      // 状态卡只能选一张；多选、没有对应卡片的进度和跨列叠加条件都留在表头。
-      if (key === 'status' || key === 'source_status') {
+      // 状态列按显示词筛，不升到顶部五格。五格仍用原来的结题状态和进度可合成。
+      if (key === 'source_status') return false
+      if (key === 'status') {
         if (this.listQuery.status || this.listQuery.source_status || state.values?.length !== 1) return false
         if (!this.statusTiles.some(item => (item.field || 'status') === key && item.status === state.values[0])) return false
       }
       return workbenchHeaderMenuMixin.methods.headerWriteTop.call(this, key, state)
     },
-    statusTone(status) {
-      if (status === '进行中') return 'primary'
-      if (status === '结题' || status === '已结题') return 'success'
-      if (status === '已合成') return 'warning'
-      return 'info'
+    canEditDisplayedStatus(row) {
+      return canEditDisplayedStatus(row, this)
     },
-    canEditField(_row, key) {
+    changeDisplayedStatus(row, value) {
+      if (!this.canEditDisplayedStatus(row) || !MANUAL_PROGRESS_OPTIONS.includes(value)) return
+      if (String(row?.source_status || '') === value) return
+      row.source_status = value
+      this.persistRow(row, 'source_status')
+    },
+    canEditField(row, key) {
+      if (key === 'source_status') return this.canEditDisplayedStatus(row)
       return canEditDetectionField(key, this)
     },
-    sheetCellLockReason(_row, key) {
+    sheetCellLockReason(row, key) {
       if (!EDITABLE.has(key)) return this.sheetReadonlyLockReason(key) || '这一列不能在表格里改'
       if (key === 'remark') return this.canManage ? '' : '你没有权限修改备注'
-      if (key === 'source_status') return this.canEditStatus ? '' : '你没有编辑状态的权限'
+      if (key === 'source_status') {
+        if (!this.canEditStatus) return '你没有编辑状态的权限'
+        if (!canEditDisplayedStatus(row, { canEditStatus: true })) return '这一档由结题、交接、送测日期或测序文件带出'
+        return ''
+      }
       if (!this.canEdit) return '你没有编辑权限'
       return ''
     },
@@ -540,19 +559,15 @@ export default {
       return Boolean(this.stamping[`${row?.id}:${field}`])
     },
     sheetDirectTextValue(row, key) {
-      if (key === 'source_status') return String(row?.source_status ?? '')
+      if (key === 'source_status') return displayedStatus(row)
       if (JOINED_KEYS.has(key)) {
         const value = row?.[key]
         return Array.isArray(value) ? value.join('、') : String(value ?? '')
       }
-      if (key === 'status') {
-        const extra = row?.conclusion ? ` ${row.conclusion}` : ''
-        return `${row?.status || ''}${extra}`.trim()
-      }
       return workbenchExcelMixin.methods.sheetDirectTextValue.call(this, row, key)
     },
     sheetFormatter(column) {
-      if (column.key === 'source_status' || column.key === 'status' || JOINED_KEYS.has(column.key)) {
+      if (column.key === 'source_status' || JOINED_KEYS.has(column.key)) {
         return this.formatSheetCellValue
       }
       return this.sheetTypeFormatter(column)
@@ -616,6 +631,10 @@ export default {
         if (!this.sheetEditRecordFor(current, key) && writable(current)) current[key] = saved[key]
         if (drawer && writable(drawer)) drawer[key] = this.cloneSheetValue(saved[key])
         baseline[key] = saved[key]
+      }
+      if ('display_status' in saved) {
+        current.display_status = saved.display_status
+        if (drawer) drawer.display_status = saved.display_status
       }
       this.updateRowBaseline(baseline)
     },

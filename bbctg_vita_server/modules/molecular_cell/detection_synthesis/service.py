@@ -13,7 +13,7 @@ from shutil import copyfileobj
 from typing import Any
 
 from fastapi import UploadFile
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -71,10 +71,19 @@ STATUS_OPTIONS = (STATUS_OPEN, STATUS_CLOSED, STATUS_HANDED, STATUS_CONCLUDED)
 _CLOSED_STATUSES = frozenset({STATUS_CLOSED, STATUS_CONCLUDED})
 STATUS_ONLY_MESSAGE = "这个权限只能改状态"
 PROGRESS_AWAIT = "待检测"
+PROGRESS_TESTING = "检测中"
 PROGRESS_READY = "可合成"
-PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", PROGRESS_READY)
-SCREEN_PROGRESS = (PROGRESS_AWAIT, "检测中", "检测完成")
-_SCREEN_PROGRESS = frozenset(SCREEN_PROGRESS)
+DISPLAY_CLOSED = "结题"
+DISPLAY_FINISHED = "检测完成"
+DISPLAY_SENDING = "送测中"
+# 手选只留这两档。检测完成、已送测、可合成还可能留在旧的 source_status 里，不再写入。
+MANUAL_PROGRESS = (PROGRESS_AWAIT, PROGRESS_TESTING)
+DISPLAY_OPTIONS = (
+    PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_CLOSED, DISPLAY_FINISHED, DISPLAY_SENDING, PROGRESS_READY,
+)
+# 同步时清掉工作台上这三项，但只写入待检测、检测中。
+_SYNC_REPLACED = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED})
+_SCREEN_PROGRESS = frozenset(MANUAL_PROGRESS)
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
@@ -111,12 +120,54 @@ PHAGE_SOURCE_FIELDS = {
     "instrument_on", "pm", "mouse_strain", "source_discovery_id",
 }
 PHAGE_FIELDS = {key: field for key, field in model_fields(_O).items() if key in PHAGE_SOURCE_FIELDS}
+_LEGACY_PRODUCT_FILES = {
+    "DET-261210-AT3AUY": frozenset({
+        "IFNA-H-对照板.xlsx",
+        "IFNA-H-BC-6.xlsx",
+        "IFNA-H-BC-7.xlsx",
+    }),
+}
+
+
+def _display_status_expr():
+    """列表这一列的显示词。后面的条件盖过前面的，不读、不写库里的新词。"""
+    legacy_names = list(_LEGACY_PRODUCT_FILES["DET-261210-AT3AUY"])
+    legacy_product = and_(
+        _O.detection_order_id == "DET-261210-AT3AUY",
+        _File.original_name.in_(legacy_names),
+    )
+    seq_after = (
+        select(_File.id)
+        .where(
+            _File.order_id == _O.id,
+            _File.created_at.is_not(None),
+            func.date(_File.created_at) >= _O.test_sent_on,
+            ~_File.storage_path.like("%/product/%"),
+            ~legacy_product,
+        )
+        .correlate(_O)
+        .exists()
+    )
+    handed = or_(
+        _O.status == STATUS_HANDED,
+        and_(_O.synthesis_order_id.is_not(None), _O.synthesis_order_id != ""),
+    )
+    return case(
+        (and_(_O.test_sent_on.is_not(None), seq_after), PROGRESS_READY),
+        (_O.test_sent_on.is_not(None), DISPLAY_SENDING),
+        (handed, DISPLAY_FINISHED),
+        (_O.status.in_(tuple(_CLOSED_STATUSES)), DISPLAY_CLOSED),
+        (_O.source_status == PROGRESS_TESTING, PROGRESS_TESTING),
+        else_=PROGRESS_AWAIT,
+    )
+
+
 HEADER_COLUMNS = header_columns(
     FIELDS,
     detection_order_id=HeaderColumn(_O.detection_order_id),
     project_code=HeaderColumn(_O.project_code),
     target_name=HeaderColumn(_O.target_name),
-    source_status=HeaderColumn(_O.source_status, order=PROGRESS_OPTIONS),
+    source_status=HeaderColumn(_display_status_expr(), order=DISPLAY_OPTIONS),
     status=HeaderColumn(_O.status, order=STATUS_OPTIONS),
     pm=HeaderColumn(_O.pm),
     mouse_strain=HeaderColumn(_O.mouse_strain),
@@ -244,15 +295,16 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
 
 def _clean_progress(value: Any) -> str:
     text = str(value or "").strip()
-    if text not in PROGRESS_OPTIONS:
-        raise ValueError("进度只允许待检测、检测中、检测完成、已送测、可合成")
+    if text not in MANUAL_PROGRESS:
+        raise ValueError("进度只允许待检测、检测中")
     return text
 
 
 def _sync_discovery_screen_progress(db: Session, discovery_id: Any, progress: str) -> None:
     """把发现安排里的待检测、检测中、检测完成换成当前这一项。对不上就不改，不报错。
 
-    其它已选状态按 PLAN_STATUS_OPTIONS 留下。不走交接那套「带了待测序或终态就整段不动」。
+    只同步待检测、检测中。结题、检测完成、送测中、可合成不写。其它已选状态按
+    PLAN_STATUS_OPTIONS 留下。不走交接那套「带了待测序或终态就整段不动」。
     """
     if progress not in _SCREEN_PROGRESS:
         return
@@ -267,10 +319,52 @@ def _sync_discovery_screen_progress(db: Session, discovery_id: Any, progress: st
     if row is None:
         return
     tokens = [part.strip() for part in str(row.status or "").split(",") if part.strip()]
-    chosen = {token for token in tokens if token not in _SCREEN_PROGRESS}
+    chosen = {token for token in tokens if token not in _SYNC_REPLACED}
     chosen.add(progress)
     ordered = [option for option in PLAN_STATUS_OPTIONS if option in chosen]
     row.status = ",".join(ordered) or PLAN_STATUS_PLANNING
+
+
+def _calendar_day(value: Any) -> date | None:
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    text = str(value or "").strip()
+    if len(text) < 10:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
+
+
+def _seq_file_after_send(order_no: str | None, sent_on: Any, file_row: dict[str, Any]) -> bool:
+    """侧栏测序文件，并且上传日不早于送测日期。产物目录、热图和对照板不算。"""
+    sent = _calendar_day(sent_on)
+    if sent is None:
+        return False
+    if is_product_upload(order_no, file_row.get("storage_path"), file_row.get("original_name")):
+        return False
+    uploaded = _calendar_day(file_row.get("created_at"))
+    return uploaded is not None and uploaded >= sent
+
+
+def order_display_status(row: _O, files: list[dict[str, Any]]) -> str:
+    """显示词按后面的条件盖过前面的。不改 source_status，也不改结题状态。"""
+    shown = PROGRESS_TESTING if str(row.source_status or "").strip() == PROGRESS_TESTING else PROGRESS_AWAIT
+    status = str(row.status or "").strip()
+    handed = status == STATUS_HANDED or bool(str(row.synthesis_order_id or "").strip())
+    if status in _CLOSED_STATUSES and not handed:
+        shown = DISPLAY_CLOSED
+    if handed:
+        shown = DISPLAY_FINISHED
+    if row.test_sent_on:
+        seq_after = any(
+            _seq_file_after_send(row.detection_order_id, row.test_sent_on, item) for item in files
+        )
+        shown = PROGRESS_READY if seq_after else DISPLAY_SENDING
+    return shown
 
 
 def _exact_day(value: Any, label: str) -> date | None:
@@ -290,15 +384,6 @@ def _exact_day(value: Any, label: str) -> date | None:
         return date.fromisoformat(text)
     except ValueError as exc:
         raise ValueError(f"{label}格式不正确，应为 YYYY-MM-DD：{text}") from exc
-
-
-_LEGACY_PRODUCT_FILES = {
-    "DET-261210-AT3AUY": frozenset({
-        "IFNA-H-对照板.xlsx",
-        "IFNA-H-BC-6.xlsx",
-        "IFNA-H-BC-7.xlsx",
-    }),
-}
 
 
 def is_product_upload(order_no: str | None, storage_path: str | None, original_name: str | None) -> bool:
@@ -357,6 +442,7 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
             )
         payload.append({
             **row.to_dict(),
+            "display_status": order_display_status(row, order_files),
             "files": order_files,
             "pcr_rows": plates.get(row.source_transfection_id, []),
             "source_synthesis_code": code,
@@ -603,7 +689,7 @@ def batch_save(
         for key, value in updates.items():
             setattr(row, key, value)
         progress = updates.get("source_status")
-        # 列表、粘贴、整屏点选都是保存。这三项不看 sync_discovery，值没变也同步。
+        # 列表、粘贴、整屏点选都是保存。待检测、检测中不看 sync_discovery，值没变也同步。
         if progress in _SCREEN_PROGRESS:
             _sync_discovery_screen_progress(db, row.source_discovery_id, progress)
     db.flush()

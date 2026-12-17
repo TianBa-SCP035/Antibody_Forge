@@ -118,6 +118,7 @@ import {
   detectionOrderMeta,
   detectionOrderSections,
   detectionOrderTitle,
+  displayedStatus,
   EDITABLE_KEYS,
   FIELDS,
   progressTone,
@@ -189,14 +190,14 @@ export default {
       return SCREEN_PROGRESS_OPTIONS
     },
     screenProgressValue() {
-      const current = String(this.order?.source_status || '').trim()
-      return SCREEN_PROGRESS_OPTIONS.includes(current) ? current : ''
+      return displayedStatus(this.order)
     },
     screenProgressTone() {
       return progressTone(this.screenProgressValue)
     },
     canPickScreenProgress() {
-      return Boolean(this.canEdit || this.canEditStatus)
+      if (!(this.canEdit || this.canEditStatus)) return false
+      return SCREEN_PROGRESS_OPTIONS.includes(this.screenProgressValue)
     },
   },
   watch: {
@@ -376,6 +377,10 @@ export default {
         if (!this.isCurrent(target) || seq !== this.loadSeq || saved?.id !== target.id || !('source_status' in saved)) return false
         this.baseline.source_status = saved.source_status
         target.source_status = saved.source_status
+        if ('display_status' in saved) {
+          this.baseline.display_status = saved.display_status
+          target.display_status = saved.display_status
+        }
         return true
       } catch (error) {
         if (this.isCurrent(target) && seq === this.loadSeq) {
@@ -496,7 +501,7 @@ export default {
     },
     applyStatus(target, saved) {
       if (!this.isCurrent(target) || saved?.id !== target.id) return false
-      for (const key of ['status', 'conclusion', 'synthesis_order_id']) {
+      for (const key of ['status', 'conclusion', 'synthesis_order_id', 'display_status']) {
         if (key in saved) target[key] = saved[key]
       }
       return true

@@ -208,7 +208,9 @@ export default {
       try {
         const saved = await request()
         if (this.disposed || !this.active || seq !== this.sessionSeq || this.row !== row || saved?.id !== row.id) return
-        this.$emit('files-change', { id: row.id, files: saved.files })
+        const next = { id: row.id, files: saved.files }
+        if (saved && saved.display_status) next.display_status = saved.display_status
+        this.$emit('files-change', next)
         return saved
       } catch (error) {
         if (!this.disposed && this.active && seq === this.sessionSeq && this.row === row) {

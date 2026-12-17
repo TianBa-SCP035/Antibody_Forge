@@ -391,8 +391,10 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
     assert.match(detail.template.content, /#title-side/)
     assert.equal(vm.canPickScreenProgress, canEdit || canEditStatus)
     assert.equal(vm.screenProgressValue, '待检测')
-    assert.equal(table.workbenchColumns.some(column => column.key === 'source_status'), false)
+    assert.equal(table.workbenchColumns.some(column => column.key === 'source_status'), true)
+    assert.equal(table.workbenchColumns.some(column => column.key === 'status'), false)
     assert.equal(columns.SHEET_COLUMNS.some(column => column.key === 'source_status'), true)
+    assert.equal(columns.SHEET_COLUMNS.some(column => column.key === 'status'), false)
     const listStatus = table.editorSections.flatMap(section => section.fields).find(item => item.key === 'source_status')
     assert.ok(listStatus)
     const statusNode = render({
@@ -431,12 +433,12 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
   }
 })
 
-test('整屏进度是一个点开再选的控件，只含三项，已送测不预选，只读不能写', async () => {
+test('整屏进度是一个点开再选的控件，只含待检测和检测中，其它不预选，只读不能写', async () => {
   assert.equal((detail.template.content.match(/<WorkbenchStatusEditor\b/g) || []).length, 1)
   assert.match(detail.template.content, /emit-same/)
   assert.doesNotMatch(field.template.content, /emit-same/)
   assert.doesNotMatch(detail.template.content, /<button[^>]*>\s*待检测/)
-  assert.deepEqual(columns.SCREEN_PROGRESS_OPTIONS, ['待检测', '检测中', '检测完成'])
+  assert.deepEqual(columns.SCREEN_PROGRESS_OPTIONS, ['待检测', '检测中'])
   const saved = []
   const vm = pageVm(detail, {
     fetchDetectionOrder: async () => ({ id: 1, source_status: '待检测', status: '进行中', detection_order_id: 'DET-1' }),
@@ -463,13 +465,16 @@ test('整屏进度是一个点开再选的控件，只含三项，已送测不�
   assert.equal(saved[1].sync_discovery, true)
   vm.order.source_status = '已送测'
   vm.baseline.source_status = '已送测'
-  assert.equal(vm.screenProgressValue, '')
-  assert.equal(await vm.setScreenProgress('检测完成'), true)
-  assert.equal(saved.at(-1).source_status, '检测完成')
+  delete vm.order.display_status
+  assert.equal(vm.screenProgressValue, '待检测')
+  assert.equal(await vm.setScreenProgress('检测完成'), false)
+  assert.equal(await vm.setScreenProgress('检测中'), true)
+  assert.equal(saved.at(-1).source_status, '检测中')
   assert.equal(saved.at(-1)._expected.source_status, '已送测')
   assert.equal(vm.order.status, '进行中')
   vm.order.source_status = '可合成'
-  assert.equal(vm.screenProgressValue, '')
+  delete vm.order.display_status
+  assert.equal(vm.screenProgressValue, '待检测')
   vm.canEdit = false
   vm.canEditStatus = false
   assert.equal(vm.canPickScreenProgress, false)
@@ -554,10 +559,23 @@ test('整屏进度已是检测中时打开和再点同一项都同步，只读�
   vm.canEdit = true
   await vm.load()
   assert.equal(saved.length, 0)
-  assert.equal(vm.screenProgressValue, '')
-  assert.equal(vm.order.status, '进行中')
+  assert.equal(vm.screenProgressValue, '待检测')
 
-  current = { ...current, source_status: '可合成', source_discovery_id: 'DSC-261027-D99AV5' }
+  current = { ...current, source_status: '检测中', display_status: '结题', status: '结题' }
+  saved.length = 0
+  await vm.load()
+  assert.equal(saved.length, 0)
+  assert.equal(vm.screenProgressValue, '结题')
+  assert.equal(vm.canPickScreenProgress, false)
+  assert.equal(await vm.setScreenProgress('待检测'), false)
+
+  current = {
+    id: 1,
+    source_status: '可合成',
+    source_discovery_id: 'DSC-261027-D99AV5',
+    status: '进行中',
+    detection_order_id: 'DET-261210-QQLCY2',
+  }
   await vm.load()
   assert.equal(saved.length, 0)
 

@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 import zipfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -230,24 +230,12 @@ class DetectionSynthesisTests(DbTestCase):
         synced_now = "规划中,待冲击,待测序,检测中,已完成,单细胞"
         self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
 
-        for progress in ("已送测", "可合成"):
-            saved = detection.save(self.db, {"id": row.id, "source_status": progress})
-            self.assertEqual(saved["source_status"], progress)
-            self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        for progress in ("已送测", "可合成", "检测完成"):
+            with self.assertRaisesRegex(ValueError, "进度只允许"):
+                detection.save(self.db, {"id": row.id, "source_status": progress})
+            self.db.refresh(row)
+            self.assertEqual(row.source_status, "检测中")
             self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
-
-        synced = detection.save(self.db, {
-            "id": row.id,
-            "source_status": "检测完成",
-            "sync_discovery": True,
-        }, status_only=True)
-        self.assertEqual(synced["source_status"], "检测完成")
-        self.assertEqual(synced["status"], detection.STATUS_OPEN)
-        self.assertIsNone(synced["species"])
-        self.assertEqual(
-            self._discovery_status("DSC-SYNC"),
-            "规划中,待冲击,待测序,检测完成,已完成,单细胞",
-        )
         self.assertEqual(self._discovery_status("DSC-OTHER"), "待建库")
 
         again = detection.save(self.db, {
@@ -272,8 +260,8 @@ class DetectionSynthesisTests(DbTestCase):
 
         row.source_discovery_id = "   "
         self.db.commit()
-        blank = detection.save(self.db, {"id": row.id, "source_status": "检测完成", "sync_discovery": True})
-        self.assertEqual(blank["source_status"], "检测完成")
+        blank = detection.save(self.db, {"id": row.id, "source_status": "检测中", "sync_discovery": True})
+        self.assertEqual(blank["source_status"], "检测中")
         self.assertEqual(
             self._discovery_status("DSC-SYNC"),
             "规划中,待冲击,待测序,待检测,已完成,单细胞",
@@ -336,8 +324,10 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(again["items"][0]["source_status"], "检测中")
         self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
 
-        sent = detection.batch_save(self.db, [{"id": row.id, "source_status": "已送测"}])
-        self.assertEqual(sent["items"][0]["source_status"], "已送测")
+        with self.assertRaisesRegex(ValueError, "进度只允许"):
+            detection.batch_save(self.db, [{"id": row.id, "source_status": "已送测"}])
+        self.db.refresh(row)
+        self.assertEqual(row.source_status, "检测中")
         self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
 
         row.source_discovery_id = None
@@ -719,20 +709,14 @@ class DetectionSynthesisTests(DbTestCase):
         saved = detection.save(self.db, {"id": made.id, "source_status": "检测中"})
         self.assertEqual(saved["source_status"], "检测中")
         self.assertEqual(saved["status"], detection.STATUS_OPEN)
-        saved = detection.save(self.db, {"id": made.id, "source_status": "已送测"})
-        self.assertEqual(saved["source_status"], "已送测")
-        saved = detection.save(self.db, {"id": made.id, "source_status": "可合成"})
-        self.assertEqual(saved["source_status"], "可合成")
-        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        for progress in ("已送测", "可合成", "检测完成", "已完成", ""):
+            with self.assertRaisesRegex(ValueError, "进度只允许"):
+                detection.save(self.db, {"id": made.id, "source_status": progress})
         self.db.refresh(source)
         self.assertEqual(source.status, service.STATUS_SENT)
         self.assertEqual(source.updated_at, before_updated)
-        with self.assertRaisesRegex(ValueError, "进度只允许"):
-            detection.save(self.db, {"id": made.id, "source_status": "已完成"})
-        with self.assertRaisesRegex(ValueError, "进度只允许"):
-            detection.save(self.db, {"id": made.id, "source_status": ""})
         self.db.refresh(made)
-        self.assertEqual(made.source_status, "可合成")
+        self.assertEqual(made.source_status, "检测中")
 
     def test_list_attaches_live_pcr_rows_and_does_not_write_them_back(self):
         order = self._pcr()
@@ -767,8 +751,9 @@ class DetectionSynthesisTests(DbTestCase):
         open_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-OPEN"))
         ready_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-READY"))
         closed_row = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-CLOSED"))
-        detection.save(self.db, {"id": ready_row.id, "source_status": "可合成"})
-        detection.save(self.db, {"id": closed_row.id, "source_status": "可合成"})
+        ready_row.source_status = "可合成"
+        closed_row.source_status = "可合成"
+        self.db.commit()
         detection.conclude(self.db, closed_row.id)
 
         ready = detection.get_list(self.db, {"source_status": "可合成"})
@@ -790,6 +775,98 @@ class DetectionSynthesisTests(DbTestCase):
         with self.assertRaisesRegex(ValueError, "进度不正确"):
             detection.get_list(self.db, {"source_status": "检测中"})
 
+    def test_display_status_overrides_later_rules_and_filters_by_shown_word(self):
+        def add(num, **kwargs):
+            row = MolecularDetectionOrder(
+                detection_order_id=f"DET-SHOW-{num}",
+                source_transfection_id=100 + num,
+                source_transfection_order_id=f"T-SHOW-{num}",
+                project_code=f"P{num}",
+                source_status=kwargs.get("source_status", detection.PROGRESS_AWAIT),
+                status=kwargs.get("status", detection.STATUS_OPEN),
+                test_sent_on=kwargs.get("test_sent_on"),
+                synthesis_order_id=kwargs.get("synthesis_order_id"),
+            )
+            self.db.add(row)
+            self.db.flush()
+            return row
+
+        def attach(order, name, path, when):
+            self.db.add(MolecularDetectionFile(
+                order_id=order.id,
+                file_kind="abi" if name.endswith(".ab1") else "other",
+                original_name=name,
+                storage_path=path,
+                byte_size=3,
+                created_at=when,
+            ))
+
+        waiting = add(1)
+        testing = add(2, source_status="检测中")
+        closed = add(3, source_status="检测中", status="结题")
+        legacy_closed = add(4, status="已结题")
+        handed = add(5, status="已合成", synthesis_order_id="SYN-1")
+        linked = add(6, synthesis_order_id="SYN-2")
+        sending = add(7, source_status="检测完成", test_sent_on=date(2026, 12, 16))
+        early_file = add(8, test_sent_on=date(2026, 12, 16))
+        ready = add(9, source_status="检测中", status="结题", test_sent_on=date(2026, 12, 16))
+        product_only = add(10, test_sent_on=date(2026, 12, 16))
+        attach(
+            early_file, "old.ab1",
+            f"/detection_synthesis/{early_file.detection_order_id}/old.ab1",
+            datetime(2026, 12, 15, 9, 0, 0),
+        )
+        attach(
+            ready, "new.ab1",
+            f"/detection_synthesis/{ready.detection_order_id}/new.ab1",
+            datetime(2026, 12, 16, 15, 0, 0),
+        )
+        attach(
+            product_only, "heat.png",
+            f"/detection_synthesis/{product_only.detection_order_id}/product/heat.png",
+            datetime(2026, 12, 16, 15, 0, 0),
+        )
+        self.db.commit()
+
+        listed = {item["id"]: item for item in detection.get_list(self.db, {"limit": 50})["items"]}
+        self.assertEqual(listed[waiting.id]["display_status"], "待检测")
+        self.assertEqual(listed[testing.id]["display_status"], "检测中")
+        self.assertEqual(listed[closed.id]["display_status"], "结题")
+        self.assertEqual(listed[closed.id]["status"], "结题")
+        self.assertEqual(listed[legacy_closed.id]["display_status"], "结题")
+        self.assertEqual(listed[handed.id]["display_status"], "检测完成")
+        self.assertEqual(listed[handed.id]["status"], "已合成")
+        self.assertEqual(listed[linked.id]["display_status"], "检测完成")
+        self.assertEqual(listed[sending.id]["display_status"], "送测中")
+        self.assertEqual(listed[sending.id]["source_status"], "检测完成")
+        self.assertEqual(listed[early_file.id]["display_status"], "送测中")
+        self.assertEqual(listed[ready.id]["display_status"], "可合成")
+        self.assertEqual(listed[ready.id]["status"], "结题")
+        self.assertEqual(listed[product_only.id]["display_status"], "送测中")
+
+        ready_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["可合成"]}],
+        })
+        self.assertEqual({item["id"] for item in ready_rows["items"]}, {ready.id})
+        sending_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["送测中"]}],
+        })
+        self.assertEqual(
+            {item["id"] for item in sending_rows["items"]},
+            {sending.id, early_file.id, product_only.id},
+        )
+        closed_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["结题"]}],
+        })
+        self.assertEqual({item["id"] for item in closed_rows["items"]}, {closed.id, legacy_closed.id})
+        counts = {
+            item["value"]: item["count"]
+            for item in detection.get_column_values(self.db, {"field": "source_status"})["items"]
+        }
+        self.assertEqual(counts, {
+            "待检测": 1, "检测中": 1, "结题": 2, "检测完成": 2, "送测中": 3, "可合成": 1,
+        })
+
     def test_header_query_scopes_values_and_keeps_status_tiles_independent(self):
         for num, (project, analyst, progress, status) in enumerate([
             ("A2", "甲", "可合成", "进行中"), ("A1", "甲", "可合成", "进行中"),
@@ -805,7 +882,7 @@ class DetectionSynthesisTests(DbTestCase):
             "keyword": "A", "limit": 1, "sort_field": "project_code", "sort_dir": "asc",
             "field_filters": [
                 {"field": "sequence_analyst", "values": ["甲"]},
-                {"field": "source_status", "exclude": ["检测中"]},
+                {"field": "source_status", "values": ["送测中"]},
                 {"field": "status", "values": ["进行中"]},
             ],
         }
@@ -1323,9 +1400,9 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.refresh(row)
         self.assertIsNone(row.species)
         self.assertEqual(row.source_status, "检测中")
-        full = detection.save(self.db, {"id": row.id, "species": "人", "source_status": "可合成"})
+        full = detection.save(self.db, {"id": row.id, "species": "人", "source_status": "待检测"})
         self.assertEqual(full["species"], "人")
-        self.assertEqual(full["source_status"], "可合成")
+        self.assertEqual(full["source_status"], "待检测")
         self.assertEqual(full["status"], detection.STATUS_OPEN)
 
     def test_stamp_date_rewrites_today_and_leaves_status(self):

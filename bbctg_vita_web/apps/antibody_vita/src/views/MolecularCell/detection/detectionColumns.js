@@ -9,9 +9,23 @@ import {
 
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
-export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已送测', '可合成']
-// 整屏标题只点开这三项。已送测、可合成不进这个控件。
-export const SCREEN_PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
+// 手选只留这两档。结题、检测完成、送测中、可合成由按钮、送测日期和测序文件带出。
+export const MANUAL_PROGRESS_OPTIONS = ['待检测', '检测中']
+export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成']
+export const PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
+export const SCREEN_PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
+
+export function displayedStatus(row) {
+  const shown = String(row?.display_status || '').trim()
+  if (DISPLAY_STATUS_OPTIONS.includes(shown)) return shown
+  return String(row?.source_status || '').trim() === '检测中' ? '检测中' : '待检测'
+}
+
+export function canEditDisplayedStatus(row, permissions) {
+  if (!permissions?.canEditStatus) return false
+  const shown = displayedStatus(row)
+  return shown === '待检测' || shown === '检测中'
+}
 
 export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst']
 export const DATE_STAMP_KEYS = ['test_sent_on', 'synthesis_on']
@@ -24,9 +38,9 @@ export function canEditDetectionField(key, permissions) {
 }
 
 export function progressTone(status) {
-  if (status === '检测中' || status === '已送测') return 'primary'
+  if (status === '检测中' || status === '送测中') return 'primary'
   if (status === '待检测') return 'warning'
-  if (status === '检测完成' || status === '可合成') return 'success'
+  if (status === '结题' || status === '检测完成' || status === '可合成') return 'success'
   return 'info'
 }
 
@@ -40,7 +54,6 @@ const COLUMN_KEYS = [
   'project_code',
   'target_name',
   'source_status',
-  'status',
   'pm',
   'mouse_strain',
   'plate_nos',
@@ -77,18 +90,12 @@ export const FIELDS = defineFields({
   },
   source_status: {
     label: '状态',
-    header: { type: 'enum', values: 'all', top: { query: 'source_status' } },
+    header: { type: 'enum', values: 'all' },
     type: 'select',
-    options: PROGRESS_OPTIONS,
+    options: MANUAL_PROGRESS_OPTIONS,
     required: true,
     list: { show: true, width: 112, tooltip: false },
     sheet: { width: 112 },
-  },
-  status: {
-    label: '结题',
-    header: { type: 'enum', values: 'all', top: { query: 'status' } },
-    list: { show: true, minWidth: 148, tooltip: false },
-    sheet: readonly('结题和交接在操作列', 148),
   },
   pm: {
     label: 'PM',
@@ -169,6 +176,7 @@ export const FIELDS = defineFields({
 // 列序键不换。旧缓存没有序列分析人时贴在备注右边。
 export const PLACE_MISSING_AFTER = Object.freeze({
   sequence_analyst: 'remark',
+  source_status: 'target_name',
 })
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
@@ -177,9 +185,8 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1'
   pinFirstKey: 'detection_order_id',
   placeMissingAfter: PLACE_MISSING_AFTER,
 })
-// 工作台不放进度。已保存的列序里就算有这一列，也不会再画出来。Excel 仍用 COLUMN_KEYS。
-const WORKBENCH_COLUMN_KEYS = COLUMN_KEYS.filter((key) => key !== 'source_status')
-export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, WORKBENCH_COLUMN_KEYS)
+// 工作台和 Excel 都是这一列状态，不再另放结题列。
+export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS)
 
 // 管理人有三个行操作，其他人只保留「详情」。
 export function detectionTableLayout(canManage) {

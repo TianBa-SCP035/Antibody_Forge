@@ -285,10 +285,11 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   assert.equal(orderSource.fields.slice(1).every((item) => !item.wide), true)
   assert.equal(orderSource.fields.some((item) => item.key === 'source_status'), false)
   assert.equal(columns.detectionOrderSections().some((section) => section.title === '手填'), false)
-  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'source_status'), false)
+  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'source_status'), true)
   assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'source_status'), true)
-  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'status'), true)
-  assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'status'), true)
+  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'status'), false)
+  assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'status'), false)
+  assert.deepEqual(columns.MANUAL_PROGRESS_OPTIONS, ['待检测', '检测中'])
 
   // 产物实验详情：compact-detail 头部无蓝杠，短标识为标题，长靶点/项目编号分开呈现。
   assert.equal(columns.productDrawerTitle(row), 'DET-261215-000001')
@@ -364,7 +365,6 @@ test('离页前保护未保存的主详情编辑和交接草稿', async (t) => {
 
   // 修复后保存成功可正常切走。
   failSave = false
-  page.editingRow.source_status = '检测完成'
   assert.equal(await router.push({ name: away }), undefined)
   assert.equal(page.drawerVisible, false)
   await router.push({ name: 'DetectionSynthesis' })
@@ -559,4 +559,29 @@ test('测序文件在切页或重置时关闭压缩包预览，迟到的上传�
   await Promise.all([uploading, downloading])
   assert.deepEqual(emitted, [])
   assert.deepEqual(downloaded, [])
+})
+
+test('测序文件上传把显示状态一并交回列表', async () => {
+  const emitted = []
+  const { options } = loadOptions('DetectionOrderFiles.vue', {
+    uploadDetectionFile: async () => ({
+      id: 1,
+      files: [{ id: 9, original_name: 'a.ab1', storage_path: 'a.ab1' }],
+      display_status: '可合成',
+    }),
+  })
+  const vm = {
+    ...options.data(),
+    ...options.methods,
+    active: true,
+    canEdit: true,
+    row: sampleRow({ id: 1, files: [], display_status: '送测中' }),
+    $emit: (event, payload) => emitted.push([event, payload]),
+  }
+  await vm.uploadArchive({ file: { name: 'a.ab1' } })
+  assert.equal(emitted.length, 1, JSON.stringify(emitted))
+  assert.equal(emitted[0][0], 'files-change')
+  assert.equal(emitted[0][1].id, 1)
+  assert.equal(emitted[0][1].display_status, '可合成', JSON.stringify(emitted[0][1]))
+  assert.equal(emitted[0][1].files[0].original_name, 'a.ab1')
 })

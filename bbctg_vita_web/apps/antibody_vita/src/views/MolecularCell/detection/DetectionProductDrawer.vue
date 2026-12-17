@@ -236,7 +236,7 @@
             <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
               <div class="od-row control-mark-row">
                 <span></span>
-                <span v-for="(label, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ label }}</span>
+                <span v-for="(mark, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark" :class="{ 'is-pair': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
               </div>
               <div class="od-row od-head">
                 <span></span>
@@ -471,6 +471,13 @@
                   @load="onFacsImageLoad($event, pairedImage(panel.heat).id)"
                 >
                 <div
+                  v-if="panel.control"
+                  class="facs-control-marks"
+                  :style="facsMarkStyle(pairedImage(panel.heat).id)"
+                >
+                  <span v-for="(mark, markIndex) in controlPlateMarks" :key="panel.key + 'mk' + markIndex" class="control-mark" :class="{ 'is-pair': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
+                </div>
+                <div
                   class="facs-well-grid"
                   :style="facsGridStyle(pairedImage(panel.heat).id)"
                   @mousemove="onFacsGridMove($event, panel.heat)"
@@ -641,7 +648,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -1846,6 +1853,11 @@ export default {
         height: `${box.height}%`,
       }
     },
+    facsMarkStyle(imageId) {
+      const box = this.facsPlateBoxes[imageId]
+      if (!box) return { visibility: 'hidden' }
+      return controlMarkStyle(box) || { visibility: 'hidden' }
+    },
     isActiveFacs(file) {
       const plates = this.facsDetectionReads || []
       if (!file || !plates.length) return false
@@ -2724,6 +2736,18 @@ p.product-hint {
   white-space: nowrap;
 }
 
+.control-mark.is-pair {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  grid-column: span 2;
+}
+
+.control-mark-tag {
+  min-width: 0;
+}
+
 .detection-mark-row {
   color: var(--el-text-color-secondary);
   font-size: 12px;
@@ -2916,6 +2940,23 @@ p.product-hint {
   height: auto;
   pointer-events: none;
   user-select: none;
+}
+
+.facs-control-marks {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  pointer-events: none;
+}
+
+.facs-control-marks .control-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  font-size: 10px;
+  line-height: 1.1;
 }
 
 .facs-well-grid {

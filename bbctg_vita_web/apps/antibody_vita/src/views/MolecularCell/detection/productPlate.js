@@ -2,8 +2,20 @@
 
 export const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
 
-/** 嵌入对照板列号上方的固定标记，只标 A 行成对孔。空列留空框，不看 Excel 表头。 */
-export const CONTROL_PLATE_MARKS = ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2']
+/** 嵌入对照板列号上方的固定标记。空列留空框。第 8、9 列共用一格，PC1 和 Tag 并排。不看 Excel 表头，也不参与判阳。 */
+export const CONTROL_PLATE_MARKS = [
+  { text: '', span: 1 },
+  { text: 'NC', span: 1 },
+  { text: 'NC', span: 1 },
+  { text: '', span: 1 },
+  { text: 'ISO', span: 1 },
+  { text: 'ISO', span: 1 },
+  { text: '', span: 1 },
+  { text: 'PC1', tag: 'Tag', span: 2 },
+  { text: '', span: 1 },
+  { text: 'PC2', span: 1 },
+  { text: 'PC2', span: 1 },
+]
 
 /** 嵌入对照板参与阈值的孔：A2、A3。ISO、PC 不进来。 */
 const CONTROL_NC_COLUMNS = [1, 2]
@@ -495,6 +507,22 @@ function mergeCloseCenters(centers) {
   return merged
 }
 
+// 列号行在孔区上面，比一孔矮。取井顶线紧挨着的上一道横线，缝太大或太小就不当列号行。
+function columnHeaderTop(centers, wellTop, pitch) {
+  if (!(pitch > 0) || !Number.isFinite(wellTop)) return null
+  const merged = mergeCloseCenters(centers)
+  let above = null
+  const slack = Math.max(2, pitch * 0.12)
+  for (const line of merged) {
+    if (line >= wellTop - slack) break
+    above = line
+  }
+  if (above == null) return null
+  const gap = wellTop - above
+  if (gap < pitch * 0.18 || gap > pitch * 1.15) return null
+  return above
+}
+
 function chooseWellLines(centers, cellCount, isLabelBand) {
   const marks = mergeCloseCenters(centers)
   const need = cellCount + 1
@@ -653,11 +681,13 @@ export function plateGridBox(width, height, data, debug) {
   const cellHeight = (horizontal[horizontal.length - 1] - horizontal[0]) / 8
   const aspect = cellHeight ? cellWidth / cellHeight : 0
   if (aspect < 0.7 || aspect > 1.45) return fail(`aspect:${aspect.toFixed(2)}`)
+  const headerTopPx = columnHeaderTop(horizontalCenters, horizontal[0], cellHeight)
   const box = {
     top: (horizontal[0] / height) * 100,
     left: (vertical[0] / width) * 100,
     width: ((vertical[vertical.length - 1] - vertical[0]) / width) * 100,
     height: ((horizontal[horizontal.length - 1] - horizontal[0]) / height) * 100,
+    headerTop: headerTopPx == null ? null : (headerTopPx / height) * 100,
   }
   const right = 100 - box.left - box.width
   const bottom = 100 - box.top - box.height
@@ -672,4 +702,31 @@ export function plateGridBox(width, height, data, debug) {
   }
   if (debug) debug.reason = 'ok'
   return box
+}
+
+function roundPercent(value) {
+  return Math.round(value * 100) / 100
+}
+
+/** 对照标记盖在图内、列号行上方，左右跟 8×12 孔对齐。没有列号行就按孔顶上沿估算，不另占一行。 */
+export function controlMarkStyle(box) {
+  if (!box || !Number.isFinite(box.left) || !Number.isFinite(box.width) || box.width <= 0) return null
+  const cell = Number.isFinite(box.height) && box.height > 0 ? box.height / 8 : 0
+  let line = null
+  if (Number.isFinite(box.headerTop) && box.headerTop > 0 && (!Number.isFinite(box.top) || box.headerTop < box.top - 0.2)) {
+    line = box.headerTop
+  } else if (Number.isFinite(box.top) && box.top > 0) {
+    line = box.top * 0.42
+  }
+  if (!(line > 0)) return null
+  const bottom = Math.max(0, line - 0.25)
+  const preferred = cell > 0 ? cell * 0.36 : bottom
+  const height = Math.min(bottom, preferred)
+  if (!(height >= 0.6)) return null
+  return {
+    top: `${roundPercent(Math.max(0, bottom - height))}%`,
+    left: `${box.left}%`,
+    width: `${box.width}%`,
+    height: `${roundPercent(height)}%`,
+  }
 }

@@ -1,10 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
-test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
-  assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
+test('嵌入对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => {
+  assert.deepEqual(CONTROL_PLATE_MARKS, [
+    { text: '', span: 1 },
+    { text: 'NC', span: 1 },
+    { text: 'NC', span: 1 },
+    { text: '', span: 1 },
+    { text: 'ISO', span: 1 },
+    { text: 'ISO', span: 1 },
+    { text: '', span: 1 },
+    { text: 'PC1', tag: 'Tag', span: 2 },
+    { text: '', span: 1 },
+    { text: 'PC2', span: 1 },
+    { text: 'PC2', span: 1 },
+  ])
+  assert.equal(CONTROL_PLATE_MARKS.reduce((sum, mark) => sum + mark.span, 0), 12)
+  assert.equal(CONTROL_PLATE_MARKS.filter((mark) => mark.tag).length, 1)
 })
 
 test('文件板没有稀释度时用默认八行，手填空着不补', () => {
@@ -464,6 +478,7 @@ test('国产流式图的孔格丢掉列号行和行号列', () => {
   assert.ok(Math.abs(box.top + box.height - (plate.bottom / height) * 100) < 1.2)
   assert.ok(box.left > (40 / width) * 100 + 2)
   assert.ok(box.top > (48 / height) * 100 + 2)
+  assert.ok(Math.abs(box.headerTop - (48 / height) * 100) < 1.2)
 
   const equal = rasterPlate({ width: 720, height: 520, labelCol: 46, labelRow: 46, originX: 36, originY: 40, cell: 46 })
   const equalDebug = {}
@@ -472,6 +487,7 @@ test('国产流式图的孔格丢掉列号行和行号列', () => {
   assert.ok(equalBox)
   assert.ok(Math.abs(equalBox.left - (equal.wellX / 720) * 100) < 1.2)
   assert.ok(Math.abs(equalBox.top - (equal.wellY / 520) * 100) < 1.2)
+  assert.ok(Math.abs(equalBox.headerTop - (40 / 520) * 100) < 1.2)
 
   const plain = rasterPlate({ width, height, labelCol: 0, labelRow: 0, originX: 48, originY: 56, cell: 44 })
   const plainDebug = {}
@@ -480,7 +496,24 @@ test('国产流式图的孔格丢掉列号行和行号列', () => {
   assert.ok(plainBox)
   assert.ok(Math.abs(plainBox.left - (plain.wellX / width) * 100) < 1.2)
   assert.ok(Math.abs(plainBox.top - (plain.wellY / height) * 100) < 1.2)
+  assert.equal(plainBox.headerTop, null)
   assert.equal(plateGridBox(40, 40, new Uint8ClampedArray(16)), null)
+})
+
+test('流式对照标记贴在列号上方，对齐 12 列，不盖住孔', () => {
+  const style = controlMarkStyle({ top: 7.91, left: 4.36, width: 93.56, height: 87.34, headerTop: 4.2 })
+  assert.ok(style)
+  assert.equal(style.left, '4.36%')
+  assert.equal(style.width, '93.56%')
+  const top = Number.parseFloat(style.top)
+  const height = Number.parseFloat(style.height)
+  assert.ok(top >= 0)
+  assert.ok(top + height <= 4.2)
+  assert.ok(height >= 0.6)
+  const fallback = controlMarkStyle({ top: 7.91, left: 4.36, width: 93.56, height: 87.34, headerTop: null })
+  assert.ok(fallback)
+  assert.ok(Number.parseFloat(fallback.top) + Number.parseFloat(fallback.height) < 7.91)
+  assert.equal(controlMarkStyle(null), null)
 })
 
 test('空孔里贯通整格的网格线不把 8×12 窗口丢掉', () => {

@@ -57,6 +57,12 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.equal(editWithoutPage.canEdit, false)
 })
 
+test('靶点列在名称旁展示类型标签，保留编号，缺少类型时不显示标签', () => {
+  const cell = descriptor.template.content.match(/<ElTableColumn label="靶点"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.match(cell, /row\.name[\s\S]*<ElTag\s+v-if="row\.target_type"[\s\S]*{{ row\.target_type }}[\s\S]*row\.snum/)
+  assert.ok(cell.includes("row.target_type.includes('分泌') ? 'target-tone-secreted' : 'target-tone-cell'"))
+})
+
 test('任务列平级显示，隐藏课题状态、统计状态和提示，保留 PM 反馈', () => {
   const table = descriptor.template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力', 'PM 反馈信息']) {

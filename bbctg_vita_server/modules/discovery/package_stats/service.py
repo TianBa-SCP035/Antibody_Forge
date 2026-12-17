@@ -13,6 +13,7 @@ from models.discovery import TargetProjectStatistics
 from models.target import Target
 from modules.discovery.package_stats import snapshots
 from utils.clock import now_local
+from utils.target_structure import parse_target_structure
 
 MOUSE_TYPES = affinity_bind.MOUSE_TYPES
 LINKAGE_STATUSES = frozenset({"可补挑的都补完", "不可补挑"})
@@ -64,8 +65,19 @@ def _pair(snum: str, mouse: str) -> tuple[str, str]:
     return (snum or "").strip().upper(), (mouse or "").strip().upper()
 
 
-def _row_dict(row: TargetProjectStatistics) -> dict:
+def _row_dicts(db: Session, rows: list[TargetProjectStatistics]) -> list[dict]:
+    if not rows:
+        return []
+    # 与合成与验证共用主数据解析规则，同一页的不同鼠型按靶点编号一次取齐。
+    codes = {row.snum.strip().upper() for row in rows}
+    targets = db.query(Target.snum, Target.structural_properties, Target.structure_feature).filter(Target.snum.in_(codes))
+    labels = {code.strip().upper(): parse_target_structure(prop, feature)["label"] for code, prop, feature in targets}
+    return [_row_dict(row, labels.get(row.snum.strip().upper())) for row in rows]
+
+
+def _row_dict(row: TargetProjectStatistics, target_type: str | None) -> dict:
     item = row.to_dict()
+    item["target_type"] = target_type
     for key in ("immune_info", "discovery_info", "production_info", "affinity_info"):
         item[key] = (row.progress_detail or {}).get(key, {"total": 0, "statuses": []})
     confirmed = counts_confirmed(row)
@@ -197,7 +209,7 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
         func.count(TargetProjectStatistics.id), func.count(func.distinct(TargetProjectStatistics.snum))
     ).one()
     return {
-        "items": [_row_dict(row) for row in rows],
+        "items": _row_dicts(db, rows),
         "total": total,
         "page": page,
         "limit": limit,
@@ -250,7 +262,7 @@ def save_business(db: Session, payload: dict) -> dict:
     _apply_gaps(row)
     db.commit()
     db.refresh(row)
-    return _row_dict(row)
+    return _row_dicts(db, [row])[0]
 
 
 def _count(value, label: str) -> int:
@@ -349,7 +361,7 @@ def refresh_row(db: Session, row_id: int, *, fetcher=affinity_bind.package_stati
         raise BusinessError("，".join([str(exc), *progress["errors"]])) from exc
     wrote = _write_counts(db, target, claimed, counts, "SUCCESS")
     db.expire_all()
-    return {"skipped": not wrote, "item": _row_dict(_get_row(db, target.id)), "progress": progress}
+    return {"skipped": not wrote, "item": _row_dicts(db, [_get_row(db, target.id)])[0], "progress": progress}
 
 
 def _mark_no_data(db: Session, row: TargetProjectStatistics) -> str:

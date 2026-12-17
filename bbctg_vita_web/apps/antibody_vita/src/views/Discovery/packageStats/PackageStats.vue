@@ -61,9 +61,17 @@
           row-key="id"
           class="list-data-table"
         >
-          <ElTableColumn label="靶点" width="112" fixed>
+          <ElTableColumn label="靶点" width="156" fixed>
             <template #default="{ row }">
-              <div class="target-name">{{ row.name }}</div>
+              <div class="target-heading">
+                <span class="target-name">{{ row.name }}</span>
+                <ElTag
+                  v-if="row.target_type"
+                  :class="row.target_type.includes('分泌') ? 'target-tone-secreted' : 'target-tone-cell'"
+                  size="small"
+                  effect="plain"
+                >{{ row.target_type }}</ElTag>
+              </div>
               <div class="cell-caption">{{ row.snum }}</div>
             </template>
           </ElTableColumn>
@@ -756,9 +764,41 @@ export default {
   padding-inline: 8px;
 }
 
+.target-heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+}
+
 .target-name {
   color: var(--el-color-primary-dark-2);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.el-tag.target-tone-secreted {
+  color: #be185d;
+  background: #fdf2f8;
+  border-color: #f9a8d4;
+}
+
+.el-tag.target-tone-cell {
+  color: #0f766e;
+  background: #f0fdfa;
+  border-color: #99f6e4;
+}
+
+html.dark .el-tag.target-tone-secreted {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+  border-color: var(--el-color-danger-light-7);
+}
+
+html.dark .el-tag.target-tone-cell {
+  color: var(--vita-library-text);
+  background: var(--vita-library-bg);
+  border-color: var(--vita-library-border);
 }
 
 .cell-caption {

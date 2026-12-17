@@ -109,6 +109,29 @@ class PackageStatsTests(DbTestCase):
         self.assertEqual(service.list_rows(self.db, {**params, "view": "gap"})["total"], 2)
         self.assertEqual(service.list_rows(self.db, {"owner": "%"})["total"], 0)
 
+    def test_target_type_uses_master_structure_for_all_mice_and_keeps_missing_targets(self):
+        self.db.add_all([
+            Target(external_id=1, snum="20R241", name="GUCY2C", structural_properties="Secreted"),
+            Target(external_id=2, snum="20R391", name="CD5", structural_properties="Single-pass transmembrane protein Type I"),
+            Target(external_id=3, snum="20R392", name="其他", structure_feature="7"),
+        ])
+        self.db.commit()
+        row = self._row()
+        self._row(mouse_type="RN")
+        self._row(snum="20R391", name="CD5")
+        self._row(snum="20R392")
+        self._row(snum="20R393")
+        data = service.list_rows(self.db)
+        self.assertEqual(data["total"], 5)
+        self.assertEqual({(i["snum"], i["mouse_type"]): i["target_type"] for i in data["items"]}, {
+            ("20R241", "RL"): "分泌型", ("20R241", "RN"): "分泌型",
+            ("20R391", "RL"): "I型跨膜", ("20R392", "RL"): "多次穿膜", ("20R393", "RL"): None,
+        })
+        saved = service.save_business(self.db, {"id": row.id, "owner": "甲"})
+        self.assertEqual(saved["target_type"], "分泌型")
+        result = service.refresh_row(self.db, row.id, fetcher=lambda *_: dict.fromkeys(service.COUNT_FIELDS, 0))
+        self.assertEqual(result["item"]["target_type"], "分泌型")
+
     def test_default_sort_is_global_stable_and_keeps_unknown_counts_last(self):
         self._row(snum="A", name="AAA", human_existing_package_count=0)
         self._row(snum="B", name="BBB", human_existing_package_count=5, statistics_status="FAILED")
@@ -300,7 +323,10 @@ class PackageStatsTests(DbTestCase):
         event.listen(self.engine, "before_cursor_execute", lambda c, cur, stmt, *args: queries.append(stmt))
         items = service.list_rows(self.db)["items"]
         self.assertTrue(all(item["immune_info"]["total"] == 1 and item["one_run_info"]["total"] == 1 for item in items))
-        self.assertTrue(all("target_project_statistics" in sql for sql in queries))
+        lookups = [sql for sql in queries if "target_project_statistics" not in sql]
+        self.assertEqual(len(lookups), 1)
+        self.assertIn("target.structural_properties", lookups[0])
+        self.assertIn("target.snum IN", lookups[0])
         saved = service.save_business(self.db, {"id": a.id, "owner": "甲"})
         self.assertEqual(saved["immune_info"]["total"], 1)
         self.runs.assert_not_called()

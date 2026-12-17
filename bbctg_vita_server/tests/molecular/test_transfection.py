@@ -1131,22 +1131,49 @@ class TransfectionTests(DbTestCase):
             1,
         )
 
-    def test_detection_remark_assigns_assay_only_by_exact_text(self):
+    def test_detection_remark_assigns_assay_only_by_phrase(self):
         def handed(remark):
             order = self._done_order(detection_remark=remark, remark="只检测流式")
             service.handoff_to_synthesis(self.db, order["id"])
             return self.db.query(DiscoverySynthesisOrder).filter_by(order_no=order["transfection_order_id"]).one()
 
-        flow = handed("  只检测流式  ")
-        self.assertEqual((flow.assay_only, flow.status, flow.flow_status), ("流式", "待检测", "流式待检测"))
-        self.assertIsNone(flow.affinity_status)
-        affinity = handed("只检测亲和力")
-        self.assertEqual((affinity.assay_only, affinity.status, affinity.affinity_status), ("亲和力", "待检测", "亲和力待检测"))
-        self.assertIsNone(affinity.flow_status)
-        for text in ("只检测流式。", "只检测流式，加亲和力", "只检测流式\n只检测亲和力", "流式", None):
+        for text in (
+            "  只检测流式  ",
+            "只检测流式。",
+            "只检测流式，加亲和力",
+            "只检流式",
+            "检测流式",
+            "只检流式，不检测亲和力",
+        ):
+            flow = handed(text)
+            self.assertEqual((flow.assay_only, flow.status, flow.flow_status), ("流式", "待检测", "流式待检测"), text)
+            self.assertIsNone(flow.affinity_status, text)
+        for text in ("只检测亲和力", "只检亲和力", "检测亲和力", "不检测流式，只检测亲和力"):
+            affinity = handed(text)
+            self.assertEqual(
+                (affinity.assay_only, affinity.status, affinity.affinity_status),
+                ("亲和力", "待检测", "亲和力待检测"),
+                text,
+            )
+            self.assertIsNone(affinity.flow_status, text)
+        for text in (
+            "只检测流式\n只检测亲和力",
+            "检测流式，检测亲和力",
+            "不检测流式",
+            "不要检测流式",
+            "不用检测流式",
+            "未检测流式",
+            "非检测流式",
+            "不只检测流式",
+            "无需检测亲和力",
+            "无须检测亲和力",
+            "流式",
+            "亲和力",
+            None,
+        ):
             row = handed(text)
-            self.assertIsNone(row.assay_only)
-            self.assertEqual((row.affinity_status, row.flow_status), ("亲和力待检测", "流式待检测"))
+            self.assertIsNone(row.assay_only, text)
+            self.assertEqual((row.affinity_status, row.flow_status), ("亲和力待检测", "流式待检测"), text)
         secreted = self._done_order(detection_remark="只检测流式", target_type="分泌型")
         service.handoff_to_synthesis(self.db, secreted["id"])
         secreted_row = self.db.query(DiscoverySynthesisOrder).filter_by(

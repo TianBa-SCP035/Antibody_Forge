@@ -135,14 +135,47 @@ def assay_shape(target_type: Any) -> str:
     return "both"
 
 
+_ASSAY_ONLY_FLOW_MARKS = ("只检测流式", "只检流式", "检测流式")
+_ASSAY_ONLY_AFFINITY_MARKS = ("只检测亲和力", "只检亲和力", "检测亲和力")
+_ASSAY_ONLY_NEGATIONS = ("不要", "不用", "无需", "无须", "不", "未", "非")
+
+
+def _has_positive_assay_mark(text: str, marks: tuple[str, ...]) -> bool:
+    """从长到短认句子。否定前缀紧挨着的这次丢掉，并跳过整段，避免里面的短句再算一次。"""
+    cursor = 0
+    ordered = tuple(sorted(marks, key=len, reverse=True))
+    while cursor < len(text):
+        found: tuple[int, str] | None = None
+        for mark in ordered:
+            idx = text.find(mark, cursor)
+            if idx < 0:
+                continue
+            if found is None or idx < found[0] or (idx == found[0] and len(mark) > len(found[1])):
+                found = (idx, mark)
+        if found is None:
+            return False
+        idx, mark = found
+        if not any(text[:idx].endswith(prefix) for prefix in _ASSAY_ONLY_NEGATIONS):
+            return True
+        cursor = idx + len(mark)
+    return False
+
+
 def assay_only_from_text(value: Any) -> str | None:
-    """检测备注整段原文，去掉首尾空白后只认两句。多了字、两句都在、只出现「流式」或「亲和力」都不认。"""
+    """检测备注里出现指定句子就只留一项。
+
+    流式认「只检流式」「只检测流式」「检测流式」，亲和力认「只检亲和力」「只检测亲和力」「检测亲和力」。
+    不用整段正好等于那一句。句前紧挨「不」「未」「非」，或「不要」「不用」「无需」「无须」的这次不算。
+    两类都出现，或只有「流式」「亲和力」，都不认。
+    """
     text = "" if value is None else str(value).strip()
-    if text == "只检测流式":
-        return "流式"
-    if text == "只检测亲和力":
-        return "亲和力"
-    return None
+    if not text:
+        return None
+    has_flow = _has_positive_assay_mark(text, _ASSAY_ONLY_FLOW_MARKS)
+    has_affinity = _has_positive_assay_mark(text, _ASSAY_ONLY_AFFINITY_MARKS)
+    if has_flow == has_affinity:
+        return None
+    return "流式" if has_flow else "亲和力"
 
 
 def effective_assay_only(row: DiscoverySynthesisOrder) -> str | None:

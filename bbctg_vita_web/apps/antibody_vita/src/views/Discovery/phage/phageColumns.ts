@@ -3,26 +3,26 @@ interface PhageColumn {
   field: string;
   width: number;
   maxLength?: number;
-  tone?: 'gold' | 'green' | 'blue';
+  options?: string[];
   date?: boolean;
   datetime?: boolean;
   attachment?: boolean;
   hint?: string;
 }
 
-const projectCodeLabel = '上机项目编号';
+const projectCodeLabel = '来源';
 
 export const phageColumns: PhageColumn[] = [
-  { label: projectCodeLabel, field: 'project_code', width: 146, tone: 'gold', maxLength: 64 },
+  { label: projectCodeLabel, field: 'project_code', width: 146, maxLength: 64 },
   { label: '噬菌体实验号', field: 'phage_code', width: 146 },
   { label: '实验类型', field: 'experiment_type', width: 120, hint: '需要手动填写具体信息' },
   { label: '目标', field: 'objective', width: 100, hint: '需要手动填写具体信息' },
-  { label: '靶点', field: 'target_name', width: 130, tone: 'gold' },
-  { label: '靶点类型', field: 'target_type', width: 112, tone: 'gold' },
+  { label: '靶点', field: 'target_name', width: 130 },
+  { label: '靶点类型', field: 'target_type', width: 112 },
   { label: '项目等级', field: 'project_level', width: 112 },
-  { label: 'PM', field: 'pm', width: 100, tone: 'gold' },
-  { label: '小鼠品系', field: 'mouse_strain', width: 128, tone: 'gold' },
-  { label: '剖鼠日期', field: 'harvest_date', width: 130, tone: 'gold', date: true },
+  { label: 'PM', field: 'pm', width: 100 },
+  { label: '小鼠品系', field: 'mouse_strain', width: 128 },
+  { label: '剖鼠日期', field: 'harvest_date', width: 130, date: true },
   { label: '负责人', field: 'owner', width: 110 },
   { label: '建库编号', field: 'library_code', width: 146, maxLength: 64 },
   { label: '有效库容', field: 'effective_library_size', width: 128, maxLength: 64 },
@@ -30,29 +30,27 @@ export const phageColumns: PhageColumn[] = [
   { label: '淘洗时间', field: 'panning_time', width: 180, datetime: true },
   { label: '淘洗抗原', field: 'panning_antigen', width: 128 },
   { label: '淘洗投入产出', field: 'panning_io', width: 146 },
-  { label: '检测阳性率', field: 'positive_rate', width: 128, tone: 'green' },
+  { label: '检测阳性率', field: 'positive_rate', width: 128 },
   { label: '检测质控', field: 'detection_qc', width: 160, attachment: true, hint: 'Excel、PDF、图片' },
   {
     label: '单克隆测序质控',
     field: 'sequencing_qc',
     width: 170,
-    tone: 'blue',
     attachment: true,
     hint: 'SPF、TXT、FASTA、CLC 及常见压缩包',
   },
-  { label: 'NGS送测淘洗轮数', field: 'ngs_round', width: 170, tone: 'green' },
-  { label: 'NGS样品批次', field: 'ngs_batch', width: 144, tone: 'green' },
-  { label: 'NGS样品浓度（ng/uL）', field: 'ngs_concentration', width: 204, tone: 'green' },
-  { label: 'NGS交接日期', field: 'ngs_date', width: 144, tone: 'green', date: true },
+  { label: 'NGS送测淘洗轮数', field: 'ngs_round', width: 170 },
+  { label: 'NGS样品批次', field: 'ngs_batch', width: 144 },
+  { label: 'NGS样品浓度（ng/uL）', field: 'ngs_concentration', width: 204 },
+  { label: 'NGS交接日期', field: 'ngs_date', width: 144, date: true },
   {
     label: 'NGS质控结论',
     field: 'ngs_qc',
     width: 156,
-    tone: 'green',
     attachment: true,
     hint: 'FASTA、胶图、PDF、Excel、图片及常见压缩包',
   },
-  { label: '项目运行状态', field: 'project_status', width: 146 },
+  { label: '项目运行状态', field: 'project_status', width: 146, options: ['进行中', '已完成', '未开始'] },
 ];
 
 const librarySection = {

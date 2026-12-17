@@ -178,6 +178,28 @@ class PhageTests(DbTestCase):
         self.db.expire_all()
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [other, edited])
 
+    def test_project_status_choices(self):
+        self.permissions.append("discovery.phage.edit")
+        self.assertEqual(self.create(project_status="其他").status_code, 422)
+        item = self.create(project_status="未开始").json()["data"]
+        self.assertEqual(item["project_status"], "未开始")
+        self.assertEqual(self.update(item, project_status="其他").status_code, 422)
+        item = self.update(item, project_status="进行中").json()["data"]
+        self.assertEqual(item["project_status"], "进行中")
+        self.assertEqual(self.expand(item, project_status="其他").status_code, 422)
+        copy = self.expand(item, project_status="已完成").json()["data"]
+        self.assertEqual(copy["project_status"], "已完成")
+        self.assertEqual(self.update(item, project_status="").json()["data"]["project_status"], "")
+
+    def test_legacy_project_status_can_be_kept_when_editing(self):
+        self.permissions.append("discovery.phage.edit")
+        self.db.add(DiscoveryPhage(project_code="P1", project_status="旧状态", created_by="测试员"))
+        self.db.commit()
+        item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
+        saved = self.update(item, project_status="旧状态", owner="甲").json()["data"]
+        self.assertEqual(saved["project_status"], "旧状态")
+        self.assertEqual(self.expand(saved).status_code, 422)
+
     def test_edit_incomplete_handoff_keeps_creator_and_legacy_text(self):
         self.db.add(DiscoveryPhage(project_code="", created_by="交接人", sequencing_qc="旧记录"))
         self.db.commit()
@@ -283,7 +305,10 @@ class PhageTests(DbTestCase):
         self.assertEqual(self.client.get(f"{BASE}/files/{item['id']}/sequencing_qc/0").status_code, 404)
 
     def test_validation_and_cleanup(self):
-        for fields in ({"project_code": " "}, {"ngs_date": "2026-02-30"}, {"panning_time": "12:00"},
+        missing_source = self.create(project_code=" ")
+        self.assertEqual(missing_source.status_code, 422)
+        self.assertEqual(missing_source.json()["message"], "请填写来源")
+        for fields in ({"ngs_date": "2026-02-30"}, {"panning_time": "12:00"},
                        {"library_code": "A" * 65}, {"effective_library_size": "B" * 65},
                        {"library_completed_at": "2026-02-30 10:00:00"},
                        {"created_by": "other"}, {"ngs_qc": "file"}, {"sequencing_qc": "file"}, {"pm": "A" * 129}):

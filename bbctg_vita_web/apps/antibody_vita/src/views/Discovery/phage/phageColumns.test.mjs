@@ -11,7 +11,7 @@ import { phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
 
 test('噬菌体列表按顺序显示 26 列', () => {
   assert.deepEqual(phageColumns.map(column => column.label), [
-    '上机项目编号', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
+    '来源', '噬菌体实验号', '实验类型', '目标', '靶点', '靶点类型', '项目等级', 'PM',
     '小鼠品系', '剖鼠日期', '负责人', '建库编号', '有效库容', '建库完成时间',
     '淘洗时间', '淘洗抗原', '淘洗投入产出',
     '检测阳性率', '检测质控', '单克隆测序质控', 'NGS送测淘洗轮数', 'NGS样品批次',
@@ -21,7 +21,7 @@ test('噬菌体列表按顺序显示 26 列', () => {
 
 test('详情沿用发现工作台四组字段，建库信息仅使用当前记录的四项', () => {
   const sections = phageDetailSections(EDITOR_SECTIONS)
-  assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '上机项目编号')
+  assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '来源')
   assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
   assert.deepEqual(sections.map(section => section.title), ['项目信息', '小鼠信息', '筛选信息', '日程信息', '建库信息'])
   assert.ok(sections.slice(0, 4).every(section => section.workbench))
@@ -79,7 +79,7 @@ test('无权限不请求工作台，快速切行不会展示上一条返回的�
   assert.equal(vm.workbenchData, null)
 })
 
-test('上机项目编号按记录 ID 打开，抽屉跟随当前页排序、编辑和筛选', () => {
+test('点击来源按记录 ID 打开抽屉，跟随当前页排序、编辑和筛选', () => {
   const section = phagePage()
   const vm = {
     ...section('methods'), detailId: null, listQuery: { page: 1, limit: 2 },
@@ -122,6 +122,18 @@ test('首次进入列表和候选均为空，每次新增均为独立的 26 项�
   draft.project_code = '修改草稿'
   assert.equal(record.project_code, 'project_code')
   assert.equal(phageDraft().project_code, '')
+})
+
+test('项目运行状态使用固定的三个单选项，可回填和清空', () => {
+  const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
+  const select = descriptor.template.content.match(/<ElSelect\b[\s\S]*?<\/ElSelect>/)?.[0]
+  assert.match(select, /v-else-if="column\.options"[\s\S]*v-model="draft\[column\.field\]"[\s\S]*clearable/)
+  assert.doesNotMatch(select, /allow-create|multiple/)
+  const status = phageColumns.find(column => column.field === 'project_status')
+  assert.deepEqual(status.options, ['进行中', '已完成', '未开始'])
+  for (const value of [...status.options, '']) {
+    assert.equal(phagePayload(phageDraft({ project_status: value })).project_status, value)
+  }
 })
 
 test('操作列不使用文本省略号，编辑和记录展开可在空间不足时换行', () => {

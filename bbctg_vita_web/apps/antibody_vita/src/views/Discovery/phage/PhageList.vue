@@ -226,7 +226,6 @@ export default {
           :key="column.field"
           :column-key="column.field"
           :label="column.label"
-          :label-class-name="column.tone && `phage-${column.tone}`"
           :min-width="column.width + 16"
           :fixed="column.field === 'project_code'"
         >
@@ -379,17 +378,5 @@ export default {
   color: var(--el-color-danger);
   vertical-align: middle;
   cursor: help;
-}
-
-.list-data-table :deep(th.phage-gold) {
-  --el-table-header-bg-color: var(--el-color-warning-light-7);
-}
-
-.list-data-table :deep(th.phage-green) {
-  --el-table-header-bg-color: var(--el-color-success-light-7);
-}
-
-.list-data-table :deep(th.phage-blue) {
-  --el-table-header-bg-color: var(--el-color-primary-light-8);
 }
 </style>

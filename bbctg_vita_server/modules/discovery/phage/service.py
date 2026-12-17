@@ -10,7 +10,7 @@ from shutil import copyfileobj
 from uuid import uuid4
 
 from fastapi import UploadFile
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -33,7 +33,7 @@ EXTENSIONS = {
 }
 MAX_FILES = 20
 FIELDS = model_fields(DiscoveryPhage, readonly=tuple(EXTENSIONS))
-PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="上机项目编号")
+PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
     "project_code", "experiment_id", "pm", "study_type", "target_name", "target_codes",
     "mouse_strain_category", "mouse_strain", "cage_position", "mouse_count", "mouse_nos",
@@ -87,7 +87,7 @@ def workbench_detail(db: Session, record_id: int) -> dict:
     if source_id:
         query = query.where(DiscoveryWorkbench.discovery_id == source_id)
     elif not row.project_code:
-        return {"item": None, "message": "缺少上机项目编号和来源发现安排"}
+        return {"item": None, "message": "未填写「来源」，也未关联发现安排"}
     matches = db.scalars(query.limit(2)).all()
     if not matches:
         return {"item": None, "message": "未找到匹配的发现安排"}
@@ -209,6 +209,10 @@ def _save(
     saved: list[Path] = []
     discarded: list[Path] = []
     try:
+        # 旧记录未改状态时，允许保留原来的自由文本。
+        if row.project_status and row.project_status not in ("进行中", "已完成", "未开始"):
+            if inspect(row).attrs.project_status.history.has_changes():
+                raise ValueError("项目运行状态只能选择「进行中」「已完成」或「未开始」")
         for field in EXTENSIONS:
             files = uploads.get(field, [])
             indices = removals.get(field, [])

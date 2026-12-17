@@ -3,7 +3,7 @@ import type { FormInstance, UploadUserFile } from 'element-plus';
 import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
 
 import { ref } from 'vue';
-import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElUpload } from 'element-plus';
+import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
 
 import { createPhageRecord, expandPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
 import { phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
@@ -125,6 +125,14 @@ async function submit() {
           :value-format="column.datetime ? 'YYYY-MM-DD HH:mm:ss' : 'YYYY-MM-DD'"
           :placeholder="`请选择${column.label}`"
         />
+        <ElSelect
+          v-else-if="column.options"
+          v-model="draft[column.field]"
+          :placeholder="`请选择${column.label}`"
+          clearable
+        >
+          <ElOption v-for="option in column.options" :key="option" :label="option" :value="option" />
+        </ElSelect>
         <ElInput
           v-else
           v-model="draft[column.field]"

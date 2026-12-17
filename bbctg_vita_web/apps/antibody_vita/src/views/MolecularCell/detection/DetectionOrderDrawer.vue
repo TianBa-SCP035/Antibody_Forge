@@ -21,6 +21,7 @@
         :options="screenProgressOptions"
         :type="screenProgressTone"
         :editable="canPickScreenProgress && !screenProgressSaving"
+        emit-same
         @change="setScreenProgress"
       />
     </template>
@@ -323,6 +324,9 @@ export default {
       } finally {
         if (seq === this.loadSeq) this.loading = false
       }
+      if (this.active && seq === this.loadSeq && id === this.activeOrderId && this.order?.id === id) {
+        await this.syncOpenedScreenProgress(seq)
+      }
     },
     isCurrent(row) {
       return Boolean(this.active && row?.id && this.order === row && this.activeOrderId === row.id)
@@ -346,11 +350,23 @@ export default {
         onStamp: () => this.isCurrent(row) && this.stampDate(key),
       }
     },
-    async setScreenProgress(value) {
+    async syncOpenedScreenProgress(seq) {
+      const target = this.order
+      const progress = String(target?.source_status || '').trim()
+      const discoveryId = String(target?.source_discovery_id || '').trim()
+      if (!this.canPickScreenProgress || !SCREEN_PROGRESS_OPTIONS.includes(progress) || !discoveryId) return
+      if (!this.active || seq !== this.loadSeq || !this.isCurrent(target)) return
+      try {
+        await this.setScreenProgress(progress, '同步发现工作台失败')
+      } catch {
+        // 打开后的同步失败只提示，不关闭已经打开的整屏。
+      }
+    },
+    async setScreenProgress(value, failureMessage = '保存失败') {
       const target = this.order
       const next = String(value || '').trim()
       if (!this.canPickScreenProgress || !this.isCurrent(target) || this.screenProgressSaving) return false
-      if (!SCREEN_PROGRESS_OPTIONS.includes(next) || next === this.screenProgressValue) return false
+      if (!SCREEN_PROGRESS_OPTIONS.includes(next)) return false
       const seq = this.loadSeq
       const payload = { id: target.id, source_status: next, sync_discovery: true }
       if ('source_status' in this.baseline) payload._expected = { source_status: this.baseline.source_status ?? null }
@@ -362,7 +378,13 @@ export default {
         target.source_status = saved.source_status
         return true
       } catch (error) {
-        if (this.isCurrent(target) && seq === this.loadSeq) notifyApiError(error, { messages: { default: '保存失败' } })
+        if (this.isCurrent(target) && seq === this.loadSeq) {
+          try {
+            notifyApiError(error, { messages: { default: failureMessage } })
+          } catch {
+            // 提示本身失败也不要把整屏关掉。
+          }
+        }
         return false
       } finally {
         if (seq === this.loadSeq) this.screenProgressSaving = false

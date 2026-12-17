@@ -540,6 +540,7 @@ def batch_save(
         for key, value in updates.items():
             setattr(row, key, value)
         progress = updates.get("source_status")
+        # 进度和库里一样也同步：整屏打开、或再点当前这一项时值可能没变。
         if item.get("sync_discovery") and progress in _SCREEN_PROGRESS:
             _sync_discovery_screen_progress(db, row.source_discovery_id, progress)
     db.flush()

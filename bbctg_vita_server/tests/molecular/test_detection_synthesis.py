@@ -286,6 +286,35 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(self._discovery_status("DSC-OTHER"), "待建库")
         self.assertIsNone(self._discovery_status("DSC-MISSING"))
 
+    def test_same_screen_progress_still_syncs_discovery_and_keeps_conclusion(self):
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-261027-D99AV5", status="待建库"))
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-OTHER", status="待测序"))
+        self.db.commit()
+        self._pcr()
+        row = self._one()
+        row.source_discovery_id = "DSC-261027-D99AV5"
+        row.source_status = "检测中"
+        self.db.commit()
+        self.assertEqual(row.status, detection.STATUS_OPEN)
+
+        same = {
+            "id": row.id,
+            "source_status": "检测中",
+            "sync_discovery": True,
+        }
+        detection.require_status_only(same)
+
+        skipped = detection.save(self.db, {"id": row.id, "source_status": "检测中"})
+        self.assertEqual(skipped["source_status"], "检测中")
+        self.assertEqual(skipped["status"], detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库")
+
+        saved = detection.save(self.db, same, status_only=True)
+        self.assertEqual(saved["source_status"], "检测中")
+        self.assertEqual(saved["status"], detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库,检测中")
+        self.assertEqual(self._discovery_status("DSC-OTHER"), "待测序")
+
     def test_new_detection_syncs_await_and_existing_order_does_not_rewrite(self):
         self.db.add(DiscoveryWorkbench(
             discovery_id="DSC-261107-VHMD",

@@ -114,6 +114,7 @@ export default {
     tagClass: { type: String, default: '' },
     editable: { type: Boolean, default: false },
     multiple: { type: Boolean, default: false },
+    emitSame: { type: Boolean, default: false },
   },
   emits: ['change', 'locked'],
   data() {
@@ -192,7 +193,7 @@ export default {
     choose(value) {
       if (!this.multiple) {
         this.visible = false
-        if (value !== this.value) this.$emit('change', value)
+        if (this.emitSame || value !== this.value) this.$emit('change', value)
         return
       }
       const selected = this.selectedItems

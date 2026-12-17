@@ -55,6 +55,8 @@ export function filterRouteTree(
         return route.children === undefined || route.children.length > 0;
       }
       const state = stateMap.get(featureCode);
+      // 旧后端可能没有返回这个可选入口，不能按普通菜单的缺省值放行。
+      if (featureCode === 'menu.lingxi' && (state?.enabled !== true || state.visible !== true)) return false;
       if (treatMissingFeatureAsHidden && !state) return false;
       if (state && (!state.enabled || !state.visible)) return false;
       return route.children === undefined || route.children.length > 0;

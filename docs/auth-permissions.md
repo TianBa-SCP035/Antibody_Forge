@@ -240,6 +240,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `system.page.permission` | page | 权限管理页 |
 | `system.page.operation_log` | page | 操作日志页 |
 | `system.page.feature` | page | 系统功能页 |
+| `system.page.lingxi` | page | 独立顶级入口 `/lingxi`，不授予系统管理、业务数据或灵汐站内权限 |
 | `system.user.manage` | action | 用户增删改、重置密码、批量角色 |
 | `system.role.manage` | action | 角色 CRUD |
 | `system.permission.manage` | action | 权限包、权限点、个人覆盖 |
@@ -247,6 +248,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `system.feature.manage` | action | 修改功能开关、定时任务配置；手动执行定时任务（查看用 `page.feature`） |
 
 **page 与 action**：`page.*` 管进路由；各 Tab 及其读写接口靠对应的 `manage` / `view` action。
+
+**灵汐**：仅向指定使用人显式分配 `system.page.lingxi`（个人允许或角色权限包）。进入页面时，Vita 通过无请求体的 `POST /api/lingxi/launch` 核对登录、页面权限、`menu.lingxi` 的启用和显示状态及后端地址。成功仅返回 `{"code":0,"data":{"origin":"https://lingxi.example.com"}}`；未登录返回 401，无权或未开放返回 403。沿用操作审计 `system.lingxi.launch`（获取入口，不代表灵汐登录成功）。点击链接才打开新标签页，不携带 Vita 登录信息、来源页或业务参数。灵汐单独登录、退出。
 
 ### 2.7 权限包与角色（示例种子）
 
@@ -260,9 +263,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 |----------------|------|----------|
 | `guest` | 访客 | 血清 / 镁伽普通页面只读及 `serum.cell.view`；另含用户、角色、权限、系统功能四个 `system.page.*`，因没有对应 action，只能只读查看系统功能页；不含操作日志权限 |
 | `operator` | 业务员 | 血清 + 镁伽日常编辑；工作台默认使用草稿编辑和实验保障权限，无工作台全部编辑、`edit_all`、`auto_update`、删工单等管理权限 |
-| `system_admin` | 系统管理 | `system.*` 全部 10 个权限点 |
+| `system_admin` | 系统管理 | 原有 10 个系统管理权限点，不含灵汐入口 |
 
-**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 无需绑定角色或权限包，默认拥有全部登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮）。
+**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 默认拥有除需显式授权的灵汐入口外的登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮）。
 
 实际授权流程：**给用户分配角色** → 角色绑权限包 → 展开为权限点；另可对单用户设置 `allow` / `deny` 覆盖。
 
@@ -291,7 +294,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 ```mermaid
 flowchart TD
   U[sys_user] --> SU{is_superuser?}
-  SU -->|是| ALL[全部登记码减去允许个人禁止且已禁止的字段码]
+  SU -->|是| ALL[默认码加显式授予的灵汐入口，扣除允许禁止且已禁止的码]
   ALL --> CTX
   SU -->|否| R[用户 active 角色]
   R --> B[角色绑定的 active 权限包]
@@ -303,7 +306,7 @@ flowchart TD
 
 规则摘要：
 
-1. **超级管理员**（`is_superuser=true`）：默认拥有全部登记码。仅 `SUPERUSER_DENIABLE_CODES` 中的字段码接受个人 deny，目前为 `discovery.synthesis_progress.view_positive_rate`；有效权限列表与 `allows()` 同步。管理人和审核人的实持校验不使用全码兜底。
+1. **超级管理员**（`is_superuser=true`）：`EXPLICIT_PERMISSION_CODES` 中的 `system.page.lingxi` 仍需显式授权，其余登记码默认拥有。仅 `SUPERUSER_DENIABLE_CODES` 中的 `discovery.synthesis_progress.view_positive_rate`、`system.page.lingxi` 接受个人 deny；有效权限列表与 `allows()` 同步。管理人和审核人的实持校验不使用全码兜底。
 2. **普通用户**：`角色 → 权限包 → 权限码` 去重；只统计 `status=active` 的角色和包，代码已不登记的权限码忽略。
 3. **个人覆盖**：`allow` 并入集合，`deny` 从集合移除（deny 优先）。
 4. **组织字段**（部门、组别、职位等）不参与上述计算。
@@ -479,6 +482,7 @@ flowchart LR
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.cell_line`、`menu.cell_line.order`、`menu.cell_line.inventory`、`menu.cell_line.query` | 细胞系构建总开关和细胞下单、细胞盘库、细胞查询三个独立子开关。开关不授予页面和操作权限 |
+| `menu` | `menu.lingxi` | 灵汐独立顶级入口。`LINGXI_PUBLIC_ORIGIN` 为空、无效或开关读取失败时关闭并隐藏。功能配置不指定目标地址 |
 | `menu` | `menu.system`、`menu.system.user_permission`、`menu.system.features` | 系统管理侧栏 |
 | `feature` | `feature.drm_file_security` | DRM 上传解密 / 导出及下载强制加密。请求时读库，关闭或未配置时暂停文件下载和导出；开启还需 env 与 SDK，不改变业务权限 |
 | `feature` | `feature.yunzhijia_auto_provision` | 云之家登录自动开户（请求时读库，立即生效） |

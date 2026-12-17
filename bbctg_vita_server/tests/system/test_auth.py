@@ -74,12 +74,29 @@ class PermissionResolutionTests(DbTestCase):
         self.db.commit()
         self.assertEqual(build_user_context(self.db, self.user).permissions, ["serum.mouse.export"])
 
-    def test_superuser_has_every_registered_code(self):
+    def test_superuser_has_every_registered_code_except_lingxi(self):
         admin = SysUser(id=3, username="admin", is_superuser=True)
         context = build_user_context(self.db, admin)
-        self.assertEqual(context.permissions, sorted(PERMISSIONS))
+        self.assertEqual(context.permissions, sorted(set(PERMISSIONS) - {"system.page.lingxi"}))
+        self.assertFalse(context.allows("system.page.lingxi"))
         self.assertTrue(context.allows(VIEW_POSITIVE_RATE))
         self.assertTrue(context.allows(VIEW_POSITIVE_RATE, "serum.page.list"))
+
+    def test_lingxi_requires_explicit_grant_even_for_superuser(self):
+        code = "system.page.lingxi"
+        self.assertFalse(build_user_context(self.db, self.user).allows(code))
+        self.user.is_superuser = True
+        self.db.add(SysPermissionBundleItem(bundle_code="ops", permission_code=code))
+        self.db.commit()
+        self.assertTrue(build_user_context(self.db, self.user).allows(code))
+        override = SysUserPermissionOverride(user_id=2, permission_code=code, effect="deny")
+        self.db.add(override)
+        self.db.commit()
+        self.assertFalse(build_user_context(self.db, self.user).allows(code))
+        self.db.scalar(select(SysPermissionBundle)).status = "inactive"
+        override.effect = "allow"
+        self.db.commit()
+        self.assertTrue(build_user_context(self.db, self.user).allows(code))
 
     def test_holder_job_is_limited_to_its_module_and_never_substitutes_for_review(self):
         manager = UserContext(42, "manager", "manager", [], [], job_no=" BJ1404 ")
@@ -104,7 +121,7 @@ class PermissionResolutionTests(DbTestCase):
         allowed = build_user_context(self.db, admin).permissions
         self.assertIn(VIEW_POSITIVE_RATE, allowed)
         self.assertIn("serum.page.list", allowed)
-        self.assertEqual(set(allowed), set(PERMISSIONS))
+        self.assertEqual(set(allowed), set(PERMISSIONS) - {"system.page.lingxi"})
 
         row = self.db.scalar(
             select(SysUserPermissionOverride).where(
@@ -119,7 +136,7 @@ class PermissionResolutionTests(DbTestCase):
         blocked = context.permissions
         self.assertNotIn(VIEW_POSITIVE_RATE, blocked)
         self.assertIn("serum.page.list", blocked)
-        self.assertEqual(blocked, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE}))
+        self.assertEqual(blocked, sorted(set(PERMISSIONS) - {VIEW_POSITIVE_RATE, "system.page.lingxi"}))
 
 
 class LoginTests(DbTestCase):

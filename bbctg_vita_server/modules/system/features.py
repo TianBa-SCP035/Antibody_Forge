@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
+from ipaddress import IPv4Address, IPv6Address
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -11,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from core.config import Settings, get_settings
 from db.session import SessionLocal
 from models.system import SysFeatureFlag, SysJobRunLog
 from modules.registry import FEATURE_INDEX
@@ -35,14 +38,51 @@ JOB_INTERVALS = (
 _JOB_TIMEZONE = ZoneInfo("Asia/Shanghai")
 
 
-def list_feature_flags(db: Session) -> list[dict[str, Any]]:
+def lingxi_origin(settings: Settings) -> str | None:
+    """只接受浏览器可直接使用的根地址，不从带路径、凭据或参数的 URL 截取 origin。"""
+    value = getattr(settings, "lingxi_public_origin", "")
+    if not isinstance(value, str) or not value.isascii():
+        return None
+    value = value.lower()
+    if value in ("http://127.0.0.1:4318", "http://127.0.0.1:4318/"):
+        return value.removesuffix("/") if settings.app_env == "local" and settings.debug else None
+
+    match = re.fullmatch(r"https://([a-z0-9.-]+|\[[a-f0-9:]+\])(?::([1-9][0-9]{0,4}))?/?", value)
+    if not match:
+        return None
+    host, port = match.groups()
+    if len(host) > 253 or (port and int(port) > 65535):
+        return None
+    try:
+        if host.startswith("["):
+            host = f"[{IPv6Address(host[1:-1])}]"
+        elif re.fullmatch(r"[0-9]+|0x[a-f0-9]*", host.split(".")[-1]):
+            # 浏览器还接受缩写、十六进制等非标准 IPv4 写法，这里只认点分十进制。
+            host = str(IPv4Address(host))
+        elif not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split(".")):
+            return None
+        elif "xn--" in host:
+            host.encode("ascii").decode("idna")  # 非法的国际化域名标签不能作为浏览器目标。
+    except ValueError:
+        return None
+    return f"https://{host}" + (f":{port}" if port and port != "443" else "")
+
+
+def list_feature_flags(db: Session, *, for_management: bool = False) -> list[dict[str, Any]]:
+    read_failed = False
     try:
         persisted = {flag.code: flag for flag in db.scalars(select(SysFeatureFlag)).all()}
     except SQLAlchemyError:
         logging.warning("feature flag list failed, using defaults")
         db.rollback()
         persisted = {}
-    items = [_with_overrides(default, persisted.get(code)) for code, default in FEATURE_INDEX.items()]
+        read_failed = True
+    # 管理页排序会保存相邻行。不可用时不要把运行时的强制关闭值当作管理员配置回写。
+    items = [
+        _with_overrides(default, persisted.get(code), read_failed=read_failed)
+        for code, default in FEATURE_INDEX.items()
+        if not (for_management and code == "menu.lingxi" and (read_failed or not lingxi_origin(get_settings())))
+    ]
     return sorted(items, key=lambda item: (item["category"], item["sort_order"]))
 
 
@@ -80,14 +120,17 @@ def get_feature_flag(db: Session, code: str) -> dict[str, Any]:
     except SQLAlchemyError:
         logging.exception("feature flag lookup failed, code=%s", code)
         db.rollback()
-        flag = None
+        return _with_overrides(default, None, read_failed=True)
     return _with_overrides(default, flag)
 
 
-def _with_overrides(default: dict[str, Any], flag: SysFeatureFlag | None) -> dict[str, Any]:
+def _with_overrides(default: dict[str, Any], flag: SysFeatureFlag | None, *, read_failed: bool = False) -> dict[str, Any]:
+    if default["code"] == "menu.lingxi" and (read_failed or not lingxi_origin(get_settings())):
+        return {**default, "enabled": False, "visible": False}
     if flag is None:
         return dict(default)
-    config = {**default["config"], **(flag.config or {})}
+    # 灵汐固定为独立顶级菜单，管理员只能调整开关和排序，不从库中读取目标或父菜单。
+    config = default["config"] if default["code"] == "menu.lingxi" else {**default["config"], **(flag.config or {})}
     # 菜单保存时会带上当时的父级，改组后应跟随路由登记，不能被旧配置移回去。
     if default["category"] == "menu" and "parent_code" in default["config"]:
         config["parent_code"] = default["config"]["parent_code"]

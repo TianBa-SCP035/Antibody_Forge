@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     repository_root: Path = Field(default=PROJECT_ROOT / "repository")
     cors_origins: str = "http://localhost:5555,http://127.0.0.1:5555"
     upload_max_mb: int = 50
+    lingxi_public_origin: str = ""
 
     yunzhijia_appid: str = ""
     yunzhijia_appsecret: str = ""

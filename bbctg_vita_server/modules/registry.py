@@ -72,6 +72,7 @@ MOUNTS: tuple[Mount, ...] = (
     Mount("modules.supernatant_receive.routes:router", "/protein-supernatant", "上清板布局接收"),
     Mount("modules.options.routes:router", "/options", "公共选项"),
     Mount("modules.home.routes:router", "/home", "首页"),
+    Mount("modules.system.lingxi_routes:router", "/lingxi", "灵汐"),
     Mount("modules.system.routes:router", "/system", "系统管理"),
 )
 
@@ -108,8 +109,10 @@ def _merge_resources() -> dict[str, str]:
 
 PERMISSION_INDEX = _index_permissions()
 PERMISSIONS: dict[str, Permission] = {code: permission for code, (_access, permission) in PERMISSION_INDEX.items()}
-# 超管默认可查看；这些字段仍遵守显式的个人禁止。
-SUPERUSER_DENIABLE_CODES = frozenset({discovery.VIEW_POSITIVE_RATE})
+# 独立站入口必须显式授权，超管也不例外。
+EXPLICIT_PERMISSION_CODES = frozenset({"system.page.lingxi"})
+# 这些权限遵守显式的个人禁止，不走超管直接放行。
+SUPERUSER_DENIABLE_CODES = frozenset({discovery.VIEW_POSITIVE_RATE}) | EXPLICIT_PERMISSION_CODES
 # 管理人特例只适用于登记它的模块，鉴权层无需反向导入业务服务。
 HOLDER_ADMIN_JOBS = {molecular_cell.ACCESS.module: molecular_cell.TOTAL_ADMIN_JOB_NO}
 # 业务模块（系统管理以外）的页面权限码；公共选项接口按“能打开任一业务页面”放行。

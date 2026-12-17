@@ -13,6 +13,8 @@ ACCESS = ModuleAccess(
              route_path="/system/user-permission", sort_order=930, message="没有权限查看操作日志"),
         page("system.page.feature", "系统功能页面", resource="feature", route_path="/system/features", sort_order=940,
              message="没有权限访问功能开关"),
+        page("system.page.lingxi", "灵汐入口", resource="lingxi", route_path="/lingxi", sort_order=950,
+             message="没有权限访问灵汐入口"),
         action("system.user.manage", "管理用户", resource="user", action="manage", ui_key="system.user.manage_button",
                parent_code="system.page.user", sort_order=1000, message="没有权限管理用户"),
         action("system.role.manage", "管理角色", resource="role", action="manage", ui_key="system.role.manage_button",
@@ -30,6 +32,7 @@ ACCESS = ModuleAccess(
     resources={
         "bundle": "权限包",
         "feature": "系统功能",
+        "lingxi": "灵汐入口",
         "operation_log": "操作日志",
         "permission": "权限",
         "role": "角色",
@@ -37,6 +40,8 @@ ACCESS = ModuleAccess(
         "user": "用户",
     },
     features=(
+        menu("menu.lingxi", "灵汐", "独立登录的灵汐工作区，需配置入口地址", sort_order=85, path="/lingxi",
+             icon="lucide:external-link"),
         menu("menu.system", "系统管理", "控制系统管理父级菜单显示", sort_order=90, path="/system",
              icon="lucide:settings"),
         menu("menu.system.user_permission", "用户权限菜单", "控制系统管理下用户权限页面显示", sort_order=10,

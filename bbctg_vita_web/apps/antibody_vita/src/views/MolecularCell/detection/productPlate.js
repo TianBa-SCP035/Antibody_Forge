@@ -435,22 +435,41 @@ function gapScore(lines) {
   return (deviation / (lines.length - 1)) / average
 }
 
+// 井框是两条挨得很近的黑线。孔距取偏大的那档间隔，远小于孔距的缝合成一条。
+function mergeCloseCenters(centers) {
+  if (!centers || centers.length < 4) return centers ? centers.slice() : []
+  const gaps = []
+  for (let index = 1; index < centers.length; index += 1) gaps.push(centers[index] - centers[index - 1])
+  const sorted = gaps.slice().sort((left, right) => left - right)
+  const pitch = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))]
+  const limit = Math.min(pitch * 0.22, 16)
+  if (!(limit > 1)) return centers.slice()
+  const merged = [centers[0]]
+  for (let index = 1; index < centers.length; index += 1) {
+    const previous = merged[merged.length - 1]
+    if (centers[index] - previous <= limit) merged[merged.length - 1] = (previous + centers[index]) / 2
+    else merged.push(centers[index])
+  }
+  return merged
+}
+
 function chooseWellLines(centers, cellCount, isLabelBand) {
+  const marks = mergeCloseCenters(centers)
   const need = cellCount + 1
   let best = null
-  for (let index = 0; index + need <= centers.length; index += 1) {
-    const lines = centers.slice(index, index + need)
+  for (let index = 0; index + need <= marks.length; index += 1) {
+    const lines = marks.slice(index, index + need)
     const score = gapScore(lines)
     if (score > 0.12 || isLabelBand(lines[0], lines[1])) continue
     if (!best || score < best.score) best = { lines, score, index }
   }
   if (best) return best.lines
-  for (let index = 0; index + need <= centers.length; index += 1) {
-    const lines = centers.slice(index, index + need)
+  for (let index = 0; index + need <= marks.length; index += 1) {
+    const lines = marks.slice(index, index + need)
     const score = gapScore(lines)
     if (score > 0.12 || !isLabelBand(lines[0], lines[1])) continue
     const pitch = (lines[lines.length - 1] - lines[0]) / cellCount
-    const next = centers[index + need]
+    const next = marks[index + need]
     if (next == null || pitch < 10 || Math.abs(next - lines[lines.length - 1] - pitch) / pitch > 0.2) continue
     const shifted = [...lines.slice(1), next]
     if (gapScore(shifted) > 0.12 || isLabelBand(shifted[0], shifted[1])) continue
@@ -459,40 +478,52 @@ function chooseWellLines(centers, cellCount, isLabelBand) {
   return null
 }
 
-function bandInk(read, x0, y0, x1, y1, splitRows) {
-  let colored = 0
-  let dark = 0
-  const spanX = x1 - x0
-  const spanY = y1 - y0
+// 贯通整格的横线和竖线是网格，不是字。剩下的墨水要聚成一团才算笔画。
+function bandInk(read, x0, y0, x1, y1) {
+  const left = Math.floor(x0)
+  const top = Math.floor(y0)
+  const right = Math.ceil(x1)
+  const bottom = Math.ceil(y1)
+  const spanX = right - left
+  const spanY = bottom - top
   if (spanX < 2 || spanY < 2) return { colored: 0, dark: 0 }
-  if (splitRows) {
-    for (let y = y0; y < y1; y += 1) {
-      let ink = 0
-      let color = 0
-      for (let x = x0; x < x1; x += 1) {
-        const pixel = read(x, y)
-        if (pixel === 'color') color += 1
-        else if (pixel === 'ink') ink += 1
-      }
-      colored += color
-      if (ink < spanX * 0.45) dark += ink
-    }
-    return { colored, dark }
-  }
+  const rowInk = Array(spanY).fill(0)
   const colInk = Array(spanX).fill(0)
-  const colColor = Array(spanX).fill(0)
-  for (let y = y0; y < y1; y += 1) {
-    for (let x = x0; x < x1; x += 1) {
+  let colored = 0
+  for (let y = top; y < bottom; y += 1) {
+    for (let x = left; x < right; x += 1) {
       const pixel = read(x, y)
-      if (pixel === 'color') colColor[x - x0] += 1
-      else if (pixel === 'ink') colInk[x - x0] += 1
+      if (pixel === 'color') colored += 1
+      else if (pixel === 'ink') {
+        rowInk[y - top] += 1
+        colInk[x - left] += 1
+      }
     }
   }
-  for (let index = 0; index < spanX; index += 1) {
-    colored += colColor[index]
-    if (colInk[index] < spanY * 0.45) dark += colInk[index]
+  const rowCut = spanX * 0.45
+  const colCut = spanY * 0.45
+  let dark = 0
+  let minX = spanX
+  let maxX = -1
+  let minY = spanY
+  let maxY = -1
+  for (let y = 0; y < spanY; y += 1) {
+    if (rowInk[y] >= rowCut) continue
+    for (let x = 0; x < spanX; x += 1) {
+      if (colInk[x] >= colCut) continue
+      if (read(left + x, top + y) !== 'ink') continue
+      dark += 1
+      if (x < minX) minX = x
+      if (x > maxX) maxX = x
+      if (y < minY) minY = y
+      if (y > maxY) maxY = y
+    }
   }
-  return { colored, dark }
+  if (!dark) return { colored, dark: 0 }
+  const boxW = maxX - minX + 1
+  const boxH = maxY - minY + 1
+  const clustered = boxW >= 2 && boxH >= 2 && boxW <= spanX * 0.7 && boxH <= spanY * 0.7 && dark >= boxW * boxH * 0.2
+  return { colored, dark: clustered ? dark : 0 }
 }
 
 function bandIsLabel(read, x0, y0, x1, y1, parts, splitRows) {
@@ -513,7 +544,7 @@ function bandIsLabel(read, x0, y0, x1, y1, parts, splitRows) {
     const px1 = splitRows ? ix1 : ix0 + Math.floor(((ix1 - ix0) * (part + 1)) / parts)
     const py0 = splitRows ? iy0 + Math.floor(((iy1 - iy0) * part) / parts) : iy0
     const py1 = splitRows ? iy0 + Math.floor(((iy1 - iy0) * (part + 1)) / parts) : iy1
-    const ink = bandInk(read, px0, py0, px1, py1, splitRows)
+    const ink = bandInk(read, px0, py0, px1, py1)
     if (ink.colored >= 4) plots += 1
     else if (ink.dark >= 6) glyphs += 1
   }
@@ -522,7 +553,8 @@ function bandIsLabel(read, x0, y0, x1, y1, parts, splitRows) {
 
 /**
  * 国产流式图的孔格。黑线格子是 8×12，列号在上面、行号在左边。
- * 量到标签那一行或那一列就丢掉，不把勾盖到列号和行号上。量不准返回 null。
+ * 双边框合成一条。贯通整格的网格线不算字，成团的字才是标签；有彩色点的孔不是标签。
+ * 空孔不把正确窗口丢掉。量到标签那一行或那一列就丢掉，不把勾盖到列号和行号上。量不准返回 null。
  */
 export function plateGridBox(width, height, data, debug) {
   const fail = (reason) => {

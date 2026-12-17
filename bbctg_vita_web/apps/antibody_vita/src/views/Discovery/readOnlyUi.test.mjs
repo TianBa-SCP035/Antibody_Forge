@@ -96,8 +96,8 @@ test('附件按钮区分无文件、查看、上传，状态图标仍显示', as
     const manage = (grants = {}) => canUploadGroup.call({
       canFullEdit: false, canAffinityEdit: false, canFlowEdit: false, ...grants,
     }, group)
-    assert.equal(manage({ canAffinityEdit: true }), group.manage === 'affinity')
-    assert.equal(manage({ canFlowEdit: true }), group.manage === 'flow')
+    assert.equal(manage({ canAffinityEdit: true }), group.manage === 'affinity' || group.manage === 'shared')
+    assert.equal(manage({ canFlowEdit: true }), group.manage === 'flow' || group.manage === 'shared')
     const view = await render(source, { ...data, canManage: manage() }, { computed, methods })
     assert.match(view, /<button[^>]* disabled[^>]*>无文件<\/button>/)
     assert.match(view, /<button[^>]*flow-weather[^>]* disabled/)

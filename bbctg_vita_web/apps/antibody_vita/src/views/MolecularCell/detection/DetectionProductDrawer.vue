@@ -185,12 +185,24 @@
       </div>
 
       <div v-if="embedded" class="section-head assay-head">
-        <div>
-          <div class="assay-title-switch">
-            <button v-if="showEmbeddedElisa" type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
-            <span v-if="showEmbeddedElisa && showEmbeddedFacs">/</span>
-            <button v-if="showEmbeddedFacs" type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
-            <span>结果</span>
+        <div class="assay-head-main">
+          <div class="assay-title-row">
+            <div class="assay-title-switch">产物结果</div>
+            <div v-if="embeddedResultTabs.length" class="result-plate-tabs" role="tablist">
+              <button
+                v-for="tab in embeddedResultTabs"
+                :key="tab.key"
+                type="button"
+                role="tab"
+                :aria-selected="tab.key === activeResultKey"
+                :class="{ active: tab.key === activeResultKey }"
+                @click="selectResultTab(tab)"
+              >{{ tab.label }}</button>
+            </div>
+            <div v-else-if="showEmbeddedElisa && showEmbeddedFacs" class="result-kind-switch">
+              <button type="button" :class="{ active: assayView === 'elisa' }" @click="setAssayView('elisa')">ELISA</button>
+              <button type="button" :class="{ active: assayView === 'facs' }" @click="setAssayView('facs')">FACS</button>
+            </div>
           </div>
           <p v-if="(showEmbeddedElisa && assayView === 'elisa') || (showEmbeddedFacs && assayView === 'facs')" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
         </div>
@@ -240,16 +252,7 @@
           <section class="product-card plate-card">
             <div class="section-head">
               <h3>检测板</h3>
-              <div class="plate-tabs">
-                <button
-                  v-for="(item, index) in detectionPlates"
-                  :key="plateKey(item, index)"
-                  type="button"
-                  :class="{ active: isActiveDetection(item, index) }"
-                  @click="selectDetection(item, index)"
-                >板{{ index + 1 }}</button>
-                <button v-if="editing" type="button" class="plate-add" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">+</button>
-              </div>
+              <button v-if="editing" type="button" class="plate-add" :disabled="loading || saving || Boolean(uploading)" @click="addPlate">加板</button>
               <label v-if="activeDetection" class="well-badge well-total">
                 <input
                   class="well-total-input"
@@ -436,15 +439,6 @@
                 <span v-if="panel.control" class="fixed-tag">固定</span>
               </h3>
               <span v-if="panel.control" class="well-badge">96 孔</span>
-              <div v-else-if="facsDetectionReads.length" class="plate-tabs">
-                <button
-                  v-for="(item, index) in facsDetectionReads"
-                  :key="'fp' + item.file_id"
-                  type="button"
-                  :class="{ active: isActiveFacs(item) }"
-                  @click="selectFacs(item)"
-                >板{{ index + 1 }}</button>
-              </div>
             </div>
             <div class="plate-meta">
               <p v-if="panel.heat" class="file-name">{{ facsPlateLabel(panel.heat) }}</p>
@@ -716,6 +710,7 @@ export default {
       activePlate: '',
       detectionWellTotals: {},
       assayView: 'elisa',
+      activeResultKey: '',
       facsBoardOverrides: null,
       wellDrag: null,
       wellSaving: false,
@@ -790,8 +785,9 @@ export default {
     detectionPlates() {
       const plates = this.displayPlates
       if (!Array.isArray(plates)) return []
-      const control = this.controlPlate
-      return plates.filter((plate) => plate !== control)
+      const controlIndex = plates.findIndex((plate) => String(plate?.original_name || '').includes('对照板'))
+      if (controlIndex < 0) return plates
+      return plates.filter((_, index) => index !== controlIndex)
     },
     activeDetection() {
       const plates = this.detectionPlates
@@ -866,6 +862,30 @@ export default {
     showEmbeddedFacs() {
       if (!this.embeddedHasElisa) return true
       return this.embeddedHasFacs
+    },
+    embeddedResultTabs() {
+      const tabs = []
+      if (this.showEmbeddedElisa) {
+        ;(this.detectionPlates || []).forEach((plate, index) => {
+          tabs.push({
+            key: `elisa-${this.plateKey(plate, index)}`,
+            kind: 'elisa',
+            label: 'ELISA板' + String.fromCharCode(45) + (index + 1),
+            index,
+          })
+        })
+      }
+      if (this.showEmbeddedFacs) {
+        ;(this.facsDetectionReads || []).forEach((item, index) => {
+          tabs.push({
+            key: `facs-${item.file_id}`,
+            kind: 'facs',
+            label: 'FACS板' + String.fromCharCode(45) + (index + 1),
+            index,
+          })
+        })
+      }
+      return tabs
     },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
@@ -1099,6 +1119,7 @@ export default {
       this.clearPreview()
       this.revokeFacsImages()
       this.assayView = 'elisa'
+      this.activeResultKey = ''
       this.loading = false
       this.loadFailed = false
       this.editing = false
@@ -1253,6 +1274,50 @@ export default {
       if (!this.embedded) return
       if (this.assayView === 'elisa' && !this.showEmbeddedElisa && this.showEmbeddedFacs) this.assayView = 'facs'
       else if (this.assayView === 'facs' && !this.showEmbeddedFacs && this.showEmbeddedElisa) this.assayView = 'elisa'
+      this.syncResultTab()
+    },
+    syncResultTab() {
+      const tabs = this.embeddedResultTabs || []
+      const current = tabs.find((tab) => tab.key === this.activeResultKey)
+      if (current && current.kind === this.assayView) {
+        this.applyResultPlate(current)
+        return
+      }
+      const sameKind = tabs.find((tab) => tab.kind === this.assayView)
+      if (sameKind) {
+        this.activeResultKey = sameKind.key
+        this.applyResultPlate(sameKind)
+        return
+      }
+      const next = tabs[0]
+      if (!next) {
+        this.activeResultKey = ''
+        return
+      }
+      this.activeResultKey = next.key
+      this.assayView = next.kind
+      this.applyResultPlate(next)
+    },
+    applyResultPlate(tab) {
+      if (!tab) return
+      if (tab.kind === 'elisa') {
+        const plate = (this.detectionPlates || [])[tab.index]
+        if (plate) this.selectDetection(plate, tab.index)
+        return
+      }
+      const file = (this.facsDetectionReads || [])[tab.index]
+      if (file) this.selectFacs(file)
+    },
+    selectResultTab(tab) {
+      if (!tab?.key) return
+      this.assayView = tab.kind
+      this.activeResultKey = tab.key
+      this.applyResultPlate(tab)
+    },
+    setAssayView(kind) {
+      if (kind !== 'elisa' && kind !== 'facs') return
+      this.assayView = kind
+      this.activeResultKey = ''
     },
     mergePlateFileFields(plate, serverPlate, parseError = '') {
       if (!plate || !serverPlate) return
@@ -1281,6 +1346,7 @@ export default {
       this.facsActiveKey = ''
       this.wellDrag = null
       this.activePlate = ''
+      this.activeResultKey = ''
       this.detectionWellTotals = {}
       this.savedSnapshot = this.serializeState()
       this.contentVersion = ''
@@ -1423,7 +1489,12 @@ export default {
         _parseError: '',
       }
       this.elisa.push(plate)
-      this.activePlate = this.plateKey(plate, this.elisa.length - 1)
+      const key = this.plateKey(plate, this.elisa.length - 1)
+      this.activePlate = key
+      if (this.embedded) {
+        this.assayView = 'elisa'
+        this.activeResultKey = `elisa-${key}`
+      }
     },
     async removePlate(plate) {
       const index = typeof plate === 'number' ? plate : this.elisa.indexOf(plate)
@@ -2634,26 +2705,10 @@ p.product-hint {
 }
 
 .assay-title-switch {
-  display: flex;
-  gap: 6px;
-  align-items: center;
   color: var(--el-text-color-primary);
   font-size: 13px;
   font-weight: 650;
-  line-height: 1.4;
-}
-
-.assay-title-switch button {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-  font: inherit;
-}
-
-.assay-title-switch button.active {
-  color: var(--el-color-primary);
+  line-height: 32px;
 }
 
 .sheet-switch button {
@@ -2809,8 +2864,8 @@ p.product-hint {
 
 .facs-check path {
   fill: none;
-  stroke: #1aaa46;
-  stroke-width: 4.2;
+  stroke: #6D28D9;
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
@@ -2952,34 +3007,98 @@ p.product-hint {
   justify-content: flex-start;
 }
 
-.plate-card .section-head h3 {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.assay-head-main {
+  flex: 1;
+  min-width: 0;
 }
 
-.plate-tabs {
+.assay-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: flex-end;
+}
+
+.result-plate-tabs {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--el-border-color-light);
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  background: var(--el-fill-color-light);
+}
+
+.result-plate-tabs button {
+  height: 32px;
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  border-left: 1px solid var(--el-border-color-light);
+  border-bottom: 1px solid var(--el-border-color-light);
+  background: transparent;
+  color: var(--el-text-color-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 32px;
+  cursor: pointer;
+}
+
+.result-plate-tabs button:first-child {
+  border-left: 0;
+}
+
+.result-plate-tabs button.active {
+  border-bottom-color: var(--el-bg-color);
+  background: var(--el-bg-color);
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+.result-plate-tabs button:hover {
+  color: var(--el-color-primary);
+}
+
+.result-kind-switch {
+  display: inline-flex;
+  gap: 8px;
   align-items: center;
 }
 
-.plate-tabs button {
-  min-width: 36px;
+.result-kind-switch button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.result-kind-switch button.active {
+  color: var(--el-color-primary);
+}
+
+.plate-add {
   padding: 2px 8px;
   border: 1px solid var(--el-border-color);
   border-radius: 6px;
   background: transparent;
   color: var(--el-text-color-regular);
   font-size: 12px;
+  line-height: 20px;
   cursor: pointer;
 }
 
-.plate-tabs button.active {
-  border-color: var(--el-color-primary);
-  background: var(--el-color-primary-light-9);
-  color: var(--el-color-primary);
+.plate-add:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.plate-card .section-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .plate-card .od-row {

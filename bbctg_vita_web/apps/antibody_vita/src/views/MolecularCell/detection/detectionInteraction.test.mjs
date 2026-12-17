@@ -934,9 +934,10 @@ function numberMatrix() {
 
 test('对照板没有可视化图前缀也能配上，只有一边数据时不摆出空的 ELISA 或 FACS', () => {
   const template = product.template.content
-  assert.match(template, /v-if="showEmbeddedElisa"/)
-  assert.match(template, /v-if="showEmbeddedFacs"/)
-  assert.match(template, /v-if="showEmbeddedElisa && showEmbeddedFacs"/)
+  assert.match(template, /产物结果/)
+  assert.match(template, /v-for="tab in embeddedResultTabs"/)
+  assert.match(template, /selectResultTab\(tab\)/)
+  assert.doesNotMatch(template, /板\{\{ index \+ 1 \}\}/)
   assert.match(template, /embedded && showEmbeddedElisa && assayView === 'elisa'/)
   assert.match(template, /!embedded \|\| \(showEmbeddedFacs && assayView === 'facs'\)/)
   const files = [
@@ -978,4 +979,78 @@ test('对照板没有可视化图前缀也能配上，只有一边数据时不�
   both.assayView = 'facs'
   both.syncAssayView()
   assert.equal(both.assayView, 'facs')
+})
+
+test('嵌入产物结果按检测板出卡片页签，对照板不占页签', () => {
+  const template = product.template.content
+  const style = product.styles.map((item) => item.content).join('\n')
+  assert.match(style, /stroke:\s*#6D28D9/)
+  assert.match(style, /stroke-width:\s*2;/)
+  assert.doesNotMatch(style, /#1aaa46/)
+  assert.doesNotMatch(style, /stroke-width:\s*4\.2/)
+  const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
+  assert.match(detectionPlate, /@click="addPlate">加板/)
+  assert.match(detectionPlate, /删除此板/)
+  assert.match(detectionPlate, /上传 Excel/)
+
+  const matrix = numberMatrix()
+  const facsOnly = productVm({ row: { id: 46, files: [] } })
+  facsOnly.facsReads = [
+    { file_id: 49, original_name: '热图_TFR1-H-BC-60.csv', matrix },
+    { file_id: 50, original_name: '热图_TFR1-H-BC-61.csv', matrix },
+    { file_id: 404, original_name: '热图_TFR1-H-对照板.csv', matrix },
+  ]
+  facsOnly.elisaReads = []
+  facsOnly.elisa = []
+  facsOnly.syncAssayView()
+  const labelCodes = (vm) => vm.embeddedResultTabs.map((tab) => [...tab.label].map((ch) => ch.charCodeAt(0)))
+  const plateCodes = (kind, n) => [...kind].map((ch) => ch.charCodeAt(0)).concat([26495, 45, 48 + n])
+  assert.equal(labelCodes(facsOnly).map((row) => row.join('.')).join('|'), [1, 2].map((n) => plateCodes('FACS', n)).map((row) => row.join('.')).join('|'))
+  assert.equal(facsOnly.assayView, 'facs')
+  assert.equal(facsOnly.activeFacsDetection.file_id, 49)
+  assert.equal(facsOnly.facsPanels[0].heat.file_id, 404)
+  facsOnly.selectResultTab(facsOnly.embeddedResultTabs[1])
+  assert.equal(facsOnly.activeFacsDetection.file_id, 50)
+  assert.equal(facsOnly.facsPanels[0].heat.file_id, 404)
+  assert.equal(facsOnly.facsPanels[1].heat.file_id, 50)
+
+  const elisa = productVm()
+  elisa.elisaReads = [
+    { file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix } },
+    { file_id: 2, original_name: 'IFNA-H-BC-6.xlsx', absorbance: { matrix } },
+    { file_id: 3, original_name: 'IFNA-H-BC-7.xlsx', absorbance: { matrix } },
+  ]
+  elisa.facsReads = [
+    { file_id: 8, original_name: '热图_对照板.csv', matrix },
+    { file_id: 9, original_name: '热图_BC.csv', matrix },
+  ]
+  elisa.elisa = []
+  elisa.syncAssayView()
+  assert.equal(labelCodes(elisa).map((row) => row.join('.')).join('|'), [1, 2].map((n) => plateCodes('ELISA', n)).concat([plateCodes('FACS', 1)]).map((row) => row.join('.')).join('|'))
+  assert.equal(elisa.activeDetection.original_name, 'IFNA-H-BC-6.xlsx')
+  assert.equal(elisa.controlPlate.original_name, 'IFNA-H-对照板.xlsx')
+  elisa.selectResultTab(elisa.embeddedResultTabs[1])
+  assert.equal(elisa.assayView, 'elisa')
+  assert.equal(elisa.activeDetection.original_name, 'IFNA-H-BC-7.xlsx')
+  assert.equal(elisa.controlPlate.original_name, 'IFNA-H-对照板.xlsx')
+  elisa.selectResultTab(elisa.embeddedResultTabs[2])
+  assert.equal(elisa.assayView, 'facs')
+  assert.equal(elisa.facsPanels[0].heat.file_id, 8)
+  assert.equal(elisa.facsPanels[1].heat.file_id, 9)
+  assert.notEqual(elisa.facsPanels[0].heat, elisa.controlPlate)
+
+  const controlOnly = productVm()
+  controlOnly.elisaReads = [{ file_id: 1, original_name: 'IFNA-H-对照板.xlsx', absorbance: { matrix } }]
+  controlOnly.facsReads = [
+    { file_id: 8, original_name: '热图_对照板.csv', matrix },
+    { file_id: 9, original_name: '热图_BC.csv', matrix },
+  ]
+  controlOnly.elisa = []
+  controlOnly.assayView = 'elisa'
+  controlOnly.syncAssayView()
+  assert.equal(labelCodes(controlOnly).map((row) => row.join('.')).join('|'), [plateCodes('FACS', 1)].map((row) => row.join('.')).join('|'))
+  assert.equal(controlOnly.assayView, 'facs')
+  assert.equal(controlOnly.activeResultKey, controlOnly.embeddedResultTabs[0].key)
+  assert.equal(controlOnly.facsPanels[0].heat.file_id, 8)
+  assert.equal(controlOnly.facsPanels[1].heat.file_id, 9)
 })

@@ -536,37 +536,73 @@ test('改年月后周落在所选月份，查询使用同一周', () => {
   assert.equal(vm.uncheckedIds.size, 0)
 })
 
-test('每周只读可看公式和回库预览，不提交计算；确认单独检查权限和负责人', async () => {
+test('每周页头得率回库和批量上传只给管理人和杨静工号，确认仍单独检查', async () => {
   const row = { id: 1, weekly_id: 1, owner_name: '甲' }
-  const vm = weekly.create([weekly.view], {
+  const hidden = ['得率计算', '回库', '批量上传', '查看公式', '回库预览', '一键出库']
+  const services = {
     ElMessageBox: { confirm: async () => {} },
     fetchLnpYieldFormulas: () => ({ items: [] }),
-    calculateLnpYield: () => assert.fail('查看公式不应写入计算结果'),
+    calculateLnpYield: () => assert.fail('没有页头权限不应写入计算结果'),
     fetchLnpWeeklyReturns: () => ({ items: [row] }),
-  })
+  }
+  const vm = weekly.create([weekly.view], services)
   vm.weekStart = '2026-01-05'
   await vm.openYield()
   await vm.runYield()
   await vm.openReturn()
   assert.equal(vm.yieldReady, false)
-  assert.equal(vm.pendingReturnRows.length, 1)
+  assert.equal(vm.returnVisible, true)
   const read = await display(vm, row)
-  assert.deepEqual(read.buttons, ['查看公式', '回库预览', '下载副本'])
-  assert.doesNotMatch(read.html, /批量上传/)
-  assert.match(read.html, /未回库/)
+  for (const label of hidden) assert.equal(read.buttons.includes(label), false, label)
+  assert.deepEqual(read.buttons, ['下载副本'])
+  assert.doesNotMatch(read.html, /查看公式|回库预览|批量上传/)
   await vm.uploadSheet({})
   await vm.generate()
   await vm.runCheckout()
   await vm.confirmReturnRow(row)
   await vm.confirmReturnBatch()
-  const editor = weekly.create([weekly.view, weekly.edit], { calculateLnpYield: () => ({ calculated: 1 }) })
+
+  const editor = weekly.create([weekly.view, weekly.edit], { calculateLnpYield: () => ({ calculated: 1 }) }, { realName: '杨静', display_name: '杨静' })
   editor.weekStart = vm.weekStart
   await editor.runYield()
   assert.equal(editor.yieldReady, true)
   const write = await display(editor, row)
-  assert.ok(write.buttons.includes('得率计算') && write.buttons.includes('回库') && write.buttons.includes('批量上传') && write.buttons.includes('一键出库'))
-  assert.match(write.html, /批量上传按「日期 \+ 项目编号 \+ 靶点 \+ 种属」唯一匹配回填质控，空单元格不覆盖/)
+  for (const label of hidden) assert.equal(write.buttons.includes(label), false, label)
+  assert.ok(write.buttons.includes('导出') && write.buttons.includes('生成这周清单'))
   assert.ok(!write.buttons.includes('删除') && !write.buttons.includes('驳回'))
+
+  const superuser = weekly.create(
+    [weekly.view, weekly.edit, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage'],
+    {},
+    { isSuperuser: true, jobNo: 'BJ0001' },
+  )
+  const superView = await display(superuser, row)
+  for (const label of hidden) assert.equal(superView.buttons.includes(label), false, `超管 ${label}`)
+
+  const calls = []
+  const opener = {
+    calculateLnpYield: () => { calls.push('计算'); return { calculated: 1 } },
+    fetchLnpYieldFormulas: () => ({ items: [{ lipid: 'SM102', formula: 'mRNA*0.05', in_week: true }] }),
+    fetchLnpWeeklyReturns: () => ({ items: [row] }),
+  }
+  for (const [name, codes, info] of [
+    ['lnp.manage', [weekly.view, 'molecular.lnp.manage'], {}],
+    ['lnp_weekly.manage', [weekly.view, 'molecular.lnp_weekly.manage'], { jobNo: 'BJ9999' }],
+    ['BJ1404', [weekly.view], { jobNo: 'BJ1404', realName: '别人' }],
+    ['job_no', [weekly.view], { job_no: 'BJ1404' }],
+  ]) {
+    const allowed = weekly.create(codes, opener, info)
+    allowed.weekStart = vm.weekStart
+    const shown = await display(allowed, row)
+    for (const label of ['得率计算', '回库', '批量上传', '一键出库', '计算']) {
+      assert.ok(shown.buttons.includes(label), `${name} ${label}`)
+    }
+    assert.ok(!shown.buttons.includes('查看公式') && !shown.buttons.includes('回库预览'), name)
+    assert.match(shown.html, /批量上传按「日期 \+ 项目编号 \+ 靶点 \+ 种属」唯一匹配回填质控，空单元格不覆盖/)
+    await allowed.runYield()
+  }
+  assert.equal(calls.length, 4)
+
   const reviewer = weekly.create([weekly.view, confirm], {}, { realName: '乙' })
   assert.equal(reviewer.canEdit, false)
   const review = await display(reviewer, row)

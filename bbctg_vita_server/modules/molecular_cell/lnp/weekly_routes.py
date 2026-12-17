@@ -18,7 +18,7 @@ router = APIRouter()
 PAGE_PERMISSION = "molecular.page.lnp_weekly"
 EDIT_PERMISSION = "molecular.lnp_weekly.edit"
 CONFIRM_PERMISSION = "molecular.lnp_weekly.confirm"
-# 只放行每周删除。备注和未读仍只认 molecular.lnp.manage。不进角色包。
+# 每周删除，以及页头得率、回库、批量上传。备注和未读仍只认 molecular.lnp.manage。不进角色包。
 WEEKLY_MANAGE = "molecular.lnp_weekly.manage"
 
 
@@ -28,6 +28,16 @@ def _can_write(context: UserContext) -> bool:
 
 def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) -> None:
     if not _can_write(context):
+        context.require(EDIT_PERMISSION)
+
+
+def _can_header_ops(context: UserContext) -> bool:
+    """页头得率、回库、批量上传。编辑和 LNP 管理人沿用原写入；每周管理人只开这几项。"""
+    return _can_write(context) or context.holds(WEEKLY_MANAGE)
+
+
+def _require_header_ops(context: UserContext = Depends(get_user_context)) -> None:
+    if not _can_header_ops(context):
         context.require(EDIT_PERMISSION)
 
 
@@ -132,7 +142,7 @@ def export_rows(
 @router.post(
     "/qc/import",
     dependencies=[
-        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量上传每周LNP质控", "lnp_weekly"),
+        require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("批量上传每周LNP质控", "lnp_weekly"),
     ],
 )
 def import_qc(
@@ -153,7 +163,7 @@ def list_yield_formulas(data: YieldRequest | None = None, db: Session = Depends(
 @router.post(
     "/yield/calculate",
     dependencies=[
-        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("计算每周LNP得率", "lnp_weekly"),
+        require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("计算每周LNP得率", "lnp_weekly"),
     ],
 )
 def calculate_yield(data: YieldRequest | None = None, db: Session = Depends(get_db)) -> dict:
@@ -164,7 +174,7 @@ def calculate_yield(data: YieldRequest | None = None, db: Session = Depends(get_
 @router.post(
     "/yield/checkout",
     dependencies=[
-        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP按得率出库", "lnp_weekly"),
+        require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("每周LNP按得率出库", "lnp_weekly"),
     ],
 )
 def checkout_yield(
@@ -242,7 +252,7 @@ def list_returns(data: ConfirmBatchRequest | None = None, db: Session = Depends(
 
 @router.post(
     "/return/confirm",
-    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP回库", "lnp_weekly")],
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("每周LNP回库", "lnp_weekly")],
 )
 def confirm_return_row(
     data: IdRequest,
@@ -254,7 +264,7 @@ def confirm_return_row(
 
 @router.post(
     "/return/confirm-batch",
-    dependencies=[require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("每周LNP批量回库", "lnp_weekly")],
+    dependencies=[require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("每周LNP批量回库", "lnp_weekly")],
 )
 def confirm_return_rows(
     data: ConfirmBatchRequest | None = None,

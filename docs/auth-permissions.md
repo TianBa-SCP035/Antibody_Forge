@@ -198,19 +198,19 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.reference_drug.edit` | action | 下单、按模板上传、编辑普通字段。下单人另有限制，备注和管理操作仍按模块管理权限判断 |
 | `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
 | `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。这三页还没有开始、结束、交接。下单和 mRNA 库的删除只认这个码。每周删除还认 `molecular.lnp_weekly.manage`。不进角色包，不授予 |
-| `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。只删每周需求这一行，同时仍认 `molecular.lnp.manage`。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
+| `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。可删每周需求这一行，并可使用页头得率计算、回库、批量上传。不能代替编辑去做重新生成和正式导出。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单查询 |
 | `molecular.lnp_order.edit` | action | 新建、修改、记日期、从免疫方案带出；需本页访问权限，原 LNP 管理能力可代替编辑码 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、下载模板；不含审核 |
 | `molecular.mrna_library.edit` | action | 入库、修改、申请出库、上传质控图；需本页访问权限，原 LNP 管理能力可代替编辑码 |
 | `molecular.mrna.checkout.review` | action | 进入出库审核页的 mRNA 块（列出、导出、通过、驳回），不授予细胞块列表、导出、质控和图片权限。不进默认角色权限包 |
-| `molecular.page.lnp_weekly` | page | 查看当周清单、下载副本、查看公式、回库预览；不登记导出 |
-| `molecular.lnp_weekly.edit` | action | 生成和刷新、正式导出、批量上传、计算、申请出库、确认回库；需本页访问权限，原 LNP 管理能力可代替编辑码。每周专用删除码不能代替编辑码 |
+| `molecular.page.lnp_weekly` | page | 查看当周清单、下载副本；不登记导出。页头不提供查看公式和回库预览 |
+| `molecular.lnp_weekly.edit` | action | 生成和刷新、正式导出、批量上传、计算、申请出库、确认回库；需本页访问权限，原 LNP 管理能力可代替编辑码。页头的得率计算、回库、批量上传不单靠这个码显示。每周管理人不能代替这个码去做重新生成和正式导出 |
 | `molecular.lnp_weekly.confirm` | action | 免疫实验员确认当周 LNP 需求，确认后不可改。不进角色权限包 |
 
 各模块的开始、结束、删除、交接只给上表里的模块管理人，以及总管理杨静（工号 BJ1404，不再另给一条模块管理人码）。编辑码点不了这些按钮。这些管理人码不进角色包，也不在这里授予。
 
-未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。NGS 入库记录按 `batch_key` 去重，同一批算 1，整批未读清完才减 1；批次为空、仅含空格或找不到关联入库记录时逐行计数。
+未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1，整批未读清完才减 1；批次为空、仅含空格或找不到关联入库记录时逐行计数。
 
 [文库构建](./modules/molecular-cell/library-construction.md) 的 `/api/molecular-cell/library-orders` 写接口在路由上声明操作日志名称，包括单据、出库审核及质控、文件和目录的写入。`/catalog/export` 虽用 POST，仍按页面权限检查，不记操作日志。路径预检 `/files/preflight` 和候选查询 `/cell_checkout/candidates` 使用 `audit_quiet()`，目录查询和全选 ID 也不记操作日志。取消通过 `/save` 更新状态。仅改质检结论、质检人、质检日期、质检说明时，`/save` 也接受 `molecular.library.file.manage`；`/batch_save` 要求每条都满足该条件。`POST /handoff` 与 `GET /by-discovery` 同时接受 `discovery.workbench.edit`。
 

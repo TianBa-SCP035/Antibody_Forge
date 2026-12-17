@@ -843,8 +843,11 @@ def export_week(db: Session, data: dict[str, Any], *, record_export: bool = True
     output = _handover_book(items, stamp, handover_on if record_export else None)
     response = xlsx_response(db, output, f"{stamp}.xlsx")
     if pending:
+        exported_ids = [row.id for row in pending]
         for row in pending:
             row.exported_on = handover_on
+        from modules.molecular_cell.menu_unread.service import forget_now
+        forget_now(db, "lnp_weekly", exported_ids, commit=False)
         db.commit()
     return response
 

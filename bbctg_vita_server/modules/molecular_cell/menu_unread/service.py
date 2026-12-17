@@ -3,6 +3,7 @@
 只给该模块管理人和总管理（杨静，工号 BJ1404）显示。编辑和查看是 0。
 打开列表不清零。该模块管理人或总管理做了开始、结束、删除、交接，
 这一张工单才从这些人和杨静的未读里减 1，别的模块不动。
+每周需求只计已确认、且还没正式导出的行；正式导出写下首次日期时清掉，下载副本不清。
 NGS入库记录按同一次点击的 batch_key 计，同一批算 1；空的仍按行计。
 历史工单没有未读行，不计入。
 """
@@ -211,7 +212,11 @@ def _count_weekly(db: Session) -> int:
         select(func.count())
         .select_from(MolecularMenuPending)
         .join(MolecularLnpWeekly, MolecularLnpWeekly.id == MolecularMenuPending.entity_id)
-        .where(_open_where(["lnp_weekly"]), MolecularLnpWeekly.status == STATUS_DONE)
+        .where(
+            _open_where(["lnp_weekly"]),
+            MolecularLnpWeekly.status == STATUS_DONE,
+            MolecularLnpWeekly.exported_on.is_(None),
+        )
     )
     value = db.scalar(stmt)
     return int(value or 0)

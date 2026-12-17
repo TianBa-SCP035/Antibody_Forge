@@ -9,10 +9,10 @@
       <template #extra>
         <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
       </template>
-      <ElButton @click="openYield">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
-      <ElButton :disabled="!weekStart || loading" @click="openReturn">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
+      <ElButton v-if="canManage" @click="openYield">得率计算</ElButton>
+      <ElButton v-if="canManage" :disabled="!weekStart || loading" @click="openReturn">回库</ElButton>
       <ElUpload
-        v-if="canEdit"
+        v-if="canManage"
         accept=".xlsx"
         :show-file-list="false"
         :disabled="importing || !weekStart"
@@ -20,7 +20,7 @@
       >
         <ElButton :icon="Upload" :loading="importing" title="按要打的日期、项目编号、靶点、种属匹配本周记录回填包封率、质控浓度、粒径；空单元格不覆盖">批量上传</ElButton>
       </ElUpload>
-      <span v-if="canEdit" class="ops-inline-hint">批量上传按「日期 + 项目编号 + 靶点 + 种属」唯一匹配回填质控，空单元格不覆盖</span>
+      <span v-if="canManage" class="ops-inline-hint">批量上传按「日期 + 项目编号 + 靶点 + 种属」唯一匹配回填质控，空单元格不覆盖</span>
       <ElButton :icon="Download" :disabled="!weekStart || loading || !checkedIds.length" :loading="exporting" @click="exportSheet()">
         {{ canEdit ? '导出' : '下载副本' }}
       </ElButton>
@@ -299,8 +299,8 @@
       </template>
     </ElDialog>
 
-    <ElDialog :model-value="returnVisible" :title="canEdit ? '回库' : '回库预览'" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body @update:model-value="setReturnVisible">
-      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。<template v-if="canEdit">点确认才从出库总量里减，库存位置不动。</template></p>
+    <ElDialog v-if="canManage" :model-value="returnVisible" title="回库" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body @update:model-value="setReturnVisible">
+      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。点确认才从出库总量里减，库存位置不动。</p>
       <ul v-if="returnNotes.length" class="yield-notes">
         <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
@@ -361,21 +361,19 @@
         <ElTableColumn label="退回量" width="100" fixed="right">
           <template #default="{ row }">{{ showText(row.return_amount) }}</template>
         </ElTableColumn>
-        <ElTableColumn :label="canEdit ? '确认' : '状态'" width="108" align="center" fixed="right">
+        <ElTableColumn label="确认" width="108" align="center" fixed="right">
           <template #default="{ row }">
             <ElButton
-              v-if="canEdit"
               class="list-table-action-btn"
               type="primary"
               plain
               :disabled="!!row.returned || returningId === row.weekly_id"
               @click="confirmReturnRow(row)"
             >{{ row.returned ? '已回库' : '确认' }}</ElButton>
-            <span v-else>{{ row.returned ? '已回库' : '未回库' }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
-      <template v-if="canEdit" #footer>
+      <template #footer>
         <ElButton
           type="primary"
           :loading="returnBatching"
@@ -387,8 +385,9 @@
     </ElDialog>
 
     <ElDialog
+      v-if="canManage"
       :model-value="yieldVisible"
-      :title="canEdit ? '得率计算' : '查看公式'"
+      title="得率计算"
       class="lnp-weekly-dialog"
       width="min(640px, calc(100vw - 24px))"
       top="5vh"
@@ -398,11 +397,10 @@
       :show-close="!yieldCalculating && !yieldCheckingOut"
       @update:model-value="setYieldVisible"
     >
-      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。<template v-if="canEdit">算完可以一键出库，按这一周已算出的行申请，不看清单勾选。</template></p>
+      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。算完可以一键出库，按这一周已算出的行申请，不看清单勾选。</p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
-        <ElInput v-if="canEdit" v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
-        <span v-else>{{ showText(item.formula) }}</span>
+        <ElInput v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
         <span v-if="!item.in_week" class="sample-tag">这周没有</span>
       </div>
       <p v-if="yieldLoading" class="page-subtitle" role="status">正在加载公式…</p>
@@ -410,7 +408,7 @@
       <ul v-if="yieldNotes.length" class="yield-notes">
         <li v-for="(item, index) in yieldNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
-      <template v-if="canEdit" #footer>
+      <template #footer>
         <ElButton :loading="yieldCalculating" :disabled="yieldLoading" @click="runYield">计算</ElButton>
         <ElButton type="primary" :disabled="!yieldReady" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
       </template>
@@ -614,7 +612,11 @@ export default {
         && this.preview.preview_token && this.previewRows.length && !this.previewLoading && !this.confirming && !this.loading)
     },
     canManage() {
+      // 删除，以及页头得率计算、回库、批量上传。超管不算；总管理工号 BJ1404 算。
       return canHold(this.userInfo, 'molecular.lnp.manage', 'molecular.lnp_weekly.manage')
+    },
+    canRunHeaderOps() {
+      return this.canEdit || this.canManage
     },
     canReject() {
       const job = String(this.userInfo.jobNo || this.userInfo.job_no || '').trim()
@@ -914,7 +916,7 @@ export default {
       }
     },
     async uploadSheet(options) {
-      if (!this.canEdit) return
+      if (!this.canRunHeaderOps) return
       if (!this.weekStart) {
         ElMessage.warning('先等这周的清单加载完')
         return
@@ -1000,7 +1002,7 @@ export default {
       this.yieldNotes = []
     },
     async runYield() {
-      if (!this.canEdit || !this.weekStart || this.yieldCalculating || this.yieldLoading) return
+      if (!this.canRunHeaderOps || !this.weekStart || this.yieldCalculating || this.yieldLoading) return
       const seq = this.yieldSeq
       const formulas = this.yieldRows.map(({ lipid, formula }) => ({ lipid, formula }))
       this.yieldCalculating = true
@@ -1028,7 +1030,7 @@ export default {
       }
     },
     async runCheckout() {
-      if (!this.canEdit || !this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
+      if (!this.canRunHeaderOps || !this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
       const seq = this.yieldSeq
       this.yieldCheckingOut = true
       try {
@@ -1097,7 +1099,7 @@ export default {
       }
     },
     async confirmReturnRow(row) {
-      if (!this.canEdit || !row?.weekly_id || row.returned || this.returningId) return
+      if (!this.canRunHeaderOps || !row?.weekly_id || row.returned || this.returningId) return
       const seq = this.returnSeq
       this.returningId = row.weekly_id
       try {
@@ -1114,7 +1116,7 @@ export default {
       }
     },
     async confirmReturnBatch() {
-      if (!this.canEdit || !this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
+      if (!this.canRunHeaderOps || !this.weekStart || this.returnBatching || !this.pendingReturnRows.length) return
       const seq = this.returnSeq
       const week = this.weekStart
       this.returnBatching = true
@@ -1128,7 +1130,7 @@ export default {
         } catch {
           return
         }
-        if (!this.canEdit || seq !== this.returnSeq || week !== this.weekStart) return
+        if (!this.canRunHeaderOps || seq !== this.returnSeq || week !== this.weekStart) return
         const result = await confirmLnpWeeklyReturnBatch({ week_start: week })
         if (seq !== this.returnSeq || week !== this.weekStart) return
         this.returnRows = result?.items || []

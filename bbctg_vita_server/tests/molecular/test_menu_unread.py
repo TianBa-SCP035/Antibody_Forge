@@ -220,10 +220,14 @@ class MenuUnreadTests(DbTestCase):
         service.remember_new(self.db, "cell_checkout", 5, kind="mrna")
         pending = MolecularLnpWeekly(source_key="w1", week_start=date(2026, 12, 7), status="待确认")
         done = MolecularLnpWeekly(source_key="w2", week_start=date(2026, 12, 7), status="已确认")
-        self.db.add_all([pending, done])
+        exported = MolecularLnpWeekly(
+            source_key="w3", week_start=date(2026, 12, 7), status="已确认", exported_on=date(2026, 12, 8),
+        )
+        self.db.add_all([pending, done, exported])
         self.db.flush()
         service.remember_new(self.db, "lnp_weekly", pending.id)
         service.remember_new(self.db, "lnp_weekly", done.id)
+        service.remember_new(self.db, "lnp_weekly", exported.id)
         self.db.commit()
 
         plate = user(1, "石兆斌", [PAGE["library"], MANAGE["library"], "molecular.library.type.plate_single_cell"])

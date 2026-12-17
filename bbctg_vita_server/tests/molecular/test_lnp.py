@@ -27,6 +27,7 @@ from models.molecular_cell import (
     MolecularLnpWeekly,
     MolecularLnpYieldFormula,
     MolecularMrnaCheckout,
+    MolecularMenuPending,
     MolecularMrnaQcImage,
     MolecularMrnaStock,
 )
@@ -75,6 +76,7 @@ SCHEME_TABLES = (
     MolecularMrnaStock,
     MolecularMrnaCheckout,
     MolecularMrnaQcImage,
+    MolecularMenuPending,
     SysFeatureFlag,
 )
 
@@ -4353,6 +4355,48 @@ class YieldCheckoutTests(DbTestCase):
         self.db.refresh(row)
         self.assertEqual(row.exported_on, today_local())
 
+    @mock_download_drm
+    def test_formal_export_clears_weekly_unread_and_copy_does_not(self):
+        from modules.molecular_cell.menu_unread.service import counts, remember_new
+
+        fresh = self._week(status="已确认", source_key="unread-fresh")
+        already = self._week(status="已确认", source_key="unread-old", exported_on=date(2026, 12, 1))
+        waiting = self._week(status="待确认", source_key="unread-pending", project_code="P9")
+        remember_new(self.db, "lnp_weekly", fresh.id)
+        remember_new(self.db, "lnp_weekly", already.id)
+        remember_new(self.db, "lnp_weekly", waiting.id)
+        self.db.commit()
+        manager = _user(["molecular.page.lnp_weekly", "molecular.lnp.manage"])
+        self.assertEqual(counts(self.db, manager).get("lnp_weekly"), 1)
+
+        weekly_service.export_week(self.db, {"ids": [fresh.id]}, record_export=False)
+        self.db.refresh(fresh)
+        self.assertIsNone(fresh.exported_on)
+        self.assertEqual(counts(self.db, manager).get("lnp_weekly"), 1)
+        old_mark = self.db.scalar(
+            select(MolecularMenuPending).filter_by(module_key="lnp_weekly", entity_id=already.id)
+        )
+        self.assertIsNone(old_mark.cleared_at)
+
+        weekly_service.export_week(self.db, {"ids": [fresh.id, already.id, waiting.id]})
+        self.db.refresh(fresh)
+        self.db.refresh(already)
+        self.db.refresh(waiting)
+        self.assertEqual(fresh.exported_on, today_local())
+        self.assertEqual(already.exported_on, date(2026, 12, 1))
+        self.assertIsNone(waiting.exported_on)
+        self.assertNotIn("lnp_weekly", counts(self.db, manager))
+        self.db.refresh(old_mark)
+        self.assertIsNone(old_mark.cleared_at)
+        fresh_mark = self.db.scalar(
+            select(MolecularMenuPending).filter_by(module_key="lnp_weekly", entity_id=fresh.id)
+        )
+        waiting_mark = self.db.scalar(
+            select(MolecularMenuPending).filter_by(module_key="lnp_weekly", entity_id=waiting.id)
+        )
+        self.assertIsNotNone(fresh_mark.cleared_at)
+        self.assertIsNone(waiting_mark.cleared_at)
+
     def test_weekly_keeps_step_other_component_when_order_blank(self):
         self.db.add(SerumImmProject(experiment_id="E-OC", project_code="P-OC", target_name="PTGIR", owner="李婉绮"))
         self.db.add(SerumImmMouse(experiment_id="E-OC", group_id="G1", mouse_count="4", cage_position="笼1"))
@@ -4923,6 +4967,9 @@ class LnpPermissionTests(DbTestCase):
         pages = {f"molecular.page.{module}" for module in routes}
         edits = {f"molecular.{module}.edit" for module in routes}
         manager = {"molecular.lnp.manage"}
+        header_ops = {
+            "qc/import", "yield/calculate", "yield/checkout", "return/confirm", "return/confirm-batch",
+        }
         actors = [
             ("page-only", self._make_client(pages), set()),
             ("edit-only", self._make_client(edits), set()),
@@ -4942,7 +4989,12 @@ class LnpPermissionTests(DbTestCase):
                 for name, client, writable in actors:
                     with self.subTest(path=path, actor=name), patch.object(service, handler, return_value={}) as write:
                         resp = client.post(path, **kwargs)
-                        if module in writable:
+                        allowed = module in writable or (
+                            name == "weekly-delete-only"
+                            and module == "lnp_weekly"
+                            and suffix in header_ops
+                        )
+                        if allowed:
                             self.assertEqual(resp.status_code, 200, resp.text)
                             write.assert_called_once()
                         else:

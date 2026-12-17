@@ -139,6 +139,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.ngs.edit` | action | NGS测序编辑：新建、保存、删除、送合成；也可从文库构建交接 |
 | `discovery.page.package_stats` | page | 分包统计。有这个码能看见并打开页面、拉列表 |
 | `discovery.package_stats.edit` | action | 编辑分包统计的预期包数、负责人、课题状态、PM 反馈以及单行刷新（同时须具 `discovery.page.package_stats`） |
+| `discovery.page.affinity_detection` | page | 查看亲和力检测预览页 |
+| `discovery.page.flow_detection` | page | 查看流式检测预览页，不授予「流式待检测」访问权限 |
 | `discovery.page.synthesis_progress` | page | 合成与验证列表与外部订单比对 |
 | `discovery.synthesis_progress.edit` | action | 合成与验证全部编辑：新增、保存、批量粘贴、把负责人标记为「无人问津」（或取消标记）、删除、采用来源变更及手动同步合成订单；只有此权限能看到全部合成公司（其他人看到 `***`，改造实验员只能看到改造类工单的） |
 | `discovery.synthesis_progress.pm_edit` | action | PM操作合成与验证：新建工单（PM 自动填本人且不可改，负责人不可填）、认领「无人问津」合成结果（不限工单归属），认领 7 天内可改回「无人问津」，不能改给他人；仅限归属本人的工单（有负责人时只归负责人，负责人为空或「无人问津」时归 PM）可编辑项目与改造需求字段（项目编号、课题类型、靶点、小鼠品系、优先级、排序、订单性质、供应方式、改造类型/方式/母本/要求、备注）、调整排序及删除待下单工单；不能改 PM、实验号、靶点类型 |
@@ -469,6 +471,7 @@ flowchart LR
 | `menu` | `menu.antibody_detection` | 抗体检测总开关，独立于抗体发现。子菜单父级以代码登记为准，不受已保存的旧父级影响 |
 | `menu` | `menu.discovery.synthesis_progress` | 抗体检测下的合成与验证。流式待检测和旧分组链接不单列菜单，沿用同一权限与开关 |
 | `menu` | `menu.discovery.package_stats` | 抗体检测下的分包统计，排在合成与验证下面，打开 `/discovery/package-stats` |
+| `menu` | `menu.discovery.affinity_detection`、`menu.discovery.flow_detection` | 分别控制「抗体检测」下的亲和力检测和流式检测，两个入口独立授权 |
 | `menu` | `menu.molecular_cell`、`menu.molecular_cell.library`、`menu.molecular_cell.cell_checkout`、`menu.molecular_cell.primer`、`menu.molecular_cell.transfection`、`menu.molecular_cell.detection_synthesis`、`menu.molecular_cell.group_a`、`menu.molecular_cell.group_b`、`menu.molecular_cell.reference_drug`、`menu.molecular_cell.lnp`、`menu.molecular_cell.lnp_order`、`menu.molecular_cell.mrna_library`、`menu.molecular_cell.lnp_weekly` | 分子与细胞侧栏。LNP 下的三页挂在 `menu.molecular_cell.lnp`（LNP-mRNA抗原制备）下 |
 | `menu` | `menu.mega_automation`、`menu.mega_automation.flow_work_orders` | 镁伽自动化侧栏 |
 | `menu` | `menu.cell_line`、`menu.cell_line.order`、`menu.cell_line.inventory`、`menu.cell_line.query` | 细胞系构建总开关和细胞下单、细胞盘库、细胞查询三个独立子开关。开关不授予页面和操作权限 |

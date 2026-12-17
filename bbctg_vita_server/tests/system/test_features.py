@@ -10,7 +10,7 @@ from sqlalchemy.exc import OperationalError
 
 import jobs.registry as registry
 from models.system import SysFeatureFlag
-from modules.registry import FEATURE_INDEX
+from modules.registry import FEATURE_INDEX, PERMISSIONS
 from modules.system.features import (
     build_job_trigger,
     get_job_schedule,
@@ -48,6 +48,17 @@ class FeatureFlagTests(DbTestCase):
         self.assertEqual(items[code]["config"]["path"], "/discovery/synthesis-progress")
         self.assertFalse(items[code]["visible"])
         self.assertEqual(items[code]["sort_order"], 8)
+
+    def test_detection_preview_menus_have_separate_page_permissions(self):
+        items = {item["code"]: item for item in list_feature_flags(self.db)}
+        for key, title in (("affinity_detection", "亲和力检测"), ("flow_detection", "流式检测")):
+            permission = PERMISSIONS[f"discovery.page.{key}"]
+            menu = items[f"menu.discovery.{key}"]
+            self.assertEqual((permission.type, permission.name), ("page", title))
+            self.assertEqual(permission.route_path, f"/discovery/{key.replace('_', '-')}")
+            self.assertEqual(menu["config"]["path"], permission.route_path)
+            self.assertEqual(menu["config"]["parent_code"], "menu.antibody_detection")
+            self.assertTrue(menu["enabled"] and menu["visible"])
 
     def test_package_progress_every_half_hour_including_saved_schedule(self):
         code = "job.discovery_package_progress"

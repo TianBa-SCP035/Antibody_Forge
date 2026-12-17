@@ -38,6 +38,8 @@ test('已有起始路径按路由 meta.authority 精确校验权限', () => {
     ['/discovery/synthesis-progress', 'discovery.page.synthesis_progress'],
     ['/discovery/flow-pending', 'discovery.page.synthesis_progress'],
     ['/discovery/package-stats', 'discovery.page.package_stats'],
+    ['/discovery/affinity-detection', 'discovery.page.affinity_detection'],
+    ['/discovery/flow-detection', 'discovery.page.flow_detection'],
     ['/cell-line-order', 'discovery.page.synthesis_progress'],
     ['/molecular-cell/library-construction', 'molecular.page.library'],
     ['/molecular-cell/library-construction/result', 'molecular.page.library_detail'],
@@ -226,13 +228,15 @@ test('抗体发现与抗体检测分栏排序，旧链接与占位页不另开�
       ['menu.antibody_detection', { code: 'menu.antibody_detection', enabled: true, visible: true, sort_order: 20 }],
       ['menu.discovery.synthesis_progress', { code: 'menu.discovery.synthesis_progress', enabled: true, visible: true, sort_order: 10 }],
       ['menu.discovery.package_stats', { code: 'menu.discovery.package_stats', enabled: true, visible: true, sort_order: 11 }],
+      ['menu.discovery.affinity_detection', { code: 'menu.discovery.affinity_detection', enabled: true, visible: true, sort_order: 12 }],
+      ['menu.discovery.flow_detection', { code: 'menu.discovery.flow_detection', enabled: true, visible: true, sort_order: 13 }],
     ]),
     true,
   )
   const titles = group => group.children.filter(c => !c.meta.hideInMenu)
     .sort((a, b) => a.meta.order - b.meta.order).map(c => c.meta.title)
   assert.deepEqual(titles(filtered[0]), ['发现工作台', '发现旧工作台', '噬菌体', 'NGS测序'])
-  assert.deepEqual(titles(filtered[1]), ['合成与验证', '分包统计'])
+  assert.deepEqual(titles(filtered[1]), ['合成与验证', '分包统计', '亲和力检测', '流式检测'])
   const children = filtered[1].children
   assert.equal(canAccessRoutePath('/discovery', allRoutes, checker(['discovery.page.package_stats'])), false)
   assert.equal(canAccessRoutePath('/antibody-detection', allRoutes, checker(['discovery.page.ngs'])), false)
@@ -287,6 +291,18 @@ test('抗体检测：开关和角色筛完没有子项则隐藏，有分包统�
     assert.deepEqual(menus.map(menu => menu.path), ['/antibody-detection'])
     assert.deepEqual(menus[0].children.map(menu => menu.path), ['/discovery/package-stats'])
     assert.equal(router.resolve(menus[0].path).matched.at(-1).redirect, '/discovery/package-stats')
+    for (const kind of ['affinity', 'flow']) {
+      const role = `discovery.page.${kind}_detection`
+      const path = `/discovery/${kind}-detection`
+      const result = await menuFor(role)
+      assert.deepEqual(result.menus[0].children.map(menu => menu.path), [path])
+      assert.equal(result.router.resolve('/antibody-detection').matched.at(-1).redirect, path)
+      assert.equal(result.router.resolve(path).meta.previewOnly, true)
+      assert.equal(canAccessRoutePath('/discovery/flow-pending', allRoutes, checker([role])), false)
+      flags.set(`menu.discovery.${kind}_detection`, { enabled: false, visible: true })
+      assert.deepEqual((await menuFor(role)).menus, [])
+      flags.delete(`menu.discovery.${kind}_detection`)
+    }
   } finally {
     hooks.deregister()
   }

@@ -91,7 +91,12 @@ const routes: RouteRecordRaw[] = [
   },
   {
     meta: {
-      authority: [...SYNTHESIS_ACCESS.authority, 'discovery.page.package_stats'],
+      authority: [
+        ...SYNTHESIS_ACCESS.authority,
+        'discovery.page.package_stats',
+        'discovery.page.affinity_detection',
+        'discovery.page.flow_detection',
+      ],
       featureCode: 'menu.antibody_detection',
       icon: 'lucide:test-tubes',
       order: 20,
@@ -128,6 +133,32 @@ const routes: RouteRecordRaw[] = [
           order: 11,
           tabGroup: '/discovery/package-stats',
           title: '分包统计',
+        },
+      },
+      {
+        name: 'DiscoveryAffinityDetection',
+        path: '/discovery/affinity-detection',
+        component: () => import('#/views/common/UnopenedPage.vue'),
+        meta: {
+          authority: ['discovery.page.affinity_detection'],
+          featureCode: 'menu.discovery.affinity_detection',
+          icon: 'lucide:magnet',
+          order: 12,
+          previewOnly: true,
+          title: '亲和力检测',
+        },
+      },
+      {
+        name: 'DiscoveryFlowDetection',
+        path: '/discovery/flow-detection',
+        component: () => import('#/views/common/UnopenedPage.vue'),
+        meta: {
+          authority: ['discovery.page.flow_detection'],
+          featureCode: 'menu.discovery.flow_detection',
+          icon: 'lucide:waves',
+          order: 13,
+          previewOnly: true,
+          title: '流式检测',
         },
       },
       {

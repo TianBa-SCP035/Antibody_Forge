@@ -76,10 +76,12 @@ PROGRESS_READY = "可合成"
 DISPLAY_CLOSED = "结题"
 DISPLAY_FINISHED = "检测完成"
 DISPLAY_SENDING = "送测中"
+DISPLAY_SYNTHESIZED = "已合成"
 # 手选只留这两档。检测完成、已送测、可合成还可能留在旧的 source_status 里，不再写入。
 MANUAL_PROGRESS = (PROGRESS_AWAIT, PROGRESS_TESTING)
 DISPLAY_OPTIONS = (
-    PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_CLOSED, DISPLAY_FINISHED, DISPLAY_SENDING, PROGRESS_READY,
+    PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_CLOSED, DISPLAY_FINISHED,
+    DISPLAY_SENDING, PROGRESS_READY, DISPLAY_SYNTHESIZED,
 )
 # 同步时清掉工作台上这三项，但只写入待检测、检测中。
 _SYNC_REPLACED = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED})
@@ -153,6 +155,7 @@ def _display_status_expr():
         and_(_O.synthesis_order_id.is_not(None), _O.synthesis_order_id != ""),
     )
     return case(
+        (_O.synthesis_on.is_not(None), DISPLAY_SYNTHESIZED),
         (and_(_O.test_sent_on.is_not(None), seq_after), PROGRESS_READY),
         (_O.test_sent_on.is_not(None), DISPLAY_SENDING),
         (handed, DISPLAY_FINISHED),
@@ -364,6 +367,8 @@ def order_display_status(row: _O, files: list[dict[str, Any]]) -> str:
             _seq_file_after_send(row.detection_order_id, row.test_sent_on, item) for item in files
         )
         shown = PROGRESS_READY if seq_after else DISPLAY_SENDING
+    if row.synthesis_on:
+        shown = DISPLAY_SYNTHESIZED
     return shown
 
 

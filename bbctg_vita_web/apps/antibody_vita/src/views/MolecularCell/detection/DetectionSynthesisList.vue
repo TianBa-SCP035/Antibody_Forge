@@ -549,7 +549,7 @@ export default {
       if (key === 'remark') return this.canManage ? '' : '你没有权限修改备注'
       if (key === 'source_status') {
         if (!this.canEditStatus) return '你没有编辑状态的权限'
-        if (!canEditDisplayedStatus(row, { canEditStatus: true })) return '这一档由结题、交接、送测日期或测序文件带出'
+        if (!canEditDisplayedStatus(row, { canEditStatus: true })) return '这一档由结题、交接、送测日期、测序文件或合成日期带出'
         return ''
       }
       if (!this.canEdit) return '你没有编辑权限'

@@ -9,9 +9,9 @@ import {
 
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
-// 手选只留这两档。结题、检测完成、送测中、可合成由按钮、送测日期和测序文件带出。
+// 手选只留这两档。结题、检测完成、送测中、可合成、已合成由按钮、日期和测序文件带出。
 export const MANUAL_PROGRESS_OPTIONS = ['待检测', '检测中']
-export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成']
+export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成', '已合成']
 export const PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
 export const SCREEN_PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
 
@@ -39,7 +39,7 @@ export function canEditDetectionField(key, permissions) {
 
 export function progressTone(status) {
   if (status === '检测中' || status === '送测中') return 'primary'
-  if (status === '待检测') return 'warning'
+  if (status === '待检测' || status === '已合成') return 'warning'
   if (status === '结题' || status === '检测完成' || status === '可合成') return 'success'
   return 'info'
 }

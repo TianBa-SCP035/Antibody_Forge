@@ -438,7 +438,19 @@
                 {{ panel.title }}
                 <span v-if="panel.control" class="fixed-tag">固定</span>
               </h3>
-              <span v-if="panel.control" class="well-badge">96 孔</span>
+              <span v-if="panel.control || !panel.heat" class="well-badge">96 孔</span>
+              <label v-else class="well-badge well-total">
+                <input
+                  class="well-total-input"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  aria-label="总孔数"
+                  :value="detectionWellText(facsWellPlate(panel.heat), 0)"
+                  @input="setDetectionWellTotal(facsWellPlate(panel.heat), 0, $event.target.value)"
+                  @blur="commitDetectionWellTotal(facsWellPlate(panel.heat), 0)"
+                >
+                <span>孔</span>
+              </label>
             </div>
             <div class="plate-meta">
               <p v-if="panel.heat" class="file-name">{{ facsPlateLabel(panel.heat) }}</p>
@@ -971,11 +983,13 @@ export default {
     syncWellTotalSource(plate, stored) {
       if (!plate) return
       plate.well_total = stored
-      if (plate._fromFile) {
-        const found = (this.elisaReads || []).find((item) => item.file_id === plate.file_id)
-        if (found) found.well_total = stored
-        return
+      if (plate.file_id != null) {
+        const elisa = (this.elisaReads || []).find((item) => item.file_id === plate.file_id)
+        if (elisa) elisa.well_total = stored
+        const heat = (this.facsReads || []).find((item) => item.file_id === plate.file_id)
+        if (heat) heat.well_total = stored
       }
+      if (plate._fromFile || plate._heatmap) return
       const found = (this.elisa || []).find((item) => item === plate || (plate.id && item.id === plate.id))
       if (found) found.well_total = stored
     },
@@ -1022,7 +1036,7 @@ export default {
         if (storedWellTotal(plate.well_total) !== stored) return
         this.noteVersion(result)
         const saved = ref.kind === 'product'
-          ? (result?.elisa_reads || []).find((item) => item.file_id === ref.id)?.well_total
+          ? this.productFileWellTotal(result, ref.id)
           : (result?.elisa || []).find((item) => item.id === ref.id)?.well_total
         this.syncWellTotalSource(plate, storedWellTotal(saved))
       } catch (error) {
@@ -1862,6 +1876,21 @@ export default {
         positive_overrides: file?.positive_overrides,
         original_name: file?.original_name,
       }
+    },
+    facsWellPlate(heat) {
+      if (!heat?.file_id) return null
+      return {
+        _heatmap: true,
+        file_id: heat.file_id,
+        id: `file-${heat.file_id}`,
+        well_total: heat.well_total ?? null,
+        original_name: heat.original_name || '',
+      }
+    },
+    productFileWellTotal(result, fileId) {
+      const heat = (result?.facs_reads || []).find((item) => item.file_id === fileId)
+      if (heat && Object.prototype.hasOwnProperty.call(heat, 'well_total')) return heat.well_total
+      return (result?.elisa_reads || []).find((item) => item.file_id === fileId)?.well_total
     },
     facsPlate(file) {
       return {

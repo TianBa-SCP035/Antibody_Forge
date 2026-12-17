@@ -1059,3 +1059,99 @@ test('嵌入产物结果按检测板出卡片页签，对照板不占页签', ()
   assert.equal(controlOnly.facsPanels[0].heat.file_id, 8)
   assert.equal(controlOnly.facsPanels[1].heat.file_id, 9)
 })
+
+test('嵌入 FACS 检测板右上角能改总孔数，对照板仍是 96 孔，ELISA 仍走吸光度回读', async () => {
+  const template = product.template.content
+  const facsHead = template.split('v-for="panel in facsPanels"')[1].split('class="plate-meta"')[0]
+  assert.match(facsHead, /panel\.control \|\| !panel\.heat/)
+  assert.match(facsHead, /<span v-if="panel\.control \|\| !panel\.heat" class="well-badge">96 孔<\/span>/)
+  assert.match(facsHead, /v-else class="well-badge well-total"/)
+  assert.match(facsHead, /aria-label="总孔数"/)
+  assert.match(facsHead, /facsWellPlate\(panel\.heat\)/)
+  const elisaDetection = template.split('<h3>检测板')[1].split('summary-block')[0]
+  assert.match(elisaDetection, /aria-label="总孔数"/)
+  const elisaControl = template.split('<h3>对照板')[1].split('<h3>检测板')[0]
+  assert.doesNotMatch(elisaControl, /<input|well-total/)
+
+  const calls = []
+  const page = optionsOf(product, {
+    platePairKey,
+    async saveDetectionWellTotal(body) {
+      calls.push(body)
+      const item = {
+        file_id: body.id,
+        well_total: body.well_total,
+        original_name: body.id === 50 ? '热图_BC.csv' : '吸光度.csv',
+      }
+      return {
+        content_version: 'v2',
+        elisa_reads: body.id === 2 ? [item] : [],
+        facs_reads: body.id === 50 ? [item] : [],
+        elisa: [],
+      }
+    },
+  })
+  const vm = {
+    ...page.data(),
+    ...page.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: true,
+  }
+  for (const [key, get] of Object.entries(page.computed || {})) {
+    Object.defineProperty(vm, key, { get, configurable: true })
+  }
+  const matrix = numberMatrix()
+  vm.facsReads = [
+    { file_id: 8, original_name: '热图_对照板.csv', matrix, well_total: null },
+    { file_id: 50, original_name: '热图_BC.csv', matrix, well_total: null },
+  ]
+  vm.elisaReads = [{ file_id: 2, original_name: '吸光度.csv', absorbance: { matrix }, well_total: 32 }]
+  vm.elisa = []
+  assert.equal(vm.facsPanels[1].heat.file_id, 50)
+  const plate = vm.facsWellPlate(vm.facsPanels[1].heat)
+  assert.equal(vm.plateRef(plate).kind, 'product')
+  assert.equal(vm.plateRef(plate).id, 50)
+  assert.equal(vm.detectionWellText(plate, 0), '96')
+  vm.setDetectionWellTotal(plate, 0, '48')
+  await vm.commitDetectionWellTotal(plate, 0)
+  assert.equal(calls.at(-1).kind, 'product')
+  assert.equal(calls.at(-1).id, 50)
+  assert.equal(calls.at(-1).well_total, 48)
+  assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, 48)
+  assert.equal(vm.elisaReads[0].well_total, 32)
+  assert.equal(vm.detectionWellText(vm.facsWellPlate(vm.facsReads.find((item) => item.file_id === 50)), 0), '48')
+
+  vm.writeOverrides({ kind: 'product', id: 50 }, { A1: true })
+  assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, 48)
+  assert.deepEqual(vm.facsReads.find((item) => item.file_id === 50).positive_overrides, { A1: true })
+
+  vm.setDetectionWellTotal(vm.facsWellPlate(vm.facsReads.find((item) => item.file_id === 50)), 0, '0')
+  await vm.commitDetectionWellTotal(vm.facsWellPlate(vm.facsReads.find((item) => item.file_id === 50)), 0)
+  assert.equal(calls.at(-1).well_total, null)
+  assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, null)
+  assert.equal(vm.detectionWellText(vm.facsWellPlate(vm.facsReads.find((item) => item.file_id === 50)), 0), '96')
+
+  const before = calls.length
+  const control = vm.facsWellPlate(vm.facsReads.find((item) => item.file_id === 8))
+  vm.setDetectionWellTotal(control, 0, '40')
+  await vm.commitDetectionWellTotal(control, 0)
+  assert.equal(calls.length, before)
+  assert.equal(vm.facsReads.find((item) => item.file_id === 8).well_total, null)
+
+  const elisaPlate = {
+    _fromFile: true,
+    file_id: 2,
+    id: 'file-2',
+    original_name: '吸光度.csv',
+    well_total: 32,
+  }
+  vm.setDetectionWellTotal(elisaPlate, 0, '64')
+  await vm.commitDetectionWellTotal(elisaPlate, 0)
+  assert.equal(calls.at(-1).id, 2)
+  assert.equal(calls.at(-1).kind, 'product')
+  assert.equal(calls.at(-1).well_total, 64)
+  assert.equal(vm.elisaReads[0].well_total, 64)
+  assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, null)
+})

@@ -424,6 +424,7 @@ def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dic
             "original_name": row.original_name,
             "created_at": row.created_at.strftime("%Y-%m-%d %H:%M:%S") if row.created_at else "",
             "positive_overrides": _stored_overrides(row.positive_overrides),
+            "well_total": _stored_well_total(row.well_total),
         }
         plain = _file_plain(db, row.storage_path, name)
         if plain and is_facs_table(plain, name):
@@ -432,7 +433,6 @@ def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dic
             item["positive"] = parsed.get("positive") if isinstance(parsed, dict) else None
             facs.append(item)
             continue
-        item["well_total"] = _stored_well_total(row.well_total)
         item["absorbance"] = parse_elisa_bytes(plain, name) if plain else None
         elisa.append(item)
     return elisa, facs
@@ -807,7 +807,7 @@ def save_well_total(
     value: Any,
     content_version: str | None = None,
 ) -> dict[str, Any]:
-    """记下这块检测板的总孔数。对照板和 FACS 不写。"""
+    """记下这块检测板的总孔数。对照板不写，旧的 FACS 附件不写。热图产物文件按 product 记在这一行。"""
     stored = _stored_well_total(value)
     if kind == "product":
         order_id = db.scalar(select(_File.order_id).where(_File.id == record_id))
@@ -825,9 +825,6 @@ def save_well_total(
             not is_product_upload(order.detection_order_id, record.storage_path, name)
             or Path(name).suffix.lower() not in ELISA_SUFFIXES
         ):
-            raise ValueError("总孔数格式不对")
-        plain = _file_plain(db, record.storage_path, name)
-        if plain and is_facs_table(plain, name):
             raise ValueError("总孔数格式不对")
         record.well_total = stored
         return _commit_detail(db, order.id)

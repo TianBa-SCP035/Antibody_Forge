@@ -2016,6 +2016,92 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertIsNone(wiped["plate"]["well_total"])
                 self.assertIsNone(self.db.get(MolecularDetectionElisa, plate_id).well_total)
 
+    def test_facs_heatmap_well_total_saves_on_the_product_file(self):
+        header = "," + ",".join(str(column) for column in range(1, 13))
+        heat_csv = (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,16,0,0,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
+        control_csv = (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,1,0,0,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
+        elisa_csv = ("波长：450 nm\n" + header + "\nA,0.2,0.3,0,0,0,0,0,0,0,0,0,0\n").encode()
+        self._pcr()
+        order = self._one()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(self.db, order.id, "热图_对照板.csv", control_csv, placement="product")
+                detection.add_archive(self.db, order.id, "热图_BC.csv", heat_csv, placement="product")
+                detection.add_archive(self.db, order.id, "吸光度.csv", elisa_csv, placement="product")
+                opened = product.get_product(self.db, order.id)
+                heat = next(item for item in opened["facs_reads"] if item["original_name"] == "热图_BC.csv")
+                control = next(item for item in opened["facs_reads"] if "对照板" in item["original_name"])
+                sample = next(item for item in opened["elisa_reads"] if item["original_name"] == "吸光度.csv")
+                self.assertIsNone(heat["well_total"])
+                self.assertIsNone(control["well_total"])
+                self.assertIsNone(sample["well_total"])
+                self.assertNotIn("热图_BC.csv", [item["original_name"] for item in opened["elisa_reads"]])
+
+                marked = product.save_well_total(self.db, heat["file_id"], "product", 48, opened["content_version"])
+                stored = next(item for item in marked["facs_reads"] if item["file_id"] == heat["file_id"])
+                self.assertEqual(stored["well_total"], 48)
+                self.assertEqual(self.db.get(MolecularDetectionFile, heat["file_id"]).well_total, 48)
+                self.assertIsNone(next(item for item in marked["facs_reads"] if item["file_id"] == control["file_id"])["well_total"])
+                self.assertIsNone(next(item for item in marked["elisa_reads"] if item["file_id"] == sample["file_id"])["well_total"])
+
+                kept = product.save_well_overrides(
+                    self.db, heat["file_id"], "product", {"A1": False}, marked["content_version"],
+                )
+                stored = next(item for item in kept["facs_reads"] if item["file_id"] == heat["file_id"])
+                self.assertEqual(stored["well_total"], 48)
+                self.assertEqual(stored["positive_overrides"], {"A1": False})
+
+                explicit = product.save_well_total(self.db, heat["file_id"], "product", 96, kept["content_version"])
+                self.assertEqual(
+                    next(item for item in explicit["facs_reads"] if item["file_id"] == heat["file_id"])["well_total"],
+                    96,
+                )
+                cleared = product.save_well_total(self.db, heat["file_id"], "product", 0, explicit["content_version"])
+                self.assertIsNone(next(item for item in cleared["facs_reads"] if item["file_id"] == heat["file_id"])["well_total"])
+                self.assertIsNone(self.db.get(MolecularDetectionFile, heat["file_id"]).well_total)
+                filled = product.save_well_total(self.db, heat["file_id"], "product", "48", cleared["content_version"])
+                blank = product.save_well_total(self.db, heat["file_id"], "product", "", filled["content_version"])
+                self.assertIsNone(next(item for item in blank["facs_reads"] if item["file_id"] == heat["file_id"])["well_total"])
+
+                with self.assertRaisesRegex(ValueError, "对照板总孔数不改"):
+                    product.save_well_total(self.db, control["file_id"], "product", 40, blank["content_version"])
+                self.assertIsNone(self.db.get(MolecularDetectionFile, control["file_id"]).well_total)
+                with self.assertRaisesRegex(ValueError, "总孔数格式不对"):
+                    product.save_well_total(self.db, heat["file_id"], "facs", 12, blank["content_version"])
+
+                elisa_saved = product.save_well_total(self.db, sample["file_id"], "product", 64, blank["content_version"])
+                self.assertEqual(
+                    next(item for item in elisa_saved["elisa_reads"] if item["file_id"] == sample["file_id"])["well_total"],
+                    64,
+                )
+                self.assertEqual(self.db.get(MolecularDetectionFile, sample["file_id"]).well_total, 64)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, heat["file_id"]).well_total)
+
+                restored = product.save_well_total(
+                    self.db, heat["file_id"], "product", 48, elisa_saved["content_version"],
+                )
+                again = detection.add_archive(self.db, order.id, "热图_BC.csv", heat_csv, placement="product")
+                new_id = max(item["id"] for item in again["files"] if item["original_name"] == "热图_BC.csv")
+                self.assertNotEqual(new_id, heat["file_id"])
+                self.assertIsNone(self.db.get(MolecularDetectionFile, new_id).well_total)
+                self.assertEqual(self.db.get(MolecularDetectionFile, heat["file_id"]).well_total, 48)
+                self.assertEqual(self.db.get(MolecularDetectionFile, sample["file_id"]).well_total, 64)
+                detection.delete_file(self.db, new_id)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, new_id))
+                self.assertEqual(self.db.get(MolecularDetectionFile, heat["file_id"]).well_total, 48)
+                self.assertEqual(
+                    next(item for item in restored["facs_reads"] if item["file_id"] == heat["file_id"])["well_total"],
+                    48,
+                )
+
     def _child_count(self, model, order_id):
         return int(self.db.scalar(
             select(func.count()).select_from(model).where(model.order_id == order_id)

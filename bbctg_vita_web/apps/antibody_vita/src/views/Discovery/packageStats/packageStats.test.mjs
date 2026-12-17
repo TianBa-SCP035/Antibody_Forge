@@ -57,15 +57,18 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.equal(editWithoutPage.canEdit, false)
 })
 
-test('任务列平级显示，隐藏统计状态和提示，保留课题状态与反馈', () => {
+test('任务列平级显示，隐藏课题状态、统计状态和提示，保留 PM 反馈', () => {
   const table = descriptor.template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
-  for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力', '课题状态', 'PM 反馈信息']) {
+  for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力', 'PM 反馈信息']) {
     assert.ok(table.includes(`label="${label}"`))
   }
   for (const key of ['immune_info', 'one_run_info', 'production_info', 'affinity_info']) {
     assert.ok(table.includes(`row.${key}.statuses`))
   }
-  assert.doesNotMatch(table, /label="(?:在途任务|发现与建库|ONE 上机任务|统计状态|提示)"|row\.(?:discovery_info|statistics_status|gap_hint)/)
+  assert.doesNotMatch(table, /label="(?:在途任务|发现与建库|ONE 上机任务|课题状态|统计状态|提示)"|row\.(?:discovery_info|project_status|statistics_status|gap_hint)/)
+  assert.ok(descriptor.template.content.includes('v-model="listQuery.project_status"'))
+  assert.ok(descriptor.template.content.includes('v-model="editor.draft.project_status"'))
+  assert.ok(page().sortOptions.some(option => option.key === 'project_status'))
 })
 
 test('两类缺口单独筛选、重复点击取消；重置保留合法分页大小', async () => {

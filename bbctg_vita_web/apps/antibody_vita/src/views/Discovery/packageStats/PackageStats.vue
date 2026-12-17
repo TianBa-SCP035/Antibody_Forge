@@ -164,12 +164,6 @@
               <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="课题状态" min-width="152" align="center">
-            <template #default="{ row }">
-              <span v-if="row.project_status" class="state with-dot" :class="statusTone(row.project_status)">{{ row.project_status }}</span>
-              <span v-else class="cell-caption">—</span>
-            </template>
-          </ElTableColumn>
           <ElTableColumn label="PM 反馈信息" min-width="148" show-overflow-tooltip>
             <template #default="{ row }">{{ row.pm_feedback || '—' }}</template>
           </ElTableColumn>
@@ -334,13 +328,6 @@ function emptySummary() {
 }
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
 const OWNER_OPTIONS = ['张琳', '汪梦俊']
-const STATUS_TONE = {
-  可补挑的都补完: 'exhausted',
-  不可补挑: 'unavailable',
-  可补未挑: 'available',
-  可补已挑未出结果: 'waiting',
-  已上机未挑选: 'fresh',
-}
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin],
@@ -573,9 +560,6 @@ export default {
     },
     gapClass(value) {
       return Number(value) > 0 ? 'missing' : 'ok'
-    },
-    statusTone(status) {
-      return STATUS_TONE[status] || 'fresh'
     },
     coverageNote(existing, expected) {
       if (!expected) return '暂无可计算的预期包'
@@ -902,27 +886,6 @@ export default {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-
-.state.with-dot {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  white-space: nowrap;
-}
-
-.state.with-dot::before {
-  width: 6px;
-  height: 6px;
-  content: '';
-  background: currentColor;
-  border-radius: 50%;
-}
-
-.state.unavailable { color: var(--el-color-danger-dark-2); }
-.state.waiting { color: var(--el-color-warning-dark-2); }
-.state.available { color: var(--el-color-primary-dark-2); }
-.state.exhausted { color: var(--el-color-success-dark-2); }
-.state.fresh { color: var(--vita-king-text); }
 
 .list-data-table :deep(thead.is-group th.pkg-human) {
   background: var(--el-color-primary-light-9);

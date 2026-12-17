@@ -55,6 +55,7 @@ class SaveRequest(BaseModel):
     remark: str | None = None
     sequence_analyst: str | None = None
     source_status: str | None = None
+    sync_discovery: bool = False
 
 
 class BatchSaveRequest(BaseModel):

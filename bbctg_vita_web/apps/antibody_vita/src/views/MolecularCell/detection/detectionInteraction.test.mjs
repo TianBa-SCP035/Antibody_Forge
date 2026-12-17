@@ -376,7 +376,9 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
     }
     const drawerFields = vm.sections.flatMap(section => section.fields)
     assert.equal(drawerFields.some(item => item.key === 'source_status'), false)
-    assert.doesNotMatch(detail.template.content, /#title-side/)
+    assert.match(detail.template.content, /#title-side/)
+    assert.equal(vm.canPickScreenProgress, canEdit || canEditStatus)
+    assert.equal(vm.screenProgressValue, '待检测')
     assert.equal(table.workbenchColumns.some(column => column.key === 'source_status'), false)
     assert.equal(columns.SHEET_COLUMNS.some(column => column.key === 'source_status'), true)
     const listStatus = table.editorSections.flatMap(section => section.fields).find(item => item.key === 'source_status')
@@ -415,6 +417,56 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
       }
     }
   }
+})
+
+test('整屏进度是一个点开再选的控件，只含三项，已送测不预选，只读不能写', async () => {
+  assert.equal((detail.template.content.match(/<WorkbenchStatusEditor\b/g) || []).length, 1)
+  assert.doesNotMatch(detail.template.content, /<button[^>]*>\s*待检测/)
+  assert.deepEqual(columns.SCREEN_PROGRESS_OPTIONS, ['待检测', '检测中', '检测完成'])
+  const saved = []
+  const vm = pageVm(detail, {
+    fetchDetectionOrder: async () => ({ id: 1, source_status: '待检测', status: '进行中', detection_order_id: 'DET-1' }),
+    saveDetectionOrder: async (payload) => {
+      saved.push(structuredClone(payload))
+      return { id: 1, source_status: payload.source_status, status: '结题' }
+    },
+  })
+  await vm.load()
+  assert.equal(vm.screenProgressValue, '待检测')
+  assert.equal(vm.canPickScreenProgress, true)
+  assert.equal(await vm.setScreenProgress('检测中'), true)
+  assert.deepEqual(saved, [{
+    id: 1,
+    source_status: '检测中',
+    sync_discovery: true,
+    _expected: { source_status: '待检测' },
+  }])
+  assert.equal(vm.order.source_status, '检测中')
+  assert.equal(vm.order.status, '进行中')
+  assert.equal(await vm.setScreenProgress('检测中'), false)
+  assert.equal(saved.length, 1)
+  vm.order.source_status = '已送测'
+  vm.baseline.source_status = '已送测'
+  assert.equal(vm.screenProgressValue, '')
+  assert.equal(await vm.setScreenProgress('检测完成'), true)
+  assert.equal(saved.at(-1).source_status, '检测完成')
+  assert.equal(saved.at(-1)._expected.source_status, '已送测')
+  assert.equal(vm.order.status, '进行中')
+  vm.order.source_status = '可合成'
+  assert.equal(vm.screenProgressValue, '')
+  vm.canEdit = false
+  vm.canEditStatus = false
+  assert.equal(vm.canPickScreenProgress, false)
+  const before = saved.length
+  assert.equal(await vm.setScreenProgress('待检测'), false)
+  assert.equal(saved.length, before)
+  vm.canEdit = true
+  assert.equal(vm.canPickScreenProgress, true)
+  vm.canEdit = false
+  vm.canEditStatus = true
+  assert.equal(vm.canPickScreenProgress, true)
+  assert.equal(await vm.setScreenProgress('已送测'), false)
+  assert.equal(saved.length, before)
 })
 
 test('仅管理与仅状态用户可粘贴各自列，普通字段仍不能写；只读不接管粘贴', async () => {

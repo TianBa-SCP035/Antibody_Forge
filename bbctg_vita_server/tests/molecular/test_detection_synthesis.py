@@ -18,7 +18,7 @@ from sqlalchemy import event, func, select
 
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError, setup_exception_handlers
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from models.molecular_cell import (
@@ -58,6 +58,7 @@ class DetectionSynthesisTests(DbTestCase):
     tables = (
         Target,
         DiscoverySynthesisOrder,
+        DiscoveryWorkbench,
         SynthesisSupernatantWell,
         MolecularGroupAOrder,
         MolecularLibraryOrder,
@@ -198,6 +199,132 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(self._count(), 0)
         service.handoff_to_detection(self.db, created["id"], created_by="张三")
         self.assertEqual(self._one().source_discovery_id, "DSC-261107-VHMD")
+
+    def _discovery_status(self, discovery_id):
+        return self.db.scalar(
+            select(DiscoveryWorkbench.status).where(DiscoveryWorkbench.discovery_id == discovery_id)
+        )
+
+    def test_screen_progress_syncs_only_the_three_and_keeps_other_statuses(self):
+        kept = "自定义,规划中,待冲击,待检测,检测中,待测序,已完成,单细胞"
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-SYNC", status=kept))
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-OTHER", status="待建库"))
+        self.db.commit()
+        self._pcr()
+        row = self._one()
+        row.source_discovery_id = "DSC-SYNC"
+        self.db.commit()
+
+        plain = routes.SaveRequest.model_validate({"id": row.id, "source_status": "检测中"}).model_dump(
+            exclude_unset=True, by_alias=True,
+        )
+        self.assertNotIn("sync_discovery", plain)
+        flagged = routes.SaveRequest.model_validate({
+            "id": row.id, "source_status": "检测完成", "sync_discovery": True,
+        }).model_dump(exclude_unset=True, by_alias=True)
+        self.assertIs(flagged["sync_discovery"], True)
+
+        skipped = detection.save(self.db, {"id": row.id, "source_status": "检测中"})
+        self.assertEqual(skipped["source_status"], "检测中")
+        self.assertEqual(skipped["status"], detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-SYNC"), kept)
+
+        for progress in ("已送测", "可合成"):
+            saved = detection.save(self.db, {"id": row.id, "source_status": progress, "sync_discovery": True})
+            self.assertEqual(saved["source_status"], progress)
+            self.assertEqual(saved["status"], detection.STATUS_OPEN)
+            self.assertEqual(self._discovery_status("DSC-SYNC"), kept)
+
+        synced = detection.save(self.db, {
+            "id": row.id,
+            "source_status": "检测完成",
+            "sync_discovery": True,
+        }, status_only=True)
+        self.assertEqual(synced["source_status"], "检测完成")
+        self.assertEqual(synced["status"], detection.STATUS_OPEN)
+        self.assertIsNone(synced["species"])
+        self.assertEqual(
+            self._discovery_status("DSC-SYNC"),
+            "规划中,待冲击,待测序,检测完成,已完成,单细胞",
+        )
+        self.assertEqual(self._discovery_status("DSC-OTHER"), "待建库")
+
+        again = detection.save(self.db, {
+            "id": row.id,
+            "source_status": "待检测",
+            "sync_discovery": True,
+        })
+        self.assertEqual(again["status"], detection.STATUS_OPEN)
+        self.assertEqual(
+            self._discovery_status("DSC-SYNC"),
+            "规划中,待冲击,待测序,待检测,已完成,单细胞",
+        )
+
+        row.source_discovery_id = None
+        self.db.commit()
+        empty = detection.save(self.db, {"id": row.id, "source_status": "检测中", "sync_discovery": True})
+        self.assertEqual(empty["source_status"], "检测中")
+        self.assertEqual(
+            self._discovery_status("DSC-SYNC"),
+            "规划中,待冲击,待测序,待检测,已完成,单细胞",
+        )
+
+        row.source_discovery_id = "   "
+        self.db.commit()
+        blank = detection.save(self.db, {"id": row.id, "source_status": "检测完成", "sync_discovery": True})
+        self.assertEqual(blank["source_status"], "检测完成")
+        self.assertEqual(
+            self._discovery_status("DSC-SYNC"),
+            "规划中,待冲击,待测序,待检测,已完成,单细胞",
+        )
+
+        row.source_discovery_id = "DSC-MISSING"
+        self.db.commit()
+        missing = detection.save(self.db, {"id": row.id, "source_status": "检测中", "sync_discovery": True})
+        self.assertEqual(missing["source_status"], "检测中")
+        self.assertEqual(missing["status"], detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-OTHER"), "待建库")
+        self.assertIsNone(self._discovery_status("DSC-MISSING"))
+
+    def test_new_detection_syncs_await_and_existing_order_does_not_rewrite(self):
+        self.db.add(DiscoveryWorkbench(
+            discovery_id="DSC-261107-VHMD",
+            status="待测序,检测完成,已取消",
+        ))
+        self.db.commit()
+        library = library_service.save(self.db, {
+            "build_type": library_service.BUILD_PLATE,
+            "source_project_code": "P1",
+            "target_name": "PD1",
+            "pm": "李四",
+        })
+        stored = self.db.get(MolecularLibraryOrder, library["id"])
+        stored.source_discovery_id = "DSC-261107-VHMD"
+        self.db.commit()
+        created = service.handoff_from_library(self.db, library["id"], created_by="张三")
+        service.save(self.db, {
+            "id": created["id"],
+            "transfected_on": "2026-11-10",
+            "finished_on": "2026-11-14",
+        })
+        self.assertEqual(self._count(), 0)
+        service.handoff_to_detection(self.db, created["id"], created_by="张三")
+        made = self._one()
+        self.assertEqual(made.source_status, detection.PROGRESS_AWAIT)
+        self.assertEqual(made.status, detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-261107-VHMD"), "待测序,待检测,已取消")
+
+        work = self.db.scalar(
+            select(DiscoveryWorkbench).where(DiscoveryWorkbench.discovery_id == "DSC-261107-VHMD")
+        )
+        work.status = "待建库,单细胞"
+        self.db.commit()
+        source = self.db.get(MolecularTransfectionOrder, created["id"])
+        again = detection.ensure_for_transfection(self.db, source)
+        self.db.commit()
+        self.assertEqual(again.id, made.id)
+        self.assertEqual(again.source_status, detection.PROGRESS_AWAIT)
+        self.assertEqual(self._discovery_status("DSC-261107-VHMD"), "待建库,单细胞")
 
     def test_direct_conclude_does_not_create_downstream(self):
         self._pcr()

@@ -14,6 +14,16 @@
     :before-close="confirmClose"
     @update:model-value="onVisible"
   >
+    <template #title-side>
+      <WorkbenchStatusEditor
+        v-if="order"
+        :value="screenProgressValue"
+        :options="screenProgressOptions"
+        :type="screenProgressTone"
+        :editable="canPickScreenProgress && !screenProgressSaving"
+        @change="setScreenProgress"
+      />
+    </template>
     <template v-if="canManage" #actions>
       <div class="drawer-record-actions">
         <DetectionRowActions
@@ -99,7 +109,7 @@ import {
   stampDetectionDate,
 } from '#/api/molecularDetection'
 import { rememberDiscoveryFocus } from '#/views/Discovery/workbench/discoveryFocus'
-import { WorkbenchDrawer, useDrawerRouteGuard } from '#/components/workbench'
+import { WorkbenchDrawer, WorkbenchStatusEditor, useDrawerRouteGuard } from '#/components/workbench'
 import { cleanFieldValue } from '#/components/workbench/fieldSchema'
 import {
   canEditDetectionField,
@@ -109,6 +119,8 @@ import {
   detectionOrderTitle,
   EDITABLE_KEYS,
   FIELDS,
+  progressTone,
+  SCREEN_PROGRESS_OPTIONS,
 } from './detectionColumns'
 import DetectionDrawerField from './DetectionDrawerField.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
@@ -126,6 +138,7 @@ export default {
     ElDialog,
     ElInput,
     WorkbenchDrawer,
+    WorkbenchStatusEditor,
   },
   props: {
     modelValue: { type: Boolean, default: false },
@@ -148,6 +161,7 @@ export default {
       loadSeq: 0,
       stamping: {},
       actionBusy: false,
+      screenProgressSaving: false,
       leaveGuardPromise: null,
       handoffVisible: false,
       handoffSaving: false,
@@ -169,6 +183,19 @@ export default {
     },
     sections() {
       return detectionOrderSections()
+    },
+    screenProgressOptions() {
+      return SCREEN_PROGRESS_OPTIONS
+    },
+    screenProgressValue() {
+      const current = String(this.order?.source_status || '').trim()
+      return SCREEN_PROGRESS_OPTIONS.includes(current) ? current : ''
+    },
+    screenProgressTone() {
+      return progressTone(this.screenProgressValue)
+    },
+    canPickScreenProgress() {
+      return Boolean(this.canEdit || this.canEditStatus)
     },
   },
   watch: {
@@ -207,7 +234,7 @@ export default {
       if (!this.modelValue && !this.order && !this.loading) return true
       if (this.leaveGuardPromise) return this.leaveGuardPromise
       const task = (async () => {
-        if (this.handoffSaving || this.actionBusy || Object.keys(this.stamping || {}).length > 0) {
+        if (this.handoffSaving || this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) {
           ElMessage.warning('操作正在处理，请完成后再切页')
           return false
         }
@@ -245,6 +272,7 @@ export default {
       this.stamping = {}
       this.loading = false
       this.actionBusy = false
+      this.screenProgressSaving = false
       this.handoffSaving = false
       this.closeHandoff(true)
       this.productRef()?.resetForClose?.()
@@ -257,7 +285,7 @@ export default {
       const seq = this.loadSeq
       const target = this.order
       const product = this.productRef()
-      if (this.handoffSaving || this.actionBusy || Object.keys(this.stamping || {}).length > 0) return
+      if (this.handoffSaving || this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) return
       if (product?.saving || product?.uploading || product?.orderFileUploading) return
       if (target && !await this.flushFields(target)) return
       const close = () => {
@@ -277,6 +305,7 @@ export default {
       this.baseline = {}
       this.stamping = {}
       this.actionBusy = false
+      this.screenProgressSaving = false
       this.handoffSaving = false
       this.closeHandoff(true)
       this.loading = Boolean(id)
@@ -315,6 +344,28 @@ export default {
         },
         onCommit: () => this.isCurrent(row) && this.persistField(key),
         onStamp: () => this.isCurrent(row) && this.stampDate(key),
+      }
+    },
+    async setScreenProgress(value) {
+      const target = this.order
+      const next = String(value || '').trim()
+      if (!this.canPickScreenProgress || !this.isCurrent(target) || this.screenProgressSaving) return false
+      if (!SCREEN_PROGRESS_OPTIONS.includes(next) || next === this.screenProgressValue) return false
+      const seq = this.loadSeq
+      const payload = { id: target.id, source_status: next, sync_discovery: true }
+      if ('source_status' in this.baseline) payload._expected = { source_status: this.baseline.source_status ?? null }
+      this.screenProgressSaving = true
+      try {
+        const saved = await saveDetectionOrder(payload)
+        if (!this.isCurrent(target) || seq !== this.loadSeq || saved?.id !== target.id || !('source_status' in saved)) return false
+        this.baseline.source_status = saved.source_status
+        target.source_status = saved.source_status
+        return true
+      } catch (error) {
+        if (this.isCurrent(target) && seq === this.loadSeq) notifyApiError(error, { messages: { default: '保存失败' } })
+        return false
+      } finally {
+        if (seq === this.loadSeq) this.screenProgressSaving = false
       }
     },
     openSourceDiscovery(discoveryId) {

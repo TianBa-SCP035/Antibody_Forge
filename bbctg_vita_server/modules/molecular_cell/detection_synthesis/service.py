@@ -20,7 +20,7 @@ from core.config import get_settings
 from core.errors import ForbiddenError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
-from models.discovery import DiscoverySynthesisOrder
+from models.discovery import DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.molecular_cell import (
     MolecularDetectionControl,
     MolecularDetectionElisa,
@@ -33,6 +33,7 @@ from models.molecular_cell import (
 )
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_INTERNAL
+from modules.discovery.workbench.constants import PLAN_STATUS_OPTIONS, PLAN_STATUS_PLANNING
 from modules.molecular_cell.transfection.service import STATUS_CANCELLED, TYPE_PCR
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
 from utils.clock import now_local, today_local
@@ -71,6 +72,8 @@ STATUS_ONLY_MESSAGE = "这个权限只能改状态"
 PROGRESS_AWAIT = "待检测"
 PROGRESS_READY = "可合成"
 PROGRESS_OPTIONS = (PROGRESS_AWAIT, "检测中", "检测完成", "已送测", PROGRESS_READY)
+SCREEN_PROGRESS = (PROGRESS_AWAIT, "检测中", "检测完成")
+_SCREEN_PROGRESS = frozenset(SCREEN_PROGRESS)
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
@@ -240,6 +243,30 @@ def _clean_progress(value: Any) -> str:
     return text
 
 
+def _sync_discovery_screen_progress(db: Session, discovery_id: Any, progress: str) -> None:
+    """把发现安排里的待检测、检测中、检测完成换成当前这一项。对不上就不改，不报错。
+
+    其它已选状态按 PLAN_STATUS_OPTIONS 留下。不走交接那套「带了待测序或终态就整段不动」。
+    """
+    if progress not in _SCREEN_PROGRESS:
+        return
+    text = str(discovery_id or "").strip()
+    if not text:
+        return
+    row = db.scalar(
+        select(DiscoveryWorkbench)
+        .where(DiscoveryWorkbench.discovery_id == text)
+        .with_for_update()
+    )
+    if row is None:
+        return
+    tokens = [part.strip() for part in str(row.status or "").split(",") if part.strip()]
+    chosen = {token for token in tokens if token not in _SCREEN_PROGRESS}
+    chosen.add(progress)
+    ordered = [option for option in PLAN_STATUS_OPTIONS if option in chosen]
+    row.status = ",".join(ordered) or PLAN_STATUS_PLANNING
+
+
 def _exact_day(value: Any, label: str) -> date | None:
     """只收 YYYY-MM-DD。空着存 NULL，斜杠、缺零和带时间的写法都拒绝。"""
     if value is None:
@@ -372,6 +399,7 @@ def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None
             db.add(created)
             db.flush()
             remember_new(db, "detection_synthesis", created.id)
+            _sync_discovery_screen_progress(db, created.source_discovery_id, PROGRESS_AWAIT)
     except IntegrityError as exc:
         if not is_duplicate_key(exc):
             raise
@@ -508,9 +536,12 @@ def batch_save(
         _prepare_updates(row, item, can_manage_remark=can_manage_remark)
         for row, item in zip(rows, parsed)
     ]
-    for row, updates in zip(rows, changes):
+    for row, updates, item in zip(rows, changes, parsed):
         for key, value in updates.items():
             setattr(row, key, value)
+        progress = updates.get("source_status")
+        if item.get("sync_discovery") and progress in _SCREEN_PROGRESS:
+            _sync_discovery_screen_progress(db, row.source_discovery_id, progress)
     db.flush()
     result = serialize_rows(db, rows)
     db.commit()

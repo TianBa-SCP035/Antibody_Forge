@@ -10,6 +10,8 @@ import {
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
 export const PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成', '已送测', '可合成']
+// 整屏标题只点开这三项。已送测、可合成不进这个控件。
+export const SCREEN_PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
 
 export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst']
 export const DATE_STAMP_KEYS = ['test_sent_on', 'synthesis_on']

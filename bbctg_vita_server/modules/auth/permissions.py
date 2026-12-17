@@ -19,7 +19,13 @@ from models.system import (
     SysUserRole,
 )
 from modules.auth.dependencies import get_current_user
-from modules.registry import HOLDER_ADMIN_JOBS, PERMISSION_INDEX, PERMISSIONS, SUPERUSER_DENIABLE_CODES
+from modules.registry import (
+    EXPLICIT_PERMISSION_CODES,
+    HOLDER_ADMIN_JOBS,
+    PERMISSION_INDEX,
+    PERMISSIONS,
+    SUPERUSER_DENIABLE_CODES,
+)
 
 DEFAULT_PERMISSION_MESSAGE = "没有权限执行此操作"
 
@@ -62,10 +68,11 @@ class UserContext:
 def build_user_context(db: Session, user: SysUser) -> UserContext:
     roles = _get_user_role_codes(db, user.id)
     allow_codes, deny_codes = _get_user_overrides(db, user.id)
+    granted = (set(get_role_permissions(db, user.id)) if roles else set()) | allow_codes
     if user.is_superuser:
-        permissions = sorted(set(PERMISSIONS) - (deny_codes & SUPERUSER_DENIABLE_CODES))
-    else:
-        permissions = sorted((set(get_role_permissions(db, user.id)) | allow_codes) - deny_codes)
+        granted |= set(PERMISSIONS) - EXPLICIT_PERMISSION_CODES
+        deny_codes &= SUPERUSER_DENIABLE_CODES
+    permissions = sorted(granted - deny_codes)
     return UserContext(
         id=user.id,
         username=user.username,

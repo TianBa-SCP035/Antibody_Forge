@@ -53,6 +53,8 @@ export function routeAccessRoles(userInfo: any, accessCodes: string[] = []): str
     ...(userInfo?.accessCodes ?? []),
     ...accessCodes,
   ])
+  // 独立站入口只认本次用户信息中的显式授权，不能沿用刷新前缓存的权限码。
+  if (!hasAccessCode(userInfo, 'system.page.lingxi')) roles.delete('system.page.lingxi')
   if (isSuperuser(userInfo)) {
     HOLDER_MENU_CODES.forEach((code) => roles.delete(code))
     for (const code of [INBOUND_VIEW, CELL_CHECKOUT_VIEW, MRNA_CHECKOUT_VIEW]) roles.add(code)

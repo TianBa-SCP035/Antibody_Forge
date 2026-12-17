@@ -39,6 +39,7 @@ from modules.molecular_cell.permissions import (
     INBOUND_MANAGE_PERMISSION,
     INBOUND_READ,
     closed_library_access,
+    inbound_record_closed_access,
     library_edit_scope,
     library_type_scope,
 )
@@ -69,6 +70,13 @@ def _closed(context: UserContext | None = None):
     if not isinstance(context, UserContext):
         return None
     return closed_library_access(context.permissions, context.is_superuser, context.job_no)
+
+
+def _inbound_closed(context: UserContext | None = None):
+    """只给入库记录的列表、看图、传图、删除。一键入库和文库构建仍用 _closed。"""
+    if not isinstance(context, UserContext):
+        return None
+    return inbound_record_closed_access(context.permissions, context.is_superuser, context.job_no)
 
 
 def _edit_scope(context: UserContext) -> service.TypeScope:
@@ -878,7 +886,7 @@ def inbound_records(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(inbound.list_records(db, scope, closed=_closed(context)))
+    return success(inbound.list_records(db, scope, closed=_inbound_closed(context)))
 
 
 @router.post("/inbound_images", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="上传NGS入库图片")])
@@ -898,7 +906,7 @@ def upload_inbound_images(
             files,
             uploaded_by=actor_name(current_user),
             scope=_edit_scope(context),
-            closed=_closed(context),
+            closed=_inbound_closed(context),
         )
     )
 
@@ -917,7 +925,7 @@ def delete_inbound_records(
             batch_key=data.batch_key,
             inbound_id=data.id,
             scope=_edit_scope(context),
-            closed=_closed(context),
+            closed=_inbound_closed(context),
         )
     )
 
@@ -930,5 +938,5 @@ def download_inbound_image(
     scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ):
-    original_name, file_path = inbound.image_file(db, image_id, scope, closed=_closed(context))
+    original_name, file_path = inbound.image_file(db, image_id, scope, closed=_inbound_closed(context))
     return image_response(db, file_path, original_name, preview)

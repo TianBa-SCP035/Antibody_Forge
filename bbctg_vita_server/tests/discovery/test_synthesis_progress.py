@@ -1748,7 +1748,7 @@ class SynthesisAffinityFileTests(DbTestCase):
                     0,
                 )
 
-    def test_file_routes_follow_affinity_date_edit(self):
+    def test_file_routes_allow_result_editors_and_keep_reads_page_only(self):
         upload = _file_requirement("/files/upload")
         delete = _file_requirement("/files/delete")
         listing = _file_requirement("/files/list")
@@ -1756,6 +1756,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         raw_folder = _file_requirement("/files/raw-folder/{file_id}")
         allowed = {
             "discovery.synthesis_progress.edit",
+            "discovery.synthesis_progress.pm_edit",
             "discovery.synthesis_progress.affinity_edit",
             "discovery.synthesis_progress.flow_edit",
         }
@@ -1813,41 +1814,33 @@ class SynthesisAffinityFileTests(DbTestCase):
         affinity = UserContext(1, "aff", "亲和力", [], ["discovery.synthesis_progress.affinity_edit"])
         full = UserContext(2, "edit", "全部", [], ["discovery.synthesis_progress.edit"])
         flow = UserContext(3, "flow", "流式", [], ["discovery.synthesis_progress.flow_edit"])
+        pm = UserContext(4, "pm", "PM", [], ["discovery.synthesis_progress.pm_edit"])
+        eng = UserContext(5, "eng", "改造", [], ["discovery.synthesis_progress.eng_edit"])
+        viewer = UserContext(6, "view", "只读", [], ["discovery.page.synthesis_progress"])
+        for kind in ("func_exp", "affinity_bulk", "affinity_small"):
+            for context in (full, pm, affinity, flow):
+                routes._require_channel_edit(context, kind)
+            for context in (eng, viewer):
+                with self.assertRaises(HTTPException) as denied:
+                    routes._require_channel_edit(context, kind)
+                self.assertEqual(denied.exception.status_code, 403)
+        for kind in ("flow_ppt", "flow_excel", "affinity_excel", "affinity_raw", None, "zip"):
+            with self.assertRaises(HTTPException):
+                routes._require_channel_edit(pm, kind)
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(affinity, "flow_excel")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(affinity, "func_exp")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(affinity, "affinity_bulk")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(affinity, "affinity_small")
         routes._require_channel_edit(affinity, "affinity_excel")
         routes._require_channel_edit(affinity, "affinity_raw")
         routes._require_channel_edit(affinity, None)
         routes._require_channel_edit(full, "flow_ppt")
-        routes._require_channel_edit(full, "func_exp")
         routes._require_channel_edit(flow, "flow_ppt")
         routes._require_channel_edit(flow, "flow_excel")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(flow, "func_exp")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(flow, "affinity_bulk")
-        with self.assertRaises(HTTPException):
-            routes._require_channel_edit(flow, "affinity_small")
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(flow, "affinity_excel")
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(flow, "affinity_raw")
         with self.assertRaises(HTTPException):
             routes._require_channel_edit(flow, None)
-        self.assertTrue(affinity_files.requires_full_edit("func_exp"))
-        self.assertTrue(affinity_files.requires_full_edit("affinity_bulk"))
-        self.assertTrue(affinity_files.requires_full_edit("affinity_small"))
-        self.assertFalse(affinity_files.requires_full_edit("flow_ppt"))
-        self.assertFalse(affinity_files.requires_full_edit("flow_excel"))
-        self.assertFalse(affinity_files.requires_full_edit("affinity_excel"))
-        self.assertFalse(affinity_files.requires_full_edit("affinity_raw"))
-        self.assertFalse(affinity_files.requires_full_edit(None))
         self.assertTrue(affinity_files.is_flow_result("flow_ppt"))
         self.assertTrue(affinity_files.is_flow_result("flow_excel"))
         self.assertFalse(affinity_files.is_flow_result("func_exp"))

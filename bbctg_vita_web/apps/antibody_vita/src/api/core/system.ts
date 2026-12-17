@@ -220,6 +220,10 @@ export function getSystemEffectiveFeaturesApi() {
   }>('/system/features/effective');
 }
 
+export function launchLingxiApi(config?: Parameters<typeof requestClient.post>[2]) {
+  return requestClient.post<{ origin: string }>('/lingxi/launch', undefined, config);
+}
+
 export function getSystemJobRunLogsApi(
   params: {
     end_date?: string;

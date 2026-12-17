@@ -32,6 +32,7 @@ Windows： 无需路径约定，固定环境为 local。
 | `SECRET_KEY` | JWT 等签名密钥；prod 必须改掉默认值且不短于 32 位，否则拒绝启动 |
 | `CORS_ORIGINS` | 允许的前端来源（逗号分隔）。经 Nginx 同域访问时可留空；不能填 `*` |
 | `DEBUG` | 只在本地用；prod 开启会拒绝启动 |
+| `LINGXI_PUBLIC_ORIGIN` | 可选灵汐独立站根地址（如 `https://lingxi.example.com`）。留空或不合法时关闭入口 |
 | `REPOSITORY_ROOT` | 附件/日志根目录，默认 `repository` |
 | `UPLOAD_MAX_MB` | 效价文件等页面上传的单文件上限，默认 50；文库结果文件另有固定上限（单文件 50MB、单次 500MB）。Nginx `client_max_body_size` 需不小于实际单次请求大小 |
 | `ENABLE_SCHEDULER` | 是否强制开定时任务；prod 环境即使为 false 也会开 |
@@ -51,6 +52,14 @@ Windows： 无需路径约定，固定环境为 local。
 
 一般不用设：`VITA_SERVER_ENV_FILE`（改用别的 env 路径时）、`APP_ENV`（覆盖自动识别时）、`APP_NAME`（接口文档标题）。
 首个账号无 env 捷径：须在 `sys_user` 建库（超管见 `vita-database.sql` 文末）；之后可在系统管理里增用户。登录方式：账号密码，或云之家 `openid` 绑定。
+
+### 灵汐独立入口（可选）
+
+LINGXI-Workspace 独立运行、单人独立登录。Vita 不负责启动、构建或代理灵汐，也不需要为此修改 CORS、数据库或前端环境变量。退出 Vita 不会退出灵汐。
+
+1. 只在 Vita 后端设置 `LINGXI_PUBLIC_ORIGIN`，使用不同于 Vita 的 HTTPS origin，允许端口和根目录 `/`，不能包含用户名、密码、子路径、查询或片段。本机预览仅在 `APP_ENV=local` 且 `DEBUG=true` 时允许 `http://127.0.0.1:4318`，灵汐服务仅监听该回环地址。
+2. 重启 Vita 后端，在「系统功能」确认 `menu.lingxi` 启用且显示，只给指定账号[显式授权](./auth-permissions.md#26-系统模块system) `system.page.lingxi`，超管也不例外。刷新菜单后通过 `/lingxi` 页面点击新标签页链接，在独立站登录。
+3. 关闭或隐藏菜单可立即拒绝新的入口请求，也可清空地址并重启后端。Vita 只控制入口，独立站的访问及会话由灵汐管理。
 
 ## 数据库
 

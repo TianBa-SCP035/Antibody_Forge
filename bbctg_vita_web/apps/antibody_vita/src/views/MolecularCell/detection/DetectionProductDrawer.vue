@@ -478,7 +478,11 @@
                       :data-col="column - 1"
                       @mousedown.prevent="onWellMouseDown($event, heatmapPlate(panel.heat), rowIndex, column - 1)"
                     >
-                      <ElIcon v-if="embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1)" class="facs-check"><Check /></ElIcon>
+                      <span v-if="embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1)" class="facs-check" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" focusable="false">
+                          <path d="M5.2 12.8 9.6 17.4 18.8 6.6" />
+                        </svg>
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -587,7 +591,7 @@
 </template>
 
 <script>
-import { Check, UploadFilled } from '@element-plus/icons-vue'
+import { UploadFilled } from '@element-plus/icons-vue'
 import { ElButton, ElDialog, ElDrawer, ElIcon, ElInput, ElMessage, ElMessageBox, ElTabPane, ElTable, ElTableColumn, ElTabs, ElUpload } from 'element-plus'
 import { h } from 'vue'
 
@@ -669,7 +673,6 @@ function dilutionsOf(value) {
 export default {
   name: 'DetectionProductDrawer',
   components: {
-    Check,
     ElButton,
     ElDialog,
     ElDrawer,
@@ -2776,6 +2779,7 @@ p.product-hint {
   position: relative;
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   background: transparent;
 }
 
@@ -2791,10 +2795,24 @@ p.product-hint {
   position: absolute;
   top: 1px;
   right: 1px;
-  color: #f03b3b;
-  font-size: 16px;
+  width: 26px;
+  height: 26px;
   pointer-events: none;
-  filter: drop-shadow(0 0 1px var(--el-bg-color)) drop-shadow(0 0 1px var(--el-bg-color));
+  line-height: 0;
+}
+
+.facs-check svg {
+  display: block;
+  width: 26px;
+  height: 26px;
+}
+
+.facs-check path {
+  fill: none;
+  stroke: #1aaa46;
+  stroke-width: 4.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .product-top {

@@ -94,7 +94,7 @@ def save_user(
 def list_features(
     db: Session = Depends(get_db),
 ) -> dict:
-    return success({"items": list_feature_flags(db)})
+    return success({"items": list_feature_flags(db, for_management=True)})
 
 
 @router.get("/features/job_logs", dependencies=[require("system.page.feature")])

@@ -193,6 +193,12 @@ async function saveJobFeature(feature: SystemFeatureFlag) {
   await saveFeature(feature, false);
 }
 
+function saveMenuVisibility(feature: SystemFeatureFlag) {
+  // 仅手动打开时恢复灵汐入口，调整排序不改变启用状态。
+  if (feature.code === 'menu.lingxi' && feature.visible) feature.enabled = true;
+  return saveFeature(feature);
+}
+
 async function runJobNow(feature: SystemFeatureFlag) {
   if (!canManageFeatures.value) {
     ElMessage.warning('当前账号没有系统功能管理权限');
@@ -241,6 +247,7 @@ function normalizeBeforeSave(feature: SystemFeatureFlag) {
 
 function hydrateFeature(feature: SystemFeatureFlag) {
   const copy = { ...feature, config: { ...(feature.config || {}) } };
+  if (copy.code === 'menu.lingxi' && !copy.enabled) copy.visible = false;
   if (copy.category === 'job') syncJobConfig(copy);
   return copy;
 }
@@ -442,7 +449,7 @@ onMounted(loadFeatures);
                     v-model="row.visible"
                     :disabled="!canManageFeatures"
                     :loading="savingCode === row.code"
-                    @change="saveFeature(row)"
+                    @change="saveMenuVisibility(row)"
                   />
                 </template>
               </el-table-column>

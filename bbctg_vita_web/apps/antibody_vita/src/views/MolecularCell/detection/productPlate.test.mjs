@@ -374,3 +374,33 @@ test('国产流式图的孔格丢掉列号行和行号列', () => {
   assert.ok(Math.abs(plainBox.top - (plain.wellY / height) * 100) < 1.2)
   assert.equal(plateGridBox(40, 40, new Uint8ClampedArray(16)), null)
 })
+
+test('空孔里贯通整格的网格线不把 8×12 窗口丢掉', () => {
+  const width = 640
+  const height = 480
+  const cell = 44
+  const plate = rasterPlate({ width, height, labelCol: 28, labelRow: 22, originX: 40, originY: 48, cell })
+  const setInk = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return
+    const offset = (y * width + x) * 4
+    plate.data[offset] = 0
+    plate.data[offset + 1] = 0
+    plate.data[offset + 2] = 0
+    plate.data[offset + 3] = 255
+  }
+  for (let y = plate.wellY; y <= plate.bottom; y += 1) {
+    for (let inset = 1; inset <= 3; inset += 1) {
+      setInk(plate.wellX + inset, y)
+      setInk(plate.wellX + cell - inset, y)
+    }
+  }
+  const debug = {}
+  const box = plateGridBox(width, height, plate.data, debug)
+  assert.equal(debug.reason, 'ok')
+  assert.ok(box)
+  assert.ok(Math.abs(box.left - (plate.wellX / width) * 100) < 1.2)
+  assert.ok(Math.abs(box.top - (plate.wellY / height) * 100) < 1.2)
+  assert.ok(Math.abs(box.left + box.width - (plate.right / width) * 100) < 1.2)
+  assert.ok(Math.abs(box.top + box.height - (plate.bottom / height) * 100) < 1.2)
+  assert.ok(box.left > (40 / width) * 100 + 2)
+})

@@ -208,6 +208,14 @@ test('B组切换为真双视图：单表挂载不平铺 OrderListCell，工作�
   assert.equal(destination.minWidth, 160)
   assert.ok(tag.defaultVisible)
   assert.equal(tag.width, 110)
+  const plasmidAt = light.findIndex((col) => col.key === 'inbound_plasmid_name')
+  const remarkAt = light.findIndex((col) => col.key === 'remark')
+  assert.equal(remarkAt, plasmidAt + 1)
+  assert.ok(light[plasmidAt].defaultVisible)
+  assert.equal(light[plasmidAt].minWidth, 160)
+  assert.equal(columns.SHEET_COLUMNS.find((col) => col.key === 'inbound_plasmid_name').edit, 'text')
+  assert.match(template, /dock-horizontal-bar/)
+  assert.match(template, /:place-missing-after="placeMissingAfter"/)
   assert.equal(columns.SHEET_COLUMNS.find(col => col.key === requirement.key).edit, 'textarea')
   for (const key of ['project_code', 'build_need_type']) {
     assert.ok(!light.some(col => col.key === key))
@@ -217,6 +225,39 @@ test('B组切换为真双视图：单表挂载不平铺 OrderListCell，工作�
     assert.ok(columns.SHEET_COLUMNS.some(col => col.key === key && col.edit !== 'readonly'))
     assert.ok(columns.GROUP_B_DRAWER_SECTIONS.some(section => section.fields.some(field => field.key === key)))
   }
+})
+
+test('已保存的 B组列偏好只把入库质粒名称揭开一次，并放到备注前面', () => {
+  function memory() {
+    const data = new Map()
+    return {
+      getItem: (key) => (data.has(key) ? data.get(key) : null),
+      setItem: (key, value) => data.set(key, String(value)),
+    }
+  }
+  const store = memory()
+  store.setItem('groupBWorkbench.v1', JSON.stringify({
+    order: ['group_b_order_id', 'remark', 'inbound_plasmid_name', 'actions'],
+    hidden: ['inbound_plasmid_name', 'other'],
+    widths: { remark: 80 },
+  }))
+  columns.revealInboundPlasmidColumn(store)
+  const saved = JSON.parse(store.getItem('groupBWorkbench.v1'))
+  assert.deepEqual(saved.order, ['group_b_order_id', 'inbound_plasmid_name', 'remark', 'actions'])
+  assert.deepEqual(saved.hidden, ['other'])
+  assert.equal(saved.widths.remark, 80)
+  saved.hidden = ['inbound_plasmid_name', 'other']
+  saved.order = ['group_b_order_id', 'remark', 'inbound_plasmid_name', 'actions']
+  store.setItem('groupBWorkbench.v1', JSON.stringify(saved))
+  columns.revealInboundPlasmidColumn(store)
+  const again = JSON.parse(store.getItem('groupBWorkbench.v1'))
+  assert.deepEqual(again.hidden, ['inbound_plasmid_name', 'other'])
+  assert.deepEqual(again.order, ['group_b_order_id', 'remark', 'inbound_plasmid_name', 'actions'])
+
+  const empty = memory()
+  columns.revealInboundPlasmidColumn(empty)
+  assert.equal(empty.getItem('groupBWorkbench.v1'), null)
+  assert.equal(empty.getItem('groupBWorkbench.v1:inbound-plasmid-shown'), '1')
 })
 
 test('B组保留分权、终态锁、canEditSheet 覆写与只读列约束', () => {

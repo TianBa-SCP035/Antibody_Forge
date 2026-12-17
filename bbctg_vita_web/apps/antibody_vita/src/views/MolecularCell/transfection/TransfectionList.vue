@@ -145,6 +145,7 @@
       <div ref="listTableBody" class="list-table-body">
       <WorkbenchDataTable
         v-if="viewMode === 'workbench'"
+        dock-horizontal-bar
         ref="workbenchTable"
         v-loading="loading"
         :height="listTableHeight"

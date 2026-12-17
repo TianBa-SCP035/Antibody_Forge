@@ -9,6 +9,41 @@ import {
 
 export const GROUP_B_VIEW_PREFS_KEY = 'groupBWorkbench.v1'
 export const GROUP_B_SHEET_PREFS_KEY = 'groupBSheet.v1'
+const INBOUND_PLASMID_SHOWN_KEY = `${GROUP_B_VIEW_PREFS_KEY}:inbound-plasmid-shown`
+
+/** 这一列原先默认隐藏。已经存过列偏好的浏览器只揭开这一次，之后再藏起来就保留。 */
+export function revealInboundPlasmidColumn(storage) {
+  const store = storage || (typeof localStorage === 'undefined' ? null : localStorage)
+  if (!store?.getItem || !store.setItem) return
+  try {
+    if (store.getItem(INBOUND_PLASMID_SHOWN_KEY)) return
+    const raw = store.getItem(GROUP_B_VIEW_PREFS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        let changed = false
+        if (Array.isArray(parsed.hidden) && parsed.hidden.includes('inbound_plasmid_name')) {
+          parsed.hidden = parsed.hidden.filter((key) => key !== 'inbound_plasmid_name')
+          changed = true
+        }
+        if (Array.isArray(parsed.order) && parsed.order.includes('inbound_plasmid_name')) {
+          const order = parsed.order.filter((key) => key !== 'inbound_plasmid_name')
+          const at = order.indexOf('remark')
+          order.splice(at >= 0 ? at : order.length, 0, 'inbound_plasmid_name')
+          const same = order.length === parsed.order.length && order.every((key, index) => key === parsed.order[index])
+          if (!same) {
+            parsed.order = order
+            changed = true
+          }
+        }
+        if (changed) store.setItem(GROUP_B_VIEW_PREFS_KEY, JSON.stringify(parsed))
+      }
+    }
+    store.setItem(INBOUND_PLASMID_SHOWN_KEY, '1')
+  } catch {
+    /* 列偏好读不出来就按默认列显示。 */
+  }
+}
 
 export const PROJECT_LEVEL_OPTIONS = ['普通', '加急']
 export const ENG_TYPE_OPTIONS = ['合成', '改造']
@@ -187,7 +222,7 @@ export const FIELDS = defineFields({
   inbound_plasmid_name: {
     label: '入库质粒名称',
     max: 255,
-    list: { show: false, minWidth: 160 },
+    list: { show: true, minWidth: 160 },
     sheet: { minWidth: 160 },
   },
   remark: {

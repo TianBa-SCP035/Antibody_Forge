@@ -2,7 +2,7 @@
   <div
     ref="wrap"
     class="workbench-data-table"
-    :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': hasRowExpand }"
+    :class="{ 'is-column-moving': Boolean(drag), 'has-row-expand': hasRowExpand, 'is-dock-hscroll': dockHorizontalBar && hscrollFrame }"
   >
     <el-table
       ref="table"
@@ -155,6 +155,26 @@
         <el-button type="primary" @click="applyColumnPicker">确定</el-button>
       </template>
     </el-dialog>
+    <Teleport to="body">
+      <div
+        v-if="dockHorizontalBar && hscrollFrame"
+        v-show="hscrollAwake"
+        class="wb-dock-hscroll"
+        role="scrollbar"
+        aria-orientation="horizontal"
+        aria-label="横向滚动"
+        :style="hscrollStyle"
+        @mouseenter="onDockBarEnter"
+        @mouseleave="onDockBarLeave"
+        @mousedown="onDockTrackDown"
+      >
+        <div
+          class="wb-dock-hscroll-thumb"
+          :style="hscrollThumbStyle"
+          @mousedown.stop="onDockThumbDown"
+        />
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -164,6 +184,13 @@ import { ArrowDown, ArrowRight, Calendar } from '@element-plus/icons-vue'
 import { ElButton, ElCheckbox, ElCheckboxGroup, ElDatePicker, ElDialog, ElIcon, ElOption, ElSelect, ElTable, ElTableColumn, ElTooltip } from 'element-plus'
 
 import { COLUMN_TEXT_COLORS, columnTextClass, createColumnOrder } from './columnOrder'
+import {
+  DOCK_HSCROLL_IDLE,
+  dockHorizontalFrame,
+  horizontalThumb,
+  scrollLeftFromThumb,
+  visibleClipRect,
+} from './dockHorizontalScroll'
 import './shiftHeld'
 import { WorkbenchHeaderLabel } from './workbenchHeaderMenu'
 
@@ -409,6 +436,8 @@ export default {
     headerMenuStates: { type: Object, default: null },
     selectable: { type: Boolean, default: false },
     expand: { type: [Boolean, Object], default: false },
+    // 默认关闭。分子与细胞列表打开后，左右滚动条贴在当前视野下沿；表尾已在视野里时贴在表下沿。指针停住后隐藏，再移动才显示。竖向滚动条不动。
+    dockHorizontalBar: { type: Boolean, default: false },
     pickerHint: {
       type: String,
       default: '与 Excel 相同的字段。拖动可调序，序号和操作固定。点字段后的圆点切换字体颜色，只对自己生效。',
@@ -427,6 +456,10 @@ export default {
       orderDraft: [],
       pickerDragFrom: '',
       drag: null,
+      hscrollFrame: null,
+      hscrollThumb: null,
+      hscrollAwake: false,
+      hscrollOverBar: false,
     }
   },
   computed: {
@@ -457,15 +490,36 @@ export default {
     displayColumns() {
       return this.placeAnchorColumn(this.visibleColumns)
     },
+    hscrollStyle() {
+      const frame = this.hscrollFrame
+      if (!frame) return null
+      return {
+        top: `${frame.top}px`,
+        left: `${frame.left}px`,
+        width: `${frame.width}px`,
+      }
+    },
+    hscrollThumbStyle() {
+      const thumb = this.hscrollThumb
+      if (!thumb) return null
+      return {
+        width: `${thumb.width}px`,
+        transform: `translateX(${thumb.left}px)`,
+      }
+    },
   },
   created() {
     this.reloadColumns()
   },
   mounted() {
-    this.$nextTick(() => this.layoutExpandPanel())
+    this.$nextTick(() => {
+      this.layoutExpandPanel()
+      if (this.dockHorizontalBar) this.bindDockHScroll()
+    })
   },
   updated() {
     this.layoutExpandPanel()
+    if (this.dockHorizontalBar) this.scheduleDockLayout()
   },
   watch: {
     storageKey() {
@@ -480,10 +534,15 @@ export default {
     activeExpandKeys() {
       this.$nextTick(() => this.layoutExpandPanel())
     },
+    dockHorizontalBar(on) {
+      if (on) this.bindDockHScroll()
+      else this.unbindDockHScroll()
+    },
   },
   beforeUnmount() {
     this.unbindDrag()
     this.clearExpandDragGuard()
+    this.unbindDockHScroll()
     this.expandObserver?.disconnect()
     if (this.expandFrame) cancelAnimationFrame(this.expandFrame)
   },
@@ -861,6 +920,173 @@ export default {
       line.style.height = `${Math.max(0, wrapRect.bottom - rect.top)}px`
       line.style.transform = `translate3d(${(insertRight ? rect.right : rect.left) - wrapRect.left}px, ${rect.top - wrapRect.top}px, 0)`
     },
+    bindDockHScroll() {
+      if (this._hscrollBound || !this.dockHorizontalBar || typeof window === 'undefined') return
+      this._hscrollBound = true
+      this._onDockPointerMove = (event) => {
+        if (event.pointerType === 'touch') return
+        this.wakeDockHScroll()
+        this.scheduleDockLayout()
+      }
+      this._onDockScroll = () => this.scheduleDockLayout()
+      window.addEventListener('pointermove', this._onDockPointerMove, { passive: true })
+      window.addEventListener('scroll', this._onDockScroll, true)
+      window.addEventListener('resize', this._onDockScroll)
+      if (typeof ResizeObserver !== 'undefined') {
+        this._hscrollObserver = new ResizeObserver(() => this.scheduleDockLayout())
+        const el = this.$refs.table?.$el
+        if (el) this._hscrollObserver.observe(el)
+      }
+      this.scheduleDockLayout()
+    },
+    unbindDockHScroll() {
+      if (typeof window !== 'undefined') {
+        if (this._onDockPointerMove) window.removeEventListener('pointermove', this._onDockPointerMove)
+        if (this._onDockScroll) {
+          window.removeEventListener('scroll', this._onDockScroll, true)
+          window.removeEventListener('resize', this._onDockScroll)
+        }
+      }
+      this._hscrollObserver?.disconnect()
+      this._hscrollObserver = null
+      this._hscrollWrap?.removeEventListener('scroll', this.onDockWrapScroll)
+      this._hscrollWrap = null
+      this.stopDockDrag()
+      if (this._hscrollIdle) clearTimeout(this._hscrollIdle)
+      if (this._hscrollFrame) cancelAnimationFrame(this._hscrollFrame)
+      this._hscrollBound = false
+      this._hscrollIdle = 0
+      this._hscrollFrame = 0
+      this.hscrollFrame = null
+      this.hscrollThumb = null
+      this.hscrollAwake = false
+      this.hscrollOverBar = false
+    },
+    scheduleDockLayout() {
+      if (!this.dockHorizontalBar || this._hscrollFrame) return
+      this._hscrollFrame = requestAnimationFrame(() => {
+        this._hscrollFrame = 0
+        this.layoutDockHScroll()
+      })
+    },
+    dockScrollWrap() {
+      const tableEl = this.$refs.table?.$el
+      return tableEl?.querySelector?.('.el-table__body-wrapper .el-scrollbar__wrap') || null
+    },
+    layoutDockHScroll() {
+      if (!this.dockHorizontalBar) {
+        if (this.hscrollFrame) this.hscrollFrame = null
+        return
+      }
+      const tableEl = this.$refs.table?.$el
+      if (tableEl && (!tableEl.isConnected || tableEl.getClientRects().length === 0)) {
+        if (this.hscrollFrame) this.hscrollFrame = null
+        return
+      }
+      const wrap = this.dockScrollWrap()
+      if (wrap !== this._hscrollWrap) {
+        this._hscrollWrap?.removeEventListener('scroll', this.onDockWrapScroll)
+        this._hscrollWrap = wrap
+        if (wrap) {
+          this._hscrollLeft = wrap.scrollLeft
+          wrap.addEventListener('scroll', this.onDockWrapScroll, { passive: true })
+        }
+      }
+      const observer = this._hscrollObserver
+      if (observer && tableEl && this._hscrollObserved !== tableEl) {
+        observer.disconnect()
+        observer.observe(tableEl)
+        this._hscrollObserved = tableEl
+      }
+      if (!tableEl || !wrap) {
+        if (this.hscrollFrame) this.hscrollFrame = null
+        return
+      }
+      const frame = dockHorizontalFrame(tableEl.getBoundingClientRect(), visibleClipRect(tableEl))
+      const thumb = frame
+        ? horizontalThumb(wrap.scrollWidth, wrap.clientWidth, wrap.scrollLeft, frame.width)
+        : null
+      const nextFrame = thumb ? frame : null
+      if (!this.sameDockBox(this.hscrollFrame, nextFrame)) this.hscrollFrame = nextFrame
+      if (!this.sameDockBox(this.hscrollThumb, thumb)) this.hscrollThumb = thumb
+    },
+    sameDockBox(prev, next) {
+      if (prev === next) return true
+      if (!prev || !next) return false
+      return prev.top === next.top && prev.left === next.left && prev.width === next.width
+    },
+    onDockWrapScroll() {
+      const wrap = this._hscrollWrap
+      if (!wrap) return
+      if (wrap.scrollLeft !== this._hscrollLeft) {
+        this._hscrollLeft = wrap.scrollLeft
+        this.wakeDockHScroll()
+      }
+      this.scheduleDockLayout()
+    },
+    wakeDockHScroll() {
+      if (!this.dockHorizontalBar) return
+      this.hscrollAwake = true
+      this.armDockIdle()
+    },
+    armDockIdle() {
+      if (this._hscrollIdle) clearTimeout(this._hscrollIdle)
+      this._hscrollIdle = setTimeout(() => {
+        this._hscrollIdle = 0
+        if (this._hscrollDragging || this.hscrollOverBar) return
+        this.hscrollAwake = false
+      }, DOCK_HSCROLL_IDLE)
+    },
+    onDockBarEnter() {
+      this.hscrollOverBar = true
+      this.wakeDockHScroll()
+    },
+    onDockBarLeave() {
+      this.hscrollOverBar = false
+      if (!this._hscrollDragging) this.armDockIdle()
+    },
+    onDockTrackDown(event) {
+      if (event.button !== 0 || event.target !== event.currentTarget) return
+      const wrap = this._hscrollWrap
+      const frame = this.hscrollFrame
+      const thumb = this.hscrollThumb
+      if (!wrap || !frame || !thumb) return
+      const local = event.clientX - frame.left - thumb.width / 2
+      wrap.scrollLeft = scrollLeftFromThumb(wrap.scrollWidth, wrap.clientWidth, frame.width, thumb.width, local)
+      this.wakeDockHScroll()
+    },
+    onDockThumbDown(event) {
+      if (event.button !== 0) return
+      event.preventDefault()
+      const wrap = this._hscrollWrap
+      const frame = this.hscrollFrame
+      const thumb = this.hscrollThumb
+      if (!wrap || !frame || !thumb) return
+      this.stopDockDrag()
+      this._hscrollDragging = true
+      this.hscrollAwake = true
+      const originX = event.clientX
+      const originLeft = wrap.scrollLeft
+      const max = Math.max(0, wrap.scrollWidth - wrap.clientWidth)
+      const room = Math.max(1, frame.width - thumb.width)
+      const onMove = (ev) => {
+        wrap.scrollLeft = Math.min(max, Math.max(0, originLeft + (ev.clientX - originX) * max / room))
+      }
+      const onUp = () => this.stopDockDrag()
+      this._hscrollDragMove = onMove
+      this._hscrollDragUp = onUp
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', onUp)
+    },
+    stopDockDrag() {
+      if (this._hscrollDragMove) window.removeEventListener('pointermove', this._hscrollDragMove)
+      if (this._hscrollDragUp) window.removeEventListener('pointerup', this._hscrollDragUp)
+      const wasDragging = this._hscrollDragging
+      this._hscrollDragMove = null
+      this._hscrollDragUp = null
+      this._hscrollDragging = false
+      if (wasDragging) this.armDockIdle()
+    },
   },
 }
 </script>
@@ -869,6 +1095,32 @@ export default {
 .workbench-data-table {
   position: relative;
   width: 100%;
+}
+
+.workbench-data-table.is-dock-hscroll :deep(.el-table__body-wrapper .el-scrollbar__bar.is-horizontal) {
+  display: none !important;
+}
+
+:global(.wb-dock-hscroll) {
+  position: fixed;
+  z-index: 30;
+  box-sizing: border-box;
+  height: 10px;
+  padding: 2px 0;
+  pointer-events: auto;
+  user-select: none;
+}
+
+:global(.wb-dock-hscroll-thumb) {
+  height: 6px;
+  border-radius: 4px;
+  background: var(--el-text-color-secondary);
+  opacity: 0.45;
+  cursor: pointer;
+}
+
+:global(.wb-dock-hscroll-thumb:hover) {
+  opacity: 0.7;
 }
 
 .workbench-data-table.is-column-moving {

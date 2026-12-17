@@ -62,6 +62,7 @@
       <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
+          dock-horizontal-bar
           ref="workbenchTable"
           selectable
           :storage-key="viewPrefsStorageKey"

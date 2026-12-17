@@ -45,6 +45,7 @@
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
+          dock-horizontal-bar
           ref="workbenchTable"
           v-loading="loading"
           :empty-text="hasListConditions ? '没有符合条件的检测单' : '还没有检测单'"

@@ -58,12 +58,14 @@
       <div ref="listTableBody" class="list-table-body">
         <WorkbenchDataTable
           v-if="viewMode === 'workbench'"
+          dock-horizontal-bar
           ref="workbenchTable"
           v-loading="loading"
           :empty-text="hasListConditions ? '没有符合条件的 B组单' : '还没有 B组单'"
           :height="listTableHeight"
           :storage-key="viewPrefsStorageKey"
           pin-first="group_b_order_id"
+          :place-missing-after="placeMissingAfter"
           picker-hint="内部工单号和操作列固定在首尾。勾选工作台显示的字段，拖动可调序，点字段后的圆点切换字体颜色。Excel 列序单独保存。"
           :columns="workbenchColumns"
           :data="list"
@@ -250,6 +252,7 @@ import {
   GROUP_B_DRAWER_SECTIONS,
   GROUP_B_VIEW_PREFS_KEY,
   groupBTableLayout,
+  revealInboundPlasmidColumn,
   HEADER_MENU_COLUMNS,
   isTerminalStatus,
   KEYWORD_KEYS,
@@ -260,6 +263,7 @@ import {
 } from './groupBColumns'
 import GroupBRowActions from './GroupBRowActions.vue'
 
+const GROUP_B_PLACE_MISSING_AFTER = Object.freeze({ inbound_plasmid_name: 'conclude_date' })
 const EDITABLE_SET = new Set(EDITABLE_KEYS)
 const MANAGE_SET = new Set(MANAGE_EDITABLE_KEYS)
 const KEYWORD_SET = new Set(KEYWORD_KEYS)
@@ -329,6 +333,7 @@ export default {
   data() {
     return {
       viewPrefsStorageKey: GROUP_B_VIEW_PREFS_KEY,
+      placeMissingAfter: GROUP_B_PLACE_MISSING_AFTER,
       excelRowSelectKey: 'id',
       sheetPinFirstKey: 'group_b_order_id',
       loading: false,
@@ -396,6 +401,7 @@ export default {
     },
   },
   created() {
+    revealInboundPlasmidColumn()
     this.getList()
   },
   mounted() {

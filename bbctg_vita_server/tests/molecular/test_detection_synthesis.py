@@ -224,16 +224,17 @@ class DetectionSynthesisTests(DbTestCase):
         }).model_dump(exclude_unset=True, by_alias=True)
         self.assertIs(flagged["sync_discovery"], True)
 
-        skipped = detection.save(self.db, {"id": row.id, "source_status": "检测中"})
-        self.assertEqual(skipped["source_status"], "检测中")
-        self.assertEqual(skipped["status"], detection.STATUS_OPEN)
-        self.assertEqual(self._discovery_status("DSC-SYNC"), kept)
+        listed = detection.batch_save(self.db, [{"id": row.id, "source_status": "检测中"}])
+        self.assertEqual(listed["items"][0]["source_status"], "检测中")
+        self.assertEqual(listed["items"][0]["status"], detection.STATUS_OPEN)
+        synced_now = "规划中,待冲击,待测序,检测中,已完成,单细胞"
+        self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
 
         for progress in ("已送测", "可合成"):
-            saved = detection.save(self.db, {"id": row.id, "source_status": progress, "sync_discovery": True})
+            saved = detection.save(self.db, {"id": row.id, "source_status": progress})
             self.assertEqual(saved["source_status"], progress)
             self.assertEqual(saved["status"], detection.STATUS_OPEN)
-            self.assertEqual(self._discovery_status("DSC-SYNC"), kept)
+            self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
 
         synced = detection.save(self.db, {
             "id": row.id,
@@ -304,16 +305,46 @@ class DetectionSynthesisTests(DbTestCase):
         }
         detection.require_status_only(same)
 
-        skipped = detection.save(self.db, {"id": row.id, "source_status": "检测中"})
-        self.assertEqual(skipped["source_status"], "检测中")
-        self.assertEqual(skipped["status"], detection.STATUS_OPEN)
-        self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库")
+        listed = detection.save(self.db, {"id": row.id, "source_status": "检测中"})
+        self.assertEqual(listed["source_status"], "检测中")
+        self.assertEqual(listed["status"], detection.STATUS_OPEN)
+        self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库,检测中")
 
         saved = detection.save(self.db, same, status_only=True)
         self.assertEqual(saved["source_status"], "检测中")
         self.assertEqual(saved["status"], detection.STATUS_OPEN)
         self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库,检测中")
         self.assertEqual(self._discovery_status("DSC-OTHER"), "待测序")
+
+        untouched = detection.save(self.db, {"id": row.id, "species": "人"})
+        self.assertEqual(untouched["species"], "人")
+        self.assertEqual(self._discovery_status("DSC-261027-D99AV5"), "待建库,检测中")
+
+    def test_list_save_syncs_detecting_and_repeat_keeps_other_status(self):
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-LIST", status="待建库"))
+        self.db.commit()
+        self._pcr()
+        row = self._one()
+        row.source_discovery_id = "DSC-LIST"
+        self.db.commit()
+
+        first = detection.batch_save(self.db, [{"id": row.id, "source_status": "检测中"}])
+        self.assertEqual(first["items"][0]["source_status"], "检测中")
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
+
+        again = detection.batch_save(self.db, [{"id": row.id, "source_status": "检测中"}])
+        self.assertEqual(again["items"][0]["source_status"], "检测中")
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
+
+        sent = detection.batch_save(self.db, [{"id": row.id, "source_status": "已送测"}])
+        self.assertEqual(sent["items"][0]["source_status"], "已送测")
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
+
+        row.source_discovery_id = None
+        self.db.commit()
+        empty = detection.batch_save(self.db, [{"id": row.id, "source_status": "检测中"}])
+        self.assertEqual(empty["items"][0]["source_status"], "检测中")
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待建库,检测中")
 
     def test_new_detection_syncs_await_and_existing_order_does_not_rewrite(self):
         self.db.add(DiscoveryWorkbench(

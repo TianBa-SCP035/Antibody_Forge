@@ -20,7 +20,7 @@ const file = id => ({ id, original_name: `附件${id}`, file_kind: entry.kind })
 const row = id => ({ id, flow_ppt_file: file(id) })
 const picked = () => ({ target: { files: [{ name: '附件', size: 10 }] } })
 
-function page(api = {}) {
+function page(api = {}, refs = {}) {
   const actions = runInNewContext(`({${methods}})`, {
     crypto, notifyApiError(error) { throw error }, ElMessageBox: { confirm: async () => {} }, ...api,
   })
@@ -28,7 +28,10 @@ function page(api = {}) {
     ...actions, resultStage: null, resultSession: 0, affinityFileRequest: 0,
     canFlowEdit: true, canManageAffinityFiles: true,
     get canUploadStage() { return this.canUploadGroup(this.resultStage?.group) },
-    $refs: { officeInput: { click() {} }, rawFolderInput: { click() {} } },
+    $refs: {
+      officeInput: refs.officeInput || { click() {} },
+      rawFolderInput: refs.rawFolderInput || { click() {} },
+    },
   })
 }
 
@@ -161,6 +164,78 @@ test('删除复核当前文件和权限，连点只提交一次，迟到回包�
   deletion.resolve({ files: [] })
   await pending
   assert.equal(vm.resultStage.file.id, 2)
+})
+
+test('亲和力报告和原始数据的待上传先开预览，其它附件仍直接选文件', async () => {
+  const excel = RESULT_GROUPS.find((item) => item.key === 'affinity_excel_result')
+  const raw = RESULT_GROUPS.find((item) => item.key === 'affinity_raw_data')
+  const flow = RESULT_GROUPS.find((item) => item.key === 'flow_result')
+  const func = RESULT_GROUPS.find((item) => item.key === 'func_exp')
+  const template = descriptor.template.content
+  assert.match(template, /拖拽或点击上传/)
+  assert.match(template, /stageDropKind === 'affinity_excel'/)
+  assert.match(template, /stageDropKind === 'affinity_raw'/)
+  assert.doesNotMatch(template, /stageDropKind === 'flow_ppt'|stageDropKind === 'func_exp'/)
+  const clicks = { office: 0, folder: 0 }
+  const refs = {
+    officeInput: { click() { clicks.office += 1 } },
+    rawFolderInput: { click() { clicks.folder += 1 } },
+  }
+  const denied = page({ listSynthesisFiles: async () => ({ files: [] }) }, refs)
+  await denied.onToggleSlot({ id: 5 }, excel, excel.slots[0])
+  assert.equal(denied.resultStage, null)
+  assert.equal(clicks.office, 0)
+  const vm = page({ listSynthesisFiles: async () => ({ files: [] }) }, refs)
+  vm.canAffinityEdit = true
+  vm.canFlowEdit = true
+  vm.canFullEdit = true
+  const empty = { id: 5 }
+  await vm.onToggleSlot(empty, excel, excel.slots[0])
+  assert.equal(clicks.office, 0)
+  assert.equal(vm.pendingSlot, null)
+  assert.equal(vm.resultStage?.entry?.kind, 'affinity_excel')
+  vm.onStageDropClick()
+  assert.equal(clicks.office, 1)
+  assert.equal(vm.pendingSlot?.entry?.kind, 'affinity_excel')
+  vm.closeResultStage()
+  await vm.onToggleSlot(empty, raw, raw.slots[0])
+  assert.equal(clicks.folder, 0)
+  assert.equal(vm.pendingFolder, null)
+  assert.equal(vm.resultStage?.entry?.kind, 'affinity_raw')
+  vm.onStageDropClick()
+  assert.equal(clicks.folder, 1)
+  assert.equal(vm.pendingFolder?.entry?.kind, 'affinity_raw')
+  vm.closeResultStage()
+  await vm.onToggleSlot(empty, flow, flow.slots[0])
+  assert.equal(vm.pendingSlot?.entry?.kind, 'flow_ppt')
+  assert.equal(vm.resultStage, null)
+  await vm.onToggleSlot(empty, flow, flow.slots[1])
+  assert.equal(vm.pendingSlot?.entry?.kind, 'flow_excel')
+  assert.equal(clicks.office, 3)
+  await vm.onToggleSlot(empty, func, func.slots[0])
+  assert.equal(clicks.folder, 1)
+  assert.equal(vm.pendingFolder, null)
+  assert.equal(vm.resultStage?.entry?.kind, 'func_exp')
+  const calls = []
+  const batches = page({
+    uploadSynthesisFile(_id, file, kind, extra) {
+      calls.push({ name: file.name, kind, batch: extra?.batch, folderName: extra?.folderName })
+      return { files: [{ id: calls.length, file_kind: kind, original_name: file.name }] }
+    },
+  })
+  batches.canAffinityEdit = true
+  const stage = {
+    row: { id: 8 },
+    group: raw,
+    entry: raw.slots[0],
+  }
+  batches.resultStage = { ...stage, file: null, files: [], directory: true }
+  await batches.sendRawFolder(stage, [{ name: 'a.txt', size: 1 }, { name: 'b.txt', size: 2 }], '第一夹', batches.resultSession)
+  await batches.sendRawFolder(stage, [{ name: 'c.txt', size: 3 }], '第二夹', batches.resultSession)
+  assert.deepEqual(calls.map((item) => item.folderName), ['第一夹', '第一夹', '第二夹'])
+  assert.equal(calls[0].batch, calls[1].batch)
+  assert.notEqual(calls[0].batch, calls[2].batch)
+  assert.equal(calls[0].kind, 'affinity_raw')
 })
 
 test('抽屉换单后，上一单的删除响应不能清空当前附件', async () => {

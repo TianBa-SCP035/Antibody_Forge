@@ -64,6 +64,30 @@ def display_one_decimal(value: Any) -> Any:
     return format_one_decimal(number)
 
 
+def display_outbound(value: Any) -> str:
+    """空出库显示成 0.0。不是数字的原文留下。"""
+    if value is None or str(value).strip() == "":
+        return "0.0"
+    shown = display_one_decimal(value)
+    if shown is None or str(shown).strip() == "":
+        return "0.0"
+    return str(shown)
+
+
+def inbound_total_from_conc_volume(conc: Any, volume: Any) -> str | None:
+    """入库总量 ug = 浓度 ng/ul × 总体积 ul ÷ 1000。缺一个、不是数字或小于 0 就空。"""
+    conc_number = parse_quantity(conc)
+    volume_number = parse_quantity(volume)
+    if (
+        conc_number is None
+        or volume_number is None
+        or conc_number < 0
+        or volume_number < 0
+    ):
+        return None
+    return format_one_decimal(conc_number * volume_number / _UG_PER_NG)
+
+
 def inbound_from_parts(conc: Any, volume: Any, tubes: Any) -> str | None:
     """旧的乘积。入库不再用它覆盖手填总量。"""
     parts = [parse_quantity(conc), parse_quantity(volume), parse_quantity(tubes)]
@@ -85,22 +109,22 @@ def tube_volume_from_mrna(single: Decimal | None, conc: Any) -> str | None:
 
 
 def tube_count_from_mrna(single: Decimal | None, inbound: Any) -> str | None:
-    """管数 = 入库总量 ug ÷ 单次 mRNA ug。不进位。总量空或单次量非正数就空。"""
+    """管数 = 入库总量 ug ÷ 单次 mRNA ug。四舍五入到一位小数再存。总量空或单次量非正数就空。"""
     if single is None or single <= 0:
         return None
     number = parse_quantity(inbound)
     if number is None or number < 0:
         return None
-    return format_quantity(number / single)
+    return format_one_decimal(number / single)
 
 
 def tube_count_from_total(total: Any, volume: Any) -> str | None:
-    """管数 = 手填总体积 ul ÷ 单管体积 ul。不进位。缺一个、不是数字，或单管体积不是正数就空。"""
+    """管数 = 手填总体积 ul ÷ 单管体积 ul。四舍五入到一位小数再存。缺一个、不是数字，或单管体积不是正数就空。"""
     total_number = parse_quantity(total)
     volume_number = parse_quantity(volume)
     if total_number is None or total_number < 0 or volume_number is None or volume_number <= 0:
         return None
-    return format_quantity(total_number / volume_number)
+    return format_one_decimal(total_number / volume_number)
 
 
 def stock_remaining(inbound: Any, outbound: Any) -> Decimal | None:

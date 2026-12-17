@@ -72,6 +72,9 @@
         <template #lnp_order_id="{ row }">
           <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
         </template>
+        <template #library_no="{ row }">
+          <span class="list-code-text">{{ row.library_no || '—' }}</span>
+        </template>
         <template #mrna_type="{ row }">
           <div class="mrna-cell mrna-list-cell" @click.capture="hasCellSelection($event) && $event.stopPropagation()" @click.stop>
             <ElPopover v-if="canEdit && row.id" :key="row.id" trigger="click" :trigger-keys="['Enter', 'NumpadEnter', 'Space']" placement="bottom-start" :width="220" :persistent="false">
@@ -229,6 +232,9 @@
         </template>
         <template #cell-lnp_order_id="{ row }">
           <span class="list-code-text">{{ row.lnp_order_id || '—' }}</span>
+        </template>
+        <template #cell-library_no="{ row }">
+          <span class="list-code-text">{{ row.library_no || '—' }}</span>
         </template>
         <template #cell-mrna_type="{ row }">
           <span>{{ row.mrna_type || '—' }}</span>
@@ -635,6 +641,7 @@ export default {
         {
           title: '工单信息',
           fields: [
+            { key: 'library_no', label: '库编号' },
             { key: 'order_kind', label: '类型', options: ['常规', '冲击'] },
             { key: 'status', label: '状态', options: this.statuses },
             { key: 'project_code', label: '项目编号' },

@@ -29,6 +29,12 @@ export const FIELDS = defineFields({
     list: shown({ minWidth: 156 }),
     sheet: readonly('下单号不能手改', 156),
   },
+  library_no: {
+    label: '库编号',
+    max: 64,
+    list: shown({ width: 110 }),
+    sheet: readonly('库编号按创建顺序自动编，不能手改', 110),
+  },
   order_kind: {
     label: '类型',
     type: 'select',
@@ -159,6 +165,7 @@ export const FIELDS = defineFields({
 
 const SHEET_KEYS = [
   'lnp_order_id',
+  'library_no',
   'order_kind',
   'project_code',
   'project_level',
@@ -204,6 +211,7 @@ export const LNP_ORDER_VIEW_PREFS_KEY = 'lnpOrderWorkbench.v1'
 
 const WORKBENCH_KEYS = [
   'lnp_order_id',
+  'library_no',
   'order_kind',
   'project_code',
   'project_level',

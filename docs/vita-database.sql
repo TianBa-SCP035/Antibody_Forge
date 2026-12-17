@@ -1539,6 +1539,7 @@ CREATE TABLE IF NOT EXISTS molecular_lnp_order (
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  library_no VARCHAR(64) NULL COMMENT '库编号',
   PRIMARY KEY (id),
   UNIQUE KEY uk_molecular_lnp_order_id (lnp_order_id),
   UNIQUE KEY uk_molecular_lnp_order_source_key (source_key),

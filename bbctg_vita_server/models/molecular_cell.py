@@ -777,6 +777,7 @@ class MolecularLnpOrder(Base):
         onupdate=func.current_timestamp(),
         comment="更新时间",
     )
+    library_no: Mapped[str | None] = mapped_column(String(64), comment="库编号")
 
     def to_dict(self) -> dict:
         return {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}

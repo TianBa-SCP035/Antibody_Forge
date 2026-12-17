@@ -74,7 +74,7 @@ test('专用日期和只读列不能改，备注不在可编辑列里', () => {
     canEdit: true,
     sheetReadonlyLockReason: (key) => `只读:${key}`,
   }
-  for (const key of ['build_started_on', 'build_finished_on', 'linear_started_on', 'linear_finished_on', 'lnp_order_id', 'remark']) {
+  for (const key of ['build_started_on', 'build_finished_on', 'linear_started_on', 'linear_finished_on', 'lnp_order_id', 'library_no', 'remark']) {
     assert.match(vm.sheetCellLockReason({}, key), /^只读:/, key)
   }
   assert.equal(vm.sheetCellLockReason({}, 'project_code'), '')

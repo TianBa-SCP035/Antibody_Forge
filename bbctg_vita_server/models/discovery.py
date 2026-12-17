@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, event, func, text
 from sqlalchemy.dialects import mysql
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -120,7 +120,7 @@ class DiscoveryPhage(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
-    display_handoff_status: Mapped[str | None] = mapped_column(String(16), default="pending", comment="展示交接状态")
+    display_handoff_status: Mapped[str | None] = mapped_column(String(16), comment="展示交接状态")
     project_code: Mapped[str] = mapped_column(String(64), nullable=False, comment="项目编号")
     phage_code: Mapped[str | None] = mapped_column(String(128), comment="噬菌体实验号")
     experiment_type: Mapped[str | None] = mapped_column(String(255), comment="实验类型")
@@ -152,6 +152,12 @@ class DiscoveryPhage(Base):
     updated_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
     )
+
+
+@event.listens_for(DiscoveryPhage, "init")
+def _default_phage_handoff_status(_target, _args, kwargs) -> None:
+    """列上没有库默认值。新建没写状态时仍是待交接；从库里读出的空值保持空。"""
+    kwargs.setdefault("display_handoff_status", "pending")
 
 
 class DiscoverySynthesisOrder(Base):

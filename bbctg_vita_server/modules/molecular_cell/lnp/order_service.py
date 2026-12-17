@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Collection, Mapping
+import logging
+import os
+import re
 import secrets
 import string
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, inspect, or_, select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from core.errors import NotFoundError
 from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, SerumImmStep
@@ -31,6 +35,8 @@ from utils.workbench_queue import lock_queue
 
 _O = MolecularLnpOrder
 MISSING_ROW = "LNP 下单不存在"
+_LIBRARY_SEQ = re.compile(r"^M(\d+)$")
+_LOG = logging.getLogger(__name__)
 ORDER_PREFIX = "LNP-"
 ALPHABET = string.ascii_uppercase + string.digits
 
@@ -123,6 +129,75 @@ def _next_order_id(db: Session, used_ids: set[str] | None = None) -> str:
                 used_ids.add(candidate)
             return candidate
     raise ValueError("无法分配 LNP 下单号")
+
+
+def _library_column_ready(db: Session) -> bool:
+    """用当前会话的连接看列在不在。不要向引擎另借连接，否则内存库事务会被拆掉。"""
+    try:
+        columns = inspect(db.connection()).get_columns(_O.__tablename__)
+    except Exception:
+        return False
+    return any(str(column.get("name") or "") == "library_no" for column in columns)
+
+
+def _max_library_seq(db: Session) -> int:
+    highest = 0
+    for value in db.scalars(select(_O.library_no)).all():
+        match = _LIBRARY_SEQ.fullmatch(str(value or "").strip())
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return highest
+
+
+def assign_blank_library_nos(db: Session) -> int:
+    """只给还空的下单编库编号。已有编号不重编，不回填缺号。列不在就不查、不更新。
+
+    按创建时间、再按 id。没有创建时间的排在后面。只写 library_no，更新时间保持原值。
+    """
+    if not _library_column_ready(db):
+        return 0
+    blanks = db.scalars(
+        select(_O)
+        .where(or_(_O.library_no.is_(None), func.trim(_O.library_no) == ""))
+        .order_by(
+            case((_O.created_at.is_(None), 1), else_=0),
+            _O.created_at.asc(),
+            _O.id.asc(),
+        )
+    ).all()
+    if not blanks:
+        return 0
+    seq = _max_library_seq(db)
+    for row in blanks:
+        seq += 1
+        number = f"M{seq}"
+        db.execute(
+            update(_O)
+            .where(_O.id == row.id)
+            .values(library_no=number, updated_at=_O.updated_at)
+            .execution_options(synchronize_session=False)
+        )
+        set_committed_value(row, "library_no", number)
+    return len(blanks)
+
+
+def ensure_order_library_nos() -> None:
+    """启动时补还空着的下单库编号。测试进程不碰库。列不在或写失败都不拦启动。"""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+    from db.session import SessionLocal
+
+    db = SessionLocal()
+    try:
+        if assign_blank_library_nos(db):
+            db.commit()
+        else:
+            db.rollback()
+    except Exception:
+        db.rollback()
+        _LOG.exception("LNP 下单库编号没编上")
+    finally:
+        db.close()
 
 
 def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
@@ -560,6 +635,7 @@ def save(
     if row_id is None:
         db.flush()
         remember_new(db, "lnp_order", row.id)
+    assign_blank_library_nos(db)
     db.commit()
     db.refresh(row)
     return _display_rows(db, [row])[0]
@@ -669,6 +745,7 @@ def batch_save(
         for row in stock_candidates:
             _apply_stock_status(db, row, totals, segments)
     db.flush()
+    assign_blank_library_nos(db)
     db.scalars(select(_O).where(_O.id.in_(row_ids)).execution_options(populate_existing=True)).all()
     saved = _display_rows(db, rows)
     db.commit()
@@ -863,6 +940,7 @@ def pull_from_scheme(db: Session, created_by: str | None = None) -> dict[str, in
             created += 1
         else:
             updated += 1
+    assign_blank_library_nos(db)
     db.commit()
     return {"created": created, "updated": updated}
 

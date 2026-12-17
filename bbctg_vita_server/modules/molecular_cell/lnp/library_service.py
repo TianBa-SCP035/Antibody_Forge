@@ -32,7 +32,9 @@ from models.molecular_cell import (
 )
 from modules.molecular_cell.lnp.amount import (
     display_one_decimal,
+    display_outbound,
     format_quantity,
+    inbound_total_from_conc_volume,
     parse_quantity,
     stock_alert,
     stock_remaining,
@@ -124,6 +126,7 @@ def serialize_stock(row: _S) -> dict[str, Any]:
     data["location_text"] = "、".join(locations)
     for key in ("conc", "tube_volume", "inbound_total", "total_volume"):
         data[key] = display_one_decimal(data.get(key))
+    data["outbound_total"] = display_outbound(data.get("outbound_total"))
     remaining = stock_remaining(row.inbound_total, row.outbound_total)
     data["stock_total"] = display_one_decimal(remaining) if remaining is not None else None
     data["stock_alert"] = stock_alert(row.inbound_total, row.outbound_total)
@@ -469,6 +472,56 @@ def _matching_lnp_orders(db: Session, row: _S) -> list[MolecularLnpOrder]:
     return [order for order in orders if segments.get(int(order.id)) == segment]
 
 
+def _latest_order_for_inbound(db: Session, row: _S) -> MolecularLnpOrder | None:
+    """项目编号、种属、靶点名称去首尾空格后整段相等。不按区段。多张取 id 最大的一张。"""
+    project = _text(row.project_code) or ""
+    target = _text(row.target_name) or ""
+    species = _text(row.species) or ""
+    if not project or not target or not species:
+        return None
+    matched = [
+        order
+        for order in db.scalars(select(MolecularLnpOrder)).all()
+        if (_text(order.project_code) or "") == project
+        and (_text(order.target_name) or "") == target
+        and (_text(order.species) or "") == species
+    ]
+    if not matched:
+        return None
+    return max(matched, key=lambda order: int(order.id or 0))
+
+
+def _copy_order_library(db: Session, row: _S) -> None:
+    """新建入库对上的下单库编号写进库存。六项类型才写分类。不改下单，对不上不猜。"""
+    order = _latest_order_for_inbound(db, row)
+    if order is None:
+        return
+    try:
+        number = clean_library_no(order.library_no)
+    except ValueError:
+        number = None
+    if number:
+        row.library_no = number
+    kind = _text(order.mrna_type)
+    if kind in MRNA_CATEGORIES:
+        row.mrna_category = kind
+
+
+def _apply_calculated_inbound(row: _S, payload: dict[str, Any], previous: str | None) -> None:
+    """浓度和总体积都是不小于 0 的数时，用乘积盖过手填。算不出来不把已经存着的总量清掉。"""
+    if "conc" not in payload and "total_volume" not in payload:
+        return
+    calculated = inbound_total_from_conc_volume(row.conc, row.total_volume)
+    if calculated is not None:
+        row.inbound_total = calculated
+        return
+    if "inbound_total" not in payload:
+        return
+    text = payload.get("inbound_total")
+    if text is None or str(text).strip() == "":
+        row.inbound_total = previous
+
+
 def _maybe_fill_order_qty(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> None:
     """下单量没手填、又对上唯一一张 LNP 下单时，写入那张的 mRNA 需求总量。多张或对不上留空。
 
@@ -506,9 +559,10 @@ def _count_changed(previous: str | None, current: str | None) -> bool:
 
 
 def _fill_tube_measures(db: Session, row: _S, payload: dict[str, Any], *, creating: bool) -> bool:
-    """填了总体积时管数 = 总体积 ÷ 单管体积，不进位。没填时仍用入库总量 ÷ 单次 mRNA。
+    """填了总体积时管数 = 总体积 ÷ 单管体积。没填时仍用入库总量 ÷ 单次 mRNA。
 
-    单管体积算不出，或这次只是把总体积清空，都不覆盖已有管数。返回要不要按新管数占孔。
+    新算出来的管数四舍五入到一位小数再存。单管体积算不出，或这次只是把总体积清空，都不覆盖已有管数。
+    返回要不要按新管数占孔。占孔仍按进一。
     """
     has_total = bool(_text(row.total_volume))
     measuring = _should_measure_tubes(row, payload, creating=creating)
@@ -541,6 +595,7 @@ def _write_stock(
 ) -> _S:
     remark = _cleaned_remark(row, payload, can_manage_remark=can_manage_remark)
     creating = row is None
+    previous_inbound = None if row is None else row.inbound_total
     if row is None:
         target = clean_field(FIELDS["target_name"], payload.get("target_name")) if "target_name" in payload else None
         batch = clean_field(FIELDS["batch_no"], payload.get("batch_no")) if "batch_no" in payload else None
@@ -556,6 +611,10 @@ def _write_stock(
     _apply_parts(row, payload)
     if "remark" in payload:
         row.remark = remark
+    _apply_calculated_inbound(row, payload, previous_inbound)
+    if creating:
+        _copy_order_library(db, row)
+        row.outbound_total = "0.0"
     _maybe_fill_order_qty(db, row, payload, creating=creating)
     reallocate = _fill_tube_measures(db, row, payload, creating=creating)
     if "locations" in payload or reallocate:

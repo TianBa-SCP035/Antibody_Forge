@@ -518,6 +518,25 @@
             </div>
           </section>
         </div>
+        <div v-if="embedded" class="summary-block">
+          <div class="section-head">
+            <div>
+              <h3>结论（Excel 汇总表）</h3>
+              <p class="product-card-sub">阳性是热图大于 15%</p>
+            </div>
+            <ElButton size="small" type="success" @click="exportFacsSummary">导出 Excel</ElButton>
+          </div>
+          <div class="summary-sheet-wrap">
+            <table class="summary-sheet">
+              <tbody>
+                <tr v-for="line in facsSummarySheet" :key="line[0]">
+                  <th scope="row">{{ line[0] }}</th>
+                  <td v-for="(cell, cellIndex) in line.slice(1)" :key="cellIndex">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
         <template v-if="!embedded">
           <div v-for="file in facsReads" :key="'heat-' + file.file_id" class="facs-block">
             <div class="facs-row">
@@ -622,7 +641,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -830,6 +849,25 @@ export default {
     },
     summarySheet() {
       return summarySheetRows(this.summaryRows)
+    },
+    facsSummaryRows() {
+      const line = (plateNo, heat, control) => {
+        const plate = heat ? this.heatmapPlate(heat) : null
+        return summaryRow(plateNo, heat ? { original_name: heat.original_name } : null, {
+          control,
+          matrix: heat?.matrix,
+          positive: this.judgedMask(plate),
+          wells: heat?.well_total,
+        })
+      }
+      const rows = [line('对照板', this.facsControlRead, true)]
+      const plates = this.facsDetectionReads || []
+      if (!plates.length) rows.push(line('板1', null, false))
+      else plates.forEach((heat, index) => rows.push(line(`板${index + 1}`, heat, false)))
+      return rows
+    },
+    facsSummarySheet() {
+      return summarySheetRows(this.facsSummaryRows)
     },
     orderFacsPlate() {
       return {
@@ -1710,6 +1748,40 @@ export default {
           plateNos: this.row?.plate_nos,
           controls: this.controls,
           threshold: controlNcThreshold(control?.matrix),
+          target: this.row?.target_name,
+        })
+        const workbook = XLSX.utils.book_new()
+        for (const sheet of book.sheets) {
+          XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(sheet.rows), sheet.name)
+        }
+        const out = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
+        await downloadGeneratedFile(
+          new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+          book.filename,
+        )
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '结论导出失败' } })
+      }
+    },
+    async exportFacsSummary() {
+      const plates = this.facsDetectionReads || []
+      if (!plates.length) {
+        ElMessage.warning('没有检测板')
+        return
+      }
+      try {
+        const XLSX = await import('xlsx')
+        const book = detectionResultBook({
+          plates: plates.map((heat) => ({
+            original_name: heat?.original_name,
+            matrix: heat?.matrix,
+            created_at: this.plateUploadedAt({ file_id: heat?.file_id, created_at: heat?.created_at }),
+            positive_overrides: heat?.positive_overrides,
+            positive: Array.isArray(heat?.positive) ? heat.positive : null,
+          })),
+          plateNos: this.row?.plate_nos,
+          controls: this.controls,
+          threshold: FACS_POSITIVE_THRESHOLD,
           target: this.row?.target_name,
         })
         const workbook = XLSX.utils.book_new()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -283,6 +283,95 @@ test('没手改的孔仍按阈值，手改只盖住点过的孔，清空后回�
   assert.equal(counted.positive, '2')
   const control = summaryRow('对照板', { original_name: '对照板.xlsx' }, { control: true, matrix, positive: once })
   assert.equal(control.positive, '—')
+})
+
+test('FACS 结论和导出跟热图掩码与手改走，不用吸光度阈值', () => {
+  assert.equal(FACS_POSITIVE_THRESHOLD, 15)
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  matrix[0][0] = 15
+  matrix[0][1] = 15.1
+  matrix[0][2] = 10
+  const rule = positiveMask(matrix, FACS_POSITIVE_THRESHOLD)
+  assert.equal(rule[0][0], false)
+  assert.equal(rule[0][1], true)
+  assert.equal(rule[0][2], false)
+  const judged = resolvedMask(rule, { A1: true, A2: false })
+  assert.equal(judged[0][0], true)
+  assert.equal(judged[0][1], false)
+  const plate = { original_name: '热图_TFR1-H-BC-60_261210.csv' }
+  const detected = summaryRow('板1', plate, { matrix, positive: judged, wells: 48 })
+  assert.equal(detected.positive, '1')
+  assert.equal(detected.rate, '2.1%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive: judged, wells: null }).rate, '1.0%')
+  assert.equal(summaryRow('板1', plate, { matrix, positive: judged }).rate, '1.0%')
+  const control = summaryRow('对照板', { original_name: '热图_TFR1-H-对照板.csv' }, {
+    control: true,
+    matrix,
+    positive: judged,
+    wells: 40,
+  })
+  assert.equal(control.positive, '—')
+  assert.equal(control.rate, '—')
+  assert.deepEqual(summarySheetRows([control, detected]), [
+    ['板号', '热图_TFR1-H-对照板', '热图_TFR1-H-BC-60_261210'],
+    ['阳性孔', '—', '1'],
+    ['阳性率', '—', '2.1%'],
+  ])
+  const rows = detectionWellRows('TFR1-BC-60', matrix, 0.01, ['Human CD71'], { A1: true, A2: false }, rule)
+  const byId = Object.fromEntries(rows.slice(1).map((line) => [line[0], line[1]]))
+  assert.equal(byId['TFR1-BC-60A1'], '√')
+  assert.equal(byId['TFR1-BC-60A2'], '×')
+  assert.equal(byId['TFR1-BC-60A3'], '×')
+  const bare = detectionWellRows('TFR1-BC-60', matrix, FACS_POSITIVE_THRESHOLD, ['Human CD71'])
+  const bareId = Object.fromEntries(bare.slice(1).map((line) => [line[0], line[1]]))
+  assert.equal(bareId['TFR1-BC-60A1'], '×')
+  assert.equal(bareId['TFR1-BC-60A2'], '√')
+  const book = detectionResultBook({
+    plates: [
+      {
+        original_name: '热图_TFR1-H-BC-61_261210.csv',
+        matrix,
+        created_at: '2026-12-16 15:20:08',
+        positive: rule,
+        positive_overrides: { A1: true, A2: false },
+      },
+      {
+        original_name: '热图_TFR1-H-BC-60_261210.csv',
+        matrix,
+        created_at: '2026-12-16 15:20:03',
+        positive: rule,
+      },
+    ],
+    plateNos: ['TFR1-BC-60', 'TFR1-BC-61'],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'PC' }, { name: 'Human CD71' }],
+    threshold: 0.01,
+    target: 'CD71',
+  })
+  assert.equal(book.filename, '【20261216】CD71_(60-61)_PCR检测.xlsx')
+  assert.deepEqual(book.sheets.map((sheet) => sheet.name), ['TFR1-BC-60', 'TFR1-BC-61'])
+  assert.deepEqual(book.sheets[0].rows[0], ['编号', 'Human CD71'])
+  assert.equal(book.sheets[0].rows[1][0], 'TFR1-BC-60A1')
+  assert.equal(book.sheets[0].rows[1][1], '×')
+  assert.equal(book.sheets[1].rows[1][1], '√')
+  assert.equal(book.sheets[1].rows[2][1], '×')
+  assert.equal(JSON.stringify(book).includes('两个 NC'), false)
+  const unmarked = detectionResultBook({
+    plates: [{
+      original_name: '热图_TFR1-H-BC-60_261210.csv',
+      matrix,
+      created_at: '2026-12-16 15:20:03',
+      positive: null,
+      positive_overrides: { A1: true },
+    }],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'Human CD71' }],
+    threshold: 0.01,
+    target: 'CD71',
+  })
+  const unmarkedId = Object.fromEntries(unmarked.sheets[0].rows.slice(1).map((line) => [line[0], line[1]]))
+  assert.equal(unmarkedId['TFR1-BC-60A1'], '√')
+  assert.equal(unmarkedId['TFR1-BC-60A2'], '×')
+  assert.equal(unmarkedId['TFR1-BC-60A3'], '×')
 })
 
 test('可视化图和热图去掉前缀和扩展名后相同才配对', () => {

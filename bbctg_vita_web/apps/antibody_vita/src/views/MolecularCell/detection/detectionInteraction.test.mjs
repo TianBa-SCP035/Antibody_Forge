@@ -12,7 +12,7 @@ import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerM
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
 import { groupDetectionFiles, sequencingFiles } from './detectionFiles.js'
-import { platePairKey, storedWellTotal, wellTotal } from './productPlate.js'
+import { platePairKey, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
 const hooks = registerHooks({
@@ -907,7 +907,7 @@ test('附件无路径的旧记录可独立下载，只有编辑者能写，换�
 })
 
 function productVm(extra = {}) {
-  const page = optionsOf(product, { platePairKey })
+  const page = optionsOf(product, { platePairKey, resolvedMask, summaryRow, summarySheetRows })
   const vm = {
     ...page.data(),
     ...page.methods,
@@ -984,6 +984,75 @@ test('对照板没有可视化图前缀也能配上，只有一边数据时不�
   both.assayView = 'facs'
   both.syncAssayView()
   assert.equal(both.assayView, 'facs')
+})
+
+test('嵌入 FACS 板下有结论横表，阳性跟热图掩码和手改走', () => {
+  const template = product.template.content
+  const facs = template.split('FACS 结果')[1]
+  const facsSummary = facs.split('class="summary-block"')[1].split('class="facs-block"')[0]
+  assert.match(facsSummary, /facsSummarySheet/)
+  assert.match(facsSummary, /阳性是热图大于 15%/)
+  assert.match(facsSummary, /@click="exportFacsSummary"/)
+  assert.match(facsSummary, /导出 Excel/)
+  assert.doesNotMatch(facsSummary, /两个 NC|well-total|总孔数|<input|ElTable/)
+  assert.match(template.split('FACS 结果')[0], /阳性是大于对照板两个 NC 平均的两倍/)
+  const script = product.script.content
+  const facsExport = script.split('exportFacsSummary()')[1].split('plateRef(')[0]
+  assert.match(facsExport, /FACS_POSITIVE_THRESHOLD/)
+  assert.match(facsExport, /Array\.isArray\(heat\?\.positive\) \? heat\.positive : null/)
+  assert.doesNotMatch(facsExport, /controlNcThreshold|summarySheetRows|aoa_to_sheet\(facsSummary/)
+  const elisaExport = script.split('async exportSummary()')[1].split('async exportFacsSummary')[0]
+  assert.match(elisaExport, /controlNcThreshold/)
+  assert.doesNotMatch(elisaExport, /FACS_POSITIVE_THRESHOLD|positive: heat/)
+
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  matrix[0][0] = 15
+  matrix[0][1] = 16
+  const positive = Array.from({ length: 8 }, () => Array(12).fill(false))
+  positive[0][1] = true
+  const vm = productVm({
+    row: { id: 46, target_name: 'CD71', plate_nos: ['TFR1-BC-60', 'TFR1-BC-61'], files: [] },
+    controls: [{ name: 'Human CD71' }],
+  })
+  vm.facsReads = [
+    {
+      file_id: 404,
+      original_name: '热图_TFR1-H-对照板.csv',
+      matrix,
+      positive,
+      well_total: 40,
+      created_at: '2026-12-16 16:43:49',
+    },
+    {
+      file_id: 49,
+      original_name: '热图_TFR1-H-BC-60_261210.csv',
+      matrix,
+      positive,
+      positive_overrides: { A1: true, A2: false },
+      well_total: 48,
+      created_at: '2026-12-16 15:20:03',
+    },
+    {
+      file_id: 50,
+      original_name: '热图_TFR1-H-BC-61_261210.csv',
+      matrix,
+      positive,
+      created_at: '2026-12-16 15:20:08',
+    },
+  ]
+  assert.deepEqual(vm.facsSummarySheet, [
+    ['板号', '热图_TFR1-H-对照板', '热图_TFR1-H-BC-60_261210', '热图_TFR1-H-BC-61_261210'],
+    ['阳性孔', '—', '1', '1'],
+    ['阳性率', '—', '2.1%', '1.0%'],
+  ])
+  vm.facsReads[1].well_total = null
+  assert.equal(vm.facsSummarySheet[2][2], '1.0%')
+  vm.facsReads = [{ file_id: 1, original_name: '热图_空.csv', matrix: [[null]], positive: null }]
+  assert.deepEqual(vm.facsSummarySheet, [
+    ['板号', '未导入', '热图_空'],
+    ['阳性孔', '—', '—'],
+    ['阳性率', '—', '—'],
+  ])
 })
 
 test('嵌入产物结果按检测板出卡片页签，对照板不占页签', () => {

@@ -331,9 +331,17 @@ function plateRank(label, plates) {
   return index === -1 ? plates.length : index
 }
 
-/** 一块检测板里有吸光度的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。手改盖住单孔。 */
-export function detectionWellRows(plateNo, matrix, threshold, headers, overrides) {
-  const positive = resolvedMask(positiveMask(matrix, threshold), overrides)
+/** 热图自动阳性：大于 15 才算，等于不算。已经判好的掩码优先，没有掩码才按这个阈值重算。 */
+export const FACS_POSITIVE_THRESHOLD = 15
+
+/** 一块检测板里有数的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。手改盖住单孔。传入阳性掩码就用那份，不再按阈值重判。 */
+export function detectionWellRows(plateNo, matrix, threshold, headers, overrides, ruleMask) {
+  const rule = Array.isArray(ruleMask)
+    ? ruleMask
+    : ruleMask === undefined
+      ? positiveMask(matrix, threshold)
+      : null
+  const positive = resolvedMask(rule, overrides)
   const names = Array.isArray(headers) ? headers : []
   const rows = [['编号', ...names]]
   for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
@@ -359,7 +367,14 @@ export function detectionResultBook({ plates, plateNos, controls, threshold, tar
   const used = new Set()
   const sheets = ordered.map((item) => ({
     name: excelSheetName(item.label, used),
-    rows: detectionWellRows(item.label, item.plate?.matrix, threshold, headers, item.plate?.positive_overrides),
+    rows: detectionWellRows(
+      item.label,
+      item.plate?.matrix,
+      threshold,
+      headers,
+      item.plate?.positive_overrides,
+      item.plate && Object.prototype.hasOwnProperty.call(item.plate, 'positive') ? item.plate.positive : undefined,
+    ),
   }))
   return {
     filename: detectionExportFilename(

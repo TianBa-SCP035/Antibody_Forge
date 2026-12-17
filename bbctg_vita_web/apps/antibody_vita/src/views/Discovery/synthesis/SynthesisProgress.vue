@@ -1808,6 +1808,7 @@ export default {
     canManageResultFiles() {
       const group = this.resultGroup
       if (!this.resultRow?.id || !group) return false
+      if (group.manage === 'shared') return this.canFullEdit || this.canPmEdit || this.canAffinityEdit || this.canFlowEdit
       if (group.manage === 'affinity') return this.canFullEdit || this.canAffinityEdit
       if (group.manage === 'flow') return this.canFullEdit || this.canFlowEdit
       return this.canFullEdit
@@ -2596,6 +2597,7 @@ export default {
     },
     canUploadGroup(group) {
       if (!group) return false
+      if (group.manage === 'shared') return this.canFullEdit || this.canPmEdit || this.canAffinityEdit || this.canFlowEdit
       if (group.manage === 'affinity') return this.canFullEdit || this.canAffinityEdit
       if (group.manage === 'flow') return this.canFullEdit || this.canFlowEdit
       return this.canFullEdit

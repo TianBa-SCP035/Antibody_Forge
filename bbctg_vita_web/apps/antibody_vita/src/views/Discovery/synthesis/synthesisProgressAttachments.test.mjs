@@ -4,6 +4,7 @@ import test from 'node:test'
 import { runInNewContext } from 'node:vm'
 import * as Vue from 'vue'
 import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
+import { RESULT_GROUPS } from './synthesisColumns.js'
 
 const filename = 'SynthesisProgress.vue'
 const { descriptor, errors } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
@@ -30,6 +31,31 @@ function page(api = {}) {
     $refs: { officeInput: { click() {} }, rawFolderInput: { click() {} } },
   })
 }
+
+test('功能实验和大小表对 PM、亲和力和流式开放，其他附件仍分开授权', () => {
+  const computed = options.find(node => node.key.name === 'computed').value.properties
+  const manage = computed.find(node => node.key.name === 'canManageResultFiles')
+  const { canManageResultFiles } = runInNewContext(`({${descriptor.script.content.slice(manage.start, manage.end)}})`)
+  const shared = ['func_exp', 'protein_affinity']
+  for (const [role, allowed] of [
+    ['canFullEdit', RESULT_GROUPS.map(item => item.key)],
+    ['canPmEdit', shared],
+    ['canAffinityEdit', [...shared, 'affinity_excel_result', 'affinity_raw_data']],
+    ['canFlowEdit', [...shared, 'flow_result']],
+    ['canEngEdit', []],
+    ['canCellLineEdit', []],
+    ['viewer', []],
+  ]) {
+    const vm = page()
+    Object.assign(vm, { canFullEdit: false, canPmEdit: false, canAffinityEdit: false, canFlowEdit: false, [role]: true })
+    vm.resultRow = row(1)
+    for (const group of RESULT_GROUPS) {
+      vm.resultGroup = group
+      assert.equal(vm.canUploadGroup(group), allowed.includes(group.key), `${role} 列表 ${group.key}`)
+      assert.equal(canManageResultFiles.call(vm), allowed.includes(group.key), `${role} 弹窗 ${group.key}`)
+    }
+  }
+})
 
 test('日期附件：无论日期和图标是否存在，流式固定保留图标位，其他列不占位', () => {
   const filename = 'SynthesisResultButtons.vue'

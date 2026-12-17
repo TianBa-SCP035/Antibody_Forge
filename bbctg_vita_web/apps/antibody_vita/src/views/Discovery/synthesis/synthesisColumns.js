@@ -761,7 +761,7 @@ export const RESULT_GROUPS = Object.freeze([
     label: '功能实验',
     after: 'owner',
     width: 88,
-    manage: 'full',
+    manage: 'shared',
     view: 'toggle',
     slots: [
       {
@@ -779,7 +779,7 @@ export const RESULT_GROUPS = Object.freeze([
     label: '蛋白亲和力',
     after: 'func_exp',
     width: 120,
-    manage: 'full',
+    manage: 'shared',
     slots: [
       {
         kind: 'affinity_bulk',

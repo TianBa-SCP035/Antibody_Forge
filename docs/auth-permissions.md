@@ -149,6 +149,8 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.synthesis_progress.flow_edit` | action | 流式操作合成与验证：在状态列往返修改流式实验状态（待检测/已完成/不做），并编辑流式日期、流式说明；不能打回已完成的工单。与亲和力权限同时具备时，可在有未出原因时把亲和力标为已完成（结案），也可把已完成的工单打回待检测重做，或把任何未取消的工单改为已取消（不能从已取消改回） |
 | `discovery.synthesis_progress.view_positive_rate` | data | 查看合成阳性率。只登记，不进默认角色包。按有效权限列表判断，超管默认可看，个人显式 deny 时隐藏 |
 
+合成与验证的「功能实验」和「蛋白亲和力（大小表）」附件：全部编辑（`edit`）、PM（`pm_edit`）、亲和力实验员（`affinity_edit`）、流式实验员（`flow_edit`）任一权限均可上传和删除，不限工单归属或上传人。亲和力结果和原始数据仍限全部编辑或亲和力实验员，流式结果仍限全部编辑或流式实验员。
+
 写接口 `POST /api/discovery/workbench/save`、`/save_batch`、`/delete`、`/reorder`，`/api/discovery/legacy-workbench/save`、`/batch_save`，`/api/discovery/ngs/save`、`/batch_save`、`/delete`、`/handoff_library`、`/handoff_synthesis`，以及 `/api/discovery/synthesis-progress/save`、`/save_batch`、`/claim`、`/reorder`、`/delete`、`/adopt_source`、`/sync_now` 在路由上用 `require(..., audit=)` 声明操作日志名称。字段与规则见 [modules/discovery/workbench.md](./modules/discovery/workbench.md)、[modules/discovery/ngs.md](./modules/discovery/ngs.md) 与 [modules/discovery/synthesis-progress.md](./modules/discovery/synthesis-progress.md)。两个一级菜单的权限码和开关均在 `modules/discovery/permissions.py` 登记。发现旧工作台列表不记操作日志；`/save` 与 `/batch_save` 记操作日志。详见 [modules/discovery/legacy-workbench.md](./modules/discovery/legacy-workbench.md)。不写入示例角色/权限包；超级管理员走 `is_superuser`，其他人在系统管理里按需授权。选靶点 / 人名时复用公共选项接口 `GET /api/options/targets` 与 `/api/options/users`：能打开任一业务页面（系统管理以外的 page 类权限）即可访问，新模块的页面权限自动包含在内。
 
 ### 2.5 分子与细胞（`molecular.*`）

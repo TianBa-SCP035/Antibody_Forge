@@ -62,8 +62,8 @@ FLOW_PPT_KIND = "flow_ppt"
 FUNC_EXP_KIND = "func_exp"
 EXCEL_CHANNEL_KINDS = frozenset({AFFINITY_RESULT_KIND, FLOW_EXCEL_KIND})
 FLOW_RESULT_KINDS = frozenset({FLOW_PPT_KIND, FLOW_EXCEL_KIND})
-FULL_EDIT_KINDS = frozenset({"func_exp", "affinity_bulk", "affinity_small"})
-CHANNEL_KINDS = FULL_EDIT_KINDS | FLOW_RESULT_KINDS | {AFFINITY_RESULT_KIND, AFFINITY_RAW_KIND}
+SHARED_RESULT_KINDS = frozenset({FUNC_EXP_KIND, "affinity_bulk", "affinity_small"})
+CHANNEL_KINDS = SHARED_RESULT_KINDS | FLOW_RESULT_KINDS | {AFFINITY_RESULT_KIND, AFFINITY_RAW_KIND}
 _BATCH_TOKEN = re.compile(r"^[0-9a-f]{16}$")
 LIMITED_CHANNEL_SUFFIXES = {
     "flow_ppt": frozenset({".ppt", ".pptx"}),
@@ -496,9 +496,9 @@ def normalize_channel(value: str | None) -> str | None:
     return text
 
 
-def requires_full_edit(kind: str | None) -> bool:
-    """功能实验、蛋白亲和力大小表只有全部编辑能上传和删除。新文件记 affinity_bulk，旧的 affinity_small 仍走同一权限。"""
-    return str(kind or "") in FULL_EDIT_KINDS
+def is_shared_result(kind: str | None) -> bool:
+    """功能实验和蛋白亲和力大小表由全部编辑、PM、亲和力和流式实验员共同管理，包含旧的小表。"""
+    return str(kind or "") in SHARED_RESULT_KINDS
 
 
 def is_flow_result(kind: str | None) -> bool:

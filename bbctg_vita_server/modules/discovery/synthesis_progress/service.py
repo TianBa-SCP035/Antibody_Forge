@@ -230,6 +230,7 @@ FLOW_EDIT_FIELDS = frozenset({
     "flow_tumor_line",
     "flow_has_cell",
     "flow_plan_date",
+    "flow_plan_date_next",
     "flow_redetect",
 })
 
@@ -698,17 +699,19 @@ def flow_page_status_text(value: Any) -> str:
 
 
 def _page_flow_write(payload: dict[str, Any]) -> bool:
-    """流式页手改五态、勾重检，或合成页点太阳写需重检。不拿它放行亲和力。"""
+    """流式页手改五态、勾重检，或合成页点太阳写成流式待检测。不拿它放行亲和力。"""
     if "affinity_status" in payload:
         return False
     if "flow_recheck" in payload:
+        return True
+    if _sun_redetect_payload(payload):
         return True
     return "flow_status" in payload and _held_flow_status(payload.get("flow_status"))
 
 
 def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
-    """合成页点太阳：写成需重检、勾上重检标记，并清掉流式日期。"""
-    if str(payload.get("flow_status") or "").strip() != FLOW_PAGE_NEED_RECHECK:
+    """合成页点太阳：写成流式待检测、记上乌云，并清掉流式日期。不改主状态，也不清原计划日。"""
+    if str(payload.get("flow_status") or "").strip() != FLOW_STATUS_WAIT:
         return False
     if "flow_redetect" not in payload:
         return False
@@ -719,6 +722,36 @@ def _sun_redetect_payload(payload: dict[str, Any]) -> bool:
     if not marked:
         return False
     return not str(payload.get("flow_date") or "").strip()
+
+
+_CLOUD_NEXT_STATUSES = frozenset({FLOW_STATUS_WAIT, FLOW_PAGE_PPT, FLOW_PAGE_RUNNING})
+
+
+def _cloud_next_row(row: DiscoverySynthesisOrder) -> bool:
+    """点过太阳、流式日期空着，状态还停在流式待检测、待做PPT 或检测中。"""
+    return (
+        bool(row.flow_redetect)
+        and not str(row.flow_date or "").strip()
+        and str(row.flow_status or "").strip() in _CLOUD_NEXT_STATUSES
+    )
+
+
+def _drop_sun_plan_date(payload: dict[str, Any]) -> None:
+    """点太阳不要把空的计划日期提交上来盖掉原来的。"""
+    if _sun_redetect_payload(payload):
+        payload.pop("flow_plan_date", None)
+
+
+def _redirect_cloud_plan_write(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
+    """乌云之后原计划日不动。格子里改来的日期记到新日期列。重检勾选仍走原来的清空。"""
+    if "flow_recheck" in payload or not _cloud_next_row(row) or "flow_plan_date" not in payload:
+        return
+    incoming = str(payload.pop("flow_plan_date") or "").strip()[:10]
+    if "flow_plan_date_next" in payload:
+        return
+    original = str(row.flow_plan_date or "").strip()[:10]
+    if incoming != original:
+        payload["flow_plan_date_next"] = incoming or None
 
 
 def _flow_plan_date_locked(row: DiscoverySynthesisOrder) -> bool:
@@ -811,7 +844,7 @@ def _validate_assay_status_edits(
 
     if "flow_status" in payload:
         _normalize_flow_status(payload["flow_status"])
-        if assay_shape(target_type) == "secreted":
+        if assay_shape(target_type) == "secreted" and not _sun_redetect_payload(payload):
             raise ValueError("分泌型靶点不需要流式实验")
 
 
@@ -1549,8 +1582,14 @@ def _list_stats(db: Session, payload: dict[str, Any]) -> dict[str, int]:
 
 
 def _advance_passed_plan_dates(db: Session) -> None:
-    """还是检测中、没有流式日期、计划日早于今天的，改成待做PPT。已取消和已有流式日期的不动。"""
+    """还是检测中、没有流式日期、计划日早于今天的，改成待做PPT。已取消和已有流式日期的不动。
+    点过太阳的乌云单不拿旧计划日判断；有新日期时只看新日期。"""
     today = date.today().isoformat()
+    cloud = and_(
+        DiscoverySynthesisOrder.flow_redetect.is_(True),
+        DiscoverySynthesisOrder.flow_date.is_(None),
+        DiscoverySynthesisOrder.flow_status.in_(tuple(_CLOUD_NEXT_STATUSES)),
+    )
     db.execute(
         update(DiscoverySynthesisOrder)
         .where(
@@ -1558,6 +1597,19 @@ def _advance_passed_plan_dates(db: Session) -> None:
             DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
             DiscoverySynthesisOrder.flow_plan_date.is_not(None),
             DiscoverySynthesisOrder.flow_plan_date < today,
+            DiscoverySynthesisOrder.flow_date.is_(None),
+            ~cloud,
+        )
+        .values(flow_status=FLOW_PAGE_PPT, updated_at=datetime.now())
+    )
+    db.execute(
+        update(DiscoverySynthesisOrder)
+        .where(
+            DiscoverySynthesisOrder.status != STATUS_CANCELLED,
+            DiscoverySynthesisOrder.flow_status == FLOW_PAGE_RUNNING,
+            DiscoverySynthesisOrder.flow_redetect.is_(True),
+            DiscoverySynthesisOrder.flow_plan_date_next.is_not(None),
+            DiscoverySynthesisOrder.flow_plan_date_next < today,
             DiscoverySynthesisOrder.flow_date.is_(None),
         )
         .values(flow_status=FLOW_PAGE_PPT, updated_at=datetime.now())
@@ -1774,17 +1826,33 @@ def _propagate_cell_line(
             setattr(other, field, value)
 
 
+def _apply_cloud_next_status(row: DiscoverySynthesisOrder) -> None:
+    """乌云之后只按新日期判。空着保持流式待检测。早于今天是待做PPT，今天及以后是检测中。"""
+    nxt = str(row.flow_plan_date_next or "").strip()[:10]
+    if not nxt:
+        row.flow_status = FLOW_STATUS_WAIT
+        return
+    row.flow_status = FLOW_PAGE_PPT if nxt < date.today().isoformat() else FLOW_PAGE_RUNNING
+    row.flow_recheck = False
+
+
 def _apply_flow_plan_date_rules(row: DiscoverySynthesisOrder, payload: dict[str, Any]) -> None:
     """勾上重检只清计划日期。没手选状态时，改计划日期或流式日期按五态写 flow_status。
     已经是需重检时，只改计划日期不离开；写入非空流式日期才离开，写成已完成。
     其余：有流式日期是已完成；没有流式日期且计划日早于今天是待做PPT（今天不算过了）；
-    计划日是今天或以后是检测中；两个日期都空是未检测。手选的 flow_status 不覆盖。"""
+    计划日是今天或以后是检测中；两个日期都空是未检测。手选的 flow_status 不覆盖。
+    点过太阳且还没有新的流式日期时，不拿旧计划日改状态；只在写入新日期后按新的那天重判。"""
     if row.status == STATUS_CANCELLED:
         return
     if "flow_recheck" in payload and row.flow_recheck:
         row.flow_plan_date = None
         return
     if "flow_status" in payload:
+        return
+    leaving = "flow_date" in payload and bool(str(row.flow_date or "").strip())
+    if not leaving and _cloud_next_row(row):
+        if "flow_plan_date_next" in payload:
+            _apply_cloud_next_status(row)
         return
     if "flow_plan_date" not in payload and "flow_date" not in payload:
         return
@@ -2046,11 +2114,10 @@ def save(
     if is_new:
         _copy_latest_flow_texts(db, payload)
     else:
+        _drop_sun_plan_date(payload)
+        _redirect_cloud_plan_write(row, payload)
         _reject_locked_flow_plan_date(row, payload)
     _apply_fields(row, payload)
-    # 点太阳离开已完成，写成检测中，这样两颗状态才露出来。不走打回待检测，亲和力保持原值。
-    if not is_new and previous_status == STATUS_COMPLETED and _sun_redetect_payload(payload):
-        row.status = STATUS_ASSAYING
     _touch_owner_claim(row, previous_owner)
     # 只替亲和力实验员补空的亲和力人员，管理员改状态不会把自己加进去
     if (
@@ -2069,7 +2136,11 @@ def save(
         row.target_type = _infer_target_type(db, row.target_codes)
     shape = assay_shape(row.target_type)
     only = effective_assay_only(row)
-    vhh_choice = vhh and bool(_VHH_STATUS_FIELDS.intersection(payload))
+    vhh_choice = (
+        vhh
+        and bool(_VHH_STATUS_FIELDS.intersection(payload))
+        and not _sun_redetect_payload(payload)
+    )
     if vhh_choice:
         # 不补另一项子状态，也不让自动推导把刚写上的三项改掉。
         _keep_vhh_choice(row, payload, previous_status)

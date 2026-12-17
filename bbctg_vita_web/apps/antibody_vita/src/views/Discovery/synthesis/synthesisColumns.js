@@ -283,6 +283,7 @@ export const FLOW_EDIT_FIELD_KEYS = new Set([
   'flow_tumor_line',
   'flow_has_cell',
   'flow_plan_date',
+  'flow_plan_date_next',
 ]);
 
 export const CELL_LINE_EDIT_FIELD_KEYS = new Set([
@@ -950,8 +951,8 @@ function synthesisPlanDateColumn(sheet) {
     defaultVisible: true,
     className: 'flow-plan-column',
     showOverflowTooltip: false,
-    width: 180,
-    minWidth: 180,
+    width: 220,
+    minWidth: 220,
   }
 }
 
@@ -1184,6 +1185,23 @@ export function flowPlanDateDisabled(date, today = new Date()) {
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
   return day < start;
+}
+
+const CLOUD_NEXT_STATUSES = new Set(['流式待检测', '待做PPT', '检测中']);
+
+/** 点过太阳、流式日期空着，状态还是流式待检测、待做PPT 或检测中。这时格子改的是新日期。 */
+export function flowPlanNextMode(row) {
+  if (!row?.flow_redetect || String(row?.flow_date ?? '').trim()) return false;
+  return CLOUD_NEXT_STATUSES.has(String(row?.flow_status ?? '').trim());
+}
+
+/** 新日期空着只显示原来的。两个都有就一起显示，不互相替换。 */
+export function flowPlanDateDisplay(row) {
+  const original = flowPlanDateText(row?.flow_plan_date);
+  const next = flowPlanDateText(row?.flow_plan_date_next);
+  if (!next) return original;
+  if (!original) return next;
+  return `${original} / ${next}`;
 }
 
 /** 计划检测日期统一成 YYYY-MM-DD。空值返回空串，格子才显示占位。 */

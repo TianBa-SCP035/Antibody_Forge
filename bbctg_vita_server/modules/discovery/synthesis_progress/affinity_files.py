@@ -311,7 +311,8 @@ _DATE_SOURCES = (
     ("affinity_date", frozenset({AFFINITY_RESULT_KIND})),
     ("flow_date", FLOW_RESULT_KINDS),
 )
-# 点太阳清掉日期后就是这些状态且日期为空。列表和导出不再把结果文件的上传日写回去。
+# 流式待检测、未检测、待检测、需重检且日期为空时，列表和导出不再把结果文件的上传日写回去。
+# 点过太阳（flow_redetect 仍在）且日期仍空，待做PPT、检测中、未检测（重检）同样不补回。
 _CLEARED_FLOW_STATUSES = frozenset({
     FLOW_STATUS_WAIT,
     FLOW_PAGE_UNCHECKED,
@@ -375,7 +376,7 @@ def apply_upload_dates(
 
     格子里的日期如果正好是这些文件里某一次的上传日，也改成最新的那一天。
     跟这些上传日都不同的手填日期不改。原始数据、功能实验、蛋白亲和力不参与。
-    列表和导出传 refill_cleared_flow=False：流式待检测、未检测、待检测且流式日期为空时不补。
+    列表和导出传 refill_cleared_flow=False：上述已清空的流式状态，以及点过太阳后日期仍空的单，不补流式日期。
     新上传仍用默认值，按原规则补日期。
     """
     ids = [int(row.id) for row in rows if getattr(row, "id", None)]
@@ -403,11 +404,15 @@ def apply_upload_dates(
             current = str(getattr(row, field) or "").strip()
             if current == latest:
                 continue
+            flow_status = str(getattr(row, "flow_status") or "").strip()
             if (
                 not refill_cleared_flow
                 and field == "flow_date"
                 and not current
-                and str(getattr(row, "flow_status") or "").strip() in _CLEARED_FLOW_STATUSES
+                and (
+                    flow_status in _CLEARED_FLOW_STATUSES
+                    or bool(getattr(row, "flow_redetect", None))
+                )
             ):
                 continue
             days = {_upload_day(item) for item in owned if item.file_kind in group}

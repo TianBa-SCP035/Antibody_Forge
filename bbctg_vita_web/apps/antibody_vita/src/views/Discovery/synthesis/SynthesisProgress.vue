@@ -656,12 +656,12 @@
               <el-date-picker
                 class="flow-cell-editor flow-plan-date"
                 :class="flowPlanCellTone(row)"
-                :model-value="flowPlanCellText(row)"
+                :model-value="flowPlanPickerValue(row)"
                 type="date"
                 value-format="YYYY-MM-DD"
                 format="YYYY-MM-DD"
                 placeholder="计划检测"
-                :disabled="!canEditField(row, 'flow_plan_date')"
+                :disabled="!canEditPlanDate(row)"
                 :disabled-date="flowPlanDateDisabled"
                 @update:model-value="(val) => onFlowPlanDateChange(row, val)"
                 @change="(val) => onFlowPlanDateChange(row, val)"
@@ -1350,9 +1350,11 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDateDisplay,
   flowPlanDateLocked as isFlowPlanDateLocked,
   flowPlanDateText,
   flowPlanDateToneClass,
+  flowPlanNextMode,
   targetNameTone,
   cellLinePreview as formatCellLinePreview,
   normalizeCellLineText,
@@ -2202,6 +2204,7 @@ export default {
       keys.add('flow_tumor_line')
       keys.add('flow_has_cell')
       keys.add('flow_plan_date')
+      keys.add('flow_plan_date_next')
       keys.add('flow_redetect')
       keys.add('sort_order')
       keys.add('drift_fields')
@@ -2288,7 +2291,9 @@ export default {
       if (fieldKey === 'sort_order' && this.isQueueTerminalRow(row)) {
         return false
       }
-      if (fieldKey === 'flow_plan_date' && row?.id && this.flowPlanDateLocked(row)) return false
+      if (fieldKey === 'flow_plan_date' && row?.id && this.flowPlanDateLocked(row) && !flowPlanNextMode(row)) {
+        return false
+      }
       if (ASSAY_STATUS_KEYS.has(fieldKey) && this.isCompletedRow(row)) {
         const flowPageStatus = this.flowPending && fieldKey === 'flow_status'
         const sunOnCompleted = Boolean(options?.allowCompletedFlowRedetect) && fieldKey === 'flow_status'
@@ -3589,11 +3594,9 @@ export default {
         return
       }
       row.flow_redetect = true
-      row.flow_status = '需重检'
+      row.flow_status = '流式待检测'
       row.flow_date = ''
-      row.flow_plan_date = ''
-      if (String(row.status || '').trim() === '已完成') row.status = '检测中'
-      return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_plan_date', 'flow_redetect'], {
+      return this.submitRowFields(row, ['flow_status', 'flow_date', 'flow_redetect'], {
         save: (payload) => this.saveConfirmingCompletion(saveDiscoverySynthesis, payload),
         reload: { skipRemoteCheck: true },
       })
@@ -3614,20 +3617,44 @@ export default {
       return flowPlanDateToneClass(row)
     },
     flowPlanCellText(row) {
+      if (this.flowPending && !flowPlanNextMode(row)) return flowPlanDateText(row?.flow_plan_date)
+      return flowPlanDateDisplay(row)
+    },
+    flowPlanPickerValue(row) {
+      if (flowPlanNextMode(row)) return flowPlanDateText(row?.flow_plan_date_next)
       return flowPlanDateText(row?.flow_plan_date)
+    },
+    canEditPlanDate(row) {
+      return this.canEditField(row, flowPlanNextMode(row) ? 'flow_plan_date_next' : 'flow_plan_date')
+    },
+    persistRow(row, field, options) {
+      if (field === 'flow_plan_date' && row?.id && flowPlanNextMode(row)) {
+        const baseline = this.rowBaselines.get(row.id)
+        row.flow_plan_date_next = flowPlanDateText(row.flow_plan_date)
+        row.flow_plan_date = baseline?.flow_plan_date ?? ''
+        return workbenchDrawerMixin.methods.persistRow.call(this, row, 'flow_plan_date_next', options)
+      }
+      return workbenchDrawerMixin.methods.persistRow.call(this, row, field, options)
     },
     flowPlanDateDisabled,
     async onFlowPlanDateChange(row, value) {
-      if (!row?.id || !this.canEditField(row, 'flow_plan_date')) return
+      const nextMode = flowPlanNextMode(row)
+      if (!row?.id || !this.canEditPlanDate(row)) return
       const text = flowPlanDateText(value)
       const held = this.planDateHold
       if (!text && held && held.id === row.id && held.text && Date.now() - held.at < 500) return
-      row.flow_plan_date = text
+      const field = nextMode ? 'flow_plan_date_next' : 'flow_plan_date'
+      if (flowPlanDateText(row[field]) === text) return
+      row[field] = text
       if (text) this.planDateHold = { id: row.id, text, at: Date.now() }
-      const saved = await this.persistRow(row, 'flow_plan_date')
+      const saved = await this.persistRow(row, field)
       if (!saved) return saved
-      const kept = flowPlanDateText(saved.flow_plan_date)
-      row.flow_plan_date = kept || text
+      const kept = flowPlanDateText(saved[field])
+      row[field] = kept || text
+      if (nextMode) {
+        row.flow_plan_date = flowPlanDateText(saved.flow_plan_date) || row.flow_plan_date
+        if (saved.flow_status) row.flow_status = saved.flow_status
+      }
       return saved
     },
     onFlowRecheckChange(row, checked) {
@@ -3782,6 +3809,13 @@ export default {
       return workbenchExcelMixin.methods.sheetChoiceSelectOptions.call(this, column, row)
     },
     expandSheetPasteFields(row, fields) {
+      if (fields?.has?.('flow_plan_date') && flowPlanNextMode(row)) {
+        const live = this.list.find((item) => item.id === row.id)
+        row.flow_plan_date_next = flowPlanDateText(row.flow_plan_date)
+        row.flow_plan_date = live?.flow_plan_date
+        fields.delete('flow_plan_date')
+        fields.add('flow_plan_date_next')
+      }
       if (!fields?.has?.('status') || !this.isVhhEng(row)) return
       const choice = String(row.status || '').trim()
       if (!VHH_STATUS_OPTIONS.includes(choice)) return
@@ -3837,7 +3871,9 @@ export default {
       return classes.join(' ')
     },
     sheetFormatter(column) {
-      return column.key === 'status' ? this.formatStatusCell : this.sheetTypeFormatter(column)
+      if (column.key === 'status') return this.formatStatusCell
+      if (column.key === 'flow_plan_date') return ({ row }) => this.flowPlanCellText(row)
+      return this.sheetTypeFormatter(column)
     },
     coerceSheetValue(key, text, row) {
       if (key === 'owner' && !this.canFullEdit && this.canPmEdit && !String(text ?? '').trim()) {

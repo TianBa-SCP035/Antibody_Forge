@@ -11,9 +11,11 @@ import {
   flowDateWeather,
   flowPlanDateCellClass,
   flowPlanDateDisabled,
+  flowPlanDateDisplay,
   flowPlanDateLocked,
   flowPlanDateText,
   flowPlanDateToneClass,
+  flowPlanNextMode,
   synthesisPlanFlowStatus,
   targetNameTone,
   FLOW_PENDING_SHEET_COLUMNS,
@@ -305,6 +307,12 @@ test('计划检测日期待做PPT淡绿可改，完成淡蓝锁住', () => {
   assert.equal(flowPlanDateText(''), '')
   assert.equal(flowPlanDateText(null), '')
   assert.equal(flowPlanDateText('2020-01-01'), '2020-01-01')
+  const cloud = { flow_redetect: true, flow_date: '', flow_status: '流式待检测', flow_plan_date: '2026-06-02' }
+  assert.equal(flowPlanNextMode(cloud), true)
+  assert.equal(flowPlanDateDisplay(cloud), '2026-06-02')
+  assert.equal(flowPlanDateDisplay({ ...cloud, flow_plan_date_next: '2099-06-20' }), '2026-06-02 / 2099-06-20')
+  assert.equal(flowPlanNextMode({ ...cloud, flow_date: '2026-08-01' }), false)
+  assert.equal(flowPlanNextMode({ ...cloud, flow_status: '需重检' }), false)
   const today = new Date(2026, 11, 13)
   assert.equal(flowPlanDateDisabled(new Date(2026, 11, 12, 23, 59), today), true)
   assert.equal(flowPlanDateDisabled(new Date(2026, 11, 13), today), false)

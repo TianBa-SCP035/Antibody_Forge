@@ -540,8 +540,11 @@ class PackageStatsTests(DbTestCase):
         self.assertIsNone(saved["immune_reopen"])
         self.assertIsNone(saved["handler"])
 
+        self.assertEqual(service.HANDLERS, ("张琳", "汪梦俊", "苏正凤", "纪鑫"))
+        accepted = service.save_business(self.db, {"id": row.id, "handler": " 张琳 "})
+        self.assertEqual(accepted["handler"], "张琳")
         service.save_business(self.db, {"id": row.id, "expedite": True, "immune_reopen": "留着", "handler": "纪鑫"})
-        for bad in ("张琳", "汪梦", "纪鑫、苏正凤"):
+        for bad in ("汪梦", "纪鑫、苏正凤"):
             with self.subTest(handler=bad):
                 with self.assertRaises(BusinessError):
                     service.save_business(self.db, {"id": row.id, "handler": bad, "owner": "新人", "expedite": "是"})

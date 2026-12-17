@@ -24,7 +24,7 @@ PROJECT_STATUSES = (
     "可补已挑未出结果",
     "已上机未挑选",
 )
-HANDLERS = ("汪梦俊", "苏正凤", "纪鑫")
+HANDLERS = ("张琳", "汪梦俊", "苏正凤", "纪鑫")
 CONFIRMED = frozenset({"SUCCESS", "NO_DATA"})
 COUNT_FIELDS = affinity_bind.COUNT_FIELDS
 DEFAULT_SORT_FIELD = "human_existing_package_count"
@@ -263,7 +263,7 @@ def save_business(db: Session, payload: dict) -> dict:
     if "handler" in payload:
         handler = str(payload.get("handler") or "").strip()
         if handler and handler not in HANDLERS:
-            raise BusinessError("处理人只能选汪梦俊、苏正凤、纪鑫")
+            raise BusinessError("处理人只能选张琳、汪梦俊、苏正凤、纪鑫")
     expedite = _expedite(payload.get("expedite")) if "expedite" in payload else None
     reopen = str(payload.get("immune_reopen") or "").strip() or None if "immune_reopen" in payload else None
     if "human_expected_package_count" in payload:

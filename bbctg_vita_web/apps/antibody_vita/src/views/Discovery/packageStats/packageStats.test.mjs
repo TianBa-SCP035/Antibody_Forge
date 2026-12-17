@@ -226,7 +226,7 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   assert.ok(dialog.includes('v-model="editor.draft.handler"'))
   const writes = []
   const vm = page({ savePackageStats: async payload => { writes.push(payload); return {} } })
-  assert.deepEqual(vm.handlerOptions, ['汪梦俊', '苏正凤', '纪鑫'])
+  assert.deepEqual(vm.handlerOptions, ['张琳', '汪梦俊', '苏正凤', '纪鑫'])
   assert.deepEqual(vm.ownerOptions, ['张琳', '汪梦俊'])
   vm.edit({ ...row, expedite: 0, handler: '', immune_reopen: '' })
   vm.editor.draft.expedite = 1

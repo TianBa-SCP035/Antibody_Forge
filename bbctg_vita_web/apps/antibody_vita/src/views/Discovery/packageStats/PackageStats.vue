@@ -362,7 +362,7 @@ function emptySummary() {
 }
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
 const OWNER_OPTIONS = ['张琳', '汪梦俊']
-const HANDLER_OPTIONS = ['汪梦俊', '苏正凤', '纪鑫']
+const HANDLER_OPTIONS = ['张琳', '汪梦俊', '苏正凤', '纪鑫']
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin],

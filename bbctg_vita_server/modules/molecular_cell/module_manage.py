@@ -18,8 +18,11 @@ from modules.molecular_cell.permissions import (
 
 REMARK_DENIED = "没有权限修改备注"
 
-# 菜单键 → 该模块的管理人码。LNP 三页共用一个码。
-# 每周删除另认 molecular.lnp_weekly.manage，不写进这张表，备注和未读仍只认上面这一条。
+# 菜单键 → 该模块的管理人码。未读和备注只认这张表。
+# LNP 三页未读仍共用 molecular.lnp.manage。
+# 下单的带出、四个日期和删除另认 molecular.lnp_order.manage。
+# mRNA 库删除另认 molecular.mrna_library.manage。
+# 每周删除另认 molecular.lnp_weekly.manage，不写进这张表。
 MANAGE_CODE = {
     "primer": "molecular.primer.manage",
     "library": "molecular.library.manage",
@@ -59,9 +62,35 @@ def library_manage_scope(context: UserContext) -> frozenset[str] | None:
     return frozenset()
 
 
+ORDER_MANAGE_CODE = "molecular.lnp_order.manage"
+MRNA_MANAGE_CODE = "molecular.mrna_library.manage"
+
+
 def can_manage(context: UserContext, module_key: str) -> bool:
     code = MANAGE_CODE.get(module_key)
     return bool(code) and context.holds(code)
+
+
+def can_manage_order(context: UserContext) -> bool:
+    """下单的带出、四个日期和删除。超级管理员不算。备注和未读不走这里。"""
+    return context.holds(ORDER_MANAGE_CODE, MANAGE_CODE["lnp_order"])
+
+
+def can_manage_mrna(context: UserContext) -> bool:
+    """mRNA 库删除。超级管理员不算。入库、保存、出库、质控、备注和未读不走这里。"""
+    return context.holds(MRNA_MANAGE_CODE, MANAGE_CODE["mrna_library"])
+
+
+def require_order_manager(context: UserContext) -> None:
+    if can_manage_order(context):
+        return
+    raise permission_denied(ORDER_MANAGE_CODE)
+
+
+def require_mrna_manager(context: UserContext) -> None:
+    if can_manage_mrna(context):
+        return
+    raise permission_denied(MRNA_MANAGE_CODE)
 
 
 def touches_manage(payload: dict | None, *keys: str) -> bool:

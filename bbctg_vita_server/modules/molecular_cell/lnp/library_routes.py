@@ -14,7 +14,7 @@ from modules.auth.permissions import UserContext, get_user_context, require, req
 from modules.molecular_cell.lnp import library_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
-from modules.molecular_cell.module_manage import can_manage, require_module_manage
+from modules.molecular_cell.module_manage import can_manage, require_mrna_manager
 from modules.molecular_cell.permissions import CHECKOUT_MANAGE_PERMISSION, MRNA_CHECKOUT_READ
 from modules.molecular_cell.permissions import MRNA_CHECKOUT_REVIEW_PERMISSION as REVIEW_PERMISSION
 from modules.system.audit_routes import audit_quiet
@@ -119,7 +119,7 @@ def delete_stock(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    require_module_manage(context, "mrna_library")
+    require_mrna_manager(context)
     result = service.delete_stock(db, data.id)
     forget_now(db, "mrna_library", [data.id])
     return success(result)

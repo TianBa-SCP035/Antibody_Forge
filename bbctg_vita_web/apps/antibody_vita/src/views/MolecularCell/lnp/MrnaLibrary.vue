@@ -148,7 +148,7 @@
               label="备注"
               multiline
               detail="auto"
-              :editable="canManage"
+              :editable="canManageRemark"
               :maxlength="1000"
               :detail-context="row.library_no || row.target_name || ''"
               :detail-session="detailSession"
@@ -460,7 +460,7 @@ import {
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
-import { canManageModule } from '#/utils/molecularManage'
+import { canHold, canManageModule } from '#/utils/molecularManage'
 import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import { orderListHeaders } from '../orderListHeaders'
 import { FIELDS, HEADER_MENU_COLUMNS, MRNA_CATEGORIES, MRNA_VIEW_PREFS_KEY, MRNA_WORKBENCH_REMARK, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
@@ -569,10 +569,13 @@ export default {
   computed: {
     canEdit() {
       const info = useUserStore().userInfo
-      return hasAccessCode(info, MRNA_PAGE) && (hasAccessCode(info, MRNA_EDIT) || this.canManage)
+      return hasAccessCode(info, MRNA_PAGE) && (hasAccessCode(info, MRNA_EDIT) || this.canManageRemark)
+    },
+    canManageRemark() {
+      return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
     },
     canManage() {
-      return canManageModule(useUserStore().userInfo, 'molecular.lnp.manage')
+      return canHold(useUserStore().userInfo, 'molecular.mrna_library.manage', 'molecular.lnp.manage')
     },
     qcBatchPlaceholder() {
       if (GEL_KINDS.has(this.qcKind)) return '胶图按文件名里的库编号匹配，例如 M001-M002.png。这里的文字不参与匹配。'
@@ -727,7 +730,7 @@ export default {
       return true
     },
     canEditField(_row, key) {
-      if (key === 'remark') return this.canManage
+      if (key === 'remark') return this.canManageRemark
       return this.canEdit && (key === 'locations' || SHEET_EDITABLE.has(key))
     },
     drawerValueKeys(key) {

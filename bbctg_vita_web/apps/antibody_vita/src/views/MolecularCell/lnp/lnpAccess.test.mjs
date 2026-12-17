@@ -99,6 +99,20 @@ test('普通编辑须本页查看码加本页编辑码或模块管理；独立�
   assert.equal(weekly.create([weekly.view, 'molecular.lnp_weekly.manage']).canManage, true)
   assert.equal(weekly.create([weekly.view, weekly.edit]).canConfirm, false)
   assert.equal(weekly.create([weekly.view, weekly.edit]).canReject, false)
+  const orderOnly = order.create([order.view, 'molecular.lnp_order.manage'])
+  assert.equal(orderOnly.canEdit, false)
+  assert.equal(orderOnly.canManage, false)
+  assert.equal(orderOnly.canRecord, true)
+  const shared = order.create([order.view, manage])
+  assert.equal(shared.canRecord, true)
+  assert.equal(shared.canEdit, true)
+  assert.equal(order.create([order.view], {}, { jobNo: 'BJ1404' }).canRecord, true)
+  assert.equal(order.create([order.view, 'molecular.lnp_order.manage'], {}, { isSuperuser: true }).canRecord, false)
+  const stockOnly = stock.create([stock.view, 'molecular.mrna_library.manage'])
+  assert.equal(stockOnly.canEdit, false)
+  assert.equal(stockOnly.canManage, true)
+  assert.equal(stockOnly.canManageRemark, false)
+  assert.equal(stock.create([stock.view, stock.edit]).canManage, false)
 })
 
 test('下单只读显示日期、类型和状态；编辑可改类型和状态，带出和四个日期只给管理人', async () => {
@@ -120,7 +134,6 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   vm.enqueueMrnaSave(row, '新类型')
   assert.equal(Object.keys(vm.mrnaQueued).length, 0)
   assert.equal(row.mrna_type, '示例类型')
-
   const calls = []
   const services = {
     stampLnpOrder: ({ id }) => { calls.push('stamp'); return { id, build_finished_on: '2026-01-02' } },
@@ -140,17 +153,20 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   await editor.stamp(row, 'build_finish')
   assert.deepEqual(calls, [])
 
-  for (const [name, codes, info] of [
-    ['manager', [order.view, 'molecular.lnp.manage'], {}],
-    ['BJ1404', [order.view], { jobNo: 'BJ1404' }],
-    ['job_no', [order.view], { job_no: 'BJ1404' }],
+  for (const [name, codes, info, editable] of [
+    ['manager', [order.view, 'molecular.lnp.manage'], {}, true],
+    ['BJ1404', [order.view], { jobNo: 'BJ1404' }, true],
+    ['job_no', [order.view], { job_no: 'BJ1404' }, true],
+    ['order-manage', [order.view, 'molecular.lnp_order.manage'], {}, false],
   ]) {
     const allowed = order.create(codes, services, info)
     const shown = await display(allowed, row)
     assert.equal(shown.buttons.filter((label) => label === '构建结束').length, 2, name)
     assert.ok(shown.buttons.includes('线性开始') && shown.buttons.includes('线性结束'), name)
     assert.ok(shown.buttons.includes('从免疫方案带出') && shown.buttons.includes('删除'), name)
-    assert.equal(shown.controls.WorkbenchStatusEditor.editable, true, name)
+    assert.equal(shown.buttons.includes('手动新建'), editable, name)
+    assert.equal(shown.controls.WorkbenchStatusEditor.editable, editable, name)
+    if (!editable) assert.equal(shown.controls.OrderListCell.editable, false, name)
     allowed.viewMode = 'excel'
     const sheet = await display(allowed, row)
     assert.equal(sheet.buttons.filter((label) => label === '构建结束').length, 2, `${name} Excel`)
@@ -158,7 +174,7 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   }
 
   const superuser = order.create(
-    [order.view, order.edit, 'molecular.lnp.manage'],
+    [order.view, order.edit, 'molecular.lnp.manage', 'molecular.lnp_order.manage'],
     services,
     { isSuperuser: true, jobNo: 'BJ0001' },
   )
@@ -176,6 +192,16 @@ test('下单只读显示日期、类型和状态；编辑可改类型和状态�
   assert.deepEqual(await manager.stamp(row, 'build_finish'), ['build_finished_on', 'status'])
   assert.equal(manager.editingRow.build_finished_on, '2026-01-02')
   await manager.pullOrders()
+  assert.deepEqual(calls, ['stamp', 'pull'])
+
+  calls.length = 0
+  const fresh = { id: 2, mrna_type: '示例类型', build_started_on: '2026-01-01' }
+  const recorder = order.create([order.view, 'molecular.lnp_order.manage'], services)
+  recorder.applyOrder(fresh)
+  recorder.refreshAfterSave = (...keys) => keys
+  assert.deepEqual(await recorder.stamp(fresh, 'build_finish'), ['build_finished_on', 'status'])
+  assert.equal(recorder.editingRow.build_finished_on, '2026-01-02')
+  await recorder.pullOrders()
   assert.deepEqual(calls, ['stamp', 'pull'])
 })
 

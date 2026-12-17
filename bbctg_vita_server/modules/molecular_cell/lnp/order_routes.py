@@ -9,7 +9,7 @@ from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
 from modules.molecular_cell.lnp import order_service as service
 from modules.molecular_cell.menu_unread.service import forget_now
-from modules.molecular_cell.module_manage import can_manage, require_module_manage
+from modules.molecular_cell.module_manage import can_manage, require_order_manager
 from modules.molecular_cell.order_list_headers import ColumnValuesRequest
 from modules.system.audit_routes import audit_quiet
 
@@ -24,7 +24,7 @@ def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) ->
 
 
 def _require_manage(context: UserContext = Depends(get_user_context)) -> None:
-    require_module_manage(context, "lnp_order")
+    require_order_manager(context)
 
 
 class ListRequest(BaseModel):
@@ -130,7 +130,7 @@ def delete_order(
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    require_module_manage(context, "lnp_order")
+    require_order_manager(context)
     result = service.delete_order(db, data.id)
     forget_now(db, "lnp_order", [data.id])
     return success(result)

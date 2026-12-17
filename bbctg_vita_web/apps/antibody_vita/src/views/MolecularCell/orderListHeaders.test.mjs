@@ -143,7 +143,7 @@ function listPage(path, api) {
     ...api,
   })
   const vm = {
-    $options: page, $refs: {}, canEdit: true, canEditCells: true, canManage: true,
+    $options: page, $refs: {}, canEdit: true, canEditCells: true, canManage: true, canRecord: true,
     detailSession: { afterDetail: (data) => data, canLeave: () => true },
   }
   vm.$data = vm

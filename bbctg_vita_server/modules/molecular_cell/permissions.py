@@ -305,6 +305,13 @@ ACCESS = ModuleAccess(
         action("molecular.lnp_weekly.manage", "每周需求推送管理人", resource="lnp_weekly", action="manage",
                ui_key="molecular.lnp_weekly.manage_button", parent_code="molecular.page.lnp_weekly",
                sort_order=481, message="没有每周需求推送管理人权限"),
+        # 只登记，不进角色包。不能改备注，不进未读，不能代替编辑。
+        action("molecular.lnp_order.manage", "抗原LNP下单管理人", resource="lnp_order", action="manage",
+               ui_key="molecular.lnp_order.manage_button", parent_code="molecular.page.lnp_order",
+               sort_order=482, message="没有抗原LNP下单管理人权限"),
+        action("molecular.mrna_library.manage", "mRNA库管理人", resource="mrna_library", action="manage",
+               ui_key="molecular.mrna_library.manage_button", parent_code="molecular.page.mrna_library",
+               sort_order=483, message="没有mRNA库管理人权限"),
         action("molecular.reference_drug.manage", "对照药合成模块管理人", resource="reference_drug", action="manage",
                ui_key="molecular.reference_drug.manage_button", parent_code="molecular.page.reference_drug",
                sort_order=479, message="没有对照药合成模块管理人权限"),

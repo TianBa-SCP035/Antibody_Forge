@@ -45,6 +45,7 @@ async function mount(t, name, services = {}) {
     useUserStore: () => ({ userInfo: { realName: '甲' } }),
     hasAccessCode: () => true,
     canManageModule: () => false,
+    canHold: () => false,
     ElMessage: { success() {}, warning: (text) => notices.push(text) },
     notifyApiError: (error) => notices.push(error.message),
     ...services,

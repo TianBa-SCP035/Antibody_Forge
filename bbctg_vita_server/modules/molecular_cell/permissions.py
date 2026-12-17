@@ -39,6 +39,7 @@ LIBRARY_MANAGE_TYPE_PERMISSIONS = {
 PHAGE_NGS_SAMPLE_PERMISSION = "molecular.library.phage_ngs.sample"
 # 混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 写死工号。
 # 不登记可授权码。文库页面、编辑、library.manage 和任何类型码都不会把这四类放开。
+# 入库管理人只在 NGS 入库记录页另走 inbound_record_closed_access，不写进下面两个工号集合。
 CLOSED_LIBRARY_SLICES = ("pooled_bcr", "pooled_barcode", "plasma_nano", "plasma_lite")
 CLOSED_LIBRARY_VIEW_JOBS = frozenset({"BJ1404", "BJ1405", "BJ1113", "BJ1275"})
 CLOSED_LIBRARY_EDIT_JOBS = frozenset({"BJ1404", "BJ1405"})
@@ -66,6 +67,23 @@ def closed_library_access(
     view = keys if job in CLOSED_LIBRARY_VIEW_JOBS else frozenset()
     edit = keys if job in CLOSED_LIBRARY_EDIT_JOBS else frozenset()
     return ClosedLibraryAccess(view=view, edit=edit)
+
+
+def inbound_record_closed_access(
+    permissions: Collection[str],
+    is_superuser: bool,
+    job_no: str | None = None,
+) -> ClosedLibraryAccess | None:
+    """NGS 入库记录页：持入库管理人码的人能看、传图、删除这四类，含浆细胞其它样品。
+
+    超级管理员仍不收窄。没有这个码的人与文库构建同一套工号名单。
+    不改 CLOSED_LIBRARY_VIEW_JOBS / CLOSED_LIBRARY_EDIT_JOBS，文库构建不走这里。
+    """
+    access = closed_library_access(permissions, is_superuser, job_no)
+    if access is None or INBOUND_MANAGE_PERMISSION not in set(permissions):
+        return access
+    keys = frozenset(CLOSED_LIBRARY_SLICES)
+    return ClosedLibraryAccess(view=keys, edit=keys)
 
 
 def closed_library_slice(build_type: str | None, sample_type: str | None) -> str | None:

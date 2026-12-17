@@ -45,6 +45,7 @@ from modules.molecular_cell.permissions import (
     PHAGE_NGS_SAMPLE_PERMISSION,
     ClosedLibraryAccess,
     closed_library_access,
+    inbound_record_closed_access,
     library_edit_scope,
     library_type_scope,
     phage_ngs_sample_only,
@@ -3845,6 +3846,247 @@ class LibraryOrderTests(DbTestCase):
 
         self.assertIsNone(closed_library_access(plate_perms, True, "BJ1113"))
         self.assertTrue(closed <= listed(None))
+
+    def test_inbound_manager_sees_closed_types_on_inbound_records(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        manage = "molecular.library_inbound.manage"
+        view = "molecular.library_inbound.view"
+        keeper_perms = [manage]
+        self.assertEqual(closed_library_access(keeper_perms, False, "BJ2667").view, frozenset())
+        self.assertEqual(closed_library_access(keeper_perms, False, "BJ2667").edit, frozenset())
+        opened = inbound_record_closed_access(keeper_perms, False, "BJ2667")
+        self.assertEqual(opened.view, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(opened.edit, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertIsNone(inbound_record_closed_access(keeper_perms, True, "BJ2667"))
+        outsider = inbound_record_closed_access([view], False, "BJ9999")
+        self.assertEqual(outsider.view, frozenset())
+        self.assertEqual(outsider.edit, frozenset())
+        ji_access = inbound_record_closed_access([view], False, "BJ1113")
+        self.assertEqual(ji_access.view, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(ji_access.edit, frozenset())
+
+        def actor(job_no, permissions):
+            return UserContext(
+                id=1,
+                username=job_no,
+                display_name=job_no,
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+                job_no=job_no,
+            )
+
+        keeper = actor("BJ2667", keeper_perms)
+        stranger = actor("BJ9999", [view])
+        ji = actor("BJ1113", [view])
+
+        def add_order(code, build_type, sample_type, status, batch_no, fridge, batch_key, inbound_on):
+            saved = service.save(self.db, {
+                "build_type": build_type,
+                "sample_type": sample_type,
+                "library_code": code,
+            })
+            row = self.db.get(MolecularLibraryOrder, saved["id"])
+            row.status = status
+            row.library_batch_no = batch_no
+            row.fridge_location = fridge
+            if batch_key:
+                self.db.add(MolecularLibraryInbound(
+                    order_id=row.id,
+                    library_code=code,
+                    fridge_location=fridge,
+                    library_batch_no=batch_no,
+                    inbound_on=inbound_on,
+                    batch_key=batch_key,
+                ))
+            self.db.commit()
+            return row
+
+        day10 = date(2026, 12, 10)
+        day14 = date(2026, 12, 14)
+        for index, code in enumerate(("H10A", "H10B")):
+            add_order(
+                code, service.BUILD_POOLED_BCR, None, service.STATUS_WAIT_INBOUND,
+                "LB-A", f"3-4-4-A{index + 1}", "IB-261210-FEF62D", day10,
+            )
+        for index in range(5):
+            add_order(
+                f"N14{index}", service.BUILD_PLASMA_NGS, service.SAMPLE_NANO, service.STATUS_WAIT_INBOUND,
+                "LB-N", f"3-4-4-B{index + 1}", "IB-261214-BFD13F", day14,
+            )
+        fe_status = {
+            0: service.STATUS_WAIT_INBOUND,
+            1: service.STATUS_WAIT_INBOUND,
+            2: service.STATUS_WAIT_INBOUND,
+            3: service.STATUS_CANCELLED,
+            4: service.STATUS_DONE,
+        }
+        fe_batch = {0: "BATCH-FE", 1: "BATCH-FE", 2: "BATCH-DAY", 3: "BATCH-FE", 4: "BATCH-FE"}
+        fe_rows = []
+        for index in range(12):
+            fe_rows.append(add_order(
+                f"H14{index:02d}",
+                service.BUILD_POOLED_BCR,
+                None,
+                fe_status.get(index, service.STATUS_WAIT_INBOUND),
+                fe_batch.get(index, "BATCH-REST"),
+                f"3-4-4-C{index + 1}" if index < 9 else f"3-4-5-C{index - 8}",
+                "IB-261214-FE1372",
+                day14,
+            ))
+        add_order(
+            "BC140", service.BUILD_POOLED_BARCODE, None, service.STATUS_WAIT_INBOUND,
+            "LB-C", "3-4-4-D1", "IB-261214-BARC01", day14,
+        )
+        blank = add_order(
+            "BL140", service.BUILD_PLASMA_NGS, None, service.STATUS_WAIT_INBOUND,
+            "LB-B", "3-4-4-D2", "IB-261214-BLANK1", day14,
+        )
+        add_order(
+            "PL140", service.BUILD_PLATE, None, service.STATUS_WAIT_INBOUND,
+            "LB-P", "3-4-4-D3", "IB-261214-PLATE1", day14,
+        )
+        bare = add_order(
+            "BARE1", service.BUILD_POOLED_BCR, None, service.STATUS_WAIT_INBOUND,
+            None, None, None, None,
+        )
+
+        def batch_counts(context):
+            groups = order_routes.inbound_records(self.db, context, None)["data"]["groups"]
+            return {
+                group["batch_key"]: len(group["items"])
+                for group in groups
+                if group.get("batch_key")
+            }
+
+        seen = batch_counts(keeper)
+        self.assertEqual(seen["IB-261210-FEF62D"], 2)
+        self.assertEqual(seen["IB-261214-BFD13F"], 5)
+        self.assertEqual(seen["IB-261214-FE1372"], 12)
+        self.assertEqual(seen["IB-261214-BARC01"], 1)
+        self.assertEqual(seen["IB-261214-BLANK1"], 1)
+        self.assertEqual(seen["IB-261214-PLATE1"], 1)
+        hidden = batch_counts(stranger)
+        self.assertEqual(hidden, {"IB-261214-PLATE1": 1})
+        ji_seen = batch_counts(ji)
+        self.assertEqual(ji_seen["IB-261210-FEF62D"], 2)
+        self.assertEqual(ji_seen["IB-261214-BFD13F"], 5)
+        self.assertEqual(ji_seen["IB-261214-FE1372"], 12)
+        self.assertNotIn("IB-261214-BLANK1", ji_seen)
+
+        library = order_routes.list_orders(
+            None,
+            self.db,
+            actor("BJ2667", ["molecular.page.library", "molecular.library.edit", manage]),
+            None,
+            False,
+        )["data"]
+        self.assertEqual({item["library_code"] for item in library["items"]}, {"PL140"})
+        self.assertEqual(library["total"], 1)
+        blocked = order_routes.inbound_orders(
+            order_routes.OrderIdsRequest(ids=[bare.id]),
+            self.db,
+            actor("BJ2667", ["molecular.library.edit", manage]),
+            None,
+        )["data"]
+        self.assertIn("没有权限", blocked["skipped"][0]["reason"])
+        self.assertIsNone(self.db.get(MolecularLibraryOrder, bare.id).fridge_location)
+
+        image_key = inbound.library_batch_image_key("IB-261214-FE1372", "BATCH-FE")
+        upload = UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))
+        day_upload = UploadFile(filename="day.png", file=io.BytesIO(b"day-bytes"))
+
+        def status_of(row_id):
+            self.db.expire_all()
+            return self.db.get(MolecularLibraryOrder, row_id).status
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                with self.assertRaises(NotFoundError):
+                    inbound.upload_images(
+                        self.db, image_key, [upload], scope=None, closed=order_routes._inbound_closed(stranger),
+                    )
+                saved = inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [UploadFile(filename="gel.png", file=io.BytesIO(b"png-bytes"))],
+                    scope=order_routes._edit_scope(keeper),
+                    closed=order_routes._inbound_closed(keeper),
+                )
+                self.assertEqual(status_of(fe_rows[0].id), service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(status_of(fe_rows[1].id), service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(status_of(fe_rows[2].id), service.STATUS_WAIT_INBOUND)
+                self.assertEqual(status_of(fe_rows[3].id), service.STATUS_CANCELLED)
+                self.assertEqual(status_of(fe_rows[4].id), service.STATUS_DONE)
+                inbound.upload_images(
+                    self.db,
+                    "IB-261214-FE1372",
+                    [day_upload],
+                    scope=order_routes._edit_scope(keeper),
+                    closed=order_routes._inbound_closed(keeper),
+                )
+                self.assertEqual(status_of(fe_rows[2].id), service.STATUS_WAIT_INBOUND)
+                image = self.db.get(MolecularLibraryInboundImage, saved["images"][0]["id"])
+                self.db.delete(image)
+                self.db.commit()
+                self.assertEqual(status_of(fe_rows[0].id), service.STATUS_AWAIT_HANDOFF)
+                again = inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [UploadFile(filename="gel2.png", file=io.BytesIO(b"png-again"))],
+                    scope=order_routes._edit_scope(keeper),
+                    closed=order_routes._inbound_closed(keeper),
+                )
+                name, path = inbound.image_file(
+                    self.db,
+                    again["images"][0]["id"],
+                    None,
+                    closed=order_routes._inbound_closed(keeper),
+                )
+                self.assertEqual(name, "gel2.png")
+                self.assertTrue(path.is_file())
+                with self.assertRaises(NotFoundError):
+                    inbound.image_file(
+                        self.db,
+                        again["images"][0]["id"],
+                        None,
+                        closed=order_routes._inbound_closed(stranger),
+                    )
+                with self.assertRaises(NotFoundError):
+                    inbound.upload_images(
+                        self.db, image_key, [upload], scope=None, closed=order_routes._inbound_closed(ji),
+                    )
+
+        listed = order_routes.inbound_records(self.db, keeper, None)["data"]["groups"]
+        first_batch = next(group for group in listed if group["batch_key"] == "IB-261210-FEF62D")
+        removed = inbound.delete_records(
+            self.db,
+            inbound_id=first_batch["items"][0]["inbound_id"],
+            scope=order_routes._edit_scope(keeper),
+            closed=order_routes._inbound_closed(keeper),
+        )
+        self.assertEqual(len(removed["deleted"]), 1)
+        self.db.expire_all()
+        reopened = self.db.get(MolecularLibraryOrder, removed["deleted"][0]["order_id"])
+        self.assertEqual(reopened.status, service.STATUS_WAIT_INBOUND)
+        self.assertIsNone(reopened.fridge_location)
+        self.assertEqual(batch_counts(keeper)["IB-261210-FEF62D"], 1)
+        with self.assertRaises(NotFoundError):
+            inbound.delete_records(
+                self.db,
+                inbound_id=first_batch["items"][1]["inbound_id"],
+                scope=None,
+                closed=order_routes._inbound_closed(stranger),
+            )
+        self.assertEqual(self.db.get(MolecularLibraryOrder, blank.id).status, service.STATUS_WAIT_INBOUND)
 
     def _info_order(self, **kwargs):
         row = MolecularLibraryOrder(

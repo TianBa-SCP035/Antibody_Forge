@@ -149,6 +149,12 @@ export const FIELDS = defineFields({
     max: 255,
     sheet: { minWidth: 180, wrap: true },
   },
+  remark: {
+    label: '备注',
+    type: 'textarea',
+    max: 1000,
+    list: shown({ minWidth: 180, align: 'left', tooltip: false }),
+  },
 })
 
 const SHEET_KEYS = [
@@ -218,6 +224,7 @@ const WORKBENCH_KEYS = [
   'build_finished_on',
   'linear_started_on',
   'linear_finished_on',
+  'remark',
 ]
 
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)

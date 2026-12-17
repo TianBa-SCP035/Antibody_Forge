@@ -194,6 +194,24 @@
         <ElTableColumn label="mRNA量" width="100" show-overflow-tooltip>
           <template #default="{ row }">{{ showText(row.mrna_amount) }}</template>
         </ElTableColumn>
+        <ElTableColumn label="备注" min-width="180" align="left">
+          <template #default="{ row }">
+            <OrderListCell
+              v-if="row.id && !row.sample"
+              :model-value="String(row.remark ?? '')"
+              label="备注"
+              multiline
+              detail="auto"
+              :editable="canEditRemark"
+              :maxlength="1000"
+              :detail-context="row.project_code || ''"
+              :detail-session="detailSession"
+              :save-detail="(value) => saveWeeklyRemark(row, value)"
+              @update:model-value="row.remark = $event"
+              @commit="saveWeeklyRemark(row)"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn v-if="canManage || canReject" label="操作" fixed="right" :width="canManage && canReject ? 172 : 108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup v-if="row.id && !row.sample">
@@ -456,6 +474,7 @@ import {
   generateLnpWeekly,
   importLnpWeeklyQc,
   rejectLnpWeekly,
+  saveLnpWeeklyRemark,
   LNP_WEEKLY_CONFIRM,
   LNP_WEEKLY_EDIT,
   LNP_WEEKLY_PAGE,
@@ -464,6 +483,7 @@ import {
   WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
   WorkbenchStatusEditor, useDrawerRouteGuard, workbenchHeaderMenuMixin, workbenchRowClickMixin,
 } from '#/components/workbench'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import { orderListHeaders } from '../orderListHeaders'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel } from '#/utils/downloadExcel'
@@ -528,10 +548,12 @@ export default {
     ElUpload,
     WorkbenchDrawer,
     WorkbenchStatusEditor,
+    OrderListCell,
   },
   setup() {
     useDrawerRouteGuard()
-    return { Delete, Download, Upload }
+    const detailSession = useOrderListDetailSession()
+    return { Delete, Download, Upload, detailSession }
   },
   data() {
     const today = new Date()
@@ -582,6 +604,7 @@ export default {
       returningId: null,
       returnRows: [],
       returnNotes: [],
+      remarkBaseline: new Map(),
     }
   },
   computed: {
@@ -617,6 +640,9 @@ export default {
     },
     canRunHeaderOps() {
       return this.canEdit || this.canManage
+    },
+    canEditRemark() {
+      return canManageModule(this.userInfo, 'molecular.lnp.manage')
     },
     canReject() {
       const job = String(this.userInfo.jobNo || this.userInfo.job_no || '').trim()
@@ -736,7 +762,26 @@ export default {
   },
   methods: {
     showPrepVolume,
+    async saveWeeklyRemark(row, value) {
+      if (!this.canEditRemark || !row?.id) return false
+      const next = value !== undefined ? value : (row.remark ?? '')
+      const expected = this.remarkBaseline.get(row.id) ?? ''
+      if (String(next ?? '') === String(expected ?? '')) return true
+      try {
+        const saved = await saveLnpWeeklyRemark({ id: row.id, remark: next === '' ? null : next })
+        const remark = saved?.remark ?? null
+        row.remark = remark
+        this.remarkBaseline.set(row.id, remark ?? '')
+        if (this.editingRow?.id === row.id) this.editingRow.remark = remark
+        return true
+      } catch (error) {
+        row.remark = this.remarkBaseline.get(row.id) || null
+        notifyApiError(error, { messages: { default: '保存备注失败' } })
+        return false
+      }
+    },
     prepareRouteLeave() {
+      if (this.detailSession && !this.detailSession.canLeave()) return false
       if (this.confirming || this.confirmingId || this.returnBatching || this.returningId
         || this.yieldCalculating || this.yieldCheckingOut || this.importing || this.generating
         || this.deletingId || this.rejectingId || this.exporting) {
@@ -822,6 +867,7 @@ export default {
       this.weekStart = data?.week_start || ''
       this.listQuery.page = data?.page || this.listQuery.page
       this.progress = data?.progress || null
+      this.remarkBaseline = new Map((this.list || []).filter((row) => row?.id).map((row) => [row.id, row.remark ?? '']))
       this.syncCheckedIds()
       if (!this.editingRow) return
       const fresh = this.list.find((item) => item.id === this.editingRow.id)

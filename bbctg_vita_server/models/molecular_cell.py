@@ -816,6 +816,7 @@ class MolecularMrnaStock(Base):
         onupdate=func.current_timestamp(),
         comment="更新时间",
     )
+    remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
 
     def to_dict(self) -> dict:
         data = {column.name: _format_value(getattr(self, column.name)) for column in self.__table__.columns}

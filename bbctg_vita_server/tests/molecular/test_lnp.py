@@ -34,7 +34,7 @@ from models.molecular_cell import (
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
-from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_service, location, order_service, weekly_routes, weekly_service
+from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_routes, library_service, location, order_service, weekly_routes, weekly_service
 from modules.molecular_cell.module_manage import can_manage
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
@@ -992,6 +992,80 @@ class LnpServiceTests(DbTestCase):
         )
         self.assertEqual(routed["data"]["remark"], "路由可以")
         self.assertEqual(routed["data"]["status"], "已确认")
+
+    def test_stock_remark_keeps_breaks_and_only_managers_write(self):
+        created = library_service.save(self.db, {
+            "target_name": "VISTA", "batch_no": "B-RM", "species": "人", "remark": "甲\n乙",
+        })
+        self.assertEqual(created["remark"], "甲\n乙")
+        self.assertIsNone(created["tube_count"])
+        with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+            library_service.save(
+                self.db,
+                {"id": created["id"], "remark": "不行", "species": "鼠"},
+                can_manage_remark=False,
+            )
+        self.db.rollback()
+        denied = self.db.get(MolecularMrnaStock, created["id"])
+        self.assertEqual(denied.remark, "甲\n乙")
+        self.assertEqual(denied.species, "人")
+        same = library_service.save(
+            self.db,
+            {"id": created["id"], "remark": "甲\n乙", "species": "猴"},
+            can_manage_remark=False,
+        )
+        self.assertEqual(same["remark"], "甲\n乙")
+        self.assertEqual(same["species"], "猴")
+        only = library_service.save(self.db, {"id": created["id"], "remark": "只改\n备注"})
+        self.assertEqual(only["remark"], "只改\n备注")
+        self.assertEqual(only["species"], "猴")
+        self.assertIsNone(only["tube_count"])
+        blank = library_service.save(self.db, {"id": created["id"], "remark": " \n "})
+        self.assertIsNone(blank["remark"])
+        with self.assertRaisesRegex(ValueError, "1000"):
+            library_service.save(self.db, {"id": created["id"], "remark": "备" * 1001, "species": "狗"})
+        self.db.rollback()
+        fresh = self.db.get(MolecularMrnaStock, created["id"])
+        self.assertIsNone(fresh.remark)
+        self.assertEqual(fresh.species, "猴")
+        empty = library_service.save(self.db, {"target_name": "PD1", "batch_no": "B-RM2"})
+        self.assertIsNone(empty["remark"])
+        self.assertNotIn("备注", library_service.STOCK_HEADERS)
+        self.assertNotIn("备注", library_service.STOCK_EXPORT_HEADERS)
+        self.assertNotIn("remark", [key for key, _label in weekly_service.EXPORT_COLUMNS])
+
+        actor = SimpleNamespace(display_name="测试员")
+        blocked_users = (
+            _user(["molecular.page.mrna_library", "molecular.mrna_library.edit"]),
+            _user(["molecular.lnp.manage"], is_superuser=True),
+            _user(["molecular.lnp_weekly.manage"]),
+        )
+        for blocked in blocked_users:
+            with self.assertRaisesRegex(ForbiddenError, "没有权限修改备注"):
+                library_routes.save_stock(
+                    library_routes.SaveRequest.model_validate({
+                        "id": created["id"], "remark": "路由不行", "species": "猫",
+                    }),
+                    self.db,
+                    actor,
+                    blocked,
+                )
+            self.db.rollback()
+        self.db.refresh(fresh)
+        self.assertIsNone(fresh.remark)
+        self.assertEqual(fresh.species, "猴")
+        for allowed in (
+            _user(["molecular.page.mrna_library"], job_no="BJ1404"),
+            _user(["molecular.lnp.manage"]),
+        ):
+            routed = library_routes.save_stock(
+                library_routes.SaveRequest.model_validate({"id": created["id"], "remark": "可\n改"}),
+                self.db,
+                actor,
+                allowed,
+            )
+            self.assertEqual(routed["data"]["remark"], "可\n改")
+            self.assertEqual(routed["data"]["species"], "猴")
 
     def test_location_inserts_only_a_larger_gap_and_warns_under_600(self):
         first = library_service.save(self.db, {

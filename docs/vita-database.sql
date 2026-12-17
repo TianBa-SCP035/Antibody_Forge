@@ -1560,6 +1560,7 @@ CREATE TABLE IF NOT EXISTS molecular_mrna_stock (
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  remark VARCHAR(1000) NULL COMMENT '备注',
   PRIMARY KEY (id),
   KEY idx_molecular_mrna_stock_library_no (library_no),
   KEY idx_molecular_mrna_stock_target (target_name)

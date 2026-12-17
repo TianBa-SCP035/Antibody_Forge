@@ -171,6 +171,21 @@
             <span v-else class="stamp-done">{{ row.linear_finished_on || '—' }}</span>
           </div>
         </template>
+        <template #remark="{ row }">
+          <OrderListCell
+            :model-value="String(row.remark ?? '')"
+            label="备注"
+            multiline
+            detail="auto"
+            :editable="canManage"
+            :maxlength="1000"
+            :detail-context="row.lnp_order_id || ''"
+            :detail-session="detailSession"
+            :save-detail="(value) => persistRowValue(row, 'remark', value)"
+            @update:model-value="row.remark = $event"
+            @commit="persistRow(row, 'remark')"
+          />
+        </template>
         <template v-if="canManage" #actions="{ row }">
           <WorkbenchRowActionGroup>
             <ElButton
@@ -454,6 +469,7 @@ import {
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { canManageModule } from '#/utils/molecularManage'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import { orderListHeaders } from '../orderListHeaders'
 import { FIELDS, LNP_ORDER_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE, WORKBENCH_COLUMNS } from './lnpOrderColumns.js'
 import { showPrepVolume } from './prepVolumeText.js'
@@ -547,10 +563,12 @@ export default {
     WorkbenchSheet,
     WorkbenchStatusEditor,
     WorkbenchViewToggle,
+    OrderListCell,
   },
   setup() {
     useDrawerRouteGuard()
-    return { Delete, Plus, View }
+    const detailSession = useOrderListDetailSession()
+    return { Delete, Plus, View, detailSession }
   },
   data() {
     return {
@@ -664,6 +682,7 @@ export default {
   methods: {
     showPrepVolume,
     async prepareRouteLeave() {
+      if (this.detailSession && !this.detailSession.canLeave()) return false
       if (this.creating || this.pulling || this.deletingId || this.stamping) {
         ElMessage.warning('操作正在处理，请完成后再切页')
         return false
@@ -877,7 +896,8 @@ export default {
       return this.saveOrderField(row, key, row[key] ?? '')
     },
     saveOrderField(row, key, value, fromBaseline = false) {
-      if (!this.canEdit || !row?.id || !this.editableKeys.has(key)) return
+      const allowed = key === 'remark' ? this.canManage : (this.canEdit && this.editableKeys.has(key))
+      if (!allowed || !row?.id) return false
       const id = row.id
       const pending = this.pendingSaves.get(id)
       const drawer = this.editingRow?.id === id
@@ -998,6 +1018,10 @@ export default {
     persistRow(row, key) {
       if (!row?.id) return null
       return this.saveOrderField(row, key, row[key] ?? '', true)
+    },
+    persistRowValue(row, key, value) {
+      row[key] = value
+      return this.persistRow(row, key)
     },
     saveSheetCells(cells, options) {
       const task = workbenchExcelMixin.methods.saveSheetCells.call(this, cells, options)

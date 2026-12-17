@@ -323,7 +323,8 @@ test('库存工作台和 Excel 默认展示列、顺序及表头筛选一致', (
   ]))
   const workbenchLabels = [...page.template.content.matchAll(/<ElTableColumn\b[^>]* label="([^"]+)"/g)]
     .map((match) => match[1]).filter((label) => label !== '操作')
-  assert.deepEqual(workbenchLabels, SHEET_KEYS.elements.map((item) => labels[item.value]))
+  assert.deepEqual(workbenchLabels, [...SHEET_KEYS.elements.map((item) => labels[item.value]), '备注'])
+  assert.equal(SHEET_KEYS.elements.some((item) => item.value === 'remark'), false)
   assert.equal(HEADER_MENU_COLUMNS.callee.name, 'headerMenuColumns')
   assert.deepEqual(headers.map((field) => field.key.name), keys)
   assert.deepEqual(headers.map((field) => topProps(field.value.properties.find((prop) => prop.key.name === 'header').value)), [

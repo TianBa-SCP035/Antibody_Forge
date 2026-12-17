@@ -60,7 +60,12 @@ test('下单工作台与 Excel 分开挂载，抽屉用普通紧凑尺寸', () =
   assert.match(text, /@reset="reset"/)
   assert.match(text, /saveBatch: batchSaveLnpOrders/)
   assert.match(source('lnpOrderColumns.js'), /lnpOrderSheet\.v1/)
-  assert.doesNotMatch(text, /key: 'remark'|label="备注"/)
+  assert.match(table, /#remark=/)
+  assert.doesNotMatch(sheet, /备注/)
+  const drawer = text.match(/<WorkbenchDrawer\b[\s\S]*?<\/WorkbenchDrawer>/)[0]
+  assert.doesNotMatch(drawer, /备注/)
+  const sheetKeys = source('lnpOrderColumns.js').match(/const SHEET_KEYS = \[([\s\S]*?)\]/)[1]
+  assert.doesNotMatch(sheetKeys, /remark/)
 })
 
 test('专用日期和只读列不能改，备注不在可编辑列里', () => {

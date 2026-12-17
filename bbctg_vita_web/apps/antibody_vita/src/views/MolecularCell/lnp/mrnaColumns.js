@@ -1,4 +1,4 @@
-import { createColumnOrder, defineFields, headerMenuColumns, sheetColumns } from '#/components/workbench'
+import { createColumnOrder, defineFields, headerMenuColumns, sheetColumns, workbenchColumns } from '#/components/workbench'
 
 export const MRNA_VIEW_PREFS_KEY = 'mrnaLibraryWorkbench.v1'
 export const MRNA_CATEGORIES = ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA']
@@ -105,6 +105,12 @@ export const FIELDS = defineFields({
     label: '库存预警',
     sheet: readonly('库存预警不能手改', 96),
   },
+  remark: {
+    label: '备注',
+    type: 'textarea',
+    max: 1000,
+    list: { show: true, minWidth: 180, align: 'left', tooltip: false },
+  },
 })
 
 const SHEET_KEYS = [
@@ -144,6 +150,7 @@ export const SHEET_EDITABLE = new Set([
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
+export const MRNA_WORKBENCH_REMARK = workbenchColumns(FIELDS, ['remark'])[0]
 export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS, {
   placeMissingAfter: { mrna_category: 'library_no', total_volume: 'tube_count' },
 })

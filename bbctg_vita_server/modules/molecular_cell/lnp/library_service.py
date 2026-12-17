@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.module_manage import reject_remark_change
 from core.errors import ConflictError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
 from models.molecular_cell import (
@@ -85,6 +86,10 @@ MRNA_CATEGORY_ERROR = "mRNA分类只能是 mRNA、mRNA加尾、mRNA-3340、mRNA�
 FIELDS = model_fields(_S, readonly=tuple(
     column.name for column in _S.__table__.columns if column.name not in (*EDITABLE, "locations", "inbound_total", "outbound_total")
 ))
+_REMARK = model_fields(
+    _S,
+    readonly=tuple(column.name for column in _S.__table__.columns if column.name != "remark"),
+)["remark"]
 
 
 def _next_request_no(db: Session) -> str:
@@ -308,7 +313,31 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _write_stocks(db: Session, items: list[dict[str, Any]], created_by: str | None) -> list[_S]:
+def _expected_remark(expected: Any) -> Any:
+    if not isinstance(expected, dict) or not isinstance(expected.get("remark"), str):
+        return expected
+    normalized = dict(expected)
+    normalized["remark"] = normalized["remark"].replace("\r\n", "\n").replace("\r", "\n")
+    return normalized
+
+
+def _cleaned_remark(row: _S | None, payload: dict[str, Any], *, can_manage_remark: bool) -> str | None:
+    """没带备注就不碰。带了才按换行清洗，没权且内容和库里不一样就整次拒绝。"""
+    if "remark" not in payload:
+        return None
+    current = None if row is None else row.remark
+    cleaned = clean_field(_REMARK, payload.get("remark"), keep_breaks=True)
+    reject_remark_change(can_manage_remark, current, cleaned)
+    return cleaned
+
+
+def _write_stocks(
+    db: Session,
+    items: list[dict[str, Any]],
+    created_by: str | None,
+    *,
+    can_manage_remark: bool = True,
+) -> list[_S]:
     payloads, row_ids = parse_batch_items(
         items,
         invalid_id_message="库存 ID 不正确",
@@ -323,11 +352,17 @@ def _write_stocks(db: Session, items: list[dict[str, Any]], created_by: str | No
     for payload in payloads:
         row_id = parse_row_id(payload.get("id"))
         row = locked[row_id] if row_id is not None else None
-        expected = payload.pop("_expected", None)
+        expected = _expected_remark(payload.pop("_expected", None))
         if row is not None and expected:
-            check_expected(serialize_stock(row), expected, fields=(*EDITABLE, "locations", "inbound_total"))
+            check_expected(
+                serialize_stock(row), expected,
+                fields=(*EDITABLE, "locations", "inbound_total", "remark"),
+            )
         prepared.append((row, payload))
-    written = [(_write_stock(db, row, payload, created_by), payload) for row, payload in prepared]
+    written = [
+        (_write_stock(db, row, payload, created_by, can_manage_remark=can_manage_remark), payload)
+        for row, payload in prepared
+    ]
     _reject_split_library_nos(db, written)
     return [row for row, _payload in written]
 
@@ -496,7 +531,15 @@ def _fill_tube_measures(db: Session, row: _S, payload: dict[str, Any], *, creati
     return _count_changed(previous, row.tube_count)
 
 
-def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_by: str | None) -> _S:
+def _write_stock(
+    db: Session,
+    row: _S | None,
+    payload: dict[str, Any],
+    created_by: str | None,
+    *,
+    can_manage_remark: bool = True,
+) -> _S:
+    remark = _cleaned_remark(row, payload, can_manage_remark=can_manage_remark)
     creating = row is None
     if row is None:
         target = clean_field(FIELDS["target_name"], payload.get("target_name")) if "target_name" in payload else None
@@ -511,6 +554,8 @@ def _write_stock(db: Session, row: _S | None, payload: dict[str, Any], created_b
         if _same_batch_exists(db, target, batch, row.id):
             raise ValueError("同一批同一靶点要放在同一条库存上")
     _apply_parts(row, payload)
+    if "remark" in payload:
+        row.remark = remark
     _maybe_fill_order_qty(db, row, payload, creating=creating)
     reallocate = _fill_tube_measures(db, row, payload, creating=creating)
     if "locations" in payload or reallocate:
@@ -543,18 +588,30 @@ def _sync_lnp_prep(db: Session) -> None:
     _sync_prep_statuses(db)
 
 
-def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
-    row = _write_stocks(db, [data or {}], created_by)[0]
+def save(
+    db: Session,
+    data: dict[str, Any],
+    created_by: str | None = None,
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
+    row = _write_stocks(db, [data or {}], created_by, can_manage_remark=can_manage_remark)[0]
     _commit_stock(db)
     _sync_lnp_prep(db)
     db.refresh(row)
     return serialize_stock(row)
 
 
-def save_batch(db: Session, items: list[dict[str, Any]], created_by: str | None = None) -> dict[str, Any]:
+def save_batch(
+    db: Session,
+    items: list[dict[str, Any]],
+    created_by: str | None = None,
+    *,
+    can_manage_remark: bool = True,
+) -> dict[str, Any]:
     """Excel 一次改多行。任一格不合法就整批不写。"""
     try:
-        saved = _write_stocks(db, items, created_by)
+        saved = _write_stocks(db, items, created_by, can_manage_remark=can_manage_remark)
         _commit_stock(db)
         _sync_lnp_prep(db)
     except Exception:

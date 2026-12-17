@@ -141,6 +141,23 @@
             </ElTag>
           </template>
         </ElTableColumn>
+        <ElTableColumn label="备注" :min-width="workbenchRemark.minWidth" align="left">
+          <template #default="{ row }">
+            <OrderListCell
+              :model-value="String(row.remark ?? '')"
+              label="备注"
+              multiline
+              detail="auto"
+              :editable="canManage"
+              :maxlength="1000"
+              :detail-context="row.library_no || row.target_name || ''"
+              :detail-session="detailSession"
+              :save-detail="(value) => persistRowValue(row, 'remark', value)"
+              @update:model-value="row.remark = $event"
+              @commit="persistRow(row, 'remark')"
+            />
+          </template>
+        </ElTableColumn>
         <ElTableColumn v-if="canManage" label="操作" fixed="right" width="108" align="center" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
@@ -444,8 +461,9 @@ import { hasAccessCode } from '#/utils/accessCode'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
 import { fetchFileBlob } from '#/utils/file-resource'
 import { canManageModule } from '#/utils/molecularManage'
+import OrderListCell, { useOrderListDetailSession } from '../OrderListCell.vue'
 import { orderListHeaders } from '../orderListHeaders'
-import { FIELDS, HEADER_MENU_COLUMNS, MRNA_CATEGORIES, MRNA_VIEW_PREFS_KEY, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
+import { FIELDS, HEADER_MENU_COLUMNS, MRNA_CATEGORIES, MRNA_VIEW_PREFS_KEY, MRNA_WORKBENCH_REMARK, SHEET_COLUMN_ORDER, SHEET_COLUMNS, SHEET_EDITABLE } from './mrnaColumns'
 
 const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
@@ -480,6 +498,7 @@ export default {
     WorkbenchHeaderMenu,
     WorkbenchSheet,
     WorkbenchViewToggle,
+    OrderListCell,
   },
   mixins: [
     listTableLockMixin,
@@ -503,11 +522,13 @@ export default {
   workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
   setup() {
     useDrawerRouteGuard()
-    return { Delete, Download, Plus, Tools, Upload, View }
+    const detailSession = useOrderListDetailSession()
+    return { Delete, Download, Plus, Tools, Upload, View, detailSession }
   },
   data() {
     return {
       viewPrefsStorageKey: MRNA_VIEW_PREFS_KEY,
+      workbenchRemark: MRNA_WORKBENCH_REMARK,
       excelRowSelectKey: 'id',
       showAdvancedOps: false,
       loading: false,
@@ -627,6 +648,7 @@ export default {
   },
   methods: {
     async prepareRouteLeave() {
+      if (this.detailSession && !this.detailSession.canLeave()) return false
       if (this.creating || this.deletingId || this.uploading || this.importingStock
         || this.importingCheckout || this.checkoutSubmitting) {
         ElMessage.warning('操作正在处理，请完成后再切页')
@@ -705,6 +727,7 @@ export default {
       return true
     },
     canEditField(_row, key) {
+      if (key === 'remark') return this.canManage
       return this.canEdit && (key === 'locations' || SHEET_EDITABLE.has(key))
     },
     drawerValueKeys(key) {

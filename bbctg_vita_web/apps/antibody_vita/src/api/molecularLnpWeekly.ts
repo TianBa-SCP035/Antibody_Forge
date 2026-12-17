@@ -42,6 +42,10 @@ export function importLnpWeeklyQc(file: File, weekStart: string) {
   });
 }
 
+export function saveLnpWeeklyRemark(data: { id: number; remark: string | null }) {
+  return requestClient.post(`${BASE}/remark`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function confirmLnpWeekly(id: number) {
   return requestClient.post(`${BASE}/confirm`, { id }, { timeout: 5000, ...skipGlobalErrorHandler });
 }

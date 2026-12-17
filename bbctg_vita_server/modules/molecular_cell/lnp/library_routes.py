@@ -103,8 +103,14 @@ def save_stock(
     data: SaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
-    return success(service.save(db, data.model_dump(exclude_unset=True), created_by=actor_name(current_user)))
+    return success(service.save(
+        db,
+        data.model_dump(exclude_unset=True),
+        created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "mrna_library"),
+    ))
 
 
 @router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit_quiet("删除mRNA库库存", "mrna_library")])
@@ -127,9 +133,15 @@ def save_stocks(
     data: BatchSaveRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
     payloads = [item.model_dump(exclude_unset=True) for item in data.items]
-    return success(service.save_batch(db, payloads, created_by=actor_name(current_user)))
+    return success(service.save_batch(
+        db,
+        payloads,
+        created_by=actor_name(current_user),
+        can_manage_remark=can_manage(context, "mrna_library"),
+    ))
 
 
 @router.post(

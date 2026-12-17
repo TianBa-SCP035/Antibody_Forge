@@ -536,12 +536,12 @@ def batch_save(
         _prepare_updates(row, item, can_manage_remark=can_manage_remark)
         for row, item in zip(rows, parsed)
     ]
-    for row, updates, item in zip(rows, changes, parsed):
+    for row, updates in zip(rows, changes):
         for key, value in updates.items():
             setattr(row, key, value)
         progress = updates.get("source_status")
-        # 进度和库里一样也同步：整屏打开、或再点当前这一项时值可能没变。
-        if item.get("sync_discovery") and progress in _SCREEN_PROGRESS:
+        # 列表、粘贴、整屏点选都是保存。这三项不看 sync_discovery，值没变也同步。
+        if progress in _SCREEN_PROGRESS:
             _sync_discovery_screen_progress(db, row.source_discovery_id, progress)
     db.flush()
     result = serialize_rows(db, rows)

@@ -1,8 +1,16 @@
 <template>
   <div class="workbench-list-page lnp-page" :class="{ 'is-list-table-locked': listTableLocked }">
-    <AdvancedOpsBar v-model="showAdvancedOps">
-      <ElButton @click="showAdvancedOps = false; openYield()">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
-      <ElButton :disabled="!weekStart || loading" @click="showAdvancedOps = false; openReturn()">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
+    <WorkbenchPageHeader
+      title="每周需求推送"
+      :subtitle="`当前周：${weekText}。周末默认显示下周。`"
+      :total="weekStart ? total : undefined"
+      :summary="weekStart && !total && !filtered ? '暂无数据' : ''"
+    >
+      <template #extra>
+        <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
+      </template>
+      <ElButton @click="openYield">{{ canEdit ? '得率计算' : '查看公式' }}</ElButton>
+      <ElButton :disabled="!weekStart || loading" @click="openReturn">{{ canEdit ? '回库' : '回库预览' }}</ElButton>
       <ElUpload
         v-if="canEdit"
         accept=".xlsx"
@@ -13,16 +21,6 @@
         <ElButton :icon="Upload" :loading="importing" title="按要打的日期、项目编号、靶点、种属匹配本周记录回填包封率、质控浓度、粒径；空单元格不覆盖">批量上传</ElButton>
       </ElUpload>
       <span v-if="canEdit" class="ops-inline-hint">批量上传按「日期 + 项目编号 + 靶点 + 种属」唯一匹配回填质控，空单元格不覆盖</span>
-    </AdvancedOpsBar>
-    <WorkbenchPageHeader
-      title="每周需求推送"
-      :subtitle="`当前周：${weekText}。周末默认显示下周。`"
-      :total="weekStart ? total : undefined"
-      :summary="weekStart && !total && !filtered ? '暂无数据' : ''"
-    >
-      <template #extra>
-        <p v-if="progressText" class="confirm-progress" role="status">{{ progressText }}</p>
-      </template>
       <ElButton :icon="Download" :disabled="!weekStart || loading || !checkedIds.length" :loading="exporting" @click="exportSheet()">
         {{ canEdit ? '导出' : '下载副本' }}
       </ElButton>
@@ -38,9 +36,7 @@
 
     <WorkbenchKeywordFilter
       v-model="listQuery.keyword"
-      v-model:advanced="showAdvancedOps"
       v-bind="quickFilterBind"
-      :advanced-title="canEdit ? '高级操作：批量上传、回库与计算' : '高级操作：回库预览与查看公式'"
       placeholder="项目编号 / 关键词"
       title="搜索项目编号、靶点、种属、负责人、mRNA类型"
       @search="handleFilter"
@@ -439,7 +435,6 @@ import {
 } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
-import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchRowActionGroup from '#/components/workbench/WorkbenchRowActionGroup.vue'
@@ -517,7 +512,6 @@ export default {
   listFilterKey: 'lnpWeekly',
   mixins: [listTableLockMixin, listPageMixin, workbenchRowClickMixin, workbenchHeaderMenuMixin, orderListHeaders('lnp-weekly', HEADER_COLUMNS)],
   components: {
-    AdvancedOpsBar,
     WorkbenchHeaderFilterChip,
     WorkbenchHeaderLabel,
     WorkbenchHeaderMenu,
@@ -551,7 +545,6 @@ export default {
     yearChoices.sort((left, right) => left - right)
     return {
       loading: false,
-      showAdvancedOps: false,
       generating: false,
       exporting: false,
       confirming: false,

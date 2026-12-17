@@ -12,7 +12,7 @@ import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerM
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
 import { groupDetectionFiles, sequencingFiles } from './detectionFiles.js'
-import { storedWellTotal, wellTotal } from './productPlate.js'
+import { platePairKey, storedWellTotal, wellTotal } from './productPlate.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
 const hooks = registerHooks({
@@ -904,4 +904,78 @@ test('附件无路径的旧记录可独立下载，只有编辑者能写，换�
   pending.resolve({ id: 2, files: list })
   await uploading
   assert.deepEqual(calls, ['下载', 2])
+})
+
+function productVm(extra = {}) {
+  const page = optionsOf(product, { platePairKey })
+  const vm = {
+    ...page.data(),
+    ...page.methods,
+    embedded: true,
+    modelValue: true,
+    row: { id: 46, files: [] },
+    canEdit: false,
+    ...extra,
+  }
+  for (const [key, get] of Object.entries(page.computed || {})) {
+    Object.defineProperty(vm, key, { get, configurable: true })
+  }
+  return vm
+}
+
+function numberMatrix() {
+  const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  matrix[0][7] = 63
+  matrix[0][8] = 59
+  matrix[1][7] = 59
+  matrix[1][8] = 71
+  return matrix
+}
+
+test('对照板没有可视化图前缀也能配上，只有一边数据时不摆出空的 ELISA 或 FACS', () => {
+  const template = product.template.content
+  assert.match(template, /v-if="showEmbeddedElisa"/)
+  assert.match(template, /v-if="showEmbeddedFacs"/)
+  assert.match(template, /v-if="showEmbeddedElisa && showEmbeddedFacs"/)
+  assert.match(template, /embedded && showEmbeddedElisa && assayView === 'elisa'/)
+  assert.match(template, /!embedded \|\| \(showEmbeddedFacs && assayView === 'facs'\)/)
+  const files = [
+    { id: 46, product_upload: true, original_name: '可视化图_TFR1-H-BC-60_261210.png' },
+    { id: 403, product_upload: true, original_name: 'TFR1-H-对照板.png' },
+    { id: 49, product_upload: true, original_name: '热图_TFR1-H-BC-60_261210.csv' },
+    { id: 404, product_upload: true, original_name: '热图_TFR1-H-对照板.csv' },
+  ]
+  const paired = productVm({ row: { id: 46, files } })
+  assert.equal(paired.pairedImage({ original_name: '热图_TFR1-H-对照板.csv' }).id, 403)
+  assert.equal(paired.pairedImage({ original_name: '热图_TFR1-H-BC-60_261210.csv' }).id, 46)
+  assert.equal(paired.isFacsControl({ original_name: '热图_TFR1-H-对照板.csv' }), true)
+
+  const facsOnly = productVm({ row: { id: 46, files } })
+  facsOnly.facsReads = [{ file_id: 404, original_name: '热图_TFR1-H-对照板.csv', matrix: numberMatrix() }]
+  facsOnly.elisaReads = []
+  facsOnly.elisa = []
+  assert.equal(facsOnly.showEmbeddedElisa, false)
+  assert.equal(facsOnly.showEmbeddedFacs, true)
+  facsOnly.syncAssayView()
+  assert.equal(facsOnly.assayView, 'facs')
+
+  const elisaOnly = productVm()
+  elisaOnly.elisaReads = [{ file_id: 8, original_name: '吸光度.csv', absorbance: { matrix: numberMatrix() } }]
+  elisaOnly.facsReads = []
+  elisaOnly.elisa = []
+  assert.equal(elisaOnly.showEmbeddedElisa, true)
+  assert.equal(elisaOnly.showEmbeddedFacs, false)
+  elisaOnly.assayView = 'facs'
+  elisaOnly.syncAssayView()
+  assert.equal(elisaOnly.assayView, 'elisa')
+
+  const both = productVm()
+  both.elisaReads = [{ file_id: 8, original_name: '吸光度.csv', absorbance: { matrix: numberMatrix() } }]
+  both.facsReads = [{ file_id: 9, original_name: '热图.csv', matrix: numberMatrix() }]
+  both.elisa = []
+  assert.equal(both.showEmbeddedElisa, true)
+  assert.equal(both.showEmbeddedFacs, true)
+  both.assayView = 'facs'
+  both.syncAssayView()
+  assert.equal(both.assayView, 'facs')
 })

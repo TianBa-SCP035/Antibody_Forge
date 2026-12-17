@@ -371,9 +371,231 @@ export function detectionResultBook({ plates, plateNos, controls, threshold, tar
   }
 }
 
-/** 可视化图和热图配对：先去掉开头的「可视化图_」或「热图_」，再去掉扩展名。 */
+/** 可视化图和热图配对：先去掉开头的「可视化图_」或「热图_」，再去掉扩展名。没有前缀的对照板图同样能对上。 */
 export function platePairKey(name) {
   const stripped = String(name || '').trim().replace(/^(?:可视化图_|热图_)/, '')
   const dot = stripped.lastIndexOf('.')
   return (dot > 0 ? stripped.slice(0, dot) : stripped).trim()
+}
+
+function plateInk(red, green, blue, alpha) {
+  if (alpha < 180) return false
+  const max = Math.max(red, green, blue)
+  const min = Math.min(red, green, blue)
+  return max < 165 && max - min < 32
+}
+
+function plateColor(red, green, blue, alpha) {
+  if (alpha < 180) return false
+  const max = Math.max(red, green, blue)
+  const min = Math.min(red, green, blue)
+  return max > 70 && max - min > 28
+}
+
+function inkLineCenters(scores, minScore) {
+  const centers = []
+  let start = -1
+  let peak = -1
+  let peakScore = 0
+  for (let index = 0; index <= scores.length; index += 1) {
+    const hit = index < scores.length && scores[index] >= minScore
+    if (hit) {
+      if (start < 0) {
+        start = index
+        peak = index
+        peakScore = scores[index]
+      } else if (scores[index] > peakScore) {
+        peak = index
+        peakScore = scores[index]
+      }
+    } else if (start >= 0) {
+      centers.push(peak)
+      start = -1
+      peakScore = 0
+    }
+  }
+  const merged = []
+  for (const center of centers) {
+    if (!merged.length || center - merged[merged.length - 1] > 3) merged.push(center)
+    else merged[merged.length - 1] = (merged[merged.length - 1] + center) / 2
+  }
+  return merged
+}
+
+function gapScore(lines) {
+  if (!lines || lines.length < 2) return Infinity
+  let total = 0
+  for (let index = 1; index < lines.length; index += 1) total += lines[index] - lines[index - 1]
+  const average = total / (lines.length - 1)
+  if (average < 10) return Infinity
+  let deviation = 0
+  for (let index = 1; index < lines.length; index += 1) {
+    deviation += Math.abs(lines[index] - lines[index - 1] - average)
+  }
+  return (deviation / (lines.length - 1)) / average
+}
+
+function chooseWellLines(centers, cellCount, isLabelBand) {
+  const need = cellCount + 1
+  let best = null
+  for (let index = 0; index + need <= centers.length; index += 1) {
+    const lines = centers.slice(index, index + need)
+    const score = gapScore(lines)
+    if (score > 0.12 || isLabelBand(lines[0], lines[1])) continue
+    if (!best || score < best.score) best = { lines, score, index }
+  }
+  if (best) return best.lines
+  for (let index = 0; index + need <= centers.length; index += 1) {
+    const lines = centers.slice(index, index + need)
+    const score = gapScore(lines)
+    if (score > 0.12 || !isLabelBand(lines[0], lines[1])) continue
+    const pitch = (lines[lines.length - 1] - lines[0]) / cellCount
+    const next = centers[index + need]
+    if (next == null || pitch < 10 || Math.abs(next - lines[lines.length - 1] - pitch) / pitch > 0.2) continue
+    const shifted = [...lines.slice(1), next]
+    if (gapScore(shifted) > 0.12 || isLabelBand(shifted[0], shifted[1])) continue
+    return shifted
+  }
+  return null
+}
+
+function bandInk(read, x0, y0, x1, y1, splitRows) {
+  let colored = 0
+  let dark = 0
+  const spanX = x1 - x0
+  const spanY = y1 - y0
+  if (spanX < 2 || spanY < 2) return { colored: 0, dark: 0 }
+  if (splitRows) {
+    for (let y = y0; y < y1; y += 1) {
+      let ink = 0
+      let color = 0
+      for (let x = x0; x < x1; x += 1) {
+        const pixel = read(x, y)
+        if (pixel === 'color') color += 1
+        else if (pixel === 'ink') ink += 1
+      }
+      colored += color
+      if (ink < spanX * 0.45) dark += ink
+    }
+    return { colored, dark }
+  }
+  const colInk = Array(spanX).fill(0)
+  const colColor = Array(spanX).fill(0)
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const pixel = read(x, y)
+      if (pixel === 'color') colColor[x - x0] += 1
+      else if (pixel === 'ink') colInk[x - x0] += 1
+    }
+  }
+  for (let index = 0; index < spanX; index += 1) {
+    colored += colColor[index]
+    if (colInk[index] < spanY * 0.45) dark += colInk[index]
+  }
+  return { colored, dark }
+}
+
+function bandIsLabel(read, x0, y0, x1, y1, parts, splitRows) {
+  const spanX = x1 - x0
+  const spanY = y1 - y0
+  if (spanX < 8 || spanY < 8) return false
+  const padX = Math.max(1, Math.floor(spanX * 0.01))
+  const padY = Math.max(1, Math.floor(spanY * 0.08))
+  const ix0 = x0 + padX
+  const ix1 = x1 - padX
+  const iy0 = y0 + padY
+  const iy1 = y1 - padY
+  if (ix1 <= ix0 || iy1 <= iy0) return false
+  let glyphs = 0
+  let plots = 0
+  for (let part = 0; part < parts; part += 1) {
+    const px0 = splitRows ? ix0 : ix0 + Math.floor(((ix1 - ix0) * part) / parts)
+    const px1 = splitRows ? ix1 : ix0 + Math.floor(((ix1 - ix0) * (part + 1)) / parts)
+    const py0 = splitRows ? iy0 + Math.floor(((iy1 - iy0) * part) / parts) : iy0
+    const py1 = splitRows ? iy0 + Math.floor(((iy1 - iy0) * (part + 1)) / parts) : iy1
+    const ink = bandInk(read, px0, py0, px1, py1, splitRows)
+    if (ink.colored >= 4) plots += 1
+    else if (ink.dark >= 6) glyphs += 1
+  }
+  return plots === 0 && glyphs >= Math.max(3, Math.ceil(parts * 0.3))
+}
+
+/**
+ * 国产流式图的孔格。黑线格子是 8×12，列号在上面、行号在左边。
+ * 量到标签那一行或那一列就丢掉，不把勾盖到列号和行号上。量不准返回 null。
+ */
+export function plateGridBox(width, height, data, debug) {
+  const fail = (reason) => {
+    if (debug) debug.reason = reason
+    return null
+  }
+  if (width < 80 || height < 60 || !data || data.length < width * height * 4) return fail('size')
+  const read = (x, y) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return ''
+    const offset = (y * width + x) * 4
+    const red = data[offset]
+    const green = data[offset + 1]
+    const blue = data[offset + 2]
+    const alpha = data[offset + 3]
+    if (plateColor(red, green, blue, alpha)) return 'color'
+    if (plateInk(red, green, blue, alpha)) return 'ink'
+    return ''
+  }
+  const x0 = Math.floor(width * 0.2)
+  const x1 = Math.floor(width * 0.96)
+  const y0 = Math.floor(height * 0.14)
+  const y1 = Math.floor(height * 0.92)
+  const rowSpan = Math.max(1, x1 - x0)
+  const colSpan = Math.max(1, y1 - y0)
+  const rowScore = Array(height).fill(0)
+  const colScore = Array(width).fill(0)
+  for (let y = 0; y < height; y += 1) {
+    let count = 0
+    for (let x = x0; x < x1; x += 1) if (read(x, y) === 'ink') count += 1
+    rowScore[y] = count
+  }
+  for (let x = 0; x < width; x += 1) {
+    let count = 0
+    for (let y = y0; y < y1; y += 1) if (read(x, y) === 'ink') count += 1
+    colScore[x] = count
+  }
+  const horizontalCenters = inkLineCenters(rowScore, rowSpan * 0.5)
+  const verticalCenters = inkLineCenters(colScore, colSpan * 0.5)
+  if (horizontalCenters.length < 9 || verticalCenters.length < 13) {
+    return fail(`lines:h${horizontalCenters.length}v${verticalCenters.length}`)
+  }
+  const spanX0 = verticalCenters[0]
+  const spanX1 = verticalCenters[verticalCenters.length - 1]
+  const spanY0 = horizontalCenters[0]
+  const spanY1 = horizontalCenters[horizontalCenters.length - 1]
+  const horizontal = chooseWellLines(horizontalCenters, 8, (start, end) => (
+    bandIsLabel(read, spanX0, start, spanX1, end, 12, false)
+  ))
+  const vertical = chooseWellLines(verticalCenters, 12, (start, end) => (
+    bandIsLabel(read, start, spanY0, end, spanY1, 8, true)
+  ))
+  if (!horizontal || !vertical) return fail(`span:h${horizontal ? 1 : 0}v${vertical ? 1 : 0}`)
+  const cellWidth = (vertical[vertical.length - 1] - vertical[0]) / 12
+  const cellHeight = (horizontal[horizontal.length - 1] - horizontal[0]) / 8
+  const aspect = cellHeight ? cellWidth / cellHeight : 0
+  if (aspect < 0.7 || aspect > 1.45) return fail(`aspect:${aspect.toFixed(2)}`)
+  const box = {
+    top: (horizontal[0] / height) * 100,
+    left: (vertical[0] / width) * 100,
+    width: ((vertical[vertical.length - 1] - vertical[0]) / width) * 100,
+    height: ((horizontal[horizontal.length - 1] - horizontal[0]) / height) * 100,
+  }
+  const right = 100 - box.left - box.width
+  const bottom = 100 - box.top - box.height
+  if (box.top < 1 || box.top > 20 || box.left < 0.5 || box.left > 16) {
+    return fail(`edge:${box.top.toFixed(1)},${box.left.toFixed(1)}`)
+  }
+  if (box.width < 75 || box.width > 98 || box.height < 68 || box.height > 96) {
+    return fail(`size:${box.width.toFixed(1)}x${box.height.toFixed(1)}`)
+  }
+  if (right < 0 || right > 12 || bottom < 0 || bottom > 16) {
+    return fail(`margin:r${right.toFixed(1)}b${bottom.toFixed(1)}`)
+  }
+  if (debug) debug.reason = 'ok'
+  return box
 }

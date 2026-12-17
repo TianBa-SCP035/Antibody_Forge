@@ -187,16 +187,16 @@
       <div v-if="embedded" class="section-head assay-head">
         <div>
           <div class="assay-title-switch">
-            <button type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
-            <span>/</span>
-            <button type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
+            <button v-if="showEmbeddedElisa" type="button" :class="{ active: assayView === 'elisa' }" @click="assayView = 'elisa'">ELISA</button>
+            <span v-if="showEmbeddedElisa && showEmbeddedFacs">/</span>
+            <button v-if="showEmbeddedFacs" type="button" :class="{ active: assayView === 'facs' }" @click="assayView = 'facs'">FACS</button>
             <span>结果</span>
           </div>
-          <p v-if="assayView === 'elisa' || assayView === 'facs'" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
+          <p v-if="(showEmbeddedElisa && assayView === 'elisa') || (showEmbeddedFacs && assayView === 'facs')" class="product-card-sub">对照板固定显示，检测板可切换查看。</p>
         </div>
       </div>
 
-      <section v-if="embedded && assayView === 'elisa'" class="assay-block">
+      <section v-if="embedded && showEmbeddedElisa && assayView === 'elisa'" class="assay-block">
         <div class="plate-pair">
           <section class="product-card plate-card">
             <div class="section-head">
@@ -419,7 +419,7 @@
         </ElTabs>
       </section>
 
-      <section v-if="!embedded || assayView === 'facs'" class="assay-block">
+      <section v-if="!embedded || (showEmbeddedFacs && assayView === 'facs')" class="assay-block">
         <div class="section-head">
           <h3>FACS 结果</h3>
           <ElUpload v-if="editing" :show-file-list="false" accept=".xlsx,.xls,.csv,.png,.jpg,.jpeg,.gif,.webp,.pdf,.tif,.tiff,.fcs" :disabled="loading || loadFailed || saving || Boolean(uploading)" :http-request="uploadFacs">
@@ -612,70 +612,13 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
 const FACS_GRID_FALLBACK = { top: 10.6, left: 7.4, width: 90.6, height: 81.4 }
 
-function isPlateInk(red, green, blue, alpha) {
-  if (alpha < 180) return false
-  const max = Math.max(red, green, blue)
-  const min = Math.min(red, green, blue)
-  return max < 165 && max - min < 32
-}
-
-function inkLineCenters(scores, minScore) {
-  const centers = []
-  let start = -1
-  let peak = -1
-  let peakScore = 0
-  for (let index = 0; index <= scores.length; index += 1) {
-    const hit = index < scores.length && scores[index] >= minScore
-    if (hit) {
-      if (start < 0) {
-        start = index
-        peak = index
-        peakScore = scores[index]
-      } else if (scores[index] > peakScore) {
-        peak = index
-        peakScore = scores[index]
-      }
-    } else if (start >= 0) {
-      centers.push(peak)
-      start = -1
-      peakScore = 0
-    }
-  }
-  const merged = []
-  for (const center of centers) {
-    if (!merged.length || center - merged[merged.length - 1] > 3) merged.push(center)
-    else merged[merged.length - 1] = (merged[merged.length - 1] + center) / 2
-  }
-  return merged
-}
-
-function regularLineWindow(centers, count) {
-  if (centers.length < count) return null
-  let best = null
-  for (let index = 0; index + count <= centers.length; index += 1) {
-    const slice = centers.slice(index, index + count)
-    let total = 0
-    for (let cursor = 1; cursor < slice.length; cursor += 1) total += slice[cursor] - slice[cursor - 1]
-    const average = total / (slice.length - 1)
-    if (average < 10) continue
-    let deviation = 0
-    for (let cursor = 1; cursor < slice.length; cursor += 1) deviation += Math.abs(slice[cursor] - slice[cursor - 1] - average)
-    const score = (deviation / (slice.length - 1)) / average
-    if (!best || score <= best.score) {
-      best = { start: slice[0], end: slice[slice.length - 1], score }
-    }
-  }
-  if (!best || best.score > 0.12) return null
-  return best
-}
-
-// 孔格盖在可视化图的井上。图里的黑线是 8×12，列号和行号不在这张格子里。
+// 孔格盖在可视化图的 8×12 上。列号和行号在孔区外面，量进去就丢掉。
 function measurePlateGrid(image) {
   const width = image?.naturalWidth || 0
   const height = image?.naturalHeight || 0
@@ -692,42 +635,7 @@ function measurePlateGrid(image) {
   } catch {
     return null
   }
-  const { data } = frame
-  const ink = (x, y) => {
-    const offset = (y * width + x) * 4
-    return isPlateInk(data[offset], data[offset + 1], data[offset + 2], data[offset + 3])
-  }
-  const x0 = Math.floor(width * 0.2)
-  const x1 = Math.floor(width * 0.96)
-  const y0 = Math.floor(height * 0.14)
-  const y1 = Math.floor(height * 0.92)
-  const rowSpan = Math.max(1, x1 - x0)
-  const colSpan = Math.max(1, y1 - y0)
-  const rowScore = Array(height).fill(0)
-  const colScore = Array(width).fill(0)
-  for (let y = 0; y < height; y += 1) {
-    let count = 0
-    for (let x = x0; x < x1; x += 1) if (ink(x, y)) count += 1
-    rowScore[y] = count
-  }
-  for (let x = 0; x < width; x += 1) {
-    let count = 0
-    for (let y = y0; y < y1; y += 1) if (ink(x, y)) count += 1
-    colScore[x] = count
-  }
-  const horizontal = regularLineWindow(inkLineCenters(rowScore, rowSpan * 0.5), 9)
-  const vertical = regularLineWindow(inkLineCenters(colScore, colSpan * 0.5), 13)
-  if (!horizontal || !vertical) return null
-  const cellWidth = (vertical.end - vertical.start) / 12
-  const cellHeight = (horizontal.end - horizontal.start) / 8
-  const aspect = cellHeight ? cellWidth / cellHeight : 0
-  if (aspect < 0.7 || aspect > 1.45) return null
-  return {
-    top: (horizontal.start / height) * 100,
-    left: (vertical.start / width) * 100,
-    width: ((vertical.end - vertical.start) / width) * 100,
-    height: ((horizontal.end - horizontal.start) / height) * 100,
-  }
+  return plateGridBox(width, height, frame.data)
 }
 
 const PLATE_ROWS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
@@ -942,6 +850,20 @@ export default {
         { key: 'detection', title: '检测板', control: false, heat: this.activeFacsDetection },
       ]
     },
+    embeddedHasElisa() {
+      return (this.displayPlates || []).some((plate) => this.hasMatrix(plate))
+    },
+    embeddedHasFacs() {
+      return (this.facsReads || []).some((item) => this.facsHasMatrix(item) || Boolean(this.pairedImage(item)))
+    },
+    showEmbeddedElisa() {
+      if (!this.embeddedHasFacs) return true
+      return this.embeddedHasElisa
+    },
+    showEmbeddedFacs() {
+      if (!this.embeddedHasElisa) return true
+      return this.embeddedHasFacs
+    },
     shellBind() {
       if (this.embedded) return { class: 'product-embedded' }
       return {
@@ -1119,6 +1041,7 @@ export default {
         this.facsReads = (data?.facs_reads || []).map((item) => ({ ...item }))
         this.noteVersion(data)
         this.syncActivePlate()
+        this.syncAssayView()
         this.ensureFacsImages()
       } catch {
         // 文件已经传上，吸光度等下次打开再解析。
@@ -1320,7 +1243,13 @@ export default {
       this.syncActivePlate()
       this.savedSnapshot = this.serializeState()
       this.noteVersion(data)
+      this.syncAssayView()
       this.ensureFacsImages()
+    },
+    syncAssayView() {
+      if (!this.embedded) return
+      if (this.assayView === 'elisa' && !this.showEmbeddedElisa && this.showEmbeddedFacs) this.assayView = 'facs'
+      else if (this.assayView === 'facs' && !this.showEmbeddedFacs && this.showEmbeddedElisa) this.assayView = 'elisa'
     },
     mergePlateFileFields(plate, serverPlate, parseError = '') {
       if (!plate || !serverPlate) return

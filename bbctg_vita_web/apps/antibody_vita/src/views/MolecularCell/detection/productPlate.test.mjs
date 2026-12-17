@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('嵌入对照板列号上方固定标 NC、ISO、PC1、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, ['', 'NC', 'NC', '', 'ISO', 'ISO', '', 'PC1', 'PC1', '', 'PC2', 'PC2'])
@@ -291,4 +291,86 @@ test('可视化图和热图去掉前缀和扩展名后相同才配对', () => {
   assert.equal(platePairKey('TFR1-H-对照板.png'), 'TFR1-H-对照板')
   assert.equal(platePairKey('热图_TFR1-H-对照板.csv'), platePairKey('TFR1-H-对照板.png'))
   assert.notEqual(platePairKey('热图_TFR1-H-BC-62_261210.csv'), platePairKey('可视化图_TFR1-H-BC-60_261210.png'))
+})
+
+function rasterPlate({ width, height, labelCol, labelRow, originX, originY, cell }) {
+  const data = new Uint8ClampedArray(width * height * 4)
+  data.fill(255)
+  const set = (x, y, red, green, blue) => {
+    if (x < 0 || y < 0 || x >= width || y >= height) return
+    const offset = (y * width + x) * 4
+    data[offset] = red
+    data[offset + 1] = green
+    data[offset + 2] = blue
+    data[offset + 3] = 255
+  }
+  const wellX = originX + labelCol
+  const wellY = originY + labelRow
+  const xLines = Array.from({ length: 13 }, (_, index) => wellX + index * cell)
+  const yLines = Array.from({ length: 9 }, (_, index) => wellY + index * cell)
+  if (labelCol) xLines.unshift(originX)
+  if (labelRow) yLines.unshift(originY)
+  for (const y of yLines) {
+    for (let x = xLines[0]; x <= xLines[xLines.length - 1]; x += 1) set(x, y, 0, 0, 0)
+  }
+  for (const x of xLines) {
+    for (let y = yLines[0]; y <= yLines[yLines.length - 1]; y += 1) set(x, y, 0, 0, 0)
+  }
+  if (labelRow) {
+    for (let column = 0; column < 12; column += 1) {
+      const x = wellX + column * cell + Math.floor(cell / 2)
+      const y = originY + Math.floor(labelRow / 2)
+      for (let dy = -2; dy <= 2; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) set(x + dx, y + dy, 0, 0, 0)
+      }
+    }
+  }
+  if (labelCol) {
+    for (let row = 0; row < 8; row += 1) {
+      const x = originX + Math.floor(labelCol / 2)
+      const y = wellY + row * cell + Math.floor(cell / 2)
+      for (let dy = -2; dy <= 2; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) set(x + dx, y + dy, 0, 0, 0)
+      }
+    }
+  }
+  const plotX = wellX + 7 * cell + 8
+  const plotY = wellY + 8
+  for (let dy = 0; dy < 16; dy += 1) {
+    for (let dx = 0; dx < 12; dx += 1) set(plotX + dx, plotY + dy, 40, 80, 220)
+  }
+  return { data, wellX, wellY, right: wellX + 12 * cell, bottom: wellY + 8 * cell }
+}
+
+test('国产流式图的孔格丢掉列号行和行号列', () => {
+  const width = 640
+  const height = 480
+  const plate = rasterPlate({ width, height, labelCol: 28, labelRow: 22, originX: 40, originY: 48, cell: 44 })
+  const debug = {}
+  const box = plateGridBox(width, height, plate.data, debug)
+  assert.equal(debug.reason, 'ok')
+  assert.ok(box)
+  assert.ok(Math.abs(box.left - (plate.wellX / width) * 100) < 1.2)
+  assert.ok(Math.abs(box.top - (plate.wellY / height) * 100) < 1.2)
+  assert.ok(Math.abs(box.left + box.width - (plate.right / width) * 100) < 1.2)
+  assert.ok(Math.abs(box.top + box.height - (plate.bottom / height) * 100) < 1.2)
+  assert.ok(box.left > (40 / width) * 100 + 2)
+  assert.ok(box.top > (48 / height) * 100 + 2)
+
+  const equal = rasterPlate({ width: 720, height: 520, labelCol: 46, labelRow: 46, originX: 36, originY: 40, cell: 46 })
+  const equalDebug = {}
+  const equalBox = plateGridBox(720, 520, equal.data, equalDebug)
+  assert.equal(equalDebug.reason, 'ok')
+  assert.ok(equalBox)
+  assert.ok(Math.abs(equalBox.left - (equal.wellX / 720) * 100) < 1.2)
+  assert.ok(Math.abs(equalBox.top - (equal.wellY / 520) * 100) < 1.2)
+
+  const plain = rasterPlate({ width, height, labelCol: 0, labelRow: 0, originX: 48, originY: 56, cell: 44 })
+  const plainDebug = {}
+  const plainBox = plateGridBox(width, height, plain.data, plainDebug)
+  assert.equal(plainDebug.reason, 'ok')
+  assert.ok(plainBox)
+  assert.ok(Math.abs(plainBox.left - (plain.wellX / width) * 100) < 1.2)
+  assert.ok(Math.abs(plainBox.top - (plain.wellY / height) * 100) < 1.2)
+  assert.equal(plateGridBox(40, 40, new Uint8ClampedArray(16)), null)
 })

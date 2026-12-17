@@ -34,7 +34,7 @@ from models.molecular_cell import (
 from models.system import SysFeatureFlag
 from modules.auth.dependencies import get_current_user
 from modules.auth.permissions import PermissionRequirement, UserContext, get_user_context
-from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_routes, library_service, location, order_service, weekly_routes, weekly_service
+from modules.molecular_cell.lnp import amount, caption, drafts, handoff, library_routes, library_service, location, order_routes, order_service, weekly_routes, weekly_service
 from modules.molecular_cell.module_manage import can_manage
 from modules.molecular_cell.lnp.yield_formula import FormulaError, reverse_mrna
 from modules.molecular_cell.lnp.location import allocate_locations
@@ -4037,6 +4037,32 @@ class LnpManageGateTests(unittest.TestCase):
             self.assertTrue(can_manage(manager, key))
             self.assertTrue(can_manage(yang, key))
 
+    def test_stamp_and_pull_gates_are_manager_not_edit(self):
+        from modules.molecular_cell.lnp.order_routes import _require_edit_or_manage, _require_manage
+
+        for path in ("/stamp", "/pull"):
+            route = next(item for item in order_routes.router.routes if item.path == path)
+            deps = [dep.dependency for dep in route.dependencies]
+            self.assertIn(_require_manage, deps)
+            self.assertNotIn(_require_edit_or_manage, deps)
+        save = next(item for item in order_routes.router.routes if item.path == "/save")
+        save_deps = [dep.dependency for dep in save.dependencies]
+        self.assertIn(_require_edit_or_manage, save_deps)
+        self.assertNotIn(_require_manage, save_deps)
+
+        _require_manage(_user({"molecular.lnp.manage"}))
+        _require_manage(_user(set(), job_no="BJ1404"))
+        for blocked in (
+            _user({"molecular.page.lnp_order", "molecular.lnp_order.edit"}),
+            _user({"molecular.lnp.manage"}, is_superuser=True),
+            _user(set(), is_superuser=True),
+            _user({"molecular.lnp_weekly.manage"}),
+            _user(set(), job_no="BJ1308"),
+        ):
+            with self.assertRaises(HTTPException) as caught:
+                _require_manage(blocked)
+            self.assertEqual(caught.exception.status_code, 403)
+
     def test_reject_gate_is_three_job_numbers(self):
         self.assertTrue(weekly_service.can_reject_weekly("BJ1404"))
         self.assertTrue(weekly_service.can_reject_weekly(" BJ2300 "))
@@ -5044,6 +5070,8 @@ class LnpPermissionTests(DbTestCase):
         header_ops = {
             "qc/import", "yield/calculate", "yield/checkout", "return/confirm", "return/confirm-batch",
         }
+        # 记日期和从免疫方案带出只给管理人、总管理。编辑权和超管都不行。
+        manager_only = {("lnp_order", "stamp"), ("lnp_order", "pull")}
         actors = [
             ("page-only", self._make_client(pages), set()),
             ("edit-only", self._make_client(edits), set()),
@@ -5068,6 +5096,8 @@ class LnpPermissionTests(DbTestCase):
                             and module == "lnp_weekly"
                             and suffix in header_ops
                         )
+                        if (module, suffix) in manager_only:
+                            allowed = name in {"page-and-manage", "total-admin"}
                         if allowed:
                             self.assertEqual(resp.status_code, 200, resp.text)
                             write.assert_called_once()

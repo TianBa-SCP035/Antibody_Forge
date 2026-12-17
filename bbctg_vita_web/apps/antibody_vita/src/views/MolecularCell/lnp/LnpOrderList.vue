@@ -14,7 +14,7 @@
       :total="total"
       :summary="total ? '' : '暂无数据'"
     >
-      <ElButton v-if="canEdit" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
+      <ElButton v-if="canManage" :loading="pulling" @click="pullOrders">从免疫方案带出</ElButton>
       <ElButton v-if="canEdit" type="primary" :icon="Plus" :loading="creating" @click="createOrder">手动新建</ElButton>
     </WorkbenchPageHeader>
 
@@ -126,7 +126,7 @@
         <template #build_started_on="{ row }">
           <div class="stamp-cell" @click.stop>
             <ElButton
-              v-if="canEdit && !row.build_started_on"
+              v-if="canManage && !row.build_started_on"
               class="list-table-action-btn"
               plain
               :disabled="isStamping(row, 'build_start')"
@@ -138,7 +138,7 @@
         <template #build_finished_on="{ row }">
           <div class="stamp-cell" @click.stop>
             <ElButton
-              v-if="canEdit && !row.build_finished_on"
+              v-if="canManage && !row.build_finished_on"
               class="list-table-action-btn"
               plain
               :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
@@ -150,7 +150,7 @@
         <template #linear_started_on="{ row }">
           <div class="stamp-cell" @click.stop>
             <ElButton
-              v-if="canEdit && !row.linear_started_on"
+              v-if="canManage && !row.linear_started_on"
               class="list-table-action-btn"
               plain
               :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
@@ -162,7 +162,7 @@
         <template #linear_finished_on="{ row }">
           <div class="stamp-cell" @click.stop>
             <ElButton
-              v-if="canEdit && !row.linear_finished_on"
+              v-if="canManage && !row.linear_finished_on"
               class="list-table-action-btn"
               plain
               :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
@@ -241,7 +241,7 @@
         <template #cell-build_started_on="{ row }">
           <div class="stamp-cell" @mousedown.stop @click.stop>
             <ElButton
-              v-if="canEdit && !row.build_started_on"
+              v-if="canManage && !row.build_started_on"
               class="list-table-action-btn"
               plain
               :disabled="isStamping(row, 'build_start')"
@@ -253,7 +253,7 @@
         <template #cell-build_finished_on="{ row }">
           <div class="stamp-cell" @mousedown.stop @click.stop>
             <ElButton
-              v-if="canEdit && !row.build_finished_on"
+              v-if="canManage && !row.build_finished_on"
               class="list-table-action-btn"
               plain
               :disabled="!row.build_started_on || isStamping(row, 'build_finish')"
@@ -265,7 +265,7 @@
         <template #cell-linear_started_on="{ row }">
           <div class="stamp-cell" @mousedown.stop @click.stop>
             <ElButton
-              v-if="canEdit && !row.linear_started_on"
+              v-if="canManage && !row.linear_started_on"
               class="list-table-action-btn"
               plain
               :disabled="linearStartBlocked(row) || isStamping(row, 'linear_start')"
@@ -277,7 +277,7 @@
         <template #cell-linear_finished_on="{ row }">
           <div class="stamp-cell" @mousedown.stop @click.stop>
             <ElButton
-              v-if="canEdit && !row.linear_finished_on"
+              v-if="canManage && !row.linear_finished_on"
               class="list-table-action-btn"
               plain
               :disabled="!row.linear_started_on || isStamping(row, 'linear_finish')"
@@ -318,7 +318,7 @@
       <template #field="{ field }">
         <div v-if="field.key === 'progress' && editingRow" class="drawer-progress">
           <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.build_started_on) }">
-            <template v-if="canEdit && !editingRow.build_started_on">
+            <template v-if="canManage && !editingRow.build_started_on">
               <span class="progress-step-label">步骤 1</span>
               <ElButton
                 class="list-table-action-btn"
@@ -331,7 +331,7 @@
             <span v-else class="stamp-done">构建开始 {{ display('build_started_on') }}</span>
           </div>
           <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.build_finished_on) }">
-            <template v-if="canEdit && !editingRow.build_finished_on">
+            <template v-if="canManage && !editingRow.build_finished_on">
               <span class="progress-step-label">步骤 2</span>
               <ElButton
                 class="list-table-action-btn"
@@ -343,7 +343,7 @@
             <span v-else class="stamp-done">构建结束 {{ display('build_finished_on') }}</span>
           </div>
           <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.linear_started_on) }">
-            <template v-if="canEdit && !editingRow.linear_started_on">
+            <template v-if="canManage && !editingRow.linear_started_on">
               <span class="progress-step-label">步骤 3</span>
               <ElButton
                 class="list-table-action-btn"
@@ -355,7 +355,7 @@
             <span v-else class="stamp-done">线性开始 {{ display('linear_started_on') }}</span>
           </div>
           <div class="progress-step" :class="{ 'is-done': Boolean(editingRow.linear_finished_on) }">
-            <template v-if="canEdit && !editingRow.linear_finished_on">
+            <template v-if="canManage && !editingRow.linear_finished_on">
               <span class="progress-step-label">步骤 4</span>
               <ElButton
                 class="list-table-action-btn"
@@ -858,7 +858,7 @@ export default {
       if (next) return this.openDrawer(next)
     },
     async pullOrders() {
-      if (!this.canEdit || this.pulling) return
+      if (!this.canManage || this.pulling) return
       this.pulling = true
       try {
         if (!(await this.flushViewEdits())) return
@@ -1181,7 +1181,7 @@ export default {
       }
     },
     async stamp(row, action) {
-      if (!this.canEdit || !row?.id || this.stamping) return
+      if (!this.canManage || !row?.id || this.stamping) return
       const key = `${row.id}:${action}`
       this.stamping = key
       try {

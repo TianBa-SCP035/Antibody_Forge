@@ -23,6 +23,10 @@ def _require_edit_or_manage(context: UserContext = Depends(get_user_context)) ->
         context.require(EDIT_PERMISSION)
 
 
+def _require_manage(context: UserContext = Depends(get_user_context)) -> None:
+    require_module_manage(context, "lnp_order")
+
+
 class ListRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -100,7 +104,7 @@ class StampRequest(BaseModel):
 @router.post(
     "/stamp",
     dependencies=[
-        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("记录抗原LNP构建或线性日期", "lnp_order"),
+        require(PAGE_PERMISSION), Depends(_require_manage), audit_quiet("记录抗原LNP构建或线性日期", "lnp_order"),
     ],
 )
 def stamp_order(data: StampRequest, db: Session = Depends(get_db)) -> dict:
@@ -110,7 +114,7 @@ def stamp_order(data: StampRequest, db: Session = Depends(get_db)) -> dict:
 @router.post(
     "/pull",
     dependencies=[
-        require(PAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("从免疫方案带出LNP下单", "lnp_order"),
+        require(PAGE_PERMISSION), Depends(_require_manage), audit_quiet("从免疫方案带出LNP下单", "lnp_order"),
     ],
 )
 def pull_orders(

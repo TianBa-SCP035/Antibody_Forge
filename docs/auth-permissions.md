@@ -197,10 +197,10 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.page.reference_drug` | page | 对照药合成查询、下载六列模板、下载勾选行 |
 | `molecular.reference_drug.edit` | action | 下单、按模板上传、编辑普通字段。下单人另有限制，备注和管理操作仍按模块管理权限判断 |
 | `molecular.reference_drug.manage` | action | 对照药合成模块管理人：开始、结束、结题、删除。不进角色包，不授予 |
-| `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。这三页还没有开始、结束、交接。下单和 mRNA 库的删除只认这个码。每周删除还认 `molecular.lnp_weekly.manage`。不进角色包，不授予 |
+| `molecular.lnp.manage` | action | LNP-mRNA抗原制备模块管理人，三页共用。不是每周需求确认码。下单的从免疫方案带出和构建、线性四个日期，以及下单和 mRNA 库的删除，只认这个码。每周删除还认 `molecular.lnp_weekly.manage`。不进角色包，不授予 |
 | `molecular.lnp_weekly.manage` | action | 每周需求推送管理人。可删每周需求这一行，并可使用页头得率计算、回库、批量上传。不能代替编辑去做重新生成和正式导出。不管下单和 mRNA 库，不改备注，不进未读。不进角色包，不授予 |
 | `molecular.page.lnp_order` | page | 抗原 LNP-mRNA 下单查询 |
-| `molecular.lnp_order.edit` | action | 新建、修改、记日期、从免疫方案带出；需本页访问权限，原 LNP 管理能力可代替编辑码 |
+| `molecular.lnp_order.edit` | action | 新建、修改；需本页访问权限，原 LNP 管理能力可代替编辑码。记日期和从免疫方案带出不在这个码里 |
 | `molecular.page.mrna_library` | page | mRNA 库查询、下载模板；不含审核 |
 | `molecular.mrna_library.edit` | action | 入库、修改、申请出库、上传质控图；需本页访问权限，原 LNP 管理能力可代替编辑码 |
 | `molecular.mrna.checkout.review` | action | 进入出库审核页的 mRNA 块（列出、导出、通过、驳回），不授予细胞块列表、导出、质控和图片权限。不进默认角色权限包 |

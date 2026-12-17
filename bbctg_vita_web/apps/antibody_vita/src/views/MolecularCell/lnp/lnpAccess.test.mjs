@@ -75,6 +75,7 @@ async function display(vm, row) {
       return [
         children, slots.actions?.({ row }), slots.footer?.(), slots.reference?.(), slots['after-fields']?.(),
         ...(props.sections || []).flatMap(({ fields }) => fields.map((field) => slots.field({ field }))),
+        ...Object.entries(slots).filter(([slotName]) => slotName.startsWith('cell-')).flatMap(([, slot]) => slot({ row }) || []),
       ]
     })
   }
@@ -100,8 +101,9 @@ test('普通编辑须本页查看码加本页编辑码或模块管理；独立�
   assert.equal(weekly.create([weekly.view, weekly.edit]).canReject, false)
 })
 
-test('下单只读显示日期、类型和状态；有权时保留可复制的键盘触发器及日期操作', async () => {
+test('下单只读显示日期、类型和状态；编辑可改类型和状态，带出和四个日期只给管理人', async () => {
   const row = { id: 1, mrna_type: '示例类型', build_started_on: '2026-01-01' }
+  const gated = ['构建开始', '构建结束', '线性开始', '线性结束', '从免疫方案带出', '删除']
   const vm = order.create()
   const read = await display(vm, row)
   assert.deepEqual(read.buttons, ['显示字段', '恢复默认列序和显示字段'])
@@ -118,19 +120,63 @@ test('下单只读显示日期、类型和状态；有权时保留可复制的�
   vm.enqueueMrnaSave(row, '新类型')
   assert.equal(Object.keys(vm.mrnaQueued).length, 0)
   assert.equal(row.mrna_type, '示例类型')
-  const editor = order.create([order.view, order.edit], {
-    stampLnpOrder: ({ id }) => ({ id, build_finished_on: '2026-01-02' }),
-  })
+
+  const calls = []
+  const services = {
+    stampLnpOrder: ({ id }) => { calls.push('stamp'); return { id, build_finished_on: '2026-01-02' } },
+    pullLnpOrders: () => { calls.push('pull'); return { created: 0, updated: 0 } },
+  }
+  const editor = order.create([order.view, order.edit], services)
   const write = await display(editor, row)
   assert.match(write.html, /role="button" tabindex="0"/)
   assert.deepEqual(write.controls.ElPopover['trigger-keys'], ['Enter', 'NumpadEnter', 'Space'])
   assert.equal(write.controls.WorkbenchStatusEditor.editable, true)
-  assert.equal(write.buttons.filter((label) => label === '构建结束').length, 2)
-  assert.ok(write.buttons.includes('手动新建') && !write.buttons.includes('删除'))
-  editor.applyOrder(row)
-  editor.refreshAfterSave = (...keys) => keys
-  assert.deepEqual(await editor.stamp(row, 'build_finish'), ['build_finished_on', 'status'])
-  assert.equal(editor.editingRow.build_finished_on, '2026-01-02')
+  assert.ok(write.buttons.includes('手动新建'))
+  for (const label of gated) assert.equal(write.buttons.includes(label), false, label)
+  editor.viewMode = 'excel'
+  const editorSheet = await display(editor, row)
+  for (const label of gated) assert.equal(editorSheet.buttons.includes(label), false, `编辑 Excel ${label}`)
+  await editor.pullOrders()
+  await editor.stamp(row, 'build_finish')
+  assert.deepEqual(calls, [])
+
+  for (const [name, codes, info] of [
+    ['manager', [order.view, 'molecular.lnp.manage'], {}],
+    ['BJ1404', [order.view], { jobNo: 'BJ1404' }],
+    ['job_no', [order.view], { job_no: 'BJ1404' }],
+  ]) {
+    const allowed = order.create(codes, services, info)
+    const shown = await display(allowed, row)
+    assert.equal(shown.buttons.filter((label) => label === '构建结束').length, 2, name)
+    assert.ok(shown.buttons.includes('线性开始') && shown.buttons.includes('线性结束'), name)
+    assert.ok(shown.buttons.includes('从免疫方案带出') && shown.buttons.includes('删除'), name)
+    assert.equal(shown.controls.WorkbenchStatusEditor.editable, true, name)
+    allowed.viewMode = 'excel'
+    const sheet = await display(allowed, row)
+    assert.equal(sheet.buttons.filter((label) => label === '构建结束').length, 2, `${name} Excel`)
+    assert.ok(sheet.buttons.includes('从免疫方案带出'), name)
+  }
+
+  const superuser = order.create(
+    [order.view, order.edit, 'molecular.lnp.manage'],
+    services,
+    { isSuperuser: true, jobNo: 'BJ0001' },
+  )
+  const superView = await display(superuser, row)
+  for (const label of gated) assert.equal(superView.buttons.includes(label), false, `超管 ${label}`)
+  assert.equal(superView.controls.WorkbenchStatusEditor.editable, true)
+  assert.ok(superView.buttons.includes('手动新建'))
+  await superuser.pullOrders()
+  await superuser.stamp(row, 'build_finish')
+  assert.deepEqual(calls, [])
+
+  const manager = order.create([order.view, 'molecular.lnp.manage'], services)
+  manager.applyOrder(row)
+  manager.refreshAfterSave = (...keys) => keys
+  assert.deepEqual(await manager.stamp(row, 'build_finish'), ['build_finished_on', 'status'])
+  assert.equal(manager.editingRow.build_finished_on, '2026-01-02')
+  await manager.pullOrders()
+  assert.deepEqual(calls, ['stamp', 'pull'])
 })
 
 test('库存只读保留模板、详情及图片；单格、批量、入库、上传和出库均不发送', async () => {

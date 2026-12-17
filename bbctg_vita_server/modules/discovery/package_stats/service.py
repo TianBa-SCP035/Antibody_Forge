@@ -24,6 +24,7 @@ PROJECT_STATUSES = (
     "可补已挑未出结果",
     "已上机未挑选",
 )
+HANDLERS = ("汪梦俊", "苏正凤", "纪鑫")
 CONFIRMED = frozenset({"SUCCESS", "NO_DATA"})
 COUNT_FIELDS = affinity_bind.COUNT_FIELDS
 DEFAULT_SORT_FIELD = "human_existing_package_count"
@@ -241,8 +242,30 @@ def _apply_gaps(row: TargetProjectStatistics) -> None:
     )
 
 
+def _expedite(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if value in (0, 1):
+            return bool(value)
+        raise BusinessError("催加急只能勾选或不勾")
+    text_value = str(value or "").strip()
+    if text_value in {"", "0"}:
+        return False
+    if text_value == "1":
+        return True
+    raise BusinessError("催加急只能勾选或不勾")
+
+
 def save_business(db: Session, payload: dict) -> dict:
     row = _get_row(db, int(payload["id"]))
+    handler = None
+    if "handler" in payload:
+        handler = str(payload.get("handler") or "").strip()
+        if handler and handler not in HANDLERS:
+            raise BusinessError("处理人只能选汪梦俊、苏正凤、纪鑫")
+    expedite = _expedite(payload.get("expedite")) if "expedite" in payload else None
+    reopen = str(payload.get("immune_reopen") or "").strip() or None if "immune_reopen" in payload else None
     if "human_expected_package_count" in payload:
         row.human_expected_package_count = _count(payload["human_expected_package_count"], "人预期数据包")
     if "human_monkey_expected_package_count" in payload:
@@ -257,8 +280,12 @@ def save_business(db: Session, payload: dict) -> dict:
         if len(owner) > 64:
             raise BusinessError("负责人不能超过 64 个字")
         row.owner = owner or None
-    if "pm_feedback" in payload:
-        row.pm_feedback = str(payload.get("pm_feedback") or "").strip() or None
+    if "expedite" in payload:
+        row.expedite = expedite
+    if "immune_reopen" in payload:
+        row.immune_reopen = reopen
+    if "handler" in payload:
+        row.handler = handler or None
     _apply_gaps(row)
     db.commit()
     db.refresh(row)

@@ -511,6 +511,80 @@ class PackageStatsTests(DbTestCase):
         })
         self.assertEqual(res.json()["data"]["items"][0]["snum"], "B")
 
+    def test_feedback_fields_reject_other_names_and_stats_leave_them(self):
+        from modules.discovery.package_stats.routes import SaveRequest
+
+        row = self._row(pm_feedback="旧反馈", owner="甲")
+        row_id = row.id
+        pair = (row.snum, row.mouse_type)
+        parsed = SaveRequest.model_validate({
+            "id": row.id,
+            "pm_feedback": "不要搬",
+            "expedite": 1,
+            "immune_reopen": "  要开\n免疫  ",
+            "handler": " 苏正凤 ",
+        })
+        dumped = parsed.model_dump(exclude_unset=True)
+        self.assertNotIn("pm_feedback", dumped)
+        saved = service.save_business(self.db, dumped)
+        self.assertNotIn("pm_feedback", saved)
+        self.assertEqual((saved["expedite"], saved["immune_reopen"], saved["handler"]), (1, "要开\n免疫", "苏正凤"))
+        current = self.db.get(TargetProjectStatistics, row.id)
+        self.assertEqual(current.pm_feedback, "旧反馈")
+
+        cleared = SaveRequest.model_validate({
+            "id": row.id, "expedite": "", "immune_reopen": "  ", "handler": None,
+        }).model_dump(exclude_unset=True)
+        saved = service.save_business(self.db, cleared)
+        self.assertEqual(saved["expedite"], 0)
+        self.assertIsNone(saved["immune_reopen"])
+        self.assertIsNone(saved["handler"])
+
+        service.save_business(self.db, {"id": row.id, "expedite": True, "immune_reopen": "留着", "handler": "纪鑫"})
+        for bad in ("张琳", "汪梦", "纪鑫、苏正凤"):
+            with self.subTest(handler=bad):
+                with self.assertRaises(BusinessError):
+                    service.save_business(self.db, {"id": row.id, "handler": bad, "owner": "新人", "expedite": "是"})
+                self.db.rollback()
+        current = self.db.get(TargetProjectStatistics, row.id)
+        self.assertEqual(current.handler, "纪鑫")
+        self.assertEqual(current.owner, "甲")
+        self.assertTrue(current.expedite)
+        self.assertEqual(current.immune_reopen, "留着")
+        self.assertEqual(current.pm_feedback, "旧反馈")
+
+        with self.assertRaises(BusinessError):
+            service.save_business(self.db, {"id": row.id, "expedite": "催加急", "handler": "汪梦俊"})
+        self.db.rollback()
+        current = self.db.get(TargetProjectStatistics, row.id)
+        self.assertEqual(current.handler, "纪鑫")
+        self.assertTrue(current.expedite)
+
+        refreshed = service.refresh_row(self.db, row.id, fetcher=lambda *_: dict.fromkeys(service.COUNT_FIELDS, 1))
+        self.assertEqual(refreshed["item"]["expedite"], 1)
+        self.assertEqual(refreshed["item"]["immune_reopen"], "留着")
+        self.assertEqual(refreshed["item"]["handler"], "纪鑫")
+        self.assertNotIn("pm_feedback", refreshed["item"])
+        self._snapshot()
+
+        class Client:
+            def configured(self):
+                return True
+
+            def available_targets(self):
+                return [pair]
+
+            def package_statistics(self, *_args):
+                return dict.fromkeys(service.COUNT_FIELDS, 2)
+
+        service.run_batch(self.db, client=Client())
+        current = self.db.get(TargetProjectStatistics, row_id)
+        self.assertEqual(current.human_existing_package_count, 2)
+        self.assertEqual(current.handler, "纪鑫")
+        self.assertTrue(current.expedite)
+        self.assertEqual(current.immune_reopen, "留着")
+        self.assertEqual(current.pm_feedback, "旧反馈")
+
 
 if __name__ == "__main__":
     unittest.main()

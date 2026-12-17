@@ -61,6 +61,26 @@
           row-key="id"
           class="list-data-table"
         >
+          <ElTableColumn label="PM反馈，请在这里填写" fixed align="center" label-class-name="pm-feedback-group">
+            <ElTableColumn label="催加急" width="88" align="center">
+              <template #default="{ row }">
+                <span
+                  class="expedite-mark"
+                  :data-checked="row.expedite ? '1' : '0'"
+                  :aria-label="row.expedite ? '已勾选催加急' : '未勾选催加急'"
+                >{{ row.expedite ? '✓' : '' }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="没有功能抗体需要开免疫" width="220" label-class-name="pm-reopen">
+              <template #default="{ row }">
+                <span v-if="row.immune_reopen" class="immune-reopen">{{ row.immune_reopen }}</span>
+                <span v-else class="cell-caption">—</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="处理人" width="96" align="center">
+              <template #default="{ row }">{{ row.handler || '—' }}</template>
+            </ElTableColumn>
+          </ElTableColumn>
           <ElTableColumn label="靶点" width="156" fixed>
             <template #default="{ row }">
               <div class="target-heading">
@@ -172,9 +192,6 @@
               <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="PM 反馈信息" min-width="148" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.pm_feedback || '—' }}</template>
-          </ElTableColumn>
           <ElTableColumn v-if="canEdit" label="操作" width="148" fixed="right" align="center" class-name="action-column-cell">
             <template #default="{ row }">
               <div class="package-actions">
@@ -257,6 +274,18 @@
     >
       <p class="edit-context">{{ editor.title }}</p>
       <ElForm label-position="top" :disabled="saving" @submit.prevent>
+        <p class="pm-feedback-title">PM反馈，请在这里填写</p>
+        <ElFormItem label="催加急">
+          <ElCheckbox v-model="editor.draft.expedite" :true-value="1" :false-value="0" aria-label="催加急" />
+        </ElFormItem>
+        <ElFormItem label="没有功能抗体需要开免疫">
+          <ElInput v-model="editor.draft.immune_reopen" type="textarea" :autosize="{ minRows: 3, maxRows: 7 }" />
+        </ElFormItem>
+        <ElFormItem label="处理人">
+          <ElSelect v-model="editor.draft.handler" clearable :value-on-clear="''" placeholder="未填">
+            <ElOption v-for="item in handlerOptions" :key="item" :label="item" :value="item" />
+          </ElSelect>
+        </ElFormItem>
         <div class="package-edit-grid">
           <ElFormItem label="负责人">
             <ElSelect v-model="editor.draft.owner" clearable :value-on-clear="''" placeholder="未填">
@@ -272,9 +301,6 @@
             <ElInputNumber v-model="editor.draft[field.key]" :min="0" :precision="0" :value-on-clear="0" :controls="false" :aria-label="field.label" />
           </ElFormItem>
         </div>
-        <ElFormItem label="PM 反馈信息">
-          <ElInput v-model="editor.draft.pm_feedback" type="textarea" :autosize="{ minRows: 3, maxRows: 7 }" />
-        </ElFormItem>
       </ElForm>
       <template #footer>
         <ElButton :disabled="saving" @click="cancelEdit">取消</ElButton>
@@ -285,7 +311,7 @@
 </template>
 
 <script>
-import { ElButton, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
+import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElInput, ElInputNumber, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from 'element-plus'
 import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
@@ -336,12 +362,14 @@ function emptySummary() {
 }
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
 const OWNER_OPTIONS = ['张琳', '汪梦俊']
+const HANDLER_OPTIONS = ['汪梦俊', '苏正凤', '纪鑫']
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin],
   listFilterKey: 'discoveryPackageStats',
   components: {
     ElButton,
+    ElCheckbox,
     ElDialog,
     ElForm,
     ElFormItem,
@@ -381,6 +409,7 @@ export default {
       mouseOptions: ['RM', 'RL', 'RN'],
       projectStatuses: PROJECT_STATUSES,
       ownerOptions: OWNER_OPTIONS,
+      handlerOptions: HANDLER_OPTIONS,
     }
   },
   computed: {
@@ -578,7 +607,13 @@ export default {
     },
     edit(row) {
       if (!this.canEdit || this.editor || this.refreshing.has(row.id)) return
-      const original = { owner: row.owner || '', project_status: row.project_status || '', pm_feedback: row.pm_feedback || '' }
+      const original = {
+        owner: row.owner || '',
+        project_status: row.project_status || '',
+        expedite: row.expedite ? 1 : 0,
+        immune_reopen: row.immune_reopen || '',
+        handler: row.handler || '',
+      }
       for (const { key } of COUNT_FIELDS) original[key] = row[key]
       this.editor = {
         id: row.id,
@@ -925,6 +960,51 @@ html.dark .el-tag.target-tone-cell {
   line-height: 18px;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.list-data-table :deep(thead.is-group th.pm-feedback-group) {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--el-text-color-primary);
+  background: var(--el-color-warning-light-9);
+}
+
+.list-data-table :deep(th.pm-reopen .cell) {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.expedite-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: transparent;
+  font-size: 12px;
+  line-height: 1;
+  vertical-align: middle;
+  background: var(--el-fill-color-blank);
+  border: 1px solid var(--el-border-color);
+  border-radius: 2px;
+}
+
+.expedite-mark[data-checked="1"] {
+  color: #fff;
+  background: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.immune-reopen {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+
+.pm-feedback-title {
+  margin: 0 0 12px;
+  font-size: 18px;
+  font-weight: 700;
 }
 
 .list-data-table :deep(thead.is-group th.pkg-human) {

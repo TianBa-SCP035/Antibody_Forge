@@ -13,7 +13,7 @@ const imports = compileScript(descriptor, { id: filename }).scriptAst.filter(nod
 const script = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'return')
 const pageCode = 'discovery.page.package_stats'
 const editCode = 'discovery.package_stats.edit'
-const row = { id: 1, owner: '甲', pm_feedback: '原文', human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
+const row = { id: 1, owner: '甲', immune_reopen: '原文', expedite: 0, handler: '', human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function page({ edit = true, pageAccess = true, ...api } = {}) {
@@ -63,9 +63,9 @@ test('靶点列在名称旁展示类型标签，保留编号，缺少类型时�
   assert.ok(cell.includes("row.target_type.includes('分泌') ? 'target-tone-secreted' : 'target-tone-cell'"))
 })
 
-test('任务列平级显示，隐藏课题状态、统计状态和提示，保留 PM 反馈', () => {
+test('任务列平级显示，隐藏课题状态、统计状态和提示', () => {
   const table = descriptor.template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
-  for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力', 'PM 反馈信息']) {
+  for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力']) {
     assert.ok(table.includes(`label="${label}"`))
   }
   for (const key of ['immune_info', 'one_run_info', 'production_info', 'affinity_info']) {
@@ -163,16 +163,16 @@ test('独立草稿校验整数、离开拦截、失败重试；保存只发差�
   }
   assert.equal(writes.length, 0)
   vm.editor.draft.human_expected_package_count = 0
-  vm.editor.draft.pm_feedback = ' 修改 '
+  vm.editor.draft.immune_reopen = ' 修改 '
   assert.equal(vm.leave(), false)
   await vm.save()
-  assert.equal(vm.editor.draft.pm_feedback, ' 修改 ')
-  assert.equal(row.pm_feedback, '原文')
+  assert.equal(vm.editor.draft.immune_reopen, ' 修改 ')
+  assert.equal(row.immune_reopen, '原文')
   const pending = vm.save()
   vm.cancelEdit()
   await vm.save()
   assert.equal(writes.length, 2)
-  assert.deepEqual(writes[1], { id: 1, human_expected_package_count: 0, pm_feedback: '修改' })
+  assert.deepEqual(writes[1], { id: 1, human_expected_package_count: 0, immune_reopen: '修改' })
   saved.resolve()
   await pending
   await flush()
@@ -192,7 +192,7 @@ test('多行刷新各自结束，不吞其他行正在编辑的草稿，不自�
   const pending = vm.refresh({ id: 2 })
   await vm.refresh({ id: 2 })
   vm.edit(row)
-  vm.editor.draft.pm_feedback = '未保存'
+  vm.editor.draft.immune_reopen = '未保存'
   await vm.refresh({ id: 3 })
   assert.deepEqual([...vm.refreshing], [2])
   slow.resolve()
@@ -200,10 +200,47 @@ test('多行刷新各自结束，不吞其他行正在编辑的草稿，不自�
   await flush()
   assert.deepEqual(requests, [2, 3, '', ''])
   assert.equal(vm.refreshing.size, 0)
-  assert.equal(vm.editor.draft.pm_feedback, '未保存')
+  assert.equal(vm.editor.draft.immune_reopen, '未保存')
   assert.equal(vm.changed, true)
   vm.cancelEdit()
-  assert.equal(vm.list[0].pm_feedback, '原文')
+  assert.equal(vm.list[0].immune_reopen, '原文')
+})
+
+test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人', async () => {
+  const source = descriptor.template.content
+  const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
+  const groupAt = table.indexOf('label="PM反馈，请在这里填写"')
+  const targetAt = table.indexOf('label="靶点"')
+  assert.ok(groupAt >= 0 && groupAt < targetAt)
+  assert.match(table, /<ElTableColumn label="PM反馈，请在这里填写" fixed/)
+  for (const label of ['催加急', '没有功能抗体需要开免疫', '处理人']) {
+    assert.ok(table.includes(`label="${label}"`))
+  }
+  assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback/)
+  assert.doesNotMatch(table, /<El(?:Input|Select|Checkbox)/)
+  const dialog = source.match(/<ElDialog[\s\S]*<\/ElDialog>/)[0]
+  assert.ok(dialog.indexOf('PM反馈，请在这里填写') < dialog.indexOf('label="负责人"'))
+  assert.match(dialog, /v-model="editor\.draft\.expedite"[\s\S]*:true-value="1"[\s\S]*:false-value="0"/)
+  assert.ok(dialog.includes('v-model="editor.draft.immune_reopen"'))
+  assert.ok(dialog.includes('type="textarea"'))
+  assert.ok(dialog.includes('v-model="editor.draft.handler"'))
+  const writes = []
+  const vm = page({ savePackageStats: async payload => { writes.push(payload); return {} } })
+  assert.deepEqual(vm.handlerOptions, ['汪梦俊', '苏正凤', '纪鑫'])
+  assert.deepEqual(vm.ownerOptions, ['张琳', '汪梦俊'])
+  vm.edit({ ...row, expedite: 0, handler: '', immune_reopen: '' })
+  vm.editor.draft.expedite = 1
+  vm.editor.draft.immune_reopen = '第一行\n第二行'
+  vm.editor.draft.handler = '纪鑫'
+  await vm.save()
+  assert.deepEqual(writes[0], { id: 1, expedite: 1, immune_reopen: '第一行\n第二行', handler: '纪鑫' })
+  vm.edit({ ...row, expedite: 1, handler: '纪鑫', immune_reopen: '有字' })
+  vm.editor.draft.expedite = 0
+  vm.editor.draft.immune_reopen = '   '
+  vm.editor.draft.handler = ''
+  await vm.save()
+  await flush()
+  assert.deepEqual(writes[1], { id: 1, expedite: 0, immune_reopen: '', handler: '' })
 })
 
 test('列表使用已保存的上机汇总，只在点击时读取该行明细，翻页后丢弃旧请求', async () => {

@@ -31,7 +31,9 @@ class SaveRequest(BaseModel):
     human_monkey_expected_package_count: int | None = Field(default=None, ge=0)
     project_status: str | None = None
     owner: str | None = None
-    pm_feedback: str | None = None
+    expedite: int | str | bool | None = None
+    immune_reopen: str | None = None
+    handler: str | None = None
 
 
 class RowRequest(BaseModel):

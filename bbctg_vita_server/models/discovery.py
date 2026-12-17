@@ -643,6 +643,11 @@ class TargetProjectStatistics(Base):
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
     reminder: Mapped[str | None] = mapped_column(Text, comment="提示")
     pm_feedback: Mapped[str | None] = mapped_column(Text, comment="PM反馈信息")
+    expedite: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0"), comment="催加急"
+    )
+    immune_reopen: Mapped[str | None] = mapped_column(Text, comment="没有功能抗体需要开免疫")
+    handler: Mapped[str | None] = mapped_column(String(64), comment="处理人")
     statistics_time: Mapped[datetime | None] = mapped_column(
         mysql.DATETIME(fsp=3), comment="最近一次成功统计或确认无记录的时间"
     )
@@ -699,7 +704,9 @@ class TargetProjectStatistics(Base):
             "project_status": self.project_status,
             "owner": self.owner,
             "reminder": self.reminder,
-            "pm_feedback": self.pm_feedback,
+            "expedite": 1 if self.expedite else 0,
+            "immune_reopen": self.immune_reopen,
+            "handler": self.handler,
             "statistics_time": format_time(self.statistics_time),
             "statistics_status": self.statistics_status or "PENDING",
             "statistics_error": self.statistics_error,

@@ -39,6 +39,7 @@ async function mount(t, name, services = {}) {
   const notices = []
   const options = runInNewContext(`${code}\npage`, {
     ...bindings, ...Vue, ...Router, ...calendar, workbenchDrawerMixin, useDrawerRouteGuard,
+    useOrderListDetailSession: () => ({ canLeave: () => true }),
     orderListHeaders: () => ({}),
     showPrepVolume: String,
     useUserStore: () => ({ userInfo: { realName: '甲' } }),

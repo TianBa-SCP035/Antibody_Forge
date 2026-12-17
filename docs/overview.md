@@ -45,7 +45,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 抗体发现 · 噬菌体 | `/discovery/phage` | `/api/discovery/phage` | 独立表 `discovery_phage`，弹窗新增、列表筛选、三列质控附件上传和下载 |
 | 抗体发现 · NGS测序 | `/discovery/ngs` | `/api/discovery/ngs` | 文库构建之后的测序上机，送合成后进入合成与验证 |
 | 抗体检测 · 合成与验证 | `/discovery/synthesis-progress` | `/api/discovery/synthesis-progress` | 合成订单、到货及流式/亲和力初筛验证跟踪；One 库同步与比对 |
-| 抗体检测 · 分包统计 | `/discovery/package-stats` | `/api/discovery/package-stats` | 按靶点和鼠型查看人、人&猴数据包和在途任务。每天拉取分包计数，每 30 分钟保存 Vita 在途汇总和 ONE 上机任务总数。单行刷新同步更新两类统计，可编辑预期、负责人，以及钉在最左边的 PM 反馈（催加急、没有功能抗体需要开免疫、处理人） |
+| 抗体检测 · 分包统计 | `/discovery/package-stats` | `/api/discovery/package-stats` | 按靶点和鼠型查看人、人&猴数据包和在途任务。每天拉取分包计数，每 30 分钟保存 Vita 在途汇总和 ONE 上机任务总数。单行刷新同步更新两类统计，可编辑预期，以及钉在最左边的 PM 反馈（催加急、没有功能抗体需要开免疫、处理人可在格子里下拉）。页面不显示、不筛选、也不提交负责人 |
 | 抗体检测 · 亲和力检测、流式检测 | `/discovery/affinity-detection`、`/discovery/flow-detection` | 暂无 | 两个侧栏入口各自有查看权限和菜单开关。只显示未开放提示，不参与首页快捷导航或登录起始页选择 |
 | 抗体检测 · 流式待检测 | `/discovery/flow-pending` | `/api/discovery/synthesis-progress` | 在合成与验证页内切换，可直接返回。共用工单、权限和菜单开关，独立保存筛选；不显示亲和力列和负责人，不单列菜单 |
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |

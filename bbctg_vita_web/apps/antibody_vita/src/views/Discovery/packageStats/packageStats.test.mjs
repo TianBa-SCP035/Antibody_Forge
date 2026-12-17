@@ -42,7 +42,9 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.deepEqual(compileTemplate({ source, filename, id: filename }).errors, [])
   assert.match(source, /<WorkbenchKeywordFilter\b/)
   const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
-  assert.doesNotMatch(table, /<El(?:Input|Select)/)
+  const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.match(handlerColumn, /v-if="canEdit"/)
+  assert.doesNotMatch(table.replace(handlerColumn, ''), /<El(?:Input|Select|Checkbox)/)
   assert.match(table, /<ElTableColumn v-if="canEdit" label="操作"/)
   const vm = page({ edit: false })
   vm.listQuery.limit = 500
@@ -82,15 +84,16 @@ test('两类缺口单独筛选、重复点击取消；重置保留合法分页�
   const vm = page({ fetchPackageStats: async query => { calls.push(query); return { total: 0 } } })
   Object.assign(vm.listQuery, { page: 3, limit: 100, mouse_type: 'RN' })
   vm.keyword = ' 示例 '
-  vm.owner = ' 甲 '
+  vm.listQuery.owner = '甲'
   vm.setView('human')
   vm.setView('dual')
   vm.setView('dual')
   vm.reset()
   await flush()
   assert.deepEqual(calls.map(item => item.view), ['human', 'dual', 'all', 'all'])
-  assert.deepEqual(calls[0], { keyword: '示例', owner: '甲', mouse_type: 'RN', view: 'human', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
-  assert.deepEqual(calls[3], { keyword: '', owner: '', mouse_type: '', view: 'all', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
+  assert.equal(Object.hasOwn(calls[0], 'owner'), false)
+  assert.deepEqual(calls[0], { keyword: '示例', mouse_type: 'RN', view: 'human', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
+  assert.deepEqual(calls[3], { keyword: '', mouse_type: '', view: 'all', project_status: '', limit: 100, page: 1, sort_field: 'human_existing_package_count', sort_dir: 'desc' })
 })
 
 test('默认人现有包数降序，切换字段和方向回首页，翻页保留，重置恢复', async () => {
@@ -216,10 +219,19 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   for (const label of ['催加急', '没有功能抗体需要开免疫', '处理人']) {
     assert.ok(table.includes(`label="${label}"`))
   }
-  assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback/)
-  assert.doesNotMatch(table, /<El(?:Input|Select|Checkbox)/)
+  assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback|负责人/)
+  assert.doesNotMatch(table, /<El(?:Input|Checkbox)/)
+  const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.match(handlerColumn, /<ElSelect[\s\S]*v-if="canEdit"[\s\S]*clearable[\s\S]*saveHandler\(row, \$event\)[\s\S]*handlerOptions/)
+  assert.match(handlerColumn, /<span v-else>\{\{ row\.handler \|\| /)
+  assert.doesNotMatch(table.replace(handlerColumn, ''), /<ElSelect/)
+  for (const label of ['催加急', '没有功能抗体需要开免疫']) {
+    const column = table.match(new RegExp(`<ElTableColumn label="${label}"[\\s\\S]*?<\\/ElTableColumn>`))[0]
+    assert.doesNotMatch(column, /<El(?:Input|Select|Checkbox)/)
+  }
   const dialog = source.match(/<ElDialog[\s\S]*<\/ElDialog>/)[0]
-  assert.ok(dialog.indexOf('PM反馈，请在这里填写') < dialog.indexOf('label="负责人"'))
+  assert.doesNotMatch(dialog, /负责人/)
+  assert.ok(dialog.indexOf('PM反馈，请在这里填写') < dialog.indexOf('label="课题状态"'))
   assert.match(dialog, /v-model="editor\.draft\.expedite"[\s\S]*:true-value="1"[\s\S]*:false-value="0"/)
   assert.ok(dialog.includes('v-model="editor.draft.immune_reopen"'))
   assert.ok(dialog.includes('type="textarea"'))
@@ -227,7 +239,7 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   const writes = []
   const vm = page({ savePackageStats: async payload => { writes.push(payload); return {} } })
   assert.deepEqual(vm.handlerOptions, ['张琳', '汪梦俊', '苏正凤', '纪鑫'])
-  assert.deepEqual(vm.ownerOptions, ['张琳', '汪梦俊'])
+  assert.equal(vm.sortOptions.some(item => item.key === 'owner' || item.label === '负责人'), false)
   vm.edit({ ...row, expedite: 0, handler: '', immune_reopen: '' })
   vm.editor.draft.expedite = 1
   vm.editor.draft.immune_reopen = '第一行\n第二行'
@@ -241,6 +253,97 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   await vm.save()
   await flush()
   assert.deepEqual(writes[1], { id: 1, expedite: 0, immune_reopen: '', handler: '' })
+})
+
+test('处理人格子只提交处理人，其它名字不保存，弹窗也不提交负责人', async () => {
+  const writes = []
+  const warnings = []
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const vm = page({
+    ElMessage: { warning: text => warnings.push(text) },
+    savePackageStats: async payload => {
+      writes.push(payload)
+      if (payload.handler === '汪梦俊') await gate
+      return { handler: payload.handler ?? null }
+    },
+  })
+  assert.doesNotMatch(descriptor.script.content, /负责人/)
+  const current = { ...row, id: 7, handler: '纪鑫' }
+  await vm.saveHandler(current, '纪鑫')
+  await vm.saveHandler(current, '  别人 ')
+  assert.deepEqual(writes, [])
+  assert.deepEqual(warnings, ['处理人只能选张琳、汪梦俊、苏正凤、纪鑫'])
+  assert.equal(current.handler, '纪鑫')
+  await vm.saveHandler(current, ' 张琳 ')
+  assert.deepEqual(writes[0], { id: 7, handler: '张琳' })
+  assert.equal(current.handler, '张琳')
+  await vm.saveHandler(current, null)
+  assert.deepEqual(writes[1], { id: 7, handler: '' })
+  assert.equal(current.handler, '')
+
+  const pendingRow = { ...row, id: 9, handler: '' }
+  const pending = vm.saveHandler(pendingRow, '汪梦俊')
+  vm.edit(pendingRow)
+  assert.equal(vm.editor, null)
+  await vm.refresh(pendingRow)
+  assert.equal(vm.refreshing.size, 0)
+  await vm.saveHandler(pendingRow, '苏正凤')
+  assert.deepEqual(writes[2], { id: 9, handler: '汪梦俊' })
+  assert.equal(writes.length, 3)
+  release()
+  await pending
+  assert.equal(pendingRow.handler, '汪梦俊')
+
+  const errors = []
+  const failing = page({
+    savePackageStats: async () => { throw new Error('offline') },
+    notifyApiError() { errors.push('fail') },
+  })
+  const kept = { ...row, id: 8, handler: '纪鑫' }
+  await failing.saveHandler(kept, '苏正凤')
+  assert.equal(kept.handler, '纪鑫')
+  assert.deepEqual(errors, ['fail'])
+
+  const viewer = page({ edit: false, savePackageStats: async () => { throw new Error('no') } })
+  const locked = { ...row, handler: '纪鑫' }
+  await viewer.saveHandler(locked, '张琳')
+  assert.equal(locked.handler, '纪鑫')
+
+  vm.edit({ ...row, owner: '甲', handler: '' })
+  vm.editor.original.owner = '甲'
+  vm.editor.draft.owner = ''
+  vm.editor.draft.human_expected_package_count = 3
+  await vm.save()
+  await flush()
+  assert.deepEqual(writes[3], { id: 1, human_expected_package_count: 3 })
+  assert.equal(Object.hasOwn(writes[3], 'owner'), false)
+  assert.equal(vm.editor, null)
+})
+
+test('更早发出的列表回来后仍保留刚保存的处理人，之后的列表以服务端为准', async () => {
+  let releaseList
+  const listGate = new Promise(resolve => { releaseList = resolve })
+  let fetches = 0
+  const vm = page({
+    fetchPackageStats: async () => {
+      fetches += 1
+      if (fetches === 1) await listGate
+      return { items: [{ id: 7, handler: fetches === 1 ? '旧' : '纪鑫' }], total: 1 }
+    },
+    savePackageStats: async payload => ({ handler: payload.handler }),
+  })
+  const loading = vm.getList()
+  const stale = { id: 7, handler: '' }
+  await vm.saveHandler(stale, '张琳')
+  assert.equal(stale.handler, '张琳')
+  releaseList()
+  await loading
+  await flush()
+  assert.equal(vm.list[0].handler, '张琳')
+  await vm.getList()
+  await flush()
+  assert.equal(vm.list[0].handler, '纪鑫')
 })
 
 test('列表使用已保存的上机汇总，只在点击时读取该行明细，翻页后丢弃旧请求', async () => {

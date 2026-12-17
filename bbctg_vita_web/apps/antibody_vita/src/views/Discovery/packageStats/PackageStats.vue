@@ -13,8 +13,6 @@
       v-model="keyword"
       class="package-filters"
       placeholder="靶点或靶点编号"
-      :fields="[{ key: 'owner', kind: 'text', label: '负责人', placeholder: '负责人', value: owner }]"
-      @field-change="(_key, value) => owner = value"
       @search="search"
       @reset="reset"
     >
@@ -77,8 +75,25 @@
                 <span v-else class="cell-caption">—</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="处理人" width="96" align="center">
-              <template #default="{ row }">{{ row.handler || '—' }}</template>
+            <ElTableColumn label="处理人" width="148" align="center">
+              <template #default="{ row }">
+                <ElSelect
+                  v-if="canEdit"
+                  :key="row.id + '-' + handlerTick"
+                  class="handler-select"
+                  :model-value="row.handler || ''"
+                  clearable
+                  :value-on-clear="''"
+                  size="small"
+                  placeholder="未填"
+                  aria-label="处理人"
+                  :disabled="savingHandler.has(row.id)"
+                  @change="saveHandler(row, $event)"
+                >
+                  <ElOption v-for="item in handlerOptions" :key="item" :label="item" :value="item" />
+                </ElSelect>
+                <span v-else>{{ row.handler || '—' }}</span>
+              </template>
             </ElTableColumn>
           </ElTableColumn>
           <ElTableColumn label="靶点" width="156" fixed>
@@ -97,9 +112,6 @@
           </ElTableColumn>
           <ElTableColumn label="鼠型" width="64" align="center" fixed>
             <template #default="{ row }"><span class="mouse-tag" :data-type="row.mouse_type">{{ row.mouse_type }}</span></template>
-          </ElTableColumn>
-          <ElTableColumn label="负责人" min-width="84">
-            <template #default="{ row }">{{ row.owner || '—' }}</template>
           </ElTableColumn>
           <ElTableColumn label="结合克隆数" align="center">
             <ElTableColumn label="人" width="60" align="center">
@@ -195,8 +207,8 @@
           <ElTableColumn v-if="canEdit" label="操作" width="148" fixed="right" align="center" class-name="action-column-cell">
             <template #default="{ row }">
               <div class="package-actions">
-                <ElButton class="list-table-action-btn" type="primary" plain :disabled="refreshing.has(row.id)" @click="edit(row)">编辑</ElButton>
-                <ElButton class="list-table-action-btn" :loading="refreshing.has(row.id)" aria-label="刷新统计" @click="refresh(row)">
+                <ElButton class="list-table-action-btn" type="primary" plain :disabled="refreshing.has(row.id) || savingHandler.has(row.id)" @click="edit(row)">编辑</ElButton>
+                <ElButton class="list-table-action-btn" :disabled="savingHandler.has(row.id)" :loading="refreshing.has(row.id)" aria-label="刷新统计" @click="refresh(row)">
                   <span v-if="!refreshing.has(row.id)">刷新</span>
                 </ElButton>
               </div>
@@ -287,11 +299,6 @@
           </ElSelect>
         </ElFormItem>
         <div class="package-edit-grid">
-          <ElFormItem label="负责人">
-            <ElSelect v-model="editor.draft.owner" clearable :value-on-clear="''" placeholder="未填">
-              <ElOption v-for="item in ownerOptions" :key="item" :label="item" :value="item" />
-            </ElSelect>
-          </ElFormItem>
           <ElFormItem label="课题状态">
             <ElSelect v-model="editor.draft.project_status" clearable :value-on-clear="''" placeholder="未填">
               <ElOption v-for="item in projectStatuses" :key="item" :label="item" :value="item" />
@@ -348,12 +355,11 @@ const SORT_OPTIONS = [
   { key: 'name', label: '靶点名称', text: true },
   { key: 'snum', label: '靶点编号', text: true },
   { key: 'mouse_type', label: '鼠型', text: true },
-  { key: 'owner', label: '负责人', text: true },
   { key: 'project_status', label: '课题状态', text: true },
 ]
 function emptyQuery(limit = 50) {
   return {
-    page: 1, limit, view: 'all', keyword: '', owner: '', mouse_type: '', project_status: '',
+    page: 1, limit, view: 'all', keyword: '', mouse_type: '', project_status: '',
     sort_field: SORT_OPTIONS[0].key, sort_dir: 'desc',
   }
 }
@@ -361,8 +367,8 @@ function emptySummary() {
   return { rows: 0, targets: 0, human_gap: 0, dual_gap: 0, human_existing: 0, human_expected: 0, dual_existing: 0, dual_expected: 0, linkage: 0 }
 }
 const PROJECT_STATUSES = ['可补挑的都补完', '不可补挑', '可补未挑', '可补已挑未出结果', '已上机未挑选']
-const OWNER_OPTIONS = ['张琳', '汪梦俊']
 const HANDLER_OPTIONS = ['张琳', '汪梦俊', '苏正凤', '纪鑫']
+const HANDLER_ERROR = '处理人只能选张琳、汪梦俊、苏正凤、纪鑫'
 export default {
   name: 'PackageStats',
   mixins: [listTableLockMixin, listPageMixin],
@@ -399,8 +405,10 @@ export default {
       listQuery: emptyQuery(),
       pageSizes: PAGE_SIZES,
       keyword: '',
-      owner: '',
       refreshing: new Set(),
+      savingHandler: new Set(),
+      handlerOverrides: new Map(),
+      handlerTick: 0,
       editor: null,
       saving: false,
       countFields: COUNT_FIELDS,
@@ -408,7 +416,6 @@ export default {
       summary: emptySummary(),
       mouseOptions: ['RM', 'RL', 'RN'],
       projectStatuses: PROJECT_STATUSES,
-      ownerOptions: OWNER_OPTIONS,
       handlerOptions: HANDLER_OPTIONS,
     }
   },
@@ -459,8 +466,8 @@ export default {
   },
   created() {
     if (!PAGE_SIZES.includes(this.listQuery.limit)) this.listQuery.limit = 50
+    this.dropOwnerQuery()
     this.keyword = this.listQuery.keyword
-    this.owner = this.listQuery.owner
     this.getList()
   },
   mounted() {
@@ -507,6 +514,9 @@ export default {
     },
     async getList(options) {
       if (this.listDisposed) return
+      for (const id of [...this.handlerOverrides.keys()]) {
+        if (!this.savingHandler.has(id)) this.handlerOverrides.delete(id)
+      }
       const pending = this.loadListPage(fetchPackageStats, '加载分包统计失败', options)
       const current = this.listRequest.peek()
       if (await pending || !current()) return
@@ -524,6 +534,10 @@ export default {
         if (!info?.total) continue
         const states = new Map(info.statuses.map(item => [item.status, item]))
         info.highlight = states.get(Object.keys(RUN_TONES).find(status => states.has(status))) || info.statuses[0]
+      }
+      for (const [id, handler] of this.handlerOverrides) {
+        const current = this.list.find(item => item.id === id)
+        if (current) current.handler = handler
       }
     },
     progressTimestamp(row) {
@@ -568,9 +582,20 @@ export default {
         if (version === this.detailVersion) this.loadingRunId = null
       }
     },
+    listPayload() {
+      this.dropOwnerQuery()
+      return { ...this.listQuery }
+    },
+    dropOwnerQuery() {
+      if (this.listQuery.sort_field === 'owner') {
+        this.listQuery.sort_field = SORT_OPTIONS[0].key
+        this.listQuery.sort_dir = 'desc'
+      }
+      delete this.listQuery.owner
+    },
     search() {
       this.listQuery.keyword = this.keyword.trim()
-      this.listQuery.owner = this.owner.trim()
+      this.dropOwnerQuery()
       this.handleFilter()
     },
     changeSort(field) {
@@ -584,7 +609,6 @@ export default {
     },
     reset() {
       this.keyword = ''
-      this.owner = ''
       this.listQuery = emptyQuery(this.listQuery.limit)
       this.getList()
     },
@@ -605,10 +629,14 @@ export default {
     countError(value) {
       return Number.isSafeInteger(value) && value >= 0 ? '' : '请填写非负整数'
     },
+    rejectHandler(handler) {
+      if (!handler || HANDLER_OPTIONS.includes(handler)) return false
+      ElMessage.warning(HANDLER_ERROR)
+      return true
+    },
     edit(row) {
-      if (!this.canEdit || this.editor || this.refreshing.has(row.id)) return
+      if (!this.canEdit || this.editor || this.refreshing.has(row.id) || this.savingHandler.has(row.id)) return
       const original = {
-        owner: row.owner || '',
         project_status: row.project_status || '',
         expedite: row.expedite ? 1 : 0,
         immune_reopen: row.immune_reopen || '',
@@ -627,9 +655,12 @@ export default {
     },
     async save() {
       if (!this.canSave) return
+      const patch = { ...this.changes }
+      delete patch.owner
+      if (this.rejectHandler(patch.handler)) return
       this.saving = true
       try {
-        await savePackageStats({ id: this.editor.id, ...this.changes })
+        await savePackageStats({ id: this.editor.id, ...patch })
         this.editor = null
         this.getList()
       } catch (error) {
@@ -638,8 +669,31 @@ export default {
         this.saving = false
       }
     },
+    async saveHandler(row, value) {
+      if (!this.canEdit || this.savingHandler.has(row.id)) return
+      const handler = String(value ?? '').trim()
+      if (handler === (row.handler || '')) return
+      if (this.rejectHandler(handler)) {
+        this.handlerTick += 1
+        return
+      }
+      this.savingHandler.add(row.id)
+      try {
+        const saved = await savePackageStats({ id: row.id, handler })
+        const next = saved && typeof saved === 'object' && 'handler' in saved ? (saved.handler || '') : handler
+        row.handler = next
+        this.handlerOverrides.set(row.id, next)
+        const listed = this.list.find(item => item.id === row.id)
+        if (listed && listed !== row) listed.handler = next
+      } catch (error) {
+        this.handlerTick += 1
+        notifyApiError(error, { messages: { default: '保存处理人失败' } })
+      } finally {
+        this.savingHandler.delete(row.id)
+      }
+    },
     async refresh(row) {
-      if (!this.canEdit || this.refreshing.has(row.id) || this.editor?.id === row.id) return
+      if (!this.canEdit || this.refreshing.has(row.id) || this.savingHandler.has(row.id) || this.editor?.id === row.id) return
       this.refreshing.add(row.id)
       try {
         const result = await refreshPackageStats(row.id)
@@ -972,6 +1026,10 @@ html.dark .el-tag.target-tone-cell {
 .list-data-table :deep(th.pm-reopen .cell) {
   white-space: normal;
   line-height: 1.35;
+}
+
+.handler-select {
+  width: 100%;
 }
 
 .expedite-mark {

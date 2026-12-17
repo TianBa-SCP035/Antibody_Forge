@@ -1910,7 +1910,46 @@ class SynthesisAffinityFileTests(DbTestCase):
 
     def test_positive_rates_use_latest_excel_and_leave_blank_when_unknown(self):
         row = self._order()
-        flow = _result_xlsx("人结合", ["√", " ✓ ", "", "否", "✔", "☑", "✅", "  ", "√√"])
+        row.order_no = "CN-FLOW-1"
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-FLOW-1", corp_name="擎科", plate_no="P1", well_no="A01",
+            sample_name=" 20R045_RMBWB01B01.1_h1.0 ",
+        ))
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-FLOW-1", corp_name="擎科", plate_no="P1", well_no="A02",
+            sample_name="\\",
+        ))
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-FLOW-1", corp_name="擎科", plate_no="P1", well_no="A03",
+            sample_name="   ",
+        ))
+        self.db.add(SynthesisSupernatantWell(
+            order_no="CN-FLOW-1", corp_name="擎科", sample_name="未上板", not_synthesized=True,
+        ))
+        self.db.commit()
+        old_flow = _result_book([
+            ("最终结果", [
+                ["抗体名称", "人"],
+                ["20R045_RMBWB01B01.1_h1.0", "×"],
+            ]),
+        ])
+        flow = _result_book([
+            ("封面", [
+                ["抗体名称", "人"],
+                ["20R045_RMBWB01B01.1_h1.0", "×"],
+            ]),
+            ("最终结果", [
+                ["抗体名称", "人结合 "],
+                ["20R045_RMBWB01B01.1_h1.0", "√"],
+                ["别的", " ✓ "],
+                ["别的2", "否"],
+                ["别的3", "✔"],
+                ["别的4", "☑"],
+                ["别的5", "✅"],
+                ["别的6", "√√"],
+                ["20R045_RMBWB01B01_h1.N", "×"],
+            ]),
+        ])
         affinity = _result_book([
             ("结果", [
                 ["板", "孔", "孔位", "Sample ID", "判定"],
@@ -1926,7 +1965,7 @@ class SynthesisAffinityFileTests(DbTestCase):
         ])
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir):
-                affinity_files.add_archive(self.db, row.id, "old.xlsx", _result_xlsx("人结合", ["否"]), channel="flow_excel")
+                affinity_files.add_archive(self.db, row.id, "old.xlsx", old_flow, channel="flow_excel")
                 affinity_files.add_archive(self.db, row.id, "flow.xlsx", flow, channel="flow_excel")
                 affinity_files.add_archive(self.db, row.id, "aff.xlsx", affinity, channel="affinity_excel")
                 affinity_files.add_archive(self.db, row.id, "bad.xlsx", b"PK\x03\x04not-a-workbook", channel="affinity_excel")
@@ -1938,34 +1977,135 @@ class SynthesisAffinityFileTests(DbTestCase):
                 self.assertNotIn("flow_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
                 self.assertNotIn("affinity_positive_rate", [field for _, field in service.EXPORT_COLUMNS])
                 missing = self._order()
+                affinity_files.add_archive(self.db, missing.id, "flow.xlsx", flow, channel="flow_excel")
                 empty = next(item for item in service.get_list(self.db, {})["items"] if item["id"] == missing.id)
                 self.assertEqual(empty["flow_positive_rate"], "")
                 self.assertEqual(empty["affinity_positive_rate"], "")
                 self.assertIsNone(empty["affinity_excel_file"])
                 self.assertEqual(listed["affinity_excel_file"]["original_name"], "bad.xlsx")
                 self.assertNotIn("affinity_excel_file", [field for _, field in service.EXPORT_COLUMNS])
-        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "1/1（100.0%）")
-        self.assertEqual(positive_rate.rate_for_bytes(affinity, ".xlsx", "affinity_excel"), "4/5（80.0%）")
-        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合 ", ["√"]), ".xlsx", "flow_excel"), "1/1（100.0%）")
-        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("别的列", ["√"]), ".xlsx", "flow_excel"), "")
-        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("人结合", ["", "  "]), ".xlsx", "flow_excel"), "")
-        self.assertEqual(positive_rate.rate_for_bytes(b"not-a-workbook", ".xlsx", "flow_excel"), "")
-        xls = _xls_workbook([["人结合", "备注"], ["√", "a"], ["否", "b"], ["✓", "c"]])
-        self.assertEqual(positive_rate.rate_for_bytes(xls, ".xls", "flow_excel"), "1/1（100.0%）")
+        plate = ["20R045_RMBWB01B01.1_h1.0"]
+        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel"), "")
+        self.assertEqual(positive_rate.rate_for_bytes(flow, ".xlsx", "flow_excel", plate), "1/1（100.0%）")
         self.assertEqual(
-            positive_rate.rate_for_bytes(_result_xlsx("人", ["√", "×", "×", "阳性"]), ".xlsx", "flow_excel"),
+            positive_rate.rate_for_bytes(
+                flow, ".xlsx", "flow_excel", ["20R045_RMBWB01B01.1_h1.0", "20R045_RMBWB01B01_h1.N"],
+            ),
+            "1/2（50.0%）",
+        )
+        self.assertEqual(positive_rate.rate_for_bytes(affinity, ".xlsx", "affinity_excel"), "4/5（80.0%）")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(_result_xlsx("人结合 ", ["√"]), ".xlsx", "flow_excel", ["Ab"]),
+            "",
+        )
+        self.assertEqual(positive_rate.rate_for_bytes(_result_xlsx("别的列", ["√"]), ".xlsx", "flow_excel", ["Ab"]), "")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(_result_xlsx("人结合", ["", "  "]), ".xlsx", "flow_excel", ["Ab"]),
+            "",
+        )
+        self.assertEqual(positive_rate.rate_for_bytes(b"not-a-workbook", ".xlsx", "flow_excel", ["Ab"]), "")
+        xls = _xls_workbook([
+            ["抗体名称", "人结合"],
+            ["Ab1", "√"],
+            ["Ab2", "否"],
+            ["Ab3", "✓"],
+        ])
+        self.assertEqual(positive_rate.rate_for_bytes(xls, ".xls", "flow_excel"), "")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(xls, ".xls", "flow_excel", ["Ab1", "Ab2", "Ab3"]),
+            "1/3（33.3%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("数据", [
+                        ["抗体名称", "人", "positive"],
+                        ["N1", "√", "no"],
+                        ["N2", "×", "positive"],
+                        ["N3", "×", "positive"],
+                        ["N4", "阳性", "positive"],
+                    ]),
+                ]),
+                ".xlsx",
+                "flow_excel",
+                ["N1", "N2", "N3"],
+            ),
             "1/3（33.3%）",
         )
         self.assertEqual(
             positive_rate.rate_for_bytes(
                 _result_book([
                     ("封面", [["别的列", "备注"], ["√", "a"]]),
-                    ("数据", [["人结合", "人"], ["√", "√"], ["×", "×"], ["否", "√"]]),
+                    ("数据", [
+                        ["抗体名称", "人结合", "人"],
+                        ["S1", "×", "√"],
+                        ["S2", "√", "×"],
+                        ["S3", "否", "√"],
+                    ]),
                 ]),
                 ".xlsx",
                 "flow_excel",
+                ["S1", "S2", "S3"],
             ),
             "2/3（66.7%）",
+        )
+        layout = _result_book([
+            ("结果", [
+                ["抗体名称", "人", "positive"],
+                ["Ab1", "√", "no"],
+                ["Ab2", "√", "positive"],
+                ["Ab3", "×", "positive"],
+                ["AbExtra", "√", "positive"],
+            ]),
+        ])
+        self.assertEqual(
+            positive_rate.rate_for_bytes(layout, ".xlsx", "flow_excel", ["Ab1", "Ab2", "Ab3"]),
+            "2/3（66.7%）",
+        )
+        self.assertEqual(positive_rate.rate_for_bytes(layout, ".xlsx", "flow_excel"), "")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(layout, ".xlsx", "flow_excel", ["Ab1", "没有这孔", "Ab3"]),
+            "1/3（33.3%）",
+        )
+        self.assertEqual(positive_rate.rate_for_bytes(layout, ".xlsx", "flow_excel", ["没有这孔"]), "")
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("甲", [["抗体名称", "人"], ["S1", "√"], ["S2", "√"], ["S3", "√"]]),
+                    ("最终结果", [["抗体名称", "人"], ["S1", "√"], ["S2", "×"], ["S3", "×"]]),
+                ]),
+                ".xlsx",
+                "flow_excel",
+                ["S1", "S2", "S3"],
+            ),
+            "1/3（33.3%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("甲", [["抗体名称", "人"], ["S1", "√"]]),
+                    ("乙", [["抗体名称", "人"], ["S2", "√"], ["S3", "√"]]),
+                ]),
+                ".xlsx",
+                "flow_excel",
+                ["S1", "S2", "S3"],
+            ),
+            "1/3（33.3%）",
+        )
+        self.assertEqual(
+            positive_rate.rate_for_bytes(
+                _result_book([
+                    ("数据", [
+                        ["抗体名称", "人"],
+                        ["Ab1", "×"],
+                        ["Ab1", "√"],
+                    ]),
+                ]),
+                ".xlsx",
+                "flow_excel",
+                ["Ab1", "Ab1"],
+            ),
+            "2/2（100.0%）",
         )
         self.assertEqual(
             positive_rate.rate_for_bytes(_result_xlsx("人的亲和力", ["positive", "no"]), ".xlsx", "affinity_excel"),

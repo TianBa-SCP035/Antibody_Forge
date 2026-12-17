@@ -24,9 +24,6 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         load_database_field_labels(engine)
-        from modules.molecular_cell.lnp.order_service import ensure_order_library_nos
-
-        ensure_order_library_nos()
         warn_unclassified_write_routes(api_routes())
         if settings.should_start_scheduler:
             start_scheduler()

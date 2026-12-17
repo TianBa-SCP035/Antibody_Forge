@@ -472,30 +472,33 @@ def _matching_lnp_orders(db: Session, row: _S) -> list[MolecularLnpOrder]:
     return [order for order in orders if segments.get(int(order.id)) == segment]
 
 
-def _latest_order_for_inbound(db: Session, row: _S) -> MolecularLnpOrder | None:
-    """项目编号、种属、靶点名称去首尾空格后整段相等。不按区段。多张取 id 最大的一张。"""
+_KEPT_STOCK_LIBRARY_NOS = frozenset(f"M{index}" for index in range(2, 7))
+
+
+def _orders_for_inbound(db: Session, row: _S) -> list[MolecularLnpOrder]:
+    """项目编号、种属、靶点名称去首尾空格后整段相等。不按区段。"""
     project = _text(row.project_code) or ""
     target = _text(row.target_name) or ""
     species = _text(row.species) or ""
     if not project or not target or not species:
-        return None
-    matched = [
+        return []
+    return [
         order
         for order in db.scalars(select(MolecularLnpOrder)).all()
         if (_text(order.project_code) or "") == project
         and (_text(order.target_name) or "") == target
         and (_text(order.species) or "") == species
     ]
-    if not matched:
-        return None
-    return max(matched, key=lambda order: int(order.id or 0))
 
 
 def _copy_order_library(db: Session, row: _S) -> None:
-    """新建入库对上的下单库编号写进库存。六项类型才写分类。不改下单，对不上不猜。"""
-    order = _latest_order_for_inbound(db, row)
-    if order is None:
+    """只对上唯一一张才抄库编号。六项类型才写分类。多张或不对上不写。不改下单，不改已有 M2 到 M6。"""
+    if _text(row.library_no) in _KEPT_STOCK_LIBRARY_NOS:
         return
+    matched = _orders_for_inbound(db, row)
+    if len(matched) != 1:
+        return
+    order = matched[0]
     try:
         number = clean_library_no(order.library_no)
     except ValueError:

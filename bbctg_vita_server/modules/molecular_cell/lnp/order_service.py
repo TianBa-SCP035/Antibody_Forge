@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Collection, Mapping
-import logging
-import os
 import re
 import secrets
 import string
@@ -36,7 +34,6 @@ from utils.workbench_queue import lock_queue
 _O = MolecularLnpOrder
 MISSING_ROW = "LNP 下单不存在"
 _LIBRARY_SEQ = re.compile(r"^M(\d+)$")
-_LOG = logging.getLogger(__name__)
 ORDER_PREFIX = "LNP-"
 ALPHABET = string.ascii_uppercase + string.digits
 
@@ -179,25 +176,6 @@ def assign_blank_library_nos(db: Session) -> int:
         )
         set_committed_value(row, "library_no", number)
     return len(blanks)
-
-
-def ensure_order_library_nos() -> None:
-    """启动时补还空着的下单库编号。测试进程不碰库。列不在或写失败都不拦启动。"""
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return
-    from db.session import SessionLocal
-
-    db = SessionLocal()
-    try:
-        if assign_blank_library_nos(db):
-            db.commit()
-        else:
-            db.rollback()
-    except Exception:
-        db.rollback()
-        _LOG.exception("LNP 下单库编号没编上")
-    finally:
-        db.close()
 
 
 def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
@@ -578,6 +556,8 @@ def _display_rows(db: Session, rows) -> list[dict[str, Any]]:
 
 
 def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
+    if assign_blank_library_nos(db):
+        db.commit()
     _sync_prep_statuses(db)
     _sync_follow_statuses(db)
     payload = data or {}

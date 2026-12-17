@@ -4053,8 +4053,7 @@ class LnpServiceTests(DbTestCase):
         )
         self.db.add_all([earlier, first, third])
         self.db.commit()
-        self.assertEqual(order_service.assign_blank_library_nos(self.db), 3)
-        self.db.commit()
+        order_service.get_list(self.db, {"limit": 20})
         self.db.refresh(first)
         self.db.refresh(earlier)
         self.db.refresh(third)
@@ -4121,17 +4120,35 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(legacy.outbound_total)
         self.assertEqual(legacy.library_no, "M2")
         self.assertEqual(legacy.tube_count, "4.64")
+        ambiguous = library_service.save(self.db, {
+            "project_code": "P-IN", "target_name": "PD1", "species": "人",
+            "segment": "新区段", "batch_no": "NEWB",
+            "conc": "2006.8", "total_volume": "1800", "inbound_total": "1",
+        })
+        self.assertEqual(ambiguous["inbound_total"], "3612.2")
+        self.assertIsNone(ambiguous["library_no"])
+        self.assertIsNone(ambiguous["mrna_category"])
+        self.assertEqual(ambiguous["outbound_total"], "0.0")
+        self.db.refresh(blocked)
+        self.db.refresh(high)
+        self.db.refresh(low)
+        self.assertEqual(blocked.library_no, "M8")
+        self.assertEqual(blocked.project_code, "别的项目")
+        self.assertEqual(high.mrna_type, "mRNA加尾")
+        self.assertEqual(high.library_no, "M8")
+        self.assertEqual(low.library_no, "M7")
+        low.project_code = "P-OTHER"
+        self.db.commit()
         with self.assertRaisesRegex(ValueError, "库编号不能重复"):
             library_service.save(self.db, {
                 "project_code": "P-IN", "target_name": "PD1", "species": "人",
-                "segment": "新区段", "batch_no": "NEWB",
-                "conc": "2006.8", "total_volume": "1800", "inbound_total": "1",
+                "segment": "新区段", "batch_no": "NEWB2",
+                "conc": "2006.8", "total_volume": "1800",
             })
         self.db.rollback()
         self.db.refresh(blocked)
         self.db.refresh(high)
         self.assertEqual(blocked.library_no, "M8")
-        self.assertEqual(blocked.project_code, "别的项目")
         self.assertEqual(high.mrna_type, "mRNA加尾")
         self.assertEqual(high.library_no, "M8")
         blocked.library_no = "MHOLD"

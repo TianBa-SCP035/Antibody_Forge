@@ -959,6 +959,11 @@ test('对照板没有可视化图前缀也能配上，只有一边数据时不�
   assert.equal(facsOnly.showEmbeddedFacs, true)
   facsOnly.syncAssayView()
   assert.equal(facsOnly.assayView, 'facs')
+  assert.equal(facsOnly.facsPanels[0].heat.file_id, 404)
+  assert.equal(facsOnly.pairedImage(facsOnly.facsPanels[0].heat).id, 403)
+  assert.notEqual(facsOnly.facsViewMode(facsOnly.facsPanels[0].heat), 'empty')
+  facsOnly.facsImageUrls = { 403: 'blob:control' }
+  assert.equal(facsOnly.facsViewMode(facsOnly.facsPanels[0].heat), 'image')
 
   const elisaOnly = productVm()
   elisaOnly.elisaReads = [{ file_id: 8, original_name: '吸光度.csv', absorbance: { matrix: numberMatrix() } }]

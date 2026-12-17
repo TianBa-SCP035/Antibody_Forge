@@ -42,11 +42,19 @@ def _number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _csv_text(content: bytes) -> str:
+    """中文 Windows 的 Excel 把 csv 存成 GBK。UTF-8 读不成再按 GB18030，否则「统计项」会被换成乱码，热图就进了 ELISA。"""
+    try:
+        return content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return content.decode("gb18030", errors="replace")
+
+
 def _rows_from_bytes(content: bytes, filename: str) -> list[list[Any]] | None:
     name = (filename or "").lower()
     try:
         if name.endswith(".csv"):
-            text = content.decode("utf-8-sig", errors="replace")
+            text = _csv_text(content)
             return [list(row) for row in csv.reader(io.StringIO(text))]
         if not name.endswith(".xlsx"):
             return None

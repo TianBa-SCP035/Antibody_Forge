@@ -1903,19 +1903,39 @@ class DetectionSynthesisTests(DbTestCase):
         parsed = parse_facs_plate(control, "热图_TFR1-H-对照板.csv")
         self.assertEqual(parsed["matrix"][0][1], 1)
         self.assertEqual(self._positive_wells(parsed["positive"]), ["A8", "A9", "B8", "B9"])
+        gbk = control.decode("utf-8").encode("gb18030")
+        self.assertTrue(is_facs_table(gbk, "热图_TFR1-H-对照板.csv"))
+        gbk_parsed = parse_facs_plate(gbk, "热图_TFR1-H-对照板.csv")
+        self.assertEqual(gbk_parsed["matrix"][0][7], 63)
+        self.assertEqual(gbk_parsed["matrix"][0][8], 59)
+        self.assertEqual(gbk_parsed["matrix"][1][7], 59)
+        self.assertEqual(gbk_parsed["matrix"][1][8], 71)
+        self.assertEqual(self._positive_wells(gbk_parsed["positive"]), ["A8", "A9", "B8", "B9"])
+        bc = (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            "A,48,77,2,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
 
         self._pcr()
         order = self._one()
         with tempfile.TemporaryDirectory() as temp_dir:
             with patch.object(get_settings(), "repository_root", temp_dir):
                 detection.add_archive(
-                    self.db, order.id, "热图_TFR1-H-对照板.csv", control, placement="product",
+                    self.db, order.id, "热图_TFR1-H-对照板.csv", gbk, placement="product",
+                )
+                detection.add_archive(
+                    self.db, order.id, "热图_TFR1-H-BC-61_261210.csv", bc, placement="product",
                 )
                 detection.add_archive(self.db, order.id, "吸光度.csv", elisa, placement="product")
                 detail = product.get_product(self.db, order.id)
                 self.assertEqual([item["original_name"] for item in detail["elisa_reads"]], ["吸光度.csv"])
                 self.assertIsNone(detail["elisa_reads"][0]["positive"])
                 self.assertEqual(detail["elisa_reads"][0]["absorbance"]["matrix"][0][0], 0.2)
+                self.assertEqual(
+                    [item["original_name"] for item in detail["facs_reads"]],
+                    ["热图_TFR1-H-对照板.csv", "热图_TFR1-H-BC-61_261210.csv"],
+                )
                 heat = detail["facs_reads"][0]
                 self.assertEqual(heat["original_name"], "热图_TFR1-H-对照板.csv")
                 self.assertEqual(heat["matrix"][0][1], 1)

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, Form, Path, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, Path, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -7,8 +7,9 @@ from db.session import get_db
 from integrations.drm_service import encrypted_download
 from models.system import SysUser
 from modules.auth.dependencies import actor_name, get_current_user
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.phage import service
+from modules.molecular_cell.permissions import library_edit_scope, phage_ngs_sample_only
 
 router = APIRouter(dependencies=[require("discovery.page.phage")])
 
@@ -21,6 +22,45 @@ def list_records(db: Session = Depends(get_db)) -> dict:
 @router.get("/{record_id}/workbench", dependencies=[require("discovery.page.workbench")])
 def workbench_detail(record_id: int = Path(gt=0), db: Session = Depends(get_db)) -> dict:
     return success(service.workbench_detail(db, record_id))
+
+
+@router.post("/{record_id}/handoff-display", dependencies=[require("discovery.phage.handoff", audit="交接噬菌体记录至噬菌体展示")])
+def handoff_display(
+    record_id: int = Path(gt=0),
+    revision: str = Body(embed=True, min_length=64, max_length=64),
+    db: Session = Depends(get_db),
+    user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    scope = library_edit_scope(context.permissions, context.is_superuser, context.job_no)
+    return success(service.handoff_display(db, record_id, revision, actor_name(user), scope))
+
+
+@router.post("/{record_id}/handoff-ngs", dependencies=[require("discovery.phage.handoff", audit="交接噬菌体NGS样品")])
+def handoff_ngs(
+    record_id: int = Path(gt=0),
+    revision: str = Body(min_length=64, max_length=64),
+    sample: dict[str, str | list[str]] = Body(),
+    db: Session = Depends(get_db),
+    user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    return success(service.handoff_ngs(
+        db, record_id, revision, sample, actor_name(user),
+        scope=library_edit_scope(context.permissions, context.is_superuser, context.job_no),
+        sample_only=phage_ngs_sample_only(context.permissions, context.is_superuser),
+    ))
+
+
+@router.post("/{record_id}/handoff-detection", dependencies=[require("discovery.phage.handoff", audit="交接噬菌体记录至检测与合成")])
+def handoff_detection(
+    record_id: int = Path(gt=0),
+    revision: str = Body(min_length=64, max_length=64),
+    data: dict[str, str] = Body(),
+    db: Session = Depends(get_db),
+    user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.handoff_detection(db, record_id, revision, data, actor_name(user)))
 
 
 @router.post("/create", dependencies=[require("discovery.phage.create", audit="新增噬菌体记录")])

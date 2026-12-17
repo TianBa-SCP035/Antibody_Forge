@@ -8,7 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder
+from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoverySynthesisOrder
 from models.molecular_cell import MolecularLibraryOrder
 from modules.discovery.phage import service as phage_service
 from modules.discovery.synthesis_progress import service as synthesis_service
@@ -459,7 +459,7 @@ def handoff_from_library(
     created_by: str | None = None,
     scope: TypeScope = None,
     *,
-    include_phage: bool = True,
+    batch: bool = False,
     preview: bool = False,
     confirmed_missing: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -478,16 +478,17 @@ def handoff_from_library(
     missing = []
     if library.build_type == BUILD_PHAGE_DISPLAY:
         missing = phage_handoff_missing(library)
-        if include_phage and library.source_discovery_id:
-            phage, source_missing = phage_service.prepare_from_library(db, library)
-            missing.extend(source_missing)
+        query = select(DiscoveryPhage).where(DiscoveryPhage.source_library_order_id == library.library_order_id)
+        phage = db.scalar(query if preview else query.with_for_update())
+        if phage is not None and not batch and not library.received_on:
+            missing.append("交接日期（建库完成时间）")
     elif not str(library.fridge_location or "").strip():
         raise ValueError("还没有库位置，不能交到 NGS")
     if preview:
-        return {"missing": missing, "creates_phage": phage is not None}
+        return {"missing": missing, "updates_phage": phage is not None}
     # 弹窗打开后新出现的空项不能沿用上次确认；批量交接仍跳过缺项工单。
-    if missing and (not include_phage or not set(missing).issubset(confirmed_missing or [])):
-        hint = "，请重新确认交接" if include_phage else ""
+    if missing and (batch or not set(missing).issubset(confirmed_missing or [])):
+        hint = "" if batch else "，请重新确认交接"
         raise ValueError(f"还缺{'、'.join(missing)}{hint}")
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
@@ -513,8 +514,7 @@ def handoff_from_library(
     )
     if library.build_type == BUILD_PHAGE_DISPLAY:
         if phage is not None:
-            phage.created_by = row.created_by
-            db.add(phage)
+            phage_service.fill_from_library(phage, library)
         library.status = LIBRARY_DONE
         if library.finished_at is None:
             library.finished_at = today_local()
@@ -523,7 +523,7 @@ def handoff_from_library(
     db.refresh(row)
     result = serialize_rows(db, [row])[0]
     if phage is not None:
-        result["phage_created"] = True
+        result["phage_updated"] = True
     return result
 
 

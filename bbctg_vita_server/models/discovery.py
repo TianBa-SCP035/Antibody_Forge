@@ -111,6 +111,7 @@ class DiscoveryPhage(Base):
     __log_label__ = "噬菌体记录"
     __audit_label__ = ("project_code", "phage_code")
     __table_args__ = (
+        UniqueConstraint("source_library_order_id", name="uk_discovery_phage_source_library_order"),
         Index("idx_discovery_phage_target", "target_name"),
         Index("idx_discovery_phage_strain", "mouse_strain"),
         Index("idx_discovery_phage_status", "project_status"),
@@ -118,6 +119,8 @@ class DiscoveryPhage(Base):
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
+    display_handoff_status: Mapped[str | None] = mapped_column(String(16), default="pending", comment="展示交接状态")
     project_code: Mapped[str] = mapped_column(String(64), nullable=False, comment="项目编号")
     phage_code: Mapped[str | None] = mapped_column(String(128), comment="噬菌体实验号")
     experiment_type: Mapped[str | None] = mapped_column(String(255), comment="实验类型")

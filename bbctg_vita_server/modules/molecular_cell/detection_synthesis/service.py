@@ -1,4 +1,4 @@
-"""检测与合成：PCR 转染点交接后建单。结题只改本单；交接在合成与验证新建常规合成。删除只删本单和子表，不改转染单。"""
+"""检测与合成：PCR 转染或噬菌体交接后建单。结题只改本单；交接在合成与验证新建常规合成。删除只删本单和子表，不改转染单。"""
 
 import io
 import json
@@ -9,6 +9,7 @@ import zipfile
 import zlib
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
 from typing import Any
 
 from fastapi import UploadFile
@@ -17,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from core.errors import ForbiddenError, NotFoundError
+from core.errors import ConflictError, ForbiddenError, NotFoundError
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from models.discovery import DiscoverySynthesisOrder, DiscoveryWorkbench
@@ -49,7 +50,7 @@ from utils.header_filters import (
     without_header_fields,
 )
 from utils.model_fields import clean_field, model_fields
-from utils.normalize import normalize_positive_int
+from utils.normalize import normalize_plate_nos, normalize_positive_int, normalize_target_codes
 from utils.pagination import paginate_select
 from utils.uploads import contained_path, read_limited, upload_filename
 from utils.workbench_queue import DEFAULT_PRIORITY, lock_queue
@@ -105,6 +106,11 @@ _EXACT_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
 ))
+PHAGE_SOURCE_FIELDS = {
+    "source_transfection_order_id", "project_code", "target_name", "transfection_type",
+    "instrument_on", "pm", "mouse_strain", "source_discovery_id",
+}
+PHAGE_FIELDS = {key: field for key, field in model_fields(_O).items() if key in PHAGE_SOURCE_FIELDS}
 HEADER_COLUMNS = header_columns(
     FIELDS,
     detection_order_id=HeaderColumn(_O.detection_order_id),
@@ -410,6 +416,63 @@ def ensure_for_transfection(db: Session, row: _Tx, created_by: str | None = None
     return created
 
 
+def create_from_phage(
+    db: Session, phage_id: int, data: dict[str, str], files: list[tuple[Path, str]], created_by: str,
+) -> dict:
+    """由锁定的噬菌体记录独立建单，测序文件只复制原件，不借用转染单或共享路径。"""
+    existing = db.scalar(select(_O.detection_order_id).where(_O.source_phage_id == phage_id).with_for_update())
+    if existing:
+        raise ConflictError(f"本条记录已交接至检测单 {existing}")
+    if data.keys() - PHAGE_SOURCE_FIELDS - set(EDITABLE) - {"target_codes", "plate_nos"}:
+        raise ValueError("检测单包含无效字段")
+    values = {key: clean_field(field, data.get(key)) for key, field in PHAGE_FIELDS.items()}
+    if not values["project_code"] or not values["target_name"]:
+        raise ValueError("请填写项目编号和靶点")
+    if values["source_discovery_id"]:
+        matched = db.scalar(select(DiscoveryWorkbench.id).where(
+            DiscoveryWorkbench.discovery_id == values["source_discovery_id"],
+            DiscoveryWorkbench.project_code == values["project_code"],
+        ))
+        if not matched:
+            raise ValueError("来源发现 ID 与项目编号不匹配，请核对或留空")
+    # 未填转染类型时不套用 PCR 工单默认值。
+    values["transfection_type"] = values["transfection_type"] or ""
+    row = _O(
+        **values, source_phage_id=phage_id, detection_order_id=_next_order_id(db),
+        target_codes=normalize_target_codes(data.get("target_codes", "").replace("\n", ",")),
+        plate_nos=normalize_plate_nos(data.get("plate_nos")), source_status=PROGRESS_AWAIT,
+        status=STATUS_OPEN, created_by=created_by,
+    )
+    for key, value in _prepare_updates(row, data, can_manage_remark=True).items():
+        setattr(row, key, value)
+    written: list[Path] = []
+    try:
+        db.add(row)
+        db.flush()
+        for source, filename in files:
+            name = upload_filename(filename)
+            suffix = Path(name).suffix.lower()
+            storage = f"/detection_synthesis/{row.detection_order_id}/{secrets.token_hex(16)}{suffix}"
+            path = _full_path(storage)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with source.open("rb") as reader, path.open("xb") as writer:
+                written.append(path)
+                copyfileobj(reader, writer)
+            db.add(_File(
+                order_id=row.id, file_kind=ARCHIVE_KIND if suffix == ARCHIVE_SUFFIX else _kind_for_name(name),
+                original_name=name, storage_path=storage, byte_size=path.stat().st_size, uploaded_by=created_by,
+            ))
+        remember_new(db, "detection_synthesis", row.id)
+        result = {"id": row.id, "detection_order_id": row.detection_order_id}
+        db.commit()
+        return result
+    except Exception:
+        db.rollback()
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
+
+
 def _filters(db: Session, data: dict[str, Any], header_except: str | None = None) -> list[Any]:
     filters = []
     keyword = str(data.get("keyword") or "").strip()
@@ -640,6 +703,8 @@ def handoff_plasmid(
         raise ValueError("这张检测单已经交接")
     if row.status in _CLOSED_STATUSES:
         raise ValueError("这张检测单已经结题")
+    if row.source_phage_id:
+        raise ValueError("该检测单来自噬菌体，未关联 PCR 转染单")
     source = db.get(_Tx, row.source_transfection_id)
     if source is None:
         raise ValueError("找不到对应的 PCR 转染单")

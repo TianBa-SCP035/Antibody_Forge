@@ -1,9 +1,12 @@
 <script>
 import { useUserStore } from '@vben/stores';
 import { Edit, InfoFilled, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
+import { ElButton, ElDialog, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 
-import { downloadPhageFile, fetchPhageWorkbench, listPhageRecords, PHAGE_CREATE, PHAGE_EDIT, PHAGE_PAGE } from '#/api/discoveryPhage';
+import {
+  downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
+  PHAGE_CREATE, PHAGE_EDIT, PHAGE_HANDOFF, PHAGE_PAGE,
+} from '#/api/discoveryPhage';
 import { DISCOVERY_WORKBENCH_PAGE } from '#/api/discoveryWorkbench';
 import WorkbenchDrawer from '#/components/workbench/WorkbenchDrawer.vue';
 import WorkbenchHeaderMenu from '#/components/workbench/WorkbenchHeaderMenu.vue';
@@ -19,12 +22,14 @@ import { hasAccessCode } from '#/utils/accessCode';
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
 import { phageColumns, phageColumnValues, phageDetailSections, phageDetailValue, phageHeaderColumns, phageRow, phageRows } from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
+import PhageDetectionDialog from './PhageDetectionDialog.vue';
+import PhageNgsDialog from './PhageNgsDialog.vue';
 
 export default {
   name: 'DiscoveryPhage',
   components: {
-    ElButton, ElEmpty, ElIcon, ElTable, ElTableColumn, ElTooltip, InfoFilled,
-    PhageCreateDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
+    ElButton, ElDialog, ElEmpty, ElIcon, ElTable, ElTableColumn, ElTooltip, InfoFilled,
+    PhageCreateDialog, PhageDetectionDialog, PhageNgsDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
     WorkbenchKeywordFilter, WorkbenchPageHeader, WorkbenchTableCard,
   },
   mixins: [workbenchHeaderMenuMixin],
@@ -43,6 +48,14 @@ export default {
       createVisible: false,
       editingRecord: null,
       expanding: false,
+      handoffRecord: null,
+      handingOff: false,
+      displayRecord: null,
+      displayVisible: false,
+      ngsRecord: null,
+      ngsVisible: false,
+      detectionRecord: null,
+      detectionVisible: false,
       detailId: null,
       workbenchData: null,
       detailMessage: '',
@@ -68,6 +81,26 @@ export default {
     },
     canEdit() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_EDIT);
+    },
+    canHandoff() {
+      return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_HANDOFF);
+    },
+    canHandoffLater() {
+      return ['done', 'expanded'].includes(this.handoffRecord?.display_handoff_status) && !this.handingOff;
+    },
+    displayPreview() {
+      const row = this.displayRecord;
+      if (!row) return [];
+      return [
+        ['项目编号', row.project_code],
+        ['靶点', row.target_name],
+        ['靶点类型', row.target_type],
+        ['PM', row.pm],
+        ['小鼠品系', row.mouse_strain],
+        ['上机日期', row.harvest_date],
+        ['实验类型', row.experiment_type],
+        ['实验目标', row.objective],
+      ];
     },
     quickFilters() {
       const { fields, ...bindings } = this.quickFilterBind;
@@ -104,6 +137,13 @@ export default {
   },
   deactivated() {
     this.detailId = null;
+    this.handoffRecord = null;
+    this.displayVisible = false;
+    this.displayRecord = null;
+    this.ngsVisible = false;
+    this.ngsRecord = null;
+    this.detectionVisible = false;
+    this.detectionRecord = null;
   },
   methods: {
     async loadRecords() {
@@ -134,6 +174,45 @@ export default {
       this.editingRecord = record;
       this.expanding = expanding;
       this.createVisible = true;
+    },
+    openDisplayHandoff() {
+      const row = this.handoffRecord;
+      if (!row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
+      this.displayRecord = row;
+      this.handoffRecord = null;
+    },
+    async handoffDisplay() {
+      const row = this.displayRecord;
+      if (!this.displayVisible || !row || !this.canHandoff || this.handingOff || row.display_handoff_status === 'expanded') return;
+      this.handingOff = true;
+      try {
+        const { record, created, library_order_id } = await handoffPhageDisplay(row.id, row.revision);
+        const updated = phageRow(record);
+        const index = this.records.findIndex(item => item.id === row.id);
+        if (index !== -1) this.records[index] = updated;
+        if (this.displayRecord === row) this.displayVisible = false;
+        this.getList();
+        ElMessage.success(`交接成功，${created ? '已新增' : '已关联'}噬菌体展示工单 ${library_order_id}`);
+      } catch {
+        // 请求拦截器显示错误，交接失败时不解锁后续入口。
+      } finally {
+        this.handingOff = false;
+      }
+    },
+    openNgsHandoff() {
+      if (!this.canHandoff || !this.canHandoffLater) return;
+      this.ngsRecord = this.handoffRecord;
+      this.handoffRecord = null;
+    },
+    openDetectionHandoff() {
+      if (!this.canHandoff || !this.canHandoffLater) return;
+      this.detectionRecord = this.handoffRecord;
+      this.handoffRecord = null;
+    },
+    onHandoffClosed() {
+      this.displayVisible = !!this.displayRecord;
+      this.ngsVisible = !!this.ngsRecord;
+      this.detectionVisible = !!this.detectionRecord;
     },
     toggleDetail(row) {
       this.detailId = this.detailId === row.id ? null : row.id;
@@ -265,13 +344,13 @@ export default {
           </template>
         </ElTableColumn>
         <ElTableColumn
-          v-if="canEdit || canCreate"
+          v-if="canEdit || canCreate || canHandoff"
           label="操作"
           fixed="right"
           align="center"
           class-name="action-column-cell"
           :show-overflow-tooltip="false"
-          :width="canEdit && canCreate ? 178 : 100"
+          :width="22 + (canEdit ? 74 : 0) + (canCreate ? 82 : 0) + (canHandoff ? 62 : 0)"
         >
           <template #default="{ row }">
             <div class="phage-actions">
@@ -280,6 +359,9 @@ export default {
               </ElButton>
               <ElButton v-if="canCreate" type="primary" plain size="small" :disabled="!upload" @click.stop="openForm(row, true)">
                 记录展开
+              </ElButton>
+              <ElButton v-if="canHandoff" type="success" plain size="small" :disabled="!upload || handingOff" @click.stop="handoffRecord = row">
+                交接
               </ElButton>
             </div>
           </template>
@@ -292,6 +374,74 @@ export default {
       </ElTable>
     </WorkbenchTableCard>
     <WorkbenchHeaderMenu v-bind="headerMenuBind" />
+    <ElDialog
+      v-if="canHandoff"
+      :model-value="!!handoffRecord"
+      title="交接"
+      width="min(440px, 94vw)"
+      align-center
+      destroy-on-close
+      :show-close="!handingOff"
+      :close-on-click-modal="!handingOff"
+      :close-on-press-escape="!handingOff"
+      @update:model-value="handoffRecord = null"
+      @closed="onHandoffClosed"
+    >
+      <div v-if="handoffRecord" class="handoff-content">
+        <div>来源：{{ handoffRecord.project_code || '—' }}　靶点：{{ handoffRecord.target_name || '—' }}</div>
+        <div class="handoff-buttons">
+          <ElButton
+            type="primary"
+            :disabled="handoffRecord.display_handoff_status === 'expanded'"
+            @click="openDisplayHandoff"
+          >噬菌体展示</ElButton>
+          <ElButton :disabled="!canHandoffLater" @click="openNgsHandoff">噬菌体NGS</ElButton>
+          <ElButton :disabled="!canHandoffLater" @click="openDetectionHandoff">检测与合成</ElButton>
+        </div>
+        <div class="detail-message" role="status">
+          <template v-if="handoffRecord.display_handoff_status === 'expanded'">展开记录无需交接至噬菌体展示。</template>
+          <template v-else-if="handoffRecord.display_handoff_status === 'done'">已交接至噬菌体展示，再次交接只补充工单空项。</template>
+          <template v-else>请先交接至噬菌体展示。已关联的工单只补充空项。</template>
+        </div>
+      </div>
+    </ElDialog>
+    <ElDialog
+      v-if="canHandoff && displayRecord"
+      v-model="displayVisible"
+      title="交接至噬菌体展示"
+      width="min(600px, 94vw)"
+      align-center
+      destroy-on-close
+      :show-close="!handingOff"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!handingOff"
+      @closed="displayRecord = null"
+    >
+      <dl class="display-preview">
+        <div v-for="[label, value] in displayPreview" :key="label">
+          <dt>{{ label }}</dt>
+          <dd>{{ value || '—' }}</dd>
+        </div>
+      </dl>
+      <p class="detail-message">已关联的工单只补充空项，不覆盖已有数据。靶点类型匹配后才填入靶点形式。</p>
+      <template #footer>
+        <ElButton :disabled="handingOff" @click="displayVisible = false">取消</ElButton>
+        <ElButton type="primary" :loading="handingOff" @click="handoffDisplay">确定</ElButton>
+      </template>
+    </ElDialog>
+    <PhageNgsDialog
+      v-if="canHandoff && ngsRecord"
+      v-model="ngsVisible"
+      :record="ngsRecord"
+      @closed="ngsRecord = null"
+    />
+    <PhageDetectionDialog
+      v-if="canHandoff && detectionRecord"
+      v-model="detectionVisible"
+      :record="detectionRecord"
+      @download="download"
+      @closed="detectionRecord = null"
+    />
     <WorkbenchDrawer
       :model-value="!!detailRow"
       size="560px"
@@ -341,6 +491,50 @@ export default {
   padding: 0;
   background: none;
   border: 0;
+}
+
+.handoff-content {
+  overflow-wrap: anywhere;
+}
+
+.handoff-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 12px;
+}
+
+.handoff-buttons .el-button {
+  flex: 1;
+  margin: 0;
+}
+
+.display-preview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 14px 20px;
+  max-height: 55vh;
+  margin: 0 0 16px;
+  overflow-y: auto;
+}
+
+.display-preview div {
+  display: flex;
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.display-preview dt {
+  flex: 0 0 4em;
+  color: var(--el-text-color-secondary);
+  text-align: right;
+}
+
+.display-preview dd {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .phage-actions {

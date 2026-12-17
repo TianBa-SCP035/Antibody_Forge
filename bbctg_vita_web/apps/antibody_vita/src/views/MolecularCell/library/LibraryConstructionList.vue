@@ -1502,9 +1502,9 @@ export default {
         try {
           const check = await checkLibraryHandoff(fresh.id)
           missing = check.missing
-          notice = check.creates_phage
-            ? '每次交接都会新建一条测序单，并在「抗体发现 → 噬菌体」新增一条记录'
-            : '这张工单没有关联发现安排，只新建测序单，不新增噬菌体记录'
+          notice = check.updates_phage
+            ? '将新建一条测序单，并在「抗体发现 → 噬菌体」回填对应记录的建库编号、有效库容和建库完成时间'
+            : '这张工单没有关联噬菌体记录，只新建测序单'
         } catch (error) {
           notifyApiError(error, { messages: { default: '交接信息检查失败' } })
           return
@@ -1517,7 +1517,7 @@ export default {
       try {
         await ElMessageBox.confirm(
           missing.length
-            ? `${label} 缺少：${missing.join('、')}。${notice}，缺失项将留空。仍然交接吗？`
+            ? `${label} 缺少：${missing.join('、')}。${notice}，缺失项不回填。仍然交接吗？`
             : `把 ${label} 交接到 NGS测序？${notice}。同一文库可以多次交接。`,
           missing.length ? '交接信息不完整' : '交接确认',
           { type: 'warning', confirmButtonText: missing.length ? '仍然交接' : '交接', cancelButtonText: '取消' },
@@ -1535,7 +1535,7 @@ export default {
       }
       await this.getList()
       const code = created.ngs_run_id
-      const message = `已交接为测序单 ${code}${created.phage_created ? '，已新增噬菌体记录' : ''}`
+      const message = `已交接为测序单 ${code}${created.phage_updated ? '，已回填噬菌体记录' : ''}`
       if (!this.canViewNgs) {
         ElMessage.success(message)
         return

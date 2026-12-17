@@ -734,6 +734,8 @@ CREATE TABLE IF NOT EXISTS discovery_workbench (
 
 CREATE TABLE IF NOT EXISTS discovery_phage (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  source_library_order_id VARCHAR(32) NULL COMMENT '来源文库工单号',
+  display_handoff_status VARCHAR(16) NULL COMMENT '展示交接状态',
   project_code VARCHAR(64) NOT NULL COMMENT '项目编号',
   phage_code VARCHAR(128) NULL COMMENT '噬菌体实验号',
   experiment_type VARCHAR(255) NULL COMMENT '实验类型',
@@ -764,6 +766,7 @@ CREATE TABLE IF NOT EXISTS discovery_phage (
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
+  UNIQUE KEY uk_discovery_phage_source_library_order (source_library_order_id),
   KEY idx_discovery_phage_target (target_name),
   KEY idx_discovery_phage_strain (mouse_strain),
   KEY idx_discovery_phage_status (project_status)
@@ -1308,8 +1311,9 @@ CREATE TABLE IF NOT EXISTS molecular_transfection_file (
 CREATE TABLE IF NOT EXISTS molecular_detection_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   detection_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',
-  source_transfection_id BIGINT NOT NULL COMMENT '来源PCR转染工单ID',
-  source_transfection_order_id VARCHAR(32) NOT NULL COMMENT '来源PCR转染工单号',
+  source_transfection_id BIGINT NULL COMMENT '来源PCR转染工单ID',
+  source_transfection_order_id VARCHAR(32) NULL COMMENT '来源PCR转染工单号',
+  source_phage_id BIGINT NULL COMMENT '来源噬菌体记录ID',
   project_code VARCHAR(64) NULL COMMENT '项目编号',
   target_name VARCHAR(128) NULL COMMENT '靶点名称',
   target_codes JSON NULL COMMENT '靶点编号列表',
@@ -1336,7 +1340,8 @@ CREATE TABLE IF NOT EXISTS molecular_detection_order (
   updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
   UNIQUE KEY uk_molecular_detection_order_id (detection_order_id),
-  UNIQUE KEY uk_molecular_detection_order_source (source_transfection_id)
+  UNIQUE KEY uk_molecular_detection_order_source (source_transfection_id),
+  UNIQUE KEY uk_molecular_detection_order_phage (source_phage_id)
 ) COMMENT='检测与合成单';
 
 CREATE TABLE IF NOT EXISTS molecular_detection_file (

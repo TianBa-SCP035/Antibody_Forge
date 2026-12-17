@@ -12,11 +12,13 @@ from uuid import uuid4
 from fastapi import UploadFile
 from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
 from models.discovery import DiscoveryPhage, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
+from models.system import SysOperationLog, SysOperationLogItem
 from utils.batch_save import CONFLICT_MESSAGE
 from utils.model_fields import clean_field, model_fields
 from utils.uploads import contained_path, read_limited, upload_filename
@@ -32,7 +34,7 @@ EXTENSIONS = {
     "ngs_qc": DOCUMENTS + (".gel",) + FASTA + ARCHIVES,
 }
 MAX_FILES = 20
-FIELDS = model_fields(DiscoveryPhage, readonly=tuple(EXTENSIONS))
+FIELDS = model_fields(DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS))
 PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
     "project_code", "experiment_id", "pm", "study_type", "target_name", "target_codes",
@@ -47,8 +49,29 @@ def _root() -> Path:
     return get_settings().repository_root / "uploads" / "discovery_phage"
 
 
+def _resolve_legacy_status(db: Session, rows: list[DiscoveryPhage]) -> None:
+    """旧记录没有状态，只按成功的展开创建日志识别，读取时不回写业务行。"""
+    legacy = {str(row.id): row for row in rows if row.display_handoff_status is None}
+    if not legacy:
+        return
+    expanded = set(db.scalars(
+        select(SysOperationLogItem.entity_id)
+        .join(SysOperationLog, SysOperationLog.id == SysOperationLogItem.log_id)
+        .where(
+            SysOperationLogItem.table_name == DiscoveryPhage.__tablename__,
+            SysOperationLogItem.change_type == "create",
+            SysOperationLogItem.entity_id.in_(legacy.keys()),
+            SysOperationLog.operation_name == "展开并新增噬菌体记录",
+            SysOperationLog.result == "success",
+        )
+    ))
+    for key, row in legacy.items():
+        set_committed_value(row, "display_handoff_status", "expanded" if key in expanded else "pending")
+
+
 def _record(row: DiscoveryPhage) -> dict:
     result = {key: str(getattr(row, key) or "") for key in FIELDS}
+    result["display_handoff_status"] = row.display_handoff_status
     files = {}
     keys = {}
     for key in EXTENSIONS:
@@ -64,7 +87,8 @@ def _record(row: DiscoveryPhage) -> dict:
 
 
 def list_records(db: Session) -> dict:
-    rows = db.scalars(select(DiscoveryPhage).order_by(DiscoveryPhage.id.desc()))
+    rows = list(db.scalars(select(DiscoveryPhage).order_by(DiscoveryPhage.id.desc())))
+    _resolve_legacy_status(db, rows)
     return {
         "items": [_record(row) for row in rows],
         "upload": {"extensions": EXTENSIONS, "max_bytes": get_settings().upload_max_bytes, "max_files": MAX_FILES},
@@ -77,7 +101,13 @@ def workbench_detail(db: Session, record_id: int) -> dict:
     if row is None:
         raise NotFoundError("噬菌体记录不存在")
     source_id = None
-    if row.library_code:
+    if row.source_library_order_id:
+        source_id = db.scalar(select(MolecularLibraryOrder.source_discovery_id).where(
+            MolecularLibraryOrder.library_order_id == row.source_library_order_id,
+        ))
+        if not source_id:
+            return {"item": None, "message": "未找到关联工单的发现安排"}
+    elif row.library_code:
         source_id = db.scalar(select(MolecularLibraryOrder.source_discovery_id).where(
             MolecularLibraryOrder.library_code == row.library_code,
         ))
@@ -97,33 +127,30 @@ def workbench_detail(db: Session, record_id: int) -> dict:
     return {"item": {key: data[key] for key in WORKBENCH_DETAIL_FIELDS}}
 
 
-def prepare_from_library(db: Session, library: MolecularLibraryOrder) -> tuple[DiscoveryPhage, list[str]]:
-    """预检和提交都从来源安排取值，确认前不把记录加入会话。"""
+def create_from_workbench(db: Session, source: DiscoveryWorkbench, library: MolecularLibraryOrder) -> None:
+    """随展示工单一起提交，只保存工作台六项快照和内部关联。"""
     from modules.molecular_cell.transfection.service import infer_target_type
 
-    source = db.scalar(
-        select(DiscoveryWorkbench).where(DiscoveryWorkbench.discovery_id == library.source_discovery_id)
-    )
-    missing = [] if source else ["来源发现安排"]
-    row = DiscoveryPhage(
-        library_code=(library.library_code or "").strip() or None,
-        effective_library_size=(library.effective_library_size or "").strip() or None,
-        library_completed_at=datetime.combine(library.received_on, datetime.min.time()) if library.received_on else None,
-        project_code=(source.project_code or "").strip() if source else "",
-        target_name=source.target_name if source else None,
-        target_type=infer_target_type(db, source.target_codes) if source else None,
-        pm=source.pm if source else None,
-        mouse_strain=source.mouse_strain if source else None,
-        harvest_date=source.harvest_date if source else None,
-    )
-    if row.library_completed_at is None:
-        missing.append("交接日期（建库完成时间）")
-    for key in ("project_code", "target_name", "target_type", "pm", "mouse_strain", "harvest_date"):
-        if not str(getattr(row, key) or "").strip():
-            missing.append(FIELDS[key].label)
-            if key != "project_code":
-                setattr(row, key, None)
-    return row, missing
+    db.add(DiscoveryPhage(
+        source_library_order_id=library.library_order_id,
+        project_code=(source.project_code or "").strip(),
+        target_name=source.target_name,
+        target_type=infer_target_type(db, source.target_codes),
+        pm=source.pm,
+        mouse_strain=source.mouse_strain,
+        harvest_date=source.harvest_date,
+        created_by=library.created_by,
+    ))
+
+
+def fill_from_library(row: DiscoveryPhage, library: MolecularLibraryOrder) -> None:
+    """只回填本工单的三项建库信息，重复交接时不以空值清除已有内容。"""
+    if code := (library.library_code or "").strip():
+        row.library_code = code
+    if size := (library.effective_library_size or "").strip():
+        row.effective_library_size = size
+    if library.received_on:
+        row.library_completed_at = datetime.combine(library.received_on, datetime.min.time())
 
 
 def _fields(payload: str) -> dict:
@@ -167,9 +194,77 @@ def _checked_source(
     row = db.scalar(select(DiscoveryPhage).where(DiscoveryPhage.id == record_id).with_for_update())
     if row is None:
         raise NotFoundError("噬菌体记录不存在")
+    _resolve_legacy_status(db, [row])
     if _record(row)["revision"] != revision:
         raise ConflictError(CONFLICT_MESSAGE)
     return row, removals
+
+
+def handoff_display(
+    db: Session, record_id: int, revision: str, created_by: str, scope: frozenset[str] | None,
+) -> dict:
+    """锁定当前记录，展示工单、关联和交接状态一起提交。"""
+    from modules.molecular_cell.library_orders import service as library_service
+
+    row, _ = _checked_source(db, record_id, revision, "{}")
+    if row.display_handoff_status == "expanded":
+        raise ValueError("记录展开生成的记录不能交接至噬菌体展示")
+    order, created = library_service.handoff_from_phage(db, row, created_by, scope)
+    row.source_library_order_id = order.library_order_id
+    row.display_handoff_status = "done"
+    result = {"record": _record(row), "created": created, "library_order_id": order.library_order_id}
+    db.commit()
+    return result
+
+
+def handoff_ngs(
+    db: Session, record_id: int, revision: str, sample: dict[str, str | list[str]], created_by: str,
+    *, scope: frozenset[str] | None, sample_only: bool,
+) -> dict:
+    """只接收样品表单字段，按文库构建的保存规则新建工单，不改原记录。"""
+    from modules.molecular_cell.library_orders import service as library_service
+
+    row, _ = _checked_source(db, record_id, revision, "{}")
+    if row.display_handoff_status not in ("done", "expanded"):
+        raise ValueError("请先交接至噬菌体展示")
+    fields = library_service.PHAGE_NGS_SAMPLE_FIELDS
+    if sample.keys() - fields - {"target_codes"} or not isinstance(sample.get("target_codes", []), list):
+        raise ValueError("噬菌体样品表单包含无效字段")
+    if any(not isinstance(sample[key], str) for key in fields & sample.keys()):
+        raise ValueError("样品字段格式不正确")
+    missing = [label for key, label in library_service.PHAGE_NGS_SAMPLE_REQUIRED if not str(sample.get(key, "")).strip()]
+    if missing:
+        raise ValueError("请填写" + "、".join(missing))
+    if len(sample["mouse_strain"]) > library_service.FIELDS["mouse_strain"].max_length:
+        raise ValueError("小鼠品系不能超过 128 个字符")
+    payload = {
+        **sample,
+        "build_type": library_service.BUILD_PHAGE_NGS,
+        "source_experiment_type": "抗体发现",
+        "sample_type": library_service.SAMPLE_PHAGE_PLASMID,
+    }
+    order = library_service.save(db, payload, created_by=created_by, scope=scope, sample_only=sample_only)
+    return {"id": order["id"]}
+
+
+def handoff_detection(db: Session, record_id: int, revision: str, data: dict[str, str], created_by: str) -> dict:
+    """按当前版本交接至检测与合成，文件来源只认本条记录的单克隆测序质控。"""
+    from modules.molecular_cell.detection_synthesis import service as detection
+
+    row, _ = _checked_source(db, record_id, revision, "{}")
+    if row.display_handoff_status not in ("done", "expanded"):
+        raise ValueError("请先交接至噬菌体展示")
+    values = {
+        "project_code": row.project_code,
+        "target_name": row.target_name or "",
+        "pm": row.pm or "",
+        "mouse_strain": row.mouse_strain or "",
+        **data,
+    }
+    files = []
+    if isinstance(row.sequencing_qc, list):
+        files = [attachment(db, row.id, "sequencing_qc", index) for index in range(len(row.sequencing_qc))]
+    return detection.create_from_phage(db, row.id, values, files, created_by)
 
 
 def expand_record(
@@ -183,7 +278,7 @@ def expand_record(
     values.update(changes)
     if not values.get("project_code"):
         raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
-    row = DiscoveryPhage(**values, created_by=created_by)
+    row = DiscoveryPhage(**values, created_by=created_by, display_handoff_status="expanded")
     return _save(db, row, uploads, removals, copy_from=source)
 
 

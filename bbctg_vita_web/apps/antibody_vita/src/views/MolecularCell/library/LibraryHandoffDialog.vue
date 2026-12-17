@@ -490,7 +490,8 @@ export default {
         })
         if (requestId !== this.loadRequestId || id !== this.activeDiscoveryId) return
         const created = result?.items || []
-        ElMessage.success(`已创建 ${created.length} 条建库工单`)
+        const phageCount = result?.phage_created_count
+        ElMessage.success(`已创建 ${created.length} 条建库工单${phageCount ? `，新增 ${phageCount} 条噬菌体记录` : ''}`)
         this.$emit('created', created)
         this.saving = false
         this.close()

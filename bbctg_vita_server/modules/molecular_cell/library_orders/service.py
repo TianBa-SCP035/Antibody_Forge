@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations import drm_service
-from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryPhage, DiscoveryWorkbench
 from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
     MolecularCellCheckoutItem,
@@ -43,6 +43,7 @@ from models.molecular_cell import (
     MolecularPrimerIndexCatalog,
     MolecularTransfectionOrder,
 )
+from modules.discovery.phage import service as phage_service
 from modules.discovery.workbench.constants import (
     MOUSE_STRAIN_OPTIONS,
     SCREENING_METHOD_BEACON,
@@ -2764,6 +2765,8 @@ def handoff(
             created_by=(created_by or "").strip() or None,
         )
         db.add(order)
+        if build_type == BUILD_PHAGE_DISPLAY:
+            phage_service.create_from_workbench(db, row, order)
         db.flush()
         remember_new(db, "library", order.id, scope_key=order.build_type)
         created.append(order)
@@ -2772,7 +2775,63 @@ def handoff(
     return {
         "items": [present_order(item.to_dict(), sample_only=sample_only) for item in created],
         "discovery_status": row.status,
+        "phage_created_count": sum(item.build_type == BUILD_PHAGE_DISPLAY for item in created),
     }
+
+
+def handoff_from_phage(
+    db: Session, source: DiscoveryPhage, created_by: str, scope: TypeScope,
+) -> tuple[MolecularLibraryOrder, bool]:
+    """只按关联工单号补空项。手工记录首次交接单独建单，由调用方统一提交。"""
+    _require_editable(BUILD_PHAGE_DISPLAY, scope)
+    order = None
+    if source.source_library_order_id:
+        order = db.scalar(
+            select(MolecularLibraryOrder)
+            .where(MolecularLibraryOrder.library_order_id == source.source_library_order_id)
+            .with_for_update()
+        )
+        if order and order.build_type != BUILD_PHAGE_DISPLAY:
+            raise ValueError("关联工单已不是噬菌体展示，请核对工单")
+        if order and order.status == STATUS_CANCELLED:
+            raise ValueError("关联展示工单已取消，不能交接")
+    created = order is None
+    if order is None:
+        order = MolecularLibraryOrder(
+            library_order_id=_next_library_order_id(db),
+            build_type=BUILD_PHAGE_DISPLAY,
+            sample_source=SOURCE_DIRECT,
+            status=STATUS_PENDING,
+            priority=DEFAULT_PRIORITY,
+            target_codes=[],
+            plate_nos=[],
+            created_by=created_by,
+        )
+
+    values = {
+        "source_project_code": source.project_code,
+        "target_name": source.target_name,
+        "pm": source.pm,
+        "mouse_strain": source.mouse_strain,
+        "instrument_on": source.harvest_date,
+        "project_goal": source.objective,
+    }
+    for key, value in values.items():
+        if _text_filled(value) and not _text_filled(getattr(order, key)):
+            setattr(order, key, clean_field(FIELDS[key], value, keep_breaks=key in BREAK_FIELDS))
+    if source.experiment_type and not _text_filled(order.source_experiment_type):
+        if source.experiment_type not in PHAGE_EXPERIMENT_TYPES:
+            raise ValueError(f"文库构建的实验类型仅支持{'、'.join(PHAGE_EXPERIMENT_TYPES)}，请修改后再交接")
+        order.source_experiment_type = source.experiment_type
+    if source.target_type and not _text_filled(order.target_forms):
+        order.target_forms = (source.target_type if source.target_type in TARGET_FORM_OPTIONS
+                              else _PHAGE_TARGET_FORM_BY_LABEL.get(source.target_type))
+    if created:
+        order.sample_type = _auto_sample_type(order.mouse_strain)
+        db.add(order)
+        db.flush()
+        remember_new(db, "library", order.id, scope_key=order.build_type)
+    return order, created
 
 
 def has_orders_for_discovery(db: Session, discovery_id: str) -> bool:

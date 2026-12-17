@@ -187,7 +187,7 @@ class NgsTests(DbTestCase):
         with self.assertRaises(NotFoundError):
             service.handoff_from_library(self.db, 999999)
 
-    def test_phage_display_handoff_uses_linked_discovery_and_received_date(self):
+    def test_phage_display_handoff_updates_only_linked_record_and_preserves_snapshot(self):
         saved = self._library(build_type=library_service.BUILD_PHAGE_DISPLAY, sample_type=None,
                               library_code="S123", received_on="2026-12-03", effective_library_size="登记值")
         library = self.db.get(MolecularLibraryOrder, saved["id"])
@@ -201,47 +201,57 @@ class NgsTests(DbTestCase):
             source, Target(external_id=2, snum="T2", name="靶点乙", structural_properties="Secreted"),
         ])
         self.db.commit()
+        library.created_by = "工作台交接人"
+        phage_service.create_from_workbench(self.db, source, library)
+        self.db.commit()
+        original = self.db.query(DiscoveryPhage).one()
+        original.owner = "已补充"
+        self.assertEqual(phage_service.workbench_detail(self.db, original.id)["item"]["pm"], "项目经理乙")
+        source.pm = "新负责人"
+        source.target_codes = []
+        self.db.commit()
 
         check = service.handoff_from_library(self.db, library.id, preview=True)
-        self.assertEqual(check, {"missing": [], "creates_phage": True})
+        self.assertEqual(check, {"missing": [], "updates_phage": True})
+        self.assertIsNone(original.library_code)
         first = service.handoff_from_library(self.db, library.id, created_by="交接人")
-        self.assertTrue(first["phage_created"])
+        self.assertTrue(first["phage_updated"])
         self.assertEqual(first["project_code"], "P1")
-        self.assertEqual(self.db.query(DiscoveryPhage).one().created_by, "交接人")
+        self.assertEqual(self.db.query(DiscoveryPhage).one().created_by, "工作台交接人")
         item, = phage_service.list_records(self.db)["items"]
         expected = {
+            "id": original.id, "owner": "已补充",
             "library_code": "S123", "effective_library_size": "登记值", "library_completed_at": "2026-12-03 00:00:00",
             "project_code": "P2", "target_name": "靶点乙", "target_type": "分泌型",
             "pm": "项目经理乙", "mouse_strain": "品系乙", "harvest_date": "2026-11-29",
         }
         self.assertEqual({key: item[key] for key in expected}, expected)
 
-        source.pm = "新负责人"
-        source.target_codes = []
         library.received_on = None
         self.db.commit()
         check = service.handoff_from_library(self.db, library.id, preview=True)
-        self.assertEqual(check["missing"], ["交接日期（建库完成时间）", "靶点类型"])
+        self.assertEqual(check["missing"], ["交接日期（建库完成时间）"])
         service.handoff_from_library(self.db, library.id, confirmed_missing=check["missing"])
-        latest, original = phage_service.list_records(self.db)["items"]
-        self.assertEqual(original, item)
-        self.assertEqual((latest["pm"], latest["target_type"], latest["library_completed_at"]), ("新负责人", "", ""))
+        self.assertEqual(phage_service.list_records(self.db)["items"], [item])
+        library.effective_library_size = "更新值"
+        other = DiscoveryPhage(project_code="P2", source_library_order_id="另一张工单")
+        self.db.add(other)
+        self.db.commit()
         self.assertEqual(len(inbound.handoff_checked(self.db, [library.id])["handed"]), 1)
+        self.assertEqual(original.effective_library_size, "更新值")
+        self.assertIsNone(other.effective_library_size)
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 2)
 
-    def test_invalid_discovery_does_not_partially_handoff(self):
+    def test_unlinked_legacy_and_manual_orders_never_create_phage(self):
         saved = self._library(build_type=library_service.BUILD_PHAGE_DISPLAY, sample_type=None, library_code="S124")
         library = self.db.get(MolecularLibraryOrder, saved["id"])
         library.source_discovery_id = "D404"
         self.db.commit()
-        with self.assertRaisesRegex(ValueError, "来源发现安排"):
-            service.handoff_from_library(self.db, library.id)
-        self.db.add(DiscoveryWorkbench(discovery_id="D404", project_code=" "))
+        self.assertFalse(service.handoff_from_library(self.db, library.id, preview=True)["updates_phage"])
+        self.assertTrue(service.handoff_from_library(self.db, library.id)["ngs_run_id"])
+        self.db.add(DiscoveryWorkbench(discovery_id="D404", project_code="P1"))
         self.db.commit()
-        with self.assertRaisesRegex(ValueError, "项目编号"):
-            service.handoff_from_library(self.db, library.id)
-        self.assertEqual(library.status, saved["status"])
-        self.assertEqual(self.db.query(DiscoveryNgsRun).count(), 0)
+        self.assertTrue(service.handoff_from_library(self.db, library.id)["ngs_run_id"])
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
 
         library.source_discovery_id = None
@@ -249,28 +259,44 @@ class NgsTests(DbTestCase):
         self.assertTrue(service.handoff_from_library(self.db, library.id)["ngs_run_id"])
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
 
+    def test_display_order_from_manual_phage_fills_original_without_workbench(self):
+        original = phage_service.create_record(self.db, '{"project_code":"P100"}', {}, "录入人")
+        result = phage_service.handoff_display(self.db, original["id"], original["revision"], "交接人", None)
+        order = self.db.query(MolecularLibraryOrder).one()
+        self.assertEqual(order.library_order_id, result["library_order_id"])
+        self.assertIsNone(order.source_discovery_id)
+        order.library_code = "S128"
+        order.effective_library_size = "补录值"
+        self.db.commit()
+        check = service.handoff_from_library(self.db, order.id, preview=True)
+        self.assertTrue(check["updates_phage"])
+        service.handoff_from_library(self.db, order.id, confirmed_missing=check["missing"])
+        row = self.db.query(DiscoveryPhage).one()
+        self.assertEqual((row.id, row.library_code, row.effective_library_size), (original["id"], "S128", "补录值"))
+
     def test_phage_handoff_requires_confirmation_for_each_missing_field(self):
         saved = self._library(build_type=library_service.BUILD_PHAGE_DISPLAY, sample_type=None,
                               library_code="S126", received_on="2026-12-03")
         library = self.db.get(MolecularLibraryOrder, saved["id"])
         library.source_discovery_id = "D6"
         library.effective_library_size = None
-        source = DiscoveryWorkbench(discovery_id="D6", project_code="  ", pm="甲")
-        self.db.add(source)
+        item = DiscoveryPhage(source_library_order_id=library.library_order_id, project_code="")
+        self.db.add(item)
         self.db.commit()
         check = service.handoff_from_library(self.db, library.id, preview=True)
-        self.assertEqual(check["missing"], ["有效库容", "项目编号", "靶点", "靶点类型", "小鼠品系", "剖鼠日期"])
+        self.assertEqual(check["missing"], ["有效库容"])
         self.assertEqual(inbound.handoff_checked(self.db, [library.id])["handed"], [])
-        source.pm = " "
+        library.qc_owner = None
         self.db.commit()
-        with self.assertRaisesRegex(ValueError, "PM"):
+        with self.assertRaisesRegex(ValueError, "质检人"):
             service.handoff_from_library(self.db, library.id, confirmed_missing=check["missing"])
         self.assertEqual(self.db.query(DiscoveryNgsRun).count(), 0)
-        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+        self.assertIsNone(item.library_code)
         self.assertEqual(library.status, saved["status"])
         latest = service.handoff_from_library(self.db, library.id, preview=True)
         service.handoff_from_library(self.db, library.id, confirmed_missing=latest["missing"])
         item = self.db.query(DiscoveryPhage).one()
+        self.assertEqual(item.library_code, "S126")
         self.assertEqual(item.project_code, "")
         self.assertIsNone(item.pm)
         self.assertIsNone(item.effective_library_size)
@@ -445,6 +471,8 @@ class NgsTests(DbTestCase):
         phage = self._library(build_type=library_service.BUILD_PHAGE_DISPLAY, sample_type=None, library_code="S125")
         self.db.get(MolecularLibraryOrder, phage["id"]).source_discovery_id = "D3"
         self.db.add(DiscoveryWorkbench(discovery_id="D3", project_code="P3"))
+        linked = DiscoveryPhage(source_library_order_id=phage["library_order_id"], project_code="P3")
+        self.db.add(linked)
         self.db.commit()
         job["no"] = None
         perms["codes"] = frozenset({"discovery.page.phage"})
@@ -452,19 +480,20 @@ class NgsTests(DbTestCase):
         params = {"library_order_id": phage["id"]}
         self.assertEqual(client.get(f"{url}/check", params=params).status_code, 403)
         self.assertEqual(client.post(url, json={"library_order_id": phage["id"]}).status_code, 403)
-        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+        self.assertIsNone(linked.library_code)
         perms["codes"] = frozenset({"molecular.library.manage_type.phage_display"})
         unread_service.remember_new(self.db, "library", phage["id"])
         self.db.commit()
         check = client.get(f"{url}/check", params=params).json()["data"]
-        self.assertIn("靶点类型", check["missing"])
+        self.assertIn("交接日期（建库完成时间）", check["missing"])
         self.assertEqual(client.post(url, json=params).status_code, 422)
-        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+        self.assertIsNone(linked.library_code)
         pending = self.db.query(MolecularMenuPending).filter_by(module_key="library", entity_id=phage["id"], cleared_at=None)
         self.assertEqual(pending.count(), 1)
         res = client.post(url, json={**params, "confirmed_missing": check["missing"]})
         self.assertEqual(res.status_code, 200, res.text)
-        self.assertTrue(res.json()["data"]["phage_created"])
+        self.assertTrue(res.json()["data"]["phage_updated"])
+        self.assertEqual(self.db.query(DiscoveryPhage).one().library_code, "S125")
         self.assertEqual(pending.count(), 0)
         perms["codes"] = frozenset({"discovery.page.phage"})
         item, = client.get("/api/discovery/phage/list").json()["data"]["items"]

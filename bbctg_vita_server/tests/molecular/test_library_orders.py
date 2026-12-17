@@ -12,7 +12,7 @@ from starlette.routing import compile_path
 from api import api_routes
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 
-from models.discovery import DiscoveryCellBank, DiscoveryLegacyWorkbench, DiscoveryNgsRun, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryLegacyWorkbench, DiscoveryNgsRun, DiscoveryPhage, DiscoveryWorkbench
 from models.target import Target
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
@@ -28,6 +28,7 @@ from models.molecular_cell import (
 )
 from modules.discovery.workbench import service as discovery_service
 from modules.discovery.ngs import service as ngs_service
+from modules.discovery.phage import service as phage_service
 from modules.molecular_cell.library_orders import inbound
 from modules.molecular_cell.library_orders import routes as order_routes
 from modules.molecular_cell.library_orders import service
@@ -71,6 +72,7 @@ TABLES = (
     DiscoveryLegacyWorkbench,
     DiscoveryCellBank,
     DiscoveryNgsRun,
+    DiscoveryPhage,
     MolecularCellCheckoutRequest,
     MolecularCellCheckoutItem,
     MolecularLibraryOrder,
@@ -2246,6 +2248,8 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(result["discovery_status"], service.DISCOVERY_WAIT_LIBRARY)
 
     def test_phage_display_handoff_updates_discovery_status(self):
+        self.db.add(Target(external_id=1, snum="T1", name="PD1", structural_properties="Secreted"))
+        self.db.commit()
         row = self._discovery()
         result = service.handoff(
             self.db,
@@ -2261,9 +2265,45 @@ class LibraryOrderTests(DbTestCase):
         )
         self.assertEqual(result["discovery_status"], service.DISCOVERY_WAIT_PHAGE)
         item = result["items"][0]
+        phage = self.db.query(DiscoveryPhage).one()
+        self.assertEqual(phage.source_library_order_id, item["library_order_id"])
+        self.assertEqual(
+            {key: getattr(phage, key) for key in phage_service.FIELDS if getattr(phage, key)},
+            {
+                "project_code": "P1", "target_name": "PD1", "target_type": "分泌型",
+                "pm": "张三", "mouse_strain": "RN", "harvest_date": "2026-09-21",
+            },
+        )
+        self.assertFalse(any(getattr(phage, key) for key in phage_service.EXTENSIONS))
         self.assertIsNone(item["positive_cell_count"])
         self.assertIsNone(item["group_name"])
         self.assertIsNone(item["remark"])
+
+    def test_only_display_orders_create_phage_and_receive_their_own_backfill(self):
+        row = self._discovery()
+        payload = {
+            "discovery_workbench_id": row["id"],
+            "items": [{"build_type": service.BUILD_PHAGE_NGS, "sample_source": service.SOURCE_PHAGE_PANNING}],
+        }
+        self.assertEqual(service.handoff(self.db, payload)["phage_created_count"], 0)
+        self.assertEqual(self.db.query(DiscoveryPhage).count(), 0)
+        payload["items"] = [{"build_type": service.BUILD_PHAGE_DISPLAY, "sample_source": service.SOURCE_DIRECT}]
+        for _ in range(2):
+            result = service.handoff(self.db, payload, created_by="工作台交接人")
+            self.assertEqual(result["phage_created_count"], 1)
+        first, second = self.db.query(DiscoveryPhage).order_by(DiscoveryPhage.id).all()
+        order = self.db.get(MolecularLibraryOrder, result["items"][0]["id"])
+        order.library_code = "S520"
+        order.effective_library_size = "登记值"
+        order.received_on = date(2026, 12, 1)
+        self.db.commit()
+        check = ngs_service.handoff_from_library(self.db, order.id, preview=True)
+        ngs_service.handoff_from_library(self.db, order.id, confirmed_missing=check["missing"])
+        self.assertIsNone(first.library_code)
+        self.assertEqual(second.created_by, "工作台交接人")
+        self.assertEqual((second.library_code, second.effective_library_size, second.library_completed_at),
+                         ("S520", "登记值", datetime(2026, 12, 1)))
+        self.assertEqual(self.db.query(DiscoveryPhage).count(), 2)
 
     def test_single_cell_plate_handoff_sets_discovery_status(self):
         sources = (
@@ -2433,6 +2473,10 @@ class LibraryOrderTests(DbTestCase):
                 (service.BUILD_PHAGE_DISPLAY, "2E8", None, None),
                 (service.BUILD_PHAGE_DISPLAY, None, None, None),
             ],
+        )
+        self.assertCountEqual(
+            [record.source_library_order_id for record in self.db.query(DiscoveryPhage)],
+            [item["library_order_id"] for item in result["items"] if item["build_type"] == service.BUILD_PHAGE_DISPLAY],
         )
         stored = self.db.get(DiscoveryCellBank, whole[0]["id"])
         self.assertEqual(stored.remark, "KLK5 / RMB/C")

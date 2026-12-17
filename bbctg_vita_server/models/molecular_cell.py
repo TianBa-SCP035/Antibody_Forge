@@ -596,13 +596,15 @@ class MolecularDetectionOrder(Base):
     __table_args__ = (
         UniqueConstraint("detection_order_id", name="uk_molecular_detection_order_id"),
         UniqueConstraint("source_transfection_id", name="uk_molecular_detection_order_source"),
+        UniqueConstraint("source_phage_id", name="uk_molecular_detection_order_phage"),
         {"comment": "检测与合成单"},
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
     detection_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="系统单号")
-    source_transfection_id: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="来源PCR转染工单ID")
-    source_transfection_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="来源PCR转染工单号")
+    source_transfection_id: Mapped[int | None] = mapped_column(BigInteger, comment="来源PCR转染工单ID")
+    source_transfection_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源PCR转染工单号")
+    source_phage_id: Mapped[int | None] = mapped_column(BigInteger, comment="来源噬菌体记录ID")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")

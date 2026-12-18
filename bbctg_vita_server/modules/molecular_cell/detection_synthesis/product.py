@@ -412,6 +412,7 @@ def _product_sheets(db: Session, order, *, lock: bool = False) -> tuple[list[dic
     picked = [
         row for row in rows
         if is_product_upload(order.detection_order_id, row.storage_path, row.original_name)
+        and row.file_kind != "result_xlsx"
         and Path(row.original_name or "").suffix.lower() in ELISA_SUFFIXES
     ]
     picked.sort(key=lambda row: (0 if "对照板" in (row.original_name or "") else 1, row.id))
@@ -767,6 +768,8 @@ def save_well_overrides(
         record = db.get(_File, record_id, with_for_update=True, populate_existing=True)
         if record is None:
             raise NotFoundError(MISSING_PRODUCT_FILE)
+        if record.file_kind == "result_xlsx":
+            raise ValueError("手改孔格式不对")
         name = record.original_name or ""
         plain = _file_plain(db, record.storage_path, name)
         if plain and is_facs_table(plain, name):
@@ -823,6 +826,7 @@ def save_well_total(
         name = record.original_name or ""
         if (
             not is_product_upload(order.detection_order_id, record.storage_path, name)
+            or record.file_kind == "result_xlsx"
             or Path(name).suffix.lower() not in ELISA_SUFFIXES
         ):
             raise ValueError("总孔数格式不对")

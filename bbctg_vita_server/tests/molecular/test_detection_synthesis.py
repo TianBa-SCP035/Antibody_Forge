@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import event, func, select
 
 from core.config import get_settings
@@ -482,6 +482,115 @@ class DetectionSynthesisTests(DbTestCase):
         self._handoff(self._one().id, synthetic_count=9)
         synthesis = self.db.scalar(select(DiscoverySynthesisOrder))
         self.assertEqual(synthesis.synthetic_count, 9)
+
+    def _facs_csv(self, a1="10", a2="20"):
+        header = "," + ",".join(str(column) for column in range(1, 13))
+        return (
+            "统计项,%Parent\n"
+            f"{header}\n"
+            f"A,{a1},{a2},0,0,0,0,0,0,0,0,0,0\n"
+        ).encode()
+
+    def test_workbench_handoff_attaches_result_xlsx_and_list_handoff_does_not(self):
+        from modules.molecular_cell.detection_synthesis import result_xlsx
+
+        self.assertEqual(
+            result_xlsx.collect_positive_rows([{
+                "rows": [
+                    ["编号", "hTFR1", "CHO-S"],
+                    ["P-A1", "√", "×"],
+                    ["P-A2", "×", "×"],
+                    ["P-A3", "√", "√"],
+                ],
+            }]),
+            [["编号", "hTFR1", "CHO-S"], ["P-A1", "√", "×"]],
+        )
+        self.assertEqual(
+            result_xlsx.collect_positive_rows([{
+                "rows": [["编号", "hTFR1"], ["P-A1", "√"], ["P-A2", "×"]],
+            }]),
+            [["编号", "hTFR1"], ["P-A1", "√"]],
+        )
+
+        self._pcr()
+        listed = self._one()
+        self._handoff(listed.id)
+        self.assertFalse(any(
+            item.file_kind == detection.RESULT_XLSX_KIND
+            for item in self.db.scalars(select(MolecularDetectionFile).where(MolecularDetectionFile.order_id == listed.id))
+        ))
+
+        self._pcr(project_code="P8")
+        bare = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P8"))
+        handed_bare = self._handoff(bare.id, from_workbench=True)
+        self.assertEqual(handed_bare["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(handed_bare["order"]["result_excel"], "")
+        self.assertFalse(any(
+            item.file_kind == detection.RESULT_XLSX_KIND
+            for item in self.db.scalars(select(MolecularDetectionFile).where(MolecularDetectionFile.order_id == bare.id))
+        ))
+
+        self._pcr(project_code="P7", target_name="CD71", pcr_rows=[{"plate_no": "TFR1-BC-60"}])
+        order = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P7"))
+        order.plate_nos = ["TFR1-BC-60"]
+        self.db.add(MolecularDetectionControl(order_id=order.id, sort_no=0, name="CHO-S-hTFR1-"))
+        self.db.commit()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, order.id, "热图_TFR1-H-对照板.csv", self._facs_csv("1", "1"), placement="product",
+                )
+                saved = detection.add_archive(
+                    self.db, order.id, "热图_TFR1-H-BC-60_261210.csv", self._facs_csv("10", "20"), placement="product",
+                )
+                heat_id = next(
+                    item["id"] for item in saved["files"] if item["original_name"] == "热图_TFR1-H-BC-60_261210.csv"
+                )
+                opened = product.get_product(self.db, order.id)
+                product.save_well_overrides(
+                    self.db, heat_id, "product", {"A1": True}, opened["content_version"],
+                )
+                handed = self._handoff(order.id, from_workbench=True)
+                result = next(
+                    item for item in handed["order"]["files"] if item["file_kind"] == detection.RESULT_XLSX_KIND
+                )
+                self.assertEqual(handed["order"]["result_excel"], result["original_name"])
+                self.assertTrue(result["product_upload"])
+                self.assertNotIn(result["original_name"], [
+                    item["original_name"] for item in product.get_product(self.db, order.id)["facs_reads"]
+                ])
+                path, name = detection.file_download(self.db, result["id"])
+                self.assertEqual(name, result["original_name"])
+                workbook = load_workbook(path)
+                self.assertEqual(workbook.sheetnames[0], "TFR1-BC-60")
+                self.assertEqual(workbook.sheetnames[-1], "汇总")
+                plate_rows = list(workbook[workbook.sheetnames[0]].iter_rows(values_only=True))
+                self.assertEqual(plate_rows[0], ("编号", "hTFR1"))
+                marks = {row[0]: row[1] for row in plate_rows[1:]}
+                self.assertEqual(marks["TFR1-BC-60A1"], "√")
+                self.assertEqual(marks["TFR1-BC-60A2"], "√")
+                summary_rows = list(workbook["汇总"].iter_rows(values_only=True))
+                self.assertEqual(summary_rows[0], ("编号", "hTFR1"))
+                self.assertEqual({row[0] for row in summary_rows[1:]}, {"TFR1-BC-60A1", "TFR1-BC-60A2"})
+                self.assertNotIn("热图_TFR1-H-对照板.csv", workbook.sheetnames)
+
+        self._pcr(project_code="P6", pcr_rows=[{"plate_no": "TFR1-BC-61"}])
+        broken = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P6"))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                detection.add_archive(
+                    self.db, broken.id, "热图_TFR1-H-BC-61_261210.csv", self._facs_csv("10", "20"), placement="product",
+                )
+                with patch(
+                    "modules.molecular_cell.detection_synthesis.result_xlsx.attach_handoff_result",
+                    side_effect=RuntimeError("boom"),
+                ):
+                    failed = self._handoff(broken.id, from_workbench=True)
+                self.assertEqual(failed["order"]["status"], detection.STATUS_HANDED)
+                self.assertEqual(failed["order"]["result_excel"], "")
+                self.assertIsNotNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
+                    DiscoverySynthesisOrder.order_no == broken.detection_order_id
+                )))
 
     def test_upload_zip_lists_members_and_each_can_be_downloaded(self):
         self._pcr()

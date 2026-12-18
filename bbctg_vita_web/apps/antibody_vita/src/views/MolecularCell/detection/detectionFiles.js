@@ -1,7 +1,18 @@
-// 产物实验详情传上去的不进测序文件。预览仍用原来的整份列表。
+export const RESULT_XLSX_KIND = 'result_xlsx'
+
+export function isResultExcelFile(file) {
+  return file?.file_kind === RESULT_XLSX_KIND
+}
+
+export function resultExcelFile(files) {
+  const list = Array.isArray(files) ? files : []
+  return list.find(file => isResultExcelFile(file)) || null
+}
+
+// 产物实验详情传上去的不进测序文件。交接生成的检测结果excel也不进。预览仍用原来的整份列表。
 export function sequencingFiles(files) {
   const list = Array.isArray(files) ? files : []
-  return list.filter(file => !file?.product_upload)
+  return list.filter(file => !file?.product_upload && !isResultExcelFile(file))
 }
 
 // 两种详情和产物预览共用同一套归组；旧附件没有路径时仍可单独下载。

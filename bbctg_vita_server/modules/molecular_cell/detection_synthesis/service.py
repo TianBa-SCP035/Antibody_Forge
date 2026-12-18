@@ -95,6 +95,7 @@ FILE_KIND_SUFFIXES = {
 ARCHIVE_KIND = "zip"
 ARCHIVE_SUFFIX = ".zip"
 OTHER_KIND = "other"
+RESULT_XLSX_KIND = "result_xlsx"
 MAX_ARCHIVE_ENTRIES = 2000
 MAX_ARCHIVE_FILES = 500
 SEQUENCING_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
@@ -445,10 +446,13 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
             item["product_upload"] = is_product_upload(
                 row.detection_order_id, item.get("storage_path"), item.get("original_name"),
             )
+        result_file = next((item for item in order_files if item.get("file_kind") == RESULT_XLSX_KIND), None)
         payload.append({
             **row.to_dict(),
             "display_status": order_display_status(row, order_files),
             "files": order_files,
+            "result_excel": (result_file or {}).get("original_name") or "",
+            "result_excel_id": (result_file or {}).get("id"),
             "pcr_rows": plates.get(row.source_transfection_id, []),
             "source_synthesis_code": code,
             "source_batch_label": batch,
@@ -783,6 +787,7 @@ def handoff_plasmid(
     synthetic_count: Any,
     batch_label: Any,
     created_by: str | None = None,
+    from_workbench: bool = False,
 ) -> dict[str, Any]:
     """交接：在合成与验证新建一张常规合成。订单号用检测单号，三个必填项以弹窗为准，不改转染单。"""
     code = _required_text("synthesis_code", synthesis_code, "送测转码")
@@ -833,6 +838,11 @@ def handoff_plasmid(
     row.synthesis_order_id = synthesis.synthesis_order_id
     db.commit()
     db.refresh(row)
+    if from_workbench:
+        from modules.molecular_cell.detection_synthesis.result_xlsx import try_attach_handoff_result
+
+        try_attach_handoff_result(db, row.id, created_by)
+        db.refresh(row)
     return {
         "synthesis_order_id": synthesis.synthesis_order_id,
         "order": serialize_rows(db, [row])[0],

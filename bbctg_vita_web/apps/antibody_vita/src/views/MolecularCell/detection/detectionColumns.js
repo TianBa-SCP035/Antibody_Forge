@@ -65,6 +65,7 @@ const COLUMN_KEYS = [
   'synthesis_on',
   'remark',
   'sequence_analyst',
+  'result_excel',
 ]
 
 const readonly = (hint, width) => ({ readonly: true, minWidth: width, lockHint: hint })
@@ -171,12 +172,18 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 116 },
     sheet: { minWidth: 116 },
   },
+  result_excel: {
+    label: '检测结果excel',
+    list: { show: true, minWidth: 168, tooltip: false },
+    sheet: readonly('检测结果excel不能改', 168),
+  },
 })
 
 // 列序键不换。旧缓存没有序列分析人时贴在备注右边。
 export const PLACE_MISSING_AFTER = Object.freeze({
   sequence_analyst: 'remark',
   source_status: 'target_name',
+  result_excel: 'sequence_analyst',
 })
 
 export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)

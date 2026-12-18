@@ -78,6 +78,7 @@ class HandoffRequest(BaseModel):
     synthesis_code: str | None = None
     synthetic_count: int | str | None = None
     batch_label: str | None = None
+    from_workbench: bool = False
 
 
 class FileIdRequest(BaseModel):
@@ -246,6 +247,7 @@ def handoff_plasmid(
         synthetic_count=data.synthetic_count,
         batch_label=data.batch_label,
         created_by=actor_name(current_user),
+        from_workbench=bool(data.from_workbench),
     )
     forget_now(db, "detection_synthesis", [data.id])
     return success(result)

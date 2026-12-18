@@ -788,7 +788,9 @@ export default {
       return code
     },
     previewFiles() {
-      return groupDetectionFiles(this.row?.files).preview.filter((file) => file?.product_upload)
+      return groupDetectionFiles(this.row?.files).preview.filter((file) => (
+        file?.product_upload && file?.file_kind !== 'result_xlsx'
+      ))
     },
     displayPlates() {
       const reads = (this.elisaReads || []).map((item) => ({

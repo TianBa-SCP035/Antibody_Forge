@@ -132,6 +132,17 @@
             <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             <ElButton v-else class="list-table-action-btn" type="primary" plain :icon="View" @click.stop="openDetail(row)">详情</ElButton>
           </template>
+          <template #result_excel="{ row }">
+            <button
+              v-if="resultExcelFile(row)"
+              type="button"
+              class="list-code-text is-clickable"
+              :title="resultExcelFile(row).original_name"
+              @click.stop="downloadResultExcel(row)"
+            >
+              {{ resultExcelFile(row).original_name }}
+            </button>
+          </template>
           <template #source_discovery_id="{ row }">
             <button
               v-if="canOpenDiscovery && String(row.source_discovery_id || '').trim()"
@@ -181,6 +192,18 @@
                 {{ row.synthesis_on ? '更新' : '开始' }}
               </ElButton>
             </div>
+          </template>
+          <template #cell-result_excel="{ row }">
+            <button
+              v-if="resultExcelFile(row)"
+              type="button"
+              class="list-code-text is-clickable"
+              :title="resultExcelFile(row).original_name"
+              @mousedown.stop
+              @click.stop="downloadResultExcel(row)"
+            >
+              {{ resultExcelFile(row).original_name }}
+            </button>
           </template>
           <template #cell-source_status="{ row }">
             <WorkbenchStatusEditor
@@ -313,6 +336,7 @@ import {
   deleteDetectionOrder,
   DETECTION_EDIT,
   DETECTION_STATUS_EDIT,
+  downloadDetectionFile,
   fetchDetectionColumnValues,
   fetchDetectionList,
   fetchDetectionOrder,
@@ -342,6 +366,7 @@ import {
 } from '#/components/workbench'
 import { hasAccessCode } from '#/utils/accessCode'
 import { isUnauthorizedError } from '#/utils/auth-session'
+import { downloadBlob } from '#/utils/file-resource'
 import { canManageModule, routeAccessRoles } from '#/utils/molecularManage'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -370,6 +395,7 @@ import {
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
 } from './detectionColumns'
+import { resultExcelFile } from './detectionFiles'
 
 const EDITABLE = new Set(EDITABLE_KEYS)
 const DATE_STAMPS = new Set(DATE_STAMP_KEYS)
@@ -530,6 +556,19 @@ export default {
         if (!this.statusTiles.some(item => (item.field || 'status') === key && item.status === state.values[0])) return false
       }
       return workbenchHeaderMenuMixin.methods.headerWriteTop.call(this, key, state)
+    },
+    resultExcelFile(row) {
+      return resultExcelFile(row?.files)
+    },
+    async downloadResultExcel(row) {
+      const file = this.resultExcelFile(row)
+      if (!file?.id) return
+      try {
+        const blob = await downloadDetectionFile(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载失败' } })
+      }
     },
     canEditDisplayedStatus(row) {
       return canEditDisplayedStatus(row, this)

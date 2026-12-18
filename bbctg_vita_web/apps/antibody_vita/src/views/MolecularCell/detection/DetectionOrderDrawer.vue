@@ -588,6 +588,7 @@ export default {
           synthesis_code: synthesisCode,
           synthetic_count: Number(countText),
           batch_label: batchLabel,
+          from_workbench: true,
         })
         if (seq !== this.loadSeq || !this.applyStatus(target, saved.order || saved)) return
         this.closeHandoff(true)

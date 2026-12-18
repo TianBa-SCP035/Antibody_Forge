@@ -11,7 +11,7 @@ import { cleanFieldValue } from '../../../components/workbench/fieldSchema.js'
 import workbenchDrawerMixin from '../../../components/workbench/workbenchDrawerMixin.js'
 import workbenchHeaderMenuMixin from '../../../components/workbench/workbenchHeaderMenu.js'
 import * as columns from './detectionColumns.js'
-import { groupDetectionFiles, sequencingFiles } from './detectionFiles.js'
+import { groupDetectionFiles, resultExcelFile, sequencingFiles } from './detectionFiles.js'
 import { platePairKey, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellTotal } from './productPlate.js'
 
 // 运行真实的单格、粘贴和保存队列，只隔离浏览器的快捷键监听和偏好缓存。
@@ -53,7 +53,7 @@ function optionsOf(descriptor, services = {}) {
   const bindings = Object.fromEntries(imports.flatMap((node) => node.specifiers.map(({ local }) => [local.name, {}])))
   const body = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'const page =')
   return runInNewContext(`${body}\npage`, {
-    ...bindings, ...columns, storedWellTotal, wellTotal, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles, sequencingFiles,
+    ...bindings, ...columns, storedWellTotal, wellTotal, cleanFieldValue, workbenchDrawerMixin, workbenchExcelMixin, groupDetectionFiles, sequencingFiles, resultExcelFile,
     ElMessage: { success() {} }, notifyApiError(error) { throw error }, isUnauthorizedError: () => false, ...services,
   })
 }
@@ -907,8 +907,10 @@ test('附件无路径的旧记录可独立下载，只有编辑者能写，换�
   const hidden = sequencingFiles([
     { id: 9, product_upload: true, original_name: 'IFNA-H-对照板.xlsx' },
     { id: 8, original_name: 'reads.ab1' },
+    { id: 7, file_kind: 'result_xlsx', original_name: '结果.xlsx' },
   ])
   assert.deepEqual(hidden.map(file => file.id), [8])
+  assert.equal(resultExcelFile([{ id: 7, file_kind: 'result_xlsx' }]).id, 7)
   assert.deepEqual(groups.preview.map(file => file.id), [1, 3, 4])
   assert.deepEqual(groups.loose.map(file => file.id), [4])
   assert.deepEqual(groups.archives[0].files.map(file => file.id), [2])
@@ -1254,4 +1256,16 @@ test('嵌入 FACS 检测板右上角能改总孔数，对照板仍是 96 孔，E
   assert.equal(calls.at(-1).well_total, 64)
   assert.equal(vm.elisaReads[0].well_total, 64)
   assert.equal(vm.facsReads.find((item) => item.file_id === 50).well_total, null)
+})
+
+test('检测结果excel只在整屏交接时生成，列表两种视图都能下载', () => {
+  assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'result_excel' && column.label === '检测结果excel'), true)
+  assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'result_excel' && column.label === '检测结果excel'), true)
+  assert.match(list.template.content, /#result_excel/)
+  assert.match(list.template.content, /#cell-result_excel/)
+  assert.match(list.script.content, /downloadResultExcel/)
+  assert.match(detail.script.content, /from_workbench:\s*true/)
+  assert.doesNotMatch(list.script.content, /from_workbench/)
+  assert.match(product.script.content, /file_kind !== 'result_xlsx'/)
+  assert.doesNotMatch(product.template.content, /检测结果excel/)
 })

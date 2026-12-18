@@ -915,32 +915,32 @@ html.dark .el-tag.target-tone-cell {
 
 .mouse-tag[data-type="RM"] {
   color: #fff; /* theme-ok */
-  background: #1d4ed8; /* theme-ok */
+  background: #b91c1c; /* theme-ok */
 }
 
 .mouse-tag[data-type="RL"] {
   color: #fff; /* theme-ok */
-  background: #6d28d9; /* theme-ok */
+  background: #a16207; /* theme-ok */
 }
 
 .mouse-tag[data-type="RN"] {
   color: #fff; /* theme-ok */
-  background: #15803d; /* theme-ok */
+  background: #c2410c; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RM"] {
   color: #fff; /* theme-ok */
-  background: #1d4ed8; /* theme-ok */
+  background: #b91c1c; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RL"] {
   color: #fff; /* theme-ok */
-  background: #6d28d9; /* theme-ok */
+  background: #a16207; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RN"] {
   color: #fff; /* theme-ok */
-  background: #15803d; /* theme-ok */
+  background: #c2410c; /* theme-ok */
 }
 
 .gap-value {

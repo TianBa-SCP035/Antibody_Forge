@@ -6,6 +6,8 @@ const BASE = '/discovery/package-stats';
 
 export const PACKAGE_STATS_EDIT = 'discovery.package_stats.edit';
 
+export const PACKAGE_STATS_FEEDBACK = 'discovery.package_stats.feedback';
+
 export function fetchPackageStats(data: Record<string, unknown> = {}) {
   return requestClient.post(`${BASE}/list`, data, skipGlobalErrorHandler);
 }

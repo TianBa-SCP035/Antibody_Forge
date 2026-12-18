@@ -78,7 +78,7 @@
             <ElTableColumn label="处理人" width="148" align="center">
               <template #default="{ row }">
                 <ElSelect
-                  v-if="canEdit"
+                  v-if="canFill"
                   :key="row.id + '-' + handlerTick"
                   class="handler-select"
                   :model-value="row.handler || ''"
@@ -204,11 +204,11 @@
               <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn v-if="canEdit" label="操作" width="148" fixed="right" align="center" class-name="action-column-cell">
+          <ElTableColumn v-if="canFill" label="操作" width="148" fixed="right" align="center" class-name="action-column-cell">
             <template #default="{ row }">
               <div class="package-actions">
                 <ElButton class="list-table-action-btn" type="primary" plain :disabled="refreshing.has(row.id) || savingHandler.has(row.id)" @click="edit(row)">编辑</ElButton>
-                <ElButton class="list-table-action-btn" :disabled="savingHandler.has(row.id)" :loading="refreshing.has(row.id)" aria-label="刷新统计" @click="refresh(row)">
+                <ElButton v-if="canEdit" class="list-table-action-btn" :disabled="savingHandler.has(row.id)" :loading="refreshing.has(row.id)" aria-label="刷新统计" @click="refresh(row)">
                   <span v-if="!refreshing.has(row.id)">刷新</span>
                 </ElButton>
               </div>
@@ -274,7 +274,7 @@
     </WorkbenchDrawer>
 
     <ElDialog
-      v-if="editor && canEdit"
+      v-if="editor && canFill"
       :model-value="true"
       title="编辑分包统计"
       width="min(520px, 94vw)"
@@ -298,7 +298,7 @@
             <ElOption v-for="item in handlerOptions" :key="item" :label="item" :value="item" />
           </ElSelect>
         </ElFormItem>
-        <div class="package-edit-grid">
+        <div v-if="canEdit" class="package-edit-grid">
           <ElFormItem label="课题状态">
             <ElSelect v-model="editor.draft.project_status" clearable :value-on-clear="''" placeholder="未填">
               <ElOption v-for="item in projectStatuses" :key="item" :label="item" :value="item" />
@@ -327,7 +327,7 @@ import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilte
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
-import { fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
+import { fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_FEEDBACK, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
@@ -424,6 +424,10 @@ export default {
       const userInfo = useUserStore().userInfo || {}
       return hasAccessCode(userInfo, PACKAGE_STATS_PAGE) && hasAccessCode(userInfo, PACKAGE_STATS_EDIT)
     },
+    canFill() {
+      const userInfo = useUserStore().userInfo || {}
+      return this.canEdit || (hasAccessCode(userInfo, PACKAGE_STATS_PAGE) && hasAccessCode(userInfo, PACKAGE_STATS_FEEDBACK))
+    },
     changes() {
       if (!this.editor) return {}
       const { original, draft } = this.editor
@@ -438,8 +442,8 @@ export default {
       return Object.keys(this.changes).length > 0
     },
     canSave() {
-      return this.canEdit && this.changed && !this.saving
-        && COUNT_FIELDS.every(({ key }) => !this.countError(this.editor.draft[key]))
+      return this.canFill && this.changed && !this.saving
+        && (!this.canEdit || COUNT_FIELDS.every(({ key }) => !this.countError(this.editor.draft[key])))
     },
     summaryText() {
       if (this.loadFailed) return '加载失败'
@@ -478,7 +482,7 @@ export default {
     if (this.isListDataStale()) this.getList({ silent: true })
   },
   beforeRouteLeave() {
-    if (this.saving || (this.canEdit && this.changed)) {
+    if (this.saving || (this.canFill && this.changed)) {
       ElMessage.warning('请先保存或取消当前修改')
       return false
     }
@@ -492,7 +496,7 @@ export default {
     this.deactivatePackageLeaveGuard()
   },
   watch: {
-    canEdit(allowed) {
+    canFill(allowed) {
       if (!allowed) this.editor = null
     },
   },
@@ -635,14 +639,16 @@ export default {
       return true
     },
     edit(row) {
-      if (!this.canEdit || this.editor || this.refreshing.has(row.id) || this.savingHandler.has(row.id)) return
+      if (!this.canFill || this.editor || this.refreshing.has(row.id) || this.savingHandler.has(row.id)) return
       const original = {
-        project_status: row.project_status || '',
         expedite: row.expedite ? 1 : 0,
         immune_reopen: row.immune_reopen || '',
         handler: row.handler || '',
       }
-      for (const { key } of COUNT_FIELDS) original[key] = row[key]
+      if (this.canEdit) {
+        original.project_status = row.project_status || ''
+        for (const { key } of COUNT_FIELDS) original[key] = row[key]
+      }
       this.editor = {
         id: row.id,
         title: [row.name, row.snum, row.mouse_type].filter(Boolean).join(' · '),
@@ -670,7 +676,7 @@ export default {
       }
     },
     async saveHandler(row, value) {
-      if (!this.canEdit || this.savingHandler.has(row.id)) return
+      if (!this.canFill || this.savingHandler.has(row.id)) return
       const handler = String(value ?? '').trim()
       if (handler === (row.handler || '')) return
       if (this.rejectHandler(handler)) {

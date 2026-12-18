@@ -58,6 +58,11 @@ ACCESS = ModuleAccess(
         action("discovery.package_stats.edit", "编辑分包统计", resource="package_stats", action="edit",
                ui_key="discovery.package_stats.edit_button", parent_code="discovery.page.package_stats",
                sort_order=415, message="没有权限编辑分包统计"),
+        # 只登记，不进任何角色包。
+        action("discovery.package_stats.feedback", "填写分包统计PM反馈", resource="package_stats",
+               action="feedback", ui_key="discovery.package_stats.feedback_button",
+               parent_code="discovery.page.package_stats", sort_order=422,
+               message="没有权限填写分包统计PM反馈"),
         page("discovery.page.affinity_detection", "亲和力检测", resource="affinity_detection",
              route_path="/discovery/affinity-detection", sort_order=419, message="没有权限访问亲和力检测"),
         page("discovery.page.flow_detection", "流式检测", resource="flow_detection",

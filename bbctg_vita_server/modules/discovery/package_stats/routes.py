@@ -2,15 +2,18 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from core.errors import ForbiddenError
 from core.response import success
 from db.session import get_db
-from modules.auth.permissions import require
+from modules.auth.permissions import UserContext, get_user_context, require
 from modules.discovery.package_stats import one_runs, service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "discovery.page.package_stats"
 EDIT_PERMISSION = "discovery.package_stats.edit"
+FEEDBACK_PERMISSION = "discovery.package_stats.feedback"
+FEEDBACK_FIELDS = frozenset({"expedite", "immune_reopen", "handler"})
 
 
 class ListRequest(BaseModel):
@@ -56,10 +59,21 @@ def list_package_stats(data: ListRequest | None = None, db: Session = Depends(ge
 
 @router.post(
     "/save",
-    dependencies=[require(PAGE_PERMISSION), require(EDIT_PERMISSION, audit="保存分包统计")],
+    dependencies=[
+        require(PAGE_PERMISSION),
+        require(EDIT_PERMISSION, FEEDBACK_PERMISSION, audit="保存分包统计"),
+    ],
 )
-def save_package_stats(data: SaveRequest, db: Session = Depends(get_db)) -> dict:
+def save_package_stats(
+    data: SaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
     payload = data.model_dump(exclude_unset=True)
+    if not context.allows(EDIT_PERMISSION):
+        extra = set(payload) - {"id"} - FEEDBACK_FIELDS
+        if extra:
+            raise ForbiddenError("只能填写催加急、没有功能抗体需要开免疫和处理人")
     return success(service.save_business(db, payload))
 
 

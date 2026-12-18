@@ -73,6 +73,8 @@ class PackageStatsTests(DbTestCase):
     def test_permissions_registered(self):
         self.assertIn("discovery.page.package_stats", PERMISSIONS)
         self.assertIn("discovery.package_stats.edit", PERMISSIONS)
+        self.assertIn("discovery.package_stats.feedback", PERMISSIONS)
+        self.assertEqual(PERMISSIONS["discovery.package_stats.feedback"].name, "填写分包统计PM反馈")
         self.assertIn("job.discovery_package_statistics", {flag["code"] for flag in ACCESS.features})
 
     def test_pending_gap_does_not_need_linkage(self):
@@ -504,6 +506,37 @@ class PackageStatsTests(DbTestCase):
         )
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()["data"]["human_expected_package_count"], 11)
+
+        perms["codes"] = frozenset({"discovery.package_stats.feedback"})
+        self.assertEqual(
+            client.post("/api/discovery/package-stats/save", json={"id": item["id"], "expedite": 1}).status_code,
+            403,
+        )
+        perms["codes"] = frozenset({"discovery.page.package_stats", "discovery.package_stats.feedback"})
+        filled = client.post(
+            "/api/discovery/package-stats/save",
+            json={"id": item["id"], "expedite": 1, "immune_reopen": "要开免疫", "handler": "张琳"},
+        )
+        self.assertEqual(filled.status_code, 200, filled.text)
+        self.assertEqual(filled.json()["data"]["expedite"], 1)
+        self.assertEqual(filled.json()["data"]["immune_reopen"], "要开免疫")
+        self.assertEqual(filled.json()["data"]["handler"], "张琳")
+        self.assertEqual(filled.json()["data"]["human_expected_package_count"], 11)
+        for payload in (
+            {"id": item["id"], "human_expected_package_count": 12},
+            {"id": item["id"], "human_monkey_expected_package_count": 9},
+            {"id": item["id"], "project_status": "不可补挑"},
+            {"id": item["id"], "owner": "新人"},
+            {"id": item["id"], "expedite": 0, "project_status": "不可补挑"},
+        ):
+            with self.subTest(payload=payload):
+                denied = client.post("/api/discovery/package-stats/save", json=payload)
+                self.assertEqual(denied.status_code, 403, denied.text)
+        current = self.db.get(TargetProjectStatistics, item["id"])
+        self.assertEqual(current.human_expected_package_count, 11)
+        self.assertEqual(current.project_status, "不可补挑")
+        self.assertEqual(current.handler, "张琳")
+        self.assertEqual(client.post("/api/discovery/package-stats/refresh", json={"id": item["id"]}).status_code, 403)
 
         self._row(snum="B", human_existing_package_count=3)
         res = client.post("/api/discovery/package-stats/list", json={

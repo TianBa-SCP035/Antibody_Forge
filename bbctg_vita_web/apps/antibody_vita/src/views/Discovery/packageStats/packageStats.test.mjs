@@ -13,15 +13,16 @@ const imports = compileScript(descriptor, { id: filename }).scriptAst.filter(nod
 const script = descriptor.script.content.slice(imports.at(-1).end).replace('export default', 'return')
 const pageCode = 'discovery.page.package_stats'
 const editCode = 'discovery.package_stats.edit'
+const feedbackCode = 'discovery.package_stats.feedback'
 const row = { id: 1, owner: '甲', immune_reopen: '原文', expedite: 0, handler: '', human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function page({ edit = true, pageAccess = true, ...api } = {}) {
-  const permissions = [...(pageAccess ? [pageCode] : []), ...(edit ? [editCode] : [])]
+function page({ edit = true, feedback = false, pageAccess = true, ...api } = {}) {
+  const permissions = [...(pageAccess ? [pageCode] : []), ...(edit ? [editCode] : []), ...(feedback ? [feedbackCode] : [])]
   const args = {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
     useUserStore: () => ({ userInfo: { permissions } }),
-    hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, ElMessage: { warning() {} }, notifyApiError() {},
+    hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, PACKAGE_STATS_FEEDBACK: feedbackCode, ElMessage: { warning() {} }, notifyApiError() {},
     fetchPackageRuns: async () => ({ items: {} }),
     fetchPackageStats: async () => ({ items: [row], total: 1, summary: { rows: 1 } }),
     ...api,
@@ -43,9 +44,10 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.match(source, /<WorkbenchKeywordFilter\b/)
   const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
-  assert.match(handlerColumn, /v-if="canEdit"/)
+  assert.match(handlerColumn, /v-if="canFill"/)
   assert.doesNotMatch(table.replace(handlerColumn, ''), /<El(?:Input|Select|Checkbox)/)
-  assert.match(table, /<ElTableColumn v-if="canEdit" label="操作"/)
+  assert.match(table, /<ElTableColumn v-if="canFill" label="操作"/)
+  assert.match(table, /<ElButton v-if="canEdit"[^>]*aria-label="刷新统计"/)
   const vm = page({ edit: false })
   vm.listQuery.limit = 500
   vm.start()
@@ -222,7 +224,7 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback|负责人/)
   assert.doesNotMatch(table, /<El(?:Input|Checkbox)/)
   const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
-  assert.match(handlerColumn, /<ElSelect[\s\S]*v-if="canEdit"[\s\S]*clearable[\s\S]*saveHandler\(row, \$event\)[\s\S]*handlerOptions/)
+  assert.match(handlerColumn, /<ElSelect[\s\S]*v-if="canFill"[\s\S]*clearable[\s\S]*saveHandler\(row, \$event\)[\s\S]*handlerOptions/)
   assert.match(handlerColumn, /<span v-else>\{\{ row\.handler \|\| /)
   assert.doesNotMatch(table.replace(handlerColumn, ''), /<ElSelect/)
   for (const label of ['催加急', '没有功能抗体需要开免疫']) {
@@ -231,6 +233,7 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   }
   const dialog = source.match(/<ElDialog[\s\S]*<\/ElDialog>/)[0]
   assert.doesNotMatch(dialog, /负责人/)
+  assert.match(dialog, /v-if="canEdit" class="package-edit-grid"/)
   assert.ok(dialog.indexOf('PM反馈，请在这里填写') < dialog.indexOf('label="课题状态"'))
   assert.match(dialog, /v-model="editor\.draft\.expedite"[\s\S]*:true-value="1"[\s\S]*:false-value="0"/)
   assert.ok(dialog.includes('v-model="editor.draft.immune_reopen"'))
@@ -253,6 +256,33 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   await vm.save()
   await flush()
   assert.deepEqual(writes[1], { id: 1, expedite: 0, immune_reopen: '', handler: '' })
+})
+
+test('只有填写权时能改三项反馈，不能改预期、课题状态，也不能刷新', async () => {
+  const writes = []
+  const vm = page({
+    edit: false,
+    feedback: true,
+    savePackageStats: async payload => { writes.push(payload); return { handler: payload.handler ?? null } },
+    refreshPackageStats: async () => { throw new Error('should not refresh') },
+  })
+  assert.equal(vm.canEdit, false)
+  assert.equal(vm.canFill, true)
+  vm.edit({ ...row, project_status: '不可补挑', expedite: 0, handler: '', immune_reopen: '' })
+  assert.deepEqual(Object.keys(vm.editor.original).sort(), ['expedite', 'handler', 'immune_reopen'])
+  vm.editor.draft.expedite = 1
+  vm.editor.draft.immune_reopen = '要开免疫'
+  vm.editor.draft.handler = '张琳'
+  await vm.save()
+  await flush()
+  assert.deepEqual(writes[0], { id: 1, expedite: 1, immune_reopen: '要开免疫', handler: '张琳' })
+  const current = { ...row, id: 4, handler: '' }
+  await vm.saveHandler(current, '纪鑫')
+  assert.deepEqual(writes[1], { id: 4, handler: '纪鑫' })
+  await vm.refresh(current)
+  assert.equal(vm.refreshing.size, 0)
+  const noPage = page({ edit: false, feedback: true, pageAccess: false })
+  assert.equal(noPage.canFill, false)
 })
 
 test('处理人格子只提交处理人，其它名字不保存，弹窗也不提交负责人', async () => {

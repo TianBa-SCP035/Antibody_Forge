@@ -140,6 +140,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `discovery.ngs.edit` | action | NGS测序编辑：新建、保存、删除、送合成；也可从文库构建交接 |
 | `discovery.page.package_stats` | page | 分包统计。有这个码能看见并打开页面、拉列表 |
 | `discovery.package_stats.edit` | action | 编辑分包统计的预期包数、课题状态、PM 反馈（催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉）以及单行刷新（同时须具 `discovery.page.package_stats`）。页面不改负责人 |
+| `discovery.package_stats.feedback` | action | 填写分包统计PM反馈。只登记，不进角色包。须同时具 `discovery.page.package_stats`。只能改催加急、没有功能抗体需要开免疫、处理人；处理人可在列表格子里下拉，只许张琳、汪梦俊、苏正凤、纪鑫，可清空。不能改预期包数、课题状态、负责人，不能单行刷新。已有 `discovery.package_stats.edit` 的人行为不变 |
 | `discovery.page.affinity_detection` | page | 查看亲和力检测预览页 |
 | `discovery.page.flow_detection` | page | 查看流式检测预览页，不授予「流式待检测」访问权限 |
 | `discovery.page.synthesis_progress` | page | 合成与验证列表与外部订单比对 |

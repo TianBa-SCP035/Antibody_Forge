@@ -16,6 +16,10 @@ export function fetchPackageStats(data: Record<string, unknown> = {}) {
   return requestClient.post(`${BASE}/list`, data, skipGlobalErrorHandler);
 }
 
+export function fetchPackageStatsColumnValues(data: Record<string, unknown> = {}) {
+  return requestClient.post(`${BASE}/column_values`, data, skipGlobalErrorHandler);
+}
+
 export function fetchPackageRuns(ids: number[]) {
   return requestClient.post(`${BASE}/one-runs`, { ids }, skipGlobalErrorHandler);
 }

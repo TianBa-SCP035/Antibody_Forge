@@ -740,6 +740,97 @@ class PackageStatsTests(DbTestCase):
         listed_files = service.list_rows(self.db)["items"][0]["files"]
         self.assertEqual([item["original_name"] for item in listed_files], ["keep.dat"])
 
+    def test_header_filters_apply_before_pagination_and_follow_summary(self):
+        kept = self._row(snum="A1", name="KEEP", mouse_type="RM", expedite=True, handler="纪鑫", immune_reopen="要开")
+        self._row(snum="A2", name="SKIP", mouse_type="RL", expedite=False, handler="张琳")
+        self._row(
+            snum="A3", name="PEND", mouse_type="RN", statistics_status="PENDING", statistics_time=None,
+            human_existing_package_count=9, human_package_gap=4,
+        )
+        self.db.add_all([
+            Target(external_id=11, snum="A1", name="KEEP", structural_properties="Secreted"),
+            Target(external_id=12, snum="A2", name="SKIP", structural_properties="Single-pass transmembrane protein Type I"),
+            TargetProjectStatisticsFile(
+                stats_id=kept.id, original_name="note.pdf", storage_path="/package-stats/1/a.pdf", byte_size=3,
+            ),
+        ])
+        kept.progress_detail = {
+            "immune_info": {"total": 1, "statuses": [{"status": "待采血", "count": 1}]},
+            "production_info": {"total": 1, "statuses": [{"status": "待转染", "count": 1}]},
+            "affinity_info": {"total": 1, "statuses": [{"status": "亲和力待检测", "count": 1}]},
+        }
+        kept.progress_updated_at = datetime(2026, 12, 18, 8, 0, 0)
+        kept.one_run_detail = {"total": 2, "statuses": [{"status": "可补未挑", "count": 2}]}
+        kept.one_run_updated_at = datetime(2026, 12, 18, 8, 0, 0)
+        self.db.commit()
+
+        def names(**params):
+            return [item["snum"] for item in service.list_rows(self.db, params)["items"]]
+
+        page = service.list_rows(self.db, {
+            "limit": 1,
+            "field_filters": [{"field": "expedite", "values": ["已勾"]}],
+        })
+        self.assertEqual(page["total"], 1)
+        self.assertEqual(page["items"][0]["snum"], "A1")
+        self.assertEqual(page["summary"]["rows"], 1)
+        self.assertEqual(names(field_filters=[{"field": "handler", "values": ["纪鑫"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "handler", "values": [""]}]), ["A3"])
+        self.assertEqual(names(field_filters=[{"field": "files", "values": ["note.pdf"]}]), ["A1"])
+        self.assertEqual(set(names(field_filters=[{"field": "files", "values": [""]}])), {"A2", "A3"})
+        self.assertEqual(names(field_filters=[{"field": "name", "values": ["KEEP"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "name", "values": ["A2"]}]), ["A2"])
+        self.assertEqual(names(mouse_type="RM", field_filters=[{"field": "mouse_type", "values": ["RM"]}]), ["A1"])
+        self.assertEqual(set(names(mouse_type=["RM", "RL"])), {"A1", "A2"})
+        ordered = service.list_rows(self.db, {"sort_field": "target_type", "sort_dir": "asc", "limit": 10})
+        self.assertEqual([item["snum"] for item in ordered["items"]], ["A2", "A1", "A3"])
+        desc = service.list_rows(self.db, {"sort_field": "target_type", "sort_dir": "desc", "limit": 10})
+        self.assertEqual([item["snum"] for item in desc["items"]], ["A1", "A2", "A3"])
+        files_asc = service.list_rows(self.db, {"sort_field": "files", "sort_dir": "asc", "limit": 10})
+        self.assertEqual([item["snum"] for item in files_asc["items"]], ["A1", "A3", "A2"])
+        self.assertEqual(names(field_filters=[{"field": "target_type", "values": ["分泌型"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "human_existing_package_count", "values": ["—"]}]), ["A3"])
+        self.assertEqual(names(field_filters=[{"field": "human_package_gap", "values": ["—"]}]), ["A3"])
+        self.assertEqual(names(field_filters=[{"field": "immune_info", "values": ["待采血"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "one_run_info", "values": ["可补未挑"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "production_info", "values": ["待转染"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "affinity_info", "values": ["待检测"]}]), ["A1"])
+        self.assertEqual(names(field_filters=[{"field": "affinity_info", "values": ["亲和力待检测"]}]), [])
+        values = service.get_column_values(self.db, {"field": "affinity_info"})
+        self.assertEqual({item["value"] for item in values["items"]}, {"待检测", "待更新"})
+        with self.assertRaises(ValueError):
+            service.list_rows(self.db, {"field_filters": [{"field": "owner", "values": ["甲"]}]})
+        with self.assertRaises(ValueError):
+            service.list_rows(self.db, {"field_filters": "bad"})
+
+    def test_header_filter_http_rejects_unknown_field(self):
+        self._row()
+        perms = {"codes": frozenset({"discovery.page.package_stats"})}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1, username="tester", display_name="测试员", roles=[],
+                permissions=list(perms["codes"]), is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        denied = client.post("/api/discovery/package-stats/list", json={"field_filters": [{"field": "owner", "values": ["甲"]}]})
+        self.assertEqual(denied.status_code, 422)
+        listed = client.post("/api/discovery/package-stats/column_values", json={"field": "handler"})
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertIn("items", listed.json()["data"])
+
 
 if __name__ == "__main__":
     unittest.main()

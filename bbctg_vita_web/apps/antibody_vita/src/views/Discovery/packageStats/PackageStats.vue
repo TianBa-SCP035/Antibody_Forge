@@ -41,6 +41,7 @@
             @click="toggleSortDirection"
           >{{ listQuery.sort_dir === 'desc' ? '↓ 降序' : '↑ 升序' }}</ElButton>
         </div>
+        <WorkbenchHeaderFilterChip v-bind="headerChipBind" />
       </template>
     </WorkbenchKeywordFilter>
 
@@ -58,9 +59,12 @@
           stripe
           row-key="id"
           class="list-data-table"
+          :header-cell-class-name="headerCellClassName"
+          @header-click="onTableHeaderClick"
         >
           <ElTableColumn label="PM反馈，请在这里填写" fixed align="center" label-class-name="pm-feedback-group">
-            <ElTableColumn label="催加急" width="88" align="center">
+            <ElTableColumn column-key="expedite" label="催加急" width="88" align="center">
+              <template #header><WorkbenchHeaderLabel label="催加急" v-bind="headerMenuStates.expedite || {}" /></template>
               <template #default="{ row }">
                 <span
                   class="expedite-mark"
@@ -69,13 +73,15 @@
                 >{{ row.expedite ? '✓' : '' }}</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="没有功能抗体需要开免疫" width="220" label-class-name="pm-reopen">
+            <ElTableColumn column-key="immune_reopen" label="没有功能抗体需要开免疫" width="220" label-class-name="pm-reopen">
+              <template #header><WorkbenchHeaderLabel label="没有功能抗体需要开免疫" v-bind="headerMenuStates.immune_reopen || {}" /></template>
               <template #default="{ row }">
                 <span v-if="row.immune_reopen" class="immune-reopen">{{ row.immune_reopen }}</span>
                 <span v-else class="cell-caption">—</span>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="材料信息" width="200">
+            <ElTableColumn column-key="files" label="材料信息" width="200">
+              <template #header><WorkbenchHeaderLabel label="材料信息" v-bind="headerMenuStates.files || {}" /></template>
               <template #default="{ row }">
                 <div class="material-files">
                   <div v-for="file in (row.files || [])" :key="file.id" class="material-file">
@@ -102,7 +108,8 @@
                 </div>
               </template>
             </ElTableColumn>
-            <ElTableColumn label="处理人" width="148" align="center">
+            <ElTableColumn column-key="handler" label="处理人" width="148" align="center">
+              <template #header><WorkbenchHeaderLabel label="处理人" v-bind="headerMenuStates.handler || {}" /></template>
               <template #default="{ row }">
                 <ElSelect
                   v-if="canFill"
@@ -123,7 +130,17 @@
               </template>
             </ElTableColumn>
           </ElTableColumn>
-          <ElTableColumn label="靶点" width="156" fixed>
+          <ElTableColumn column-key="name" label="靶点" width="176" fixed>
+            <template #header>
+              <span class="target-head">
+                <button type="button" class="target-head-filter" @mousedown.stop @click.stop="openHeaderMenu('name', $event.currentTarget.closest('th'))">
+                  <WorkbenchHeaderLabel label="靶点" v-bind="headerMenuStates.name || {}" />
+                </button>
+                <button type="button" class="target-head-filter" @mousedown.stop @click.stop="openHeaderMenu('target_type', $event.currentTarget.closest('th'))">
+                  <WorkbenchHeaderLabel label="靶点类型" v-bind="headerMenuStates.target_type || {}" />
+                </button>
+              </span>
+            </template>
             <template #default="{ row }">
               <div class="target-heading">
                 <span class="target-name">{{ row.name }}</span>
@@ -137,23 +154,30 @@
               <div class="cell-caption">{{ row.snum }}</div>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="鼠型" width="64" align="center" fixed>
+          <ElTableColumn column-key="mouse_type" label="鼠型" width="64" align="center" fixed>
+            <template #header><WorkbenchHeaderLabel label="鼠型" v-bind="headerMenuStates.mouse_type || {}" /></template>
             <template #default="{ row }"><span class="mouse-tag" :data-type="row.mouse_type">{{ row.mouse_type }}</span></template>
           </ElTableColumn>
           <ElTableColumn label="结合克隆数" align="center">
-            <ElTableColumn label="人" width="60" align="center">
+            <ElTableColumn column-key="human_binding_clone_count" label="人" width="60" align="center">
+              <template #header><WorkbenchHeaderLabel label="人" v-bind="headerMenuStates.human_binding_clone_count || {}" /></template>
               <template #default="{ row }">{{ countText(row, 'human_binding_clone_count') }}</template>
             </ElTableColumn>
-            <ElTableColumn label="人&猴" width="68" align="center">
+            <ElTableColumn column-key="human_monkey_binding_clone_count" label="人&猴" width="68" align="center">
+              <template #header><WorkbenchHeaderLabel label="人&猴" v-bind="headerMenuStates.human_monkey_binding_clone_count || {}" /></template>
               <template #default="{ row }">{{ countText(row, 'human_monkey_binding_clone_count') }}</template>
             </ElTableColumn>
           </ElTableColumn>
           <ElTableColumn label="人数据包" align="center" label-class-name="pkg-human">
-            <ElTableColumn label="现有" width="56" align="center">
+            <ElTableColumn column-key="human_existing_package_count" label="现有" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="现有" v-bind="headerMenuStates.human_existing_package_count || {}" /></template>
               <template #default="{ row }">{{ countText(row, 'human_existing_package_count') }}</template>
             </ElTableColumn>
-            <ElTableColumn label="预期" prop="human_expected_package_count" width="56" align="center" />
-            <ElTableColumn label="缺口" width="56" align="center">
+            <ElTableColumn column-key="human_expected_package_count" label="预期" prop="human_expected_package_count" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="预期" v-bind="headerMenuStates.human_expected_package_count || {}" /></template>
+            </ElTableColumn>
+            <ElTableColumn column-key="human_package_gap" label="缺口" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="缺口" v-bind="headerMenuStates.human_package_gap || {}" /></template>
               <template #default="{ row }">
                 <span v-if="row.counts_confirmed" class="gap-value" :class="gapClass(row.human_package_gap)">{{ row.human_package_gap }}</span>
                 <span v-else class="cell-caption">—</span>
@@ -161,18 +185,23 @@
             </ElTableColumn>
           </ElTableColumn>
           <ElTableColumn label="人&猴数据包" align="center" label-class-name="pkg-dual">
-            <ElTableColumn label="现有" width="56" align="center">
+            <ElTableColumn column-key="human_monkey_existing_package_count" label="现有" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="现有" v-bind="headerMenuStates.human_monkey_existing_package_count || {}" /></template>
               <template #default="{ row }">{{ countText(row, 'human_monkey_existing_package_count') }}</template>
             </ElTableColumn>
-            <ElTableColumn label="预期" prop="human_monkey_expected_package_count" width="56" align="center" />
-            <ElTableColumn label="缺口" width="56" align="center">
+            <ElTableColumn column-key="human_monkey_expected_package_count" label="预期" prop="human_monkey_expected_package_count" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="预期" v-bind="headerMenuStates.human_monkey_expected_package_count || {}" /></template>
+            </ElTableColumn>
+            <ElTableColumn column-key="human_monkey_package_gap" label="缺口" width="56" align="center">
+              <template #header><WorkbenchHeaderLabel label="缺口" v-bind="headerMenuStates.human_monkey_package_gap || {}" /></template>
               <template #default="{ row }">
                 <span v-if="row.counts_confirmed" class="gap-value" :class="gapClass(row.human_monkey_package_gap)">{{ row.human_monkey_package_gap }}</span>
                 <span v-else class="cell-caption">—</span>
               </template>
             </ElTableColumn>
           </ElTableColumn>
-          <ElTableColumn label="进行中免疫" width="151">
+          <ElTableColumn column-key="immune_info" label="进行中免疫" width="151">
+            <template #header><WorkbenchHeaderLabel label="进行中免疫" v-bind="headerMenuStates.immune_info || {}" /></template>
             <template #default="{ row }">
               <div v-if="row.immune_info?.total" class="immune-info" :title="progressTimestamp(row)">
                 <span class="immune-total">共 {{ row.immune_info.total }} 项</span>
@@ -189,7 +218,8 @@
               <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="上机任务" width="182">
+          <ElTableColumn column-key="one_run_info" label="上机任务" width="182">
+            <template #header><WorkbenchHeaderLabel label="上机任务" v-bind="headerMenuStates.one_run_info || {}" /></template>
             <template #default="{ row }">
               <div v-if="row.one_run_info?.total" class="run-info" :title="runTimestamp(row)">
                 <ElButton link type="primary" class="run-link" :loading="loadingRunId === row.id" @click="loadRuns(row)">
@@ -211,7 +241,8 @@
               <span v-else class="cell-caption" :title="runTimestamp(row)">{{ row.one_run_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="转染、检测与合成" width="138" align="center">
+          <ElTableColumn column-key="production_info" label="转染、检测与合成" width="138" align="center">
+            <template #header><WorkbenchHeaderLabel label="转染、检测与合成" v-bind="headerMenuStates.production_info || {}" /></template>
             <template #default="{ row }">
               <div v-if="row.production_info?.total" class="stage-counts" :title="progressTimestamp(row)">
                 <div v-for="item in row.production_info.statuses" :key="item.status">
@@ -221,7 +252,8 @@
               <span v-else class="cell-caption" :title="progressTimestamp(row)">{{ row.progress_updated_at ? '—' : '待更新' }}</span>
             </template>
           </ElTableColumn>
-          <ElTableColumn label="亲和力" width="110" align="center">
+          <ElTableColumn column-key="affinity_info" label="亲和力" width="110" align="center">
+            <template #header><WorkbenchHeaderLabel label="亲和力" v-bind="headerMenuStates.affinity_info || {}" /></template>
             <template #default="{ row }">
               <div v-if="row.affinity_info?.total" class="stage-counts" :title="progressTimestamp(row)">
                 <div v-for="item in row.affinity_info.statuses" :key="item.status">
@@ -250,6 +282,7 @@
         </ElTable>
       </div>
     </WorkbenchTableCard>
+    <WorkbenchHeaderMenu v-bind="headerMenuBind" />
 
     <WorkbenchDrawer
       v-if="runRow"
@@ -350,11 +383,17 @@ import { useUserStore } from '@vben/stores'
 
 import { notifyApiError } from '#/api/errors'
 import WorkbenchDrawer from '#/components/workbench/WorkbenchDrawer.vue'
+import {
+  WorkbenchHeaderFilterChip,
+  WorkbenchHeaderLabel,
+  WorkbenchHeaderMenu,
+  workbenchHeaderMenuMixin,
+} from '#/components/workbench'
 import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilter.vue'
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
-import { deletePackageMaterial, downloadPackageMaterial, fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_FEEDBACK, PACKAGE_STATS_MATERIAL, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats, uploadPackageMaterial } from '#/api/discoveryPackageStats'
+import { deletePackageMaterial, downloadPackageMaterial, fetchPackageRuns, fetchPackageStats, fetchPackageStatsColumnValues, PACKAGE_STATS_EDIT, PACKAGE_STATS_FEEDBACK, PACKAGE_STATS_MATERIAL, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats, uploadPackageMaterial } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
 import { downloadBlob } from '#/utils/file-resource'
 import { listPageMixin } from '#/utils/listPage'
@@ -391,6 +430,27 @@ function emptyQuery(limit = 50) {
     sort_field: SORT_OPTIONS[0].key, sort_dir: 'desc',
   }
 }
+const HEADER_MENU_COLUMNS = {
+  expedite: { type: 'enum', label: '催加急', values: 'all' },
+  immune_reopen: { type: 'text', label: '没有功能抗体需要开免疫', values: 'all' },
+  files: { type: 'text', label: '材料信息', values: 'all' },
+  handler: { type: 'enum', label: '处理人', values: 'all' },
+  name: { type: 'text', label: '靶点', values: 'all', search: 'target' },
+  mouse_type: { type: 'enum', label: '鼠型', values: 'all' },
+  target_type: { type: 'enum', label: '靶点类型', values: 'all' },
+  human_binding_clone_count: { type: 'text', label: '结合克隆数（人）', values: 'all' },
+  human_monkey_binding_clone_count: { type: 'text', label: '结合克隆数（人&猴）', values: 'all' },
+  human_existing_package_count: { type: 'text', label: '人数据包现有', values: 'all' },
+  human_expected_package_count: { type: 'number', label: '人数据包预期', values: 'all' },
+  human_package_gap: { type: 'text', label: '人数据包缺口', values: 'all' },
+  human_monkey_existing_package_count: { type: 'text', label: '人&猴数据包现有', values: 'all' },
+  human_monkey_expected_package_count: { type: 'number', label: '人&猴数据包预期', values: 'all' },
+  human_monkey_package_gap: { type: 'text', label: '人&猴数据包缺口', values: 'all' },
+  immune_info: { type: 'enum', label: '进行中免疫', values: 'all' },
+  one_run_info: { type: 'enum', label: '上机任务', values: 'all' },
+  production_info: { type: 'enum', label: '转染、检测与合成', values: 'all' },
+  affinity_info: { type: 'enum', label: '亲和力', values: 'all' },
+}
 function emptySummary() {
   return { rows: 0, targets: 0, human_gap: 0, dual_gap: 0, human_existing: 0, human_expected: 0, dual_existing: 0, dual_expected: 0, linkage: 0 }
 }
@@ -399,7 +459,7 @@ const HANDLER_OPTIONS = ['张琳', '汪梦俊', '苏正凤', '纪鑫']
 const HANDLER_ERROR = '处理人只能选张琳、汪梦俊、苏正凤、纪鑫'
 export default {
   name: 'PackageStats',
-  mixins: [listTableLockMixin, listPageMixin],
+  mixins: [listTableLockMixin, listPageMixin, workbenchHeaderMenuMixin],
   listFilterKey: 'discoveryPackageStats',
   components: {
     ElButton,
@@ -415,6 +475,9 @@ export default {
     ElTableColumn,
     ElTag,
     WorkbenchDrawer,
+    WorkbenchHeaderFilterChip,
+    WorkbenchHeaderLabel,
+    WorkbenchHeaderMenu,
     WorkbenchKeywordFilter,
     WorkbenchPageHeader,
     WorkbenchStatusTiles,
@@ -446,6 +509,7 @@ export default {
       mouseOptions: ['RM', 'RL', 'RN'],
       projectStatuses: PROJECT_STATUSES,
       handlerOptions: HANDLER_OPTIONS,
+      headerMenuColumns: HEADER_MENU_COLUMNS,
     }
   },
   computed: {
@@ -620,11 +684,20 @@ export default {
       }
     },
     listPayload() {
+      return this.buildQuery()
+    },
+    buildQuery() {
       this.dropOwnerQuery()
-      return { ...this.listQuery }
+      const payload = { ...this.listQuery }
+      const fieldFilters = this.headerFilterPayload()
+      if (fieldFilters.length) payload.field_filters = fieldFilters
+      return payload
+    },
+    fetchHeaderValues(query) {
+      return fetchPackageStatsColumnValues(query)
     },
     dropOwnerQuery() {
-      if (this.listQuery.sort_field === 'owner') {
+      if (!this.listQuery.sort_field || this.listQuery.sort_field === 'owner') {
         this.listQuery.sort_field = SORT_OPTIONS[0].key
         this.listQuery.sort_dir = 'desc'
       }
@@ -647,6 +720,7 @@ export default {
     reset() {
       this.keyword = ''
       this.listQuery = emptyQuery(this.listQuery.limit)
+      this.clearHeaderFilters()
       this.getList()
     },
     setView(view) {
@@ -936,6 +1010,22 @@ export default {
 
 .list-data-table :deep(.el-table__cell > .cell) {
   padding-inline: 8px;
+}
+
+.target-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+}
+
+.target-head-filter {
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
 }
 
 .target-heading {

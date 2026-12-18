@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError
@@ -25,13 +25,22 @@ MATERIAL_WRITE = (EDIT_PERMISSION, FEEDBACK_PERMISSION, MATERIAL_PERMISSION)
 class ListRequest(BaseModel):
     keyword: str = ""
     owner: str = ""
-    mouse_type: str = ""
+    mouse_type: str | list[str] = ""
     project_status: str = ""
     view: str = "all"
     sort_field: str = service.DEFAULT_SORT_FIELD
     sort_dir: str = "desc"
     page: int = Field(default=1, ge=1)
     limit: int = Field(default=50, ge=1, le=200)
+    field_filters: list[dict] | None = None
+
+
+class ColumnValuesRequest(ListRequest):
+    model_config = ConfigDict(extra="allow")
+    field: str = Field(min_length=1, max_length=64)
+    value_keyword: str = Field(default="", max_length=128)
+    value_limit: int = Field(default=200, ge=1, le=1000)
+    value_order: str = "value"
 
 
 class SaveRequest(BaseModel):
@@ -61,6 +70,11 @@ def list_one_runs(data: RunRequest, db: Session = Depends(get_db)) -> dict:
 @router.post("/list", dependencies=[require(PAGE_PERMISSION)])
 def list_package_stats(data: ListRequest | None = None, db: Session = Depends(get_db)) -> dict:
     return success(service.list_rows(db, data.model_dump() if data else {}))
+
+
+@router.post("/column_values", dependencies=[require(PAGE_PERMISSION)])
+def package_stats_column_values(data: ColumnValuesRequest, db: Session = Depends(get_db)) -> dict:
+    return success(service.get_column_values(db, data.model_dump()))
 
 
 @router.post(

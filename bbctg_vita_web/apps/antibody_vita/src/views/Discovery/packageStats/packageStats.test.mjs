@@ -6,6 +6,7 @@ import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 import { listPageMixin, listRequestMixin } from '#/utils/listPage'
 import { hasAccessCode } from '#/utils/accessCode'
+import workbenchHeaderMenuMixin from '#/components/workbench/workbenchHeaderMenu.js'
 
 const filename = 'PackageStats.vue'
 const { descriptor } = parse(readFileSync(new URL(filename, import.meta.url), 'utf8'), { filename })
@@ -26,6 +27,7 @@ function page({ edit = true, feedback = false, material = false, pageAccess = tr
     hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, PACKAGE_STATS_FEEDBACK: feedbackCode, PACKAGE_STATS_MATERIAL: materialCode, ElMessage: { warning() {} }, notifyApiError() {},
     fetchPackageRuns: async () => ({ items: {} }),
     fetchPackageStats: async () => ({ items: [row], total: 1, summary: { rows: 1 } }),
+    fetchPackageStatsColumnValues: async () => ({ items: [], truncated: false }),
     uploadPackageMaterial: async () => ({ files: [] }),
     deletePackageMaterial: async () => ({ files: [] }),
     downloadPackageMaterial: async () => new Blob(),
@@ -34,11 +36,13 @@ function page({ edit = true, feedback = false, material = false, pageAccess = tr
   }
   const component = compileFunction(script, Object.keys(args))(...Object.values(args))
   const vm = {
-    ...component.data(), ...listPageMixin.data(),
-    ...listRequestMixin.methods, ...listPageMixin.methods, ...component.methods,
+    ...workbenchHeaderMenuMixin.data(), ...component.data(), ...listPageMixin.data(),
+    ...workbenchHeaderMenuMixin.methods, ...listRequestMixin.methods, ...listPageMixin.methods, ...component.methods,
     leave: component.beforeRouteLeave, start: component.created,
   }
-  for (const [name, get] of Object.entries(component.computed)) Object.defineProperty(vm, name, { get })
+  for (const [name, get] of Object.entries({ ...workbenchHeaderMenuMixin.computed, ...component.computed })) {
+    Object.defineProperty(vm, name, { get })
+  }
   listRequestMixin.created.call(vm)
   return vm
 }
@@ -48,7 +52,7 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
   assert.deepEqual(compileTemplate({ source, filename, id: filename }).errors, [])
   assert.match(source, /<WorkbenchKeywordFilter\b/)
   const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
-  const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
+  const handlerColumn = table.match(/<ElTableColumn[^>]*label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.match(handlerColumn, /v-if="canFill"/)
   assert.doesNotMatch(table.replace(handlerColumn, ''), /<El(?:Input|Select|Checkbox)/)
   assert.match(table, /<ElTableColumn v-if="canFill" label="操作"/)
@@ -67,9 +71,13 @@ test('统计表使用工作台筛选和合法分页，查看角色没有输入�
 })
 
 test('靶点列在名称旁展示类型标签，保留编号，缺少类型时不显示标签', () => {
-  const cell = descriptor.template.content.match(/<ElTableColumn label="靶点"[\s\S]*?<\/ElTableColumn>/)[0]
+  const cell = descriptor.template.content.match(/<ElTableColumn column-key="name"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.match(cell, /row\.name[\s\S]*<ElTag\s+v-if="row\.target_type"[\s\S]*{{ row\.target_type }}[\s\S]*row\.snum/)
   assert.ok(cell.includes("row.target_type.includes('分泌') ? 'target-tone-secreted' : 'target-tone-cell'"))
+  assert.match(cell, /openHeaderMenu\('name'/)
+  assert.match(cell, /openHeaderMenu\('target_type'/)
+  assert.doesNotMatch(descriptor.template.content, /<ElTableColumn[^>]*label="靶点类型"/)
+  assert.doesNotMatch(descriptor.template.content, /需求人/)
 })
 
 test('鼠型标签 RM、RL、RN 是深底白字，三种颜色差得开', () => {
@@ -98,6 +106,43 @@ test('任务列平级显示，隐藏课题状态、统计状态和提示', () =>
   assert.ok(descriptor.template.content.includes('v-model="listQuery.project_status"'))
   assert.ok(descriptor.template.content.includes('v-model="editor.draft.project_status"'))
   assert.ok(page().sortOptions.some(option => option.key === 'project_status'))
+})
+
+test('指定列表头可勾选筛选，操作列没有筛选，重置清掉表头条件', async () => {
+  const source = descriptor.template.content
+  const table = source.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
+  assert.match(table, /:header-cell-class-name="headerCellClassName"/)
+  assert.match(table, /@header-click="onTableHeaderClick"/)
+  for (const key of [
+    'expedite', 'immune_reopen', 'files', 'handler', 'name', 'mouse_type',
+    'human_binding_clone_count', 'human_monkey_binding_clone_count',
+    'human_existing_package_count', 'human_expected_package_count', 'human_package_gap',
+    'human_monkey_existing_package_count', 'human_monkey_expected_package_count', 'human_monkey_package_gap',
+    'immune_info', 'one_run_info', 'production_info', 'affinity_info',
+  ]) {
+    assert.match(table, new RegExp(`column-key="${key}"`))
+    assert.match(source, new RegExp(`headerMenuStates\\.${key}`))
+  }
+  assert.match(source, /headerMenuStates\.target_type/)
+  assert.match(source, /<WorkbenchHeaderMenu\b/)
+  assert.match(source, /<WorkbenchHeaderFilterChip\b/)
+  const action = table.match(/<ElTableColumn v-if="canFill" label="操作"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.doesNotMatch(action, /column-key=|WorkbenchHeaderLabel/)
+  assert.match(source, /v-model="listQuery.mouse_type"/)
+  assert.match(source, /v-model="listQuery.project_status"/)
+  const calls = []
+  const vm = page({ fetchPackageStats: async query => { calls.push(query); return { total: 0 } } })
+  vm.headerFilters = { handler: { values: ['纪鑫'] } }
+  vm.listQuery.mouse_type = 'RN'
+  vm.search()
+  await flush()
+  assert.deepEqual(calls[0].field_filters, [{ field: 'handler', values: ['纪鑫'] }])
+  assert.equal(calls[0].mouse_type, 'RN')
+  vm.reset()
+  await flush()
+  assert.deepEqual(vm.headerFilters, {})
+  assert.equal(Object.hasOwn(calls[1], 'field_filters'), false)
+  assert.equal(calls[1].mouse_type, '')
 })
 
 test('两类缺口单独筛选、重复点击取消；重置保留合法分页大小', async () => {
@@ -242,7 +287,7 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   }
   assert.ok(table.indexOf('label="没有功能抗体需要开免疫"') < table.indexOf('label="材料信息"'))
   assert.ok(table.indexOf('label="材料信息"') < table.indexOf('label="处理人"'))
-  const materialColumn = table.match(/<ElTableColumn label="材料信息"[\s\S]*?<\/ElTableColumn>/)[0]
+  const materialColumn = table.match(/<ElTableColumn[^>]*label="材料信息"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.match(materialColumn, /downloadMaterial\(file\)/)
   assert.match(materialColumn, /v-if="canMaterial"/)
   assert.match(materialColumn, /uploadMaterial\(row, \$event\)/)
@@ -251,12 +296,12 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   assert.match(materialColumn, /multiple/)
   assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback|负责人/)
   assert.doesNotMatch(table, /<El(?:Input|Checkbox)/)
-  const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
+  const handlerColumn = table.match(/<ElTableColumn[^>]*label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
   assert.match(handlerColumn, /<ElSelect[\s\S]*v-if="canFill"[\s\S]*clearable[\s\S]*saveHandler\(row, \$event\)[\s\S]*handlerOptions/)
   assert.match(handlerColumn, /<span v-else>\{\{ row\.handler \|\| /)
   assert.doesNotMatch(table.replace(handlerColumn, ''), /<ElSelect/)
   for (const label of ['催加急', '没有功能抗体需要开免疫']) {
-    const column = table.match(new RegExp(`<ElTableColumn label="${label}"[\\s\\S]*?<\\/ElTableColumn>`))[0]
+    const column = table.match(new RegExp(`<ElTableColumn[^>]*label="${label}"[\\s\\S]*?<\\/ElTableColumn>`))[0]
     assert.doesNotMatch(column, /<El(?:Input|Select|Checkbox)/)
   }
   const dialog = source.match(/<ElDialog[\s\S]*<\/ElDialog>/)[0]

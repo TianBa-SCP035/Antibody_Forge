@@ -11,7 +11,7 @@ from core.errors import BusinessError, NotFoundError
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
 from models.target import Target
-from modules.discovery.package_stats import files, snapshots
+from modules.discovery.package_stats import files, headers, snapshots
 from utils.clock import now_local
 from utils.target_structure import parse_target_structure
 
@@ -29,9 +29,9 @@ CONFIRMED = frozenset({"SUCCESS", "NO_DATA"})
 COUNT_FIELDS = affinity_bind.COUNT_FIELDS
 DEFAULT_SORT_FIELD = "human_existing_package_count"
 CONFIRMED_SORT_FIELDS = frozenset((*COUNT_FIELDS, "human_package_gap", "human_monkey_package_gap"))
-TEXT_SORT_FIELDS = frozenset({"name", "snum", "mouse_type", "owner", "project_status"})
+TEXT_SORT_FIELDS = frozenset({"name", "snum", "mouse_type", "owner", "project_status", "immune_reopen", "handler"})
 SORT_FIELDS = CONFIRMED_SORT_FIELDS | TEXT_SORT_FIELDS | {
-    "human_expected_package_count", "human_monkey_expected_package_count",
+    "human_expected_package_count", "human_monkey_expected_package_count", "expedite",
 }
 
 
@@ -124,21 +124,25 @@ def sync_base_rows(db: Session) -> dict:
     return {"inserted": inserted, "renamed": renamed}
 
 
-def _filtered(db: Session, params: dict):
-    query = db.query(TargetProjectStatistics)
+def _filter_clauses(params: dict) -> list:
+    clauses = []
     keyword = str(params.get("keyword") or "").strip()
     if keyword:
         like = f"%{keyword}%"
-        query = query.filter(or_(TargetProjectStatistics.name.like(like), TargetProjectStatistics.snum.like(like)))
+        clauses.append(or_(TargetProjectStatistics.name.like(like), TargetProjectStatistics.snum.like(like)))
     owner = str(params.get("owner") or "").strip()
     if owner:
-        query = query.filter(TargetProjectStatistics.owner.contains(owner, autoescape=True))
-    mouse = str(params.get("mouse_type") or "").strip()
-    if mouse:
-        query = query.filter(TargetProjectStatistics.mouse_type == mouse)
+        clauses.append(TargetProjectStatistics.owner.contains(owner, autoescape=True))
+    raw_mouse = params.get("mouse_type")
+    mice = [str(item).strip() for item in raw_mouse] if isinstance(raw_mouse, (list, tuple)) else [str(raw_mouse or "").strip()]
+    mice = [item for item in mice if item]
+    if len(mice) == 1:
+        clauses.append(TargetProjectStatistics.mouse_type == mice[0])
+    elif mice:
+        clauses.append(TargetProjectStatistics.mouse_type.in_(mice))
     status = str(params.get("project_status") or "").strip()
     if status:
-        query = query.filter(TargetProjectStatistics.project_status == status)
+        clauses.append(TargetProjectStatistics.project_status == status)
     view = str(params.get("view") or "all")
     confirmed = or_(
         TargetProjectStatistics.statistics_status.in_(tuple(CONFIRMED)),
@@ -149,16 +153,31 @@ def _filtered(db: Session, params: dict):
         TargetProjectStatistics.human_monkey_package_gap > 0,
     )
     if view == "gap":
-        query = query.filter(confirmed, has_gap)
+        clauses.extend((confirmed, has_gap))
     elif view == "human":
-        query = query.filter(confirmed, TargetProjectStatistics.human_package_gap > 0)
+        clauses.extend((confirmed, TargetProjectStatistics.human_package_gap > 0))
     elif view == "dual":
-        query = query.filter(confirmed, TargetProjectStatistics.human_monkey_package_gap > 0)
+        clauses.extend((confirmed, TargetProjectStatistics.human_monkey_package_gap > 0))
     elif view == "linkage":
-        query = query.filter(confirmed, has_gap, TargetProjectStatistics.project_status.in_(tuple(LINKAGE_STATUSES)))
+        clauses.extend((confirmed, has_gap, TargetProjectStatistics.project_status.in_(tuple(LINKAGE_STATUSES))))
     elif view == "pending":
-        query = query.filter(TargetProjectStatistics.statistics_time.is_(None))
-    return query
+        clauses.append(TargetProjectStatistics.statistics_time.is_(None))
+    return clauses
+
+
+def _filtered(db: Session, params: dict, *, header_except: str | None = None):
+    query = db.query(TargetProjectStatistics)
+    clauses = _filter_clauses(params)
+    if clauses:
+        query = query.filter(*clauses)
+    return headers.apply_header_filters(db, query, params.get("field_filters"), header_except=header_except)
+
+
+def _apply_select_filters(stmt, db: Session, params: dict, header_except: str | None = None):
+    clauses = _filter_clauses(params)
+    if clauses:
+        stmt = stmt.where(*clauses)
+    return headers.apply_header_filters_stmt(db, stmt, params.get("field_filters"), header_except=header_except)
 
 
 def _list_order(params: dict):
@@ -177,6 +196,8 @@ def _list_order(params: dict):
         column = case((confirmed, column))
     elif field in TEXT_SORT_FIELDS:
         column = func.nullif(func.trim(column), "")
+    elif field == "expedite":
+        column = case((TargetProjectStatistics.expedite.is_(True), 1), else_=0)
     ordered = column.asc() if direction == "asc" else column.desc()
     return column.is_(None), ordered, stats.name, stats.mouse_type, stats.id
 
@@ -187,12 +208,18 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
     total = query.count()
     page = max(int(params.get("page") or 1), 1)
     limit = min(max(int(params.get("limit") or 50), 1), 200)
-    rows = (
-        query.order_by(*_list_order(params))
-        .offset((page - 1) * limit)
-        .limit(limit)
-        .all()
-    )
+    sort_field = str(params.get("sort_field") or "")
+    sort_dir = str(params.get("sort_dir") or "desc")
+    if sort_field in headers.DISPLAY_SORT_FIELDS and sort_dir in ("asc", "desc"):
+        ordered = headers.sort_display_rows(db, query.all(), sort_field, sort_dir)
+        rows = ordered[(page - 1) * limit: page * limit]
+    else:
+        rows = (
+            query.order_by(*_list_order(params))
+            .offset((page - 1) * limit)
+            .limit(limit)
+            .all()
+        )
     confirmed = or_(
         TargetProjectStatistics.statistics_status.in_(tuple(CONFIRMED)),
         TargetProjectStatistics.statistics_time.isnot(None),
@@ -232,6 +259,15 @@ def list_rows(db: Session, params: dict | None = None) -> dict:
             "linkage": linkage,
         },
     }
+
+
+def get_column_values(db: Session, params: dict | None = None) -> dict:
+    payload = params or {}
+    return headers.get_column_values(
+        db,
+        payload,
+        lambda stmt, data, field: _apply_select_filters(stmt, db, data, field),
+    )
 
 
 def _get_row(db: Session, row_id: int) -> TargetProjectStatistics:

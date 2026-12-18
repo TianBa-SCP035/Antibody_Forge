@@ -360,8 +360,13 @@ test('检测只读用户不出现写操作，终态结题和交接按钮禁用',
   assert.match(actionTemplate, /:disabled="!canEdit \|\| row\.status === '结题'/)
   assert.match(actionTemplate, /screen && concludeDisabled/)
   assert.match(actionTemplate, /screen && handoffDisabled/)
+  assert.match(actionTemplate, /:inline="screen"/)
   assert.match(actions.script.content, /row\.status === '已合成'/)
   assert.match(actions.script.content, /Boolean\(this\.row\.synthesis_order_id\)/)
+  const actionGroup = readFileSync(new URL('../../../components/workbench/WorkbenchRowActionGroup.vue', import.meta.url), 'utf8')
+  assert.match(actionGroup, /'is-inline': inline/)
+  assert.match(actionGroup, /\.is-inline \{[\s\S]*width: auto;[\s\S]*justify-content: flex-start;/)
+  assert.match(actionGroup, /\.action-cell \{[\s\S]*justify-content: center;[\s\S]*width: 100%;/)
 })
 
 test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持一致', async () => {

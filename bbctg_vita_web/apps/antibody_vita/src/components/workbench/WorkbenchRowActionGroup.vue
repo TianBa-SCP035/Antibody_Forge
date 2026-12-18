@@ -1,5 +1,5 @@
 <template>
-  <div class="action-cell" :class="{ 'is-compact': compact }" @click.stop>
+  <div class="action-cell" :class="{ 'is-compact': compact, 'is-inline': inline }" @click.stop>
     <el-button-group>
       <slot />
     </el-button-group>
@@ -14,6 +14,7 @@ export default {
   components: { ElButtonGroup },
   props: {
     compact: Boolean,
+    inline: Boolean,
   },
 }
 </script>
@@ -28,6 +29,12 @@ export default {
 
 .is-compact {
   justify-content: flex-end;
+}
+
+.is-inline {
+  width: auto;
+  flex: none;
+  justify-content: flex-start;
 }
 
 .action-cell :deep(.el-button-group) {

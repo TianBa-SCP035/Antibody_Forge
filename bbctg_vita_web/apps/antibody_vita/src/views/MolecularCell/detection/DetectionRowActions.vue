@@ -1,5 +1,5 @@
 <template>
-  <WorkbenchRowActionGroup @mousedown.stop>
+  <WorkbenchRowActionGroup :inline="screen" @mousedown.stop>
     <el-button
       class="list-table-action-btn"
       type="primary"

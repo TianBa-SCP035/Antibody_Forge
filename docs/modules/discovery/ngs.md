@@ -42,7 +42,7 @@
 - **接口**：`POST /api/discovery/package-stats/list` 只读查询；同前缀下 `/save` 保存人工字段，`/refresh` 刷新单行统计。
 - **权限**：只有 `discovery.page.package_stats` 能看见并打开（开关 `menu.antibody_detection`、`menu.discovery.package_stats`）。保存需同时具备页面码，以及 `discovery.package_stats.edit` 或 `discovery.package_stats.feedback`。单行刷新仍只认页面码加 `discovery.package_stats.edit`。`discovery.package_stats.feedback` 只登记，不进角色包。
 
-每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。分包数据来自本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
+每个靶点固定 RM、RL、RN 三行，业务键是 `(snum, mouse_type)`。列表鼠型列用深底白字标签区分：RM 蓝底 `#1d4ed8`，RL 紫底 `#6d28d9`，RN 绿底 `#15803d`，明暗主题同一套。分包数据来自本地表 `target_project_statistics`。每天 03:10 的任务先按靶点主数据补行和名称，再向 ONE 的 `available-targets`、`package-statistics` 拉取四项计数。地址是 `ONE_AFFINITY_BIND_BASE_URL`，密钥用 `PROTEIN_GENE_API_KEY`，请求头 `X-API-Key`。没配地址或清单失败时不改已有计数，也不把缺记录清成零。
 
 靶点名称旁显示类型标签，沿用「合成与验证」的自动判定规则和配色。按当前页的靶点编号批量读取本地 `target` 表的结构特性和跨膜次数。同一靶点的不同鼠型显示相同类型，缺少类型时不显示标签。
 

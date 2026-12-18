@@ -914,18 +914,33 @@ html.dark .el-tag.target-tone-cell {
 }
 
 .mouse-tag[data-type="RM"] {
-  color: var(--el-color-primary-dark-2);
-  background: var(--el-color-primary-light-9);
+  color: #fff; /* theme-ok */
+  background: #1d4ed8; /* theme-ok */
 }
 
 .mouse-tag[data-type="RL"] {
-  color: var(--vita-king-text);
-  background: var(--vita-king-bg);
+  color: #fff; /* theme-ok */
+  background: #6d28d9; /* theme-ok */
 }
 
 .mouse-tag[data-type="RN"] {
-  color: color-mix(in srgb, var(--vita-library-text) 65%, var(--el-text-color-primary));
-  background: var(--vita-library-bg);
+  color: #fff; /* theme-ok */
+  background: #15803d; /* theme-ok */
+}
+
+html.dark .mouse-tag[data-type="RM"] {
+  color: #fff; /* theme-ok */
+  background: #1d4ed8; /* theme-ok */
+}
+
+html.dark .mouse-tag[data-type="RL"] {
+  color: #fff; /* theme-ok */
+  background: #6d28d9; /* theme-ok */
+}
+
+html.dark .mouse-tag[data-type="RN"] {
+  color: #fff; /* theme-ok */
+  background: #15803d; /* theme-ok */
 }
 
 .gap-value {

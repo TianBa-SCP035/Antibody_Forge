@@ -67,6 +67,19 @@ test('靶点列在名称旁展示类型标签，保留编号，缺少类型时�
   assert.ok(cell.includes("row.target_type.includes('分泌') ? 'target-tone-secreted' : 'target-tone-cell'"))
 })
 
+test('鼠型标签 RM、RL、RN 是深底白字，三种颜色差得开', () => {
+  const styles = descriptor.styles.map(style => style.content).join('\n')
+  assert.match(styles, /\.mouse-tag\[data-type="RM"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#1d4ed8;/)
+  assert.match(styles, /\.mouse-tag\[data-type="RL"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#6d28d9;/)
+  assert.match(styles, /\.mouse-tag\[data-type="RN"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#15803d;/)
+  assert.match(styles, /html\.dark \.mouse-tag\[data-type="RM"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#1d4ed8;/)
+  assert.match(styles, /html\.dark \.mouse-tag\[data-type="RL"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#6d28d9;/)
+  assert.match(styles, /html\.dark \.mouse-tag\[data-type="RN"\]\s*\{[^}]*color:\s*#fff;[^}]*background:\s*#15803d;/)
+  assert.doesNotMatch(styles, /\.mouse-tag\[data-type="RM"\]\s*\{[^}]*background:\s*var\(--el-color-primary-light-9\)/)
+  assert.doesNotMatch(styles, /\.mouse-tag\[data-type="RL"\]\s*\{[^}]*background:\s*var\(--vita-king-bg\)/)
+  assert.doesNotMatch(styles, /\.mouse-tag\[data-type="RN"\]\s*\{[^}]*background:\s*var\(--vita-library-bg\)/)
+})
+
 test('任务列平级显示，隐藏课题状态、统计状态和提示', () => {
   const table = descriptor.template.content.match(/<ElTable\b[\s\S]*?<\/ElTable>/)[0]
   for (const label of ['进行中免疫', '上机任务', '转染、检测与合成', '亲和力']) {

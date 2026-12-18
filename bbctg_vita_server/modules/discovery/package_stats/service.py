@@ -11,7 +11,7 @@ from core.errors import BusinessError, NotFoundError
 from integrations import affinity_bind
 from models.discovery import TargetProjectStatistics
 from models.target import Target
-from modules.discovery.package_stats import snapshots
+from modules.discovery.package_stats import files, snapshots
 from utils.clock import now_local
 from utils.target_structure import parse_target_structure
 
@@ -73,7 +73,13 @@ def _row_dicts(db: Session, rows: list[TargetProjectStatistics]) -> list[dict]:
     codes = {row.snum.strip().upper() for row in rows}
     targets = db.query(Target.snum, Target.structural_properties, Target.structure_feature).filter(Target.snum.in_(codes))
     labels = {code.strip().upper(): parse_target_structure(prop, feature)["label"] for code, prop, feature in targets}
-    return [_row_dict(row, labels.get(row.snum.strip().upper())) for row in rows]
+    attached = files.grouped(db, [int(row.id) for row in rows])
+    items = []
+    for row in rows:
+        item = _row_dict(row, labels.get(row.snum.strip().upper()))
+        item["files"] = attached.get(int(row.id), [])
+        items.append(item)
+    return items
 
 
 def _row_dict(row: TargetProjectStatistics, target_type: str | None) -> dict:

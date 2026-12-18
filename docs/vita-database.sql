@@ -928,6 +928,21 @@ CREATE TABLE IF NOT EXISTS target_project_statistics (
   KEY idx_project_status (project_status)
 ) COMMENT='靶点项目数据包统计表';
 
+CREATE TABLE IF NOT EXISTS target_project_statistics_file (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+  stats_id BIGINT UNSIGNED NOT NULL COMMENT '分包统计ID',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(1024) NOT NULL COMMENT '存储路径',
+  mime_type VARCHAR(128) NULL COMMENT '文件MIME',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(64) NULL COMMENT '上传人',
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  PRIMARY KEY (id),
+  KEY idx_target_project_statistics_file_stats_id (stats_id),
+  CONSTRAINT fk_target_project_statistics_file_stats
+    FOREIGN KEY (stats_id) REFERENCES target_project_statistics (id)
+) COMMENT='分包统计材料信息附件';
+
 CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   synthesis_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',

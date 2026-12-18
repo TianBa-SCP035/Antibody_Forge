@@ -11,6 +11,7 @@ from models.discovery import (
     DiscoverySynthesisOrder,
     DiscoveryWorkbench,
     TargetProjectStatistics,
+    TargetProjectStatisticsFile,
 )
 from models.molecular_cell import (
     MolecularCellCheckoutItem,
@@ -95,6 +96,7 @@ __all__ = [
     "DiscoverySynthesisFile",
     "DiscoverySynthesisOrder",
     "TargetProjectStatistics",
+    "TargetProjectStatisticsFile",
     "MolecularCellCheckoutItem",
     "MolecularCellCheckoutRequest",
     "MolecularDetectionControl",

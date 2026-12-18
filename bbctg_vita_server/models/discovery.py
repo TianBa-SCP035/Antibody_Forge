@@ -729,3 +729,44 @@ class TargetProjectStatistics(Base):
             "updated_at": format_time(self.updated_at),
         }
 
+
+class TargetProjectStatisticsFile(Base):
+    __tablename__ = "target_project_statistics_file"
+    __log_label__ = "分包统计材料信息"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_target_project_statistics_file_stats_id", "stats_id"),
+        {"comment": "分包统计材料信息附件"},
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(mysql.BIGINT(unsigned=True), "mysql"),
+        primary_key=True, autoincrement=True, comment="主键",
+    )
+    stats_id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(mysql.BIGINT(unsigned=True), "mysql"),
+        ForeignKey("target_project_statistics.id", name="fk_target_project_statistics_file_stats"),
+        nullable=False,
+        comment="分包统计ID",
+    )
+    original_name: Mapped[str] = mapped_column(String(255), nullable=False, comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, comment="存储路径")
+    mime_type: Mapped[str | None] = mapped_column(String(128), comment="文件MIME")
+    byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False, comment="文件大小")
+    uploaded_by: Mapped[str | None] = mapped_column(String(64), comment="上传人")
+    created_at: Mapped[datetime | None] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), comment="上传时间"
+    )
+
+    def to_dict(self) -> dict:
+        created = self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else None
+        return {
+            "id": self.id,
+            "stats_id": self.stats_id,
+            "original_name": self.original_name,
+            "mime_type": self.mime_type,
+            "byte_size": self.byte_size,
+            "uploaded_by": self.uploaded_by,
+            "created_at": created,
+        }
+

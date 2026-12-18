@@ -75,6 +75,33 @@
                 <span v-else class="cell-caption">—</span>
               </template>
             </ElTableColumn>
+            <ElTableColumn label="材料信息" width="200">
+              <template #default="{ row }">
+                <div class="material-files">
+                  <div v-for="file in (row.files || [])" :key="file.id" class="material-file">
+                    <ElButton link type="primary" class="material-name" @click="downloadMaterial(file)">{{ file.original_name }}</ElButton>
+                    <ElButton
+                      v-if="canMaterial"
+                      link
+                      type="danger"
+                      :disabled="materialBusy.has(row.id)"
+                      @click="deleteMaterial(row, file)"
+                    >删除</ElButton>
+                  </div>
+                  <span v-if="!(row.files || []).length && !canMaterial" class="cell-caption">—</span>
+                  <label v-if="canMaterial" class="material-upload">
+                    上传
+                    <input
+                      type="file"
+                      multiple
+                      hidden
+                      :disabled="materialBusy.has(row.id)"
+                      @change="uploadMaterial(row, $event)"
+                    >
+                  </label>
+                </div>
+              </template>
+            </ElTableColumn>
             <ElTableColumn label="处理人" width="148" align="center">
               <template #default="{ row }">
                 <ElSelect
@@ -327,8 +354,9 @@ import WorkbenchKeywordFilter from '#/components/workbench/WorkbenchKeywordFilte
 import WorkbenchPageHeader from '#/components/workbench/WorkbenchPageHeader.vue'
 import WorkbenchStatusTiles from '#/components/workbench/WorkbenchStatusTiles.vue'
 import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue'
-import { fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_FEEDBACK, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats } from '#/api/discoveryPackageStats'
+import { deletePackageMaterial, downloadPackageMaterial, fetchPackageRuns, fetchPackageStats, PACKAGE_STATS_EDIT, PACKAGE_STATS_FEEDBACK, PACKAGE_STATS_MATERIAL, PACKAGE_STATS_PAGE, refreshPackageStats, savePackageStats, uploadPackageMaterial } from '#/api/discoveryPackageStats'
 import { hasAccessCode } from '#/utils/accessCode'
+import { downloadBlob } from '#/utils/file-resource'
 import { listPageMixin } from '#/utils/listPage'
 import { listTableLockMixin } from '#/utils/listTableLock'
 import { getSerumProjectStatusTagType } from '#/utils/serumProjectStatus'
@@ -407,6 +435,7 @@ export default {
       keyword: '',
       refreshing: new Set(),
       savingHandler: new Set(),
+      materialBusy: new Set(),
       handlerOverrides: new Map(),
       handlerTick: 0,
       editor: null,
@@ -427,6 +456,10 @@ export default {
     canFill() {
       const userInfo = useUserStore().userInfo || {}
       return this.canEdit || (hasAccessCode(userInfo, PACKAGE_STATS_PAGE) && hasAccessCode(userInfo, PACKAGE_STATS_FEEDBACK))
+    },
+    canMaterial() {
+      const userInfo = useUserStore().userInfo || {}
+      return this.canFill || (hasAccessCode(userInfo, PACKAGE_STATS_PAGE) && hasAccessCode(userInfo, PACKAGE_STATS_MATERIAL))
     },
     changes() {
       if (!this.editor) return {}
@@ -696,6 +729,52 @@ export default {
         notifyApiError(error, { messages: { default: '保存处理人失败' } })
       } finally {
         this.savingHandler.delete(row.id)
+      }
+    },
+    applyMaterialFiles(row, files) {
+      const next = Array.isArray(files) ? files : []
+      row.files = next
+      const listed = this.list.find(item => item.id === row.id)
+      if (listed && listed !== row) listed.files = next
+    },
+    async uploadMaterial(row, event) {
+      const input = event?.target
+      const picked = [...(input?.files || [])]
+      if (input) input.value = ''
+      if (!this.canMaterial || !picked.length || this.materialBusy.has(row.id)) return
+      this.materialBusy.add(row.id)
+      try {
+        let files = row.files || []
+        for (const file of picked) {
+          const saved = await uploadPackageMaterial(row.id, file)
+          files = saved?.files || files
+          this.applyMaterialFiles(row, files)
+        }
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '上传材料信息失败' } })
+      } finally {
+        this.materialBusy.delete(row.id)
+      }
+    },
+    async deleteMaterial(row, file) {
+      if (!this.canMaterial || !file?.id || this.materialBusy.has(row.id)) return
+      this.materialBusy.add(row.id)
+      try {
+        const saved = await deletePackageMaterial(file.id)
+        this.applyMaterialFiles(row, saved?.files)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '删除材料信息失败' } })
+      } finally {
+        this.materialBusy.delete(row.id)
+      }
+    },
+    async downloadMaterial(file) {
+      if (!file?.id) return
+      try {
+        const blob = await downloadPackageMaterial(file.id)
+        downloadBlob(blob instanceof Blob ? blob : new Blob([blob]), file.original_name)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '下载材料信息失败' } })
       }
     },
     async refresh(row) {
@@ -1078,6 +1157,38 @@ html.dark .mouse-tag[data-type="RN"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.4;
+}
+
+.material-files {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.material-file {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  max-width: 100%;
+}
+
+.material-name {
+  padding: 0;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.material-upload {
+  color: var(--el-color-primary);
+  font-size: var(--list-caption-font-size);
+  cursor: pointer;
+}
+
+.material-upload input:disabled {
+  cursor: not-allowed;
 }
 
 .pm-feedback-title {

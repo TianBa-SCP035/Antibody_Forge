@@ -1,19 +1,25 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from core.errors import ForbiddenError
 from core.response import success
 from db.session import get_db
+from integrations.drm_service import encrypted_download
+from models.system import SysUser
+from modules.auth.dependencies import actor_name, get_current_user
 from modules.auth.permissions import UserContext, get_user_context, require
-from modules.discovery.package_stats import one_runs, service
+from modules.discovery.package_stats import files, one_runs, service
 from modules.system.audit_routes import audit_quiet
 
 router = APIRouter()
 PAGE_PERMISSION = "discovery.page.package_stats"
 EDIT_PERMISSION = "discovery.package_stats.edit"
 FEEDBACK_PERMISSION = "discovery.package_stats.feedback"
+MATERIAL_PERMISSION = "discovery.package_stats.material"
 FEEDBACK_FIELDS = frozenset({"expedite", "immune_reopen", "handler"})
+MATERIAL_WRITE = (EDIT_PERMISSION, FEEDBACK_PERMISSION, MATERIAL_PERMISSION)
 
 
 class ListRequest(BaseModel):
@@ -83,3 +89,36 @@ def save_package_stats(
 )
 def refresh_package_stats(data: RowRequest, db: Session = Depends(get_db)) -> dict:
     return success(service.refresh_row(db, data.id))
+
+
+@router.post(
+    "/files/upload",
+    dependencies=[
+        require(PAGE_PERMISSION),
+        require(*MATERIAL_WRITE, audit="上传分包统计材料信息"),
+    ],
+)
+def upload_material_file(
+    id: int = Form(gt=0),
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success({"id": id, "files": files.upload_file(db, id, file, uploaded_by=actor_name(current_user))})
+
+
+@router.post(
+    "/files/delete",
+    dependencies=[
+        require(PAGE_PERMISSION),
+        require(*MATERIAL_WRITE, audit="删除分包统计材料信息"),
+    ],
+)
+def delete_material_file(data: RowRequest, db: Session = Depends(get_db)) -> dict:
+    return success({"files": files.delete_file(db, data.id)})
+
+
+@router.get("/files/{file_id}", dependencies=[require(PAGE_PERMISSION)])
+def download_material_file(file_id: int, db: Session = Depends(get_db)) -> Response:
+    path, name = files.file_download(db, file_id)
+    return encrypted_download(db, path, name)

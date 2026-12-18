@@ -2,17 +2,21 @@
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select
 
+from core.config import get_settings
 from core.errors import BusinessError
 
 from db.session import get_db
 from integrations import affinity_bind
-from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench, TargetProjectStatistics
+from models.discovery import (
+    DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench, TargetProjectStatistics, TargetProjectStatisticsFile,
+)
 from models.immunology import SerumImmProject
 from models.molecular_cell import (
     MolecularDetectionOrder,
@@ -26,12 +30,12 @@ from modules.auth.permissions import PERMISSIONS, UserContext, get_user_context
 from modules.discovery.package_stats import one_runs, service, snapshots
 from modules.discovery.permissions import ACCESS
 from server import app
-from support import DbTestCase
+from support import DbTestCase, mock_download_drm, unpack_download
 
 
 class PackageStatsTests(DbTestCase):
     tables = (
-        Target, TargetProjectStatistics, SerumImmProject, DiscoveryWorkbench, DiscoveryNgsRun,
+        Target, TargetProjectStatistics, TargetProjectStatisticsFile, SerumImmProject, DiscoveryWorkbench, DiscoveryNgsRun,
         DiscoverySynthesisOrder, MolecularDetectionOrder, MolecularGroupAOrder, MolecularLibraryOrder,
         MolecularTransfectionOrder,
     )
@@ -75,6 +79,8 @@ class PackageStatsTests(DbTestCase):
         self.assertIn("discovery.package_stats.edit", PERMISSIONS)
         self.assertIn("discovery.package_stats.feedback", PERMISSIONS)
         self.assertEqual(PERMISSIONS["discovery.package_stats.feedback"].name, "填写分包统计PM反馈")
+        self.assertIn("discovery.package_stats.material", PERMISSIONS)
+        self.assertEqual(PERMISSIONS["discovery.package_stats.material"].name, "上传分包统计材料信息")
         self.assertIn("job.discovery_package_statistics", {flag["code"] for flag in ACCESS.features})
 
     def test_pending_gap_does_not_need_linkage(self):
@@ -620,6 +626,119 @@ class PackageStatsTests(DbTestCase):
         self.assertTrue(current.expedite)
         self.assertEqual(current.immune_reopen, "留着")
         self.assertEqual(current.pm_feedback, "旧反馈")
+
+    @mock_download_drm
+    def test_material_files_follow_page_and_write_permissions(self):
+        row = self._row(expedite=True, immune_reopen="留着", handler="纪鑫", owner="甲")
+        row_id = row.id
+        before = {
+            "expedite": row.expedite,
+            "immune_reopen": row.immune_reopen,
+            "handler": row.handler,
+            "owner": row.owner,
+            "human_expected_package_count": row.human_expected_package_count,
+            "project_status": row.project_status,
+            "human_existing_package_count": row.human_existing_package_count,
+        }
+        perms = {"codes": frozenset()}
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=1, username="tester", display_name="测试员")
+
+        def _override_ctx():
+            return UserContext(
+                id=1,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=list(perms["codes"]),
+                is_superuser=False,
+            )
+
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        self.addCleanup(app.dependency_overrides.clear)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        upload = "/api/discovery/package-stats/files/upload"
+        delete = "/api/discovery/package-stats/files/delete"
+        listed = "/api/discovery/package-stats/list"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                perms["codes"] = frozenset({"discovery.page.package_stats"})
+                self.assertEqual(
+                    client.post(upload, data={"id": row_id}, files={"file": ("note.txt", b"hello")}).status_code,
+                    403,
+                )
+                self.assertEqual(client.post(delete, json={"id": 1}).status_code, 403)
+                self.assertEqual(client.post(listed, json={}).json()["data"]["items"][0]["files"], [])
+
+                for codes in (
+                    {"discovery.page.package_stats", "discovery.package_stats.edit"},
+                    {"discovery.page.package_stats", "discovery.package_stats.feedback"},
+                    {"discovery.page.package_stats", "discovery.package_stats.material"},
+                ):
+                    with self.subTest(codes=codes):
+                        perms["codes"] = frozenset(codes)
+                        first = client.post(upload, data={"id": row_id}, files={"file": ("a.txt", b"one")})
+                        self.assertEqual(first.status_code, 200, first.text)
+                        second = client.post(
+                            upload, data={"id": row_id}, files={"file": ("b.bin", b"two", "application/octet-stream")},
+                        )
+                        self.assertEqual(second.status_code, 200, second.text)
+                        names = [item["original_name"] for item in second.json()["data"]["files"]]
+                        self.assertEqual(names[-2:], ["a.txt", "b.bin"])
+                        file_id = second.json()["data"]["files"][-1]["id"]
+                        perms["codes"] = frozenset({"discovery.page.package_stats"})
+                        downloaded = client.get(f"/api/discovery/package-stats/files/{file_id}")
+                        self.assertEqual(downloaded.status_code, 200, downloaded.text)
+                        self.assertEqual(unpack_download(downloaded.content), b"two")
+                        self.assertEqual(client.post(delete, json={"id": file_id}).status_code, 403)
+                        perms["codes"] = frozenset(codes)
+                        removed = client.post(delete, json={"id": file_id})
+                        self.assertEqual(removed.status_code, 200, removed.text)
+                        leftover = [item["original_name"] for item in removed.json()["data"]["files"]]
+                        self.assertNotIn("b.bin", leftover)
+                        first_id = next(item["id"] for item in removed.json()["data"]["files"] if item["original_name"] == "a.txt")
+                        self.assertEqual(client.post(delete, json={"id": first_id}).status_code, 200)
+
+                perms["codes"] = frozenset({"discovery.page.package_stats", "discovery.package_stats.material"})
+                self.assertEqual(
+                    client.post("/api/discovery/package-stats/save", json={"id": row_id, "expedite": 0}).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    client.post(
+                        "/api/discovery/package-stats/save",
+                        json={"id": row_id, "human_expected_package_count": 99},
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    client.post("/api/discovery/package-stats/refresh", json={"id": row_id}).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    client.post(upload, data={"id": row_id}, files={"file": ("keep.dat", b"keep")}).status_code,
+                    200,
+                )
+
+        current = self.db.get(TargetProjectStatistics, row_id)
+        self.assertEqual(current.expedite, before["expedite"])
+        self.assertEqual(current.immune_reopen, before["immune_reopen"])
+        self.assertEqual(current.handler, before["handler"])
+        self.assertEqual(current.owner, before["owner"])
+        self.assertEqual(current.human_expected_package_count, before["human_expected_package_count"])
+        self.assertEqual(current.project_status, before["project_status"])
+        self.assertEqual(current.human_existing_package_count, before["human_existing_package_count"])
+        listed_files = service.list_rows(self.db)["items"][0]["files"]
+        self.assertEqual([item["original_name"] for item in listed_files], ["keep.dat"])
 
 
 if __name__ == "__main__":

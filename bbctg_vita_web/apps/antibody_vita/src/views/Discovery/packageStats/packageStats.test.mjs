@@ -14,17 +14,22 @@ const script = descriptor.script.content.slice(imports.at(-1).end).replace('expo
 const pageCode = 'discovery.page.package_stats'
 const editCode = 'discovery.package_stats.edit'
 const feedbackCode = 'discovery.package_stats.feedback'
-const row = { id: 1, owner: '甲', immune_reopen: '原文', expedite: 0, handler: '', human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
+const materialCode = 'discovery.package_stats.material'
+const row = { id: 1, owner: '甲', immune_reopen: '原文', expedite: 0, handler: '', files: [], human_expected_package_count: 12, human_monkey_expected_package_count: 5 }
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
-function page({ edit = true, feedback = false, pageAccess = true, ...api } = {}) {
-  const permissions = [...(pageAccess ? [pageCode] : []), ...(edit ? [editCode] : []), ...(feedback ? [feedbackCode] : [])]
+function page({ edit = true, feedback = false, material = false, pageAccess = true, ...api } = {}) {
+  const permissions = [...(pageAccess ? [pageCode] : []), ...(edit ? [editCode] : []), ...(feedback ? [feedbackCode] : []), ...(material ? [materialCode] : [])]
   const args = {
     ...Object.fromEntries(imports.flatMap(node => node.specifiers.map(({ local }) => [local.name, {}]))),
     useUserStore: () => ({ userInfo: { permissions } }),
-    hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, PACKAGE_STATS_FEEDBACK: feedbackCode, ElMessage: { warning() {} }, notifyApiError() {},
+    hasAccessCode, PACKAGE_STATS_PAGE: pageCode, PACKAGE_STATS_EDIT: editCode, PACKAGE_STATS_FEEDBACK: feedbackCode, PACKAGE_STATS_MATERIAL: materialCode, ElMessage: { warning() {} }, notifyApiError() {},
     fetchPackageRuns: async () => ({ items: {} }),
     fetchPackageStats: async () => ({ items: [row], total: 1, summary: { rows: 1 } }),
+    uploadPackageMaterial: async () => ({ files: [] }),
+    deletePackageMaterial: async () => ({ files: [] }),
+    downloadPackageMaterial: async () => new Blob(),
+    downloadBlob() {},
     ...api,
   }
   const component = compileFunction(script, Object.keys(args))(...Object.values(args))
@@ -232,9 +237,18 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   const targetAt = table.indexOf('label="靶点"')
   assert.ok(groupAt >= 0 && groupAt < targetAt)
   assert.match(table, /<ElTableColumn label="PM反馈，请在这里填写" fixed/)
-  for (const label of ['催加急', '没有功能抗体需要开免疫', '处理人']) {
+  for (const label of ['催加急', '没有功能抗体需要开免疫', '材料信息', '处理人']) {
     assert.ok(table.includes(`label="${label}"`))
   }
+  assert.ok(table.indexOf('label="没有功能抗体需要开免疫"') < table.indexOf('label="材料信息"'))
+  assert.ok(table.indexOf('label="材料信息"') < table.indexOf('label="处理人"'))
+  const materialColumn = table.match(/<ElTableColumn label="材料信息"[\s\S]*?<\/ElTableColumn>/)[0]
+  assert.match(materialColumn, /downloadMaterial\(file\)/)
+  assert.match(materialColumn, /v-if="canMaterial"/)
+  assert.match(materialColumn, /uploadMaterial\(row, \$event\)/)
+  assert.match(materialColumn, /deleteMaterial\(row, file\)/)
+  assert.match(materialColumn, /type="file"/)
+  assert.match(materialColumn, /multiple/)
   assert.doesNotMatch(source, /label="开免"|label="PM 反馈信息"|pm_feedback|负责人/)
   assert.doesNotMatch(table, /<El(?:Input|Checkbox)/)
   const handlerColumn = table.match(/<ElTableColumn label="处理人"[\s\S]*?<\/ElTableColumn>/)[0]
@@ -270,6 +284,84 @@ test('PM反馈钉在最左边，弹窗只提交勾选、多行和指定处理人
   await vm.save()
   await flush()
   assert.deepEqual(writes[1], { id: 1, expedite: 0, immune_reopen: '', handler: '' })
+})
+
+test('材料信息按填写权和只传材料开关决定能不能传删，只能看页的人只能下载', async () => {
+  const uploads = []
+  const deletes = []
+  const downloads = []
+  const filler = page({
+    uploadPackageMaterial: async (id, file) => {
+      uploads.push([id, file.name])
+      return { files: [{ id: 11, original_name: file.name }] }
+    },
+    deletePackageMaterial: async id => {
+      deletes.push(id)
+      return { files: [] }
+    },
+    downloadPackageMaterial: async id => {
+      downloads.push(id)
+      return new Blob(['a'])
+    },
+    downloadBlob(blob, name) { downloads.push(name) },
+  })
+  assert.equal(filler.canFill, true)
+  assert.equal(filler.canMaterial, true)
+  const current = { ...row, files: [] }
+  await filler.uploadMaterial(current, { target: { files: [{ name: 'a.txt' }, { name: 'b.bin' }], value: 'x' } })
+  assert.deepEqual(uploads, [[1, 'a.txt'], [1, 'b.bin']])
+  assert.equal(current.files[0].original_name, 'b.bin')
+  await filler.deleteMaterial(current, { id: 11 })
+  assert.deepEqual(deletes, [11])
+  assert.deepEqual(current.files, [])
+  await filler.downloadMaterial({ id: 11, original_name: 'a.txt' })
+  assert.deepEqual(downloads, [11, 'a.txt'])
+
+  const feedbackOnly = page({ edit: false, feedback: true })
+  assert.equal(feedbackOnly.canFill, true)
+  assert.equal(feedbackOnly.canMaterial, true)
+
+  const viewer = page({
+    edit: false,
+    uploadPackageMaterial: async () => { throw new Error('no') },
+    deletePackageMaterial: async () => { throw new Error('no') },
+    downloadPackageMaterial: async id => {
+      downloads.push(id)
+      return new Blob(['b'])
+    },
+    downloadBlob(blob, name) { downloads.push(name) },
+  })
+  assert.equal(viewer.canFill, false)
+  assert.equal(viewer.canMaterial, false)
+  const locked = { ...row, files: [{ id: 3, original_name: 'keep.txt' }] }
+  await viewer.uploadMaterial(locked, { target: { files: [{ name: 'x.txt' }], value: '' } })
+  await viewer.deleteMaterial(locked, { id: 3 })
+  assert.equal(locked.files[0].original_name, 'keep.txt')
+  await viewer.downloadMaterial({ id: 3, original_name: 'keep.txt' })
+  assert.equal(downloads.at(-1), 'keep.txt')
+
+  const materialOnly = page({
+    edit: false,
+    material: true,
+    savePackageStats: async () => { throw new Error('should not save') },
+    refreshPackageStats: async () => { throw new Error('should not refresh') },
+    uploadPackageMaterial: async (id, file) => ({ files: [{ id: 21, original_name: file.name }] }),
+    deletePackageMaterial: async () => ({ files: [] }),
+  })
+  assert.equal(materialOnly.canEdit, false)
+  assert.equal(materialOnly.canFill, false)
+  assert.equal(materialOnly.canMaterial, true)
+  materialOnly.edit(row)
+  assert.equal(materialOnly.editor, null)
+  await materialOnly.saveHandler({ ...row, handler: '' }, '张琳')
+  await materialOnly.refresh(row)
+  const onlyFiles = { ...row, files: [] }
+  await materialOnly.uploadMaterial(onlyFiles, { target: { files: [{ name: 'note.pdf' }], value: '' } })
+  assert.equal(onlyFiles.files[0].original_name, 'note.pdf')
+  await materialOnly.deleteMaterial(onlyFiles, { id: 21 })
+  assert.deepEqual(onlyFiles.files, [])
+  const noPage = page({ edit: false, material: true, pageAccess: false })
+  assert.equal(noPage.canMaterial, false)
 })
 
 test('只有填写权时能改三项反馈，不能改预期、课题状态，也不能刷新', async () => {

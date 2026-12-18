@@ -994,32 +994,32 @@ html.dark .el-tag.target-tone-cell {
 
 .mouse-tag[data-type="RM"] {
   color: #fff; /* theme-ok */
-  background: #b91c1c; /* theme-ok */
+  background: #dc2626; /* theme-ok */
 }
 
 .mouse-tag[data-type="RL"] {
   color: #fff; /* theme-ok */
-  background: #a16207; /* theme-ok */
+  background: #4b5563; /* theme-ok */
 }
 
 .mouse-tag[data-type="RN"] {
   color: #fff; /* theme-ok */
-  background: #c2410c; /* theme-ok */
+  background: #1e40af; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RM"] {
   color: #fff; /* theme-ok */
-  background: #b91c1c; /* theme-ok */
+  background: #dc2626; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RL"] {
   color: #fff; /* theme-ok */
-  background: #a16207; /* theme-ok */
+  background: #4b5563; /* theme-ok */
 }
 
 html.dark .mouse-tag[data-type="RN"] {
   color: #fff; /* theme-ok */
-  background: #c2410c; /* theme-ok */
+  background: #1e40af; /* theme-ok */
 }
 
 .gap-value {

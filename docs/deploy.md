@@ -87,7 +87,7 @@ LINGXI-Workspace 独立运行、单人独立登录。Vita 不负责启动、构�
 | `ensure`（仅 Linux） | 看门狗：后端或桌宠代理没在监听就只启动它（不构建、不补依赖），各自 5 分钟内最多拉起一次；`stop` 后不拉起 |
 | `cron`（仅 Linux） | 写入当前用户 crontab：每分钟 `ensure`、每分钟 `deploy`、每天 03:30 `backup.sh`，并列出条目；只改本仓库的条目，已存在则不动 |
 
-补依赖（`ensure_deps.py`）：Python 只检查 `requirements.txt` 里的包是否已安装，不比对版本；`pnpm-lock.yaml` 内容变化时重新 `pnpm install --frozen-lockfile`。
+补依赖（`ensure_deps.py`）：Python 只检查 `requirements.txt` 里的包是否已安装，不比对版本。前端只有在 `pnpm-lock.yaml` 指纹匹配，且前端根目录和 `apps/antibody_vita` 的直接依赖、Vite 入口均在本工作区内有效时才跳过安装。检查不通过时，先把本工作区各包的 `node_modules` 移到临时目录（链接只移动链接本身），再运行 `pnpm install --frozen-lockfile --prefer-offline`。复检通过才写指纹；安装或复检失败则恢复原依赖并中止，Linux 不会进入发布和后端重启步骤。不要将生产依赖链接到临时工作树。
 
 ### Windows 本地
 

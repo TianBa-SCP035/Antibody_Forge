@@ -674,6 +674,7 @@ const STATUS_TONES = Object.freeze({
   待检测: 'primary',
   检测中: 'warning',
   检测完成: 'success',
+  结题: 'success',
   已完成: 'success',
   已取消: 'info',
   单细胞: 'info',

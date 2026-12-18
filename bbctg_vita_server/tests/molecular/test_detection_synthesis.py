@@ -451,6 +451,68 @@ class DetectionSynthesisTests(DbTestCase):
         self.db.refresh(concluded)
         self.assertEqual(concluded.status, detection.STATUS_HANDED)
 
+    def test_workbench_handoff_and_conclude_sync_discovery_list_does_not(self):
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-HAND", status="待噬菌体,待检测,检测中"))
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-CLOSE", status="待噬菌体,待检测,检测中,检测完成"))
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-LIST", status="待噬菌体,待检测"))
+        self.db.commit()
+
+        self._pcr(project_code="P-LIST")
+        listed = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-LIST"))
+        listed.source_discovery_id = "DSC-LIST"
+        self.db.commit()
+        self._handoff(listed.id)
+        self.assertEqual(listed.status, detection.STATUS_HANDED)
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待噬菌体,待检测")
+
+        self._pcr(project_code="P-LIST-CLOSE")
+        list_closed = self.db.scalar(
+            select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-LIST-CLOSE")
+        )
+        list_closed.source_discovery_id = "DSC-LIST"
+        self.db.commit()
+        detection.conclude(self.db, list_closed.id)
+        self.assertEqual(list_closed.status, detection.STATUS_CLOSED)
+        self.assertEqual(self._discovery_status("DSC-LIST"), "待噬菌体,待检测")
+
+        self._pcr(project_code="P-HAND")
+        handed = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-HAND"))
+        handed.source_discovery_id = "DSC-HAND"
+        self.db.commit()
+        result = self._handoff(handed.id, from_workbench=True)
+        self.assertEqual(result["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(result["order"]["display_status"], detection.DISPLAY_FINISHED)
+        self.assertEqual(self._discovery_status("DSC-HAND"), "待噬菌体,检测完成")
+        self.assertIsNotNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
+            DiscoverySynthesisOrder.order_no == handed.detection_order_id
+        )))
+
+        self._pcr(project_code="P-CLOSE")
+        closed = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-CLOSE"))
+        closed.source_discovery_id = "DSC-CLOSE"
+        self.db.commit()
+        saved = detection.conclude(self.db, closed.id, from_workbench=True)
+        self.assertEqual(saved["status"], detection.STATUS_CLOSED)
+        self.assertEqual(saved["display_status"], detection.DISPLAY_CLOSED)
+        self.assertEqual(self._discovery_status("DSC-CLOSE"), "待噬菌体,结题")
+
+        self._pcr(project_code="P-EMPTY")
+        empty = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-EMPTY"))
+        empty.source_discovery_id = None
+        self.db.commit()
+        empty_handed = self._handoff(empty.id, from_workbench=True)
+        self.assertEqual(empty_handed["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(self._discovery_status("DSC-HAND"), "待噬菌体,检测完成")
+
+        self._pcr(project_code="P-MISS")
+        missing = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-MISS"))
+        missing.source_discovery_id = "DSC-MISSING"
+        self.db.commit()
+        missing_closed = detection.conclude(self.db, missing.id, from_workbench=True)
+        self.assertEqual(missing_closed["status"], detection.STATUS_CLOSED)
+        self.assertIsNone(self._discovery_status("DSC-MISSING"))
+        self.assertEqual(self._discovery_status("DSC-CLOSE"), "待噬菌体,结题")
+
     def test_popup_count_is_required_and_blank_supply_is_internal(self):
         order = self._pcr(pcr_rows=[], synthetic_count=None, supply_mode="内部转染")
         source = self.db.get(MolecularTransfectionOrder, order["id"])

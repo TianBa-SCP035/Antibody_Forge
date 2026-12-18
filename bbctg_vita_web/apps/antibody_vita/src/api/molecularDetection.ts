@@ -39,8 +39,12 @@ export function stampDetectionDate(id: number, field: 'test_sent_on' | 'synthesi
   return requestClient.post(`${BASE}/stamp`, { id, field }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
-export function concludeDetectionOrder(id: number) {
-  return requestClient.post(`${BASE}/conclude`, { id }, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+export function concludeDetectionOrder(id: number, fromWorkbench = false) {
+  return requestClient.post(
+    `${BASE}/conclude`,
+    { id, from_workbench: fromWorkbench },
+    { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
 }
 
 export function deleteDetectionOrder(id: number) {

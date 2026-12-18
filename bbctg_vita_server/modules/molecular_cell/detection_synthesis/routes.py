@@ -66,6 +66,12 @@ class OrderIdRequest(BaseModel):
     id: int = Field(gt=0)
 
 
+class ConcludeRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: int = Field(gt=0)
+    from_workbench: bool = False
+
+
 class StampRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: int = Field(gt=0)
@@ -210,12 +216,12 @@ def stamp_date(
 
 @router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="检测与合成结题")])
 def conclude_order(
-    data: OrderIdRequest,
+    data: ConcludeRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
     require_module_manage(context, "detection_synthesis")
-    result = service.conclude(db, data.id)
+    result = service.conclude(db, data.id, from_workbench=bool(data.from_workbench))
     forget_now(db, "detection_synthesis", [data.id])
     return success(result)
 

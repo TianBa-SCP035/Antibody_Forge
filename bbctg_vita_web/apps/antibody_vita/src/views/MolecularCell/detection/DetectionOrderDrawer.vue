@@ -530,7 +530,7 @@ export default {
       if (!this.canManage || seq !== this.loadSeq || !this.isCurrent(target) || !await this.flushFields(target)) return
       this.actionBusy = true
       try {
-        const saved = await concludeDetectionOrder(target.id)
+        const saved = await concludeDetectionOrder(target.id, true)
         if (seq !== this.loadSeq || !this.applyStatus(target, saved)) return
         ElMessage.success('已结题')
       } catch (error) {

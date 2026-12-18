@@ -83,9 +83,10 @@ DISPLAY_OPTIONS = (
     PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_CLOSED, DISPLAY_FINISHED,
     DISPLAY_SENDING, PROGRESS_READY, DISPLAY_SYNTHESIZED,
 )
-# 同步时清掉工作台上这三项，但只写入待检测、检测中。
+# 同步时清掉工作台上这三项。列表保存只写入待检测、检测中；整屏交接、结题成功后再写检测完成、结题。
 _SYNC_REPLACED = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED})
 _SCREEN_PROGRESS = frozenset(MANUAL_PROGRESS)
+_WORKBENCH_CLOSE_PROGRESS = frozenset({DISPLAY_FINISHED, STATUS_CLOSED})
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
@@ -307,10 +308,11 @@ def _clean_progress(value: Any) -> str:
 def _sync_discovery_screen_progress(db: Session, discovery_id: Any, progress: str) -> None:
     """把发现安排里的待检测、检测中、检测完成换成当前这一项。对不上就不改，不报错。
 
-    只同步待检测、检测中。结题、检测完成、送测中、可合成不写。其它已选状态按
-    PLAN_STATUS_OPTIONS 留下。不走交接那套「带了待测序或终态就整段不动」。
+    列表保存只同步待检测、检测中。整屏交接成功后同步检测完成，整屏结题成功后同步结题。
+    送测中、可合成不写。其它已选状态按 PLAN_STATUS_OPTIONS 留下。不走交接那套
+    「带了待测序或终态就整段不动」。
     """
-    if progress not in _SCREEN_PROGRESS:
+    if progress not in _SCREEN_PROGRESS and progress not in _WORKBENCH_CLOSE_PROGRESS:
         return
     text = str(discovery_id or "").strip()
     if not text:
@@ -719,7 +721,7 @@ def stamp_date(db: Session, row_id: int, field: str) -> dict[str, Any]:
     return serialize_rows(db, [row])[0]
 
 
-def conclude(db: Session, row_id: int) -> dict[str, Any]:
+def conclude(db: Session, row_id: int, *, from_workbench: bool = False) -> dict[str, Any]:
     """结题：检测单状态改成结题。不建下游单，不改转染单，旧的已结题保持原样。"""
     row = load_order(db, row_id, lock=True)
     if row.status in _CLOSED_STATUSES:
@@ -727,6 +729,8 @@ def conclude(db: Session, row_id: int) -> dict[str, Any]:
     if row.status == STATUS_HANDED or row.synthesis_order_id:
         raise ValueError("这张检测单已经交接")
     row.status = STATUS_CLOSED
+    if from_workbench:
+        _sync_discovery_screen_progress(db, row.source_discovery_id, STATUS_CLOSED)
     db.commit()
     db.refresh(row)
     return serialize_rows(db, [row])[0]
@@ -836,6 +840,8 @@ def handoff_plasmid(
     row.status = STATUS_HANDED
     row.conclusion = CONCLUSION_PLASMID
     row.synthesis_order_id = synthesis.synthesis_order_id
+    if from_workbench:
+        _sync_discovery_screen_progress(db, row.source_discovery_id, DISPLAY_FINISHED)
     db.commit()
     db.refresh(row)
     if from_workbench:

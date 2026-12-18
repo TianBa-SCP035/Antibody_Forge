@@ -32,12 +32,14 @@ class DiscoveryWorkbenchIdTests(DbTestCase):
             list(service.PLAN_STATUS_OPTIONS),
             [
                 "规划中", "待冲击", "待剖鼠", "待建库", "待噬菌体", "待测序",
-                "待检测", "检测中", "检测完成", "已完成", "已取消", "单细胞",
+                "待检测", "检测中", "检测完成", "结题", "已完成", "已取消", "单细胞",
             ],
         )
         saved = service.save(self.db, {"project_code": "P-SC", "status": "单细胞"})
         self.assertEqual(saved["status"], ["单细胞"])
         self.assertEqual(service.get_options(self.db)["statuses"][-1], "单细胞")
+        closed = service.save(self.db, {"project_code": "P-CLOSED", "status": ["检测完成", "结题"]})
+        self.assertEqual(closed["status"], ["检测完成", "结题"])
 
     def test_status_multi_select_stores_in_option_order_and_reads_legacy_value(self):
         saved = service.save(self.db, {

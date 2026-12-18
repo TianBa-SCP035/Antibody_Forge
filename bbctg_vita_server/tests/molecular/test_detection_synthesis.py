@@ -230,12 +230,18 @@ class DetectionSynthesisTests(DbTestCase):
         synced_now = "规划中,待冲击,待测序,检测中,已完成,单细胞"
         self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
 
-        for progress in ("已送测", "可合成", "检测完成"):
+        for progress in ("已送测", "可合成", "已完成"):
             with self.assertRaisesRegex(ValueError, "进度只允许"):
                 detection.save(self.db, {"id": row.id, "source_status": progress})
             self.db.refresh(row)
             self.assertEqual(row.source_status, "检测中")
             self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
+        finished = detection.save(self.db, {"id": row.id, "source_status": "检测完成"})
+        self.assertEqual(finished["source_status"], "检测完成")
+        self.assertEqual(finished["display_status"], "检测完成")
+        self.assertEqual(finished["screen_status"], "检测完成")
+        self.assertEqual(self._discovery_status("DSC-SYNC"), synced_now)
+        detection.save(self.db, {"id": row.id, "source_status": "检测中"})
         self.assertEqual(self._discovery_status("DSC-OTHER"), "待建库")
 
         again = detection.save(self.db, {
@@ -381,8 +387,11 @@ class DetectionSynthesisTests(DbTestCase):
         row = self._one()
         before_tx = int(self.db.scalar(select(func.count()).select_from(MolecularTransfectionOrder)) or 0)
         before_syn = int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0)
+        with self.assertRaisesRegex(ValueError, "只有检测完成时才能结题"):
+            detection.conclude(self.db, row.id, from_workbench=True)
         saved = detection.conclude(self.db, row.id)
         self.assertEqual(saved["status"], detection.STATUS_CLOSED)
+        self.assertEqual(saved["screen_status"], detection.DISPLAY_FINISHED)
         self.assertIsNone(saved["conclusion"])
         self.assertIsNone(saved["synthesis_order_id"])
         self.assertEqual(int(self.db.scalar(select(func.count()).select_from(MolecularTransfectionOrder)) or 0), before_tx)
@@ -443,6 +452,9 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(concluded.status, detection.STATUS_HANDED)
         self.assertEqual(concluded.conclusion, detection.CONCLUSION_PLASMID)
         self.assertEqual(concluded.synthesis_order_id, synthesis.synthesis_order_id)
+        handed_view = detection.serialize_rows(self.db, [concluded])[0]
+        self.assertEqual(handed_view["display_status"], detection.DISPLAY_DONE)
+        self.assertEqual(handed_view["screen_status"], detection.DISPLAY_FINISHED)
         with self.assertRaisesRegex(ValueError, "已经交接"):
             self._handoff(row.id, synthesis_code="POP-2", synthetic_count=1, batch_label="另一批")
         self.assertEqual(int(self.db.scalar(select(func.count()).select_from(DiscoverySynthesisOrder)) or 0), 1)
@@ -478,35 +490,49 @@ class DetectionSynthesisTests(DbTestCase):
         self._pcr(project_code="P-HAND")
         handed = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-HAND"))
         handed.source_discovery_id = "DSC-HAND"
+        handed.source_status = detection.DISPLAY_FINISHED
         self.db.commit()
         result = self._handoff(handed.id, from_workbench=True)
-        self.assertEqual(result["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(result["order"]["status"], detection.STATUS_OPEN)
         self.assertEqual(result["order"]["display_status"], detection.DISPLAY_FINISHED)
+        self.assertEqual(result["order"]["screen_status"], detection.DISPLAY_FINISHED)
+        self.assertEqual(result["order"]["conclusion"], detection.CONCLUSION_SCREEN)
+        self.assertIsNone(result["synthesis_order_id"])
         self.assertEqual(self._discovery_status("DSC-HAND"), "待噬菌体,检测完成")
-        self.assertIsNotNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
+        self.assertIsNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
             DiscoverySynthesisOrder.order_no == handed.detection_order_id
         )))
 
         self._pcr(project_code="P-CLOSE")
         closed = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-CLOSE"))
         closed.source_discovery_id = "DSC-CLOSE"
+        closed.source_status = detection.DISPLAY_FINISHED
         self.db.commit()
         saved = detection.conclude(self.db, closed.id, from_workbench=True)
         self.assertEqual(saved["status"], detection.STATUS_CLOSED)
         self.assertEqual(saved["display_status"], detection.DISPLAY_CLOSED)
+        self.assertEqual(saved["screen_status"], detection.DISPLAY_FINISHED)
         self.assertEqual(self._discovery_status("DSC-CLOSE"), "待噬菌体,结题")
+
+        listed_after = self._handoff(handed.id)
+        self.assertEqual(listed_after["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(listed_after["order"]["display_status"], detection.DISPLAY_DONE)
+        self.assertEqual(listed_after["order"]["screen_status"], detection.DISPLAY_FINISHED)
+        self.assertEqual(self._discovery_status("DSC-HAND"), "待噬菌体,检测完成")
 
         self._pcr(project_code="P-EMPTY")
         empty = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-EMPTY"))
         empty.source_discovery_id = None
+        empty.source_status = detection.DISPLAY_FINISHED
         self.db.commit()
         empty_handed = self._handoff(empty.id, from_workbench=True)
-        self.assertEqual(empty_handed["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(empty_handed["order"]["status"], detection.STATUS_OPEN)
         self.assertEqual(self._discovery_status("DSC-HAND"), "待噬菌体,检测完成")
 
         self._pcr(project_code="P-MISS")
         missing = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P-MISS"))
         missing.source_discovery_id = "DSC-MISSING"
+        missing.source_status = detection.DISPLAY_FINISHED
         self.db.commit()
         missing_closed = detection.conclude(self.db, missing.id, from_workbench=True)
         self.assertEqual(missing_closed["status"], detection.STATUS_CLOSED)
@@ -584,8 +610,11 @@ class DetectionSynthesisTests(DbTestCase):
 
         self._pcr(project_code="P8")
         bare = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P8"))
+        bare.source_status = detection.DISPLAY_FINISHED
+        self.db.commit()
         handed_bare = self._handoff(bare.id, from_workbench=True)
-        self.assertEqual(handed_bare["order"]["status"], detection.STATUS_HANDED)
+        self.assertEqual(handed_bare["order"]["status"], detection.STATUS_OPEN)
+        self.assertEqual(handed_bare["order"]["display_status"], detection.DISPLAY_FINISHED)
         self.assertEqual(handed_bare["order"]["result_excel"], "")
         self.assertFalse(any(
             item.file_kind == detection.RESULT_XLSX_KIND
@@ -595,6 +624,7 @@ class DetectionSynthesisTests(DbTestCase):
         self._pcr(project_code="P7", target_name="CD71", pcr_rows=[{"plate_no": "TFR1-BC-60"}])
         order = self.db.scalar(select(MolecularDetectionOrder).where(MolecularDetectionOrder.project_code == "P7"))
         order.plate_nos = ["TFR1-BC-60"]
+        order.source_status = detection.DISPLAY_FINISHED
         self.db.add(MolecularDetectionControl(order_id=order.id, sort_no=0, name="CHO-S-hTFR1-"))
         self.db.commit()
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -647,10 +677,12 @@ class DetectionSynthesisTests(DbTestCase):
                     "modules.molecular_cell.detection_synthesis.result_xlsx.attach_handoff_result",
                     side_effect=RuntimeError("boom"),
                 ):
+                    broken.source_status = detection.DISPLAY_FINISHED
+                    self.db.commit()
                     failed = self._handoff(broken.id, from_workbench=True)
-                self.assertEqual(failed["order"]["status"], detection.STATUS_HANDED)
+                self.assertEqual(failed["order"]["status"], detection.STATUS_OPEN)
                 self.assertEqual(failed["order"]["result_excel"], "")
-                self.assertIsNotNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
+                self.assertIsNone(self.db.scalar(select(DiscoverySynthesisOrder).where(
                     DiscoverySynthesisOrder.order_no == broken.detection_order_id
                 )))
 
@@ -880,14 +912,17 @@ class DetectionSynthesisTests(DbTestCase):
         saved = detection.save(self.db, {"id": made.id, "source_status": "检测中"})
         self.assertEqual(saved["source_status"], "检测中")
         self.assertEqual(saved["status"], detection.STATUS_OPEN)
-        for progress in ("已送测", "可合成", "检测完成", "已完成", ""):
+        for progress in ("已送测", "可合成", "已完成", ""):
             with self.assertRaisesRegex(ValueError, "进度只允许"):
                 detection.save(self.db, {"id": made.id, "source_status": progress})
+        finished = detection.save(self.db, {"id": made.id, "source_status": "检测完成"})
+        self.assertEqual(finished["source_status"], "检测完成")
+        self.assertEqual(finished["screen_status"], "检测完成")
         self.db.refresh(source)
         self.assertEqual(source.status, service.STATUS_SENT)
         self.assertEqual(source.updated_at, before_updated)
         self.db.refresh(made)
-        self.assertEqual(made.source_status, "检测中")
+        self.assertEqual(made.source_status, "检测完成")
 
     def test_list_attaches_live_pcr_rows_and_does_not_write_them_back(self):
         order = self._pcr()
@@ -1016,15 +1051,17 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(listed[closed.id]["display_status"], "结题")
         self.assertEqual(listed[closed.id]["status"], "结题")
         self.assertEqual(listed[legacy_closed.id]["display_status"], "结题")
-        self.assertEqual(listed[handed.id]["display_status"], "检测完成")
+        self.assertEqual(listed[handed.id]["display_status"], "已完成")
+        self.assertEqual(listed[handed.id]["screen_status"], "检测完成")
         self.assertEqual(listed[handed.id]["status"], "已合成")
         self.assertIsNone(listed[handed.id]["synthesis_on"])
         self.assertEqual(listed[stamped.id]["display_status"], "已合成")
         self.assertEqual(listed[stamped.id]["status"], "进行中")
         self.assertEqual(listed[stamped.id]["source_status"], "检测中")
-        self.assertEqual(listed[dated_ready.id]["display_status"], "已合成")
+        self.assertEqual(listed[dated_ready.id]["display_status"], "已完成")
         self.assertEqual(listed[dated_ready.id]["status"], "已合成")
-        self.assertEqual(listed[linked.id]["display_status"], "检测完成")
+        self.assertEqual(listed[linked.id]["display_status"], "已完成")
+        self.assertEqual(listed[sending.id]["screen_status"], "检测完成")
         self.assertEqual(listed[sending.id]["display_status"], "送测中")
         self.assertEqual(listed[sending.id]["source_status"], "检测完成")
         self.assertEqual(listed[early_file.id]["display_status"], "送测中")
@@ -1050,14 +1087,72 @@ class DetectionSynthesisTests(DbTestCase):
         synthesized_rows = detection.get_list(self.db, {
             "field_filters": [{"field": "source_status", "values": ["已合成"]}],
         })
-        self.assertEqual({item["id"] for item in synthesized_rows["items"]}, {stamped.id, dated_ready.id})
+        self.assertEqual({item["id"] for item in synthesized_rows["items"]}, {stamped.id})
+        done_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["已完成"]}],
+        })
+        self.assertEqual({item["id"] for item in done_rows["items"]}, {handed.id, linked.id, dated_ready.id})
         counts = {
             item["value"]: item["count"]
             for item in detection.get_column_values(self.db, {"field": "source_status"})["items"]
         }
         self.assertEqual(counts, {
-            "待检测": 1, "检测中": 1, "结题": 2, "检测完成": 2, "送测中": 3, "可合成": 1, "已合成": 2,
+            "待检测": 1, "检测中": 1, "结题": 2, "送测中": 3, "可合成": 1, "已合成": 1, "已完成": 3,
         })
+
+    def test_legacy_progress_display_matches_header_filter_and_screen(self):
+        sent = MolecularDetectionOrder(
+            detection_order_id="DET-LEGACY-SENT",
+            source_transfection_id=201,
+            source_transfection_order_id="T-LEGACY-SENT",
+            project_code="P-SENT",
+            source_status="已送测",
+            status=detection.STATUS_OPEN,
+        )
+        ready = MolecularDetectionOrder(
+            detection_order_id="DET-LEGACY-READY",
+            source_transfection_id=202,
+            source_transfection_order_id="T-LEGACY-READY",
+            project_code="P-READY",
+            source_status="可合成",
+            status=detection.STATUS_OPEN,
+        )
+        waiting = MolecularDetectionOrder(
+            detection_order_id="DET-LEGACY-WAIT",
+            source_transfection_id=203,
+            source_transfection_order_id="T-LEGACY-WAIT",
+            project_code="P-WAIT",
+            source_status=detection.PROGRESS_AWAIT,
+            status=detection.STATUS_OPEN,
+            test_sent_on=date(2026, 12, 16),
+        )
+        self.db.add_all([sent, ready, waiting])
+        self.db.commit()
+
+        listed = {item["id"]: item for item in detection.get_list(self.db, {"limit": 50})["items"]}
+        self.assertEqual(listed[sent.id]["display_status"], "送测中")
+        self.assertEqual(listed[sent.id]["screen_status"], "检测完成")
+        self.assertEqual(listed[ready.id]["display_status"], "可合成")
+        self.assertEqual(listed[ready.id]["screen_status"], "检测完成")
+        self.assertEqual(listed[waiting.id]["display_status"], "送测中")
+        self.assertEqual(listed[waiting.id]["screen_status"], "待检测")
+        self.assertEqual(listed[waiting.id]["source_status"], detection.PROGRESS_AWAIT)
+
+        sending_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["送测中"]}],
+        })
+        self.assertEqual({item["id"] for item in sending_rows["items"]}, {sent.id, waiting.id})
+        ready_rows = detection.get_list(self.db, {
+            "field_filters": [{"field": "source_status", "values": ["可合成"]}],
+        })
+        self.assertEqual({item["id"] for item in ready_rows["items"]}, {ready.id})
+        counts = {
+            item["value"]: item["count"]
+            for item in detection.get_column_values(self.db, {"field": "source_status"})["items"]
+        }
+        self.assertEqual(counts["送测中"], 2)
+        self.assertEqual(counts["可合成"], 1)
+        self.assertNotIn("待检测", counts)
 
     def test_header_query_scopes_values_and_keeps_status_tiles_independent(self):
         for num, (project, analyst, progress, status) in enumerate([
@@ -1625,22 +1720,47 @@ class DetectionSynthesisTests(DbTestCase):
         made = self._one()
         page = _user({"molecular.page.detection_synthesis"})
         status = _user({"molecular.detection_synthesis.status_edit"})
+        named_status = _user({"molecular.detection_synthesis.status_edit"}, job_no="BJ2831")
         edit = _user({"molecular.detection_synthesis.edit"})
         save_req = _requirement("/save")
         with self.assertRaises(HTTPException):
             save_req(page)
         save_req(status)
         save_req(edit)
-        for path in ("/stamp", "/conclude", "/handoff_plasmid", "/files/upload", "/files/delete"):
+        for path in ("/stamp", "/files/upload", "/files/delete"):
             requirement = _requirement(path)
             with self.assertRaises(HTTPException):
                 requirement(status)
             requirement(edit)
-
+        for path in ("/conclude", "/handoff_plasmid"):
+            requirement = _requirement(path)
+            requirement(status)
+            requirement(page)
+        with self.assertRaises(ForbiddenError):
+            routes.conclude_order(routes.ConcludeRequest(id=made.id), self.db, status)
+        with self.assertRaises(ForbiddenError):
+            routes.handoff_plasmid(
+                routes.HandoffRequest(id=made.id),
+                self.db,
+                SimpleNamespace(display_name="测试员", username="tester"),
+                status,
+            )
+        with self.assertRaises(ForbiddenError):
+            routes.save_order(
+                routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
+                self.db,
+                status,
+            )
+        with self.assertRaises(ForbiddenError):
+            routes.save_order(
+                routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
+                self.db,
+                edit,
+            )
         saved = routes.save_order(
             routes.SaveRequest.model_validate({"id": made.id, "source_status": "检测中"}),
             self.db,
-            status,
+            named_status,
         )
         self.assertEqual(saved["data"]["source_status"], "检测中")
         self.assertEqual(saved["data"]["status"], detection.STATUS_OPEN)
@@ -1650,7 +1770,7 @@ class DetectionSynthesisTests(DbTestCase):
                     "id": made.id, "source_status": "已送测", "remark": "不行",
                 }),
                 self.db,
-                status,
+                named_status,
             )
         self.db.refresh(made)
         self.assertEqual(made.source_status, "检测中")
@@ -1682,6 +1802,17 @@ class DetectionSynthesisTests(DbTestCase):
         )
         self.assertEqual(species_only["data"]["species"], "猴")
         self.assertEqual(species_only["data"]["remark"], "只改备注")
+        named_screen = _user({"molecular.page.detection_synthesis"}, job_no="BJ1275")
+        detection.save(self.db, {"id": made.id, "source_status": "检测完成"})
+        concluded = routes.conclude_order(
+            routes.ConcludeRequest(id=made.id, from_workbench=True),
+            self.db,
+            named_screen,
+        )
+        self.assertEqual(concluded["data"]["status"], detection.STATUS_CLOSED)
+        self.assertEqual(concluded["data"]["screen_status"], "检测完成")
+        with self.assertRaisesRegex(ValueError, "不能再改进度"):
+            detection.save(self.db, {"id": made.id, "source_status": "检测中"})
 
     def test_sequence_analyst_saves_one_cell_and_rejects_overlong(self):
         self._pcr()
@@ -1790,22 +1921,19 @@ class DetectionSynthesisTests(DbTestCase):
                     "molecular.page.detection_synthesis",
                     "molecular.detection_synthesis.status_edit",
                 }, name="王五")
-                with self.assertRaises(HTTPException) as caught:
+                with self.assertRaises(ForbiddenError):
                     routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, stranger)
-                self.assertEqual(caught.exception.status_code, 403)
                 lookalike = _user(set(), name="杨静静")
-                with self.assertRaises(HTTPException) as alike:
+                with self.assertRaises(ForbiddenError):
                     routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, lookalike)
-                self.assertEqual(alike.exception.status_code, 403)
                 self.db.refresh(source)
                 self.assertEqual(source.status, before_status)
                 self.assertEqual(source.updated_at, before_updated)
                 self.assertIsNotNone(self.db.get(MolecularDetectionOrder, row.id))
                 self.assertEqual(self._child_count(MolecularDetectionFile, row.id), 1)
                 named_only = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ")
-                with self.assertRaises(HTTPException) as named:
+                with self.assertRaises(ForbiddenError):
                     routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, named_only)
-                self.assertEqual(named.exception.status_code, 403)
                 yang = _user({"molecular.page.detection_synthesis"}, name=" 杨静 ", job_no="BJ1404")
                 deleted = routes.delete_order(routes.OrderIdRequest(id=row.id), self.db, yang)
                 self.assertEqual(deleted["data"]["id"], row.id)
@@ -1824,10 +1952,9 @@ class DetectionSynthesisTests(DbTestCase):
                 self.assertEqual([path for path in folder.rglob("*") if path.is_file()], [])
                 self.assertIsNotNone(self.db.get(MolecularDetectionOrder, other.id))
                 editor = _user({"molecular.detection_synthesis.edit"}, name="苏正凤")
-                with self.assertRaises(HTTPException) as editor_denied:
+                with self.assertRaises(ForbiddenError):
                     routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, editor)
-                self.assertEqual(editor_denied.exception.status_code, 403)
-                manager = _user({"molecular.detection_synthesis.manage"}, name="马强强")
+                manager = _user({"molecular.detection_synthesis.manage"}, name="马强强", job_no="BJ0289")
                 removed = routes.delete_order(routes.OrderIdRequest(id=other.id), self.db, manager)
                 self.assertEqual(removed["data"]["id"], other.id)
                 self.assertIsNone(self.db.get(MolecularDetectionOrder, other.id))
@@ -1839,7 +1966,7 @@ class DetectionSynthesisTests(DbTestCase):
         spec = route_audit(delete_route)
         self.assertIsNotNone(spec)
         self.assertEqual(spec.actions[0].name, "删除检测与合成")
-        self.assertEqual(spec.actions[0].code, "molecular.detection_synthesis.edit")
+        self.assertEqual(spec.actions[0].code, "molecular.detection_synthesis.manage")
 
     def test_orders_for_plate_matches_one_block_and_hides_the_list(self):
         self.db.add_all([
@@ -2388,7 +2515,7 @@ class DetectionSaveTests(DbTestCase):
                 source_transfection_order_id=f"T-{key}", source_status=detection.PROGRESS_AWAIT,
             ))
         self.db.commit()
-        self.context = _user({routes.EDIT_PERMISSION})
+        self.context = _user({routes.EDIT_PERMISSION}, job_no="BJ1275")
         app = FastAPI()
         setup_exception_handlers(app)
         app.include_router(routes.router)
@@ -2472,7 +2599,7 @@ class DetectionSaveTests(DbTestCase):
                 self.assertIsNone(row.remark)
 
     def test_status_and_manager_saves_keep_their_scope_with_expected(self):
-        self.context = _user({routes.STATUS_PERMISSION})
+        self.context = _user({routes.STATUS_PERMISSION}, job_no="BJ2831")
         progress = self.client.post("/batch_save", json={"items": [
             {"id": 1, "source_status": "检测中", "_expected": {"source_status": detection.PROGRESS_AWAIT}},
         ]})

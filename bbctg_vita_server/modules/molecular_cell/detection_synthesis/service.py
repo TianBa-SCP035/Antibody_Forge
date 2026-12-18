@@ -1,4 +1,8 @@
-"""检测与合成：PCR 转染或噬菌体交接后建单。结题只改本单；交接在合成与验证新建常规合成。删除只删本单和子表，不改转染单。"""
+"""检测与合成：PCR 转染或噬菌体交接后建单。检测单和检测与合成共用这一张。
+
+发现工作台打开的检测单只改待检测、检测中、检测完成；结题、交接不建合成单。
+检测与合成列表上的交接才在合成与验证新建常规合成。删除只删本单和子表，不改转染单。
+"""
 
 import io
 import json
@@ -67,6 +71,7 @@ STATUS_CLOSED = "结题"
 STATUS_HANDED = "已合成"
 CONCLUSION_DIRECT = "直接结题"
 CONCLUSION_PLASMID = "合成质粒"
+CONCLUSION_SCREEN = "检测完成"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_CLOSED, STATUS_HANDED, STATUS_CONCLUDED)
 _CLOSED_STATUSES = frozenset({STATUS_CLOSED, STATUS_CONCLUDED})
 STATUS_ONLY_MESSAGE = "这个权限只能改状态"
@@ -77,16 +82,26 @@ DISPLAY_CLOSED = "结题"
 DISPLAY_FINISHED = "检测完成"
 DISPLAY_SENDING = "送测中"
 DISPLAY_SYNTHESIZED = "已合成"
-# 手选只留这两档。检测完成、已送测、可合成还可能留在旧的 source_status 里，不再写入。
-MANUAL_PROGRESS = (PROGRESS_AWAIT, PROGRESS_TESTING)
+DISPLAY_DONE = "已完成"
+# 检测单手选这三档。已送测、可合成还可能留在旧的 source_status 里，不再写入。
+MANUAL_PROGRESS = (PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED)
 DISPLAY_OPTIONS = (
     PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_CLOSED, DISPLAY_FINISHED,
-    DISPLAY_SENDING, PROGRESS_READY, DISPLAY_SYNTHESIZED,
+    DISPLAY_SENDING, PROGRESS_READY, DISPLAY_SYNTHESIZED, DISPLAY_DONE,
 )
-# 同步时清掉工作台上这三项。列表保存只写入待检测、检测中；整屏交接、结题成功后再写检测完成、结题。
+# 同步时清掉工作台上这三项。列表保存只同步待检测、检测中；整屏交接、结题成功后再写检测完成、结题。
 _SYNC_REPLACED = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING, DISPLAY_FINISHED})
-_SCREEN_PROGRESS = frozenset(MANUAL_PROGRESS)
+_SCREEN_PROGRESS = frozenset({PROGRESS_AWAIT, PROGRESS_TESTING})
 _WORKBENCH_CLOSE_PROGRESS = frozenset({DISPLAY_FINISHED, STATUS_CLOSED})
+# 按钮按工号，不改账号权限，也不把管理人码当成这三颗按钮。
+SCREEN_OPERATOR_JOBS = frozenset({"BJ1275", "BJ2831"})
+LIST_HANDOFF_JOBS = frozenset({"BJ1404", "BJ0289", "BJ2383", "BJ3149"})
+LIST_DELETE_JOBS = frozenset({"BJ1404", "BJ0289"})
+SCREEN_DENIED = "只有苏正凤、郑海含能操作检测单"
+LIST_HANDOFF_DENIED = "没有权限结题或交接"
+LIST_DELETE_DENIED = "没有权限删除"
+PROGRESS_DENIED = "只有苏正凤、郑海含能改待检测、检测中、检测完成"
+PROGRESS_LOCKED = "这张检测单已经结题或交接，不能再改进度"
 FILE_KIND_SUFFIXES = {
     "abi": {".ab1", ".abi"},
     "fast": {".fastq", ".fq", ".fasta", ".fa", ".fast"},
@@ -156,12 +171,19 @@ def _display_status_expr():
         _O.status == STATUS_HANDED,
         and_(_O.synthesis_order_id.is_not(None), _O.synthesis_order_id != ""),
     )
+    finished = or_(
+        _O.source_status == DISPLAY_FINISHED,
+        _O.conclusion == CONCLUSION_SCREEN,
+    )
     return case(
+        (handed, DISPLAY_DONE),
         (_O.synthesis_on.is_not(None), DISPLAY_SYNTHESIZED),
         (and_(_O.test_sent_on.is_not(None), seq_after), PROGRESS_READY),
         (_O.test_sent_on.is_not(None), DISPLAY_SENDING),
-        (handed, DISPLAY_FINISHED),
         (_O.status.in_(tuple(_CLOSED_STATUSES)), DISPLAY_CLOSED),
+        (finished, DISPLAY_FINISHED),
+        (_O.source_status == PROGRESS_READY, PROGRESS_READY),
+        (_O.source_status == "已送测", DISPLAY_SENDING),
         (_O.source_status == PROGRESS_TESTING, PROGRESS_TESTING),
         else_=PROGRESS_AWAIT,
     )
@@ -298,10 +320,54 @@ def load_order(db: Session, row_id: int, *, lock: bool = False) -> _O:
     return row
 
 
+def _job_no(context: Any) -> str:
+    return str(getattr(context, "job_no", "") or "").strip()
+
+
+def is_screen_operator(context: Any) -> bool:
+    return _job_no(context) in SCREEN_OPERATOR_JOBS
+
+
+def is_list_handoff_operator(context: Any) -> bool:
+    return _job_no(context) in LIST_HANDOFF_JOBS
+
+
+def is_list_delete_operator(context: Any) -> bool:
+    return _job_no(context) in LIST_DELETE_JOBS
+
+
+def require_screen_operator(context: Any) -> None:
+    if not is_screen_operator(context):
+        raise ForbiddenError(SCREEN_DENIED)
+
+
+def require_list_handoff_operator(context: Any) -> None:
+    if not is_list_handoff_operator(context):
+        raise ForbiddenError(LIST_HANDOFF_DENIED)
+
+
+def require_list_delete_operator(context: Any) -> None:
+    if not is_list_delete_operator(context):
+        raise ForbiddenError(LIST_DELETE_DENIED)
+
+
+def require_progress_operator(context: Any) -> None:
+    if not is_screen_operator(context):
+        raise ForbiddenError(PROGRESS_DENIED)
+
+
+def _handed_to_synthesis(row: _O) -> bool:
+    return str(row.status or "").strip() == STATUS_HANDED or bool(str(row.synthesis_order_id or "").strip())
+
+
+def _screen_handed(row: _O) -> bool:
+    return str(row.conclusion or "").strip() == CONCLUSION_SCREEN or _handed_to_synthesis(row)
+
+
 def _clean_progress(value: Any) -> str:
     text = str(value or "").strip()
     if text not in MANUAL_PROGRESS:
-        raise ValueError("进度只允许待检测、检测中")
+        raise ValueError("进度只允许待检测、检测中、检测完成")
     return text
 
 
@@ -357,14 +423,20 @@ def _seq_file_after_send(order_no: str | None, sent_on: Any, file_row: dict[str,
 
 
 def order_display_status(row: _O, files: list[dict[str, Any]]) -> str:
-    """显示词按后面的条件盖过前面的。不改 source_status，也不改结题状态。"""
-    shown = PROGRESS_TESTING if str(row.source_status or "").strip() == PROGRESS_TESTING else PROGRESS_AWAIT
-    status = str(row.status or "").strip()
-    handed = status == STATUS_HANDED or bool(str(row.synthesis_order_id or "").strip())
-    if status in _CLOSED_STATUSES and not handed:
-        shown = DISPLAY_CLOSED
-    if handed:
+    """检测与合成这一列的显示词。后面的条件盖过前面的。不改 source_status，也不改结题状态。"""
+    if _handed_to_synthesis(row):
+        return DISPLAY_DONE
+    progress = str(row.source_status or "").strip()
+    shown = PROGRESS_TESTING if progress == PROGRESS_TESTING else PROGRESS_AWAIT
+    if progress == "已送测":
+        shown = DISPLAY_SENDING
+    elif progress == PROGRESS_READY:
+        shown = PROGRESS_READY
+    if progress == DISPLAY_FINISHED or str(row.conclusion or "").strip() == CONCLUSION_SCREEN:
         shown = DISPLAY_FINISHED
+    status = str(row.status or "").strip()
+    if status in _CLOSED_STATUSES:
+        shown = DISPLAY_CLOSED
     if row.test_sent_on:
         seq_after = any(
             _seq_file_after_send(row.detection_order_id, row.test_sent_on, item) for item in files
@@ -373,6 +445,23 @@ def order_display_status(row: _O, files: list[dict[str, Any]]) -> str:
     if row.synthesis_on:
         shown = DISPLAY_SYNTHESIZED
     return shown
+
+
+def _progress_locked(row: _O) -> bool:
+    status = str(row.status or "").strip()
+    return status in _CLOSED_STATUSES or _screen_handed(row)
+
+
+def order_screen_status(row: _O, files: list[dict[str, Any]] | None = None) -> str:
+    """发现工作台打开的检测单只显示待检测、检测中、检测完成。跟手选进度，不跟列表上的送测词。"""
+    if _progress_locked(row):
+        return DISPLAY_FINISHED
+    progress = str(row.source_status or "").strip()
+    if progress in (PROGRESS_TESTING, DISPLAY_FINISHED):
+        return progress
+    if progress in {"已送测", PROGRESS_READY, DISPLAY_SYNTHESIZED, DISPLAY_DONE}:
+        return DISPLAY_FINISHED
+    return PROGRESS_AWAIT
 
 
 def _exact_day(value: Any, label: str) -> date | None:
@@ -452,6 +541,7 @@ def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
         payload.append({
             **row.to_dict(),
             "display_status": order_display_status(row, order_files),
+            "screen_status": order_screen_status(row, order_files),
             "files": order_files,
             "result_excel": (result_file or {}).get("original_name") or "",
             "result_excel_id": (result_file or {}).get("id"),
@@ -648,6 +738,8 @@ def _prepare_updates(row: _O, data: dict[str, Any], *, can_manage_remark: bool) 
         if key not in data:
             continue
         if key == "source_status":
+            if _progress_locked(row):
+                raise ValueError(PROGRESS_LOCKED)
             updates[key] = _clean_progress(data.get(key))
         elif key in DATE_FIELDS:
             updates[key] = _exact_day(data.get(key), FIELDS[key].label)
@@ -722,12 +814,17 @@ def stamp_date(db: Session, row_id: int, field: str) -> dict[str, Any]:
 
 
 def conclude(db: Session, row_id: int, *, from_workbench: bool = False) -> dict[str, Any]:
-    """结题：检测单状态改成结题。不建下游单，不改转染单，旧的已结题保持原样。"""
+    """结题：检测与合成状态改成结题。不建下游单，不改转染单，旧的已结题保持原样。
+
+    检测单上点结题时，检测单自己仍显示检测完成。
+    """
     row = load_order(db, row_id, lock=True)
     if row.status in _CLOSED_STATUSES:
         raise ValueError("这张检测单已经结题")
-    if row.status == STATUS_HANDED or row.synthesis_order_id:
+    if _handed_to_synthesis(row):
         raise ValueError("这张检测单已经交接")
+    if from_workbench and order_screen_status(row) != DISPLAY_FINISHED:
+        raise ValueError("只有检测完成时才能结题")
     row.status = STATUS_CLOSED
     if from_workbench:
         _sync_discovery_screen_progress(db, row.source_discovery_id, STATUS_CLOSED)
@@ -783,6 +880,37 @@ def _required_count(value: Any) -> int:
     return normalize_positive_int(value, "合成个数必须是正整数")
 
 
+def handoff_screen(
+    db: Session,
+    row_id: int,
+    *,
+    created_by: str | None = None,
+) -> dict[str, Any]:
+    """检测单交接：检测与合成改成检测完成。不弹送测转码，不在合成与验证新建工单。"""
+    row = load_order(db, row_id, lock=True)
+    if _handed_to_synthesis(row):
+        raise ValueError("这张检测单已经交接")
+    if row.status in _CLOSED_STATUSES:
+        raise ValueError("这张检测单已经结题")
+    if _screen_handed(row):
+        raise ValueError("这张检测单已经交接")
+    if order_screen_status(row) != DISPLAY_FINISHED:
+        raise ValueError("只有检测完成时才能交接")
+    row.source_status = DISPLAY_FINISHED
+    row.conclusion = CONCLUSION_SCREEN
+    _sync_discovery_screen_progress(db, row.source_discovery_id, DISPLAY_FINISHED)
+    db.commit()
+    db.refresh(row)
+    from modules.molecular_cell.detection_synthesis.result_xlsx import try_attach_handoff_result
+
+    try_attach_handoff_result(db, row.id, created_by)
+    db.refresh(row)
+    return {
+        "synthesis_order_id": None,
+        "order": serialize_rows(db, [row])[0],
+    }
+
+
 def handoff_plasmid(
     db: Session,
     row_id: int,
@@ -793,7 +921,9 @@ def handoff_plasmid(
     created_by: str | None = None,
     from_workbench: bool = False,
 ) -> dict[str, Any]:
-    """交接：在合成与验证新建一张常规合成。订单号用检测单号，三个必填项以弹窗为准，不改转染单。"""
+    """交接。检测单只改检测完成；检测与合成列表才在合成与验证新建常规合成。"""
+    if from_workbench:
+        return handoff_screen(db, row_id, created_by=created_by)
     code = _required_text("synthesis_code", synthesis_code, "送测转码")
     count = _required_count(synthetic_count)
     batch = _required_text("batch_label", batch_label, "工单批次")
@@ -840,15 +970,8 @@ def handoff_plasmid(
     row.status = STATUS_HANDED
     row.conclusion = CONCLUSION_PLASMID
     row.synthesis_order_id = synthesis.synthesis_order_id
-    if from_workbench:
-        _sync_discovery_screen_progress(db, row.source_discovery_id, DISPLAY_FINISHED)
     db.commit()
     db.refresh(row)
-    if from_workbench:
-        from modules.molecular_cell.detection_synthesis.result_xlsx import try_attach_handoff_result
-
-        try_attach_handoff_result(db, row.id, created_by)
-        db.refresh(row)
     return {
         "synthesis_order_id": synthesis.synthesis_order_id,
         "order": serialize_rows(db, [row])[0],

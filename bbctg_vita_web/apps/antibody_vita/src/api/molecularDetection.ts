@@ -53,7 +53,7 @@ export function deleteDetectionOrder(id: number) {
 
 export function handoffDetectionPlasmid(
   id: number,
-  data: { synthesis_code: string; synthetic_count: number; batch_label: string; from_workbench?: boolean },
+  data: { synthesis_code?: string; synthetic_count?: number; batch_label?: string; from_workbench?: boolean } = {},
 ) {
   return requestClient.post(
     `${BASE}/handoff_plasmid`,

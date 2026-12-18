@@ -24,19 +24,14 @@
         emit-same
         @change="setScreenProgress"
       />
-    </template>
-    <template v-if="canManage" #actions>
-      <div class="drawer-record-actions">
-        <DetectionRowActions
-          v-if="order"
-          :row="order"
-          can-edit
-          can-delete
-          @conclude="confirmConclude"
-          @handoff="openHandoff"
-          @delete="confirmDelete"
-        />
-      </div>
+      <DetectionRowActions
+        v-if="order && canScreenAct"
+        :row="order"
+        screen
+        can-edit
+        @conclude="confirmConclude"
+        @handoff="confirmHandoff"
+      />
     </template>
     <template #field="{ field }">
       <button
@@ -66,44 +61,14 @@
     </template>
   </WorkbenchDrawer>
 
-  <ElDialog
-    :model-value="handoffVisible"
-    title="交接到合成与验证"
-    width="min(460px, 94vw)"
-    append-to-body
-    :close-on-click-modal="!handoffSaving"
-    :close-on-press-escape="!handoffSaving"
-    :show-close="!handoffSaving"
-    @update:model-value="onHandoffVisible"
-  >
-    <div v-if="order" class="handoff-context">
-      <span class="list-code-text">{{ order.detection_order_id || '—' }}</span>
-      <span v-if="order.target_name">· {{ order.target_name }}</span>
-      <span v-if="order.project_code">· {{ order.project_code }}</span>
-    </div>
-    <p class="file-hint">交到合成与验证后订单号使用当前检测单号，以下三项均为必填。</p>
-    <div class="handoff-form">
-      <label><span class="req-dot">*</span>送测转码</label>
-      <ElInput v-model="handoffForm.synthesis_code" maxlength="64" placeholder="请输入送测转码" />
-      <label><span class="req-dot">*</span>合成个数</label>
-      <ElInput v-model="handoffForm.synthetic_count" placeholder="请输入正整数" />
-      <label><span class="req-dot">*</span>工单批次</label>
-      <ElInput v-model="handoffForm.batch_label" maxlength="255" placeholder="请输入工单批次" />
-    </div>
-    <template #footer>
-      <ElButton :disabled="handoffSaving" @click="closeHandoff()">取消</ElButton>
-      <ElButton type="primary" :loading="handoffSaving" @click="submitHandoff">交接</ElButton>
-    </template>
-  </ElDialog>
 </template>
 
 <script>
-import { ElButton, ElDialog, ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { notifyApiError } from '#/api/errors'
 import {
   concludeDetectionOrder,
-  deleteDetectionOrder,
   fetchDetectionOrder,
   handoffDetectionPlasmid,
   saveDetectionOrder,
@@ -115,14 +80,13 @@ import { cleanFieldValue } from '#/components/workbench/fieldSchema'
 import {
   canEditDetectionField,
   DATE_STAMP_KEYS,
-  detectionOrderMeta,
   detectionOrderSections,
   detectionOrderTitle,
-  displayedStatus,
   EDITABLE_KEYS,
   FIELDS,
   progressTone,
   SCREEN_PROGRESS_OPTIONS,
+  screenStatus,
 } from './detectionColumns'
 import DetectionDrawerField from './DetectionDrawerField.vue'
 import DetectionProductDrawer from './DetectionProductDrawer.vue'
@@ -136,9 +100,6 @@ export default {
     DetectionDrawerField,
     DetectionProductDrawer,
     DetectionRowActions,
-    ElButton,
-    ElDialog,
-    ElInput,
     WorkbenchDrawer,
     WorkbenchStatusEditor,
   },
@@ -148,6 +109,7 @@ export default {
     canEdit: { type: Boolean, default: false },
     canManage: { type: Boolean, default: false },
     canEditStatus: { type: Boolean, default: false },
+    canScreenAct: { type: Boolean, default: false },
   },
   emits: ['update:modelValue', 'focus-discovery'],
   setup() {
@@ -165,10 +127,6 @@ export default {
       actionBusy: false,
       screenProgressSaving: false,
       leaveGuardPromise: null,
-      handoffVisible: false,
-      handoffSaving: false,
-      handoffInitial: null,
-      handoffForm: { synthesis_code: '', synthetic_count: '', batch_label: '' },
     }
   },
   computed: {
@@ -177,11 +135,11 @@ export default {
     },
     drawerTitle() {
       if (this.loading && !this.order) return '加载中'
-      return detectionOrderTitle(this.order, '检测与合成')
+      return detectionOrderTitle(this.order, '检测单')
     },
     drawerMeta() {
       if (this.loading && !this.order) return '正在读取这张检测单'
-      return detectionOrderMeta(this.order, this.drawerTitle)
+      return ''
     },
     sections() {
       return detectionOrderSections()
@@ -190,13 +148,15 @@ export default {
       return SCREEN_PROGRESS_OPTIONS
     },
     screenProgressValue() {
-      return displayedStatus(this.order)
+      return screenStatus(this.order)
     },
     screenProgressTone() {
       return progressTone(this.screenProgressValue)
     },
     canPickScreenProgress() {
-      if (!(this.canEdit || this.canEditStatus)) return false
+      if (!this.canEditStatus || !this.order) return false
+      if (['结题', '已结题', '已合成'].includes(this.order.status) || this.order.synthesis_order_id) return false
+      if (this.order.conclusion === '检测完成') return false
       return SCREEN_PROGRESS_OPTIONS.includes(this.screenProgressValue)
     },
   },
@@ -218,35 +178,17 @@ export default {
     productRef() {
       return Array.isArray(this.$refs?.product) ? this.$refs.product[0] : this.$refs?.product
     },
-    isHandoffDirty() {
-      if (!this.handoffVisible || !this.handoffInitial) return false
-      return ['synthesis_code', 'synthetic_count', 'batch_label'].some(
-        (key) => String(this.handoffForm?.[key] ?? '') !== String(this.handoffInitial[key] ?? ''),
-      )
-    },
-    onHandoffVisible(visible) {
-      if (!visible) this.closeHandoff()
-    },
-    closeHandoff(force = false) {
-      if (!force && this.handoffSaving) return
-      this.handoffVisible = false
-      this.handoffInitial = null
-    },
     async prepareRouteLeave() {
       if (!this.modelValue && !this.order && !this.loading) return true
       if (this.leaveGuardPromise) return this.leaveGuardPromise
       const task = (async () => {
-        if (this.handoffSaving || this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) {
+        if (this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) {
           ElMessage.warning('操作正在处理，请完成后再切页')
           return false
         }
         const product = this.productRef()
         if (product?.saving || product?.uploading || product?.orderFileUploading) {
           ElMessage.warning(product.uploading || product.orderFileUploading ? '文件正在上传，请完成后再切页' : '正在保存，请完成后再切页')
-          return false
-        }
-        if (this.isHandoffDirty()) {
-          ElMessage.warning('请先提交或取消交接弹窗中的填写')
           return false
         }
         if (this.order && !await this.flushFields(this.order)) {
@@ -275,8 +217,6 @@ export default {
       this.loading = false
       this.actionBusy = false
       this.screenProgressSaving = false
-      this.handoffSaving = false
-      this.closeHandoff(true)
       this.productRef()?.resetForClose?.()
       if (this.modelValue) this.$emit('update:modelValue', false)
     },
@@ -287,7 +227,7 @@ export default {
       const seq = this.loadSeq
       const target = this.order
       const product = this.productRef()
-      if (this.handoffSaving || this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) return
+      if (this.actionBusy || this.screenProgressSaving || Object.keys(this.stamping || {}).length > 0) return
       if (product?.saving || product?.uploading || product?.orderFileUploading) return
       if (target && !await this.flushFields(target)) return
       const close = () => {
@@ -308,8 +248,6 @@ export default {
       this.stamping = {}
       this.actionBusy = false
       this.screenProgressSaving = false
-      this.handoffSaving = false
-      this.closeHandoff(true)
       this.loading = Boolean(id)
       if (!id) return
       try {
@@ -355,7 +293,7 @@ export default {
       const target = this.order
       const progress = String(target?.source_status || '').trim()
       const discoveryId = String(target?.source_discovery_id || '').trim()
-      if (!this.canPickScreenProgress || !SCREEN_PROGRESS_OPTIONS.includes(progress) || !discoveryId) return
+      if (!this.canPickScreenProgress || !['待检测', '检测中'].includes(progress) || !discoveryId) return
       if (!this.active || seq !== this.loadSeq || !this.isCurrent(target)) return
       try {
         await this.setScreenProgress(progress, '同步发现工作台失败')
@@ -380,6 +318,10 @@ export default {
         if ('display_status' in saved) {
           this.baseline.display_status = saved.display_status
           target.display_status = saved.display_status
+        }
+        if ('screen_status' in saved) {
+          this.baseline.screen_status = saved.screen_status
+          target.screen_status = saved.screen_status
         }
         return true
       } catch (error) {
@@ -473,35 +415,9 @@ export default {
         if (this.isCurrent(target)) delete this.stamping[field]
       }
     },
-    async confirmDelete() {
-      const target = this.order
-      if (!this.canManage || !target?.id || this.actionBusy) return
-      const seq = this.loadSeq
-      try {
-        await ElMessageBox.confirm(
-          `确认删除 ${target.detection_order_id || '这一张'}？只删这一张检测单，不删来源转染单，也不改转染状态。`,
-          '删除确认',
-          { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-        )
-      } catch {
-        return
-      }
-      if (!this.canManage || seq !== this.loadSeq || !this.isCurrent(target) || !await this.flushFields(target)) return
-      this.actionBusy = true
-      try {
-        await deleteDetectionOrder(target.id)
-        if (seq !== this.loadSeq || !this.isCurrent(target)) return
-        ElMessage.success('已删除')
-        this.$emit('update:modelValue', false)
-      } catch (error) {
-        if (seq === this.loadSeq && this.isCurrent(target)) notifyApiError(error, { messages: { default: '删除失败' } })
-      } finally {
-        if (seq === this.loadSeq) this.actionBusy = false
-      }
-    },
     applyStatus(target, saved) {
       if (!this.isCurrent(target) || saved?.id !== target.id) return false
-      for (const key of ['status', 'conclusion', 'synthesis_order_id', 'display_status']) {
+      for (const key of ['status', 'conclusion', 'synthesis_order_id', 'display_status', 'screen_status', 'source_status']) {
         if (key in saved) target[key] = saved[key]
       }
       return true
@@ -517,17 +433,21 @@ export default {
         ElMessage.info('这张检测单已经交接')
         return
       }
-      if (!this.canManage) {
+      if (screenStatus(target) !== '检测完成') {
+        ElMessage.info('只有检测完成时才能结题')
+        return
+      }
+      if (!this.canScreenAct) {
         ElMessage.warning('您没有权限结题')
         return
       }
       const seq = this.loadSeq
       try {
-        await ElMessageBox.confirm('结题后这张检测单标成结题，不建下游工单，也不改转染单。', '结题', { type: 'warning' })
+        await ElMessageBox.confirm('结题后检测与合成标成结题，检测单自己仍显示检测完成。不建下游工单，也不改转染单。', '结题', { type: 'warning' })
       } catch {
         return
       }
-      if (!this.canManage || seq !== this.loadSeq || !this.isCurrent(target) || !await this.flushFields(target)) return
+      if (!this.canScreenAct || seq !== this.loadSeq || !this.isCurrent(target) || !await this.flushFields(target)) return
       this.actionBusy = true
       try {
         const saved = await concludeDetectionOrder(target.id, true)
@@ -539,10 +459,10 @@ export default {
         if (seq === this.loadSeq) this.actionBusy = false
       }
     },
-    openHandoff() {
+    async confirmHandoff() {
       const target = this.order
-      if (!target?.id) return
-      if (target.status === '已合成' || target.synthesis_order_id) {
+      if (!target?.id || this.actionBusy) return
+      if (target.status === '已合成' || target.synthesis_order_id || target.conclusion === '检测完成') {
         ElMessage.info('这张检测单已经交接')
         return
       }
@@ -550,53 +470,30 @@ export default {
         ElMessage.info('这张检测单已经结题')
         return
       }
-      if (!this.canManage) {
+      if (screenStatus(target) !== '检测完成') {
+        ElMessage.info('只有检测完成时才能交接')
+        return
+      }
+      if (!this.canScreenAct) {
         ElMessage.warning('您没有权限交接')
         return
       }
-      this.handoffForm = {
-        synthesis_code: target.source_synthesis_code || '',
-        synthetic_count: target.source_synthetic_count == null ? '' : String(target.source_synthetic_count),
-        batch_label: target.source_batch_label || '',
-      }
-      this.handoffInitial = { ...this.handoffForm }
-      this.handoffVisible = true
-    },
-    async submitHandoff() {
-      const target = this.order
-      if (!this.canManage || !target?.id || this.handoffSaving) return
-      const synthesisCode = String(this.handoffForm.synthesis_code || '').trim()
-      const batchLabel = String(this.handoffForm.batch_label || '').trim()
-      const countText = String(this.handoffForm.synthetic_count ?? '').trim()
-      if (!synthesisCode) {
-        ElMessage.warning('请填写送测转码')
-        return
-      }
-      if (!/^[1-9]\d*$/.test(countText)) {
-        ElMessage.warning('合成个数必须是正整数')
-        return
-      }
-      if (!batchLabel) {
-        ElMessage.warning('请填写工单批次')
-        return
-      }
       const seq = this.loadSeq
-      this.handoffSaving = true
       try {
-        if (!await this.flushFields(target) || seq !== this.loadSeq || !this.isCurrent(target)) return
-        const saved = await handoffDetectionPlasmid(target.id, {
-          synthesis_code: synthesisCode,
-          synthetic_count: Number(countText),
-          batch_label: batchLabel,
-          from_workbench: true,
-        })
+        await ElMessageBox.confirm('交接后检测与合成标成检测完成，检测单自己仍显示检测完成。不建合成与验证工单。', '交接', { type: 'warning' })
+      } catch {
+        return
+      }
+      if (!this.canScreenAct || seq !== this.loadSeq || !this.isCurrent(target) || !await this.flushFields(target)) return
+      this.actionBusy = true
+      try {
+        const saved = await handoffDetectionPlasmid(target.id, { from_workbench: true })
         if (seq !== this.loadSeq || !this.applyStatus(target, saved.order || saved)) return
-        this.closeHandoff(true)
-        ElMessage.success(`已交到合成与验证 ${saved.synthesis_order_id || ''}`)
+        ElMessage.success('已交接')
       } catch (error) {
         if (seq === this.loadSeq && this.isCurrent(target)) notifyApiError(error, { messages: { default: '交接失败' } })
       } finally {
-        if (seq === this.loadSeq) this.handoffSaving = false
+        if (seq === this.loadSeq) this.actionBusy = false
       }
     },
     onProductOrder(saved) {
@@ -682,40 +579,5 @@ export default {
 .source-link-tag {
   font-size: 12px;
   font-weight: 500;
-}
-.handoff-context {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  padding: 7px 10px;
-  margin-bottom: 10px;
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-  background: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 6px;
-}
-.file-hint {
-  margin: 0 0 12px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.handoff-form {
-  display: grid;
-  grid-template-columns: 80px minmax(0, 1fr);
-  gap: 12px 10px;
-  align-items: center;
-}
-.handoff-form label {
-  font-size: 13px;
-  color: var(--el-text-color-regular);
-  text-align: right;
-  white-space: nowrap;
-}
-.req-dot {
-  margin-right: 3px;
-  color: var(--el-color-danger);
 }
 </style>

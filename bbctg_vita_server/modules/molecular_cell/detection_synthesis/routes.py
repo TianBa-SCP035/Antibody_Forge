@@ -171,6 +171,8 @@ def _save_access(context: UserContext, items: list[dict]) -> tuple[bool, list[in
             if not context.allows(STATUS_PERMISSION):
                 context.require(EDIT_PERMISSION)
             service.require_status_only(item)
+    if any("source_status" in item for item in items):
+        service.require_progress_operator(context)
     return manages, managed_ids
 
 
@@ -214,38 +216,44 @@ def stamp_date(
     return success(result)
 
 
-@router.post("/conclude", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="检测与合成结题")])
+@router.post("/conclude", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="检测与合成结题")])
 def conclude_order(
     data: ConcludeRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    require_module_manage(context, "detection_synthesis")
+    if data.from_workbench:
+        service.require_screen_operator(context)
+    else:
+        service.require_list_handoff_operator(context)
     result = service.conclude(db, data.id, from_workbench=bool(data.from_workbench))
     forget_now(db, "detection_synthesis", [data.id])
     return success(result)
 
 
-@router.post("/delete", dependencies=[audit(permission_action(EDIT_PERMISSION, "删除检测与合成"))])
+@router.post("/delete", dependencies=[require(PAGE_PERMISSION), audit(permission_action(MANAGE_PERMISSION, "删除检测与合成"))])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    require_module_manage(context, "detection_synthesis")
+    service.require_list_delete_operator(context)
     result = service.delete_order(db, data.id)
     forget_now(db, "detection_synthesis", [data.id])
     return success(result)
 
 
-@router.post("/handoff_plasmid", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, audit="检测与合成交接")])
+@router.post("/handoff_plasmid", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, MANAGE_PERMISSION, audit="检测与合成交接")])
 def handoff_plasmid(
     data: HandoffRequest,
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
     context: UserContext = Depends(get_user_context),
 ) -> dict:
-    require_module_manage(context, "detection_synthesis")
+    if data.from_workbench:
+        service.require_screen_operator(context)
+    else:
+        service.require_list_handoff_operator(context)
     result = service.handoff_plasmid(
         db,
         data.id,

@@ -187,9 +187,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.transfection.edit` | action | 转染工单新建、编辑，导入和删除蛋白清单。转染日期、完成日期、删除、结题、交接要 `molecular.transfection.manage`。文库单交过来要 `molecular.library.manage` |
 | `molecular.page.detection_synthesis` | page | 检测与合成查询、测序文件下载、产物实验详情查看和结果下载。发现工作台页面码也能看某一张检测单整屏详情和产物实验详情并下载 ELISA / FACS，不能打开检测列表。整屏不展示手填和测序文件 |
 | `molecular.transfection.manage` | action | 转染与表达模块管理人：开始、结束、删除、结题、交接。不进角色包，不授予 |
-| `molecular.detection_synthesis.edit` | action | 普通字段、进度、测序文件及产物详情编辑，不含管理备注 |
-| `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。不进角色和权限包 |
-| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注、删除、结题、交接。不进角色包，不授予 |
+| `molecular.detection_synthesis.edit` | action | 普通字段、测序文件及产物详情编辑，不含管理备注。改进度还要是苏正凤或郑海含 |
+| `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。还要是苏正凤或郑海含。不进角色和权限包 |
+| `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注。结题、交接、删除不看这个码。不进角色包，不授予 |
 | `molecular.page.group_a` | page | A组构建查询、策略表格下载 |
 | `molecular.group_a.edit` | action | 新建、改手填字段、上传策略表格。须有页面码和此码或原模块管理能力；不自动授予 |
 | `molecular.group_a.manage` | action | A组构建模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |

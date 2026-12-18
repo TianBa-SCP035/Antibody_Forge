@@ -9,22 +9,65 @@ import {
 
 export const DETECTION_VIEW_PREFS_KEY = 'detectionSynthesisWorkbench.v1'
 
-// 手选只留这两档。结题、检测完成、送测中、可合成、已合成由按钮、日期和测序文件带出。
-export const MANUAL_PROGRESS_OPTIONS = ['待检测', '检测中']
-export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成', '已合成']
+// 检测单手选这三档。检测与合成的结题、送测中、可合成、已合成、已完成由按钮、日期和测序文件带出。
+export const MANUAL_PROGRESS_OPTIONS = ['待检测', '检测中', '检测完成']
+export const DISPLAY_STATUS_OPTIONS = ['待检测', '检测中', '结题', '检测完成', '送测中', '可合成', '已合成', '已完成']
 export const PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
 export const SCREEN_PROGRESS_OPTIONS = MANUAL_PROGRESS_OPTIONS
+export const SCREEN_OPERATOR_JOBS = ['BJ1275', 'BJ2831']
+export const LIST_HANDOFF_JOBS = ['BJ1404', 'BJ0289', 'BJ2383', 'BJ3149']
+export const LIST_DELETE_JOBS = ['BJ1404', 'BJ0289']
+
+export function jobNoOf(userInfo) {
+  return String(userInfo?.jobNo || userInfo?.job_no || '').trim()
+}
+
+export function isDetectionScreenOperator(userInfo) {
+  return SCREEN_OPERATOR_JOBS.includes(jobNoOf(userInfo))
+}
+
+export function isDetectionListHandoff(userInfo) {
+  return LIST_HANDOFF_JOBS.includes(jobNoOf(userInfo))
+}
+
+export function isDetectionListDelete(userInfo) {
+  return LIST_DELETE_JOBS.includes(jobNoOf(userInfo))
+}
 
 export function displayedStatus(row) {
   const shown = String(row?.display_status || '').trim()
   if (DISPLAY_STATUS_OPTIONS.includes(shown)) return shown
-  return String(row?.source_status || '').trim() === '检测中' ? '检测中' : '待检测'
+  if (String(row?.status || '').trim() === '已合成' || String(row?.synthesis_order_id || '').trim()) return '已完成'
+  if (String(row?.source_status || '').trim() === '检测完成' || String(row?.conclusion || '').trim() === '检测完成') {
+    return '检测完成'
+  }
+  const progress = String(row?.source_status || '').trim()
+  if (progress === '已送测') return '送测中'
+  if (progress === '可合成') return '可合成'
+  return progress === '检测中' ? '检测中' : '待检测'
+}
+
+function screenLocked(row) {
+  const status = String(row?.status || '').trim()
+  return ['结题', '已结题', '已合成'].includes(status)
+    || Boolean(String(row?.synthesis_order_id || '').trim())
+    || String(row?.conclusion || '').trim() === '检测完成'
+}
+
+export function screenStatus(row) {
+  if (screenLocked(row)) return '检测完成'
+  const stored = String(row?.screen_status || '').trim()
+  if (SCREEN_PROGRESS_OPTIONS.includes(stored)) return stored
+  const progress = String(row?.source_status || '').trim()
+  if (progress === '检测中' || progress === '检测完成') return progress
+  if (['已送测', '可合成', '已合成', '已完成'].includes(progress)) return '检测完成'
+  return '待检测'
 }
 
 export function canEditDisplayedStatus(row, permissions) {
-  if (!permissions?.canEditStatus) return false
+  if (!permissions?.canEditStatus || screenLocked(row)) return false
   const shown = displayedStatus(row)
-  return shown === '待检测' || shown === '检测中'
+  return shown === '待检测' || shown === '检测中' || shown === '检测完成'
 }
 
 export const EDITABLE_KEYS = ['source_status', 'species', 'synthesis_subtype', 'project_abbr', 'remark', 'sequence_analyst']
@@ -40,7 +83,7 @@ export function canEditDetectionField(key, permissions) {
 export function progressTone(status) {
   if (status === '检测中' || status === '送测中') return 'primary'
   if (status === '待检测' || status === '已合成') return 'warning'
-  if (status === '结题' || status === '检测完成' || status === '可合成') return 'success'
+  if (status === '结题' || status === '检测完成' || status === '可合成' || status === '已完成') return 'success'
   return 'info'
 }
 
@@ -195,13 +238,13 @@ export const SHEET_COLUMN_ORDER = createColumnOrder('detectionSynthesisSheet.v1'
 // 工作台和 Excel 都是这一列状态，不再另放结题列。
 export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, COLUMN_KEYS)
 
-// 管理人有三个行操作，其他人只保留「详情」。
-export function detectionTableLayout(canManage) {
+// 有结题、交接或删除时加宽操作列，其他人只保留「详情」。
+export function detectionTableLayout(showActions) {
   return {
-    columns: canManage ? WORKBENCH_COLUMNS : WORKBENCH_COLUMNS.map((column) => (
+    columns: showActions ? WORKBENCH_COLUMNS : WORKBENCH_COLUMNS.map((column) => (
       column.key === 'actions' ? { ...column, width: 88 } : column
     )),
-    sheetActionsWidth: canManage ? 312 : 88,
+    sheetActionsWidth: showActions ? 312 : 88,
   }
 }
 

@@ -129,7 +129,7 @@
             />
           </template>
           <template #actions="{ row }">
-            <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+            <DetectionRowActions v-if="canListAct" :row="row" can-edit :can-delete="canDeleteOrder" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             <ElButton v-else class="list-table-action-btn" type="primary" plain :icon="View" @click.stop="openDetail(row)">详情</ElButton>
           </template>
           <template #result_excel="{ row }">
@@ -217,7 +217,7 @@
           <template #actions="{ row }">
             <div class="sheet-actions" @mousedown.stop @click.stop>
               <ElButton class="list-table-action-btn" type="primary" plain :icon="View" @mousedown.stop @click.stop="openDetail(row)">详情</ElButton>
-              <DetectionRowActions v-if="canManage" :row="row" can-edit can-delete @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
+              <DetectionRowActions v-if="canListAct" :row="row" can-edit :can-delete="canDeleteOrder" @conclude="confirmConclude" @handoff="openHandoff" @delete="confirmDelete" />
             </div>
           </template>
         </WorkbenchSheet>
@@ -239,12 +239,12 @@
       :before-close="closeDrawer"
       @shift="openDetail(list[editingIndex + $event])"
     >
-      <template v-if="editingRow && canManage" #actions>
+      <template v-if="editingRow && canListAct" #actions>
         <div class="drawer-record-actions">
           <DetectionRowActions
             :row="editingRow"
             can-edit
-            can-delete
+            :can-delete="canDeleteOrder"
             @conclude="confirmConclude"
             @handoff="openHandoff"
             @delete="confirmDelete"
@@ -335,7 +335,6 @@ import {
   concludeDetectionOrder,
   deleteDetectionOrder,
   DETECTION_EDIT,
-  DETECTION_STATUS_EDIT,
   downloadDetectionFile,
   fetchDetectionColumnValues,
   fetchDetectionList,
@@ -386,6 +385,9 @@ import {
   detectionOrderTitle,
   detectionTableLayout,
   displayedStatus,
+  isDetectionListDelete,
+  isDetectionListHandoff,
+  isDetectionScreenOperator,
   EDITABLE_KEYS,
   FIELDS,
   HEADER_MENU_COLUMNS,
@@ -492,14 +494,22 @@ export default {
       return canManageModule(useUserStore().userInfo, 'molecular.detection_synthesis.manage')
     },
     canEditStatus() {
-      const info = useUserStore().userInfo
-      return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
+      return isDetectionScreenOperator(useUserStore().userInfo)
+    },
+    canConcludeHandoff() {
+      return isDetectionListHandoff(useUserStore().userInfo)
+    },
+    canDeleteOrder() {
+      return isDetectionListDelete(useUserStore().userInfo)
+    },
+    canListAct() {
+      return this.canConcludeHandoff || this.canDeleteOrder
     },
     canEditSheet() {
       return this.canEditStatus || this.canManage
     },
     tableLayout() {
-      return detectionTableLayout(this.canManage)
+      return detectionTableLayout(this.canListAct)
     },
     workbenchColumns() {
       return this.tableLayout.columns
@@ -883,7 +893,7 @@ export default {
     },
     async confirmDelete(row) {
       const target = row?.id ? row : this.editingRow
-      if (!this.canManage || !target?.id) return
+      if (!this.canDeleteOrder || !target?.id) return
       const token = `${target.id}:delete`
       if (this.stamping[token]) return
       const seq = this.openSeq
@@ -896,7 +906,7 @@ export default {
       } catch {
         return
       }
-      if (!this.canManage || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
+      if (!this.canDeleteOrder || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
       if (!this.pageActive || this.listDisposed || seq !== this.openSeq) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
@@ -925,7 +935,7 @@ export default {
         ElMessage.info('这张检测单已经交接')
         return
       }
-      if (!this.canManage) {
+      if (!this.canConcludeHandoff) {
         ElMessage.warning('您没有权限结题')
         return
       }
@@ -937,7 +947,7 @@ export default {
       } catch {
         return
       }
-      if (!this.canManage || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
+      if (!this.canConcludeHandoff || !this.pageActive || this.listDisposed || seq !== this.openSeq || !await this.flushEditorForAction(target)) return
       if (!this.pageActive || this.listDisposed || seq !== this.openSeq) return
       this.stamping = { ...this.stamping, [token]: true }
       try {
@@ -965,7 +975,7 @@ export default {
         ElMessage.info('这张检测单已经结题')
         return
       }
-      if (!this.canManage) {
+      if (!this.canConcludeHandoff) {
         ElMessage.warning('您没有权限交接')
         return
       }
@@ -980,7 +990,7 @@ export default {
     },
     async submitHandoff() {
       const target = this.handoffRow
-      if (!this.canManage || !target?.id || this.handoffSaving) return
+      if (!this.canConcludeHandoff || !target?.id || this.handoffSaving) return
       const synthesisCode = String(this.handoffForm.synthesis_code || '').trim()
       const batchLabel = String(this.handoffForm.batch_label || '').trim()
       const countText = String(this.handoffForm.synthetic_count ?? '').trim()

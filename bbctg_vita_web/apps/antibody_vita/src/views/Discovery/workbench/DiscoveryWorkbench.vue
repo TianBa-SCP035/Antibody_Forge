@@ -562,6 +562,7 @@
       :can-edit="canEditDetection"
       :can-manage="canManageDetection"
       :can-edit-status="canEditDetectionStatus"
+      :can-screen-act="canEditDetectionStatus"
       @focus-discovery="openRememberedDiscovery"
     />
   </div>
@@ -643,7 +644,8 @@ import ListFilterSelect from '#/components/ListFilterSelect.vue'
 import UserSelect from '#/components/UserSelect.vue'
 import { dateBreakRowClass } from '#/components/workbench/dateBreakRowClass'
 import DetectionOrderDrawer from '#/views/MolecularCell/detection/DetectionOrderDrawer.vue'
-import { DETECTION_EDIT, DETECTION_STATUS_EDIT } from '#/api/molecularDetection'
+import { DETECTION_EDIT } from '#/api/molecularDetection'
+import { isDetectionScreenOperator } from '#/views/MolecularCell/detection/detectionColumns'
 import { canManageModule, canReviewAsHolder } from '#/utils/molecularManage'
 import DiscoveryCellBankDialog from './DiscoveryCellBankDialog.vue'
 import DiscoveryRowActions from './DiscoveryRowActions.vue'
@@ -868,8 +870,7 @@ export default {
       return hasAccessCode(this.userStore.userInfo, DETECTION_EDIT)
     },
     canEditDetectionStatus() {
-      const info = this.userStore.userInfo
-      return hasAccessCode(info, DETECTION_EDIT) || hasAccessCode(info, DETECTION_STATUS_EDIT)
+      return isDetectionScreenOperator(this.userStore.userInfo)
     },
     canManageDetection() {
       return canManageModule(this.userStore.userInfo, 'molecular.detection_synthesis.manage')

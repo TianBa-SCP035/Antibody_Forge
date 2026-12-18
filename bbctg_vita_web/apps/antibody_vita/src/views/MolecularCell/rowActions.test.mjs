@@ -36,9 +36,9 @@ function renderActions(path, context) {
   return buttons
 }
 
-test('检测非管理人两种视图都保留紧凑的详情入口，管理人保留原行操作', () => {
-  for (const [canManage, width, excelWidth] of [[false, 88, 88], [true, 240, 312]]) {
-    const { columns, sheetActionsWidth } = detectionTableLayout(canManage)
+test('检测无结题交接删除时两种视图都保留紧凑的详情入口，有按钮时保留原行操作', () => {
+  for (const [showActions, width, excelWidth] of [[false, 88, 88], [true, 240, 312]]) {
+    const { columns, sheetActionsWidth } = detectionTableLayout(showActions)
     const actions = columns.find((column) => column.key === 'actions')
     assert.equal(actions.fixed, 'right')
     assert.equal(actions.width, width)

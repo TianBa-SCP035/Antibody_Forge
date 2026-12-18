@@ -46,7 +46,7 @@ function loadOptions(filename, services = {}) {
       workbenchDrawerMixin,
       useDrawerRouteGuard,
       groupDetectionFiles,
-      useUserStore: () => ({ userInfo: { realName: '甲' } }),
+      useUserStore: () => ({ userInfo: { realName: '甲', jobNo: 'BJ1404' } }),
       useAccessStore: () => ({ accessCodes: [] }),
       hasAccessCode: () => true,
       canManageModule: () => true,
@@ -289,7 +289,7 @@ test('抽屉标题、副标题与版式校准：短标识优先、去重、长�
   assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'source_status'), true)
   assert.equal(columns.WORKBENCH_COLUMNS.some((column) => column.key === 'status'), false)
   assert.equal(columns.SHEET_COLUMNS.some((column) => column.key === 'status'), false)
-  assert.deepEqual(columns.MANUAL_PROGRESS_OPTIONS, ['待检测', '检测中'])
+  assert.deepEqual(columns.MANUAL_PROGRESS_OPTIONS, ['待检测', '检测中', '检测完成'])
 
   // 产物实验详情：compact-detail 头部无蓝杠，短标识为标题，长靶点/项目编号分开呈现。
   assert.equal(columns.productDrawerTitle(row), 'DET-261215-000001')
@@ -351,14 +351,14 @@ test('离页前保护未保存的主详情编辑和交接草稿', async (t) => {
   const { page, router, away, notices } = await mountDetectionList(t, {
     saveDetectionOrder: async (payload) => {
       if (failSave) throw new Error('保存冲突')
-      return { id: payload.id, source_status: payload.source_status }
+      return { id: payload.id, remark: payload.remark, source_status: payload.source_status }
     },
     fetchDetectionOrder: async () => null,
   })
 
   // 1. 主详情字段保存失败时拦下切页，保留抽屉打开。
   page.openDrawer(page.list[0])
-  page.editingRow.source_status = '检测中'
+  page.editingRow.remark = '新备注'
   assert.ok(Router.isNavigationFailure(await router.push({ name: away })))
   assert.equal(page.drawerVisible, true)
   assert.ok(notices.some((text) => text.includes('切页')))

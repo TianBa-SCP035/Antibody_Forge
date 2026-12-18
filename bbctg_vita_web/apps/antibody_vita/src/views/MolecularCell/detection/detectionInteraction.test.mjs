@@ -69,7 +69,8 @@ function pageVm(component, services = {}) {
   const page = optionsOf(component, services)
   const vm = Vue.reactive({
     $options: page, $refs: {}, modelValue: true, orderId: 1,
-    canEdit: true, canManage: true, canEditStatus: true,
+    canEdit: true, canManage: true, canEditStatus: true, canScreenAct: true,
+    canListAct: true, canDeleteOrder: true, canConcludeHandoff: true,
   })
   const mixins = component === list ? [workbenchExcelMixin.mixins[0], ...page.mixins] : []
   for (const mixin of [...mixins, page]) {
@@ -206,8 +207,8 @@ test('列表侧栏有手填和测序文件，整屏详情和产物详情都没�
   const listTemplate = list.template.content
   assert.match(listTemplate, /<OrderListCell[\s\S]*?label="备注"[\s\S]*?:editable="canManage"/)
   assert.doesNotMatch(listTemplate, /class="cell-control"/)
-  assert.match(listTemplate, /<DetectionRowActions v-if="canManage"/)
-  assert.match(listTemplate, /v-if="editingRow && canManage"/)
+  assert.match(listTemplate, /<DetectionRowActions v-if="canListAct"/)
+  assert.match(listTemplate, /v-if="editingRow && canListAct"/)
 
   const detailTemplate = detail.template.content
   const listDrawer = listTemplate.split('<WorkbenchDrawer')[1]
@@ -221,7 +222,9 @@ test('列表侧栏有手填和测序文件，整屏详情和产物详情都没�
   assert.doesNotMatch(detailTemplate, /<DetectionOrderFiles/)
   assert.doesNotMatch(detail.script.content, /detectionListSections|DetectionOrderFiles/)
   assert.doesNotMatch(product.template.content, /<DetectionOrderFiles/)
-  assert.match(detailTemplate, /<template v-if="canManage" #actions>[\s\S]*<DetectionRowActions/)
+  assert.match(detailTemplate, /<DetectionRowActions[\s\S]*v-if="order && canScreenAct"/)
+  assert.doesNotMatch(detailTemplate, /can-delete/)
+  assert.match(detailTemplate, /#title-side/)
   assert.equal(listTemplate.match(/<WorkbenchDrawer\b/g).length, 1)
   for (const template of [detailTemplate, listTemplate]) {
     assert.match(template, /compact-detail/)
@@ -354,9 +357,11 @@ test('检测只读用户不出现写操作，终态结题和交接按钮禁用',
   assert.match(files.template.content, /<div v-if="canEdit"[^>]*>[\s\S]*?<ElUpload/)
 
   const actionTemplate = actions.template.content
-  assert.equal(actionTemplate.match(/:disabled="!canEdit \|\| row\.status/g)?.length, 2)
-  assert.match(actionTemplate, /row\.status === '已合成'/)
-  assert.match(actionTemplate, /Boolean\(row\.synthesis_order_id\)/)
+  assert.match(actionTemplate, /:disabled="!canEdit \|\| row\.status === '结题'/)
+  assert.match(actionTemplate, /screen && concludeDisabled/)
+  assert.match(actionTemplate, /screen && handoffDisabled/)
+  assert.match(actions.script.content, /row\.status === '已合成'/)
+  assert.match(actions.script.content, /Boolean\(this\.row\.synthesis_order_id\)/)
 })
 
 test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持一致', async () => {
@@ -389,7 +394,7 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
     const drawerFields = vm.sections.flatMap(section => section.fields)
     assert.equal(drawerFields.some(item => item.key === 'source_status'), false)
     assert.match(detail.template.content, /#title-side/)
-    assert.equal(vm.canPickScreenProgress, canEdit || canEditStatus)
+    assert.equal(vm.canPickScreenProgress, canEditStatus)
     assert.equal(vm.screenProgressValue, '待检测')
     assert.equal(table.workbenchColumns.some(column => column.key === 'source_status'), true)
     assert.equal(table.workbenchColumns.some(column => column.key === 'status'), false)
@@ -433,12 +438,12 @@ test('只读、仅进度、编辑和管理权限在两种详情和 Excel 保持�
   }
 })
 
-test('整屏进度是一个点开再选的控件，只含待检测和检测中，其它不预选，只读不能写', async () => {
+test('整屏进度是一个点开再选的控件，只含待检测、检测中和检测完成，其它不预选，只读不能写', async () => {
   assert.equal((detail.template.content.match(/<WorkbenchStatusEditor\b/g) || []).length, 1)
   assert.match(detail.template.content, /emit-same/)
   assert.doesNotMatch(field.template.content, /emit-same/)
   assert.doesNotMatch(detail.template.content, /<button[^>]*>\s*待检测/)
-  assert.deepEqual(columns.SCREEN_PROGRESS_OPTIONS, ['待检测', '检测中'])
+  assert.deepEqual(columns.SCREEN_PROGRESS_OPTIONS, ['待检测', '检测中', '检测完成'])
   const saved = []
   const vm = pageVm(detail, {
     fetchDetectionOrder: async () => ({ id: 1, source_status: '待检测', status: '进行中', detection_order_id: 'DET-1' }),
@@ -466,15 +471,17 @@ test('整屏进度是一个点开再选的控件，只含待检测和检测中�
   vm.order.source_status = '已送测'
   vm.baseline.source_status = '已送测'
   delete vm.order.display_status
-  assert.equal(vm.screenProgressValue, '待检测')
-  assert.equal(await vm.setScreenProgress('检测完成'), false)
+  delete vm.order.screen_status
+  assert.equal(vm.screenProgressValue, '检测完成')
+  assert.equal(await vm.setScreenProgress('已送测'), false)
   assert.equal(await vm.setScreenProgress('检测中'), true)
   assert.equal(saved.at(-1).source_status, '检测中')
   assert.equal(saved.at(-1)._expected.source_status, '已送测')
   assert.equal(vm.order.status, '进行中')
   vm.order.source_status = '可合成'
   delete vm.order.display_status
-  assert.equal(vm.screenProgressValue, '待检测')
+  delete vm.order.screen_status
+  assert.equal(vm.screenProgressValue, '检测完成')
   vm.canEdit = false
   vm.canEditStatus = false
   assert.equal(vm.canPickScreenProgress, false)
@@ -482,7 +489,8 @@ test('整屏进度是一个点开再选的控件，只含待检测和检测中�
   assert.equal(await vm.setScreenProgress('待检测'), false)
   assert.equal(saved.length, before)
   vm.canEdit = true
-  assert.equal(vm.canPickScreenProgress, true)
+  vm.canEditStatus = false
+  assert.equal(vm.canPickScreenProgress, false)
   vm.canEdit = false
   vm.canEditStatus = true
   assert.equal(vm.canPickScreenProgress, true)
@@ -559,13 +567,13 @@ test('整屏进度已是检测中时打开和再点同一项都同步，只读�
   vm.canEdit = true
   await vm.load()
   assert.equal(saved.length, 0)
-  assert.equal(vm.screenProgressValue, '待检测')
+  assert.equal(vm.screenProgressValue, '检测完成')
 
   current = { ...current, source_status: '检测中', display_status: '结题', status: '结题' }
   saved.length = 0
   await vm.load()
   assert.equal(saved.length, 0)
-  assert.equal(vm.screenProgressValue, '结题')
+  assert.equal(vm.screenProgressValue, '检测完成')
   assert.equal(vm.canPickScreenProgress, false)
   assert.equal(await vm.setScreenProgress('待检测'), false)
 

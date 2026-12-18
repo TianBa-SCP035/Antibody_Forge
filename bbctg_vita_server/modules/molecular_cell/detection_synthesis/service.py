@@ -356,6 +356,16 @@ def require_progress_operator(context: Any) -> None:
         raise ForbiddenError(PROGRESS_DENIED)
 
 
+def file_is_product_upload(db: Session, file_id: int) -> bool:
+    record = db.get(_File, file_id)
+    if record is None:
+        raise NotFoundError(MISSING_FILE)
+    if record.file_kind == RESULT_XLSX_KIND:
+        return False
+    order = load_order(db, record.order_id)
+    return is_product_upload(order.detection_order_id, record.storage_path, record.original_name)
+
+
 def _handed_to_synthesis(row: _O) -> bool:
     return str(row.status or "").strip() == STATUS_HANDED or bool(str(row.synthesis_order_id or "").strip())
 

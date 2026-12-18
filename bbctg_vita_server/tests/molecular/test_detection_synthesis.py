@@ -1727,11 +1727,16 @@ class DetectionSynthesisTests(DbTestCase):
             save_req(page)
         save_req(status)
         save_req(edit)
-        for path in ("/stamp", "/files/upload", "/files/delete"):
+        stamp_req = _requirement("/stamp")
+        with self.assertRaises(HTTPException):
+            stamp_req(status)
+        stamp_req(edit)
+        for path in ("/files/upload", "/files/delete"):
             requirement = _requirement(path)
             with self.assertRaises(HTTPException):
                 requirement(status)
             requirement(edit)
+            requirement(page)
         for path in ("/conclude", "/handoff_plasmid"):
             requirement = _requirement(path)
             requirement(status)
@@ -1813,6 +1818,81 @@ class DetectionSynthesisTests(DbTestCase):
         self.assertEqual(concluded["data"]["screen_status"], "检测完成")
         with self.assertRaisesRegex(ValueError, "不能再改进度"):
             detection.save(self.db, {"id": made.id, "source_status": "检测中"})
+
+    def test_product_writes_follow_screen_jobs_not_edit_code(self):
+        self._pcr()
+        made = self._one()
+        page = _user({"molecular.page.detection_synthesis"})
+        edit = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1404")
+        named = _user({"molecular.page.detection_synthesis"}, job_no="BJ2831")
+        other_named = _user({"molecular.detection_synthesis.edit"}, job_no="BJ1275")
+        payload = routes.ProductSaveRequest(id=made.id, targets=[], controls=[], elisa=[])
+        with self.assertRaises(ForbiddenError):
+            routes.save_product(payload, self.db, page)
+        with self.assertRaises(ForbiddenError):
+            routes.save_product(payload, self.db, edit)
+        saved = routes.save_product(payload, self.db, named)
+        self.assertEqual(saved["data"]["order_id"], made.id)
+        self.assertIn("content_version", saved["data"])
+        routes.save_well_overrides(
+            routes.WellOverrideRequest(id=made.id, kind="order", wells={}),
+            self.db,
+            other_named,
+        )
+        with self.assertRaises(ForbiddenError):
+            routes.save_well_total(
+                routes.WellTotalRequest(id=made.id, kind="elisa", well_total=48),
+                self.db,
+                edit,
+            )
+        with self.assertRaises(ForbiddenError):
+            routes._require_file_write(edit, product=True)
+        routes._require_file_write(named, product=True)
+        with self.assertRaises(HTTPException):
+            routes._require_file_write(named, product=False)
+        routes._require_file_write(edit, product=False)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir):
+                sequencing = detection.add_archive(self.db, made.id, "seq.csv", b"a,b\n1,2\n")
+                seq_id = next(item["id"] for item in sequencing["files"] if item["original_name"] == "seq.csv")
+                product_file = detection.add_archive(
+                    self.db, made.id, "plate.xlsx", self._nc_sample_xlsx(), placement="product",
+                )
+                product_id = next(
+                    item["id"] for item in product_file["files"] if item["original_name"] == "plate.xlsx"
+                )
+                with self.assertRaises(ForbiddenError):
+                    routes.delete_file(routes.FileIdRequest(id=product_id), self.db, edit)
+                self.assertIsNotNone(self.db.get(MolecularDetectionFile, product_id))
+                with self.assertRaises(HTTPException):
+                    routes.delete_file(routes.FileIdRequest(id=seq_id), self.db, named)
+                self.assertIsNotNone(self.db.get(MolecularDetectionFile, seq_id))
+                routes.delete_file(routes.FileIdRequest(id=product_id), self.db, named)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, product_id))
+                routes.delete_file(routes.FileIdRequest(id=seq_id), self.db, edit)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, seq_id))
+                result_row = MolecularDetectionFile(
+                    order_id=made.id,
+                    file_kind=detection.RESULT_XLSX_KIND,
+                    original_name="结果.xlsx",
+                    storage_path=f"/detection_synthesis/{made.detection_order_id}/product/result.xlsx",
+                    byte_size=4,
+                )
+                self.db.add(result_row)
+                self.db.commit()
+                result_id = result_row.id
+                self.assertFalse(detection.file_is_product_upload(self.db, result_id))
+                with self.assertRaises(HTTPException):
+                    routes.delete_file(routes.FileIdRequest(id=result_id), self.db, named)
+                self.assertIsNotNone(self.db.get(MolecularDetectionFile, result_id))
+                routes.delete_file(routes.FileIdRequest(id=result_id), self.db, edit)
+                self.assertIsNone(self.db.get(MolecularDetectionFile, result_id))
+        species = routes.save_order(
+            routes.SaveRequest.model_validate({"id": made.id, "species": "人"}),
+            self.db,
+            edit,
+        )
+        self.assertEqual(species["data"]["species"], "人")
 
     def test_sequence_analyst_saves_one_cell_and_rejects_overlong(self):
         self._pcr()
@@ -2163,8 +2243,25 @@ class DetectionSynthesisTests(DbTestCase):
             _requirement("/files/{file_id}").codes,
             ("molecular.page.detection_synthesis", "discovery.page.workbench"),
         )
-        for path in ("/save", "/files/upload", "/files/delete", "/product/save"):
-            self.assertNotIn("discovery.page.workbench", _requirement(path).codes)
+        self.assertNotIn("discovery.page.workbench", _requirement("/save").codes)
+        for path in (
+            "/files/upload", "/files/delete", "/product/save",
+            "/product/well-overrides", "/product/well-total",
+            "/product/elisa/upload", "/product/elisa/clear",
+            "/product/facs/upload", "/product/facs/delete",
+        ):
+            self.assertIn("discovery.page.workbench", _requirement(path).codes)
+        self.assertEqual(
+            _requirement("/product/save").codes,
+            (
+                "molecular.page.detection_synthesis",
+                "discovery.page.workbench",
+                "molecular.detection_synthesis.edit",
+                "molecular.detection_synthesis.status_edit",
+            ),
+        )
+        _requirement("/product/save")(_user({"molecular.detection_synthesis.status_edit"}, job_no="BJ2831"))
+        _requirement("/product/save")(_user({"molecular.page.detection_synthesis"}, job_no="BJ2831"))
         for path in ("/product/elisa/{plate_id}/file", "/product/facs/{file_id}"):
             self.assertIn("discovery.page.workbench", _requirement(path).codes)
 
@@ -2400,6 +2497,7 @@ class DetectionSynthesisTests(DbTestCase):
                         elisa=[{"id": plate_id, "qr_code": "仍在"}],
                     ),
                     self.db,
+                    _user({"molecular.page.detection_synthesis"}, job_no="BJ1275"),
                 )
                 self.assertEqual(untouched["data"]["elisa"][0]["well_total"], 80)
                 self.assertEqual(untouched["data"]["elisa"][0]["qr_code"], "仍在")

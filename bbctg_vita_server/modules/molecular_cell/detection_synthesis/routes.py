@@ -267,21 +267,35 @@ def handoff_plasmid(
     return success(result)
 
 
-@router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测测序文件")])
+def _require_file_write(context: UserContext, *, product: bool) -> None:
+    if product:
+        service.require_screen_operator(context)
+        return
+    context.require(EDIT_PERMISSION)
+
+
+@router.post("/files/upload", dependencies=[require(EDIT_PERMISSION, PAGE_PERMISSION, WORKBENCH_PAGE, audit="上传检测测序文件")])
 def upload_file(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
     placement: str = Form(default=""),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
+    _require_file_write(context, product=(placement or "").strip() == "product")
     return success(service.upload_file(
         db, order_id, file, uploaded_by=actor_name(current_user), placement=placement,
     ))
 
 
-@router.post("/files/delete", dependencies=[require(EDIT_PERMISSION, audit="删除检测测序文件")])
-def delete_file(data: FileIdRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/files/delete", dependencies=[require(EDIT_PERMISSION, PAGE_PERMISSION, WORKBENCH_PAGE, audit="删除检测测序文件")])
+def delete_file(
+    data: FileIdRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    _require_file_write(context, product=service.file_is_product_upload(db, data.id))
     return success(service.delete_file(db, data.id))
 
 
@@ -322,8 +336,13 @@ def get_product(data: OrderIdRequest, db: Session = Depends(get_db)) -> dict:
     return success(product.get_product(db, data.id))
 
 
-@router.post("/product/save", dependencies=[require(EDIT_PERMISSION, audit="保存检测产物详情")])
-def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/product/save", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="保存检测产物详情")])
+def save_product(
+    data: ProductSaveRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
     payload = data.model_dump()
     for raw, item in zip(data.elisa, payload["elisa"]):
         if "well_total" not in raw.model_fields_set:
@@ -331,35 +350,52 @@ def save_product(data: ProductSaveRequest, db: Session = Depends(get_db)) -> dic
     return success(product.save_product(db, data.id, payload))
 
 
-@router.post("/product/well-overrides", dependencies=[require(EDIT_PERMISSION, audit="手改产物阳性孔")])
-def save_well_overrides(data: WellOverrideRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/product/well-overrides", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="手改产物阳性孔")])
+def save_well_overrides(
+    data: WellOverrideRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
     return success(product.save_well_overrides(
         db, data.id, data.kind, data.wells, data.content_version,
     ))
 
 
-@router.post("/product/well-total", dependencies=[require(EDIT_PERMISSION, audit="保存检测板总孔数")])
-def save_well_total(data: WellTotalRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/product/well-total", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="保存检测板总孔数")])
+def save_well_total(
+    data: WellTotalRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
     return success(product.save_well_total(
         db, data.id, data.kind, data.well_total, data.content_version,
     ))
 
 
-@router.post("/product/elisa/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测ELISA结果")])
+@router.post("/product/elisa/upload", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="上传检测ELISA结果")])
 def upload_elisa(
     plate_id: int = Form(gt=0),
     file: UploadFile = File(...),
     content_version: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
+    service.require_screen_operator(context)
     return success(product.upload_elisa_file(
         db, plate_id, file, uploaded_by=actor_name(current_user), content_version=content_version,
     ))
 
 
-@router.post("/product/elisa/clear", dependencies=[require(EDIT_PERMISSION, audit="去掉检测ELISA结果文件")])
-def clear_elisa(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/product/elisa/clear", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="去掉检测ELISA结果文件")])
+def clear_elisa(
+    data: ProductFileRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
     return success(product.clear_elisa_file(db, data.id, data.content_version))
 
 
@@ -369,21 +405,28 @@ def download_elisa(plate_id: int, db: Session = Depends(get_db)) -> Response:
     return encrypted_download(db, path, name)
 
 
-@router.post("/product/facs/upload", dependencies=[require(EDIT_PERMISSION, audit="上传检测FACS结果")])
+@router.post("/product/facs/upload", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="上传检测FACS结果")])
 def upload_facs(
     order_id: int = Form(gt=0),
     file: UploadFile = File(...),
     content_version: str | None = Form(None),
     db: Session = Depends(get_db),
     current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
 ) -> dict:
+    service.require_screen_operator(context)
     return success(product.upload_facs_file(
         db, order_id, file, uploaded_by=actor_name(current_user), content_version=content_version,
     ))
 
 
-@router.post("/product/facs/delete", dependencies=[require(EDIT_PERMISSION, audit="删除检测FACS结果")])
-def delete_facs(data: ProductFileRequest, db: Session = Depends(get_db)) -> dict:
+@router.post("/product/facs/delete", dependencies=[require(PAGE_PERMISSION, WORKBENCH_PAGE, EDIT_PERMISSION, STATUS_PERMISSION, audit="删除检测FACS结果")])
+def delete_facs(
+    data: ProductFileRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+) -> dict:
+    service.require_screen_operator(context)
     return success(product.delete_facs(db, data.id, data.content_version))
 
 

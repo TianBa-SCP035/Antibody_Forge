@@ -55,7 +55,7 @@
         :model-value="modelValue"
         :row="order"
         :open-token="loadSeq"
-        :can-edit="canEdit"
+        :can-edit="canEditStatus"
         @order-change="onProductOrder"
       />
     </template>

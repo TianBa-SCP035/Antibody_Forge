@@ -221,6 +221,8 @@ test('列表侧栏有手填和测序文件，整屏详情和产物详情都没�
   assert.match(list.script.content, /detectionListSections/)
   assert.doesNotMatch(detailTemplate, /<DetectionOrderFiles/)
   assert.doesNotMatch(detail.script.content, /detectionListSections|DetectionOrderFiles/)
+  assert.match(detailTemplate, /<DetectionProductDrawer[\s\S]*?:can-edit="canEditStatus"/)
+  assert.doesNotMatch(detailTemplate, /:can-edit="canEdit"(?![\w])/)
   assert.doesNotMatch(product.template.content, /<DetectionOrderFiles/)
   assert.match(detailTemplate, /<DetectionRowActions[\s\S]*v-if="order && canScreenAct"/)
   assert.doesNotMatch(detailTemplate, /can-delete/)

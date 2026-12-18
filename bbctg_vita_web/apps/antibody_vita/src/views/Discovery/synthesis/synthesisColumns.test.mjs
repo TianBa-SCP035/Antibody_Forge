@@ -37,6 +37,7 @@ import {
   withAssayCellLineColumn,
   withCancelledMode,
   FLOW_PAGE_LIST_EXTRAS,
+  EDITOR_SECTIONS,
   HEADER_MENU_COLUMNS,
   FLOW_PAGE_STATUS_OPTIONS,
   flowPageStatusText,
@@ -375,6 +376,22 @@ test('合成与验证流式标签用五句连字符，不适用仍是流·不做
   assert.equal(normalizeCellLineText('   '), '')
   assert.equal(cellLinePreview('41BB_RM_C_W_S1_202610\nCHO'), '41BB_RM_C_W_S1_202610\nCHO')
   assert.equal(cellLinePreview('A\n\nB\nC\nD'), 'A\nB\nC\nD')
+})
+
+test('详情合成订单里工单批次下面是合成备注，列表和筛选不加', () => {
+  const order = EDITOR_SECTIONS.find((section) => section.title === '合成订单')
+  const keys = order.fields.map((field) => field.key)
+  assert.equal(keys[keys.indexOf('batch_label') + 1], 'synthesis_remark')
+  const field = order.fields.find((item) => item.key === 'synthesis_remark')
+  assert.equal(field.label, '合成备注')
+  assert.equal(field.type, 'textarea')
+  assert.equal(field.maxlength, 1000)
+  assert.equal(field.wide, true)
+  const arrival = EDITOR_SECTIONS.find((section) => section.title === '到货与验证')
+  assert.equal(arrival.fields[0].key, 'arrival_count')
+  assert.equal(WORKBENCH_COLUMNS.some((column) => column.key === 'synthesis_remark'), false)
+  assert.equal(SHEET_COLUMNS.some((column) => column.key === 'synthesis_remark'), false)
+  assert.equal(Boolean(HEADER_MENU_COLUMNS.synthesis_remark), false)
 })
 
 test('全阴整行红字，已取消整行蓝字，两个都占用蓝', () => {

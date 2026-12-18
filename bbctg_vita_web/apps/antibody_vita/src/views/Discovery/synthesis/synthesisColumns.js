@@ -495,6 +495,12 @@ export const FIELDS = defineFields({
     sheet: { minWidth: 156 },
     drawer: { wide: true },
   },
+  synthesis_remark: {
+    label: '合成备注',
+    type: 'textarea',
+    max: 1000,
+    drawer: { wide: true },
+  },
   remark: {
     label: '检测备注',
     type: 'textarea',
@@ -1342,7 +1348,7 @@ const [QUEUE_SECTION, ...DETAIL_SECTIONS] = editorSections(FIELDS, [
     title: '合成订单',
     fields: [
       'selection_method', 'is_rechoose', 'order_sender', 'synthesis_code', 'order_no', 'synthetic_corp',
-      'synthetic_count', 'synthetic_date', 'batch_label',
+      'synthetic_count', 'synthetic_date', 'batch_label', 'synthesis_remark',
     ],
   },
   {

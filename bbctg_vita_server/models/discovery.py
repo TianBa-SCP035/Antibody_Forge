@@ -224,6 +224,7 @@ class DiscoverySynthesisOrder(Base):
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
     owner_claimed_at: Mapped[object | None] = mapped_column(DateTime, comment="负责人认领时间")
     batch_label: Mapped[str | None] = mapped_column(String(255), comment="工单批次")
+    synthesis_remark: Mapped[str | None] = mapped_column(String(1000), comment="合成备注")
     flow_note: Mapped[str | None] = mapped_column(String(500), comment="流式说明")
     report_reason: Mapped[str | None] = mapped_column(String(500), comment="未出原因")
     remark: Mapped[str | None] = mapped_column(String(1000), comment="备注")
@@ -301,6 +302,7 @@ class DiscoverySynthesisOrder(Base):
             "owner": self.owner,
             "owner_claimed_at": format_time(self.owner_claimed_at),
             "batch_label": self.batch_label,
+            "synthesis_remark": self.synthesis_remark,
             "flow_note": self.flow_note,
             "report_reason": self.report_reason,
             "remark": self.remark,

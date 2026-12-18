@@ -943,6 +943,56 @@ CREATE TABLE IF NOT EXISTS target_project_statistics_file (
     FOREIGN KEY (stats_id) REFERENCES target_project_statistics (id)
 ) COMMENT='分包统计材料信息附件';
 
+CREATE TABLE IF NOT EXISTS discovery_affinity_detection (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  target_name VARCHAR(255) NOT NULL COMMENT '靶点名称',
+  project_group_code VARCHAR(128) NULL COMMENT '项目集编号',
+  experiment_project_code VARCHAR(128) NULL COMMENT '实验项目编号',
+  notebook_no VARCHAR(128) NULL COMMENT '记录本号',
+  is_customer_project TINYINT(1) NULL COMMENT '是否客户项目',
+  created_by VARCHAR(128) NOT NULL COMMENT '创建人',
+  experiment_type VARCHAR(128) NULL COMMENT '实验类型',
+  experiment_category VARCHAR(255) NULL COMMENT '实验详细分类',
+  sample_count INT NULL COMMENT '样本数量',
+  analysis_requirements TEXT NULL COMMENT '分析需求',
+  project_status VARCHAR(64) NULL COMMENT '项目状态',
+  ordered_at DATETIME NOT NULL COMMENT '下单时间',
+  instrument VARCHAR(128) NULL COMMENT '使用机器',
+  project_level VARCHAR(64) NULL COMMENT '项目级别',
+  pm VARCHAR(128) NULL COMMENT 'PM',
+  group_task_code VARCHAR(128) NULL COMMENT '集任务编号',
+  group_task_name VARCHAR(255) NULL COMMENT '集任务名称',
+  sd VARCHAR(128) NULL COMMENT 'SD',
+  experiment_description TEXT NULL COMMENT '实验描述',
+  started_at DATETIME NULL COMMENT '开始时间',
+  ended_at DATETIME NULL COMMENT '结束时间',
+  experiment_owner VARCHAR(64) NULL COMMENT '实验负责人',
+  experimenter VARCHAR(255) NULL COMMENT '实验员',
+  experiment_progress VARCHAR(32) NULL COMMENT '实验进度',
+  experiment_project_category VARCHAR(64) NULL COMMENT '实验项目分类',
+  is_repeat TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否重复',
+  remark TEXT NULL COMMENT '备注',
+  version INT NOT NULL DEFAULT 1 COMMENT '记录版本',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id)
+) COMMENT='亲和力检测订单及排班';
+
+CREATE TABLE IF NOT EXISTS discovery_affinity_file (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  detection_id BIGINT NOT NULL COMMENT '亲和力检测ID',
+  kind VARCHAR(16) NOT NULL COMMENT '订单附件order或实验结果result',
+  original_name VARCHAR(255) NOT NULL COMMENT '原文件名',
+  storage_path VARCHAR(512) NOT NULL COMMENT '存储路径',
+  byte_size BIGINT NOT NULL COMMENT '文件大小',
+  uploaded_by VARCHAR(128) NOT NULL COMMENT '上传人',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '上传时间',
+  removed_at DATETIME NULL COMMENT '移除时间',
+  PRIMARY KEY (id),
+  KEY idx_affinity_file_detection (detection_id, kind, removed_at),
+  CONSTRAINT fk_affinity_file_detection FOREIGN KEY (detection_id) REFERENCES discovery_affinity_detection (id)
+) COMMENT='亲和力检测附件';
+
 CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
   synthesis_order_id VARCHAR(32) NOT NULL COMMENT '系统单号',

@@ -3,6 +3,8 @@ from models.order_sync import OrderSync, OrderSyncBoard
 from models.supernatant import SynthesisSupernatantWell
 from models.target import Target
 from models.discovery import (
+    DiscoveryAffinityDetection,
+    DiscoveryAffinityFile,
     DiscoveryCellBank,
     DiscoveryLegacyWorkbench,
     DiscoveryNgsRun,
@@ -88,6 +90,8 @@ __all__ = [
     "OrderSyncBoard",
     "SynthesisSupernatantWell",
     "Target",
+    "DiscoveryAffinityDetection",
+    "DiscoveryAffinityFile",
     "DiscoveryCellBank",
     "DiscoveryLegacyWorkbench",
     "DiscoveryNgsRun",

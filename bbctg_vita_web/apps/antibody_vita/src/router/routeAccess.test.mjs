@@ -297,7 +297,7 @@ test('抗体检测：开关和角色筛完没有子项则隐藏，有分包统�
       const result = await menuFor(role)
       assert.deepEqual(result.menus[0].children.map(menu => menu.path), [path])
       assert.equal(result.router.resolve('/antibody-detection').matched.at(-1).redirect, path)
-      assert.equal(result.router.resolve(path).meta.previewOnly, true)
+      assert.equal(Boolean(result.router.resolve(path).meta.previewOnly), kind === 'flow')
       assert.equal(canAccessRoutePath('/discovery/flow-pending', allRoutes, checker([role])), false)
       flags.set(`menu.discovery.${kind}_detection`, { enabled: false, visible: true })
       assert.deepEqual((await menuFor(role)).menus, [])

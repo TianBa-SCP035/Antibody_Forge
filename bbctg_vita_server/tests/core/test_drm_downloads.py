@@ -74,6 +74,29 @@ class DownloadTests(unittest.TestCase):
         del self.app.dependency_overrides[get_current_user]
         self.assertEqual(self.client.post(url, files={"file": ("file.csv", b"x")}).status_code, 401)
 
+    def test_affinity_stored_file_requires_page_and_returns_only_ciphertext(self):
+        url = "/api/discovery/affinity-detection/files/1"
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.app.dependency_overrides[get_user_context] = lambda: UserContext(
+            id=1, username="user", display_name="user", roles=[],
+            permissions={"discovery.page.affinity_detection"}, is_superuser=False,
+        )
+        path = self.root / "source"
+        path.write_bytes(b"example")
+        with patch("modules.discovery.affinity_detection.service.file_download") as lookup:
+            for name in ("结果.zip", "图片.PNG", "结果.xlsx", "记录.docx"):
+                lookup.return_value = (path, name)
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.content, b"DRM:elpmaxe")
+                self.assertEqual(response.headers["x-vita-drm"], "encrypted")
+                self.assertIn(name, unquote(response.headers["content-disposition"]))
+                self.assertEqual(path.read_bytes(), b"example")
+            with patch.object(drm, "is_feature_enabled", return_value=False):
+                blocked = self.client.get(url)
+                self.assertEqual(blocked.status_code, 503)
+                self.assertNotIn(b"example", blocked.content)
+
     def test_failure_never_sends_plaintext(self):
         for failure in (
             patch.object(drm, "is_feature_enabled", return_value=False),

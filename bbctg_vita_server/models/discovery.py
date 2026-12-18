@@ -322,6 +322,69 @@ class DiscoverySynthesisOrder(Base):
         }
 
 
+class DiscoveryAffinityDetection(Base):
+    __tablename__ = "discovery_affinity_detection"
+    __log_label__ = "亲和力检测"
+    __audit_label__ = ("experiment_project_code", "target_name")
+    __table_args__ = {"comment": "亲和力检测订单及排班"}
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    target_name: Mapped[str] = mapped_column(String(255), comment="靶点名称")
+    project_group_code: Mapped[str | None] = mapped_column(String(128), comment="项目集编号")
+    experiment_project_code: Mapped[str | None] = mapped_column(String(128), comment="实验项目编号")
+    notebook_no: Mapped[str | None] = mapped_column(String(128), comment="记录本号")
+    is_customer_project: Mapped[bool | None] = mapped_column(Boolean, comment="是否客户项目")
+    created_by: Mapped[str] = mapped_column(String(128), comment="创建人")
+    experiment_type: Mapped[str | None] = mapped_column(String(128), comment="实验类型")
+    experiment_category: Mapped[str | None] = mapped_column(String(255), comment="实验详细分类")
+    sample_count: Mapped[int | None] = mapped_column(Integer, comment="样本数量")
+    analysis_requirements: Mapped[str | None] = mapped_column(Text, comment="分析需求")
+    project_status: Mapped[str | None] = mapped_column(String(64), comment="项目状态")
+    ordered_at: Mapped[datetime] = mapped_column(DateTime, comment="下单时间")
+    instrument: Mapped[str | None] = mapped_column(String(128), comment="使用机器")
+    project_level: Mapped[str | None] = mapped_column(String(64), comment="项目级别")
+    pm: Mapped[str | None] = mapped_column(String(128), comment="PM")
+    group_task_code: Mapped[str | None] = mapped_column(String(128), comment="集任务编号")
+    group_task_name: Mapped[str | None] = mapped_column(String(255), comment="集任务名称")
+    sd: Mapped[str | None] = mapped_column(String(128), comment="SD")
+    experiment_description: Mapped[str | None] = mapped_column(Text, comment="实验描述")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, comment="开始时间")
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime, comment="结束时间")
+    experiment_owner: Mapped[str | None] = mapped_column(String(64), comment="实验负责人")
+    experimenter: Mapped[str | None] = mapped_column(String(255), comment="实验员")
+    experiment_progress: Mapped[str | None] = mapped_column(String(32), comment="实验进度")
+    experiment_project_category: Mapped[str | None] = mapped_column(String(64), comment="实验项目分类")
+    is_repeat: Mapped[bool] = mapped_column(Boolean, server_default=text("0"), comment="是否重复")
+    remark: Mapped[str | None] = mapped_column(Text, comment="备注")
+    version: Mapped[int] = mapped_column(Integer, server_default=text("1"), comment="记录版本")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.current_timestamp(), onupdate=func.current_timestamp(), comment="更新时间"
+    )
+
+
+class DiscoveryAffinityFile(Base):
+    __tablename__ = "discovery_affinity_file"
+    __log_label__ = "亲和力检测附件"
+    __audit_label__ = ("original_name",)
+    __table_args__ = (
+        Index("idx_affinity_file_detection", "detection_id", "kind", "removed_at"),
+        {"comment": "亲和力检测附件"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    detection_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("discovery_affinity_detection.id", name="fk_affinity_file_detection"), comment="亲和力检测ID"
+    )
+    kind: Mapped[str] = mapped_column(String(16), comment="订单附件order或实验结果result")
+    original_name: Mapped[str] = mapped_column(String(255), comment="原文件名")
+    storage_path: Mapped[str] = mapped_column(String(512), comment="存储路径")
+    byte_size: Mapped[int] = mapped_column(BigInteger, comment="文件大小")
+    uploaded_by: Mapped[str] = mapped_column(String(128), comment="上传人")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="上传时间")
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime, comment="移除时间")
+
+
 class DiscoverySynthesisFile(Base):
     __tablename__ = "discovery_synthesis_file"
     __log_label__ = "合成验证文件"

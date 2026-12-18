@@ -138,13 +138,12 @@ const routes: RouteRecordRaw[] = [
       {
         name: 'DiscoveryAffinityDetection',
         path: '/discovery/affinity-detection',
-        component: () => import('#/views/common/UnopenedPage.vue'),
+        component: () => import('#/views/Discovery/affinityDetection/AffinityDetectionList.vue'),
         meta: {
           authority: ['discovery.page.affinity_detection'],
           featureCode: 'menu.discovery.affinity_detection',
           icon: 'lucide:magnet',
           order: 12,
-          previewOnly: true,
           title: '亲和力检测',
         },
       },

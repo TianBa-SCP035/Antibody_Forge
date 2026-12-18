@@ -164,19 +164,19 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
 | `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注与未读仅落在噬菌体展示）。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图和删除 |
-| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置 |
+| `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 仍按文库工号名单，只有查看码看不到名单外的这四类申请 |
 | `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
 | `molecular.library_inbound.manage` | action | 入库记录查看、传图和删除；总管理工号 BJ1404 同权。超管仅凭身份只能查看 |
-| `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理工号 BJ1404 及超管也可查看、导出。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
+| `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理工号 BJ1404 及超管也可查看、导出。在出库审核页还能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
 | `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |
-| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |
+| `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。在出库审核页还能看见并审核混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |
 | `molecular.library.type.plate_single_cell` | data | 限定单细胞孔板：配了其中几种的人只能看、改这些类型（改仍需编辑或质检权限），一个都没配的不限；七种都配上则一张工单都看不到，页面仍可进，出库审核不收窄 |
 | `molecular.library.type.pooled_bcr` | data | 限定混管 H/K/L：规则同上，多个类型权限点一起配时范围取并集 |
 | `molecular.library.type.pooled_barcode` | data | 限定混管 Barcode：规则同上 |
 | `molecular.library.type.peripheral_blood_bcr` | data | 限定外周血 BCR：规则同上 |
 | `molecular.library.type.plasma_ngs` | data | 限定浆细胞 NGS：规则同上 |
 | `molecular.library.type.phage_display` | data | 限定噬菌体展示：规则同上 |
-| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 不靠这些类型码放开，按工号写死：BJ1404、BJ1405 可改，BJ1113、BJ1275 只看 |
+| `molecular.library.type.phage_ngs` | data | 限定噬菌体 NGS：规则同上。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 不靠这些类型码放开，按工号写死：BJ1404、BJ1405 可改，BJ1113、BJ1275 只看。出库审核页另给出库管理人或细胞审核人看这四类申请，不改这份工号名单 |
 | `molecular.page.library_detail` | page | 质控详情、文件列表与下载 |
 | `molecular.library.file.manage` | action | 质检文件，以及质检结论、质检人、质检日期、质检说明 |
 | `molecular.page.primer` | page | 引物库 |

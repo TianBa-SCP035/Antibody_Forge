@@ -51,7 +51,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · 引物库 | `/molecular-cell/primer-library` | `/api/molecular-cell/library-orders/catalog` | 引物的查看、编辑、导入导出 |
 | 分子与细胞 · 文库构建 | `/molecular-cell/library-construction`、`/molecular-cell/library-construction/result` | `/api/molecular-cell/library-orders` | 建库工单、胶图与质检文件；发现交接 |
 | 分子与细胞 · NGS入库记录 | `/molecular-cell/library-inbound` | `/api/molecular-cell/library-orders`（`/inbound*`） | 文库一键入库批次、库批次号传图（推进待交接）与入库记录维护；仅入库管理人或工号 BJ1404 可见 |
-| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码、工号 BJ1404 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标 |
+| 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码、工号 BJ1404 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标。出库管理人或细胞审核人在这一页能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建仍按工号名单 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；产物详情嵌在发现工作台整屏详情里；直接结题，或把合成质粒交到合成与验证 |
 | 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |

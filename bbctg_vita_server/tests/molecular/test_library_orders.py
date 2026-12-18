@@ -46,6 +46,7 @@ from modules.molecular_cell.permissions import (
     PHAGE_NGS_SAMPLE_PERMISSION,
     ClosedLibraryAccess,
     closed_library_access,
+    checkout_review_closed_access,
     inbound_record_closed_access,
     library_edit_scope,
     library_type_scope,
@@ -4131,6 +4132,120 @@ class LibraryOrderTests(DbTestCase):
                 closed=order_routes._inbound_closed(stranger),
             )
         self.assertEqual(self.db.get(MolecularLibraryOrder, blank.id).status, service.STATUS_WAIT_INBOUND)
+
+    def test_checkout_reviewer_sees_closed_types_on_checkout_review(self):
+        from modules.discovery.workbench import cell_bank
+        from modules.molecular_cell.library_orders import cell_checkout
+
+        manage = "molecular.cell_checkout.manage"
+        review = "molecular.library.cell_checkout.review"
+        view = "molecular.cell_checkout.view"
+        keeper_perms = [manage, review]
+        self.assertEqual(closed_library_access(keeper_perms, False, "BJ2667").view, frozenset())
+        self.assertEqual(closed_library_access(keeper_perms, False, "BJ2667").edit, frozenset())
+        opened = checkout_review_closed_access(keeper_perms, False, "BJ2667")
+        self.assertEqual(opened.view, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(opened.edit, frozenset())
+        self.assertIsNone(checkout_review_closed_access(keeper_perms, True, "BJ2667"))
+        outsider = checkout_review_closed_access([view], False, "BJ9999")
+        self.assertEqual(outsider.view, frozenset())
+        self.assertEqual(outsider.edit, frozenset())
+        ji_access = checkout_review_closed_access([view], False, "BJ1113")
+        self.assertEqual(ji_access.view, frozenset(CLOSED_LIBRARY_SLICES))
+        self.assertEqual(ji_access.edit, frozenset())
+
+        def actor(job_no, permissions):
+            return UserContext(
+                id=1,
+                username=job_no,
+                display_name=job_no,
+                roles=[],
+                permissions=permissions,
+                is_superuser=False,
+                job_no=job_no,
+            )
+
+        arrangement = discovery_service.save(self.db, {"project_code": "P-CKO-NANO", "mouse_strain": "RN"})
+        nano = service.save(self.db, {
+            "build_type": service.BUILD_PLASMA_NGS,
+            "sample_type": service.SAMPLE_NANO,
+            "library_code": "NANO-CKO",
+            "target_name": "PD1",
+        })
+        plate = service.save(self.db, {
+            "build_type": service.BUILD_PLATE,
+            "library_code": "PLATE-CKO",
+            "target_name": "PD1",
+        })
+        for order in (nano, plate):
+            self.db.get(MolecularLibraryOrder, order["id"]).source_discovery_id = arrangement["discovery_id"]
+        self.db.commit()
+        plasma_bank = cell_bank.save_record(self.db, {
+            "workbench_id": arrangement["id"], "cell_kind": "浆细胞", "cell_count": "4.2E8",
+        })
+        plate_bank = cell_bank.save_record(self.db, {
+            "workbench_id": arrangement["id"], "cell_kind": "脾细胞", "cell_count": "1e7",
+        })
+        nano_request = cell_checkout.submit(
+            self.db, {"order_ids": [nano["id"]], "cell_bank_ids": [plasma_bank["id"]]}, "石兆斌",
+        )
+        plate_request = cell_checkout.submit(
+            self.db, {"order_ids": [plate["id"]], "cell_bank_ids": [plate_bank["id"]]}, "石兆斌",
+        )
+
+        keeper = actor("BJ2667", keeper_perms)
+        stranger = actor("BJ9999", [view])
+        listed = {
+            row["id"]
+            for row in order_routes.cell_checkout_list(
+                order_routes.CellCheckoutListRequest(),
+                self.db,
+                keeper,
+                None,
+            )["data"]["items"]
+        }
+        self.assertEqual(listed, {nano_request["id"], plate_request["id"]})
+        hidden = {
+            row["id"]
+            for row in order_routes.cell_checkout_list(
+                order_routes.CellCheckoutListRequest(),
+                self.db,
+                stranger,
+                None,
+            )["data"]["items"]
+        }
+        self.assertEqual(hidden, {plate_request["id"]})
+        with self.assertRaises(NotFoundError):
+            cell_checkout.review(
+                self.db,
+                nano_request["id"],
+                False,
+                "外人",
+                closed=order_routes._checkout_closed(stranger),
+            )
+        reviewed = cell_checkout.review(
+            self.db,
+            nano_request["id"],
+            False,
+            "李春兰",
+            closed=order_routes._checkout_closed(keeper),
+        )
+        self.assertEqual(reviewed["status"], "已驳回")
+
+        library = order_routes.list_orders(
+            None,
+            self.db,
+            actor("BJ2667", ["molecular.page.library", "molecular.library.edit", manage, review]),
+            None,
+            False,
+        )["data"]
+        self.assertEqual({item["library_code"] for item in library["items"]}, {"PLATE-CKO"})
+        found = cell_checkout.candidates(
+            self.db,
+            {"order_ids": [nano["id"]]},
+            closed=order_routes._closed(keeper),
+        )
+        self.assertEqual((found["order_count"], found["items"]), (0, []))
 
     def _info_order(self, **kwargs):
         row = MolecularLibraryOrder(

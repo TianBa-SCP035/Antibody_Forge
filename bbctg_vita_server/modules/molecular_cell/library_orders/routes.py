@@ -38,6 +38,7 @@ from modules.molecular_cell.permissions import (
     CHECKOUT_REVIEW_PERMISSION,
     INBOUND_MANAGE_PERMISSION,
     INBOUND_READ,
+    checkout_review_closed_access,
     closed_library_access,
     inbound_record_closed_access,
     library_edit_scope,
@@ -77,6 +78,13 @@ def _inbound_closed(context: UserContext | None = None):
     if not isinstance(context, UserContext):
         return None
     return inbound_record_closed_access(context.permissions, context.is_superuser, context.job_no)
+
+
+def _checkout_closed(context: UserContext | None = None):
+    """只给出库审核的列表、导出、审核和质控。申请候选、提交和文库构建仍用 _closed。"""
+    if not isinstance(context, UserContext):
+        return None
+    return checkout_review_closed_access(context.permissions, context.is_superuser, context.job_no)
 
 
 def _edit_scope(context: UserContext) -> service.TypeScope:
@@ -555,7 +563,7 @@ def cell_checkout_list_get(
             {"status": status, "page": page, "limit": limit},
             scope,
             include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
-            closed=_closed(context),
+            closed=_checkout_closed(context),
         )
     )
 
@@ -573,7 +581,7 @@ def cell_checkout_list(
             data.model_dump() if data else {},
             scope,
             include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
-            closed=_closed(context),
+            closed=_checkout_closed(context),
         )
     )
 
@@ -595,7 +603,7 @@ def cell_checkout_export(
         data.ids,
         scope,
         include_location=context.allows(CHECKOUT_REVIEW_PERMISSION),
-        closed=_closed(context),
+        closed=_checkout_closed(context),
     )
 
 
@@ -608,7 +616,7 @@ def cell_checkout_review(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(cell_checkout.review(
-        db, data.id, data.approve, actor_name(current_user), data.note, scope, closed=_closed(context),
+        db, data.id, data.approve, actor_name(current_user), data.note, scope, closed=_checkout_closed(context),
     ))
 
 
@@ -624,7 +632,7 @@ def cell_checkout_item_qc(
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
     return success(cell_checkout.save_item_qc(
-        db, item_id, data.qc_result, data.qc_note, scope, closed=_closed(context),
+        db, item_id, data.qc_result, data.qc_note, scope, closed=_checkout_closed(context),
     ))
 
 
@@ -639,7 +647,7 @@ def cell_checkout_item_qc_image_upload(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope, closed=_closed(context)))
+    return success(cell_checkout.add_item_qc_image(db, item_id, file, scope, closed=_checkout_closed(context)))
 
 
 @router.delete(
@@ -653,7 +661,7 @@ def cell_checkout_item_qc_image_delete(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope, closed=_closed(context)))
+    return success(cell_checkout.remove_item_qc_image(db, item_id, file_name, scope, closed=_checkout_closed(context)))
 
 
 @router.get(
@@ -668,7 +676,7 @@ def cell_checkout_item_qc_image_get(
     scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ) -> Response:
-    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope, closed=_closed(context))
+    path, name = cell_checkout.get_item_qc_image(db, item_id, file_name, scope, closed=_checkout_closed(context))
     return image_response(db, path, name, preview)
 
 
@@ -683,7 +691,7 @@ def cell_checkout_request_qc_image_upload(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope, closed=_closed(context)))
+    return success(cell_checkout.add_request_qc_image(db, request_id, file, scope, closed=_checkout_closed(context)))
 
 
 @router.delete(
@@ -697,7 +705,7 @@ def cell_checkout_request_qc_image_delete(
     context: UserContext = Depends(get_user_context),
     scope: service.TypeScope = Depends(_type_scope),
 ) -> dict:
-    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope, closed=_closed(context)))
+    return success(cell_checkout.remove_request_qc_image(db, request_id, file_name, scope, closed=_checkout_closed(context)))
 
 
 @router.get(
@@ -712,7 +720,7 @@ def cell_checkout_request_qc_image_get(
     scope: service.TypeScope = Depends(_type_scope),
     preview: PreviewHeader = False,
 ) -> Response:
-    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope, closed=_closed(context))
+    path, name = cell_checkout.get_request_qc_image(db, request_id, file_name, scope, closed=_checkout_closed(context))
     return image_response(db, path, name, preview)
 
 

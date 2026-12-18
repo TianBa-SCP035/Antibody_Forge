@@ -229,6 +229,7 @@ def _scope_filters(scope: service.TypeScope) -> list:
     """含范围外建库类型工单的申请单按不存在处理。空范围是工单一张不给看，审核仍看全部申请。
 
     混管 H/K/L、混管 Barcode、浆细胞 Nano/Lite 另算：来源工单属于这四类、这个人又不能看的，申请不列出来。
+    出库审核页由路由传入 checkout_review_closed_access；申请候选和提交仍按文库工号名单。
     """
     filters = []
     if scope:

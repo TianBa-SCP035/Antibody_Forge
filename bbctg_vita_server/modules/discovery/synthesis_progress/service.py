@@ -235,6 +235,8 @@ FLOW_EDIT_FIELDS = frozenset({
 })
 
 CELL_LINE_EDIT_FIELDS = frozenset({"transient_cell_line", "tumor_cell_line"})
+# 能打开表单的人都能改这一格；不进 PM / 细胞系等会连带放开别的字段的集合。
+SYNTHESIS_REMARK_FIELD = "synthesis_remark"
 
 ASSAY_EDIT_FIELDS = AFFINITY_EDIT_FIELDS | FLOW_EDIT_FIELDS
 # 改造实验员只能改改造 / 内部转染 / 改亚型的工单，字段上除检测、负责人和靶点底色外都能改
@@ -588,6 +590,7 @@ BREAK_FIELDS = frozenset({
     "flow_recheck_note",
     "report_reason",
     "remark",
+    "synthesis_remark",
     "eng_parent_seq",
     "eng_requirement",
     "eng_result",
@@ -1094,6 +1097,7 @@ HEADER_COLUMNS = header_columns(
         blank=false(),
     ),
 )
+HEADER_COLUMNS.pop(SYNTHESIS_REMARK_FIELD, None)
 # 待测视图子弹窗的计数：在状态列取值之外再按亲和力×流式组合计数，只供取值，不参与表头筛选和排序
 STATUS_BREAKDOWN_FIELD = "status_breakdown"
 VALUE_COLUMNS: dict[str, HeaderColumn] = {
@@ -1998,13 +2002,16 @@ def save(
     is_new = row_id is None
     writable_keys = {key for key in payload if key in FIELDS}
     eng_keys: set[str] = set()
-    if "full" not in scopes:
+    remark_only_write = (not is_new) and writable_keys == {SYNTHESIS_REMARK_FIELD}
+    if "full" not in scopes and not remark_only_write:
         if is_new and not scopes.intersection({"pm", "eng"}):
             raise ForbiddenError("当前权限不能新建合成与验证工单")
         allowed_fields: set[str] = set()
         for scope, fields in SCOPE_EDIT_FIELDS.items():
             if scope in scopes:
                 allowed_fields.update(fields)
+        if scopes:
+            allowed_fields.add(SYNTHESIS_REMARK_FIELD)
         if ASSAY_SCOPES <= scopes and not is_new:
             allowed_fields.add("status")
         if not allowed_fields:
@@ -2042,7 +2049,7 @@ def save(
         )
         if not row:
             raise NotFoundError(MISSING_ROW)
-        if "full" not in scopes:
+        if "full" not in scopes and not remark_only_write:
             pm_fields: frozenset[str] = frozenset()
             if "pm" in scopes:
                 pm_fields = PM_EDIT_FIELDS if pm_owns_row(row, actor_person) else frozenset({"owner"})
@@ -2066,7 +2073,7 @@ def save(
                 if not vhh_unchanged and not (back_to_assay or to_cancelled):
                     raise ForbiddenError(ASSAY_MAIN_STATUS_MESSAGE)
                 assay_keys.add("status")
-            denied = writable_keys - pm_keys - eng_keys - assay_keys - cell_line_keys
+            denied = writable_keys - pm_keys - eng_keys - assay_keys - cell_line_keys - {SYNTHESIS_REMARK_FIELD}
             if denied:
                 pm_denied = "pm" in scopes and denied <= PM_EDIT_FIELDS
                 raise ForbiddenError(pm_ownership_message(row) if pm_denied else ENG_ROW_MESSAGE)
@@ -2176,7 +2183,13 @@ def save(
         reason_added = not had_reason and bool(str(row.report_reason or "").strip())
         sync_derived_statuses(row, changed_fields=changed, reason_added=reason_added)
     if "full" not in scopes and not is_engineering_row(row) and (
-        eng_keys or (is_new and ("pm" not in scopes or (writable_keys & ENG_EDIT_FIELDS) - PM_EDIT_FIELDS))
+        eng_keys or (
+            is_new
+            and (
+                "pm" not in scopes
+                or (writable_keys & ENG_EDIT_FIELDS) - PM_EDIT_FIELDS - {SYNTHESIS_REMARK_FIELD}
+            )
+        )
     ):
         raise ForbiddenError(ENG_ROW_MESSAGE)
 

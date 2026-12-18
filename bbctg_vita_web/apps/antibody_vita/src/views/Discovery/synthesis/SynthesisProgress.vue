@@ -2318,6 +2318,7 @@ export default {
     },
     canSetOnCreate(fieldKey, draft) {
       if (DRAFT_LOCKED_FIELD_KEYS.has(fieldKey)) return false
+      if (fieldKey === 'synthesis_remark') return this.canCreate
       if (this.canFullEdit) return true
       // 兼有 PM 权限时，非改造类工单按 PM 新建，改造实验员的字段要等选成改造类才放开
       const engDraft = this.canEngEdit && (!this.canPmEdit || isEngineeringRow(draft))
@@ -2329,6 +2330,7 @@ export default {
     },
     canEditField(row, fieldKey, options) {
       if (row && !row.id) return this.canSetOnCreate(fieldKey, row)
+      if (fieldKey === 'synthesis_remark') return Boolean(row?.id)
       if (fieldKey === 'synthesis_order_id' || fieldKey === 'order_sender') {
         return false
       }

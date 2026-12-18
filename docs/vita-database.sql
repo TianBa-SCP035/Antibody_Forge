@@ -988,6 +988,7 @@ CREATE TABLE IF NOT EXISTS discovery_synthesis_order (
   owner VARCHAR(64) NULL COMMENT '负责人',
   owner_claimed_at DATETIME NULL COMMENT '负责人认领时间',
   batch_label VARCHAR(255) NULL COMMENT '工单批次',
+  synthesis_remark VARCHAR(1000) NULL COMMENT '合成备注',
   flow_note VARCHAR(500) NULL COMMENT '流式说明',
   report_reason VARCHAR(500) NULL COMMENT '未出原因',
   remark VARCHAR(1000) NULL COMMENT '备注',

@@ -1571,7 +1571,8 @@ class SynthesisProgressHttpPermissionTests(DbTestCase):
         ):
             self.assertEqual(no_perm.request(method, path, json=body).status_code, 403, f"{method} {path}")
 
-        # 仅页面查看权限：可查列表与选项，但看 synthetic_corp 筛选值报 403，且选项里隐藏合成公司，写接口全部 403
+        # 仅页面查看权限：可查列表与选项，但看 synthetic_corp 筛选值报 403，且选项里隐藏合成公司。
+        # 新建和改其它格子仍 403；只写合成备注见 SynthesisRemarkFieldTests。
         viewer = self._make_client({"discovery.page.synthesis_progress"})
         self.assertEqual(viewer.post("/api/discovery/synthesis-progress/list", json={}).status_code, 200)
         opts_resp = viewer.get("/api/discovery/synthesis-progress/options")
@@ -3986,4 +3987,116 @@ class TargetTbCellMarkTests(DbTestCase):
         self.assertEqual(red.target_color, "red")
         plain = self.db.get(DiscoverySynthesisOrder, marked["code-case"]["id"])
         self.assertIsNone(plain.target_color)
+
+
+class SynthesisRemarkFieldTests(DbTestCase):
+    """合成备注：页面码可只写这一格并保留换行；同时改检测备注拒绝；超长拒绝；旧 remark 不变。"""
+
+    tables = (*TABLES, SysFeatureFlag)
+
+    def _make_client(self, permissions: set[str], *, is_superuser: bool = False):
+        from fastapi.testclient import TestClient
+
+        def _override_db():
+            yield self.db
+
+        def _override_user():
+            return SimpleNamespace(id=2, username="tester", display_name="测试员", is_superuser=is_superuser)
+
+        def _override_ctx():
+            return UserContext(
+                id=2,
+                username="tester",
+                display_name="测试员",
+                roles=[],
+                permissions=permissions,
+                is_superuser=is_superuser,
+            )
+
+        app = create_app()
+        app.dependency_overrides[get_db] = _override_db
+        app.dependency_overrides[get_current_user] = _override_user
+        app.dependency_overrides[get_user_context] = _override_ctx
+        return TestClient(app)
+
+    def test_page_scope_saves_only_synthesis_remark_and_keeps_breaks(self):
+        row = service.save(self.db, {"target_name": "IL13", "remark": "检测还在", "batch_label": "IL13_RLCW_[6-13]"})
+        self.assertIsNone(row["synthesis_remark"])
+        saved = service.save(
+            self.db,
+            {"id": row["id"], "synthesis_remark": "第一行\n第二行"},
+            scopes=frozenset(),
+        )
+        self.assertEqual(saved["synthesis_remark"], "第一行\n第二行")
+        self.assertEqual(saved["remark"], "检测还在")
+        self.assertEqual(saved["batch_label"], "IL13_RLCW_[6-13]")
+        stored = self.db.get(DiscoverySynthesisOrder, row["id"])
+        self.assertEqual(stored.synthesis_remark, "第一行\n第二行")
+        self.assertEqual(stored.remark, "检测还在")
+
+        with self.assertRaises(ForbiddenError):
+            service.save(
+                self.db,
+                {"id": row["id"], "synthesis_remark": "旁注", "remark": "不许改"},
+                scopes=frozenset(),
+            )
+        kept = self.db.get(DiscoverySynthesisOrder, row["id"])
+        self.assertEqual(kept.synthesis_remark, "第一行\n第二行")
+        self.assertEqual(kept.remark, "检测还在")
+
+        with self.assertRaises(ValueError):
+            service.save(
+                self.db,
+                {"id": row["id"], "synthesis_remark": "x" * 1001},
+                scopes=frozenset(),
+            )
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, row["id"]).synthesis_remark, "第一行\n第二行")
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, row["id"]).remark, "检测还在")
+
+        editor = service.save(self.db, {"id": row["id"], "synthesis_remark": "编辑也能改"})
+        self.assertEqual(editor["synthesis_remark"], "编辑也能改")
+        self.assertEqual(editor["remark"], "检测还在")
+
+        pm = service.save(
+            self.db,
+            {"id": row["id"], "synthesis_remark": "PM也能改"},
+            created_by="别人",
+            scopes=frozenset({"pm"}),
+        )
+        self.assertEqual(pm["synthesis_remark"], "PM也能改")
+        with self.assertRaises(ForbiddenError):
+            service.save(self.db, {"id": row["id"], "remark": "PM不能借合成备注改检测备注"}, scopes=frozenset({"pm"}))
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, row["id"]).remark, "检测还在")
+
+        viewer = self._make_client({"discovery.page.synthesis_progress"})
+        ok = viewer.post(
+            "/api/discovery/synthesis-progress/save",
+            json={"id": row["id"], "synthesis_remark": "页面保存\n仍换行"},
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(ok.json()["data"]["synthesis_remark"], "页面保存\n仍换行")
+        self.assertEqual(ok.json()["data"]["remark"], "检测还在")
+        denied = viewer.post(
+            "/api/discovery/synthesis-progress/save",
+            json={"id": row["id"], "synthesis_remark": "旁注", "remark": "页面不能改检测备注"},
+        )
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.db.get(DiscoverySynthesisOrder, row["id"]).remark, "检测还在")
+        created = service.save(
+            self.db,
+            {
+                "order_kind": "常规合成",
+                "supply_mode": "合成到货",
+                "mouse_strain": "RN",
+                "target_name": "IL13",
+                "synthesis_remark": "新建也能写\n第二行",
+            },
+            created_by="张赞",
+            scopes=frozenset({"pm"}),
+            require_fields=True,
+        )
+        self.assertEqual(created["synthesis_remark"], "新建也能写\n第二行")
+        self.assertIsNone(created["remark"])
+        self.assertNotIn("synthesis_remark", service.HEADER_COLUMNS)
+        self.assertNotIn("synthesis_remark", {field for _, field in service.EXPORT_COLUMNS})
 

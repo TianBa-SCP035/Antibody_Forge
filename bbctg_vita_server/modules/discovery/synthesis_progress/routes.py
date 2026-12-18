@@ -194,7 +194,10 @@ def check_remote_orders(
     return success(_visible(result, _user_scopes(context)))
 
 
-@router.post("/save", dependencies=[require(*ANY_EDIT_PERMISSIONS, audit="保存合成与验证单")])
+@router.post(
+    "/save",
+    dependencies=[require(*ANY_EDIT_PERMISSIONS, SYNTHESIS_VIEW_PERMISSION, audit="保存合成与验证单")],
+)
 def save_synthesis_order(
     data: SynthesisSaveRequest,
     db: Session = Depends(get_db),
@@ -204,6 +207,9 @@ def save_synthesis_order(
     scopes = _user_scopes(context)
     payload = data.model_dump(exclude_unset=True)
     confirm_complete = bool(payload.pop("confirm_complete", False))
+    writable = {key for key in payload if key in service.FIELDS}
+    if not scopes and (payload.get("id") in (None, "") or writable != {service.SYNTHESIS_REMARK_FIELD}):
+        raise permission_denied(ANY_EDIT_PERMISSIONS[0])
     return _save_confirming(
         db,
         lambda: service.save(

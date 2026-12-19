@@ -122,12 +122,12 @@ test('只读附件弹窗保留预览和下载，不展示上传或删除', async
   const methods = options(dialog, 'methods', ['filesOf'], { slotShownKinds })
   const html = await render(dialog.template.content, {
     slots: group.slots, files: [file], previewFile: file, canManage: false, modelValue: true,
-    headline: '', row: { id: 1 }, title: group.label, loading: false,
+    headline: '', row: { id: 1 }, title: group.label, loading: false, bulkDrop: false,
   }, { methods: { ...methods, previewUrl: () => '/local-preview', onDirectory() {}, open() {} } })
   assert.match(html, /旧附件\.txt/)
   assert.match(html, /file-preview/)
   assert.match(html, /下载/)
-  assert.doesNotMatch(html, /上传文件|删除/)
+  assert.doesNotMatch(html, /上传文件|拖拽或点击上传|删除/)
 })
 
 test('附件切单、同单重开时旧请求和旧删除确认不得改写新详情', async () => {
@@ -139,7 +139,7 @@ test('附件切单、同单重开时旧请求和旧删除确认不得改写新�
   const vm = {
     row: { id: 1 }, modelValue: true, viewSeq: 0, canManage: true,
     $emit: (_event, data) => applied.push(data.files),
-    ...options(dialog, 'methods', ['open', 'remove', 'applyFiles'], {
+    ...options(dialog, 'methods', ['open', 'remove', 'applyFiles', 'resetBulkDrop'], {
       listSynthesisFiles: (id) => id === 1 ? pending.promise : second.promise,
       ElMessageBox: { confirm: () => confirm.promise },
       deleteSynthesisFile: () => assert.fail('已切单，不能继续删除'),

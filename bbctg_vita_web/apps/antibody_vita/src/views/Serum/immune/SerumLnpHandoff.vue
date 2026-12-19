@@ -166,9 +166,24 @@
             <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
           </template>
         </ElTableColumn>
-        <ElTableColumn column-key="remark" prop="remark" label="备注" min-width="160" show-overflow-tooltip>
+        <ElTableColumn column-key="remark" prop="remark" label="备注" min-width="180">
           <template #header>
             <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
+          </template>
+          <template #default="{ row }">
+            <OrderListCell
+              :model-value="String(row.remark ?? '')"
+              label="备注"
+              multiline
+              detail="auto"
+              :editable="canEditRemark(row)"
+              :maxlength="1000"
+              :detail-context="row.project_code || ''"
+              :detail-session="detailSession"
+              :save-detail="(value) => saveHandoffRemark(row, value)"
+              @update:model-value="row.remark = $event"
+              @commit="saveHandoffRemark(row)"
+            />
           </template>
         </ElTableColumn>
         <ElTableColumn :label="canEdit ? '操作' : '状态'" :width="canEdit && hasManualRows ? 160 : 96" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
@@ -290,6 +305,7 @@
             type="textarea"
             :autosize="{ minRows: 2, maxRows: 6 }"
             maxlength="1000"
+            :disabled="manualConfirmed"
             placeholder="备注"
           />
         </label>
@@ -324,7 +340,8 @@ import {
 
 import { notifyApiError, resolveUserMessage } from '#/api/errors'
 import { fetchSerumRecordedTargets } from '#/api/serum'
-import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff } from '#/api/serumLnpHandoff'
+import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff, saveSerumLnpHandoffRemark } from '#/api/serumLnpHandoff'
+import OrderListCell, { useOrderListDetailSession } from '#/views/MolecularCell/OrderListCell.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
 import { downloadListExcel, excelTimestamp } from '#/utils/downloadExcel'
@@ -451,8 +468,10 @@ export default {
     WorkbenchHeaderMenu,
     WorkbenchRowActionGroup,
     WorkbenchTableCard,
+    OrderListCell,
   },
   setup() {
+    const detailSession = useOrderListDetailSession()
     return {
       CircleCheck,
       Download,
@@ -460,6 +479,7 @@ export default {
       Plus,
       Refresh,
       Search,
+      detailSession,
       rnaKindPresets: ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA'],
       userStore: useUserStore(),
     }
@@ -479,7 +499,11 @@ export default {
       exporting: false,
       manualOpen: false,
       manualSourceKey: '',
+      manualConfirmed: false,
       manual: emptyManual(),
+      remarkBaseline: new Map(),
+      remarkSaves: new Map(),
+      remarkSaveFailed: new Set(),
       selectedKeys: [],
       listQuery: { sort_field: '', sort_dir: '', page: 1, limit: 20 },
       tableHeight: undefined,
@@ -699,6 +723,10 @@ export default {
         (data) => {
           this.rows = data?.items || []
           this.total = data?.total || 0
+          this.remarkSaveFailed = new Set()
+          this.remarkBaseline = new Map(
+            this.rows.filter((row) => row?.source_key).map((row) => [row.source_key, row.remark ?? '']),
+          )
           this.markListFetched()
         },
         '列表加载失败',
@@ -724,15 +752,72 @@ export default {
       if (row?.project_id == null || row.project_id === '') return
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
+    canEditRemark(row) {
+      return Boolean(this.canEdit && row?.source_key && !row.confirmed && !this.confirming && !this.adding)
+    },
+    remarkMaps() {
+      if (!(this.remarkBaseline instanceof Map)) this.remarkBaseline = new Map()
+      if (!(this.remarkSaves instanceof Map)) this.remarkSaves = new Map()
+      if (!(this.remarkSaveFailed instanceof Set)) this.remarkSaveFailed = new Set()
+    },
+    async saveHandoffRemark(row, value) {
+      if (!this.canEditRemark(row)) return false
+      this.remarkMaps()
+      if (this.remarkSaves.has(row.source_key)) {
+        const prior = await this.remarkSaves.get(row.source_key)
+        if (prior === false) return false
+      }
+      const next = value !== undefined ? value : (row.remark ?? '')
+      const expected = this.remarkBaseline.get(row.source_key) ?? ''
+      if (String(next ?? '') === String(expected ?? '')) return true
+      const job = (async () => {
+        try {
+          const saved = await saveSerumLnpHandoffRemark({
+            source_key: row.source_key,
+            week_start: this.weekStart,
+            remark: next === '' ? null : next,
+          })
+          const remark = saved?.remark ?? null
+          row.remark = remark
+          this.remarkBaseline.set(row.source_key, remark ?? '')
+          this.remarkSaveFailed.delete(row.source_key)
+          return true
+        } catch (error) {
+          row.remark = this.remarkBaseline.get(row.source_key) || null
+          this.remarkSaveFailed.add(row.source_key)
+          notifyApiError(error, { messages: { default: '保存备注失败' } })
+          return false
+        }
+      })()
+      this.remarkSaves.set(row.source_key, job)
+      try {
+        return await job
+      } finally {
+        if (this.remarkSaves.get(row.source_key) === job) this.remarkSaves.delete(row.source_key)
+      }
+    },
+    async flushRemarks() {
+      this.remarkMaps()
+      if (this.detailSession && !this.detailSession.canLeave()) return false
+      const active = typeof document !== 'undefined' ? document.activeElement : null
+      if (active && typeof active.blur === 'function') active.blur()
+      if (typeof this.$nextTick === 'function') await this.$nextTick()
+      const pending = [...this.remarkSaves.values()]
+      if (!pending.length) return true
+      const results = await Promise.all(pending)
+      return results.every((ok) => ok !== false)
+    },
     openManual() {
       if (!this.canEdit || this.adding || this.confirming) return
       this.manualSourceKey = ''
+      this.manualConfirmed = false
       this.manual = emptyManual()
       this.manualOpen = true
     },
     onManualRow(row) {
       if (!this.canEdit || this.adding || this.confirming || !row?.manual || !row.source_key) return
       this.manualSourceKey = row.source_key
+      this.manualConfirmed = Boolean(row.confirmed)
       this.manual = manualFromRow(row)
       this.manualOpen = true
     },
@@ -752,6 +837,7 @@ export default {
           project_code: projectCode,
         }
         if (editing) payload.source_key = this.manualSourceKey
+        if (this.manualConfirmed) delete payload.remark
         await addSerumLnpHandoff(payload)
         this.manualSourceKey = ''
         this.manual = emptyManual()
@@ -800,6 +886,17 @@ export default {
       if (!this.canEdit || this.adding) return
       const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
       if (!targets.length || this.confirming) return
+      this.remarkMaps()
+      if (!(await this.flushRemarks()) || targets.some((row) => this.remarkSaveFailed.has(row.source_key))) {
+        ElMessage.warning('备注还没保存好，先保存备注再确认')
+        return
+      }
+      for (const row of targets) {
+        if (!(await this.saveHandoffRemark(row))) {
+          ElMessage.warning('备注还没保存好，先保存备注再确认')
+          return
+        }
+      }
       const week = this.weekStart
       this.confirming = true
       this.confirmingKey = targets.length === 1 ? targets[0].source_key : ''

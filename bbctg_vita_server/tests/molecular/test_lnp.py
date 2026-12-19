@@ -2151,26 +2151,32 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.remark, "注")
 
     def test_manual_handoff_remark_writes_weekly_and_scheme_does_not(self):
-        self.db.add(SerumImmProject(
+        project = SerumImmProject(
             experiment_id="E-RM", project_code="P-SCHEME", target_name="VISTA", owner="王五",
             remark="方案项目备注",
-        ))
+        )
+        step = SerumImmStep(
+            experiment_id="E-RM", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            remark="方案步骤备注",
+        )
+        self.db.add(project)
         self.db.add(SerumImmMouse(
             experiment_id="E-RM", group_id="G1", mouse_count="10", cage_position="方案笼", remark="方案小鼠备注",
         ))
         self.db.add(SerumImmAntigen(
             experiment_id="E-RM", antigen_id="A1", antigen_name="h-LNP", antigen_type="LNP", species="人",
         ))
-        self.db.add(SerumImmStep(
-            experiment_id="E-RM", group_id="G1", antigen_id="A1", stage_name="一免",
-            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
-            remark="方案步骤备注",
-        ))
+        self.db.add(step)
         kept = MolecularLnpWeekly(
             source_key="old-remark-hand", week_start=date(2026, 12, 7), project_code="P-OLD",
             remark=None, status="已确认",
         )
-        self.db.add(kept)
+        confirmed_old = MolecularLnpWeekly(
+            source_key="2026-12-07|P-OLD2|2026-12-08|old-LNP", week_start=date(2026, 12, 7),
+            project_code="P-OLD2", remark=None, status="已确认",
+        )
+        self.db.add_all([kept, confirmed_old])
         self.db.commit()
 
         added = handoff.add_manual(self.db, {
@@ -2186,9 +2192,11 @@ class LnpServiceTests(DbTestCase):
         by_key = {item["source_key"]: item for item in listed["items"]}
         scheme = next(item for item in listed["items"] if item["project_code"] == "P-SCHEME")
         self.assertEqual(by_key[added["source_key"]]["remark"], "手填\n备注")
-        self.assertNotIn("remark", scheme)
+        self.assertEqual(scheme["remark"], "方案步骤备注")
+        self.assertNotEqual(scheme["remark"], "方案项目备注")
         hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         self.assertNotIn("P-HAND", [item["project_code"] for item in hidden["items"]])
+        self.assertNotIn("P-SCHEME", [item["project_code"] for item in hidden["items"]])
 
         with self.assertRaisesRegex(ValueError, "1000"):
             handoff.add_manual(self.db, {
@@ -2200,6 +2208,49 @@ class LnpServiceTests(DbTestCase):
         self.assertIsNone(self.db.scalar(
             select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-LONG")
         ))
+        with self.assertRaisesRegex(ValueError, "1000"):
+            handoff.save_handoff_remark(
+                self.db, scheme["source_key"], "2026-12-07", "备" * 1001, actor="王五",
+            )
+
+        saved_scheme = handoff.save_handoff_remark(
+            self.db, scheme["source_key"], "2026-12-07", " 中转\n改过 ", actor="王五",
+        )
+        self.assertEqual(saved_scheme["remark"], "中转\n改过")
+        self.db.refresh(step)
+        self.db.refresh(project)
+        self.assertEqual(step.remark, "方案步骤备注")
+        self.assertEqual(project.remark, "方案项目备注")
+        listed_again = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        scheme_again = next(item for item in listed_again["items"] if item["project_code"] == "P-SCHEME")
+        self.assertEqual(scheme_again["remark"], "中转\n改过")
+        self.assertIsNone(self.db.scalar(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"])
+        ))
+        stub = self.db.scalar(select(MolecularLnpWeekly).where(
+            MolecularLnpWeekly.source_key == f"handoff-remark|{scheme['source_key']}"
+        ))
+        self.assertEqual(stub.status, "待确认")
+        self.assertEqual(stub.remark, "中转\n改过")
+        self.assertIsNone(stub.owner_name)
+        generated = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertEqual(generated["created"], 0)
+        self.assertIsNone(self.db.scalar(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"])
+        ))
+        hidden_pending = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertNotIn("P-SCHEME", [item["project_code"] for item in hidden_pending["items"]])
+
+        cleared_scheme = handoff.save_handoff_remark(
+            self.db, scheme["source_key"], "2026-12-07", " \n ", actor="王五",
+        )
+        self.assertIsNone(cleared_scheme["remark"])
+        listed_cleared = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        self.assertIsNone(next(item for item in listed_cleared["items"] if item["project_code"] == "P-SCHEME")["remark"])
+        restored = handoff.save_handoff_remark(
+            self.db, scheme["source_key"], "2026-12-07", "确认前备注", actor="王五",
+        )
+        self.assertEqual(restored["remark"], "确认前备注")
 
         confirmed = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
         self.assertEqual(confirmed["status"], "已确认")
@@ -2209,61 +2260,201 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(shown["remark"], "手填\n备注")
 
         scheme_saved = handoff.confirm_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
-        self.assertIsNone(scheme_saved["remark"])
+        self.assertEqual(scheme_saved["remark"], "确认前备注")
         scheme_row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"]))
-        self.assertIsNone(scheme_row.remark)
+        self.assertEqual(scheme_row.remark, "确认前备注")
+        self.assertIsNone(self.db.scalar(select(MolecularLnpWeekly).where(
+            MolecularLnpWeekly.source_key == f"handoff-remark|{scheme['source_key']}"
+        )))
+        weekly_scheme = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertEqual(
+            next(item for item in weekly_scheme["items"] if item["project_code"] == "P-SCHEME")["remark"],
+            "确认前备注",
+        )
         scheme_row.remark = "每周后写"
         self.db.commit()
         again_scheme = handoff.confirm_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
         self.assertEqual(again_scheme["remark"], "每周后写")
         self.db.refresh(scheme_row)
         self.assertEqual(scheme_row.remark, "每周后写")
+        listed_confirmed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        self.assertEqual(
+            next(item for item in listed_confirmed["items"] if item["project_code"] == "P-SCHEME")["remark"],
+            "每周后写",
+        )
+        with self.assertRaisesRegex(ValueError, "确认后不能再改备注"):
+            handoff.save_handoff_remark(
+                self.db, scheme["source_key"], "2026-12-07", "确认后再改", actor="王五",
+            )
+        self.db.refresh(scheme_row)
+        self.assertEqual(scheme_row.remark, "每周后写")
 
-        edited = handoff.add_manual(self.db, {
-            "source_key": added["source_key"],
-            "week_start": "2026-12-07",
-            "order_kind": "常规",
-            "project_code": "P-HAND",
-            "single_amount": "8",
-            "remark": "改过\n备注",
-        }, actor="王五")
-        self.assertTrue(edited["confirmed"])
-        self.assertEqual(edited["remark"], "改过\n备注")
-        self.db.refresh(self.db.get(MolecularLnpWeekly, confirmed["id"]))
+        with self.assertRaisesRegex(ValueError, "确认后不能再改备注"):
+            handoff.add_manual(self.db, {
+                "source_key": added["source_key"],
+                "week_start": "2026-12-07",
+                "order_kind": "常规",
+                "project_code": "P-HAND",
+                "single_amount": "8",
+                "remark": "改过\n备注",
+            }, actor="王五")
+        with self.assertRaisesRegex(ValueError, "确认后不能再改备注"):
+            handoff.save_handoff_remark(
+                self.db, added["source_key"], "2026-12-07", "改过\n备注", actor="王五",
+            )
         row = self.db.get(MolecularLnpWeekly, confirmed["id"])
         self.assertEqual(row.status, "已确认")
-        self.assertEqual(row.remark, "改过\n备注")
-        weekly_again = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
-        self.assertEqual(
-            next(item for item in weekly_again["items"] if item["project_code"] == "P-HAND")["remark"],
-            "改过\n备注",
-        )
+        self.assertEqual(row.remark, "手填\n备注")
 
         omitted = handoff.add_manual(self.db, {
             "source_key": added["source_key"],
             "week_start": "2026-12-07",
             "order_kind": "常规",
             "project_code": "P-HAND",
-            "single_amount": "8",
+            "single_amount": "9",
         }, actor="王五")
-        self.assertEqual(omitted["remark"], "改过\n备注")
-        cleared = handoff.add_manual(self.db, {
-            "source_key": added["source_key"],
-            "week_start": "2026-12-07",
-            "order_kind": "常规",
-            "project_code": "P-HAND",
-            "single_amount": "8",
-            "remark": " \n ",
-        }, actor="王五")
-        self.assertIsNone(cleared["remark"])
-        reconfirm = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
-        self.assertIsNone(reconfirm["remark"])
+        self.assertEqual(omitted["remark"], "手填\n备注")
+        self.assertEqual(omitted["single_amount"], "9")
         self.db.refresh(kept)
+        self.db.refresh(confirmed_old)
         self.assertIsNone(kept.remark)
+        self.assertIsNone(confirmed_old.remark)
 
         output, _filename = handoff.export_handoff(self.db, "2026-12-07", [added["source_key"]])
         headers = [cell.value for cell in load_workbook(output).active[1]]
         self.assertNotIn("备注", headers)
+
+    def test_scheme_handoff_remark_uses_step_and_skips_confirmed_old_rows(self):
+        self.db.add(SerumImmProject(
+            experiment_id="E-RM2", project_code="P-STEP", target_name="VISTA", owner="王五",
+            remark="项目备注不带",
+        ))
+        self.db.add(SerumImmMouse(experiment_id="E-RM2", group_id="G1", mouse_count="4", cage_position="笼"))
+        self.db.add(SerumImmMouse(experiment_id="E-RM2", group_id="G2", mouse_count="6", cage_position="笼2"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-RM2", antigen_id="A1", antigen_name="h-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-RM2", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            remark=" 步骤甲 ",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-RM2", group_id="G2", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            remark="步骤乙",
+        ))
+        self.db.add(SerumImmProject(
+            experiment_id="E-RM3", project_code="P-SAME", target_name="PD1", owner="王五",
+            remark="另一项目备注",
+        ))
+        self.db.add(SerumImmMouse(experiment_id="E-RM3", group_id="G1", mouse_count="3", cage_position="笼3"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-RM3", antigen_id="A1", antigen_name="p-LNP", antigen_type="LNP", species="鼠",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-RM3", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="2ug", injection_volume="50ul", date_actual="2026-12-09",
+            remark="同一步骤备注",
+        ))
+        self.db.add(SerumImmProject(
+            experiment_id="E-RM4", project_code="P-OK", target_name="CD3", owner="王五",
+            remark="项目备注仍不带",
+        ))
+        self.db.add(SerumImmMouse(experiment_id="E-RM4", group_id="G1", mouse_count="2", cage_position="笼4"))
+        self.db.add(SerumImmMouse(experiment_id="E-RM4", group_id="G2", mouse_count="2", cage_position="笼5"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-RM4", antigen_id="A1", antigen_name="c-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-RM4", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="1ug", injection_volume="10ul", date_actual="2026-12-10",
+            remark=" 一致备注 ",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-RM4", group_id="G2", antigen_id="A1", stage_name="一免",
+            antigen_dose="1ug", injection_volume="10ul", date_actual="2026-12-10",
+            remark="一致备注",
+        ))
+        old = MolecularLnpWeekly(
+            source_key="2026-12-07|P-SAME|2026-12-09|p-LNP",
+            week_start=date(2026, 12, 7),
+            project_code="P-SAME",
+            remark=None,
+            status="已确认",
+        )
+        self.db.add(old)
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        by_code = {item["project_code"]: item for item in listed["items"]}
+        self.assertIsNone(by_code["P-STEP"]["remark"])
+        self.assertIsNone(by_code["P-SAME"]["remark"])
+        self.assertEqual(by_code["P-OK"]["remark"], "一致备注")
+        confirmed = handoff.confirm_handoff(self.db, by_code["P-STEP"]["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertIsNone(confirmed["remark"])
+        agreed = handoff.confirm_handoff(self.db, by_code["P-OK"]["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(agreed["remark"], "一致备注")
+        self.db.refresh(old)
+        self.assertIsNone(old.remark)
+        self.assertEqual(old.status, "已确认")
+        listed_after = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        same = next(item for item in listed_after["items"] if item["project_code"] == "P-SAME")
+        self.assertTrue(same["confirmed"])
+        self.assertIsNone(same["remark"])
+
+    def test_handoff_remark_stub_skipped_by_yield_and_dropped_when_scheme_leaves(self):
+        self._scheme()
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        scheme = next(item for item in listed["items"] if item["project_code"] == "P1")
+        handoff.save_handoff_remark(
+            self.db, scheme["source_key"], "2026-12-07", "先改备注", actor="李婉绮",
+        )
+        stub_key = f"handoff-remark|{scheme['source_key']}"
+        stub = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == stub_key))
+        self.assertIsNotNone(stub)
+        kept = MolecularLnpWeekly(
+            source_key="week-keep",
+            week_start=date(2026, 12, 7),
+            project_code="P-KEEP",
+            dose_date=date(2026, 12, 8),
+            target_name="VISTA",
+            species="人",
+            single_amount="10",
+            lipid="SM102",
+            antigen_name="h-LNP",
+            segment_choice="S1",
+            status="已确认",
+        )
+        self.db.add(kept)
+        self.db.commit()
+
+        calculated = weekly_service.calculate_week(self.db, "2026-12-07")
+        self.assertEqual(calculated["calculated"], 1)
+        self.assertEqual(calculated["failed"], [])
+        self.db.refresh(kept)
+        self.db.refresh(stub)
+        self.assertEqual(kept.mrna_amount, "166")
+        self.assertIsNone(stub.mrna_amount)
+
+        checkout = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静")
+        self.assertTrue(all(note.get("project_code") for note in checkout["notes"]))
+        self.assertNotIn(None, [note.get("project_code") for note in checkout["notes"]])
+        self.db.refresh(stub)
+        self.assertIsNone(stub.checkout_request_nos)
+
+        for step in self.db.scalars(select(SerumImmStep).where(SerumImmStep.experiment_id == "P101")).all():
+            if str(step.date_actual or "") == "2026-12-08":
+                step.date_actual = "2026-12-15"
+        self.db.commit()
+        left = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        self.assertNotIn("P1", [item["project_code"] for item in left["items"]])
+        self.assertIsNone(self.db.scalar(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == stub_key)
+        ))
+        self.db.refresh(kept)
+        self.assertEqual(kept.remark, None)
+        self.assertEqual(kept.status, "已确认")
 
     def test_export_handoff_writes_filtered_rows_in_given_order(self):
         self.db.add(SerumImmProject(experiment_id="E-EX1", project_code="P-EX1", target_name="PD1", owner="王五"))
@@ -4055,9 +4246,13 @@ class LnpServiceTests(DbTestCase):
             "lipid": "Z1", "other_component": "ATP",
         })
         listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        handoff.save_handoff_remark(
+            self.db, listed["items"][0]["source_key"], "2026-12-07", "先改备注", actor="李婉绮",
+        )
         saved = handoff.confirm_handoff(self.db, listed["items"][0]["source_key"], "2026-12-07", actor="李婉绮")
         row = self.db.get(MolecularLnpWeekly, saved["id"])
         self.assertEqual(row.lipid, "Z1")
+        self.assertEqual(row.remark, "先改备注")
         row.qc_encapsulation = "包"
         row.qc_particle_size = "径"
         row.remark = "注"

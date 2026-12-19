@@ -1,6 +1,6 @@
 """免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
 
-手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。手填备注写入这一行每周备注，方案备注不带。点手填行可以再改，方案带出的行不能改。
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。未确认行可在备注栏改备注；方案行默认带步骤备注，不带项目备注。确认后以当时备注写入每周，之后不能再改。点手填行可以再改其它字，方案带出的行其它列不能改。
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from modules.molecular_cell.lnp.drafts import MANUAL_KINDS, is_manual_key, manua
 from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
 from modules.molecular_cell.lnp.weekly_service import (
+    HANDOFF_REMARK_STUB,
     STATUS_DONE,
     STATUS_OPEN,
     _REMARK,
@@ -27,6 +28,7 @@ from modules.molecular_cell.lnp.weekly_service import (
     _clamp_weekly,
     _yield_inputs_changed,
     attach_type_mismatch,
+    is_handoff_remark_stub,
     parse_week_start,
     push_yield,
 )
@@ -37,6 +39,7 @@ from utils.workbench_queue import lock_queue
 _W = MolecularLnpWeekly
 HANDOFF_ALL = "李婉绮"
 _DEMAND = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_REMARK_STUB = HANDOFF_REMARK_STUB
 
 
 def week_span_label(monday: date) -> str:
@@ -78,14 +81,43 @@ def _keyed(drafts: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
     return keyed
 
 
+def _drop_orphan_remark_stubs(db: Session, monday: date, live_keys: set[str]) -> None:
+    """方案行离开本周后，对应的未确认备注占位不再留着。"""
+    stubs = [
+        row for row in db.scalars(select(_W).where(_W.week_start == monday)).all()
+        if is_handoff_remark_stub(row.source_key)
+    ]
+    gone = [
+        row for row in stubs
+        if str(row.source_key or "")[len(_REMARK_STUB):] not in live_keys
+    ]
+    if not gone:
+        return
+    lock_queue(db, _W)
+    for row in gone:
+        current = db.get(_W, row.id)
+        if current is None or not is_handoff_remark_stub(current.source_key):
+            continue
+        original = str(current.source_key or "")[len(_REMARK_STUB):]
+        if original not in live_keys:
+            db.delete(current)
+    db.commit()
+
+
 def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dict[str, Any]:
     monday = _handoff_monday(week_start)
     keyed = _keyed(_drafts_for(db, monday))
+    _drop_orphan_remark_stubs(db, monday, {skey for skey, _draft in keyed})
     keys = [skey for skey, _draft in keyed]
     existing = {
         row.source_key: row
         for row in db.scalars(select(_W).where(_W.source_key.in_(keys))).all()
     } if keys else {}
+    stub_keys = [_stub_key(skey) for skey in keys]
+    stubs = {
+        row.source_key: row
+        for row in db.scalars(select(_W).where(_W.source_key.in_(stub_keys))).all()
+    } if stub_keys else {}
     items = []
     for skey, draft in keyed:
         row = existing.get(skey)
@@ -107,6 +139,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "other_component": draft.get("other_component"),
             "rna_kind": draft.get("rna_kind"),
             "segment_choice": draft.get("segment_choice"),
+            "remark": _scheme_remark(row, draft, confirmed, stubs.get(_stub_key(skey))),
             "antigen_name": draft.get("antigen_name"),
             "confirmed": confirmed,
             "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
@@ -136,6 +169,41 @@ def _demand_text(value: Any) -> str | None:
     if number is None or number < 0:
         raise ValueError("免疫总量要写成数字")
     return _clamp_weekly("single_amount", format_quantity(number))
+
+
+def _clean_remark(value: Any) -> str | None:
+    return clean_field(_REMARK, value, keep_breaks=True)
+
+
+def _shown_remark(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def _stub_key(source_key: str) -> str:
+    key = f"{_REMARK_STUB}{source_key}"
+    if len(key) > 512:
+        raise ValueError("这一周没有这条")
+    return key
+
+
+def _scheme_remark(
+    row: _W | None, draft: dict[str, Any], confirmed: bool, stub: _W | None = None,
+) -> str | None:
+    """已确认只看每周行上的备注。未确认若中转改过就用改过的字，否则带步骤备注。"""
+    if confirmed:
+        return _shown_remark(None if row is None else row.remark)
+    if row is not None and row.remark is not None:
+        return _shown_remark(row.remark)
+    if stub is not None and stub.remark is not None:
+        return _shown_remark(stub.remark)
+    return _shown_remark(draft.get("remark"))
+
+
+def _override_remark(cleaned: str | None) -> str:
+    """未确认方案行用空串表示人已经改过并清空，避免刷新后又带回步骤备注。"""
+    return "" if cleaned is None else cleaned
 
 
 def _manual_rows(db: Session, monday: date) -> list[_W]:
@@ -218,7 +286,7 @@ def _manual_fields(data: dict[str, Any], actor: str | None, *, creating: bool) -
     elif creating:
         fields["owner_name"] = _clamp_weekly("owner_name", name)
     if creating or "remark" in data:
-        fields["remark"] = clean_field(_REMARK, data.get("remark"), keep_breaks=True)
+        fields["remark"] = _clean_remark(data.get("remark"))
     return fields
 
 
@@ -262,6 +330,10 @@ def _update_manual(db: Session, data: dict[str, Any], source_key: str, actor: st
     row = db.scalar(select(_W).where(_W.source_key == source_key).with_for_update())
     if row is None or row.week_start != monday or not is_manual_key(row.source_key):
         raise ValueError("这一周没有这条")
+    if row.status == STATUS_DONE and "remark" in fields and fields["remark"] != row.remark:
+        raise ValueError("确认后不能再改备注")
+    if row.status == STATUS_DONE:
+        fields.pop("remark", None)
     new_key = _retag_manual_key(row.source_key, kind)
     if new_key != row.source_key:
         taken = db.scalar(select(_W.id).where(_W.source_key == new_key))
@@ -295,6 +367,54 @@ def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | Non
     return row.to_dict()
 
 
+def save_handoff_remark(
+    db: Session, source_key: Any, week_start: Any, remark: Any, actor: str | None = None,
+) -> dict[str, Any]:
+    """未确认行在中转备注栏改字。只改这一行每周备注，不写回步骤或项目备注。确认后拒绝。"""
+    monday = _handoff_monday(week_start)
+    wanted = _clamp_weekly("source_key", source_key)
+    if not wanted:
+        raise ValueError("这一周没有这条")
+    cleaned = _clean_remark(remark)
+    name = (actor or "").strip()
+    if not name:
+        raise ValueError("先登录再改备注")
+    if is_manual_key(wanted):
+        lock_queue(db, _W)
+        row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+        if row is None or row.week_start != monday or not is_manual_key(row.source_key):
+            raise ValueError("这一周没有这条")
+        if row.status == STATUS_DONE:
+            raise ValueError("确认后不能再改备注")
+        row.remark = cleaned
+        db.commit()
+        db.refresh(row)
+        return _manual_item(row, name)
+    draft = next((item for skey, item in _keyed(_drafts_for(db, monday)) if skey == wanted), None)
+    if draft is None:
+        raise ValueError("这一周没有这条")
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+    if row is not None and row.status == STATUS_DONE:
+        raise ValueError("确认后不能再改备注")
+    stored = _override_remark(cleaned)
+    if row is None:
+        stub_key = _stub_key(wanted)
+        stub = db.scalar(select(_W).where(_W.source_key == stub_key).with_for_update())
+        if stub is None:
+            db.add(_W(source_key=stub_key, week_start=monday, status=STATUS_OPEN, remark=stored))
+        else:
+            stub.remark = stored
+    else:
+        row.remark = stored
+    db.commit()
+    listed = list_handoff(db, monday.isoformat(), viewer=name)
+    item = next((entry for entry in listed["items"] if entry.get("source_key") == wanted), None)
+    if item is None:
+        raise ValueError("这一周没有这条")
+    return item
+
+
 def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | None = None) -> dict[str, Any]:
     monday = _handoff_monday(week_start)
     wanted = _clamp_weekly("source_key", source_key)
@@ -307,6 +427,7 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
         raise ForbiddenError("只能确认自己负责的行")
     lock_queue(db, _W)
     row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+    stub = db.scalar(select(_W).where(_W.source_key == _stub_key(wanted)).with_for_update())
     if row is not None and row.status == STATUS_DONE:
         return row.to_dict()
     created = row is None
@@ -323,6 +444,9 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
         row.mrna_volume = None
     row.rna_kind = _clamp_weekly("rna_kind", draft.get("rna_kind"))
     row.segment_choice = _clamp_weekly("segment_choice", draft.get("segment_choice"))
+    row.remark = _clean_remark(_scheme_remark(row, draft, False, stub))
+    if stub is not None:
+        db.delete(stub)
     name = (actor or "").strip()
     row.status = STATUS_DONE
     row.confirmed_by = name or None

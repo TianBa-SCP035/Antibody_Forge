@@ -14,6 +14,10 @@ export function addSerumLnpHandoff(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/manual`, data, skipGlobalErrorHandler);
 }
 
+export function saveSerumLnpHandoffRemark(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/remark`, data, skipGlobalErrorHandler);
+}
+
 export function exportSerumLnpHandoff(data: Record<string, unknown>) {
   return requestClient.download(`${BASE}/export`, {
     data,

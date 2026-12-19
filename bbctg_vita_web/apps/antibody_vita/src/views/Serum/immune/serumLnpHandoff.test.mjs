@@ -14,10 +14,11 @@ const script = descriptor.script.content.slice(imports.at(-1).end).replace('expo
 
 function handoff(mocks) {
   const page = runInNewContext(`${script}\npage`, {
-    ...Object.fromEntries(stubs), ElMessage: { success() {} }, ...mocks,
+    ...Object.fromEntries(stubs), ElMessage: { success() {}, warning() {} }, notifyApiError() {}, ...mocks,
   })
   return {
     ...page.methods, canEdit: true, weekStart: '2026-12-14', confirming: false, adding: false,
+    remarkBaseline: new Map(), remarkSaves: new Map(), remarkSaveFailed: new Set(),
     getList: async () => {},
   }
 }
@@ -28,10 +29,12 @@ test('可编辑但无法确认的行也显示待确认', () => {
   assert.match(source, /v-else class="done-text"[^>]*>待确认/)
 })
 
-test('手填弹窗和中转列表有备注，方案行不靠点开填写', () => {
+test('手填弹窗和中转列表有备注，未确认行在备注栏直接填', () => {
   const source = descriptor.template.content
   assert.match(source, /column-key="remark"[^>]*label="备注"/)
+  assert.match(source, /<OrderListCell[\s\S]*label="备注"[\s\S]*:editable="canEditRemark\(row\)"[\s\S]*:maxlength="1000"/)
   assert.match(source, /v-model="manual\.remark"[\s\S]*type="textarea"[\s\S]*maxlength="1000"/)
+  assert.match(source, /:disabled="manualConfirmed"/)
   assert.match(source, /:title="manualSourceKey \? '修改项目' : '加入项目'"/)
   assert.match(source, /v-if="canEdit && row\.manual && row\.source_key"/)
   const dialog = source.match(/<ElDialog[\s\S]*?<\/ElDialog>/)[0]
@@ -71,6 +74,44 @@ test('关闭或取消不一致提示时整批不提交；重试明确继续仅�
   assert.deepEqual(sent, [])
   await Promise.all([vm.confirmRows(rows), vm.confirmRows(rows)])
   assert.deepEqual(sent, ['A', 'B'])
+})
+
+test('确认前等备注保存完，保存失败就不确认', async () => {
+  let release
+  const saved = []
+  const confirmed = []
+  const vm = handoff({
+    ElMessage: { success() {}, warning() {} },
+    saveSerumLnpHandoffRemark: async (data) => {
+      saved.push(data.remark)
+      await new Promise((resolve) => { release = resolve })
+      return { remark: data.remark }
+    },
+    confirmSerumLnpHandoff: async (data) => confirmed.push(data.source_key),
+  })
+  const row = { source_key: 'A', remark: '新备注', can_confirm: true, confirmed: false }
+  const saving = vm.saveHandoffRemark(row)
+  const confirming = vm.confirmRows([row])
+  await Promise.resolve()
+  assert.deepEqual(confirmed, [])
+  release()
+  await saving
+  await confirming
+  assert.deepEqual(saved, ['新备注'])
+  assert.deepEqual(confirmed, ['A'])
+
+  const failed = []
+  const blocked = handoff({
+    ElMessage: { success() {}, warning(text) { failed.push(text) } },
+    saveSerumLnpHandoffRemark: async () => { throw new Error('保存失败') },
+    confirmSerumLnpHandoff: async (data) => failed.push(data.source_key),
+    notifyApiError() {},
+  })
+  blocked.remarkBaseline = new Map([['B', '']])
+  const bad = { source_key: 'B', remark: '未存上', can_confirm: true, confirmed: false }
+  assert.equal(await blocked.saveHandoffRemark(bad), false)
+  await blocked.confirmRows([bad])
+  assert.deepEqual(failed, ['备注还没保存好，先保存备注再确认'])
 })
 
 test('手填保存重复点击只提交一次，导出仅包含当前筛选中已勾选的行', async () => {

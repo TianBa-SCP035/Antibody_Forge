@@ -80,6 +80,7 @@ _CHECKOUT_NOS_LIMIT = 2000
 STATUS_OPEN = "待确认"
 STATUS_DONE = "已确认"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
+HANDOFF_REMARK_STUB = "handoff-remark|"
 # 显示名已核对唯一：杨静 id 42 / BJ1404，梁晓东 id 863 / BJ2300。
 CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
 # 驳回只认工号，各一条在职账号。不新建权限码，也不看 molecular.lnp.manage。
@@ -109,6 +110,14 @@ def _current_monday() -> date:
     if today.weekday() >= 5:
         return monday + timedelta(days=7)
     return monday
+
+
+def is_handoff_remark_stub(source_key: Any) -> bool:
+    return str(source_key or "").startswith(HANDOFF_REMARK_STUB)
+
+
+def _without_remark_stubs(rows: list[_W]) -> list[_W]:
+    return [row for row in rows if not is_handoff_remark_stub(row.source_key)]
 
 
 def parse_week_start(value: Any) -> date:
@@ -268,12 +277,12 @@ def _stats(db: Session, data: dict[str, Any], monday: date, viewer: str | None =
 
 def fill_blank_owners(db: Session, monday: date) -> None:
     """未确认且负责人为空的行，按当周草稿补上。已确认的不改。对不上或负责人为空仍空着。"""
-    rows = db.scalars(select(_W).where(
+    rows = _without_remark_stubs(list(db.scalars(select(_W).where(
         _W.week_start == monday,
         _W.status != STATUS_DONE,
         ~_W.source_key.like("manual|%"),
         or_(_W.owner_name.is_(None), _W.owner_name == ""),
-    )).all()
+    )).all()))
     if not rows:
         return
     codes: set[str] = set()
@@ -604,6 +613,7 @@ def _pending_query(monday: date, name: str):
             _W.status.in_((STATUS_OPEN, "未确认")),
             _W.owner_name == name,
             ~_W.source_key.like("manual|%"),
+            ~_W.source_key.startswith(HANDOFF_REMARK_STUB, autoescape=True),
         )
         .order_by(_W.id.asc())
         .execution_options(populate_existing=True)
@@ -976,7 +986,9 @@ def import_qc(db: Session, content: bytes, filename: str, week_start: Any) -> di
     indexes = _header_indexes(numbered[0][1], QC_IMPORT_HEADERS)
     monday = parse_week_start(week_start)
     lock_queue(db, _W)
-    existing = db.scalars(select(_W).where(_W.week_start == monday).with_for_update()).all()
+    existing = _without_remark_stubs(list(
+        db.scalars(select(_W).where(_W.week_start == monday).with_for_update()).all()
+    ))
     grouped: dict[tuple[str, date, str, str], list[_W]] = {}
     for row in existing:
         if row.dose_date is None:
@@ -1094,9 +1106,9 @@ def _formula_plans(items: list[dict[str, Any]]) -> tuple[list[tuple[str, str | N
 
 def list_formulas(db: Session, week_start: Any) -> dict[str, Any]:
     monday = parse_week_start(week_start)
-    week_rows = db.scalars(
+    week_rows = _without_remark_stubs(list(db.scalars(
         select(_W).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
-    ).all()
+    ).all()))
     week_lipids: list[str] = []
     seen: set[str] = set()
     for row in week_rows:
@@ -1148,9 +1160,9 @@ def calculate_week(db: Session, week_start: Any, formulas: list[dict[str, Any]] 
     monday = parse_week_start(week_start)
     saved = save_formulas(db, formulas) if formulas is not None else {"formula_errors": []}
     lock_queue(db, _W)
-    rows = list(db.scalars(
+    rows = _without_remark_stubs(list(db.scalars(
         select(_W).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
-    ).all())
+    ).all()))
     drafts = _draft_map(db, monday)
     stocks = list(db.scalars(select(_S)).all())
     calculated = 0
@@ -1518,9 +1530,13 @@ def checkout_week(db: Session, week_start: Any, applicant: str | None = None) ->
     monday = parse_week_start(week_start)
     lock_queue(db, _W)
     drafts = _draft_map(db, monday)
-    row_ids = list(db.scalars(
-        select(_W.id).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
-    ).all())
+    row_ids = [
+        int(row_id)
+        for row_id, source_key in db.execute(
+            select(_W.id, _W.source_key).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
+        ).all()
+        if not is_handoff_remark_stub(source_key)
+    ]
     created = 0
     notes: list[dict[str, Any]] = []
     for row_id in row_ids:

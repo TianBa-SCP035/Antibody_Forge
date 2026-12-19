@@ -28,6 +28,13 @@ class ConfirmRequest(BaseModel):
     week_start: str | None = None
 
 
+class RemarkRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    source_key: str
+    week_start: str | None = None
+    remark: str | None = None
+
+
 class ExportRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     week_start: str | None = None
@@ -79,6 +86,19 @@ def add_manual(
 ) -> dict:
     return success(handoff.add_manual(
         db, data.model_dump(exclude_unset=True), actor=_viewer_name(current_user),
+    ))
+
+
+@router.post("/remark", dependencies=[
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("保存免疫LNP中转备注", "lnp_handoff"),
+])
+def save_remark(
+    data: RemarkRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(handoff.save_handoff_remark(
+        db, data.source_key, data.week_start, data.remark, actor=_viewer_name(current_user),
     ))
 
 

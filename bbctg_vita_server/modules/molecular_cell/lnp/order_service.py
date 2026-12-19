@@ -822,6 +822,7 @@ def _scheme_dicts(
             "segment_choice": row.segment_choice,
             "date_actual": row.date_actual,
             "stage_name": row.stage_name,
+            "remark": row.remark,
         }
         for row in step_rows
     ]

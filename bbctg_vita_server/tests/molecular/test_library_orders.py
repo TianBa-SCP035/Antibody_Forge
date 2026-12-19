@@ -951,6 +951,104 @@ class LibraryOrderTests(DbTestCase):
                     0,
                 )
 
+    def test_delete_one_inbound_image_keeps_row_location_and_status(self):
+        import io
+        import tempfile
+
+        from fastapi import UploadFile
+
+        from core.config import get_settings
+
+        first = self._wait_inbound("IMGDEL1")
+        service.save(self.db, {"id": first["id"], "library_batch_no": "BATCH-DEL"})
+        second = self._wait_inbound("IMGDEL2")
+        service.save(self.db, {"id": second["id"], "library_batch_no": "BATCH-DEL"})
+        inbound.inbound_checked(self.db, [first["id"], second["id"]])
+        listed = next(group for group in inbound.list_records(self.db)["groups"] if not group["legacy"])
+        click_key = listed["batch_key"]
+        image_key = inbound.library_batch_image_key(click_key, "BATCH-DEL")
+        inbound_ids = {item["inbound_id"] for item in listed["items"]}
+        first_fridge = self.db.get(MolecularLibraryOrder, first["id"]).fridge_location
+        second_fridge = self.db.get(MolecularLibraryOrder, second["id"]).fridge_location
+        first_location = self.db.get(MolecularLibraryOrder, first["id"]).library_location
+        second_location = self.db.get(MolecularLibraryOrder, second["id"]).library_location
+
+        def upload(name, content):
+            return UploadFile(filename=name, file=io.BytesIO(content))
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(get_settings(), "repository_root", temp_dir), patch.object(
+                inbound, "decrypt_upload_file_if_available", return_value=False
+            ):
+                saved = inbound.upload_images(
+                    self.db,
+                    image_key,
+                    [upload("keep.png", b"png-keep"), upload("drop.png", b"png-drop")],
+                )
+                inbound.upload_images(self.db, click_key, [upload("day.png", b"png-day")])
+                self.db.expire_all()
+                self.assertEqual(self.db.get(MolecularLibraryOrder, first["id"]).status, service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, second["id"]).status, service.STATUS_AWAIT_HANDOFF)
+                keep_id = saved["images"][0]["id"]
+                drop_id = saved["images"][1]["id"]
+                drop_path = inbound.image_file(self.db, drop_id)[1]
+                keep_path = inbound.image_file(self.db, keep_id)[1]
+                self.assertTrue(drop_path.is_file())
+                removed = inbound.delete_image(self.db, drop_id)
+                self.assertEqual(removed["id"], drop_id)
+                self.assertEqual(removed["original_name"], "drop.png")
+                self.assertIsNone(self.db.get(MolecularLibraryInboundImage, drop_id))
+                self.assertIsNotNone(self.db.get(MolecularLibraryInboundImage, keep_id))
+                self.assertFalse(drop_path.is_file())
+                self.assertTrue(keep_path.is_file())
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    1,
+                )
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=click_key).count(),
+                    1,
+                )
+                self.assertEqual(
+                    {row.id for row in self.db.query(MolecularLibraryInbound).filter_by(batch_key=click_key)},
+                    inbound_ids,
+                )
+                self.db.expire_all()
+                opened = self.db.get(MolecularLibraryOrder, first["id"])
+                other = self.db.get(MolecularLibraryOrder, second["id"])
+                self.assertEqual(opened.status, service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(other.status, service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(opened.fridge_location, first_fridge)
+                self.assertEqual(other.fridge_location, second_fridge)
+                self.assertEqual(opened.library_location, first_location)
+                self.assertEqual(other.library_location, second_location)
+                self.assertEqual(opened.library_batch_no, "BATCH-DEL")
+                last = inbound.delete_image(self.db, keep_id)
+                self.assertEqual(last["original_name"], "keep.png")
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=image_key).count(),
+                    0,
+                )
+                self.db.expire_all()
+                self.assertEqual(self.db.get(MolecularLibraryOrder, first["id"]).status, service.STATUS_AWAIT_HANDOFF)
+                self.assertEqual(self.db.get(MolecularLibraryOrder, first["id"]).fridge_location, first_fridge)
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInbound).filter_by(batch_key=click_key).count(),
+                    2,
+                )
+                plate_only = frozenset({service.BUILD_PLATE})
+                day_id = (
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=click_key).one().id
+                )
+                with self.assertRaises(NotFoundError):
+                    inbound.delete_image(self.db, day_id, scope=plate_only)
+                self.assertEqual(
+                    self.db.query(MolecularLibraryInboundImage).filter_by(batch_key=click_key).count(),
+                    1,
+                )
+                with self.assertRaises(NotFoundError):
+                    inbound.delete_image(self.db, 999999)
+
     def test_delete_removes_inbound_rows_and_keeps_shared_batch(self):
         first = self._wait_inbound("DEL1")
         second = self._wait_inbound("DEL2")
@@ -4670,6 +4768,7 @@ class LibraryOrdersHttpPermissionTests(unittest.TestCase):
         ):
             self.assertEqual(reader.post(f"{prefix}/inbound_records", json={}).status_code, 200)
             self.assertEqual(reader.post(f"{prefix}/inbound_delete", json={"id": 1}).status_code, 403)
+            self.assertEqual(reader.post(f"{prefix}/inbound_image_delete", json={"id": 1}).status_code, 403)
             self.assertEqual(reader.post("/api/discovery/workbench/cell_bank/checkout", json={"id": 1}).status_code, 403)
         cell = self._make_client({"molecular.cell_checkout.view"})
         self.assertEqual(cell.post(f"{prefix}/inbound_records", json={}).status_code, 403)

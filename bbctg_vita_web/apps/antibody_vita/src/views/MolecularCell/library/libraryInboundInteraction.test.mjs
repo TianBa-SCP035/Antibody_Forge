@@ -270,3 +270,74 @@ test('中文输入组字不误查，重置清空全部条件，刷新与组分�
   assert.equal(vm.query.page, 1)
   assert.equal(vm.pageGroups.value.length, 4)
 })
+
+test('图片名旁有×，确认只删这一张，取消不删，原有位置不加', async () => {
+  const vue = readFileSync(new URL('LibraryInbound.vue', import.meta.url), 'utf8')
+  assert.match(vue, /删除这张图片？/)
+  assert.doesNotMatch(vue, /删除这张图片？[\s\S]{0,80}回到待入库/)
+
+  const current = makeGroup(0, {
+    images: [{ id: 11, original_name: 'day.png' }],
+    batch_uploads: [{
+      batch_key: 'LB#DEL',
+      library_batch_no: 'LB-0',
+      images: [
+        { id: 21, original_name: 'keep.png' },
+        { id: 22, original_name: 'drop.png' },
+      ],
+    }],
+  })
+  const legacy = makeGroup(1, { batch_key: null, legacy: true, images: [], batch_uploads: [] })
+  const groupsRef = ref([current, legacy])
+  const prompts = []
+  const deleted = []
+  let confirmNext = true
+  const { page, source } = component({
+    computed,
+    reactive,
+    ref,
+    createLatestRequest,
+    useUserStore: () => ({}),
+    canManageModule: () => true,
+    fetchLibraryInboundRecords: async () => ({ groups: groupsRef.value }),
+    fetchFileBlob: async () => { throw new Error('点×不应预览') },
+    ElMessage: { success() {} },
+    ElMessageBox: {
+      confirm: async (text) => {
+        prompts.push(text)
+        if (!confirmNext) throw new Error('cancel')
+      },
+    },
+    deleteLibraryInboundImage: async (id) => {
+      deleted.push(id)
+      const group = groupsRef.value[0]
+      group.images = group.images.filter((image) => image.id !== id)
+      group.batch_uploads[0].images = group.batch_uploads[0].images.filter((image) => image.id !== id)
+    },
+    notifyApiError: assert.fail,
+  })
+  assert.match(source, /本次入库附件[\s\S]*class="image-remove"[\s\S]*@click\.stop="removeImage\(image\)"[\s\S]*>×</)
+  assert.match(source, /batchLabel\(batch\)[\s\S]*class="image-remove"[\s\S]*@click\.stop="removeImage\(image\)"[\s\S]*>×</)
+  assert.match(source, /v-if="canEdit"[\s\S]*class="image-remove"/)
+  assert.match(source, /v-if="expandedGroup\.legacy" class="history-note"/)
+  assert.doesNotMatch(source, /legacy[\s\S]{0,200}image-remove/)
+
+  const vm = page.setup({}, { expose() {} })
+  await vm.load()
+  vm.toggleDetails(vm.pageGroups.value[0])
+  confirmNext = false
+  await vm.removeImage({ id: 22, original_name: 'drop.png' })
+  assert.deepEqual(prompts, ['删除这张图片？'])
+  assert.deepEqual(deleted, [])
+  assert.equal(vm.previewUrl.value, '')
+
+  confirmNext = true
+  await vm.removeImage({ id: 22, original_name: 'drop.png' })
+  assert.deepEqual(deleted, [22])
+  assert.deepEqual(vm.expandedGroup.value.batch_uploads[0].images.map((image) => image.id), [21])
+  assert.equal(vm.expandedGroup.value.images[0].id, 11)
+
+  vm.toggleDetails(legacy)
+  assert.equal(await vm.removeImage({ id: 99, original_name: 'old.png' }), undefined)
+  assert.deepEqual(deleted, [22])
+})

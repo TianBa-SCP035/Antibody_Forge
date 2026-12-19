@@ -644,19 +644,25 @@ def upload_images(
     }
 
 
-def _image_visible(db: Session, image: MolecularLibraryInboundImage, scope: service.TypeScope) -> bool:
+def _image_visible(
+    db: Session,
+    image: MolecularLibraryInboundImage,
+    scope: service.TypeScope,
+    *,
+    write: bool = False,
+) -> bool:
     if _BATCH_KEY.fullmatch(image.batch_key):
         rows = db.scalars(
             select(MolecularLibraryInbound).where(MolecularLibraryInbound.batch_key == image.batch_key)
         ).all()
         for record in rows:
             order = db.get(MolecularLibraryOrder, record.order_id)
-            if service.order_matches_scope(order, scope):
+            if service.order_matches_scope(order, scope, write=write):
                 return True
         return False
     if _LIBRARY_BATCH_HASH.fullmatch(image.batch_key):
         return any(
-            service.order_matches_scope(order, scope)
+            service.order_matches_scope(order, scope, write=write)
             for _record, order in _matching_library_batch(db, image.batch_key)
         )
     return False
@@ -671,6 +677,29 @@ def image_file(db: Session, image_id: int, scope: service.TypeScope = None) -> t
     if not path.is_file():
         raise NotFoundError("图片不存在")
     return image.original_name, path
+
+
+@service.using_closed
+def delete_image(db: Session, image_id: int, scope: service.TypeScope = None) -> dict[str, Any]:
+    """只删这一张入库图片和它自己的文件。
+
+    不删入库批次、不删入库行，不清库位置，不改工单状态。
+    删掉某库批次最后一张图也不把待交接退回待入库。
+    """
+    image = db.get(MolecularLibraryInboundImage, int(image_id))
+    if image is None or not _image_visible(db, image, scope, write=True):
+        raise NotFoundError("图片不存在")
+    storage_path = image.storage_path
+    original_name = image.original_name
+    deleted_id = int(image.id)
+    db.delete(image)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    _unlink_stored([storage_path])
+    return {"id": deleted_id, "original_name": original_name}
 
 
 _RESETTABLE = {service.STATUS_WAIT_INBOUND, service.STATUS_DONE, service.STATUS_AWAIT_HANDOFF}

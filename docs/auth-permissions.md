@@ -168,10 +168,10 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.phage_ngs.sample` | action | 无 `molecular.library.type.phage_ngs` 时可新建噬菌体 NGS，并只读写样品 12 项（逐格必填，新建默认抗体发现与噬菌体质粒）。不进角色包 |
 | `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
 | `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注与未读仅落在噬菌体展示）。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
-| `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图和删除 |
+| `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图、删单张图和删除入库记录 |
 | `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 仍按文库工号名单，只有查看码看不到名单外的这四类申请 |
 | `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
-| `molecular.library_inbound.manage` | action | 入库记录查看、传图和删除；总管理工号 BJ1404 同权。超管仅凭身份只能查看 |
+| `molecular.library_inbound.manage` | action | 入库记录查看、传图、删单张图和删除入库记录；总管理工号 BJ1404 同权。超管仅凭身份只能查看 |
 | `molecular.cell_checkout.manage` | action | 出库审核两个分区都能查看、导出；总管理工号 BJ1404 及超管也可查看、导出。在出库审核页还能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。审核仍只认各自实持的审核码；细胞冻存位置只给超管或细胞审核人 |
 | `molecular.page.cell_checkout` | page | 不再打开出库审核菜单或列表 |
 | `molecular.library.cell_checkout.review` | action | 库管出库审核与质控：审核出库申请、保存出库细胞质控与图片，以及发现工作台留存细胞直接出库。在出库审核页还能看见并审核混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建不因此放开。细胞出库审核码不在 molecular_admin 里，只认个人特批和持有人 |

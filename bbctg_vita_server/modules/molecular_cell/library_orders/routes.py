@@ -185,6 +185,10 @@ class InboundDeleteRequest(BaseModel):
     id: int | None = Field(default=None, gt=0)
 
 
+class InboundImageDeleteRequest(BaseModel):
+    id: int = Field(gt=0)
+
+
 class HandoffItem(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -913,6 +917,24 @@ def upload_inbound_images(
             batch_key,
             files,
             uploaded_by=actor_name(current_user),
+            scope=_edit_scope(context),
+            closed=_inbound_closed(context),
+        )
+    )
+
+
+@router.post("/inbound_image_delete", dependencies=[require_holder(INBOUND_MANAGE_PERMISSION, audit="删除NGS入库图片")])
+def delete_inbound_image(
+    data: InboundImageDeleteRequest,
+    db: Session = Depends(get_db),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    del scope
+    return success(
+        inbound.delete_image(
+            db,
+            data.id,
             scope=_edit_scope(context),
             closed=_inbound_closed(context),
         )

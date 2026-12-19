@@ -5,6 +5,7 @@ import { ElButton, ElDatePicker, ElImageViewer, ElInput, ElMessage, ElMessageBox
 
 import {
   deleteLibraryInbound,
+  deleteLibraryInboundImage,
   fetchLibraryInboundRecords,
   libraryInboundImageUrl,
   uploadLibraryInboundImages,
@@ -257,6 +258,42 @@ function removeRow(row) {
   )
 }
 
+function forgetImage(imageId) {
+  const key = String(imageId)
+  const url = imageUrls.get(key)
+  if (url) {
+    URL.revokeObjectURL(url)
+    imageUrls.delete(key)
+    if (previewUrl.value === url) closeImage()
+  }
+}
+
+async function removeImage(image) {
+  if (!canEdit.value || loading.value || deleting.value || uploading.value) return
+  if (!image?.id || expandedGroup.value?.legacy) return
+  deleting.value = true
+  try {
+    try {
+      await ElMessageBox.confirm('删除这张图片？', '删除图片', {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      })
+    } catch {
+      return
+    }
+    if (!canEdit.value || loading.value || disposed) return
+    await deleteLibraryInboundImage(image.id)
+    forgetImage(image.id)
+    if (!disposed) ElMessage.success('已删除图片')
+    await load()
+  } catch (error) {
+    notifyApiError(error, { messages: { default: '删除图片失败' } })
+  } finally {
+    deleting.value = false
+  }
+}
+
 function closeImage() {
   imageRequest.cancel()
   previewUrl.value = ''
@@ -439,15 +476,27 @@ onBeforeUnmount(() => {
               <div v-else class="attachment-panel">
                 <div v-if="expandedGroup.images?.length" class="batch-upload-row">
                   <span class="batch-label">本次入库附件</span>
-                  <button
+                  <span
                     v-for="image in expandedGroup.images"
                     :key="image.id"
-                    type="button"
-                    class="image-link"
-                    @click.stop="openImage(image)"
+                    class="image-item"
                   >
-                    {{ image.original_name }}
-                  </button>
+                    <button
+                      type="button"
+                      class="image-link"
+                      @click.stop="openImage(image)"
+                    >
+                      {{ image.original_name }}
+                    </button>
+                    <button
+                      v-if="canEdit"
+                      type="button"
+                      class="image-remove"
+                      :disabled="deleting || !!uploading"
+                      :aria-label="`删除图片 ${image.original_name}`"
+                      @click.stop="removeImage(image)"
+                    >×</button>
+                  </span>
                 </div>
                 <div
                   v-for="batch in expandedGroup.batch_uploads || []"
@@ -465,15 +514,27 @@ onBeforeUnmount(() => {
                   >
                     <ElButton class="list-table-action-btn" type="primary" plain :icon="Upload">上传图片</ElButton>
                   </ElUpload>
-                  <button
+                  <span
                     v-for="image in batch.images || []"
                     :key="image.id"
-                    type="button"
-                    class="image-link"
-                    @click.stop="openImage(image)"
+                    class="image-item"
                   >
-                    {{ image.original_name }}
-                  </button>
+                    <button
+                      type="button"
+                      class="image-link"
+                      @click.stop="openImage(image)"
+                    >
+                      {{ image.original_name }}
+                    </button>
+                    <button
+                      v-if="canEdit"
+                      type="button"
+                      class="image-remove"
+                      :disabled="deleting || !!uploading"
+                      :aria-label="`删除图片 ${image.original_name}`"
+                      @click.stop="removeImage(image)"
+                    >×</button>
+                  </span>
                   <span v-if="!batch.images?.length" class="text-hint">暂无附件</span>
                 </div>
                 <p v-if="!expandedGroup.batch_uploads?.length && !hasAttachments(expandedGroup)" class="attachment-empty">暂无附件</p>
@@ -632,6 +693,13 @@ onBeforeUnmount(() => {
   white-space: pre-line;
 }
 
+.image-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
 .image-link {
   border: 0;
   background: transparent;
@@ -645,6 +713,26 @@ onBeforeUnmount(() => {
 .image-link:hover,
 .image-link:focus-visible {
   text-decoration: underline;
+}
+
+.image-remove {
+  border: 0;
+  background: transparent;
+  color: var(--el-color-danger);
+  cursor: pointer;
+  padding: 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.image-remove:hover,
+.image-remove:focus-visible {
+  color: var(--el-color-danger-dark-2);
+}
+
+.image-remove:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .code-cell {

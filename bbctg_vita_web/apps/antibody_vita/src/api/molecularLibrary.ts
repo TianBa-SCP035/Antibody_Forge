@@ -344,3 +344,11 @@ export function deleteLibraryInbound(payload: { batch_key?: string; id?: number 
     skipGlobalErrorHandler,
   );
 }
+
+export function deleteLibraryInboundImage(imageId: number) {
+  return requestClient.post(
+    '/molecular-cell/library-orders/inbound_image_delete',
+    { id: imageId },
+    skipGlobalErrorHandler,
+  );
+}

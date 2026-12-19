@@ -1,6 +1,6 @@
 """免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
 
-手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。点手填行可以再改，方案带出的行不能改。
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。手填备注写入这一行每周备注，方案备注不带。点手填行可以再改，方案带出的行不能改。
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_
 from modules.molecular_cell.lnp.weekly_service import (
     STATUS_DONE,
     STATUS_OPEN,
+    _REMARK,
     _apply_draft,
     _clamp_weekly,
     _yield_inputs_changed,
@@ -30,6 +31,7 @@ from modules.molecular_cell.lnp.weekly_service import (
     push_yield,
 )
 from utils.clock import now_local
+from utils.model_fields import clean_field
 from utils.workbench_queue import lock_queue
 
 _W = MolecularLnpWeekly
@@ -161,6 +163,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "other_component": row.other_component,
         "rna_kind": row.rna_kind,
         "segment_choice": row.segment_choice,
+        "remark": row.remark,
         "antigen_name": row.antigen_name,
         "confirmed": confirmed,
         "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
@@ -214,6 +217,8 @@ def _manual_fields(data: dict[str, Any], actor: str | None, *, creating: bool) -
         fields["owner_name"] = _clamp_weekly("owner_name", data.get("owner_name"))
     elif creating:
         fields["owner_name"] = _clamp_weekly("owner_name", name)
+    if creating or "remark" in data:
+        fields["remark"] = clean_field(_REMARK, data.get("remark"), keep_breaks=True)
     return fields
 
 

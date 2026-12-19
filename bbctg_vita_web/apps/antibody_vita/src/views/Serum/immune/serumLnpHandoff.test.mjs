@@ -28,6 +28,17 @@ test('可编辑但无法确认的行也显示待确认', () => {
   assert.match(source, /v-else class="done-text"[^>]*>待确认/)
 })
 
+test('手填弹窗和中转列表有备注，方案行不靠点开填写', () => {
+  const source = descriptor.template.content
+  assert.match(source, /column-key="remark"[^>]*label="备注"/)
+  assert.match(source, /v-model="manual\.remark"[\s\S]*type="textarea"[\s\S]*maxlength="1000"/)
+  assert.match(source, /:title="manualSourceKey \? '修改项目' : '加入项目'"/)
+  assert.match(source, /v-if="canEdit && row\.manual && row\.source_key"/)
+  const dialog = source.match(/<ElDialog[\s\S]*?<\/ElDialog>/)[0]
+  assert.match(dialog, /<span>备注<\/span>/)
+  assert.match(dialog, /placeholder="备注"/)
+})
+
 test('中转工具栏和行操作分组，两侧固定列不可拖宽，整周筛选后用共用分页', () => {
   const source = descriptor.template.content
   const toolbar = source.match(/<div class="list-filter-actions">([\s\S]*?)<\/div>/)[1]

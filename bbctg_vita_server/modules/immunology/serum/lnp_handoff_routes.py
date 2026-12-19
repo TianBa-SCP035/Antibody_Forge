@@ -52,6 +52,7 @@ class ManualRequest(BaseModel):
     other_component: str | None = None
     rna_kind: str | None = None
     segment_choice: str | None = None
+    remark: str | None = None
 
 
 def _viewer_name(user: SysUser) -> str:

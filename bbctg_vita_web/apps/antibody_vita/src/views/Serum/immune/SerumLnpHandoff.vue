@@ -166,6 +166,11 @@
             <WorkbenchHeaderLabel label="区段选择" v-bind="headerMenuStates.segment_choice" />
           </template>
         </ElTableColumn>
+        <ElTableColumn column-key="remark" prop="remark" label="备注" min-width="160" show-overflow-tooltip>
+          <template #header>
+            <WorkbenchHeaderLabel label="备注" v-bind="headerMenuStates.remark" />
+          </template>
+        </ElTableColumn>
         <ElTableColumn :label="canEdit ? '操作' : '状态'" :width="canEdit && hasManualRows ? 160 : 96" align="center" fixed="right" :resizable="false" class-name="action-column-cell">
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
@@ -278,6 +283,16 @@
           <span>区段选择</span>
           <ElInput v-model="manual.segment_choice" maxlength="64" clearable placeholder="区段选择" />
         </label>
+        <label class="manual-field manual-field-wide">
+          <span>备注</span>
+          <ElInput
+            v-model="manual.remark"
+            type="textarea"
+            :autosize="{ minRows: 2, maxRows: 6 }"
+            maxlength="1000"
+            placeholder="备注"
+          />
+        </label>
       </div>
       <template #footer>
         <ElButton @click="manualOpen = false">取消</ElButton>
@@ -339,6 +354,7 @@ const HEADER_COLUMNS = Object.freeze({
   other_component: { type: 'enum', label: '其它添加组分', values: 'all' },
   rna_kind: { type: 'enum', label: 'RNA种类', values: 'all' },
   segment_choice: { type: 'enum', label: '区段选择', values: 'all' },
+  remark: { type: 'enum', label: '备注', values: 'all' },
 })
 
 function emptyManual() {
@@ -357,6 +373,7 @@ function emptyManual() {
     other_component: '',
     rna_kind: '',
     segment_choice: '',
+    remark: '',
   }
 }
 
@@ -917,9 +934,14 @@ export default {
   font-size: 14px;
 }
 
+.manual-field-wide {
+  grid-column: 1 / -1;
+}
+
 .manual-field :deep(.el-select),
 .manual-field :deep(.el-autocomplete),
-.manual-field :deep(.el-input) {
+.manual-field :deep(.el-input),
+.manual-field :deep(.el-textarea) {
   width: 100%;
 }
 

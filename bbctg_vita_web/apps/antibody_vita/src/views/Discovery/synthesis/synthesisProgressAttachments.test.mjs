@@ -175,7 +175,18 @@ test('亲和力报告和原始数据的待上传先开预览，其它附件仍�
   assert.match(template, /拖拽或点击上传/)
   assert.match(template, /stageDropKind === 'affinity_excel'/)
   assert.match(template, /stageDropKind === 'affinity_raw'/)
+  assert.match(template, /class="affinity-drop is-raw"/)
   assert.doesNotMatch(template, /stageDropKind === 'flow_ppt'|stageDropKind === 'func_exp'/)
+  const styles = descriptor.styles.map((item) => item.content).join('\n')
+  assert.match(styles, /\.affinity-drop \{[\s\S]*?width: 100%/)
+  assert.match(styles, /\.affinity-drop strong \{[\s\S]*?font-size: 13px/)
+  assert.match(styles, /\.affinity-drop span \{[\s\S]*?font-size: 12px/)
+  assert.match(styles, /\.affinity-drop-icon \{[\s\S]*?font-size: 20px/)
+  assert.match(styles, /\.affinity-drop\.is-raw \{[\s\S]*?width: min\(440px, calc\(100% - 48px\)\)/)
+  assert.match(styles, /\.affinity-drop\.is-raw strong \{[\s\S]*?font-size: 18px/)
+  assert.match(styles, /\.affinity-drop\.is-raw span \{[\s\S]*?font-size: 14px/)
+  assert.match(styles, /\.affinity-drop\.is-raw \.affinity-drop-icon \{[\s\S]*?font-size: 28px/)
+  assert.match(styles, /margin: 24px auto 16px clamp\(24px, 18vw, 280px\)/)
   const clicks = { office: 0, folder: 0 }
   const refs = {
     officeInput: { click() { clicks.office += 1 } },

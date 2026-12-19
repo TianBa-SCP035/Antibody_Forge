@@ -1183,7 +1183,7 @@
           <button
             v-if="stageDropKind === 'affinity_raw'"
             type="button"
-            class="affinity-drop"
+            class="affinity-drop is-raw"
             :class="{ 'is-over': stageDropOver }"
             :disabled="resultBusy"
             @click="onStageDropClick"
@@ -4699,9 +4699,14 @@ html.dark .drift-adopt-btn:hover {
   border-right: 1px solid var(--el-border-color-lighter);
 }
 .affinity-excel-stage-files.is-folders {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   width: auto;
   border-right: 0;
+}
+.affinity-excel-stage-files.is-folders:not(:has(.affinity-excel-stage-file)) {
+  justify-content: center;
 }
 .affinity-drop {
   position: sticky;
@@ -4745,6 +4750,34 @@ html.dark .drift-adopt-btn:hover {
   margin-bottom: 2px;
   font-size: 20px;
 }
+.affinity-drop.is-raw {
+  box-sizing: border-box;
+  gap: 8px;
+  width: min(440px, calc(100% - 48px));
+  min-height: 136px;
+  margin: 24px auto 16px clamp(24px, 18vw, 280px);
+  padding: 24px;
+}
+.affinity-excel-stage-files.is-folders:not(:has(.affinity-excel-stage-file)) .affinity-drop.is-raw {
+  margin-top: 0;
+  margin-bottom: 12px;
+}
+.affinity-drop.is-raw strong {
+  font-size: 18px;
+}
+.affinity-drop.is-raw span {
+  font-size: 14px;
+}
+.affinity-drop.is-raw .affinity-drop-icon {
+  margin-bottom: 4px;
+  font-size: 28px;
+}
+.affinity-excel-stage-files.is-folders .synthesis-result-hint {
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 48px));
+  margin-left: clamp(24px, 18vw, 280px);
+  text-align: center;
+}
 @media (max-width: 720px) {
   .affinity-excel-stage-bar {
     flex-wrap: wrap;
@@ -4758,6 +4791,12 @@ html.dark .drift-adopt-btn:hover {
     max-height: 38%;
     border-right: 0;
     border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .affinity-drop.is-raw,
+  .affinity-excel-stage-files.is-folders .synthesis-result-hint {
+    width: calc(100% - 32px);
+    margin-left: 16px;
+    margin-right: 16px;
   }
 }
 .synthesis-raw-folder-name {

@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
-from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.menu_unread.service import forget_now, remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from core.errors import ConflictError, NotFoundError
 from integrations.drm_service import decrypt_upload_file_if_available
@@ -792,6 +792,8 @@ def review_checkout(db: Session, data: dict[str, Any], reviewer: str | None = No
     row.reviewed_at = now_local()
     note = str(data.get("review_note") or "").strip()[:255]
     row.review_note = note or None
+    if decision == CHECKOUT_APPROVED:
+        forget_now(db, "cell_checkout", [row.id], kind="mrna", commit=False)
     db.commit()
     db.refresh(row)
     return _checkout_dict(db, row)

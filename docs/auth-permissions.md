@@ -8,7 +8,7 @@
 
 `require`、`require_managed_view` 和 `require_holder` 共用权限码登记与审计校验。普通权限用 `UserContext.allows()`；管理台查询、预览和导出用 `can_view_managed()`，允许超管查看。管理人操作用 `holds()`，总管理工号只在 `HOLDER_ADMIN_JOBS` 登记的模块内生效；审核动作指定 `include_total_admin=False`，必须实际持有审核码。首页快捷入口、登录起始页与侧栏均用 `routeAccessRoles` 构造菜单身份，工号标记不作为可分配的权限码。
 
-入库记录和出库审核的菜单、入口和未读查询沿用对应页面的查看条件，不依赖旧页面码。只读用户、仅持审核码的用户和超管不因可见获得管理人角标。父菜单只汇总当前可见的子菜单，切换账号后重新计算。
+入库记录和出库审核的菜单、入口和未读查询沿用对应页面的查看条件，不依赖旧页面码。只读用户、仅持审核码的用户和超管不因可见获得管理人角标。父菜单只汇总当前可见的子菜单，切换账号后重新计算。LNP 父菜单合计抗原下单和每周需求，不计入 mRNA 库。
 
 ```mermaid
 erDiagram
@@ -167,7 +167,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.library.edit` | action | 文库工单新建、保存、取消、Excel、一键入库及申请冻存细胞出库。删除和交接要 `molecular.library.manage`（或按类型的管理人码） |
 | `molecular.library.phage_ngs.sample` | action | 无 `molecular.library.type.phage_ngs` 时可新建噬菌体 NGS，并只读写样品 12 项（逐格必填，新建默认抗体发现与噬菌体质粒）。不进角色包 |
 | `molecular.library.manage` | action | 文库构建模块管理人：删除、备注、把单细胞孔板交到转染、单行/一键交 NGS。不进角色包，不授予。没有按类型管理人码时，范围跟类型码走 |
-| `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注与未读仅落在噬菌体展示）。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
+| `molecular.library.manage_type.phage_display` | action | 只管理噬菌体展示（删除、交接、备注仅落在噬菌体展示）。文库构建侧栏不显示未读。不进角色包。查看和普通工单编辑仍按类型码走，不影响其他已授权类型的普通内容编辑。总管理杨静不按这个码收窄 |
 | `molecular.library_inbound.view` | action | 查看 NGS 入库记录与图片，遵守原有数据范围，不可传图、删单张图和删除入库记录 |
 | `molecular.cell_checkout.view` | action | 查看、导出细胞出库记录和预览质控图，不含冻存位置。混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 仍按文库工号名单，只有查看码看不到名单外的这四类申请 |
 | `molecular.mrna.checkout.view` | action | 查看、导出 mRNA 出库记录，单独持有不含库位置 |
@@ -220,7 +220,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 各模块的开始、结束、删除、交接只给上表里的模块管理人，以及总管理杨静（工号 BJ1404，不再另给一条模块管理人码）。编辑码点不了这些按钮。这些管理人码不进角色包，也不在这里授予。
 
-未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1，整批未读清完才减 1；批次为空、仅含空格或找不到关联入库记录时逐行计数。
+未读记在 `molecular_menu_pending`，只给该模块管理人和杨静，编辑和查看不显示，0 不显示。打开列表 `POST /api/molecular-cell/menu-unread/view` 仍是 `audit_quiet`，不清数字。登记和清理均按菜单、单据种类、单据 ID 匹配，同一事务重复登记只记一次。引物库、文库构建、转染与表达、检测与合成、mRNA 库不返回未读。每周需求只把已确认且 `exported_on` 为空的行算进角标，正式导出写下首次日期时清掉这一行，下载副本不清，已经导出的旧行靠计数条件排除。NGS 入库记录按 `batch_key` 去重，同一批算 1；该库批次已有图片的行不计入，这一批还有没图的未清行时数字不减完；删图不把未读加回来。批次为空、仅含空格或找不到关联入库记录时逐行计数。出库审核里 mRNA 已通过不计入，细胞须已通过且申请单整批质控图都在才不计入。LNP 下单点了构建开始不计入，状态是有质粒的点了线性开始才不计入。已经满足条件的旧行靠计数排除。
 
 [文库构建](./modules/molecular-cell/library-construction.md) 的 `/api/molecular-cell/library-orders` 写接口在路由上声明操作日志名称，包括单据、出库审核及质控、文件和目录的写入。`/catalog/export` 虽用 POST，仍按页面权限检查，不记操作日志。路径预检 `/files/preflight` 和候选查询 `/cell_checkout/candidates` 使用 `audit_quiet()`，目录查询和全选 ID 也不记操作日志。取消通过 `/save` 更新状态。仅改质检结论、质检人、质检日期、质检说明时，`/save` 也接受 `molecular.library.file.manage`；`/batch_save` 要求每条都满足该条件。`POST /handoff` 与 `GET /by-discovery` 同时接受 `discovery.workbench.edit`。
 

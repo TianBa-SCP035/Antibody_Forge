@@ -13,6 +13,8 @@ type BadgeMenu = {
 // 列表的功能开关尾段即后端菜单键。详情页、隐藏页和父菜单不单独查询。
 const keys = new Map<string, string>();
 const prefix = 'menu.molecular_cell.';
+// 这五页不再显示未读。父菜单合计也不再计入 mRNA 库。
+const hiddenUnread = new Set(['primer', 'library', 'transfection', 'detection_synthesis', 'mrna_library']);
 function indexRoutes(items: RouteRecordRaw[]) {
   for (const route of items) {
     if (route.meta?.hideInMenu) continue;
@@ -38,10 +40,11 @@ export function paintUnread(menus: BadgeMenu[], counts: Record<string, number>) 
     const key = unreadKey(menu.path ?? '');
     if (!key && menu.path !== '/molecular-cell/lnp') continue;
     const count = key
-      ? Number(counts[key]) || 0
+      ? (hiddenUnread.has(key) ? 0 : Number(counts[key]) || 0)
       : (menu.children ?? []).reduce((sum, child) => {
           const childKey = unreadKey(child.path ?? '');
-          return sum + (childKey ? Number(counts[childKey]) || 0 : 0);
+          if (!childKey || hiddenUnread.has(childKey)) return sum;
+          return sum + (Number(counts[childKey]) || 0);
         }, 0);
     // 给没有角标的响应式菜单新增 undefined 属性，也会触发菜单树更新。
     const badge = count > 0 ? String(count) : undefined;

@@ -5942,4 +5942,4 @@ class LnpPermissionTests(DbTestCase):
         self.assertEqual(unread_service.counts(self.db, _user(pages | {"molecular.mrna_library.manage"})), {})
         shared_counts = unread_service.counts(self.db, _user(pages | {"molecular.lnp.manage"}))
         self.assertEqual(shared_counts.get("lnp_order"), 1)
-        self.assertEqual(shared_counts.get("mrna_library"), 1)
+        self.assertNotIn("mrna_library", shared_counts)

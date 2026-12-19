@@ -1,5 +1,5 @@
 # 分子与细胞 · 引物库
-> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。侧栏未读只给 `molecular.primer.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
+> 维护引物与 Barcode 字典（含预置达普Barcode、UDP 及自建系列），供文库构建工单选配与测序读段核对。侧栏不显示未读。相关：[文库构建](./library-construction.md) · [项目工作台共用约定](../workbench.md)
 
 ## 1. 入口与权限
 

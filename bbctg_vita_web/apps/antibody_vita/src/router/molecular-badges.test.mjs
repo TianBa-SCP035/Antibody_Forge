@@ -21,12 +21,22 @@ test('真实菜单键来自功能开关，不为父级和详情页登记未读',
 })
 
 test('父级只汇总可见子菜单，计数消失时清掉旧角标，不改其他菜单', () => {
-  const children = [{ path: '/molecular-cell/lnp-order' }, { path: '/molecular-cell/lnp-weekly' }]
+  const children = [
+    { path: '/molecular-cell/lnp-order' },
+    { path: '/molecular-cell/mrna-library' },
+    { path: '/molecular-cell/lnp-weekly' },
+  ]
   const parent = { path: '/molecular-cell/lnp', children }
   const other = { path: '/other', badge: 'NEW' }
-  paintUnread([parent, other], { lnp_order: 3, mrna_library: 11, lnp_weekly: 2 })
+  const hidden = { path: '/molecular-cell/library-construction' }
+  paintUnread([parent, other, hidden], {
+    lnp_order: 3, mrna_library: 11, lnp_weekly: 2, library: 8, primer: 4,
+  })
   assert.equal(parent.badge, '5')
   assert.equal(children[0].badge, '3')
+  assert.equal(children[1].badge, undefined)
+  assert.equal(children[2].badge, '2')
+  assert.equal(hidden.badge, undefined)
   assert.equal(other.badge, 'NEW')
   paintUnread([parent], {})
   for (const menu of [parent, ...children]) {

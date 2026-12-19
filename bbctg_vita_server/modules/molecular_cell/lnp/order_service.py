@@ -19,7 +19,7 @@ from models.immunology import SerumImmAntigen, SerumImmMouse, SerumImmProject, S
 from models.molecular_cell import MolecularLnpOrder, MolecularMrnaStock
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity
 from modules.molecular_cell.lnp.drafts import project_step_labels, regular_drafts
-from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.menu_unread.service import forget_now, pending_scope, remember_new, sync_scope
 from modules.molecular_cell.module_manage import reject_remark_change
 from modules.molecular_cell.order_list_headers import list_order
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
@@ -614,7 +614,10 @@ def save(
     _apply_stock_status(db, row, _stock_totals(db))
     if row_id is None:
         db.flush()
-        remember_new(db, "lnp_order", row.id)
+        remember_new(
+            db, "lnp_order", row.id,
+            scope_key="plasmid" if row.status == STATUS_PLASMID else None,
+        )
     assign_blank_library_nos(db)
     db.commit()
     db.refresh(row)
@@ -891,7 +894,10 @@ def _upsert_draft(
         _assign_mrna_total(row)
         _maybe_plasmid(db, row)
         db.flush()
-        remember_new(db, "lnp_order", row.id)
+        remember_new(
+            db, "lnp_order", row.id,
+            scope_key="plasmid" if row.status == STATUS_PLASMID else None,
+        )
         return "created"
     _fill_empty(row, draft)
     _assign_mrna_total(row)
@@ -953,6 +959,13 @@ def stamp(db: Session, data: dict[str, Any]) -> dict[str, Any]:
     _apply_stock_status(db, row, _stock_totals(db))
     if action == "build_finish" and previous in BUILDING_FOLLOW:
         _follow_build_finish(db, row)
+    if previous == STATUS_PLASMID:
+        sync_scope(db, "lnp_order", row.id, "plasmid")
+    plasmid_path = previous == STATUS_PLASMID or pending_scope(db, "lnp_order", row.id) == "plasmid"
+    if action == "build_start" and not plasmid_path:
+        forget_now(db, "lnp_order", [row.id], commit=False)
+    elif action == "linear_start" and plasmid_path:
+        forget_now(db, "lnp_order", [row.id], commit=False)
     db.commit()
     db.refresh(row)
     return _display_rows(db, [row])[0]

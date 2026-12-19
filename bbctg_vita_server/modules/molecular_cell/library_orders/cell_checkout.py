@@ -12,7 +12,7 @@ from fastapi import UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from modules.molecular_cell.menu_unread.service import remember_new
+from modules.molecular_cell.menu_unread.service import forget_now, remember_new
 
 from core.config import get_settings
 from core.errors import NotFoundError
@@ -438,6 +438,8 @@ def review(
     request.reviewer = (reviewer or "").strip() or None
     request.reviewed_at = now_local()
     request.review_note = note_text or None
+    if approve and _qc_image_items(request.qc_images):
+        forget_now(db, "cell_checkout", [request.id], kind="cell", commit=False)
     db.commit()
     return _request_payload(request, list(items))
 
@@ -601,6 +603,8 @@ def add_request_qc_image(
     stored, filename = _store_qc_image(db, folder, upload)
     previous = [one["file"] for one in _qc_image_items(request.qc_images) if one["file"] != stored]
     request.qc_images = [{"file": stored, "name": filename}]
+    if request.status == STATUS_APPROVED:
+        forget_now(db, "cell_checkout", [request.id], kind="cell", commit=False)
     db.commit()
     for old in previous:
         _unlink_qc_image(folder, old)

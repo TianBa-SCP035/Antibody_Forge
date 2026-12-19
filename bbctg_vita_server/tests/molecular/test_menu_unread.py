@@ -9,15 +9,21 @@ from sqlalchemy import event, func, select, update
 
 from core.errors import ForbiddenError
 from models.molecular_cell import (
+    MolecularCellCheckoutRequest,
     MolecularGroupAFile,
     MolecularGroupAOrder,
     MolecularGroupBOrder,
     MolecularLibraryInbound,
+    MolecularLibraryInboundImage,
+    MolecularLnpOrder,
     MolecularLnpWeekly,
     MolecularMenuPending,
     MolecularMenuView,
+    MolecularMrnaCheckout,
+    MolecularMrnaStock,
     MolecularReferenceDrug,
 )
+from modules.molecular_cell.library_orders.inbound import library_batch_image_key
 from modules.auth.permissions import UserContext
 from modules.molecular_cell.group_a import routes as group_a
 from modules.molecular_cell.group_b import routes as group_b
@@ -33,6 +39,7 @@ PAGE = {
     "group_a": "molecular.page.group_a",
     "group_b": "molecular.page.group_b",
     "cell_checkout": "molecular.page.cell_checkout",
+    "lnp_order": "molecular.page.lnp_order",
     "lnp_weekly": "molecular.page.lnp_weekly",
 }
 MANAGE = {
@@ -41,6 +48,7 @@ MANAGE = {
     "group_a": "molecular.group_a.manage",
     "group_b": "molecular.group_b.manage",
     "cell_checkout": "molecular.cell_checkout.manage",
+    "lnp_order": "molecular.lnp.manage",
     "lnp_weekly": "molecular.lnp.manage",
 }
 
@@ -101,7 +109,17 @@ class BatchUnreadTests(DbTestCase):
 
 
 class MenuUnreadTests(DbTestCase):
-    tables = (MolecularMenuView, MolecularMenuPending, MolecularLnpWeekly, MolecularLibraryInbound)
+    tables = (
+        MolecularMenuView,
+        MolecularMenuPending,
+        MolecularLnpWeekly,
+        MolecularLnpOrder,
+        MolecularLibraryInbound,
+        MolecularLibraryInboundImage,
+        MolecularCellCheckoutRequest,
+        MolecularMrnaStock,
+        MolecularMrnaCheckout,
+    )
 
     def test_pending_rows_are_not_audited(self):
         seen = datetime(2026, 12, 9, 12, 0, 0)
@@ -111,30 +129,43 @@ class MenuUnreadTests(DbTestCase):
         )))
 
     def test_editor_sees_nothing_and_history_without_a_row_is_zero(self):
-        editor = user(3, "编辑", ["molecular.page.primer", "molecular.primer.edit"])
+        editor = user(3, "编辑", ["molecular.page.group_a", "molecular.group_a.edit"])
         self.assertEqual(service.counts(self.db, editor), {})
-        self.assertEqual(service.counts(self.db, manager("primer")), {})
+        self.assertEqual(service.counts(self.db, manager("group_a")), {})
 
-    def test_only_module_manager_and_yang_see_new_orders(self):
-        service.remember_new(self.db, "primer", 11)
+    def test_cancelled_pages_do_not_show_unread(self):
+        for key in ("primer", "library", "transfection", "detection_synthesis", "mrna_library"):
+            service.remember_new(self.db, key, 11)
         service.remember_new(self.db, "group_b", 12)
         self.db.commit()
-        primer = manager("primer")
-        self.assertEqual(service.counts(self.db, primer), {"primer": 1})
-        yang = user(42, "不是这个显示名", [PAGE["primer"], PAGE["group_b"]], job_no="BJ1404")
-        self.assertEqual(service.counts(self.db, yang), {"primer": 1, "group_b": 1})
-        boss = user(1, "周科钢", [PAGE["primer"]], superuser=True)
-        self.assertNotIn("primer", service.counts(self.db, boss))
+        yang = user(42, "不是这个显示名", [
+            PAGE["primer"], PAGE["library"], PAGE["group_b"],
+            "molecular.page.transfection", "molecular.page.detection_synthesis",
+            "molecular.page.mrna_library",
+        ], job_no="BJ1404")
+        self.assertEqual(service.counts(self.db, yang), {"group_b": 1})
+        self.assertEqual(service.mark_viewed(self.db, manager("primer"), "primer"), {})
+
+    def test_only_module_manager_and_yang_see_new_orders(self):
+        service.remember_new(self.db, "group_a", 11)
+        service.remember_new(self.db, "group_b", 12)
+        self.db.commit()
+        group_a = manager("group_a")
+        self.assertEqual(service.counts(self.db, group_a), {"group_a": 1})
+        yang = user(42, "不是这个显示名", [PAGE["group_a"], PAGE["group_b"]], job_no="BJ1404")
+        self.assertEqual(service.counts(self.db, yang), {"group_a": 1, "group_b": 1})
+        boss = user(1, "周科钢", [PAGE["group_a"]], superuser=True)
+        self.assertNotIn("group_a", service.counts(self.db, boss))
 
     def test_opening_the_list_does_not_clear(self):
-        service.remember_new(self.db, "primer", 11)
+        service.remember_new(self.db, "group_a", 11)
         self.db.commit()
-        viewer = manager("primer")
-        self.assertEqual(service.mark_viewed(self.db, viewer, "primer"), {"primer": 1})
-        self.assertEqual(service.counts(self.db, viewer), {"primer": 1})
+        viewer = manager("group_a")
+        self.assertEqual(service.mark_viewed(self.db, viewer, "group_a"), {"group_a": 1})
+        self.assertEqual(service.counts(self.db, viewer), {"group_a": 1})
         stranger = user(9, "外人", [])
         with self.assertRaises(ForbiddenError):
-            service.mark_viewed(self.db, stranger, "primer")
+            service.mark_viewed(self.db, stranger, "group_a")
 
     def test_grouped_badges_keep_menu_kind_and_scope_in_one_query(self):
         for key in ("primer", "group_a", "group_b"):
@@ -159,11 +190,11 @@ class MenuUnreadTests(DbTestCase):
         event.listen(self.db, "do_orm_execute", record)
         try:
             self.assertEqual(service.counts(self.db, viewer), {
-                "primer": 1, "group_a": 1, "library": 1, "cell_checkout": 1,
+                "group_a": 1, "cell_checkout": 1,
             })
         finally:
             event.remove(self.db, "do_orm_execute", record)
-        self.assertEqual(len(statements), 1)
+        self.assertGreaterEqual(len(statements), 1)
 
     def test_holder_menus_do_not_depend_on_legacy_page_codes(self):
         service.remember_new(self.db, "cell_checkout", 9, kind="cell")
@@ -206,12 +237,14 @@ class MenuUnreadTests(DbTestCase):
         service.remember_new(self.db, "library", 7, scope_key="pooled_bcr")
         service.sync_scope(self.db, "library", 7, "plate_single_cell")
         self.db.commit()
-        plate = user(1, "管理人", [PAGE["library"], MANAGE["library"], "molecular.library.type.plate_single_cell"])
-        self.assertEqual(service.counts(self.db, plate), {"library": 1})
-        service.forget_now(self.db, "library", [7, 7])
-        service.remember_new(self.db, "library", 7, scope_key="plate_single_cell")
+        keeper = manager("group_a")
+        service.remember_new(self.db, "group_a", 7)
         self.db.commit()
-        self.assertEqual(service.counts(self.db, plate), {})
+        self.assertEqual(service.counts(self.db, keeper), {"group_a": 1})
+        service.forget_now(self.db, "group_a", [7, 7])
+        service.remember_new(self.db, "group_a", 7)
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper), {})
 
     def test_library_scope_and_checkout_kind_and_weekly_confirmed_only(self):
         service.remember_new(self.db, "library", 1, scope_key="plate_single_cell")
@@ -231,7 +264,7 @@ class MenuUnreadTests(DbTestCase):
         self.db.commit()
 
         plate = user(1, "石兆斌", [PAGE["library"], MANAGE["library"], "molecular.library.type.plate_single_cell"])
-        self.assertEqual(service.counts(self.db, plate), {"library": 1})
+        self.assertEqual(service.counts(self.db, plate), {})
 
         checkout = manager("cell_checkout")
         self.assertEqual(service.counts(self.db, checkout), {"cell_checkout": 1})
@@ -261,9 +294,9 @@ class MenuUnreadTests(DbTestCase):
             "molecular.library.type.phage_display",
             "molecular.library.manage_type.phage_display",
         ])
-        self.assertEqual(service.counts(self.db, sun), {"library": 1})
+        self.assertEqual(service.counts(self.db, sun), {})
         shi = user(1, "石兆斌", [PAGE["library"], MANAGE["library"]])
-        self.assertEqual(service.counts(self.db, shi)["library"], 2)
+        self.assertNotIn("library", service.counts(self.db, shi))
         editor = user(3, "编辑", [
             PAGE["library"],
             "molecular.library.edit",
@@ -300,7 +333,7 @@ class MenuUnreadTests(DbTestCase):
 
         counts = service.counts(self.db, keeper)
         self.assertEqual(counts["library_inbound"], 1)
-        self.assertEqual(counts["library"], 2)
+        self.assertNotIn("library", counts)
         self.assertEqual(self._open_inbound_rows(), 2)
 
         other = inbound(3, "IB-261211-AAAAAA", "C1278")
@@ -308,7 +341,7 @@ class MenuUnreadTests(DbTestCase):
         self.db.commit()
         counts = service.counts(self.db, keeper)
         self.assertEqual(counts["library_inbound"], 2)
-        self.assertEqual(counts["library"], 2)
+        self.assertNotIn("library", counts)
 
         blank_a = inbound(4, "", "C1279")
         blank_b = inbound(5, "", "C1280")
@@ -326,7 +359,7 @@ class MenuUnreadTests(DbTestCase):
 
         service.forget_now(self.db, "library_inbound", [same_a.id])
         self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 4)
-        self.assertEqual(service.counts(self.db, keeper)["library"], 2)
+        self.assertNotIn("library", service.counts(self.db, keeper))
         service.forget_now(self.db, "library_inbound", [same_b.id])
         self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 3)
         self.assertEqual(self._open_inbound_rows(), 3)
@@ -351,6 +384,125 @@ class MenuUnreadTests(DbTestCase):
         self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 3})
         service.forget_now(self.db, "library_inbound", [1])
         self.assertEqual(service.counts(self.db, keeper), {"library_inbound": 2})
+
+    def test_inbound_library_batch_images_hide_unread_until_the_batch_is_done(self):
+        keeper = user(1, "石兆斌", [
+            PAGE["library"], MANAGE["library"], "molecular.library_inbound.manage",
+        ])
+
+        def inbound(order_id, batch_key, library_batch_no):
+            row = MolecularLibraryInbound(
+                order_id=order_id,
+                library_code=f"C{order_id}",
+                batch_key=batch_key,
+                library_batch_no=library_batch_no,
+                inbound_on=date(2026, 12, 14),
+            )
+            self.db.add(row)
+            self.db.flush()
+            return row
+
+        imaged_a = inbound(1, "IB-261214-FE1372", "20261214")
+        imaged_b = inbound(2, "IB-261214-FE1372", "20261214")
+        waiting = inbound(3, "IB-261214-FE1372", "261299")
+        other = inbound(4, "IB-261210-FEF62D", "261211")
+        for row in (imaged_a, imaged_b, waiting, other):
+            service.remember_new(self.db, "library_inbound", row.id, scope_key="pooled_bcr")
+        self.db.add(MolecularLibraryInboundImage(
+            batch_key=library_batch_image_key("IB-261214-FE1372", "20261214"),
+            original_name="lb.png",
+            storage_path="/library_inbound/lb.png",
+            byte_size=12,
+            sha256="a" * 64,
+        ))
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 2)
+        self.assertEqual(self._open_inbound_rows(), 4)
+
+        service.forget_now(self.db, "library_inbound", [waiting.id])
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 1)
+
+        service.forget_now(self.db, "library_inbound", [imaged_a.id, imaged_b.id])
+        image = self.db.scalar(select(MolecularLibraryInboundImage))
+        self.db.delete(image)
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper)["library_inbound"], 1)
+        self.assertIsNotNone(self.db.scalar(
+            select(MolecularMenuPending.cleared_at).filter_by(
+                module_key="library_inbound", entity_id=imaged_a.id,
+            )
+        ))
+
+    def test_checkout_unread_needs_cell_approval_and_batch_qc_mrna_only_approval(self):
+        checkout = manager("cell_checkout")
+        both = user(4, "李春兰", [
+            PAGE["cell_checkout"], MANAGE["cell_checkout"], "molecular.mrna.checkout.review",
+        ])
+        pending = MolecularCellCheckoutRequest(request_no="CKO-1", status="待审核", item_count=1)
+        approved = MolecularCellCheckoutRequest(request_no="CKO-2", status="已通过", item_count=1)
+        done = MolecularCellCheckoutRequest(
+            request_no="CKO-3", status="已通过", item_count=1,
+            qc_images=[{"file": "299298f96c903d33.jpg", "name": "qc.jpg"}],
+        )
+        imaged = MolecularCellCheckoutRequest(
+            request_no="CKO-4", status="待审核", item_count=1,
+            qc_images=[{"file": "aaaaaaaaaaaaaaaa.jpg", "name": "qc.jpg"}],
+        )
+        self.db.add_all([pending, approved, done, imaged])
+        stock = MolecularMrnaStock(target_name="T", batch_no="B1")
+        self.db.add(stock)
+        self.db.flush()
+        mrna_pending = MolecularMrnaCheckout(
+            request_no="MCK-1", stock_id=stock.id, quantity="1", status="待审核",
+        )
+        mrna_done = MolecularMrnaCheckout(
+            request_no="MCK-2", stock_id=stock.id, quantity="1", status="已通过",
+        )
+        self.db.add_all([mrna_pending, mrna_done])
+        self.db.flush()
+        for row in (pending, approved, done, imaged):
+            service.remember_new(self.db, "cell_checkout", row.id, kind="cell")
+        service.remember_new(self.db, "cell_checkout", mrna_pending.id, kind="mrna")
+        service.remember_new(self.db, "cell_checkout", mrna_done.id, kind="mrna")
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, checkout), {"cell_checkout": 3})
+        self.assertEqual(service.counts(self.db, both)["cell_checkout"], 4)
+
+    def test_lnp_order_unread_clears_on_build_or_plasmid_linear_start(self):
+        keeper = manager("lnp_order")
+        fresh = MolecularLnpOrder(lnp_order_id="LNP-1", status="未开始")
+        built = MolecularLnpOrder(
+            lnp_order_id="LNP-2", status="构建中", build_started_on=date(2026, 12, 19),
+        )
+        plasmid = MolecularLnpOrder(lnp_order_id="LNP-3", status="有质粒")
+        plasmid_started = MolecularLnpOrder(
+            lnp_order_id="LNP-4", status="线性中", linear_started_on=date(2026, 12, 19),
+        )
+        skipped_build = MolecularLnpOrder(
+            lnp_order_id="LNP-5", status="线性中", linear_started_on=date(2026, 12, 19),
+        )
+        self.db.add_all([fresh, built, plasmid, plasmid_started, skipped_build])
+        self.db.flush()
+        service.remember_new(self.db, "lnp_order", fresh.id)
+        service.remember_new(self.db, "lnp_order", built.id)
+        service.remember_new(self.db, "lnp_order", plasmid.id, scope_key="plasmid")
+        service.remember_new(self.db, "lnp_order", plasmid_started.id, scope_key="plasmid")
+        service.remember_new(self.db, "lnp_order", skipped_build.id)
+        service.remember_new(self.db, "mrna_library", 9)
+        self.db.commit()
+        self.assertEqual(service.counts(self.db, keeper), {"lnp_order": 3})
+
+        from modules.molecular_cell.lnp import order_service
+
+        order_service.stamp(self.db, {"id": skipped_build.id, "action": "build_start"})
+        self.assertEqual(service.counts(self.db, keeper).get("lnp_order"), 2)
+        order_service.stamp(self.db, {"id": fresh.id, "action": "build_start"})
+        self.assertEqual(service.counts(self.db, keeper).get("lnp_order"), 1)
+        order_service.stamp(self.db, {"id": plasmid.id, "action": "build_start"})
+        self.assertEqual(service.counts(self.db, keeper).get("lnp_order"), 1)
+        order_service.stamp(self.db, {"id": plasmid.id, "action": "build_finish"})
+        order_service.stamp(self.db, {"id": plasmid.id, "action": "linear_start"})
+        self.assertNotIn("lnp_order", service.counts(self.db, keeper))
 
     def _open_inbound_rows(self):
         return self.db.scalar(

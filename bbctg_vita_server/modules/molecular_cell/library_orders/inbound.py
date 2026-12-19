@@ -629,6 +629,13 @@ def upload_images(
             db.add(image)
             saved.append(image)
         _complete_inbound_on_library_batch_image(db, storage_key, scope=scope)
+        if _LIBRARY_BATCH_HASH.fullmatch(storage_key):
+            forget_now(
+                db,
+                "library_inbound",
+                [record.id for record, _order in _matching_library_batch(db, storage_key)],
+                commit=False,
+            )
         db.commit()
         for image in saved:
             db.refresh(image)

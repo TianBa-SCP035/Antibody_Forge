@@ -1149,11 +1149,11 @@
             <p v-if="!filesOfKind(entry.kind).length" class="synthesis-result-hint">还没有文件。</p>
           </section>
         </div>
-        <div v-else-if="stageBrowseAll" class="affinity-excel-stage-files">
+        <div v-else-if="stageBrowseAll" class="affinity-excel-stage-files" :class="{ 'is-affinity': resultStage.entry?.kind === 'affinity_excel' }">
           <button
             v-if="stageDropKind === 'affinity_excel'"
             type="button"
-            class="affinity-drop"
+            class="affinity-drop is-affinity"
             :class="{ 'is-over': stageDropOver }"
             :disabled="resultBusy"
             @click="onStageDropClick"
@@ -4769,6 +4769,35 @@ html.dark .drift-adopt-btn:hover {
   font-size: 14px;
 }
 .affinity-drop.is-raw .affinity-drop-icon {
+  margin-bottom: 4px;
+  font-size: 28px;
+}
+.affinity-excel-stage-files.is-affinity {
+  align-self: stretch;
+  min-height: 0;
+}
+.affinity-excel-stage-files.is-affinity:not(:has(.affinity-excel-stage-file)) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.affinity-drop.is-affinity {
+  gap: 8px;
+  min-height: 128px;
+  padding: 20px 16px;
+}
+.affinity-excel-stage-files.is-affinity:not(:has(.affinity-excel-stage-file)) .affinity-drop.is-affinity {
+  margin-bottom: 12px;
+}
+.affinity-drop.is-affinity strong {
+  font-size: 18px;
+  line-height: 1.4;
+}
+.affinity-drop.is-affinity span {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.affinity-drop.is-affinity .affinity-drop-icon {
   margin-bottom: 4px;
   font-size: 28px;
 }

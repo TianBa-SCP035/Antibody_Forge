@@ -9,14 +9,17 @@ import {
   AFFINITY_TEXT_SCALE,
   AFFINITY_CHART_MIN_PX,
   AFFINITY_CHART_ROW_PX,
+  PREVIEW_FONT_PX,
   affinityChartWidth,
   affinityResultChoices,
+  affinityTextWidth,
   filterAffinityResultRows,
   anchorBox,
   dispimgId,
   analyteDisplayText,
   layoutAffinityPictures,
   layoutAnalyteColumn,
+  layoutFitHeaderRange,
   previewSheetMode,
   readExcelPictures,
   useAffinitySheetLayout,
@@ -149,14 +152,16 @@ test('单元格公式里的图片编号和锚点像素', () => {
   assert.deepEqual(box, { left: 108, top: 66, width: 144, height: 88 })
 })
 
-test('只有亲和力结果里的亲和力和实验计划表才改预览', () => {
+test('只有亲和力结果里的亲和力、样品信息和实验计划表才改预览', () => {
   assert.equal(useAffinitySheetLayout('affinity', '亲和力'), true)
   assert.equal(useAffinitySheetLayout('affinity', 'Sample information'), false)
   assert.equal(useAffinitySheetLayout('', '亲和力'), false)
   assert.equal(previewSheetMode('affinity', '亲和力'), 'chart')
   assert.equal(previewSheetMode('affinity', 'Experimental plan'), 'plan')
-  assert.equal(previewSheetMode('affinity', 'Sample information'), '')
+  assert.equal(previewSheetMode('affinity', 'Sample information'), 'sample')
+  assert.equal(previewSheetMode('affinity', 'sample information'), 'sample')
   assert.equal(previewSheetMode('', 'Experimental plan'), '')
+  assert.equal(previewSheetMode('', 'Sample information'), '')
   assert.equal(AFFINITY_FONT_PX, 16)
 })
 
@@ -224,6 +229,59 @@ test('亲和力表单格图放大到能看清曲线，文字列不跟着撑开',
   }], [72, 72, 72, 72], [22, 22, 22, 22, 22, 22, 22], 0, 0)
   assert.equal(spanned.cellAnchors.length, 0)
   assert.equal(spanned.floatAnchors.length, 1)
+})
+
+test('亲和力表只加宽 Ligand Name 到 kd，曲线列和 Result 不动', () => {
+  const texts = [
+    { row: 0, col: 0, text: 'Ligand Name' },
+    { row: 0, col: 1, text: 'Capture level' },
+    { row: 0, col: 2, text: 'Analyte Set Name' },
+    { row: 0, col: 3, text: 'Association' },
+    { row: 0, col: 4, text: 'kd' },
+    { row: 0, col: 5, text: 'Result diagram' },
+    { row: 0, col: 6, text: 'Result' },
+    { row: 1, col: 0, text: 'ANPEP-Ligand-01' },
+    { row: 1, col: 2, text: 'hANPEP-His' },
+    { row: 1, col: 4, text: '1.23E-09' },
+    { row: 1, col: 6, text: 'Negative' },
+  ]
+  const before = [80, 80, 80, 80, 80, 420, 90]
+  const laid = layoutFitHeaderRange(texts, before, 0, 0, 'ligand name', 'kd', AFFINITY_FONT_PX)
+  assert.ok(laid[0] > before[0])
+  assert.ok(laid[1] > before[1])
+  assert.ok(laid[2] > before[2])
+  assert.ok(laid[3] > before[3])
+  assert.ok(laid[4] > before[4])
+  assert.ok(laid[1] >= affinityTextWidth('Capture level', AFFINITY_FONT_PX))
+  assert.ok(laid[2] >= affinityTextWidth('Analyte Set Name', AFFINITY_FONT_PX))
+  assert.ok(laid[3] >= affinityTextWidth('Association', AFFINITY_FONT_PX))
+  assert.ok(laid[0] >= affinityTextWidth('ANPEP-Ligand-01', AFFINITY_FONT_PX))
+  assert.equal(laid[5], 420)
+  assert.equal(laid[6], 90)
+})
+
+test('样品信息表只加宽 Serial number 到 mole', () => {
+  const texts = [
+    { row: 0, col: 0, text: 'Serial number' },
+    { row: 0, col: 1, text: 'Sensor type' },
+    { row: 0, col: 2, text: 'Sample ID' },
+    { row: 0, col: 3, text: 'mole' },
+    { row: 0, col: 4, text: 'Note' },
+    { row: 1, col: 0, text: '06 000 4728' },
+    { row: 1, col: 3, text: '1.00E-07' },
+    { row: 1, col: 4, text: 'keep' },
+  ]
+  const before = [72, 72, 72, 72, 72]
+  const laid = layoutFitHeaderRange(texts, before, 0, 0, 'serial number', 'mole', PREVIEW_FONT_PX)
+  assert.ok(laid[0] > before[0])
+  assert.ok(laid[1] > before[1])
+  assert.ok(laid[2] > before[2])
+  assert.ok(laid[3] > before[3])
+  assert.ok(laid[0] >= affinityTextWidth('Serial number', PREVIEW_FONT_PX))
+  assert.ok(laid[3] >= affinityTextWidth('1.00E-07', PREVIEW_FONT_PX))
+  assert.equal(laid[4], 72)
+  const missed = layoutFitHeaderRange(texts, before, 0, 0, 'ligand name', 'kd', PREVIEW_FONT_PX)
+  assert.deepEqual(missed, before)
 })
 
 test('Result 列按格子原文筛选，别的字对不上', () => {

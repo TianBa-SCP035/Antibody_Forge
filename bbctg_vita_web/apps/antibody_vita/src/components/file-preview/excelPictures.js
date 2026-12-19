@@ -340,8 +340,10 @@ function along(sizes, origin, index, offsetEmu, fallback) {
 
 export const AFFINITY_SHEET_NAME = '亲和力'
 export const PLAN_SHEET_NAME = 'Experimental plan'
+export const SAMPLE_INFO_SHEET_NAME = 'Sample information'
 export const ANALYTE_HEADER = 'name of analyte'
 export const AFFINITY_FONT_PX = 16
+export const PREVIEW_FONT_PX = 12
 export const AFFINITY_TEXT_SCALE = 1.35
 export const AFFINITY_ROW_PX = 40
 export const AFFINITY_CHART_ROW_PX = 240
@@ -349,9 +351,16 @@ export const AFFINITY_CHART_MIN_PX = 420
 export const AFFINITY_CELL_PAD = 2
 export const ANALYTE_LINE_PX = 22
 export const ANALYTE_MAX_ROW = 199
+export const FIT_COL_EXTRA_PX = 8
+export const FIT_COL_MAX_PX = 640
 const AFFINITY_CELL_CHROME = 3
 const AFFINITY_CHART_MAX_PX = 640
+const HEADER_SCAN_ROWS = 30
 export const AFFINITY_RESULT_HEADER = 'Result'
+export const AFFINITY_FIT_START = 'ligand name'
+export const AFFINITY_FIT_END = 'kd'
+export const SAMPLE_FIT_START = 'serial number'
+export const SAMPLE_FIT_END = 'mole'
 
 export function useAffinitySheetLayout(fitSheet, sheetName) {
   return fitSheet === 'affinity' && sheetName === AFFINITY_SHEET_NAME
@@ -362,6 +371,7 @@ export function previewSheetMode(fitSheet, sheetName) {
   const name = String(sheetName || '').trim()
   if (name === AFFINITY_SHEET_NAME) return 'chart'
   if (name.toLowerCase() === PLAN_SHEET_NAME.toLowerCase()) return 'plan'
+  if (name.toLowerCase() === SAMPLE_INFO_SHEET_NAME.toLowerCase()) return 'sample'
   return ''
 }
 
@@ -413,6 +423,55 @@ function wrapLineCount(text, inner, fontPx) {
 
 function analyteHeaderKey(text) {
   return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[:：]\s*$/, '')
+}
+
+function previewHeaderKey(text) {
+  return String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function headerMatches(text, want) {
+  const key = previewHeaderKey(text)
+  if (key === want) return true
+  if (want === 'kd' || want === 'mole') return new RegExp(`^${want}(\\s*\\(.*\\))?$`).test(key)
+  return false
+}
+
+function findHeaderRange(texts, originRow, startHeader, endHeader) {
+  const list = texts || []
+  const limit = originRow + HEADER_SCAN_ROWS
+  let start = null
+  list.forEach((item) => {
+    if (start || item.row < originRow || item.row >= limit) return
+    if (headerMatches(item.text, startHeader)) start = item
+  })
+  if (!start) return null
+  let end = null
+  list.forEach((item) => {
+    if (end || item.row !== start.row || item.col < start.col) return
+    if (headerMatches(item.text, endHeader)) end = item
+  })
+  if (!end) return null
+  return { startCol: start.col, endCol: end.col }
+}
+
+/** 只加宽起止表头之间的列，按表头和格子原文留足宽度，其它列不动。 */
+export function layoutFitHeaderRange(texts, colWidths, originCol, originRow, startHeader, endHeader, fontPx) {
+  const widths = colWidths.map((item) => item)
+  const range = findHeaderRange(texts, originRow, startHeader, endHeader)
+  if (!range) return widths
+  const startAt = range.startCol - originCol
+  const endAt = range.endCol - originCol
+  if (startAt < 0 || endAt >= widths.length || startAt > endAt) return widths
+  for (let colAt = startAt; colAt <= endAt; colAt += 1) {
+    const col = colAt + originCol
+    let need = widths[colAt] + FIT_COL_EXTRA_PX
+    ;(texts || []).forEach((item) => {
+      if (item.col !== col || !item.text) return
+      need = Math.max(need, affinityTextWidth(item.text, fontPx))
+    })
+    widths[colAt] = Math.max(widths[colAt], Math.min(FIT_COL_MAX_PX, need))
+  }
+  return widths
 }
 
 export function analyteDisplayText(text) {

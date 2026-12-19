@@ -8,11 +8,16 @@ import PptSlidePreview from './PptSlidePreview.vue'
 import { readPptSlides } from './pptSlides.js'
 import { slidePreview, textPreview, useFilePreview } from './useFilePreview.js'
 import {
+  AFFINITY_FIT_END,
+  AFFINITY_FIT_START,
   AFFINITY_FONT_PX,
   AFFINITY_RESULT_HEADER,
   DEFAULT_COL_PX,
   DEFAULT_ROW_PX,
   GUTTER_PX,
+  PREVIEW_FONT_PX,
+  SAMPLE_FIT_END,
+  SAMPLE_FIT_START,
   affinityResultChoices,
   analyteDisplayText,
   anchorBox,
@@ -21,6 +26,7 @@ import {
   filterAffinityResultRows,
   layoutAffinityPictures,
   layoutAnalyteColumn,
+  layoutFitHeaderRange,
   previewSheetMode,
   readExcelPictures,
 } from './excelPictures.js'
@@ -188,6 +194,7 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '', limits
   if (!range) return { letters: [], colWidths: [], rows: [], images: [], width: GUTTER_PX, affinity: false, resultCol: null, resultHeaderRow: null }
   const fitAffinity = mode === 'chart' || mode === true
   const planMode = mode === 'plan'
+  const sampleMode = mode === 'sample'
   const span = new Map()
   const skip = new Set()
   ;(sheet['!merges'] || []).forEach((merge) => {
@@ -227,11 +234,30 @@ function buildSheetGrid(XLSX, sheet, sheetPictures, createUrl, mode = '', limits
     laid.cellAnchors.forEach((item) => {
       pictureAt.set(`${item.row},${item.col}`, item.anchor)
     })
+    colWidths.splice(0, colWidths.length, ...layoutFitHeaderRange(
+      sheetTexts(XLSX, sheet, range),
+      colWidths,
+      range.s.c,
+      range.s.r,
+      AFFINITY_FIT_START,
+      AFFINITY_FIT_END,
+      AFFINITY_FONT_PX,
+    ))
   } else if (planMode) {
     const laid = layoutAnalyteColumn(sheetTexts(XLSX, sheet, range), colWidths, baseHeights, range.s.c, range.s.r)
     colWidths.splice(0, colWidths.length, ...laid.colWidths)
     usedHeights = laid.rowHeights
     wrapCol = laid.wrapCol
+  } else if (sampleMode) {
+    colWidths.splice(0, colWidths.length, ...layoutFitHeaderRange(
+      sheetTexts(XLSX, sheet, range),
+      colWidths,
+      range.s.c,
+      range.s.r,
+      SAMPLE_FIT_START,
+      SAMPLE_FIT_END,
+      PREVIEW_FONT_PX,
+    ))
   }
   const rows = []
   let resultCol = null

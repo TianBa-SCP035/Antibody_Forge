@@ -78,12 +78,29 @@ for (const filename of ['../immune/SerumEdit.vue', '../workbench/SerumWorkbenchS
         assert.ok(text.includes('0'))
         assert.equal(tooltips[0].content, row.remark)
         assert.equal(cells.at(-1).node.props.tabindex, 0)
+        const labels = cells.map(({ label }) => label)
+        for (const name of ['LNP定容体积', '脂质体', '其它添加组分', 'RNA种类', '区段选择']) {
+          assert.ok(labels.includes(name), name)
+        }
+        assert.ok(text.includes(row.segment_choice))
+        const other = await renderTable(template, { ...row, antigen_type: '' }, false)
+        assert.equal(other.cells.length, cells.length - 5)
+        const hidden = other.cells.map(({ label }) => label)
+        for (const name of ['LNP定容体积', '脂质体', '其它添加组分', 'RNA种类', '区段选择']) {
+          assert.equal(hidden.includes(name), false, name)
+        }
       }
       const edit = await renderTable(template, row, true)
       assert.equal(edit.cells.at(-1).label, '操作')
       assert.equal(edit.cells.length, cells.length + 1)
       assert.ok(edit.cells.some(({ node }) => node.props['onUpdate:modelValue']))
       assert.ok(edit.cells.some(({ node }) => index === 0 ? node.props.onPaste : node.props.onChange))
+      if (index === 1) {
+        const segment = edit.cells.find(({ label }) => label === '区段选择')
+        assert.equal(segment.node.type, 'span')
+        assert.equal(segment.node.children, row.segment_choice)
+        assert.equal(segment.node.props?.['onUpdate:modelValue'], undefined)
+      }
     }
   })
 }

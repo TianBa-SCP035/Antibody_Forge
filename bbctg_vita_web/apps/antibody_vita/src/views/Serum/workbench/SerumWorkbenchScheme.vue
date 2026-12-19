@@ -625,13 +625,13 @@
                         <span v-else>{{ row.injection_volume }}</span>
                     </template>
                 </el-table-column>
-                <el-table-column label="LNP定容体积" min-width="110">
+                <el-table-column v-if="showAntigenLnpColumns" label="LNP定容体积" min-width="110">
                      <template #default="{ row }">
                         <el-input v-if="canEdit" v-model="row.lnp_prep_volume" size="small" />
                         <span v-else>{{ row.lnp_prep_volume }}</span>
                     </template>
                 </el-table-column>
-                <el-table-column label="脂质体" min-width="110">
+                <el-table-column v-if="showAntigenLnpColumns" label="脂质体" min-width="110">
                      <template #default="{ row }">
                         <el-select v-if="canEdit" v-model="row.lipid_name" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in lipidChoices" :key="name" :label="name" :value="name" />
@@ -639,7 +639,7 @@
                         <span v-else>{{ row.lipid_name }}</span>
                     </template>
                 </el-table-column>
-                <el-table-column label="其它添加组分" min-width="130">
+                <el-table-column v-if="showAntigenLnpColumns" label="其它添加组分" min-width="130">
                      <template #default="{ row }">
                         <el-select v-if="canEdit" v-model="row.other_component" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in additiveChoices" :key="name" :label="name" :value="name" />
@@ -647,12 +647,17 @@
                         <span v-else>{{ row.other_component }}</span>
                     </template>
                 </el-table-column>
-                <el-table-column label="RNA种类" min-width="130">
+                <el-table-column v-if="showAntigenLnpColumns" label="RNA种类" min-width="130">
                      <template #default="{ row }">
                         <el-select v-if="canEdit" v-model="row.rna_kind" size="small" filterable allow-create default-first-option clearable style="width:100%">
                             <el-option v-for="name in rnaKindOptions" :key="name" :label="name" :value="name" />
                         </el-select>
                         <span v-else>{{ row.rna_kind }}</span>
+                    </template>
+                </el-table-column>
+                <el-table-column v-if="showAntigenLnpColumns" label="区段选择" min-width="120">
+                     <template #default="{ row }">
+                        <span>{{ row.segment_choice }}</span>
                     </template>
                 </el-table-column>
                 <el-table-column label="途径" min-width="90">

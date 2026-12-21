@@ -12,13 +12,16 @@ test('嵌入对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => 
     { text: 'ISO', span: 1 },
     { text: 'ISO', span: 1 },
     { text: '', span: 1 },
-    { text: 'PC1', tag: 'Tag', span: 2 },
+    { text: 'PC1', tag: 'Tag', span: 1 },
+    { text: 'PC1', tag: 'Tag', span: 1 },
     { text: '', span: 1 },
     { text: 'PC2', span: 1 },
     { text: 'PC2', span: 1 },
   ])
   assert.equal(CONTROL_PLATE_MARKS.reduce((sum, mark) => sum + mark.span, 0), 12)
-  assert.equal(CONTROL_PLATE_MARKS.filter((mark) => mark.tag).length, 1)
+  assert.equal(CONTROL_PLATE_MARKS.filter((mark) => mark.tag).length, 2)
+  assert.deepEqual(CONTROL_PLATE_MARKS[7], { text: 'PC1', tag: 'Tag', span: 1 })
+  assert.deepEqual(CONTROL_PLATE_MARKS[8], { text: 'PC1', tag: 'Tag', span: 1 })
 })
 
 test('文件板没有稀释度时用默认八行，手填空着不补', () => {

@@ -236,7 +236,7 @@
             <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
               <div class="od-row control-mark-row">
                 <span></span>
-                <span v-for="(mark, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark" :class="{ 'is-pair': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
+                <span v-for="(mark, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark" :class="{ 'is-stack': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
               </div>
               <div class="od-row od-head">
                 <span></span>
@@ -475,7 +475,7 @@
                   class="facs-control-marks"
                   :style="facsMarkStyle(pairedImage(panel.heat).id)"
                 >
-                  <span v-for="(mark, markIndex) in controlPlateMarks" :key="panel.key + 'mk' + markIndex" class="control-mark" :class="{ 'is-pair': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
+                  <span v-for="(mark, markIndex) in controlPlateMarks" :key="panel.key + 'mk' + markIndex" class="control-mark" :class="{ 'is-stack': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
                 </div>
                 <div
                   class="facs-well-grid"
@@ -2738,16 +2738,24 @@ p.product-hint {
   white-space: nowrap;
 }
 
-.control-mark.is-pair {
+.control-mark.is-stack {
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  grid-column: span 2;
+  gap: 0;
+  padding: 0;
+  font-size: 10px;
+  line-height: 10px;
 }
 
 .control-mark-tag {
   min-width: 0;
+}
+
+.control-mark.is-stack .control-mark-tag {
+  font-size: 10px;
+  line-height: 10px;
 }
 
 .detection-mark-row {
@@ -2959,6 +2967,18 @@ p.product-hint {
   height: 100%;
   font-size: 10px;
   line-height: 1.1;
+}
+
+.facs-control-marks .control-mark.is-stack {
+  flex-direction: column;
+  padding: 0;
+  font-size: 7px;
+  line-height: 7px;
+}
+
+.facs-control-marks .control-mark.is-stack .control-mark-tag {
+  font-size: 7px;
+  line-height: 7px;
 }
 
 .facs-well-grid {

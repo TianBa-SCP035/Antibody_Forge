@@ -2,7 +2,7 @@
 
 export const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
 
-/** 嵌入对照板列号上方的固定标记。空列留空框。第 8、9 列共用一格，PC1 和 Tag 并排。不看 Excel 表头，也不参与判阳。 */
+/** 嵌入对照板列号上方的固定标记。空列留空框。第 8、9 列各一格，上面 PC1、下面 Tag。不看 Excel 表头，也不参与判阳。 */
 export const CONTROL_PLATE_MARKS = [
   { text: '', span: 1 },
   { text: 'NC', span: 1 },
@@ -11,7 +11,8 @@ export const CONTROL_PLATE_MARKS = [
   { text: 'ISO', span: 1 },
   { text: 'ISO', span: 1 },
   { text: '', span: 1 },
-  { text: 'PC1', tag: 'Tag', span: 2 },
+  { text: 'PC1', tag: 'Tag', span: 1 },
+  { text: 'PC1', tag: 'Tag', span: 1 },
   { text: '', span: 1 },
   { text: 'PC2', span: 1 },
   { text: 'PC2', span: 1 },
@@ -716,11 +717,11 @@ export function controlMarkStyle(box) {
   if (Number.isFinite(box.headerTop) && box.headerTop > 0 && (!Number.isFinite(box.top) || box.headerTop < box.top - 0.2)) {
     line = box.headerTop
   } else if (Number.isFinite(box.top) && box.top > 0) {
-    line = box.top * 0.42
+    line = box.top * 0.58
   }
   if (!(line > 0)) return null
   const bottom = Math.max(0, line - 0.25)
-  const preferred = cell > 0 ? cell * 0.36 : bottom
+  const preferred = cell > 0 ? cell * 0.5 : bottom
   const height = Math.min(bottom, preferred)
   if (!(height >= 0.6)) return null
   return {

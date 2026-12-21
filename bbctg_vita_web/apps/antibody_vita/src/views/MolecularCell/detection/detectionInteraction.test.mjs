@@ -292,10 +292,10 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.doesNotMatch(controlPlate, /<input|well-total/)
   assert.match(controlPlate, /controlPlateMarks/)
   assert.match(controlPlate, /class="control-mark"/)
-  assert.match(controlPlate, /is-pair/)
+  assert.match(controlPlate, /is-stack/)
   assert.match(controlPlate, /control-mark-tag/)
   assert.match(controlPlate, /mark\.tag/)
-  assert.doesNotMatch(controlPlate, /hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
+  assert.doesNotMatch(controlPlate, /is-pair|hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
   const controlGrid = controlPlate.split('class="od-grid is-plain"')[1] || ''
   assert.ok(controlGrid.indexOf('control-mark-row') !== -1 && controlGrid.indexOf('control-mark-row') < controlGrid.indexOf('od-row od-head'))
   const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
@@ -329,12 +329,17 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(markStyle, /height:\s*22px/)
   assert.match(markStyle, /min-width:\s*0/)
   assert.doesNotMatch(productStyle, /\.control-mark-row \{[^}]*margin-bottom/)
-  assert.match(productStyle, /\.control-mark\.is-pair \{[^}]*grid-column:\s*span 2/)
+  assert.match(productStyle, /\.control-mark\.is-stack \{[^}]*flex-direction:\s*column/)
+  assert.doesNotMatch(productStyle, /\.control-mark\.is-pair|grid-column:\s*span 2/)
+  assert.match(productStyle, /\.facs-control-marks \.control-mark\.is-stack \{[^}]*flex-direction:\s*column/)
   const facsImage = template.split('class="facs-plate"')[1].split("facsViewMode(panel.heat) === 'grid'")[0]
   assert.match(facsImage, /v-if="panel\.control"/)
   assert.match(facsImage, /class="facs-control-marks"/)
   assert.match(facsImage, /facsMarkStyle/)
   assert.match(facsImage, /controlPlateMarks/)
+  assert.match(facsImage, /is-stack/)
+  assert.match(facsImage, /control-mark-tag/)
+  assert.doesNotMatch(facsImage, /is-pair/)
   assert.match(productStyle, /\.facs-control-marks \{[^}]*position:\s*absolute/)
   const facsGrid = template.split("facsViewMode(panel.heat) === 'grid'")[1].split('plate-grid-slot')[0]
   assert.doesNotMatch(facsGrid, /facs-control-marks|controlPlateMarks|class="control-mark"/)

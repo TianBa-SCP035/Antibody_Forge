@@ -2373,6 +2373,173 @@ class LnpServiceTests(DbTestCase):
         headers = [cell.value for cell in load_workbook(output).active[1]]
         self.assertNotIn("备注", headers)
 
+    def test_manual_handoff_dose_date_writes_weekly_and_skips_old_empty_rows(self):
+        self.db.add(SerumImmProject(experiment_id="E-DD", project_code="P-SCHEME", target_name="VISTA", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-DD", group_id="G1", mouse_count="10", cage_position="方案笼"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-DD", antigen_id="A1", antigen_name="h-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-DD", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+        ))
+        old_empty = MolecularLnpWeekly(
+            source_key="manual|2026-12-07|冲击|oldempty",
+            week_start=date(2026, 12, 7),
+            project_code="26D025101",
+            target_name="CD70",
+            remark="12.25冲击免疫",
+            owner_name="李婉绮",
+            status="待确认",
+            dose_date=None,
+        )
+        old_other = MolecularLnpWeekly(
+            source_key="manual|2026-12-07|冲击|oldtm",
+            week_start=date(2026, 12, 7),
+            project_code="26D033101",
+            target_name="TM4SF5",
+            remark="12.24冲击",
+            owner_name="李婉绮",
+            status="待确认",
+            dose_date=None,
+        )
+        self.db.add_all([old_empty, old_other])
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        scheme = next(item for item in listed["items"] if item["project_code"] == "P-SCHEME")
+        self.assertNotIn("dose_date", scheme)
+        old_item = next(item for item in listed["items"] if item["source_key"] == old_empty.source_key)
+        self.assertIsNone(old_item["dose_date"])
+        self.db.refresh(old_empty)
+        self.db.refresh(old_other)
+        self.assertIsNone(old_empty.dose_date)
+        self.assertIsNone(old_other.dose_date)
+
+        with self.assertRaisesRegex(ValueError, "给药日期格式不正确"):
+            handoff.add_manual(self.db, {
+                "week_start": "2026-12-07", "order_kind": "冲击", "project_code": "P-BAD",
+                "dose_date": "12.25", "remark": "12.25冲击免疫",
+            }, actor="李婉绮")
+        with self.assertRaisesRegex(ValueError, "给药日期格式不正确"):
+            handoff.add_manual(self.db, {
+                "week_start": "2026-12-07", "order_kind": "冲击", "project_code": "P-BAD2",
+                "dose_date": "2026-13-01",
+            }, actor="李婉绮")
+        with self.assertRaisesRegex(ValueError, "给药日期格式不正确"):
+            handoff.add_manual(self.db, {
+                "week_start": "2026-12-07", "order_kind": "冲击", "project_code": "P-BAD3",
+                "dose_date": "2026-12-25T00:00:00",
+            }, actor="李婉绮")
+        self.assertIsNone(self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.project_code == "P-BAD")))
+
+        guessed = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-GUESS",
+            "remark": "12.25冲击免疫",
+        }, actor="李婉绮")
+        self.assertIsNone(guessed["dose_date"])
+        guessed_row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == guessed["source_key"]))
+        self.assertIsNone(guessed_row.dose_date)
+
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-DATE",
+            "target_name": "CD70",
+            "owner_name": "李婉绮",
+            "dose_date": "2026-12-25",
+            "remark": "12.25冲击免疫",
+        }, actor="李婉绮")
+        self.assertEqual(added["dose_date"], "2026-12-25")
+        hidden = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertNotIn("P-DATE", [item["project_code"] for item in hidden["items"]])
+
+        blank = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-EMPTY",
+            "owner_name": "李婉绮",
+            "dose_date": "",
+        }, actor="李婉绮")
+        self.assertIsNone(blank["dose_date"])
+
+        edited = handoff.add_manual(self.db, {
+            "source_key": added["source_key"],
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-DATE",
+            "target_name": "CD70",
+            "owner_name": "李婉绮",
+            "dose_date": "2026-12-24",
+            "remark": "12.25冲击免疫",
+        }, actor="李婉绮")
+        self.assertEqual(edited["dose_date"], "2026-12-24")
+        listed_again = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        self.assertEqual(
+            next(item for item in listed_again["items"] if item["source_key"] == added["source_key"])["dose_date"],
+            "2026-12-24",
+        )
+
+        with self.assertRaisesRegex(ValueError, "系统带出的行不能改"):
+            handoff.add_manual(self.db, {
+                "source_key": scheme["source_key"],
+                "week_start": "2026-12-07",
+                "order_kind": "常规",
+                "project_code": "P-SCHEME",
+                "dose_date": "2026-12-11",
+            }, actor="李婉绮")
+
+        confirmed = handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(confirmed["status"], "已确认")
+        self.assertEqual(confirmed["dose_date"], "2026-12-24")
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        shown = next(item for item in weekly["items"] if item["project_code"] == "P-DATE")
+        self.assertEqual(shown["dose_date"], "2026-12-24")
+
+        empty_confirmed = handoff.confirm_handoff(self.db, blank["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertIsNone(empty_confirmed["dose_date"])
+        weekly_empty = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertIsNone(next(item for item in weekly_empty["items"] if item["project_code"] == "P-EMPTY")["dose_date"])
+
+        kept = handoff.add_manual(self.db, {
+            "source_key": added["source_key"],
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-DATE",
+            "owner_name": "李婉绮",
+            "dose_date": "2026-12-26",
+        }, actor="李婉绮")
+        self.assertTrue(kept["confirmed"])
+        self.assertEqual(kept["dose_date"], "2026-12-26")
+        weekly_kept = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertEqual(next(item for item in weekly_kept["items"] if item["project_code"] == "P-DATE")["dose_date"], "2026-12-26")
+
+        scheme_saved = handoff.confirm_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertEqual(scheme_saved["dose_date"], "2026-12-08")
+        scheme_row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"]))
+        self.assertEqual(scheme_row.dose_date, date(2026, 12, 8))
+
+        handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.db.refresh(old_empty)
+        self.db.refresh(old_other)
+        self.db.refresh(guessed_row)
+        self.db.refresh(scheme_row)
+        self.assertIsNone(old_empty.dose_date)
+        self.assertIsNone(old_other.dose_date)
+        self.assertIsNone(guessed_row.dose_date)
+        self.assertEqual(scheme_row.dose_date, date(2026, 12, 8))
+        listed_old = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        self.assertIsNone(next(item for item in listed_old["items"] if item["source_key"] == old_empty.source_key)["dose_date"])
+
+        output, _filename = handoff.export_handoff(self.db, "2026-12-07", [added["source_key"]])
+        headers = [cell.value for cell in load_workbook(output).active[1]]
+        self.assertNotIn("给药日期", headers)
+        self.assertNotIn("要打的日期", headers)
+
     def test_scheme_handoff_remark_uses_step_and_skips_confirmed_old_rows(self):
         self.db.add(SerumImmProject(
             experiment_id="E-RM2", project_code="P-STEP", target_name="VISTA", owner="王五",

@@ -239,6 +239,17 @@
           </ElSelect>
         </label>
         <label class="manual-field">
+          <span>给药日期</span>
+          <ElDatePicker
+            v-model="manual.dose_date"
+            type="date"
+            value-format="YYYY-MM-DD"
+            clearable
+            placeholder="给药日期"
+            aria-label="给药日期"
+          />
+        </label>
+        <label class="manual-field">
           <span>项目号</span>
           <ElInput v-model="manual.project_code" maxlength="64" clearable placeholder="项目号" />
         </label>
@@ -328,6 +339,7 @@ import {
   ElAutocomplete,
   ElButton,
   ElCheckbox,
+  ElDatePicker,
   ElDialog,
   ElInput,
   ElMessage,
@@ -390,6 +402,7 @@ function emptyManual() {
     other_component: '',
     rna_kind: '',
     segment_choice: '',
+    dose_date: '',
     remark: '',
   }
 }
@@ -456,6 +469,7 @@ export default {
     ElAutocomplete,
     ElButton,
     ElCheckbox,
+    ElDatePicker,
     ElDialog,
     ElInput,
     ElOption,
@@ -1038,7 +1052,8 @@ export default {
 .manual-field :deep(.el-select),
 .manual-field :deep(.el-autocomplete),
 .manual-field :deep(.el-input),
-.manual-field :deep(.el-textarea) {
+.manual-field :deep(.el-textarea),
+.manual-field :deep(.el-date-editor) {
   width: 100%;
 }
 

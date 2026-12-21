@@ -1,13 +1,13 @@
 """免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
 
-手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。未确认行可在备注栏改备注；方案行默认带步骤备注，不带项目备注。确认后以当时备注写入每周，之后不能再改。点手填行可以再改其它字，方案带出的行其它列不能改。
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。给药日期填了写入这一行 dose_date，空着就空，不从备注、项目号或方案步骤里猜。未确认行可在备注栏改备注；方案行默认带步骤备注，不带项目备注。确认后以当时备注写入每周，之后不能再改。点手填行可以再改其它字，方案带出的行其它列不能改。
 """
 
 from __future__ import annotations
 
 import re
 import secrets
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -39,6 +39,7 @@ from utils.workbench_queue import lock_queue
 _W = MolecularLnpWeekly
 HANDOFF_ALL = "李婉绮"
 _DEMAND = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+_DOSE_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _REMARK_STUB = HANDOFF_REMARK_STUB
 
 
@@ -175,6 +176,35 @@ def _clean_remark(value: Any) -> str | None:
     return clean_field(_REMARK, value, keep_breaks=True)
 
 
+def _shown_dose_date(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return None
+
+
+def _manual_dose_date(value: Any) -> date | None:
+    """只认 YYYY-MM-DD。空着就空，非法日期拒绝，不截断、不从备注猜。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, bool):
+        raise ValueError("给药日期格式不正确")
+    text = str(value).strip()
+    if not text:
+        return None
+    if not _DOSE_DATE.fullmatch(text):
+        raise ValueError("给药日期格式不正确")
+    try:
+        return date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError("给药日期格式不正确") from exc
+
+
 def _shown_remark(value: Any) -> str | None:
     if value is None or value == "":
         return None
@@ -231,6 +261,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "other_component": row.other_component,
         "rna_kind": row.rna_kind,
         "segment_choice": row.segment_choice,
+        "dose_date": _shown_dose_date(row.dose_date),
         "remark": row.remark,
         "antigen_name": row.antigen_name,
         "confirmed": confirmed,
@@ -287,6 +318,8 @@ def _manual_fields(data: dict[str, Any], actor: str | None, *, creating: bool) -
         fields["owner_name"] = _clamp_weekly("owner_name", name)
     if creating or "remark" in data:
         fields["remark"] = _clean_remark(data.get("remark"))
+    if creating or "dose_date" in data:
+        fields["dose_date"] = _manual_dose_date(data.get("dose_date"))
     return fields
 
 
@@ -296,7 +329,7 @@ def _apply_manual_fields(row: _W, fields: dict[str, Any]) -> None:
 
 
 def add_manual(db: Session, payload: dict[str, Any] | None, actor: str | None = None) -> dict[str, Any]:
-    """手填一行，或按 source_key 改已有手填行。空着就空，不从方案猜。没有剂量，浓度留空。"""
+    """手填一行，或按 source_key 改已有手填行。空着就空，不从方案猜。给药日期空着就空。没有剂量，浓度留空。"""
     data = payload or {}
     source_key = _clamp_weekly("source_key", data.get("source_key"))
     if source_key:

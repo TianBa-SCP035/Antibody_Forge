@@ -42,6 +42,23 @@ test('手填弹窗和中转列表有备注，未确认行在备注栏直接填',
   assert.match(dialog, /placeholder="备注"/)
 })
 
+test('加入和修改弹窗能填给药日期，中转列表不加这一列', () => {
+  const source = descriptor.template.content
+  const dialog = source.match(/<ElDialog[\s\S]*?<\/ElDialog>/)[0]
+  assert.match(dialog, /<span>给药日期<\/span>/)
+  assert.match(dialog, /<ElDatePicker[\s\S]*v-model="manual\.dose_date"[\s\S]*value-format="YYYY-MM-DD"[\s\S]*clearable/)
+  assert.match(dialog, /placeholder="给药日期"/)
+  assert.match(source, /:title="manualSourceKey \? '修改项目' : '加入项目'"/)
+  assert.doesNotMatch(source, /column-key="dose_date"/)
+  assert.doesNotMatch(source, /<ElTableColumn[^>]*label="给药日期"/)
+  assert.doesNotMatch(source, /<ElTableColumn[^>]*label="要打的日期"/)
+  assert.match(descriptor.script.content, /dose_date: ''/)
+  assert.match(descriptor.script.content, /ElDatePicker/)
+  const vm = handoff({})
+  vm.manual = { project_code: 'P1', dose_date: '2026-12-25' }
+  assert.equal(vm.manual.dose_date, '2026-12-25')
+})
+
 test('中转工具栏和行操作分组，两侧固定列不可拖宽，整周筛选后用共用分页', () => {
   const source = descriptor.template.content
   const toolbar = source.match(/<div class="list-filter-actions">([\s\S]*?)<\/div>/)[1]

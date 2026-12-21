@@ -144,7 +144,7 @@
       </div>
 
       <p v-if="needsInstrumentDate && !preview.instrument_on" class="gate-hint">
-        孔板、打管、浆细胞直测和噬菌体展示需要先在发现台填写剖鼠日期，交接后写入上机日期。
+        孔板、打管、浆细胞直测、全细胞直测和噬菌体展示需要先在发现台填写剖鼠日期，交接后写入上机日期。
       </p>
     </div>
     <template #footer>
@@ -173,7 +173,7 @@ import { handoffPickOpen } from './handoffPick'
 import {
   buildTypeLabel,
   handoffRowsInScope,
-  INSTRUMENT_DATE_BUILDS,
+  pickNeedsInstrumentDate,
   sampleSourceLabel,
 } from './libraryColumns'
 
@@ -184,6 +184,7 @@ const HANDOFF_LABELS = {
 }
 const DAPU_TUBE_PICK_IDS = ['dapu-tube', 'dapu-tube-barcode']
 const PLASMA_TABLE_PICK_IDS = ['plasma-nano', 'plasma-lite', 'plasma-direct']
+const WHOLE_CELL_GROUP_PICK_IDS = ['phage-display', 'whole-cell-direct']
 
 export default {
   name: 'LibraryHandoffDialog',
@@ -247,7 +248,7 @@ export default {
       return this.picks.filter((item) => this.selectedIds.includes(item.id) && this.pickOpen(this.rowOf(item), item))
     },
     needsInstrumentDate() {
-      return this.selectedPicks.some((item) => INSTRUMENT_DATE_BUILDS.includes(item.buildType))
+      return this.selectedPicks.some((item) => pickNeedsInstrumentDate(item))
     },
     hasDapuTubeSelected() {
       return this.selectedIds.some((id) => DAPU_TUBE_PICK_IDS.includes(id))
@@ -255,8 +256,8 @@ export default {
     hasPlasmaSelected() {
       return this.selectedIds.some((id) => PLASMA_TABLE_PICK_IDS.includes(id))
     },
-    hasPhageDisplaySelected() {
-      return this.selectedIds.includes('phage-display')
+    hasWholeCellGroupSelected() {
+      return this.selectedIds.some((id) => WHOLE_CELL_GROUP_PICK_IDS.includes(id))
     },
     showCellGroups() {
       return this.cellGroups.length >= 1 && this.hasDapuTubeSelected
@@ -265,7 +266,7 @@ export default {
       return this.plasmaGroups.length >= 1 && this.hasPlasmaSelected
     },
     showWholeCellGroups() {
-      return this.wholeCellGroups.length >= 1 && this.hasPhageDisplaySelected
+      return this.wholeCellGroups.length >= 1 && this.hasWholeCellGroupSelected
     },
     checkedCellGroups() {
       return this.cellGroups.filter((item) => item.checked)
@@ -471,7 +472,7 @@ export default {
               }
               items.push(payload)
             })
-          } else if (this.wholeCellGroups.length > 0 && pick.id === 'phage-display') {
+          } else if (this.wholeCellGroups.length > 0 && WHOLE_CELL_GROUP_PICK_IDS.includes(pick.id)) {
             const groups = this.showWholeCellGroups ? this.checkedWholeCellGroups : this.wholeCellGroups
             groups.forEach((group) => {
               items.push({

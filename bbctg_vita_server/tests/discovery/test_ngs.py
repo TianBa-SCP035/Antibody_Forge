@@ -108,6 +108,26 @@ class NgsTests(DbTestCase):
         self.assertIsNone(first["group_name"])
         self.assertIsNone(first["remark"])
 
+    def test_barcode_direct_and_external_handoff_follow_sample_type(self):
+        nano = self._library(
+            build_type=library_service.BUILD_POOLED_BARCODE,
+            sample_source=library_service.SOURCE_WHOLE_CELL_DIRECT,
+            sample_type=library_service.SAMPLE_NANO,
+            library_code="LIB-WCD",
+        )
+        lite = self._library(
+            build_type=library_service.BUILD_POOLED_BARCODE,
+            sample_source=library_service.SOURCE_EXTERNAL_SAMPLE,
+            sample_type=library_service.SAMPLE_LITE,
+            library_code="LIB-EXT",
+        )
+        nano_run = service.handoff_from_library(self.db, nano["id"], created_by="张三")
+        lite_run = service.handoff_from_library(self.db, lite["id"], created_by="张三")
+        self.assertEqual(nano_run["sample_library"], service.SAMPLE_NANO_LIB)
+        self.assertEqual(nano_run["sample_source"], "全细胞直测")
+        self.assertEqual(lite_run["sample_library"], service.SAMPLE_LITE_LIB)
+        self.assertEqual(lite_run["sample_source"], "外来样品")
+
     def test_plasma_handoff_writes_group_name_not_remark(self):
         library = self._library(remark="RNKO-1", library_code="LIB-GROUP")
         saved = service.handoff_from_library(self.db, library["id"], created_by="张三")

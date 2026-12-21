@@ -6,10 +6,13 @@ import {
   BUILD_PHAGE_NGS,
   BUILD_PLASMA_NGS,
   BUILD_PLATE,
+  BUILD_POOLED_BARCODE,
   FIELDS,
+  HANDOFF_METHOD_ROWS,
   PHAGE_NGS_SAMPLE_KEYS,
   libraryFieldOptions,
   orderEditorSections,
+  pickNeedsInstrumentDate,
   sheetColumnsForBuild,
   workbenchColumnsForBuild,
 } from './libraryColumns.js'
@@ -80,6 +83,20 @@ test('噬菌体 NGS 样品权限只留样品列，噬菌体展示仍是全列', 
     libraryFieldOptions(FIELDS.sample_type, { build_type: BUILD_PHAGE_DISPLAY }).some((item) => item.value === 'phage_plasmid'),
     false,
   )
+})
+
+test('发现台 NGS 行在浆细胞直测后面有全细胞直测和外来样品', () => {
+  const ngs = HANDOFF_METHOD_ROWS.find((row) => row.method === 'NGS')
+  assert.deepEqual(
+    ngs.picks.map((pick) => pick.id),
+    ['blood-retro', 'blood-other', 'plasma-nano', 'plasma-lite', 'plasma-direct', 'whole-cell-direct', 'external-sample'],
+  )
+  assert.equal(ngs.picks.find((pick) => pick.id === 'whole-cell-direct').source, 'whole_cell_direct')
+  assert.equal(ngs.picks.find((pick) => pick.id === 'external-sample').buildType, BUILD_POOLED_BARCODE)
+  assert.equal(pickNeedsInstrumentDate({ buildType: BUILD_POOLED_BARCODE, source: 'dapu_tube' }), true)
+  assert.equal(pickNeedsInstrumentDate({ buildType: BUILD_POOLED_BARCODE, source: 'plasma_direct' }), true)
+  assert.equal(pickNeedsInstrumentDate({ buildType: BUILD_POOLED_BARCODE, source: 'whole_cell_direct' }), true)
+  assert.equal(pickNeedsInstrumentDate({ buildType: BUILD_POOLED_BARCODE, source: 'external_sample' }), false)
 })
 
 test('噬菌体展示库容计算校验 0 < 连接率 <= 1 且非数字初始库容回到重算入口', async () => {

@@ -7,7 +7,7 @@ const ROWS = [
   ['达普', ['dapu-plate', 'dapu-tube', 'dapu-tube-barcode']],
   ['Beacon', ['beacon-plate', 'both-plate']],
   ['噬菌体', ['phage-display', 'phage-ngs']],
-  ['NGS', ['blood-retro', 'blood-other', 'plasma-nano', 'plasma-lite', 'plasma-direct']],
+  ['NGS', ['blood-retro', 'blood-other', 'plasma-nano', 'plasma-lite', 'plasma-direct', 'whole-cell-direct', 'external-sample']],
 ]
 
 test('只有 NGS 时达普三个按钮都不可选', () => {

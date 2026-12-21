@@ -2777,6 +2777,148 @@ class LibraryOrderTests(DbTestCase):
             (service.SOURCE_PLASMA_DIRECT, service.SAMPLE_NANO),
         )
 
+    def test_whole_cell_direct_handoff_writes_full_remark_to_group_name(self):
+        row = self._discovery()
+        self.db.add_all(
+            [
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="全细胞",
+                    mouse_nos="M01",
+                    tube_count=1,
+                    cell_count="5E8",
+                    remark="KLK5 / RN-1",
+                ),
+                DiscoveryCellBank(
+                    workbench_id=row["id"],
+                    discovery_id=row["discovery_id"],
+                    cell_kind="全细胞",
+                    mouse_nos="M03",
+                    tube_count=1,
+                    cell_count="3.5E8",
+                    remark=None,
+                ),
+            ]
+        )
+        self.db.commit()
+        groups = service.list_by_discovery(
+            self.db, discovery_workbench_id=row["id"]
+        )["whole_cell_groups"]
+        result = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_WHOLE_CELL_DIRECT,
+                        "whole_cell_group_id": groups[0]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_WHOLE_CELL_DIRECT,
+                        "whole_cell_group_id": groups[1]["id"],
+                    },
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_DAPU_TUBE,
+                        "whole_cell_group_id": groups[0]["id"],
+                    },
+                ],
+            },
+        )
+        items = result["items"]
+        self.assertEqual(items[0]["build_type"], service.BUILD_POOLED_BARCODE)
+        self.assertEqual(items[0]["sample_source"], service.SOURCE_WHOLE_CELL_DIRECT)
+        self.assertEqual(items[0]["sample_type"], service.SAMPLE_NANO)
+        self.assertEqual(items[0]["group_name"], "KLK5 / RN-1")
+        self.assertEqual(items[0]["remark"], "KLK5 / RN-1")
+        self.assertNotEqual(items[0]["group_name"], "RN-1")
+        self.assertEqual(items[0]["positive_cell_count"], "120")
+        self.assertIsNone(items[1]["group_name"])
+        self.assertEqual(items[1]["remark"], "M03")
+        self.assertEqual(items[1]["positive_cell_count"], "120")
+        self.assertIsNone(items[2]["group_name"])
+        self.assertIsNone(items[2]["remark"])
+        self.assertEqual(items[2]["sample_source"], service.SOURCE_DAPU_TUBE)
+
+    def test_whole_cell_direct_handoff_without_groups_keeps_discovery_count(self):
+        row = self._discovery()
+        item = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_WHOLE_CELL_DIRECT,
+                    }
+                ],
+            },
+        )["items"][0]
+        self.assertEqual(item["sample_source"], service.SOURCE_WHOLE_CELL_DIRECT)
+        self.assertEqual(item["sample_type"], service.SAMPLE_NANO)
+        self.assertEqual(item["positive_cell_count"], "120")
+        self.assertIsNone(item["group_name"])
+
+    def test_external_sample_handoff_skips_harvest_date_and_groups(self):
+        row = self._discovery(harvest_date="", mouse_strain="RL")
+        item = service.handoff(
+            self.db,
+            {
+                "discovery_workbench_id": row["id"],
+                "items": [
+                    {
+                        "build_type": service.BUILD_POOLED_BARCODE,
+                        "sample_source": service.SOURCE_EXTERNAL_SAMPLE,
+                    }
+                ],
+            },
+        )["items"][0]
+        self.assertEqual(item["build_type"], service.BUILD_POOLED_BARCODE)
+        self.assertEqual(item["sample_source"], service.SOURCE_EXTERNAL_SAMPLE)
+        self.assertEqual(item["sample_type"], service.SAMPLE_LITE)
+        self.assertIsNone(item["instrument_on"])
+        self.assertEqual(item["positive_cell_count"], "120")
+        self.assertIsNone(item["group_name"])
+
+    def test_barcode_handoff_still_requires_harvest_date_except_external_sample(self):
+        row = self._discovery(harvest_date="")
+        for source in (
+            service.SOURCE_DAPU_TUBE,
+            service.SOURCE_PLASMA_DIRECT,
+            service.SOURCE_WHOLE_CELL_DIRECT,
+        ):
+            with self.assertRaisesRegex(ValueError, "将作为上机日期"):
+                service.handoff(
+                    self.db,
+                    {
+                        "discovery_workbench_id": row["id"],
+                        "items": [
+                            {
+                                "build_type": service.BUILD_POOLED_BARCODE,
+                                "sample_source": source,
+                            }
+                        ],
+                    },
+                )
+
+    def test_pooled_barcode_accepts_new_sample_sources(self):
+        saved = service.save(
+            self.db,
+            {
+                "build_type": service.BUILD_POOLED_BARCODE,
+                "sample_source": service.SOURCE_WHOLE_CELL_DIRECT,
+            },
+        )
+        self.assertEqual(saved["sample_source"], service.SOURCE_WHOLE_CELL_DIRECT)
+        updated = service.save(
+            self.db,
+            {"id": saved["id"], "sample_source": service.SOURCE_EXTERNAL_SAMPLE},
+        )
+        self.assertEqual(updated["sample_source"], service.SOURCE_EXTERNAL_SAMPLE)
+
     def test_handoff_preserves_positive_cell_count_text(self):
         row = self._discovery(positive_cell_count="约120")
         result = service.handoff(

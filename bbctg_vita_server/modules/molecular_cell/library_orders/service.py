@@ -292,6 +292,8 @@ SOURCE_RETRO_BLOOD = "retro_orbital_blood"
 SOURCE_OTHER_BLOOD = "other_blood"
 SOURCE_SPLEEN = "spleen_grind"
 SOURCE_PLASMA_DIRECT = "plasma_direct"
+SOURCE_WHOLE_CELL_DIRECT = "whole_cell_direct"
+SOURCE_EXTERNAL_SAMPLE = "external_sample"
 SAMPLE_SOURCE_LABELS = {
     SOURCE_BEACON: "Beacon",
     SOURCE_DAPU_PLATE: "达普打板",
@@ -304,6 +306,8 @@ SAMPLE_SOURCE_LABELS = {
     SOURCE_OTHER_BLOOD: "其他外周血",
     SOURCE_SPLEEN: "脾脏研磨",
     SOURCE_PLASMA_DIRECT: "浆细胞直测",
+    SOURCE_WHOLE_CELL_DIRECT: "全细胞直测",
+    SOURCE_EXTERNAL_SAMPLE: "外来样品",
 }
 
 SAMPLE_NANO = "nano"
@@ -370,7 +374,12 @@ TARGET_FORM_OPTIONS = ("多穿", "分泌", "I型", "II型")
 PROFILE_SOURCES = {
     BUILD_PLATE: (SOURCE_BEACON, SOURCE_DAPU_PLATE, SOURCE_BEACON_DAPU),
     BUILD_POOLED_BCR: (SOURCE_DAPU_TUBE,),
-    BUILD_POOLED_BARCODE: (SOURCE_DAPU_TUBE, SOURCE_PLASMA_DIRECT),
+    BUILD_POOLED_BARCODE: (
+        SOURCE_DAPU_TUBE,
+        SOURCE_PLASMA_DIRECT,
+        SOURCE_WHOLE_CELL_DIRECT,
+        SOURCE_EXTERNAL_SAMPLE,
+    ),
     BUILD_PLASMA_NGS: (SOURCE_SPLEEN,),
     BUILD_PHAGE_DISPLAY: (SOURCE_DIRECT,),
     BUILD_PHAGE_NGS: (SOURCE_PHAGE_DISPLAY, SOURCE_PHAGE_PANNING),
@@ -2474,6 +2483,13 @@ def list_by_discovery(
     }
 
 
+def _handoff_needs_harvest_date(build_type: str, sample_source: str) -> bool:
+    """混管 Barcode 的外来样品不卡剖鼠日期；打管、浆细胞直测、全细胞直测仍要。"""
+    if build_type == BUILD_POOLED_BARCODE and sample_source == SOURCE_EXTERNAL_SAMPLE:
+        return False
+    return build_type in INSTRUMENT_DATE_BUILDS
+
+
 def _validate_handoff_item(
     db: Session, row: DiscoveryWorkbench, item: dict[str, Any]
 ) -> tuple[str, str, str | None, str | None, str | None, str | None, str | None]:
@@ -2494,7 +2510,7 @@ def _validate_handoff_item(
     )
     if build_type == BUILD_PLASMA_NGS and sample_type not in (None, *PLASMA_SAMPLE_TYPES):
         raise ValueError("浆细胞 NGS 的样品类型只能是 Nano 或 Lite")
-    if build_type in INSTRUMENT_DATE_BUILDS:
+    if _handoff_needs_harvest_date(build_type, sample_source):
         if not str(row.harvest_date or "").strip():
             raise ValueError("请先在发现台填写剖鼠日期（将作为上机日期）")
     raw_cell_count = item.get("positive_cell_count")
@@ -2530,6 +2546,23 @@ def _validate_handoff_item(
         if build_type == BUILD_PLASMA_NGS:
             positive_cell_count = group.cell_count
         # 冻存备注整段进分组名，去首尾空格，不按斜杠拆。没有备注不拿鼠号占位。
+        group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
+    # 全细胞直测按全细胞冻存组各建一单。阳性细胞数仍用发现台原文，不把全细胞量写进去。
+    uses_whole_cell_bank = item.get("whole_cell_group_id") not in (None, "") and (
+        build_type == BUILD_POOLED_BARCODE and sample_source == SOURCE_WHOLE_CELL_DIRECT
+    )
+    if uses_whole_cell_bank:
+        group_id = parse_row_id(item.get("whole_cell_group_id"))
+        group = db.scalar(
+            select(DiscoveryCellBank).where(
+                DiscoveryCellBank.id == group_id,
+                DiscoveryCellBank.workbench_id == row.id,
+                DiscoveryCellBank.cell_kind == "全细胞",
+            )
+        )
+        if not group:
+            raise ValueError("全细胞交接组别不存在或不属于当前发现安排")
+        group_label = group.remark or group.mouse_nos or f"全细胞组 {group.id}"
         group_name = clean_text(FIELDS["group_name"], group.remark, keep_breaks=True)
     phage_cell_type = None
     if build_type == BUILD_PHAGE_DISPLAY:

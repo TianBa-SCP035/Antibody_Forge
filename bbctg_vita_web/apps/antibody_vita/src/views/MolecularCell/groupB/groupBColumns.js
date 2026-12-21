@@ -92,6 +92,18 @@ export function statusTone(status) {
   return 'info'
 }
 
+/** 工作台标签列展示原文；只有是/否着色，空着不显示。 */
+export function needTagText(value) {
+  return String(value ?? '').trim()
+}
+
+export function needTagTone(value) {
+  const text = needTagText(value)
+  if (text === '是') return 'yes'
+  if (text === '否') return 'no'
+  return ''
+}
+
 export function canEditGroupBField(row, key, permissions) {
   if (!row?.id || isTerminalStatus(row.status)) return false
   if (MANAGE_EDITABLE_SET.has(key)) return Boolean(permissions?.canManage)
@@ -196,7 +208,7 @@ export const FIELDS = defineFields({
     label: '标签',
     type: 'select',
     options: NEED_TAG_OPTIONS,
-    list: { show: true, width: 110 },
+    list: { show: true, width: 110, tooltip: false, className: 'need-tag-column-cell' },
     sheet: { width: 110 },
   },
   status: {

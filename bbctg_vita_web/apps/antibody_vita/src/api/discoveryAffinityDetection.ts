@@ -26,7 +26,7 @@ export function validateAffinityFiles(files: File[]) {
   return '';
 }
 
-export function listAffinityOrders(query: { page: number; limit: number }) {
+export function listAffinityOrders(query: Record<string, unknown>) {
   return requestClient.post(`${BASE}/list`, query, skipGlobalErrorHandler);
 }
 

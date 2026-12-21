@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from core.config import get_settings
@@ -50,8 +50,36 @@ def _serialize(db: Session, rows: list[Order]) -> list[dict]:
 
 
 def list_rows(db: Session, query: dict) -> dict:
+    conditions = []
+    for field in (
+        "target_name", "experiment_type", "project_level", "project_status",
+        "experimenter", "pm", "created_by", "notebook_no",
+    ):
+        value = (query.get(field) or "").strip()
+        if value:
+            conditions.append(getattr(Order, field).contains(value))
+    progress = (query.get("experiment_progress") or "").strip()
+    if progress == "未排班":
+        conditions.append(
+            or_(Order.experiment_progress.is_(None), Order.experiment_progress == "", Order.experiment_progress == "未排班")
+        )
+    elif progress:
+        conditions.append(Order.experiment_progress == progress)
+    owner = (query.get("experiment_owner") or "").strip()
+    if owner:
+        conditions.append(Order.experiment_owner == owner)
+    start = query.get("ordered_at_start")
+    end = query.get("ordered_at_end")
+    if start and end and end < start:
+        raise ValueError("下单结束时间不能早于开始时间")
+    if start:
+        conditions.append(Order.ordered_at >= start)
+    if end:
+        conditions.append(Order.ordered_at <= end)
+    stmt = select(Order).where(*conditions)
+    count_stmt = select(func.count(Order.id)).where(*conditions)
     return paginate_select(
-        db, select(Order), select(func.count(Order.id)), query,
+        db, stmt, count_stmt, query,
         order_by=[Order.id.desc()], serialize_rows=lambda rows: _serialize(db, rows), clamp_page=True,
     )
 

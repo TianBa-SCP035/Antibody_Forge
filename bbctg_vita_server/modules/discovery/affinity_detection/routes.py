@@ -2,7 +2,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, PositiveInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, NaiveDatetime, PositiveInt, ValidationError, field_validator
 from sqlalchemy.orm import Session
 
 from core.response import success
@@ -15,8 +15,28 @@ router = APIRouter(dependencies=[require("discovery.page.affinity_detection")])
 
 
 class ListRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     page: int = Field(default=1, ge=1)
     limit: int = Field(default=20, ge=1, le=200)
+    target_name: str | None = Field(default=None, max_length=255)
+    experiment_type: str | None = Field(default=None, max_length=128)
+    experiment_progress: str | None = Field(default=None, max_length=32)
+    project_level: str | None = Field(default=None, max_length=64)
+    project_status: str | None = Field(default=None, max_length=64)
+    experiment_owner: str | None = Field(default=None, max_length=64)
+    experimenter: str | None = Field(default=None, max_length=255)
+    pm: str | None = Field(default=None, max_length=128)
+    created_by: str | None = Field(default=None, max_length=128)
+    notebook_no: str | None = Field(default=None, max_length=128)
+    ordered_at_start: NaiveDatetime | None = None
+    ordered_at_end: NaiveDatetime | None = None
+
+    @field_validator("ordered_at_start", "ordered_at_end", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 class CreateRequest(BaseModel):

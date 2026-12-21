@@ -33,6 +33,12 @@ test('排班和上传按钮仅出现一次，位于右侧操作列', () => {
   assert.doesNotMatch(source, /previewRow|排班预览/)
   assert.match(source, /v-if="canCreate"/)
   assert.match(actions, /v-if="canSchedule"[\s\S]*v-if="canUpload"/)
+  for (const label of [
+    '靶点名称', '实验类型', '实验进度', '项目级别', '项目状态', '实验负责人',
+    '实验人员', 'PM', '创建人', '实验记录本号', '下单开始时间', '下单结束时间',
+  ]) {
+    assert.match(source, new RegExp(label))
+  }
   component('AffinityCreateDialog.vue')
 })
 

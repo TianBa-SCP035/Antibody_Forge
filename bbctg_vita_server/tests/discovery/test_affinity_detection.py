@@ -123,3 +123,44 @@ class AffinityTests(DbTestCase):
         self.assertEqual(self.results(row, [("a.png", b"x")] * 20).status_code, 422)
         self.assertEqual(self.client.post(BASE + "/list", json={}).json()["data"]["items"], [row])
         self.assertEqual(len([p for p in self.root.rglob("*") if p.is_file()]), 1)
+
+    def test_list_filters_and_ordered_at_range(self):
+        first = self.create(
+            target_name="PD-1", experiment_type="SPR", project_level="A", project_status="待排班",
+            pm="张三", notebook_no="NB-101", ordered_at="2026-12-18 10:00:00",
+        ).json()["data"]
+        self.client.post(BASE + "/schedule", json={
+            "id": first["id"], "version": first["version"], "started_at": None, "ended_at": None,
+            "experiment_owner": "李紫燕", "experimenter": "甲同学", "experiment_progress": "进行中",
+            "experiment_project_category": "T200", "repeat": False, "remark": None,
+        })
+        self.user.display_name = "其他人"
+        second = self.create(
+            target_name="CD47", experiment_type="BLI", project_level="B", project_status="已完成",
+            pm="李四", notebook_no="NB-202", ordered_at="2026-12-20 15:00:00",
+        ).json()["data"]
+        self.user.display_name = "测试用户"
+        for query in (
+            {"target_name": "PD"},
+            {"experiment_type": "SP"},
+            {"experiment_progress": "进行中"},
+            {"project_level": "A"},
+            {"project_status": "待排"},
+            {"experiment_owner": "李紫燕"},
+            {"experimenter": "甲"},
+            {"pm": "张"},
+            {"created_by": "测试"},
+            {"notebook_no": "101"},
+            {"ordered_at_start": "2026-12-18 09:00:00", "ordered_at_end": "2026-12-18 12:00:00"},
+        ):
+            res = self.client.post(BASE + "/list", json=query)
+            self.assertEqual(res.status_code, 200, res.text)
+            items = res.json()["data"]["items"]
+            self.assertEqual([item["id"] for item in items], [first["id"]], query)
+        unscheduled = self.client.post(BASE + "/list", json={"experiment_progress": "未排班"})
+        self.assertEqual(unscheduled.status_code, 200, unscheduled.text)
+        self.assertEqual([item["id"] for item in unscheduled.json()["data"]["items"]], [second["id"]])
+        bad = self.client.post(BASE + "/list", json={
+            "ordered_at_start": "2026-12-20 00:00:00", "ordered_at_end": "2026-12-18 00:00:00",
+        })
+        self.assertEqual(bad.status_code, 422)

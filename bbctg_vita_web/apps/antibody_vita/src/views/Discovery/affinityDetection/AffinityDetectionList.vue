@@ -1,7 +1,9 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useUserStore } from '@vben/stores'
-import { ElButton, ElMessage, ElTable, ElTableColumn } from 'element-plus'
+import {
+  ElButton, ElDatePicker, ElInput, ElMessage, ElOption, ElSelect, ElTable, ElTableColumn,
+} from 'element-plus'
 
 import {
   AFFINITY_CREATE, AFFINITY_RESULT, AFFINITY_SCHEDULE, downloadAffinityFile, listAffinityOrders,
@@ -21,6 +23,28 @@ const canCreate = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_CREA
 const canSchedule = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_SCHEDULE))
 const canUpload = computed(() => hasAccessCode(userStore.userInfo, AFFINITY_RESULT))
 const query = reactive({ page: 1, limit: 20 })
+const emptyFilters = () => ({
+  target_name: '',
+  experiment_type: '',
+  experiment_progress: '',
+  project_level: '',
+  project_status: '',
+  experiment_owner: '',
+  experimenter: '',
+  pm: '',
+  created_by: '',
+  notebook_no: '',
+  ordered_at: [],
+})
+const filters = reactive(emptyFilters())
+const progressOptions = ['未排班', '未开始', '进行中', '已完成', '已暂停', '已终止']
+const levelOptions = ['一级', '二级', '三级']
+const statusOptions = ['执行中', '暂停', '完成', '终止', '待开展', '不开展']
+const ownerOptions = [
+  '李紫燕', '徐佳乐', '都璐珩', '黄志诚', '王磊', '李天懿',
+  '刘盼盼', '申钰', '谢名姣', '赵翊彤', '杨芯怡',
+]
+const defaultOrderTime = [new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
@@ -64,12 +88,32 @@ const columns = [
 const orderFields = columns.slice(0, columns.findIndex(column => column.prop === 'started_at'))
   .filter(column => !['order_attachments', 'created_by'].includes(column.prop))
 
+function buildQuery(page, limit) {
+  const [ordered_at_start, ordered_at_end] = filters.ordered_at ?? []
+  return {
+    page,
+    limit,
+    target_name: filters.target_name || undefined,
+    experiment_type: filters.experiment_type || undefined,
+    experiment_progress: filters.experiment_progress || undefined,
+    project_level: filters.project_level || undefined,
+    project_status: filters.project_status || undefined,
+    experiment_owner: filters.experiment_owner || undefined,
+    experimenter: filters.experimenter || undefined,
+    pm: filters.pm || undefined,
+    created_by: filters.created_by || undefined,
+    notebook_no: filters.notebook_no || undefined,
+    ordered_at_start: ordered_at_start || undefined,
+    ordered_at_end: ordered_at_end || undefined,
+  }
+}
+
 let requestId = 0
 async function load(page = query.page, limit = query.limit) {
   const id = ++requestId
   loading.value = true
   try {
-    const data = await listAffinityOrders({ page, limit })
+    const data = await listAffinityOrders(buildQuery(page, limit))
     if (id !== requestId) return
     rows.value = data.items
     total.value = data.total
@@ -79,6 +123,15 @@ async function load(page = query.page, limit = query.limit) {
   } finally {
     if (id === requestId) loading.value = false
   }
+}
+
+function search() {
+  load(1)
+}
+
+function resetFilters() {
+  Object.assign(filters, emptyFilters())
+  load(1)
 }
 
 onMounted(() => load())
@@ -114,6 +167,48 @@ async function downloadResult(file) {
       <ElButton :loading="loading" @click="load()">刷新</ElButton>
       <ElButton v-if="canCreate" type="primary" @click="createDialog.open()">新增</ElButton>
     </WorkbenchPageHeader>
+    <section class="filter-strip">
+      <ElInput v-model="filters.target_name" class="filter-item" clearable placeholder="靶点名称" @keyup.enter="search" />
+      <ElInput v-model="filters.experiment_type" class="filter-item" clearable placeholder="实验类型" @keyup.enter="search" />
+      <ElSelect v-model="filters.experiment_progress" class="filter-item" clearable placeholder="实验进度" @change="search">
+        <ElOption v-for="option in progressOptions" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect v-model="filters.project_level" class="filter-item" clearable placeholder="项目级别" @change="search">
+        <ElOption v-for="option in levelOptions" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect v-model="filters.project_status" class="filter-item" clearable placeholder="项目状态" @change="search">
+        <ElOption v-for="option in statusOptions" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.experiment_owner"
+        class="filter-item"
+        clearable
+        filterable
+        placeholder="实验负责人"
+        @change="search"
+      >
+        <ElOption v-for="option in ownerOptions" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElInput v-model="filters.experimenter" class="filter-item" clearable placeholder="实验人员" @keyup.enter="search" />
+      <ElInput v-model="filters.pm" class="filter-item" clearable placeholder="PM" @keyup.enter="search" />
+      <ElInput v-model="filters.created_by" class="filter-item" clearable placeholder="创建人" @keyup.enter="search" />
+      <ElInput v-model="filters.notebook_no" class="filter-item" clearable placeholder="实验记录本号" @keyup.enter="search" />
+      <ElDatePicker
+        v-model="filters.ordered_at"
+        class="filter-date-range"
+        type="datetimerange"
+        value-format="YYYY-MM-DD HH:mm:ss"
+        :default-time="defaultOrderTime"
+        range-separator="至"
+        start-placeholder="下单开始时间"
+        end-placeholder="下单结束时间"
+        clearable
+      />
+      <div class="filter-actions">
+        <ElButton type="primary" :loading="loading" @click="search">查询</ElButton>
+        <ElButton @click="resetFilters">重置</ElButton>
+      </div>
+    </section>
     <WorkbenchTableCard
       :query="query" :total="total" :page-sizes="[20, 50, 100, 200]"
       @size-change="load(1, $event)" @current-change="load($event)"
@@ -182,6 +277,14 @@ async function downloadResult(file) {
   display: flex;
   gap: 6px;
   justify-content: center;
+}
+
+.filter-item {
+  width: 150px;
+}
+
+.filter-date-range {
+  width: 340px;
 }
 
 .schedule-actions .el-button {

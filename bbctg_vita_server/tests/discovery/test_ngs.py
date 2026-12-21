@@ -123,10 +123,82 @@ class NgsTests(DbTestCase):
         )
         nano_run = service.handoff_from_library(self.db, nano["id"], created_by="张三")
         lite_run = service.handoff_from_library(self.db, lite["id"], created_by="张三")
-        self.assertEqual(nano_run["sample_library"], service.SAMPLE_NANO_LIB)
+        self.assertEqual(nano_run["sample_library"], service.SAMPLE_SEQ)
         self.assertEqual(nano_run["sample_source"], "全细胞直测")
-        self.assertEqual(lite_run["sample_library"], service.SAMPLE_LITE_LIB)
+        self.assertEqual(lite_run["sample_library"], service.SAMPLE_EXTERNAL)
         self.assertEqual(lite_run["sample_source"], "外来样品")
+
+    def test_handoff_maps_eight_sample_libraries(self):
+        cases = (
+            ({"build_type": library_service.BUILD_PLASMA_NGS, "sample_type": library_service.SAMPLE_NANO, "library_code": "LIB-MAP-NANO"}, service.SAMPLE_NANO_LIB),
+            ({"build_type": library_service.BUILD_PLASMA_NGS, "sample_type": library_service.SAMPLE_LITE, "library_code": "LIB-MAP-LITE"}, service.SAMPLE_LITE_LIB),
+            ({"build_type": library_service.BUILD_POOLED_BCR, "sample_type": None, "library_code": "LIB-MAP-BCR"}, service.SAMPLE_DAPU),
+            ({"build_type": library_service.BUILD_POOLED_BARCODE, "sample_source": library_service.SOURCE_DAPU_TUBE, "sample_type": library_service.SAMPLE_NANO, "library_code": "LIB-MAP-TUBE"}, service.SAMPLE_DAPU),
+            ({"build_type": library_service.BUILD_POOLED_BARCODE, "sample_source": None, "sample_type": library_service.SAMPLE_LITE, "library_code": "LIB-MAP-EMPTY"}, service.SAMPLE_DAPU),
+            ({"build_type": library_service.BUILD_POOLED_BARCODE, "sample_source": library_service.SOURCE_PLASMA_DIRECT, "sample_type": library_service.SAMPLE_NANO, "library_code": "LIB-MAP-PD"}, service.SAMPLE_SEQ),
+            ({"build_type": library_service.BUILD_POOLED_BARCODE, "sample_source": library_service.SOURCE_EXTERNAL_SAMPLE, "sample_type": library_service.SAMPLE_LITE, "library_code": "LIB-MAP-EXT"}, service.SAMPLE_EXTERNAL),
+            ({"build_type": library_service.BUILD_PERIPHERAL_BLOOD, "sample_type": None, "library_code": "LIB-MAP-BLOOD"}, service.SAMPLE_PERIPHERAL),
+            ({"build_type": library_service.BUILD_PERIPHERAL_BLOOD, "sample_type": library_service.SAMPLE_RNVM_BLOOD, "library_code": "LIB-MAP-RNVM"}, service.SAMPLE_PERIPHERAL),
+            ({"build_type": library_service.BUILD_PHAGE_DISPLAY, "sample_type": None, "library_code": "S201", "project_goal": "富集 PD1"}, service.SAMPLE_PHAGE_LIB),
+            ({"build_type": library_service.BUILD_PHAGE_NGS, "sample_type": library_service.SAMPLE_PHAGE, "library_code": "LIB-MAP-PHAGE", "project_goal": "富集 PD1"}, service.SAMPLE_PHAGE_LIB),
+        )
+        for fields, expected in cases:
+            saved = service.handoff_from_library(self.db, self._library(**fields)["id"])
+            self.assertEqual(saved["sample_library"], expected, fields["library_code"])
+            self.assertNotEqual(saved["sample_library"], service.SAMPLE_RND)
+        manual = service.save(self.db, {"sample_library": service.SAMPLE_RND})
+        self.assertEqual(manual["sample_library"], service.SAMPLE_RND)
+        self.assertEqual(service.get_options(self.db)["sample_libraries"], list(service.SAMPLE_LIBRARIES))
+
+    def test_handoff_copies_barcode_fragment_and_reads_harvest_and_fridge(self):
+        library = self._library(
+            build_type=library_service.BUILD_POOLED_BARCODE,
+            sample_source=library_service.SOURCE_DAPU_TUBE,
+            sample_type=library_service.SAMPLE_NANO,
+            library_code="LIB-COPY",
+        )
+        row = self.db.get(MolecularLibraryOrder, library["id"])
+        row.source_discovery_id = "DSC-1"
+        row.i7_name = "I7-A"
+        row.i7_sequence = "ACGTACGT"
+        row.i5_name = "I5-A"
+        row.i5_sequence = "TGCATGCA"
+        row.fragment_size_bp = "450"
+        row.fridge_location = "3-4-4-G6"
+        self.db.add(DiscoveryWorkbench(discovery_id="DSC-1", project_code="P1", harvest_date="2026-12-01"))
+        self.db.commit()
+        saved = service.handoff_from_library(self.db, library["id"])
+        self.assertEqual(saved["i7_name"], "I7-A")
+        self.assertEqual(saved["i7_sequence"], "ACGTACGT")
+        self.assertEqual(saved["i5_name"], "I5-A")
+        self.assertEqual(saved["i5_sequence"], "TGCATGCA")
+        self.assertEqual(saved["fragment_size"], "450")
+        self.assertIsNone(saved["barcode"])
+        self.assertIsNone(saved["sequencing_library_checked"])
+        self.assertIsNone(saved["screening_library_code"])
+        self.assertEqual(saved["harvest_date"], "2026-12-01")
+        self.assertEqual(saved["fridge_location"], "3-4-4-G6")
+        self.assertIsNone(saved["row_uid"])
+        listed = service.get_list(self.db, {"ngs_run_id": saved["ngs_run_id"]})
+        self.assertEqual(listed["items"][0]["harvest_date"], "2026-12-01")
+        self.db.get(DiscoveryWorkbench, self.db.query(DiscoveryWorkbench).one().id).harvest_date = None
+        self.db.commit()
+        again = service.get_list(self.db, {"ngs_run_id": saved["ngs_run_id"]})
+        self.assertIsNone(again["items"][0]["harvest_date"])
+
+    def test_handoff_rejects_overlong_fragment_size(self):
+        library = self._library(
+            build_type=library_service.BUILD_POOLED_BARCODE,
+            sample_source=library_service.SOURCE_DAPU_TUBE,
+            sample_type=library_service.SAMPLE_NANO,
+            library_code="LIB-LONG-FRAG",
+        )
+        row = self.db.get(MolecularLibraryOrder, library["id"])
+        row.fragment_size_bp = "1" * 33
+        self.db.commit()
+        with self.assertRaisesRegex(ValueError, "片段大小"):
+            service.handoff_from_library(self.db, library["id"])
+        self.assertEqual(self.db.query(DiscoveryNgsRun).count(), 0)
 
     def test_plasma_handoff_writes_group_name_not_remark(self):
         library = self._library(remark="RNKO-1", library_code="LIB-GROUP")
@@ -388,6 +460,28 @@ class NgsTests(DbTestCase):
         self.assertEqual(waiting["stats"]["Nano"], 1)
         self.assertEqual(waiting["stats"]["Lite"], 0)
         self.assertEqual(sum(waiting["pending_bio"].values()), 0)
+
+    def test_screening_library_code_query_filters_multiple_codes(self):
+        self._run(screening_library_code="SCR-A")
+        self._run(screening_library_code="SCR-B")
+        self._run(screening_library_code="SCR-C")
+        listed = service.get_list(self.db, {"screening_library_code": "SCR-A,SCR-B"})
+        self.assertEqual(listed["total"], 2)
+        self.assertEqual({item["screening_library_code"] for item in listed["items"]}, {"SCR-A", "SCR-B"})
+
+    def test_legacy_phage_library_counts_as_phage_lib(self):
+        self.db.add(DiscoveryNgsRun(ngs_run_id="NGS-261214-LEGACY1", status=service.STATUS_WAIT, sample_library="噬菌体"))
+        self.db.commit()
+        listed = service.get_list(self.db, {"sample_library": service.SAMPLE_PHAGE_LIB})
+        self.assertEqual(listed["total"], 1)
+        self.assertEqual(listed["items"][0]["sample_library"], service.SAMPLE_PHAGE_LIB)
+        self.assertEqual(listed["stats"][service.SAMPLE_PHAGE_LIB], 1)
+        saved = service.save(self.db, {"id": listed["items"][0]["id"], "remark": "旧噬菌体"})
+        self.assertEqual(saved["sample_library"], service.SAMPLE_PHAGE_LIB)
+        self.assertEqual(self.db.get(DiscoveryNgsRun, saved["id"]).sample_library, "噬菌体")
+        renamed = service.save(self.db, {"id": saved["id"], "sample_library": service.SAMPLE_PHAGE_LIB})
+        self.assertEqual(renamed["sample_library"], service.SAMPLE_PHAGE_LIB)
+        self.assertEqual(self.db.get(DiscoveryNgsRun, saved["id"]).sample_library, service.SAMPLE_PHAGE_LIB)
 
     def test_pending_bio_is_manual_and_survives_unrelated_edits(self):
         statuses = service.get_options(self.db)["statuses"]

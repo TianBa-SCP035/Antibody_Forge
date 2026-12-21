@@ -12,7 +12,30 @@ import { WORKBENCH_STUDY_TYPE_OPTIONS } from '#/utils/workbenchStudyTypes'
 
 export const NGS_VIEW_PREFS_KEY = 'ngsWorkbench.v1'
 
-export const SAMPLE_LIBRARIES = ['Nano', 'Lite', '噬菌体', '研发库', '外来带样']
+export const SAMPLE_LIBRARIES = ['Nano', 'Lite', '达普库', '噬菌体库', '测序库', '外周血库', '研发库', '外来带样']
+export const NANO_LITE_LIBRARIES = ['Nano', 'Lite']
+export const ALIAS_TO_REAL = {
+  library_location_dup: 'library_location',
+  instrument_no_dup: 'instrument_no',
+  sequencing_date_dup: 'sequencing_date',
+}
+
+export function realFieldKey(key) {
+  return ALIAS_TO_REAL[key] || key
+}
+
+export function aliasKeysOf(key) {
+  const real = realFieldKey(key)
+  return [real, ...Object.keys(ALIAS_TO_REAL).filter((alias) => ALIAS_TO_REAL[alias] === real)]
+}
+
+export function syncAliasFields(row) {
+  if (!row) return row
+  Object.entries(ALIAS_TO_REAL).forEach(([alias, real]) => {
+    row[alias] = row[real]
+  })
+  return row
+}
 export const PROJECT_LEVELS = ['公司内部研发', '客户关注', '客户付钱', 'PCC过会', '数据包', '公司重点']
 export const STATUS_OPTIONS = ['待上机', '已上机', '待生信', '已送合成', '已完成', '已取消']
 const BEFORE_HANDOFF = STATUS_OPTIONS.filter(status => status !== '已送合成')
@@ -96,6 +119,29 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 140 },
     sheet: { minWidth: 140 },
   },
+  screening_library_code: {
+    label: '筛选库建库编号',
+    max: 64,
+    header: recent({ query: 'screening_library_code', kind: 'codes' }),
+    list: { minWidth: 150 },
+    sheet: { minWidth: 150 },
+  },
+  harvest_date: {
+    ...dateField('剖鼠日期'),
+    header: undefined,
+    sheet: { readonly: true, minWidth: 130 },
+  },
+  fridge_location: {
+    label: '库存位置',
+    max: 64,
+    list: { minWidth: 120 },
+    sheet: { readonly: true, minWidth: 120, lockHint: '从来源文库库位置带出' },
+  },
+  row_uid: {
+    label: '行唯一标识列',
+    list: { minWidth: 140 },
+    sheet: { readonly: true, minWidth: 140 },
+  },
   group_name: {
     label: '分组名',
     max: 1000,
@@ -165,6 +211,7 @@ export const FIELDS = defineFields({
   },
   cell_count: textField('细胞数量', { minWidth: 100 }),
   library_checked: textField('建库测序核对', { max: 128, minWidth: 140 }),
+  sequencing_library_checked: textField('测序库核对', { max: 128, minWidth: 140 }),
   load_note: {
     label: '上库备注',
     type: 'textarea',
@@ -218,6 +265,21 @@ export const FIELDS = defineFields({
   },
   fragment_size: textField('片段大小', { max: 32, minWidth: 100 }),
   barcode: textField('barcode', { minWidth: 120 }),
+  i7_name: textField('i7 名称', { max: 128, minWidth: 120 }),
+  i7_sequence: textField('i7 序列', { max: 64, minWidth: 120 }),
+  i5_name: textField('i5 名称', { max: 128, minWidth: 120 }),
+  i5_sequence: textField('i5 序列', { max: 64, minWidth: 120 }),
+  library_location_dup: { ...textField('库冻存位置', { max: 255, minWidth: 140 }), header: undefined },
+  instrument_no_dup: {
+    ...textField('仪器号'),
+    header: undefined,
+    list: { minWidth: 100 },
+  },
+  sequencing_date_dup: {
+    ...dateField('测序日期'),
+    header: undefined,
+    list: { minWidth: 140, className: 'date-column-cell', tooltip: false },
+  },
   sequenced: textField('是否已测序', { max: 16, minWidth: 110 }),
   owner: {
     label: '负责人',
@@ -252,6 +314,7 @@ export const EDITOR_SECTIONS = editorSections(FIELDS, [
       'source_library_order_id',
       'group_name',
       'library_code',
+      'screening_library_code',
       'project_code',
       'project_level',
       'study_type',
@@ -261,12 +324,15 @@ export const EDITOR_SECTIONS = editorSections(FIELDS, [
       'antigen_tag',
       'immunogen',
       'cell_count',
+      'harvest_date',
+      'fridge_location',
       'library_instrument_on',
     ],
   },
   {
     title: '筛选与送合成',
     fields: [
+      'sequencing_library_checked',
       'screening_antigen',
       'batch_name',
       'synthesis_code',
@@ -278,7 +344,17 @@ export const EDITOR_SECTIONS = editorSections(FIELDS, [
   },
   {
     title: '噬菌体',
-    fields: ['sample_source', 'screening_goal', 'fragment_size', 'barcode', 'sequenced'],
+    fields: [
+      'sample_source',
+      'screening_goal',
+      'fragment_size',
+      'barcode',
+      'i7_name',
+      'i7_sequence',
+      'i5_name',
+      'i5_sequence',
+      'sequenced',
+    ],
   },
 ])
 
@@ -329,3 +405,127 @@ export const WORKBENCH_COLUMNS = workbenchColumns(FIELDS, [
   'screening_antigen',
   'remark',
 ])
+
+const NANO_LITE_HEADERS = [
+  ['target_name', '靶点'],
+  ['project_level', '项目级别'],
+  ['harvest_date', '剖鼠日期'],
+  ['mouse_strain', '鼠型'],
+  ['antigen_tag', '抗原标签'],
+  ['immunogen', '免疫抗原'],
+  ['cell_count', '细胞数量'],
+  ['library_code', '建库编号'],
+  ['library_checked', '筛选库核对'],
+  ['sequencing_date', '测序上机日期'],
+  ['instrument_no', '仪器号'],
+  ['load_note', '上库备注'],
+  ['dissociation_buffer', '解离液'],
+  ['screening_antigen', '筛选抗原'],
+  ['batch_name', '下机批号'],
+  ['synthesis_code', '送合成转码'],
+  ['rna_location', 'RNA冻存位置'],
+  ['cdna_location', 'CDNA冻存位置'],
+  ['library_location', '库冻存位置'],
+  ['project_code', '项目编号'],
+  ['row_uid', '行唯一标识列'],
+  ['status', '状态'],
+]
+
+const OTHER_LIBRARY_HEADERS = [
+  ['target_name', '靶点'],
+  ['project_level', '项目级别'],
+  ['harvest_date', '剖鼠日期'],
+  ['mouse_strain', '鼠型'],
+  ['sample_source', '样品来源'],
+  ['library_code', '建库编号'],
+  ['sequencing_library_checked', '测序库核对'],
+  ['fragment_size', '大小bp'],
+  ['fridge_location', '库存位置'],
+  ['i7_name', 'i7 名称'],
+  ['i7_sequence', 'i7 序列'],
+  ['i5_name', 'i5 名称'],
+  ['i5_sequence', 'i5 序列'],
+  ['sequencing_date', '测序上机日期'],
+  ['instrument_no', '仪器号'],
+  ['rna_location', 'RNA冻存位置'],
+  ['cdna_location', 'CDNA冻存位置'],
+  ['library_location', '库冻存位置'],
+  ['project_code', '项目编号'],
+  ['screening_library_code', '筛选库建库编号'],
+  ['library_checked', '筛选库核对'],
+  ['library_location_dup', '库冻存位置'],
+  ['screening_antigen', '筛选抗原'],
+  ['sequencing_date_dup', '测序日期'],
+  ['instrument_no_dup', '仪器号'],
+  ['status', '状态'],
+]
+
+function libraryHeaders(library) {
+  if (NANO_LITE_LIBRARIES.includes(library)) return NANO_LITE_HEADERS
+  if (SAMPLE_LIBRARIES.includes(library)) return OTHER_LIBRARY_HEADERS
+  return null
+}
+
+function labeledListColumn(key, label) {
+  const [column] = workbenchColumns(FIELDS, [key])
+  return { ...column, label, defaultVisible: true }
+}
+
+function labeledSheetColumn(key, label) {
+  const [column] = sheetColumns(FIELDS, [key])
+  return { ...column, label }
+}
+
+export function workbenchColumnsForLibrary(library) {
+  const headers = libraryHeaders(library)
+  if (!headers) return WORKBENCH_COLUMNS
+  return [...headers.map(([key, label]) => labeledListColumn(key, label)), workbenchColumns(FIELDS, []).at(-1)]
+}
+
+export function sheetColumnsForLibrary(library) {
+  const headers = libraryHeaders(library)
+  if (!headers) return SHEET_COLUMNS
+  return [
+    labeledSheetColumn('ngs_run_id', '测序单号'),
+    ...headers.map(([key, label]) => labeledSheetColumn(key, label)),
+  ]
+}
+
+const ALL_SHEET_COLUMNS = (() => {
+  const seen = new Set()
+  const columns = []
+  const push = (column) => {
+    if (!column?.key || seen.has(column.key)) return
+    seen.add(column.key)
+    columns.push(column)
+  }
+  SHEET_COLUMNS.forEach(push)
+  NANO_LITE_HEADERS.forEach(([key, label]) => push(labeledSheetColumn(key, label)))
+  OTHER_LIBRARY_HEADERS.forEach(([key, label]) => push(labeledSheetColumn(key, label)))
+  return columns
+})()
+
+export { ALL_SHEET_COLUMNS }
+export const SHEET_PASTE_ALIASES = {
+  鼠型: 'mouse_strain',
+  抗原标签: 'antigen_tag',
+  免疫抗原: 'immunogen',
+  筛选库核对: 'library_checked',
+  下机批号: 'batch_name',
+  大小bp: 'fragment_size',
+  测序日期: 'sequencing_date_dup',
+  CDNA冻存位置: 'cdna_location',
+}
+const SHEET_COLUMN_ORDERS = new Map()
+
+/** 每种样品库单独记 Excel 列序和列宽。没点卡、看全部时仍用原来的总列序。 */
+export function sheetColumnOrderForLibrary(library) {
+  if (!SAMPLE_LIBRARIES.includes(library)) return SHEET_COLUMN_ORDER
+  if (!SHEET_COLUMN_ORDERS.has(library)) {
+    SHEET_COLUMN_ORDERS.set(
+      library,
+      createColumnOrder(`ngsSheetColumnOrder.v2.${library}`, sheetColumnsForLibrary(library)),
+    )
+  }
+  return SHEET_COLUMN_ORDERS.get(library)
+}

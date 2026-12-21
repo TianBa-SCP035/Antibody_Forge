@@ -35,12 +35,49 @@ test('样品库卡片保留状态和每页条数，取消同库与清空筛选�
     handleFilter() { this.listQuery.page = 1 },
     clearHeaderFilters() { this.headerFilters = {} },
     persistListFilters() {}, getList() {},
+    rebuildSheetColumns() {},
   }
   vm.onListLoaded({ stats: { Nano: 8 }, pending_bio: { Nano: 3 } })
   const tiles = page.computed.libraryTiles.call(vm)
   assert.deepEqual(tiles.map(tile => tile.status), columns.SAMPLE_LIBRARIES)
+  assert.deepEqual(columns.SAMPLE_LIBRARIES, ['Nano', 'Lite', '达普库', '噬菌体库', '测序库', '外周血库', '研发库', '外来带样'])
   assert.equal(tiles[0].hint, '待生信 3 单')
   assert.equal(tiles[1].hint, '待生信 0 单')
+  assert.deepEqual(columns.workbenchColumnsForLibrary('').map(column => column.key), columns.WORKBENCH_COLUMNS.map(column => column.key))
+  assert.deepEqual(
+    columns.workbenchColumnsForLibrary('Nano').map(column => column.label),
+    ['靶点', '项目级别', '剖鼠日期', '鼠型', '抗原标签', '免疫抗原', '细胞数量', '建库编号', '筛选库核对', '测序上机日期', '仪器号', '上库备注', '解离液', '筛选抗原', '下机批号', '送合成转码', 'RNA冻存位置', 'CDNA冻存位置', '库冻存位置', '项目编号', '行唯一标识列', '状态', '操作'],
+  )
+  const dapu = columns.workbenchColumnsForLibrary('达普库')
+  assert.deepEqual(
+    dapu.map(column => column.label),
+    ['靶点', '项目级别', '剖鼠日期', '鼠型', '样品来源', '建库编号', '测序库核对', '大小bp', '库存位置', 'i7 名称', 'i7 序列', 'i5 名称', 'i5 序列', '测序上机日期', '仪器号', 'RNA冻存位置', 'CDNA冻存位置', '库冻存位置', '项目编号', '筛选库建库编号', '筛选库核对', '库冻存位置', '筛选抗原', '测序日期', '仪器号', '状态', '操作'],
+  )
+  assert.equal(dapu.filter(column => column.label === '库冻存位置').length, 2)
+  assert.equal(dapu.filter(column => column.label === '仪器号').length, 2)
+  assert.equal(columns.workbenchColumnsForLibrary('Lite').map(column => column.label).includes('行唯一标识列'), true)
+  assert.equal(columns.workbenchColumnsForLibrary('测序库').some(column => column.key === 'i7_name'), true)
+  assert.deepEqual(
+    columns.sheetColumnOrderForLibrary('Nano').load().map(column => column.key),
+    columns.sheetColumnsForLibrary('Nano').map(column => column.key),
+  )
+  assert.equal(columns.sheetColumnsForLibrary('Nano')[0].key, 'ngs_run_id')
+  assert.equal(columns.sheetColumnsForLibrary('Nano')[1].label, '靶点')
+  assert.equal(columns.sheetColumnOrderForLibrary('').load().map(column => column.key).includes('library_code'), true)
+  assert.equal(columns.SHEET_PASTE_ALIASES['鼠型'], 'mouse_strain')
+  assert.equal(columns.SHEET_PASTE_ALIASES['大小bp'], 'fragment_size')
+  assert.equal(columns.SHEET_PASTE_ALIASES['筛选库核对'], 'library_checked')
+  assert.equal(columns.SHEET_PASTE_ALIASES['CDNA冻存位置'], 'cdna_location')
+  assert.equal(columns.ALL_SHEET_COLUMNS.find(column => column.key === 'mouse_strain').label, '小鼠品系')
+  const pasteLabels = new Set([
+    ...columns.ALL_SHEET_COLUMNS.map(column => column.label),
+    ...Object.keys(columns.SHEET_PASTE_ALIASES),
+  ])
+  for (const library of columns.SAMPLE_LIBRARIES) {
+    for (const column of columns.sheetColumnsForLibrary(library)) {
+      assert.equal(pasteLabels.has(column.label), true, `${library} ${column.label}`)
+    }
+  }
   Object.assign(vm.listQuery, { status: '待生信', page: 4, limit: 100 })
   await vm.selectLibrary('Nano')
   assert.equal(vm.listQuery.page, 4)

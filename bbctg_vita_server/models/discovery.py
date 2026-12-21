@@ -496,6 +496,7 @@ class DiscoveryNgsRun(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, comment="状态")
     source_library_order_id: Mapped[str | None] = mapped_column(String(32), comment="来源文库工单号")
     library_code: Mapped[str | None] = mapped_column(String(64), comment="建库编号")
+    screening_library_code: Mapped[str | None] = mapped_column(String(64), comment="筛选库建库编号")
     target_name: Mapped[str | None] = mapped_column(String(128), comment="靶点名称")
     target_codes: Mapped[list[str] | None] = mapped_column(JSON, comment="靶点编号列表")
     project_code: Mapped[str | None] = mapped_column(String(64), comment="项目编号")
@@ -507,6 +508,7 @@ class DiscoveryNgsRun(Base):
     immunogen: Mapped[str | None] = mapped_column(String(1000), comment="具体免疫原")
     cell_count: Mapped[str | None] = mapped_column(String(1000), comment="细胞数量")
     library_checked: Mapped[str | None] = mapped_column(String(128), comment="建库测序核对")
+    sequencing_library_checked: Mapped[str | None] = mapped_column(String(128), comment="测序库核对")
     load_note: Mapped[str | None] = mapped_column(String(255), comment="上库备注")
     library_instrument_on: Mapped[str | None] = mapped_column(DateString, comment="建库上机日期")
     sequencing_date: Mapped[str | None] = mapped_column(DateString, comment="测序上机日期")
@@ -523,6 +525,10 @@ class DiscoveryNgsRun(Base):
     screening_goal: Mapped[str | None] = mapped_column(String(1000), comment="筛选目标")
     fragment_size: Mapped[str | None] = mapped_column(String(32), comment="片段大小")
     barcode: Mapped[str | None] = mapped_column(String(64), comment="barcode")
+    i7_name: Mapped[str | None] = mapped_column(String(128), comment="i7名称")
+    i7_sequence: Mapped[str | None] = mapped_column(String(64), comment="i7序列")
+    i5_name: Mapped[str | None] = mapped_column(String(128), comment="i5名称")
+    i5_sequence: Mapped[str | None] = mapped_column(String(64), comment="i5序列")
     sequenced: Mapped[str | None] = mapped_column(String(16), comment="是否已测序")
     owner: Mapped[str | None] = mapped_column(String(64), comment="负责人")
     group_name: Mapped[str | None] = mapped_column(String(1000), comment="分组名")
@@ -550,6 +556,7 @@ class DiscoveryNgsRun(Base):
             "status": self.status,
             "source_library_order_id": self.source_library_order_id,
             "library_code": self.library_code,
+            "screening_library_code": self.screening_library_code,
             "target_name": self.target_name,
             "target_codes": codes,
             "project_code": self.project_code,
@@ -561,6 +568,7 @@ class DiscoveryNgsRun(Base):
             "immunogen": self.immunogen,
             "cell_count": self.cell_count,
             "library_checked": self.library_checked,
+            "sequencing_library_checked": self.sequencing_library_checked,
             "load_note": self.load_note,
             "library_instrument_on": self.library_instrument_on,
             "sequencing_date": self.sequencing_date,
@@ -577,6 +585,10 @@ class DiscoveryNgsRun(Base):
             "screening_goal": self.screening_goal,
             "fragment_size": self.fragment_size,
             "barcode": self.barcode,
+            "i7_name": self.i7_name,
+            "i7_sequence": self.i7_sequence,
+            "i5_name": self.i5_name,
+            "i5_sequence": self.i5_sequence,
             "sequenced": self.sequenced,
             "owner": self.owner,
             "group_name": self.group_name,

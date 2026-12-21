@@ -8,7 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoverySynthesisOrder
+from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from modules.discovery.phage import service as phage_service
 from modules.discovery.synthesis_progress import service as synthesis_service
@@ -27,6 +27,9 @@ from modules.molecular_cell.library_orders.service import (
     SAMPLE_PHAGE,
     SAMPLE_RNVM_BLOOD,
     SAMPLE_SOURCE_LABELS,
+    SOURCE_EXTERNAL_SAMPLE,
+    SOURCE_PLASMA_DIRECT,
+    SOURCE_WHOLE_CELL_DIRECT,
     phage_handoff_missing,
     require_closed_library_write,
 )
@@ -71,15 +74,27 @@ ORDER_ID_ALPHABET = string.ascii_uppercase + string.digits
 
 SAMPLE_NANO_LIB = "Nano"
 SAMPLE_LITE_LIB = "Lite"
-SAMPLE_PHAGE_LIB = "噬菌体"
+SAMPLE_DAPU = "达普库"
+SAMPLE_PHAGE_LIB = "噬菌体库"
+SAMPLE_PHAGE_LEGACY = "噬菌体"
+SAMPLE_SEQ = "测序库"
+SAMPLE_PERIPHERAL = "外周血库"
 SAMPLE_RND = "研发库"
 SAMPLE_EXTERNAL = "外来带样"
-SAMPLE_LIBRARIES = (SAMPLE_NANO_LIB, SAMPLE_LITE_LIB, SAMPLE_PHAGE_LIB, SAMPLE_RND, SAMPLE_EXTERNAL)
-LIBRARY_SAMPLE = {
-    SAMPLE_NANO: SAMPLE_NANO_LIB,
-    SAMPLE_LITE: SAMPLE_LITE_LIB,
-    SAMPLE_RNVM_BLOOD: SAMPLE_RND,
-    SAMPLE_PHAGE: SAMPLE_PHAGE_LIB,
+SAMPLE_LIBRARIES = (
+    SAMPLE_NANO_LIB,
+    SAMPLE_LITE_LIB,
+    SAMPLE_DAPU,
+    SAMPLE_PHAGE_LIB,
+    SAMPLE_SEQ,
+    SAMPLE_PERIPHERAL,
+    SAMPLE_RND,
+    SAMPLE_EXTERNAL,
+)
+ALIAS_FIELDS = {
+    "library_location_dup": "library_location",
+    "instrument_no_dup": "instrument_no",
+    "sequencing_date_dup": "sequencing_date",
 }
 NGS_BUILD_TYPES = (
     BUILD_POOLED_BCR,
@@ -135,6 +150,7 @@ EXPORT_COLUMNS = (
     ("状态", "status"),
     ("来源文库工单", "source_library_order_id"),
     ("建库编号", "library_code"),
+    ("筛选库建库编号", "screening_library_code"),
     ("分组名", "group_name"),
     ("靶点", "target_name"),
     ("靶点编号", "target_codes"),
@@ -147,7 +163,10 @@ EXPORT_COLUMNS = (
     ("具体免疫原", "immunogen"),
     ("细胞数量", "cell_count"),
     ("建库测序核对", "library_checked"),
+    ("测序库核对", "sequencing_library_checked"),
     ("上库备注", "load_note"),
+    ("剖鼠日期", "harvest_date"),
+    ("库存位置", "fridge_location"),
     ("建库上机日期", "library_instrument_on"),
     ("测序上机日期", "sequencing_date"),
     ("仪器号", "instrument_no"),
@@ -163,6 +182,10 @@ EXPORT_COLUMNS = (
     ("筛选目标", "screening_goal"),
     ("片段大小", "fragment_size"),
     ("barcode", "barcode"),
+    ("i7 名称", "i7_name"),
+    ("i7 序列", "i7_sequence"),
+    ("i5 名称", "i5_name"),
+    ("i5 序列", "i5_sequence"),
     ("是否已测序", "sequenced"),
     ("负责人", "owner"),
     ("备注", "remark"),
@@ -193,9 +216,93 @@ def _handoff_group_name(library: MolecularLibraryOrder) -> str | None:
 
 
 def _sample_library_of(library: MolecularLibraryOrder) -> str:
-    if library.build_type in PHAGE_BUILDS or library.sample_type == SAMPLE_PHAGE:
+    build = library.build_type
+    source = library.sample_source or ""
+    sample = library.sample_type or ""
+    if build in PHAGE_BUILDS or sample == SAMPLE_PHAGE:
         return SAMPLE_PHAGE_LIB
-    return LIBRARY_SAMPLE.get(library.sample_type or "", SAMPLE_RND)
+    if build == BUILD_PLASMA_NGS:
+        if sample == SAMPLE_NANO:
+            return SAMPLE_NANO_LIB
+        if sample == SAMPLE_LITE:
+            return SAMPLE_LITE_LIB
+        raise ValueError("浆细胞 NGS 只能交到 Nano 或 Lite")
+    if build == BUILD_POOLED_BCR:
+        return SAMPLE_DAPU
+    if build == BUILD_POOLED_BARCODE:
+        if source in (SOURCE_PLASMA_DIRECT, SOURCE_WHOLE_CELL_DIRECT):
+            return SAMPLE_SEQ
+        if source == SOURCE_EXTERNAL_SAMPLE:
+            return SAMPLE_EXTERNAL
+        return SAMPLE_DAPU
+    if build == BUILD_PERIPHERAL_BLOOD or sample == SAMPLE_RNVM_BLOOD:
+        return SAMPLE_PERIPHERAL
+    raise ValueError("这种交接不能自动分到样品库")
+
+
+def _clip(value: Any, limit: int) -> str | None:
+    text = str(value or "").strip()
+    return text[:limit] or None
+
+
+def _handoff_fragment_size(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if len(text) > 32:
+        raise ValueError("片段大小超过 32 个字，不能交到 NGS")
+    return text
+
+
+def _canonical_library(value: Any) -> str:
+    text = str(value or "").strip()
+    return SAMPLE_PHAGE_LIB if text == SAMPLE_PHAGE_LEGACY else text
+
+
+def _expand_library_terms(value: Any) -> list[str]:
+    expanded: list[str] = []
+    seen: set[str] = set()
+    for term in filter_terms(value):
+        names = (SAMPLE_PHAGE_LIB, SAMPLE_PHAGE_LEGACY) if term in (SAMPLE_PHAGE_LIB, SAMPLE_PHAGE_LEGACY) else (term,)
+        for name in names:
+            if name not in seen:
+                seen.add(name)
+                expanded.append(name)
+    return expanded
+
+
+def _expand_library_filters(data: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(data)
+    if payload.get("sample_library") not in (None, ""):
+        payload["sample_library"] = _expand_library_terms(payload.get("sample_library"))
+    filters = payload.get("field_filters")
+    if isinstance(filters, list):
+        rewritten = []
+        for item in filters:
+            if isinstance(item, dict) and item.get("field") == "sample_library" and item.get("values") is not None:
+                item = {**item, "values": _expand_library_terms(item.get("values"))}
+            rewritten.append(item)
+        payload["field_filters"] = rewritten
+    return payload
+
+
+def _library_choice(value: Any) -> str:
+    return str(normalize_choice(_canonical_library(value), SAMPLE_LIBRARIES, "样品库"))
+
+
+def _row_for_check(row: _O) -> dict[str, Any]:
+    current = row.to_dict()
+    current["sample_library"] = _canonical_library(current.get("sample_library"))
+    return current
+
+
+def _normalize_aliases(data: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(data)
+    for alias, real in ALIAS_FIELDS.items():
+        if alias in payload and real not in payload:
+            payload[real] = payload[alias]
+        payload.pop(alias, None)
+    return payload
 
 
 def _apply_status(row: _O, data: dict[str, Any]) -> None:
@@ -225,9 +332,10 @@ def _apply_status(row: _O, data: dict[str, Any]) -> None:
 
 
 def _apply_fields(row: _O, data: dict[str, Any]) -> None:
+    data = _normalize_aliases(data)
     before = {field: getattr(row, field) for field in HANDOFF_LOCKED_FIELDS}
     if "sample_library" in data:
-        row.sample_library = str(normalize_choice(data.get("sample_library"), SAMPLE_LIBRARIES, "样品库"))
+        row.sample_library = _library_choice(data.get("sample_library"))
     if "project_level" in data:
         row.project_level = normalize_choice(data.get("project_level"), PROJECT_LEVELS, "项目级别", nullable=True)
     if "target_codes" in data:
@@ -244,8 +352,40 @@ def _apply_fields(row: _O, data: dict[str, Any]) -> None:
             raise ValueError(f"已交接到合成与验证，不能再改{'、'.join(changed)}")
 
 
-def serialize_rows(_db: Session, rows: list[_O]) -> list[dict[str, Any]]:
-    return [row.to_dict() for row in rows]
+def serialize_rows(db: Session, rows: list[_O]) -> list[dict[str, Any]]:
+    items = [row.to_dict() for row in rows]
+    order_ids = [item["source_library_order_id"] for item in items if item.get("source_library_order_id")]
+    libraries = {}
+    if order_ids:
+        libraries = {
+            row.library_order_id: row
+            for row in db.scalars(
+                select(MolecularLibraryOrder).where(MolecularLibraryOrder.library_order_id.in_(order_ids))
+            )
+        }
+    discovery_ids = [
+        library.source_discovery_id
+        for library in libraries.values()
+        if library.source_discovery_id
+    ]
+    harvest = {}
+    if discovery_ids:
+        harvest = {
+            row.discovery_id: row.harvest_date
+            for row in db.scalars(
+                select(DiscoveryWorkbench).where(DiscoveryWorkbench.discovery_id.in_(discovery_ids))
+            )
+        }
+    for item in items:
+        item["sample_library"] = _canonical_library(item.get("sample_library"))
+        library = libraries.get(item.get("source_library_order_id") or "")
+        discovery_id = library.source_discovery_id if library is not None else None
+        item["harvest_date"] = harvest.get(discovery_id) if discovery_id else None
+        item["fridge_location"] = library.fridge_location if library is not None else None
+        item["row_uid"] = None
+        for alias, real in ALIAS_FIELDS.items():
+            item[alias] = item.get(real)
+    return items
 
 
 def load_run(db: Session, row_id: int, *, lock: bool = False) -> _O:
@@ -287,10 +427,12 @@ def _list_order(data: dict[str, Any]):
 
 
 def _filters(data: dict[str, Any], *, db: Session | None, header_except: str | None = None) -> list:
+    data = _expand_library_filters(data or {})
     filters = []
     for key, column, upper, label in (
         ("ngs_run_id", _O.ngs_run_id, True, "测序单号"),
         ("library_code", _O.library_code, False, "建库编号"),
+        ("screening_library_code", _O.screening_library_code, False, "筛选库建库编号"),
         ("synthesis_code", _O.synthesis_code, False, "送合成转码"),
         ("project_code", _O.project_code, False, "项目编号"),
         ("source_library_order_id", _O.source_library_order_id, True, "来源文库工单号"),
@@ -339,8 +481,11 @@ def _stats(db: Session, payload: dict[str, Any]) -> tuple[dict[str, int], dict[s
         .group_by(_O.sample_library)
     )
     for library, total, pending_count in rows:
-        counts[library] = total
-        pending[library] = pending_count
+        name = _canonical_library(library)
+        if name not in counts:
+            continue
+        counts[name] += total
+        pending[name] += pending_count
     return counts, pending
 
 
@@ -379,25 +524,40 @@ def get_list(db: Session, data: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_column_values(db: Session, data: dict[str, Any]) -> dict[str, Any]:
-    return header_column_values(
+    payload = data or {}
+    result = header_column_values(
         db,
         HEADER_COLUMNS,
-        data,
-        lambda stmt, payload, field: stmt.where(*_filters(payload, db=db, header_except=field)),
+        payload,
+        lambda stmt, query, field: stmt.where(*_filters(query, db=db, header_except=field)),
         id_column=_O.id,
     )
+    if str(payload.get("field") or "").strip() != "sample_library":
+        return result
+    merged: dict[str, dict[str, Any]] = {}
+    for item in result.get("items") or []:
+        name = _canonical_library(item.get("value"))
+        current = merged.get(name)
+        if current is None:
+            merged[name] = {**item, "value": name, "label": name}
+            continue
+        current["count"] = int(current.get("count") or 0) + int(item.get("count") or 0)
+    result["items"] = list(merged.values())
+    return result
 
 
 def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> dict[str, Any]:
-    payload = dict(data or {})
+    payload = _normalize_aliases(dict(data or {}))
     expected = payload.pop("_expected", None)
+    if isinstance(expected, dict):
+        expected = _normalize_aliases(expected)
     row_id = parse_row_id(payload.get("id"))
     if payload.get("id") not in (None, "") and row_id is None:
         raise ValueError("测序单 ID 不正确")
     if row_id is None:
         row = _O(
             ngs_run_id=_next_run_id(db),
-            sample_library=str(normalize_choice(payload.get("sample_library"), SAMPLE_LIBRARIES, "样品库")),
+            sample_library=_library_choice(payload.get("sample_library")),
             status=STATUS_WAIT,
             target_codes=[],
             created_by=(created_by or "").strip() or None,
@@ -405,7 +565,7 @@ def save(db: Session, data: dict[str, Any], created_by: str | None = None) -> di
         db.add(row)
     else:
         row = load_run(db, row_id, lock=True)
-        check_expected(row.to_dict(), expected, fields=FIELDS)
+        check_expected(_row_for_check(row), expected, fields=FIELDS)
     _apply_fields(row, payload)
     db.commit()
     db.refresh(row)
@@ -426,10 +586,12 @@ def batch_save(db: Session, items: list[dict[str, Any]]) -> dict[str, Any]:
     rows_by_id = lock_rows_by_id(db, _O, row_ids, missing_message=MISSING_ROW)
     payloads = []
     for item in parsed_items:
-        payload = dict(item)
+        payload = _normalize_aliases(dict(item))
         expected = payload.pop("_expected", None)
+        if isinstance(expected, dict):
+            expected = _normalize_aliases(expected)
         row = rows_by_id[int(parse_row_id(payload.get("id")))]
-        check_expected(row.to_dict(), expected, fields=FIELDS)
+        check_expected(_row_for_check(row), expected, fields=FIELDS)
         payloads.append((row, payload))
     for row, payload in payloads:
         try:
@@ -510,6 +672,11 @@ def handoff_from_library(
         sample_source=(str(source).strip()[:32] or None) if source else None,
         screening_goal=library.project_goal,
         group_name=_handoff_group_name(library),
+        fragment_size=_handoff_fragment_size(library.fragment_size_bp),
+        i7_name=_clip(library.i7_name, 128),
+        i7_sequence=_clip(library.i7_sequence, 64),
+        i5_name=_clip(library.i5_name, 128),
+        i5_sequence=_clip(library.i5_sequence, 64),
         created_by=(created_by or "").strip() or None,
     )
     if library.build_type == BUILD_PHAGE_DISPLAY:

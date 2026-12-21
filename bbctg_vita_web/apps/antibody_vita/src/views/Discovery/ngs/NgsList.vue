@@ -136,7 +136,7 @@
           v-loading="loading"
           :height="listTableHeight"
           :storage-key="viewPrefsStorageKey"
-          pin-first="library_code"
+          :pin-first="pinFirstKey"
           :columns="workbenchColumns"
           :data="list"
           border
@@ -162,6 +162,14 @@
             />
           </template>
           <template #sequencing_date="{ row }">
+            <WorkbenchInlineDatePicker
+              v-model="row.sequencing_date"
+              class="inline-date"
+              :disabled="!canEditField(row, 'sequencing_date')"
+              @change="persistRow(row, 'sequencing_date')"
+            />
+          </template>
+          <template #sequencing_date_dup="{ row }">
             <WorkbenchInlineDatePicker
               v-model="row.sequencing_date"
               class="inline-date"
@@ -288,17 +296,23 @@ import { applyOptionLists } from '#/utils/optionLists'
 import { uniqueNames } from '#/utils/userOptions'
 import NgsRowActions from './NgsRowActions.vue'
 import {
+  aliasKeysOf,
+  ALL_SHEET_COLUMNS,
+  SHEET_COLUMN_ORDER,
+  SHEET_PASTE_ALIASES,
   editableStatuses,
   EDITOR_SECTIONS,
   FIELDS,
   HANDOFF_LOCKED_KEYS,
   HEADER_MENU_COLUMNS,
   NGS_VIEW_PREFS_KEY,
+  realFieldKey,
   SAMPLE_LIBRARIES,
-  SHEET_COLUMN_ORDER,
-  SHEET_COLUMNS,
+  sheetColumnOrderForLibrary,
+  sheetColumnsForLibrary,
   statusTone,
-  WORKBENCH_COLUMNS,
+  syncAliasFields,
+  workbenchColumnsForLibrary,
 } from './ngsColumns'
 
 function emptyQuery() {
@@ -327,8 +341,16 @@ function emptyQuery() {
   }
 }
 
-const LIBRARY_TONES = ['stat-blue', 'stat-teal', 'stat-orange', 'stat-purple', 'stat-slate']
-const READONLY_KEYS = new Set(['ngs_run_id', 'source_library_order_id', 'synthesis_order_id', 'group_name'])
+const LIBRARY_TONES = ['stat-blue', 'stat-teal', 'stat-orange', 'stat-purple', 'stat-green', 'stat-slate', 'stat-gray', 'stat-blue']
+const READONLY_KEYS = new Set([
+  'ngs_run_id',
+  'source_library_order_id',
+  'synthesis_order_id',
+  'group_name',
+  'harvest_date',
+  'fridge_location',
+  'row_uid',
+])
 const PEOPLE_FIELDS = ['pm', 'owner']
 const OPTION_SOURCES = {
   sample_libraries: 'sample_library',
@@ -394,13 +416,12 @@ export default {
     columnValues: fetchNgsColumnValues,
     errors: { load: { default: '加载测序单失败' } },
   },
-  workbenchSheet: { columns: SHEET_COLUMNS, order: SHEET_COLUMN_ORDER },
+  workbenchSheet: { columns: ALL_SHEET_COLUMNS, order: SHEET_COLUMN_ORDER, aliases: SHEET_PASTE_ALIASES },
   setup() {
     return { Download, fetchNgsRecordedTargets, Plus, Refresh, Search }
   },
   data() {
     return {
-      viewPrefsStorageKey: NGS_VIEW_PREFS_KEY,
       optionLists: { ...fieldOptionLists(FIELDS), pm: [], owner: [] },
       excelRowSelectKey: 'id',
       showAdvancedOps: false,
@@ -430,8 +451,19 @@ export default {
         hint: `待生信 ${this.pendingBio[name] || 0} 单`,
       }))
     },
+    selectedLibrary() {
+      const current = this.listQuery.sample_library
+      if (Array.isArray(current)) return current.length === 1 ? current[0] : ''
+      return SAMPLE_LIBRARIES.includes(current) ? current : ''
+    },
+    pinFirstKey() {
+      return this.selectedLibrary ? 'target_name' : 'library_code'
+    },
+    viewPrefsStorageKey() {
+      return this.selectedLibrary ? `${NGS_VIEW_PREFS_KEY}.${this.selectedLibrary}` : NGS_VIEW_PREFS_KEY
+    },
     workbenchColumns() {
-      return WORKBENCH_COLUMNS.map((column) => (
+      return workbenchColumnsForLibrary(this.selectedLibrary).map((column) => (
         column.key === 'actions' ? { ...column, width: this.canEdit ? 184 : 88 } : column
       ))
     },
@@ -457,6 +489,9 @@ export default {
     },
   },
   watch: {
+    selectedLibrary() {
+      this.rebuildSheetColumns()
+    },
     '$route.query.run'() {
       this.consumeFocusQuery()
     },
@@ -469,6 +504,7 @@ export default {
     },
   },
   created() {
+    this.rebuildSheetColumns()
     this.loadOptionLists()
     this.initialLoad()
   },
@@ -483,9 +519,50 @@ export default {
       if (field.key === 'status' && row) return editableStatuses(row)
       return workbenchExcelMixin.methods.fieldOptions.call(this, field)
     },
+    workbenchField(key) {
+      const real = realFieldKey(key)
+      const field = FIELDS[real]
+      return field ? { ...field, key } : undefined
+    },
+    sheetColumnStore() {
+      return sheetColumnOrderForLibrary(this.selectedLibrary)
+    },
+    availableSheetColumns() {
+      return sheetColumnsForLibrary(this.selectedLibrary)
+    },
+    rebuildSheetColumns() {
+      const store = this.sheetColumnStore()
+      const stored = store ? store.load() : this.sheetColumns
+      const available = this.availableSheetColumns()
+      const remaining = new Map(available.map((column) => [column.key, column]))
+      const ordered = []
+      stored.forEach((column) => {
+        const hit = remaining.get(column.key)
+        if (!hit) return
+        ordered.push(hit)
+        remaining.delete(column.key)
+      })
+      this.sheetColumns = [...ordered, ...remaining.values()]
+      this.sheetColumnWidths = store?.loadWidths() || {}
+    },
+    drawerValueKeys(key) {
+      if (key === 'target_name' || key === 'target_codes' || key === 'target') {
+        return workbenchDrawerMixin.methods.drawerValueKeys.call(this, key)
+      }
+      return aliasKeysOf(key)
+    },
+    savedFieldKeys(fields) {
+      const extra = fields.includes('sequencing_date') || fields.includes('sequencing_date_dup') ? ['status'] : []
+      const targets = fields.some((key) => key === 'target_codes' || key === 'target_name')
+        ? ['target_codes', 'target_name']
+        : []
+      const aliases = fields.flatMap((key) => aliasKeysOf(key))
+      return new Set([...fields, ...extra, ...targets, ...aliases])
+    },
     onListLoaded(data) {
       this.stats = data?.stats || {}
       this.pendingBio = data?.pending_bio || {}
+      this.list.forEach((row) => syncAliasFields(row))
     },
     async initialLoad() {
       if (!await this.consumeFocusQuery()) await this.getList({ flushEditor: false })
@@ -496,13 +573,23 @@ export default {
       return `已交接到合成与验证 ${row.synthesis_order_id}，不能再改`
     },
     canEditField(row, key) {
-      if (!this.canEdit || READONLY_KEYS.has(key)) return false
-      const locked = key === 'target' ? 'target_name' : key
+      const real = realFieldKey(key)
+      if (!this.canEdit || READONLY_KEYS.has(real) || READONLY_KEYS.has(key)) return false
+      const locked = real === 'target' ? 'target_name' : real
       return !this.handoffLockReason(row, locked)
     },
     sheetCellLockReason(row, key) {
       if (!this.canEdit) return '你没有编辑权限'
-      return this.handoffLockReason(row, key) || this.sheetReadonlyLockReason(key)
+      const real = realFieldKey(key)
+      if (READONLY_KEYS.has(real) || READONLY_KEYS.has(key)) return this.sheetReadonlyLockReason(key) || '这一列只读'
+      return this.handoffLockReason(row, real) || this.sheetReadonlyLockReason(key)
+    },
+    sheetReadonlyLockReason(key) {
+      const real = realFieldKey(key)
+      if (READONLY_KEYS.has(real) || READONLY_KEYS.has(key)) {
+        return FIELDS[key]?.sheet?.lockHint || FIELDS[real]?.sheet?.lockHint || '这一列只读'
+      }
+      return workbenchExcelMixin.methods.sheetReadonlyLockReason?.call(this, key) || ''
     },
     drawerFieldValue(field, row) {
       if (field.key === 'source_library_order_id') return row?.source_library_order_id || '自建'
@@ -515,6 +602,7 @@ export default {
       const selected = Array.isArray(current) ? current.length === 1 && current[0] === library : current === library
       if (this.headerFilters.sample_library) this.dropHeaderFilter('sample_library')
       this.listQuery.sample_library = selected ? '' : library
+      this.rebuildSheetColumns()
       this.handleFilter()
     },
     resetFilters() {
@@ -522,6 +610,7 @@ export default {
       this.sequencingRange = []
       this.clearHeaderFilters()
       this.persistListFilters()
+      this.rebuildSheetColumns()
       this.getList()
     },
     listFilterExtras() {
@@ -581,18 +670,20 @@ export default {
       this.pauseSaveRefresh()
       const saved = await this.submitRowFields(row, fields)
       if (saved && (this.pendingSaveRefresh?.() || fields.some(key =>
-        ['sample_library', 'status', 'sequencing_date'].includes(key)
+        ['sample_library', 'status', 'sequencing_date', 'sequencing_date_dup'].includes(key)
         || this.headerFilterState(key) || this.listQuery.sort_field === key))) {
         this.scheduleSaveRefresh()
       }
       return saved
     },
-    savedFieldKeys(fields) {
-      const extra = fields.includes('sequencing_date') ? ['status'] : []
-      const targets = fields.some((key) => key === 'target_codes' || key === 'target_name')
-        ? ['target_codes', 'target_name']
-        : []
-      return new Set([...fields, ...extra, ...targets])
+    rowSavePayload(row, fields) {
+      fields.forEach((key) => {
+        const real = realFieldKey(key)
+        if (key !== real) row[real] = row[key]
+      })
+      const mapped = [...new Set(fields.map((key) => realFieldKey(key)))]
+      mapped.forEach((real) => aliasKeysOf(real).forEach((key) => { row[key] = row[real] }))
+      return workbenchExcelMixin.methods.rowSavePayload.call(this, row, mapped)
     },
     handleCreate() {
       if (!this.canEdit) {
@@ -677,6 +768,7 @@ export default {
         this.sequencingRange = []
         this.clearHeaderFilters()
         this.persistListFilters()
+        this.rebuildSheetColumns()
         if (await this.getList()) {
           const row = this.list.find((item) => item.ngs_run_id === code)
           if (row && !this.isExcelMode) this.openDrawer(row)

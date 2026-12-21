@@ -59,6 +59,7 @@ class ManualRequest(BaseModel):
     other_component: str | None = None
     rna_kind: str | None = None
     segment_choice: str | None = None
+    dose_date: str | None = None
     remark: str | None = None
 
 

@@ -20,6 +20,7 @@ from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError, setup_exception_handlers
 from models.discovery import DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.supernatant import SynthesisSupernatantWell
+from models.system import SysFeatureFlag
 from models.target import Target
 from models.molecular_cell import (
     MolecularDetectionControl,
@@ -2722,6 +2723,203 @@ class DetectionSaveTests(DbTestCase):
         self.assertEqual(rows[0]["test_sent_on"], "2026-12-01")
         self.assertEqual(rows[0]["remark"], "原备注")
         self.assertEqual(rows[1]["remark"], "新备注")
+
+
+def _gbk_zip_bytes(entries: dict[str, bytes]) -> bytes:
+    """构造未置 UTF-8 标志位的 GBK 文件名 zip（模拟 Windows 压缩包）。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries.items():
+            info = zipfile.ZipInfo()
+            info.filename = name.encode("gb18030").decode("cp437")
+            info.flag_bits = 0
+            info.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(info, data)
+    return buf.getvalue()
+
+
+class DetectionSharedMirrorTests(DbTestCase):
+    tables = (
+        MolecularDetectionOrder,
+        MolecularDetectionFile,
+        MolecularDetectionFacsFile,
+        MolecularDetectionElisa,
+        MolecularDetectionTarget,
+        MolecularDetectionControl,
+        MolecularTransfectionOrder,
+        SysFeatureFlag,
+    )
+
+    def test_gbk_zip_decodes_names_mirrors_nested_plaintext_and_renames_on_save(self):
+        from modules.molecular_cell.detection_synthesis import shared_mirror
+
+        order = MolecularDetectionOrder(
+            detection_order_id="DET-261210-YUVXO8",
+            project_code="26D053701",
+            target_name="IL17RB",
+            mouse_strain="RNVM",
+            plate_nos=["IL17RB-BC-22", "IL17RB-BC-23"],
+            source_status=detection.PROGRESS_AWAIT,
+            status=detection.STATUS_OPEN,
+        )
+        self.db.add(order)
+        self.db.commit()
+
+        zip_data = _gbk_zip_bytes({
+            "测序报告-CN01.xlsx": b"DRM:PK_PLAIN_XLSX",
+            "完成/1110I-BC-22H-A10.ab1": b"DRM:ABIF_PLAIN",
+            "完成/1110I-BC-22H-A10.fastq": b"@READ1\nATCG\n+\nIIII\n",
+        })
+        wrapped_zip = _gbk_zip_bytes({
+            "单板结果/子目录/样本1.seq": b"DRM:>SEQ1\nATCG\n",
+        })
+
+        def _fake_decrypt(_db, file_path: Path, decrypt_user_id=None):
+            raw = Path(file_path).read_bytes()
+            if raw.startswith(b"DRM:"):
+                Path(file_path).write_bytes(raw[4:])
+                return True
+            return False
+
+        with tempfile.TemporaryDirectory() as repo_dir, tempfile.TemporaryDirectory() as share_dir:
+            with (
+                patch.object(get_settings(), "repository_root", Path(repo_dir)),
+                patch.object(get_settings(), "detection_shared_dir", share_dir),
+                patch.object(shared_mirror, "decrypt_upload_file_if_available", side_effect=_fake_decrypt),
+            ):
+                # 仅有产物文件时不在共享盘建空目录
+                detection.add_archive(
+                    self.db, order.id, "IFNA-H-对照板.xlsx", b"PROD", placement="product",
+                )
+                self.assertEqual(list(Path(share_dir).iterdir()), [])
+
+                # 上传 GBK 压缩包：系统库保留原密文，共享盘还原目录层级与中文名并写出解密明文
+                saved = detection.add_archive(
+                    self.db, order.id, "20261110-IL17RB（人结合测序）.zip", zip_data, uploaded_by="张三",
+                )
+                names = {item["original_name"] for item in saved["files"] if not item["product_upload"]}
+                self.assertIn("测序报告-CN01.xlsx", names)
+                self.assertIn("1110I-BC-22H-A10.ab1", names)
+
+                initial_dir = Path(share_dir) / "26D053701_IL17RB_DET-261210-YUVXO8"
+                self.assertTrue(initial_dir.is_dir())
+                pkg_dir = initial_dir / "20261110-IL17RB（人结合测序）"
+                self.assertEqual((pkg_dir / "测序报告-CN01.xlsx").read_bytes(), b"PK_PLAIN_XLSX")
+                self.assertEqual((pkg_dir / "完成" / "1110I-BC-22H-A10.ab1").read_bytes(), b"ABIF_PLAIN")
+                self.assertEqual(
+                    (pkg_dir / "完成" / "1110I-BC-22H-A10.fastq").read_bytes(),
+                    b"@READ1\nATCG\n+\nIIII\n",
+                )
+                # 验证系统原存储未被动改为明文
+                ab1_rec = next(item for item in saved["files"] if item["original_name"] == "1110I-BC-22H-A10.ab1")
+                sys_path, _ = detection.file_download(self.db, ab1_rec["id"])
+                self.assertEqual(Path(sys_path).read_bytes(), b"DRM:ABIF_PLAIN")
+
+                # 包内已有同名外层目录时自动去重，不套双层
+                detection.add_archive(self.db, order.id, "单板结果.zip", wrapped_zip, uploaded_by="张三")
+                self.assertEqual(
+                    (initial_dir / "单板结果" / "子目录" / "样本1.seq").read_bytes(),
+                    b">SEQ1\nATCG\n",
+                )
+
+                # 补填手填字段后，共享盘工单目录自动重命名并刷新 order_info.json
+                detection.save(self.db, {
+                    "id": order.id,
+                    "species": "人",
+                    "synthesis_subtype": "h1$0",
+                    "project_abbr": "IL17RB_RNVM_(22-23)",
+                })
+                renamed_dir = Path(share_dir) / "26D053701_IL17RB_RNVM_(22-23)_人_h1$0_DET-261210-YUVXO8"
+                self.assertFalse(initial_dir.exists())
+                self.assertTrue(renamed_dir.is_dir())
+                info = json.loads((renamed_dir / "order_info.json").read_text(encoding="utf-8"))
+                self.assertEqual(info["species"], "人")
+                self.assertEqual(info["synthesis_subtype"], "h1$0")
+                self.assertEqual(info["project_abbr"], "IL17RB_RNVM_(22-23)")
+                self.assertEqual(info["plate_nos"], ["IL17RB-BC-22", "IL17RB-BC-23"])
+
+                # 删除单个包内文件只删对应文件并收起空目录
+                current = detection.serialize_rows(self.db, [self.db.get(MolecularDetectionOrder, order.id)])[0]
+                seq_one = next(item for item in current["files"] if item["original_name"] == "样本1.seq")
+                detection.delete_file(self.db, seq_one["id"])
+                self.assertFalse((renamed_dir / "单板结果").exists())
+                self.assertTrue((renamed_dir / "20261110-IL17RB（人结合测序）" / "测序报告-CN01.xlsx").is_file())
+
+                # 删除整张检测单后，共享盘工单目录一并清理
+                detection.delete_order(self.db, order.id)
+                self.assertFalse(renamed_dir.exists())
+
+    def test_sync_all_backfills_historical_mojibake_phage_zip_and_result_xlsx(self):
+        from modules.molecular_cell.detection_synthesis import shared_mirror
+
+        order = MolecularDetectionOrder(
+            detection_order_id="DET-261210-VKAAH8",
+            project_code="26D022401",
+            target_name="IL1B",
+            species="人",
+            synthesis_subtype="h1$0",
+            project_abbr="IL1B_RNVM_(18)",
+            plate_nos=["IL1B-BC-18"],
+            source_phage_id=99,
+            source_status=detection.PROGRESS_AWAIT,
+            status=detection.STATUS_OPEN,
+        )
+        self.db.add(order)
+        self.db.commit()
+
+        mojibake_loose = "需提取新旧合成.xlsx".encode("gb18030").decode("cp437")
+        phage_zip = _gbk_zip_bytes({
+            "20261112-IL1B/成功/孔A1.ab1": b"ABIF_RAW",
+        })
+
+        with tempfile.TemporaryDirectory() as repo_dir, tempfile.TemporaryDirectory() as share_dir:
+            uploads = Path(repo_dir) / "uploads" / "detection_synthesis" / order.detection_order_id
+            (uploads / "product").mkdir(parents=True, exist_ok=True)
+            (uploads / "loose.xlsx").write_bytes(b"LOOSE_XLSX")
+            (uploads / "phage.zip").write_bytes(phage_zip)
+            (uploads / "product" / "res.xlsx").write_bytes(b"RESULT_XLSX")
+
+            self.db.add_all([
+                MolecularDetectionFile(
+                    order_id=order.id,
+                    file_kind="table",
+                    original_name=mojibake_loose,
+                    storage_path=f"/detection_synthesis/{order.detection_order_id}/loose.xlsx",
+                    byte_size=10,
+                ),
+                MolecularDetectionFile(
+                    order_id=order.id,
+                    file_kind=detection.ARCHIVE_KIND,
+                    original_name="20261112-IL1B.zip",
+                    storage_path=f"/detection_synthesis/{order.detection_order_id}/phage.zip",
+                    byte_size=len(phage_zip),
+                ),
+                MolecularDetectionFile(
+                    order_id=order.id,
+                    file_kind=detection.RESULT_XLSX_KIND,
+                    original_name="【20261218】IL1B_(18)_PCR检测.xlsx",
+                    storage_path=f"/detection_synthesis/{order.detection_order_id}/product/res.xlsx",
+                    byte_size=11,
+                ),
+            ])
+            self.db.commit()
+
+            with (
+                patch.object(get_settings(), "repository_root", Path(repo_dir)),
+                patch.object(get_settings(), "detection_shared_dir", share_dir),
+                patch.object(shared_mirror, "decrypt_upload_file_if_available", return_value=False),
+            ):
+                # 预置一个已删除旧单遗留的孤立目录，验证全量同步会清理
+                orphan = Path(share_dir) / "OLD_DET-260101-AAAAAA"
+                orphan.mkdir(parents=True)
+                summary = shared_mirror.sync_all_orders_to_shared(self.db)
+                self.assertEqual(summary, {"orders_checked": 1, "orders_synced": 1})
+                self.assertFalse(orphan.exists())
+
+                target_dir = Path(share_dir) / "26D022401_IL1B_RNVM_(18)_人_h1$0_DET-261210-VKAAH8"
+                self.assertEqual((target_dir / "需提取新旧合成.xlsx").read_bytes(), b"LOOSE_XLSX")
+                self.assertEqual((target_dir / "20261112-IL1B" / "成功" / "孔A1.ab1").read_bytes(), b"ABIF_RAW")
+                self.assertEqual((target_dir / "【20261218】IL1B_(18)_PCR检测.xlsx").read_bytes(), b"RESULT_XLSX")
 
 
 def _user(permissions, *, name="测试员", job_no=None) -> UserContext:

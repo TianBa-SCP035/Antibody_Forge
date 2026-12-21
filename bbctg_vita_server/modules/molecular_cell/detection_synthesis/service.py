@@ -23,6 +23,11 @@ from sqlalchemy.orm import Session
 
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
+from modules.molecular_cell.detection_synthesis.shared_mirror import (
+    decode_zip_filename,
+    try_remove_order_from_shared,
+    try_sync_order_to_shared,
+)
 from modules.molecular_cell.menu_unread.service import remember_new
 from modules.molecular_cell.module_manage import reject_remark_change
 from models.discovery import DiscoverySynthesisOrder, DiscoveryWorkbench
@@ -662,6 +667,8 @@ def create_from_phage(
         remember_new(db, "detection_synthesis", row.id)
         result = {"id": row.id, "detection_order_id": row.detection_order_id}
         db.commit()
+        if files:
+            try_sync_order_to_shared(db, row.id)
         return result
     except Exception:
         db.rollback()
@@ -808,6 +815,8 @@ def batch_save(
     db.flush()
     result = serialize_rows(db, rows)
     db.commit()
+    for row in rows:
+        try_sync_order_to_shared(db, row.id, metadata_only=True)
     return {"items": result}
 
 
@@ -820,6 +829,7 @@ def stamp_date(db: Session, row_id: int, field: str) -> dict[str, Any]:
     setattr(row, key, today_local())
     db.commit()
     db.refresh(row)
+    try_sync_order_to_shared(db, row.id, metadata_only=True)
     return serialize_rows(db, [row])[0]
 
 
@@ -840,6 +850,7 @@ def conclude(db: Session, row_id: int, *, from_workbench: bool = False) -> dict[
         _sync_discovery_screen_progress(db, row.source_discovery_id, STATUS_CLOSED)
     db.commit()
     db.refresh(row)
+    try_sync_order_to_shared(db, row.id, metadata_only=True)
     return serialize_rows(db, [row])[0]
 
 
@@ -867,6 +878,7 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
     row = load_order(db, row_id, lock=True)
     paths = _drop_children(db, row.id)
     deleted_id = int(row.id)
+    deleted_order_no = str(row.detection_order_id or "")
     db.delete(row)
     db.commit()
     for storage in paths:
@@ -874,6 +886,7 @@ def delete_order(db: Session, row_id: int) -> dict[str, int]:
             _full_path(storage).unlink(missing_ok=True)
         except ValueError:
             continue
+    try_remove_order_from_shared(deleted_order_no)
     return {"id": deleted_id}
 
 
@@ -915,6 +928,7 @@ def handoff_screen(
 
     try_attach_handoff_result(db, row.id, created_by)
     db.refresh(row)
+    try_sync_order_to_shared(db, row.id, metadata_only=True)
     return {
         "synthesis_order_id": None,
         "order": serialize_rows(db, [row])[0],
@@ -982,6 +996,7 @@ def handoff_plasmid(
     row.synthesis_order_id = synthesis.synthesis_order_id
     db.commit()
     db.refresh(row)
+    try_sync_order_to_shared(db, row.id, metadata_only=True)
     return {
         "synthesis_order_id": synthesis.synthesis_order_id,
         "order": serialize_rows(db, [row])[0],
@@ -1068,7 +1083,7 @@ def _archive_members(content: bytes, placement: str | None = None) -> list[tuple
         for info in infos:
             if ((info.external_attr >> 16) & 0o170000) == 0o120000:
                 raise ValueError("压缩包内不能包含符号链接")
-            raw_name = str(info.filename or "").replace("\\", "/")
+            raw_name = decode_zip_filename(info).replace("\\", "/")
             if info.is_dir() or raw_name.endswith("/"):
                 continue
             parts = PurePosixPath(raw_name).parts
@@ -1179,6 +1194,8 @@ def add_archive(
             path.unlink(missing_ok=True)
         raise
     db.refresh(row)
+    if not _is_product_placement(placement):
+        try_sync_order_to_shared(db, row.id)
     return serialize_rows(db, [row])[0]
 
 
@@ -1217,6 +1234,7 @@ def delete_file(db: Session, file_id: int) -> dict[str, Any]:
         except ValueError:
             continue
     db.refresh(order)
+    try_sync_order_to_shared(db, order.id)
     return serialize_rows(db, [order])[0]
 
 

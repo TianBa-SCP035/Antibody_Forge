@@ -22,6 +22,7 @@ from modules.molecular_cell.detection_synthesis.service import (
     is_product_upload,
     load_order,
 )
+from modules.molecular_cell.detection_synthesis.shared_mirror import try_sync_order_to_shared
 
 logger = logging.getLogger(__name__)
 
@@ -419,6 +420,7 @@ def attach_handoff_result(db: Session, order_id: int, uploaded_by: str | None = 
         db.rollback()
         path.unlink(missing_ok=True)
         raise
+    try_sync_order_to_shared(db, order.id)
     return {"filename": book["filename"], "storage_path": storage_path}
 
 

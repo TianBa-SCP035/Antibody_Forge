@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     secret_key: str = DEFAULT_SECRET_KEY
 
     repository_root: Path = Field(default=PROJECT_ROOT / "repository")
+    detection_shared_dir: str = ""
     cors_origins: str = "http://localhost:5555,http://127.0.0.1:5555"
     upload_max_mb: int = 50
     lingxi_public_origin: str = ""
@@ -113,6 +114,14 @@ class Settings(BaseSettings):
     @property
     def upload_max_bytes(self) -> int:
         return max(self.upload_max_mb, 1) * 1024 * 1024
+
+    @property
+    def detection_shared_path(self) -> Path | None:
+        raw = str(self.detection_shared_dir or "").strip()
+        if not raw:
+            return None
+        path = Path(os.path.expandvars(raw)).expanduser()
+        return path if path.is_absolute() else (PROJECT_ROOT / path).resolve()
 
     def runtime_problems(self) -> list[str]:
         """生产环境不能带着开发默认值启动。"""

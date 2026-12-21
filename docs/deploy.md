@@ -34,6 +34,7 @@ Windows： 无需路径约定，固定环境为 local。
 | `DEBUG` | 只在本地用；prod 开启会拒绝启动 |
 | `LINGXI_PUBLIC_ORIGIN` | 可选灵汐独立站根地址（如 `https://lingxi.example.com`）。留空或不合法时关闭入口 |
 | `REPOSITORY_ROOT` | 附件/日志根目录，默认 `repository` |
+| `DETECTION_SHARED_DIR` | 检测与合成测序文件外挂共享目录（可选，如 `/data/detection_synthesis`）；留空则不同步 |
 | `UPLOAD_MAX_MB` | 效价文件等页面上传的单文件上限，默认 50；文库结果文件另有固定上限（单文件 50MB、单次 500MB）。Nginx `client_max_body_size` 需不小于实际单次请求大小 |
 | `ENABLE_SCHEDULER` | 是否强制开定时任务；prod 环境即使为 false 也会开 |
 | `LABILLION_CALLBACK_TOKEN` / `LABILLION_CALLBACK_IPS` | 镁伽回调校验（可选）。令牌放请求头 `X-Callback-Token`（不收 URL 参数，免得进访问日志），IP 英文逗号分隔；留空不校验，两项都配则都要满足 |

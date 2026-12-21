@@ -191,7 +191,7 @@ function pushShape(el, ctx, groups, into) {
   if (!box) return
   if (el.local === 'graphicFrame') {
     const table = readTable(el.inner, ctx)
-    if (table) into.push({ type: 'table', ...box, rows: table })
+    if (table) into.push({ type: 'table', ...box, ...table })
     const chart = readChart(el.inner, ctx)
     if (chart) into.push({ type: 'text', ...box, ...chart })
     return
@@ -361,19 +361,53 @@ function resolveTypeface(name, theme) {
   return (key && theme?.[key]) || name
 }
 
+function emuPx(value) {
+  return Math.max(0, Math.round(num(value) / EMU_PER_PX))
+}
+
+function cellAnchor(tc) {
+  const tcPr = elementChildren(tc.inner).find((el) => el.local === 'tcPr')
+  const anchor = attr(tcPr, 'anchor')
+  if (anchor === 'ctr') return 'middle'
+  if (anchor === 'b') return 'bottom'
+  return 'top'
+}
+
+function readTableCell(tc, ctx) {
+  const body = elementChildren(tc.inner).find((el) => el.local === 'txBody')
+  const text = readTextBody(body, ctx)
+  const run = text?.paragraphs.flatMap((para) => para.runs).find((item) => item.text) || {}
+  return {
+    text: text ? text.paragraphs.map((para) => para.runs.map((item) => item.text).join('')).join('\n') : '',
+    size: run.size,
+    bold: run.bold,
+    italic: run.italic,
+    color: run.color,
+    font: run.font,
+    align: text?.align || 'left',
+    valign: cellAnchor(tc),
+  }
+}
+
 function readTable(inner, ctx) {
   const tbl = findDescendant(inner, 'tbl')
   if (!tbl) return null
+  const grid = elementChildren(tbl.inner).find((el) => el.local === 'tblGrid')
+  const cols = elementChildren(grid?.inner || '')
+    .filter((el) => el.local === 'gridCol')
+    .map((el) => Math.max(1, emuPx(attr(el, 'w'))))
   const rows = []
+  const cells = []
+  const rowHeights = []
   for (const tr of elementChildren(tbl.inner).filter((el) => el.local === 'tr')) {
-    rows.push(elementChildren(tr.inner).filter((el) => el.local === 'tc').map((tc) => {
-      const body = elementChildren(tc.inner).find((el) => el.local === 'txBody')
-      const text = readTextBody(body, ctx)
-      if (!text) return ''
-      return text.paragraphs.map((para) => para.runs.map((run) => run.text).join('')).join('\n')
-    }))
+    const height = emuPx(attr(tr, 'h'))
+    rowHeights.push(height > 0 ? height : 0)
+    const line = elementChildren(tr.inner).filter((el) => el.local === 'tc').map((tc) => readTableCell(tc, ctx))
+    cells.push(line)
+    rows.push(line.map((cell) => cell.text))
   }
-  return rows.some((row) => row.some(Boolean)) ? rows : null
+  if (!rows.some((row) => row.some(Boolean))) return null
+  return { rows, cells, cols, rowHeights }
 }
 
 function readChart(inner, ctx) {

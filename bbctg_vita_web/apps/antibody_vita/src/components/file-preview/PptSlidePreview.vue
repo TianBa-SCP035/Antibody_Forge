@@ -35,6 +35,52 @@ function runStyle(slide, run) {
     whiteSpace: 'pre-wrap',
   }
 }
+
+function tableColTotal(item) {
+  const cols = item?.cols || []
+  const sum = cols.reduce((total, col) => total + (Number(col) || 0), 0)
+  return sum > 0 ? sum : 1
+}
+
+function tableRowTotal(item) {
+  const heights = item?.rowHeights || []
+  const sum = heights.reduce((total, height) => total + (Number(height) || 0), 0)
+  return sum > 0 ? sum : 1
+}
+
+function tableColStyle(item, colIndex) {
+  const cols = item?.cols || []
+  if (!cols.length) return {}
+  return { width: `${((Number(cols[colIndex]) || 0) / tableColTotal(item)) * 100}%` }
+}
+
+function tableRowStyle(item, rowIndex) {
+  const heights = item?.rowHeights || []
+  const height = Number(heights[rowIndex]) || 0
+  if (!(height > 0) || !(tableRowTotal(item) > 0)) return {}
+  return { height: `${(height / tableRowTotal(item)) * 100}%` }
+}
+
+function tableCell(item, rowIndex, cellIndex) {
+  return item?.cells?.[rowIndex]?.[cellIndex] || {}
+}
+
+function tableCellStyle(slide, item, rowIndex, cellIndex, text) {
+  const cell = tableCell(item, rowIndex, cellIndex)
+  const nowrap = !/\s/.test(String(text || ''))
+  return {
+    ...runStyle(slide, {
+      size: cell.size || 14,
+      bold: cell.bold,
+      italic: cell.italic,
+      color: cell.color,
+      font: cell.font,
+    }),
+    textAlign: cell.align || 'left',
+    verticalAlign: cell.valign || 'middle',
+    whiteSpace: nowrap ? 'nowrap' : 'pre-wrap',
+  }
+}
 </script>
 
 <template>
@@ -59,9 +105,20 @@ function runStyle(slide, run) {
           >
             <img v-if="item.type === 'image'" :src="item.url" alt="" />
             <table v-else-if="item.type === 'table'">
+              <colgroup v-if="item.cols?.length">
+                <col
+                  v-for="(col, colIndex) in item.cols"
+                  :key="colIndex"
+                  :style="tableColStyle(item, colIndex)"
+                />
+              </colgroup>
               <tbody>
-                <tr v-for="(row, rowIndex) in item.rows" :key="rowIndex">
-                  <td v-for="(cell, cellIndex) in row" :key="cellIndex" :style="runStyle(slide, { size: 14 })">{{ cell }}</td>
+                <tr v-for="(row, rowIndex) in item.rows" :key="rowIndex" :style="tableRowStyle(item, rowIndex)">
+                  <td
+                    v-for="(cell, cellIndex) in row"
+                    :key="cellIndex"
+                    :style="tableCellStyle(slide, item, rowIndex, cellIndex, cell)"
+                  >{{ cell }}</td>
                 </tr>
               </tbody>
             </table>
@@ -96,34 +153,34 @@ function runStyle(slide, run) {
 
 .ppt-page {
   box-sizing: border-box;
-  display: grid;
-  flex: 0 0 100%;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
   width: 100%;
   min-height: 0;
-  padding: 12px;
+  padding: 8px 12px 4px;
 }
 
 .ppt-page-label {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
 
 .ppt-stage {
-  container-type: size;
+  container-type: inline-size;
   width: 100%;
-  height: 100%;
   min-width: 0;
-  min-height: 0;
 }
 
 .ppt-frame {
   position: relative;
   box-sizing: border-box;
-  /* 与 fitSlideFrame 同一算法：栏比幻灯片窄或矮时整页缩小，不放大超过画布，不裁四边 */
-  width: min(calc(var(--slide-w) * 1px), 100cqw, calc(100cqh * var(--slide-w) / var(--slide-h)));
-  height: min(calc(var(--slide-h) * 1px), 100cqh, calc(100cqw * var(--slide-h) / var(--slide-w)));
+  /* 栏比幻灯片窄时按宽度整页缩小；页高跟幻灯片比例，不撑满预览栏 */
+  width: min(calc(var(--slide-w) * 1px), 100cqw);
+  aspect-ratio: var(--slide-w) / var(--slide-h);
+  height: auto;
+  margin: 0 auto;
   overflow: hidden;
   border: 1px solid var(--el-border-color);
   container-type: size;
@@ -149,12 +206,16 @@ function runStyle(slide, run) {
 .ppt-item table {
   border-collapse: collapse;
   table-layout: fixed;
+  overflow: hidden;
 }
 
 .ppt-item td {
+  box-sizing: border-box;
+  padding: 0 2px;
   border: 1px solid rgba(0, 0, 0, 0.28);
-  vertical-align: top;
-  overflow-wrap: anywhere;
+  line-height: 1.05;
+  overflow: hidden;
+  overflow-wrap: break-word;
   white-space: pre-wrap;
 }
 

@@ -220,6 +220,8 @@ test('pptx 按幻灯片顺序保留文字、图片、表格和图表', () => {
   const table = deck.slides[0].items.find((item) => item.type === 'table')
   assert.deepEqual(table.rows, [['细胞']])
   assert.deepEqual({ x: table.x, y: table.y, w: table.w, h: table.h }, { x: 0, y: 0, w: 100, h: 40 })
+  assert.deepEqual(table.cols, [])
+  assert.equal(table.cells[0][0].text, '细胞')
 
   const plot = deck.slides[1].items.find((item) => item.type === 'image')
   assert.equal(plot.mime, 'image/png')
@@ -533,12 +535,16 @@ test('预览组件按幻灯片宽高整页容纳，不再压进栏宽后裁切',
   assert.match(source, /--slide-h/)
   assert.match(source, /slideWidth\(slide\)/)
   assert.match(source, /100cqw/)
-  assert.match(source, /100cqh/)
+  assert.match(source, /aspect-ratio:\s*var\(--slide-w\)\s*\/\s*var\(--slide-h\)/)
   assert.match(source, /object-fit:\s*contain/)
   assert.match(source, /\.ppt-text \{[\s\S]*overflow:\s*visible/)
+  assert.match(source, /item\.cols/)
+  assert.match(source, /whiteSpace:\s*nowrap \? 'nowrap'/)
+  assert.doesNotMatch(source, /overflow-wrap:\s*anywhere/)
+  assert.doesNotMatch(source, /flex:\s*0 0 100%/)
+  assert.doesNotMatch(source, /size:\s*14\s*\}/)
   const fill = source.match(/object-fit:\s*fill/)
   if (fill) throw new Error(`PPT_PREVIEW_STILL_FILLS ${fill[0]}`)
-  if (source.includes('aspectRatio:')) throw new Error('PPT_PREVIEW_STILL_ASPECT_RATIO')
 })
 
 function decoratedPptx() {
@@ -683,6 +689,65 @@ test('版式色条页脚页码会画上，标题完整且越界表格不裁', ()
   assert.ok(table.x + table.w <= slide.width + 1)
   assert.ok(slide.width >= 1284)
   assert.ok(slide.height >= 720)
+})
+
+function sampleTablePptx() {
+  const header = (text) => `<a:tc><a:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1400" b="1"/><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr anchor="ctr"/></a:tc>`
+  const data = (text) => `<a:tc><a:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="1200"/><a:t>${text}</a:t></a:r></a:p></a:txBody><a:tcPr anchor="ctr"/></a:tc>`
+  const rows = [
+    `<a:tr h="301901">${header('No.')}${header('Clone Name')}${header('Lot.')}</a:tr>`,
+    ...Array.from({ length: 20 }, (_, index) => {
+      const no = String(index + 1).padStart(2, '0')
+      return `<a:tr h="255669">${data(`Ab.${no}`)}${data(`20R497_RMBKS1AAB42U_h1.0`)}${data('20261214')}</a:tr>`
+    }),
+  ]
+  return zipSync({
+    'ppt/presentation.xml': xml(`<?xml version="1.0"?>
+      <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <p:sldSz cx="12192000" cy="6858000"/>
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+      </p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+    </Relationships>`),
+    'ppt/slides/slide1.xml': xml(`<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="0" y="941613"/><a:ext cx="4038599" cy="5418180"/></p:xfrm>
+          <a:graphic><a:graphicData>
+            <a:tbl>
+              <a:tblGrid>
+                <a:gridCol w="582335"/>
+                <a:gridCol w="2498322"/>
+                <a:gridCol w="957942"/>
+              </a:tblGrid>
+              ${rows.join('')}
+            </a:tbl>
+          </a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld>
+    </p:sld>`),
+  })
+}
+
+test('样品表保留列宽、行高和格子字号，20 行都在', () => {
+  const deck = readPptSlides(sampleTablePptx())
+  assert.ok(deck)
+  const table = deck.slides[0].items.find((item) => item.type === 'table')
+  assert.equal(table.rows.length, 21)
+  assert.deepEqual(table.rows[0], ['No.', 'Clone Name', 'Lot.'])
+  assert.equal(table.rows[19][0], 'Ab.19')
+  assert.equal(table.rows[20][0], 'Ab.20')
+  assert.equal(table.rows[20][1], '20R497_RMBKS1AAB42U_h1.0')
+  assert.deepEqual(table.cols, [61, 262, 101])
+  assert.equal(table.rowHeights[0], 32)
+  assert.equal(table.rowHeights[1], 27)
+  assert.equal(table.cells[0][1].size, 14 * 96 / 72)
+  assert.equal(table.cells[0][1].bold, true)
+  assert.equal(table.cells[0][1].align, 'center')
+  assert.equal(table.cells[1][1].size, 12 * 96 / 72)
+  assert.equal(table.cells[1][1].valign, 'middle')
+  assert.ok(table.cols[1] > table.cols[0] * 3)
 })
 
 test('不是演示文稿时不预览', () => {

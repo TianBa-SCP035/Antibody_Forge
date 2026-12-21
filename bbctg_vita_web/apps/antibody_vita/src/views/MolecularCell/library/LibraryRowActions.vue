@@ -73,10 +73,11 @@ export default {
       return this.row.build_type === 'plate_single_cell'
     },
     canHandoffThis() {
-      return this.isPlate ? this.canHandoff : this.canNgs
+      return this.isPlate || this.row.build_type === 'phage_display' ? this.canHandoff : this.canNgs
     },
     handoffTitle() {
       if (!this.canHandoffThis) return '您没有权限交接工单'
+      if (this.row.build_type === 'phage_display') return '交接到抗体发现 · 噬菌体'
       return this.isPlate ? '单细胞孔板交接到转染与表达' : '交接到 NGS测序'
     },
   },

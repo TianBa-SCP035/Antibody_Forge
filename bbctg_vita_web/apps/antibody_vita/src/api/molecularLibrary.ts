@@ -122,6 +122,14 @@ export function handoffLibraryOrders(data: any) {
   });
 }
 
+export function handoffLibraryToPhage(id: number | string) {
+  return requestClient.post<{ created: boolean }>(
+    '/molecular-cell/library-orders/handoff_phage',
+    { id },
+    { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler },
+  );
+}
+
 export function deleteLibraryOrder(id: number | string) {
   return requestClient.post(
     '/molecular-cell/library-orders/delete',

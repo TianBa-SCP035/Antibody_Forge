@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from db.session import get_db
 from main import create_app
-from models.discovery import DiscoveryPhage, DiscoveryWorkbench
+from models.discovery import DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench
 from models.molecular_cell import MolecularDetectionFile, MolecularDetectionOrder, MolecularLibraryOrder
 from models.system import SysFeatureFlag, SysOperationLog, SysOperationLogItem
 from modules.auth.dependencies import get_current_user
@@ -20,12 +21,21 @@ from modules.system.service import list_permissions
 from support import DbTestCase, mock_download_drm, unpack_download
 
 BASE = "/api/discovery/phage"
+LIBRARY_HANDOFF = "/api/molecular-cell/library-orders/handoff_phage"
+
+
+def test_phage_column_comments_match_list_labels() -> None:
+    columns = DiscoveryPhage.__table__.c
+    keys = ("experiment_type", "objective", "detection_qc", "sequencing_qc", "ngs_qc")
+    assert [columns[key].comment for key in keys] == [
+        "实验类型", "目标", "检测质控", "单克隆测序质控", "NGS质控结论",
+    ]
 
 
 @mock_download_drm
 class PhageTests(DbTestCase):
     tables = (
-        DiscoveryPhage, DiscoveryWorkbench, MolecularLibraryOrder, MolecularDetectionOrder, MolecularDetectionFile,
+        DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench, MolecularLibraryOrder, MolecularDetectionOrder, MolecularDetectionFile,
         SysFeatureFlag, SysOperationLog, SysOperationLogItem,
     )
 
@@ -55,11 +65,12 @@ class PhageTests(DbTestCase):
             "removed": json.dumps(removed or {}),
         }, files=files)
 
-    def expand(self, item, files=(), removed=None, **fields):
-        return self.client.post(f"{BASE}/expand", data={
-            "record_id": item["id"], "revision": item["revision"], "payload": json.dumps(fields),
-            "removed": json.dumps(removed or {}),
-        }, files=files)
+    def legacy_record(self, files=(), **fields):
+        item = self.create(files, **fields).json()["data"]
+        row = self.db.get(DiscoveryPhage, item["id"])
+        row.display_handoff_status = "expanded"
+        self.db.commit()
+        return service._record(row)
 
     def handoff(self, item):
         return self.client.post(f"{BASE}/{item['id']}/handoff-display", json={"revision": item["revision"]})
@@ -113,8 +124,7 @@ class PhageTests(DbTestCase):
     def test_detection_expanded_handoff_without_files_and_rollback_on_failure(self):
         self.enterContext(patch.object(detection, "_uploads_root", return_value=self.root / "copies"))
         self.permissions.append("discovery.phage.handoff")
-        item = self.create(target_name="甲").json()["data"]
-        expanded = self.expand(item).json()["data"]
+        expanded = self.legacy_record(target_name="甲")
         response = self.detection_handoff(expanded, source_transfection_order_id="手填编号")
         self.assertEqual(response.status_code, 200, response.text)
         order = self.db.query(MolecularDetectionOrder).one()
@@ -122,7 +132,7 @@ class PhageTests(DbTestCase):
         self.assertIsNone(order.source_transfection_id)
         self.assertEqual(order.source_transfection_order_id, "手填编号")
         self.assertEqual(self.db.query(MolecularDetectionFile).count(), 0)
-        another = self.expand(item, [("sequencing_qc", ("copy.txt", b"original"))]).json()["data"]
+        another = self.legacy_record([("sequencing_qc", ("copy.txt", b"original"))], target_name="甲")
         with patch.object(self.db, "commit", side_effect=RuntimeError("commit failed")):
             with self.assertRaises(RuntimeError):
                 self.detection_handoff(another)
@@ -166,7 +176,7 @@ class PhageTests(DbTestCase):
         self.assertEqual(order.build_type, "phage_ngs")
         self.assertEqual({key: order.to_dict()[key] for key in sample}, sample)
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [ready])
-        copy = self.expand(ready).json()["data"]
+        copy = self.legacy_record(target_name="甲", pm="项目员", ngs_batch="B1")
         self.permissions.extend(["molecular.library.type.phage_display", "molecular.library.phage_ngs.sample"])
         self.assertEqual(submit(copy, sample_batch="B2").status_code, 200)
         self.assertEqual(self.db.query(MolecularLibraryOrder).filter_by(build_type="phage_ngs").count(), 2)
@@ -211,7 +221,7 @@ class PhageTests(DbTestCase):
         result = self.handoff(item).json()["data"]
         self.assertFalse(result["created"])
         self.assertEqual((order.project_goal, order.pm, order.status, order.library_code), ("补齐目标", "原PM", "进行中", "S101"))
-        copy = self.expand(result["record"]).json()["data"]
+        copy = self.legacy_record()
         self.assertEqual(copy["display_handoff_status"], "expanded")
         self.assertEqual(self.handoff(copy).status_code, 422)
         self.assertEqual(self.db.query(MolecularLibraryOrder).count(), 1)
@@ -248,56 +258,134 @@ class PhageTests(DbTestCase):
         self.assertEqual(self.db.query(MolecularLibraryOrder).count(), 0)
         self.assertEqual(self.db.get(DiscoveryPhage, item["id"]).display_handoff_status, "pending")
 
-    def test_expand_creates_independent_record_and_files(self):
+    def test_new_record_in_same_library_has_independent_files(self):
         item = self.create([
             ("detection_qc", ("a.pdf", b"first")), ("detection_qc", ("a.pdf", b"second")),
             ("ngs_qc", ("b.zip", b"original")),
         ], owner="原负责人", library_code="L1", library_completed_at="2026-12-16 10:15:20").json()["data"]
-        response = self.expand(item, [("detection_qc", ("new.pdf", b"new"))], {"detection_qc": [0]},
-                               owner="新负责人", phage_code="P2")
+        response = self.create([("detection_qc", ("a.pdf", b"new")), ("ngs_qc", ("b.zip", b"other"))],
+                               library_code="L1", owner="新负责人", phage_code="P2")
         self.assertEqual(response.status_code, 200, response.text)
         copy = response.json()["data"]
         self.assertNotEqual(copy["id"], item["id"])
         self.assertEqual((copy["owner"], copy["phage_code"]), ("新负责人", "P2"))
-        for key in ("project_code", "library_code", "library_completed_at"):
+        for key in ("project_code", "library_code"):
             self.assertEqual(copy[key], item[key])
-        self.assertEqual(copy["files"]["detection_qc"], ["a.pdf", "new.pdf"])
+        self.assertEqual(copy["library_completed_at"], "")
+        self.assertEqual(copy["files"]["detection_qc"], ["a.pdf"])
         self.assertEqual(copy["files"]["ngs_qc"], ["b.zip"])
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [copy, item])
-        self.assertEqual(service.attachment(self.db, copy["id"], "detection_qc", 0)[0].read_bytes(), b"second")
+        self.assertEqual(service.attachment(self.db, copy["id"], "detection_qc", 0)[0].read_bytes(), b"new")
         self.permissions.append("discovery.phage.edit")
         self.assertEqual(self.update(copy, removed={"detection_qc": [0], "ngs_qc": [0]}).status_code, 200)
         for field, index, content in (("detection_qc", 0, b"first"), ("detection_qc", 1, b"second"),
                                       ("ngs_qc", 0, b"original")):
             self.assertEqual(service.attachment(self.db, item["id"], field, index)[0].read_bytes(), content)
 
-    def test_expand_checks_create_permission_revision_and_rolls_back_files(self):
+    def test_removed_expand_route_cannot_duplicate_records_or_files(self):
         item = self.create([("detection_qc", ("a.pdf", b"original"))]).json()["data"]
-        for codes in (["discovery.page.phage"], ["discovery.page.phage", "discovery.phage.edit"],
-                      ["discovery.phage.create"]):
-            self.permissions[:] = codes
-            self.assertEqual(self.expand(item).status_code, 403)
-        self.permissions[:] = ["discovery.page.phage", "discovery.phage.create"]
         existing = set(self.root.iterdir())
-        self.assertEqual(self.expand({**item, "id": 99999}).status_code, 404)
-        self.assertEqual(self.expand({**item, "revision": "0" * 64}).status_code, 409)
-        self.assertEqual(self.expand(item, project_code=" ").status_code, 422)
-        self.assertEqual(self.expand(item, removed={"detection_qc": [1]}).status_code, 422)
-        self.assertEqual(self.expand(item, [("ngs_qc", ("bad.exe", b"bad"))]).status_code, 422)
+        response = self.client.post(f"{BASE}/expand", data={
+            "record_id": item["id"], "revision": item["revision"], "payload": "{}",
+        })
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.create(display_handoff_status="expanded").status_code, 422)
         self.assertEqual(set(self.root.iterdir()), existing)
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [item])
 
-    def test_expand_incomplete_record_requires_project_and_preserves_legacy_text(self):
+    def test_new_record_requires_project_and_does_not_inherit_legacy_text(self):
         self.db.add(DiscoveryPhage(project_code="", created_by="交接人", sequencing_qc="旧文本"))
         self.db.commit()
         item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
-        self.assertEqual(self.expand(item).status_code, 422)
-        copy = self.expand(item, project_code="P2").json()["data"]
-        self.assertEqual(copy["sequencing_qc"], "旧文本")
+        self.assertEqual(self.create(project_code="").status_code, 422)
+        copy = self.create(project_code="P2").json()["data"]
+        self.assertEqual(item["sequencing_qc"], "旧文本")
+        self.assertNotIn("sequencing_qc", copy)
         self.assertEqual(self.db.get(DiscoveryPhage, copy["id"]).created_by, "测试员")
         self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [copy, item])
 
-    def test_internal_library_link_is_not_writable_or_copied_on_expand(self):
+    def test_library_handoff_updates_only_details_and_is_idempotent(self):
+        original = self.create(target_name="靶点甲", pm="原PM", owner="原负责人").json()["data"]
+        orders = [
+            MolecularLibraryOrder(library_order_id=f"O{i}", build_type="phage_display", library_code=f"L{i}",
+                                  source_project_code="P1", target_name="靶点甲", effective_library_size="原值",
+                                  finished_at=date(2026, 12, 20), received_on=date(2026, 12, 11))
+            for i in (1, 2)
+        ]
+        self.db.add_all(orders)
+        self.db.commit()
+        submit = lambda order: self.client.post(LIBRARY_HANDOFF, json={"id": order.id})
+        self.assertEqual(submit(orders[0]).status_code, 403)
+        self.permissions.append("molecular.library.manage_type.phage_display")
+        for order in orders:
+            result = submit(order)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertTrue(result.json()["data"]["created"])
+        orders[0].effective_library_size = "更新值"
+        self.db.commit()
+        self.assertFalse(submit(orders[0]).json()["data"]["created"])
+        orders[0].effective_library_size = "未交接的新值"
+        self.db.commit()
+        self.permissions[:] = ["discovery.page.phage"]
+        data = self.client.get(f"{BASE}/list").json()["data"]
+        self.assertEqual(data["items"], [original])
+        details = data["library_handoffs"][str(original["id"])]
+        self.assertEqual([(d["library_code"], d["effective_library_size"], d["library_completed_at"]) for d in details],
+                         [("L1", "更新值", "2026-12-20"), ("L2", "原值", "2026-12-20")])
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).count(), 2)
+
+    def test_library_handoff_requires_exact_unique_source_or_matching_link(self):
+        self.permissions.append("molecular.library.manage")
+        first = DiscoveryPhage(project_code="P1", target_name="甲", mouse_strain="A")
+        second = DiscoveryPhage(project_code="P1", target_name="甲", mouse_strain="B")
+        order = MolecularLibraryOrder(library_order_id="O1", build_type="phage_display", library_code="L1")
+        self.db.add_all([first, second, order])
+        self.db.commit()
+        for project, target in [("", "甲"), ("P1", ""), ("P2", "甲"), ("P1", "乙"), ("P1", "甲")]:
+            order.source_project_code, order.target_name = project, target
+            self.db.commit()
+            self.assertEqual(self.client.post(LIBRARY_HANDOFF, json={"id": order.id}).status_code, 422)
+        second.source_library_order_id = "O1"
+        for kind, status in [("phage_display", "已取消"), ("phage_ngs", "进行中")]:
+            order.build_type, order.status = kind, status
+            self.db.commit()
+            self.assertEqual(self.client.post(LIBRARY_HANDOFF, json={"id": order.id}).status_code, 422)
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).count(), 0)
+        order.build_type = "phage_display"
+        self.db.commit()
+        self.assertEqual(self.client.post(LIBRARY_HANDOFF, json={"id": order.id}).status_code, 200)
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).one().phage_id, second.id)
+        self.permissions.append("molecular.page.library")
+        data = self.client.get(f"{BASE}/list").json()["data"]
+        self.assertEqual(data["libraries"], {})
+        self.assertEqual(len(data["library_handoffs"][str(second.id)]), 1)
+
+    def test_list_only_shows_linked_display_library_fields_in_view_scope(self):
+        first = DiscoveryPhage(project_code="P1", source_library_order_id="O1")
+        second = DiscoveryPhage(project_code="P1", source_library_order_id="O2")
+        self.db.add_all([
+            first, second, DiscoveryPhage(project_code="P1", source_library_order_id="O3"),
+            MolecularLibraryOrder(library_order_id="O1", build_type="phage_display", library_code="L1",
+                                  effective_library_size="A", finished_at=date(2026, 12, 20)),
+            MolecularLibraryOrder(library_order_id="O2", build_type="phage_display", library_code="L2"),
+            MolecularLibraryOrder(library_order_id="O3", build_type="phage_ngs", library_code="L3"),
+            MolecularLibraryOrder(library_order_id="O4", build_type="phage_display", source_project_code="P1"),
+        ])
+        self.db.commit()
+        original = self.client.get(f"{BASE}/list").json()["data"]
+        self.assertEqual(original["libraries"], {})
+        self.permissions.extend(["molecular.page.library", "molecular.library.type.phage_ngs"])
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["libraries"], {})
+        self.permissions.append("molecular.library.type.phage_display")
+        result = self.client.get(f"{BASE}/list").json()["data"]
+        self.assertEqual(result["items"], original["items"])
+        self.assertEqual(result["libraries"], {
+            str(first.id): {"library_code": "L1", "effective_library_size": "A", "library_completed_at": "2026-12-20"},
+            str(second.id): {"library_code": "L2", "effective_library_size": "", "library_completed_at": ""},
+        })
+        self.assertIsNone(first.library_code)
+
+    def test_internal_library_link_is_not_writable_or_inherited(self):
         source = DiscoveryPhage(project_code="P1", source_library_order_id="O1")
         self.db.add(source)
         self.db.commit()
@@ -306,7 +394,7 @@ class PhageTests(DbTestCase):
         self.permissions.append("discovery.phage.edit")
         self.assertEqual(self.create(source_library_order_id="O2").status_code, 422)
         self.assertEqual(self.update(item, source_library_order_id="O2").status_code, 422)
-        copy = self.expand(item).json()["data"]
+        copy = self.create().json()["data"]
         self.assertIsNone(self.db.get(DiscoveryPhage, copy["id"]).source_library_order_id)
         self.assertEqual(source.source_library_order_id, "O1")
 
@@ -360,16 +448,19 @@ class PhageTests(DbTestCase):
 
     def test_delete_requires_both_permissions_and_preserves_other_records_and_orders(self):
         item = self.create([("detection_qc", ("report.pdf", b"report"))], target_name="甲").json()["data"]
-        other = self.expand(item).json()["data"]
+        other = self.create([("detection_qc", ("report.pdf", b"report"))], target_name="甲", pm="另一组").json()["data"]
         self.permissions.append("discovery.phage.handoff")
         handoff = self.handoff(item).json()["data"]
         url = f"{BASE}/{item['id']}/delete"
-        body = {"revision": handoff["record"]["revision"]}
+        body = {"mode": "all", "selected_ids": [], "revisions": {item["id"]: handoff["record"]["revision"]},
+                "library_revisions": {}}
         for codes in (["discovery.page.phage", "discovery.phage.edit"], ["discovery.phage.delete"]):
             self.permissions[:] = codes
             self.assertEqual(self.client.post(url, json=body).status_code, 403)
         self.permissions[:] = ["discovery.page.phage", "discovery.phage.delete"]
-        self.assertEqual(self.client.post(url, json={"revision": item["revision"]}).status_code, 409)
+        self.assertEqual(self.client.post(url, json={"revision": item["revision"]}).status_code, 422)
+        stale = {**body, "revisions": {item["id"]: item["revision"]}}
+        self.assertEqual(self.client.post(url, json=stale).status_code, 409)
         original, _ = service.attachment(self.db, item["id"], "detection_qc", 0)
         self.assertTrue(original.is_file())
         response = self.client.post(url, json=body)
@@ -381,11 +472,89 @@ class PhageTests(DbTestCase):
         self.assertEqual(copied.read_bytes(), b"report")
         self.assertEqual(self.db.query(MolecularLibraryOrder).one().library_order_id, handoff["library_order_id"])
 
+    def test_delete_selected_across_libraries_then_delete_all(self):
+        self.permissions.extend(["discovery.phage.delete", "molecular.library.manage_type.phage_display"])
+        source = self.create([("detection_qc", ("a.pdf", b"a"))], target_name="甲", library_code="L1",
+                             phage_code="A", project_status="进行中").json()["data"]
+        extra = self.create(target_name="甲", library_code="L1", phage_code="B").json()["data"]
+        manual = self.create(target_name="甲", library_code="L2", effective_library_size="原值",
+                             owner="乙", panning_time="2026-12-01 00:00:00").json()["data"]
+        other = self.create(target_name="甲", mouse_strain="另一组", phage_code="C").json()["data"]
+        order = MolecularLibraryOrder(library_order_id="O1", build_type="phage_display", library_code="L1",
+                                      source_project_code="P1", target_name="甲")
+        self.db.add(order)
+        self.db.get(DiscoveryPhage, source["id"]).source_library_order_id = "O1"
+        self.db.commit()
+        self.assertEqual(self.client.post(LIBRARY_HANDOFF, json={"id": order.id}).status_code, 200)
+        detail, = self.client.get(f"{BASE}/list").json()["data"]["library_handoffs"][str(source["id"])]
+        url = f"{BASE}/{source['id']}/delete"
+        body = {
+            "mode": "selected", "selected_ids": [source["id"], manual["id"]],
+            "revisions": {row["id"]: row["revision"] for row in (source, manual, extra)},
+            "library_revisions": {detail["id"]: detail["revision"]},
+        }
+        path, _ = service.attachment(self.db, source["id"], "detection_qc", 0)
+        for ids in ([], [other["id"]], [extra["id"], extra["id"]]):
+            self.assertEqual(self.client.post(url, json={**body, "selected_ids": ids}).status_code, 422)
+        for changes in ({"library_revisions": {}}, {"revisions": {**body["revisions"], extra["id"]: "0" * 64}},
+                        {"mode": "all", "selected_ids": [], "revisions": {source["id"]: source["revision"]}},
+                        {"revisions": {**body["revisions"], other["id"]: other["revision"]}}):
+            self.assertEqual(self.client.post(url, json={**body, **changes}).status_code, 409)
+        self.assertTrue(path.exists())
+        result = self.client.post(url, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(path.exists())
+        updated = {row["id"]: row for row in result.json()["data"]["updated"]}
+        self.assertEqual(updated[manual["id"]]["effective_library_size"], "原值")
+        self.assertEqual(updated[manual["id"]]["panning_time"], "")
+        self.assertEqual(updated[source["id"]]["project_status"], "")
+        self.assertEqual(updated[source["id"]]["files"]["detection_qc"], [])
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).one().phage_id, source["id"])
+        self.assertEqual(self.db.get(DiscoveryPhage, extra["id"]).phage_code, "B")
+        self.assertEqual(self.client.post(url, json=body).status_code, 409)
+        body["revisions"].update({key: row["revision"] for key, row in updated.items()})
+        self.assertEqual(self.client.post(url, json=body).status_code, 422)
+        body["selected_ids"] = [extra["id"]]
+        result = self.client.post(url, json=body)
+        self.assertEqual(result.json()["data"]["removed_ids"], [extra["id"]])
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).count(), 1)
+        self.assertEqual(self.db.query(DiscoveryPhage).count(), 3)
+        del body["revisions"][extra["id"]]
+        body.update(mode="all", selected_ids=[])
+        result = self.client.post(url, json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.db.query(DiscoveryPhageLibrary).count(), 0)
+        self.assertEqual(self.db.query(MolecularLibraryOrder).one().library_order_id, "O1")
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [other])
+
+    def test_selecting_every_experiment_keeps_one_source_and_each_library(self):
+        self.permissions.append("discovery.phage.delete")
+        rows = [self.create(library_code=code, phage_code=f"P{i}").json()["data"]
+                for i, code in enumerate(("A", "B", "B", ""))]
+        body = {"mode": "selected", "selected_ids": [row["id"] for row in rows],
+                "revisions": {row["id"]: row["revision"] for row in rows}, "library_revisions": {}}
+        result = self.client.post(f"{BASE}/{rows[0]['id']}/delete", json=body)
+        self.assertEqual(result.status_code, 200, result.text)
+        left = self.client.get(f"{BASE}/list").json()["data"]["items"]
+        self.assertEqual(sorted(row["library_code"] for row in left), ["A", "B"])
+        self.assertTrue(all(row["project_code"] == "P1" and not row["phage_code"] for row in left))
+
+    def test_delete_all_blank_source_does_not_merge_unrelated_records(self):
+        self.permissions.append("discovery.phage.delete")
+        self.db.add_all([DiscoveryPhage(project_code=""), DiscoveryPhage(project_code="")])
+        self.db.commit()
+        first, other = self.client.get(f"{BASE}/list").json()["data"]["items"]
+        body = {"mode": "all", "selected_ids": [], "revisions": {first["id"]: first["revision"]},
+                "library_revisions": {}}
+        self.assertEqual(self.client.post(f"{BASE}/{first['id']}/delete", json=body).status_code, 200)
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [other])
+
     def test_delete_keeps_files_if_commit_fails(self):
         item = self.create([("sequencing_qc", ("example.txt", b"content"))]).json()["data"]
         with patch.object(self.db, "commit", side_effect=RuntimeError("commit failed")):
             with self.assertRaises(RuntimeError):
-                service.delete_record(self.db, item["id"], item["revision"])
+                service.delete_record(self.db, item["id"], mode="all", selected_ids=[],
+                                      revisions={item["id"]: item["revision"]}, library_revisions={})
         self.db.rollback()
         path, _ = service.attachment(self.db, item["id"], "sequencing_qc", 0)
         self.assertEqual(path.read_bytes(), b"content")
@@ -423,9 +592,8 @@ class PhageTests(DbTestCase):
         self.assertEqual(self.update(item, project_status="其他").status_code, 422)
         item = self.update(item, project_status="进行中").json()["data"]
         self.assertEqual(item["project_status"], "进行中")
-        self.assertEqual(self.expand(item, project_status="其他").status_code, 422)
         for status in ("项目结题-送测单克隆", "项目结题-送测NGS", "项目结题"):
-            copy = self.expand(item, project_status=status).json()["data"]
+            copy = self.create(project_status=status).json()["data"]
             self.assertEqual(copy["project_status"], status)
         self.assertEqual(self.update(item, project_status="").json()["data"]["project_status"], "")
 
@@ -436,7 +604,7 @@ class PhageTests(DbTestCase):
         item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
         saved = self.update(item, project_status="已完成", owner="甲").json()["data"]
         self.assertEqual(saved["project_status"], "已完成")
-        self.assertEqual(self.expand(saved).status_code, 422)
+        self.assertEqual(self.create(project_status=saved["project_status"]).status_code, 422)
 
     def test_edit_incomplete_handoff_keeps_creator_and_legacy_text(self):
         self.db.add(DiscoveryPhage(project_code="", created_by="交接人", sequencing_qc="旧记录"))

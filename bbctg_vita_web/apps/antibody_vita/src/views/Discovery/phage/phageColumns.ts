@@ -1,3 +1,5 @@
+import type { PhageLibrary, PhageRecord } from '#/api/discoveryPhage';
+
 interface PhageColumn {
   label: string;
   field: string;
@@ -15,8 +17,8 @@ const projectCodeLabel = '来源';
 export const phageColumns: PhageColumn[] = [
   { label: projectCodeLabel, field: 'project_code', width: 146, maxLength: 64 },
   { label: '噬菌体实验号', field: 'phage_code', width: 146 },
-  { label: '实验类型', field: 'experiment_type', width: 120, hint: '需要手动填写具体信息' },
-  { label: '目标', field: 'objective', width: 100, hint: '需要手动填写具体信息' },
+  { label: '实验类型', field: 'experiment_type', width: 120 },
+  { label: '目标', field: 'objective', width: 100 },
   { label: '靶点', field: 'target_name', width: 130 },
   { label: '靶点类型', field: 'target_type', width: 112 },
   { label: '项目等级', field: 'project_level', width: 112 },
@@ -56,28 +58,146 @@ export const phageColumns: PhageColumn[] = [
   },
 ];
 
+export const sourceColumns = phageColumns.filter(({ field }) =>
+  ['project_code', 'target_name', 'target_type', 'pm', 'mouse_strain', 'harvest_date'].includes(field));
+export const libraryColumns = phageColumns.filter(({ field }) =>
+  ['library_code', 'effective_library_size', 'library_completed_at'].includes(field));
+export const experimentColumns = phageColumns
+  .filter(column => !sourceColumns.includes(column) && !libraryColumns.includes(column))
+  .map(column => column.field === 'ngs_concentration' ? { ...column, label: 'NGS样品浓度' } : column);
+
+export function hasExperiment(row: PhageRecord) {
+  return experimentColumns.some(({ field }) => row[field] || row.files?.[field]?.length);
+}
+
+// 工单值仅用于展示和筛选，编辑仍使用原记录，不能将工单日期当成表单日期时间提交。
+export function phageViewRows(records: PhageRecord[], libraries: Record<number, PhageLibrary> = {}) {
+  return records.map(row => {
+    const order = libraries[row.id];
+    if (!order) return row;
+    const sameLibrary = !order.library_code || !row.library_code || order.library_code === row.library_code;
+    return {
+      ...row,
+      library_code: order.library_code || row.library_code,
+      effective_library_size: order.effective_library_size || (sameLibrary ? row.effective_library_size : ''),
+      library_completed_at: order.library_completed_at || (sameLibrary ? row.library_completed_at : ''),
+    };
+  });
+}
+
+interface LibraryGroup extends PhageLibrary {
+  key: string;
+  handoffSourceId?: number;
+  records: PhageRecord[];
+}
+
+export function phageGroups(
+  rows: PhageRecord[],
+  libraries: Record<number, PhageLibrary> = {},
+  handoffs: Record<number, (PhageLibrary & { id: number; revision: string })[]> = {},
+) {
+  const groups = new Map<string, { source: PhageRecord; byLibrary: Map<string, LibraryGroup> }>();
+  for (const row of rows) {
+    // 来源为空时不能把无关记录合并；同一项目的不同小鼠批次也要分开。
+    const key = row.project_code
+      ? JSON.stringify(sourceColumns.map(({ field }) => row[field] ?? ''))
+      : `row:${row.id}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = { source: row, byLibrary: new Map() };
+      groups.set(key, group);
+    }
+    const code = String(row.library_code ?? '').trim();
+    const libraryKey = code ? `code:${code}` : `row:${row.id}`;
+    let library = group.byLibrary.get(libraryKey);
+    if (!library) {
+      library = { key: libraryKey, library_code: code, effective_library_size: '', library_completed_at: '', records: [] };
+      group.byLibrary.set(libraryKey, library);
+    }
+    const linked = libraries[row.id];
+    library.effective_library_size = linked?.effective_library_size || library.effective_library_size || String(row.effective_library_size ?? '');
+    library.library_completed_at = linked?.library_completed_at || library.library_completed_at || String(row.library_completed_at ?? '');
+    library.records.push(row);
+  }
+  return Array.from(groups, ([key, { source, byLibrary }]) => {
+    const entries = Array.from(byLibrary.values());
+    const records = entries.flatMap(item => item.records);
+    const builds = new Map<string, LibraryGroup>();
+    const unassigned: PhageRecord[] = [];
+    for (const item of entries) {
+      if (item.library_code || item.effective_library_size || item.library_completed_at || item.records.some(row => libraries[row.id])) {
+        builds.set(item.key, item);
+      } else {
+        unassigned.push(...item.records);
+      }
+    }
+    // 交接只增加文库明细，不把交接工单当成新的噬菌体实验。
+    for (const row of records) {
+      for (const detail of handoffs[row.id] ?? []) {
+        const code = detail.library_code.trim();
+        const buildKey = code ? `code:${code}` : `handoff:${detail.id}`;
+        builds.set(buildKey, {
+          ...detail, key: buildKey, handoffSourceId: row.id, records: byLibrary.get(buildKey)?.records ?? [],
+        });
+      }
+    }
+    // 来源行或文库行可以没有产生数据，不计入条数，也不提供勾选。
+    const experimentEntries = Array.from(builds.values(), build => ({
+      ...build, records: build.records.filter(hasExperiment),
+    }));
+    const others = unassigned.filter(hasExperiment);
+    if (others.length) {
+      experimentEntries.push({
+        key: 'unassigned', library_code: '', effective_library_size: '', library_completed_at: '', records: others,
+      });
+    }
+    return {
+      key, source, records, unassigned, builds: Array.from(builds.values()),
+      entries: experimentEntries, experiments: experimentEntries.flatMap(entry => entry.records),
+      libraryRevisions: Object.fromEntries(records.flatMap(row =>
+        (handoffs[row.id] ?? []).map(detail => [detail.id, detail.revision]))),
+    };
+  });
+}
+
 function recordFields(...keys: string[]) {
   return keys.map(key => ({
     key, label: phageColumns.find(column => column.field === key)!.label,
   }));
 }
 
-export function phageDetailSections(sections: { title: string; fields: { key: string; label: string }[] }[]) {
+export function phageDetailSections(
+  sections: { title: string; fields: { key: string; label: string }[] }[],
+  group?: ReturnType<typeof phageGroups>[number],
+) {
   const workbenchFields = (title: string) => (sections.find(section => section.title === title)?.fields ?? [])
     .map(field => ({
       ...field, workbench: true, label: field.key === 'project_code' ? projectCodeLabel : field.label,
     }));
+  const buildFields = recordFields('library_code', 'effective_library_size', 'library_completed_at');
+  const panningFields = recordFields('panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status');
+  const panningSections = (records: PhageRecord[], prefix: string) => records
+    .filter(row => row.phage_code || panningFields.some(field => phageDetailValue(row, field.key) !== '—'))
+    .map((row, index) => ({
+      title: `${prefix}${index + 1}${row.phage_code ? ` · ${row.phage_code}` : ''}`,
+      mark: false, fields: panningFields, data: row,
+    }));
+  const buildSections = (group?.builds ?? []).flatMap((build, index) => {
+    const number = index + 1;
+    const children = panningSections(build.records, `淘洗信息 ${number}.`);
+    return [
+      { title: `建库信息 ${number}`, fields: buildFields, data: build, emptyPanning: !children.length },
+      ...children,
+    ];
+  });
   return [
     { title: '基本信息', fields: [...workbenchFields('项目'), ...recordFields('target_type')] },
     {
       title: '小鼠信息',
       fields: [...workbenchFields('小鼠'), ...recordFields('harvest_date', 'experiment_type', 'objective', 'project_level')],
     },
-    { title: '建库信息', fields: recordFields('library_code', 'effective_library_size', 'library_completed_at') },
-    {
-      title: '淘洗信息',
-      fields: recordFields('panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status'),
-    },
+    ...buildSections,
+    ...panningSections(group?.unassigned ?? [], '未关联建库的淘洗信息 '),
   ];
 }
 

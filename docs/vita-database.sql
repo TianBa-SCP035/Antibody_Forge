@@ -754,13 +754,13 @@ CREATE TABLE IF NOT EXISTS discovery_phage (
   panning_antigen VARCHAR(1000) NULL COMMENT '淘洗抗原',
   panning_io VARCHAR(1000) NULL COMMENT '淘洗投入产出',
   positive_rate VARCHAR(128) NULL COMMENT '检测阳性率',
-  detection_qc JSON NULL COMMENT '检测质控附件清单',
-  sequencing_qc JSON NULL COMMENT '单克隆测序质控附件清单',
+  detection_qc JSON NULL COMMENT '检测质控',
+  sequencing_qc JSON NULL COMMENT '单克隆测序质控',
   ngs_round VARCHAR(128) NULL COMMENT 'NGS送测淘洗轮数',
   ngs_batch VARCHAR(255) NULL COMMENT 'NGS样品批次',
   ngs_concentration VARCHAR(128) NULL COMMENT 'NGS样品浓度',
   ngs_date DATE NULL COMMENT 'NGS交接日期',
-  ngs_qc JSON NULL COMMENT 'NGS质控结论附件清单',
+  ngs_qc JSON NULL COMMENT 'NGS质控结论',
   project_status VARCHAR(128) NULL COMMENT '项目运行状态',
   created_by VARCHAR(64) NULL COMMENT '创建人',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
@@ -771,6 +771,21 @@ CREATE TABLE IF NOT EXISTS discovery_phage (
   KEY idx_discovery_phage_strain (mouse_strain),
   KEY idx_discovery_phage_status (project_status)
 ) COMMENT='抗体发现噬菌体记录';
+
+CREATE TABLE IF NOT EXISTS discovery_phage_library (
+  id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  phage_id BIGINT NULL COMMENT '噬菌体来源记录ID',
+  source_library_order_id VARCHAR(32) NOT NULL COMMENT '来源文库工单号',
+  library_code VARCHAR(64) NULL COMMENT '建库编号',
+  effective_library_size VARCHAR(64) NULL COMMENT '有效库容',
+  library_completed_at DATE NULL COMMENT '建库完成时间',
+  handed_by VARCHAR(64) NOT NULL COMMENT '交接人',
+  handed_at DATETIME NOT NULL COMMENT '交接时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_phage_library_order (source_library_order_id),
+  KEY idx_phage_library_record (phage_id),
+  CONSTRAINT fk_phage_library_record FOREIGN KEY (phage_id) REFERENCES discovery_phage (id) ON DELETE SET NULL
+) COMMENT='噬菌体展示交接的文库构建明细';
 
 CREATE TABLE IF NOT EXISTS discovery_legacy_workbench (
   id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',

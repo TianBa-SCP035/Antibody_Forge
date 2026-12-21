@@ -129,9 +129,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 |--------|------|------|
 | `discovery.page.workbench` | page | 发现工作台，不含噬菌体 |
 | `discovery.page.phage` | page | 噬菌体列表、筛选和附件下载。独立授权，不继承发现工作台权限 |
-| `discovery.phage.create` | action | 新增噬菌体记录、通过「记录展开」另存为新记录并上传附件，须同时拥有 `discovery.page.phage`。两项均不自动加入已有权限包 |
+| `discovery.phage.create` | action | 新增噬菌体记录并上传附件，须同时拥有 `discovery.page.phage`。在编辑弹窗用「＋」追加噬菌体产生数据还须有 `discovery.phage.edit`。不自动加入已有权限包 |
 | `discovery.phage.edit` | action | 编辑任一噬菌体记录、追加和移除附件，须同时拥有 `discovery.page.phage`。与新增权限分开，不自动加入已有权限包 |
-| `discovery.phage.delete` | action | 删除单条噬菌体记录及其附件，须同时拥有 `discovery.page.phage`。独立授权，不随编辑权限授予，不删除关联工单 |
+| `discovery.phage.delete` | action | 删除勾选的噬菌体产生数据及附件，或删除当前主表行及其全部文库构建明细、产生数据和附件。须同时拥有 `discovery.page.phage`。独立授权，不随编辑权限授予，不删除关联工单 |
 | `discovery.phage.handoff` | action | 须同时拥有 `discovery.page.phage`。可新建或补充噬菌体展示工单、提交噬菌体 NGS 样品表单，或为当前记录独立建检测单并复制单克隆测序质控附件。文库交接遵循建库类型编辑范围和样品权限。单独授权并记录交接审计，不授予检测与合成页面编辑权 |
 | `discovery.page.legacy_workbench` | page | 发现旧工作台列表。加进 discovery_admin，不进 visitor_readonly，不给 system.* |
 | `discovery.legacy_workbench.edit` | action | 编辑发现旧工作台：改已有行上页面显示的格子（工作台 12 列，Excel 为除级别外的全部列，含校正板号）。不能新建、删除、改级别、源行号和主键。只登记权限目录，不进权限包 |

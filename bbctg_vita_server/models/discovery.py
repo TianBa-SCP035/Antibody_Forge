@@ -139,13 +139,13 @@ class DiscoveryPhage(Base):
     panning_antigen: Mapped[str | None] = mapped_column(String(1000), comment="淘洗抗原")
     panning_io: Mapped[str | None] = mapped_column(String(1000), comment="淘洗投入产出")
     positive_rate: Mapped[str | None] = mapped_column(String(128), comment="检测阳性率")
-    detection_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="检测质控附件清单")
-    sequencing_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="单克隆测序质控附件清单")
+    detection_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="检测质控")
+    sequencing_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="单克隆测序质控")
     ngs_round: Mapped[str | None] = mapped_column(String(128), comment="NGS送测淘洗轮数")
     ngs_batch: Mapped[str | None] = mapped_column(String(255), comment="NGS样品批次")
     ngs_concentration: Mapped[str | None] = mapped_column(String(128), comment="NGS样品浓度")
     ngs_date: Mapped[str | None] = mapped_column(DateString, comment="NGS交接日期")
-    ngs_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="NGS质控结论附件清单")
+    ngs_qc: Mapped[list[dict] | None] = mapped_column(JSON, comment="NGS质控结论")
     project_status: Mapped[str | None] = mapped_column(String(128), comment="项目运行状态")
     created_by: Mapped[str | None] = mapped_column(String(64), comment="创建人")
     created_at: Mapped[datetime | None] = mapped_column(DateTime, server_default=func.current_timestamp(), comment="创建时间")
@@ -158,6 +158,29 @@ class DiscoveryPhage(Base):
 def _default_phage_handoff_status(_target, _args, kwargs) -> None:
     """列上没有库默认值。新建没写状态时仍是待交接；从库里读出的空值保持空。"""
     kwargs.setdefault("display_handoff_status", "pending")
+
+
+class DiscoveryPhageLibrary(Base):
+    __tablename__ = "discovery_phage_library"
+    __log_label__ = "噬菌体文库构建数据"
+    __audit_label__ = ("source_library_order_id", "library_code")
+    __table_args__ = (
+        UniqueConstraint("source_library_order_id", name="uk_phage_library_order"),
+        Index("idx_phage_library_record", "phage_id"),
+        {"comment": "噬菌体展示交接的文库构建明细"},
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True, comment="主键ID")
+    phage_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("discovery_phage.id", name="fk_phage_library_record", ondelete="SET NULL"),
+        comment="噬菌体来源记录ID",
+    )
+    source_library_order_id: Mapped[str] = mapped_column(String(32), nullable=False, comment="来源文库工单号")
+    library_code: Mapped[str | None] = mapped_column(String(64), comment="建库编号")
+    effective_library_size: Mapped[str | None] = mapped_column(String(64), comment="有效库容")
+    library_completed_at: Mapped[str | None] = mapped_column(DateString, comment="建库完成时间")
+    handed_by: Mapped[str] = mapped_column(String(64), nullable=False, comment="交接人")
+    handed_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, comment="交接时间")
 
 
 class DiscoverySynthesisOrder(Base):

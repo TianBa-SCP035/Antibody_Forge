@@ -5,10 +5,10 @@ import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
 import { ref } from 'vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
 
-import { createPhageRecord, expandPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
+import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
+import { libraryColumns, phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
 
-const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null; expanding?: boolean }>();
+const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ created: [record: PhageRecord]; updated: [record: PhageRecord] }>();
 const form = ref<FormInstance>();
@@ -29,7 +29,11 @@ async function submit() {
     if (!await form.value.validate().catch(() => false)) return;
     const data = new FormData();
     const removed: Record<string, number[]> = {};
-    data.append('payload', JSON.stringify(phagePayload(draft.value)));
+    const payload = phagePayload(draft.value);
+    if (props.record) {
+      for (const { field } of libraryColumns) delete payload[field];
+    }
+    data.append('payload', JSON.stringify(payload));
     for (const [field, items] of Object.entries(files.value)) {
       if (props.record) removed[field] = removedFileIndices(props.record.files[field] ?? [], items);
       for (const { raw, uid } of items) {
@@ -49,11 +53,7 @@ async function submit() {
       data.append('record_id', String(props.record.id));
       data.append('revision', props.record.revision);
       data.append('removed', JSON.stringify(removed));
-      if (props.expanding) {
-        emit('created', await expandPhageRecord(data));
-      } else {
-        emit('updated', await updatePhageRecord(data));
-      }
+      emit('updated', await updatePhageRecord(data));
     } else {
       emit('created', await createPhageRecord(data));
     }
@@ -69,7 +69,7 @@ async function submit() {
 <template>
   <ElDialog
     v-model="visible"
-    :title="expanding ? '记录展开' : record ? '编辑噬菌体记录' : '新增噬菌体记录'"
+    :title="record ? '编辑噬菌体记录' : '新增噬菌体记录'"
     width="min(960px, 94vw)"
     align-center
     destroy-on-close
@@ -79,7 +79,6 @@ async function submit() {
     @open="openDialog"
   >
     <p class="create-note">
-      <span v-if="expanding">点击「确定」将另存为新记录，不修改原记录及其附件。</span>
       每个质控附件栏最多 {{ upload.max_files }} 个文件，单个文件不超过 {{ upload.max_bytes / 1024 / 1024 }} MB
     </p>
     <ElForm
@@ -96,12 +95,13 @@ async function submit() {
         :key="column.field"
         :label="column.label"
         :prop="column.field"
-        :rules="column.field === 'project_code' && (expanding || !record || record.project_code)
+        :rules="column.field === 'project_code' && (!record || record.project_code)
           ? [{ required: true, whitespace: true, message: `请填写${column.label}`, trigger: 'blur' }]
           : []"
       >
+        <span v-if="record && libraryColumns.includes(column)">{{ draft[column.field] || '—' }}</span>
         <ElUpload
-          v-if="column.attachment"
+          v-else-if="column.attachment"
           v-model:file-list="files[column.field]"
           :accept="upload.extensions[column.field]?.join(',')"
           :auto-upload="false"
@@ -144,7 +144,7 @@ async function submit() {
     </ElForm>
     <template #footer>
       <ElButton :disabled="saving" @click="visible = false">取消</ElButton>
-      <ElButton type="primary" :loading="saving" @click="submit">{{ expanding ? '确定' : '保存' }}</ElButton>
+      <ElButton type="primary" :loading="saving" @click="submit">保存</ElButton>
     </template>
   </ElDialog>
 </template>

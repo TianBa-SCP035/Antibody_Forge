@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from core.errors import NotFoundError
 from db.session import get_db
-from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoverySynthesisOrder, DiscoveryWorkbench
+from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoveryPhageLibrary, DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from models.target import Target
 from modules.auth.dependencies import get_current_user
@@ -29,6 +29,7 @@ class NgsTests(DbTestCase):
         DiscoverySynthesisOrder,
         DiscoveryNgsRun,
         DiscoveryPhage,
+        DiscoveryPhageLibrary,
         DiscoveryWorkbench,
         MolecularLibraryOrder,
     )

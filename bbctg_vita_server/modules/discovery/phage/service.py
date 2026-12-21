@@ -6,7 +6,6 @@ from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
-from shutil import copyfileobj
 from uuid import uuid4
 
 from fastapi import UploadFile
@@ -16,7 +15,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from core.config import get_settings
 from core.errors import ConflictError, NotFoundError
-from models.discovery import DiscoveryPhage, DiscoveryWorkbench
+from models.discovery import DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
 from models.system import SysOperationLog, SysOperationLogItem
 from utils.batch_save import CONFLICT_MESSAGE
@@ -36,6 +35,12 @@ EXTENSIONS = {
 MAX_FILES = 20
 PROJECT_STATUSES = ("未开始", "进行中", "项目结题-送测单克隆", "项目结题-送测NGS", "项目结题")
 FIELDS = model_fields(DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS))
+SOURCE_FIELDS = ("project_code", "target_name", "target_type", "pm", "mouse_strain", "harvest_date")
+EXPERIMENT_FIELDS = (
+    "phage_code", "experiment_type", "objective", "project_level", "owner", "panning_time",
+    "panning_antigen", "panning_io", "positive_rate", "ngs_round", "ngs_batch", "ngs_concentration",
+    "ngs_date", "project_status", *EXTENSIONS,
+)
 PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
     "project_code", "experiment_id", "pm", "study_type", "target_name", "target_codes",
@@ -87,11 +92,51 @@ def _record(row: DiscoveryPhage) -> dict:
     return {"id": row.id, **result, "files": files, "revision": revision}
 
 
-def list_records(db: Session) -> dict:
+def _library_revision(detail: DiscoveryPhageLibrary) -> str:
+    values = [detail.id, detail.phage_id, detail.library_code, detail.effective_library_size,
+              detail.library_completed_at, detail.handed_at]
+    return sha256(json.dumps(values, default=str).encode()).hexdigest()
+
+
+def list_records(db: Session, *, show_libraries: bool = False) -> dict:
+    """关联展示工单的三项只读数据单独返回，不写入噬菌体表单或记录版本。"""
     rows = list(db.scalars(select(DiscoveryPhage).order_by(DiscoveryPhage.id.desc())))
     _resolve_legacy_status(db, rows)
+    # 已交接的数据归噬菌体页面查看。独立明细不生成实验行，也不随工单后续编辑变化。
+    handoffs: dict[int, list[dict]] = {}
+    transferred = set()
+    details = select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.phage_id.is_not(None),
+    ).order_by(DiscoveryPhageLibrary.id)
+    for detail in db.scalars(details):
+        transferred.add(detail.source_library_order_id)
+        handoffs.setdefault(detail.phage_id, []).append({
+            "id": detail.id,
+            "revision": _library_revision(detail),
+            "library_code": detail.library_code or "",
+            "effective_library_size": detail.effective_library_size or "",
+            "library_completed_at": detail.library_completed_at or "",
+        })
+    libraries = {}
+    if show_libraries and any(row.source_library_order_id for row in rows):
+        order = MolecularLibraryOrder
+        linked = select(
+            DiscoveryPhage.id, order.library_order_id, order.library_code, order.effective_library_size, order.finished_at,
+        ).join(order, order.library_order_id == DiscoveryPhage.source_library_order_id).where(
+            order.build_type == "phage_display",
+        )
+        for record_id, order_id, code, size, finished_at in db.execute(linked):
+            if order_id in transferred:
+                continue
+            libraries[record_id] = {
+                "library_code": code or "",
+                "effective_library_size": size or "",
+                "library_completed_at": finished_at.isoformat() if finished_at else "",
+            }
     return {
         "items": [_record(row) for row in rows],
+        "libraries": libraries,
+        "library_handoffs": handoffs,
         "upload": {"extensions": EXTENSIONS, "max_bytes": get_settings().upload_max_bytes, "max_files": MAX_FILES},
     }
 
@@ -209,7 +254,7 @@ def handoff_display(
 
     row, _ = _checked_source(db, record_id, revision, "{}")
     if row.display_handoff_status == "expanded":
-        raise ValueError("记录展开生成的记录不能交接至噬菌体展示")
+        raise ValueError("该历史记录不能交接至噬菌体展示")
     order, created = library_service.handoff_from_phage(db, row, created_by, scope)
     row.source_library_order_id = order.library_order_id
     row.display_handoff_status = "done"
@@ -268,21 +313,6 @@ def handoff_detection(db: Session, record_id: int, revision: str, data: dict[str
     return detection.create_from_phage(db, row.id, values, files, created_by)
 
 
-def expand_record(
-    db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]],
-    removed: str, created_by: str,
-) -> dict:
-    """以指定版本的记录为底稿，另存新行和独立附件。"""
-    changes = _fields(payload)
-    source, removals = _checked_source(db, record_id, revision, removed)
-    values = {key: getattr(source, key) for key in FIELDS}
-    values.update(changes)
-    if not values.get("project_code"):
-        raise ValueError(f"请填写{PHAGE_PROJECT_CODE.label}")
-    row = DiscoveryPhage(**values, created_by=created_by, display_handoff_status="expanded")
-    return _save(db, row, uploads, removals, copy_from=source)
-
-
 def update_record(
     db: Session, record_id: int, revision: str, payload: str, uploads: dict[str, list[UploadFile]], removed: str,
 ) -> dict:
@@ -298,27 +328,98 @@ def update_record(
     return _save(db, row, uploads, removals)
 
 
-def delete_record(db: Session, record_id: int, revision: str) -> dict:
-    """按列表版本删除单条记录，事务提交后再清理该记录的独立附件。"""
-    row, _ = _checked_source(db, record_id, revision, "{}")
+def delete_record(
+    db: Session, record_id: int, *, mode: str, selected_ids: list[int],
+    revisions: dict[int, str], library_revisions: dict[int, str],
+) -> dict:
+    """锁定并核对完整来源。勾选只移除产生数据，整组删除同时移除本模块的建库快照。"""
+    selected = set(selected_ids)
+    if mode == "selected":
+        if not selected or len(selected) != len(selected_ids) or not selected.issubset(revisions):
+            raise ValueError("请勾选当前来源下的噬菌体产生数据")
+    elif mode != "all" or selected:
+        raise ValueError("删除范围不正确")
+    source = db.get(DiscoveryPhage, record_id)
+    if source is None:
+        raise NotFoundError("噬菌体记录不存在")
+
+    # 与主表六项分组完全一致；MySQL 文本比较可能忽略大小写，锁定后再精确比对。
+    def group_key(row: DiscoveryPhage) -> tuple:
+        return tuple(getattr(row, key) or "" for key in SOURCE_FIELDS)
+
+    key = group_key(source)
+    query = select(DiscoveryPhage)
+    if source.project_code:
+        target = DiscoveryPhage.target_name
+        query = query.where(
+            DiscoveryPhage.project_code == source.project_code,
+            target == source.target_name if source.target_name else (target.is_(None) | (target == "")),
+        )
+    else:
+        query = query.where(DiscoveryPhage.id == record_id)
+    locked = db.scalars(query.order_by(DiscoveryPhage.id).with_for_update().execution_options(populate_existing=True))
+    rows = [row for row in locked if group_key(row) == key]
+    _resolve_legacy_status(db, rows)
+    if record_id not in revisions or {row.id: _record(row)["revision"] for row in rows} != revisions:
+        raise ConflictError(CONFLICT_MESSAGE)
+    details = db.scalars(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.phage_id.in_(revisions.keys()),
+    ).order_by(DiscoveryPhageLibrary.id).with_for_update().execution_options(populate_existing=True)).all()
+    if {detail.id: _library_revision(detail) for detail in details} != library_revisions:
+        raise ConflictError("文库构建数据已变化，请刷新后重试")
+
+    keep = set()
+    if mode == "all":
+        selected = set(revisions)
+        for detail in details:
+            db.delete(detail)
+        db.flush()
+    else:
+        # 来源、手工建库信息和实验共用行。保留工单关联、快照挂载点和每个建库编号的最后一行。
+        anchors = {detail.phage_id for detail in details}
+        for row in rows:
+            if row.id in selected and not any(getattr(row, field) for field in EXPERIMENT_FIELDS):
+                raise ValueError("不能勾选没有产生数据的记录")
+            if (row.id not in selected or row.id in anchors or row.source_library_order_id
+                    or row.effective_library_size or row.library_completed_at):
+                keep.add(row.id)
+        codes = {(row.library_code or "").strip() for row in rows if row.id in keep}
+        for row in rows:
+            code = (row.library_code or "").strip()
+            if code and code not in codes:
+                keep.add(row.id)
+                codes.add(code)
+        if not keep:
+            keep.add(record_id)
+
     paths = []
-    for field in EXTENSIONS:
-        files = getattr(row, field)
-        if isinstance(files, list):
-            paths.extend(contained_path(_root(), item["key"]) for item in files)
-    db.delete(row)
+    removed_ids = []
+    updated = []
+    for row in rows:
+        if row.id not in selected:
+            continue
+        for field in EXTENSIONS:
+            files = getattr(row, field)
+            if isinstance(files, list):
+                paths.extend(contained_path(_root(), item["key"]) for item in files)
+        if row.id in keep:
+            for field in EXPERIMENT_FIELDS:
+                setattr(row, field, None)
+            updated.append(_record(row))
+        else:
+            removed_ids.append(row.id)
+            db.delete(row)
     db.commit()
     for path in paths:
         try:
             path.unlink(missing_ok=True)
         except OSError:
             logging.getLogger(__name__).warning("清理噬菌体附件失败，记录 %s", record_id, exc_info=True)
-    return {"id": record_id}
+    return {"removed_ids": removed_ids, "updated": updated}
 
 
 def _save(
     db: Session, row: DiscoveryPhage, uploads: dict[str, list[UploadFile]], removals: dict,
-    *, copy_from: DiscoveryPhage | None = None,
 ) -> dict:
     saved: list[Path] = []
     discarded: list[Path] = []
@@ -330,30 +431,16 @@ def _save(
         for field in EXTENSIONS:
             files = uploads.get(field, [])
             indices = removals.get(field, [])
-            original = getattr(copy_from if copy_from is not None else row, field)
+            original = getattr(row, field)
             existing = original if isinstance(original, list) else []
             if not isinstance(indices, list) or any(type(i) is not int or not 0 <= i < len(existing) for i in indices):
                 raise ValueError("附件移除清单格式不正确")
-            if not files and not indices and not (copy_from is not None and existing):
-                if copy_from is not None and isinstance(original, str):
-                    setattr(row, field, original)
+            if not files and not indices:
                 continue
             entries = [item for i, item in enumerate(existing) if i not in indices]
             if len(entries) + len(files) > MAX_FILES:
                 raise ValueError(f"每列最多上传 {MAX_FILES} 个附件")
-            if copy_from is None:
-                discarded.extend(contained_path(_root(), existing[i]["key"]) for i in set(indices))
-            else:
-                # 仅复制保留项，避免任一记录移除附件后影响另一条记录。
-                for index, item in enumerate(entries):
-                    source = contained_path(_root(), item["key"])
-                    if not source.is_file():
-                        raise ValueError(f"原附件不存在，请移除后重试：{item['name']}")
-                    path = _root() / uuid4().hex
-                    with source.open("rb") as reader, path.open("xb") as writer:
-                        saved.append(path)
-                        copyfileobj(reader, writer)
-                    entries[index] = {**item, "key": path.name}
+            discarded.extend(contained_path(_root(), existing[i]["key"]) for i in set(indices))
             for file in files:
                 name = upload_filename(file.filename)
                 if Path(name).suffix.lower() not in EXTENSIONS[field]:

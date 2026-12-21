@@ -603,6 +603,7 @@ import {
   fetchLibraryOrderList,
   fetchLibraryOrderOptions,
   handoffLibraryOrdersToNgs,
+  handoffLibraryToPhage,
   inboundLibraryOrders,
   saveLibraryOrder,
   fetchLibraryRecordedTargets,
@@ -1413,6 +1414,9 @@ export default {
       return ''
     },
     async handleDownstreamHandoff(row) {
+      if (row.build_type === BUILD_PHAGE_DISPLAY) {
+        return this.handoffToPhage(row)
+      }
       if (row.build_type !== BUILD_PLATE) {
         return this.handoffToNgs(row)
       }
@@ -1490,19 +1494,42 @@ export default {
       this.capacityVisible = false
       await this.persistRowValue(row, 'effective_library_size', result.text)
     },
+    async handoffToPhage(row) {
+      if (!this.canManageRow(row)) {
+        ElMessage.warning('您没有权限交接文库工单')
+        return
+      }
+      if (!await this.flushEditorForAction(row)) return
+      const fresh = this.list.find(item => item.id === row.id) || row
+      if (fresh.build_type !== BUILD_PHAGE_DISPLAY) {
+        ElMessage.warning('建库类型已变化，请重新交接')
+        return
+      }
+      try {
+        await ElMessageBox.confirm(
+          `把 ${fresh.library_code || fresh.library_order_id} 交接到抗体发现 · 噬菌体？按项目编号「${fresh.source_project_code || '—'}」和靶点「${fresh.target_name || '—'}」匹配，只更新文库构建数据。`,
+          '交接确认',
+          { type: 'warning', confirmButtonText: '交接', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      try {
+        const { created } = await handoffLibraryToPhage(fresh.id)
+        ElMessage.success(`已${created ? '新增' : '更新'}噬菌体文库构建数据`)
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '交接失败' } })
+      }
+    },
     async handoffToNgs(row) {
       if (!this.canManageRow(row)) {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }
-      if (row.build_type === BUILD_PHAGE_DISPLAY) {
-        ElMessage.warning('下游还没开通')
-        return
-      }
       if (!await this.flushEditorForAction(row)) return
       const fresh = this.list.find((item) => item.id === row.id) || row
       if (fresh.build_type === BUILD_PHAGE_DISPLAY) {
-        ElMessage.warning('下游还没开通')
+        ElMessage.warning('建库类型已变化，请重新交接')
         return
       }
       const notice = '会新建一条测序单，带上建库编号、项目、靶点、PM 和小鼠品系'

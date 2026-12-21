@@ -498,6 +498,22 @@ def handoff(
     )
 
 
+@router.post("/handoff_phage", dependencies=[
+    require(MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION, audit="噬菌体展示交接至噬菌体文库构建数据"),
+])
+def handoff_phage(
+    data: OrderIdRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+    context: UserContext = Depends(get_user_context),
+    scope: service.TypeScope = Depends(_type_scope),
+) -> dict:
+    return success(service.handoff_to_phage(
+        db, data.id, scope=scope, manage_scope=_require_library_manager(context),
+        actor=actor_name(current_user), closed=_closed(context),
+    ))
+
+
 @router.post("/delete", dependencies=[require(EDIT_PERMISSION, MANAGE_PERMISSION, PHAGE_MANAGE_PERMISSION, audit="删除文库构建工单")])
 def delete_order(
     data: OrderIdRequest,

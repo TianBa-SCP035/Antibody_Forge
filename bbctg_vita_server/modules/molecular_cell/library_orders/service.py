@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from core.config import get_settings
 from core.errors import ConflictError, ForbiddenError, NotFoundError
 from integrations import drm_service
-from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryPhage, DiscoveryWorkbench
+from models.discovery import DiscoveryCellBank, DiscoveryNgsRun, DiscoveryPhage, DiscoveryPhageLibrary, DiscoveryWorkbench
 from models.molecular_cell import (
     LIBRARY_PRIMER_REFERENCE_FIELDS,
     MolecularCellCheckoutItem,
@@ -2810,6 +2810,54 @@ def handoff(
         "discovery_status": row.status,
         "phage_created_count": sum(item.build_type == BUILD_PHAGE_DISPLAY for item in created),
     }
+
+
+@using_closed
+def handoff_to_phage(
+    db: Session, order_id: int, *, scope: TypeScope, manage_scope: TypeScope, actor: str,
+) -> dict[str, bool]:
+    """单张展示工单交接到匹配的来源，只增改文库明细。"""
+    order = _load_order(db, order_id, for_update=True, scope=scope)
+    _require_managed(order.build_type, manage_scope)
+    if order.build_type != BUILD_PHAGE_DISPLAY:
+        raise ValueError("只有噬菌体展示工单可以交接到噬菌体")
+    if order.status == STATUS_CANCELLED:
+        raise ValueError("已取消的工单不能交接")
+    project = (order.source_project_code or "").strip()
+    target = (order.target_name or "").strip()
+    if not project or not target:
+        raise ValueError("交接前请填写项目编号和靶点")
+
+    detail = db.scalar(select(DiscoveryPhageLibrary).where(
+        DiscoveryPhageLibrary.source_library_order_id == order.library_order_id,
+    ).with_for_update())
+    candidates = db.scalars(select(DiscoveryPhage).where(
+        DiscoveryPhage.project_code == project, DiscoveryPhage.target_name == target,
+    ).order_by(DiscoveryPhage.id).with_for_update()).all()
+    # MySQL 默认排序规则可能忽略大小写，不能把相似项目交给另一行。
+    matches = [row for row in candidates if row.project_code == project and row.target_name == target]
+    if not matches:
+        raise ValueError("未找到项目编号和靶点均匹配的噬菌体来源，未交接")
+    linked = next((row for row in matches if row.source_library_order_id == order.library_order_id), None)
+    if detail and detail.phage_id:
+        linked = next((row for row in matches if row.id == detail.phage_id), None)
+        if not linked:
+            raise ValueError("原交接来源的项目编号或靶点已变化，请核对")
+    if not linked and len({(r.target_type or "", r.pm or "", r.mouse_strain or "", r.harvest_date or "") for r in matches}) > 1:
+        raise ValueError("项目编号和靶点对应多条不同的噬菌体来源，无法唯一匹配")
+
+    created = detail is None
+    if detail is None:
+        detail = DiscoveryPhageLibrary(source_library_order_id=order.library_order_id)
+        db.add(detail)
+    detail.phage_id = (linked or matches[0]).id
+    detail.library_code = order.library_code
+    detail.effective_library_size = order.effective_library_size
+    detail.library_completed_at = order.finished_at.isoformat() if order.finished_at else None
+    detail.handed_by = actor
+    detail.handed_at = now_local()
+    db.commit()
+    return {"created": created}
 
 
 def handoff_from_phage(

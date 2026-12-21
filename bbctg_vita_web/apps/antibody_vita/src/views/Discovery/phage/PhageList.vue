@@ -1,7 +1,7 @@
 <script>
 import { useUserStore } from '@vben/stores';
-import { Edit, InfoFilled, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElDialog, ElEmpty, ElIcon, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
+import { Edit, Plus } from '@element-plus/icons-vue';
+import { ElButton, ElCheckbox, ElDialog, ElEmpty, ElMessage, ElMessageBox, ElTable, ElTableColumn } from 'element-plus';
 
 import {
   deletePhageRecord, downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
@@ -20,35 +20,44 @@ import WorkbenchTableCard from '#/components/workbench/WorkbenchTableCard.vue';
 import { hasAccessCode } from '#/utils/accessCode';
 
 import { EDITOR_SECTIONS } from '../workbench/discoveryColumns';
-import { phageColumns, phageColumnValues, phageDetailSections, phageDetailValue, phageHeaderColumns, phageRow, phageRows } from './phageColumns';
+import {
+  experimentColumns, libraryColumns, phageColumns, phageColumnValues, phageDetailSections, phageDetailValue,
+  phageGroups, phageHeaderColumns, phageRow, phageRows, phageViewRows, sourceColumns,
+} from './phageColumns';
 import PhageCreateDialog from './PhageCreateDialog.vue';
 import PhageDetectionDialog from './PhageDetectionDialog.vue';
+import PhageEditDialog from './PhageEditDialog.vue';
 import PhageNgsDialog from './PhageNgsDialog.vue';
 
 export default {
   name: 'DiscoveryPhage',
   components: {
-    ElButton, ElDialog, ElEmpty, ElIcon, ElTable, ElTableColumn, ElTooltip, InfoFilled,
-    PhageCreateDialog, PhageDetectionDialog, PhageNgsDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
+    ElButton, ElCheckbox, ElDialog, ElEmpty, ElTable, ElTableColumn,
+    PhageCreateDialog, PhageDetectionDialog, PhageEditDialog, PhageNgsDialog, WorkbenchDrawer, WorkbenchHeaderFilterChip, WorkbenchHeaderLabel, WorkbenchHeaderMenu,
     WorkbenchKeywordFilter, WorkbenchPageHeader, WorkbenchTableCard,
   },
   mixins: [workbenchHeaderMenuMixin],
   setup() {
     return {
-      Edit, Plus, phageColumns, phageDetailValue, userStore: useUserStore(),
+      Edit, Plus, sourceColumns, libraryColumns, experimentColumns, phageDetailValue,
+      userStore: useUserStore(),
       headerMenuColumns: phageHeaderColumns,
     };
   },
   data() {
     return {
       records: [],
+      libraries: {},
+      libraryHandoffs: {},
+      groups: [],
+      groupDialog: null,
       rows: [],
       upload: null,
       loading: false,
       createVisible: false,
       editingRecord: null,
-      deletingId: null,
-      expanding: false,
+      editingGroup: null,
+      deleting: null,
       handoffRecord: null,
       handingOff: false,
       displayRecord: null,
@@ -68,6 +77,10 @@ export default {
     };
   },
   computed: {
+    activeGroup() {
+      if (this.groupDialog?.deletion) return this.groupDialog.group;
+      return this.groupDialog && this.groups.find(group => group.key === this.groupDialog.key);
+    },
     detailIndex() {
       return this.rows.findIndex(row => row.id === this.detailId);
     },
@@ -75,7 +88,7 @@ export default {
       return this.rows[this.detailIndex] ?? null;
     },
     detailSections() {
-      return phageDetailSections(this.workbenchData ? EDITOR_SECTIONS : []);
+      return phageDetailSections(this.workbenchData ? EDITOR_SECTIONS : [], this.groups[this.detailIndex]);
     },
     canCreate() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_CREATE);
@@ -149,6 +162,8 @@ export default {
     if (!this.loading) this.loadRecords();
   },
   deactivated() {
+    this.groupDialog = null;
+    this.editingGroup = null;
     this.detailId = null;
     this.handoffRecord = null;
     this.displayVisible = false;
@@ -162,8 +177,10 @@ export default {
     async loadRecords() {
       this.loading = true;
       try {
-        const { items, upload } = await listPhageRecords();
+        const { items, libraries, library_handoffs, upload } = await listPhageRecords();
         this.records = items.map(phageRow);
+        this.libraries = libraries ?? {};
+        this.libraryHandoffs = library_handoffs ?? {};
         this.upload = upload;
         this.getList();
       } catch {
@@ -183,9 +200,40 @@ export default {
       this.closeHeaderMenu();
       this.getList(1);
     },
-    openForm(record = null, expanding = false) {
-      this.editingRecord = record;
-      this.expanding = expanding;
+    openGroup(key, mode) {
+      this.closeHeaderMenu();
+      this.groupDialog = { key, mode };
+    },
+    fullGroup(row) {
+      // 编辑和删除都要展示完整来源，避免筛选后遗漏同组的其他文库或记录。
+      return phageGroups(phageViewRows(this.records, this.libraries), this.libraries, this.libraryHandoffs)
+        .find(item => item.records.some(record => record.id === row.id));
+    },
+    editGroup(row) {
+      if (!this.canEdit || !this.upload || this.loading) return;
+      this.closeHeaderMenu();
+      const group = this.fullGroup(row);
+      if (!group) return;
+      if (!group.source.project_code || (!group.builds.length && group.records.length === 1)) {
+        this.openForm(row);
+        return;
+      }
+      this.editingGroup = group;
+    },
+    applyEdits(records) {
+      const updated = new Map(records.map(record => [record.id, phageRow(record)]));
+      this.records = this.records.map(row => {
+        const next = updated.get(row.id);
+        updated.delete(row.id);
+        return next ?? row;
+      });
+      this.records.unshift(...Array.from(updated.values()).reverse());
+      const detailKey = this.groups[this.detailIndex]?.key;
+      this.getList();
+      if (detailKey) this.detailId = this.groups.find(group => group.key === detailKey)?.source.id ?? null;
+    },
+    openForm(record = null) {
+      this.editingRecord = record ? this.records.find(item => item.id === record.id) : null;
       this.createVisible = true;
     },
     openDisplayHandoff() {
@@ -230,25 +278,52 @@ export default {
     toggleDetail(row) {
       this.detailId = this.detailId === row.id ? null : row.id;
     },
-    async deleteRecord(row) {
-      if (!this.canDelete || this.deletingId !== null || this.loading) return;
-      this.deletingId = row.id;
+    deleteRecord(row) {
+      if (!this.canDelete || this.deleting || this.loading) return;
+      const group = this.fullGroup(row);
+      if (!group) return;
+      this.closeHeaderMenu();
+      this.groupDialog = {
+        group, deletion: true, selected: new Set(),
+        mode: { key: 'experiments', label: '删除噬菌体数据' },
+      };
+    },
+    async confirmDelete(mode) {
+      const dialog = this.groupDialog;
+      if (!dialog?.deletion || !this.canDelete || this.deleting || this.loading) return;
+      const { group, selected } = dialog;
+      const all = mode === 'all';
+      if (!all && (mode !== 'selected' || !selected.size)) return;
+      const ids = all ? [] : [...selected];
+      const label = [group.source.project_code, group.source.target_name, group.source.target_type,
+        group.source.pm, group.source.mouse_strain, group.source.harvest_date].filter(Boolean).join(' / ') || `#${group.source.id}`;
+      const message = all
+        ? `确定永久删除「${label}」当前主表、${group.builds.length} 条文库构建数据、${group.experiments.length} 条噬菌体产生数据及其附件？不影响上游工单。`
+        : `确定永久删除「${label}」勾选的 ${ids.length} 条噬菌体产生数据及其附件？主表和文库构建数据将保留。`;
+      this.deleting = mode;
       try {
-        const label = [row.project_code, row.phage_code, row.target_name].filter(Boolean).join(' / ');
-        const confirmed = await ElMessageBox.confirm(
-          `确定删除噬菌体记录 #${row.id}${label ? `（${label}）` : ''} 吗？该记录及其附件将永久删除，已交接的工单不受影响。`,
-          '删除噬菌体记录',
-          { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', closeOnClickModal: false },
-        ).catch(() => false);
-        if (!confirmed) return;
-        await deletePhageRecord(row.id, row.revision);
-        this.records = this.records.filter(item => item.id !== row.id);
-        this.getList();
-        ElMessage.success('已删除');
+        const confirmed = await ElMessageBox.confirm(message, all ? '删除当前来源的所有数据' : '删除勾选的产生数据', {
+          type: 'warning', confirmButtonText: all ? '确认删除所有' : '确认删除勾选',
+          confirmButtonClass: 'el-button--danger', cancelButtonText: '取消', closeOnClickModal: false,
+        });
+        if (confirmed !== 'confirm' || this.groupDialog !== dialog || !this.canDelete) return;
+        const { removed_ids, updated } = await deletePhageRecord(group.source.id, {
+          mode, selected_ids: ids, library_revisions: group.libraryRevisions,
+          revisions: Object.fromEntries(group.records.map(item => [item.id, item.revision])),
+        });
+        const removed = new Set(removed_ids);
+        this.records = this.records.filter(item => !removed.has(item.id));
+        for (const id of removed) {
+          delete this.libraries[id];
+          delete this.libraryHandoffs[id];
+        }
+        this.groupDialog = null;
+        this.applyEdits(updated);
+        ElMessage.success(all ? '已删除当前来源的所有数据' : `已删除 ${ids.length} 条噬菌体产生数据`);
       } catch {
-        // 接口错误由请求拦截器提示，保留原列表。
+        // 取消确认或请求失败时保留勾选，接口错误由拦截器提示。
       } finally {
-        this.deletingId = null;
+        this.deleting = null;
       }
     },
     shiftDetail(delta) {
@@ -264,7 +339,6 @@ export default {
     addRecord(record) {
       this.records.unshift(phageRow(record));
       this.resetFilters();
-      if (this.expanding) ElMessage.success('已保存为新记录');
     },
     resetFilters() {
       this.clearHeaderFilters();
@@ -276,16 +350,36 @@ export default {
     buildQuery() {
       return this.buildHeaderQuery();
     },
+    filteredGroups(query, exceptField) {
+      const isLibrary = key => libraryColumns.some(column => column.field === key);
+      const filters = (query.field_filters ?? []).filter(item => item.field !== exceptField);
+      const buildFilters = filters.filter(item => isLibrary(item.field));
+      const matches = phageRows(phageViewRows(this.records, this.libraries), {
+        ...query, field_filters: filters.filter(item => !isLibrary(item.field)),
+      });
+      const groups = phageGroups(matches, this.libraries, this.libraryHandoffs);
+      if (!buildFilters.length && !isLibrary(query.sort_field)) return groups;
+      return groups.filter(group => {
+        const empty = !group.builds.length;
+        group.builds = phageRows(group.builds, { ...query, field_filters: buildFilters });
+        return group.builds.length || (empty && phageRows([{}], { field_filters: buildFilters }).length);
+      });
+    },
     fetchHeaderValues(query) {
-      return phageColumnValues(this.records, query);
+      const groups = this.filteredGroups(query, query.field);
+      const builds = libraryColumns.some(column => column.field === query.field);
+      const rows = groups.flatMap(group => builds ? group.builds : group.records);
+      return phageColumnValues(rows, { ...query, field_filters: [] });
     },
     getList(page = this.listQuery.page, limit = this.listQuery.limit) {
-      const matches = phageRows(this.records, this.buildQuery());
-      this.total = matches.length;
+      const groups = this.filteredGroups(this.buildQuery());
+      this.total = groups.length;
       this.listQuery.limit = limit;
       this.listQuery.page = Math.min(page, Math.max(1, Math.ceil(this.total / limit)));
       const start = (this.listQuery.page - 1) * limit;
-      this.rows = matches.slice(start, start + limit);
+      this.groups = groups.slice(start, start + limit);
+      this.rows = this.groups.map(group => group.source);
+      if (this.groupDialog && !this.activeGroup) this.groupDialog = null;
       if (!this.detailRow) this.detailId = null;
     },
   },
@@ -296,7 +390,7 @@ export default {
   <div class="workbench-list-page">
     <WorkbenchPageHeader
       title="噬菌体"
-      subtitle="噬菌体记录与质控附件"
+      subtitle="按来源查看文库构建和噬菌体产生数据"
       :total="total"
     >
       <ElButton v-if="canCreate" type="primary" :disabled="!upload" :icon="Plus" @click="openForm()">
@@ -306,6 +400,7 @@ export default {
 
     <WorkbenchKeywordFilter
       v-model="listQuery.target_name"
+      class="phage-filters"
       v-bind="quickFilters"
       :placeholder="headerTop('target_name', '靶点').placeholder"
       title="按靶点名称包含查询"
@@ -322,10 +417,10 @@ export default {
       @size-change="getList(1, $event)"
     >
       <ElTable
-        :data="rows"
+        :data="groups"
         :header-cell-class-name="headerCellClassName"
         class="list-data-table"
-        row-key="id"
+        row-key="key"
         size="large"
         max-height="max(220px, calc(100vh - 380px))"
         border
@@ -335,7 +430,7 @@ export default {
         @header-click="onTableHeaderClick"
       >
         <ElTableColumn
-          v-for="column in phageColumns"
+          v-for="column in sourceColumns"
           :key="column.field"
           :column-key="column.field"
           :label="column.label"
@@ -347,13 +442,8 @@ export default {
               :label="column.label"
               v-bind="headerMenuStates[column.field]"
             />
-            <ElTooltip v-if="column.hint" :content="column.hint" placement="top">
-              <ElIcon class="header-hint" tabindex="0" :aria-label="column.hint" @click.stop>
-                <InfoFilled />
-              </ElIcon>
-            </ElTooltip>
           </template>
-          <template #default="{ row }">
+          <template #default="{ row: { source: row } }">
             <button
               v-if="column.field === 'project_code' && row.project_code"
               type="button"
@@ -362,19 +452,27 @@ export default {
               :aria-expanded="detailId === row.id"
               @click.stop="toggleDetail(row)"
             >{{ row.project_code }}</button>
-            <div v-else-if="column.attachment && row.files[column.field]?.length" class="file-links">
-              <ElButton
-                v-for="(name, index) in row.files[column.field]"
-                :key="index"
-                link
-                type="primary"
-                :title="name"
-                @click.stop="download(row.id, column.field, index, name)"
-              >
-                {{ name }}
-              </ElButton>
-            </div>
             <template v-else>{{ row[column.field] || '—' }}</template>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn
+          v-for="mode in [{ key: 'builds', label: '文库构建数据' }, { key: 'experiments', label: '噬菌体产生数据' }]"
+          :key="mode.key"
+          :label="mode.label"
+          min-width="148"
+          align="center"
+          :show-overflow-tooltip="false"
+        >
+          <template #default="{ row }">
+            <ElButton
+              link
+              type="primary"
+              :aria-label="`${mode.label}，${row[mode.key].length} 条`"
+              aria-haspopup="dialog"
+              @click.stop="openGroup(row.key, mode)"
+            >
+              {{ row[mode.key].length }} 条
+            </ElButton>
           </template>
         </ElTableColumn>
         <ElTableColumn
@@ -383,29 +481,24 @@ export default {
           align="center"
           class-name="action-column-cell"
           :show-overflow-tooltip="false"
-          :width="84 + (canEdit ? 74 : 0) + (canCreate ? 82 : 0) + (canHandoff ? 62 : 0) + (canDelete ? 62 : 0)"
+          :width="84 + (canEdit ? 74 : 0) + (canHandoff ? 62 : 0) + (canDelete ? 62 : 0)"
         >
-          <template #default="{ row }">
+          <template #default="{ row: { source: row, records } }">
             <div class="phage-actions">
-              <ElButton type="primary" plain size="small" :aria-expanded="detailId === row.id" @click.stop="toggleDetail(row)">
+              <ElButton type="primary" size="small" :aria-expanded="detailId === row.id" @click.stop="toggleDetail(row)">
                 详情
               </ElButton>
-              <ElButton v-if="canEdit" type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click.stop="openForm(row)">
+              <ElButton v-if="canEdit" class="phage-edit" type="primary" size="small" :icon="Edit" :disabled="!upload || loading" @click.stop="editGroup(row)">
                 编辑
               </ElButton>
-              <ElButton v-if="canCreate" type="primary" plain size="small" :disabled="!upload" @click.stop="openForm(row, true)">
-                记录展开
-              </ElButton>
-              <ElButton v-if="canHandoff" type="success" plain size="small" :disabled="!upload || handingOff" @click.stop="handoffRecord = row">
+              <ElButton v-if="canHandoff" type="success" size="small" :disabled="!upload || handingOff || records.length !== 1" @click.stop="handoffRecord = row">
                 交接
               </ElButton>
               <ElButton
                 v-if="canDelete"
                 type="danger"
-                plain
                 size="small"
-                :loading="deletingId === row.id"
-                :disabled="loading || deletingId !== null"
+                :disabled="loading || !!deleting"
                 @click.stop="deleteRecord(row)"
               >
                 删除
@@ -446,7 +539,7 @@ export default {
           <ElButton :disabled="!canHandoffLater" @click="openDetectionHandoff">检测与合成</ElButton>
         </div>
         <div class="detail-message" role="status">
-          <template v-if="handoffRecord.display_handoff_status === 'expanded'">展开记录无需交接至噬菌体展示。</template>
+          <template v-if="handoffRecord.display_handoff_status === 'expanded'">该历史记录无需交接至噬菌体展示。</template>
           <template v-else-if="handoffRecord.display_handoff_status === 'done'">已交接至噬菌体展示，再次交接只补充工单空项。</template>
           <template v-else>请先交接至噬菌体展示。已关联的工单只补充空项。</template>
         </div>
@@ -476,6 +569,125 @@ export default {
         <ElButton type="primary" :loading="handingOff" @click="handoffDisplay">确定</ElButton>
       </template>
     </ElDialog>
+    <ElDialog
+      :model-value="!!activeGroup"
+      :title="groupDialog?.mode.label"
+      :width="groupDialog?.mode.key === 'builds' ? 'min(800px, 94vw)' : 'min(1500px, 94vw)'"
+      align-center
+      destroy-on-close
+      :show-close="!deleting"
+      :close-on-click-modal="!groupDialog?.deletion"
+      :close-on-press-escape="!deleting"
+      @update:model-value="groupDialog = null"
+      @close="closeHeaderMenu"
+    >
+      <div v-if="activeGroup" class="phage-panel">
+        <p class="group-summary">
+          来源：{{ activeGroup.source.project_code || '—' }}　靶点：{{ activeGroup.source.target_name || '—' }}
+          <template v-if="groupDialog.deletion">
+            　靶点类型：{{ activeGroup.source.target_type || '—' }}　PM：{{ activeGroup.source.pm || '—' }}
+            　小鼠品系：{{ activeGroup.source.mouse_strain || '—' }}　剖鼠日期：{{ activeGroup.source.harvest_date || '—' }}
+          </template>
+          <template v-else>　共 {{ activeGroup[groupDialog.mode.key].length }} 条</template>
+        </p>
+        <ElTable
+          v-if="groupDialog.mode.key === 'builds'"
+          :data="activeGroup.builds"
+          row-key="key"
+          class="list-data-table"
+          empty-text="暂无文库构建数据"
+          :header-cell-class-name="headerCellClassName"
+          border
+          @header-click="onTableHeaderClick"
+        >
+          <ElTableColumn
+            v-for="column in libraryColumns"
+            :key="column.field"
+            :column-key="column.field"
+            :label="column.label"
+            :min-width="column.width + 16"
+          >
+            <template #header>
+              <WorkbenchHeaderLabel :label="column.label" v-bind="headerMenuStates[column.field]" />
+            </template>
+            <template #default="{ row }">{{ row[column.field] || '—' }}</template>
+          </ElTableColumn>
+        </ElTable>
+        <template v-else>
+          <ElEmpty v-if="!activeGroup.entries.length" description="暂无文库构建数据和噬菌体产生数据" />
+          <section v-for="entry in activeGroup.entries" :key="entry.key" class="phage-library">
+            <p v-if="entry.key === 'unassigned'" class="library-summary">未关联建库的噬菌体产生数据</p>
+            <dl v-else class="library-summary">
+              <div v-for="column in libraryColumns" :key="column.field">
+                <dt>{{ column.label }}</dt>
+                <dd>{{ entry[column.field] || (column.field === 'library_code' ? '暂无编号' : '—') }}</dd>
+              </div>
+            </dl>
+            <p v-if="!entry.records.length" class="detail-message">暂无噬菌体产生数据</p>
+            <ElTable
+              v-else
+              :data="entry.records"
+              row-key="id"
+              class="list-data-table"
+              :header-cell-class-name="headerCellClassName"
+              border
+              show-overflow-tooltip
+              scrollbar-always-on
+              @header-click="(...args) => !groupDialog?.deletion && onTableHeaderClick(...args)"
+            >
+              <ElTableColumn v-if="groupDialog.deletion" label="勾选" fixed="left" width="64" align="center">
+                <template #default="{ row }">
+                  <ElCheckbox
+                    :aria-label="`勾选噬菌体产生数据 ${row.phage_code || row.id}`"
+                    :model-value="groupDialog.selected.has(row.id)"
+                    :disabled="!!deleting"
+                    @change="checked => checked ? groupDialog.selected.add(row.id) : groupDialog.selected.delete(row.id)"
+                  />
+                </template>
+              </ElTableColumn>
+              <ElTableColumn
+                v-for="column in experimentColumns"
+                :key="column.field"
+                :column-key="column.field"
+                :label="column.label"
+                :min-width="column.width + 16"
+                :fixed="column.field === 'phage_code'"
+              >
+                <template #header>
+                  <span v-if="groupDialog.deletion">{{ column.label }}</span>
+                  <WorkbenchHeaderLabel v-else :label="column.label" v-bind="headerMenuStates[column.field]" />
+                </template>
+                <template #default="{ row }">
+                  <div v-if="column.attachment && row.files[column.field]?.length" class="file-links">
+                    <ElButton
+                      v-for="(name, index) in row.files[column.field]"
+                      :key="index"
+                      link
+                      type="primary"
+                      :title="name"
+                      @click.stop="download(row.id, column.field, index, name)"
+                    >{{ name }}</ElButton>
+                  </div>
+                  <template v-else>{{ row[column.field] || '—' }}</template>
+                </template>
+              </ElTableColumn>
+            </ElTable>
+          </section>
+        </template>
+      </div>
+      <template #footer>
+        <div v-if="groupDialog?.deletion && canDelete" class="delete-actions">
+          <span>当前来源全部明细：{{ activeGroup.builds.length }} 条文库，{{ activeGroup.experiments.length }} 条产生数据，已勾选 {{ groupDialog.selected.size }} 条</span>
+          <ElButton :disabled="!!deleting" @click="groupDialog = null">取消</ElButton>
+          <ElButton
+            type="danger" plain :loading="deleting === 'selected'"
+            :disabled="!groupDialog.selected.size || !!deleting" @click="confirmDelete('selected')"
+          >删除勾选</ElButton>
+          <ElButton type="danger" :loading="deleting === 'all'" :disabled="!!deleting" @click="confirmDelete('all')">删除所有</ElButton>
+        </div>
+        <ElButton v-else @click="groupDialog = null">关闭</ElButton>
+      </template>
+    </ElDialog>
     <PhageNgsDialog
       v-if="canHandoff && ngsRecord"
       v-model="ngsVisible"
@@ -503,22 +715,32 @@ export default {
       @shift="shiftDetail"
     >
       <template #actions>
-        <ElButton v-if="canEdit" type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click="openForm(detailRow)">
+        <ElButton v-if="canEdit" type="primary" plain size="small" :icon="Edit" :disabled="!upload || loading" @click="editGroup(detailRow)">
           编辑噬菌体记录
         </ElButton>
       </template>
       <template #before-fields>
         <p v-if="detailMessage" class="detail-message" role="status">{{ detailMessage }}</p>
       </template>
-      <template #field="{ row, field }">
-        <span class="drawer-readonly">{{ phageDetailValue(field.workbench ? workbenchData : row, field.key) }}</span>
+      <template #field="{ row, field, section }">
+        <span class="drawer-readonly">{{ phageDetailValue(field.workbench ? workbenchData : section.data ?? row, field.key) }}</span>
+      </template>
+      <template #after-section="{ section }">
+        <p v-if="section.emptyPanning" class="detail-message">暂无淘洗信息</p>
       </template>
     </WorkbenchDrawer>
+    <PhageEditDialog
+      v-if="canEdit && editingGroup && upload"
+      :group="editingGroup"
+      :can-create="canCreate"
+      :upload="upload"
+      @saved="applyEdits"
+      @closed="editingGroup = null"
+    />
     <PhageCreateDialog
       v-if="(canCreate || canEdit) && upload"
       v-model="createVisible"
       :record="editingRecord"
-      :expanding="expanding"
       :upload="upload"
       @created="addRecord"
       @updated="updateRecord"
@@ -528,6 +750,58 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.phage-filters :deep(.filter-keyword),
+.phage-actions .el-button--primary {
+  --phage-accent: #1763df;
+}
+
+/* 小鼠品系、项目运行状态按查询栏顺序配色。 */
+.phage-filters :deep(.quick-field),
+.phage-actions .phage-edit {
+  --phage-accent: #7938db;
+}
+
+.phage-filters :deep(.quick-field + .quick-field),
+.phage-actions .el-button--success {
+  --phage-accent: #00816b;
+}
+
+.phage-actions .el-button--danger {
+  --phage-accent: #df254d;
+}
+
+.phage-filters :deep(.el-input__wrapper),
+.phage-filters :deep(.el-select__wrapper) {
+  --filter-ink: color-mix(in srgb, var(--phage-accent) 68%, var(--el-text-color-primary));
+  background-color: color-mix(in srgb, var(--phage-accent) 8%, var(--el-bg-color));
+  border-radius: var(--list-chip-radius);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--phage-accent) 44%, transparent);
+}
+
+.phage-filters :deep(.el-input__inner),
+.phage-filters :deep(.el-input__inner::placeholder),
+.phage-filters :deep(.el-select__placeholder),
+.phage-filters :deep(.el-select__input) {
+  color: var(--filter-ink);
+  font-weight: 500;
+}
+
+.phage-filters :deep(.el-input__prefix),
+.phage-filters :deep(.el-select__caret) {
+  color: var(--phage-accent);
+}
+
+.phage-filters :deep(.el-input__wrapper:hover),
+.phage-filters :deep(.el-select__wrapper:hover),
+.phage-filters :deep(.is-header-filtered .el-select__wrapper) {
+  box-shadow: inset 0 0 0 1px var(--phage-accent);
+}
+
+.phage-filters :deep(.el-input__wrapper.is-focus),
+.phage-filters :deep(.el-select__wrapper.is-focused) {
+  box-shadow: inset 0 0 0 1px var(--phage-accent), 0 0 0 3px color-mix(in srgb, var(--phage-accent) 15%, transparent);
+}
+
 .detail-message {
   margin: 8px 0;
   font-size: 13px;
@@ -538,6 +812,58 @@ export default {
   padding: 0;
   background: none;
   border: 0;
+}
+
+.phage-panel {
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.delete-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 8px;
+}
+
+.delete-actions span {
+  margin-right: auto;
+  color: var(--el-text-color-regular);
+}
+
+.group-summary {
+  margin: 0 0 14px;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+}
+
+.phage-library + .phage-library {
+  margin-top: 18px;
+}
+
+.library-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 32px;
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.library-summary div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.library-summary dt {
+  flex-shrink: 0;
+  color: var(--el-text-color-secondary);
+}
+
+.library-summary dd {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  overflow-wrap: anywhere;
 }
 
 .handoff-content {
@@ -591,6 +917,20 @@ export default {
   justify-content: center;
 }
 
+.phage-actions .el-button {
+  --el-button-bg-color: var(--phage-accent);
+  --el-button-border-color: var(--phage-accent);
+  --el-button-text-color: #fff;
+  --el-button-hover-bg-color: color-mix(in srgb, var(--phage-accent) 90%, #000);
+  --el-button-hover-border-color: var(--el-button-hover-bg-color);
+  --el-button-active-bg-color: color-mix(in srgb, var(--phage-accent) 80%, #000);
+  --el-button-active-border-color: var(--el-button-active-bg-color);
+  --el-button-disabled-bg-color: color-mix(in srgb, var(--phage-accent) 42%, var(--el-bg-color));
+  --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
+  border-radius: var(--list-chip-radius);
+  font-weight: 500;
+}
+
 .phage-actions .el-button + .el-button {
   margin-left: 0;
 }
@@ -613,11 +953,5 @@ export default {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.header-hint {
-  color: var(--el-color-danger);
-  vertical-align: middle;
-  cursor: help;
 }
 </style>

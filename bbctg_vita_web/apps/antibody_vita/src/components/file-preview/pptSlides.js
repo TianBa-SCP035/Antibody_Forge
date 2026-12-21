@@ -47,40 +47,83 @@ function readPptx(bytes) {
   const root = elementChildren(presXml).find((el) => el.local === 'presentation')
   const list = elementChildren(root?.inner || '').find((el) => el.local === 'sldIdLst')
   const slides = []
+  let slideNo = 0
   for (const el of elementChildren(list?.inner || '')) {
     if (el.local !== 'sldId') continue
     const rel = presRels[relAttr(el, 'id')]
     if (!rel?.target) continue
-    const slide = readSlide(files, resolveTarget(presPath, rel.target), theme, clrMap, size)
+    slideNo += 1
+    const slide = readSlide(files, resolveTarget(presPath, rel.target), theme, clrMap, size, slideNo)
     if (slide) slides.push(slide)
   }
   if (!slides.length) return null
   return { width: size.width, height: size.height, slides }
 }
 
-function readSlide(files, part, theme, clrMap, size) {
+function readSlide(files, part, theme, clrMap, size, slideNo) {
   const raw = xmlOf(files, part)
   if (!raw) return null
   const xml = preferFallback(raw)
   const rels = readRels(xmlOf(files, relsPath(part)))
   const chain = ancestorChain(files, part, rels)
   const placeholders = new Map()
+  const looks = new Map()
+  const styles = { title: {}, body: {}, other: {} }
   ;[...chain].reverse().forEach((item) => {
     placeholderMap(item.xml).forEach((xfrm, key) => placeholders.set(key, xfrm))
+    placeholderLooks(item.xml, { theme, clrMap }).forEach((look, key) => {
+      looks.set(key, mergeLook(looks.get(key), look))
+    })
+    const tx = readTextStyles(item.xml, { theme, clrMap })
+    if (tx.title.run || tx.title.align) styles.title = mergeLook(styles.title, tx.title)
+    if (tx.body.run || tx.body.align) styles.body = mergeLook(styles.body, tx.body)
+    if (tx.other.run || tx.other.align) styles.other = mergeLook(styles.other, tx.other)
   })
-  const ctx = { files, part, rels, theme, clrMap, skipPlaceholder: false, placeholders }
+  const ctx = {
+    files, part, rels, theme, clrMap, skipPlaceholder: false, placeholders, looks, styles, slideNo,
+  }
   const items = []
   if (!/showMasterSp="0"/.test(xml)) {
     chain.forEach((item) => {
-      const found = []
-      walkShapes(item.xml, { ...ctx, part: item.part, rels: item.rels, skipPlaceholder: true }, found)
-      found.filter((entry) => entry.type === 'image').forEach((entry) => items.push(entry))
+      walkShapes(item.xml, { ...ctx, part: item.part, rels: item.rels, skipPlaceholder: true }, items)
     })
   }
   const bg = hasBg(xml) ? { xml, part, rels } : chain.find((item) => hasBg(item.xml))
   if (bg) items.push(...backgroundImage(bg.xml, { ...ctx, part: bg.part, rels: bg.rels }, size))
   walkShapes(xml, ctx, items)
-  return { fill: bg ? (slideFill(bg.xml, theme, clrMap) || '#FFFFFF') : '#FFFFFF', items }
+  const fitted = fitSlideCanvas(size, items)
+  return {
+    fill: bg ? (slideFill(bg.xml, theme, clrMap) || '#FFFFFF') : '#FFFFFF',
+    width: fitted.width,
+    height: fitted.height,
+    items: fitted.items,
+  }
+}
+
+function fitSlideCanvas(size, items) {
+  let minX = 0
+  let minY = 0
+  let maxX = size.width
+  let maxY = size.height
+  items.forEach((item) => {
+    minX = Math.min(minX, item.x)
+    minY = Math.min(minY, item.y)
+    maxX = Math.max(maxX, item.x + item.w)
+    maxY = Math.max(maxY, item.y + item.h)
+  })
+  const dx = minX < 0 ? -minX : 0
+  const dy = minY < 0 ? -minY : 0
+  if (dx || dy) {
+    items.forEach((item) => {
+      item.x += dx
+      item.y += dy
+    })
+  }
+  return {
+    width: Math.max(1, maxX + dx),
+    height: Math.max(1, maxY + dy),
+    items,
+  }
 }
 
 function ancestorChain(files, part, rels) {
@@ -153,11 +196,24 @@ function pushShape(el, ctx, groups, into) {
     if (chart) into.push({ type: 'text', ...box, ...chart })
     return
   }
+  const fill = solidFillOf(el.inner, ctx)
+  if (fill) into.push({ type: 'shape', ...box, fill })
   const image = imageIn(el.inner, ctx)
   if (image) into.push({ type: 'image', ...box, ...image })
   const body = elementChildren(el.inner).find((child) => child.local === 'txBody')
+  ctx.phKey = placeholderKey(el.inner)
   const text = readTextBody(body, ctx)
+  ctx.phKey = ''
   if (text) into.push({ type: 'text', ...box, ...text })
+}
+
+function solidFillOf(inner, ctx) {
+  const spPr = elementChildren(inner).find((child) => child.local === 'spPr')
+  if (!spPr) return ''
+  const kids = elementChildren(spPr.inner)
+  if (kids.some((child) => child.local === 'noFill')) return ''
+  const solid = kids.find((child) => child.local === 'solidFill')
+  return solid ? resolveColor(solid.raw, ctx.theme, ctx.clrMap) : ''
 }
 
 function shapeXfrm(inner) {
@@ -212,28 +268,71 @@ function applyFrames(xfrm, groups) {
 
 function readTextBody(el, ctx) {
   if (!el) return null
+  const look = inheritedLook(ctx)
   const bodyPr = elementChildren(el.inner).find((child) => child.local === 'bodyPr')
-  const anchor = attr(bodyPr, 'anchor')
+  const anchor = attr(bodyPr, 'anchor') || look.anchor
   const valign = anchor === 'ctr' ? 'middle' : anchor === 'b' ? 'bottom' : 'top'
+  const lstStyle = elementChildren(el.inner).find((child) => child.local === 'lstStyle')
+  const lstLvl = elementChildren(lstStyle?.inner || '').find((child) => child.local === 'lvl1pPr')
+  const lstRun = runStyle(elementChildren(lstLvl?.inner || '').find((child) => child.local === 'defRPr'), ctx)
   const paragraphs = []
   for (const para of elementChildren(el.inner).filter((child) => child.local === 'p')) {
     const pPr = elementChildren(para.inner).find((child) => child.local === 'pPr')
-    const base = runStyle(elementChildren(pPr?.inner || '').find((child) => child.local === 'defRPr'), ctx)
+    const base = {
+      ...look.run,
+      ...lstRun,
+      ...runStyle(elementChildren(pPr?.inner || '').find((child) => child.local === 'defRPr'), ctx),
+    }
     const runs = []
     for (const child of elementChildren(para.inner)) {
       if (child.local === 'br') runs.push({ ...base, text: '\n' })
       if (child.local !== 'r' && child.local !== 'fld') continue
       const style = { ...base, ...runStyle(elementChildren(child.inner).find((item) => item.local === 'rPr'), ctx) }
-      const text = elementChildren(child.inner)
+      const raw = elementChildren(child.inner)
         .filter((item) => item.local === 't')
         .map((item) => decodeXml(item.inner))
         .join('')
+      const text = child.local === 'fld' && attr(child, 'type') === 'slidenum'
+        ? String(ctx.slideNo || raw || '')
+        : raw
       if (text) runs.push({ ...style, text })
     }
-    paragraphs.push({ align: alignOf(attr(pPr, 'algn')), runs })
+    paragraphs.push({ align: alignOf(attr(pPr, 'algn') || attr(lstLvl, 'algn') || look.align), runs })
   }
   if (!paragraphs.some((para) => para.runs.some((run) => run.text))) return null
-  return { valign, align: paragraphs[0]?.align || 'left', paragraphs }
+  return { valign, align: paragraphs[0]?.align || look.align || 'left', paragraphs }
+}
+
+function inheritedLook(ctx) {
+  const key = ctx?.phKey || ''
+  const [type] = key.split(':')
+  const styleKey = (type === 'title' || type === 'ctrTitle')
+    ? 'title'
+    : (type === 'body' || type === 'subTitle' || type === 'obj' || type === 'dt' || type === 'ftr' || type === 'sldNum')
+      ? 'body'
+      : 'other'
+  const fromStyle = key ? (ctx.styles?.[styleKey] || {}) : (ctx.styles?.other || {})
+  const fromPh = key ? (ctx.looks?.get(key) || inheritedAlias(ctx.looks, key) || {}) : {}
+  return {
+    anchor: fromPh.anchor || fromStyle.anchor || '',
+    align: fromPh.align || fromStyle.align || '',
+    run: { ...(fromStyle.run || {}), ...(fromPh.run || {}) },
+  }
+}
+
+function inheritedAlias(looks, key) {
+  if (!key || !looks) return null
+  const [type, idx] = key.split(':')
+  const alias = { ctrTitle: 'title', title: 'ctrTitle', subTitle: 'body' }[type]
+  return alias ? looks.get(`${alias}:${idx}`) || null : null
+}
+
+function mergeLook(prev, next) {
+  return {
+    anchor: next?.anchor || prev?.anchor || '',
+    align: next?.align || prev?.align || '',
+    run: { ...(prev?.run || {}), ...(next?.run || {}) },
+  }
 }
 
 function runStyle(el, ctx) {
@@ -248,8 +347,18 @@ function runStyle(el, ctx) {
   if (color) style.color = color
   const font = attr(elementChildren(el.inner).find((child) => child.local === 'ea'), 'typeface')
     || attr(elementChildren(el.inner).find((child) => child.local === 'latin'), 'typeface')
-  if (font) style.font = font
+  if (font) style.font = resolveTypeface(font, ctx.theme)
   return style
+}
+
+function resolveTypeface(name, theme) {
+  const key = {
+    '+mj-lt': 'majorLatin',
+    '+mj-ea': 'majorEa',
+    '+mn-lt': 'minorLatin',
+    '+mn-ea': 'minorEa',
+  }[name]
+  return (key && theme?.[key]) || name
 }
 
 function readTable(inner, ctx) {
@@ -806,7 +915,18 @@ function readTheme(files) {
     const last = block[1].match(/\blastClr="([0-9A-Fa-f]{6})"/)
     theme[name] = (srgb || last)?.[1] || ''
   })
+  theme.majorLatin = themeFont(xml, 'majorFont', 'latin')
+  theme.majorEa = themeFont(xml, 'majorFont', 'ea')
+  theme.minorLatin = themeFont(xml, 'minorFont', 'latin')
+  theme.minorEa = themeFont(xml, 'minorFont', 'ea')
   return theme
+}
+
+function themeFont(xml, group, face) {
+  const block = String(xml || '').match(new RegExp(`<(?:[A-Za-z_][\\w.-]*:)?${group}\\b[^>]*>([\\s\\S]*?)</(?:[A-Za-z_][\\w.-]*:)?${group}>`))
+  if (!block) return ''
+  const tag = block[1].match(new RegExp(`<(?:[A-Za-z_][\\w.-]*:)?${face}\\b[^>]*>`))
+  return tag ? (attrs(tag[0]).typeface || '') : ''
 }
 
 function readClrMap(files) {
@@ -816,14 +936,29 @@ function readClrMap(files) {
 }
 
 function resolveColor(xml, theme, clrMap) {
-  const srgb = String(xml || '').match(/<(?:[A-Za-z_][\w.-]*:)?srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/)
-  if (srgb) return `#${srgb[1]}`
-  const scheme = String(xml || '').match(/<(?:[A-Za-z_][\w.-]*:)?schemeClr\b[^>]*\bval="([^"]+)"/)
+  const source = String(xml || '')
+  const srgb = source.match(/<(?:[A-Za-z_][\w.-]*:)?srgbClr\b[^>]*\bval="([0-9A-Fa-f]{6})"/)
+  if (srgb) return applyLum(`#${srgb[1]}`, source)
+  const scheme = source.match(/<(?:[A-Za-z_][\w.-]*:)?schemeClr\b[^>]*\bval="([^"]+)"/)
   if (!scheme) return ''
   const alias = { tx1: 'dk1', bg1: 'lt1', tx2: 'dk2', bg2: 'lt2' }
   const mapped = clrMap?.[scheme[1]] || alias[scheme[1]] || scheme[1]
   const hex = theme?.[mapped] || theme?.[scheme[1]] || ''
-  return hex ? `#${hex}` : ''
+  return hex ? applyLum(`#${hex}`, source) : ''
+}
+
+function applyLum(hex, xml) {
+  const lumMod = String(xml || '').match(/<(?:[A-Za-z_][\w.-]*:)?lumMod\b[^>]*\bval="(\d+)"/)
+  const lumOff = String(xml || '').match(/<(?:[A-Za-z_][\w.-]*:)?lumOff\b[^>]*\bval="(\d+)"/)
+  if (!lumMod && !lumOff) return hex
+  const raw = hex.replace('#', '')
+  const mod = lumMod ? Number(lumMod[1]) / 100000 : 1
+  const off = lumOff ? Number(lumOff[1]) / 100000 : 0
+  const channel = (start) => {
+    const value = Math.round(parseInt(raw.slice(start, start + 2), 16) * mod + 255 * off)
+    return Math.max(0, Math.min(255, value)).toString(16).padStart(2, '0')
+  }
+  return `#${channel(0)}${channel(2)}${channel(4)}`
 }
 
 function readZip(buffer) {
@@ -984,6 +1119,52 @@ function placeholderMap(xml) {
     if (key && xfrm) map.set(key, xfrm)
   })
   return map
+}
+
+function placeholderLooks(xml, ctx) {
+  const map = new Map()
+  shapeElements(xml).forEach((el) => {
+    if (el.local === 'grpSp') return
+    const key = placeholderKey(el.inner)
+    if (!key) return
+    const look = textLook(el.inner, ctx)
+    if (look.anchor || look.align || Object.keys(look.run).length) map.set(key, look)
+  })
+  return map
+}
+
+function readTextStyles(xml, ctx) {
+  const styles = { title: { run: {} }, body: { run: {} }, other: { run: {} } }
+  const root = elementChildren(xml).find((el) => el.local === 'sldMaster' || el.local === 'sldLayout' || el.local === 'sld')
+  const host = root || { inner: xml }
+  const tx = elementChildren(host.inner).find((el) => el.local === 'txStyles')
+  if (!tx) return styles
+  styles.title = styleLook(elementChildren(tx.inner).find((el) => el.local === 'titleStyle'), ctx)
+  styles.body = styleLook(elementChildren(tx.inner).find((el) => el.local === 'bodyStyle'), ctx)
+  styles.other = styleLook(elementChildren(tx.inner).find((el) => el.local === 'otherStyle'), ctx)
+  return styles
+}
+
+function styleLook(el, ctx) {
+  if (!el) return { run: {} }
+  const lvl = elementChildren(el.inner).find((child) => child.local === 'lvl1pPr')
+  return {
+    align: attr(lvl, 'algn') ? alignOf(attr(lvl, 'algn')) : '',
+    run: runStyle(elementChildren(lvl?.inner || '').find((child) => child.local === 'defRPr'), ctx),
+  }
+}
+
+function textLook(inner, ctx) {
+  const body = elementChildren(inner).find((child) => child.local === 'txBody')
+  if (!body) return { run: {} }
+  const bodyPr = elementChildren(body.inner).find((child) => child.local === 'bodyPr')
+  const lst = elementChildren(body.inner).find((child) => child.local === 'lstStyle')
+  const lvl = elementChildren(lst?.inner || '').find((child) => child.local === 'lvl1pPr')
+  return {
+    anchor: attr(bodyPr, 'anchor') || '',
+    align: attr(lvl, 'algn') ? alignOf(attr(lvl, 'algn')) : '',
+    run: runStyle(elementChildren(lvl?.inner || '').find((child) => child.local === 'defRPr'), ctx),
+  }
 }
 
 function shapeBox(el, ctx, groups) {

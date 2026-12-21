@@ -3,9 +3,17 @@ const props = defineProps({
   deck: { type: Object, required: true },
 })
 
-function itemStyle(item) {
-  const width = props.deck?.width || 1
-  const height = props.deck?.height || 1
+function slideWidth(slide) {
+  return slide?.width || props.deck?.width || 1
+}
+
+function slideHeight(slide) {
+  return slide?.height || props.deck?.height || 1
+}
+
+function itemStyle(slide, item) {
+  const width = slideWidth(slide)
+  const height = slideHeight(slide)
   return {
     left: `${(item.x / width) * 100}%`,
     top: `${(item.y / height) * 100}%`,
@@ -15,8 +23,8 @@ function itemStyle(item) {
   }
 }
 
-function runStyle(run) {
-  const width = props.deck?.width || 1
+function runStyle(slide, run) {
+  const width = slideWidth(slide)
   const size = run?.size || (18 * 96 / 72)
   return {
     color: run?.color || '#222222',
@@ -38,8 +46,8 @@ function runStyle(run) {
           class="ppt-frame"
           :style="{
             background: slide.fill,
-            '--slide-w': deck.width || 1,
-            '--slide-h': deck.height || 1,
+            '--slide-w': slideWidth(slide),
+            '--slide-h': slideHeight(slide),
           }"
         >
           <div
@@ -47,23 +55,23 @@ function runStyle(run) {
             :key="itemIndex"
             class="ppt-item"
             :class="item.type === 'text' ? `is-${item.valign || 'top'}` : ''"
-            :style="itemStyle(item)"
+            :style="itemStyle(slide, item)"
           >
             <img v-if="item.type === 'image'" :src="item.url" alt="" />
             <table v-else-if="item.type === 'table'">
               <tbody>
                 <tr v-for="(row, rowIndex) in item.rows" :key="rowIndex">
-                  <td v-for="(cell, cellIndex) in row" :key="cellIndex" :style="runStyle({ size: 14 })">{{ cell }}</td>
+                  <td v-for="(cell, cellIndex) in row" :key="cellIndex" :style="runStyle(slide, { size: 14 })">{{ cell }}</td>
                 </tr>
               </tbody>
             </table>
-            <div v-else class="ppt-text" :style="{ textAlign: item.align || 'left' }">
+            <div v-else-if="item.type === 'text'" class="ppt-text" :style="{ textAlign: item.align || 'left' }">
               <p
                 v-for="(para, paraIndex) in item.paragraphs"
                 :key="paraIndex"
                 :style="{ textAlign: para.align || item.align || 'left' }"
               >
-                <span v-for="(run, runIndex) in para.runs" :key="runIndex" :style="runStyle(run)">{{ run.text }}</span>
+                <span v-for="(run, runIndex) in para.runs" :key="runIndex" :style="runStyle(slide, run)">{{ run.text }}</span>
               </p>
             </div>
           </div>
@@ -113,7 +121,7 @@ function runStyle(run) {
 .ppt-frame {
   position: relative;
   box-sizing: border-box;
-  /* 与 fitSlideFrame 同一算法：栏比幻灯片窄或矮时整页缩小，不放大超过 sldSz，不裁右边或上边 */
+  /* 与 fitSlideFrame 同一算法：栏比幻灯片窄或矮时整页缩小，不放大超过画布，不裁四边 */
   width: min(calc(var(--slide-w) * 1px), 100cqw, calc(100cqh * var(--slide-w) / var(--slide-h)));
   height: min(calc(var(--slide-h) * 1px), 100cqh, calc(100cqw * var(--slide-h) / var(--slide-w)));
   overflow: hidden;
@@ -155,7 +163,8 @@ function runStyle(run) {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  overflow: hidden;
+  overflow: visible;
+  line-height: 1.15;
 }
 
 .ppt-item.is-middle .ppt-text {

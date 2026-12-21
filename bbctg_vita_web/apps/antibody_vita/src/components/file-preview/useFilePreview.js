@@ -15,6 +15,8 @@ export function slidePreview(deck, createUrl) {
     ...deck,
     slides: deck.slides.map((slide) => ({
       fill: slide.fill || '#FFFFFF',
+      width: slide.width,
+      height: slide.height,
       items: slide.items.map((item) => {
         if (item.type !== 'image' || !item.bytes?.length) return item
         const { bytes, ...rest } = item

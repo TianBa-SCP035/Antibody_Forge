@@ -492,7 +492,7 @@ function buildDifatPpt() {
   return file
 }
 
-test('预览栏比幻灯片窄或矮时整页缩小，不裁右边和上边', () => {
+test('预览栏比幻灯片窄或矮时整页缩小，不裁四边', () => {
   const deck = readPptSlides(samplePptx())
   const narrow = fitSlideFrame(400, 800, deck.width, deck.height)
   assert.ok(narrow.scale < 1)
@@ -514,12 +514,16 @@ test('预览栏比幻灯片窄或矮时整页缩小，不裁右边和上边', ()
   assert.equal(roomy.scale, 1)
   assert.deepEqual([roomy.width, roomy.height], [deck.width, deck.height])
 
-  for (const item of deck.slides.flatMap((slide) => slide.items)) {
-    if (item.x < 0 || item.y < 0 || item.x + item.w > deck.width + 1 || item.y + item.h > deck.height + 1) {
-      throw new Error(`SLIDE_ITEM_OUT ${item.type} ${item.x},${item.y},${item.w},${item.h} deck ${deck.width}x${deck.height}`)
+  for (const slide of deck.slides) {
+    const width = slide.width || deck.width
+    const height = slide.height || deck.height
+    for (const item of slide.items) {
+      if (item.x < 0 || item.y < 0 || item.x + item.w > width + 1 || item.y + item.h > height + 1) {
+        throw new Error(`SLIDE_ITEM_OUT ${item.type} ${item.x},${item.y},${item.w},${item.h} slide ${width}x${height}`)
+      }
+      assert.ok((item.x + item.w) * narrow.scale <= narrow.width + 1)
+      assert.ok((item.y + item.h) * narrow.scale <= narrow.height + 1)
     }
-    assert.ok((item.x + item.w) * narrow.scale <= narrow.width + 1)
-    assert.ok((item.y + item.h) * narrow.scale <= narrow.height + 1)
   }
 })
 
@@ -527,12 +531,158 @@ test('预览组件按幻灯片宽高整页容纳，不再压进栏宽后裁切',
   const source = readFileSync(new URL('./PptSlidePreview.vue', import.meta.url), 'utf8')
   assert.match(source, /--slide-w/)
   assert.match(source, /--slide-h/)
+  assert.match(source, /slideWidth\(slide\)/)
   assert.match(source, /100cqw/)
   assert.match(source, /100cqh/)
   assert.match(source, /object-fit:\s*contain/)
+  assert.match(source, /\.ppt-text \{[\s\S]*overflow:\s*visible/)
   const fill = source.match(/object-fit:\s*fill/)
   if (fill) throw new Error(`PPT_PREVIEW_STILL_FILLS ${fill[0]}`)
   if (source.includes('aspectRatio:')) throw new Error('PPT_PREVIEW_STILL_ASPECT_RATIO')
+})
+
+function decoratedPptx() {
+  return zipSync({
+    'ppt/presentation.xml': xml(`<?xml version="1.0"?>
+      <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+        <p:sldSz cx="12192000" cy="6858000"/>
+        <p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>
+      </p:presentation>`),
+    'ppt/_rels/presentation.xml.rels': xml(`<Relationships>
+      <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+    </Relationships>`),
+    'ppt/theme/theme1.xml': xml(`<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <a:themeElements>
+        <a:clrScheme>
+          <a:dk1><a:srgbClr val="000000"/></a:dk1>
+          <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+        </a:clrScheme>
+        <a:fontScheme>
+          <a:majorFont><a:latin typeface="Arial"/><a:ea typeface="微软雅黑"/></a:majorFont>
+          <a:minorFont><a:latin typeface="Arial"/><a:ea typeface="微软雅黑"/></a:minorFont>
+        </a:fontScheme>
+      </a:themeElements>
+    </a:theme>`),
+    'ppt/slides/slide1.xml': xml(`<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:sp>
+          <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="322506" y="-156953"/><a:ext cx="9584891" cy="914401"/></a:xfrm></p:spPr>
+          <p:txBody>
+            <a:bodyPr/>
+            <a:lstStyle/>
+            <a:p><a:r><a:rPr><a:solidFill><a:srgbClr val="00B2A9"/></a:solidFill><a:latin typeface="+mn-lt"/></a:rPr><a:t>Binding results:CHO-K1-hTSPAN8(T)-EGFP</a:t></a:r></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:graphicFrame>
+          <p:xfrm><a:off x="8153400" y="941613"/><a:ext cx="4076700" cy="5418180"/></p:xfrm>
+          <a:graphic><a:graphicData>
+            <a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Ab.161</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>
+          </a:graphicData></a:graphic>
+        </p:graphicFrame>
+      </p:spTree></p:cSld>
+    </p:sld>`),
+    'ppt/slides/_rels/slide1.xml.rels': xml(`<Relationships>
+      <Relationship Id="rIdLayout" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+    </Relationships>`),
+    'ppt/slideLayouts/slideLayout1.xml': xml(`<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:sp>
+          <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="630748" y="-4150"/><a:ext cx="8881745" cy="913448"/></a:xfrm></p:spPr>
+          <p:txBody>
+            <a:bodyPr/>
+            <a:lstStyle><a:lvl1pPr><a:defRPr sz="2600" b="1"><a:solidFill><a:srgbClr val="1B67B2"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle>
+            <a:p><a:r><a:t>ENTER YOUR TITLE HERE</a:t></a:r></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:sp>
+          <p:spPr>
+            <a:xfrm><a:off x="0" y="0"/><a:ext cx="311085" cy="913448"/></a:xfrm>
+            <a:solidFill><a:srgbClr val="00B1A9"/></a:solidFill>
+          </p:spPr>
+        </p:sp>
+        <p:sp>
+          <p:spPr><a:xfrm><a:off x="423544" y="6362065"/><a:ext cx="3017239" cy="276999"/></a:xfrm><a:noFill/></p:spPr>
+          <p:txBody>
+            <a:bodyPr/>
+            <a:p><a:r><a:rPr sz="1200"><a:solidFill><a:schemeClr val="bg1"><a:lumMod val="65000"/></a:schemeClr></a:solidFill></a:rPr><a:t>CONFIDENTIAL AND PROPRIETARY</a:t></a:r></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:sp>
+          <p:spPr><a:xfrm><a:off x="5596380" y="6361924"/><a:ext cx="999241" cy="485005"/></a:xfrm><a:noFill/></p:spPr>
+          <p:txBody>
+            <a:bodyPr anchor="ctr"/>
+            <a:p><a:fld type="slidenum"><a:rPr><a:solidFill><a:srgbClr val="1B67B2"/></a:solidFill></a:rPr><a:t>‹#›</a:t></a:fld></a:p>
+          </p:txBody>
+        </p:sp>
+        <p:pic>
+          <p:blipFill><a:blip r:embed="rIdLogo"/></p:blipFill>
+          <p:spPr><a:xfrm><a:off x="9477553" y="6102128"/><a:ext cx="2403297" cy="633318"/></a:xfrm></p:spPr>
+        </p:pic>
+      </p:spTree></p:cSld>
+    </p:sldLayout>`),
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': xml(`<Relationships>
+      <Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>
+      <Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/logo.png"/>
+    </Relationships>`),
+    'ppt/slideMasters/slideMaster1.xml': xml(`<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+      <p:cSld><p:spTree>
+        <p:sp>
+          <p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+          <p:spPr><a:xfrm><a:off x="608400" y="608400"/><a:ext cx="10969200" cy="705600"/></a:xfrm></p:spPr>
+          <p:txBody><a:bodyPr anchor="ctr"/><a:p><a:r><a:t>母版标题</a:t></a:r></a:p></p:txBody>
+        </p:sp>
+      </p:spTree></p:cSld>
+      <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+      <p:txStyles>
+        <p:titleStyle><a:lvl1pPr><a:defRPr sz="3600"/></a:lvl1pPr></p:titleStyle>
+      </p:txStyles>
+    </p:sldMaster>`),
+    'ppt/media/logo.png': PNG,
+  })
+}
+
+test('版式色条页脚页码会画上，标题完整且越界表格不裁', () => {
+  const deck = readPptSlides(decoratedPptx())
+  assert.ok(deck)
+  assert.equal(deck.slides.length, 1)
+  const slide = deck.slides[0]
+  const text = joined(slide)
+  assert.match(text, /Binding results:CHO-K1-hTSPAN8\(T\)-EGFP/)
+  assert.match(text, /CONFIDENTIAL AND PROPRIETARY/)
+  assert.match(text, /^1$/m)
+  assert.doesNotMatch(text, /母版标题/)
+  assert.doesNotMatch(text, /ENTER YOUR TITLE HERE/)
+  assert.doesNotMatch(text, /‹#›/)
+
+  const title = slide.items.find((item) => item.type === 'text' && joined({ items: [item] }).includes('Binding results'))
+  assert.equal(title.valign, 'middle')
+  assert.equal(title.paragraphs[0].runs[0].size, 34.666666666666664)
+  assert.equal(title.paragraphs[0].runs[0].bold, true)
+  assert.equal(title.paragraphs[0].runs[0].color, '#00B2A9')
+  assert.equal(title.paragraphs[0].runs[0].font, 'Arial')
+  assert.ok(title.y >= 0)
+  assert.ok(title.y + title.h <= slide.height + 1)
+
+  const bar = slide.items.find((item) => item.type === 'shape' && item.fill === '#00B1A9')
+  assert.ok(bar)
+  assert.ok(bar.x >= 0 && bar.y >= 0)
+
+  const footer = slide.items.find((item) => item.type === 'text' && joined({ items: [item] }).includes('CONFIDENTIAL'))
+  assert.equal(String(footer.paragraphs[0].runs[0].color).toLowerCase(), '#a6a6a6')
+  assert.ok(footer.y + footer.h <= slide.height + 1)
+
+  const pageNo = slide.items.find((item) => item.type === 'text' && joined({ items: [item] }) === '1')
+  assert.equal(pageNo.valign, 'middle')
+  assert.equal(pageNo.paragraphs[0].runs[0].color, '#1B67B2')
+
+  const logo = slide.items.find((item) => item.type === 'image')
+  assert.ok(logo)
+  const table = slide.items.find((item) => item.type === 'table')
+  assert.ok(table.x + table.w <= slide.width + 1)
+  assert.ok(slide.width >= 1284)
+  assert.ok(slide.height >= 720)
 })
 
 test('不是演示文稿时不预览', () => {

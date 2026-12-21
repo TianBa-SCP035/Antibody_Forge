@@ -10,7 +10,7 @@
 
 | 项目 | 值 |
 |---|---|
-| 页面路由 | `/molecular-cell/group-b`（`GroupBList.vue`，菜单在 A组构建后面） |
+| 页面路由 | `/molecular-cell/group-b`（`GroupBList.vue`，菜单在 A组抗体改造后面） |
 | 一级菜单开关 | `menu.molecular_cell` |
 | 页面菜单开关 | `menu.molecular_cell.group_b` |
 | 接口前缀 | `/api/molecular-cell/group-b` |

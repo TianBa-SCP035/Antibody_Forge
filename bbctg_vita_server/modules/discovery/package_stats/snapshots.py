@@ -36,7 +36,7 @@ def _vita_values(info):
         "construction_ongoing_count": sum(
             production.get(k, 0)
             for k in (
-                "A组构建",
+                "A组抗体改造",
                 synthesis.STATUS_WAIT_BUILD,
                 synthesis.STATUS_BUILDING,
                 synthesis.STATUS_BUILD_DONE,

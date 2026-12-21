@@ -1,4 +1,4 @@
-# 分子与细胞 · A组构建
+# 分子与细胞 · A组抗体改造
 
 > 自己新建，或从合成与验证的改造单下过来。直接结题不建下游单；交质粒转染新建一张 `质粒转染`。侧栏未读只给 `molecular.group_a.manage` 和总管理杨静（工号 BJ1404），打开列表不清，0 不显示。相关：[合成与验证](../discovery/synthesis-progress.md) · [转染与表达](./transfection.md)
 

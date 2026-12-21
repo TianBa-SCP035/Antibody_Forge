@@ -10,7 +10,7 @@
     </AdvancedOpsBar>
 
     <WorkbenchPageHeader
-      title="A组构建"
+      title="A组抗体改造"
       :subtitle="pageSubtitle"
       :total="total"
     >
@@ -228,7 +228,7 @@
       label-width="92px"
       title-mark
       heading-inline
-      :title="editingRow?.group_a_order_id || 'A组构建'"
+      :title="editingRow?.group_a_order_id || 'A组抗体改造'"
       :row="editingRow"
       :sections="editorSections"
       :has-prev="hasPrevEditor"
@@ -454,7 +454,7 @@ export default {
     saveBatch: batchSaveGroupAOrders,
     remove: deleteGroupAOrder,
     errors: {
-      load: { default: '加载 A组构建失败' },
+      load: { default: '加载 A组抗体改造失败' },
       save: { default: '保存失败' },
       remove: { default: '删除失败' },
     },
@@ -878,7 +878,7 @@ export default {
         }
       }
       const previous = this.list
-      const loaded = await this.loadListPage(fetchGroupAList, '加载 A组构建失败', { silent })
+      const loaded = await this.loadListPage(fetchGroupAList, '加载 A组抗体改造失败', { silent })
       if (loaded) {
         const range = this.normalizedSheetRange?.()
         if (!silent || (range && (range.r2 >= this.list.length || previous.some((row, i) => row.id !== this.list[i]?.id)))) {

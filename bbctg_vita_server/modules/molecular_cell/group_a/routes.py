@@ -86,7 +86,7 @@ def _touches_group_a_dates(db: Session, payload: dict) -> bool:
 
 
 @router.post("/save", dependencies=[
-    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存A组构建", "group_a"),
+    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("保存A组抗体改造", "group_a"),
 ])
 def save_order(
     data: SaveRequest,
@@ -113,7 +113,7 @@ def save_order(
 
 
 @router.post("/batch_save", dependencies=[
-    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存A组构建", "group_a"),
+    require(PAGE_PERMISSION, MANAGE_PERMISSION), Depends(_require_edit_or_manage), audit_quiet("批量保存A组抗体改造", "group_a"),
 ])
 def batch_save_orders(
     data: BatchSaveRequest,
@@ -166,7 +166,7 @@ def conclude_order(
     return success(result)
 
 
-@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="删除A组构建")])
+@router.post("/delete", dependencies=[require(HANDOFF_PERMISSION, MANAGE_PERMISSION, audit="删除A组抗体改造")])
 def delete_order(
     data: OrderIdRequest,
     db: Session = Depends(get_db),

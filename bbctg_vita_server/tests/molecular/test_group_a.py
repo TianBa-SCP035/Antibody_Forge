@@ -1583,7 +1583,7 @@ class GroupAHttpPermissionTests(DbTestCase):
         spec = route_audit(route)
         self.assertIsNotNone(spec)
         self.assertTrue(spec.quiet)
-        self.assertEqual(spec.fallback_name, "批量保存A组构建")
+        self.assertEqual(spec.fallback_name, "批量保存A组抗体改造")
         self.assertEqual(spec.fallback_resource, "group_a")
 
         page = "molecular.page.group_a"

@@ -34,7 +34,7 @@
 | 分子与细胞 · 引物库 | [modules/molecular-cell/primer-library.md](./modules/molecular-cell/primer-library.md) |
 | 分子与细胞 · 转染与表达 | [modules/molecular-cell/transfection.md](./modules/molecular-cell/transfection.md) |
 | 分子与细胞 · 检测与合成 | [modules/molecular-cell/detection-synthesis.md](./modules/molecular-cell/detection-synthesis.md) |
-| 分子与细胞 · A组构建 | [modules/molecular-cell/group-a.md](./modules/molecular-cell/group-a.md) |
+| 分子与细胞 · A组抗体改造 | [modules/molecular-cell/group-a.md](./modules/molecular-cell/group-a.md) |
 | 分子与细胞 · B组抗原细胞系质粒构建 | [modules/molecular-cell/group-b.md](./modules/molecular-cell/group-b.md) |
 | 分子与细胞 · 对照药合成 | [modules/molecular-cell/reference-drug.md](./modules/molecular-cell/reference-drug.md) |
 | 分子与细胞 · LNP-mRNA抗原制备 | [modules/molecular-cell/lnp.md](./modules/molecular-cell/lnp.md) |

@@ -154,7 +154,7 @@ const routes: RouteRecordRaw[] = [
           icon: 'lucide:boxes',
           keepAlive: true,
           order: 22,
-          title: 'A组构建',
+          title: 'A组抗体改造',
         },
       },
       {

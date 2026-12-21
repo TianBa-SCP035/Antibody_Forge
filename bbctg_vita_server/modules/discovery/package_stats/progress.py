@@ -103,7 +103,7 @@ def _upstream(codes):
         stage(
             group_a,
             "production_info",
-            literal("A组构建"),
+            literal("A组抗体改造"),
             group_a.status.in_(("待构建", "构建中", "待交接", "进行中")),
             group_a.source_synthesis_order_id.is_(None),
             group_a.transfection_order_id.is_(None),

@@ -105,8 +105,8 @@ MAX_BATCH_SAVE_ITEMS = 500
 _BATCH_MANAGE_DATES = frozenset({"start_date", "conclude_date"})
 _BATCH_ACTION_KEYS = frozenset({"mark_started", "mark_finished"})
 _BATCH_ALLOWED_KEYS = frozenset({"id", "_expected", *EDITABLE})
-_MANAGE_DATES_MESSAGE = "没有A组构建模块管理人权限"
-_PAGE_REQUIRED_MESSAGE = "没有权限访问 A组构建"
+_MANAGE_DATES_MESSAGE = "没有A组抗体改造模块管理人权限"
+_PAGE_REQUIRED_MESSAGE = "没有权限访问 A组抗体改造"
 
 FIELDS = model_fields(_O, readonly=tuple(
     column.name for column in _O.__table__.columns if column.name not in EDITABLE
@@ -607,7 +607,7 @@ def handoff_from_synthesis(db: Session, synthesis_id: int, created_by: str | Non
     if source is None:
         raise NotFoundError(MISSING_SYNTHESIS)
     if source.order_kind != ORDER_KIND_ENGINEERING:
-        raise ValueError("只有改造单可以交到 A组构建")
+        raise ValueError("只有改造单可以交到 A组抗体改造")
     existing = _already_handed(db, source.id)
     if existing is not None:
         raise ValueError(f"这张改造单已经交过 {existing.group_a_order_id}")

@@ -680,7 +680,7 @@ class MolecularDetectionFile(Base):
 
 class MolecularGroupAOrder(Base):
     __tablename__ = "molecular_group_a_order"
-    __log_label__ = "A组构建"
+    __log_label__ = "A组抗体改造"
     __audit_label__ = ("group_a_order_id",)
     __table_args__ = (
         UniqueConstraint("group_a_order_id", name="uk_molecular_group_a_order_id"),

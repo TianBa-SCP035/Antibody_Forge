@@ -195,9 +195,9 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `molecular.detection_synthesis.edit` | action | 普通字段、测序文件及产物详情编辑，不含管理备注。改进度还要是苏正凤或郑海含 |
 | `molecular.detection_synthesis.status_edit` | action | 只改检测与合成的进度。还要是苏正凤或郑海含。不进角色和权限包 |
 | `molecular.detection_synthesis.manage` | action | 检测与合成模块管理人：开始、结束、备注。结题、交接、删除不看这个码。不进角色包，不授予 |
-| `molecular.page.group_a` | page | A组构建查询、策略表格下载 |
+| `molecular.page.group_a` | page | A组抗体改造查询、策略表格下载 |
 | `molecular.group_a.edit` | action | 新建、改手填字段、上传策略表格。须有页面码和此码或原模块管理能力；不自动授予 |
-| `molecular.group_a.manage` | action | A组构建模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |
+| `molecular.group_a.manage` | action | A组抗体改造模块管理人：开始、结束、直接结题、交到质粒转染。不进角色包，不授予 |
 | `molecular.group_a.handoff` | action | 旧的结题和交质粒码。这两项已改由 `molecular.group_a.manage` 控制 |
 | `molecular.group_a.place_from_synthesis` | action | 合成与验证里把改造单下到 A组。不进角色权限包 |
 | `molecular.page.group_b` | page | B组抗原细胞系质粒构建查询，不含编辑 |
@@ -227,7 +227,7 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 
 [转染与表达](./modules/molecular-cell/transfection.md) 和 [检测与合成](./modules/molecular-cell/detection-synthesis.md) 的保存、批量保存、删除、结题、交接及文件变更记录操作日志，查询、导出和下载不记操作日志。转染 `/handoff_library` 在路由依赖之后还会检查文库管理能力和类型范围，仅有普通编辑码不够。
 
-[A组构建](./modules/molecular-cell/group-a.md) 的普通保存和附件变更要求页面权限，另须 `molecular.group_a.edit` 或 A 组管理能力，审计走 `audit_quiet`。开始、完成、结题、删除和交出仍要求管理能力；`/handoff_synthesis` 单独检查 `molecular.group_a.place_from_synthesis`。
+[A组抗体改造](./modules/molecular-cell/group-a.md) 的普通保存和附件变更要求页面权限，另须 `molecular.group_a.edit` 或 A 组管理能力，审计走 `audit_quiet`。开始、完成、结题、删除和交出仍要求管理能力；`/handoff_synthesis` 单独检查 `molecular.group_a.place_from_synthesis`。
 
 [B组构建](./modules/molecular-cell/group-b.md) 与 [对照药合成](./modules/molecular-cell/reference-drug.md) 的页面码不授予普通编辑，新建和普通字段修改分别需要 `molecular.group_b.edit` 和 `molecular.reference_drug.edit`。仅修改已有记录的管理字段时按对应管理能力检查，不要求普通编辑码。管理备注、结题和删除不能只凭编辑码操作。对照药下单人另有人员限制；`/import` 要编辑权限；`/list`、`/export`、`GET /template` 按页面权限，不记日志，导出仅限勾选的 `ids`。
 

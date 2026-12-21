@@ -55,7 +55,7 @@ MOUNTS: tuple[Mount, ...] = (
     Mount("modules.molecular_cell.detection_synthesis.routes:router", "/molecular-cell/detection-synthesis",
           "分子与细胞-检测与合成"),
     Mount("modules.molecular_cell.group_a.routes:router", "/molecular-cell/group-a",
-          "分子与细胞-A组构建"),
+          "分子与细胞-A组抗体改造"),
     Mount("modules.molecular_cell.group_b.routes:router", "/molecular-cell/group-b",
           "分子与细胞-B组抗原细胞系质粒构建"),
     Mount("modules.molecular_cell.reference_drug.routes:router", "/molecular-cell/reference-drug",

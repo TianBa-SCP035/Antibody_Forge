@@ -55,7 +55,7 @@ Windows 在仓库根运行 `start_dev.bat`；Linux test/prod 运行 `./start_dev
 | 分子与细胞 · 出库审核 | `/molecular-cell/cell-checkout` | 细胞走文库出库接口，mRNA 走出库审核原接口 | 同一页两块：mRNA、细胞。出库管理人、对应审核码、工号 BJ1404 或超级管理员可见列表与导出；通过和驳回须实持对应审核码，超级管理员不替代审核人，也不显示管理人角标。出库管理人或细胞审核人在这一页能看见混管 H/K/L、混管 Barcode、浆细胞 Nano、浆细胞 Lite 的申请，文库构建仍按工号名单 |
 | 分子与细胞 · 转染与表达 | `/molecular-cell/transfection`、`/molecular-cell/transfection/proteins` | `/api/molecular-cell/transfection` | 转染工单与转染表；文库单细胞孔板交接进来；结题只改本单；PCR 交到检测与合成，质粒交到合成与验证 |
 | 分子与细胞 · 检测与合成 | `/molecular-cell/detection-synthesis` | `/api/molecular-cell/detection-synthesis` | PCR 转染点交接后的检测单；产物详情嵌在发现工作台整屏详情里；直接结题，或把合成质粒交到合成与验证 |
-| 分子与细胞 · A组构建 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
+| 分子与细胞 · A组抗体改造 | `/molecular-cell/group-a` | `/api/molecular-cell/group-a` | 自己新建，或从合成与验证的改造单下过来；直接结题，或交到质粒转染 |
 | 分子与细胞 · B组抗原细胞系质粒构建 | `/molecular-cell/group-b` | `/api/molecular-cell/group-b` | 列表直接改。点完成写成结题。右侧结题只改状态，删除只删本单。不交细胞系，不对接外部系统 |
 | 分子与细胞 · 对照药合成 | `/molecular-cell/reference-drug` | `/api/molecular-cell/reference-drug` | 下单后等待合成，填开始时间变为合成中，点完成入库；列表无结题。六列模板上传，勾选下载列序不跟列表走 |
 | 分子与细胞 · LNP-mRNA抗原制备 · 抗原 LNP-mRNA 下单 | `/molecular-cell/lnp-order` | `/api/molecular-cell/lnp-order` | 手填下单，或从免疫方案带出常规单；列表与详情不显示浓度列 |

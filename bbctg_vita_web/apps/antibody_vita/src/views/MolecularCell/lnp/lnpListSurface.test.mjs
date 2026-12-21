@@ -39,16 +39,17 @@ test('三个列表在每页 50 条及以上锁表头，操作列固定，筛选�
   assert.match(stock, /按上传表格逐行申请出库，不是当前列表/)
   assert.doesNotMatch(stock, /listTableHeight: 480/)
   const weekly = source('LnpWeekly.vue')
-  assert.match(weekly, /勾选和导出针对本页已确认的行，导过一次还能再导/)
+  assert.match(weekly, /勾选针对本页已确认的行，导出和一键出库都只处理勾中的行/)
   assert.match(weekly, /与清单勾选无关/)
   assert.match(weekly, /这一周还有 \$\{this\.pendingReturnRows\.length\} 行未回库/)
   assert.match(weekly, /不看清单勾选/)
+  assert.match(weekly, /runListCheckout/)
 })
 
 test('每周得率、回库和批量上传直接在页头，不再留高级操作', () => {
   const text = source('LnpWeekly.vue')
   const header = text.match(/<WorkbenchPageHeader\b[\s\S]*?<\/WorkbenchPageHeader>/)[0]
-  assert.match(header, /v-if="canManage"[\s\S]*openYield[\s\S]*得率计算[\s\S]*openReturn[\s\S]*回库[\s\S]*批量上传[\s\S]*批量上传按「日期 \+ 项目编号 \+ 靶点 \+ 种属」唯一匹配回填质控，空单元格不覆盖[\s\S]*exportSheet/)
+  assert.match(header, /v-if="canManage"[\s\S]*openYield[\s\S]*得率计算[\s\S]*openReturn[\s\S]*回库[\s\S]*runListCheckout[\s\S]*一键出库[\s\S]*批量上传[\s\S]*批量上传按「日期 \+ 项目编号 \+ 靶点 \+ 种属」唯一匹配回填质控，空单元格不覆盖[\s\S]*exportSheet/)
   assert.doesNotMatch(header, /查看公式|回库预览/)
   assert.doesNotMatch(text, /查看公式|回库预览/)
   assert.doesNotMatch(text, /AdvancedOpsBar|showAdvancedOps|advanced-title|v-model:advanced/)

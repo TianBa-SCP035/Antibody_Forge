@@ -17,7 +17,6 @@ from core.errors import ForbiddenError
 from models.molecular_cell import MolecularLnpWeekly
 from modules.molecular_cell.lnp.amount import format_quantity, parse_quantity, week_monday
 from modules.molecular_cell.lnp.drafts import MANUAL_KINDS, is_manual_key, manual_kind, weekly_drafts
-from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
 from modules.molecular_cell.lnp.weekly_service import (
     DELETE_INSERT_MARK,
@@ -496,7 +495,7 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
         row = _W(source_key=wanted, week_start=monday, status=STATUS_DONE)
         db.add(row)
     clear_yield = not created and _yield_inputs_changed(row, draft)
-    _apply_draft(row, draft, locations_for_target(db, draft.get("target_name")))
+    _apply_draft(row, draft, None)
     if created or from_delete_insert:
         copy_weekly_lipid(db, row)
     if clear_yield:
@@ -530,7 +529,7 @@ def _listed_item(db: Session, monday: date, source_key: str, viewer: str | None)
 
 
 def _fill_scheme_row(db: Session, row: _W, draft: dict[str, Any]) -> None:
-    _apply_draft(row, draft, locations_for_target(db, draft.get("target_name")))
+    _apply_draft(row, draft, None)
     copy_weekly_lipid(db, row)
     row.rna_kind = _clamp_weekly("rna_kind", draft.get("rna_kind"))
     row.segment_choice = _clamp_weekly("segment_choice", draft.get("segment_choice"))

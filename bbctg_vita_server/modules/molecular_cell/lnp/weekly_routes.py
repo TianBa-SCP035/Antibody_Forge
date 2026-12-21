@@ -85,6 +85,12 @@ class YieldRequest(BaseModel):
     formulas: list[FormulaItem] | None = None
 
 
+class CheckoutSelectedRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    week_start: str | None = None
+    ids: list[StrictInt] = Field(min_length=1)
+
+
 def _viewer_name(user: SysUser) -> str:
     return (user.display_name or "").strip()
 
@@ -184,6 +190,22 @@ def checkout_yield(
 ) -> dict:
     payload = data.model_dump() if data else {}
     return success(service.checkout_week(db, payload.get("week_start"), applicant=actor_name(current_user)))
+
+
+@router.post(
+    "/checkout",
+    dependencies=[
+        require(PAGE_PERMISSION), Depends(_require_header_ops), audit_quiet("每周LNP勾选出库", "lnp_weekly"),
+    ],
+)
+def checkout_selected(
+    data: CheckoutSelectedRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(service.checkout_week(
+        db, data.week_start, applicant=actor_name(current_user), ids=list(data.ids),
+    ))
 
 
 @router.post(

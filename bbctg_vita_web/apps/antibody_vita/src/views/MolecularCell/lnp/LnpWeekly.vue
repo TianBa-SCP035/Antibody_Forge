@@ -11,6 +11,14 @@
       </template>
       <ElButton v-if="canManage" @click="openYield">得率计算</ElButton>
       <ElButton v-if="canManage" :disabled="!weekStart || loading" @click="openReturn">回库</ElButton>
+      <ElButton
+        v-if="canManage"
+        type="primary"
+        :disabled="!weekStart || loading || !checkedIds.length"
+        :loading="listCheckingOut"
+        title="只出勾选中的已确认行，按整管出够单次 mRNA 量"
+        @click="runListCheckout"
+      >一键出库</ElButton>
       <ElUpload
         v-if="canManage"
         accept=".xlsx"
@@ -73,7 +81,7 @@
       @size-change="handleSizeChange"
       @current-change="handleCurrentChange"
     >
-      <p class="list-scope-hint">勾选和导出针对本页已确认的行，导过一次还能再导。批量确认按你负责的待确认行，与这些勾选无关。</p>
+      <p class="list-scope-hint">勾选针对本页已确认的行，导出和一键出库都只处理勾中的行。导过一次还能再导。批量确认按你负责的待确认行，与这些勾选无关。</p>
       <div ref="listTableBody" class="list-table-body" @mousedown.capture="rememberRowPress">
       <ElTable
         v-loading="loading"
@@ -318,7 +326,7 @@
     </ElDialog>
 
     <ElDialog v-if="canManage" :model-value="returnVisible" title="回库" class="lnp-weekly-dialog" width="min(1100px, calc(100vw - 24px))" top="5vh" append-to-body @update:model-value="setReturnVisible">
-      <p class="page-subtitle">这一周已确认的行。退回量是下单反推的单次 mRNA 减去这一周的 mRNA 量，大于 0 才列出。点确认才从出库总量里减，库存位置不动。</p>
+      <p class="page-subtitle">这一周已确认的行。退回量是这一次出库总量减去需求量，大于 0 才列出。点确认才从出库总量里减，库存位置不动。</p>
       <ul v-if="returnNotes.length" class="yield-notes">
         <li v-for="(item, index) in returnNotes" :key="index">{{ noteText(item) }}</li>
       </ul>
@@ -415,7 +423,7 @@
       :show-close="!yieldCalculating && !yieldCheckingOut"
       @update:model-value="setYieldVisible"
     >
-      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。算完可以一键出库，按这一周已算出的行申请，不看清单勾选。</p>
+      <p class="page-subtitle">这一周的 mRNA 量按单次免疫量和脂质反推，不用公式覆盖。一键出库按这一周已确认的行申请，不看清单勾选，也不用先点计算。</p>
       <div v-for="item in yieldRows" :key="item.lipid" class="yield-row">
         <span class="yield-lipid">{{ item.lipid }}</span>
         <ElInput v-model="item.formula" placeholder="例如 mRNA*0.05" clearable @input="yieldReady = false" />
@@ -428,7 +436,7 @@
       </ul>
       <template #footer>
         <ElButton :loading="yieldCalculating" :disabled="yieldLoading" @click="runYield">计算</ElButton>
-        <ElButton type="primary" :disabled="!yieldReady" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
+        <ElButton type="primary" :disabled="yieldCalculating || yieldLoading" :loading="yieldCheckingOut" @click="runCheckout">一键出库</ElButton>
       </template>
     </ElDialog>
   </div>
@@ -461,6 +469,7 @@ import { notifyApiError } from '#/api/errors'
 import {
   calculateLnpYield,
   checkoutLnpYield,
+  checkoutLnpWeeklySelected,
   confirmLnpWeekly,
   confirmLnpWeeklyReturn,
   confirmLnpWeeklyReturnBatch,
@@ -595,6 +604,7 @@ export default {
       yieldCalculating: false,
       yieldCheckingOut: false,
       yieldReady: false,
+      listCheckingOut: false,
       yieldRows: [],
       yieldNotes: [],
       returnVisible: false,
@@ -1076,20 +1086,48 @@ export default {
       }
     },
     async runCheckout() {
-      if (!this.canRunHeaderOps || !this.weekStart || !this.yieldReady || this.yieldCheckingOut) return
+      if (!this.canRunHeaderOps || !this.weekStart || this.yieldCheckingOut) return
       const seq = this.yieldSeq
       this.yieldCheckingOut = true
       try {
         const result = await checkoutLnpYield({ week_start: this.weekStart })
         if (seq !== this.yieldSeq) return
         this.yieldNotes = result?.notes || []
-        this.yieldReady = false
         ElMessage.success(`提出库 ${result?.created || 0} 张`)
         this.getList()
       } catch (error) {
         notifyApiError(error, { messages: { default: '出库失败' } })
       } finally {
         this.yieldCheckingOut = false
+      }
+    },
+    async runListCheckout() {
+      if (!this.canManage || !this.weekStart || this.listCheckingOut || this.loading) return
+      const ids = this.exportableRows.filter((item) => this.checkedIds.includes(item.id)).map((item) => item.id)
+      if (!ids.length) {
+        ElMessage.warning('先勾选要出库的已确认行')
+        return
+      }
+      const week = this.weekStart
+      try {
+        await ElMessageBox.confirm(
+          `${week} 起这一周，给勾中的 ${ids.length} 行按整管提出库。没勾的不出。申请后待审核，通过才扣库存。`,
+          '一键出库',
+          { confirmButtonText: '提出库', cancelButtonText: '取消' },
+        )
+      } catch {
+        return
+      }
+      this.listCheckingOut = true
+      try {
+        const result = await checkoutLnpWeeklySelected({ week_start: week, ids })
+        const failed = (result?.notes || []).length
+        ElMessage.success(failed ? `提出库 ${result?.created || 0} 张，${failed} 行没出成` : `提出库 ${result?.created || 0} 张`)
+        this.getList()
+      } catch (error) {
+        notifyApiError(error, { messages: { default: '出库失败' } })
+      } finally {
+        this.listCheckingOut = false
       }
     },
     returnNoteList(data, extra = []) {

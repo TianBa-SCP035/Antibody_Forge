@@ -78,6 +78,10 @@ export function checkoutLnpYield(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/yield/checkout`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
 }
 
+export function checkoutLnpWeeklySelected(data: { ids: number[]; week_start: string }) {
+  return requestClient.post(`${BASE}/checkout`, data, { timeout: SAVE_TIMEOUT, ...skipGlobalErrorHandler });
+}
+
 export function fetchLnpWeeklyReturns(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/return/list`, data, { ...skipGlobalErrorHandler });
 }

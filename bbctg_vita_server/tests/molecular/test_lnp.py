@@ -5407,6 +5407,89 @@ class YieldCheckoutTests(DbTestCase):
         self.assertEqual(mixed.mrna_conc, "5++4")
         self.assertEqual(mixed.mrna_volume, "2+2.5=4.5")
 
+    def test_both_empty_segments_match_and_one_sided_empty_does_not(self):
+        both_empty = self._week(
+            source_key="both-empty", status="已确认", mrna_amount="10",
+            segment_choice="  ", rna_kind="mRNA",
+        )
+        weekly_filled = self._week(
+            source_key="weekly-filled", status="已确认", mrna_amount="10",
+            segment_choice="S1", project_code="P2",
+        )
+        stock_filled = self._week(
+            source_key="stock-filled", status="已确认", mrna_amount="10",
+            segment_choice="", project_code="P3",
+        )
+        slash = self._week(
+            source_key="slash", status="已确认", mrna_amount="10",
+            segment_choice="/", project_code="P4",
+        )
+        blank_kind = self._week(
+            source_key="blank-kind-empty-seg", status="已确认", mrna_amount="10",
+            segment_choice="", rna_kind="", project_code="P5",
+        )
+        matched = self._stock(
+            segment="", conc="8", inbound_total="100", locations=["3-1-1-A1"], batch_no="1",
+        )
+        self._stock(
+            project_code="P2", segment="", conc="7", inbound_total="100", locations=["3-1-1-B1"],
+        )
+        self._stock(
+            project_code="P3", segment="S1", conc="6", inbound_total="100", locations=["3-1-1-C1"],
+        )
+        self._stock(
+            project_code="P4", segment="", conc="5", inbound_total="100", locations=["3-1-1-D1"],
+        )
+        self._stock(
+            project_code="P5", segment="", conc="4", inbound_total="100", locations=["3-1-1-E1"],
+        )
+        listed = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        shown = {entry["id"]: entry for entry in listed["items"]}
+        self.assertEqual(shown[both_empty.id]["mrna_conc"], "8")
+        self.assertEqual(shown[both_empty.id]["stock_location"], "3-1-1-A1")
+        self.assertIsNone(shown[weekly_filled.id]["mrna_conc"])
+        self.assertIsNone(shown[weekly_filled.id]["stock_location"])
+        self.assertIsNone(shown[stock_filled.id]["mrna_conc"])
+        self.assertIsNone(shown[stock_filled.id]["stock_location"])
+        self.assertIsNone(shown[slash.id]["mrna_conc"])
+        self.assertIsNone(shown[slash.id]["stock_location"])
+        self.assertIsNone(shown[blank_kind.id]["stock_location"])
+        self.db.refresh(both_empty)
+        self.assertEqual(both_empty.mrna_conc, "8")
+        self.assertEqual(both_empty.mrna_volume, "1.25")
+        self.assertEqual(both_empty.stock_location, "3-1-1-A1")
+        self.assertIsNone(self.db.scalar(select(MolecularMrnaCheckout.id)))
+
+        checked = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静", ids=[both_empty.id])
+        self.assertEqual(checked["created"], 1)
+        self.assertEqual(checked["notes"], [])
+        checkout = self.db.scalar(select(MolecularMrnaCheckout))
+        self.assertEqual(checkout.stock_id, matched.id)
+        self.assertEqual(checkout.quantity, "10")
+        skipped = weekly_service.checkout_week(
+            self.db, "2026-12-07", applicant="杨静",
+            ids=[weekly_filled.id, stock_filled.id, slash.id, blank_kind.id],
+        )
+        self.assertEqual(skipped["created"], 0)
+        reasons = {item["project_code"]: item["reason"] for item in skipped["notes"]}
+        self.assertEqual(reasons["P2"], "区段对不上")
+        self.assertEqual(reasons["P3"], "区段对不上")
+        self.assertEqual(reasons["P4"], "区段对不上")
+        self.assertEqual(reasons["P5"], "mRNA类型空着")
+
+        self._approve_pending()
+        listed_returns = weekly_service.list_returns(self.db, "2026-12-07")
+        self.assertEqual(len(listed_returns["items"]), 0)
+        both_empty.mrna_amount = "6"
+        self.db.commit()
+        listed_returns = weekly_service.list_returns(self.db, "2026-12-07")
+        self.assertEqual(len(listed_returns["items"]), 1)
+        self.assertEqual(listed_returns["items"][0]["return_amount"], "4")
+        done = weekly_service.confirm_return(self.db, both_empty.id, actor="杨静")
+        self.assertTrue(done["ok"], done)
+        self.db.refresh(matched)
+        self.assertEqual(matched.outbound_total, "6")
+
     def test_match_needs_mrna_kind_and_ignores_order_type(self):
         row = self._week(status="已确认", mrna_amount="10", rna_kind=" mRNA加尾 ")
         self._stock(batch_no="1", mrna_category="mRNA", inbound_total="100", locations=["1-1-1-A1"])

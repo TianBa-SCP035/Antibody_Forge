@@ -1582,7 +1582,7 @@ def _batch_sort_key(stock: _S) -> tuple[bool, str, int]:
 def _match_stocks(
     stocks: list[_S], project: str, target: str, species: str, segment: str, rna_kind: str,
 ) -> tuple[str | None, list[_S]]:
-    """项目编号、靶点、种属、区段、mRNA 类型五项同时相等才算对上。一边空着对不上。"""
+    """项目编号、靶点、种属、区段、mRNA 类型五项同时相等才算对上。区段两边去首尾空格后都空也算对上。项目编号、靶点、种属、mRNA 类型一边空着对不上。"""
     project_rows = [stock for stock in stocks if _text(stock.project_code) == project]
     if not project_rows:
         return "库存没有这个项目编号", []
@@ -1596,8 +1596,6 @@ def _match_stocks(
     species_rows = [stock for stock in target_rows if _text(stock.species) == species]
     if not species_rows:
         return "种属对不上", []
-    if not segment:
-        return "区段对不上", []
     segment_rows = [stock for stock in species_rows if _text(stock.segment) == segment]
     if not segment_rows:
         return "区段对不上", []
@@ -1626,7 +1624,7 @@ def _matched_for(row: _W, stocks: list[_S], drafts: dict[str, dict[str, Any]] | 
     species = _text(row.species)
     segment = _segment_text(row, drafts)
     rna_kind = _text(row.rna_kind)
-    if not project or not target or not species or not segment or not rna_kind:
+    if not project or not target or not species or not rna_kind:
         return []
     _reason, matched = _match_stocks(stocks, project, target, species, segment, rna_kind)
     return matched
@@ -1717,8 +1715,6 @@ def _checkout_row(
     if not species:
         return 0, _note(row, "种属空着")
     segment = _segment_text(row, drafts)
-    if not segment:
-        return 0, _note(row, "区段空着")
     rna_kind = _text(row.rna_kind)
     if not rna_kind:
         return 0, _note(row, "mRNA类型空着")
@@ -1877,8 +1873,6 @@ def _pick_return_stock(
         return None, "靶点空着"
     if not species:
         return None, "种属空着"
-    if not segment:
-        return None, "区段空着"
     rna_kind = _text(row.rna_kind)
     if not rna_kind:
         return None, "mRNA类型空着"

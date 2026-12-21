@@ -282,7 +282,7 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.doesNotMatch(product.script.content, /elisaPlate/)
   assert.match(product.script.content, /controlNcThreshold/)
   assert.match(template, /'is-positive': isPositive\(plate, rowIndex, column - 1\)/)
-  for (const plain of template.split('class="od-grid is-plain"').slice(1)) {
+  for (const plain of template.split(/class="od-grid is-plain(?: is-control)?"/).slice(1)) {
     const block = plain.slice(0, plain.indexOf('class="od-grid') === -1 ? plain.length : plain.indexOf('class="od-grid'))
     assert.match(block, /is-positive': embeddedPositive/)
     assert.doesNotMatch(block, /isPositive\(/)
@@ -296,7 +296,8 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(controlPlate, /control-mark-tag/)
   assert.match(controlPlate, /mark\.tag/)
   assert.doesNotMatch(controlPlate, /is-pair|hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
-  const controlGrid = controlPlate.split('class="od-grid is-plain"')[1] || ''
+  assert.match(controlPlate, /class="od-grid is-plain is-control"/)
+  const controlGrid = controlPlate.split('class="od-grid is-plain is-control"')[1] || ''
   assert.ok(controlGrid.indexOf('control-mark-row') !== -1 && controlGrid.indexOf('control-mark-row') < controlGrid.indexOf('od-row od-head'))
   const detectionPlate = template.split('<h3>检测板')[1].split('summary-block')[0]
   assert.match(detectionPlate, /class="well-badge well-total"/)
@@ -304,7 +305,7 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(detectionPlate, /<span>孔<\/span>/)
   assert.match(detectionPlate, /hasMarks\(activeDetection\)/)
   assert.match(detectionPlate, /class="od-row detection-mark-row"/)
-  assert.doesNotMatch(detectionPlate, /controlPlateMarks|class="control-mark"/)
+  assert.doesNotMatch(detectionPlate, /controlPlateMarks|class="control-mark"|is-control/)
   const detectionGrid = detectionPlate.split('class="od-grid is-plain"')[1] || ''
   assert.ok(detectionGrid.indexOf('detection-mark-row') !== -1 && detectionGrid.indexOf('detection-mark-row') < detectionGrid.indexOf('od-row od-head'))
   assert.equal(detectionGrid.includes('wellHeaders(activeDetection)'), true)
@@ -326,21 +327,39 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(productStyle, /grid-template-rows:\s*subgrid/)
   assert.match(productStyle, /grid-template-columns:\s*18px repeat\(12, minmax\(0, 1fr\)\)/)
   const markStyle = productStyle.split('.control-mark {')[1].split('}')[0]
-  assert.match(markStyle, /height:\s*22px/)
+  assert.match(markStyle, /height:\s*28px/)
+  assert.match(markStyle, /font-size:\s*13px/)
   assert.match(markStyle, /min-width:\s*0/)
+  assert.match(productStyle, /\.control-mark\.is-stack \{[^}]*font-size:\s*12px/)
+  assert.match(productStyle, /\.control-mark\.is-stack \.control-mark-tag \{[^}]*font-size:\s*12px/)
+  assert.match(productStyle, /\.plate-card \.od-grid\.is-control \.od-row \{[^}]*width:\s*calc\(18px \+ \(100% - 18px\) \* 4 \/ 3\)/)
+  assert.match(productStyle, /\.od-grid\.is-control \.od-cell \{[^}]*width:\s*67\.5%/)
+  assert.match(productStyle, /\.od-grid\.is-control \.od-cell \{[^}]*height:\s*20px/)
+  assert.match(productStyle, /\.od-grid\.is-control \.od-cell \{[^}]*font-size:\s*10px/)
+  const odCell = productStyle.split('\n.od-cell {')[1].split('}')[0]
+  assert.match(odCell, /height:\s*22px/)
+  assert.match(odCell, /font-size:\s*11px/)
   assert.doesNotMatch(productStyle, /\.control-mark-row \{[^}]*margin-bottom/)
   assert.match(productStyle, /\.control-mark\.is-stack \{[^}]*flex-direction:\s*column/)
   assert.doesNotMatch(productStyle, /\.control-mark\.is-pair|grid-column:\s*span 2/)
+  assert.match(productStyle, /\.facs-control-marks \.control-mark \{[^}]*font-size:\s*12px/)
   assert.match(productStyle, /\.facs-control-marks \.control-mark\.is-stack \{[^}]*flex-direction:\s*column/)
+  assert.match(productStyle, /\.facs-control-marks \.control-mark\.is-stack \{[^}]*font-size:\s*9px/)
+  assert.match(productStyle, /\.facs-control-marks \{[^}]*width:\s*calc\(100% \* 4 \/ 3\)/)
+  assert.match(productStyle, /\.facs-plate\.is-control \.facs-plate-body \{[^}]*width:\s*90%/)
+  assert.doesNotMatch(productStyle, /\.facs-plate\.is-control \{[^}]*width:\s*calc\(100% \* 4 \/ 3\)/)
   const facsImage = template.split('class="facs-plate"')[1].split("facsViewMode(panel.heat) === 'grid'")[0]
   assert.match(facsImage, /v-if="panel\.control"/)
+  assert.match(facsImage, /is-control/)
+  assert.match(facsImage, /class="facs-plate-body"/)
   assert.match(facsImage, /class="facs-control-marks"/)
-  assert.match(facsImage, /facsMarkStyle/)
+  assert.doesNotMatch(facsImage, /facsMarkStyle/)
   assert.match(facsImage, /controlPlateMarks/)
   assert.match(facsImage, /is-stack/)
   assert.match(facsImage, /control-mark-tag/)
   assert.doesNotMatch(facsImage, /is-pair/)
-  assert.match(productStyle, /\.facs-control-marks \{[^}]*position:\s*absolute/)
+  assert.ok(facsImage.indexOf('facs-control-marks') !== -1 && facsImage.indexOf('facs-control-marks') < facsImage.indexOf('facs-plate-body'))
+  assert.match(productStyle, /\.facs-control-marks \{[^}]*grid-template-columns:\s*repeat\(12, minmax\(0, 1fr\)\)/)
   const facsGrid = template.split("facsViewMode(panel.heat) === 'grid'")[1].split('plate-grid-slot')[0]
   assert.doesNotMatch(facsGrid, /facs-control-marks|controlPlateMarks|class="control-mark"/)
   const plainWhite = productStyle.split('.od-grid.is-plain .od-cell,')[1].split('}')[0]

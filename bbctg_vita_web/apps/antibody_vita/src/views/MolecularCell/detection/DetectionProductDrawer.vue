@@ -233,7 +233,7 @@
                 <p class="empty-line">未导入</p>
               </template>
             </div>
-            <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
+            <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain is-control" :class="{ 'is-markable': canEdit }">
               <div class="od-row control-mark-row">
                 <span></span>
                 <span v-for="(mark, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark" :class="{ 'is-stack': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
@@ -460,43 +460,44 @@
               <div
                 v-if="facsViewMode(panel.heat) === 'image'"
                 class="facs-plate"
-                :class="{ 'is-markable': canEdit }"
+                :class="{ 'is-markable': canEdit, 'is-control': panel.control }"
               >
-                <img
-                  :key="pairedImage(panel.heat).id"
-                  :src="facsImageUrl(pairedImage(panel.heat))"
-                  :alt="facsPlateLabel(panel.heat)"
-                  :data-image-id="pairedImage(panel.heat).id"
-                  draggable="false"
-                  @load="onFacsImageLoad($event, pairedImage(panel.heat).id)"
-                >
                 <div
                   v-if="panel.control"
                   class="facs-control-marks"
-                  :style="facsMarkStyle(pairedImage(panel.heat).id)"
                 >
                   <span v-for="(mark, markIndex) in controlPlateMarks" :key="panel.key + 'mk' + markIndex" class="control-mark" :class="{ 'is-stack': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
                 </div>
-                <div
-                  class="facs-well-grid"
-                  :style="facsGridStyle(pairedImage(panel.heat).id)"
-                  @mousemove="onFacsGridMove($event, panel.heat)"
-                >
-                  <div v-for="(label, rowIndex) in plateRows" :key="panel.key + '-' + label" class="facs-well-row">
-                    <span
-                      v-for="column in 12"
-                      :key="panel.key + '-' + label + column"
-                      class="facs-well"
-                      :data-row="rowIndex"
-                      :data-col="column - 1"
-                      @mousedown.prevent="onWellMouseDown($event, heatmapPlate(panel.heat), rowIndex, column - 1)"
-                    >
-                      <span v-if="embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1)" class="facs-check" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" focusable="false">
-                          <path d="M5.2 12.8 9.6 17.4 18.8 6.6" />
-                        </svg>
+                <div class="facs-plate-body">
+                  <img
+                    :key="pairedImage(panel.heat).id"
+                    :src="facsImageUrl(pairedImage(panel.heat))"
+                    :alt="facsPlateLabel(panel.heat)"
+                    :data-image-id="pairedImage(panel.heat).id"
+                    draggable="false"
+                    @load="onFacsImageLoad($event, pairedImage(panel.heat).id)"
+                  >
+                  <div
+                    class="facs-well-grid"
+                    :style="facsGridStyle(pairedImage(panel.heat).id)"
+                    @mousemove="onFacsGridMove($event, panel.heat)"
+                  >
+                    <div v-for="(label, rowIndex) in plateRows" :key="panel.key + '-' + label" class="facs-well-row">
+                      <span
+                        v-for="column in 12"
+                        :key="panel.key + '-' + label + column"
+                        class="facs-well"
+                        :data-row="rowIndex"
+                        :data-col="column - 1"
+                        @mousedown.prevent="onWellMouseDown($event, heatmapPlate(panel.heat), rowIndex, column - 1)"
+                      >
+                        <span v-if="embeddedPositive(heatmapPlate(panel.heat), rowIndex, column - 1)" class="facs-check" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" focusable="false">
+                            <path d="M5.2 12.8 9.6 17.4 18.8 6.6" />
+                          </svg>
+                        </span>
                       </span>
-                    </span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -648,7 +649,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -1855,11 +1856,6 @@ export default {
         height: `${box.height}%`,
       }
     },
-    facsMarkStyle(imageId) {
-      const box = this.facsPlateBoxes[imageId]
-      if (!box) return { visibility: 'hidden' }
-      return controlMarkStyle(box) || { visibility: 'hidden' }
-    },
     isActiveFacs(file) {
       const plates = this.facsDetectionReads || []
       if (!file || !plates.length) return false
@@ -2720,9 +2716,13 @@ p.product-hint {
   margin: 0;
 }
 
+.control-mark-row {
+  height: 28px;
+}
+
 .control-mark {
   box-sizing: border-box;
-  height: 22px;
+  height: 28px;
   min-width: 0;
   padding: 0 1px;
   overflow: hidden;
@@ -2730,9 +2730,9 @@ p.product-hint {
   border-radius: 6px;
   background: var(--el-color-info-light-9);
   color: var(--el-text-color-regular);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  line-height: 20px;
+  line-height: 26px;
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2744,9 +2744,9 @@ p.product-hint {
   align-items: center;
   justify-content: center;
   gap: 0;
-  padding: 0;
-  font-size: 10px;
-  line-height: 10px;
+  padding: 1px 0;
+  font-size: 12px;
+  line-height: 12px;
 }
 
 .control-mark-tag {
@@ -2754,8 +2754,36 @@ p.product-hint {
 }
 
 .control-mark.is-stack .control-mark-tag {
+  font-size: 12px;
+  line-height: 12px;
+}
+
+.od-grid.is-control .od-head,
+.od-grid.is-control .od-label {
+  font-size: 11px;
+  line-height: 20px;
+}
+
+.plate-pair > .plate-card > .od-grid.is-control {
+  overflow-x: auto;
+}
+
+.plate-card .od-grid.is-control .od-row {
+  width: calc(18px + (100% - 18px) * 4 / 3);
+}
+
+.od-grid.is-control .control-mark {
+  width: 100%;
+  overflow: hidden;
+}
+
+.od-grid.is-control .od-cell {
+  width: 67.5%;
+  height: 20px;
+  margin: 0 auto;
   font-size: 10px;
-  line-height: 10px;
+  line-height: 18px;
+  justify-self: center;
 }
 
 .detection-mark-row {
@@ -2939,9 +2967,23 @@ p.product-hint {
   overflow-x: hidden;
 }
 
+.plate-pair > .plate-card > .facs-plate-slot:has(.facs-plate.is-control) {
+  overflow-x: auto;
+}
+
 .facs-plate {
   position: relative;
   width: 100%;
+}
+
+.facs-plate-body {
+  position: relative;
+  width: 100%;
+}
+
+.facs-plate.is-control .facs-plate-body {
+  width: 90%;
+  margin: 0 auto;
 }
 
 .facs-plate img {
@@ -2953,10 +2995,12 @@ p.product-hint {
 }
 
 .facs-control-marks {
-  position: absolute;
-  z-index: 2;
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1px;
+  width: calc(100% * 4 / 3);
+  height: 28px;
+  margin: 0 0 4px;
   pointer-events: none;
 }
 
@@ -2965,20 +3009,21 @@ p.product-hint {
   align-items: center;
   justify-content: center;
   height: 100%;
-  font-size: 10px;
-  line-height: 1.1;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1;
 }
 
 .facs-control-marks .control-mark.is-stack {
   flex-direction: column;
   padding: 0;
-  font-size: 7px;
-  line-height: 7px;
+  font-size: 9px;
+  line-height: 9px;
 }
 
 .facs-control-marks .control-mark.is-stack .control-mark-tag {
-  font-size: 7px;
-  line-height: 7px;
+  font-size: 9px;
+  line-height: 9px;
 }
 
 .facs-well-grid {
@@ -3019,6 +3064,12 @@ p.product-hint {
   height: 26px;
   pointer-events: none;
   line-height: 0;
+}
+
+.facs-plate.is-control .facs-check,
+.facs-plate.is-control .facs-check svg {
+  width: 23px;
+  height: 23px;
 }
 
 .facs-check svg {

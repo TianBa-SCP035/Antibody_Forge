@@ -208,6 +208,8 @@ test('B组切换为真双视图：单表挂载不平铺 OrderListCell，工作�
   assert.equal(destination.minWidth, 160)
   assert.ok(tag.defaultVisible)
   assert.equal(tag.width, 110)
+  assert.equal(tag.className, 'need-tag-column-cell')
+  assert.equal(tag.showOverflowTooltip, undefined)
   const plasmidAt = light.findIndex((col) => col.key === 'inbound_plasmid_name')
   const remarkAt = light.findIndex((col) => col.key === 'remark')
   assert.equal(remarkAt, plasmidAt + 1)
@@ -225,6 +227,42 @@ test('B组切换为真双视图：单表挂载不平铺 OrderListCell，工作�
     assert.ok(columns.SHEET_COLUMNS.some(col => col.key === key && col.edit !== 'readonly'))
     assert.ok(columns.GROUP_B_DRAWER_SECTIONS.some(section => section.fields.some(field => field.key === key)))
   }
+})
+
+test('B组工作台标签列是红否绿且字加大，空格仍空，Excel 和抽屉仍按原来改', () => {
+  const source = readFileSync(new URL('GroupBList.vue', import.meta.url), 'utf8')
+  const table = page.template.content.split('</WorkbenchTableCard>')[0]
+  const workbench = table.split('<WorkbenchSheet')[0]
+  const excel = table.split('<WorkbenchSheet')[1] || ''
+
+  assert.match(workbench, /<template #need_tag="\{ row \}">[\s\S]*?needTagText\(row\.need_tag\)[\s\S]*?group-b-need-tag[\s\S]*?needTagTone\(row\.need_tag\)/)
+  assert.doesNotMatch(excel, /#need_tag|#cell-need_tag/)
+  assert.match(workbench, /<template #status="\{ row \}">[\s\S]*?<WorkbenchStatusEditor[\s\S]*?:type="statusTone\(row\.status\)"/)
+  assert.match(source, /\.group-b-need-tag \{[\s\S]*?font-size:\s*18px;[\s\S]*?font-weight:\s*700;/)
+  assert.match(source, /\.group-b-need-tag\.is-yes \{[\s\S]*?color:\s*var\(--el-color-danger\);/)
+  assert.match(source, /\.group-b-need-tag\.is-no \{[\s\S]*?color:\s*var\(--el-color-success\);/)
+
+  assert.equal(columns.needTagText(null), '')
+  assert.equal(columns.needTagText(''), '')
+  assert.equal(columns.needTagText('  '), '')
+  assert.equal(columns.needTagTone('是'), 'yes')
+  assert.equal(columns.needTagTone('否'), 'no')
+  assert.equal(columns.needTagTone(null), '')
+  assert.equal(columns.needTagTone(''), '')
+  assert.equal(columns.statusTone('待开展'), 'info')
+  assert.equal(columns.statusTone('质粒构建中'), 'primary')
+  assert.equal(columns.statusTone('结题'), 'success')
+
+  const { vm } = pageVm({}, { rows: [sampleRow(1, { need_tag: '是' }), sampleRow(2, { need_tag: '否' }), sampleRow(3, { need_tag: null })] })
+  assert.equal(vm.needTagText(vm.list[0].need_tag), '是')
+  assert.equal(vm.needTagTone(vm.list[0].need_tag), 'yes')
+  assert.equal(vm.needTagText(vm.list[1].need_tag), '否')
+  assert.equal(vm.needTagTone(vm.list[1].need_tag), 'no')
+  assert.equal(vm.needTagText(vm.list[2].need_tag), '')
+  assert.equal(vm.needTagTone(vm.list[2].need_tag), '')
+  assert.equal(columns.SHEET_COLUMNS.find((col) => col.key === 'need_tag').edit, 'select')
+  assert.ok(columns.GROUP_B_DRAWER_SECTIONS.some((section) => section.fields.some((field) => field.key === 'need_tag')))
+  assert.equal(vm.canEditField(vm.list[0], 'need_tag'), true)
 })
 
 test('已保存的 B组列偏好只把入库质粒名称揭开一次，并放到备注前面', () => {

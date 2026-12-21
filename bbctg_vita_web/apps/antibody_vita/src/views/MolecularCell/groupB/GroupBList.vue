@@ -86,6 +86,13 @@
           <template #group_b_order_id="{ row }">
             <button type="button" class="list-code-text is-clickable" @click.stop="openDetail(row, $event)">{{ row.group_b_order_id }}</button>
           </template>
+          <template #need_tag="{ row }">
+            <span
+              v-if="needTagText(row.need_tag)"
+              class="group-b-need-tag"
+              :class="needTagTone(row.need_tag) ? `is-${needTagTone(row.need_tag)}` : ''"
+            >{{ needTagText(row.need_tag) }}</span>
+          </template>
           <template #status="{ row }">
             <WorkbenchStatusEditor
               :value="row.status"
@@ -257,6 +264,8 @@ import {
   isTerminalStatus,
   KEYWORD_KEYS,
   MANAGE_EDITABLE_KEYS,
+  needTagText,
+  needTagTone,
   SHEET_COLUMN_ORDER,
   SHEET_COLUMNS,
   statusTone,
@@ -431,6 +440,12 @@ export default {
     },
     statusTone(status) {
       return statusTone(status)
+    },
+    needTagText(value) {
+      return needTagText(value)
+    },
+    needTagTone(value) {
+      return needTagTone(value)
     },
     canEditField(row, key) {
       return canEditGroupBField(row, key, this)
@@ -944,5 +959,27 @@ export default {
   font-size: inherit;
   line-height: inherit;
   user-select: text;
+}
+
+.group-b-need-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 32px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 24px;
+}
+
+.group-b-need-tag.is-yes {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+
+.group-b-need-tag.is-no {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
 }
 </style>

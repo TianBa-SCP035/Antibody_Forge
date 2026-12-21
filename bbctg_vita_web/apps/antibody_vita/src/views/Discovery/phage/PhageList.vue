@@ -126,7 +126,7 @@ export default {
       this.detailMessage = '';
       if (!row) return;
       if (!hasAccessCode(this.userStore.userInfo, DISCOVERY_WORKBENCH_PAGE)) {
-        this.detailMessage = '没有发现工作台查看权限，仅展示当前记录的建库信息。';
+        this.detailMessage = '没有发现工作台查看权限，仅展示当前噬菌体记录的信息。';
         return;
       }
       let current = true;
@@ -510,8 +510,8 @@ export default {
       <template #before-fields>
         <p v-if="detailMessage" class="detail-message" role="status">{{ detailMessage }}</p>
       </template>
-      <template #field="{ row, field, section }">
-        <span class="drawer-readonly">{{ phageDetailValue(section.workbench ? workbenchData : row, field.key) }}</span>
+      <template #field="{ row, field }">
+        <span class="drawer-readonly">{{ phageDetailValue(field.workbench ? workbenchData : row, field.key) }}</span>
       </template>
     </WorkbenchDrawer>
     <PhageCreateDialog

@@ -23,16 +23,25 @@ test('噬菌体列表按顺序显示 26 列', () => {
   ])
 })
 
-test('详情沿用发现工作台四组字段，建库信息仅使用当前记录的四项', () => {
+test('详情按基本、小鼠、建库、淘洗分组，补充字段取当前噬菌体记录，不依赖工作台权限', () => {
   const sections = phageDetailSections(EDITOR_SECTIONS)
   assert.equal(sections[0].fields.find(field => field.key === 'project_code').label, '来源')
   assert.equal(EDITOR_SECTIONS[0].fields.find(field => field.key === 'project_code').label, '项目编号')
-  assert.deepEqual(sections.map(section => section.title), ['项目信息', '小鼠信息', '筛选信息', '日程信息', '建库信息'])
-  assert.ok(sections.slice(0, 4).every(section => section.workbench))
-  assert.deepEqual(sections[3].fields, EDITOR_SECTIONS.find(section => section.title === '日程').fields)
-  assert.deepEqual(phageDetailSections([]), [sections[4]])
-  assert.deepEqual(sections[4].fields.map(field => field.key),
-    ['target_type', 'library_code', 'effective_library_size', 'library_completed_at'])
+  assert.deepEqual(sections.map(section => section.title), ['基本信息', '小鼠信息', '建库信息', '淘洗信息'])
+  for (const [index, title] of ['项目', '小鼠'].entries()) {
+    const expected = EDITOR_SECTIONS.find(section => section.title === title).fields
+    assert.deepEqual(sections[index].fields.filter(field => field.workbench).map(field => field.key),
+      expected.map(field => field.key))
+  }
+  const local = phageDetailSections([])
+  assert.deepEqual(local.map(section => section.fields.map(field => field.label)), [
+    ['靶点类型'], ['剖鼠日期', '实验类型', '目标', '项目等级'], ['建库编号', '有效库容', '建库完成时间'],
+    ['淘洗抗原', '淘洗时间', '淘洗投入产出', '检测阳性率', '检测质控', '项目运行状态'],
+  ])
+  assert.deepEqual(sections.map(section => section.fields.filter(field => !field.workbench)),
+    local.map(section => section.fields))
+  const row = phageRow({ files: { detection_qc: ['报告.pdf', '附件.zip'] } })
+  assert.equal(phageDetailValue(row, 'detection_qc'), '报告.pdf、附件.zip')
   assert.equal(phageDetailValue({ target_name: '测试靶点' }, 'target'), '测试靶点')
   assert.equal(phageDetailValue({ mouse_count: 0 }, 'mouse_count'), '0')
   assert.equal(phageDetailValue({ screening_methods: ['甲', '乙'] }, 'screening_methods'), '甲、乙')

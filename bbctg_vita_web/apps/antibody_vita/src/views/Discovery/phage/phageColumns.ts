@@ -56,22 +56,29 @@ export const phageColumns: PhageColumn[] = [
   },
 ];
 
-const librarySection = {
-  title: '建库信息',
-  fields: phageColumns
-    .filter(({ field }) => ['target_type', 'library_code', 'effective_library_size', 'library_completed_at'].includes(field))
-    .map(({ field, label }) => ({ key: field, label })),
-};
+function recordFields(...keys: string[]) {
+  return keys.map(key => ({
+    key, label: phageColumns.find(column => column.field === key)!.label,
+  }));
+}
 
 export function phageDetailSections(sections: { title: string; fields: { key: string; label: string }[] }[]) {
-  const workbenchSections = sections
-    .filter(({ title }) => ['项目', '小鼠', '筛选', '日程'].includes(title))
-    .map(({ title, fields }) => ({
-      title: `${title}信息`,
-      fields: fields.map(field => field.key === 'project_code' ? { ...field, label: projectCodeLabel } : field),
-      workbench: true,
+  const workbenchFields = (title: string) => (sections.find(section => section.title === title)?.fields ?? [])
+    .map(field => ({
+      ...field, workbench: true, label: field.key === 'project_code' ? projectCodeLabel : field.label,
     }));
-  return [...workbenchSections, librarySection];
+  return [
+    { title: '基本信息', fields: [...workbenchFields('项目'), ...recordFields('target_type')] },
+    {
+      title: '小鼠信息',
+      fields: [...workbenchFields('小鼠'), ...recordFields('harvest_date', 'experiment_type', 'objective', 'project_level')],
+    },
+    { title: '建库信息', fields: recordFields('library_code', 'effective_library_size', 'library_completed_at') },
+    {
+      title: '淘洗信息',
+      fields: recordFields('panning_antigen', 'panning_time', 'panning_io', 'positive_rate', 'detection_qc', 'project_status'),
+    },
+  ];
 }
 
 export function phageDetailValue(data: Record<string, unknown>, key: string) {

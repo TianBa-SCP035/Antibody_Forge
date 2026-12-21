@@ -107,6 +107,15 @@ def update_record(
     return success(service.update_record(db, record_id, revision, payload, uploads, removed))
 
 
+@router.post("/{record_id}/delete", dependencies=[require("discovery.phage.delete", audit="删除噬菌体记录")])
+def delete_record(
+    record_id: int = Path(gt=0),
+    revision: str = Body(embed=True, min_length=64, max_length=64),
+    db: Session = Depends(get_db),
+) -> dict:
+    return success(service.delete_record(db, record_id, revision))
+
+
 @router.get("/files/{record_id}/{field}/{index}")
 def download(record_id: int, field: str, index: int, db: Session = Depends(get_db)) -> Response:
     path, name = service.attachment(db, record_id, field, index)

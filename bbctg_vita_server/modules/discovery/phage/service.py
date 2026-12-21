@@ -29,11 +29,12 @@ FASTA = (".fasta", ".fa", ".fna", ".faa", ".fas", ".ffn", ".frn")
 ARCHIVES = (".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2",
             ".xz", ".txz", ".zst", ".lz", ".lzma", ".cab")
 EXTENSIONS = {
-    "detection_qc": DOCUMENTS,
+    "detection_qc": DOCUMENTS + ARCHIVES,
     "sequencing_qc": (".spf", ".txt", ".clc") + FASTA + ARCHIVES,
     "ngs_qc": DOCUMENTS + (".gel",) + FASTA + ARCHIVES,
 }
 MAX_FILES = 20
+PROJECT_STATUSES = ("未开始", "进行中", "项目结题-送测单克隆", "项目结题-送测NGS", "项目结题")
 FIELDS = model_fields(DiscoveryPhage, readonly=("source_library_order_id", "display_handoff_status", *EXTENSIONS))
 PHAGE_PROJECT_CODE = replace(FIELDS["project_code"], label="来源")
 WORKBENCH_DETAIL_FIELDS = (
@@ -297,6 +298,24 @@ def update_record(
     return _save(db, row, uploads, removals)
 
 
+def delete_record(db: Session, record_id: int, revision: str) -> dict:
+    """按列表版本删除单条记录，事务提交后再清理该记录的独立附件。"""
+    row, _ = _checked_source(db, record_id, revision, "{}")
+    paths = []
+    for field in EXTENSIONS:
+        files = getattr(row, field)
+        if isinstance(files, list):
+            paths.extend(contained_path(_root(), item["key"]) for item in files)
+    db.delete(row)
+    db.commit()
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).warning("清理噬菌体附件失败，记录 %s", record_id, exc_info=True)
+    return {"id": record_id}
+
+
 def _save(
     db: Session, row: DiscoveryPhage, uploads: dict[str, list[UploadFile]], removals: dict,
     *, copy_from: DiscoveryPhage | None = None,
@@ -305,9 +324,9 @@ def _save(
     discarded: list[Path] = []
     try:
         # 旧记录未改状态时，允许保留原来的自由文本。
-        if row.project_status and row.project_status not in ("进行中", "已完成", "未开始"):
+        if row.project_status and row.project_status not in PROJECT_STATUSES:
             if inspect(row).attrs.project_status.history.has_changes():
-                raise ValueError("项目运行状态只能选择「进行中」「已完成」或「未开始」")
+                raise ValueError("项目运行状态只能选择：" + "、".join(PROJECT_STATUSES))
         for field in EXTENSIONS:
             files = uploads.get(field, [])
             indices = removals.get(field, [])

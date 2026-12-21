@@ -5,6 +5,7 @@ export const PHAGE_PAGE = 'discovery.page.phage';
 export const PHAGE_CREATE = 'discovery.phage.create';
 export const PHAGE_EDIT = 'discovery.phage.edit';
 export const PHAGE_HANDOFF = 'discovery.phage.handoff';
+export const PHAGE_DELETE = 'discovery.phage.delete';
 
 export interface PhageUploadRules {
   extensions: Record<string, string[]>;
@@ -65,6 +66,10 @@ export function updatePhageRecord(form: FormData) {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 120_000,
   });
+}
+
+export function deletePhageRecord(id: number, revision: string) {
+  return requestClient.post<{ id: number }>(`/discovery/phage/${id}/delete`, { revision });
 }
 
 export function downloadPhageFile(id: number, field: string, index: number, name: string) {

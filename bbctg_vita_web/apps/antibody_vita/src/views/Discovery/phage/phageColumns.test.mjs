@@ -83,6 +83,20 @@ test('无权限不请求工作台，快速切行不会展示上一条返回的�
   assert.equal(vm.workbenchData, null)
 })
 
+test('只读用户也可通过操作列详情与来源编号切换同一抽屉', () => {
+  const { descriptor } = parse(readFileSync(new URL('PhageList.vue', import.meta.url), 'utf8'))
+  const actions = descriptor.template.content.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)[0]
+  const detail = actions.slice(0, actions.indexOf('</ElButton>'))
+  assert.doesNotMatch(detail, /v-if=|:disabled=/)
+  assert.match(detail, /@click\.stop="toggleDetail\(row\)"[^>]*>\s*详情\s*$/)
+  const vm = { ...phagePage()('methods'), detailId: null }
+  const row = { id: 4, project_code: '' }
+  vm.toggleDetail(row)
+  assert.equal(vm.detailId, row.id)
+  vm.toggleDetail(row)
+  assert.equal(vm.detailId, null)
+})
+
 test('点击来源按记录 ID 打开抽屉，跟随当前页排序、编辑和筛选', () => {
   const section = phagePage()
   const vm = {
@@ -128,13 +142,13 @@ test('首次进入列表和候选均为空，每次新增均为独立的 26 项�
   assert.equal(phageDraft().project_code, '')
 })
 
-test('项目运行状态使用固定的三个单选项，可回填和清空', () => {
+test('项目运行状态使用固定的五个单选项，可回填和清空', () => {
   const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
   const select = descriptor.template.content.match(/<ElSelect\b[\s\S]*?<\/ElSelect>/)?.[0]
   assert.match(select, /v-else-if="column\.options"[\s\S]*v-model="draft\[column\.field\]"[\s\S]*clearable/)
   assert.doesNotMatch(select, /allow-create|multiple/)
   const status = phageColumns.find(column => column.field === 'project_status')
-  assert.deepEqual(status.options, ['进行中', '已完成', '未开始'])
+  assert.deepEqual(status.options, ['未开始', '进行中', '项目结题-送测单克隆', '项目结题-送测NGS', '项目结题'])
   for (const value of [...status.options, '']) {
     assert.equal(phagePayload(phageDraft({ project_status: value })).project_status, value)
   }
@@ -145,6 +159,7 @@ test('操作列不使用文本省略号，交接弹窗保留三个入口', () =>
   const actions = descriptor.template.content.match(/<ElTableColumn[^>]*label="操作"[\s\S]*?<\/ElTableColumn>/)?.[0]
   assert.match(actions, /:show-overflow-tooltip="false"/)
   assert.match(actions, /class="phage-actions"[\s\S]*编辑[\s\S]*记录展开[\s\S]*v-if="canHandoff"[\s\S]*交接/)
+  assert.match(actions, /v-if="canDelete"[^>]*@click\.stop="deleteRecord\(row\)"[^>]*>\s*删除/)
   const dialog = descriptor.template.content.match(/<ElDialog[\s\S]*?<\/ElDialog>/)[0]
   assert.match(dialog, /:disabled="handoffRecord.display_handoff_status === 'expanded'"\s+@click="openDisplayHandoff"\s*>噬菌体展示</)
   assert.match(dialog, /:disabled="!canHandoffLater" @click="openNgsHandoff">噬菌体NGS</)
@@ -156,6 +171,47 @@ test('操作列不使用文本省略号，交接弹窗保留三个入口', () =>
   assert.match(preview, /:loading="handingOff" @click="handoffDisplay">确定</)
   assert.match(preview, /@closed="displayRecord = null"/)
   assert.match(descriptor.styles.map(style => style.content).join(''), /\.phage-actions\s*\{[^}]*flex-wrap:\s*wrap/)
+})
+
+test('删除须授权和确认，失败不移除，成功后关闭当前详情并回退空页', async () => {
+  const calls = []
+  let confirmed = false
+  const section = phagePage({
+    PHAGE_PAGE: 'page', PHAGE_DELETE: 'delete',
+    hasAccessCode: (user, code) => user.includes(code),
+    ElMessageBox: { confirm: async () => {
+      if (!confirmed) throw new Error('cancel')
+      return 'confirm'
+    } },
+    deletePhageRecord: async (id, revision) => {
+      calls.push([id, revision])
+      if (calls.length === 1) throw new Error('conflict')
+    },
+    ElMessage: { success() {} },
+  })
+  const row = { id: 2, project_code: 'P1', revision: 'v2' }
+  const vm = {
+    ...section('methods'), deletingId: null, userStore: { userInfo: ['page'] },
+    records: [{ id: 1, project_code: 'P1' }, row], detailId: 2,
+    listQuery: { page: 2, limit: 1 }, buildQuery() { return this.listQuery },
+  }
+  const { canDelete, detailIndex, detailRow } = section('computed')
+  Object.defineProperties(vm, { canDelete: { get: canDelete }, detailIndex: { get: detailIndex }, detailRow: { get: detailRow } })
+  vm.getList()
+  assert.equal(vm.canDelete, false)
+  vm.userStore.userInfo.push('delete')
+  await vm.deleteRecord(row)
+  assert.equal(calls.length, 0)
+  confirmed = true
+  await vm.deleteRecord(row)
+  assert.equal(vm.detailRow, row)
+  assert.equal(vm.total, 2)
+  await Promise.all([vm.deleteRecord(row), vm.deleteRecord(row)])
+  assert.deepEqual(calls, [[2, 'v2'], [2, 'v2']])
+  assert.equal(vm.total, 1)
+  assert.equal(vm.listQuery.page, 1)
+  assert.equal(vm.detailId, null)
+  assert.equal(vm.rows[0].id, 1)
 })
 
 test('展示交接先预览当前行八项数据，取消不提交，重开不串行', async () => {
@@ -500,6 +556,18 @@ test('附件不以文本提交，文件名可筛选并保留原始下载顺序',
     { field: 'sequencing_qc', condition: { op: 'contains', value: '.spf' } },
     { field: 'ngs_qc', condition: { op: 'contains', value: '.pdf' } },
   ] }), [row])
+})
+
+test('查询区固定展示表单的五个项目运行状态，支持搜索，品系仍按记录取值', () => {
+  const { quickFilters } = phagePage({ phageColumns })('computed')
+  const { loadValues } = quickFilters.call({
+    quickFilterBind: { fields: [], loadValues: key => phageColumnValues(records, { field: key }) },
+  })
+  const values = (key, keyword) => Array.from(loadValues(key, { keyword }).items, item => item.value)
+  assert.deepEqual(values('project_status'), phageColumns.find(column => column.field === 'project_status').options)
+  assert.deepEqual(values('project_status', 'ngs'), ['项目结题-送测NGS'])
+  assert.deepEqual(values('project_status', '归档'), [])
+  assert.deepEqual(values('mouse_strain'), ['甲', '乙'])
 })
 
 test('靶点、品系和项目运行状态支持组合、清空和候选计数', () => {

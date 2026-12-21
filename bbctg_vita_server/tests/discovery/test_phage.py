@@ -358,6 +358,38 @@ class PhageTests(DbTestCase):
         self.assertIsNone(result["item"])
         self.assertIn("多条", result["message"])
 
+    def test_delete_requires_both_permissions_and_preserves_other_records_and_orders(self):
+        item = self.create([("detection_qc", ("report.pdf", b"report"))], target_name="甲").json()["data"]
+        other = self.expand(item).json()["data"]
+        self.permissions.append("discovery.phage.handoff")
+        handoff = self.handoff(item).json()["data"]
+        url = f"{BASE}/{item['id']}/delete"
+        body = {"revision": handoff["record"]["revision"]}
+        for codes in (["discovery.page.phage", "discovery.phage.edit"], ["discovery.phage.delete"]):
+            self.permissions[:] = codes
+            self.assertEqual(self.client.post(url, json=body).status_code, 403)
+        self.permissions[:] = ["discovery.page.phage", "discovery.phage.delete"]
+        self.assertEqual(self.client.post(url, json={"revision": item["revision"]}).status_code, 409)
+        original, _ = service.attachment(self.db, item["id"], "detection_qc", 0)
+        self.assertTrue(original.is_file())
+        response = self.client.post(url, json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(original.exists())
+        self.assertEqual(self.client.post(url, json=body).status_code, 404)
+        self.assertEqual(self.client.get(f"{BASE}/list").json()["data"]["items"], [other])
+        copied, _ = service.attachment(self.db, other["id"], "detection_qc", 0)
+        self.assertEqual(copied.read_bytes(), b"report")
+        self.assertEqual(self.db.query(MolecularLibraryOrder).one().library_order_id, handoff["library_order_id"])
+
+    def test_delete_keeps_files_if_commit_fails(self):
+        item = self.create([("sequencing_qc", ("example.txt", b"content"))]).json()["data"]
+        with patch.object(self.db, "commit", side_effect=RuntimeError("commit failed")):
+            with self.assertRaises(RuntimeError):
+                service.delete_record(self.db, item["id"], item["revision"])
+        self.db.rollback()
+        path, _ = service.attachment(self.db, item["id"], "sequencing_qc", 0)
+        self.assertEqual(path.read_bytes(), b"content")
+
     def test_edit_only_changes_selected_record_and_checks_revision(self):
         item = self.create(target_name="甲", owner="原负责人").json()["data"]
         other = self.create(target_name="乙").json()["data"]
@@ -385,23 +417,25 @@ class PhageTests(DbTestCase):
     def test_project_status_choices(self):
         self.permissions.append("discovery.phage.edit")
         self.assertEqual(self.create(project_status="其他").status_code, 422)
+        self.assertEqual(self.create(project_status="已完成").status_code, 422)
         item = self.create(project_status="未开始").json()["data"]
         self.assertEqual(item["project_status"], "未开始")
         self.assertEqual(self.update(item, project_status="其他").status_code, 422)
         item = self.update(item, project_status="进行中").json()["data"]
         self.assertEqual(item["project_status"], "进行中")
         self.assertEqual(self.expand(item, project_status="其他").status_code, 422)
-        copy = self.expand(item, project_status="已完成").json()["data"]
-        self.assertEqual(copy["project_status"], "已完成")
+        for status in ("项目结题-送测单克隆", "项目结题-送测NGS", "项目结题"):
+            copy = self.expand(item, project_status=status).json()["data"]
+            self.assertEqual(copy["project_status"], status)
         self.assertEqual(self.update(item, project_status="").json()["data"]["project_status"], "")
 
     def test_legacy_project_status_can_be_kept_when_editing(self):
         self.permissions.append("discovery.phage.edit")
-        self.db.add(DiscoveryPhage(project_code="P1", project_status="旧状态", created_by="测试员"))
+        self.db.add(DiscoveryPhage(project_code="P1", project_status="已完成", created_by="测试员"))
         self.db.commit()
         item, = self.client.get(f"{BASE}/list").json()["data"]["items"]
-        saved = self.update(item, project_status="旧状态", owner="甲").json()["data"]
-        self.assertEqual(saved["project_status"], "旧状态")
+        saved = self.update(item, project_status="已完成", owner="甲").json()["data"]
+        self.assertEqual(saved["project_status"], "已完成")
         self.assertEqual(self.expand(saved).status_code, 422)
 
     def test_edit_incomplete_handoff_keeps_creator_and_legacy_text(self):
@@ -481,6 +515,19 @@ class PhageTests(DbTestCase):
             saved = self.db.get(DiscoveryPhage, row["id"])
             self.assertTrue(all(getattr(saved, key) is None for key in fields))
 
+    def test_detection_qc_archives(self):
+        extensions = self.client.get(f"{BASE}/list").json()["data"]["upload"]["extensions"]["detection_qc"]
+        self.assertTrue({".zip", ".rar", ".7z", ".tar", ".gz"}.issubset(extensions))
+        names = ["报告.ZIP", "附件.rar", "图片.7z", "资料.tar.gz"]
+        files = [("detection_qc", (name, str(i).encode())) for i, name in enumerate(names)]
+        item = self.create(files[:2]).json()["data"]
+        self.permissions.append("discovery.phage.edit")
+        saved = self.update(item, files[2:]).json()["data"]
+        self.assertEqual(saved["files"]["detection_qc"], names)
+        url = f"{BASE}/files/{item['id']}/detection_qc"
+        for i in range(len(names)):
+            self.assertEqual(unpack_download(self.client.get(f"{url}/{i}").content), str(i).encode())
+
     def test_sequencing_attachments(self):
         names = ["a.SPF", "说明.txt", "c.FASTA", "d.clc", "e.ZIP", "f.7z", "g.rar", "h.tar.gz"]
         names.extend(["x" * 150 + ".fa"] * 12)
@@ -517,7 +564,7 @@ class PhageTests(DbTestCase):
                        {"library_completed_at": "2026-02-30 10:00:00"},
                        {"created_by": "other"}, {"ngs_qc": "file"}, {"sequencing_qc": "file"}, {"pm": "A" * 129}):
             self.assertEqual(self.create(**fields).status_code, 422)
-        for name, content in (("a.zip", b"zip"), ("b.fa", b"text"), ("c.jpg", b"")):
+        for name, content in (("a.zip.exe", b"invalid"), ("b.fa", b"text"), ("c.jpg", b""), ("d.zip", b"")):
             files = [("detection_qc", ("a.pdf", b"valid")), ("detection_qc", (name, content))]
             self.assertEqual(self.create(files).status_code, 422)
         for name, content in (("a.exe", b"invalid"), ("b.txt", b"")):
@@ -540,6 +587,7 @@ class PhageTests(DbTestCase):
         self.assertEqual(edit["parent_code"], page["code"])
         self.assertEqual(edit["action"], "edit")
         self.assertEqual(permissions["discovery.phage.handoff"]["parent_code"], page["code"])
+        self.assertEqual(permissions["discovery.phage.delete"]["parent_code"], page["code"])
         flags = {item["code"]: item for item in list_feature_flags(self.db)}
         menu = flags["menu.discovery.phage"]
         self.assertEqual(menu["config"]["parent_code"], "menu.discovery")

@@ -1,11 +1,11 @@
 <script>
 import { useUserStore } from '@vben/stores';
 import { Edit, InfoFilled, Plus } from '@element-plus/icons-vue';
-import { ElButton, ElDialog, ElEmpty, ElIcon, ElMessage, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
+import { ElButton, ElDialog, ElEmpty, ElIcon, ElMessage, ElMessageBox, ElTable, ElTableColumn, ElTooltip } from 'element-plus';
 
 import {
-  downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
-  PHAGE_CREATE, PHAGE_EDIT, PHAGE_HANDOFF, PHAGE_PAGE,
+  deletePhageRecord, downloadPhageFile, fetchPhageWorkbench, handoffPhageDisplay, listPhageRecords,
+  PHAGE_CREATE, PHAGE_DELETE, PHAGE_EDIT, PHAGE_HANDOFF, PHAGE_PAGE,
 } from '#/api/discoveryPhage';
 import { DISCOVERY_WORKBENCH_PAGE } from '#/api/discoveryWorkbench';
 import WorkbenchDrawer from '#/components/workbench/WorkbenchDrawer.vue';
@@ -47,6 +47,7 @@ export default {
       loading: false,
       createVisible: false,
       editingRecord: null,
+      deletingId: null,
       expanding: false,
       handoffRecord: null,
       handingOff: false,
@@ -82,6 +83,9 @@ export default {
     canEdit() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_EDIT);
     },
+    canDelete() {
+      return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_DELETE);
+    },
     canHandoff() {
       return hasAccessCode(this.userStore.userInfo, PHAGE_PAGE) && hasAccessCode(this.userStore.userInfo, PHAGE_HANDOFF);
     },
@@ -103,8 +107,17 @@ export default {
       ];
     },
     quickFilters() {
-      const { fields, ...bindings } = this.quickFilterBind;
-      return { ...bindings, fields: fields.filter(field => field.key !== 'target_name') };
+      const { fields, loadValues, ...bindings } = this.quickFilterBind;
+      const statuses = phageColumns.find(column => column.field === 'project_status').options;
+      return {
+        ...bindings,
+        fields: fields.filter(field => field.key !== 'target_name'),
+        loadValues(key, options) {
+          if (key !== 'project_status') return loadValues(key, options);
+          const keyword = options?.keyword?.trim().toLowerCase() || '';
+          return { items: statuses.filter(value => value.toLowerCase().includes(keyword)).map(value => ({ value })) };
+        },
+      };
     },
   },
   watch: {
@@ -216,6 +229,27 @@ export default {
     },
     toggleDetail(row) {
       this.detailId = this.detailId === row.id ? null : row.id;
+    },
+    async deleteRecord(row) {
+      if (!this.canDelete || this.deletingId !== null || this.loading) return;
+      this.deletingId = row.id;
+      try {
+        const label = [row.project_code, row.phage_code, row.target_name].filter(Boolean).join(' / ');
+        const confirmed = await ElMessageBox.confirm(
+          `确定删除噬菌体记录 #${row.id}${label ? `（${label}）` : ''} 吗？该记录及其附件将永久删除，已交接的工单不受影响。`,
+          '删除噬菌体记录',
+          { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消', closeOnClickModal: false },
+        ).catch(() => false);
+        if (!confirmed) return;
+        await deletePhageRecord(row.id, row.revision);
+        this.records = this.records.filter(item => item.id !== row.id);
+        this.getList();
+        ElMessage.success('已删除');
+      } catch {
+        // 接口错误由请求拦截器提示，保留原列表。
+      } finally {
+        this.deletingId = null;
+      }
     },
     shiftDetail(delta) {
       const next = this.rows[this.detailIndex + delta];
@@ -344,16 +378,18 @@ export default {
           </template>
         </ElTableColumn>
         <ElTableColumn
-          v-if="canEdit || canCreate || canHandoff"
           label="操作"
           fixed="right"
           align="center"
           class-name="action-column-cell"
           :show-overflow-tooltip="false"
-          :width="22 + (canEdit ? 74 : 0) + (canCreate ? 82 : 0) + (canHandoff ? 62 : 0)"
+          :width="84 + (canEdit ? 74 : 0) + (canCreate ? 82 : 0) + (canHandoff ? 62 : 0) + (canDelete ? 62 : 0)"
         >
           <template #default="{ row }">
             <div class="phage-actions">
+              <ElButton type="primary" plain size="small" :aria-expanded="detailId === row.id" @click.stop="toggleDetail(row)">
+                详情
+              </ElButton>
               <ElButton v-if="canEdit" type="primary" plain size="small" :icon="Edit" :disabled="!upload" @click.stop="openForm(row)">
                 编辑
               </ElButton>
@@ -362,6 +398,17 @@ export default {
               </ElButton>
               <ElButton v-if="canHandoff" type="success" plain size="small" :disabled="!upload || handingOff" @click.stop="handoffRecord = row">
                 交接
+              </ElButton>
+              <ElButton
+                v-if="canDelete"
+                type="danger"
+                plain
+                size="small"
+                :loading="deletingId === row.id"
+                :disabled="loading || deletingId !== null"
+                @click.stop="deleteRecord(row)"
+              >
+                删除
               </ElButton>
             </div>
           </template>

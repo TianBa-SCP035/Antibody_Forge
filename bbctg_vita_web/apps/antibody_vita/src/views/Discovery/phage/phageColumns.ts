@@ -31,7 +31,7 @@ export const phageColumns: PhageColumn[] = [
   { label: '淘洗抗原', field: 'panning_antigen', width: 128 },
   { label: '淘洗投入产出', field: 'panning_io', width: 146 },
   { label: '检测阳性率', field: 'positive_rate', width: 128 },
-  { label: '检测质控', field: 'detection_qc', width: 160, attachment: true, hint: 'Excel、PDF、图片' },
+  { label: '检测质控', field: 'detection_qc', width: 160, attachment: true, hint: 'Excel、PDF、图片及常见压缩包' },
   {
     label: '单克隆测序质控',
     field: 'sequencing_qc',
@@ -50,7 +50,10 @@ export const phageColumns: PhageColumn[] = [
     attachment: true,
     hint: 'FASTA、胶图、PDF、Excel、图片及常见压缩包',
   },
-  { label: '项目运行状态', field: 'project_status', width: 146, options: ['进行中', '已完成', '未开始'] },
+  {
+    label: '项目运行状态', field: 'project_status', width: 166,
+    options: ['未开始', '进行中', '项目结题-送测单克隆', '项目结题-送测NGS', '项目结题'],
+  },
 ];
 
 const librarySection = {

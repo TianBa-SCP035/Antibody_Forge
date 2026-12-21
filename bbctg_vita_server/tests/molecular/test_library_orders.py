@@ -2397,13 +2397,17 @@ class LibraryOrderTests(DbTestCase):
         order.effective_library_size = "登记值"
         order.received_on = date(2026, 12, 1)
         self.db.commit()
-        check = ngs_service.handoff_from_library(self.db, order.id, preview=True)
-        ngs_service.handoff_from_library(self.db, order.id, confirmed_missing=check["missing"])
+        with self.assertRaisesRegex(ValueError, "下游还没开通"):
+            ngs_service.handoff_from_library(self.db, order.id, preview=True)
+        with self.assertRaisesRegex(ValueError, "下游还没开通"):
+            ngs_service.handoff_from_library(self.db, order.id)
         self.assertIsNone(first.library_code)
         self.assertEqual(second.created_by, "工作台交接人")
-        self.assertEqual((second.library_code, second.effective_library_size, second.library_completed_at),
-                         ("S520", "登记值", datetime(2026, 12, 1)))
+        self.assertIsNone(second.library_code)
+        self.assertIsNone(second.effective_library_size)
+        self.assertIsNone(second.library_completed_at)
         self.assertEqual(self.db.query(DiscoveryPhage).count(), 2)
+        self.assertNotEqual(order.status, service.STATUS_DONE)
 
     def test_single_cell_plate_handoff_sets_discovery_status(self):
         sources = (
@@ -3832,9 +3836,6 @@ class LibraryOrderTests(DbTestCase):
         clock = patch.object(service, "today_local", return_value=date(2026, 12, 11))
         clock.start()
         self.addCleanup(clock.stop)
-        ngs_clock = patch.object(ngs_service, "today_local", return_value=date(2026, 12, 11))
-        ngs_clock.start()
-        self.addCleanup(ngs_clock.stop)
         passed = service.save(self.db, {"id": phage["id"], "qc_result": "通过", "qc_owner": "杨静"})
         self.assertEqual(passed["status"], service.STATUS_AWAIT_HANDOFF)
         self.assertEqual(passed["qc_on"], "2026-12-11")
@@ -3970,7 +3971,7 @@ class LibraryOrderTests(DbTestCase):
         self.assertEqual(group_item["cell_type"], "全细胞")
         self.assertEqual(group_item["positive_cell_count"], "1E9")
 
-        with self.assertRaisesRegex(ValueError, "还缺"):
+        with self.assertRaisesRegex(ValueError, "下游还没开通"):
             ngs_service.handoff_from_library(self.db, renamed["id"])
         ready = service.save(self.db, {
             "id": renamed["id"],
@@ -3984,14 +3985,13 @@ class LibraryOrderTests(DbTestCase):
             "notebook_no": "NB-9",
         })
         self.assertIsNone(ready["finished_at"])
-        created = ngs_service.handoff_from_library(self.db, renamed["id"], created_by="张三")
-        self.assertTrue(created["ngs_run_id"])
-        finished = self.db.get(MolecularLibraryOrder, renamed["id"])
-        self.assertEqual(finished.status, service.STATUS_DONE)
-        self.assertEqual(finished.finished_at, date(2026, 12, 11))
-        self.assertIsNone(finished.fridge_location)
-        ngs_service.handoff_from_library(self.db, renamed["id"], created_by="张三")
-        self.assertEqual(self.db.get(MolecularLibraryOrder, renamed["id"]).finished_at, date(2026, 12, 11))
+        with self.assertRaisesRegex(ValueError, "下游还没开通"):
+            ngs_service.handoff_from_library(self.db, renamed["id"], created_by="张三")
+        kept = self.db.get(MolecularLibraryOrder, renamed["id"])
+        self.assertNotEqual(kept.status, service.STATUS_DONE)
+        self.assertIsNone(kept.finished_at)
+        self.assertIsNone(kept.fridge_location)
+        self.assertEqual(self.db.query(DiscoveryNgsRun).filter_by(source_library_order_id=kept.library_order_id).count(), 0)
         bare = service.save(self.db, {"build_type": service.BUILD_POOLED_BCR, "library_code": "CE9001"})
         with self.assertRaisesRegex(ValueError, "还没有库位置"):
             ngs_service.handoff_from_library(self.db, bare["id"])

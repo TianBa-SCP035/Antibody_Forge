@@ -8,9 +8,8 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from core.errors import NotFoundError
-from models.discovery import DiscoveryNgsRun, DiscoveryPhage, DiscoverySynthesisOrder, DiscoveryWorkbench
+from models.discovery import DiscoveryNgsRun, DiscoverySynthesisOrder, DiscoveryWorkbench
 from models.molecular_cell import MolecularLibraryOrder
-from modules.discovery.phage import service as phage_service
 from modules.discovery.synthesis_progress import service as synthesis_service
 from modules.discovery.synthesis_progress.constants import ORDER_KIND_NORMAL, SUPPLY_MODE_ARRIVAL
 from modules.discovery.workbench.constants import MOUSE_STRAIN_OPTIONS
@@ -30,13 +29,11 @@ from modules.molecular_cell.library_orders.service import (
     SOURCE_EXTERNAL_SAMPLE,
     SOURCE_PLASMA_DIRECT,
     SOURCE_WHOLE_CELL_DIRECT,
-    phage_handoff_missing,
     require_closed_library_write,
 )
 from modules.molecular_cell.library_orders.service import STATUS_CANCELLED as LIBRARY_CANCELLED
-from modules.molecular_cell.library_orders.service import STATUS_DONE as LIBRARY_DONE
 from utils.batch_save import check_expected, lock_rows_by_id, parse_batch_items
-from utils.clock import now_local, today_local
+from utils.clock import now_local
 from utils.filter_values import (
     DEFAULT_RECORDED_TARGET_LIMIT,
     code_search_clause,
@@ -636,22 +633,12 @@ def handoff_from_library(
         raise ValueError("这种建库类型不能交接到 NGS测序")
     if library.status == LIBRARY_CANCELLED:
         raise ValueError("已取消的文库工单不能交接")
-    phage = None
-    missing = []
     if library.build_type == BUILD_PHAGE_DISPLAY:
-        missing = phage_handoff_missing(library)
-        query = select(DiscoveryPhage).where(DiscoveryPhage.source_library_order_id == library.library_order_id)
-        phage = db.scalar(query if preview else query.with_for_update())
-        if phage is not None and not batch and not library.received_on:
-            missing.append("交接日期（建库完成时间）")
-    elif not str(library.fridge_location or "").strip():
+        raise ValueError("下游还没开通")
+    if not str(library.fridge_location or "").strip():
         raise ValueError("还没有库位置，不能交到 NGS")
     if preview:
-        return {"missing": missing, "updates_phage": phage is not None}
-    # 弹窗打开后新出现的空项不能沿用上次确认；批量交接仍跳过缺项工单。
-    if missing and (batch or not set(missing).issubset(confirmed_missing or [])):
-        hint = "" if batch else "，请重新确认交接"
-        raise ValueError(f"还缺{'、'.join(missing)}{hint}")
+        return {"missing": [], "updates_phage": False}
     instrument_on = library.instrument_on.isoformat() if library.instrument_on else None
     source = SAMPLE_SOURCE_LABELS.get(library.sample_source or "", library.sample_source)
     cell_count = str(library.positive_cell_count or "").strip()[:1000] or None
@@ -679,19 +666,10 @@ def handoff_from_library(
         i5_sequence=_clip(library.i5_sequence, 64),
         created_by=(created_by or "").strip() or None,
     )
-    if library.build_type == BUILD_PHAGE_DISPLAY:
-        if phage is not None:
-            phage_service.fill_from_library(phage, library)
-        library.status = LIBRARY_DONE
-        if library.finished_at is None:
-            library.finished_at = today_local()
     db.add(row)
     db.commit()
     db.refresh(row)
-    result = serialize_rows(db, [row])[0]
-    if phage is not None:
-        result["phage_updated"] = True
-    return result
+    return serialize_rows(db, [row])[0]
 
 
 def handoff_to_synthesis(db: Session, row_id: int, created_by: str | None = None) -> dict[str, Any]:

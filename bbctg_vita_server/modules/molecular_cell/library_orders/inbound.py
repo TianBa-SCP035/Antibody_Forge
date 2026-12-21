@@ -282,7 +282,7 @@ def handoff_checked(
     created_by: str | None = None,
     scope: service.TypeScope = None,
 ) -> dict[str, Any]:
-    """有库位置的走现有交接。没有库位置、单细胞孔板、已取消的跳过并说明。同一张仍可交多次。"""
+    """有库位置的走现有交接。噬菌体展示、没有库位置、单细胞孔板、已取消的跳过并说明。同一张仍可交多次。"""
     if not ids:
         raise ValueError("先勾选要交到 NGS 的工单")
     if len(ids) > service.MAX_BATCH_SAVE_ITEMS:
@@ -295,7 +295,14 @@ def handoff_checked(
             skipped.append({"id": row_id, "library_code": "", "reason": f"工单 {row_id} 不存在或没有权限"})
             continue
         label = _label(row)
-        if row.build_type != service.BUILD_PHAGE_DISPLAY and not service._text_filled(row.fridge_location):
+        if row.build_type == service.BUILD_PHAGE_DISPLAY:
+            skipped.append({
+                "id": row.id,
+                "library_code": row.library_code or "",
+                "reason": f"{label} 下游还没开通",
+            })
+            continue
+        if not service._text_filled(row.fridge_location):
             skipped.append({
                 "id": row.id,
                 "library_code": row.library_code or "",

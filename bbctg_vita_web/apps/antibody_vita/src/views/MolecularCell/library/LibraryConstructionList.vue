@@ -616,7 +616,7 @@ import {
   TRANSFECTION_LIBRARY_HANDOFF,
   TRANSFECTION_PAGE,
 } from '#/api/molecularTransfection'
-import { checkLibraryHandoff, handoffLibraryToNgs, NGS_LIBRARY_HANDOFF, NGS_PAGE } from '#/api/discoveryNgs'
+import { handoffLibraryToNgs, NGS_LIBRARY_HANDOFF, NGS_PAGE } from '#/api/discoveryNgs'
 import { notifyApiError } from '#/api/errors'
 import { dateBreakRowClass } from '#/components/workbench/dateBreakRowClass'
 import AdvancedOpsBar from '#/components/AdvancedOpsBar.vue'
@@ -1495,33 +1495,27 @@ export default {
         ElMessage.warning('您没有权限交接文库工单')
         return
       }
+      if (row.build_type === BUILD_PHAGE_DISPLAY) {
+        ElMessage.warning('下游还没开通')
+        return
+      }
       if (!await this.flushEditorForAction(row)) return
       const fresh = this.list.find((item) => item.id === row.id) || row
-      let notice = '会新建一条测序单，带上建库编号、项目、靶点、PM 和小鼠品系'
-      let missing = []
-      if (fresh.build_type === 'phage_display') {
-        try {
-          const check = await checkLibraryHandoff(fresh.id)
-          missing = check.missing
-          notice = check.updates_phage
-            ? '将新建一条测序单，并在「抗体发现 → 噬菌体」回填对应记录的建库编号、有效库容和建库完成时间'
-            : '这张工单没有关联噬菌体记录，只新建测序单'
-        } catch (error) {
-          notifyApiError(error, { messages: { default: '交接信息检查失败' } })
-          return
-        }
-      } else if (!String(fresh.fridge_location || '').trim()) {
+      if (fresh.build_type === BUILD_PHAGE_DISPLAY) {
+        ElMessage.warning('下游还没开通')
+        return
+      }
+      const notice = '会新建一条测序单，带上建库编号、项目、靶点、PM 和小鼠品系'
+      if (!String(fresh.fridge_location || '').trim()) {
         ElMessage.warning('还没有库位置，不能交到 NGS')
         return
       }
       const label = fresh.library_code || fresh.library_order_id
       try {
         await ElMessageBox.confirm(
-          missing.length
-            ? `${label} 缺少：${missing.join('、')}。${notice}，缺失项不回填。仍然交接吗？`
-            : `把 ${label} 交接到 NGS测序？${notice}。同一文库可以多次交接。`,
-          missing.length ? '交接信息不完整' : '交接确认',
-          { type: 'warning', confirmButtonText: missing.length ? '仍然交接' : '交接', cancelButtonText: '取消' },
+          `把 ${label} 交接到 NGS测序？${notice}。同一文库可以多次交接。`,
+          '交接确认',
+          { type: 'warning', confirmButtonText: '交接', cancelButtonText: '取消' },
         )
       } catch {
         return
@@ -1529,14 +1523,14 @@ export default {
       if (!await this.flushEditorForAction(row)) return
       let created
       try {
-        created = await handoffLibraryToNgs(row.id, missing)
+        created = await handoffLibraryToNgs(row.id)
       } catch (error) {
         notifyApiError(error, { messages: { default: '交接失败' } })
         return
       }
       await this.getList()
       const code = created.ngs_run_id
-      const message = `已交接为测序单 ${code}${created.phage_updated ? '，已回填噬菌体记录' : ''}`
+      const message = `已交接为测序单 ${code}`
       if (!this.canViewNgs) {
         ElMessage.success(message)
         return

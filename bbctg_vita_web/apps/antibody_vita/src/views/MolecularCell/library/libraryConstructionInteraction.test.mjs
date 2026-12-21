@@ -68,68 +68,54 @@ test('Excel 点详情先保存，失败或记录已移出列表时不切行，�
   assert.deepEqual(opened, ['更新后'])
 })
 
-test('噬菌体展示单行交接说明回填记录，取消不提交，成功提示以接口为准', async () => {
+test('噬菌体展示单行交接只提示下游还没开通，不调交接接口', async () => {
   const row = { id: 7, library_code: 'S123', build_type: 'phage_display', source_discovery_id: 'D2' }
-  const prompts = []
-  const messages = []
+  const warnings = []
   const submitted = []
+  const flushed = []
   const page = list({
     list: [row], canManageRow: () => true, canViewNgs: false,
-    flushEditorForAction: async () => true, getList() {},
+    flushEditorForAction: async (item) => { flushed.push(item.id); return true }, getList() {},
   }, {
     BUILD_PLATE: 'plate_single_cell',
-    checkLibraryHandoff: async () => ({ missing: [], updates_phage: Boolean(row.source_discovery_id) }),
-    ElMessageBox: { async confirm(text) {
-      prompts.push(text)
-      if (prompts.length === 1) throw new Error('取消')
-    } },
-    ElMessage: { success: text => messages.push(text) },
+    BUILD_PHAGE_DISPLAY: 'phage_display',
+    ElMessage: { warning: text => warnings.push(text), success() {} },
+    ElMessageBox: { async confirm() { assert.fail('噬菌体展示不应弹出交接确认') } },
     async handoffLibraryToNgs(id) {
       submitted.push(id)
-      return { ngs_run_id: 'NGS-1', phage_updated: Boolean(row.source_discovery_id) }
+      return { ngs_run_id: 'NGS-1' }
     },
   })
   await page.handleDownstreamHandoff(row)
+  assert.deepEqual(warnings, ['下游还没开通'])
   assert.deepEqual(submitted, [])
-  assert.match(prompts[0], /抗体发现 → 噬菌体.*回填.*建库编号、有效库容和建库完成时间/)
-  await page.handleDownstreamHandoff(row)
-  assert.deepEqual(submitted, [7])
-  assert.match(messages[0], /已回填噬菌体记录/)
-  row.source_discovery_id = null
-  await page.handleDownstreamHandoff(row)
-  assert.match(prompts[2], /没有关联噬菌体记录/)
-  assert.equal(messages[1], '已交接为测序单 NGS-1')
+  assert.deepEqual(flushed, [])
 })
 
-test('单行交接列出工单缺项，取消不写，仍然交接只确认本次缺项', async () => {
-  const row = { id: 8, build_type: 'phage_display', library_order_id: 'LIB-DEMO' }
+test('噬菌体 NGS 单行交接仍确认后交到 NGS', async () => {
+  const row = { id: 8, build_type: 'phage_ngs', library_order_id: 'LIB-NGS', fridge_location: '3-4-4-G6' }
   const prompts = []
   const submitted = []
+  const messages = []
   const page = list({
     list: [row], canManageRow: () => true, canViewNgs: false,
     flushEditorForAction: async () => true, getList() {},
   }, {
-    async checkLibraryHandoff(id) {
-      assert.equal(id, row.id)
-      return { missing: prompts.length ? ['交接日期（建库完成时间）'] : ['有效库容', '质检人'], updates_phage: true }
-    },
-    ElMessageBox: { async confirm(text, title, options) {
-      prompts.push(text)
-      assert.equal(title, '交接信息不完整')
-      assert.equal(options.confirmButtonText, '仍然交接')
-      if (prompts.length === 1) throw new Error('取消')
+    BUILD_PHAGE_DISPLAY: 'phage_display',
+    ElMessageBox: { async confirm(text, title) {
+      prompts.push([text, title])
     } },
-    async handoffLibraryToNgs(id, missing) {
-      submitted.push([id, ...missing])
-      return { ngs_run_id: 'NGS-2', phage_updated: true }
+    ElMessage: { success: text => messages.push(text), warning() {} },
+    async handoffLibraryToNgs(id) {
+      submitted.push(id)
+      return { ngs_run_id: 'NGS-2' }
     },
   })
   await page.handoffToNgs(row)
-  assert.match(prompts[0], /LIB-DEMO.*有效库容、质检人/)
-  assert.deepEqual(submitted, [])
-  await page.handoffToNgs(row)
-  assert.match(prompts[1], /交接日期（建库完成时间）/)
-  assert.deepEqual(submitted, [[8, '交接日期（建库完成时间）']])
+  assert.match(prompts[0][0], /LIB-NGS.*交接到 NGS测序/)
+  assert.equal(prompts[0][1], '交接确认')
+  assert.deepEqual(submitted, [8])
+  assert.equal(messages[0], '已交接为测序单 NGS-2')
 })
 
 test('已有记录按原页面权限和当前路由判断，不能跳转时保留弹窗', () => {

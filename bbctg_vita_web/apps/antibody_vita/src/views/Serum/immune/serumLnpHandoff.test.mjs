@@ -36,7 +36,7 @@ test('手填弹窗和中转列表有备注，未确认行在备注栏直接填',
   assert.match(source, /v-model="manual\.remark"[\s\S]*type="textarea"[\s\S]*maxlength="1000"/)
   assert.match(source, /:disabled="manualConfirmed"/)
   assert.match(source, /:title="manualSourceKey \? '修改项目' : '加入项目'"/)
-  assert.match(source, /v-if="canEdit && row\.manual && row\.source_key"/)
+  assert.match(source, /v-if="canEdit && row\.manual && row\.source_key && !row\.deleted"/)
   const dialog = source.match(/<ElDialog[\s\S]*?<\/ElDialog>/)[0]
   assert.match(dialog, /<span>备注<\/span>/)
   assert.match(dialog, /placeholder="备注"/)
@@ -64,6 +64,10 @@ test('中转工具栏和行操作分组，两侧固定列不可拖宽，整周�
   const toolbar = source.match(/<div class="list-filter-actions">([\s\S]*?)<\/div>/)[1]
   assert.match(toolbar, /加入项目[\s\S]*确认所选[\s\S]*导出所选/)
   assert.match(source, /<WorkbenchRowActionGroup>[\s\S]*修改[\s\S]*确认[\s\S]*<\/WorkbenchRowActionGroup>/)
+  assert.match(source, /label="删除"[\s\S]*恢复[\s\S]*删除/)
+  const vue = readFileSync(new URL(filename, import.meta.url), 'utf8')
+  assert.match(vue, /handoffRowClassName/)
+  assert.match(vue, /is-deleted-row/)
   for (const side of ['left', 'right']) {
     assert.match(source, new RegExp(`<ElTableColumn [^>]*fixed="${side}"[^>]*:resizable="false"`))
   }
@@ -147,6 +151,34 @@ test('手填保存重复点击只提交一次，导出仅包含当前筛选中�
   vm.selectedKeys = ['A', 'B', 'C']
   await vm.exportVisible()
   assert.deepEqual(exported, ['C', 'B'])
+})
+
+test('未确认行可删可恢复，已删除行不导出，灰行备注不能改', async () => {
+  const deleted = []
+  const restored = []
+  const exported = []
+  const vm = handoff({
+    deleteSerumLnpHandoff: async (data) => deleted.push(data.source_key),
+    restoreSerumLnpHandoff: async (data) => restored.push(data.source_key),
+    downloadListExcel: async (load) => load(),
+    excelTimestamp: () => '',
+    exportSerumLnpHandoff: async (data) => exported.push(...data.source_keys),
+    ElMessage: { success() {}, warning() {} },
+  })
+  vm.deleting = false
+  vm.deletingKey = ''
+  const open = { source_key: 'A', can_delete: true, can_restore: false, deleted: false }
+  const gray = { source_key: 'B', can_delete: false, can_restore: true, deleted: true }
+  await vm.deleteRow(open)
+  await vm.restoreRow(gray)
+  assert.deepEqual(deleted, ['A'])
+  assert.deepEqual(restored, ['B'])
+  assert.equal(vm.canEditRemark({ source_key: 'B', confirmed: false, deleted: true }), false)
+  assert.equal(vm.canEditRemark({ source_key: 'A', confirmed: false, deleted: false }), true)
+  vm.displayRows = [open, gray, { source_key: 'C' }]
+  vm.selectedKeys = ['A', 'B', 'C']
+  await vm.exportVisible()
+  assert.deepEqual(exported, ['A', 'C'])
 })
 
 test('中转页编辑权限放行免疫方案编辑与管理员，只读访客仍只读，靶点支持已录入候选', async () => {

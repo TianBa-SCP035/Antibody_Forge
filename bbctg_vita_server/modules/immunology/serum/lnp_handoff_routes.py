@@ -116,6 +116,32 @@ def confirm_row(
     ))
 
 
+@router.post("/delete", dependencies=[
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("删除免疫LNP中转", "lnp_handoff"),
+])
+def delete_row(
+    data: ConfirmRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(handoff.delete_handoff(
+        db, data.source_key, data.week_start, actor=_viewer_name(current_user),
+    ))
+
+
+@router.post("/restore", dependencies=[
+    require(PAGE_PERMISSION), require(*EDIT_PERMISSIONS), audit_quiet("恢复免疫LNP中转", "lnp_handoff"),
+])
+def restore_row(
+    data: ConfirmRequest,
+    db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
+) -> dict:
+    return success(handoff.restore_handoff(
+        db, data.source_key, data.week_start, actor=_viewer_name(current_user),
+    ))
+
+
 @router.post("/export", dependencies=[require(PAGE_PERMISSION)])
 def export_rows(
     data: ExportRequest | None = None,

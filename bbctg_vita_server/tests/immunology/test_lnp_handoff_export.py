@@ -35,3 +35,20 @@ class HandoffExportTests(TestCase):
         sheet = build.call_args.kwargs
         index = sheet["headers"].index("项目号")
         self.assertEqual([row[index] for row in sheet["rows"]], ["C", "A"])
+
+    def test_export_skips_deleted_rows(self):
+        listed = {"items": [
+            {"source_key": "A", "project_code": "A"},
+            {"source_key": "B", "project_code": "B", "deleted": True},
+            {"source_key": "C", "project_code": "C"},
+        ]}
+        data = routes.ExportRequest(week_start="2026-12-14", source_keys=["C", "B", "A"])
+        with (
+            patch.object(handoff, "list_handoff", return_value=listed),
+            patch("utils.excel.build_list_workbook", return_value=(None, "mock.xlsx")) as build,
+            patch.object(routes, "xlsx_response"),
+        ):
+            routes.export_rows(data, db=None)
+        sheet = build.call_args.kwargs
+        index = sheet["headers"].index("项目号")
+        self.assertEqual([row[index] for row in sheet["rows"]], ["C", "A"])

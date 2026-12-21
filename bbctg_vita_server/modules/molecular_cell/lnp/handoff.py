@@ -1,6 +1,6 @@
 """免疫 LNP 下单中转。按周看方案草稿，确认后才写入每周需求，状态直接是已确认。
 
-手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。给药日期填了写入这一行 dose_date，空着就空，不从备注、项目号或方案步骤里猜。未确认行可在备注栏改备注；方案行默认带步骤备注，不带项目备注。确认后以当时备注写入每周，之后不能再改。点手填行可以再改其它字，方案带出的行其它列不能改。
+手填的常规或冲击先记成待确认，不进每周列表。确认后才改成已确认。弹窗里的字按原文存，空着就空，不从方案猜。给药日期填了写入这一行 dose_date，空着就空，不从备注、项目号或方案步骤里猜。未确认行可在备注栏改备注；方案行默认带步骤备注，不带项目备注。确认后以当时备注写入每周，之后不能再改。点手填行可以再改其它字，方案带出的行其它列不能改。未确认的方案行和手填行可以删成已删除，行还留在中转列表；恢复改回待确认。已确认不能删。已删除不能确认、不能改备注，也不进每周列表。
 """
 
 from __future__ import annotations
@@ -20,7 +20,9 @@ from modules.molecular_cell.lnp.drafts import MANUAL_KINDS, is_manual_key, manua
 from modules.molecular_cell.lnp.library_service import locations_for_target
 from modules.molecular_cell.lnp.order_service import _scheme_dicts, copy_weekly_lipid
 from modules.molecular_cell.lnp.weekly_service import (
+    DELETE_INSERT_MARK,
     HANDOFF_REMARK_STUB,
+    STATUS_DELETED,
     STATUS_DONE,
     STATUS_OPEN,
     _REMARK,
@@ -64,6 +66,21 @@ def allows_handoff(owner_name: Any, actor: str | None) -> bool:
         return True
     owner = str(owner_name or "").strip()
     return bool(owner and owner == name)
+
+
+def _is_deleted(row: _W | None) -> bool:
+    return row is not None and row.status == STATUS_DELETED
+
+
+def _handoff_flags(owner_name: Any, viewer: str | None, *, confirmed: bool, deleted: bool) -> dict[str, bool]:
+    allowed = allows_handoff(owner_name, viewer)
+    return {
+        "confirmed": confirmed,
+        "deleted": deleted,
+        "can_confirm": (not confirmed) and (not deleted) and allowed,
+        "can_delete": (not confirmed) and (not deleted) and allowed,
+        "can_restore": deleted and allowed,
+    }
 
 
 def _drafts_for(db: Session, monday: date) -> list[dict[str, Any]]:
@@ -123,6 +140,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
     for skey, draft in keyed:
         row = existing.get(skey)
         confirmed = row is not None and row.status == STATUS_DONE
+        deleted = _is_deleted(row)
         item = {
             "source_key": skey,
             "order_kind": "常规",
@@ -142,8 +160,7 @@ def list_handoff(db: Session, week_start: Any, viewer: str | None = None) -> dic
             "segment_choice": draft.get("segment_choice"),
             "remark": _scheme_remark(row, draft, confirmed, stubs.get(_stub_key(skey))),
             "antigen_name": draft.get("antigen_name"),
-            "confirmed": confirmed,
-            "can_confirm": (not confirmed) and allows_handoff(draft.get("owner_name"), viewer),
+            **_handoff_flags(draft.get("owner_name"), viewer, confirmed=confirmed, deleted=deleted),
         }
         project_id = draft.get("project_id")
         if project_id is not None and str(project_id).strip() != "":
@@ -244,6 +261,7 @@ def _manual_rows(db: Session, monday: date) -> list[_W]:
 
 def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
     confirmed = row.status == STATUS_DONE
+    deleted = _is_deleted(row)
     return {
         "source_key": row.source_key,
         "order_kind": manual_kind(row.source_key) or "常规",
@@ -264,8 +282,7 @@ def _manual_item(row: _W, viewer: str | None) -> dict[str, Any]:
         "dose_date": _shown_dose_date(row.dose_date),
         "remark": row.remark,
         "antigen_name": row.antigen_name,
-        "confirmed": confirmed,
-        "can_confirm": (not confirmed) and allows_handoff(row.owner_name, viewer),
+        **_handoff_flags(row.owner_name, viewer, confirmed=confirmed, deleted=deleted),
         "manual": True,
     }
 
@@ -363,6 +380,8 @@ def _update_manual(db: Session, data: dict[str, Any], source_key: str, actor: st
     row = db.scalar(select(_W).where(_W.source_key == source_key).with_for_update())
     if row is None or row.week_start != monday or not is_manual_key(row.source_key):
         raise ValueError("这一周没有这条")
+    if row.status == STATUS_DELETED:
+        raise ValueError("已删除不能改")
     if row.status == STATUS_DONE and "remark" in fields and fields["remark"] != row.remark:
         raise ValueError("确认后不能再改备注")
     if row.status == STATUS_DONE:
@@ -386,6 +405,8 @@ def _confirm_manual(db: Session, source_key: str, monday: date, actor: str | Non
         raise ValueError("这一周没有这条")
     if not allows_handoff(row.owner_name, actor):
         raise ForbiddenError("只能确认自己负责的行")
+    if row.status == STATUS_DELETED:
+        raise ValueError("已删除，先恢复再确认")
     if row.status == STATUS_DONE:
         return row.to_dict()
     row.status = STATUS_DONE
@@ -419,6 +440,8 @@ def save_handoff_remark(
             raise ValueError("这一周没有这条")
         if row.status == STATUS_DONE:
             raise ValueError("确认后不能再改备注")
+        if row.status == STATUS_DELETED:
+            raise ValueError("已删除不能改备注")
         row.remark = cleaned
         db.commit()
         db.refresh(row)
@@ -430,6 +453,8 @@ def save_handoff_remark(
     row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
     if row is not None and row.status == STATUS_DONE:
         raise ValueError("确认后不能再改备注")
+    if row is not None and row.status == STATUS_DELETED:
+        raise ValueError("已删除不能改备注")
     stored = _override_remark(cleaned)
     if row is None:
         stub_key = _stub_key(wanted)
@@ -461,15 +486,18 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
     lock_queue(db, _W)
     row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
     stub = db.scalar(select(_W).where(_W.source_key == _stub_key(wanted)).with_for_update())
+    if row is not None and row.status == STATUS_DELETED:
+        raise ValueError("已删除，先恢复再确认")
     if row is not None and row.status == STATUS_DONE:
         return row.to_dict()
     created = row is None
+    from_delete_insert = (not created) and row.confirmed_by == DELETE_INSERT_MARK
     if created:
         row = _W(source_key=wanted, week_start=monday, status=STATUS_DONE)
         db.add(row)
     clear_yield = not created and _yield_inputs_changed(row, draft)
     _apply_draft(row, draft, locations_for_target(db, draft.get("target_name")))
-    if created:
+    if created or from_delete_insert:
         copy_weekly_lipid(db, row)
     if clear_yield:
         row.mrna_amount = None
@@ -485,13 +513,110 @@ def confirm_handoff(db: Session, source_key: Any, week_start: Any, actor: str | 
     row.confirmed_by = name or None
     row.confirmed_at = now_local()
     push_yield(db, row)
-    if created:
-        db.flush()
-        from modules.molecular_cell.menu_unread.service import remember_new
-        remember_new(db, "lnp_weekly", row.id)
+    db.flush()
+    from modules.molecular_cell.menu_unread.service import remember_new
+    remember_new(db, "lnp_weekly", row.id)
     db.commit()
     db.refresh(row)
     return row.to_dict()
+
+
+def _listed_item(db: Session, monday: date, source_key: str, viewer: str | None) -> dict[str, Any]:
+    listed = list_handoff(db, monday.isoformat(), viewer=viewer)
+    item = next((entry for entry in listed["items"] if entry.get("source_key") == source_key), None)
+    if item is None:
+        raise ValueError("这一周没有这条")
+    return item
+
+
+def _fill_scheme_row(db: Session, row: _W, draft: dict[str, Any]) -> None:
+    _apply_draft(row, draft, locations_for_target(db, draft.get("target_name")))
+    copy_weekly_lipid(db, row)
+    row.rna_kind = _clamp_weekly("rna_kind", draft.get("rna_kind"))
+    row.segment_choice = _clamp_weekly("segment_choice", draft.get("segment_choice"))
+
+
+def delete_handoff(db: Session, source_key: Any, week_start: Any, actor: str | None = None) -> dict[str, Any]:
+    """未确认行标成已删除，不物理删。方案行还没有每周行时按原来源键插入一行。"""
+    monday = _handoff_monday(week_start)
+    wanted = _clamp_weekly("source_key", source_key)
+    name = (actor or "").strip()
+    if not name:
+        raise ValueError("先登录再删除")
+    if not wanted:
+        raise ValueError("这一周没有这条")
+    if is_manual_key(wanted):
+        lock_queue(db, _W)
+        row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+        if row is None or row.week_start != monday or not is_manual_key(row.source_key):
+            raise ValueError("这一周没有这条")
+        if not allows_handoff(row.owner_name, name):
+            raise ForbiddenError("只能删除自己负责的行")
+        if row.status == STATUS_DONE:
+            raise ValueError("确认后不能删除")
+        if row.status != STATUS_DELETED:
+            row.status = STATUS_DELETED
+            db.commit()
+            db.refresh(row)
+        return _manual_item(row, name)
+    draft = next((item for skey, item in _keyed(_drafts_for(db, monday)) if skey == wanted), None)
+    if draft is None:
+        raise ValueError("这一周没有这条")
+    if not allows_handoff(draft.get("owner_name"), name):
+        raise ForbiddenError("只能删除自己负责的行")
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+    if row is not None and row.status == STATUS_DONE:
+        raise ValueError("确认后不能删除")
+    if row is None:
+        row = _W(source_key=wanted, week_start=monday, status=STATUS_DELETED, confirmed_by=DELETE_INSERT_MARK)
+        db.add(row)
+        _fill_scheme_row(db, row, draft)
+        stub = db.scalar(select(_W).where(_W.source_key == _stub_key(wanted)).with_for_update())
+        if stub is not None and stub.remark is not None:
+            row.remark = stub.remark
+    elif row.status != STATUS_DELETED:
+        row.status = STATUS_DELETED
+    db.commit()
+    return _listed_item(db, monday, wanted, name)
+
+
+def restore_handoff(db: Session, source_key: Any, week_start: Any, actor: str | None = None) -> dict[str, Any]:
+    """已删除改回待确认。不另起一行，其它列不动。"""
+    monday = _handoff_monday(week_start)
+    wanted = _clamp_weekly("source_key", source_key)
+    name = (actor or "").strip()
+    if not name:
+        raise ValueError("先登录再恢复")
+    if not wanted:
+        raise ValueError("这一周没有这条")
+    if is_manual_key(wanted):
+        lock_queue(db, _W)
+        row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+        if row is None or row.week_start != monday or not is_manual_key(row.source_key):
+            raise ValueError("这一周没有这条")
+        if not allows_handoff(row.owner_name, name):
+            raise ForbiddenError("只能恢复自己负责的行")
+        if row.status != STATUS_DELETED:
+            raise ValueError("还没删除，不用恢复")
+        row.status = STATUS_OPEN
+        db.commit()
+        db.refresh(row)
+        return _manual_item(row, name)
+    draft = next((item for skey, item in _keyed(_drafts_for(db, monday)) if skey == wanted), None)
+    if draft is None:
+        raise ValueError("这一周没有这条")
+    if not allows_handoff(draft.get("owner_name"), name):
+        raise ForbiddenError("只能恢复自己负责的行")
+    lock_queue(db, _W)
+    row = db.scalar(select(_W).where(_W.source_key == wanted).with_for_update())
+    if row is None or row.week_start != monday:
+        raise ValueError("这一周没有这条")
+    if row.status != STATUS_DELETED:
+        raise ValueError("还没删除，不用恢复")
+    row.status = STATUS_OPEN
+    db.commit()
+    return _listed_item(db, monday, wanted, name)
 
 
 _EXPORT_COLUMNS = (
@@ -517,22 +642,32 @@ def export_handoff(db: Session, week_start: Any, source_keys: Any, *, require_al
     from utils.excel import build_list_workbook
 
     listed = list_handoff(db, week_start)
+    deleted_keys = {
+        item["source_key"]
+        for item in listed["items"]
+        if item.get("source_key") and item.get("deleted")
+    }
+    live_items = [item for item in listed["items"] if not item.get("deleted")]
     by_key = {
         item["source_key"]: item
-        for item in listed["items"]
+        for item in live_items
         if item.get("source_key")
     }
+    requested = [
+        raw for raw in (source_keys or [])
+        if str(raw or "").strip() not in deleted_keys
+    ]
     chosen: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for raw in source_keys or []:
+    for raw in requested:
         key = str(raw or "").strip()
         if not key or key in seen or key not in by_key:
             continue
         seen.add(key)
         chosen.append(by_key[key])
     if require_all and (
-        len(chosen) != len(source_keys or [])
-        or sum(item.get("source_key") in seen for item in listed["items"]) != len(chosen)
+        len(chosen) != len(requested)
+        or sum(item.get("source_key") in seen for item in live_items) != len(chosen)
     ):
         raise ValueError("所选记录与本周列表不一致，请刷新后重新勾选导出")
     if not chosen:

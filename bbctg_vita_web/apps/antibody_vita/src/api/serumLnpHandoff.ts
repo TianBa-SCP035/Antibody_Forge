@@ -10,6 +10,14 @@ export function confirmSerumLnpHandoff(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/confirm`, data, skipGlobalErrorHandler);
 }
 
+export function deleteSerumLnpHandoff(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/delete`, data, skipGlobalErrorHandler);
+}
+
+export function restoreSerumLnpHandoff(data: Record<string, unknown>) {
+  return requestClient.post(`${BASE}/restore`, data, skipGlobalErrorHandler);
+}
+
 export function addSerumLnpHandoff(data: Record<string, unknown>) {
   return requestClient.post(`${BASE}/manual`, data, skipGlobalErrorHandler);
 }

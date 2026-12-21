@@ -34,7 +34,7 @@ class HandoffPermissionTests(unittest.TestCase):
                 self.assertEqual(error.exception.status_code, 403)
 
     def test_manual_and_confirm_require_page_and_allowed_edit_code(self):
-        for path in ("/manual", "/confirm", "/remark"):
+        for path in ("/manual", "/confirm", "/remark", "/delete", "/restore"):
             for allowed in (
                 [PAGE, EDIT],
                 [PAGE, "serum.project.edit"],

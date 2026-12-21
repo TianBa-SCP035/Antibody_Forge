@@ -1,4 +1,4 @@
-"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示，周一刷新也不删。管理人可以单独删掉一行。杨静、梁晓东、李婉绮可以把已确认驳回成待确认，行不删。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
+"""每周 LNP 需求。列表只出已确认。库里的未确认行留着，不在这页显示，周一刷新也不删。中转删掉的行状态是已删除，这页不显示，周一刷新也不改。管理人可以单独删掉一行。杨静、梁晓东、李婉绮可以把已确认驳回成待确认，行不删。负责人从免疫方案写入。每周页的确认码只能确认自己负责且未确认的行。确认后方案字段不可改。"""
 
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ from modules.molecular_cell.lnp.order_service import (
     _choose_order,
     _scheme_dicts,
     attach_order_components,
+    copy_weekly_lipid,
     reverse_single_mrna,
 )
 from modules.molecular_cell.module_manage import reject_remark_change
@@ -79,7 +80,10 @@ _C = MolecularMrnaCheckout
 _CHECKOUT_NOS_LIMIT = 2000
 STATUS_OPEN = "待确认"
 STATUS_DONE = "已确认"
+STATUS_DELETED = "已删除"
 STATUS_OPTIONS = (STATUS_OPEN, STATUS_DONE)
+# 方案行删除时新插入的每周行。首次确认要抄下单脂质。驳回会清掉确认人，不会带这个记号。
+DELETE_INSERT_MARK = "handoff-delete-insert"
 HANDOFF_REMARK_STUB = "handoff-remark|"
 # 显示名已核对唯一：杨静 id 42 / BJ1404，梁晓东 id 863 / BJ2300。
 CONFIRMED_ONLY_NAMES = frozenset({"杨静", "梁晓东"})
@@ -118,6 +122,11 @@ def is_handoff_remark_stub(source_key: Any) -> bool:
 
 def _without_remark_stubs(rows: list[_W]) -> list[_W]:
     return [row for row in rows if not is_handoff_remark_stub(row.source_key)]
+
+
+def _weekly_work_rows(rows: list[_W]) -> list[_W]:
+    """质控、得率、出库只处理还在每周流程里的行。备注占位和中转已删除的行跳过。"""
+    return [row for row in _without_remark_stubs(rows) if row.status != STATUS_DELETED]
 
 
 def parse_week_start(value: Any) -> date:
@@ -175,7 +184,7 @@ def _apply_draft(row: _W, draft: dict[str, Any], stock_location: str | None) -> 
 
 
 def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]:
-    """刷新库里已有的未确认行。不新建、不删除。已确认的行不改。阶段以「冲击」开头的步骤不写入。"""
+    """刷新库里已有的未确认行。不新建、不删除。已确认和已删除的行不改。阶段以「冲击」开头的步骤不写入。"""
     monday = week_start or _current_monday()
     lock_queue(db, _W)
     projects, mice, antigens, steps = _scheme_dicts(db)
@@ -196,7 +205,7 @@ def generate_week(db: Session, week_start: date | None = None) -> dict[str, int]
                 existing_by_key[skey] = row
         if row is None:
             continue
-        if row.status == STATUS_DONE:
+        if row.status in (STATUS_DONE, STATUS_DELETED):
             unchanged += 1
             continue
         location = locations_for_target(db, draft.get("target_name"))
@@ -276,10 +285,11 @@ def _stats(db: Session, data: dict[str, Any], monday: date, viewer: str | None =
 
 
 def fill_blank_owners(db: Session, monday: date) -> None:
-    """未确认且负责人为空的行，按当周草稿补上。已确认的不改。对不上或负责人为空仍空着。"""
+    """未确认且负责人为空的行，按当周草稿补上。已确认和已删除的不改。对不上或负责人为空仍空着。"""
     rows = _without_remark_stubs(list(db.scalars(select(_W).where(
         _W.week_start == monday,
         _W.status != STATUS_DONE,
+        _W.status != STATUS_DELETED,
         ~_W.source_key.like("manual|%"),
         or_(_W.owner_name.is_(None), _W.owner_name == ""),
     )).all()))
@@ -322,14 +332,14 @@ def week_progress(db: Session, monday: date) -> dict[str, Any]:
     """按免疫中转站这一周的方案课题计，同一负责人放一起。
 
     还没写入每周表的也算未确认。每周行是已确认才算确认；没有这一行，或这一行不是已确认，都算未确认。
-    手填不计入。不按每周表里多出来的行计。
+    中转已删除的方案行不计入。手填不计入。不按每周表里多出来的行计。
     """
     from modules.molecular_cell.lnp.handoff import list_handoff
 
     buckets: dict[str, list[int]] = {}
     blank = 0
     for item in list_handoff(db, monday.isoformat()).get("items") or []:
-        if item.get("manual"):
+        if item.get("manual") or item.get("deleted"):
             continue
         done = bool(item.get("confirmed"))
         text = str(item.get("owner_name") or "").strip()
@@ -583,13 +593,20 @@ def confirm(db: Session, data: dict[str, Any], confirmed_by: str | None = None) 
         raise NotFoundError(MISSING_ROW)
     if row.status == STATUS_DONE:
         raise ValueError("已经确认，不能再改")
+    if row.status == STATUS_DELETED:
+        raise ValueError("已删除，先恢复再确认")
     if is_manual_key(row.source_key):
         raise ValueError("手填的行要在免疫LNP下单中转确认")
     if not _owns(row, confirmed_by):
         raise ForbiddenError("只能确认自己负责的行")
+    if row.confirmed_by == DELETE_INSERT_MARK:
+        copy_weekly_lipid(db, row)
     row.status = STATUS_DONE
     row.confirmed_by = (confirmed_by or "").strip() or None
     row.confirmed_at = now_local()
+    db.flush()
+    from modules.molecular_cell.menu_unread.service import remember_new
+    remember_new(db, "lnp_weekly", row.id)
     db.commit()
     db.refresh(row)
     return row.to_dict()
@@ -608,6 +625,7 @@ def _pending_query(monday: date, name: str):
         .options(load_only(
             _W.id, _W.source_key, _W.updated_at, _W.status, _W.owner_name,
             _W.project_code, _W.dose_date, _W.target_name, _W.species,
+            _W.antigen_name, _W.lipid, _W.confirmed_by,
         ))
         .where(
             _W.week_start == monday,
@@ -667,10 +685,15 @@ def confirm_batch(
         db.rollback()
         raise ConflictError("待确认范围已变化，未确认任何行，请重新预览")
     now = now_local()
+    from modules.molecular_cell.menu_unread.service import remember_new
     for row in rows:
+        if row.confirmed_by == DELETE_INSERT_MARK:
+            copy_weekly_lipid(db, row)
         row.status = STATUS_DONE
         row.confirmed_by = name
         row.confirmed_at = now
+        db.flush()
+        remember_new(db, "lnp_weekly", row.id)
     db.commit()
     return {"confirmed": len(rows), "week_start": monday.isoformat()}
 
@@ -689,7 +712,10 @@ def save_remark(db: Session, data: dict[str, Any], *, can_manage_remark: bool = 
     row.remark = cleaned
     db.commit()
     db.refresh(row)
-    return row.to_dict()
+    payload = row.to_dict()
+    if payload.get("confirmed_by") == DELETE_INSERT_MARK:
+        payload["confirmed_by"] = None
+    return payload
 
 
 def delete_row(db: Session, row_id: int) -> dict[str, int]:
@@ -987,7 +1013,7 @@ def import_qc(db: Session, content: bytes, filename: str, week_start: Any) -> di
     indexes = _header_indexes(numbered[0][1], QC_IMPORT_HEADERS)
     monday = parse_week_start(week_start)
     lock_queue(db, _W)
-    existing = _without_remark_stubs(list(
+    existing = _weekly_work_rows(list(
         db.scalars(select(_W).where(_W.week_start == monday).with_for_update()).all()
     ))
     grouped: dict[tuple[str, date, str, str], list[_W]] = {}
@@ -1107,7 +1133,7 @@ def _formula_plans(items: list[dict[str, Any]]) -> tuple[list[tuple[str, str | N
 
 def list_formulas(db: Session, week_start: Any) -> dict[str, Any]:
     monday = parse_week_start(week_start)
-    week_rows = _without_remark_stubs(list(db.scalars(
+    week_rows = _weekly_work_rows(list(db.scalars(
         select(_W).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
     ).all()))
     week_lipids: list[str] = []
@@ -1161,7 +1187,7 @@ def calculate_week(db: Session, week_start: Any, formulas: list[dict[str, Any]] 
     monday = parse_week_start(week_start)
     saved = save_formulas(db, formulas) if formulas is not None else {"formula_errors": []}
     lock_queue(db, _W)
-    rows = _without_remark_stubs(list(db.scalars(
+    rows = _weekly_work_rows(list(db.scalars(
         select(_W).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
     ).all()))
     drafts = _draft_map(db, monday)
@@ -1533,10 +1559,10 @@ def checkout_week(db: Session, week_start: Any, applicant: str | None = None) ->
     drafts = _draft_map(db, monday)
     row_ids = [
         int(row_id)
-        for row_id, source_key in db.execute(
-            select(_W.id, _W.source_key).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
+        for row_id, source_key, status in db.execute(
+            select(_W.id, _W.source_key, _W.status).where(_W.week_start == monday).order_by(_W.dose_date.asc(), _W.id.asc())
         ).all()
-        if not is_handoff_remark_stub(source_key)
+        if not is_handoff_remark_stub(source_key) and status != STATUS_DELETED
     ]
     created = 0
     notes: list[dict[str, Any]] = []

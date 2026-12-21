@@ -1443,11 +1443,19 @@ class LnpServiceTests(DbTestCase):
         self.db.refresh(pending)
         self.assertEqual(pending.status, "待确认")
         self.assertEqual(pending.concentration, "待")
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-P1-RELIPID", source_key="regular:P1", order_kind="常规",
+            project_code="P1", target_name="VISTA", antigen_name="hMLCmRNA-LNP(SM102+AA)",
+            single_amount="37", species="人", status="未开始", lipid="驳回后新脂",
+        ))
+        self.db.commit()
         again = handoff.confirm_handoff(self.db, P1_WEEK_KEY, "2026-12-07", actor="李婉绮")
         self.assertEqual(again["id"], row_id)
         self.assertEqual(again["status"], "已确认")
         self.assertEqual(again["confirmed_by"], "李婉绮")
         self.assertIsNotNone(again["confirmed_at"])
+        self.db.refresh(row)
+        self.assertEqual(row.lipid, "SM102+AA")
         reopened = list(self.db.scalars(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == P1_WEEK_KEY)))
         self.assertEqual([item.id for item in reopened], [row_id])
         self.db.refresh(row)
@@ -1470,6 +1478,183 @@ class LnpServiceTests(DbTestCase):
             select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"])
         ))
         self.assertEqual(len(manuals), 1)
+
+    def test_handoff_delete_and_restore_keeps_row_off_weekly(self):
+        self._scheme()
+        self.db.add(SerumImmProject(experiment_id="E-OTHER", project_code="P-OTHER", target_name="PD1", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-OTHER", group_id="G1", mouse_count="4", cage_position="笼乙"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-OTHER", antigen_id="A1", antigen_name="x-LNP", antigen_type="LNP", species="鼠",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-OTHER", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="2ug", injection_volume="50ul", date_actual="2026-12-10",
+        ))
+        self.db.add(MolecularLnpOrder(
+            lnp_order_id="LNP-P1-DEL", source_key="regular:P1", order_kind="常规",
+            project_code="P1", target_name="VISTA", antigen_name="hMLCmRNA-LNP(SM102+AA)",
+            single_amount="37", species="人", status="未开始", lipid="下单脂质",
+        ))
+        self.db.commit()
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        by_code = {item["project_code"]: item for item in listed["items"]}
+        scheme = by_code["P1"]
+        other = by_code["P-OTHER"]
+        self.assertTrue(scheme["can_delete"])
+        self.assertFalse(scheme["deleted"])
+        self.assertIsNone(self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"])))
+
+        with self.assertRaises(ForbiddenError):
+            handoff.delete_handoff(self.db, other["source_key"], "2026-12-07", actor="李婉绮的同事")
+        as_owner = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        owner_other = next(item for item in as_owner["items"] if item["project_code"] == "P-OTHER")
+        self.assertTrue(owner_other["can_delete"])
+        self.assertFalse(next(item for item in as_owner["items"] if item["project_code"] == "P1")["can_delete"])
+
+        handoff.save_handoff_remark(self.db, scheme["source_key"], "2026-12-07", "中转改过", actor="李婉绮")
+        deleted = handoff.delete_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertTrue(deleted["deleted"])
+        self.assertFalse(deleted["confirmed"])
+        self.assertFalse(deleted["can_confirm"])
+        self.assertTrue(deleted["can_restore"])
+        row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"]))
+        self.assertEqual(row.status, "已删除")
+        self.assertEqual(row.project_code, "P1")
+        self.assertEqual(row.remark, "中转改过")
+        self.assertFalse(str(row.source_key).startswith("handoff-remark|"))
+        kept = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        kept_scheme = next(item for item in kept["items"] if item["project_code"] == "P1")
+        self.assertTrue(kept_scheme["deleted"])
+        self.assertEqual(kept_scheme["remark"], "中转改过")
+        self.assertEqual(len(kept["items"]), 2)
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.assertNotIn("P1", [item["project_code"] for item in weekly["items"]])
+        progress = weekly_service.week_progress(self.db, date(2026, 12, 7))
+        owners = {item["owner_name"]: item for item in progress["owners"]}
+        self.assertNotIn("李婉绮", owners)
+        self.assertEqual(owners["王五"]["pending"], 1)
+
+        with self.assertRaisesRegex(ValueError, "先恢复再确认"):
+            handoff.confirm_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        with self.assertRaisesRegex(ValueError, "先恢复再确认"):
+            weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="李婉绮")
+        with self.assertRaisesRegex(ValueError, "已删除不能改备注"):
+            handoff.save_handoff_remark(self.db, scheme["source_key"], "2026-12-07", "灰行", actor="李婉绮")
+        with self.assertRaisesRegex(ValueError, "没有可导出的行"):
+            handoff.export_handoff(self.db, "2026-12-07", [scheme["source_key"]], require_all=True)
+        output, _filename = handoff.export_handoff(
+            self.db, "2026-12-07", [scheme["source_key"], other["source_key"]],
+        )
+        exported = [cell.value for cell in load_workbook(output).active["B"][1:]]
+        self.assertEqual(exported, ["P-OTHER"])
+
+        before_amount = row.single_amount
+        self.db.execute(update(SerumImmStep).where(SerumImmStep.group_id == "G1").values(antigen_dose="100"))
+        self.db.commit()
+        generated = weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.assertGreaterEqual(generated["unchanged"], 1)
+        self.db.refresh(row)
+        self.assertEqual(row.status, "已删除")
+        self.assertEqual(row.single_amount, before_amount)
+        row.owner_name = None
+        self.db.commit()
+        weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        self.db.refresh(row)
+        self.assertIsNone(row.owner_name)
+        self.assertEqual(row.status, "已删除")
+
+        weekly_service.calculate_week(self.db, "2026-12-07")
+        self.db.refresh(row)
+        self.assertIsNone(row.mrna_amount)
+        formulas = weekly_service.list_formulas(self.db, "2026-12-07")
+        self.assertFalse(any(item.get("in_week") for item in formulas["items"]))
+        checkout = weekly_service.checkout_week(self.db, "2026-12-07", applicant="杨静")
+        self.assertFalse(any(note.get("project_code") == "P1" for note in checkout.get("notes") or []))
+        twin = MolecularLnpWeekly(
+            source_key="qc-twin",
+            week_start=date(2026, 12, 7),
+            project_code=row.project_code,
+            dose_date=row.dose_date,
+            target_name=row.target_name,
+            species=row.species,
+            status="已确认",
+        )
+        self.db.add(twin)
+        self.db.commit()
+        headers = ["要打的日期", "项目编号", "靶点", "种属", "包封率", "质控浓度", "粒径"]
+        saved = weekly_service.import_qc(self.db, _xlsx(headers, [[
+            row.dose_date, row.project_code, row.target_name, row.species, "9", None, None,
+        ]]), "qc.xlsx", "2026-12-07")
+        self.assertTrue(saved["written"])
+        self.db.refresh(twin)
+        self.assertEqual(twin.qc_encapsulation, "9")
+        self.db.refresh(row)
+        self.assertIsNone(row.qc_encapsulation)
+
+        with self.assertRaises(ForbiddenError):
+            handoff.restore_handoff(self.db, scheme["source_key"], "2026-12-07", actor="王五")
+        restored = handoff.restore_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertFalse(restored["deleted"])
+        self.assertTrue(restored["can_confirm"])
+        self.assertEqual(restored["remark"], "中转改过")
+        self.db.refresh(row)
+        self.assertEqual(row.status, "待确认")
+        remarked = weekly_service.save_remark(self.db, {"id": row.id, "remark": "恢复后备注"}, can_manage_remark=True)
+        self.assertIsNone(remarked.get("confirmed_by"))
+        weekly_service.generate_week(self.db, date(2026, 12, 7))
+        self.db.refresh(row)
+        self.assertEqual(row.status, "待确认")
+        confirmed = weekly_service.confirm(self.db, {"id": row.id}, confirmed_by="李婉绮")
+        self.assertEqual(confirmed["status"], "已确认")
+        self.db.refresh(row)
+        self.assertEqual(row.lipid, "下单脂质")
+        self.assertEqual(row.confirmed_by, "李婉绮")
+        pending = self.db.scalar(select(MolecularMenuPending).filter_by(
+            module_key="lnp_weekly", kind="order", entity_id=row.id,
+        ))
+        self.assertIsNotNone(pending)
+        with self.assertRaisesRegex(ValueError, "确认后不能删除"):
+            handoff.delete_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        weekly_service.reject_row(self.db, confirmed["id"], job_no="BJ1308")
+        again = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        reopened = next(item for item in again["items"] if item["project_code"] == "P1")
+        self.assertTrue(reopened["can_delete"])
+        handoff.delete_handoff(self.db, scheme["source_key"], "2026-12-07", actor="李婉绮")
+        self.db.refresh(row)
+        self.assertEqual(row.status, "已删除")
+
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "常规",
+            "project_code": "P-MAN",
+            "owner_name": "王五",
+            "single_amount": "3",
+            "remark": "手填备注",
+        }, actor="王五")
+        with self.assertRaises(ForbiddenError):
+            handoff.delete_handoff(self.db, added["source_key"], "2026-12-07", actor="赵六")
+        manual_deleted = handoff.delete_handoff(self.db, added["source_key"], "2026-12-07", actor="王五")
+        self.assertTrue(manual_deleted["deleted"])
+        self.assertEqual(manual_deleted["remark"], "手填备注")
+        with self.assertRaisesRegex(ValueError, "已删除不能改"):
+            handoff.add_manual(self.db, {
+                "source_key": added["source_key"],
+                "week_start": "2026-12-07",
+                "order_kind": "常规",
+                "project_code": "P-MAN2",
+            }, actor="王五")
+        listed_manual = handoff.list_handoff(self.db, "2026-12-07", viewer="李婉绮")
+        gray = next(item for item in listed_manual["items"] if item["source_key"] == added["source_key"])
+        self.assertTrue(gray["deleted"])
+        self.assertTrue(gray["can_restore"])
+        restored_manual = handoff.restore_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+        self.assertFalse(restored_manual["deleted"])
+        self.assertEqual(restored_manual["project_code"], "P-MAN")
+        manuals = list(self.db.scalars(
+            select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"])
+        ))
+        self.assertEqual(len(manuals), 1)
+        self.assertEqual(manuals[0].status, "待确认")
 
     def test_weekly_list_shows_everyone_and_confirm_only_own_rows(self):
         self._scheme()

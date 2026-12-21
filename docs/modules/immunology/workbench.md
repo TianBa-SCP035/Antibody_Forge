@@ -168,7 +168,7 @@
 
 菜单在免疫下，路由 `/serum/lnp-handoff`（路由名 `SerumLnpHandoff`），标题「免疫LNP下单中转」。不新登记页面权限和菜单开关，沿用 `serum.page.detail` 和 `menu.serum.list`。样式与免疫实验列表相同：大号表、浅底表头。表头固定在这一页上方，往下看后面的行时表头还在，行在表内滚动。
 
-只有 `serum.page.detail` 时可查询、看待确认或已确认状态、勾选和导出，点手填行不打开弹窗。加入项目、修改手填行、单条和批量确认在具备 `serum.page.detail` 的同时，还须具备 `serum.lnp_handoff.edit`、`serum.project.edit` 或 `serum.project.edit_all` 之一。超管沿用普通编辑权限规则，所有人仍受下述记录限制。
+只有 `serum.page.detail` 时可查询、看待确认、已确认或已删除状态、勾选和导出，点手填行不打开弹窗。加入项目、修改手填行、单条和批量确认、删除和恢复在具备 `serum.page.detail` 的同时，还须具备 `serum.lnp_handoff.edit`、`serum.project.edit` 或 `serum.project.edit_all` 之一。超管沿用普通编辑权限规则，所有人仍受下述记录限制。
 
 先对整周数据筛选和排序，再在前端分页，每页可选 20、50、100、200 或 500 条。切周、改表头筛选或排序、改每页条数都会回到第一页。翻页保留勾选，表头全选覆盖当前筛选结果的所有页，工具栏显示其中的已选数。可编辑时另显示可确认数，点「加入项目」打开手填弹窗，手填行只点操作列的「修改」打开同一弹窗，普通单元格可拖选复制；宽屏双列，窄屏单列。
 
@@ -182,7 +182,9 @@
 
 免疫负责人只能确认负责人显示名等于自己的行。显示名是李婉绮的可以确认所有人。第一列每一行都有勾选，包括不能确认的行。能确认的行勾上以后可以一次批量确认；没有 `can_confirm` 的行可以勾上导出，确认所选不会确认它们。没有批量接口，逐条调用确认，全部结束后只刷新一次列表。某一条失败会点出哪一条，列表以这次刷新为准，刷新前不把失败行画成已确认。确认后按这份草稿写入 `molecular_lnp_weekly`，状态直接是已确认。没确认的不出现在每周需求推送，杨静、梁晓东和其他人一样。不使用、也不放宽 `molecular.lnp_weekly.confirm`。已经确认的行再点确认，不改单次免疫量、脂质、包封率、质控浓度、粒径、备注。
 
-「导出所选」只把当前这一周、表头筛完之后还留在列表上、并且已经勾上的行写成 Excel。没勾的不进表。列顺序是类型、项目号、靶点、免疫种属、免疫总量、佐剂、LNP定容体积、免疫负责人、免疫只数、笼位、脂质体、其它添加组分、RNA种类、区段选择。备注不导。操作列不导，实验 ID 不出现。权限仍是 `serum.page.detail`，不新加权限码。
+操作列后面单独一列「删除」。方案行和手填行未确认时都能删、都能恢复。负责人只能删、恢复自己的行，显示名是李婉绮的可以删、恢复所有人。接口同样按 `allows_handoff` 拦。已确认不能删。每周页驳回回到待确认后还能再删。点删不物理删行：已有每周行把 `status` 写成已删除；方案行还没有每周行时，按原来的 `source_key` 插入一行，状态已删除，能从当周草稿带的带上，带不上就空。不用 `handoff-remark|` 当删除标记。删了行还留在中转列表，整行灰、文字中划线，这一列按钮变恢复。方案行和手填行都这样。点恢复改回待确认。已删除的行不进每周需求推送。确认接口遇到已删除直接拒绝，必须先恢复。导出和批量确认跳过已删除。灰行备注不能改，手填行也不能再改其它字。不加列，不改免疫方案，旧行不回填。
+
+「导出所选」只把当前这一周、表头筛完之后还留在列表上、并且已经勾上的行写成 Excel。没勾的不进表。已删除的行即使勾上也不进表。列顺序是类型、项目号、靶点、免疫种属、免疫总量、佐剂、LNP定容体积、免疫负责人、免疫只数、笼位、脂质体、其它添加组分、RNA种类、区段选择。备注不导。操作列不导，实验 ID 不出现。权限仍是 `serum.page.detail`，不新加权限码。
 
 同一周内翻页保留勾选。导出和确认所选按当前筛选结果跨页处理，筛选隐藏的勾选行不参与，切周清空勾选。导出时服务端复核本周所选来源键，有记录已不可用时整次提示重新选择，不返回缺行的文件。确认所选时如有类型不一致的提示，取消或关闭提示不会提交任何一行；继续确认后仍逐条反馈。
 
@@ -190,6 +192,8 @@
 |---|---|---|
 | POST | `/api/serum/lnp-handoff/list` | `serum.page.detail`。可传 `week_start`，不传就是当周。含本周手填行 |
 | POST | `/api/serum/lnp-handoff/manual` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。手填类型、给药日期、项目号、靶点（可走 `/api/serum/recorded_targets` 联想免疫已录入靶点，也可手填）、免疫种属、免疫总量、佐剂、LNP定容体积、免疫负责人、免疫只数、笼位、脂质体、其它添加组分、RNA种类、区段选择、备注。给药日期可空，填了写入 `dose_date`，空着就空，非法日期拒绝。可带 `week_start`。带已有手填行的 `source_key` 就是改这一行，方案行拒绝。已确认手填行不能再改备注 |
-| POST | `/api/serum/lnp-handoff/remark` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key` 和 `remark`，可带 `week_start`。只改未确认行的中转备注，方案行和手填行都可以。确认后拒绝。不写回步骤或项目备注 |
-| POST | `/api/serum/lnp-handoff/confirm` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key`，可带 `week_start`。方案行确认时以中转备注栏当时的字写入每周备注 |
-| POST | `/api/serum/lnp-handoff/export` | `serum.page.detail`。body 带 `week_start` 和勾选行的 `source_keys`。只导出这一周里这些键还在的行，顺序跟传入的键。没勾的不传 |
+| POST | `/api/serum/lnp-handoff/remark` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key` 和 `remark`，可带 `week_start`。只改未确认行的中转备注，方案行和手填行都可以。确认后拒绝。已删除拒绝。不写回步骤或项目备注 |
+| POST | `/api/serum/lnp-handoff/confirm` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key`，可带 `week_start`。方案行确认时以中转备注栏当时的字写入每周备注。已删除拒绝，须先恢复 |
+| POST | `/api/serum/lnp-handoff/delete` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key`，可带 `week_start`。未确认行标成已删除，不物理删。负责人只能删自己的，李婉绮可以删所有人。已确认拒绝 |
+| POST | `/api/serum/lnp-handoff/restore` | `serum.page.detail` 且（`serum.lnp_handoff.edit`、`serum.project.edit`、`serum.project.edit_all` 之一），`audit_quiet`。body 带 `source_key`，可带 `week_start`。已删除改回待确认。负责人只能恢复自己的，李婉绮可以恢复所有人 |
+| POST | `/api/serum/lnp-handoff/export` | `serum.page.detail`。body 带 `week_start` 和勾选行的 `source_keys`。只导出这一周里这些键还在的行，顺序跟传入的键。没勾的不传。已删除跳过 |

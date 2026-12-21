@@ -7,7 +7,7 @@
     />
 
     <div class="filter-strip list-filter-controls">
-      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" aria-label="选择周次" :disabled="confirming || adding" @change="onWeekChange">
+      <ElSelect v-model="weekStart" class="week-pick" placeholder="周" aria-label="选择周次" :disabled="confirming || adding || deleting" @change="onWeekChange">
         <ElOption v-for="item in weeks" :key="item.start" :label="item.label" :value="item.start" />
       </ElSelect>
       <ElInput
@@ -25,13 +25,13 @@
         跨页已选 {{ selectedCount }} 条<template v-if="canEdit">，可确认 {{ visibleSelectedCount }} 条</template>
       </span>
       <div class="list-filter-actions">
-        <ElButton v-if="canEdit" class="list-filter-action-button" plain :icon="Plus" :disabled="adding || confirming" @click="openManual">加入项目</ElButton>
+        <ElButton v-if="canEdit" class="list-filter-action-button" plain :icon="Plus" :disabled="adding || confirming || deleting" @click="openManual">加入项目</ElButton>
         <ElButton
           v-if="canEdit"
           class="list-filter-action-button"
           type="primary"
           :icon="CircleCheck"
-          :disabled="adding || confirming || !visibleSelectedCount"
+          :disabled="adding || confirming || deleting || !visibleSelectedCount"
           :loading="confirming && !confirmingKey"
           @click="confirmSelected"
         >
@@ -59,6 +59,7 @@
         stripe
         class="list-data-table"
         :empty-text="tableEmptyText"
+        :row-class-name="handoffRowClassName"
         :header-cell-class-name="headerCellClassName"
         @header-click="onTableHeaderClick"
       >
@@ -190,12 +191,12 @@
           <template #default="{ row }">
             <WorkbenchRowActionGroup>
               <ElButton
-                v-if="canEdit && row.manual && row.source_key"
+                v-if="canEdit && row.manual && row.source_key && !row.deleted"
                 class="list-table-action-btn"
                 type="primary"
                 :icon="Edit"
                 plain
-                :disabled="adding || confirming"
+                :disabled="adding || confirming || deleting"
                 @click.stop="onManualRow(row)"
               >
                 修改
@@ -207,15 +208,44 @@
                 :icon="CircleCheck"
                 plain
                 :loading="confirmingKey === row.source_key"
-                :disabled="adding || (confirming && confirmingKey !== row.source_key)"
+                :disabled="adding || deleting || (confirming && confirmingKey !== row.source_key)"
                 @click.stop="confirmRow(row)"
               >
                 确认
               </ElButton>
               <span v-else-if="row.confirmed" class="done-text">已确认</span>
+              <span v-else-if="row.deleted" class="done-text">已删除</span>
               <span v-else-if="!canEdit" class="done-text">待确认</span>
               <span v-else class="done-text" title="当前账号不能确认此行">待确认</span>
             </WorkbenchRowActionGroup>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="canEdit" label="删除" width="96" align="center" fixed="right" :resizable="false" class-name="delete-column-cell">
+          <template #default="{ row }">
+            <ElButton
+              v-if="canEdit && row.can_restore"
+              class="list-table-action-btn"
+              type="primary"
+              :icon="RefreshLeft"
+              plain
+              :loading="deletingKey === row.source_key"
+              :disabled="adding || confirming || (deleting && deletingKey !== row.source_key)"
+              @click.stop="restoreRow(row)"
+            >
+              恢复
+            </ElButton>
+            <ElButton
+              v-else-if="canEdit && row.can_delete"
+              class="list-table-action-btn"
+              type="danger"
+              :icon="Delete"
+              plain
+              :loading="deletingKey === row.source_key"
+              :disabled="adding || confirming || (deleting && deletingKey !== row.source_key)"
+              @click.stop="deleteRow(row)"
+            >
+              删除
+            </ElButton>
           </template>
         </ElTableColumn>
       </ElTable>
@@ -332,7 +362,7 @@
 </template>
 
 <script>
-import { CircleCheck, Download, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { CircleCheck, Delete, Download, Edit, Plus, Refresh, RefreshLeft, Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@vben/stores'
 
 import {
@@ -352,7 +382,7 @@ import {
 
 import { notifyApiError, resolveUserMessage } from '#/api/errors'
 import { fetchSerumRecordedTargets } from '#/api/serum'
-import { addSerumLnpHandoff, confirmSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff, saveSerumLnpHandoffRemark } from '#/api/serumLnpHandoff'
+import { addSerumLnpHandoff, confirmSerumLnpHandoff, deleteSerumLnpHandoff, exportSerumLnpHandoff, fetchSerumLnpHandoff, restoreSerumLnpHandoff, saveSerumLnpHandoffRemark } from '#/api/serumLnpHandoff'
 import OrderListCell, { useOrderListDetailSession } from '#/views/MolecularCell/OrderListCell.vue'
 import { hasAccessCode } from '#/utils/accessCode'
 import { isoDate, mondayKey, mondayOf, weekRangeLabel } from '#/utils/calendarWeek'
@@ -488,10 +518,12 @@ export default {
     const detailSession = useOrderListDetailSession()
     return {
       CircleCheck,
+      Delete,
       Download,
       Edit,
       Plus,
       Refresh,
+      RefreshLeft,
       Search,
       detailSession,
       rnaKindPresets: ['mRNA', 'mRNA加尾', 'mRNA-3340', 'mRNA加尾-3340', 'CircRNA', 'saRNA'],
@@ -509,6 +541,8 @@ export default {
       loading: false,
       confirming: false,
       confirmingKey: '',
+      deleting: false,
+      deletingKey: '',
       adding: false,
       exporting: false,
       manualOpen: false,
@@ -649,6 +683,9 @@ export default {
       this.persistListFilters?.()
     },
     weekLabel,
+    handoffRowClassName({ row }) {
+      return row?.deleted ? 'is-deleted-row' : ''
+    },
     listFilterExtras() {
       return { weekStart: this.weekStart }
     },
@@ -767,7 +804,7 @@ export default {
       this.$router.push({ path: '/serum/detail', query: { id: row.project_id } })
     },
     canEditRemark(row) {
-      return Boolean(this.canEdit && row?.source_key && !row.confirmed && !this.confirming && !this.adding)
+      return Boolean(this.canEdit && row?.source_key && !row.confirmed && !row.deleted && !this.confirming && !this.adding && !this.deleting)
     },
     remarkMaps() {
       if (!(this.remarkBaseline instanceof Map)) this.remarkBaseline = new Map()
@@ -829,7 +866,7 @@ export default {
       this.manualOpen = true
     },
     onManualRow(row) {
-      if (!this.canEdit || this.adding || this.confirming || !row?.manual || !row.source_key) return
+      if (!this.canEdit || this.adding || this.confirming || this.deleting || !row?.manual || !row.source_key || row.deleted) return
       this.manualSourceKey = row.source_key
       this.manualConfirmed = Boolean(row.confirmed)
       this.manual = manualFromRow(row)
@@ -867,8 +904,8 @@ export default {
     async exportVisible() {
       const picked = new Set(this.selectedKeys)
       const sourceKeys = this.displayRows
+        .filter((row) => row.source_key && picked.has(row.source_key) && !row.deleted)
         .map((row) => row.source_key)
-        .filter((key) => key && picked.has(key))
       if (!sourceKeys.length) {
         ElMessage.warning(this.displayRows.some((row) => row.source_key) ? '先勾选要导出的行' : '没有可导出的行')
         return
@@ -897,7 +934,7 @@ export default {
       return this.confirmRows(this.confirmableRows.filter((row) => picked.has(row.source_key)))
     },
     async confirmRows(list) {
-      if (!this.canEdit || this.adding) return
+      if (!this.canEdit || this.adding || this.deleting) return
       const targets = (list || []).filter((row) => row && row.can_confirm && row.source_key)
       if (!targets.length || this.confirming) return
       this.remarkMaps()
@@ -953,6 +990,31 @@ export default {
       }
       ElMessage.success(targets.length > 1 ? `已确认 ${targets.length} 条` : '已确认')
     },
+    deleteRow(row) {
+      return this.markHandoffRow(row, 'delete')
+    },
+    restoreRow(row) {
+      return this.markHandoffRow(row, 'restore')
+    },
+    async markHandoffRow(row, action) {
+      if (!this.canEdit || this.adding || this.confirming || this.deleting || !row?.source_key) return
+      if (action === 'delete' && !row.can_delete) return
+      if (action === 'restore' && !row.can_restore) return
+      this.deleting = true
+      this.deletingKey = row.source_key
+      try {
+        const payload = { source_key: row.source_key, week_start: this.weekStart }
+        if (action === 'restore') await restoreSerumLnpHandoff(payload)
+        else await deleteSerumLnpHandoff(payload)
+        await this.getList()
+        ElMessage.success(action === 'restore' ? '已恢复' : '已删除')
+      } catch (error) {
+        notifyApiError(error, { messages: { default: action === 'restore' ? '恢复失败' : '删除失败' } })
+      } finally {
+        this.deleting = false
+        this.deletingKey = ''
+      }
+    },
   },
 }
 </script>
@@ -995,9 +1057,22 @@ export default {
   overflow: hidden;
 }
 
-.handoff-table-card :deep(.action-column-cell .cell) {
+.handoff-table-card :deep(.action-column-cell .cell),
+.handoff-table-card :deep(.delete-column-cell .cell) {
   padding: 0 6px;
   white-space: nowrap;
+}
+
+.handoff-table-card :deep(.el-table__body tr.is-deleted-row > td.el-table__cell),
+.handoff-table-card :deep(.el-table--striped .el-table__body tr.is-deleted-row.el-table__row--striped > td.el-table__cell),
+.handoff-table-card :deep(.el-table__body tr.is-deleted-row:hover > td.el-table__cell),
+.handoff-table-card :deep(.el-table__body tr.is-deleted-row.hover-row > td.el-table__cell) {
+  background-color: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+}
+
+.handoff-table-card :deep(.el-table__body tr.is-deleted-row > td.el-table__cell:not(.action-column-cell):not(.delete-column-cell) .cell) {
+  text-decoration: line-through;
 }
 
 .list-table-action-btn + .done-text {

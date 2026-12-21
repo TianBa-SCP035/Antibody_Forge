@@ -99,7 +99,7 @@ def inbound_from_parts(conc: Any, volume: Any, tubes: Any) -> str | None:
 
 
 def tube_volume_from_mrna(single: Decimal | None, conc: Any) -> str | None:
-    """单管体积 ul = 单次 mRNA ug × 1000 ÷ 浓度 ng/ul。浓度空或不是正数就空。"""
+    """单管体积 ul = 单管质量 ug × 1000 ÷ 浓度 ng/ul。浓度空或不是正数就空。"""
     if single is None or single <= 0:
         return None
     number = parse_quantity(conc)

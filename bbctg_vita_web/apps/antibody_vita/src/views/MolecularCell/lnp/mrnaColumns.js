@@ -71,10 +71,16 @@ export const FIELDS = defineFields({
     list: { show: true, minWidth: 104 },
     sheet: { width: 104 },
   },
+  tube_mass: {
+    label: '单管质量',
+    max: 64,
+    list: { show: true, minWidth: 104 },
+    sheet: { width: 104 },
+  },
   tube_volume: {
     label: '单管体积',
     list: { show: true, minWidth: 104 },
-    sheet: readonly('单管体积按单次 mRNA 量和浓度计算', 104),
+    sheet: readonly('单管体积按单管质量和浓度计算', 104),
   },
   tube_count: {
     label: '管数',
@@ -124,6 +130,7 @@ const SHEET_KEYS = [
   'location_text',
   'order_qty',
   'conc',
+  'tube_mass',
   'tube_volume',
   'tube_count',
   'total_volume',
@@ -144,6 +151,7 @@ export const SHEET_EDITABLE = new Set([
   'location_text',
   'order_qty',
   'conc',
+  'tube_mass',
   'inbound_total',
   'total_volume',
 ])
@@ -152,5 +160,5 @@ export const HEADER_MENU_COLUMNS = headerMenuColumns(FIELDS)
 export const SHEET_COLUMNS = sheetColumns(FIELDS, SHEET_KEYS)
 export const MRNA_WORKBENCH_REMARK = workbenchColumns(FIELDS, ['remark'])[0]
 export const SHEET_COLUMN_ORDER = createColumnOrder('mrnaLibrarySheet.v1', SHEET_COLUMNS, {
-  placeMissingAfter: { mrna_category: 'library_no', total_volume: 'tube_count' },
+  placeMissingAfter: { mrna_category: 'library_no', tube_mass: 'conc', total_volume: 'tube_count' },
 })

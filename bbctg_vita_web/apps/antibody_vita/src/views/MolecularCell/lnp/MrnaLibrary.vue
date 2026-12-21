@@ -124,6 +124,7 @@
         <ElTableColumn prop="location_text" label="库存位置" min-width="192" show-overflow-tooltip />
         <ElTableColumn prop="order_qty" label="下单量" min-width="100" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="conc" label="入库浓度" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
+        <ElTableColumn prop="tube_mass" label="单管质量" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="tube_volume" label="单管体积" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="tube_count" label="管数" width="80" align="right" class-name="num-col-cell" show-overflow-tooltip />
         <ElTableColumn prop="total_volume" label="总体积" min-width="104" align="right" class-name="num-col-cell" show-overflow-tooltip />
@@ -469,7 +470,7 @@ const QC_KINDS = ['mRNA胶图', '线性胶图', 'mRNA转染流式结果']
 const GEL_KINDS = new Set(['mRNA胶图', '线性胶图'])
 
 const KEYWORD_FIELDS = new Set(['project_code', 'library_no', 'mrna_category', 'target_name', 'species', 'segment', 'batch_no'])
-const QUANTITY_FIELDS = new Set(['conc', 'inbound_total', 'total_volume'])
+const QUANTITY_FIELDS = new Set(['conc', 'tube_mass', 'inbound_total', 'total_volume'])
 const ORDER_QTY_KEYS = new Set(['project_code', 'target_name', 'species', 'segment'])
 
 export default {
@@ -610,6 +611,7 @@ export default {
           fields: [
             { key: 'order_qty', label: '下单量 (ug)' },
             { key: 'conc', label: '入库浓度 (ng/ul)' },
+            { key: 'tube_mass', label: '单管质量 (ug)' },
             { key: 'inbound_total', label: '入库总量 (ug)' },
             { key: 'tube_volume', label: '单管体积 (ul)' },
             { key: 'tube_count', label: '管数' },
@@ -753,7 +755,7 @@ export default {
     savedFieldKeys(fields) {
       const keys = new Set(fields.flatMap((key) => this.drawerValueKeys(key)))
       if (fields.some((key) => ORDER_QTY_KEYS.has(key) || QUANTITY_FIELDS.has(key))) {
-        for (const key of ['order_qty', 'tube_volume', 'tube_count', 'total_volume', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
+        for (const key of ['order_qty', 'mrna_category', 'tube_mass', 'tube_volume', 'tube_count', 'total_volume', 'inbound_total', 'stock_total', 'stock_alert']) keys.add(key)
       }
       if (fields.some((key) => QUANTITY_FIELDS.has(key))) {
         keys.add('locations')

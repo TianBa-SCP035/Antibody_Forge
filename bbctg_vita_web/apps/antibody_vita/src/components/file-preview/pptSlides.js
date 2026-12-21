@@ -13,6 +13,16 @@ const SHOWABLE = {
   svg: 'image/svg+xml',
 }
 
+export function fitSlideFrame(panelWidth, panelHeight, slideWidth, slideHeight) {
+  const sw = Math.max(1, Number(slideWidth) || 1)
+  const sh = Math.max(1, Number(slideHeight) || 1)
+  const pw = Number(panelWidth)
+  const ph = Number(panelHeight)
+  if (!(pw > 0) || !(ph > 0)) return { width: sw, height: sh, scale: 1 }
+  const scale = Math.min(1, pw / sw, ph / sh)
+  return { width: sw * scale, height: sh * scale, scale }
+}
+
 export function readPptSlides(input) {
   try {
     const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || [])

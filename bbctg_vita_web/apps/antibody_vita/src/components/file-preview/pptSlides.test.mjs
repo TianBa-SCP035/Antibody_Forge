@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import { strToU8, zipSync } from 'fflate'
 
-import { readPptSlides } from './pptSlides.js'
+import { fitSlideFrame, readPptSlides } from './pptSlides.js'
 
 const PNG = Uint8Array.from(Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -490,6 +491,49 @@ function buildDifatPpt() {
   makeSlide('大', false).copy(file, at(dataStart + 1))
   return file
 }
+
+test('预览栏比幻灯片窄或矮时整页缩小，不裁右边和上边', () => {
+  const deck = readPptSlides(samplePptx())
+  const narrow = fitSlideFrame(400, 800, deck.width, deck.height)
+  assert.ok(narrow.scale < 1)
+  assert.ok(narrow.scale === 400 / deck.width)
+  assert.ok(narrow.width <= 400)
+  assert.ok(narrow.height <= 800)
+  assert.ok(Math.abs(narrow.width / narrow.height - deck.width / deck.height) < 1e-9)
+  assert.ok(Math.abs(narrow.width - deck.width * narrow.scale) < 1e-6)
+  assert.ok(Math.abs(narrow.height - deck.height * narrow.scale) < 1e-6)
+
+  const short = fitSlideFrame(1000, 200, deck.width, deck.height)
+  assert.ok(short.scale < 1)
+  assert.ok(short.scale === 200 / deck.height)
+  assert.ok(short.width <= 1000)
+  assert.ok(short.height <= 200)
+  assert.ok(Math.abs(short.width / short.height - deck.width / deck.height) < 1e-9)
+
+  const roomy = fitSlideFrame(2000, 2000, deck.width, deck.height)
+  assert.equal(roomy.scale, 1)
+  assert.deepEqual([roomy.width, roomy.height], [deck.width, deck.height])
+
+  for (const item of deck.slides.flatMap((slide) => slide.items)) {
+    if (item.x < 0 || item.y < 0 || item.x + item.w > deck.width + 1 || item.y + item.h > deck.height + 1) {
+      throw new Error(`SLIDE_ITEM_OUT ${item.type} ${item.x},${item.y},${item.w},${item.h} deck ${deck.width}x${deck.height}`)
+    }
+    assert.ok((item.x + item.w) * narrow.scale <= narrow.width + 1)
+    assert.ok((item.y + item.h) * narrow.scale <= narrow.height + 1)
+  }
+})
+
+test('预览组件按幻灯片宽高整页容纳，不再压进栏宽后裁切', () => {
+  const source = readFileSync(new URL('./PptSlidePreview.vue', import.meta.url), 'utf8')
+  assert.match(source, /--slide-w/)
+  assert.match(source, /--slide-h/)
+  assert.match(source, /100cqw/)
+  assert.match(source, /100cqh/)
+  assert.match(source, /object-fit:\s*contain/)
+  const fill = source.match(/object-fit:\s*fill/)
+  if (fill) throw new Error(`PPT_PREVIEW_STILL_FILLS ${fill[0]}`)
+  if (source.includes('aspectRatio:')) throw new Error('PPT_PREVIEW_STILL_ASPECT_RATIO')
+})
 
 test('不是演示文稿时不预览', () => {
   assert.equal(readPptSlides(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8])), null)

@@ -33,33 +33,39 @@ function runStyle(run) {
   <div class="ppt-deck">
     <section v-for="(slide, index) in deck.slides" :key="index" class="ppt-page">
       <p class="ppt-page-label">第 {{ index + 1 }} 页</p>
-      <div
-        class="ppt-frame"
-        :style="{ aspectRatio: `${deck.width || 1} / ${deck.height || 1}`, background: slide.fill }"
-      >
+      <div class="ppt-stage">
         <div
-          v-for="(item, itemIndex) in slide.items"
-          :key="itemIndex"
-          class="ppt-item"
-          :class="item.type === 'text' ? `is-${item.valign || 'top'}` : ''"
-          :style="itemStyle(item)"
+          class="ppt-frame"
+          :style="{
+            background: slide.fill,
+            '--slide-w': deck.width || 1,
+            '--slide-h': deck.height || 1,
+          }"
         >
-          <img v-if="item.type === 'image'" :src="item.url" alt="" />
-          <table v-else-if="item.type === 'table'">
-            <tbody>
-              <tr v-for="(row, rowIndex) in item.rows" :key="rowIndex">
-                <td v-for="(cell, cellIndex) in row" :key="cellIndex" :style="runStyle({ size: 14 })">{{ cell }}</td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-else class="ppt-text" :style="{ textAlign: item.align || 'left' }">
-            <p
-              v-for="(para, paraIndex) in item.paragraphs"
-              :key="paraIndex"
-              :style="{ textAlign: para.align || item.align || 'left' }"
-            >
-              <span v-for="(run, runIndex) in para.runs" :key="runIndex" :style="runStyle(run)">{{ run.text }}</span>
-            </p>
+          <div
+            v-for="(item, itemIndex) in slide.items"
+            :key="itemIndex"
+            class="ppt-item"
+            :class="item.type === 'text' ? `is-${item.valign || 'top'}` : ''"
+            :style="itemStyle(item)"
+          >
+            <img v-if="item.type === 'image'" :src="item.url" alt="" />
+            <table v-else-if="item.type === 'table'">
+              <tbody>
+                <tr v-for="(row, rowIndex) in item.rows" :key="rowIndex">
+                  <td v-for="(cell, cellIndex) in row" :key="cellIndex" :style="runStyle({ size: 14 })">{{ cell }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="ppt-text" :style="{ textAlign: item.align || 'left' }">
+              <p
+                v-for="(para, paraIndex) in item.paragraphs"
+                :key="paraIndex"
+                :style="{ textAlign: para.align || item.align || 'left' }"
+              >
+                <span v-for="(run, runIndex) in para.runs" :key="runIndex" :style="runStyle(run)">{{ run.text }}</span>
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -69,8 +75,11 @@ function runStyle(run) {
 
 <style scoped>
 .ppt-deck {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   width: 100%;
+  height: 100%;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -78,11 +87,13 @@ function runStyle(run) {
 }
 
 .ppt-page {
-  padding: 12px 12px 0;
-}
-
-.ppt-page:last-child {
-  padding-bottom: 12px;
+  box-sizing: border-box;
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  min-height: 0;
+  padding: 12px;
 }
 
 .ppt-page-label {
@@ -91,9 +102,20 @@ function runStyle(run) {
   font-size: 12px;
 }
 
+.ppt-stage {
+  container-type: size;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
 .ppt-frame {
   position: relative;
-  width: 100%;
+  box-sizing: border-box;
+  /* 与 fitSlideFrame 同一算法：栏比幻灯片窄或矮时整页缩小，不放大超过 sldSz，不裁右边或上边 */
+  width: min(calc(var(--slide-w) * 1px), 100cqw, calc(100cqh * var(--slide-w) / var(--slide-h)));
+  height: min(calc(var(--slide-h) * 1px), 100cqh, calc(100cqw * var(--slide-h) / var(--slide-w)));
   overflow: hidden;
   border: 1px solid var(--el-border-color);
   container-type: size;
@@ -101,7 +123,7 @@ function runStyle(run) {
 
 .ppt-item {
   position: absolute;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .ppt-item img,
@@ -112,7 +134,8 @@ function runStyle(run) {
 
 .ppt-item img {
   display: block;
-  object-fit: fill;
+  object-fit: contain;
+  object-position: center;
 }
 
 .ppt-item table {

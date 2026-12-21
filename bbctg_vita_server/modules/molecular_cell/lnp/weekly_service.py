@@ -537,7 +537,7 @@ def display_prep_volume(value: Any) -> str | None:
 
 
 def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) -> None:
-    """按当周这一步带出定容体积、区段选择和其它添加组分。不写库。对不上留空。已确认行的其它列不动。"""
+    """方案行按当周这一步带出定容体积、区段选择和其它添加组分。手填行定容体积留库里存的数。不写库。对不上留空。已确认行的其它列不动。"""
     if not items:
         return
     projects, mice, antigens, steps = _scheme_dicts(db)
@@ -550,7 +550,8 @@ def _attach_prep_volume(db: Session, items: list[dict[str, Any]], monday: date) 
     for item in items:
         draft = by_key.get(item.get("source_key"))
         if draft is None:
-            item["lnp_prep_volume"] = None
+            if not is_manual_key(item.get("source_key")):
+                item["lnp_prep_volume"] = None
             item["segment_choice"] = None
             item["other_component"] = None
             continue

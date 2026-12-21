@@ -2129,9 +2129,11 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(saved["confirmed_by"], "李婉绮")
         weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
         shown = next(item for item in weekly["items"] if item["project_code"] == "P-HAND2")
-        self.assertIsNone(shown["lnp_prep_volume"])
+        self.assertEqual(shown["lnp_prep_volume"], "1ul")
         self.assertIsNone(shown["segment_choice"])
         self.assertEqual(shown["lipid"], "ALC")
+        self.db.refresh(row)
+        self.assertEqual(row.lnp_prep_volume, "1ul")
         kept = handoff.add_manual(self.db, {
             "source_key": edited["source_key"],
             "week_start": "2026-12-07",
@@ -2149,6 +2151,53 @@ class LnpServiceTests(DbTestCase):
         self.assertEqual(row.confirmed_by, "李婉绮")
         self.assertEqual(row.concentration, "保持")
         self.assertEqual(row.remark, "注")
+
+    def test_weekly_manual_prep_volume_reads_stored_value(self):
+        self.db.add(SerumImmProject(experiment_id="E-S", project_code="P-SCHEME", target_name="OX40L", owner="王五"))
+        self.db.add(SerumImmMouse(experiment_id="E-S", group_id="G1", mouse_count="10", cage_position="方案笼"))
+        self.db.add(SerumImmAntigen(
+            experiment_id="E-S", antigen_id="A1", antigen_name="OX40L-LNP", antigen_type="LNP", species="人",
+        ))
+        self.db.add(SerumImmStep(
+            experiment_id="E-S", group_id="G1", antigen_id="A1", stage_name="一免",
+            antigen_dose="10ug", injection_volume="100ul", date_actual="2026-12-08",
+            lnp_prep_volume="20/50", lipid_name="ALC", other_component="ATP", segment_choice="（1-100）",
+        ))
+        self.db.commit()
+
+        listed = handoff.list_handoff(self.db, "2026-12-07", viewer="王五")
+        scheme = next(item for item in listed["items"] if item["project_code"] == "P-SCHEME")
+        handoff.confirm_handoff(self.db, scheme["source_key"], "2026-12-07", actor="王五")
+
+        added = handoff.add_manual(self.db, {
+            "week_start": "2026-12-07",
+            "order_kind": "冲击",
+            "project_code": "P-HAND",
+            "target_name": "CD70",
+            "species": "人",
+            "single_amount": "120",
+            "lnp_prep_volume": "20/50",
+            "other_component": "ATP",
+            "segment_choice": "（1-100）",
+            "lipid": "ALC",
+        }, actor="李婉绮")
+        handoff.confirm_handoff(self.db, added["source_key"], "2026-12-07", actor="李婉绮")
+
+        weekly = weekly_service.get_list(self.db, {"week_start": "2026-12-07", "limit": 50}, viewer="别人")
+        by_code = {item["project_code"]: item for item in weekly["items"]}
+        self.assertEqual(by_code["P-HAND"]["lnp_prep_volume"], "20ug/50ul")
+        self.assertIsNone(by_code["P-HAND"]["segment_choice"])
+        self.assertIsNone(by_code["P-HAND"]["other_component"])
+        self.assertEqual(by_code["P-SCHEME"]["lnp_prep_volume"], "20ug/50ul")
+        self.assertEqual(by_code["P-SCHEME"]["segment_choice"], "（1-100）")
+        self.assertEqual(by_code["P-SCHEME"]["other_component"], "ATP")
+
+        stored = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == added["source_key"]))
+        self.assertEqual(stored.lnp_prep_volume, "20/50")
+        self.assertEqual(stored.segment_choice, "（1-100）")
+        self.assertEqual(stored.other_component, "ATP")
+        scheme_row = self.db.scalar(select(MolecularLnpWeekly).where(MolecularLnpWeekly.source_key == scheme["source_key"]))
+        self.assertIsNone(scheme_row.lnp_prep_volume)
 
     def test_manual_handoff_remark_writes_weekly_and_scheme_does_not(self):
         project = SerumImmProject(

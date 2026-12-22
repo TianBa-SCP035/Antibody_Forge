@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
-test('嵌入对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => {
+test('FACS 对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, [
     { text: '', span: 1 },
     { text: 'NC', span: 1 },
@@ -22,6 +22,29 @@ test('嵌入对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => 
   assert.equal(CONTROL_PLATE_MARKS.filter((mark) => mark.tag).length, 2)
   assert.deepEqual(CONTROL_PLATE_MARKS[7], { text: 'PC1', tag: 'Tag', span: 1 })
   assert.deepEqual(CONTROL_PLATE_MARKS[8], { text: 'PC1', tag: 'Tag', span: 1 })
+})
+
+test('ELISA 对照板第8、9列只标 PC1，不带 Tag', () => {
+  assert.deepEqual(ELISA_CONTROL_PLATE_MARKS, [
+    { text: '', span: 1 },
+    { text: 'NC', span: 1 },
+    { text: 'NC', span: 1 },
+    { text: '', span: 1 },
+    { text: 'ISO', span: 1 },
+    { text: 'ISO', span: 1 },
+    { text: '', span: 1 },
+    { text: 'PC1', span: 1 },
+    { text: 'PC1', span: 1 },
+    { text: '', span: 1 },
+    { text: 'PC2', span: 1 },
+    { text: 'PC2', span: 1 },
+  ])
+  assert.equal(ELISA_CONTROL_PLATE_MARKS.reduce((sum, mark) => sum + mark.span, 0), 12)
+  assert.equal(ELISA_CONTROL_PLATE_MARKS.filter((mark) => mark.tag).length, 0)
+  assert.deepEqual(ELISA_CONTROL_PLATE_MARKS[7], { text: 'PC1', span: 1 })
+  assert.deepEqual(ELISA_CONTROL_PLATE_MARKS[8], { text: 'PC1', span: 1 })
+  assert.equal(ELISA_CONTROL_PLATE_MARKS[7].tag, undefined)
+  assert.equal(ELISA_CONTROL_PLATE_MARKS[8].tag, undefined)
 })
 
 test('文件板没有稀释度时用默认八行，手填空着不补', () => {

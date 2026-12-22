@@ -432,7 +432,12 @@ function previewHeaderKey(text) {
 function headerMatches(text, want) {
   const key = previewHeaderKey(text)
   if (key === want) return true
-  if (want === 'kd' || want === 'mole') return new RegExp(`^${want}(\\s*\\(.*\\))?$`).test(key)
+  if (want === 'kd') return /^kd(\s*\(.*\))?$/.test(key)
+  if (want === 'mole') {
+    if (/^mole(\s*\(.*\))?$/.test(key)) return true
+    if (key === 'molecular weight' || /^molecular weight(\s*\(.*\))?$/.test(key)) return true
+    return key === '分子量' || /^分子量\s*[（(].*[）)]$/.test(key)
+  }
   return false
 }
 
@@ -441,14 +446,16 @@ function findHeaderRange(texts, originRow, startHeader, endHeader) {
   const limit = originRow + HEADER_SCAN_ROWS
   let start = null
   list.forEach((item) => {
-    if (start || item.row < originRow || item.row >= limit) return
-    if (headerMatches(item.text, startHeader)) start = item
+    if (item.row < originRow || item.row >= limit) return
+    if (!headerMatches(item.text, startHeader)) return
+    if (!start || item.col < start.col) start = item
   })
   if (!start) return null
   let end = null
   list.forEach((item) => {
-    if (end || item.row !== start.row || item.col < start.col) return
-    if (headerMatches(item.text, endHeader)) end = item
+    if (item.row !== start.row || item.col < start.col) return
+    if (!headerMatches(item.text, endHeader)) return
+    if (!end || item.col > end.col) end = item
   })
   if (!end) return null
   return { startCol: start.col, endCol: end.col }

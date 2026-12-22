@@ -273,6 +273,9 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(summary, /summarySheet/)
   assert.doesNotMatch(summary, /<ElTable|label="文件"|prop="plate"|prop="positive"|prop="rate"/)
   assert.match(product.script.content, /detectionResultBook\(/)
+  assert.match(product.script.content, /ELISA_CONTROL_PLATE_MARKS/)
+  assert.match(product.script.content, /elisaControlPlateMarks\(\)/)
+  assert.match(product.script.content, /\{ CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS/)
   assert.doesNotMatch(product.script.content, /aoa_to_sheet\(summarySheetRows/)
   const manualElisa = template.split('v-if="!embedded" class="assay-block"')[1].split('FACS 结果')[0]
   assert.match(manualElisa, /label="列"/)
@@ -290,11 +293,9 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   const controlPlate = template.split('<h3>对照板')[1].split('<h3>检测板')[0]
   assert.match(controlPlate, /<span class="well-badge">96 孔<\/span>/)
   assert.doesNotMatch(controlPlate, /<input|well-total/)
-  assert.match(controlPlate, /controlPlateMarks/)
+  assert.match(controlPlate, /elisaControlPlateMarks/)
   assert.match(controlPlate, /class="control-mark"/)
-  assert.match(controlPlate, /is-stack/)
-  assert.match(controlPlate, /control-mark-tag/)
-  assert.match(controlPlate, /mark\.tag/)
+  assert.doesNotMatch(controlPlate, /is-stack|control-mark-tag|mark\.tag/)
   assert.doesNotMatch(controlPlate, /is-pair|hasMarks\(controlPlate\)|wellHeaders\(controlPlate\)/)
   const controlGrid = controlPlate.split('class="od-grid is-plain"')[1] || ''
   assert.ok(controlGrid.indexOf('control-mark-row') !== -1 && controlGrid.indexOf('control-mark-row') < controlGrid.indexOf('od-row od-head'))
@@ -336,7 +337,8 @@ test('产物详情以显式批量编辑切换输入，查看态保留文件查�
   assert.match(facsImage, /v-if="panel\.control"/)
   assert.match(facsImage, /class="facs-control-marks"/)
   assert.match(facsImage, /facsMarkStyle/)
-  assert.match(facsImage, /controlPlateMarks/)
+  assert.match(facsImage, /in controlPlateMarks/)
+  assert.doesNotMatch(facsImage, /elisaControlPlateMarks/)
   assert.match(facsImage, /is-stack/)
   assert.match(facsImage, /control-mark-tag/)
   assert.doesNotMatch(facsImage, /is-pair/)

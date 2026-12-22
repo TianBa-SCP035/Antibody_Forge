@@ -169,19 +169,19 @@ async function downloadResult(file) {
     </WorkbenchPageHeader>
     <section class="filter-strip">
       <ElInput v-model="filters.target_name" class="filter-item" clearable placeholder="靶点名称" @keyup.enter="search" />
-      <ElInput v-model="filters.experiment_type" class="filter-item" clearable placeholder="实验类型" @keyup.enter="search" />
-      <ElSelect v-model="filters.experiment_progress" class="filter-item" clearable placeholder="实验进度" @change="search">
+      <ElInput v-model="filters.experiment_type" class="filter-item tone-amber" clearable placeholder="实验类型" @keyup.enter="search" />
+      <ElSelect v-model="filters.experiment_progress" class="filter-item tone-mint" clearable placeholder="实验进度" @change="search">
         <ElOption v-for="option in progressOptions" :key="option" :label="option" :value="option" />
       </ElSelect>
-      <ElSelect v-model="filters.project_level" class="filter-item" clearable placeholder="项目级别" @change="search">
+      <ElSelect v-model="filters.project_level" class="filter-item tone-amber" clearable placeholder="项目级别" @change="search">
         <ElOption v-for="option in levelOptions" :key="option" :label="option" :value="option" />
       </ElSelect>
-      <ElSelect v-model="filters.project_status" class="filter-item" clearable placeholder="项目状态" @change="search">
+      <ElSelect v-model="filters.project_status" class="filter-item tone-mint" clearable placeholder="项目状态" @change="search">
         <ElOption v-for="option in statusOptions" :key="option" :label="option" :value="option" />
       </ElSelect>
       <ElSelect
         v-model="filters.experiment_owner"
-        class="filter-item"
+        class="filter-item tone-amber"
         clearable
         filterable
         placeholder="实验负责人"
@@ -189,9 +189,9 @@ async function downloadResult(file) {
       >
         <ElOption v-for="option in ownerOptions" :key="option" :label="option" :value="option" />
       </ElSelect>
-      <ElInput v-model="filters.experimenter" class="filter-item" clearable placeholder="实验人员" @keyup.enter="search" />
-      <ElInput v-model="filters.pm" class="filter-item" clearable placeholder="PM" @keyup.enter="search" />
-      <ElInput v-model="filters.created_by" class="filter-item" clearable placeholder="创建人" @keyup.enter="search" />
+      <ElInput v-model="filters.experimenter" class="filter-item tone-amber" clearable placeholder="实验人员" @keyup.enter="search" />
+      <ElInput v-model="filters.pm" class="filter-item tone-amber" clearable placeholder="PM" @keyup.enter="search" />
+      <ElInput v-model="filters.created_by" class="filter-item tone-amber" clearable placeholder="创建人" @keyup.enter="search" />
       <ElInput v-model="filters.notebook_no" class="filter-item" clearable placeholder="实验记录本号" @keyup.enter="search" />
       <ElDatePicker
         v-model="filters.ordered_at"
@@ -258,8 +258,8 @@ async function downloadResult(file) {
         >
           <template #default="{ row }">
             <div class="schedule-actions">
-              <ElButton v-if="canSchedule" type="primary" plain size="small" @click.stop="scheduleDialog.open(row)">开始排班</ElButton>
-              <ElButton v-if="canUpload" plain size="small" @click.stop="resultDialog.open(row)">上传实验结果</ElButton>
+              <ElButton v-if="canSchedule" type="primary" size="small" @click.stop="scheduleDialog.open(row)">开始排班</ElButton>
+              <ElButton v-if="canUpload" type="success" class="tone-mint" size="small" @click.stop="resultDialog.open(row)">上传实验结果</ElButton>
             </div>
           </template>
         </ElTableColumn>
@@ -273,6 +273,26 @@ async function downloadResult(file) {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.filter-strip,
+.schedule-actions {
+  --affinity-accent: #06b6d4;
+  --affinity-glow: #22d3ee;
+  --affinity-ink: #0e7490;
+  --affinity-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+.tone-amber {
+  --affinity-accent: #f59e0b;
+  --affinity-glow: #fbbf24;
+  --affinity-ink: #b45309;
+}
+
+.tone-mint {
+  --affinity-accent: #00c896;
+  --affinity-glow: #2ee6b8;
+  --affinity-ink: #047857;
+}
+
 .schedule-actions {
   display: flex;
   gap: 6px;
@@ -287,8 +307,124 @@ async function downloadResult(file) {
   width: 340px;
 }
 
+.filter-strip :deep(.el-input__wrapper),
+.filter-strip :deep(.el-select__wrapper) {
+  --filter-ink: color-mix(in srgb, var(--affinity-ink) 84%, var(--el-text-color-primary));
+  --filter-placeholder: color-mix(in srgb, var(--affinity-ink) 66%, var(--el-text-color-secondary));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--affinity-accent) 7%, var(--el-bg-color)),
+    color-mix(in srgb, var(--affinity-glow) 3%, var(--el-bg-color))
+  );
+  border-radius: var(--list-chip-radius);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 78%),
+    inset 0 0 0 1px color-mix(in srgb, var(--affinity-accent) 38%, transparent),
+    0 2px 8px -3px color-mix(in srgb, var(--affinity-glow) 28%, transparent);
+  transition: box-shadow 160ms var(--affinity-ease-out);
+}
+
+.filter-strip :deep(.el-input__inner),
+.filter-strip :deep(.el-select__placeholder),
+.filter-strip :deep(.el-select__input),
+.filter-strip :deep(.el-range-input) {
+  color: var(--filter-ink);
+  font-weight: 600;
+}
+
+.filter-strip :deep(.el-input__inner::placeholder),
+.filter-strip :deep(.el-select__placeholder.is-transparent),
+.filter-strip :deep(.el-range-input::placeholder),
+.filter-strip :deep(.el-range-separator) {
+  color: var(--filter-placeholder);
+  font-weight: 500;
+}
+
+.filter-strip :deep(.el-select__caret),
+.filter-strip :deep(.el-range__icon) {
+  color: var(--affinity-accent);
+  transition: transform 180ms var(--affinity-ease-out);
+}
+
+.filter-strip :deep(.el-input__wrapper.is-focus),
+.filter-strip :deep(.el-select__wrapper.is-focused) {
+  background: var(--el-bg-color);
+  box-shadow:
+    inset 0 0 0 1px var(--affinity-accent),
+    0 0 0 3px color-mix(in srgb, var(--affinity-glow) 22%, transparent),
+    0 0 12px -2px color-mix(in srgb, var(--affinity-glow) 40%, transparent);
+  transition: none;
+}
+
 .schedule-actions .el-button {
+  --el-button-bg-color: color-mix(in srgb, var(--affinity-accent) 11%, var(--el-bg-color));
+  --el-button-border-color: color-mix(in srgb, var(--affinity-accent) 36%, transparent);
+  --el-button-text-color: var(--affinity-ink);
+  --el-button-hover-bg-color: var(--el-button-bg-color);
+  --el-button-hover-border-color: var(--el-button-border-color);
+  --el-button-hover-text-color: var(--affinity-ink);
+  --el-button-active-bg-color: color-mix(in srgb, var(--affinity-accent) 24%, var(--el-bg-color));
+  --el-button-active-border-color: var(--affinity-accent);
+  --el-button-active-text-color: var(--affinity-ink);
   margin: 0;
+  font-weight: 600;
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--affinity-glow) 10%, transparent), transparent 65%);
+  border-radius: var(--list-chip-radius);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 78%),
+    0 2px 8px -3px color-mix(in srgb, var(--affinity-glow) 30%, transparent);
+  transition:
+    transform 150ms var(--affinity-ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms var(--affinity-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter-strip :deep(.el-input__wrapper:not(.is-focus):hover),
+  .filter-strip :deep(.el-select__wrapper:not(.is-focused):hover) {
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--affinity-accent) 10%, var(--el-bg-color)),
+      color-mix(in srgb, var(--affinity-glow) 5%, var(--el-bg-color))
+    );
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 84%),
+      inset 0 0 0 1px color-mix(in srgb, var(--affinity-accent) 68%, transparent),
+      0 0 10px -2px color-mix(in srgb, var(--affinity-glow) 38%, transparent);
+  }
+
+  .schedule-actions .el-button:hover {
+    --el-button-hover-bg-color: color-mix(in srgb, var(--affinity-glow) 18%, var(--el-bg-color));
+    --el-button-hover-border-color: color-mix(in srgb, var(--affinity-accent) 72%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 86%),
+      0 0 12px -2px color-mix(in srgb, var(--affinity-glow) 50%, transparent);
+  }
+}
+
+.schedule-actions .el-button:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--el-bg-color),
+    0 0 0 4px color-mix(in srgb, var(--affinity-glow) 55%, transparent);
+  transition: none;
+}
+
+.schedule-actions .el-button:active:not(:focus-visible) {
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--affinity-ink) 20%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .schedule-actions .el-button:active:not(:focus-visible) {
+    transform: scale(0.965);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter-strip :deep(.el-select__caret) {
+    transition: none;
+  }
 }
 
 .result-files {

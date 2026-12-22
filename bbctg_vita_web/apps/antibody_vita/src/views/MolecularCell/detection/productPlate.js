@@ -2,7 +2,7 @@
 
 export const DEFAULT_DILUTIONS = ['100', '500', '2500', '12500', '62500', '312500', '1562500', '']
 
-/** 嵌入对照板列号上方的固定标记。空列留空框。第 8、9 列各一格，上面 PC1、下面 Tag。不看 Excel 表头，也不参与判阳。 */
+/** FACS 嵌入对照板列号上方的固定标记。空列留空框。第 8、9 列各一格，上面 PC1、下面 Tag。不看 Excel 表头，也不参与判阳。 */
 export const CONTROL_PLATE_MARKS = [
   { text: '', span: 1 },
   { text: 'NC', span: 1 },
@@ -17,6 +17,9 @@ export const CONTROL_PLATE_MARKS = [
   { text: 'PC2', span: 1 },
   { text: 'PC2', span: 1 },
 ]
+
+/** ELISA 嵌入对照板列号上方的固定标记。位置与 FACS 同一套，第 8、9 列只写 PC1，不带 Tag。 */
+export const ELISA_CONTROL_PLATE_MARKS = CONTROL_PLATE_MARKS.map((mark) => ({ text: mark.text, span: mark.span }))
 
 /** 嵌入对照板参与阈值的孔：A2、A3。ISO、PC 不进来。 */
 const CONTROL_NC_COLUMNS = [1, 2]

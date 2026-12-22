@@ -236,7 +236,7 @@
             <div v-if="controlPlate && hasMatrix(controlPlate)" class="od-grid is-plain" :class="{ 'is-markable': canEdit }">
               <div class="od-row control-mark-row">
                 <span></span>
-                <span v-for="(mark, markIndex) in controlPlateMarks" :key="'cf' + markIndex" class="control-mark" :class="{ 'is-stack': mark.tag }">{{ mark.text }}<span v-if="mark.tag" class="control-mark-tag">{{ mark.tag }}</span></span>
+                <span v-for="(mark, markIndex) in elisaControlPlateMarks" :key="'cf' + markIndex" class="control-mark">{{ mark.text }}</span>
               </div>
               <div class="od-row od-head">
                 <span></span>
@@ -648,7 +648,7 @@ import { FilePreviewer } from '#/components/file-preview'
 import { downloadBlob, downloadGeneratedFile, fetchFileBlob } from '#/utils/file-resource'
 import { productDrawerMeta, productDrawerTitle } from './detectionColumns'
 import { groupDetectionFiles } from './detectionFiles'
-import { CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
+import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, conclusionCsv, conclusionRows, controlMarkStyle, controlNcThreshold, detectionResultBook, displayDilutions, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, readOverrides, resolvedMask, storedWellTotal, summaryRow, summarySheetRows, wellHeaders as sheetHeaders, wellTotal } from './productPlate'
 
 const ProductSection = (_, { attrs, slots }) => h('section', attrs, slots.default?.())
 
@@ -821,6 +821,9 @@ export default {
     },
     controlPlateMarks() {
       return CONTROL_PLATE_MARKS
+    },
+    elisaControlPlateMarks() {
+      return ELISA_CONTROL_PLATE_MARKS
     },
     detectionPlates() {
       const plates = this.displayPlates

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcRow, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
+import { CONTROL_PLATE_MARKS, ELISA_CONTROL_PLATE_MARKS, FACS_POSITIVE_THRESHOLD, aboveThreshold, absorbanceCount, conclusionCsv, conclusionRows, controlMarkStyle, controlNcRow, controlNcThreshold, detectionResultBook, detectionWellRows, displayDilutions, facsCellHeader, facsSpeciesHeaders, matchPlateLabel, mergeWellOverrides, plateGridBox, platePairKey, positiveMask, resolvedMask, speciesHeaders, summaryRow, summarySheetRows, storedWellTotal, wellTotal } from './productPlate.js'
 
 test('FACS 对照板列号上方固定标 NC、ISO、PC1 与 Tag、PC2', () => {
   assert.deepEqual(CONTROL_PLATE_MARKS, [
@@ -251,6 +251,16 @@ test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称�
     { name: 'PC' },
   ]), ['fTFR1', 'hCD71', 'mPD1', 'dIL6'])
   assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S-HTFR1-' }]), ['HTFR1'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S-hTFR1(T)-V5(P)' }]), ['hTFR1'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-hGPR158-Flag' }]), ['hGPR158'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S-dPD1(T)' }]), ['dPD1'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S' }, { name: '293' }]), ['CHO-S', '293'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHOS' }, { name: 'HEK293' }]), ['CHO-S', '293'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'CHO-S-hTFR1-' }, { name: 'CHO-S' }]), ['hTFR1', 'CHO-S'])
+  assert.deepEqual(facsSpeciesHeaders([{ name: 'Human IFNA' }], [{ detect_target: '293' }]), ['293'])
+  assert.equal(facsCellHeader('CHO-S-hTFR1'), '')
+  assert.equal(facsCellHeader('肿瘤'), '')
+  assert.equal(facsCellHeader('猫'), '')
   assert.deepEqual(facsSpeciesHeaders([{ name: 'Human IFNA' }, { name: 'Mouse IgG' }]), [])
   assert.deepEqual(speciesHeaders([
     { name: 'cyno IFNA' },
@@ -264,6 +274,9 @@ test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称�
   assert.equal(matchPlateLabel('IFNA-H-BC-60.xlsx', ['IFNA-BC-6', 'IFNA-BC-60']), 'IFNA-BC-60')
   assert.equal(matchPlateLabel('IFNA-H-BC-6.xlsx', ['IFNA-BC-6', 'IFNA-BC-60']), 'IFNA-BC-6')
   assert.equal(matchPlateLabel('自定义板.csv', ['IFNA-BC-6']), '自定义板')
+  assert.equal(matchPlateLabel('NBTR2-H-1.xlsx', ['NBTR2-BC-1', 'NBTR2-BC-2']), 'NBTR2-BC-1')
+  assert.equal(matchPlateLabel('NBTR2-F-1.xlsx', ['NBTR2-BC-1', 'NBTR2-BC-2']), 'NBTR2-BC-1')
+  assert.equal(matchPlateLabel('热图_TFR1-H-BC-60_261210.csv', ['TFR1-BC-60', 'TFR1-BC-61']), 'TFR1-BC-60')
 
   const matrix = Array.from({ length: 8 }, () => Array(12).fill(null))
   matrix[0][0] = 0.2
@@ -290,12 +303,16 @@ test('导出按板号拼孔号，只写有数的孔，种属列跟当前名称�
       { original_name: 'NBTR2-H-1.xlsx', matrix: splitSample, created_at: '2026-12-16 09:00:00', threshold: 0.1 },
       { original_name: 'NBTR2-F-1.xlsx', matrix: splitSample, created_at: '2026-12-16 09:01:00', threshold: 0.4 },
     ],
-    plateNos: ['NBTR2-H-1', 'NBTR2-F-1'],
+    plateNos: ['NBTR2-BC-1'],
     controls: [{ name: 'Human NBTR2' }, { name: 'cyno NBTR2' }],
     target: 'NBTR2',
   })
-  assert.equal(split.sheets[0].rows.find((line) => line[0] === 'NBTR2-H-1A1')[1], '√')
-  assert.equal(split.sheets[1].rows.find((line) => line[0] === 'NBTR2-F-1A1')[1], '×')
+  assert.equal(split.sheets.length, 1)
+  assert.equal(split.sheets[0].name, 'NBTR2-BC-1')
+  assert.deepEqual(split.sheets[0].rows[0], ['编号', 'Human NBTR2', 'cyno NBTR2'])
+  assert.equal(split.sheets[0].rows.find((line) => line[0] === 'NBTR2-BC-1A1')[1], '√')
+  assert.equal(split.sheets[0].rows.find((line) => line[0] === 'NBTR2-BC-1A1')[2], '×')
+  assert.equal(split.filename, '【20261216】NBTR2_(1)_PCR检测.xlsx')
   const book = detectionResultBook({
     plates: [
       { original_name: 'IFNA-H-BC-7.xlsx', matrix: later, created_at: '2026-12-16 09:07:34' },
@@ -458,6 +475,119 @@ test('FACS 结论和导出跟热图掩码与手改走，不用吸光度阈值', 
   assert.equal(book.sheets[1].rows[1][1], '√')
   assert.equal(book.sheets[1].rows[2][1], '×')
   assert.equal(JSON.stringify(book).includes('两个 NC'), false)
+  const facsHuman = Array.from({ length: 8 }, () => Array(12).fill(null))
+  const facsCyno = Array.from({ length: 8 }, () => Array(12).fill(null))
+  facsHuman[0][0] = 20
+  facsCyno[0][0] = 10
+  facsCyno[0][1] = 18
+  const mergedFacs = detectionResultBook({
+    plates: [
+      {
+        original_name: '热图_TFR1-H-BC-60_261210.csv',
+        matrix: facsHuman,
+        created_at: '2026-12-16 15:20:03',
+        positive: positiveMask(facsHuman, FACS_POSITIVE_THRESHOLD),
+        detect_target: 'CHO-S-hTFR1(T)-V5(P)',
+      },
+      {
+        original_name: '热图_TFR1-F-BC-60_261210.csv',
+        matrix: facsCyno,
+        created_at: '2026-12-16 15:20:04',
+        positive: positiveMask(facsCyno, FACS_POSITIVE_THRESHOLD),
+        positive_overrides: { A2: false },
+        detect_target: 'CHO-S-fTFR1-',
+      },
+    ],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'CHO-S-fTFR1-' }],
+    threshold: FACS_POSITIVE_THRESHOLD,
+    target: 'CD71',
+    facs: true,
+  })
+  assert.equal(mergedFacs.sheets.length, 1)
+  assert.equal(mergedFacs.sheets[0].name, 'TFR1-BC-60')
+  assert.deepEqual(mergedFacs.sheets[0].rows[0], ['编号', 'hTFR1', 'fTFR1'])
+  assert.deepEqual(mergedFacs.sheets[0].rows.find((line) => line[0] === 'TFR1-BC-60A1'), ['TFR1-BC-60A1', '√', '×'])
+  assert.deepEqual(mergedFacs.sheets[0].rows.find((line) => line[0] === 'TFR1-BC-60A2'), ['TFR1-BC-60A2', '', '×'])
+  const onlyHuman = detectionResultBook({
+    plates: [{
+      original_name: '热图_TFR1-H-BC-60_261210.csv',
+      matrix: facsHuman,
+      created_at: '2026-12-16 15:20:03',
+      positive: positiveMask(facsHuman, FACS_POSITIVE_THRESHOLD),
+      detect_target: 'CHO-S-hTFR1(T)-V5(P)',
+    }],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'CHO-S-hTFR1(T)-V5(P)' }],
+    threshold: FACS_POSITIVE_THRESHOLD,
+    target: 'CD71',
+    facs: true,
+  })
+  assert.deepEqual(onlyHuman.sheets[0].rows[0], ['编号', 'hTFR1'])
+  const choBook = detectionResultBook({
+    plates: [{
+      original_name: '热图_TFR1-H-BC-60_261210.csv',
+      matrix: facsHuman,
+      created_at: '2026-12-16 15:20:03',
+      positive: positiveMask(facsHuman, FACS_POSITIVE_THRESHOLD),
+    }],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'CHO-S' }, { name: 'HEK293' }],
+    threshold: FACS_POSITIVE_THRESHOLD,
+    target: 'CD71',
+    facs: true,
+  })
+  assert.deepEqual(choBook.sheets[0].rows[0], ['编号', 'hTFR1', 'CHO-S', '293'])
+  assert.deepEqual(choBook.sheets[0].rows.find((line) => line[0] === 'TFR1-BC-60A1'), ['TFR1-BC-60A1', '√', '', ''])
+  const choMatrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  const hekMatrix = Array.from({ length: 8 }, () => Array(12).fill(null))
+  choMatrix[0][0] = 8
+  hekMatrix[0][0] = 9
+  const choFilled = detectionResultBook({
+    plates: [
+      {
+        original_name: '热图_TFR1-H-BC-60_261210.csv',
+        matrix: facsHuman,
+        created_at: '2026-12-16 15:20:03',
+        positive: positiveMask(facsHuman, FACS_POSITIVE_THRESHOLD),
+        detect_target: 'CHO-S-hTFR1-',
+      },
+      {
+        original_name: '热图_CHO-S-60_261210.csv',
+        matrix: choMatrix,
+        created_at: '2026-12-16 15:20:05',
+        positive: positiveMask(choMatrix, FACS_POSITIVE_THRESHOLD),
+        detect_target: 'CHO-S',
+      },
+      {
+        original_name: '热图_HEK293-60_261210.csv',
+        matrix: hekMatrix,
+        created_at: '2026-12-16 15:20:06',
+        positive: positiveMask(hekMatrix, FACS_POSITIVE_THRESHOLD),
+        detect_target: 'HEK293',
+      },
+    ],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'CHO-S' }, { name: 'HEK293' }],
+    threshold: FACS_POSITIVE_THRESHOLD,
+    target: 'CD71',
+    facs: true,
+  })
+  assert.deepEqual(choFilled.sheets.map((sheet) => sheet.name), ['TFR1-BC-60'])
+  const choSheet = choFilled.sheets[0]
+  assert.deepEqual(choSheet.rows[0], ['编号', 'hTFR1', 'CHO-S', '293'])
+  assert.deepEqual(choSheet.rows.find((line) => line[0] === 'TFR1-BC-60A1'), ['TFR1-BC-60A1', '√', '×', '×'])
+  assert.equal(choFilled.filename, '【20261216】CD71_(60)_PCR检测.xlsx')
+  const dualTarget = detectionResultBook({
+    plates: [
+      { original_name: 'KLK5-H-BC-44.xlsx', matrix, created_at: '2026-12-16 09:00:00', threshold: 0.1 },
+      { original_name: 'KLK7-H-BC-44.xlsx', matrix, created_at: '2026-12-16 09:01:00', threshold: 0.1 },
+    ],
+    plateNos: ['KLK5-BC-44', 'KLK7-BC-44'],
+    controls: [{ name: 'Human KLK5' }],
+    target: 'KLK5',
+  })
+  assert.deepEqual(dualTarget.sheets.map((sheet) => sheet.name), ['KLK5-BC-44', 'KLK7-BC-44'])
   const unmarked = detectionResultBook({
     plates: [{
       original_name: '热图_TFR1-H-BC-60_261210.csv',
@@ -476,6 +606,38 @@ test('FACS 结论和导出跟热图掩码与手改走，不用吸光度阈值', 
   assert.equal(unmarkedId['TFR1-BC-60A1'], '√')
   assert.equal(unmarkedId['TFR1-BC-60A2'], '×')
   assert.equal(unmarkedId['TFR1-BC-60A3'], '×')
+  const pageHuman = Array.from({ length: 8 }, () => Array(12).fill(null))
+  const pageCyno = Array.from({ length: 8 }, () => Array(12).fill(null))
+  pageHuman[0][0] = 20
+  pageCyno[0][0] = 10
+  const pageHumanMask = Array.from({ length: 8 }, () => Array(12).fill(false))
+  const pageCynoMask = Array.from({ length: 8 }, () => Array(12).fill(false))
+  pageCynoMask[0][0] = true
+  const pageTicks = detectionResultBook({
+    plates: [
+      {
+        original_name: '热图_TFR1-H-BC-60_261210.csv',
+        matrix: pageHuman,
+        created_at: '2026-12-16 15:20:03',
+        positive: pageHumanMask,
+        detect_target: 'CHO-S-hTFR1-',
+      },
+      {
+        original_name: '热图_TFR1-F-BC-60_261210.csv',
+        matrix: pageCyno,
+        created_at: '2026-12-16 15:20:04',
+        positive: pageCynoMask,
+        positive_overrides: { A1: true },
+        detect_target: 'CHO-S-fTFR1-',
+      },
+    ],
+    plateNos: ['TFR1-BC-60'],
+    controls: [{ name: 'CHO-S-hTFR1-' }, { name: 'CHO-S-fTFR1-' }],
+    threshold: 0.01,
+    target: 'CD71',
+    facs: true,
+  })
+  assert.deepEqual(pageTicks.sheets[0].rows.find((line) => line[0] === 'TFR1-BC-60A1'), ['TFR1-BC-60A1', '×', '√'])
 })
 
 test('可视化图和热图去掉前缀和扩展名后相同才配对', () => {

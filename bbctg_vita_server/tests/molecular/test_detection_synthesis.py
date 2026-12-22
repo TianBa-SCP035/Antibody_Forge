@@ -600,6 +600,155 @@ class DetectionSynthesisTests(DbTestCase):
             }]),
             [["编号", "hTFR1"], ["P-A1", "√"]],
         )
+        self.assertEqual(result_xlsx.facs_species_headers([{"name": "CHO-S-hTFR1(T)-V5(P)"}]), ["hTFR1"])
+        self.assertEqual(result_xlsx.facs_species_headers([{"name": "CHO-hGPR158-Flag"}]), ["hGPR158"])
+        self.assertEqual(result_xlsx.facs_species_headers([{"name": "CHO-S-dPD1(T)"}]), ["dPD1"])
+        self.assertEqual(result_xlsx.facs_species_headers([{"name": "CHO-S"}, {"name": "HEK293"}]), ["CHO-S", "293"])
+        self.assertEqual(
+            result_xlsx.facs_species_headers([{"name": "CHO-S-hTFR1-"}], [{"detect_target": "293"}]),
+            ["hTFR1", "293"],
+        )
+        self.assertEqual(result_xlsx.facs_cell_header("CHO-S-hTFR1"), "")
+        self.assertEqual(result_xlsx.match_plate_label("NBTR2-H-1.xlsx", ["NBTR2-BC-1", "NBTR2-BC-2"]), "NBTR2-BC-1")
+        human = [[None] * 12 for _ in range(8)]
+        cyno = [[None] * 12 for _ in range(8)]
+        human[0][0] = 20
+        cyno[0][0] = 10
+        merged = result_xlsx.detection_result_book(
+            plates=[
+                {
+                    "original_name": "热图_TFR1-H-BC-60_261210.csv",
+                    "matrix": human,
+                    "created_at": "2026-12-16 15:20:03",
+                    "positive": result_xlsx.positive_mask(human, 15),
+                    "detect_target": "CHO-S-hTFR1-",
+                },
+                {
+                    "original_name": "热图_TFR1-F-BC-60_261210.csv",
+                    "matrix": cyno,
+                    "created_at": "2026-12-16 15:20:04",
+                    "positive": result_xlsx.positive_mask(cyno, 15),
+                    "detect_target": "CHO-S-fTFR1-",
+                },
+            ],
+            plate_nos=["TFR1-BC-60"],
+            controls=[{"name": "CHO-S-hTFR1-"}, {"name": "CHO-S-fTFR1-"}],
+            threshold=15,
+            target="CD71",
+        )
+        self.assertEqual(len(merged["sheets"]), 1)
+        self.assertEqual(merged["sheets"][0]["name"], "TFR1-BC-60")
+        self.assertEqual(merged["sheets"][0]["rows"][0], ["编号", "hTFR1", "fTFR1"])
+        self.assertEqual(merged["sheets"][0]["rows"][1], ["TFR1-BC-60A1", "√", "×"])
+        page_human_mask = [[False] * 12 for _ in range(8)]
+        page_cyno_mask = [[False] * 12 for _ in range(8)]
+        page_cyno_mask[0][0] = True
+        page_ticks = result_xlsx.detection_result_book(
+            plates=[
+                {
+                    "original_name": "热图_TFR1-H-BC-60_261210.csv",
+                    "matrix": human,
+                    "created_at": "2026-12-16 15:20:03",
+                    "positive": page_human_mask,
+                    "detect_target": "CHO-S-hTFR1-",
+                },
+                {
+                    "original_name": "热图_TFR1-F-BC-60_261210.csv",
+                    "matrix": cyno,
+                    "created_at": "2026-12-16 15:20:04",
+                    "positive": page_cyno_mask,
+                    "detect_target": "CHO-S-fTFR1-",
+                },
+            ],
+            plate_nos=["TFR1-BC-60"],
+            controls=[{"name": "CHO-S-hTFR1-"}, {"name": "CHO-S-fTFR1-"}],
+            threshold=0.01,
+            target="CD71",
+        )
+        self.assertEqual(page_ticks["sheets"][0]["rows"][1], ["TFR1-BC-60A1", "×", "√"])
+        only_human = result_xlsx.detection_result_book(
+            plates=[{
+                "original_name": "热图_TFR1-H-BC-60_261210.csv",
+                "matrix": human,
+                "created_at": "2026-12-16 15:20:03",
+                "positive": result_xlsx.positive_mask(human, 15),
+                "detect_target": "CHO-S-hTFR1(T)-V5(P)",
+            }],
+            plate_nos=["TFR1-BC-60"],
+            controls=[{"name": "CHO-S-hTFR1(T)-V5(P)"}],
+            threshold=15,
+            target="CD71",
+        )
+        self.assertEqual(only_human["sheets"][0]["rows"][0], ["编号", "hTFR1"])
+        cho_only = result_xlsx.detection_result_book(
+            plates=[{
+                "original_name": "热图_TFR1-H-BC-60_261210.csv",
+                "matrix": human,
+                "created_at": "2026-12-16 15:20:03",
+                "positive": result_xlsx.positive_mask(human, 15),
+                "detect_target": "CHO-S-hTFR1-",
+            }],
+            plate_nos=["TFR1-BC-60"],
+            controls=[{"name": "CHO-S-hTFR1-"}, {"name": "CHO-S"}, {"name": "HEK293"}],
+            threshold=15,
+            target="CD71",
+        )
+        self.assertEqual(cho_only["sheets"][0]["rows"][0], ["编号", "hTFR1", "CHO-S", "293"])
+        self.assertEqual(cho_only["sheets"][0]["rows"][1], ["TFR1-BC-60A1", "√", "", ""])
+        cho_matrix = [[None] * 12 for _ in range(8)]
+        hek_matrix = [[None] * 12 for _ in range(8)]
+        cho_matrix[0][0] = 8
+        hek_matrix[0][0] = 9
+        cho_filled = result_xlsx.detection_result_book(
+            plates=[
+                {
+                    "original_name": "热图_TFR1-H-BC-60_261210.csv",
+                    "matrix": human,
+                    "created_at": "2026-12-16 15:20:03",
+                    "positive": result_xlsx.positive_mask(human, 15),
+                    "detect_target": "CHO-S-hTFR1-",
+                },
+                {
+                    "original_name": "热图_CHO-S-60_261210.csv",
+                    "matrix": cho_matrix,
+                    "created_at": "2026-12-16 15:20:05",
+                    "positive": result_xlsx.positive_mask(cho_matrix, 15),
+                    "detect_target": "CHO-S",
+                },
+                {
+                    "original_name": "热图_HEK293-60_261210.csv",
+                    "matrix": hek_matrix,
+                    "created_at": "2026-12-16 15:20:06",
+                    "positive": result_xlsx.positive_mask(hek_matrix, 15),
+                    "detect_target": "HEK293",
+                },
+            ],
+            plate_nos=["TFR1-BC-60"],
+            controls=[{"name": "CHO-S-hTFR1-"}, {"name": "CHO-S"}, {"name": "HEK293"}],
+            threshold=15,
+            target="CD71",
+        )
+        self.assertEqual([sheet["name"] for sheet in cho_filled["sheets"]], ["TFR1-BC-60"])
+        cho_sheet = cho_filled["sheets"][0]
+        self.assertEqual(cho_sheet["rows"][0], ["编号", "hTFR1", "CHO-S", "293"])
+        self.assertEqual(
+            next(row for row in cho_sheet["rows"] if row[0] == "TFR1-BC-60A1"),
+            ["TFR1-BC-60A1", "√", "×", "×"],
+        )
+        self.assertEqual(
+            result_xlsx.collect_positive_rows([cho_sheet]),
+            [["编号", "hTFR1", "CHO-S", "293"], ["TFR1-BC-60A1", "√", "×", "×"]],
+        )
+        self.assertEqual(
+            result_xlsx.collect_positive_rows([{
+                "rows": [
+                    ["编号", "hTFR1", "CHO-S", "293"],
+                    ["P-A1", "×", "×", "√"],
+                    ["P-A2", "√", "×", "√"],
+                ],
+            }]),
+            [["编号", "hTFR1", "CHO-S", "293"], ["P-A2", "√", "×", "√"]],
+        )
 
         self._pcr()
         listed = self._one()

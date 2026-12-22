@@ -302,17 +302,42 @@ function facsShortSegments(name) {
   return segments
 }
 
-/** FACS 导出列表头。CHO-S-hTFR1- 取出 hTFR1，不用整段名称。h、f、m、d 各留第一次，f 与 cyno 同一种。 */
-export function facsSpeciesHeaders(controls) {
+function foldedCellName(name) {
+  return String(name ?? '').replace(/[\s\-]/g, '').toUpperCase()
+}
+
+/** 去掉空格横线后正好是 CHO-S/CHOS 或 293/HEK293，且后面没有 h/f/m/d+靶点名。HEK293 不当成 h+靶点。 */
+export function facsCellHeader(name) {
+  const text = String(name ?? '').trim()
+  if (!text) return ''
+  const folded = foldedCellName(text)
+  if (folded === 'CHOS') return 'CHO-S'
+  if (folded === '293' || folded === 'HEK293') return '293'
+  return ''
+}
+
+/** FACS 导出列表头。CHO-S-hTFR1- 取出 hTFR1，不用整段名称。h、f、m、d 各留第一次，f 与 cyno 同一种。单独的 CHO-S、293 另起列；带靶点名的 CHO-S-hTFR1 不另加 CHO-S。阳性对照和各板检测靶标都认。 */
+export function facsSpeciesHeaders(controls, plates) {
   const seen = new Set()
   const headers = []
-  for (const item of controls || []) {
-    for (const segment of facsShortSegments(item?.name)) {
+  const names = [
+    ...(controls || []).map((item) => item?.name),
+    ...(plates || []).map((item) => item?.detect_target),
+  ]
+  for (const name of names) {
+    if (facsCellHeader(name)) continue
+    for (const segment of facsShortSegments(name)) {
       const key = FACS_LETTER_KEYS[segment[0].toLowerCase()]
       if (!key || seen.has(key)) continue
       seen.add(key)
       headers.push(segment)
     }
+  }
+  for (const name of names) {
+    const cell = facsCellHeader(name)
+    if (!cell || seen.has(cell)) continue
+    seen.add(cell)
+    headers.push(cell)
   }
   return headers
 }
@@ -326,7 +351,14 @@ function bcNumbers(text) {
   return [...String(text || '').matchAll(/BC-(\d+)/gi)].map((item) => item[1])
 }
 
-/** 文件名里的 BC-数字对上 plate_nos。对不上就用去掉扩展名的文件名。 */
+function plateStem(name) {
+  let stem = summaryFileLabel(name)
+  stem = stem.replace(/^(?:可视化图_|热图_)/, '').trim()
+  stem = stem.replace(/_\d{6}$/, '')
+  return stem
+}
+
+/** 文件名对上 plate_nos。先认 BC-数字，再认同靶点前缀和尾号，对不上就用去掉扩展名的文件名。 */
 export function matchPlateLabel(fileName, plateNos) {
   const stem = summaryFileLabel(fileName)
   const plates = plateList(plateNos)
@@ -340,12 +372,85 @@ export function matchPlateLabel(fileName, plateNos) {
   const contained = plates.filter((plate) => stem.toLowerCase().includes(plate.toLowerCase()))
   if (contained.length === 1) return contained[0]
   if (contained.length > 1) return contained.sort((a, b) => b.length - a.length)[0]
+  const parsed = parseSpeciesPlate(fileName)
+  const identity = parsed
+    ? { prefix: parsed.prefix, tail: parsed.tail }
+    : parsePlateIdentity(plateStem(fileName))
+  if (identity) {
+    const hits = plates.filter((plate) => {
+      const id = parsePlateIdentity(plate)
+      return id && id.prefix.toLowerCase() === identity.prefix.toLowerCase() && id.tail === identity.tail
+    })
+    if (hits.length === 1) return hits[0]
+    if (hits.length > 1) {
+      const plain = hits.filter((plate) => !parseSpeciesPlate(plate))
+      if (plain.length === 1) return plain[0]
+    }
+  }
   return stem || '未导入'
 }
 
 export function plateTailNumber(plateNo) {
   const match = String(plateNo ?? '').match(/(\d+)\s*$/)
   return match ? match[1] : String(plateNo ?? '').trim()
+}
+
+const SPECIES_BY_LETTER = { H: 'human', F: 'cyno', M: 'mouse', D: 'dog' }
+
+/** 文件名里的种属字母：H 人、F 猴、M 鼠、D 狗。后面可以跟 BC、D、BS 这类板号段。热图名前缀和日期尾巴先去掉。 */
+export function parseSpeciesPlate(name) {
+  const stem = plateStem(name)
+  const match = /^(.*)-([HFMD])-(.+)$/i.exec(stem)
+  if (!match) return null
+  const rest = match[3]
+  const tailMatch = rest.match(/(\d+)\s*$/)
+  if (!tailMatch) return null
+  if (!/^(?:(?:BC|D|BS)-)?\d+$/i.test(rest)) return null
+  const letter = match[2].toUpperCase()
+  return {
+    prefix: match[1],
+    letter,
+    species: SPECIES_BY_LETTER[letter],
+    tail: tailMatch[1],
+    stem,
+  }
+}
+
+/** 板号拆成靶点前缀和尾数。BC、D、BS 和种属字母都不算前缀。 */
+export function parsePlateIdentity(label) {
+  const text = plateStem(label)
+  const match = /^(.*)-(\d+)\s*$/.exec(text)
+  if (!match) return null
+  let prefix = match[1].replace(/-(?:BC|D|BS)$/i, '')
+  prefix = prefix.replace(/-[HFMD]$/i, '')
+  if (!prefix) return null
+  return { prefix, tail: match[2] }
+}
+
+export function stripSpeciesLetter(name) {
+  const parsed = parseSpeciesPlate(name)
+  if (!parsed) return summaryFileLabel(name)
+  return parsed.stem.replace(new RegExp(`-${parsed.letter}-`, 'i'), '-')
+}
+
+/** 同号 H/F 合成后对 plate_nos。对上唯一板号就用它，对不上用去掉种属字母后的名字。 */
+export function matchMergedPlateLabel(prefix, tail, plateNos, stems) {
+  const plates = plateList(plateNos)
+  const hits = plates.filter((plate) => {
+    const id = parsePlateIdentity(plate)
+    return id && id.prefix.toLowerCase() === String(prefix || '').toLowerCase() && id.tail === String(tail)
+  })
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) {
+    const plain = hits.filter((plate) => !parseSpeciesPlate(plate))
+    if (plain.length === 1) return plain[0]
+  }
+  const names = (stems || []).map((item) => String(item ?? '').trim()).filter(Boolean)
+  for (const stem of names) {
+    const stripped = stripSpeciesLetter(stem)
+    if (stripped) return stripped
+  }
+  return names[0] || '未导入'
 }
 
 export function uploadDayKey(value) {
@@ -390,16 +495,51 @@ function plateRank(label, plates) {
 /** 热图自动阳性：大于 15 才算，等于不算。已经判好的掩码优先，没有掩码才按这个阈值重算。 */
 export const FACS_POSITIVE_THRESHOLD = 15
 
-/** 一块检测板里有数的孔。板号直接拼孔号。标红 √，有数没标红 ×。各种属列同一套标记。手改盖住单孔。传入阳性掩码就用那份，不再按阈值重判。 */
-export function detectionWellRows(plateNo, matrix, threshold, headers, overrides, ruleMask) {
+function plateRuleMask(plate, fallbackThreshold, ruleMask) {
+  if (ruleMask !== undefined) return Array.isArray(ruleMask) ? ruleMask : null
+  if (plate && Object.prototype.hasOwnProperty.call(plate, 'positive')) {
+    return Array.isArray(plate.positive) ? plate.positive : null
+  }
+  const threshold = plate && Object.prototype.hasOwnProperty.call(plate, 'threshold') ? plate.threshold : fallbackThreshold
+  return positiveMask(plate?.matrix, threshold)
+}
+
+function plateSide(plate, fallbackThreshold) {
+  if (!plate) return null
+  return {
+    matrix: plate.matrix,
+    positive: resolvedMask(plateRuleMask(plate, fallbackThreshold), plate.positive_overrides),
+  }
+}
+
+function wellMark(side, rowIndex, column) {
+  if (!side || !isNumericWell(side.matrix?.[rowIndex]?.[column])) return ''
+  return side.positive?.[rowIndex]?.[column] ? POSITIVE_MARK : NEGATIVE_MARK
+}
+
+/** 一块检测板里有数的孔。板号直接拼孔号。ELISA 跟标红，FACS 跟该板当前对勾。手改盖住单孔。传入阳性掩码就用那份，不再按阈值重判。传入 columnSources 时各列跟各自那块板，缺板或缺数的格子空着。 */
+export function detectionWellRows(plateNo, matrix, threshold, headers, overrides, ruleMask, columnSources) {
+  const names = Array.isArray(headers) ? headers : []
+  const rows = [['编号', ...names]]
+  if (Array.isArray(columnSources)) {
+    const sides = columnSources.map((source) => plateSide(source, threshold))
+    for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
+      for (let column = 0; column < 12; column += 1) {
+        if (!sides.some((side) => side && isNumericWell(side.matrix?.[rowIndex]?.[column]))) continue
+        rows.push([
+          `${plateNo}${PLATE_ROW_LABELS[rowIndex]}${column + 1}`,
+          ...names.map((_, index) => wellMark(sides[index], rowIndex, column)),
+        ])
+      }
+    }
+    return rows
+  }
   const rule = Array.isArray(ruleMask)
     ? ruleMask
     : ruleMask === undefined
       ? positiveMask(matrix, threshold)
       : null
   const positive = resolvedMask(rule, overrides)
-  const names = Array.isArray(headers) ? headers : []
-  const rows = [['编号', ...names]]
   for (let rowIndex = 0; rowIndex < 8; rowIndex += 1) {
     for (let column = 0; column < 12; column += 1) {
       if (!isNumericWell(matrix?.[rowIndex]?.[column])) continue
@@ -410,33 +550,110 @@ export function detectionWellRows(plateNo, matrix, threshold, headers, overrides
   return rows
 }
 
-/** 多块检测板合成一个文件。工作表按 plate_nos 的顺序，表名是完整板号。FACS 用短名列表头，ELISA 仍用种属全称。 */
-export function detectionResultBook({ plates, plateNos, controls, threshold, target, facs } = {}) {
-  const headers = facs ? facsSpeciesHeaders(controls) : speciesHeaders(controls)
+function plateTailOf(plate, plateNos) {
+  const parsed = parseSpeciesPlate(plate?.original_name)
+  if (parsed) return parsed.tail
+  const label = matchPlateLabel(plate?.original_name, plateNos)
+  const identity = parsePlateIdentity(label) || parsePlateIdentity(plateStem(plate?.original_name))
+  return identity ? identity.tail : plateTailNumber(label)
+}
+
+function plateIsCellLine(plate, want) {
+  const folded = foldedCellName(plate?.detect_target)
+  if (want === 'CHOS') return folded === 'CHOS'
+  if (want === '293') return folded === '293' || folded === 'HEK293'
+  return false
+}
+
+/** CHO-S、293 列跟检测靶标对得上的那块板。同尾号优先；对不上就空着，不抄靶点板。 */
+function cellLinePlate(header, group, plates, plateNos) {
+  const want = header === 'CHO-S' ? 'CHOS' : header === '293' ? '293' : ''
+  if (!want) return null
+  const pool = []
+  const seen = new Set()
+  for (const plate of [...(group.plates || []), ...(plates || [])]) {
+    if (!plate || seen.has(plate) || !plateIsCellLine(plate, want)) continue
+    seen.add(plate)
+    pool.push(plate)
+  }
+  if (!pool.length) return null
+  const tail = String(group.parsed?.tail || plateTailNumber(group.label) || '')
+  const sameTail = pool.filter((plate) => plateTailOf(plate, plateNos) === tail)
+  if (sameTail.length) return sameTail[0]
+  return pool.length === 1 ? pool[0] : null
+}
+
+function columnSourcesFor(headers, group, facs, plates, plateNos) {
+  if (!(headers || []).length) return group.plates || []
+  if (!group.parsed) return (headers || []).map(() => group.plates[0])
+  return (headers || []).map((name) => {
+    if (facs) {
+      const letter = String(name || '')[0]?.toLowerCase()
+      const species = FACS_LETTER_KEYS[letter]
+      if (species) return group.bySpecies[species] || null
+      return cellLinePlate(name, group, plates, plateNos)
+    }
+    return group.bySpecies[speciesKey(name)] || null
+  })
+}
+
+function groupSpeciesPlates(plates, plateNos, facs) {
+  const listed = plates || []
+  const sheetPlates = facs ? listed.filter((plate) => !facsCellHeader(plate?.detect_target)) : listed
+  const source = sheetPlates.length ? sheetPlates : listed
+  const groups = []
+  const indexByKey = new Map()
+  for (const [index, plate] of source.entries()) {
+    const parsed = parseSpeciesPlate(plate?.original_name)
+    const key = parsed ? `${parsed.prefix.toLowerCase()}::${parsed.tail}` : `solo:${index}`
+    let group = indexByKey.get(key)
+    if (!group) {
+      group = { key, index, parsed, plates: [], bySpecies: {} }
+      indexByKey.set(key, group)
+      groups.push(group)
+    }
+    group.plates.push(plate)
+    if (parsed && !group.bySpecies[parsed.species]) group.bySpecies[parsed.species] = plate
+  }
   const known = plateList(plateNos)
-  const ordered = (plates || []).map((plate, index) => ({
-    plate,
-    index,
-    label: matchPlateLabel(plate?.original_name, known),
-  }))
-  ordered.sort((a, b) => plateRank(a.label, known) - plateRank(b.label, known) || a.index - b.index)
+  for (const group of groups) {
+    if (group.parsed) {
+      group.label = matchMergedPlateLabel(
+        group.parsed.prefix,
+        group.parsed.tail,
+        known,
+        group.plates.map((plate) => plate?.original_name),
+      )
+    } else {
+      group.label = matchPlateLabel(group.plates[0]?.original_name, known)
+    }
+  }
+  groups.sort((a, b) => plateRank(a.label, known) - plateRank(b.label, known) || a.index - b.index)
+  return groups
+}
+
+/** 多块检测板合成一个文件。工作表按 plate_nos 的顺序，表名是完整板号。ELISA 用种属全称并跟标红，FACS 用短名并跟该板对勾；同号 H/F/M/D 合成一张，各种属列跟对应板。 */
+export function detectionResultBook({ plates, plateNos, controls, threshold, target, facs } = {}) {
+  const headers = facs ? facsSpeciesHeaders(controls, plates) : speciesHeaders(controls)
   const used = new Set()
-  const sheets = ordered.map((item) => ({
-    name: excelSheetName(item.label, used),
+  const groups = groupSpeciesPlates(plates, plateNos, facs)
+  const sheets = groups.map((group) => ({
+    name: excelSheetName(group.label, used),
     rows: detectionWellRows(
-      item.label,
-      item.plate?.matrix,
-      item.plate && Object.prototype.hasOwnProperty.call(item.plate, 'threshold') ? item.plate.threshold : threshold,
+      group.label,
+      null,
+      threshold,
       headers,
-      item.plate?.positive_overrides,
-      item.plate && Object.prototype.hasOwnProperty.call(item.plate, 'positive') ? item.plate.positive : undefined,
+      null,
+      undefined,
+      columnSourcesFor(headers, group, facs, plates, plateNos),
     ),
   }))
   return {
     filename: detectionExportFilename(
-      earliestDay(ordered.map((item) => item.plate?.created_at)),
+      earliestDay(groups.flatMap((group) => group.plates.map((plate) => plate?.created_at))),
       target,
-      ordered.map((item) => plateTailNumber(item.label)),
+      groups.map((group) => plateTailNumber(group.label)),
     ),
     sheets,
   }

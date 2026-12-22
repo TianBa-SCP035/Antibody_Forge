@@ -109,16 +109,47 @@ def _facs_short_segments(name: Any) -> list[str]:
     return segments
 
 
-def facs_species_headers(controls: list[dict[str, Any]] | None) -> list[str]:
+def _folded_cell_name(name: Any) -> str:
+    return re.sub(r"[\s\-]", "", _cell_text(name)).upper()
+
+
+def facs_cell_header(name: Any) -> str:
+    text = _cell_text(name)
+    if not text:
+        return ""
+    folded = _folded_cell_name(text)
+    if folded == "CHOS":
+        return "CHO-S"
+    if folded in {"293", "HEK293"}:
+        return "293"
+    return ""
+
+
+def facs_species_headers(
+    controls: list[dict[str, Any]] | None,
+    plates: list[dict[str, Any]] | None = None,
+) -> list[str]:
     seen: set[str] = set()
     headers: list[str] = []
-    for item in controls or []:
-        for segment in _facs_short_segments(item.get("name") if isinstance(item, dict) else None):
+    names = [
+        *(item.get("name") if isinstance(item, dict) else None for item in (controls or [])),
+        *(item.get("detect_target") if isinstance(item, dict) else None for item in (plates or [])),
+    ]
+    for name in names:
+        if facs_cell_header(name):
+            continue
+        for segment in _facs_short_segments(name):
             key = _FACS_LETTER_KEYS.get(segment[0].lower())
             if not key or key in seen:
                 continue
             seen.add(key)
             headers.append(segment)
+    for name in names:
+        cell = facs_cell_header(name)
+        if not cell or cell in seen:
+            continue
+        seen.add(cell)
+        headers.append(cell)
     return headers
 
 
@@ -136,8 +167,78 @@ def _summary_file_label(file_name: Any) -> str:
     return label or "未导入"
 
 
+def _plate_stem(name: Any) -> str:
+    stem = _summary_file_label(name)
+    stem = re.sub(r"^(?:可视化图_|热图_)", "", stem).strip()
+    return re.sub(r"_\d{6}$", "", stem)
+
+
 def _bc_numbers(text: str) -> list[str]:
     return re.findall(r"BC-(\d+)", text or "", flags=re.I)
+
+
+_SPECIES_BY_LETTER = {"H": "human", "F": "cyno", "M": "mouse", "D": "dog"}
+_SPECIES_PLATE = re.compile(r"^(.*)-([HFMD])-(.+)$", re.I)
+_SPECIES_REST = re.compile(r"^(?:(?:BC|D|BS)-)?\d+$", re.I)
+
+
+def parse_species_plate(name: Any) -> dict[str, str] | None:
+    stem = _plate_stem(name)
+    match = _SPECIES_PLATE.fullmatch(stem)
+    if match is None:
+        return None
+    rest = match.group(3)
+    tail_match = re.search(r"(\d+)\s*$", rest)
+    if tail_match is None or _SPECIES_REST.fullmatch(rest) is None:
+        return None
+    letter = match.group(2).upper()
+    return {
+        "prefix": match.group(1),
+        "letter": letter,
+        "species": _SPECIES_BY_LETTER[letter],
+        "tail": tail_match.group(1),
+        "stem": stem,
+    }
+
+
+def parse_plate_identity(label: Any) -> dict[str, str] | None:
+    text = _plate_stem(label)
+    match = re.fullmatch(r"(.*)-(\d+)\s*", text)
+    if match is None:
+        return None
+    prefix = re.sub(r"-(?:BC|D|BS)$", "", match.group(1), flags=re.I)
+    prefix = re.sub(r"-[HFMD]$", "", prefix, flags=re.I)
+    if not prefix:
+        return None
+    return {"prefix": prefix, "tail": match.group(2)}
+
+
+def strip_species_letter(name: Any) -> str:
+    parsed = parse_species_plate(name)
+    if parsed is None:
+        return _summary_file_label(name)
+    return re.sub(rf"-{parsed['letter']}-", "-", parsed["stem"], count=1, flags=re.I)
+
+
+def match_merged_plate_label(prefix: Any, tail: Any, plate_nos: Any, stems: list[Any] | None) -> str:
+    plates = _plate_list(plate_nos)
+    hits = []
+    for plate in plates:
+        identity = parse_plate_identity(plate)
+        if identity and identity["prefix"].lower() == _cell_text(prefix).lower() and identity["tail"] == _cell_text(tail):
+            hits.append(plate)
+    if len(hits) == 1:
+        return hits[0]
+    if len(hits) > 1:
+        plain = [plate for plate in hits if parse_species_plate(plate) is None]
+        if len(plain) == 1:
+            return plain[0]
+    names = [_cell_text(item) for item in (stems or []) if _cell_text(item)]
+    for stem in names:
+        stripped = strip_species_letter(stem)
+        if stripped:
+            return stripped
+    return names[0] if names else "未导入"
 
 
 def match_plate_label(file_name: Any, plate_nos: Any) -> str:
@@ -155,6 +256,24 @@ def match_plate_label(file_name: Any, plate_nos: Any) -> str:
         return contained[0]
     if len(contained) > 1:
         return sorted(contained, key=len, reverse=True)[0]
+    parsed = parse_species_plate(file_name)
+    identity = (
+        {"prefix": parsed["prefix"], "tail": parsed["tail"]}
+        if parsed
+        else parse_plate_identity(_plate_stem(file_name))
+    )
+    if identity:
+        hits = []
+        for plate in plates:
+            item = parse_plate_identity(plate)
+            if item and item["prefix"].lower() == identity["prefix"].lower() and item["tail"] == identity["tail"]:
+                hits.append(plate)
+        if len(hits) == 1:
+            return hits[0]
+        if len(hits) > 1:
+            plain = [plate for plate in hits if parse_species_plate(plate) is None]
+            if len(plain) == 1:
+                return plain[0]
     return stem or "未导入"
 
 
@@ -191,6 +310,39 @@ def excel_sheet_name(name: Any, used: set[str]) -> str:
     return candidate
 
 
+def _plate_rule_mask(plate: dict[str, Any] | None, fallback_threshold: float) -> list[list[bool]] | None:
+    if not isinstance(plate, dict):
+        return None
+    if "positive" in plate:
+        return plate["positive"] if isinstance(plate.get("positive"), list) else None
+    threshold = plate["threshold"] if "threshold" in plate else fallback_threshold
+    return positive_mask(plate.get("matrix"), threshold)
+
+
+def _plate_side(plate: dict[str, Any] | None, fallback_threshold: float) -> dict[str, Any] | None:
+    if not isinstance(plate, dict):
+        return None
+    return {
+        "matrix": plate.get("matrix"),
+        "positive": resolved_mask(_plate_rule_mask(plate, fallback_threshold), plate.get("positive_overrides")),
+    }
+
+
+def _well_value(matrix: Any, row_index: int, column: int) -> Any:
+    line = matrix[row_index] if isinstance(matrix, list) and row_index < len(matrix) else None
+    return line[column] if isinstance(line, list) and column < len(line) else None
+
+
+def _well_marked(positive: Any, row_index: int, column: int) -> bool:
+    return bool(
+        isinstance(positive, list)
+        and row_index < len(positive)
+        and isinstance(positive[row_index], list)
+        and column < len(positive[row_index])
+        and positive[row_index][column]
+    )
+
+
 def detection_well_rows(
     plate_no: str,
     matrix: Any,
@@ -198,7 +350,25 @@ def detection_well_rows(
     headers: list[str],
     overrides: Any = None,
     rule_mask: Any = ...,
+    column_sources: list[Any] | None = None,
 ) -> list[list[str]]:
+    names = list(headers or [])
+    rows: list[list[str]] = [["编号", *names]]
+    if isinstance(column_sources, list):
+        sides = [_plate_side(source if isinstance(source, dict) else None, threshold) for source in column_sources]
+        for row_index in range(8):
+            for column in range(12):
+                if not any(side and _is_numeric_well(_well_value(side.get("matrix"), row_index, column)) for side in sides):
+                    continue
+                marks = []
+                for index, _name in enumerate(names):
+                    side = sides[index] if index < len(sides) else None
+                    if not side or not _is_numeric_well(_well_value(side.get("matrix"), row_index, column)):
+                        marks.append("")
+                    else:
+                        marks.append(POSITIVE_MARK if _well_marked(side.get("positive"), row_index, column) else NEGATIVE_MARK)
+                rows.append([f"{plate_no}{_ROWS[row_index]}{column + 1}", *marks])
+        return rows
     if rule_mask is ...:
         rule = positive_mask(matrix, threshold)
     elif isinstance(rule_mask, list):
@@ -206,24 +376,117 @@ def detection_well_rows(
     else:
         rule = None
     positive = resolved_mask(rule, overrides)
-    names = list(headers or [])
-    rows: list[list[str]] = [["编号", *names]]
     for row_index in range(8):
-        line = matrix[row_index] if isinstance(matrix, list) and row_index < len(matrix) else None
         for column in range(12):
-            value = line[column] if isinstance(line, list) and column < len(line) else None
-            if not _is_numeric_well(value):
+            if not _is_numeric_well(_well_value(matrix, row_index, column)):
                 continue
-            marked = bool(
-                isinstance(positive, list)
-                and row_index < len(positive)
-                and isinstance(positive[row_index], list)
-                and column < len(positive[row_index])
-                and positive[row_index][column]
-            )
-            mark = POSITIVE_MARK if marked else NEGATIVE_MARK
+            mark = POSITIVE_MARK if _well_marked(positive, row_index, column) else NEGATIVE_MARK
             rows.append([f"{plate_no}{_ROWS[row_index]}{column + 1}", *[mark] * len(names)])
     return rows
+
+
+def _plate_tail_of(plate: dict[str, Any], plate_nos: Any) -> str:
+    parsed = parse_species_plate(plate.get("original_name"))
+    if parsed:
+        return parsed["tail"]
+    label = match_plate_label(plate.get("original_name"), plate_nos)
+    identity = parse_plate_identity(label) or parse_plate_identity(_plate_stem(plate.get("original_name")))
+    return identity["tail"] if identity else _plate_tail_number(label)
+
+
+def _plate_is_cell_line(plate: dict[str, Any], want: str) -> bool:
+    folded = _folded_cell_name(plate.get("detect_target"))
+    if want == "CHOS":
+        return folded == "CHOS"
+    if want == "293":
+        return folded in {"293", "HEK293"}
+    return False
+
+
+def _cell_line_plate(
+    header: str,
+    group: dict[str, Any],
+    plates: list[dict[str, Any]] | None,
+    plate_nos: Any,
+) -> dict[str, Any] | None:
+    want = "CHOS" if header == "CHO-S" else "293" if header == "293" else ""
+    if not want:
+        return None
+    pool: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for plate in [*(group.get("plates") or []), *(plates or [])]:
+        if not isinstance(plate, dict) or id(plate) in seen or not _plate_is_cell_line(plate, want):
+            continue
+        seen.add(id(plate))
+        pool.append(plate)
+    if not pool:
+        return None
+    parsed = group.get("parsed") or {}
+    tail = _cell_text(parsed.get("tail") or _plate_tail_number(group.get("label")))
+    same_tail = [plate for plate in pool if _plate_tail_of(plate, plate_nos) == tail]
+    if same_tail:
+        return same_tail[0]
+    return pool[0] if len(pool) == 1 else None
+
+
+def _column_sources(
+    headers: list[str],
+    group: dict[str, Any],
+    plates: list[dict[str, Any]] | None = None,
+    plate_nos: Any = None,
+) -> list[Any]:
+    if not headers:
+        return list(group.get("plates") or [])
+    if not group.get("parsed"):
+        group_plates = group.get("plates") or [None]
+        return [group_plates[0] for _ in headers]
+    sources = []
+    by_species = group.get("by_species") or {}
+    for name in headers:
+        letter = str(name or "")[:1].lower()
+        species = _FACS_LETTER_KEYS.get(letter)
+        if species:
+            sources.append(by_species.get(species))
+        else:
+            sources.append(_cell_line_plate(name, group, plates, plate_nos))
+    return sources
+
+
+def _group_species_plates(plates: list[dict[str, Any]] | None, plate_nos: Any) -> list[dict[str, Any]]:
+    listed = [plate if isinstance(plate, dict) else {} for plate in (plates or [])]
+    sheet_plates = [plate for plate in listed if not facs_cell_header(plate.get("detect_target"))]
+    source = sheet_plates or listed
+    groups: list[dict[str, Any]] = []
+    index_by_key: dict[str, dict[str, Any]] = {}
+    for index, item in enumerate(source):
+        parsed = parse_species_plate(item.get("original_name"))
+        key = f"{parsed['prefix'].lower()}::{parsed['tail']}" if parsed else f"solo:{index}"
+        group = index_by_key.get(key)
+        if group is None:
+            group = {"key": key, "index": index, "parsed": parsed, "plates": [], "by_species": {}}
+            index_by_key[key] = group
+            groups.append(group)
+        group["plates"].append(item)
+        if parsed and parsed["species"] not in group["by_species"]:
+            group["by_species"][parsed["species"]] = item
+    known = _plate_list(plate_nos)
+    for group in groups:
+        parsed = group.get("parsed")
+        if parsed:
+            group["label"] = match_merged_plate_label(
+                parsed["prefix"],
+                parsed["tail"],
+                known,
+                [plate.get("original_name") for plate in group["plates"]],
+            )
+        else:
+            first = group["plates"][0] if group["plates"] else {}
+            group["label"] = match_plate_label(first.get("original_name"), known)
+    groups.sort(key=lambda group: (
+        known.index(group["label"]) if group["label"] in known else len(known),
+        group["index"],
+    ))
+    return groups
 
 
 def detection_result_book(
@@ -234,42 +497,34 @@ def detection_result_book(
     threshold: float,
     target: Any,
 ) -> dict[str, Any]:
-    headers = facs_species_headers(controls)
-    known = _plate_list(plate_nos)
-    ordered = []
-    for index, plate in enumerate(plates or []):
-        ordered.append({
-            "plate": plate,
-            "index": index,
-            "label": match_plate_label(plate.get("original_name") if isinstance(plate, dict) else None, known),
-        })
-    ordered.sort(key=lambda item: (
-        known.index(item["label"]) if item["label"] in known else len(known),
-        item["index"],
-    ))
+    headers = facs_species_headers(controls, plates)
     used: set[str] = set()
+    groups = _group_species_plates(plates, plate_nos)
     sheets = []
-    for item in ordered:
-        plate = item["plate"] if isinstance(item["plate"], dict) else {}
+    for group in groups:
         sheets.append({
-            "name": excel_sheet_name(item["label"], used),
+            "name": excel_sheet_name(group["label"], used),
             "rows": detection_well_rows(
-                item["label"],
-                plate.get("matrix"),
+                group["label"],
+                None,
                 threshold,
                 headers,
-                plate.get("positive_overrides"),
-                plate["positive"] if "positive" in plate else ...,
+                None,
+                ...,
+                _column_sources(headers, group, plates, plate_nos),
             ),
         })
-    days = sorted(day for item in ordered if (day := _upload_day_key(
-        item["plate"].get("created_at") if isinstance(item["plate"], dict) else None
-    )))
+    days = sorted(
+        day
+        for group in groups
+        for plate in group["plates"]
+        if (day := _upload_day_key(plate.get("created_at")))
+    )
     return {
         "filename": detection_export_filename(
             days[0] if days else "",
             target,
-            [_plate_tail_number(item["label"]) for item in ordered],
+            [_plate_tail_number(group["label"]) for group in groups],
         ),
         "sheets": sheets,
         "summary_name": excel_sheet_name(SUMMARY_SHEET, used),
@@ -290,7 +545,12 @@ def collect_positive_rows(sheets: list[dict[str, Any]]) -> list[list[str]]:
         return [["编号"]]
     headers = list(sheets[0].get("rows", [["编号"]])[0] or ["编号"])
     cho_idx = [index for index, name in enumerate(headers) if index > 0 and _is_cho_s_header(name)]
-    species_idx = [index for index in range(1, len(headers)) if index not in cho_idx]
+    cell_idx = [
+        index
+        for index, name in enumerate(headers)
+        if index > 0 and (_is_cho_s_header(name) or facs_cell_header(name) == "293")
+    ]
+    species_idx = [index for index in range(1, len(headers)) if index not in cell_idx]
     collected = [headers]
     for sheet in sheets:
         rows = sheet.get("rows") or []
@@ -383,6 +643,7 @@ def build_handoff_book(db: Session, order: MolecularDetectionOrder) -> dict[str,
             "created_at": plate.get("created_at"),
             "positive_overrides": plate.get("positive_overrides"),
             "positive": plate.get("positive") if isinstance(plate.get("positive"), list) else None,
+            "detect_target": plate.get("detect_target"),
         } for plate in plates],
         plate_nos=order.plate_nos if isinstance(order.plate_nos, list) else [],
         controls=controls,

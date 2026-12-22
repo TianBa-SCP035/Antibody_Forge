@@ -5,6 +5,7 @@ import type {
   SystemPermission,
   SystemPermissionBundle,
   SystemRole,
+  SystemRoleOption,
   SystemUser,
   SystemUserPermissionOverrides,
 } from '#/api';
@@ -34,6 +35,8 @@ import {
   ElMessageBox,
   ElOption,
   ElPagination,
+  ElRadioButton,
+  ElRadioGroup,
   ElRow,
   ElSelect,
   ElSpace,
@@ -86,12 +89,18 @@ const userDialogVisible = ref(false);
 const passwordDialogVisible = ref(false);
 const roleDialogVisible = ref(false);
 const bundleDialogVisible = ref(false);
+const roleKeyword = ref('');
+const bundleKeyword = ref('');
+const bundleModuleFilter = ref<string | string[]>('');
 const permissionCatalogKeyword = ref('');
+const permissionCatalogModuleFilter = ref<string | string[]>('');
 const permissionCatalogOpen = ref<string[]>([]);
 const bundlePermissionKeyword = ref('');
 const bundlePermissionOpen = ref<string[]>([]);
 const overridePermissionKeyword = ref('');
+const overrideViewFilter = ref<'all' | 'effective' | 'overridden'>('all');
 const overridePermissionOpen = ref<string[]>([]);
+const fallbackRoleOptions = ref<SystemRoleOption[]>([]);
 const batchRoleDialogVisible = ref(false);
 const overrideDialogVisible = ref(false);
 const logDetailVisible = ref(false);
@@ -206,10 +215,18 @@ const userPasswordForm = reactive({
   new_password: '',
 });
 
-const rolesWithId = computed(() => {
-  return roles.value.filter((role) => typeof role.id === 'number') as Array<
+const rolesWithId = computed<SystemRoleOption[]>(() => {
+  const fromRoles = roles.value.filter((role) => typeof role.id === 'number') as Array<
     SystemRole & { id: number }
   >;
+  if (fromRoles.length > 0) {
+    return fromRoles;
+  }
+  return fallbackRoleOptions.value;
+});
+
+const roleOptionMap = computed(() => {
+  return new Map(rolesWithId.value.map((role) => [role.id, role]));
 });
 
 const roleNameMap = computed(() => {
@@ -268,34 +285,101 @@ const activePermissionBundlesCount = computed(() => {
 
 const usersForTable = computed(() => {
   return users.value.map((user) => {
-    const isSystemAdminRole = userRoleNameHasAdmin(user.role_ids);
+    const isAdminRole = userRoleNameHasAdmin(user.role_ids);
+    const adminIdentity = user.is_superuser
+      ? 'superuser'
+      : isAdminRole
+        ? 'admin_role'
+        : '';
     return {
       ...user,
+      job_no_text: user.job_no || '-',
       employment_status_text: formatEmploymentStatus(user.employment_status),
       gender_text: formatGender(user.gender),
       org_summary: [user.department, user.group_name].filter(Boolean).join(' / ') || '-',
       role_names: formatRoleNames(user.role_ids) || '-',
-      is_system_admin_role: isSystemAdminRole,
-      system_admin_text: isSystemAdminRole ? '是' : '否',
+      override_count: Number(user.override_count) || 0,
+      admin_identity: adminIdentity,
+      admin_identity_text:
+        adminIdentity === 'superuser' ? '超管' : adminIdentity === 'admin_role' ? '管理员' : '-',
     };
   });
 });
 
-const rolesForTable = computed(() => {
-  return roles.value.map((role) => ({
-    ...role,
-    bundle_names: formatBundleNames(role.bundle_codes),
-    permission_count: getEffectiveRolePermissionCodes(role).length,
-  }));
+const bundleRoleNamesMap = computed(() => {
+  const map = new Map<string, string[]>();
+  for (const role of roles.value) {
+    for (const bundleCode of role.bundle_codes || []) {
+      const list = map.get(bundleCode) || [];
+      list.push(role.name);
+      map.set(bundleCode, list);
+    }
+  }
+  return map;
 });
 
+const permissionBundleRefCountMap = computed(() => {
+  const map = new Map<string, number>();
+  for (const bundle of permissionBundles.value) {
+    if (bundle.status !== 'active') continue;
+    for (const code of bundle.permission_codes || []) {
+      map.set(code, (map.get(code) || 0) + 1);
+    }
+  }
+  return map;
+});
+
+const rolesForTable = computed(() => {
+  const keyword = roleKeyword.value.trim().toLowerCase();
+  const mapped = roles.value.map((role) => {
+    const bundleNames = formatBundleNames(role.bundle_codes);
+    const computedPermCount = permissionBundles.value.length
+      ? getEffectiveRolePermissionCodes(role).length
+      : (role.permission_count ?? 0);
+    return {
+      ...role,
+      bundle_names: bundleNames,
+      permission_count: computedPermCount,
+      user_count: role.user_count ?? 0,
+    };
+  });
+  if (!keyword) return mapped;
+  return mapped.filter((role) =>
+    `${role.name} ${role.code} ${role.description || ''} ${role.bundle_names}`
+      .toLowerCase()
+      .includes(keyword),
+  );
+});
+
+function normalizeMultiTerms(value: string | string[]) {
+  return (Array.isArray(value) ? value : [value])
+    .map((item) => String(item || '').trim())
+    .filter(Boolean);
+}
+
 const bundlesForTable = computed(() => {
-  return permissionBundles.value.map((bundle) => ({
-    ...bundle,
-    module_name: getPermissionModuleName(bundle.module),
-    permission_count: bundle.permission_codes.length,
-    status_text: bundle.status === 'active' ? '启用' : '禁用',
-  }));
+  const keyword = bundleKeyword.value.trim().toLowerCase();
+  const moduleTerms = new Set(normalizeMultiTerms(bundleModuleFilter.value));
+  return permissionBundles.value
+    .map((bundle) => {
+      const roleNames = bundleRoleNamesMap.value.get(bundle.code) || [];
+      return {
+        ...bundle,
+        module_name: getPermissionModuleName(bundle.module),
+        permission_count: bundle.permission_codes.length,
+        role_names: roleNames.length ? roleNames.join('、') : '-',
+        status_text: bundle.status === 'active' ? '启用' : '禁用',
+      };
+    })
+    .filter((bundle) => {
+      if (moduleTerms.size > 0 && !moduleTerms.has(bundle.module)) {
+        return false;
+      }
+      if (!keyword) return true;
+      return `${bundle.name} ${bundle.code} ${bundle.description || ''} ${bundle.module_name} ${bundle.role_names}`
+        .toLowerCase()
+        .includes(keyword);
+    });
 });
 
 const permissionsForTable = computed(() => {
@@ -303,15 +387,36 @@ const permissionsForTable = computed(() => {
     ...permission,
     module_name: getPermissionModuleName(permission.module || permission.code),
     type_name: getPermissionTypeName(permission.type),
-    resource_name: permission.resource || '-',
+    resource_name: permission.resource_label || permission.resource || '-',
     action_name: permission.action || '-',
     owner_page_name: getPermissionOwnerPageName(permission),
     route_path_text: permission.route_path || '-',
     ui_key_text: permission.ui_key || '-',
+    bundle_count: permissionBundleRefCountMap.value.get(permission.code) || 0,
   }));
 });
 
-const PERMISSION_MODULE_ORDER = ['atlas', 'discovery', 'molecular', 'serum', 'mega', 'system'];
+const PERMISSION_MODULE_ORDER = [
+  'common',
+  'atlas',
+  'serum',
+  'discovery',
+  'molecular',
+  'mega',
+  'cell_line',
+  'system',
+];
+
+const BUNDLE_MODULE_OPTIONS = [
+  { label: '公共基础', value: 'common' },
+  { label: '千鼠万抗', value: 'atlas' },
+  { label: '小鼠免疫', value: 'serum' },
+  { label: '抗体发现', value: 'discovery' },
+  { label: '分子与细胞', value: 'molecular' },
+  { label: '镁伽自动化', value: 'mega' },
+  { label: '细胞系构建', value: 'cell_line' },
+  { label: '系统管理', value: 'system' },
+];
 
 type PermissionModuleGroup<T extends { code: string }> = {
   code: string;
@@ -375,9 +480,13 @@ function selectedPermissionCount(group: PermissionModuleGroup<{ code: string }>,
   );
 }
 
-const permissionModuleGroups = computed(() =>
-  groupPermissionsByModule(filterPermissions(permissionsForTable.value, permissionCatalogKeyword.value)),
-);
+const permissionModuleGroups = computed(() => {
+  const moduleTerms = new Set(normalizeMultiTerms(permissionCatalogModuleFilter.value));
+  const filteredByModule = moduleTerms.size
+    ? permissionsForTable.value.filter((item) => moduleTerms.has(permissionModuleCode(item)))
+    : permissionsForTable.value;
+  return groupPermissionsByModule(filterPermissions(filteredByModule, permissionCatalogKeyword.value));
+});
 
 const bundlePermissionGroups = computed(() =>
   groupPermissionsByModule(filterPermissions(permissionsForTable.value, bundlePermissionKeyword.value)),
@@ -390,10 +499,34 @@ const groupedPermissionBundles = computed(() => {
     list.push(bundle);
     groups.set(bundle.module, list);
   }
-  return [...groups.entries()].map(([name, items]) => ({
-    name: getPermissionModuleName(name),
-    items,
+  const sortedCodes = [...groups.keys()].sort((left, right) => {
+    const leftIndex = PERMISSION_MODULE_ORDER.indexOf(left);
+    const rightIndex = PERMISSION_MODULE_ORDER.indexOf(right);
+    return (leftIndex === -1 ? 99 : leftIndex) - (rightIndex === -1 ? 99 : rightIndex);
+  });
+  return sortedCodes.map((code) => ({
+    code,
+    name: getPermissionModuleName(code),
+    items: groups.get(code) || [],
   }));
+});
+
+const existingOverrideReasonMap = computed(() => {
+  return new Map(
+    (userOverrideData.value?.overrides || []).map((item) => [
+      item.permission_code,
+      item.reason || '',
+    ]),
+  );
+});
+
+const hasDistinctOverrideReasons = computed(() => {
+  const reasons = new Set(
+    (userOverrideData.value?.overrides || [])
+      .map((item) => (item.reason || '').trim())
+      .filter(Boolean),
+  );
+  return reasons.size > 1;
 });
 
 const overridePermissionRows = computed(() => {
@@ -410,14 +543,25 @@ const overridePermissionRows = computed(() => {
     is_allowed: allowCodes.has(permission.code),
     is_denied: denyCodes.has(permission.code),
     is_effective: effectivePermissions.has(permission.code),
+    override_reason: existingOverrideReasonMap.value.get(permission.code) || '',
   }));
 });
 
-const overridePermissionGroups = computed(() =>
-  groupPermissionsByModule(
-    filterPermissions(overridePermissionRows.value, overridePermissionKeyword.value),
-  ),
-);
+const overrideEffectiveCount = computed(() => {
+  return overridePermissionRows.value.filter((row) => row.is_effective).length;
+});
+
+const overridePermissionGroups = computed(() => {
+  const mode = overrideViewFilter.value;
+  const rowsByMode = overridePermissionRows.value.filter((row) => {
+    if (mode === 'overridden') return row.is_allowed || row.is_denied;
+    if (mode === 'effective') return row.is_effective;
+    return true;
+  });
+  return groupPermissionsByModule(
+    filterPermissions(rowsByMode, overridePermissionKeyword.value),
+  );
+});
 
 function formatRoleNames(roleIds?: number[]) {
   return (roleIds || [])
@@ -426,11 +570,12 @@ function formatRoleNames(roleIds?: number[]) {
     .join('、');
 }
 
-/** 角色名称含「管理员」即视为系统管理类角色，仅用于列表展示与筛选，不参与权限计算。 */
+/** 角色编码以 _admin 结尾或名称含「管理员」视为管理类角色，仅用于列表展示与筛选。 */
 function userRoleNameHasAdmin(roleIds?: number[]) {
   for (const roleId of roleIds || []) {
-    const name = roleNameMap.value.get(roleId);
-    if (name && name.includes('管理员')) {
+    const role = roleOptionMap.value.get(roleId);
+    if (!role) continue;
+    if (role.code.endsWith('_admin') || role.name.includes('管理员')) {
       return true;
     }
   }
@@ -438,17 +583,11 @@ function userRoleNameHasAdmin(roleIds?: number[]) {
 }
 
 function formatBundleNames(bundleCodes?: string[]) {
-  const groups = new Map<string, string[]>();
-  for (const code of bundleCodes || []) {
+  const names = (bundleCodes || []).map((code) => {
     const bundle = permissionBundleMap.value.get(code);
-    const moduleName = bundle ? getPermissionModuleName(bundle.module) : '其他';
-    const names = groups.get(moduleName) || [];
-    names.push(bundle?.name || code);
-    groups.set(moduleName, names);
-  }
-  return [...groups.entries()]
-    .map(([moduleName, names]) => `${moduleName}：${names.join('、')}`)
-    .join('；') || '-';
+    return bundle?.name || code;
+  });
+  return names.length ? names.join('、') : '-';
 }
 
 function getEffectiveRolePermissionCodes(role: SystemRole) {
@@ -481,10 +620,11 @@ function ensureActiveTab() {
 function getPermissionModuleName(value: string) {
   const moduleCode = value.includes('.') ? value.split('.')[0] || '' : value;
   const map: Record<string, string> = {
+    common: '公共基础',
     atlas: '千鼠万抗',
+    serum: '小鼠免疫',
     discovery: '抗体发现',
     molecular: '分子与细胞',
-    serum: '小鼠免疫',
     mega: '镁伽自动化',
     cell_line: '细胞系构建',
     system: '系统管理',
@@ -494,11 +634,11 @@ function getPermissionModuleName(value: string) {
 
 function getPermissionTypeName(type: string) {
   const map: Record<string, string> = {
-    action: '操作权限',
-    button: '按钮/操作',
+    action: '功能操作',
+    button: '按钮操作',
     data: '数据范围',
     module: '业务模块',
-    page: '页面/路由',
+    page: '页面访问',
   };
   return map[type] || type;
 }
@@ -508,11 +648,17 @@ function getPermissionOwnerPageName(permission: SystemPermission) {
     return permission.name;
   }
   if (permission.parent_code) {
-    const parent = permissions.value.find((item) => item.code === permission.parent_code);
-    if (parent) return parent.name;
+    const parent = permissionMap.value.get(permission.parent_code);
+    if (parent) {
+      return parent.type === 'page'
+        ? parent.name
+        : parent.resource_label || parent.name;
+    }
   }
-  const resource = permission.resource ? ` / ${permission.resource}` : '';
-  return `${getPermissionModuleName(permission.module || permission.code)}${resource}`;
+  return (
+    permission.resource_label ||
+    getPermissionModuleName(permission.module || permission.code)
+  );
 }
 
 function formatGender(gender?: string) {
@@ -734,6 +880,61 @@ watch(overridePermissionKeyword, (value) => {
   overridePermissionOpen.value = overridePermissionGroups.value.map((group) => group.code);
 });
 
+watch(overrideViewFilter, (mode) => {
+  if (mode === 'overridden') {
+    overridePermissionOpen.value = overridePermissionGroups.value.map((group) => group.code);
+  }
+});
+
+function nextCollapseKeys(
+  current: string[],
+  groups: Array<{ code: string }>,
+) {
+  const allCodes = groups.map((group) => group.code);
+  return current.length >= allCodes.length ? [] : allCodes;
+}
+
+function selectPagePermissionsInBundle(
+  items: Array<{ bundle_forbidden?: boolean; code: string }>,
+  selectAll: boolean,
+) {
+  const allowedPageCodes = items
+    .filter((item) => !item.bundle_forbidden)
+    .map((item) => item.code);
+  const next = new Set(bundleForm.permission_codes);
+  for (const code of allowedPageCodes) {
+    if (selectAll) next.add(code);
+    else next.delete(code);
+  }
+  bundleForm.permission_codes = [...next];
+}
+
+function clearAllOverrides() {
+  const keepSensitiveAllow = canManageSuperuser.value
+    ? []
+    : overrideForm.allow_codes.filter((code) => permissionMap.value.get(code)?.bundle_forbidden);
+  const keepSensitiveDeny = canManageSuperuser.value
+    ? []
+    : overrideForm.deny_codes.filter((code) => permissionMap.value.get(code)?.bundle_forbidden);
+  overrideForm.allow_codes = keepSensitiveAllow;
+  overrideForm.deny_codes = keepSensitiveDeny;
+}
+
+function jumpToUsersByRole(roleId?: number) {
+  if (!roleId || !canManageUsers.value) return;
+  userKeyword.value = '';
+  userFilters.department = '';
+  userFilters.employment_status = '';
+  userFilters.gender = '';
+  userFilters.group_name = '';
+  userFilters.status = '';
+  systemAdminRoleFilter.value = '';
+  permissionOverrideFilter.value = '';
+  userRoleFilter.value = roleId;
+  activeTab.value = 'users';
+  handleUserSearch();
+}
+
 const dataRequest = createLatestRequest();
 const logRequest = createLatestRequest();
 
@@ -743,47 +944,66 @@ async function loadData() {
   errorMessage.value = '';
   try {
     ensureActiveTab();
-    if (canManageUsers.value) {
-      const [userResult, departments, groups] = await Promise.all([
-        getSystemUsersApi({
-          ...userFilters,
-          has_admin_role: systemAdminRoleFilter.value,
-          has_permission_override: permissionOverrideFilter.value,
-          keyword: userKeyword.value.trim(),
-          page: userQuery.page,
-          page_size: userQuery.page_size,
-          role_id: userRoleFilter.value || undefined,
-        }, skipGlobalErrorHandler),
-        getSystemUserSuggestionsApi({ field: 'department', limit: 200 }),
-        getSystemUserSuggestionsApi({ field: 'group_name', limit: 200 }),
-      ]);
-      if (!isLatest()) return;
+    const isLatestLogs = canViewLogs.value ? logRequest.begin() : null;
+    if (canViewLogs.value) {
+      logLoading.value = false;
+    }
+    const [
+      usersBundle,
+      roleResult,
+      permBundle,
+      logResult,
+    ] = await Promise.all([
+      canManageUsers.value
+        ? Promise.all([
+            getSystemUsersApi({
+              ...userFilters,
+              has_admin_role: systemAdminRoleFilter.value,
+              has_permission_override: permissionOverrideFilter.value,
+              keyword: userKeyword.value.trim(),
+              page: userQuery.page,
+              page_size: userQuery.page_size,
+              role_id: userRoleFilter.value || undefined,
+            }, skipGlobalErrorHandler),
+            getSystemUserSuggestionsApi({ field: 'department', limit: 200 }),
+            getSystemUserSuggestionsApi({ field: 'group_name', limit: 200 }),
+          ])
+        : Promise.resolve(null),
+      canManageRoles.value
+        ? getSystemRolesApi(skipGlobalErrorHandler)
+        : Promise.resolve(null),
+      canManagePermissions.value
+        ? Promise.all([
+            getSystemPermissionsApi(skipGlobalErrorHandler),
+            getSystemPermissionBundlesApi(skipGlobalErrorHandler),
+          ])
+        : Promise.resolve(null),
+      canViewLogs.value
+        ? getSystemOperationLogsByQueryApi(operationLogParams(), skipGlobalErrorHandler)
+        : Promise.resolve(null),
+    ]);
+    if (!isLatest()) return;
+
+    if (usersBundle) {
+      const [userResult, departments, groups] = usersBundle;
       users.value = userResult?.items || [];
       userTotal.value = userResult?.total || users.value.length;
       activeUserTotal.value = userResult?.active_total || 0;
+      fallbackRoleOptions.value = userResult?.role_options || [];
       departmentOptions.value = departments?.items || [];
       groupOptions.value = groups?.items || [];
     } else {
       users.value = [];
       userTotal.value = 0;
       activeUserTotal.value = 0;
+      fallbackRoleOptions.value = [];
       selectedUserRows.value = [];
     }
 
-    if (canManageRoles.value) {
-      const roleResult = await getSystemRolesApi(skipGlobalErrorHandler);
-      if (!isLatest()) return;
-      roles.value = roleResult?.items || [];
-    } else {
-      roles.value = [];
-    }
+    roles.value = roleResult?.items || [];
 
-    if (canManagePermissions.value) {
-      const [permissionResult, bundleResult] = await Promise.all([
-        getSystemPermissionsApi(skipGlobalErrorHandler),
-        getSystemPermissionBundlesApi(skipGlobalErrorHandler),
-      ]);
-      if (!isLatest()) return;
+    if (permBundle) {
+      const [permissionResult, bundleResult] = permBundle;
       permissions.value = permissionResult?.items || [];
       permissionBundles.value = bundleResult?.items || [];
     } else {
@@ -792,11 +1012,7 @@ async function loadData() {
     }
 
     if (canViewLogs.value) {
-      const isLatestLogs = logRequest.begin();
-      logLoading.value = false;
-      const logResult = await getSystemOperationLogsByQueryApi(operationLogParams(), skipGlobalErrorHandler);
-      if (!isLatest()) return;
-      if (isLatestLogs()) applyLogPage(logResult);
+      if (isLatestLogs && isLatestLogs()) applyLogPage(logResult || undefined);
     } else {
       logs.value = [];
       logTotal.value = 0;
@@ -1086,6 +1302,7 @@ async function openOverrideDialog(user: SystemUser) {
   overrideForm.deny_codes = [];
   overrideForm.reason = '';
   overridePermissionKeyword.value = '';
+  overrideViewFilter.value = 'all';
   overridePermissionOpen.value = [];
   overrideDialogVisible.value = true;
   overrideLoading.value = true;
@@ -1098,7 +1315,10 @@ async function openOverrideDialog(user: SystemUser) {
     overrideForm.deny_codes = result.overrides
       .filter((item) => item.effect === 'deny')
       .map((item) => item.permission_code);
-    overrideForm.reason = result.overrides[0]?.reason || '';
+    const distinctReasons = [
+      ...new Set(result.overrides.map((item) => (item.reason || '').trim()).filter(Boolean)),
+    ];
+    overrideForm.reason = distinctReasons.length === 1 ? distinctReasons[0] || '' : '';
     const marked = new Set([...overrideForm.allow_codes, ...overrideForm.deny_codes]);
     overridePermissionOpen.value = groupPermissionsByModule(overridePermissionRows.value)
       .filter((group) =>
@@ -1404,8 +1624,8 @@ onMounted(loadData);
               <ListFilterSelect
                 v-model="systemAdminRoleFilter"
                 clearable
-                placeholder="系统管理员"
-                style="--filter-size: 130px"
+                placeholder="管理身份"
+                style="--filter-size: 120px"
                 @change="handleUserSearch"
                 @clear="handleUserSearch"
               >
@@ -1415,8 +1635,8 @@ onMounted(loadData);
               <ListFilterSelect
                 v-model="permissionOverrideFilter"
                 clearable
-                placeholder="个人权限覆盖"
-                style="--filter-size: 130px"
+                placeholder="个人特批"
+                style="--filter-size: 120px"
                 @change="handleUserSearch"
                 @clear="handleUserSearch"
               >
@@ -1442,27 +1662,48 @@ onMounted(loadData);
             stripe
             @selection-change="handleUserSelectionChange"
           >
-            <el-table-column type="selection" width="48" />
-            <el-table-column prop="username" label="账号" min-width="130" />
-            <el-table-column prop="display_name" label="姓名" min-width="140" />
-            <el-table-column prop="org_summary" label="部门/组别" min-width="160" />
-            <el-table-column prop="role_names" label="角色" min-width="180" />
-            <el-table-column prop="employment_status_text" label="在职状态" width="100" />
-            <el-table-column label="状态" width="100">
+            <el-table-column type="selection" width="48" :selectable="canManageAccount" />
+            <el-table-column prop="username" label="账号" min-width="120" show-overflow-tooltip />
+            <el-table-column prop="display_name" label="姓名" min-width="100" show-overflow-tooltip />
+            <el-table-column prop="job_no_text" label="工号" width="100" />
+            <el-table-column prop="org_summary" label="部门/组别" min-width="160" show-overflow-tooltip />
+            <el-table-column prop="role_names" label="角色" min-width="190" show-overflow-tooltip />
+            <el-table-column label="个人特批" width="96">
               <template #default="{ row }">
-                <el-tag :type="statusTagType(row.status)">
+                <el-button
+                  v-if="row.override_count && canManagePermissions"
+                  link
+                  type="warning"
+                  @click="openOverrideDialog(row)"
+                >
+                  {{ row.override_count }} 项
+                </el-button>
+                <el-tag v-else-if="row.override_count" size="small" type="warning">
+                  {{ row.override_count }} 项
+                </el-tag>
+                <span v-else class="muted-cell">-</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="employment_status_text" label="在职状态" width="90" />
+            <el-table-column label="状态" width="84">
+              <template #default="{ row }">
+                <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status === 'active' ? '启用' : '禁用' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="系统管理员" width="120">
+            <el-table-column label="管理身份" width="96">
               <template #default="{ row }">
-                <el-tag :type="row.is_system_admin_role ? 'danger' : 'info'">
-                  {{ row.system_admin_text }}
+                <el-tag v-if="row.admin_identity === 'superuser'" size="small" type="danger">
+                  超管
                 </el-tag>
+                <el-tag v-else-if="row.admin_identity === 'admin_role'" size="small" type="warning">
+                  管理员
+                </el-tag>
+                <span v-else class="muted-cell">-</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="250" fixed="right">
+            <el-table-column label="操作" width="230" fixed="right">
               <template #default="{ row }">
                 <el-button
                   v-if="canManageAccount(row)"
@@ -1505,26 +1746,48 @@ onMounted(loadData);
 
         <el-tab-pane v-if="canManageRoles" label="角色管理" name="roles">
           <div class="table-toolbar">
-            <div class="hint-text">角色只分配权限包；个人例外权限在用户管理中单独设置。</div>
+            <div class="filter-line">
+              <el-input
+                v-model="roleKeyword"
+                clearable
+                placeholder="搜索角色名称、编码、描述或权限包"
+                style="--filter-size: 280px"
+              />
+              <span class="hint-text filter-line-keep">角色按业务岗位组织权限包；个人例外在用户管理中单独授权</span>
+            </div>
             <el-button type="primary" @click="openRoleDialog()">
               新增角色
             </el-button>
           </div>
 
           <el-table v-loading="loading" :data="rolesForTable" border stripe>
-            <el-table-column prop="code" label="角色编码" min-width="160" />
+            <el-table-column prop="sort_order" label="排序" width="72" />
             <el-table-column prop="name" label="角色名称" min-width="140" />
-            <el-table-column prop="description" label="描述" min-width="220" />
-            <el-table-column prop="bundle_names" label="匹配权限包" min-width="260" />
-            <el-table-column prop="permission_count" label="权限数" width="90" />
-            <el-table-column label="状态" width="100">
+            <el-table-column prop="code" label="角色编码" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="description" label="职责说明" min-width="220" show-overflow-tooltip />
+            <el-table-column prop="bundle_names" label="关联权限包" min-width="230" show-overflow-tooltip />
+            <el-table-column prop="permission_count" label="权限数" width="84" />
+            <el-table-column label="用户数" width="84">
               <template #default="{ row }">
-                <el-tag :type="statusTagType(row.status)">
+                <el-button
+                  v-if="canManageUsers && row.user_count"
+                  link
+                  type="primary"
+                  @click="jumpToUsersByRole(row.id)"
+                >
+                  {{ row.user_count }}
+                </el-button>
+                <span v-else>{{ row.user_count }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="84">
+              <template #default="{ row }">
+                <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status === 'active' ? '启用' : '禁用' }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column label="操作" width="84" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openRoleDialog(row)">
                   编辑
@@ -1536,26 +1799,49 @@ onMounted(loadData);
 
         <el-tab-pane v-if="canManagePermissions" label="权限包" name="bundles">
           <div class="table-toolbar">
-            <div class="hint-text">权限包负责把一组页面和操作权限打包，再分配给角色。</div>
+            <div class="filter-line">
+              <el-input
+                v-model="bundleKeyword"
+                clearable
+                placeholder="搜索权限包名称、编码、描述或角色"
+                style="--filter-size: 280px"
+              />
+              <ListFilterSelect
+                v-model="bundleModuleFilter"
+                clearable
+                placeholder="业务模块"
+                style="--filter-size: 140px"
+              >
+                <el-option
+                  v-for="item in BUNDLE_MODULE_OPTIONS"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </ListFilterSelect>
+              <span class="hint-text filter-line-keep">权限包按职责粒度封装底层权限点，供角色组合引用</span>
+            </div>
             <el-button type="primary" @click="openBundleDialog()">
               新增权限包
             </el-button>
           </div>
 
           <el-table v-loading="loading" :data="bundlesForTable" border stripe>
-            <el-table-column prop="code" label="权限包编码" min-width="180" />
-            <el-table-column prop="module_name" label="业务模块" width="120" />
-            <el-table-column prop="name" label="包名称" min-width="140" />
-            <el-table-column prop="description" label="描述" min-width="260" />
-            <el-table-column prop="permission_count" label="权限点" width="90" />
-            <el-table-column label="状态" width="100">
+            <el-table-column prop="sort_order" label="排序" width="72" />
+            <el-table-column prop="module_name" label="业务模块" width="110" />
+            <el-table-column prop="name" label="权限包名称" min-width="150" />
+            <el-table-column prop="code" label="权限包编码" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="description" label="功能说明" min-width="240" show-overflow-tooltip />
+            <el-table-column prop="role_names" label="关联角色" min-width="180" show-overflow-tooltip />
+            <el-table-column prop="permission_count" label="权限数" width="84" />
+            <el-table-column label="状态" width="84">
               <template #default="{ row }">
-                <el-tag :type="statusTagType(row.status)">
+                <el-tag size="small" :type="statusTagType(row.status)">
                   {{ row.status_text }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="100" fixed="right">
+            <el-table-column label="操作" width="84" fixed="right">
               <template #default="{ row }">
                 <el-button link type="primary" @click="openBundleDialog(row)">
                   编辑
@@ -1566,18 +1852,38 @@ onMounted(loadData);
         </el-tab-pane>
 
         <el-tab-pane v-if="canManagePermissions" label="权限点" name="permissions">
-          <el-alert
-            class="section-gap"
-            show-icon
-            title="权限点按模块收起，展开后按页面列出。权限码在各模块代码里登记，页面只读。"
-            type="info"
-          />
-          <el-input
-            v-model="permissionCatalogKeyword"
-            class="permission-search"
-            clearable
-            placeholder="搜索权限名称或权限码"
-          />
+          <div class="table-toolbar">
+            <div class="filter-line">
+              <el-input
+                v-model="permissionCatalogKeyword"
+                clearable
+                placeholder="搜索权限名称、页面或权限码"
+                style="--filter-size: 280px"
+              />
+              <ListFilterSelect
+                v-model="permissionCatalogModuleFilter"
+                clearable
+                placeholder="业务模块"
+                style="--filter-size: 140px"
+              >
+                <el-option
+                  v-for="item in BUNDLE_MODULE_OPTIONS.filter((opt) => opt.value !== 'common')"
+                  :key="item.value"
+                  :label="item.label"
+                  :value="item.value"
+                />
+              </ListFilterSelect>
+              <span class="hint-text filter-line-keep">权限点由各业务模块代码注册，只读展示</span>
+            </div>
+            <el-button
+              v-if="permissionModuleGroups.length"
+              link
+              type="primary"
+              @click="permissionCatalogOpen = nextCollapseKeys(permissionCatalogOpen, permissionModuleGroups)"
+            >
+              {{ permissionCatalogOpen.length >= permissionModuleGroups.length ? '全部收起' : '全部展开' }}
+            </el-button>
+          </div>
           <el-empty v-if="!permissionModuleGroups.length" description="没有匹配的权限点" />
           <el-collapse v-else v-model="permissionCatalogOpen" class="permission-collapse">
             <el-collapse-item
@@ -1587,7 +1893,7 @@ onMounted(loadData);
             >
               <template #title>
                 <span class="permission-module-title">{{ group.name }}</span>
-                <span class="permission-module-count">{{ group.count }}</span>
+                <span class="permission-module-count">{{ group.count }} 项</span>
               </template>
               <div
                 v-for="page in group.pages"
@@ -1595,14 +1901,22 @@ onMounted(loadData);
                 class="permission-table-group"
               >
                 <div class="permission-table-title">{{ page.name }}</div>
-                <el-table v-loading="loading" :data="page.items" border stripe>
-                  <el-table-column prop="name" label="功能" min-width="150" />
-                  <el-table-column prop="type_name" label="类型" width="120" />
-                  <el-table-column prop="action_name" label="动作" width="120" />
-                  <el-table-column prop="code" label="权限码" min-width="220" />
-                  <el-table-column prop="route_path_text" label="路由" min-width="150" />
-                  <el-table-column prop="ui_key_text" label="UI 标识" min-width="180" />
-                  <el-table-column prop="status" label="状态" width="90" />
+                <el-table v-loading="loading" :data="page.items" border size="small" stripe>
+                  <el-table-column prop="name" label="权限名称" min-width="170" />
+                  <el-table-column prop="type_name" label="类型" width="100" />
+                  <el-table-column prop="code" label="权限码" min-width="240" show-overflow-tooltip />
+                  <el-table-column prop="route_path_text" label="页面路由" min-width="200" show-overflow-tooltip />
+                  <el-table-column label="授权说明" width="140">
+                    <template #default="{ row }">
+                      <el-tag v-if="row.bundle_forbidden" size="small" type="warning">
+                        仅个人特批
+                      </el-tag>
+                      <span v-else-if="row.bundle_count" class="muted-cell">
+                        已入 {{ row.bundle_count }} 个包
+                      </span>
+                      <span v-else class="muted-cell">按需单独授权</span>
+                    </template>
+                  </el-table-column>
                 </el-table>
               </div>
             </el-collapse-item>
@@ -1946,8 +2260,10 @@ onMounted(loadData);
               <el-form-item label="角色">
                 <el-select
                   v-model="userForm.role_ids"
+                  clearable
+                  filterable
                   multiple
-                  placeholder="选择角色"
+                  placeholder="搜索或选择角色"
                   style="width: 100%"
                 >
                   <el-option
@@ -2050,8 +2366,10 @@ onMounted(loadData);
         <el-form-item label="角色">
           <el-select
             v-model="batchRoleForm.role_ids"
+            clearable
+            filterable
             multiple
-            placeholder="选择角色"
+            placeholder="搜索或选择角色"
             style="width: 100%"
           >
             <el-option
@@ -2184,13 +2502,12 @@ onMounted(loadData);
             <el-col :span="12">
               <el-form-item label="业务模块">
                 <el-select v-model="bundleForm.module" style="width: 100%">
-                  <el-option label="千鼠万抗" value="atlas" />
-                  <el-option label="抗体发现" value="discovery" />
-                  <el-option label="分子与细胞" value="molecular" />
-                  <el-option label="小鼠免疫" value="serum" />
-                  <el-option label="镁伽自动化" value="mega" />
-                  <el-option label="细胞系构建" value="cell_line" />
-                  <el-option label="系统管理" value="system" />
+                  <el-option
+                    v-for="item in BUNDLE_MODULE_OPTIONS"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                  />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -2208,8 +2525,8 @@ onMounted(loadData);
               </el-form-item>
             </el-col>
             <el-col :span="24">
-              <el-form-item label="描述">
-                <el-input v-model="bundleForm.description" />
+              <el-form-item label="功能说明">
+                <el-input v-model="bundleForm.description" placeholder="简明描述该权限包覆盖的页面与操作职责" />
               </el-form-item>
             </el-col>
           </el-row>
@@ -2219,12 +2536,32 @@ onMounted(loadData);
           <div class="dialog-section-title">包含权限点</div>
           <el-form-item label="权限点">
             <div class="permission-groups">
-              <el-input
-                v-model="bundlePermissionKeyword"
-                class="permission-search"
-                clearable
-                placeholder="搜索权限名称或权限码"
-              />
+              <div class="permission-toolbar">
+                <el-input
+                  v-model="bundlePermissionKeyword"
+                  clearable
+                  placeholder="搜索权限名称、页面或权限码"
+                />
+                <el-space>
+                  <span class="hint-text">已选 {{ bundleForm.permission_codes.length }} 项</span>
+                  <el-button
+                    v-if="bundlePermissionGroups.length"
+                    link
+                    type="primary"
+                    @click="bundlePermissionOpen = nextCollapseKeys(bundlePermissionOpen, bundlePermissionGroups)"
+                  >
+                    {{ bundlePermissionOpen.length >= bundlePermissionGroups.length ? '全部收起' : '全部展开' }}
+                  </el-button>
+                  <el-button
+                    v-if="bundleForm.permission_codes.length"
+                    link
+                    type="danger"
+                    @click="bundleForm.permission_codes = []"
+                  >
+                    清空已选
+                  </el-button>
+                </el-space>
+              </div>
               <el-empty v-if="!bundlePermissionGroups.length" description="没有匹配的权限点" />
               <el-collapse v-else v-model="bundlePermissionOpen" class="permission-collapse">
                 <el-collapse-item
@@ -2239,14 +2576,57 @@ onMounted(loadData);
                     </span>
                   </template>
                   <div v-for="page in group.pages" :key="page.name" class="permission-group">
-                    <div class="permission-group-title">{{ page.name }}</div>
+                    <div class="permission-group-header">
+                      <span class="permission-group-title">{{ page.name }}</span>
+                      <el-space :size="8">
+                        <el-button
+                          link
+                          size="small"
+                          type="primary"
+                          @click="selectPagePermissionsInBundle(page.items, true)"
+                        >
+                          全选
+                        </el-button>
+                        <el-button
+                          link
+                          size="small"
+                          @click="selectPagePermissionsInBundle(page.items, false)"
+                        >
+                          清空
+                        </el-button>
+                      </el-space>
+                    </div>
                     <el-checkbox-group v-model="bundleForm.permission_codes" class="permission-check-grid">
                       <el-checkbox
                         v-for="permission in page.items"
                         :key="permission.code"
+                        :disabled="Boolean(permission.bundle_forbidden)"
                         :label="permission.code"
                       >
-                        {{ permission.name }}（{{ permission.type_name }}）
+                        <span>{{ permission.name }}</span>
+                        <el-tag
+                          v-if="permission.bundle_forbidden"
+                          class="permission-inline-tag"
+                          size="small"
+                          type="warning"
+                        >
+                          仅个人特批
+                        </el-tag>
+                        <el-tag
+                          v-else-if="permission.type === 'page'"
+                          class="permission-inline-tag"
+                          size="small"
+                          type="info"
+                        >
+                          页面
+                        </el-tag>
+                        <el-tag
+                          v-else-if="permission.type === 'data'"
+                          class="permission-inline-tag"
+                          size="small"
+                        >
+                          范围
+                        </el-tag>
                       </el-checkbox>
                     </el-checkbox-group>
                   </div>
@@ -2273,30 +2653,67 @@ onMounted(loadData);
 
     <el-dialog
       v-model="overrideDialogVisible"
-      :title="`个人权限覆盖 - ${selectedOverrideUser?.display_name || selectedOverrideUser?.username || ''}`"
-      width="980px"
+      :title="`个人权限特批 - ${selectedOverrideUser?.display_name || selectedOverrideUser?.username || ''}`"
+      width="1020px"
     >
-      <el-alert
-        class="section-gap"
-        show-icon
-        title="个人权限覆盖只用于例外情况：允许会额外增加权限，拒绝会覆盖角色权限。"
-        type="warning"
-      />
-      <el-form label-width="90px">
-        <el-form-item label="原因">
+      <div class="override-summary-bar section-gap">
+        <div>
+          <strong>当前角色：</strong>
+          <span>{{ formatRoleNames(userOverrideData?.user?.role_ids ?? selectedOverrideUser?.role_ids) || '未分配角色' }}</span>
+        </div>
+        <el-space :size="10">
+          <el-tag size="small" type="success">允许 {{ overrideForm.allow_codes.length }} 项</el-tag>
+          <el-tag size="small" type="danger">拒绝 {{ overrideForm.deny_codes.length }} 项</el-tag>
+          <el-tag size="small" type="info">最终生效 {{ overrideEffectiveCount }} 项</el-tag>
+          <el-button
+            v-if="overrideForm.allow_codes.length || overrideForm.deny_codes.length"
+            link
+            size="small"
+            type="danger"
+            @click="clearAllOverrides"
+          >
+            清空特批
+          </el-button>
+        </el-space>
+      </div>
+      <el-form label-width="80px">
+        <el-form-item label="特批说明">
           <el-input
             v-model="overrideForm.reason"
-            placeholder="填写调整原因，便于后续审计"
+            clearable
+            :placeholder="
+              hasDistinctOverrideReasons
+                ? '本次新增或调整原因（留空则保留各项原有说明）'
+                : '填写特批原因，便于后续审计追溯'
+            "
           />
         </el-form-item>
       </el-form>
       <div v-loading="overrideLoading" class="override-permission-groups">
-        <el-input
-          v-model="overridePermissionKeyword"
-          class="permission-search"
-          clearable
-          placeholder="搜索权限名称或权限码"
-        />
+        <div class="permission-toolbar">
+          <el-input
+            v-model="overridePermissionKeyword"
+            clearable
+            placeholder="搜索权限名称、页面或权限码"
+          />
+          <el-radio-group v-model="overrideViewFilter" size="small">
+            <el-radio-button value="all">全部</el-radio-button>
+            <el-radio-button value="overridden">
+              已特批 ({{ overrideForm.allow_codes.length + overrideForm.deny_codes.length }})
+            </el-radio-button>
+            <el-radio-button value="effective">
+              已生效 ({{ overrideEffectiveCount }})
+            </el-radio-button>
+          </el-radio-group>
+          <el-button
+            v-if="overridePermissionGroups.length"
+            link
+            type="primary"
+            @click="overridePermissionOpen = nextCollapseKeys(overridePermissionOpen, overridePermissionGroups)"
+          >
+            {{ overridePermissionOpen.length >= overridePermissionGroups.length ? '全部收起' : '全部展开' }}
+          </el-button>
+        </div>
         <el-empty v-if="!overridePermissionGroups.length" description="没有匹配的权限点" />
         <el-collapse v-else v-model="overridePermissionOpen" class="permission-collapse">
           <el-collapse-item
@@ -2306,7 +2723,7 @@ onMounted(loadData);
           >
             <template #title>
               <span class="permission-module-title">{{ group.name }}</span>
-              <span class="permission-module-count">{{ group.count }}</span>
+              <span class="permission-module-count">{{ group.count }} 项</span>
             </template>
             <div
               v-for="page in group.pages"
@@ -2314,38 +2731,59 @@ onMounted(loadData);
               class="permission-table-group"
             >
               <div class="permission-table-title">{{ page.name }}</div>
-              <el-table :data="page.items" border stripe>
-                <el-table-column prop="name" label="权限" min-width="150" />
-                <el-table-column prop="type_name" label="类型" width="110" />
-                <el-table-column prop="code" label="权限码" min-width="220" />
-                <el-table-column label="角色带来" width="90">
+              <el-table :data="page.items" border size="small" stripe>
+                <el-table-column label="权限名称" min-width="170">
                   <template #default="{ row }">
-                    <el-tag :type="row.from_role ? 'success' : 'info'">
+                    <span>{{ row.name }}</span>
+                    <el-tag
+                      v-if="row.bundle_forbidden"
+                      class="permission-inline-tag"
+                      size="small"
+                      type="warning"
+                    >
+                      超管特批
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="type_name" label="类型" width="90" />
+                <el-table-column prop="code" label="权限码" min-width="210" show-overflow-tooltip />
+                <el-table-column label="角色含" width="76">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="row.from_role ? 'success' : 'info'">
                       {{ row.from_role ? '是' : '否' }}
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="额外允许" width="100">
+                <el-table-column label="额外允许" width="84">
                   <template #default="{ row }">
                     <el-checkbox
+                      :disabled="Boolean(row.bundle_forbidden) && !canManageSuperuser"
                       :model-value="row.is_allowed"
                       @change="(checked) => toggleOverridePermission(row.code, 'allow', Boolean(checked))"
                     />
                   </template>
                 </el-table-column>
-                <el-table-column label="明确拒绝" width="100">
+                <el-table-column label="明确拒绝" width="84">
                   <template #default="{ row }">
                     <el-checkbox
+                      :disabled="Boolean(row.bundle_forbidden) && !canManageSuperuser"
                       :model-value="row.is_denied"
                       @change="(checked) => toggleOverridePermission(row.code, 'deny', Boolean(checked))"
                     />
                   </template>
                 </el-table-column>
-                <el-table-column label="最终有效" width="90">
+                <el-table-column label="最终生效" width="84">
                   <template #default="{ row }">
-                    <el-tag :type="row.is_effective ? 'success' : 'info'">
+                    <el-tag size="small" :type="row.is_effective ? 'success' : 'info'">
                       {{ row.is_effective ? '是' : '否' }}
                     </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="原备注" min-width="140" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span :class="{ 'muted-cell': !row.override_reason }">
+                      {{ row.override_reason || '-' }}
+                    </span>
                   </template>
                 </el-table-column>
               </el-table>
@@ -2653,10 +3091,51 @@ onMounted(loadData);
   border-radius: var(--list-mid-radius);
 }
 
-.permission-group-title {
+.permission-group-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-bottom: 8px;
+}
+
+.permission-group-title {
   color: #334155;
   font-weight: 700;
+}
+
+.permission-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.permission-toolbar > .el-input {
+  flex: 1 1 auto;
+}
+
+.permission-inline-tag {
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.override-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  font-size: 13px;
+  background: var(--el-fill-color-extra-light);
+  border: 1px solid var(--el-border-color-extra-light);
+  border-radius: var(--list-mid-radius);
+}
+
+.muted-cell {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 
 .permission-search {

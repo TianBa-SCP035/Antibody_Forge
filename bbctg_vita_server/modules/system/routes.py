@@ -206,8 +206,9 @@ def delete_user(
 def batch_update_user_roles(
     data: dict,
     db: Session = Depends(get_db),
+    current_user: SysUser = Depends(get_current_user),
 ) -> dict:
-    return success({"updated": service.batch_update_user_roles(db, data)})
+    return success({"updated": service.batch_update_user_roles(db, data, actor=current_user)})
 
 
 @router.post("/users/reset_password", dependencies=[require("system.user.manage", audit="重置用户密码")])

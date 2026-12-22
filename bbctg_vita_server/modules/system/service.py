@@ -97,9 +97,9 @@ def list_users(
     )
     admin_terms = set(filter_terms(has_admin_role))
     if admin_terms == {"yes"}:
-        stmt = stmt.where(SysUser.id.in_(admin_user_ids))
+        stmt = stmt.where(or_(SysUser.is_superuser.is_(True), SysUser.id.in_(admin_user_ids)))
     elif admin_terms == {"no"}:
-        stmt = stmt.where(SysUser.id.not_in(admin_user_ids))
+        stmt = stmt.where(SysUser.is_superuser.is_(False), SysUser.id.not_in(admin_user_ids))
     override_user_ids = select(SysUserPermissionOverride.user_id)
     override_terms = set(filter_terms(has_permission_override))
     if override_terms == {"yes"}:
@@ -120,9 +120,19 @@ def list_users(
         or 0
     )
     users = db.scalars(stmt.offset((page - 1) * page_size).limit(page_size)).all()
-    role_map = _get_user_role_map(db, [user.id for user in users])
+    page_user_ids = [user.id for user in users]
+    role_map = _get_user_role_map(db, page_user_ids)
+    override_count_map = _get_user_override_count_map(db, page_user_ids)
     return {
-        "items": [_user_to_dict(user, role_map.get(user.id, [])) for user in users],
+        "items": [
+            _user_to_dict(
+                user,
+                role_map.get(user.id, []),
+                override_count=override_count_map.get(user.id, 0),
+            )
+            for user in users
+        ],
+        "role_options": _list_role_options(db),
         "page": page,
         "page_size": page_size,
         "total": total,
@@ -217,6 +227,8 @@ def save_user(db: Session, data: dict[str, Any], *, actor: SysUser) -> int:
     if "role_ids" in data:
         role_ids = _unique_ints(data.get("role_ids") or [])
         _ensure_role_ids_exist(db, role_ids)
+        before_roles = set(_get_user_role_map(db, [user.id]).get(user.id, [])) if user_id else set()
+        _ensure_assignable_roles(db, actor, before_roles, set(role_ids))
         _replace_user_roles(db, user.id, role_ids)
     db.commit()
     return user.id
@@ -232,23 +244,33 @@ def delete_user(db: Session, user_id: int, *, actor: SysUser) -> None:
     db.commit()
 
 
-def batch_update_user_roles(db: Session, data: dict[str, Any]) -> int:
-    user_ids = [int(user_id) for user_id in data.get("user_ids") or [] if user_id]
-    role_ids = [int(role_id) for role_id in data.get("role_ids") or [] if role_id]
+def batch_update_user_roles(
+    db: Session,
+    data: dict[str, Any],
+    *,
+    actor: SysUser | None = None,
+) -> int:
+    user_ids = _unique_ints(data.get("user_ids") or [])
+    role_ids = _unique_ints(data.get("role_ids") or [])
     mode = data.get("mode") or "replace"
     if not user_ids:
         raise ValueError("请选择用户")
     if mode not in {"append", "replace"}:
         raise ValueError("批量设置模式不正确")
-    _ensure_user_ids_exist(db, user_ids)
+    if actor is not None:
+        for user_id in user_ids:
+            _get_manageable_user(db, user_id, actor)
+    else:
+        _ensure_user_ids_exist(db, user_ids)
     _ensure_role_ids_exist(db, role_ids)
 
+    existing_map = _get_user_role_map(db, user_ids)
     for user_id in user_ids:
-        if mode == "replace":
-            _replace_user_roles(db, user_id, role_ids)
-        else:
-            existing = set(_get_user_role_map(db, [user_id]).get(user_id, []))
-            _replace_user_roles(db, user_id, sorted(existing | set(role_ids)))
+        before_roles = set(existing_map.get(user_id, []))
+        after_roles = set(role_ids) if mode == "replace" else (before_roles | set(role_ids))
+        if actor is not None:
+            _ensure_assignable_roles(db, actor, before_roles, after_roles)
+        _replace_user_roles(db, user_id, sorted(after_roles))
     db.commit()
     return len(user_ids)
 
@@ -318,12 +340,19 @@ def save_user_permission_overrides(
         )
         if touched_sensitive:
             raise ForbiddenError(f"只有超级管理员可以变更四类高敏与总管理个人特批权限: {', '.join(touched_sensitive)}")
+    shared_existing_reason = len({row.reason for row in existing.values()}) <= 1
+    overwrite_reason = bool(data.get("overwrite_reason"))
     for code, row in existing.items():
         if code not in desired:
             db.delete(row)
-        else:
+        elif row.effect != desired[code]:
             row.effect = desired[code]
-            row.reason = reason
+            row.reason = reason if reason is not None else row.reason
+        else:
+            if shared_existing_reason or overwrite_reason:
+                row.reason = reason
+            elif row.reason is None and reason is not None:
+                row.reason = reason
     for code, effect in sorted(desired.items()):
         if code not in existing:
             db.add(
@@ -339,8 +368,19 @@ def save_user_permission_overrides(
 
 def list_roles(db: Session) -> list[dict[str, Any]]:
     roles = db.scalars(select(SysRole).order_by(SysRole.sort_order, SysRole.id)).all()
-    bundle_map = _get_role_bundle_map(db, [role.id for role in roles])
-    return [_role_to_dict(role, bundle_map.get(role.id, [])) for role in roles]
+    role_ids = [role.id for role in roles]
+    bundle_map = _get_role_bundle_map(db, role_ids)
+    user_count_map = _get_role_user_count_map(db, role_ids)
+    perm_count_map = _get_role_permission_count_map(db, bundle_map)
+    return [
+        _role_to_dict(
+            role,
+            bundle_map.get(role.id, []),
+            user_count=user_count_map.get(role.id, 0),
+            permission_count=perm_count_map.get(role.id, 0),
+        )
+        for role in roles
+    ]
 
 
 def save_role(db: Session, data: dict[str, Any]) -> int:
@@ -617,6 +657,109 @@ def _get_user_role_map(db: Session, user_ids: list[int]) -> dict[int, list[int]]
     return result
 
 
+def _get_user_override_count_map(db: Session, user_ids: list[int]) -> dict[int, int]:
+    if not user_ids:
+        return {}
+    rows = db.execute(
+        select(SysUserPermissionOverride.user_id, func.count(SysUserPermissionOverride.id))
+        .where(SysUserPermissionOverride.user_id.in_(user_ids))
+        .group_by(SysUserPermissionOverride.user_id)
+    ).all()
+    return {int(user_id): int(count) for user_id, count in rows}
+
+
+def _list_role_options(db: Session) -> list[dict[str, Any]]:
+    roles = db.scalars(select(SysRole).order_by(SysRole.sort_order, SysRole.id)).all()
+    return [
+        {
+            "id": role.id,
+            "code": role.code,
+            "name": role.name,
+            "status": role.status,
+            "sort_order": role.sort_order,
+        }
+        for role in roles
+    ]
+
+
+def _ensure_assignable_roles(
+    db: Session,
+    actor: SysUser,
+    before_role_ids: set[int],
+    after_role_ids: set[int],
+) -> None:
+    if actor.is_superuser:
+        return
+    changed_role_ids = sorted(before_role_ids ^ after_role_ids)
+    if not changed_role_ids:
+        return
+    system_perms = set(
+        db.scalars(
+            select(SysPermissionBundleItem.permission_code)
+            .join(
+                SysRolePermissionBundle,
+                SysRolePermissionBundle.bundle_code == SysPermissionBundleItem.bundle_code,
+            )
+            .join(
+                SysPermissionBundle,
+                SysPermissionBundle.code == SysRolePermissionBundle.bundle_code,
+            )
+            .where(
+                SysRolePermissionBundle.role_id.in_(changed_role_ids),
+                SysPermissionBundle.status == "active",
+                SysPermissionBundleItem.permission_code.like("system.%"),
+            )
+        ).all()
+    )
+    if not system_perms:
+        return
+    actor_perms = build_user_context(db, actor).permissions
+    if not system_perms.issubset(actor_perms):
+        raise ForbiddenError("无权授予或移除超出自身范围的系统管理角色")
+
+
+def _get_role_user_count_map(db: Session, role_ids: list[int]) -> dict[int, int]:
+    if not role_ids:
+        return {}
+    rows = db.execute(
+        select(SysUserRole.role_id, func.count(SysUserRole.user_id))
+        .where(SysUserRole.role_id.in_(role_ids))
+        .group_by(SysUserRole.role_id)
+    ).all()
+    return {int(role_id): int(count) for role_id, count in rows}
+
+
+def _get_role_permission_count_map(
+    db: Session,
+    bundle_map: dict[int, list[str]],
+) -> dict[int, int]:
+    all_bundle_codes = sorted({code for codes in bundle_map.values() for code in codes})
+    if not all_bundle_codes:
+        return {}
+    active_bundles = set(
+        db.scalars(
+            select(SysPermissionBundle.code).where(
+                SysPermissionBundle.code.in_(all_bundle_codes),
+                SysPermissionBundle.status == "active",
+            )
+        ).all()
+    )
+    if not active_bundles:
+        return {}
+    item_map = _get_bundle_item_map(db, sorted(active_bundles))
+    result: dict[int, int] = {}
+    for role_id, bundle_codes in bundle_map.items():
+        codes: set[str] = set()
+        for bundle_code in bundle_codes:
+            if bundle_code not in active_bundles:
+                continue
+            for code in item_map.get(bundle_code, []):
+                if code in PERMISSION_INDEX:
+                    codes.add(code)
+        result[role_id] = len(codes)
+    return result
+
+
 def _get_role_bundle_map(db: Session, role_ids: list[int]) -> dict[int, list[str]]:
     if not role_ids:
         return {}
@@ -742,13 +885,20 @@ def _ensure_permission_codes_exist(permission_codes: Iterable[str]) -> None:
         raise ValueError(f"权限点不存在: {', '.join(missing)}")
 
 
-def _user_to_dict(user: SysUser, role_ids: list[int]) -> dict:
+def _user_to_dict(user: SysUser, role_ids: list[int], *, override_count: int = 0) -> dict:
     data = user.to_dict()
     data["role_ids"] = role_ids
+    data["override_count"] = override_count
     return data
 
 
-def _role_to_dict(role: SysRole, bundle_codes: list[str]) -> dict:
+def _role_to_dict(
+    role: SysRole,
+    bundle_codes: list[str],
+    *,
+    user_count: int = 0,
+    permission_count: int = 0,
+) -> dict:
     return {
         "id": role.id,
         "code": role.code,
@@ -757,6 +907,8 @@ def _role_to_dict(role: SysRole, bundle_codes: list[str]) -> dict:
         "status": role.status,
         "sort_order": role.sort_order,
         "bundle_codes": bundle_codes,
+        "user_count": user_count,
+        "permission_count": permission_count,
     }
 
 
@@ -780,11 +932,13 @@ def _permission_to_dict(module: str, permission: Permission) -> dict:
         "type": permission.type,
         "module": module,
         "resource": permission.resource,
+        "resource_label": RESOURCE_LABELS.get(permission.resource, permission.resource),
         "action": permission.action,
         "route_path": permission.route_path,
         "ui_key": permission.ui_key,
         "parent_code": permission.parent_code,
         "sort_order": permission.sort_order,
+        "bundle_forbidden": permission.code in BUNDLE_FORBIDDEN_CODES,
     }
 
 

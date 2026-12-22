@@ -14,7 +14,7 @@ ACCESS = ModuleAccess(
     ),
     resources={"flow_work_order": "流式工单"},
     features=(
-        menu("menu.mega_automation", "镁伽自动化菜单", "控制镁伽自动化模块菜单显示", sort_order=50,
+        menu("menu.mega_automation", "镁伽自动化", "控制镁伽自动化模块菜单显示", sort_order=50,
              path="/mega-automation", icon="lucide:workflow"),
         menu("menu.mega_automation.flow_work_orders", "流式工单总览", "控制流式工单总览页面显示", sort_order=10,
              path="/mega-automation/flow-work-orders", icon="lucide:clipboard-list",

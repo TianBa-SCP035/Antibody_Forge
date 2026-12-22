@@ -19,6 +19,15 @@ export interface SystemUser {
   status?: string;
   is_superuser?: boolean;
   role_ids?: number[];
+  override_count?: number;
+}
+
+export interface SystemRoleOption {
+  id: number;
+  code: string;
+  name: string;
+  status?: string;
+  sort_order?: number;
 }
 
 export interface SystemRole {
@@ -30,6 +39,8 @@ export interface SystemRole {
   sort_order?: number;
   bundle_codes?: string[];
   permission_codes?: string[];
+  user_count?: number;
+  permission_count?: number;
 }
 
 export interface SystemPermission {
@@ -40,9 +51,11 @@ export interface SystemPermission {
   module: string;
   parent_code: null | string;
   resource: string;
+  resource_label?: string;
   route_path: null | string;
   sort_order: number;
   ui_key: null | string;
+  bundle_forbidden?: boolean;
 }
 
 export interface SystemPermissionBundle {
@@ -188,6 +201,7 @@ export function getSystemUsersApi(
     items: SystemUser[];
     page?: number;
     page_size?: number;
+    role_options?: SystemRoleOption[];
     total?: number;
   }>('/system/users', {
     ...config,
@@ -294,7 +308,13 @@ export function getSystemUserPermissionOverridesApi(id: number, config?: Request
 
 export function saveSystemUserPermissionOverridesApi(
   id: number,
-  data: { allow_codes: string[]; deny_codes: string[]; reason?: string; target_label?: string },
+  data: {
+    allow_codes: string[];
+    deny_codes: string[];
+    overwrite_reason?: boolean;
+    reason?: string;
+    target_label?: string;
+  },
 ) {
   return requestClient.post(`/system/users/${id}/permission_overrides`, data);
 }

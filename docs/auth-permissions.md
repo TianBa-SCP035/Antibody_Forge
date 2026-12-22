@@ -278,18 +278,17 @@ DDL 与示例权限包、角色见 [vita-database.sql](./vita-database.sql)。
 | `operator` | 业务员 | 血清 + 镁伽日常编辑；工作台默认使用草稿编辑和实验保障权限，无工作台全部编辑、`edit_all`、`auto_update`、删工单等管理权限 |
 | `system_admin` | 系统管理 | 原有 10 个系统管理权限点，不含灵汐入口 |
 
-**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 默认拥有除需显式授权的灵汐入口外的登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除，以及任何人的超级管理员开关，只有超级管理员能操作（其他人返回 403，页面上也不显示这两个按钮）。
+**超级管理员**不走上表：`sys_user.is_superuser=TRUE` 默认拥有除需显式授权的灵汐入口外的登记码，但不自动成为业务管理人或审核人。超级管理员账号的编辑资料、重置密码、删除、批量设置角色、个人权限覆盖，以及任何人的超级管理员开关与四类高敏/总管特批码（`BUNDLE_FORBIDDEN_CODES`：`molecular.total_admin`、`molecular.library.closed_types.view`、`molecular.library.closed_types.edit`、`discovery.synthesis_progress.view_positive_rate`），只有超级管理员能变更；非超级管理员也不能授予或移除超出自身权限范围的 `system.*` 角色。员工离职同步（`employment_status=resigned`）会自动清空角色绑定、个人权限覆盖并关闭 `is_superuser`。
 
-实际授权流程：**给用户分配角色** → 角色绑权限包 → 展开为权限点；另可对单用户设置 `allow` / `deny` 覆盖。
+实际授权流程：**给用户分配角色** → 角色绑权限包 → 展开为权限点；另可对单用户设置 `allow` / `deny` 覆盖（保存新特批时默认保留已有条目的独立备注）。
 
-### 2.8 分子与细胞附加角色（按环境配置）
+### 2.8 现网标准角色与权限包约定（24 角色 × 24 `pkg_*` 权限包）
 
-以下为附加角色的配置约定，不是建库脚本的种子，也不会随代码发布自动创建或分配。两个角色各绑定同名权限包，可独立追加，不继承 PM、访客或文库管理员角色。授权前在目标环境核对实际绑定和包内权限。
+现网按业务域与菜单顺序（`10 ~ 240`）维护 24 个标准权限包（`common / serum / discovery / molecular / cell_line / system`）与 24 个岗位角色（如 `base_viewer`、`qa_inspector`、`pm_standard`、`serum_*`、`discovery_*`、`detection_*`、`mol_*`、`molecular_admin`、`cell_inventory_operator`、`system_admin`），不在包名重复加模块括号前缀，也不在角色描述写入具体人名：
 
-- `molecular_collab`（分子协作）：A 组、B 组、对照药各自的页面和普通编辑，检测与合成仅页面，另含 `molecular.page.library`、`molecular.library.edit`、`molecular.library.type.phage_display`，共 10 码。单独使用时，文库范围限「噬菌体展示」，包含普通编辑，并非只读。
-- `molecular_transfection_edit`（转染与表达编辑）：仅 `molecular.page.transfection` 和 `molecular.transfection.edit`，共 2 码。两个包都不含管理、审核和系统权限。
-
-先核对工号与完整申请范围，批量设置选「追加到原有角色」。普通账号的文库类型码取正向并集；若持有 `molecular.library.type.all` 则始终不收窄类型范围，否则配齐七种即为全部七种。追加前后都要核对有效查看和编辑范围。只需部分能力时不授整包。角色接管已有个人允许时，确认权限与范围后再移除重复允许，保留原审批审计、其他特批和个人禁止。
+- 共享权限包禁止放入 `BUNDLE_FORBIDDEN_CODES` 四类高敏与总管码；各模块 `.manage` 管理人码按实际负责人个人特批授予。
+- 普通账号的文库类型码（`molecular.library.type.*`）取正向并集；若持有 `molecular.library.type.all` 则始终不收窄开放类型范围，配齐七种即为全部七种，多角色叠加不会因交集缩权。
+- 批量设置角色支持覆盖或追加；角色接管已有个人允许后应及时清理冗余个人覆盖，保留审计记录与其余特批。
 
 ### 2.9 细胞系构建（`cell_line.*`）
 

@@ -56,6 +56,9 @@ class UserManagementTests(DbTestCase):
             lambda actor: system_service.save_user(self.db, {"id": 4, "display_name": "x"}, actor=actor),
             lambda actor: system_service.reset_password(self.db, 4, "123456", actor=actor),
             lambda actor: system_service.delete_user(self.db, 4, actor=actor),
+            lambda actor: system_service.batch_update_user_roles(
+                self.db, {"user_ids": [4], "role_ids": [], "mode": "replace"}, actor=actor
+            ),
         )
         for attempt in attempts:
             with self.assertRaises(ForbiddenError):
@@ -92,6 +95,59 @@ class UserManagementTests(DbTestCase):
         serum_list = next(item for item in items if item["code"] == "serum.page.list")
         self.assertEqual(serum_list["module"], "serum")
         self.assertEqual(serum_list["route_path"], PERMISSIONS["serum.page.list"].route_path)
+
+    def test_non_superuser_cannot_escalate_system_admin_role_or_sensitive_override(self):
+        self.db.add_all(
+            [
+                SysPermissionBundle(id=1, code="pkg_sys", name="系统后台管理", module="system", status="active"),
+                SysPermissionBundleItem(bundle_code="pkg_sys", permission_code="system.permission.manage"),
+                SysRole(id=10, code="system_admin", name="系统管理员", status="active", sort_order=240),
+                SysRolePermissionBundle(role_id=10, bundle_code="pkg_sys"),
+            ]
+        )
+        self.db.commit()
+        with self.assertRaises(ForbiddenError):
+            system_service.save_user(self.db, {"id": 5, "role_ids": [10]}, actor=self.operator)
+        with self.assertRaises(ForbiddenError):
+            system_service.batch_update_user_roles(
+                self.db, {"user_ids": [5], "role_ids": [10], "mode": "append"}, actor=self.operator
+            )
+        with self.assertRaises(ForbiddenError):
+            system_service.save_user_permission_overrides(
+                self.db, 5, {"allow_codes": ["molecular.total_admin"]}, actor=self.operator
+            )
+        system_service.save_user(self.db, {"id": 5, "role_ids": [10]}, actor=self.root)
+        roles = system_service.list_roles(self.db)
+        self.assertEqual(roles[0]["user_count"], 1)
+        self.assertEqual(roles[0]["permission_count"], 1)
+
+    def test_override_save_preserves_distinct_existing_reasons(self):
+        self.db.add_all(
+            [
+                SysUserPermissionOverride(user_id=5, permission_code="serum.page.list", effect="allow", reason="原特批A"),
+                SysUserPermissionOverride(user_id=5, permission_code="serum.page.titer", effect="allow", reason="原特批B"),
+            ]
+        )
+        self.db.commit()
+        system_service.save_user_permission_overrides(
+            self.db,
+            5,
+            {
+                "allow_codes": ["serum.page.list", "serum.page.titer", "serum.page.cell"],
+                "deny_codes": [],
+                "reason": "新增细胞查询",
+            },
+            actor=self.root,
+        )
+        rows = {
+            row.permission_code: row.reason
+            for row in self.db.scalars(
+                select(SysUserPermissionOverride).where(SysUserPermissionOverride.user_id == 5)
+            ).all()
+        }
+        self.assertEqual(rows["serum.page.list"], "原特批A")
+        self.assertEqual(rows["serum.page.titer"], "原特批B")
+        self.assertEqual(rows["serum.page.cell"], "新增细胞查询")
 
 
 class UserRoleAuditTests(DbTestCase):

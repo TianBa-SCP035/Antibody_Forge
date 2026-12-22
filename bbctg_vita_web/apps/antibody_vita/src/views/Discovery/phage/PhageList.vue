@@ -750,56 +750,97 @@ export default {
 
 <style scoped src="#/components/workbench/workbenchPanel.css"></style>
 <style scoped>
+.phage-filters,
+.phage-actions {
+  --phage-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+/* 科幻通透配色：冰青 / 琥珀金 / 荧光绿 / 激光红，避开厚重深蓝与深紫。 */
 .phage-filters :deep(.filter-keyword),
 .phage-actions .el-button--primary {
-  --phage-accent: #1763df;
+  --phage-accent: #06b6d4;
+  --phage-glow: #22d3ee;
+  --phage-ink: #0e7490;
 }
 
 /* 小鼠品系、项目运行状态按查询栏顺序配色。 */
 .phage-filters :deep(.quick-field),
 .phage-actions .phage-edit {
-  --phage-accent: #7938db;
+  --phage-accent: #f59e0b;
+  --phage-glow: #fbbf24;
+  --phage-ink: #b45309;
 }
 
 .phage-filters :deep(.quick-field + .quick-field),
 .phage-actions .el-button--success {
-  --phage-accent: #00816b;
+  --phage-accent: #00c896;
+  --phage-glow: #2ee6b8;
+  --phage-ink: #047857;
 }
 
 .phage-actions .el-button--danger {
-  --phage-accent: #df254d;
+  --phage-accent: #ff2e63;
+  --phage-glow: #ff5c8a;
+  --phage-ink: #be123c;
 }
 
 .phage-filters :deep(.el-input__wrapper),
 .phage-filters :deep(.el-select__wrapper) {
-  --filter-ink: color-mix(in srgb, var(--phage-accent) 68%, var(--el-text-color-primary));
-  background-color: color-mix(in srgb, var(--phage-accent) 8%, var(--el-bg-color));
+  --filter-ink: color-mix(in srgb, var(--phage-ink) 84%, var(--el-text-color-primary));
+  --filter-placeholder: color-mix(in srgb, var(--phage-ink) 66%, var(--el-text-color-secondary));
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--phage-accent) 7%, var(--el-bg-color)),
+    color-mix(in srgb, var(--phage-glow) 3%, var(--el-bg-color))
+  );
   border-radius: var(--list-chip-radius);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--phage-accent) 44%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 78%),
+    inset 0 0 0 1px color-mix(in srgb, var(--phage-accent) 38%, transparent),
+    0 2px 8px -3px color-mix(in srgb, var(--phage-glow) 28%, transparent);
+  transition:
+    background-color 160ms ease,
+    box-shadow 160ms var(--phage-ease-out);
 }
 
 .phage-filters :deep(.el-input__inner),
-.phage-filters :deep(.el-input__inner::placeholder),
 .phage-filters :deep(.el-select__placeholder),
 .phage-filters :deep(.el-select__input) {
   color: var(--filter-ink);
+  font-weight: 600;
+}
+
+.phage-filters :deep(.el-input__inner::placeholder),
+.phage-filters :deep(.el-select__placeholder.is-transparent) {
+  color: var(--filter-placeholder);
   font-weight: 500;
 }
 
 .phage-filters :deep(.el-input__prefix),
 .phage-filters :deep(.el-select__caret) {
   color: var(--phage-accent);
+  transition: color 150ms ease, transform 180ms var(--phage-ease-out);
 }
 
-.phage-filters :deep(.el-input__wrapper:hover),
-.phage-filters :deep(.el-select__wrapper:hover),
 .phage-filters :deep(.is-header-filtered .el-select__wrapper) {
-  box-shadow: inset 0 0 0 1px var(--phage-accent);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--phage-accent) 12%, var(--el-bg-color)),
+    color-mix(in srgb, var(--phage-glow) 6%, var(--el-bg-color))
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 80%),
+    inset 0 0 0 1px color-mix(in srgb, var(--phage-accent) 72%, transparent),
+    0 0 10px -2px color-mix(in srgb, var(--phage-glow) 34%, transparent);
 }
 
 .phage-filters :deep(.el-input__wrapper.is-focus),
 .phage-filters :deep(.el-select__wrapper.is-focused) {
-  box-shadow: inset 0 0 0 1px var(--phage-accent), 0 0 0 3px color-mix(in srgb, var(--phage-accent) 15%, transparent);
+  background: var(--el-bg-color);
+  box-shadow:
+    inset 0 0 0 1px var(--phage-accent),
+    0 0 0 3px color-mix(in srgb, var(--phage-glow) 22%, transparent),
+    0 0 12px -2px color-mix(in srgb, var(--phage-glow) 40%, transparent);
 }
 
 .detail-message {
@@ -918,21 +959,106 @@ export default {
 }
 
 .phage-actions .el-button {
-  --el-button-bg-color: var(--phage-accent);
-  --el-button-border-color: var(--phage-accent);
-  --el-button-text-color: #fff;
-  --el-button-hover-bg-color: color-mix(in srgb, var(--phage-accent) 90%, #000);
-  --el-button-hover-border-color: var(--el-button-hover-bg-color);
-  --el-button-active-bg-color: color-mix(in srgb, var(--phage-accent) 80%, #000);
-  --el-button-active-border-color: var(--el-button-active-bg-color);
-  --el-button-disabled-bg-color: color-mix(in srgb, var(--phage-accent) 42%, var(--el-bg-color));
-  --el-button-disabled-border-color: var(--el-button-disabled-bg-color);
+  --el-button-bg-color: color-mix(in srgb, var(--phage-accent) 11%, var(--el-bg-color));
+  --el-button-border-color: color-mix(in srgb, var(--phage-accent) 36%, transparent);
+  --el-button-text-color: var(--phage-ink);
+  --el-button-hover-bg-color: color-mix(in srgb, var(--phage-glow) 18%, var(--el-bg-color));
+  --el-button-hover-border-color: color-mix(in srgb, var(--phage-accent) 72%, transparent);
+  --el-button-hover-text-color: var(--phage-ink);
+  --el-button-active-bg-color: color-mix(in srgb, var(--phage-accent) 24%, var(--el-bg-color));
+  --el-button-active-border-color: var(--phage-accent);
+  --el-button-active-text-color: var(--phage-ink);
+  --el-button-disabled-bg-color: color-mix(in srgb, var(--phage-accent) 5%, var(--el-bg-color));
+  --el-button-disabled-border-color: color-mix(in srgb, var(--phage-accent) 15%, transparent);
+  --el-button-disabled-text-color: color-mix(in srgb, var(--phage-ink) 45%, var(--el-text-color-placeholder));
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--phage-glow) 10%, transparent),
+    transparent 65%
+  );
   border-radius: var(--list-chip-radius);
-  font-weight: 500;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 78%),
+    0 2px 8px -3px color-mix(in srgb, var(--phage-glow) 30%, transparent);
+  transition:
+    transform 150ms var(--phage-ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 150ms var(--phage-ease-out);
+}
+
+.phage-actions .el-button--danger {
+  --el-button-hover-bg-color: var(--phage-accent);
+  --el-button-hover-border-color: var(--phage-accent);
+  --el-button-hover-text-color: #fff;
+  --el-button-active-bg-color: color-mix(in srgb, var(--phage-accent) 88%, #000);
+  --el-button-active-border-color: var(--el-button-active-bg-color);
+  --el-button-active-text-color: #fff;
+}
+
+.phage-actions .el-button:not(.is-disabled):active {
+  transform: scale(0.965);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--phage-ink) 20%, transparent);
+}
+
+.phage-actions .el-button:not(.is-disabled):focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--el-bg-color),
+    0 0 0 4px color-mix(in srgb, var(--phage-glow) 55%, transparent);
+}
+
+.phage-actions .el-button.is-disabled {
+  background-image: none;
+  box-shadow: none;
 }
 
 .phage-actions .el-button + .el-button {
   margin-left: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .phage-filters :deep(.el-input__wrapper:not(.is-focus):hover),
+  .phage-filters :deep(.el-select__wrapper:not(.is-focused):hover) {
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--phage-accent) 10%, var(--el-bg-color)),
+      color-mix(in srgb, var(--phage-glow) 5%, var(--el-bg-color))
+    );
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 84%),
+      inset 0 0 0 1px color-mix(in srgb, var(--phage-accent) 68%, transparent),
+      0 0 10px -2px color-mix(in srgb, var(--phage-glow) 38%, transparent);
+  }
+
+  .phage-actions .el-button:not(.is-disabled):hover {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 86%),
+      0 0 12px -2px color-mix(in srgb, var(--phage-glow) 50%, transparent);
+  }
+
+  .phage-actions .el-button--danger:not(.is-disabled):hover {
+    background-image: linear-gradient(135deg, var(--phage-glow), var(--phage-accent));
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 28%),
+      0 0 14px -2px color-mix(in srgb, var(--phage-accent) 55%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phage-filters :deep(.el-input__wrapper),
+  .phage-filters :deep(.el-select__wrapper),
+  .phage-filters :deep(.el-input__prefix),
+  .phage-filters :deep(.el-select__caret),
+  .phage-actions .el-button {
+    transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease, color 150ms ease;
+  }
+
+  .phage-actions .el-button:not(.is-disabled):active {
+    transform: none;
+  }
 }
 
 .file-links {

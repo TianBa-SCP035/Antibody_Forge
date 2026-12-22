@@ -2,15 +2,16 @@
 import type { FormInstance, UploadUserFile } from 'element-plus';
 import type { PhageRecord, PhageUploadRules } from '#/api/discoveryPhage';
 
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ElButton, ElDatePicker, ElDialog, ElForm, ElFormItem, ElInput, ElMessage, ElOption, ElSelect, ElUpload } from 'element-plus';
 
 import { createPhageRecord, updatePhageRecord } from '#/api/discoveryPhage';
-import { libraryColumns, phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices } from './phageColumns';
+import { libraryColumns, phageColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices, sourceColumns } from './phageColumns';
 
 const props = defineProps<{ upload: PhageUploadRules; record?: PhageRecord | null }>();
 const visible = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ created: [record: PhageRecord]; updated: [record: PhageRecord] }>();
+const columns = computed(() => props.record ? phageColumns : sourceColumns);
 const form = ref<FormInstance>();
 const draft = ref(phageDraft());
 const files = ref<Record<string, UploadUserFile[]>>({});
@@ -29,27 +30,29 @@ async function submit() {
     if (!await form.value.validate().catch(() => false)) return;
     const data = new FormData();
     const removed: Record<string, number[]> = {};
-    const payload = phagePayload(draft.value);
+    const payload = props.record
+      ? phagePayload(draft.value)
+      : Object.fromEntries(sourceColumns.map(({ field }) => [field, (draft.value[field] ?? '').trim()]));
     if (props.record) {
       for (const { field } of libraryColumns) delete payload[field];
     }
     data.append('payload', JSON.stringify(payload));
-    for (const [field, items] of Object.entries(files.value)) {
-      if (props.record) removed[field] = removedFileIndices(props.record.files[field] ?? [], items);
-      for (const { raw, uid } of items) {
-        if (uid !== undefined && uid < 0) continue;
-        if (!raw || !props.upload.extensions[field]?.some(ext => raw.name.toLowerCase().endsWith(ext))) {
-          ElMessage.warning(`附件格式不支持：${raw?.name ?? ''}`);
-          return;
-        }
-        if (!raw.size || raw.size > props.upload.max_bytes) {
-          ElMessage.warning(`附件为空或超出大小限制：${raw.name}`);
-          return;
-        }
-        data.append(field, raw);
-      }
-    }
     if (props.record) {
+      for (const [field, items] of Object.entries(files.value)) {
+        removed[field] = removedFileIndices(props.record.files[field] ?? [], items);
+        for (const { raw, uid } of items) {
+          if (uid !== undefined && uid < 0) continue;
+          if (!raw || !props.upload.extensions[field]?.some(ext => raw.name.toLowerCase().endsWith(ext))) {
+            ElMessage.warning(`附件格式不支持：${raw?.name ?? ''}`);
+            return;
+          }
+          if (!raw.size || raw.size > props.upload.max_bytes) {
+            ElMessage.warning(`附件为空或超出大小限制：${raw.name}`);
+            return;
+          }
+          data.append(field, raw);
+        }
+      }
       data.append('record_id', String(props.record.id));
       data.append('revision', props.record.revision);
       data.append('removed', JSON.stringify(removed));
@@ -70,7 +73,7 @@ async function submit() {
   <ElDialog
     v-model="visible"
     :title="record ? '编辑噬菌体记录' : '新增噬菌体记录'"
-    width="min(960px, 94vw)"
+    :width="record ? 'min(960px, 94vw)' : 'min(560px, 94vw)'"
     align-center
     destroy-on-close
     :close-on-click-modal="false"
@@ -78,7 +81,7 @@ async function submit() {
     :show-close="!saving"
     @open="openDialog"
   >
-    <p class="create-note">
+    <p v-if="record" class="create-note">
       每个质控附件栏最多 {{ upload.max_files }} 个文件，单个文件不超过 {{ upload.max_bytes / 1024 / 1024 }} MB
     </p>
     <ElForm
@@ -91,7 +94,7 @@ async function submit() {
       @submit.prevent="submit"
     >
       <ElFormItem
-        v-for="column in phageColumns"
+        v-for="column in columns"
         :key="column.field"
         :label="column.label"
         :prop="column.field"

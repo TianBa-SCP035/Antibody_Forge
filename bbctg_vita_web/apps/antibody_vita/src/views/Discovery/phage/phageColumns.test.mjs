@@ -855,6 +855,33 @@ test('单条编辑也只展示文库构建数据，保存不提交建库字段',
   for (const { field } of libraryColumns) assert.equal(field in payload, false)
 })
 
+test('点击新增只填写主表六项并只提交来源字段', async () => {
+  const { descriptor } = parse(readFileSync(new URL('PhageCreateDialog.vue', import.meta.url), 'utf8'))
+  assert.match(descriptor.scriptSetup.content, /const columns = computed\(\(\) => props\.record \? phageColumns : sourceColumns\)/)
+  assert.match(descriptor.template.content, /v-for="column in columns"/)
+  assert.match(descriptor.template.content, /<p v-if="record" class="create-note">/)
+  let payload
+  const ctx = {
+    props: { record: null }, FormData,
+    form: { value: { validate: async () => true, clearValidate() {} } },
+    draft: {}, files: {}, visible: { value: true }, saving: { value: false },
+    sourceColumns, libraryColumns, phageDraft, phageFileDraft, phagePayload, removedFileIndices,
+    createPhageRecord: async data => { payload = JSON.parse(data.get('payload')); return { id: 9 } }, emit() {},
+  }
+  const dialog = runInNewContext(`${stripTypeScriptTypes(descriptor.scriptSetup.content.slice(descriptor.scriptSetup.content.indexOf('function openDialog')))}
+    ;({ openDialog, submit })`, ctx)
+  dialog.openDialog()
+  Object.assign(ctx.draft.value, {
+    project_code: ' P9 ', target_name: 'PD-1', target_type: '膜蛋白',
+    pm: '张三', mouse_strain: 'Balb/c', harvest_date: '2026-12-22', owner: '忽略',
+  })
+  await dialog.submit()
+  assert.deepEqual(payload, {
+    project_code: 'P9', target_name: 'PD-1', target_type: '膜蛋白',
+    pm: '张三', mouse_strain: 'Balb/c', harvest_date: '2026-12-22',
+  })
+})
+
 test('编辑独立回填字段和附件，移除同名文件时按原位置提交', () => {
   const row = phageRow({
     id: 10, revision: 'original', project_code: 'P1', library_completed_at: '2026-12-16 12:34:56',
